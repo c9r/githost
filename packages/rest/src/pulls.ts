@@ -8,9 +8,10 @@ import {
   repoByName,
   type DirectoryRepo,
 } from "@githost/directory/read";
-import { actor, type Shaping } from "@githost/github-shapes/people";
+import type { Shaping } from "@githost/github-shapes/people";
 import {
   pullShape,
+  queueEntryShape,
   reviewCommentShape,
   reviewShape,
   threadShape,
@@ -18,9 +19,10 @@ import {
 } from "@githost/github-shapes/pulls";
 import type { Team } from "@githost/github-shapes/orgs";
 import type { Account } from "@githost/github-shapes/users";
-import { mergePull as merge } from "@githost/repo/merge-client";
+import { mergePull as merge, readMergeBox } from "@githost/repo/merge-client";
 import { branchTip } from "@githost/repo/refs-client";
 import { enqueue, readQueue } from "@githost/repo/merge-queue-client";
+import type * as Merge from "@githost/repo/merge";
 import type * as MergeQueue from "@githost/repo/merge-queue";
 import {
   commitPulls,
@@ -47,7 +49,14 @@ import { readable as readReadable } from "@githost/repo/reads";
 import { HttpError } from "@githost/lib/http-error";
 import type { Deps } from "./deps.ts";
 import { count, flag, invalid, oneOf, text, type Body } from "./body.ts";
-import { namesOf, notFound, repoAndMentions, type Names } from "./names.ts";
+import {
+  namesOf,
+  notFound,
+  reachAsked,
+  repoAndMentions,
+  type Names,
+  type ReachAsked,
+} from "./names.ts";
 import { cursorOf, keyOf, limitOf, type Page, type PageQuery } from "./page.ts";
 
 /** Each function's subrequests at most: directory queries and Domain calls together. */
@@ -56,7 +65,7 @@ export const BOUNDS = {
   createPull: 7,
   openStoredPull: 4,
   listPulls: 6,
-  getPull: 5,
+  getPull: 6,
   editPull: 5,
   requestReviewers: 6,
   mergePull: 2,
@@ -121,9 +130,16 @@ function headOf(
 }
 
 /** The ids a pull's shape names: its author, assignees, reviewers, and who merged or closed it. */
-function accountIdsOf(p: Pulls.Stored): number[] {
+function accountIdsOf(p: Pulls.Stored | Pulls.Val): number[] {
   const i = p.issue;
-  const actors = [i.author, i.closedBy, p.merged?.by ?? null].flatMap((a) =>
+  const actors = [
+    i.author,
+    i.closedBy,
+    p.merged?.by ?? null,
+    ...("autoMerge" in p
+      ? [p.autoMerge?.enabledBy ?? null, p.queueEntry?.enqueuer ?? null]
+      : []),
+  ].flatMap((a) =>
     a === null
       ? []
       : a.ownerId === null
@@ -294,12 +310,16 @@ async function seenOf(
   return { names, private: (repoId) => !open.has(repoId), teams };
 }
 
-/** A pull's shape on its repository's names: a list row or a stored pull reads as one with none. */
+/**
+ * A pull's shape on its repository's names. A list's row says where it stands in its base's queue,
+ * not its group; a stored pull reads as one with none.
+ */
 function pullOf(
   deps: Deps,
   d: DirectoryRepo,
   seen: PullsSeen,
-  p: Pulls.Stored | Pulls.Val,
+  p: Pulls.Stored | Pulls.Listed | Pulls.Val,
+  gate: Merge.Gate | null = null,
 ) {
   const val: Pulls.Val =
     "autoMerge" in p
@@ -307,7 +327,7 @@ function pullOf(
       : {
           ...p,
           autoMerge: null,
-          queue: null,
+          queue: "queue" in p ? p.queue : null,
           queueEntry: null,
           queueRequired: false,
         };
@@ -322,6 +342,7 @@ function pullOf(
       },
     },
     val,
+    gate,
   );
 }
 
@@ -364,6 +385,14 @@ const forkIdsOf = (d: DirectoryRepo, p: Pulls.Stored): number[] =>
 /** The ids an actor names: the account, and an agent's owner. */
 const actorIds = (a: Pulls.ReviewVal["author"]): number[] =>
   a.ownerId === null ? [a.accountId] : [a.accountId, a.ownerId];
+
+/** A review's or line comment's author, and the agents it asked to look now. */
+const saidIds = (
+  v: Pick<Pulls.ReviewVal | Pulls.ReviewCommentVal, "author" | "reach">,
+): number[] => [
+  ...actorIds(v.author),
+  ...(v.reach ?? []).map((m) => m.accountId),
+];
 
 /** The repository by name, or 404. 1 call. */
 async function repoNamed(
@@ -459,7 +488,10 @@ export async function listCommitPulls(
   return items.map((p) => pullOf(deps, d, seen, p));
 }
 
-/** `GET /repos/:owner/:repo/pulls/:number`. 4 calls. */
+/**
+ * `GET /repos/:owner/:repo/pulls/:number`, with what blocks its merge for this caller (ours:
+ * merge_blockers) and GitHub's mergeable_state, from the merge gate. 5 calls.
+ */
 export async function getPull(
   deps: Deps,
   owner: string,
@@ -467,9 +499,12 @@ export async function getPull(
   number: number,
 ) {
   const d = await repoNamed(deps, owner, name);
-  const p = await getStored(deps.collab, d.id, number);
+  const [p, box] = await Promise.all([
+    getStored(deps.collab, d.id, number),
+    readMergeBox(deps.collab, d.id, number),
+  ]);
   const seen = await seenOf(deps, d, [p]);
-  return pullOf(deps, d, seen, p);
+  return pullOf(deps, d, seen, p, box.gate);
 }
 
 /**
@@ -652,8 +687,9 @@ function lineCommentOf(c: unknown, field: string): WireLineComment {
 }
 
 /**
- * `POST /repos/:owner/:repo/pulls/:number/reviews {event?, body?, commit_id?, comments?}`: a review,
- * submitted with an event, else left pending. 3 calls.
+ * `POST /repos/:owner/:repo/pulls/:number/reviews {event?, body?, commit_id?, comments?, reach?}`: a
+ * review, submitted with an event, else left pending. `reach` is ours, one ask for the body and
+ * every comment. 3 calls.
  */
 export async function createReview(
   deps: Deps,
@@ -669,6 +705,7 @@ export async function createReview(
     lineCommentOf(c, "comments[" + String(i) + "]"),
   );
   const body = text(b, "body");
+  const reach = reachAsked(b["reach"]);
   const { repo: d, mentionsIn } = await repoAndMentions(deps, owner, name, [
     body,
     ...comments.map((c) => c.body),
@@ -684,11 +721,11 @@ export async function createReview(
     comments:
       comments.length === 0
         ? undefined
-        : comments.map((c) => ({ ...c, ...mentionsIn(c.body) })),
-    ...mentionsIn(body),
+        : comments.map((c) => ({ ...c, ...mentionsIn(c.body, reach) })),
+    ...mentionsIn(body, reach),
   };
   const v = await submitReview(deps.collab, d.id, number, review);
-  const names = await namesOf(deps, [], actorIds(v.author));
+  const names = await namesOf(deps, [], saidIds(v));
   return reviewShape(shapingOf(deps, d, names), v);
 }
 
@@ -710,7 +747,7 @@ export async function listReviews(
   const names = await namesOf(
     deps,
     [],
-    page.items.flatMap((v) => actorIds(v.author)),
+    page.items.flatMap((v) => saidIds(v)),
   );
   const s = shapingOf(deps, d, names);
   return {
@@ -737,7 +774,7 @@ export async function listReviewComments(
   const names = await namesOf(
     deps,
     [],
-    page.items.flatMap((m) => actorIds(m.author)),
+    page.items.flatMap((m) => saidIds(m)),
   );
   const s = shapingOf(deps, d, names);
   return {
@@ -760,7 +797,14 @@ export async function createReviewComment(
   const reply = count(b, "in_reply_to");
   const comment =
     reply === undefined ? lineCommentOf(b, "comment") : replyOf(b, reply);
-  return await commentAs(deps, owner, name, number, comment);
+  return await commentAs(
+    deps,
+    owner,
+    name,
+    number,
+    comment,
+    reachAsked(b["reach"]),
+  );
 }
 
 /** A reply: its body, and the comment it answers; Repo puts it on that comment's line. */
@@ -782,7 +826,14 @@ export async function createReply(
   commentId: number,
   b: Body,
 ) {
-  return await commentAs(deps, owner, name, number, replyOf(b, commentId));
+  return await commentAs(
+    deps,
+    owner,
+    name,
+    number,
+    replyOf(b, commentId),
+    reachAsked(b["reach"]),
+  );
 }
 
 async function commentAs(
@@ -791,15 +842,16 @@ async function commentAs(
   name: string,
   number: number,
   comment: WireLineComment,
+  reach: ReachAsked | undefined,
 ) {
   const { repo: d, mentionsIn } = await repoAndMentions(deps, owner, name, [
     comment.body,
   ]);
   const m = await commentOnLine(deps.collab, d.id, number, {
     ...comment,
-    ...mentionsIn(comment.body),
+    ...mentionsIn(comment.body, reach),
   });
-  const names = await namesOf(deps, [], actorIds(m.author));
+  const names = await namesOf(deps, [], saidIds(m));
   return reviewCommentShape(shapingOf(deps, d, names), m);
 }
 
@@ -813,7 +865,7 @@ export async function getReview(
 ) {
   const d = await repoNamed(deps, owner, name);
   const v = await getStoredReview(deps.collab, d.id, number, reviewId);
-  const names = await namesOf(deps, [], actorIds(v.author));
+  const names = await namesOf(deps, [], saidIds(v));
   return reviewShape(shapingOf(deps, d, names), v);
 }
 
@@ -829,7 +881,7 @@ async function commentPage(
   const names = await namesOf(
     deps,
     [],
-    page.items.flatMap((m) => actorIds(m.author)),
+    page.items.flatMap((m) => saidIds(m)),
   );
   const s = shapingOf(deps, d, names);
   return {
@@ -886,7 +938,7 @@ export async function getReviewComment(
 ) {
   const d = await repoNamed(deps, owner, name);
   const m = await getLineComment(deps.collab, d.id, commentId);
-  const names = await namesOf(deps, [], actorIds(m.author));
+  const names = await namesOf(deps, [], saidIds(m));
   return reviewCommentShape(shapingOf(deps, d, names), m);
 }
 
@@ -901,7 +953,7 @@ export async function getThread(
   const d = await repoNamed(deps, owner, name);
   const t = await getStoredThread(deps.collab, d.id, number, threadId);
   const ids = [
-    ...t.comments.flatMap((m) => actorIds(m.author)),
+    ...t.comments.flatMap((m) => saidIds(m)),
     ...(t.resolved === null ? [] : actorIds(t.resolved.by)),
   ];
   const names = await namesOf(deps, [], ids);
@@ -918,29 +970,6 @@ export async function isMerged(
   const d = await repoNamed(deps, owner, name);
   const p = await getStored(deps.collab, d.id, number);
   return p.merged !== null;
-}
-
-/** A queue entry as our merge queue answers it (GitHub's MergeQueueEntry, in REST). */
-function entryShape(s: Shaping, e: MergeQueue.EntryVal) {
-  return {
-    pull_number: e.number,
-    position: e.position,
-    state: e.state,
-    enqueuer: actor(s, e.enqueuer),
-    jump: e.jump,
-    enqueued_at: new Date(e.enqueuedAt).toISOString(),
-    base_ref: e.base.replace(/^refs\/heads\//, ""),
-    head_sha: e.head,
-    // The group: what will land, on its temporary branch, and what it was built on.
-    merge_group:
-      e.group === null
-        ? null
-        : {
-            head_sha: e.group.head,
-            head_ref: e.group.ref,
-            base_sha: e.group.base,
-          },
-  };
 }
 
 /**
@@ -961,7 +990,7 @@ export async function enqueuePull(
   const d = await repoNamed(deps, owner, name);
   const e = await enqueue(deps.collab, d.id, number, ask);
   const names = await namesOf(deps, [], actorIds(e.enqueuer));
-  return entryShape(shapingOf(deps, d, names), e);
+  return queueEntryShape(shapingOf(deps, d, names), e);
 }
 
 /** `GET /repos/:owner/:repo/merge-queue?branch=`: a base's queue and its configuration. 3 calls. */
@@ -983,6 +1012,6 @@ export async function mergeQueue(
   return {
     branch: q.base.replace(/^refs\/heads\//, ""),
     configuration: q.configuration,
-    entries: q.entries.map((e) => entryShape(s, e)),
+    entries: q.entries.map((e) => queueEntryShape(s, e)),
   };
 }

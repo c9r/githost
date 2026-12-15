@@ -72,8 +72,12 @@ export interface BodyPlace {
 /** `#n` and `owner/repo#n`; cloned before each use, since it is /g. */
 const REF =
   /(?<![\w/#&@.-])(?:([A-Za-z0-9][A-Za-z0-9-]{0,38}\/[A-Za-z0-9._-]{1,100}))?#(\d{1,9})\b/g;
-/** `@login`, not inside a word or a code span's backtick. */
-const MENTION = /(?:^|[^\w`])@([A-Za-z0-9][A-Za-z0-9._-]{0,99})/g;
+/**
+ * `@login`, not inside a word or a code span's backtick, and not the owner's half of an
+ * `@owner/name`: naming someone's agent (or an org's team) doesn't mention its owner.
+ */
+const MENTION =
+  /(?:^|[^\w`])@([A-Za-z0-9][A-Za-z0-9._-]{0,99})(?![A-Za-z0-9._-]|\/[A-Za-z0-9])/g;
 /** `@owner/name` (an owned agent; GitHub's `@org/team` has the same shape), owner's and slug characters. */
 const SLASHED =
   /(?:^|[^\w`])@([A-Za-z0-9][A-Za-z0-9-]{0,38})\/([A-Za-z0-9][A-Za-z0-9._-]{0,99})/g;
@@ -89,11 +93,6 @@ const prose = (t: string): string =>
 export interface Candidates {
   readonly numbers: readonly number[];
   readonly logins: readonly string[];
-  /**
-   * Of `logins`, those a write tells: the owner half of an `@owner/name` is there only so the text
-   * can link it when no such agent exists, and mentions no one.
-   */
-  readonly told: readonly string[];
   /**
    * The repository owner's teams the text may mention: `@<owner>/<slug>`'s slugs, lowercased, from
    * the same slashed candidates (so within MAX_SLASHED). A write passes them to Repo as `teams`,
@@ -115,7 +114,11 @@ export function candidates(text: string, full: string): Candidates {
       numbers.add(n);
     if (numbers.size >= MAX_REFS) break;
   }
-  const bare = bareMentions(t);
+  const bare = new Set<string>();
+  for (const [, login] of t.matchAll(MENTION)) {
+    if (login !== undefined) bare.add(login.replace(/[._-]+$/, ""));
+    if (bare.size >= MAX_MENTIONS) break;
+  }
   // A bare `@name` in the owner's repository may be the owner's agent of that name, which wins
   // over a person's: the engine links it as the agent when `owner/name` is a Bot.
   const owner = full.slice(0, full.indexOf("/"));
@@ -125,13 +128,11 @@ export function candidates(text: string, full: string): Candidates {
       slashed.add(`${o}/${name.replace(/[._-]+$/, "")}`.toLowerCase());
     if (slashed.size >= MAX_SLASHED) break;
   }
-  const named = (alone: ReadonlySet<string>): string[] => [
-    ...alone,
+  const logins = [
+    ...bare,
     ...slashed,
-    ...(owner !== "" ? [...alone].map((l) => `${owner}/${l}`) : []),
+    ...(owner !== "" ? [...bare].map((l) => `${owner}/${l}`) : []),
   ];
-  const logins = named(bare);
-  const told = named(bareMentions(t.replace(SLASHED, " ")));
   const shas = [...new Set([...t.matchAll(SHA)].map((m) => m[1] ?? ""))]
     .filter((s) => s !== "")
     .slice(0, MAX_SHAS);
@@ -142,17 +143,7 @@ export function candidates(text: string, full: string): Candidates {
       : [...slashed]
           .filter((l) => l.startsWith(prefix))
           .map((l) => l.slice(prefix.length));
-  return { numbers: [...numbers], logins, told, teams, shas };
-}
-
-/** The `@login`s in prose, without trailing punctuation, at most MAX_MENTIONS. */
-function bareMentions(prose: string): ReadonlySet<string> {
-  const bare = new Set<string>();
-  for (const [, login] of prose.matchAll(MENTION)) {
-    if (login !== undefined) bare.add(login.replace(/[._-]+$/, ""));
-    if (bare.size >= MAX_MENTIONS) break;
-  }
-  return bare;
+  return { numbers: [...numbers], logins, teams, shas };
 }
 
 /**

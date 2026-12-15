@@ -510,13 +510,12 @@ describe("budget", () => {
     expect(allotted.body).toMatchObject({
       allotted: true,
       state: { budget: 5_000_000, allotted: 2_000_000 },
+      child: { state: { budget: 2_000_000 }, resumed: false },
     });
     expect(await stateOf(childId)).toMatchObject({
       budget: 2_000_000,
       spent: 0,
     });
-          ACCOUNTS.person,
-          Date.now(),
     // The child spends half a dollar and retires: its creator gets back the rest, once.
     await spendMicros(childId, 500_000);
     await retires(childId);
@@ -554,8 +553,6 @@ describe("budget", () => {
       amount: 500_000,
     });
     expect(extra.status).toBe(200);
-        ACCOUNTS.person,
-        Date.now(),
     await spendMicros(c1, 1_200_000);
     await retires(c1);
     const creator = {

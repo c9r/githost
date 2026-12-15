@@ -670,3 +670,113 @@ describe("the agents a token made or issued a token for", () => {
     ).toBe(403);
   });
 });
+
+describe("setting an organization's agent's grant", () => {
+  const WIDER = { ...GRANT, scopes: { contents: "write", issues: "write" } };
+  const READS = { ...GRANT, scopes: { contents: "read" } };
+  const set = (id: number, seal: string, grant: unknown, version = 0) =>
+    call(id, seal, "PUT", "/grant", { grant, version });
+
+  it("is its owners' to widen, narrow, take away and give back, on the version they read", async () => {
+    const owner = await signedIn("person");
+    const { id } = await makeAgent(owner, "deployer");
+    const { token: full } = await fullToken();
+    const bearer = await sealFor(ACCOUNTS.person, full);
+    expect(await set(id, owner, WIDER)).toMatchObject({
+      status: 200,
+      body: { version: 1, grant: WIDER },
+    });
+    // Someone read version 0, and loses to the change made since.
+    expect(await set(id, owner, READS)).toMatchObject({
+      status: 409,
+      body: { type: "grant-changed" },
+    });
+    expect((await set(id, owner, READS, 1)).status).toBe(200);
+    expect((await set(id, bearer, null, 2)).status).toBe(200);
+    expect((await set(id, bearer, GRANT, 3)).status).toBe(200);
+    // The same grant again leaves its version, so the agent isn't paused for nothing.
+    expect(await set(id, owner, GRANT, 4)).toMatchObject({
+      status: 200,
+      body: { version: 4 },
+    });
+    expect(await call(id, owner, "GET", "/grant")).toMatchObject({
+      status: 200,
+      body: { version: 4, grant: GRANT },
+    });
+  });
+
+  it("on agents: write, takes both the old grant and the new inside the token", async () => {
+    const owner = await signedIn("person");
+    const { seal } = await makeToken("person");
+    const { id } = await makeAgent(seal, "deployer");
+    expect((await set(id, seal, WIDER)).status).toBe(200);
+    expect((await set(id, seal, READS, 1)).status).toBe(200);
+    for (const beyond of [null, { ...GRANT, repos: [7, 9] }])
+      expect((await set(id, seal, beyond, 2)).status).toBe(422);
+    for (const [name, grant] of [
+      ["roams", null],
+      ["helper", { ...GRANT, scopes: { actions: "write" } }],
+    ] as const) {
+      const other = await makeAgent(owner, name, grant);
+      expect(await set(other.id, seal, READS), name).toMatchObject({
+        status: 403,
+        body: { type: "agent-out-of-reach" },
+      });
+      // It still reads what it can't change.
+      expect((await call(other.id, seal, "GET", "/grant")).status).toBe(200);
+    }
+  });
+
+  it("is recorded under the token that sets it, and only when it changes", async () => {
+    const owner = await signedIn("person");
+    const { id } = await makeAgent(owner, "deployer");
+    const full = await fullToken();
+    const fine = await makeToken("person");
+    const bearer = await sealFor(ACCOUNTS.person, full.token);
+    expect((await set(id, bearer, GRANT)).status).toBe(200);
+    expect((await set(id, bearer, WIDER, 7)).status).toBe(409);
+    expect(await recorded(full.tokenId)).toEqual([]);
+    expect((await set(id, fine.seal, WIDER)).status).toBe(200);
+    expect(await recorded(fine.tokenId)).toEqual([id]);
+    expect((await set(id, bearer, null, 1)).status).toBe(200);
+    expect(await recorded(full.tokenId)).toEqual([id]);
+  });
+
+  it("is refused to the agent, its sessions, connectors, other tokens and anyone who isn't an owner", async () => {
+    const owner = await signedIn("person");
+    const { id, token } = await makeAgent(owner, "deployer");
+    const plain = await makeToken("person", { agentsOrg: null });
+    for (const [who, seal, reads] of [
+      ["the agent", await sealFor(id, token), 200],
+      ["a connector", await principalSeal("person", "session", true), 200],
+      ["another fine-grained token", plain.seal, 403],
+      ["a stranger", await signedIn("stranger"), 403],
+    ] as const) {
+      expect((await set(id, seal, READS)).status, who).toBe(403);
+      expect((await call(id, seal, "GET", "/grant")).status, who).toBe(reads);
+    }
+    // It made the agent, and is a member still, but no owner.
+    await setMembers("org", ["stranger"], ["person", "stranger"]);
+    expect((await set(id, owner, READS)).status).toBe(403);
+  });
+
+  it("narrows a revoked agent before it's restored, and never a retired one", async () => {
+    const owner = await signedIn("person");
+    const { id } = await makeAgent(owner, "deployer");
+    expect((await call(id, owner, "POST", "/revoke")).status).toBe(200);
+    const read = await call(id, owner, "GET", "/grant");
+    const version = field(read.body, "version");
+    if (typeof version !== "number") throw new Error("no version");
+    expect(await set(id, owner, READS, version)).toMatchObject({
+      status: 200,
+      body: { grant: READS },
+    });
+    expect(
+      (await call(id, owner, "POST", "/retire", { reason: null })).status,
+    ).toBeLessThan(300);
+    expect(await set(id, owner, GRANT, version + 1)).toMatchObject({
+      status: 409,
+      body: { type: "retired" },
+    });
+  });
+});

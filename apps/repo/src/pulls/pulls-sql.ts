@@ -19,6 +19,7 @@ import migration0006 from "../../migrations/pulls/0006-verdicts.sql";
 import migration0007 from "../../migrations/pulls/0007-thread-count.sql";
 import migration0008 from "../../migrations/pulls/0008-proposals.sql";
 import migration0009 from "../../migrations/pulls/0009-review-comments-review.sql";
+import migration0010 from "../../migrations/pulls/0010-counts-unknown.sql";
 import * as IssuesReach from "../issues/issues-reach.ts";
 import type * as Issues from "../issues/issues.ts";
 import * as IssuesSql from "../issues/issues-sql.ts";
@@ -41,6 +42,7 @@ const pullsMigrations: readonly Migration[] = [
     name: "review-comments-review",
     sql: migration0009,
   },
+  { aspect: "pulls", version: 10, name: "counts-unknown", sql: migration0010 },
 ];
 
 /** The aspect's versions table (@githost/lib/versions). */
@@ -68,10 +70,10 @@ type PullRow = {
   readonly factsHead: string | null;
   readonly mergeable: string;
   readonly rebaseable: number | null;
-  readonly commits: number;
-  readonly additions: number;
-  readonly deletions: number;
-  readonly changedFiles: number;
+  readonly commits: number | null;
+  readonly additions: number | null;
+  readonly deletions: number | null;
+  readonly changedFiles: number | null;
   readonly waitingOn: string;
   readonly version: number;
   /** A proposal's topic (a refs/for push opened it; head_ref is ''); null for a branch's pull. */
@@ -417,6 +419,14 @@ function updatePull(sql: SqlStorage, update: PullUpdate): void {
     columns.push("base_ref = ?", "base_oid = ?");
     values.push(update.base.ref, update.base.oid);
   }
+  // The size was this head's against this base: unknown again until the engine counts the new one.
+  if (update.headOid !== undefined || update.base !== undefined)
+    columns.push(
+      "commits = NULL",
+      "additions = NULL",
+      "deletions = NULL",
+      "changed_files = NULL",
+    );
   if (update.draft !== undefined) {
     columns.push("draft = ?");
     values.push(update.draft ? 1 : 0);
@@ -1421,6 +1431,16 @@ function selectReviewComment(
     : fromCommentRow(sql, repoId, row);
 }
 
+/** A review comment, live or deleted and still kept: a webhook for its deletion says what it was. */
+function selectKeptReviewComment(
+  sql: SqlStorage,
+  repoId: number,
+  commentId: number,
+): Pulls.ReviewCommentVal | undefined {
+  const row = selectReviewCommentRow(sql, commentId);
+  return row === undefined ? undefined : fromCommentRow(sql, repoId, row);
+}
+
 /** One page of a pull's live review comments, oldest first, after comment `after`. */
 function selectReviewComments(
   sql: SqlStorage,
@@ -2146,6 +2166,7 @@ export {
   insertReviewComment,
   selectReviewCommentRow,
   selectReviewComment,
+  selectKeptReviewComment,
   selectReviewCommentsOf,
   selectRepoReviewComments,
   selectReviewComments,

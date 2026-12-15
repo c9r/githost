@@ -6,6 +6,8 @@ import migration0001 from "../../migrations/tree/0001-initial.sql";
 import migration0002 from "../../migrations/tree/0002-retire.sql";
 import migration0003 from "../../migrations/tree/0003-revoked-by-admin.sql";
 import migration0004 from "../../migrations/tree/0004-rechain.sql";
+import migration0005 from "../../migrations/tree/0005-narrow.sql";
+import migration0006 from "../../migrations/tree/0006-heard.sql";
 
 /** The tree aspect's migrations, spread into the Domain's list. Append only. */
 const treeMigrations: readonly Migration[] = [
@@ -13,11 +15,14 @@ const treeMigrations: readonly Migration[] = [
   { aspect: "tree", version: 2, name: "retire", sql: migration0002 },
   { aspect: "tree", version: 3, name: "revoked-by-admin", sql: migration0003 },
   { aspect: "tree", version: 4, name: "rechain", sql: migration0004 },
+  { aspect: "tree", version: 5, name: "narrow", sql: migration0005 },
+  { aspect: "tree", version: 6, name: "heard", sql: migration0006 },
 ];
 
 const STATE_COLUMNS =
   "listedDirty, markAt, cascadeAt, after, gen, reached, queued, attempt, " +
-  "retirePhase, retireAfter, reposCursor, moved, handed, revokedByAdmin, rechainAfter, rechainGen";
+  "retirePhase, retireAfter, reposCursor, moved, handed, revokedByAdmin, rechainAfter, rechainGen, " +
+  "narrowAfter, narrowGen";
 
 /** Where a retirement's hand-back stands. */
 type RetirePhase = "children" | "repos";
@@ -40,6 +45,8 @@ type StateRow = {
   revokedByAdmin: number;
   rechainAfter: number | null;
   rechainGen: number;
+  narrowAfter: number | null;
+  narrowGen: number;
 };
 
 /** What a revocation still owes, here. */
@@ -67,6 +74,9 @@ interface TreeState {
   /** Children past this are still to hear this agent's new chain; null when none are. */
   readonly rechainAfter: number | null;
   readonly rechainGen: number;
+  /** Children past this are still to hear this agent's narrower grant; null when none are. */
+  readonly narrowAfter: number | null;
+  readonly narrowGen: number;
 }
 
 function fromRow(row: StateRow): TreeState {
@@ -87,6 +97,8 @@ function fromRow(row: StateRow): TreeState {
     revokedByAdmin: row.revokedByAdmin === 1,
     rechainAfter: row.rechainAfter,
     rechainGen: row.rechainGen,
+    narrowAfter: row.narrowAfter,
+    narrowGen: row.narrowGen,
   };
 }
 
@@ -156,6 +168,55 @@ function advanceRechain(sql: SqlStorage, gen: number, after: number): void {
       "UPDATE TreeState SET rechainAfter = ? WHERE id = 1 AND rechainGen = ? RETURNING id",
       more ? after : null,
       gen,
+    )
+    .toArray();
+}
+
+/**
+ * This agent's grant narrowed, or the child just after `after` was checked against an older one: the
+ * children past `after` hear it, and any a page was still to tell.
+ */
+function startNarrow(sql: SqlStorage, after: number): void {
+  sql
+    .exec(
+      "UPDATE TreeState SET narrowAfter = min(coalesce(narrowAfter, ?1), ?1), narrowGen = narrowGen + 1 " +
+        "WHERE id = 1 RETURNING id",
+      after,
+    )
+    .toArray();
+}
+
+/** A page of children told the grant of generation `gen`, as advanceRechain. */
+function advanceNarrow(sql: SqlStorage, gen: number, after: number): void {
+  const more =
+    sql
+      .exec("SELECT childId FROM TreeChild WHERE childId > ? LIMIT 1", after)
+      .toArray().length > 0;
+  sql
+    .exec(
+      "UPDATE TreeState SET narrowAfter = ? WHERE id = 1 AND narrowGen = ? RETURNING id",
+      more ? after : null,
+      gen,
+    )
+    .toArray();
+}
+
+/** The newest version of `creatorId`'s grant this agent has heard; undefined: none of that creator's. */
+function selectHeard(sql: SqlStorage, creatorId: number): number | undefined {
+  return sql
+    .exec<{ heardVersion: number }>(
+      "SELECT heardVersion FROM TreeState WHERE id = 1 AND heardFrom = ?",
+      creatorId,
+    )
+    .toArray()[0]?.heardVersion;
+}
+
+function setHeard(sql: SqlStorage, creatorId: number, version: number): void {
+  sql
+    .exec(
+      "UPDATE TreeState SET heardFrom = ?, heardVersion = ? WHERE id = 1 RETURNING id",
+      creatorId,
+      version,
     )
     .toArray();
 }
@@ -350,9 +411,13 @@ export {
   pageChildren,
   rewindCascade,
   rewindRetire,
+  selectHeard,
   selectState,
+  setHeard,
   setQueued,
   setRevokedByAdmin,
+  advanceNarrow,
+  startNarrow,
   startRechain,
   startCascade,
   startRetire,

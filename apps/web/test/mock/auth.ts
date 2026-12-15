@@ -299,6 +299,19 @@ async function tokenRoutes(
       { status: 201, headers: { "content-type": "application/json" } },
     );
   }
+  // The agents "enroll" made: scout (the org's), and old-bot, revoked since. The others', none.
+  if (method === "GET" && /^\/tokens\/[^/]+\/agents$/.test(path))
+    return json(
+      JSON.stringify({
+        agents: path.startsWith("/tokens/t3/")
+          ? [2, 3].map((n) => ({
+              agentId: 2 ** 40 + n,
+              at: Date.UTC(2026, 11, 2),
+            }))
+          : [],
+        next: null,
+      }),
+    );
   if (method === "DELETE" && path.startsWith("/tokens/"))
     return new Response(null, { status: 204 });
   return undefined;

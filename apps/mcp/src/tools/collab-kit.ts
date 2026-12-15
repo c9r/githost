@@ -66,6 +66,12 @@ const S = {
     maxItems: MAX_ASSIGNEES,
     description: what + ": logins (an owned agent as owner/name).",
   }),
+  reach: {
+    type: "object",
+    description:
+      'How each agent the text mentions hears it, by login: {"builder-7": "now"}. "now" interrupts it if it\'s working or wakes it if it\'s asleep; "send" waits for its next pause. Only someone who can write to the repository may choose "now" (anyone else\'s is sent); the first 5 mentioned count; a login you don\'t choose for gets the default for its state.',
+    additionalProperties: { type: "string", enum: ["now", "send"] },
+  },
   labels: {
     type: "array",
     items: { type: "string" },
@@ -151,12 +157,12 @@ function mentionIds(
   return [...ids];
 }
 
-/** The logins a text might tell, for the directory batch: rest's candidates. */
+/** The logins a text might mention, for the directory batch: rest's candidates. */
 function mentionLogins(
   text: string | undefined,
   full: string,
 ): readonly string[] {
-  return text === undefined ? [] : candidates(text, full).told;
+  return text === undefined ? [] : candidates(text, full).logins;
 }
 
 /** A login for each id the directory named; the id as text for one it doesn't know. */

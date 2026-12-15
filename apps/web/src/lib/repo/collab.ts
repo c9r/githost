@@ -54,7 +54,8 @@ import {
 } from "../collab";
 import type { Account, Named } from "../board-order";
 import type { CheckRun, CommitStatus, Decision, DiffFile } from "../api";
-import { pullPath, sessionPath } from "../format";
+import { pullPath, repoPath, runPath, sessionPath } from "../format";
+import { webUrl } from "../web-url.ts";
 import type { Commented, TimelineEntry, TimelineWindow } from "../timeline";
 import type { Subject } from "../conversations-model";
 import type { Services } from "../services/request";
@@ -133,7 +134,9 @@ export async function peopleAndNames(
     ...accountChunks.map((c) => accountsByIdsQuery(c)),
     ...agentChunks.map((c) => agentsByIdsQuery(c)),
     ...nameChunks.map((c) => accountsByLoginsQuery(c)),
-    ...nameChunks.map((c) => agentsByLoginsQuery(c.map((n) => `${owner}/${n}`))),
+    ...nameChunks.map((c) =>
+      agentsByLoginsQuery(c.map((n) => `${owner}/${n}`)),
+    ),
   ]);
   const rows = all.slice(0, accountChunks.length + agentChunks.length);
   // The people first, then the owner's agents over them.
@@ -268,10 +271,11 @@ function mergeableStateOf(p: Pulls.Stored): Pull["mergeable_state"] {
 /**
  * A listed pull's checks as its row draws them: rolled up, and the failing ones, required first;
  * null for a pull read alone (its page reads its head's checks itself) or a caller without
- * checks:read.
+ * checks:read. Each failing one links its run, its check run in `repo`, or the URL its status gave.
  */
 function listedChecksOf(
   p: Pulls.Stored | Pulls.Listed,
+  repo: string | null,
 ): NonNullable<Pull["checks"]> | null {
   if (!("checks" in p) || p.checks === null || p.checks.state === null)
     return null;
@@ -286,7 +290,12 @@ function listedChecksOf(
     failing: failing.map((f) => ({
       name: f.context,
       required: f.required,
-      url: null,
+      url:
+        repo !== null && f.runId !== null
+          ? runPath(repo, f.runId)
+          : repo !== null && f.checkId !== null
+            ? `${repoPath(repo)}/runs/${String(f.checkId)}`
+            : webUrl(f.url),
     })),
   };
 }
@@ -351,8 +360,12 @@ function groupCheckOf(c: Merge.RequiredCheck): GroupCheck {
   };
 }
 
-/** A pull as the pages draw it (lib/collab.ts Pull). */
-export function pullOf(p: Pulls.Stored | Pulls.Listed, who: People): Pull {
+/** A pull as the pages draw it (lib/collab.ts Pull). `repo`: its repository, for a list's links. */
+export function pullOf(
+  p: Pulls.Stored | Pulls.Listed,
+  who: People,
+  repo: string | null = null,
+): Pull {
   const i = p.issue;
   return {
     number: p.number,
@@ -370,7 +383,7 @@ export function pullOf(p: Pulls.Stored | Pulls.Listed, who: People): Pull {
     merged: p.merged !== null,
     mergeable: p.mergeable === "unknown" ? null : p.mergeable === "clean",
     mergeable_state: mergeableStateOf(p),
-    checks: listedChecksOf(p),
+    checks: listedChecksOf(p, repo),
     merged_at: p.merged === null ? null : iso(p.merged.at),
     merged_by: p.merged === null ? null : who(p.merged.by.accountId),
     merge_commit_sha: p.merged?.oid ?? null,

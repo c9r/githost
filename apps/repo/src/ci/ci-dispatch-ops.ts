@@ -14,6 +14,7 @@ import type * as Events from "../events/events.ts";
 import * as IssuesSql from "../issues/issues-sql.ts";
 import * as PullsSql from "../pulls/pulls-sql.ts";
 import * as Pulls from "../pulls/pulls.ts";
+import * as RefsSql from "../refs/refs-sql.ts";
 import type * as Repo from "../repo/repo.ts";
 import type * as Ci from "./ci.ts";
 import type * as Dispatch from "./ci-dispatch.ts";
@@ -251,7 +252,8 @@ function dispatchFor(event: Events.Def): Dispatch.Body | undefined {
   const after = typeof p.new === "string" ? p.new : "";
   // Branches and tags only (not refs/pull, refs/for, the merge queue's own refs); deletions run nothing.
   if (!/^refs\/(heads|tags)\//.test(ref)) return undefined;
-  if (ref.startsWith("refs/heads/gh-readonly-queue/")) return undefined;
+  // The queue's own refs start theirs where the group is built (groupBuilt), not by an event.
+  if (CiDispatchSql.isGroupRef(ref)) return undefined;
   if (!OID.test(after) || after === ZERO_OID) return undefined;
   // Past the push's first MAX_PUSH_WORKFLOWS refs (git-receive.ts pushFanout): an event, no run.
   if (p.workflowsSkipped === true) return undefined;
@@ -289,6 +291,84 @@ function recordDispatch(
     now,
   );
   if (made) armDispatch(context.sql, now);
+}
+
+/** A merge queue group: what its CI runs on. */
+interface Group {
+  /** Its ref, refs/heads/gh-readonly-queue/…. */
+  readonly ref: string;
+  readonly head: Repo.Oid;
+  /** The full ref it lands on, and the commit it was built on (the tip, or the group ahead). */
+  readonly baseRef: string;
+  readonly baseSha: Repo.Oid;
+}
+
+/**
+ * The merge queue built `group` (MergeQueueOps.built, in its transaction): its CI starts, as GitHub's
+ * does, as its enqueuer. `push` for workflows that run on every branch, and `merge_group`
+ * (checks_requested) for those that ask for it. Made here and not from a refs.pushed event: the
+ * queue's refs have none, so the feed and the `push` webhook never show them.
+ */
+function groupBuilt(
+  sql: Repo.Context["sql"],
+  group: Group,
+  by: Acts.Val,
+  now: number,
+): void {
+  const at = { sha: group.head, ref: group.ref };
+  const bodies: readonly Dispatch.Body[] = [
+    { event: "push", ...at },
+    {
+      event: "merge_group",
+      ...at,
+      mergeGroup: { baseRef: group.baseRef, baseSha: group.baseSha },
+    },
+  ];
+  for (const body of bodies)
+    CiDispatchSql.insert(
+      sql,
+      {
+        dispatchId: crypto.randomUUID(),
+        eventId: null,
+        body,
+        actorId: by.accountId,
+        actorOwnerId: by.ownerId,
+      },
+      now,
+      now,
+    );
+  armDispatch(sql, now);
+}
+
+/** Why a group's CI ended early. */
+const GROUP_GONE =
+  "its merge queue group is gone: rebuilt, removed from the queue, or landed";
+
+/**
+ * The group at `ref` is gone (rebuilt, removed or landed), in the transaction that drops its ref:
+ * what it started ends cancelled. A dispatch with nothing registered ends here; a registered run is
+ * asked to cancel, which its runner hears at its next report. SQL only, over the group's dispatches.
+ */
+function groupGone(sql: Repo.Context["sql"], ref: string, now: number): void {
+  for (const d of CiDispatchSql.selectGroup(sql, ref)) {
+    for (const runId of CiPlaceholderSql.takeAll(sql, d))
+      CiPlaceholderSql.cancelRun(sql, runId, now);
+    if (CiDispatchSql.cancelUnstarted(sql, d, GROUP_GONE)) continue;
+    for (const runId of CiDispatchSql.selectOpenRuns(sql, d))
+      CiRunsSql.requestCancel(sql, runId, now);
+  }
+}
+
+/**
+ * Whether dispatch `d` is for a merge group whose ref no longer holds the commit it runs. Not a
+ * re-run: someone asked for that one, whatever became of the group.
+ */
+function groupIsGone(sql: Repo.Context["sql"], d: Dispatch.Val): boolean {
+  return (
+    d.body.rerun === undefined &&
+    CiDispatchSql.isGroupRef(d.body.ref) &&
+    RefsSql.select(sql, d.body.ref)?.oid !== d.body.sha
+  );
 }
 
 /** Queue ci/dispatch for `due` unless one is queued for no later. */
@@ -379,6 +459,8 @@ async function sendDue(context: Repo.Context, now: number): Promise<void> {
       }
       // Its runs show as queued from now, whether or not a runner takes it yet.
       if (!CiPlaceholderSql.isPlaced(sql, d)) await placehold(context, d, now);
+      // Cancelled while its workflows were read (a merge group that went): no runner starts.
+      if (CiDispatchSql.select(sql, d)?.state !== "pending") continue;
       // Handed over before the call: the runner reads the dispatch (its workflows, its commit) as
       // soon as it has answered, before its answer is back here. Not taken, it's pending again.
       CiDispatchSql.markSent(sql, d, Date.now());
@@ -508,36 +590,39 @@ function failRun(
     0,
     MAX_JOBS,
   );
-  if (jobs.length === 0)
-    jobs.push(
-      CiSql.insertCheck(
-        sql,
-        repoId,
-        {
-          kind: "job",
-          headOid: run.headOid,
-          headBranch: run.headBranch,
-          name: failure.title,
-          creator: run.actor,
-          status: "queued",
-          conclusion: null,
-          detailsUrl: null,
-          externalId: null,
-          startedAt: null,
-          completedAt: null,
-          output: null,
-          job: {
-            runId,
-            suiteId: run.suiteId,
-            attempt: run.attempt,
-            key: WORKFLOW_JOB,
-            needs: [],
-            perms: null,
-          },
+  // No jobs: nothing registered it, so nothing has said it was asked for either.
+  if (jobs.length === 0) {
+    const job = CiSql.insertCheck(
+      sql,
+      repoId,
+      {
+        kind: "job",
+        headOid: run.headOid,
+        headBranch: run.headBranch,
+        name: failure.title,
+        creator: run.actor,
+        status: "queued",
+        conclusion: null,
+        detailsUrl: null,
+        externalId: null,
+        startedAt: null,
+        completedAt: null,
+        output: null,
+        job: {
+          runId,
+          suiteId: run.suiteId,
+          attempt: run.attempt,
+          key: WORKFLOW_JOB,
+          needs: [],
+          perms: null,
         },
-        now,
-      ),
+      },
+      now,
     );
+    CiJobsOps.recordRequested(context, run, now);
+    CiJobsOps.recordQueued(context, run, job, now);
+    jobs.push(job);
+  }
   for (const job of jobs) {
     if (job.status === "completed") continue;
     CiJobsOps.writeJob(
@@ -715,6 +800,8 @@ function fail(
       if (open) failRun(context, known, failure, now);
       return { failed: open ? 1 : 0 };
     }
+    // Refused because its merge group went (registerRun): cancelled already, not a failure.
+    if (groupIsGone(sql, d)) return { failed: 0 };
     const name = CiPlaceholderSql.knownName(sql, path);
     const runId =
       CiPlaceholderSql.take(sql, ref, path) ??
@@ -955,6 +1042,13 @@ function registerInTransaction(
       type: "not-found",
       message: "no dispatch " + ref.dispatchId + " in flight",
     });
+  // Another of its workflows registered before the group went, so the dispatch is still sent.
+  if (groupIsGone(sql, d))
+    throw new HttpError({
+      status: 404,
+      type: "not-found",
+      message: "dispatch " + ref.dispatchId + ": " + GROUP_GONE,
+    });
   const known = CiDispatchSql.selectRegistration(sql, ref, reg.workflowPath);
   if (known !== undefined) {
     const run = CiRunsSql.selectRun(sql, repoId, known);
@@ -1020,6 +1114,7 @@ function registerInTransaction(
   if (hold && d.body.pr !== undefined)
     return holdRun(access, ref, reg.workflowPath, run, d.body.pr, now);
   const fork = d.body.pr?.fork === true;
+  CiJobsOps.recordRequested(context, run, now);
   const jobs = reg.jobs.map((j) => {
     const job = CiSql.insertCheck(
       sql,
@@ -1048,6 +1143,7 @@ function registerInTransaction(
       },
       now,
     );
+    CiJobsOps.recordQueued(context, run, job, now);
     return { key: j.key, jobId: job.checkId };
   });
   CiDispatchSql.insertRegistration(
@@ -1111,6 +1207,14 @@ function registerRerun(
   const attempt = run.attempt + 1;
   const fork = CiDispatchSql.select(sql, ref)?.body.pr?.fork === true;
   CiRunsSql.startAttempt(sql, run.runId, attempt, actor, now);
+  const next: Ci.RunVal = {
+    ...run,
+    attempt,
+    triggeringActor: actor,
+    status: "queued",
+    conclusion: null,
+  };
+  CiJobsOps.recordRequested(context, next, now);
   const jobs = reg.jobs.map((j) => {
     const last = selected.has(j.key) ? undefined : before.get(j.key);
     const job = CiSql.insertCheck(
@@ -1143,6 +1247,7 @@ function registerRerun(
       },
       now,
     );
+    if (selected.has(j.key)) CiJobsOps.recordQueued(context, next, job, now);
     return { key: j.key, jobId: job.checkId };
   });
   CiDispatchSql.insertRegistration(
@@ -1239,6 +1344,11 @@ function holdRun(
     now,
   );
   CiDispatchSql.insertRegistration(sql, ref, workflowPath, run.runId, 1, now);
+  CiJobsOps.recordRequested(
+    context,
+    { ...run, status: "completed", conclusion: "action_required" },
+    now,
+  );
   DecisionsOps.askRunApproval(
     access,
     { id: run.runId, title: run.title ?? workflowPath },
@@ -1272,6 +1382,8 @@ function messageOf(error: unknown): string {
 }
 
 export {
+  groupBuilt,
+  groupGone,
   APPROVAL_JOB,
   awaitsApproval,
   forkAuthorOf,
