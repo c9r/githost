@@ -5,6 +5,7 @@
   "exports": {
     "./routes": "./src/routes.ts",
     "./account": "./src/account/account.ts",
+    "./names": "./src/account/names.ts",
     "./credential": "./src/credential/credential.ts",
     "./connector": "./src/connector/connector.ts",
     "./ratelimit": "./src/ratelimit/ratelimit.ts",
