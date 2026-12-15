@@ -223,6 +223,15 @@ const CI_ROUTES: readonly Route[] = [
   {
     aspect: "ci",
     method: "POST",
+    path: "/ci/dispatches/:id/settled",
+    accepts: runner,
+    subrequests: 0,
+    summary:
+      "The runner read the dispatch's workflows (that dispatch's claims only): {workflows: [path…]}, those it starts. The dispatch's queued placeholders for any other workflow go (a `paths:` filter the Repo couldn't judge). 200 {dropped}.",
+  },
+  {
+    aspect: "ci",
+    method: "POST",
     path: "/ci/dispatches/:id/runs/:runId(\\d+)/concurrency",
     accepts: runner,
     subrequests: 0,
@@ -399,6 +408,15 @@ const CI_ROUTES: readonly Route[] = [
     subrequests: 1,
     summary:
       "One check suite (checks:read through allows()): its status, conclusion and check count from its checks, GitHub's precedence. 404 none.",
+  },
+  {
+    aspect: "ci",
+    method: "GET",
+    path: "/ci/suites/:id(\\d+)/checks",
+    accepts: read,
+    subrequests: 1,
+    summary:
+      "A check suite's check runs, oldest first, by cursor (checks:read through allows()): the newest per name at the commit (filter=latest, the default) or every one (filter=all), with their count. 404 no such suite.",
   },
   {
     aspect: "ci",

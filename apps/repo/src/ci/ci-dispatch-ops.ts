@@ -4,6 +4,7 @@
 // minutes is refused before a runner starts. A dispatch no runner takes is tried again with backoff,
 // and fails at DISPATCH_HORIZON_MS. The runner reads the workflow files at the commit and decides
 // which run: Repo never reads trees here.
+import type { SqlStorage } from "@cloudflare/workers-types";
 import { capPerms } from "@githost/lib/claims";
 import * as Queue from "@githost/lib/queue";
 import { HttpError } from "@githost/lib/http-error";
@@ -20,8 +21,11 @@ import type * as Dispatch from "./ci-dispatch.ts";
 import * as CiConcurrencyOps from "./ci-concurrency-ops.ts";
 import * as CiSecretsOps from "./ci-secrets-ops.ts";
 import * as CiDispatchSql from "./ci-dispatch-sql.ts";
+import * as CiJobsOps from "./ci-jobs-ops.ts";
+import * as CiPlaceholderSql from "./ci-placeholder-sql.ts";
 import * as CiRunsSql from "./ci-runs-sql.ts";
 import * as CiSql from "./ci-sql.ts";
+import * as CiTriggers from "./ci-triggers.ts";
 
 /** Dispatches sent per step: each is a Tenant admission and a Runner call (2), with one logins read. */
 const DISPATCH_BATCH = 4;
@@ -36,6 +40,11 @@ const MAX_IN_FLIGHT = 20;
 /** How recent a sent, unregistered dispatch must be to count as in flight (the runner registers its
  * runs as soon as it reads the workflows; one that never does stops holding room). */
 const UNREGISTERED_MS = 10 * 60_000;
+/** The most silent dispatches a step judges; a full batch arms the next step at once. */
+const SWEEP_BATCH = 8;
+/** What a lost dispatch, and each job its runner left unfinished, says happened. */
+const LOST =
+  "The runner stopped answering: nothing was heard from it for 15 minutes, so its unfinished work ended failed. Re-run it once a runner is up.";
 /** While the repository is at MAX_IN_FLIGHT, how long before the next step looks again. */
 const IN_FLIGHT_WAIT_MS = 30_000;
 const ZERO_OID = "0".repeat(40);
@@ -290,10 +299,12 @@ function armDispatch(sql: Repo.Context["sql"], due: number): void {
 
 /**
  * One ci/dispatch step: send what's due, at most DISPATCH_BATCH, and arm the next. Subrequests: one
- * directory read for the logins, then per dispatch the Tenant's admission and the Runner's call.
+ * directory read for the logins, then per dispatch the Tenant's admission, on its first admitted
+ * try one engine read of its workflow files (its placeholders), and the Runner's call.
  */
 async function sendDue(context: Repo.Context, now: number): Promise<void> {
   const { sql, ports } = context;
+  const swept = sweep(context, now);
   const { due, room } = context.storage.transactionSync(() => {
     CiDispatchSql.disarm(sql);
     const room =
@@ -309,7 +320,7 @@ async function sendDue(context: Repo.Context, now: number): Promise<void> {
   });
   const live: Dispatch.Val[] = [];
   for (const d of due) {
-    if (d.createdAt <= now - DISPATCH_HORIZON_MS)
+    if (d.createdAt <= now - DISPATCH_HORIZON_MS) {
       CiDispatchSql.markEnded(
         sql,
         d,
@@ -317,7 +328,8 @@ async function sendDue(context: Repo.Context, now: number): Promise<void> {
         "No runner took this run in 6 hours" +
           (d.error !== null ? " (last: " + d.error + ")" : ""),
       );
-    else if (d.actorId === null)
+      endPlaceholders(sql, d, now);
+    } else if (d.actorId === null)
       CiDispatchSql.markEnded(sql, d, "failed", "No one to run it as");
     else live.push(d);
   }
@@ -357,19 +369,42 @@ async function sendDue(context: Repo.Context, now: number): Promise<void> {
         retry(sql, d, now, "admission: " + messageOf(error));
         continue;
       }
-      const sent = await ports.runner.dispatch(
-        {
-          dispatchId: d.dispatchId,
-          repo: owner + "/" + repo.name,
-          actor,
-          ...d.body,
-          // The variables as they stand when it's sent, as GitHub's `vars` (never stored with it).
-          vars: CiSecretsOps.varsOf(context),
-        },
-        repo.repoId,
-      );
-      if (sent.kind === "taken") CiDispatchSql.markSent(sql, d, Date.now());
-      else retry(sql, d, now, sent.error);
+      // Its runs show as queued from now, whether or not a runner takes it yet.
+      if (!CiPlaceholderSql.isPlaced(sql, d)) await placehold(context, d, now);
+      // Handed over before the call: the runner reads the dispatch (its workflows, its commit) as
+      // soon as it has answered, before its answer is back here. Not taken, it's pending again.
+      CiDispatchSql.markSent(sql, d, Date.now());
+      let sent: Dispatch.Sent;
+      try {
+        sent = await ports.runner.dispatch(
+          {
+            dispatchId: d.dispatchId,
+            repo: owner + "/" + repo.name,
+            actor,
+            ...d.body,
+            // The variables as they stand when it's sent, as GitHub's `vars` (never stored with it).
+            vars: CiSecretsOps.varsOf(context),
+          },
+          repo.repoId,
+        );
+      } catch (error) {
+        sent = { kind: "retry", error: "runner: " + messageOf(error) };
+      }
+      // A runner that registered runs while its answer was on the way took it, whatever it said.
+      if (sent.kind === "taken" || !CiDispatchSql.unsend(sql, d)) continue;
+      if (sent.kind === "refused") {
+        CiDispatchSql.markEnded(
+          sql,
+          d,
+          "refused",
+          "The runner refused this " +
+            d.body.event +
+            " run, so it will not start: " +
+            sent.error +
+            ". Nothing retries it; re-run it once the runner is fixed.",
+        );
+        endPlaceholders(sql, d, now);
+      } else retry(sql, d, now, sent.error);
     }
   }
   context.storage.transactionSync(() => {
@@ -380,7 +415,222 @@ async function sendDue(context: Repo.Context, now: number): Promise<void> {
         sql,
         Math.max(next, room > due.length ? now : now + IN_FLIGHT_WAIT_MS),
       );
+    // And when the longest silent runner will have been silent too long (at once past a full batch).
+    const seen = CiDispatchSql.selectFirstSeen(sql);
+    if (seen !== null)
+      armDispatch(
+        sql,
+        swept ? now : Math.max(now, seen + CiDispatchSql.DISPATCH_GRACE_MS),
+      );
   });
+}
+
+/**
+ * The sent dispatches whose runner has said nothing for DISPATCH_GRACE_MS (ci/0019), a batch a step,
+ * in one transaction. A running job reports every 30 s and a waiting one asks as often, so silence
+ * that long is a runner that died: what its dispatch left unfinished ends failed (its queued runs,
+ * its runs' unfinished jobs, each saying why) and the dispatch is failed, rather than leaving runs
+ * queued for good; its claims end as any finished dispatch's, DISPATCH_GRACE_MS on. One whose work all finished is simply no longer watched. SQL only. Whether it
+ * judged a full batch.
+ */
+function sweep(context: Repo.Context, now: number): boolean {
+  const { sql } = context;
+  const access: Repo.ContextAccess = {
+    context,
+    claims: undefined,
+    iss: undefined,
+  };
+  return context.storage.transactionSync(() => {
+    const silent = CiDispatchSql.selectSilent(
+      sql,
+      now - CiDispatchSql.DISPATCH_GRACE_MS,
+      SWEEP_BATCH,
+    );
+    for (const d of silent) {
+      const placeheld = CiPlaceholderSql.takeAll(sql, d);
+      const open = CiDispatchSql.selectOpenRuns(sql, d);
+      for (const runId of placeheld) CiPlaceholderSql.failRun(sql, runId, now);
+      for (const runId of open) loseRun(access, runId, now);
+      if (placeheld.length > 0 || open.length > 0)
+        CiDispatchSql.markLost(sql, d, LOST);
+      CiDispatchSql.unwatch(sql, d);
+    }
+    return silent.length === SWEEP_BATCH;
+  });
+}
+
+/** A lost runner's run: each of its attempt's unfinished jobs ends failed, with LOST on it. */
+function loseRun(access: Repo.ContextAccess, runId: number, now: number): void {
+  const { sql } = access.context;
+  const repoId = access.context.entity.repoId;
+  const run = CiRunsSql.selectRun(sql, repoId, runId);
+  if (run === undefined) return;
+  const jobs = CiRunsSql.selectJobs(
+    sql,
+    repoId,
+    runId,
+    run.attempt,
+    0,
+    MAX_JOBS,
+  );
+  for (const job of jobs) {
+    if (job.status === "completed") continue;
+    CiJobsOps.writeJob(
+      access,
+      job,
+      CiRunsSql.selectRun(sql, repoId, runId) ?? run,
+      {
+        status: "completed",
+        conclusion: "failure",
+        completedAt: now,
+        annotations: [
+          {
+            path: ".github",
+            startLine: 1,
+            endLine: 1,
+            level: "failure",
+            title: "The runner stopped answering",
+            message: LOST,
+          },
+        ],
+      },
+      now,
+    );
+  }
+}
+
+/** The event a dispatch's workflows are judged against, as the runner judges them. */
+function triggerEventOf(body: Dispatch.Body): CiTriggers.TriggerEvent {
+  if (body.event === "pull_request" || body.event === "pull_request_target")
+    return {
+      name: body.event,
+      ref: body.pr?.baseRef ?? "",
+      action: body.pr?.action,
+    };
+  if (body.event === "merge_group")
+    return { name: body.event, ref: body.mergeGroup?.baseRef ?? "" };
+  return { name: body.event, ref: body.ref };
+}
+
+/**
+ * A dispatch's placeholders (ci/0018-placeholders): a queued run for each workflow it will start,
+ * as GitHub's runs are queued the moment a push lands. A workflow_dispatch names its one workflow;
+ * a re-run has its run already; any other event reads the commit's workflow files (one engine
+ * call) and keeps those whose `on:` it passes (CiTriggers). Made once: when the engine can't read
+ * them, the next try reads again.
+ */
+async function placehold(
+  context: Repo.Context,
+  d: Dispatch.Val,
+  now: number,
+): Promise<void> {
+  const { sql } = context;
+  let found: { readonly path: string; readonly name: string | null }[];
+  if (d.body.rerun !== undefined) found = [];
+  else if (d.body.event === "workflow_dispatch")
+    found =
+      d.body.workflow === undefined
+        ? []
+        : [
+            {
+              path: d.body.workflow,
+              name: CiPlaceholderSql.knownName(sql, d.body.workflow),
+            },
+          ];
+  else {
+    let files: Dispatch.Workflows;
+    try {
+      const answer = await context.ports.engine.code<Dispatch.Workflows>(
+        await codeGrant(context, null),
+        "workflows",
+        { commit: d.body.sha },
+      );
+      if (!answer.ok) return;
+      files = answer.value;
+    } catch {
+      return;
+    }
+    // Past the engine's caps the runner starts none, and says so: nothing to hold a place for.
+    const e = triggerEventOf(d.body);
+    found = files.truncated
+      ? []
+      : files.files.flatMap((f) => {
+          const t = CiTriggers.triggerOf(f.content, e);
+          return t.starts ? [{ path: f.path, name: t.name }] : [];
+        });
+  }
+  context.storage.transactionSync(() => {
+    const now2 = Math.max(now, Date.now());
+    if (d.actorId !== null && CiDispatchSql.select(sql, d)?.state === "pending")
+      for (const f of found) {
+        const workflow = CiRunsSql.registerWorkflow(
+          sql,
+          context.entity.repoId,
+          { path: f.path, name: f.name ?? f.path },
+          now2,
+        );
+        const actor: Repo.Actor = {
+          accountId: d.actorId,
+          ownerId: d.actorOwnerId,
+        };
+        const run = CiRunsSql.insertRun(
+          sql,
+          context.entity.repoId,
+          {
+            workflowId: workflow.workflowId,
+            title: d.body.pr?.title ?? d.body.headTitle ?? null,
+            event: d.body.event,
+            headOid: d.body.sha,
+            headBranch: headBranchOf(d.body),
+            actor,
+            triggeringActor: actor,
+            status: "queued",
+            pulls: d.body.pr === undefined ? [] : [d.body.pr.number],
+          },
+          now2,
+        );
+        CiPlaceholderSql.insert(sql, d, f.path, run.runId);
+      }
+    CiPlaceholderSql.markPlaced(sql, d);
+  });
+}
+
+/** A dispatch that ended before a runner took it: its placeholders end failed. */
+function endPlaceholders(sql: SqlStorage, d: Dispatch.Ref, now: number): void {
+  for (const runId of CiPlaceholderSql.takeAll(sql, d))
+    CiPlaceholderSql.failRun(sql, runId, now);
+}
+
+/**
+ * POST /ci/dispatches/:id/settled: the runner read the dispatch's workflows and starts `keep` (each
+ * registers, or has); the placeholders of the rest go, as runs GitHub would never have shown.
+ */
+function settle(
+  context: Repo.Context,
+  ref: Dispatch.Ref,
+  keep: readonly string[],
+): { readonly dropped: number } {
+  const { sql } = context;
+  return context.storage.transactionSync(() => {
+    const gone = CiPlaceholderSql.takeOthers(sql, ref, keep);
+    for (const runId of gone) CiPlaceholderSql.dropRun(sql, runId);
+    return { dropped: gone.length };
+  });
+}
+
+/** POST /ci/dispatches/:id/settled's body: `{workflows: [path…]}`, the workflows the runner starts. */
+function parseSettled(body: unknown): readonly string[] {
+  const v: unknown =
+    typeof body === "object" && body !== null
+      ? Reflect.get(body, "workflows")
+      : undefined;
+  if (
+    !Array.isArray(v) ||
+    v.length > 1000 ||
+    !v.every((p) => typeof p === "string" && p.length <= MAX_PATH)
+  )
+    return contract("workflows must be a list of workflow paths");
+  return v as string[];
 }
 
 /**
@@ -589,22 +839,32 @@ function registerInTransaction(
     { path: reg.workflowPath, name: reg.workflowName },
     now,
   );
-  const run = CiRunsSql.insertRun(
-    sql,
-    repoId,
-    {
-      workflowId: workflow.workflowId,
-      title: d.body.pr?.title ?? reg.title ?? null,
-      event: d.body.event,
-      headOid: d.body.sha,
-      headBranch,
-      actor,
-      triggeringActor: actor,
-      status: "queued",
-      pulls: d.body.pr === undefined ? [] : [d.body.pr.number],
-    },
-    now,
-  );
+  // Its placeholder, when it has one (queued since the dispatch was admitted), becomes the run.
+  const placeheld = CiPlaceholderSql.take(sql, ref, reg.workflowPath);
+  if (placeheld !== undefined && reg.title !== undefined)
+    CiPlaceholderSql.titleIfNone(sql, placeheld, reg.title);
+  const adopted =
+    placeheld === undefined
+      ? undefined
+      : CiRunsSql.selectRun(sql, repoId, placeheld);
+  const run =
+    adopted ??
+    CiRunsSql.insertRun(
+      sql,
+      repoId,
+      {
+        workflowId: workflow.workflowId,
+        title: d.body.pr?.title ?? reg.title ?? null,
+        event: d.body.event,
+        headOid: d.body.sha,
+        headBranch,
+        actor,
+        triggeringActor: actor,
+        status: "queued",
+        pulls: d.body.pr === undefined ? [] : [d.body.pr.number],
+      },
+      now,
+    );
   if (hold && d.body.pr !== undefined)
     return holdRun(access, ref, reg.workflowPath, run, d.body.pr, now);
   const fork = d.body.pr?.fork === true;
@@ -872,6 +1132,8 @@ export {
   sendDue,
   dispatchWorkflows as workflows,
   parseRegister,
+  parseSettled,
   registerRun,
+  settle,
   MAX_JOBS,
 };

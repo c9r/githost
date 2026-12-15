@@ -362,6 +362,11 @@ interface CiRunsPage extends Repo.Page<RunVal> {
   readonly total: number | null;
 }
 
+/** A page of a check suite's check runs, and how many the filter holds. */
+interface CiSuiteChecks extends Repo.Page<CheckVal> {
+  readonly total: number;
+}
+
 /** A page of a run's jobs at one attempt, and how many it has (at most 256). */
 interface CiJobsPage extends Repo.Page<CheckVal> {
   readonly total: number;
@@ -376,6 +381,8 @@ interface CiJobReport {
   readonly completedAt?: Repo.Millis | undefined;
   /** The job's steps so far, whole: each report replaces the last. */
   readonly steps?: readonly CiStep[] | undefined;
+  /** Annotations its workflow commands made since the last report, at most 50 a report. */
+  readonly annotations?: readonly AnnotationWrite[] | undefined;
 }
 
 /** What the runner hears back: stop, or carry on with the job's own claims while it runs. */
@@ -562,6 +569,7 @@ export type {
   CiCheckCount as CheckCount,
   CiStatusCount as StatusCount,
   CiRollup as Rollup,
+  CiSuiteChecks as SuiteChecks,
   CiRerun as Rerun,
   CiStatus as Status,
   CiConclusion as Conclusion,

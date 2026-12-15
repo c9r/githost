@@ -480,6 +480,7 @@ async function putRestoredMember(
 export {
   ROUTE_CALLS,
   getMembers,
+  isSiteAdmin,
   getTeamMembers,
   getTeams,
   postTeam,

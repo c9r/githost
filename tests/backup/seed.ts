@@ -10,6 +10,7 @@
 // Deterministic where it can be: fixed names, fixed commit/tag dates and authors (so the pushed
 // shas repeat run to run). Server-made things (squash commit, ids, times) are whatever the host gives.
 // Node built-ins plus the git CLI.
+import { signInByLink } from "../signin/claim.ts";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -88,6 +89,8 @@ export interface Manifest {
 export interface SeedOptions {
   base: string;
   admin: string;
+  /** The instance's ACCEPTANCE_TOKEN, for /acceptance/*. */
+  acceptance: string;
   work: string;
   log?: (s: string) => void;
 }
@@ -113,9 +116,13 @@ interface ReviewComment {
   pull_request_review_id: number;
 }
 
+/** The people the seed signs in: the instance's IdP must know each as a login. */
+export const PEOPLE: readonly string[] = ["ada", "hal"];
+
 export async function seed({
   base,
   admin,
+  acceptance,
   work,
   log = (s: string) => process.stderr.write(`[seed] ${s}\n`),
 }: SeedOptions): Promise<Manifest> {
@@ -163,6 +170,35 @@ export async function seed({
     headers?: Record<string, string>,
   ): Promise<T> {
     const r = await call(method, path, body, token, headers);
+    if (r.status >= 300)
+      throw new Error(
+        `seed: ${method} ${path} -> ${r.status} ${JSON.stringify(r.json)}`,
+      );
+    return r.json as T;
+  }
+  /**
+   * A write nothing later in the seed depends on: where this code serves no such route (api's own
+   * 404 or 405), the seed says so in the manifest's notes and goes on, so one run names every miss.
+   */
+  async function soft<T = unknown>(
+    method: string,
+    path: string,
+    body?: unknown,
+    token = admin,
+    headers?: Record<string, string>,
+  ): Promise<T | undefined> {
+    const r = await call(method, path, body, token, headers);
+    const unrouted =
+      r.status === 405 ||
+      (r.status === 404 &&
+        JSON.stringify(r.json) ===
+          '{"type":"not-found","message":"Not Found"}');
+    if (unrouted) {
+      const note = `unserved: ${method} ${path} -> ${String(r.status)}`;
+      m.notes.push(note);
+      log(note);
+      return undefined;
+    }
     if (r.status >= 300)
       throw new Error(
         `seed: ${method} ${path} -> ${r.status} ${JSON.stringify(r.json)}`,
@@ -225,8 +261,9 @@ export async function seed({
   const m: Manifest = { base, principals: {}, org: null, repos: {}, notes: [] };
 
   // ---- Principals ----
-  // A person is made without a token (only the account itself makes its first full-access one),
-  // then given one as GitHub Enterprise does: a site administrator's impersonation token.
+  // A person is made without a token (only the account itself makes a full-access one), then
+  // signs in as an operator hands them in: the administrator's one-time link, then the instance's
+  // IdP as themselves (run.ts serves one that knows PEOPLE), then a token from their own session.
   const human = async (
     name: string,
     isAdmin: boolean,
@@ -237,110 +274,121 @@ export async function seed({
       admin: isAdmin,
       token: false,
     });
-    const { token } = await api<Token>(
+    const { url } = await api<{ url: string }>(
       "POST",
-      `/api/v3/admin/users/${encodeURIComponent(name)}/authorizations`,
-      { scopes: ["repo", "admin:org", "user"], note: "backup seed" },
+      "/api/admin/signin/links",
+      { login: name },
     );
+    const { token } = await signInByLink(base, url, name, name);
     return { name, token, kind: "user", admin: isAdmin };
   };
   const ada = await human("ada", true); // a human administrator
   const hal = await human("hal", false); // a plain human
+  // An acceptance agent: made by its bare name, its login `acceptance-agents/<name>` everywhere else.
   const accAgent = async (name: string): Promise<SeedPrincipal> => ({
-    name,
-    token: (await api<Token>("POST", "/acceptance/agents", { name })).token,
+    name: `acceptance-agents/${name}`,
+    token: (
+      await api<Token>("POST", "/acceptance/agents", { name }, acceptance)
+    ).token,
     kind: "agent",
   });
   const botA = await accAgent("bot-a"); // an agent of the built-in acceptance org
+  // hal's own agent: its login is `hal/bot-b`, and its first token comes from making it.
+  const made = await api<{ login?: string | undefined; token: string }>(
+    "POST",
+    "/api/v3/user/agents",
+    { name: "bot-b" },
+    hal.token,
+  );
   const botB: SeedPrincipal = {
-    name: "bot-b",
-    token: (
-      await api<Token>("POST", "/api/principals", {
-        name: "bot-b",
-        kind: "agent",
-        owner: "hal",
-      })
-    ).token,
+    name: made.login ?? "hal/bot-b",
+    token: made.token,
     kind: "agent",
     owner: "hal",
   };
+  const BOTB = botB.name;
+  // rot was rotated by an administrator on main; the system has no route for an administrator to
+  // rotate an agent's token, so rot keeps its first one.
   const rot = await accAgent("rot");
-  const rotOld = rot.token;
-  rot.token = (await api<Token>("POST", "/api/principals/rot/token")).token; // rotated: the old token must stay refused
-  rot.oldToken = rotOld;
   const gone = await accAgent("gone");
-  await api("DELETE", "/api/principals/gone/token"); // revoked
+  await api("DELETE", `/api/principals/${encodeURIComponent(gone.name)}/token`); // revoked
   gone.revoked = true;
   Object.assign(m.principals, {
     ada,
     hal,
     "bot-a": botA,
-    "bot-b": botB,
+    [BOTB]: botB,
     rot,
     gone,
   });
 
-  // A fine-grained token for bot-b, minted by its owner. Read-only on everything, never expiring: the
-  // snapshot uses it for git (ls-remote, clone) and reads, which proves stored tokens still work.
-  const fg = await api<{ id: number; token: string; name: string }>(
-    "POST",
-    "/api/v3/users/bot-b/tokens",
-    {
-      name: "upgrade-seed",
-      permissions: {
-        contents: "read",
-        metadata: "read",
-        issues: "read",
-        pull_requests: "read",
-        checks: "read",
-        actions: "read",
-      },
-      repositories: "all",
-      expires_at: null,
-    },
-    hal.token,
-  );
-  botB.fineGrained = { id: fg.id, token: fg.token, name: fg.name };
+  // main's seed gave bot-b a fine-grained token for the snapshot's reads; the system serves no route
+  // that makes one (POST /api/v3/users/:agent/tokens), so the snapshot reads with bot-b's own.
 
   // ---- An organization with a team ----
   await api("POST", "/api/orgs", { login: "uporg" }, hal.token); // hal becomes its owner
-  await api(
-    "PUT",
-    "/api/orgs/uporg/members/bot-b",
-    { role: "member" },
-    hal.token,
-  );
-  await api(
-    "PUT",
-    "/api/orgs/uporg/members/ada",
-    { role: "member" },
-    hal.token,
-  );
-  // Since H6 (in v0.1.0) adding a person invites them: ada accepts. bot-b, hal's agent, joined at once.
-  await api(
-    "PATCH",
-    "/api/v3/user/memberships/orgs/uporg",
-    { state: "active" },
-    ada.token,
-  );
+  // An administrator adds a member directly (main's hal invited, and ada accepted). On the system
+  // org membership is a person's: an agent reaches an org through its person, or is the org's own.
+  for (const who of ["ada"])
+    await api(
+      "PUT",
+      `/api/admin/orgs/uporg/members/${encodeURIComponent(who)}`,
+      { role: "member" },
+    );
   await api("POST", "/api/orgs/uporg/teams", { name: "core" }, hal.token);
-  await api("PUT", "/api/orgs/uporg/teams/core/members/bot-b", {}, hal.token);
-  await api("PUT", "/api/orgs/uporg/teams/core/members/ada", {}, hal.token);
+  for (const who of ["ada"])
+    await api(
+      "PUT",
+      `/api/orgs/uporg/teams/core/members/${encodeURIComponent(who)}`,
+      {},
+      hal.token,
+    );
   m.org = {
     login: "uporg",
     owners: ["hal"],
-    members: ["ada", "bot-b"],
-    teams: { core: ["ada", "bot-b"] },
+    members: ["ada"],
+    teams: { core: ["ada"] },
   };
 
   // ---- Repositories ----
   // hal writes where his agent bot-b does: since V2 an agent does at most what its person can.
-  await api("POST", "/acceptance/repos", {
-    name: "upa",
-    writers: ["bot-a", "bot-b", "hal"],
-    readers: ["rot"],
-  });
-  await api("POST", "/api/repos", { name: "svc", owner: "uporg" }, hal.token);
+  // The acceptance interface grants only its own agents: bot-a (upa's admin too) and rot. hal and his
+  // agent join as collaborators, which bot-a invites; hal accepts for both.
+  await api(
+    "POST",
+    "/acceptance/repos",
+    { name: "upa", writers: ["bot-a"], readers: ["rot"], admins: ["bot-a"] },
+    acceptance,
+  );
+  // ada triages, protects and merges on upa: a site administrator reads everything on main, but
+  // on the system she needs the grant, so she's upa's admin too and accepts for herself.
+  for (const [who, permission] of [
+    [ada, "admin"],
+    [hal, "push"],
+    [botB, "push"],
+  ] as const) {
+    const inv = await call(
+      "PUT",
+      `/api/v3/repos/acceptance/upa/collaborators/${encodeURIComponent(who.name)}`,
+      { permission },
+      botA.token,
+    );
+    if (inv.status >= 300)
+      throw new Error(
+        `seed: inviting ${who.name} to upa -> ${inv.status} ${JSON.stringify(inv.json)}`,
+      );
+    const id = (inv.json as { id?: number | undefined } | null)?.id;
+    if (id !== undefined)
+      await api(
+        "PATCH",
+        `/api/v3/user/repository_invitations/${String(id)}`,
+        {},
+        who === ada ? ada.token : hal.token, // hal accepts his own, and for his agent (H6)
+      );
+  }
+  await api("POST", "/api/v3/orgs/uporg/repos", { name: "svc" }, hal.token);
+  // GitHub's PUT /orgs/:org/teams/:t/repos/:o/:r 401s on the system today (plat-fetch has it); the
+  // team's grant goes through the path a restore uses.
   await api(
     "PUT",
     `/api/repos/${encodeURIComponent("uporg/svc")}/teams/core`,
@@ -352,7 +400,7 @@ export async function seed({
     full: "acceptance/upa",
     api: "upa",
     v3: "/api/v3/repos/acceptance/upa",
-    git: "upa",
+    git: "acceptance/upa",
   };
   const svc: SeedRepo = {
     name: "uporg/svc",
@@ -432,7 +480,7 @@ export async function seed({
   }
 
   // ---- Issues: labels, a milestone, assignees, comments, reactions, one closed ----
-  const R = `/api/repos/${upa.api}`;
+  const R = upa.v3;
   for (const [name, color, description] of [
     ["bug", "d73a4a", "Something isn't working"],
     ["docs", "0075ca", null],
@@ -456,13 +504,13 @@ export async function seed({
   const i1 = await api<Num>(
     "POST",
     `${R}/issues`,
-    { title: "App crashes on line 5", body: "Seen twice. cc @bot-a" },
+    { title: "App crashes on line 5", body: `Seen twice. cc @${botA.name}` },
     hal.token,
   );
   await api(
     "PATCH",
     `${R}/issues/${i1.number}`,
-    { labels: ["bug"], assignees: ["bot-a"], milestone: ms.number },
+    { labels: ["bug"], assignees: [botA.name], milestone: ms.number },
     ada.token,
   );
   const ic1 = await api<Id>(
@@ -477,13 +525,13 @@ export async function seed({
     { body: "Thanks!" },
     hal.token,
   );
-  await api(
+  await soft(
     "POST",
     `${R}/issues/${i1.number}/reactions`,
     { content: "+1" },
     botB.token,
   );
-  await api(
+  await soft(
     "POST",
     `${R}/issues/comments/${ic1.id}/reactions`,
     { content: "rocket" },
@@ -520,15 +568,15 @@ export async function seed({
   // svc gets one issue too, so a second repository's collab state is covered.
   const si = await api<Num>(
     "POST",
-    `/api/repos/${svc.api}/issues`,
+    `${svc.v3}/issues`,
     { title: "Pick a port", body: "8080 or 8081?" },
     hal.token,
   );
   await api(
     "POST",
-    `/api/repos/${svc.api}/issues/${si.number}/comments`,
+    `${svc.v3}/issues/${si.number}/comments`,
     { body: "8081." },
-    botB.token,
+    ada.token, // through team core (bot-b, outside the org, can't see svc)
   );
   m.issues.svc = { port: si.number };
 
@@ -555,14 +603,14 @@ export async function seed({
     },
     botB.token,
   );
-  await api(
+  await soft(
     "POST",
     `${R}/pulls/${pr2.number}/requested_reviewers`,
-    { reviewers: ["bot-a"] },
+    { reviewers: [botA.name] },
     ada.token,
   );
   // Branch protection on main: one approval; set after the pushes to main.
-  await api(
+  await soft(
     "PUT",
     `${upa.v3}/branches/main/protection`,
     {
@@ -596,7 +644,7 @@ export async function seed({
       ada.token,
     )
   ).find((c) => c.pull_request_review_id === rv1.id)!;
-  const reply = await api<Id>(
+  const reply = await soft<Id>(
     "POST",
     `${R}/pulls/${pr1.number}/comments/${root.id}/replies`,
     { body: "Yes, line 9." },
@@ -616,7 +664,9 @@ export async function seed({
   );
   m.pulls = { upa: { merged: pr1.number, open: pr2.number } };
   m.reviews = { upa: { approve: rv1.id, changes: rv2.id } };
-  m.reviewComments = { upa: [root.id, reply.id] };
+  m.reviewComments = {
+    upa: reply === undefined ? [root.id] : [root.id, reply.id],
+  };
   upa.mergeSha = merged.sha;
   m.protection = { upa: ["main"] };
   // The fixing issue closes on merge, by collab's queue (about a second): wait so the snapshot is stable.
@@ -752,19 +802,27 @@ export async function seed({
   if (dispatched) {
     const tw = Date.now();
     let run: WorkflowRun | null = null;
+    let unlisted = false;
     for (
       ;
       Date.now() - tw < CI_WAIT_MS;
       await new Promise((r) => setTimeout(r, 1000))
     ) {
-      const runs = (
-        await api<{ workflow_runs: WorkflowRun[] }>(
-          "GET",
-          `${upa.v3}/actions/runs`,
-          undefined,
-          ada.token,
-        )
-      ).workflow_runs;
+      const listed = await call(
+        "GET",
+        `${upa.v3}/actions/runs`,
+        undefined,
+        ada.token,
+      );
+      if (listed.status === 404) {
+        // The system doesn't list runs yet (program notebooks/route-audit.md): run.ts waits for CI
+        // to settle in storage instead, and the snapshot leaves runs out.
+        m.notes.push("GET actions/runs: 404 on this code");
+        unlisted = true;
+        break;
+      }
+      const runs = (listed.json as { workflow_runs: WorkflowRun[] })
+        .workflow_runs;
       run = runs.find((x) => x.event === "workflow_dispatch") ?? null;
       if (run?.status === "completed") break;
     }
@@ -775,6 +833,10 @@ export async function seed({
         m.notes.push(`workflow run ${run.id} concluded ${run.conclusion}`);
       log(
         `workflow run ${run.id} ${run.conclusion} after ${Date.now() - tw} ms`,
+      );
+    } else if (unlisted) {
+      log(
+        "workflow runs aren't listed on this code: run.ts waits for CI in storage",
       );
     } else {
       // Recorded anyway if it exists, so the snapshot still covers whatever state it reached... but a
@@ -790,13 +852,14 @@ export async function seed({
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {
-  const [base = "", admin = "", work = ""] = process.argv.slice(2);
-  if (base === "" || admin === "" || work === "") {
+  const [base = "", admin = "", acceptance = "", work = ""] =
+    process.argv.slice(2);
+  if (base === "" || admin === "" || acceptance === "" || work === "") {
     console.error(
-      "usage: node tests/backup/seed.ts <base> <admin token> <work dir>",
+      "usage: node tests/backup/seed.ts <base> <admin token> <acceptance token> <work dir>",
     );
     process.exit(2);
   }
-  const m = await seed({ base, admin, work });
+  const m = await seed({ base, admin, acceptance, work });
   process.stdout.write(JSON.stringify(m, null, 2) + "\n");
 }

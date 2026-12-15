@@ -104,14 +104,106 @@ function selectNextDue(sql: SqlStorage): number | null {
     .one().next;
 }
 
-/** The Runner took it. Only a pending dispatch moves. */
+/** The Runner took it, and the Repo waits to hear from it (ci/0019). Only a pending dispatch moves. */
 function markSent(sql: SqlStorage, ref: Dispatch.Ref, now: number): void {
-  sql.exec(
+  const moved = sql.exec(
     "UPDATE ci_dispatches SET state = 'sent', sent_at = ?, next_at = NULL, error = NULL " +
       "WHERE dispatch_id = ? AND state = 'pending'",
     now,
     ref.dispatchId,
+  ).rowsWritten;
+  if (moved > 0)
+    sql.exec(
+      "INSERT INTO ci_dispatch_watch (dispatch_id, seen_at) VALUES (?, ?) " +
+        "ON CONFLICT (dispatch_id) DO UPDATE SET seen_at = excluded.seen_at",
+      ref.dispatchId,
+      now,
+    );
+}
+
+/** How often hearing from a runner is written down: a job reports every 30 s, its logs more. */
+const SEEN_EVERY_MS = 60_000;
+
+/** The dispatch's runner was heard from at `now` (a write at most every SEEN_EVERY_MS). */
+function markSeen(sql: SqlStorage, ref: Dispatch.Ref, now: number): void {
+  sql.exec(
+    "UPDATE ci_dispatch_watch SET seen_at = ? WHERE dispatch_id = ? AND seen_at < ?",
+    now,
+    ref.dispatchId,
+    now - SEEN_EVERY_MS,
   );
+}
+
+/** The watched dispatches not heard from since `before`, the longest silent first, at most `limit`. */
+function selectSilent(
+  sql: SqlStorage,
+  before: number,
+  limit: number,
+): Dispatch.Ref[] {
+  return sql
+    .exec<{ dispatchId: string }>(
+      "SELECT dispatch_id AS dispatchId FROM ci_dispatch_watch WHERE seen_at < ? ORDER BY seen_at LIMIT ?",
+      before,
+      limit,
+    )
+    .toArray();
+}
+
+/** When the longest silent watched dispatch was last heard from, or null when none is watched. */
+function selectFirstSeen(sql: SqlStorage): number | null {
+  return sql
+    .exec<{ seen: number | null }>(
+      "SELECT MIN(seen_at) AS seen FROM ci_dispatch_watch",
+    )
+    .one().seen;
+}
+
+function unwatch(sql: SqlStorage, ref: Dispatch.Ref): void {
+  sql.exec(
+    "DELETE FROM ci_dispatch_watch WHERE dispatch_id = ?",
+    ref.dispatchId,
+  );
+}
+
+/**
+ * The runs the dispatch registered that are still its to finish: at the attempt it registered (a
+ * later attempt is another dispatch's) and not completed. A dispatch's registrations are its
+ * workflows, a bounded few.
+ */
+function selectOpenRuns(sql: SqlStorage, ref: Dispatch.Ref): number[] {
+  return sql
+    .exec<{ runId: number }>(
+      "SELECT g.run_id AS runId FROM ci_registrations g JOIN ci_runs r ON r.run_id = g.run_id AND r.attempt = g.attempt " +
+        "WHERE g.dispatch_id = ? AND r.status != 'completed' ORDER BY g.run_id",
+      ref.dispatchId,
+    )
+    .toArray()
+    .map((r) => r.runId);
+}
+
+/** A sent dispatch whose runner went silent with its work unfinished: failed, its claims ended. */
+function markLost(sql: SqlStorage, ref: Dispatch.Ref, error: string): void {
+  sql.exec(
+    "UPDATE ci_dispatches SET state = 'failed', error = ? WHERE dispatch_id = ? AND state = 'sent'",
+    error.slice(0, MAX_ERROR),
+    ref.dispatchId,
+  );
+}
+
+/**
+ * The Runner didn't take a dispatch handed over to it (markSent before the call): pending again.
+ * Not when the runner registered runs for it meanwhile, which means it took it. Whether it moved.
+ */
+function unsend(sql: SqlStorage, ref: Dispatch.Ref): boolean {
+  const moved = sql.exec(
+    "UPDATE ci_dispatches SET state = 'pending', sent_at = NULL WHERE dispatch_id = ? AND state = 'sent' " +
+      "AND NOT EXISTS (SELECT 1 FROM ci_registrations WHERE dispatch_id = ?)",
+    ref.dispatchId,
+    ref.dispatchId,
+  ).rowsWritten;
+  // Not sent, so no runner to wait for (ci/0019).
+  if (moved > 0) unwatch(sql, ref);
+  return moved > 0;
 }
 
 /** Not taken: try again at `nextAt`, the try counted and why kept. */
@@ -206,6 +298,19 @@ function registeredRunAnyAttempt(
  * has completed, else null (none registered yet, or one still going). One index range: a
  * dispatch's registrations are its workflows, a bounded few.
  */
+/** How long a dispatch's claims work after its last run completed (main's SCOPE_GRACE_MS). */
+const DISPATCH_GRACE_MS = 15 * 60 * 1000;
+
+/**
+ * Whether dispatch `ref` is in flight at `now`: sent, and its runs not all completed more than
+ * DISPATCH_GRACE_MS ago. What its claims may do (ci-http's runner routes, can.ts's checkout read).
+ */
+function isLive(sql: SqlStorage, ref: Dispatch.Ref, now: number): boolean {
+  if (selectDispatch(sql, ref)?.state !== "sent") return false;
+  const endedAt = selectEndedAt(sql, ref);
+  return endedAt === null || endedAt >= now - DISPATCH_GRACE_MS;
+}
+
 function selectEndedAt(sql: SqlStorage, ref: Dispatch.Ref): number | null {
   const row = sql
     .exec<{ n: number; live: number; last: number }>(
@@ -297,12 +402,21 @@ function disarm(sql: SqlStorage): void {
 }
 
 export {
+  DISPATCH_GRACE_MS,
+  isLive,
   MAX_ERROR,
   insertDispatch as insert,
   selectDispatch as select,
   selectDue,
   selectNextDue,
   markSent,
+  unsend,
+  markSeen,
+  markLost,
+  selectSilent,
+  selectFirstSeen,
+  selectOpenRuns,
+  unwatch,
   markRetry,
   markEnded,
   arm,

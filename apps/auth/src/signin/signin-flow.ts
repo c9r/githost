@@ -142,7 +142,11 @@ const errorPage = (intent: Intent, code: Service.SignInError): string =>
   encodeURIComponent(code);
 
 // ---- cookies: over https each is __Host- (Secure, Path=/, no Domain: no other host can set or
-// shadow it); plain http (local development) keeps the plain name, and the flow's stay on /signin.
+// shadow it); plain http (local development) keeps the plain name, and the flow's stay on /signin,
+// except the join and claim cookies, which web's /join reads the presence of (PAGE_PATH).
+
+/** Where a cookie a page outside /signin asks about lives over plain http: everywhere, as over https. */
+const PAGE_PATH = "/";
 
 const cookieName = (name: string, origin: string): string =>
   https(origin) ? "__Host-" + name : name;
@@ -531,6 +535,7 @@ async function start(
         await seal(env.AUTH_SEAL_KEYS, "claim", { hash }, CLAIM_MS, now),
         origin,
         CLAIM_MS / 1000,
+        PAGE_PATH,
       ),
     );
   }
@@ -711,6 +716,7 @@ async function callback(
       await seal(env.AUTH_SEAL_KEYS, "join", { ...pending }, JOIN_MS, now),
       origin,
       JOIN_MS / 1000,
+      PAGE_PATH,
     ),
   ]);
 }
@@ -766,12 +772,12 @@ async function join(access: FlowAccess, request: Request): Promise<Response> {
     return redirect(errorPage("signin", "cross_site"));
   // Signed in since (in another tab): no second account, and no second sign-in.
   if ((await sessionPerson(access, request)) !== undefined)
-    return redirect("/signin", [clearCookie(JOIN_COOKIE, origin)]);
+    return redirect("/signin", [clearCookie(JOIN_COOKIE, origin, PAGE_PATH)]);
   const { external } = pending;
   const fields = await form(request);
   const login = (fields.get("login") ?? "").trim();
   if (!validLogin(login)) return redirect(joinUrl(external, login, "invalid"));
-  const done = clearCookie(JOIN_COOKIE, origin);
+  const done = clearCookie(JOIN_COOKIE, origin, PAGE_PATH);
   const signin = reads(env.signin);
   const directory = {
     reads: reads(env.directory),
@@ -882,7 +888,7 @@ async function claim(access: FlowAccess, request: Request): Promise<Response> {
     { siteAdmin: true },
   );
   return redirect("/settings/instance/sign-in?claimed=1", [
-    clearCookie(CLAIM_COOKIE, originOf(env)),
+    clearCookie(CLAIM_COOKIE, originOf(env), PAGE_PATH),
   ]);
 }
 

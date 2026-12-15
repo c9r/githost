@@ -79,4 +79,46 @@ describe("export", () => {
     ).toBe(405);
     expect(w.sent.filter((s) => s.to === "repo-service")).toEqual([]);
   });
+
+  it("takes a site administrator's export and restore on S(api, admin) acting for them, and anyone else's on their own seal", async () => {
+    const w = fakeWorld();
+    const admin = "Bearer " + w.accounts.admin.token;
+    expect(
+      (await call(w, "POST", "/api/repos/acme%2Fpin/export", { auth: admin }))
+        .status,
+    ).toBe(201);
+    await call(w, "POST", "/api/repos/acme%2Fpin/restore", {
+      auth: admin,
+      body: { manifest: {} },
+    });
+    const sent = w.sent.filter((s) => s.to === "repo-service");
+    expect(sent.map((s) => s.method + " " + s.path)).toEqual([
+      "POST /export/acme/pin",
+      "POST /restore/acme/pin",
+    ]);
+    for (const s of sent)
+      expect(await claimAt(s, "repo")).toEqual({
+        iss: "api",
+        purpose: "admin",
+        acting: "for",
+      });
+    // auth was asked, for her, before each.
+    expect(w.sent.filter((s) => s.path === "/service/site-admin")).toHaveLength(
+      2,
+    );
+    // A person auth says isn't one goes on their seal, and the Repo asks for the repository's admins.
+    const p = fakeWorld();
+    await call(p, "POST", "/api/repos/acme%2Fpin/export", {
+      auth: "Bearer " + p.accounts.person.token,
+    });
+    const theirs = p.sent.filter((s) => s.to === "repo-service");
+    expect(theirs).toHaveLength(1);
+    const [only] = theirs;
+    if (only === undefined) throw new Error("no export call");
+    expect(await claimAt(only, "repo")).toEqual({
+      iss: "api",
+      purpose: "export",
+      acting: "on",
+    });
+  });
 });

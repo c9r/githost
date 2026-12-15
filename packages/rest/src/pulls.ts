@@ -3,7 +3,11 @@
 // caller's seal and decides who may (its not-found covers a repository the caller can't read);
 // rest resolves the names and shapes GitHub's answers.
 
-import { repoByName, type DirectoryRepo } from "@githost/directory/read";
+import {
+  repoAndLogins,
+  repoByName,
+  type DirectoryRepo,
+} from "@githost/directory/read";
 import { actor, type Shaping } from "@githost/github-shapes/people";
 import {
   pullShape,
@@ -12,12 +16,14 @@ import {
   threadShape,
   type ForkNaming,
 } from "@githost/github-shapes/pulls";
+import type { Team } from "@githost/github-shapes/orgs";
 import type { Account } from "@githost/github-shapes/users";
 import { mergePull as merge } from "@githost/repo/merge-client";
 import { branchTip } from "@githost/repo/refs-client";
 import { enqueue, readQueue } from "@githost/repo/merge-queue-client";
 import type * as MergeQueue from "@githost/repo/merge-queue";
 import {
+  commitPulls,
   commentOnLine,
   edit as editStored,
   get as getStored,
@@ -30,24 +36,29 @@ import {
   listReviewLineComments,
   listReviews as listStoredReviews,
   open as openPull,
+  requestReviewers as requestStored,
   submitReview,
   type WireLineComment,
   type WireReview,
 } from "@githost/repo/pulls-client";
 import type * as Pulls from "@githost/repo/pulls";
+import * as TenantClient from "@githost/repo/tenant";
 import { readable as readReadable } from "@githost/repo/reads";
+import { HttpError } from "@githost/lib/http-error";
 import type { Deps } from "./deps.ts";
 import { count, flag, invalid, oneOf, text, type Body } from "./body.ts";
-import { namesOf, notFound, type Names } from "./names.ts";
+import { namesOf, notFound, repoAndMentions, type Names } from "./names.ts";
 import { cursorOf, keyOf, limitOf, type Page, type PageQuery } from "./page.ts";
 
 /** Each function's subrequests at most: directory queries and Domain calls together. */
 export const BOUNDS = {
-  createPull: 6,
+  listCommitPulls: 6,
+  createPull: 7,
   openStoredPull: 4,
-  listPulls: 5,
-  getPull: 4,
-  editPull: 4,
+  listPulls: 6,
+  getPull: 5,
+  editPull: 5,
+  requestReviewers: 6,
   mergePull: 2,
   createReview: 3,
   listReviews: 3,
@@ -170,8 +181,10 @@ export async function openStoredPull(
     typeof body.maintainer_can_modify !== "boolean"
   )
     throw invalid("maintainer_can_modify must be a boolean");
-  const d = await repoByName(deps.directory, owner, name);
-  if (d === undefined) throw notFound();
+  const said = typeof body.body === "string" ? body.body : undefined;
+  const { repo: d, mentionsIn } = await repoAndMentions(deps, owner, name, [
+    said,
+  ]);
   const at = headOf(body.head, body.head_repo, d);
   let head: Pulls.Create["head"] = { ref: at.ref, repoId: d.id };
   if (at.owner !== undefined && at.repo !== undefined) {
@@ -191,11 +204,12 @@ export async function openStoredPull(
   }
   const stored = await openPull(deps.collab, d.id, {
     title: body.title,
-    body: typeof body.body === "string" ? body.body : undefined,
+    body: said,
     head,
     base: { ref: body.base, repoId: d.id },
     draft: body.draft,
     maintainerCanModify: body.maintainer_can_modify,
+    ...mentionsIn(said),
   });
   return { d, stored };
 }
@@ -205,12 +219,54 @@ interface PullsSeen {
   readonly names: Names;
   /** Whether a repository reads as private to the caller: anything not public, or not readable. */
   readonly private: (repoId: number) => boolean;
+  /** The requested teams the caller may see, by team id. */
+  readonly teams: ReadonlyMap<number, Team>;
+}
+
+/** The most team ids one read names: the Tenant's MAX_WHICH. Teams past it on a page go unnamed. */
+const MAX_TEAMS_NAMED = 100;
+
+/**
+ * The org's teams among `ids`, named by its Tenant on the caller's own seal, so the caller sees the
+ * teams the Tenant shows them (an org's teams read only inside it). None to ask, a repository a
+ * person owns, an anonymous caller or the Tenant's refusal: none named, and no call for the first
+ * three. At most 1 call.
+ */
+async function teamsSeen(
+  deps: Deps,
+  d: DirectoryRepo,
+  ids: readonly number[],
+): Promise<ReadonlyMap<number, Team>> {
+  const asked = [...new Set(ids)].slice(0, MAX_TEAMS_NAMED);
+  if (
+    asked.length === 0 ||
+    d.ownerType !== "Organization" ||
+    deps.viewer === undefined
+  )
+    return new Map();
+  try {
+    const { teams } = await TenantClient.teamsWhich(
+      deps.tenant,
+      { tenantId: d.ownerId },
+      { ids: asked },
+    );
+    return new Map(
+      teams.map((t) => [
+        t.teamId,
+        { id: t.teamId, slug: t.slug, name: t.name, members: null },
+      ]),
+    );
+  } catch (e) {
+    if (e instanceof HttpError && [401, 403, 404].includes(e.status))
+      return new Map();
+    throw e;
+  }
 }
 
 /**
- * The names `pulls` take (one directory batch, 1) and the visibility of their repository and every
- * fork head (repo's merged `readable` on the caller's seal, 1), in parallel: 2 calls whatever the
- * page holds.
+ * The names `pulls` take (one directory batch, 1), the visibility of their repository and every
+ * fork head (repo's merged `readable` on the caller's seal, 1), and their requested teams' names
+ * (teamsSeen, at most 1), in parallel: 3 calls whatever the page holds.
  */
 async function seenOf(
   deps: Deps,
@@ -218,19 +274,24 @@ async function seenOf(
   pulls: readonly Pulls.Stored[],
 ): Promise<PullsSeen> {
   const forks = pulls.flatMap((p) => forkIdsOf(d, p));
-  const [names, found] = await Promise.all([
+  const [names, found, teams] = await Promise.all([
     namesOf(deps, forks, pulls.flatMap(accountIdsOf)),
     readReadable(deps.reads, {
       names: [],
       ids: [...new Set([d.id, ...forks])],
     }),
+    teamsSeen(
+      deps,
+      d,
+      pulls.flatMap((p) => p.requestedTeams),
+    ),
   ]);
   const open = new Set(
     found.found.flatMap((f) =>
       f.repo.visibility === "public" ? [f.repo.repoId] : [],
     ),
   );
-  return { names, private: (repoId) => !open.has(repoId) };
+  return { names, private: (repoId) => !open.has(repoId), teams };
 }
 
 /** A pull's shape on its repository's names: a list row or a stored pull reads as one with none. */
@@ -255,6 +316,10 @@ function pullOf(
       ...shapingOf(deps, d, seen.names),
       private: seen.private(d.id),
       forks: forksOf(seen.names, seen.private),
+      teams: {
+        org: { id: d.ownerId, login: d.owner },
+        named: (id) => seen.teams.get(id),
+      },
     },
     val,
   );
@@ -372,6 +437,28 @@ export async function listPulls(
   };
 }
 
+/**
+ * `GET /repos/:owner/:repo/commits/:commit_sha/pulls`: the pull requests a commit is in (its head or
+ * merged into the base), GitHub's bare array, at most the Repo's page. A branch name reads as its
+ * tip. Calls: directory repoByName (1), a branch's tip (≤1), the Repo's (1; pulls:read), the pulls'
+ * names and visibility (seenOf, 2).
+ */
+export async function listCommitPulls(
+  deps: Deps,
+  owner: string,
+  name: string,
+  ref: string,
+) {
+  const d = await repoNamed(deps, owner, name);
+  const oid = /^[0-9a-f]{40}([0-9a-f]{24})?$/.test(ref)
+    ? ref
+    : await branchTip(deps.collab, d.id, ref);
+  if (oid === undefined) throw invalid("No commit found for SHA: " + ref);
+  const { items } = await commitPulls(deps.collab, d.id, oid);
+  const seen = await seenOf(deps, d, items);
+  return items.map((p) => pullOf(deps, d, seen, p));
+}
+
 /** `GET /repos/:owner/:repo/pulls/:number`. 4 calls. */
 export async function getPull(
   deps: Deps,
@@ -404,10 +491,110 @@ export async function editPull(
     state: oneOf(b, "state", ["open", "closed"] as const),
     maintainerCanModify: flag(b, "maintainer_can_modify"),
   };
-  const d = await repoNamed(deps, owner, name);
-  const p = await editStored(deps.collab, d.id, number, patch);
+  const { repo: d, mentionsIn } = await repoAndMentions(deps, owner, name, [
+    patch.body,
+  ]);
+  const p = await editStored(deps.collab, d.id, number, {
+    ...patch,
+    ...mentionsIn(patch.body),
+  });
   const seen = await seenOf(deps, d, [p]);
   return pullOf(deps, d, seen, p);
+}
+
+/** The most reviewers one request names: GitHub's limit, and the Repo's. */
+const MAX_REVIEWERS = 15;
+
+/**
+ * `POST /repos/:owner/:repo/pulls/:number/requested_reviewers {reviewers?, team_reviewers?}`
+ * (`mode` add) or `DELETE` (remove): the pull request, as GitHub answers both. `reviewers` are
+ * logins: people's, and agents' as `owner/name`. `team_reviewers` are the owning org's team slugs
+ * (`slug` or `org/slug`), named by the org's Tenant on the caller's own seal, so it decides as it
+ * would for them (inside the org, else its refusal). The Repo decides who may ask and who may be
+ * asked (collaborators, never the author). 5 calls at most: the repository and logins in one
+ * batch, the teams when any are named, the request, the names.
+ */
+export async function requestReviewers(
+  deps: Deps,
+  owner: string,
+  name: string,
+  number: number,
+  b: Body,
+  mode: "add" | "remove",
+) {
+  const logins = loginList(b["reviewers"], "reviewers");
+  const slugs = loginList(b["team_reviewers"], "team_reviewers");
+  if (logins.length + slugs.length > MAX_REVIEWERS)
+    throw invalid("at most " + MAX_REVIEWERS + " reviewers and teams at once");
+  const named = await repoAndLogins(deps.directory, owner, name, logins);
+  const d = named.repo;
+  if (d === undefined) throw notFound();
+  const notCollaborator = (): HttpError =>
+    invalid(
+      "Reviews may only be requested from collaborators. One or more of the users or teams you specified is not a collaborator of the " +
+        d.owner +
+        "/" +
+        d.name +
+        " repository.",
+    );
+  const ids = logins.map((l) => {
+    const k = l.toLowerCase();
+    const id = named.accounts.get(k)?.id ?? named.agents.get(k)?.id;
+    if (id === undefined) throw notCollaborator();
+    return id;
+  });
+  const teams = await teamIdsOf(deps, d, slugs, notCollaborator);
+  const p = await requestStored(
+    deps.collab,
+    d.id,
+    number,
+    {
+      ...(ids.length > 0 ? { reviewers: [...new Set(ids)] } : {}),
+      ...(teams.length > 0 ? { teams: [...new Set(teams)] } : {}),
+    },
+    mode,
+  );
+  const seen = await seenOf(deps, d, [p]);
+  return pullOf(deps, d, seen, p);
+}
+
+/**
+ * Team slugs (`slug`, or `org/slug` for the repository's own org) to the org's team ids: one
+ * Tenant call on the caller's seal, none when there are none. A repository a person owns has no
+ * teams, and a slug the org hasn't is not a collaborator: 422 either way, as GitHub.
+ */
+async function teamIdsOf(
+  deps: Deps,
+  d: DirectoryRepo,
+  given: readonly string[],
+  notCollaborator: () => HttpError,
+): Promise<readonly number[]> {
+  if (given.length === 0) return [];
+  if (d.ownerType !== "Organization") throw notCollaborator();
+  const org = d.owner.toLowerCase() + "/";
+  const slugs = given.map((s) => {
+    const l = s.toLowerCase();
+    return l.startsWith(org) ? l.slice(org.length) : l;
+  });
+  const { teams } = await TenantClient.teamsWhich(
+    deps.tenant,
+    { tenantId: d.ownerId },
+    { slugs: [...new Set(slugs)] },
+  );
+  const bySlug = new Map(teams.map((t) => [t.slug.toLowerCase(), t.teamId]));
+  return slugs.map((s) => {
+    const id = bySlug.get(s);
+    if (id === undefined) throw notCollaborator();
+    return id;
+  });
+}
+
+/** A list of logins in a body, [] when absent; 422 for anything else. */
+function loginList(v: unknown, field: string): readonly string[] {
+  if (v === undefined || v === null) return [];
+  if (!Array.isArray(v) || !v.every((x) => typeof x === "string" && x !== ""))
+    throw invalid(field + " must be a list of logins");
+  return v as string[];
 }
 
 /**
@@ -481,17 +668,25 @@ export async function createReview(
   const comments = (Array.isArray(raw) ? raw : []).map((c: unknown, i) =>
     lineCommentOf(c, "comments[" + String(i) + "]"),
   );
+  const body = text(b, "body");
+  const { repo: d, mentionsIn } = await repoAndMentions(deps, owner, name, [
+    body,
+    ...comments.map((c) => c.body),
+  ]);
   const review: WireReview = {
     event: oneOf(b, "event", [
       "APPROVE",
       "REQUEST_CHANGES",
       "COMMENT",
     ] as const),
-    body: text(b, "body"),
+    body,
     commitOid: text(b, "commit_id"),
-    comments: comments.length === 0 ? undefined : comments,
+    comments:
+      comments.length === 0
+        ? undefined
+        : comments.map((c) => ({ ...c, ...mentionsIn(c.body) })),
+    ...mentionsIn(body),
   };
-  const d = await repoNamed(deps, owner, name);
   const v = await submitReview(deps.collab, d.id, number, review);
   const names = await namesOf(deps, [], actorIds(v.author));
   return reviewShape(shapingOf(deps, d, names), v);
@@ -597,8 +792,13 @@ async function commentAs(
   number: number,
   comment: WireLineComment,
 ) {
-  const d = await repoNamed(deps, owner, name);
-  const m = await commentOnLine(deps.collab, d.id, number, comment);
+  const { repo: d, mentionsIn } = await repoAndMentions(deps, owner, name, [
+    comment.body,
+  ]);
+  const m = await commentOnLine(deps.collab, d.id, number, {
+    ...comment,
+    ...mentionsIn(comment.body),
+  });
   const names = await namesOf(deps, [], actorIds(m.author));
   return reviewCommentShape(shapingOf(deps, d, names), m);
 }

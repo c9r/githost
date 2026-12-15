@@ -1,0 +1,103 @@
+// An agent's budget, its adoption, and a message to another account over REST through api:
+// auth's and the Inbox's routes on the caller's seal, main's shapes back, people by login.
+import { describe, expect, it } from "vitest";
+import { agentAccount, messageInbox } from "./agent-fakes.ts";
+import { fakeWorld } from "./fakes.ts";
+import { call } from "./http.ts";
+
+const world = () => fakeWorld({ account: agentAccount, inbox: messageInbox });
+
+describe("REST v3 an agent's budget", () => {
+  it("reads it in main's shape, its ledger's people by login, Link to older rows", async () => {
+    const w = world();
+    const r = await call(w, "GET", "/api/v3/users/mona/scout/budget", {
+      auth: "Bearer " + w.accounts.person.token,
+    });
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    expect(r.body).toMatchObject({
+      budget_usd: 5,
+      spent_usd: 1,
+      allotted_usd: 0.5,
+      headroom_usd: 3.5,
+      exhausted: false,
+      ledger: [{ id: "fund:9", kind: "fund", amount_usd: 5, by: "mona" }],
+    });
+    expect(r.headers.get("link")).toContain("before=9");
+  });
+
+  it("funds it in micro-dollars; a bad amount is refused before any call", async () => {
+    const w = world();
+    const auth = "Bearer " + w.accounts.person.token;
+    const r = await call(w, "POST", "/api/v3/users/mona%2Fscout/budget", {
+      auth,
+      body: { amount_usd: 2.5 },
+    });
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    expect(r.body).toMatchObject({ resumed: true, budget_usd: 5 });
+    expect(w.sent.find((s) => s.path === "/budget/fund")?.body).toEqual({
+      amount: 2_500_000,
+    });
+    const bad = await call(w, "POST", "/api/v3/users/mona/scout/budget", {
+      auth,
+      body: { amount_usd: -1 },
+    });
+    expect(bad.status).toBe(422);
+    expect(w.sent.filter((s) => s.path === "/budget/fund")).toHaveLength(1);
+  });
+});
+
+describe("REST v3 adopt", () => {
+  it("makes the caller the agent's creator, answering its creator and chain by login", async () => {
+    const w = world();
+    const r = await call(w, "POST", "/api/v3/users/acceptance/w/adopt", {
+      auth: "Bearer " + w.accounts.person.token,
+    });
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    expect(r.body).toMatchObject({
+      login: "acceptance/w",
+      creator: "mona",
+      chain: ["mona"],
+    });
+    expect(w.sent.find((s) => s.path === "/creator")?.body).toEqual({
+      creatorId: 102,
+    });
+  });
+});
+
+describe("REST v3 messages", () => {
+  it("sends one to the recipient's Inbox, 201 in main's shape", async () => {
+    const w = world();
+    const r = await call(w, "POST", "/api/v3/users/mona/messages", {
+      auth: "Bearer " + w.accounts.person.token,
+      body: { text: "hello" },
+    });
+    expect(r.status, JSON.stringify(r.body)).toBe(201);
+    expect(r.body).toMatchObject({ id: "m-1", from: "hubot", to: "mona" });
+    const sent = w.sent.find((s) => s.path === "/messages");
+    expect(sent?.name).toBe("i101");
+    expect(sent?.body).toEqual({ text: "hello", repoId: null });
+  });
+
+  it("refuses empty or oversized text and an unknown recipient", async () => {
+    const w = world();
+    const auth = "Bearer " + w.accounts.person.token;
+    for (const text of ["", "x".repeat(16_385)])
+      expect(
+        (
+          await call(w, "POST", "/api/v3/users/mona/messages", {
+            auth,
+            body: { text },
+          })
+        ).status,
+      ).toBe(422);
+    expect(
+      (
+        await call(w, "POST", "/api/v3/users/nobody/messages", {
+          auth,
+          body: { text: "hi" },
+        })
+      ).status,
+    ).toBe(404);
+    expect(w.sent.some((s) => s.path === "/messages")).toBe(false);
+  });
+});

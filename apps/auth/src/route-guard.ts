@@ -194,5 +194,26 @@ function requireAccepted(route: Route, caller: Caller): void {
       });
 }
 
+/**
+ * The person a front's service claim acts for: `for` their id (api, having checked a credential),
+ * or `on` their own seal (web, on the signed-in person's session): a person's, with no token limits,
+ * as account-service's creatorOf takes it. Undefined for anything else: an agent's seal, a
+ * fine-grained token's, a job's, no one.
+ */
+function personActedFor(caller: Caller): number | undefined {
+  if (caller.kind !== "claims" || caller.opened.claims.kind !== "service")
+    return undefined;
+  const { acting } = caller.opened.claims;
+  if (acting.kind === "for") return acting.id;
+  if (
+    acting.kind === "on" &&
+    acting.claims.kind === "user" &&
+    acting.claims.token === null &&
+    acting.claims.session === null
+  )
+    return acting.claims.id;
+  return undefined;
+}
+
 export type { Caller, Matched };
-export { bearerOf, matchRoute, readCaller, requireAccepted };
+export { bearerOf, matchRoute, personActedFor, readCaller, requireAccepted };

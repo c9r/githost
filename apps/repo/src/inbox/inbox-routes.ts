@@ -17,6 +17,13 @@ import {
   type Route,
 } from "@githost/lib/route-table";
 
+/**
+ * The purpose of api's seal for a site administrator reading another's counters
+ * (GET /api/v3/admin/users/:login/notification-stats): api asks auth whether its caller is one
+ * first, and the seal opens `GET /stats` and nothing else.
+ */
+const STATS_PURPOSE = "notification-stats";
+
 const INBOX_ROUTES: readonly Route[] = [
   {
     aspect: "inbox",
@@ -327,10 +334,15 @@ const INBOX_ROUTES: readonly Route[] = [
     aspect: "push",
     method: "GET",
     path: "/stats",
-    accepts: [principal, service(FRONTS, "inbox")],
+    accepts: [
+      principal,
+      service(FRONTS, "inbox"),
+      service(["api"], STATS_PURPOSE),
+    ],
     subrequests: 1,
-    summary: "Hourly counters.",
+    summary:
+      "?hours= (1 to 168, the default): the hours that counted anything, oldest first. The owner's, or a site administrator's through api's `notification-stats` seal for them (api asks auth first).",
   },
 ];
 
-export { INBOX_ROUTES };
+export { INBOX_ROUTES, STATS_PURPOSE };

@@ -5,7 +5,8 @@
 //   owner/name, so a restore resolves them on another instance);
 // - `GET /api/v3/admin/accounts/:login/plan` → {account, plan, assignment}: the plan set for it;
 // - `PUT /api/v3/admin/accounts/:login/plan {plan, reason?, changed_at?}` → {account, plan};
-// - `PATCH /api/v3/admin/users/:login/rate_limit {rate_limit}` → {login, rate_limit}.
+// - `PATCH /api/v3/admin/users/:login/rate_limit {rate_limit}` → {login, rate_limit}, the caps by
+//   main's names (writes_per_minute…); the backup's camelCase is taken too.
 // Each is a site administrator's (admin-ops.ts siteAdmin: the caller, then auth's word, 403), then
 // the account's Account object on the caller's own seal (whole to an administrator), by its id from
 // the directory. The plan routes answer 404 to anyone else, as main's and GitHub's admin routes do.
@@ -233,6 +234,16 @@ async function putAdminPlan(call: AdminCall, login: string): Promise<Response> {
   return json({ account: login, plan: set.plan });
 }
 
+/** The cap fields PATCH .../rate_limit takes: main's, and the backup's camelCase. */
+const CAP_NAMES = {
+  core: true,
+  graphql: true,
+  writes_per_minute: true,
+  writes_per_hour: true,
+  writesPerMinute: true,
+  writesPerHour: true,
+} as const;
+
 /** A cap: a positive whole number, or null for the default. */
 function capOf(v: unknown, name: string): number | null {
   if (v === undefined || v === null) return null;
@@ -253,11 +264,21 @@ async function patchRateLimit(
   let caps: Caps | null = null;
   if (raw !== null) {
     if (!isRecord(raw)) return invalid("rate_limit must be an object or null");
+    // Main's names (docs/api/rate-limits.md), and the backup's (GET /admin/accounts/:login's
+    // rateLimit, sent back as it was read). Any other field is refused, as main did, so a cap
+    // misspelled is never silently the default.
+    for (const name of Object.keys(raw))
+      if (!Object.hasOwn(CAP_NAMES, name))
+        return invalid(
+          `rate_limit has no field ${name}; use core, graphql, writes_per_minute, writes_per_hour`,
+        );
+    const cap = (snake: string, camel: string): number | null =>
+      capOf(raw[snake] ?? raw[camel], snake);
     caps = {
-      core: capOf(raw.core, "core"),
-      graphql: capOf(raw.graphql, "graphql"),
-      writesPerMinute: capOf(raw.writesPerMinute, "writesPerMinute"),
-      writesPerHour: capOf(raw.writesPerHour, "writesPerHour"),
+      core: cap("core", "core"),
+      graphql: cap("graphql", "graphql"),
+      writesPerMinute: cap("writes_per_minute", "writesPerMinute"),
+      writesPerHour: cap("writes_per_hour", "writesPerHour"),
     };
   }
   const accountId = await idOf(call, login);
@@ -266,7 +287,19 @@ async function patchRateLimit(
     { accountId },
     { caps },
   );
-  return json({ login, rate_limit: view.caps });
+  const set = view.caps;
+  return json({
+    login,
+    rate_limit:
+      set === null
+        ? null
+        : {
+            core: set.core,
+            graphql: set.graphql,
+            writes_per_minute: set.writesPerMinute,
+            writes_per_hour: set.writesPerHour,
+          },
+  });
 }
 
-export { getAdminAccount, getAdminPlan, patchRateLimit, putAdminPlan };
+export { getAdminAccount, getAdminPlan, idOf, patchRateLimit, putAdminPlan };

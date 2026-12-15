@@ -157,6 +157,9 @@ export function basicCredential(
   return credential === "" ? null : credential;
 }
 
+/** The seals repo hands to clients, which git takes as credentials: a job's token and a dispatch's. */
+const SEALS_HANDED_OUT: ReadonlySet<string> = new Set(["job", "dispatch"]);
+
 /**
  * The claims kind a seal says it carries, read without verifying: only which way it goes, never
  * what it may do (repo verifies it). null when it can't be read.
@@ -488,10 +491,11 @@ async function identify(
         );
   // A CI job's token is a seal repo signed (mint.ts mintJobClaims), not a raw token auth reads: it
   // goes to repo as what git acts on, and repo verifies it whole and holds it to its live job
-  // (can.ts). Any other seal from outside is refused, as main refuses one (refuseOutsideSeal): only
-  // a job's is handed to clients.
+  // (can.ts). So does a CI dispatch's (the runner's checkout of its commit), which repo holds to a
+  // read of its own repository while the dispatch is in flight. Any other seal from outside is
+  // refused, as main refuses one (refuseOutsideSeal): only these are handed to clients.
   if (isSeal(credential))
-    return unverifiedKind(credential) !== "job"
+    return !SEALS_HANDED_OUT.has(unverifiedKind(credential) ?? "")
       ? challenge()
       : (await deps.admitCredential(credential))
         ? { kind: "credential", credential, seal: credential }

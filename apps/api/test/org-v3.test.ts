@@ -1,0 +1,389 @@
+// GitHub's org writes and owner reads (rest/org-v3-ops.ts), as gh and Octokit call them. The fake
+// world's org is `acceptance` (1), with one team `core` (7) granted pin (501), and one agent of its
+// own, `acceptance/deployer`. Each call goes to the Domain that decides on the caller's own seal;
+// these check what api sends there and the GitHub shape it answers with. The person calling is
+// hubot (102), whom the fake directory doesn't name: their login reads "ghost", so these match ids.
+import { describe, expect, it } from "vitest";
+import { API_ROUTES } from "../src/routes.ts";
+import { fakeWorld, type FakeWorld } from "./fakes.ts";
+import { call } from "./http.ts";
+
+const ORG = "/api/v3/orgs/acceptance";
+
+function bound(method: string, path: string): number {
+  const r = API_ROUTES.find((x) => x.method === method && x.path === path);
+  if (r === undefined) throw new Error("no route " + method + " " + path);
+  return r.subrequests;
+}
+
+/** The Domain calls after the caller's: to, method, path, body. */
+const domainCalls = (w: FakeWorld) =>
+  w.sent
+    .filter((s) => s.to === "tenant" || s.to === "account")
+    .map((s) => [s.to, s.method, s.path, s.body]);
+
+async function asPerson(
+  method: string,
+  path: string,
+  body?: unknown,
+): Promise<{ w: FakeWorld; status: number; body: unknown }> {
+  const w = fakeWorld();
+  const r = await call(w, method, path, {
+    auth: "Bearer " + w.accounts.person.token,
+    body,
+  });
+  return { w, status: r.status, body: r.body };
+}
+
+describe("an organization's settings and people at GitHub's paths", () => {
+  it("sets the base role from default_repository_permission, and refuses other fields 422", async () => {
+    const { w } = await asPerson("PATCH", ORG, {
+      default_repository_permission: "none",
+    });
+    expect(domainCalls(w)[0]).toEqual([
+      "tenant",
+      "PUT",
+      "/reach/base",
+      { base: null },
+    ]);
+    expect(w.subrequests()).toBeLessThanOrEqual(
+      bound("PATCH", "/api/v3/orgs/:org"),
+    );
+    for (const body of [
+      { name: "Acme" },
+      { default_repository_permission: "triage" },
+    ]) {
+      const r = await asPerson("PATCH", ORG, body);
+      expect(r.status).toBe(422);
+      expect(domainCalls(r.w)).toEqual([]);
+    }
+  });
+
+  it("invites with PUT memberships, admin as the owner role, and answers GitHub's pending membership", async () => {
+    const r = await asPerson("PUT", ORG + "/memberships/mona", {
+      role: "admin",
+    });
+    expect(r.status).toBe(200);
+    expect(r.body).toMatchObject({
+      state: "pending",
+      role: "admin",
+      user: { login: "mona" },
+      organization: { login: "acceptance" },
+    });
+    expect(domainCalls(r.w)).toEqual([
+      ["tenant", "PUT", "/reach/members/101", { role: "owner" }],
+    ]);
+    expect(
+      (await asPerson("PUT", ORG + "/memberships/mona", { role: "owner" }))
+        .status,
+    ).toBe(422);
+    expect((await asPerson("PUT", ORG + "/memberships/nobody")).status).toBe(
+      404,
+    );
+  });
+
+  it("removes a member or an agent by either path, and 404s a login that names no one", async () => {
+    for (const [path, id] of [
+      ["/members/mona", 101],
+      ["/memberships/mona%2Fscout", 2 ** 40 + 1025],
+    ] as const) {
+      const r = await asPerson("DELETE", ORG + path);
+      expect(domainCalls(r.w)).toEqual([
+        ["tenant", "DELETE", "/reach/members/" + String(id), null],
+      ]);
+    }
+    const none = await asPerson("DELETE", ORG + "/members/nobody");
+    expect(none.status).toBe(404);
+    expect(domainCalls(none.w)).toEqual([]);
+  });
+
+  it("makes a team from its name with GitHub's shape, slug from the name", async () => {
+    const r = await asPerson("POST", ORG + "/teams", {
+      name: "Docs & Guides",
+    });
+    expect(r.status).toBe(201);
+    expect(r.body).toMatchObject({
+      slug: "docs-guides",
+      name: "Docs & Guides",
+      members_count: 0,
+      url: "http://localhost:7800/api/v3/orgs/acceptance/teams/docs-guides",
+    });
+    expect(domainCalls(r.w)).toEqual([
+      [
+        "tenant",
+        "POST",
+        "/reach/teams",
+        { slug: "docs-guides", name: "Docs & Guides" },
+      ],
+    ]);
+    const missing = await asPerson("POST", ORG + "/teams", {});
+    expect(missing.status).toBe(422);
+    expect(missing.body).toMatchObject({ message: "name is required" });
+  });
+
+  it("adds and removes a team member by slug; someone not in the org is 422 with how to add them", async () => {
+    const at = ORG + "/teams/core/memberships/";
+    const put = await asPerson("PUT", at + "mona");
+    expect(put.status).toBe(200);
+    expect(put.body).toMatchObject({ role: "member", state: "active" });
+    expect(domainCalls(put.w).at(-1)).toEqual([
+      "tenant",
+      "PUT",
+      "/reach/teams/7/members/101",
+      null,
+    ]);
+    const outsider = await asPerson("PUT", at + "hubot");
+    expect(outsider.status).toBe(422);
+    expect(JSON.stringify(outsider.body)).toContain(
+      "PUT /orgs/acceptance/memberships/hubot",
+    );
+    const gone = await asPerson("DELETE", at + "mona");
+    expect(gone.status).toBe(204);
+    expect(domainCalls(gone.w).at(-1)).toEqual([
+      "tenant",
+      "DELETE",
+      "/reach/teams/7/members/101",
+      null,
+    ]);
+    expect(
+      (await asPerson("DELETE", ORG + "/teams/nope/memberships/mona")).status,
+    ).toBe(404);
+  });
+
+  it("lists a team's repositories with the team's role, Link-paged by id", async () => {
+    const r = await asPerson("GET", ORG + "/teams/core/repos");
+    expect(r.status).toBe(200);
+    expect(r.body).toMatchObject([
+      {
+        id: 501,
+        full_name: "acceptance/pin",
+        private: true,
+        role_name: "write",
+        permissions: { pull: true, push: true, admin: false },
+      },
+    ]);
+    expect(domainCalls(r.w)).toEqual([
+      ["tenant", "GET", "/reach/team-slugs/core/repos?after=0&limit=30", null],
+    ]);
+    const anonymous = fakeWorld();
+    expect(
+      (await call(anonymous, "GET", ORG + "/teams/core/repos")).status,
+    ).toBe(401);
+  });
+
+  it("answers the org's plan and usage in billing.md's shape", async () => {
+    const r = await asPerson("GET", ORG + "/plan");
+    expect(r.status).toBe(200);
+    expect(r.body).toMatchObject({
+      account: "acceptance",
+      plan: { name: "team", label: "Team" },
+      period: { name: "2026-12", start: "2026-12-01T00:00:00.000Z" },
+      ci_minutes: { used: 12, included: 3000, refused_at: null },
+      storage: { used_bytes: 1024, included_bytes: null },
+      agents: { count: 1, included: 10 },
+      warnings: [],
+    });
+    expect(domainCalls(r.w)).toEqual([["account", "GET", "/plan/usage", null]]);
+  });
+
+  it("sets an org agent's caps at its Account, core and graphql only", async () => {
+    const r = await asPerson("PATCH", ORG + "/agents/deployer", {
+      rate_limit: { core: 1000 },
+    });
+    expect(r.status).toBe(200);
+    expect(r.body).toEqual({
+      login: "acceptance/deployer",
+      rate_limit: {
+        core: 1000,
+        graphql: null,
+        writesPerMinute: null,
+        writesPerHour: null,
+      },
+    });
+    expect(r.w.sent.find((s) => s.to === "account")).toMatchObject({
+      name: "a" + String(2 ** 40 + 2049),
+      method: "PUT",
+      path: "/rate",
+    });
+    for (const body of [
+      {},
+      { rate_limit: { writes_per_minute: 5 } },
+      { rate_limit: { core: 0 } },
+    ])
+      expect(
+        (await asPerson("PATCH", ORG + "/agents/deployer", body)).status,
+      ).toBe(422);
+    expect(
+      (
+        await asPerson("PATCH", ORG + "/agents/scout", {
+          rate_limit: null,
+        })
+      ).status,
+    ).toBe(404);
+  });
+});
+
+describe("invitations and the caller's memberships at GitHub's paths", () => {
+  // Wire id 4194316: the acceptance Tenant (1) times 2^22, plus its invitation 12; 4194317 its 13.
+  it("lists an org's invitations in GitHub's shape and withdraws one by its wire id", async () => {
+    const r = await asPerson("GET", ORG + "/invitations");
+    expect(r.status).toBe(200);
+    expect(r.body).toMatchObject([
+      {
+        id: 4194317,
+        email: null,
+        role: "admin",
+        inviter: { login: "mona" },
+        expires_at: "2023-11-21T22:13:20Z",
+      },
+    ]);
+    expect(domainCalls(r.w)).toEqual([
+      ["tenant", "GET", "/reach/invitations?kind=org", null],
+    ]);
+    const del = await asPerson("DELETE", ORG + "/invitations/4194317");
+    expect(del.status).toBe(204);
+    expect(domainCalls(del.w)).toEqual([
+      ["tenant", "DELETE", "/reach/invitations/13", null],
+    ]);
+    // Another Tenant's invitation isn't this org's.
+    const other = await asPerson("DELETE", ORG + "/invitations/8388621");
+    expect(other.status).toBe(404);
+    expect(domainCalls(other.w)).toEqual([]);
+  });
+
+  it("lists a repository's invitations at its owner's Tenant and withdraws one", async () => {
+    const r = await asPerson("GET", "/api/v3/repos/acceptance/pin/invitations");
+    expect(r.status).toBe(200);
+    expect(r.body).toMatchObject([
+      {
+        id: 4194316,
+        repository: { full_name: "acceptance/pin" },
+        invitee: { id: 102 },
+        permissions: "read",
+      },
+    ]);
+    expect(domainCalls(r.w)).toEqual([
+      ["tenant", "GET", "/reach/invitations?kind=repo&repoId=501", null],
+    ]);
+    const del = await asPerson(
+      "DELETE",
+      "/api/v3/repos/acceptance/pin/invitations/4194316",
+    );
+    expect(del.status).toBe(204);
+    expect(domainCalls(del.w)).toEqual([
+      ["tenant", "DELETE", "/reach/invitations/12", null],
+    ]);
+  });
+
+  it("lists the caller's pending invitations, then their memberships", async () => {
+    const r = await asPerson("GET", "/api/v3/user/memberships/orgs");
+    expect(r.status).toBe(200);
+    expect(r.body).toMatchObject([
+      {
+        state: "pending",
+        role: "admin",
+        organization: { login: "acceptance" },
+        user: { id: 102 },
+        inviter: { login: "mona" },
+      },
+      {
+        state: "active",
+        role: "member",
+        organization: { login: "acceptance" },
+      },
+    ]);
+    const pending = await asPerson(
+      "GET",
+      "/api/v3/user/memberships/orgs?state=pending",
+    );
+    expect(Array.isArray(pending.body) ? pending.body.length : -1).toBe(1);
+    expect(
+      (await asPerson("GET", "/api/v3/user/memberships/orgs?state=gone"))
+        .status,
+    ).toBe(422);
+  });
+
+  it("answers one membership: active for a member", async () => {
+    const r = await asPerson("GET", "/api/v3/user/memberships/orgs/acceptance");
+    expect(r.status).toBe(200);
+    expect(r.body).toMatchObject({
+      state: "active",
+      role: "member",
+      user: { id: 102 },
+    });
+  });
+
+  it("accepts with PATCH state active, and declines with DELETE, at the org's Tenant", async () => {
+    const path = "/api/v3/user/memberships/orgs/acceptance";
+    const accept = await asPerson("PATCH", path, { state: "active" });
+    expect(accept.status).toBe(200);
+    expect(accept.body).toMatchObject({ state: "active", role: "admin" });
+    expect(domainCalls(accept.w).at(-1)).toEqual([
+      "tenant",
+      "POST",
+      "/reach/invitations/13/accept",
+      null,
+    ]);
+    expect((await asPerson("PATCH", path, { state: "pending" })).status).toBe(
+      422,
+    );
+    const decline = await asPerson("DELETE", path);
+    expect(decline.status).toBe(204);
+    expect(domainCalls(decline.w).at(-1)).toEqual([
+      "tenant",
+      "DELETE",
+      "/reach/invitations/13",
+      null,
+    ]);
+  });
+
+  it("answers an agent's repository invitation at the inviting Tenant, for a live agent only", async () => {
+    const r = await asPerson(
+      "DELETE",
+      "/api/v3/users/mona%2Fscout/repository_invitations/4194316",
+    );
+    expect(r.status).toBe(204);
+    expect(domainCalls(r.w)).toEqual([
+      ["tenant", "DELETE", "/reach/invitations/12", null],
+    ]);
+    const accept = await asPerson(
+      "PATCH",
+      "/api/v3/users/mona/scout/repository_invitations/4194316",
+    );
+    expect(accept.status).toBe(204);
+    expect(
+      (
+        await asPerson(
+          "PATCH",
+          "/api/v3/users/mona/nobody/repository_invitations/4194316",
+        )
+      ).status,
+    ).toBe(404);
+  });
+});
+
+describe("an agent's received repository invitations", () => {
+  it("are read at its home, its owner's Tenant, for the agent asked", async () => {
+    const r = await asPerson(
+      "GET",
+      "/api/v3/users/mona%2Fscout/repository_invitations",
+    );
+    expect(r.status).toBe(200);
+    expect(r.body).toMatchObject([
+      { id: 4194316, repository: { full_name: "acceptance/pin" } },
+    ]);
+    expect(r.w.sent.find((s) => s.to === "tenant")).toMatchObject({
+      name: "t101",
+      method: "GET",
+      path: "/views/invitations?accountId=" + String(2 ** 40 + 1025),
+    });
+    expect(
+      (
+        await asPerson(
+          "GET",
+          "/api/v3/users/mona/nobody/repository_invitations",
+        )
+      ).status,
+    ).toBe(404);
+  });
+});

@@ -76,41 +76,56 @@ type Kin = "agent" | "user";
 type P = [number, number];
 type Morph = "flask" | "palpon" | "bell" | "berries" | "coil";
 interface Member { who: string; kind: Kin; x: number; y: number; morph?: Morph }
-/**
- * A strand's thread: one line every member hangs from, as the hero's lights hang from theirs. It
- * sags between two points far outside the band (x = -40 and 140, in the band's 100 × 100 box), so
- * it runs in from beyond one edge and out past the other; as a quadratic Bézier whose control
- * point sits at x = 50, x moves evenly along it, so where it passes any x is exact.
- */
-function thread(a0: number, c: number, a1: number) {
-  const y = (x: number) => {
-    const t = (x + 40) / 180;
-    return a0 * (1 - t) ** 2 + 2 * t * (1 - t) * c + a1 * t * t;
+/** A smooth path through points (Catmull-Rom as cubic Béziers), in a 100 × 100 box. */
+function stem(pts: P[]): { d: string; seg: (i: number) => [P, P, P, P] } {
+  const at = (i: number): P => pts[Math.max(0, Math.min(pts.length - 1, i))] ?? [0, 0];
+  const seg = (i: number): [P, P, P, P] => {
+    const [p0, p1, p2, p3] = [at(i - 1), at(i), at(i + 1), at(i + 2)];
+    return [p1, [p1[0] + (p2[0] - p0[0]) / 6, p1[1] + (p2[1] - p0[1]) / 6], [p2[0] - (p3[0] - p1[0]) / 6, p2[1] - (p3[1] - p1[1]) / 6], p2];
   };
-  return { d: `M-40,${a0} Q50,${c} 140,${a1}`, y };
+  const f = (p: P) => `${p[0].toFixed(2)},${p[1].toFixed(2)}`;
+  let d = `M${f(at(0))}`;
+  for (let i = 0; i < pts.length - 1; i++) {
+    const [, c1, c2, p2] = seg(i);
+    d += ` C${f(c1)} ${f(c2)} ${f(p2)}`;
+  }
+  return { d, seg };
 }
-/** Members placed along a thread: each hangs at the thread's height where it stands. */
-const hang = (t: { y: (x: number) => number }, xs: Record<string, number>): Record<string, P> =>
-  Object.fromEntries(Object.entries(xs).map(([who, x]) => [who, [x, Number(t.y(x).toFixed(2))] as P]));
-function draw(m: Member[], size: number, tag: string, hung = true) {
+/** A cubic Bézier's point at its middle. */
+const mid = ([a, b, c, d]: [P, P, P, P]): P => [(a[0] + 3 * b[0] + 3 * c[0] + d[0]) / 8, (a[1] + 3 * b[1] + 3 * c[1] + d[1]) / 8];
+/**
+ * Draws the cast. On a colony's stem each agent hangs from the stem on a short stalk whose top is
+ * the point the stem passes through (colony.ts's attach "stalk"), so it's attached at every moment
+ * and sways about that point; a member apart from the colony (ines) and the prelude's askers stand
+ * free, with no stretch of body that leads nowhere.
+ */
+function draw(m: Member[], size: number, tag: string, onStem: boolean) {
   return m.map((c) => {
     const kind = c.kind === "user" ? "person" : "agent";
     const id = `${tag}${c.who.replace(/\W/g, "")}`;
-    const o = { ground: "none", glow: false, hung, morph: c.morph } as const;
-    return { ...c, day: individual(c.who, kind, "day", size, { ...o, id: `${id}d` }), night: individual(c.who, kind, "night", size, { ...o, id: `${id}n` }) };
+    const attach = onStem && c.kind === "agent" ? "stalk" : "none";
+    const o = { ground: "none", glow: false, attach, morph: c.morph } as const;
+    return { ...c, attach, day: individual(c.who, kind, "day", size, { ...o, id: `${id}d` }), night: individual(c.who, kind, "night", size, { ...o, id: `${id}n` }) };
   });
 }
-// The opening's strand: orbit's team around one issue, the agents and ines on one thread, each
-// hanging from it on its own string. Positions are percentages of the strand's span: beside the
-// phone on a desk (the span stops short of it and the thread runs on behind it), the whole width
-// below one.
-const TEAM = ["planner", "scout", "ledger-bot", "builder-7", "ines"] as const;
-const COLONY: Member[] = TEAM.map((who) => ({ who, kind: who === "ines" ? "user" : "agent", x: 0, y: 0 }));
-const wideThread = thread(-14, 104, -14);
-const narrowThread = thread(-12, 100, -12);
-const WIDE = hang(wideThread, { planner: 6, scout: 27, "ledger-bot": 48, "builder-7": 69, ines: 90 });
-const NARROW = hang(narrowThread, { planner: 8, scout: 29, "ledger-bot": 50, "builder-7": 71, ines: 92 });
-const colony = draw(COLONY, 100, "fo");
+// The opening's colony: the agents on one living stem, each hanging from it where it passes,
+// carrying their lights between each other; ines apart from it, at its head beside her phone. The
+// story never runs through her: builder-7's question reaches her phone, her answer goes into the
+// repository (the feed), and builder-7 pulls it from there. Points are where each agent hangs.
+const COLONY: Member[] = [
+  { who: "planner", kind: "agent", x: 6, y: 44 },
+  { who: "scout", kind: "agent", x: 20, y: 14 },
+  { who: "ledger-bot", kind: "agent", x: 35, y: 46 },
+  { who: "builder-7", kind: "agent", x: 50, y: 16 },
+  { who: "ines", kind: "user", x: 65, y: 26 },
+];
+const agents = (m: Record<string, P>) => COLONY.filter((c) => c.kind === "agent").map((c): P => m[c.who] ?? [c.x, c.y]);
+const WIDE: Record<string, P> = Object.fromEntries(COLONY.map((c) => [c.who, [c.x, c.y] as P]));
+// At phone widths the same cast zigzags, so the critters and their names don't collide.
+const NARROW: Record<string, P> = { planner: [8, 46], scout: [29, 10], "ledger-bot": [50, 46], "builder-7": [71, 12], ines: [91, 30] };
+const colonyStem = stem([[-6, 56], ...agents(WIDE), [60, 40]]);
+const narrowStem = stem([[-8, 60], ...agents(NARROW), [81, 28]]);
+const colony = draw(COLONY, 100, "fo", true);
 // The prelude (front-b's go-between; brand-lead's words): every agent asks you. builder-7's is the
 // question the scene answers once, for good.
 const RELAY = [
@@ -121,42 +136,40 @@ const RELAY = [
 ] as const;
 const relay = draw(RELAY.map((r): Member => ({ who: r.who, kind: "agent", x: 0, y: 0 })), 56, "fr", false);
 const you = draw([{ who: "ines", kind: "user", x: 0, y: 0 }], 120, "fy", false)[0];
-/** Where a member stands, as the custom properties its box reads (x in the span, y on the thread). */
-const pos = (p: P, n: P = p) => `--x:${p[0]};--y:${p[1]}%;--nx:${n[0]};--ny:${n[1]}%`;
-/** A point in the band, as CSS: a member's body (below where it hangs), a point on its thread, or a place beyond the band in percentages of its whole width (the phone, the feed). */
+/** Where a member stands, as the custom properties its box reads: where it hangs on the stem (an agent) or its center (ines), wide and narrow. */
+const pos = (p: P, n: P = p) => `--x:${p[0]}%;--y:${p[1]}%;--nx:${n[0]}%;--ny:${n[1]}%`;
+/** A point in the band, as CSS: a member's body (below where it hangs), a point on the stem, or a place beyond the band (the phone, the feed), in percentages of the band. */
 type At = [string, string];
-const body = (p: P): At => [`calc(var(--span) * ${p[0]} / 100)`, `calc(${p[1]}% + var(--cs) * 0.6)`];
-const onThread = (x: number, t: { y: (x: number) => number }): At => [`calc(var(--span) * ${x} / 100)`, `${t.y(x).toFixed(2)}%`];
+const body = (p: P): At => [`${p[0]}%`, `calc(${p[1]}% + var(--cs) * 0.5)`];
+const onStem = (p: P): At => [`${p[0].toFixed(2)}%`, `${p[1].toFixed(2)}%`];
 const beyond = (p: P): At => [`${p[0]}%`, `${p[1]}%`];
 /** A light's trip: from, through, to. */
 const trip = (a: At, m: At, b: At) => `--x0:${a[0]};--y0:${a[1]};--xm:${m[0]};--ym:${m[1]};--x1:${b[0]};--y1:${b[1]}`;
-const B7 = body(WIDE["builder-7"] ?? [69, 37]);
+const B7 = body(WIDE["builder-7"] ?? [50, 16]);
 const PHONE_ASK = beyond([86, -135]); // the phone's "builder-7 asks you"
 const PHONE_DONE = beyond([86, 66]); // the phone's "ines decided honor"
 const FEED_ROW = beyond([24, 205]); // the feed's newest row
 const at = (m: Record<string, P>, who: string) => body(m[who] ?? [50, 30]);
-const midway = (m: Record<string, P>, a: string, b: string, t: { y: (x: number) => number }) => onThread(((m[a]?.[0] ?? 0) + (m[b]?.[0] ?? 0)) / 2, t);
 const LIGHTS = [
   { cls: "ask wide", style: trip(B7, beyond([70, -70]), PHONE_ASK) },
   { cls: "answer wide", style: trip(PHONE_DONE, beyond([58, 150]), FEED_ROW) },
   { cls: "pull wide", style: trip(FEED_ROW, beyond([36, 110]), B7) },
-  // The agents talk among themselves along the thread, between the beats: up one string, along, down the next.
-  { cls: "chat c1 wide", style: trip(at(WIDE, "planner"), midway(WIDE, "planner", "scout", wideThread), at(WIDE, "scout")) },
-  { cls: "chat c2 wide", style: trip(at(WIDE, "ledger-bot"), midway(WIDE, "ledger-bot", "builder-7", wideThread), B7) },
-  { cls: "chat c1 narrow", style: trip(at(NARROW, "planner"), midway(NARROW, "planner", "scout", narrowThread), at(NARROW, "scout")) },
-  { cls: "chat c2 narrow", style: trip(at(NARROW, "ledger-bot"), midway(NARROW, "ledger-bot", "builder-7", narrowThread), at(NARROW, "builder-7")) },
+  // The agents talk among themselves along the stem, between the beats: up one stalk, along, down the next.
+  { cls: "chat c1 wide", style: trip(at(WIDE, "planner"), onStem(mid(colonyStem.seg(1))), at(WIDE, "scout")) },
+  { cls: "chat c2 wide", style: trip(at(WIDE, "ledger-bot"), onStem(mid(colonyStem.seg(3))), B7) },
+  { cls: "chat c1 narrow", style: trip(at(NARROW, "planner"), onStem(mid(narrowStem.seg(1))), at(NARROW, "scout")) },
+  { cls: "chat c2 narrow", style: trip(at(NARROW, "ledger-bot"), onStem(mid(narrowStem.seg(3))), at(NARROW, "builder-7")) },
 ];
-// The close: another team, of other kinds, with two people on the thread among its agents.
+// The close: the agents on one stem, and ines apart from it, to one side.
 const CLOSE: Member[] = [
-  { who: "triage", kind: "agent", x: 14, y: 0, morph: "berries" },
-  { who: "rhea", kind: "user", x: 32, y: 0 },
-  { who: "reviewer", kind: "agent", x: 50, y: 0, morph: "bell" },
-  { who: "pat", kind: "user", x: 68, y: 0 },
-  { who: "release-bot", kind: "agent", x: 86, y: 0, morph: "coil" },
+  { who: "planner", kind: "agent", x: 10, y: 36 },
+  { who: "scout", kind: "agent", x: 27, y: 16 },
+  { who: "builder-7", kind: "agent", x: 44, y: 38 },
+  { who: "ledger-bot", kind: "agent", x: 61, y: 18 },
+  { who: "ines", kind: "user", x: 86, y: 40 },
 ];
-const closeThread = thread(-16, 104, -16);
-const CLOSE_AT = hang(closeThread, Object.fromEntries(CLOSE.map((c) => [c.who, c.x])));
-const closeCast = draw(CLOSE, 88, "fc");
+const closeStem = stem([[-4, 44], ...CLOSE.slice(0, 4).map((c): P => [c.x, c.y]), [74, 30]]);
+const closeCast = draw(CLOSE, 88, "fc", true);
 
 // The window's rows, from the demo seed's week in orbit.
 type Row = { who: string; kind: Kin; for?: string; what: string; where?: string; when: string; beat?: number };
@@ -288,10 +301,12 @@ const HOOK = '<span class="c">// .githost/register.ts</span>\n<span class="k">ex
             <p id="scene-story" class="sr-only">{SCENE_STORY}</p>
             <div class="scene" id="scene">
               <div class="colony" aria-hidden="true">
-                <svg class="stem wide" viewBox="0 0 100 100" preserveAspectRatio="none"><path class="stem-glow" d={wideThread.d} /><path d={wideThread.d} /></svg>
-                <svg class="stem narrow" viewBox="0 0 100 100" preserveAspectRatio="none"><path class="stem-glow" d={narrowThread.d} /><path d={narrowThread.d} /></svg>
+                <svg class="stem wide" viewBox="0 0 100 100" preserveAspectRatio="none"><path class="stem-glow" d={colonyStem.d} /><path d={colonyStem.d} /></svg>
+                <svg class="stem narrow" viewBox="0 0 100 100" preserveAspectRatio="none"><path class="stem-glow" d={narrowStem.d} /><path d={narrowStem.d} /></svg>
+                <span class="head wide" style="--hx:60%;--hy:40%;--hr:-55deg"></span>
+                <span class="head narrow" style="--hx:81%;--hy:28%;--hr:-50deg"></span>
                 {colony.map((c, i) => (
-                  <div class:list={["cc", c.kind, `cc-${c.who.replace(/\W/g, "")}`]} style={`${pos(WIDE[c.who] ?? [0, 0], NARROW[c.who] ?? [0, 0])};--i:${i}`}>
+                  <div class:list={["cc", c.kind, c.attach, `cc-${c.who.replace(/\W/g, "")}`]} style={`${pos(WIDE[c.who] ?? [0, 0], NARROW[c.who] ?? [0, 0])};--i:${i}`}>
                     <div class="cc-b"><span class="cc-d" set:html={c.day} /><span class="cc-n" set:html={c.night} /></div>
                     <span class="cc-name">{c.who}</span>
                     {c.who === "builder-7" && <p class="say say-1"><span>1</span>builder-7 asks.</p>}
@@ -532,9 +547,10 @@ ines: geocoding: decide cache-ttl: honor
 
       <section class="close" aria-labelledby="close-title">
         <div class="colony close-colony" aria-hidden="true">
-          <svg class="stem" viewBox="0 0 100 100" preserveAspectRatio="none"><path class="stem-glow" d={closeThread.d} /><path d={closeThread.d} /></svg>
+          <svg class="stem" viewBox="0 0 100 100" preserveAspectRatio="none"><path class="stem-glow" d={closeStem.d} /><path d={closeStem.d} /></svg>
+          <span class="head" style="--hx:74%;--hy:30%;--hr:-75deg"></span>
           {closeCast.map((c, i) => (
-            <div class:list={["cc", c.kind]} style={`${pos(CLOSE_AT[c.who] ?? [0, 0])};--i:${i}`}>
+            <div class:list={["cc", c.kind, c.attach]} style={`${pos([c.x, c.y])};--i:${i}`}>
               <div class="cc-b"><span class="cc-d" set:html={c.day} /><span class="cc-n" set:html={c.night} /></div>
               <span class="cc-name">{c.who}</span>
             </div>
@@ -851,9 +867,9 @@ ines: geocoding: decide cache-ttl: honor
   .ask.at-sw { left: 0; bottom: 0; }
   .ask.at-se { right: 0; bottom: 0; justify-items: end; }
   .ask-who { display: inline-flex; align-items: center; gap: 0.625rem; font-weight: 600; font-size: var(--text-sm); }
-  .ask-cr { line-height: 0; border-radius: 14px; background: light-dark(rgb(20 174 230 / 0.07), rgb(143 227 255 / 0.07)); }
+  .ask-cr { line-height: 0; }
   .at-ne .ask-who, .at-se .ask-who { flex-direction: row-reverse; }
-  .ask-say { display: block; padding: 0.75rem 1rem; border-radius: 14px; background: var(--sheet); box-shadow: 0 0 0 1px var(--b-line), var(--shadow-card); font-size: 1rem; line-height: 1.4; quotes: none; }
+  .ask-say { display: block; width: fit-content; padding: 0.75rem 1rem; border-radius: 14px; background: var(--sheet); box-shadow: 0 0 0 1px var(--b-line), var(--shadow-card); font-size: 1rem; line-height: 1.4; quotes: none; }
   .at-nw .ask-say { border-top-left-radius: 4px; }
   .at-ne .ask-say { border-top-right-radius: 4px; }
   .at-sw .ask-say { border-bottom-left-radius: 4px; }
@@ -895,22 +911,41 @@ ines: geocoding: decide cache-ttl: honor
   .scene-wrap { --loop: 20s; margin: 0; }
   .scene { position: relative; padding-bottom: 1rem; }
 
-  /* The strand: every member hangs from one thread on its own string, its string's top on the
-     thread, and sways about that point in its own time. Members stand along a span: on a desk the
-     scene's stops short of the phone, and its thread runs on behind it. */
-  .colony { position: relative; height: 15rem; --cs: 100px; --span: 100%; }
-  .scene .colony { --span: calc(100% - 25rem); }
+  /* The colony: the agents on one living stem, each hanging from it on a short stalk whose top is
+     the point the stem passes through, and swaying about that point, so it's attached at every
+     moment; ines stands apart from it. */
+  .colony { position: relative; height: 15rem; --cs: 100px; }
 
-  .stem { position: absolute; inset: 0 auto 0 0; width: var(--span); height: 100%; overflow: visible; }
+  .stem { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
   .stem path { fill: none; stroke: var(--stem); stroke-width: 1.5; vector-effect: non-scaling-stroke; }
   .stem .stem-glow { stroke-width: 7; opacity: 0.25; }
   .stem.narrow, .light.narrow { display: none; }
-  .cc { position: absolute; left: calc(var(--span) * var(--x) / 100); top: var(--y); translate: -50% 0; display: flex; flex-direction: column; align-items: center; gap: 0.125rem; }
+  /* The stem's head: its float, a lamp as at the head of the first screen's colony, so the stem is
+     one creature that leads somewhere, not a string that stops in the air. */
+  .head {
+    position: absolute;
+    left: var(--hx);
+    top: var(--hy);
+    width: 0.875rem;
+    height: 1.25rem;
+    translate: -50% -50%;
+    rotate: var(--hr, 0deg); /* its long axis along the stem where it arrives */
+    border-radius: 50%;
+    background: radial-gradient(circle at 40% 35%, #fffdf6 0 30%, light-dark(#fffaf0, #fff4dc) 31%);
+    box-shadow:
+      0 0 0 1px light-dark(rgb(230 140 30 / 0.55), transparent),
+      0 0 0.75rem 0.25rem light-dark(rgb(255 159 26 / 0.35), rgb(255 244 220 / 0.45));
+  }
+  .head.narrow { display: none; }
+  .cc { position: absolute; left: var(--x); top: var(--y); translate: -50% 0; display: flex; flex-direction: column; align-items: center; gap: 0.125rem; }
+  /* the stalk's top is 4% down the creature's tile (colony.ts) */
+  .cc.stalk .cc-b { margin-top: calc(var(--cs) * -0.04); }
+  .cc.none { translate: -50% -50%; }
   .cc::before {
     content: "";
     position: absolute;
     left: 50%;
-    top: calc(var(--cs) * 0.6);
+    top: calc(var(--cs) * 0.5);
     width: calc(var(--cs) * 1.8);
     height: calc(var(--cs) * 1.8);
     translate: -50% -50%;
@@ -921,7 +956,8 @@ ines: geocoding: decide cache-ttl: honor
   }
   .cc.agent { --glow: var(--fg-agent); }
   .cc.user { --glow: var(--fg-person); }
-  .cc-b { transform-origin: 50% 0; }
+  .cc-b { transform-origin: 50% 4%; }
+  .cc.none .cc-b { transform-origin: 50% 50%; }
   .cc-b :global(svg) { display: block; width: var(--cs); height: var(--cs); }
   .cc-n { display: none; }
   @media (prefers-color-scheme: dark) {
@@ -1307,8 +1343,11 @@ ines: geocoding: decide cache-ttl: honor
     .colony { height: 12rem; margin-top: 1.5rem; }
     .stem.wide, .light.wide { display: none; }
     .stem.narrow, .light.narrow { display: block; }
-    .scene .colony { --span: 100%; }
-    .scene .cc { left: calc(var(--span) * var(--nx) / 100); top: var(--ny); }
+    .head.wide { display: none; }
+    .head.narrow { display: block; }
+    .scene .cc { left: var(--nx); top: var(--ny); }
+    /* builder-7 stands right of center here: its callout leans right, clear of ledger-bot beside it */
+    .say-1 { transform: translateX(-30%); }
     .colony { --cs: 64px; }
     .far { --cs: 30px; }
     .close-colony { --cs: 84px; height: 12rem; }

@@ -27,7 +27,7 @@ import {
 import type * as Tenant from "../repo/tenant-port.ts";
 import type * as Forks from "./forks.ts";
 import type * as ForksPort from "./forks-port.ts";
-import { requireCreateRepository } from "../repo/creator.ts";
+import { creatorUnder, requireCreateRepository } from "../repo/creator.ts";
 
 const CREATE = { iss: ["api", "mcp", "web"], purpose: "create" } as const;
 
@@ -117,7 +117,7 @@ async function postForks(
   const claim = await claimAndReserve(env, ports.tenant, {
     ownerId: fork.owner.id,
     name: fork.name,
-    creator: acting.claims.id === fork.owner.id ? undefined : acting.claims.id,
+    creator: creatorUnder(acting.claims, fork.owner.id),
   });
   if (claim instanceof Response) return claim;
   const { repoId, tenantId, reservationId } = claim;

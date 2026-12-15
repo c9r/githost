@@ -402,6 +402,78 @@ describe("a workflow_dispatch", () => {
   });
 });
 
+describe("the runner's asks of its dispatch", () => {
+  it("pass on to the Repo on the dispatch's claims, JSON both ways", async () => {
+    const w = fakeWorld();
+    const seal = await dispatchSeal(501, "d-1");
+    const auth = "Bearer " + seal;
+    const base = "/api/runner/ci/dispatches/d-1";
+    for (const [method, path, body, repoPath] of [
+      ["GET", "/workflows", undefined, "/ci/dispatches/d-1/workflows"],
+      [
+        "POST",
+        "/runs",
+        { workflowPath: ".github/workflows/ci.yml" },
+        "/ci/dispatches/d-1/runs",
+      ],
+      [
+        "POST",
+        "/jobs/7",
+        { status: "in_progress" },
+        "/ci/dispatches/d-1/jobs/7",
+      ],
+      [
+        "POST",
+        "/runs/3/concurrency",
+        {},
+        "/ci/dispatches/d-1/runs/3/concurrency",
+      ],
+      [
+        "POST",
+        "/jobs/7/concurrency",
+        { group: "deploy" },
+        "/ci/dispatches/d-1/jobs/7/concurrency",
+      ],
+    ] as const) {
+      const r = await call(w, method, base + path, {
+        auth,
+        ...(body === undefined ? {} : { body }),
+      });
+      expect(r.status, path).toBe(200);
+      expect(r.body).toEqual({ asked: method + " " + repoPath });
+      const sent = w.sent.at(-1);
+      expect([sent?.to, sent?.name, sent?.authorization, sent?.body]).toEqual([
+        "repo",
+        "r501",
+        auth,
+        body ?? null,
+      ]);
+    }
+  });
+
+  it("refuses at api, before any call: no claims, another dispatch's, a bad id, a wrong method", async () => {
+    const w = fakeWorld();
+    const path = "/api/runner/ci/dispatches/d-1/runs";
+    expect((await call(w, "POST", path, { body: {} })).status).toBe(401);
+    const other = await dispatchSeal(501, "d-2");
+    expect(
+      (await call(w, "POST", path, { auth: "Bearer " + other, body: {} }))
+        .status,
+    ).toBe(403);
+    const auth = "Bearer " + (await dispatchSeal(501, "d-1"));
+    expect(
+      (
+        await call(w, "POST", "/api/runner/ci/dispatches/d-1/jobs/x", {
+          auth,
+          body: {},
+        })
+      ).status,
+    ).toBe(404);
+    expect((await call(w, "GET", path, { auth })).status).toBe(405);
+    expect(w.sent.filter((s) => s.to === "repo")).toHaveLength(0);
+  });
+});
+
 describe("the runner's job log", () => {
   const path = "/api/runner/ci/dispatches/d-1/jobs/7/log";
 

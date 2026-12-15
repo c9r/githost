@@ -414,8 +414,22 @@ chmodSync(secretsDir, 0o700);
 const kept = readEnvFile(keptFile);
 if (kept.HOST !== undefined && kept.HOST !== host)
   fail(`${keptFile} is ${kept.HOST}'s, not ${host}'s.`);
+// Made once and kept: a rerun reuses every key, since a new one breaks what the old one made (a
+// new VAPID pair unsubscribes every device, a new DATA_KEYS can't open stored secrets). A key the
+// kept set predates (one makeKeys added later) is made now and kept from here on.
+const fresh = makeKeys();
+const keptKeys =
+  kept.KEYSET !== undefined ? (JSON.parse(kept.KEYSET) as KeySet) : undefined;
 const keys: KeySet =
-  kept.KEYSET !== undefined ? (JSON.parse(kept.KEYSET) as KeySet) : makeKeys();
+  keptKeys === undefined
+    ? fresh
+    : { ...keptKeys, shared: { ...fresh.shared, ...keptKeys.shared } };
+const added =
+  keptKeys === undefined
+    ? []
+    : Object.keys(fresh.shared).filter((k) => !(k in keptKeys.shared));
+if (added.length > 0)
+  say(`  keys made now, kept from here on: ${added.join(", ")}`);
 const own: Record<string, string> = {
   ADMIN_CLAIM: kept.ADMIN_CLAIM ?? randomBytes(24).toString("base64url"),
   ...(flags.acceptance
@@ -528,6 +542,7 @@ const NS: Record<string, number> = {
   CredentialLimiter: 1,
   GitLimiter: 2,
   GitStartLimiter: 3,
+  RawLimiter: 4,
 };
 for (const w of WORKERS) {
   const r = prod[w.role];

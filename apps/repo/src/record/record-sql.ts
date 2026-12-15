@@ -484,7 +484,9 @@ function selectListed(sql: SqlStorage, path: string): ListedRow | undefined {
 /** Files of a kind in `project` and below (all of them for the root ""), by path after `after`. */
 /**
  * The files' filters as one clause (an issues list's label, assignee and opener) and its arguments.
- * A value matches in any case and with or without a leading `@`, as front matter writes logins.
+ * A value matches in any case and with or without a leading `@`, as front matter writes logins; an
+ * assignee also matches an agent named bare (`builder`) one way and by its login
+ * (`owner/builder`) the other, as issue files name agents either way.
  */
 type FileFilter = Pick<Record_.FilesQuery, "label" | "assignee" | "author">;
 
@@ -493,7 +495,10 @@ const FILTERED =
   " AND (? IS NULL" +
   " OR (? = 'none' AND NOT EXISTS (SELECT 1 FROM json_each(f.front, '$.assignees')))" +
   " OR (? = '*' AND EXISTS (SELECT 1 FROM json_each(f.front, '$.assignees')))" +
-  " OR (? NOT IN ('none', '*') AND EXISTS (SELECT 1 FROM json_each(f.front, '$.assignees') a WHERE lower(ltrim(a.value, '@')) = lower(ltrim(?, '@')))))" +
+  " OR (? NOT IN ('none', '*') AND EXISTS (SELECT 1 FROM json_each(f.front, '$.assignees') a, (SELECT lower(ltrim(?, '@')) AS w) q" +
+  " WHERE lower(ltrim(a.value, '@')) = q.w" +
+  " OR (instr(lower(ltrim(a.value, '@')), '/') = 0 AND instr(q.w, '/') > 0 AND substr(q.w, length(q.w) - length(lower(ltrim(a.value, '@')))) = '/' || lower(ltrim(a.value, '@')))" +
+  " OR (instr(q.w, '/') = 0 AND instr(lower(ltrim(a.value, '@')), '/') > 0 AND substr(lower(ltrim(a.value, '@')), length(lower(ltrim(a.value, '@'))) - length(q.w)) = '/' || q.w))))" +
   " AND (? IS NULL OR json_extract(f.added_by, '$.accountId') = ?)";
 
 function filterArgs(q: FileFilter): (string | number | null)[] {

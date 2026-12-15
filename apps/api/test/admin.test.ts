@@ -781,7 +781,7 @@ describe("the sign-in settings (B-14..B-16)", () => {
     for (const bad of [
       { join: "anyone", domains: [], verifiedEmail: true },
       { join: "open", domains: "example.com", verifiedEmail: true },
-      { join: "open", domains: [] },
+      { join: "open", domains: [], verifiedEmail: "yes" },
     ])
       expect(
         (await call(w, "PUT", "/api/admin/signin", { auth, body: bad })).status,
@@ -789,6 +789,17 @@ describe("the sign-in settings (B-14..B-16)", () => {
     expect(w.sent.slice(before).map((s) => s.path)).not.toContain(
       "/service/signin/settings",
     );
+  });
+
+  it("leaves verifiedEmail as it is when the body leaves it out, as main did (B-14)", async () => {
+    const w = fakeWorld();
+    const set = await call(w, "PUT", "/api/admin/signin", {
+      auth: "Bearer " + w.accounts.admin.token,
+      body: { join: "open", domains: [] },
+    });
+    expect(set.status).toBe(200);
+    const sent = w.sent.find((s) => s.path === "/service/signin/settings");
+    expect(sent?.body).toEqual({ join: "open", domains: [] });
   });
 
   it("restores an invite with its people resolved here, a login nobody has as 0 (B-15)", async () => {
@@ -1244,10 +1255,55 @@ describe("an account as a backup carries it (B-17..B-20)", () => {
       rate_limit: {
         core: 10,
         graphql: null,
-        writesPerMinute: null,
-        writesPerHour: null,
+        writes_per_minute: null,
+        writes_per_hour: null,
       },
     });
+    // Main's names (docs/api/rate-limits.md) reach auth; the backup's camelCase does too.
+    const lifted = await call(
+      w,
+      "PATCH",
+      "/api/v3/admin/users/mona/rate_limit",
+      {
+        auth,
+        body: {
+          rate_limit: { writes_per_minute: 1000, writes_per_hour: 5000 },
+        },
+      },
+    );
+    expect(lifted.status).toBe(200);
+    expect(w.sent.at(-1)?.body).toEqual({
+      caps: {
+        core: null,
+        graphql: null,
+        writesPerMinute: 1000,
+        writesPerHour: 5000,
+      },
+    });
+    const restored = await call(
+      w,
+      "PATCH",
+      "/api/v3/admin/users/mona/rate_limit",
+      {
+        auth,
+        body: { rate_limit: { writesPerHour: 700 } },
+      },
+    );
+    expect(restored.status).toBe(200);
+    expect(w.sent.at(-1)?.body).toEqual({
+      caps: {
+        core: null,
+        graphql: null,
+        writesPerMinute: null,
+        writesPerHour: 700,
+      },
+    });
+    // A misspelled cap is refused, never the default without a word.
+    const typo = await call(w, "PATCH", "/api/v3/admin/users/mona/rate_limit", {
+      auth,
+      body: { rate_limit: { writes_per_min: 1000 } },
+    });
+    expect(typo.status).toBe(422);
     const bad = await call(w, "PATCH", "/api/v3/admin/users/mona/rate_limit", {
       auth,
       body: { rate_limit: { core: -1 } },
@@ -1292,5 +1348,97 @@ describe("GET /api/instance", () => {
     const r = await call(w, "POST", "/api/instance");
     expect(r.status).toBe(405);
     expect(w.sent).toEqual([]);
+  });
+});
+
+describe("how much reached someone (GET /api/v3/admin/users/:login/notification-stats)", () => {
+  const STATS = "/api/v3/admin/users/mona/notification-stats";
+  const HOUR = Date.UTC(2026, 11, 13, 10);
+  const inbox = (s: { path: string }) =>
+    s.path.startsWith("/stats")
+      ? {
+          status: 200,
+          body: {
+            hours: [
+              {
+                hour: HOUR,
+                delivered: 3,
+                pushed: 4,
+                pushes: 1,
+                taken: 0,
+                takes: 0,
+                nil: 2,
+                fold: 1,
+              },
+            ],
+          },
+        }
+      : undefined;
+
+  it("reads the principal's Inbox with S(api, notification-stats) for a site administrator, in main's shape", async () => {
+    const w = fakeWorld({ inbox });
+    const r = await call(w, "GET", STATS + "?hours=2", {
+      auth: "Bearer " + w.accounts.admin.token,
+    });
+    expect(r.status).toBe(200);
+    expect(r.body).toEqual({
+      login: "mona",
+      hours: [
+        {
+          hour: "2026-12-13T10:00:00.000Z",
+          deliveries: { inbox: 3, push: 1 },
+          lines: { inbox: 3, push: 4 },
+          nil: 2,
+          fold: 1,
+        },
+      ],
+    });
+    expect(w.sent.map((s) => [s.to, s.method, s.path])).toEqual([
+      ["auth", "POST", "/service/credentials/verify"],
+      ["auth", "GET", "/service/site-admin"],
+      ["directory", expect.any(String), expect.any(String)],
+      ["inbox", "GET", "/stats?hours=2"],
+    ]);
+    const read = w.sent[3];
+    if (read === undefined) throw new Error("no call");
+    expect(await claimAt(read, "repo")).toEqual({
+      iss: "api",
+      purpose: "notification-stats",
+      acting: "for",
+    });
+  });
+
+  it("asks for a day when hours isn't given, and 422 for another hours before asking the Inbox", async () => {
+    const w = fakeWorld({ inbox });
+    const auth = "Bearer " + w.accounts.admin.token;
+    expect((await call(w, "GET", STATS, { auth })).status).toBe(200);
+    expect(w.sent.at(-1)?.path).toBe("/stats?hours=24");
+    const before = w.sent.filter((s) => s.to === "inbox").length;
+    for (const hours of ["0", "169", "1.5", "x"]) {
+      const r = await call(w, "GET", STATS + "?hours=" + hours, { auth });
+      expect([hours, r.status]).toEqual([hours, 422]);
+    }
+    expect(w.sent.filter((s) => s.to === "inbox")).toHaveLength(before);
+  });
+
+  it("refuses an unknown login and anyone but a site administrator, before asking the Inbox", async () => {
+    const w = fakeWorld({ inbox });
+    const auth = "Bearer " + w.accounts.admin.token;
+    expect(
+      (
+        await call(w, "GET", "/api/v3/admin/users/nobody/notification-stats", {
+          auth,
+        })
+      ).status,
+    ).toBe(404);
+    expect((await call(w, "GET", STATS)).status).toBe(401);
+    for (const who of ["person", "agent", "connector"] as const) {
+      const r = await call(w, "GET", STATS, {
+        auth: "Bearer " + w.accounts[who].token,
+      });
+      expect([who, r.status]).toEqual([who, 403]);
+    }
+    expect((await call(w, "POST", STATS, { auth })).status).toBe(405);
+    expect(w.sent.some((s) => s.to === "inbox")).toBe(false);
   });
 });

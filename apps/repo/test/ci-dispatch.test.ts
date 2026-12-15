@@ -70,7 +70,14 @@ interface World {
   /** The plan's reservations asked (cache entries), and what the Tenant answers next. */
   readonly reserves: Usage.ReserveBody[];
   reserve: Tenant.Reserved;
+  /** The workflow files the engine answers at any commit; null: the engine fails. */
+  files: Dispatch.Workflows["files"] | null;
+  /** What the runner does before it answers a dispatch (the real one starts on it at once). */
+  onDispatch: OnDispatch | null;
 }
+
+/** What the runner does with a dispatch before it answers. */
+type OnDispatch = (d: Dispatch.Ref) => Promise<void>;
 
 /** A directory whose only use here is logins: anything else is a mistake in the test. */
 const unused = (): Promise<never> =>
@@ -109,6 +116,8 @@ async function world(): Promise<World> {
     admit: { ok: true },
     reserves: [],
     reserve: { ok: true, reservationId: "res-1" },
+    onDispatch: null,
+    files: [{ path: ".github/workflows/ci.yml", content: "on: push" }],
   };
   await runInDurableObject(stub, (instance: RepoDomain) => {
     instance.ports = {
@@ -208,21 +217,20 @@ async function world(): Promise<World> {
         },
         code: <T>(_g: unknown, action: string, params: unknown) => {
           w.engineCalls.push([action, params]);
+          if (w.files === null)
+            return Promise.reject(new Error("the engine is down"));
           return Promise.resolve({
             ok: true as const,
-            value: {
-              files: [
-                { path: ".github/workflows/ci.yml", content: "on: push" },
-              ],
-              truncated: false,
-            } as T,
+            value: { files: w.files, truncated: false } as T,
           });
         },
       },
       runner: {
-        dispatch: (d) => {
+        dispatch: async (d) => {
           w.sent.push(d);
-          return Promise.resolve(w.runner);
+          const on = w.onDispatch;
+          if (on !== null) await on(d);
+          return w.runner;
         },
       },
     };
@@ -290,6 +298,13 @@ const rows = (w: World) =>
       )
       .toArray(),
   );
+
+/** The Repo's context, as its routes and steps see it. */
+const contextOf = (w: World) =>
+  runInDurableObject(w.stub, (instance: RepoDomain) => {
+    if (instance.context === undefined) throw new Error("not constructed");
+    return instance.context;
+  });
 
 /** One ci/dispatch step at `now`. */
 const step = (w: World, now = Date.now()) =>
@@ -401,7 +416,12 @@ describe("ci/dispatch", () => {
     expect(w.sent[0]?.repo).toMatch(/^acme\/ci-\d+$/);
     expect(w.sent[0]?.dispatchId).not.toBe(w.sent[1]?.dispatchId);
     expect((await rows(w)).map((r) => r.state)).toEqual(["sent", "sent"]);
-    expect(await queued(w)).toEqual([]);
+    // Nothing left to send: the one step queued is the sweep, for when their runner is silent too long.
+    const [sweep, ...more] = await queued(w);
+    expect(more).toEqual([]);
+    expect(sweep).toBeGreaterThan(
+      Date.now() + CiDispatchSql.DISPATCH_GRACE_MS - 60_000,
+    );
   });
 
   it("makes one dispatch of an event recorded twice", async () => {
@@ -467,6 +487,85 @@ describe("ci/dispatch", () => {
     expect(await queued(w)).toEqual([]);
   });
 
+  it("ends a dispatch the runner finally refuses, with its reason, and never sends it again", async () => {
+    const w = await world();
+    w.runner = { kind: "refused", error: "the runner answered 422: bad event" };
+    await pushed(w, "refs/heads/main", ZERO, A);
+    const t0 = Date.now();
+    await step(w, t0);
+    expect(await rows(w)).toMatchObject([{ state: "refused" }]);
+    expect((await rows(w))[0]?.error).toBe(
+      "The runner refused this push run, so it will not start: the runner answered 422: bad event. Nothing retries it; re-run it once the runner is fixed.",
+    );
+    await step(w, t0 + 60 * 60_000);
+    expect(w.sent).toHaveLength(1);
+  });
+
+  it("hands a dispatch over before the runner answers: its first read is served, and one not taken is pending again", async () => {
+    for (const answer of ["taken", "retry", "refused"] as const) {
+      const w = await world();
+      w.runner =
+        answer === "taken"
+          ? { kind: "taken" }
+          : { kind: answer, error: "the runner answered 503" };
+      const reads: number[] = [];
+      // As the real runner: it answers 202 and reads the dispatch's workflows at once, the read
+      // reaching the Repo before its answer does. (Through the ops the route calls: a test's port
+      // runs inside the Repo, which can't fetch itself.)
+      const context = await contextOf(w);
+      w.onDispatch = async (d) => {
+        reads.push(
+          await CiDispatchOps.workflows(context, {
+            dispatchId: d.dispatchId,
+          }).then(
+            () => 200,
+            (e: unknown) => (e instanceof HttpError ? e.status : 500),
+          ),
+        );
+      };
+      await pushed(w, "refs/heads/main", ZERO, A);
+      await step(w);
+      expect(reads, answer).toEqual([200]);
+      expect(await rows(w), answer).toMatchObject([
+        answer === "taken"
+          ? { state: "sent" }
+          : answer === "retry"
+            ? { state: "pending", tries: 1 }
+            : { state: "refused" },
+      ]);
+    }
+  });
+
+  it("keeps a dispatch its runner registered runs for while its answer was on the way, whatever it answered", async () => {
+    const w = await world();
+    w.runner = { kind: "retry", error: "the runner's answer timed out" };
+    const context = await contextOf(w);
+    w.onDispatch = (d) => {
+      const { made } = CiDispatchOps.registerRun(
+        { context, claims: undefined, iss: undefined },
+        { dispatchId: d.dispatchId },
+        {
+          workflowPath: ".github/workflows/ci.yml",
+          workflowName: "CI",
+          jobs: [{ key: "build", name: "build", needs: [], perms: null }],
+        },
+        false,
+        Date.now(),
+      );
+      expect(made).toBe(true);
+      return Promise.resolve();
+    };
+    await pushed(w, "refs/heads/main", ZERO, A);
+    const t0 = Date.now();
+    await step(w, t0);
+    expect(await rows(w), JSON.stringify(await rows(w))).toMatchObject([
+      { state: "sent", tries: 0 },
+    ]);
+    // Never sent again.
+    await step(w, t0 + 60 * 60_000);
+    expect(w.sent).toHaveLength(1);
+  });
+
   it("sends at most a batch a step, and arms the next step at once for the rest", async () => {
     const w = await world();
     for (let i = 0; i < CiDispatchOps.DISPATCH_BATCH + 2; i++)
@@ -478,7 +577,12 @@ describe("ci/dispatch", () => {
     expect((await queued(w))[0]).toBeLessThanOrEqual(now);
     await step(w, now);
     expect(w.sent).toHaveLength(CiDispatchOps.DISPATCH_BATCH + 2);
-    expect(await queued(w)).toEqual([]);
+    // Only the sweep's step is left, a grace away.
+    expect(
+      (await queued(w)).filter(
+        (t) => t <= now + CiDispatchSql.DISPATCH_GRACE_MS / 2,
+      ),
+    ).toEqual([]);
   });
 
   it("holds pending dispatches while the repository has MAX_IN_FLIGHT in flight, and looks again later", async () => {
@@ -1052,6 +1156,74 @@ describe("a job's reports", () => {
     ]);
   });
 
+  it("keeps a report's annotations on the job's check run, and refuses a report with a bad one whole", async () => {
+    const w = await world();
+    const r = await registered(w);
+    const error = {
+      path: "src/lib.rs",
+      startLine: 3,
+      endLine: 3,
+      startColumn: 5,
+      endColumn: 9,
+      level: "failure",
+      title: "E,1",
+      message: "bad thing",
+    };
+    const ok = await report(
+      w,
+      r.id,
+      r.build,
+      {
+        status: "in_progress",
+        annotations: [
+          {
+            path: ".github",
+            startLine: 1,
+            endLine: 1,
+            level: "warning",
+            message: "no file",
+          },
+          error,
+        ],
+      },
+      r.seal,
+    );
+    expect(ok.status, await ok.clone().text()).toBe(200);
+    const bad = await report(
+      w,
+      r.id,
+      r.build,
+      {
+        status: "completed",
+        conclusion: "success",
+        annotations: [{ ...error, startLine: 0 }],
+      },
+      r.seal,
+    );
+    expect(bad.status).toBe(422);
+    const stored = await runInDurableObject(
+      w.stub,
+      (_i: RepoDomain, state: DurableObjectState) => ({
+        list: CiSql.selectAnnotations(
+          state.storage.sql,
+          w.repoId,
+          r.build,
+          0,
+          10,
+        ),
+        job: CiSql.selectCheck(state.storage.sql, w.repoId, r.build),
+      }),
+    );
+    expect(
+      stored.list.map((a) => [a.path, a.level, a.startColumn, a.title]),
+    ).toEqual([
+      [".github", "warning", null, null],
+      ["src/lib.rs", "failure", 5, "E,1"],
+    ]);
+    // The refused report changed nothing: the job still runs.
+    expect(stored.job?.status).toBe("in_progress");
+  });
+
   it("takes reports of its own dispatch's jobs only, and tells a cancelled run's runner to stop", async () => {
     const w = await world();
     const r = await registered(w);
@@ -1219,6 +1391,59 @@ const jobsOf = (w: World, runId: number) =>
   });
 
 describe("run control", () => {
+  it("lets a sent dispatch's claims read its own private repository, and nothing more", async () => {
+    const w = await world();
+    await pushed(w, "refs/heads/main", ZERO, A);
+    await step(w);
+    const id = await withAccess(
+      w,
+      (a) =>
+        a.context.sql
+          .exec<{ id: string }>("SELECT dispatch_id AS id FROM ci_dispatches")
+          .one().id,
+    );
+    const as =
+      (repoId: number, dispatch: string) =>
+      (action: "contents:read" | "contents:write") =>
+        runInDurableObject(w.stub, async (instance: RepoDomain) => {
+          const context = instance.context;
+          if (context === undefined) throw new Error("not constructed");
+          try {
+            await allows(
+              {
+                context,
+                claims: { kind: "dispatch", repoId, dispatch },
+                iss: "repo",
+              },
+              action,
+            );
+            return "ok";
+          } catch (e) {
+            if (e instanceof HttpError) return e.status;
+            throw e;
+          }
+        });
+    const own = as(w.repoId, id);
+    expect(await own("contents:read")).toBe("ok");
+    expect(await own("contents:write")).not.toBe("ok");
+    expect(await as(w.repoId + 1, id)("contents:read")).not.toBe("ok");
+    expect(await as(w.repoId, "d-unknown")("contents:read")).not.toBe("ok");
+    // Its runs finished, within the grace and past it.
+    const reg = await registerAs(w, id, JOBS);
+    const finish = (at: number) =>
+      withAccess(w, (a) =>
+        a.context.sql.exec(
+          "UPDATE ci_runs SET status = 'completed', conclusion = 'success', updated_at = ? WHERE run_id = ?",
+          at,
+          reg.runId,
+        ),
+      );
+    await finish(Date.now());
+    expect(await own("contents:read")).toBe("ok");
+    await finish(Date.now() - CiDispatchSql.DISPATCH_GRACE_MS - 1000);
+    expect(await own("contents:read")).not.toBe("ok");
+  });
+
   it("holds a concurrency group: one running, one pending, a newer pending replacing it, cancel-in-progress", async () => {
     const w = await world();
     for (const [ref, at] of [
@@ -2963,5 +3188,314 @@ describe("artifacts", () => {
       "ci/r" + String(w.repoId) + "/summaries/" + String(r.build),
     );
     expect(await stored?.text()).toBe("# done\n");
+  });
+});
+
+/** The dispatch's placeholder runs still waiting for the runner, by workflow path. */
+const placeholders = (w: World) =>
+  runInDurableObject(w.stub, (_i: RepoDomain, state: DurableObjectState) =>
+    state.storage.sql
+      .exec<{ path: string; runId: number }>(
+        "SELECT workflow_path AS path, run_id AS runId FROM ci_placeholders ORDER BY workflow_path",
+      )
+      .toArray(),
+  );
+
+/** Every run, as the REST reads it, and whether the kept count of all runs agrees. */
+const allRuns = (w: World) =>
+  runInDurableObject(w.stub, (_i: RepoDomain, state: DurableObjectState) => {
+    const sql = state.storage.sql;
+    const ids = sql
+      .exec<{ runId: number }>(
+        "SELECT run_id AS runId FROM ci_runs ORDER BY run_id",
+      )
+      .toArray();
+    const counted =
+      sql
+        .exec<{ n: number }>(
+          "SELECT n FROM ci_run_counts WHERE dim = '' AND value = ''",
+        )
+        .toArray()[0]?.n ?? 0;
+    expect(counted).toBe(ids.length);
+    return ids.map((r) => CiRunsSql.selectRun(sql, w.repoId, r.runId));
+  });
+
+const dispatchId = (w: World) =>
+  runInDurableObject(
+    w.stub,
+    (_i: RepoDomain, state: DurableObjectState) =>
+      state.storage.sql
+        .exec<{ id: string }>("SELECT dispatch_id AS id FROM ci_dispatches")
+        .one().id,
+  );
+
+describe("a dispatch's runs, queued before any runner takes it", () => {
+  const FILES: Dispatch.Workflows["files"] = [
+    { path: ".github/workflows/ci.yml", content: "on: push" },
+    {
+      path: ".github/workflows/docs.yml",
+      content: "on:\n  push:\n    paths: ['docs/**']\n",
+    },
+    {
+      path: ".github/workflows/lint.yml",
+      content: "name: Lint\non:\n  push:\n    branches: [main]\n",
+    },
+    { path: ".github/workflows/pr.yml", content: "on: pull_request" },
+    {
+      path: ".github/workflows/release.yml",
+      content: "on:\n  push:\n    tags: ['v*']\n",
+    },
+  ];
+
+  it("queues a run for each workflow the push starts, the moment it's admitted, waiting while no runner takes it", async () => {
+    const w = await world();
+    w.files = FILES;
+    w.runner = { kind: "retry", error: "the runner answered 503" };
+    await pushed(w, "refs/heads/main", ZERO, A);
+    const t0 = Date.now();
+    await step(w, t0);
+    // ci and lint by their `on:`; docs too, its paths filter the runner's to judge.
+    expect((await placeholders(w)).map((p) => p.path)).toEqual([
+      ".github/workflows/ci.yml",
+      ".github/workflows/docs.yml",
+      ".github/workflows/lint.yml",
+    ]);
+    const runs = await allRuns(w);
+    expect(runs).toHaveLength(3);
+    for (const r of runs)
+      expect(r).toMatchObject({
+        status: "queued",
+        event: "push",
+        headOid: A,
+        headBranch: "main",
+        dispatch: {
+          state: "pending",
+          tries: 1,
+          error: "the runner answered 503",
+        },
+      });
+    expect(runs.map((r) => r?.runNumber)).toEqual([1, 1, 1]);
+    // Read once: the next try sends again and reads nothing.
+    await step(w, t0 + 15_000);
+    expect(w.sent).toHaveLength(2);
+    expect(w.engineCalls).toEqual([["workflows", { commit: A }]]);
+    expect(await allRuns(w)).toHaveLength(3);
+  });
+
+  it("becomes the run the runner registers, keeps its number, and the runner's settled list drops the rest", async () => {
+    const w = await world();
+    w.files = FILES;
+    await pushed(w, "refs/heads/main", ZERO, A);
+    await step(w);
+    const id = await dispatchId(w);
+    const held = await placeholders(w);
+    const ci = held.find((p) => p.path === ".github/workflows/ci.yml");
+    const seal = await testSeal({
+      iss: "repo",
+      key: TEST_KEYS.repoPrivate,
+      sub: { kind: "dispatch", repoId: w.repoId, dispatch: id },
+    });
+    const made = await w.stub.fetch(
+      "https://repo/ci/dispatches/" + id + "/runs",
+      {
+        method: "POST",
+        headers: { authorization: "Bearer " + seal },
+        body: JSON.stringify({
+          workflowPath: ".github/workflows/ci.yml",
+          workflowName: "CI",
+          jobs: [{ key: "build", name: "build" }],
+        }),
+      },
+    );
+    expect(made.status, await made.clone().text()).toBe(201);
+    const run = await made.json<Dispatch.Registered>();
+    expect(run.runId).toBe(ci?.runId);
+    expect(run.runNumber).toBe(1);
+    // The runner starts ci and lint; docs' paths filter missed.
+    const settled = (body: unknown, token: string | null = seal) =>
+      w.stub.fetch("https://repo/ci/dispatches/" + id + "/settled", {
+        method: "POST",
+        headers: token === null ? {} : { authorization: "Bearer " + token },
+        body: JSON.stringify(body),
+      });
+    expect((await settled({ workflows: [] }, null)).status).toBe(401);
+    expect((await settled({ workflows: "ci.yml" })).status).toBe(400);
+    const answer = await settled({
+      workflows: [".github/workflows/ci.yml", ".github/workflows/lint.yml"],
+    });
+    expect(answer.status).toBe(200);
+    expect(await answer.json()).toEqual({ dropped: 1 });
+    expect((await placeholders(w)).map((p) => p.path)).toEqual([
+      ".github/workflows/lint.yml",
+    ]);
+    const runs = await allRuns(w);
+    expect(runs.map((r) => r?.runId)).toEqual([
+      ci?.runId,
+      held.find((p) => p.path.endsWith("lint.yml"))?.runId,
+    ]);
+    // The adopted run has its jobs, and no longer waits.
+    expect(runs[0]?.dispatch).toBeNull();
+    expect(await jobsOf(w, run.runId)).toEqual({ build: ["queued", null] });
+  });
+
+  it("queues a workflow_dispatch's one workflow without reading any files", async () => {
+    const w = await world();
+    await withAccess(w, (a) => {
+      a.context.sql.exec(
+        "INSERT INTO refs (name, oid, peeled) VALUES ('refs/heads/main', ?, NULL)",
+        A,
+      );
+    });
+    w.runner = { kind: "retry", error: "down" };
+    await withAccess(w, (a) =>
+      CiControlOps.workflowDispatch(
+        a,
+        ownerAnswer,
+        { workflow: "deploy.yml", ref: "main", inputs: {} },
+        Date.now(),
+      ),
+    );
+    await step(w);
+    expect(w.engineCalls).toEqual([]);
+    expect((await placeholders(w)).map((p) => p.path)).toEqual([
+      ".github/workflows/deploy.yml",
+    ]);
+    expect(await allRuns(w)).toMatchObject([
+      { event: "workflow_dispatch", status: "queued", dispatch: { tries: 1 } },
+    ]);
+  });
+
+  it("fails its queued runs when the runner refuses it or none takes it in time", async () => {
+    for (const how of ["refused", "horizon"] as const) {
+      const w = await world();
+      w.runner =
+        how === "refused"
+          ? { kind: "refused", error: "bad event" }
+          : { kind: "retry", error: "down" };
+      await pushed(w, "refs/heads/main", ZERO, A);
+      const t0 = Date.now();
+      await step(w, t0);
+      if (how === "horizon")
+        await step(w, t0 + CiDispatchOps.DISPATCH_HORIZON_MS + 60 * 60_000);
+      expect(await placeholders(w)).toEqual([]);
+      expect(await allRuns(w), how).toMatchObject([
+        { status: "completed", conclusion: "failure" },
+      ]);
+    }
+  });
+
+  it("makes none when the engine can't read the files, and reads again on the next try", async () => {
+    const w = await world();
+    w.runner = { kind: "retry", error: "down" };
+    w.files = null;
+    await pushed(w, "refs/heads/main", ZERO, A);
+    const t0 = Date.now();
+    await step(w, t0);
+    expect(await allRuns(w)).toEqual([]);
+    // The dispatch itself was still sent.
+    expect(w.sent).toHaveLength(1);
+    w.files = [{ path: ".github/workflows/ci.yml", content: "on: push" }];
+    await step(w, t0 + 15_000);
+    expect((await placeholders(w)).map((p) => p.path)).toEqual([
+      ".github/workflows/ci.yml",
+    ]);
+  });
+});
+
+describe("a runner that stops answering", () => {
+  /** When the dispatch's runner was last heard from, as if `ago` ms before `at`. */
+  const silence = (w: World, at: number, ago: number) =>
+    runInDurableObject(w.stub, (_i: RepoDomain, state: DurableObjectState) => {
+      state.storage.sql.exec(
+        "UPDATE ci_dispatch_watch SET seen_at = ?",
+        at - ago,
+      );
+    });
+  const watched = (w: World) =>
+    runInDurableObject(
+      w.stub,
+      (_i: RepoDomain, state: DurableObjectState) =>
+        state.storage.sql
+          .exec<{ n: number }>("SELECT COUNT(*) AS n FROM ci_dispatch_watch")
+          .one().n,
+    );
+  const GRACE = CiDispatchSql.DISPATCH_GRACE_MS;
+
+  it("ends its runs' unfinished jobs failed, saying why, once silent the grace, and not before", async () => {
+    const w = await world();
+    const { id, seal, runId, build, test } = await registered(w);
+    expect(
+      (await report(w, id, build, { status: "in_progress" }, seal)).status,
+    ).toBe(200);
+    const now = Date.now();
+    // Heard from within the grace: kept.
+    await silence(w, now, GRACE - 60_000);
+    await step(w, now);
+    expect((await runState(w, runId))?.status).toBe("in_progress");
+    // Silent past it: its jobs end failed, the run with them, and the dispatch is failed.
+    await silence(w, now, GRACE + 1);
+    await step(w, now);
+    expect(await runState(w, runId)).toMatchObject({
+      status: "completed",
+      conclusion: "failure",
+    });
+    expect(await jobsOf(w, runId)).toEqual({
+      build: ["completed", "failure"],
+      test: ["completed", "failure"],
+    });
+    expect(await rows(w)).toMatchObject([{ state: "failed" }]);
+    expect((await rows(w))[0]?.error).toMatch(/^The runner stopped answering/);
+    const annotations = await runInDurableObject(
+      w.stub,
+      (_i: RepoDomain, state: DurableObjectState) =>
+        state.storage.sql
+          .exec<{ title: string | null }>(
+            "SELECT title FROM ci_annotations WHERE check_id = ?",
+            test,
+          )
+          .toArray(),
+    );
+    expect(annotations).toEqual([{ title: "The runner stopped answering" }]);
+    expect(await watched(w)).toBe(0);
+  });
+
+  it("fails the queued runs of a dispatch whose runner took it and never registered them", async () => {
+    const w = await world();
+    await pushed(w, "refs/heads/main", ZERO, A);
+    const t0 = Date.now();
+    await step(w, t0);
+    expect(await rows(w)).toMatchObject([{ state: "sent" }]);
+    // The sweep is armed for when its runner will have been silent the grace.
+    const [due] = await queued(w);
+    expect(due).toBeGreaterThanOrEqual(t0 + GRACE);
+    await step(w, (due ?? 0) + 1);
+    expect(await allRuns(w)).toMatchObject([
+      { status: "completed", conclusion: "failure" },
+    ]);
+    expect(await placeholders(w)).toEqual([]);
+    expect(await rows(w)).toMatchObject([{ state: "failed" }]);
+  });
+
+  it("stops watching a dispatch whose runs all finished, leaving it as it was", async () => {
+    const w = await world();
+    const { id, seal, runId, build, test } = await registered(w);
+    for (const job of [build, test])
+      expect(
+        (
+          await report(
+            w,
+            id,
+            job,
+            { status: "completed", conclusion: "success" },
+            seal,
+          )
+        ).status,
+      ).toBe(200);
+    const now = Date.now();
+    await silence(w, now, GRACE + 1);
+    await step(w, now);
+    expect(await runState(w, runId)).toMatchObject({ conclusion: "success" });
+    expect(await rows(w)).toMatchObject([{ state: "sent" }]);
+    expect(await watched(w)).toBe(0);
   });
 });

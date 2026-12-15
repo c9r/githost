@@ -43,7 +43,12 @@ const commits = [
     committer: sig("Builder One", now - 2 * H),
     message:
       "parse: split on commas outside quotes\n\nQuoted fields with commas were split in two. Closes the bug reported in review 2.",
-    pushedBy: { agent: "builder-1", at: now - 2 * H, seq: 3 },
+    pushedBy: {
+      agent: "builder-1",
+      at: now - 2 * H,
+      seq: 3,
+      ref: "refs/heads/main",
+    },
     provenance: provenance("builder-1"),
   },
   {
@@ -54,7 +59,12 @@ const commits = [
     author: sig("Ada Lovelace", now - 74 * H),
     committer: sig("Ada Lovelace", now - 26 * H),
     message: "Add parse()",
-    pushedBy: { agent: "builder-1", at: now - 25 * H, seq: 2 },
+    pushedBy: {
+      agent: "builder-1",
+      at: now - 25 * H,
+      seq: 2,
+      ref: "refs/heads/main",
+    },
     provenance: provenance("builder-1"),
   },
   {
@@ -534,7 +544,12 @@ const legacyCommit = (
   author: legacySig(authored),
   committer: legacySig(committed),
   message,
-  pushedBy: { agent: "builder-1", at: LEGACY_PUSH, seq: 1 },
+  pushedBy: {
+    agent: "builder-1",
+    at: LEGACY_PUSH,
+    seq: 1,
+    ref: "refs/heads/main",
+  },
   provenance: provenance("builder-1"),
 });
 const legacy = [

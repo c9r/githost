@@ -85,6 +85,14 @@ export const claimInProgress = (cookies: CookieJar): boolean =>
   cookies.has("githost_claim") || cookies.has("__Host-githost_claim");
 
 /**
+ * Whether a provider's answer waits for a username in this browser: auth's join cookie, set when
+ * someone new signed in, is there. Only its presence is read; its value is auth's, which still
+ * decides when the form is posted.
+ */
+export const joinPending = (cookies: CookieJar): boolean =>
+  cookies.has("githost_join") || cookies.has("__Host-githost_join");
+
+/**
  * Who the provider said this was, from the page's `as` parameter: shown only when it's shaped like
  * an email address or a username, so a crafted link can't put sentences on this instance's pages.
  */

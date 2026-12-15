@@ -9,6 +9,7 @@
 // teams); myOrgs 2 (the viewer's home Tenant's sources, the directory's names); orgRepos 1 (the
 // Tenant's directory); readLogin as readOrg, the login's own lookup included.
 
+import { HttpError } from "@githost/lib/http-error";
 import * as AccountClient from "@githost/auth/account-client";
 import {
   accountByLogin,
@@ -155,7 +156,16 @@ async function readOrgOf(
       ),
       viewer === null
         ? null
-        : Tenant.membersWhich(tenant, { tenantId: org.id }, { ids: [viewer] }),
+        : // repo answers 404 to anyone outside the org (TenantAuth.requireInside): an outside
+          // collaborator is no member, and the page goes on to the repositories they reach.
+          Tenant.membersWhich(
+            tenant,
+            { tenantId: org.id },
+            { ids: [viewer] },
+          ).catch((e: unknown) => {
+            if (e instanceof HttpError && e.status === 404) return null;
+            throw e;
+          }),
     ]);
   });
   const viewerRole =

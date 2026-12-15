@@ -92,6 +92,16 @@ async function searchCommits(call: RestCall): Promise<Response> {
   );
 }
 
+/** @route GET /api/v3/search/index/:owner/:repo */
+async function searchIndex(
+  call: RestCall,
+  owner: string,
+  name: string,
+): Promise<Response> {
+  const deps = await depsOf(call, READ_METER);
+  return json(await Search.searchIndex(deps, owner, name));
+}
+
 /** The meta searches' query params as given. */
 function metaQuery(call: RestCall): Search.MetaSearchQuery {
   const p = call.url.searchParams;
@@ -420,6 +430,7 @@ async function getGitTag(
 }
 
 export {
+  searchIndex,
   listTags,
   getGitTagRefs,
   getGitTag,

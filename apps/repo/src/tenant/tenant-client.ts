@@ -860,18 +860,22 @@ async function hideTenantView(
   await callTenant(access, ref, "POST", "/views/hide", body);
 }
 
-/** `GET /views/invitations` (a principal, at its home): what it has received, a page at a time. */
+/**
+ * `GET /views/invitations` (a principal, at its home): what it has received, a page at a time; with
+ * `accountId`, an agent's homed there, for whoever answers for it.
+ */
 async function tenantReceivedInvitations(
   access: Tenant.DomainAccess,
   ref: Tenant.Ref,
   cursor: string | null = null,
+  accountId: number | null = null,
 ): Promise<Views.ReceivedAnswer> {
   return (
     await callTenant(
       access,
       ref,
       "GET",
-      "/views/invitations" + query({ cursor }),
+      "/views/invitations" + query({ cursor, accountId }),
     )
   ).json<Views.ReceivedAnswer>();
 }
@@ -983,6 +987,26 @@ async function deleteTenantTeamGrantBySlug(
   await callTenant(access, ref, "DELETE", slugGrantPath(slug, repoId));
 }
 
+/** `GET /reach/team-slugs/:slug/repos` (inside the org): a team's repositories, a page by id. */
+async function listTenantTeamRepos(
+  access: Tenant.DomainAccess,
+  ref: Tenant.Ref,
+  slug: string,
+  q: Reach.PageQuery,
+): Promise<Reach.TeamReposAnswer> {
+  return (
+    await callTenant(
+      access,
+      ref,
+      "GET",
+      "/reach/team-slugs/" +
+        seg(slug) +
+        "/repos" +
+        query({ after: q.after, limit: q.limit }),
+    )
+  ).json<Reach.TeamReposAnswer>();
+}
+
 /** `GET /reach/repos/:repoId/teams` (a repository maintainer): a page by team id. */
 async function listTenantRepoTeams(
   access: Tenant.DomainAccess,
@@ -1008,6 +1032,7 @@ export {
   listTenantTeamMembers as teamMembers,
   tenantTeamNamed as teamNamed,
   listTenantRepoTeams as repoTeams,
+  listTenantTeamRepos as teamRepos,
   getTenantTeamGrantBySlug as teamGrantBySlug,
   putTenantTeamGrantBySlug as putTeamGrantBySlug,
   deleteTenantTeamGrantBySlug as deleteTeamGrantBySlug,

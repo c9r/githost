@@ -374,6 +374,7 @@ function fireSlot(
   const open = thread !== undefined && thread.unread === 1 && thread.done === 0;
   if (change.items.length === 0) {
     SlotsSql.settleNothing(sql, key, t);
+    PushSql.count(sql, "nil", 1, t);
     if (open) ThreadsSql.withdraw(sql, key);
     return undefined;
   }
@@ -453,6 +454,7 @@ function fireSlot(
   if (open && reason !== "goal" && rank(reason) >= rank(thread.reason)) {
     ThreadsSql.fold(sql, write);
     SlotsSql.settleFold(sql, key, t, JSON.stringify(settled));
+    PushSql.count(sql, "fold", 1, t);
     return undefined;
   }
   const threadId = ThreadsSql.ring(sql, write);
@@ -917,7 +919,10 @@ function ack(context: Ctx.Context, deliveryId: string, t: number): void {
         ThreadsSql.readKeys(sql, [r.key], t);
       }
     }
-    if (taken > 0) PushSql.count(sql, "taken", taken, t);
+    if (taken > 0) {
+      PushSql.count(sql, "takes", 1, t);
+      PushSql.count(sql, "taken", taken, t);
+    }
   });
 }
 

@@ -12,6 +12,7 @@
     "./repos": "./src/repos.ts",
     "./notifications": "./src/notifications.ts",
     "./watches": "./src/watches.ts",
+    "./overlaps": "./src/overlaps.ts",
     "./bodies": "./src/bodies.ts",
     "./decisions": "./src/decisions.ts",
     "./deleted": "./src/deleted.ts",
@@ -37,7 +38,10 @@
     "./names": "./src/names.ts",
     "./webhooks": "./src/webhooks.ts",
     "./search": "./src/search.ts",
-    "./search-query": "./src/search-query.ts"
+    "./search-query": "./src/search-query.ts",
+    "./push": "./src/push.ts",
+    "./agents": "./src/agents.ts",
+    "./plans": "./src/plans.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",

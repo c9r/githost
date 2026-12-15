@@ -77,3 +77,35 @@ describe("GET /api/v3/search/code", () => {
     }
   });
 });
+
+describe("GET /api/v3/search/index/:owner/:repo", () => {
+  it("tells what a readable repository's code index holds in one code read, and 404s one the caller can't read", async () => {
+    const w = fakeWorld();
+    const auth = "Bearer " + w.accounts.person.token;
+    const r = await call(w, "GET", "/api/v3/search/index/acceptance/atlas", {
+      auth,
+    });
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    expect(r.body).toEqual({
+      repository: "acceptance/atlas",
+      indexed: "c".repeat(40),
+      updated_at: "2026-12-15T12:00:00Z",
+      segments: 2,
+      documents: 5,
+      bytes: 150,
+      stats: null,
+    });
+    expect(
+      w.sent.filter((s) => s.path === "/code/searchIndex").map((s) => s.body),
+    ).toMatchObject([
+      { repo: { owner: "acceptance", name: "atlas" }, params: {} },
+    ]);
+    const hidden = await call(
+      w,
+      "GET",
+      "/api/v3/search/index/acceptance/hidden",
+      { auth },
+    );
+    expect(hidden.status).toBe(404);
+  });
+});

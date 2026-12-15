@@ -266,6 +266,37 @@ describe("POST /repos", () => {
     expect(await row(OTHER, "shared")).toMatchObject({ state: "ready" });
   });
 
+  it("creates an owned agent's repository in its owner's account, and nowhere else it isn't let", async () => {
+    await addAccount(env.directory, { id: PERSON, login: "maker" });
+    await addAccount(env.directory, { id: OTHER, login: "someone" });
+    const tenant = fakeTenant();
+    const agent: Principal = {
+      ...user(2 ** 40 + 4201, "maker/scout"),
+      kind: "agent",
+      owner: PERSON,
+      chain: [PERSON],
+      grantVersion: 0,
+    };
+    const claim = await createClaim(agent);
+    const home = await create(
+      claim,
+      { owner: { id: PERSON }, name: "scouted" },
+      tenant,
+    );
+    expect(home.status).toBe(201);
+    expect(await row(PERSON, "scouted")).toMatchObject({ state: "ready" });
+    const theirs = await create(
+      claim,
+      { owner: { id: OTHER }, name: "theirs" },
+      tenant,
+    );
+    expect(theirs.status).toBe(403);
+    expect(tenant.reserves.map((r) => r.body.creator)).toEqual([
+      undefined,
+      2 ** 40 + 4201,
+    ]);
+  });
+
   it("refuses a taken name with 422, and one a deleted repository holds with 409 and its window", async () => {
     await addAccount(env.directory, { id: 4203, login: "taker" });
     const tenant = fakeTenant();

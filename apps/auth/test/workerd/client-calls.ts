@@ -629,7 +629,7 @@ const CALLS = {
     return ServiceClient.getSignInSettings(access);
   },
   "PUT /service/signin/settings": (
-    f: Fixture<Service.SignInPolicy, unknown>,
+    f: Fixture<Service.SignInPolicyChange, unknown>,
     sent: Sent[],
   ) => {
     const access = service(f, sent);
