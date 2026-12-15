@@ -96,63 +96,6 @@ const RATELIMIT_FIXTURES = {
     { readonly meter: Rate.Meter; readonly credential: string },
     Rate.State
   >,
-  gitChargesACachedSealThroughAuthService: {
-    name: "git charges a request it serves on a cached seal through auth, to the seal's account",
-    method: "POST",
-    route: "/service/rate/charge",
-    path: "/service/rate/charge",
-    account: null,
-    caller: {
-      kind: "service",
-      iss: "git",
-      purpose: "rate",
-      for: null,
-      on: "person",
-    },
-    body: { meter, credential: credentialHash("person", "personal") },
-    status: 200,
-    answer: { ...fresh, core: bucket(5000, 1) },
-    match: ["resource", "refused", "retryAfter"],
-  } satisfies Fixture<
-    { readonly meter: Rate.Meter; readonly credential: string },
-    Rate.State
-  >,
-  gitSChargeOnARevokedCredentialIsRefused: {
-    name: "git's charge for a credential revoked since it cached the seal is refused 401",
-    method: "POST",
-    route: "/service/rate/charge",
-    path: "/service/rate/charge",
-    account: null,
-    caller: {
-      kind: "service",
-      iss: "git",
-      purpose: "rate",
-      for: null,
-      on: "person",
-    },
-    body: { meter, credential: credentialHash("person", "revoked") },
-    status: 401,
-    answer: { type: "bad_credentials", message: "Bad credentials" },
-    match: ["type"],
-  } satisfies Fixture<
-    { readonly meter: Rate.Meter; readonly credential: string },
-    FixtureError
-  >,
-  aServiceChargeNotOnASealIsForbidden: {
-    name: "a charge through auth that isn't on a principal's seal is refused",
-    method: "POST",
-    route: "/service/rate/charge",
-    path: "/service/rate/charge",
-    account: null,
-    caller: { kind: "service", iss: "git", purpose: "rate", for: null },
-    body: { meter, credential: credentialHash("person", "personal") },
-    status: 403,
-    answer: { type: "forbidden", message: "A charge is on a principal's seal" },
-    match: ["type"],
-  } satisfies Fixture<
-    { readonly meter: Rate.Meter; readonly credential: string },
-    FixtureError
-  >,
   aFrontChargesAConditionalRequestThatAnswered200: {
     name: "a front charges a conditional request that answered 200",
     method: "POST",

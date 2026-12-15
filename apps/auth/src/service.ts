@@ -10,7 +10,6 @@ import * as AccountService from "./account/account-service.ts";
 import * as AgentsService from "./agents/agents-service.ts";
 import * as CredentialService from "./credential/credential-service.ts";
 import * as OAuthService from "./oauth/oauth-service.ts";
-import * as RateLimitService from "./ratelimit/ratelimit-service.ts";
 import { matchRoute, readCaller, requireAccepted } from "./route-guard.ts";
 import * as SignInService from "./signin/signin-service.ts";
 import { SERVICE_ROUTES } from "./routes.ts";
@@ -32,8 +31,6 @@ async function route(request: Request, env: Env): Promise<Response> {
   const signin: SignInService.SignInAccess = { env, caller, rid };
   const param = (name: string): string => params[name] ?? "";
   switch (route.method + " " + route.path) {
-    case "POST /service/rate/charge":
-      return await RateLimitService.postServiceCharge(env, request, caller);
     case "POST /service/credentials/verify":
       return await CredentialService.postServiceVerify(env, request, caller);
     case "GET /service/oauth/request":
