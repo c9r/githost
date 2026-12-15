@@ -74,7 +74,7 @@ function chunks<T>(xs: readonly T[]): T[][] {
  * names never cost more. An agent comes back as a Bot, `owner/name`, with its owner.
  */
 export async function namesOf(
-  deps: Deps,
+  deps: Pick<Deps, "directory">,
   repoIds: readonly number[],
   accountIds: readonly number[],
 ): Promise<Names> {

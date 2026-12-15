@@ -79,7 +79,7 @@ interface ForkLoan {
    * Whom the loan reads for: merge-upstream's caller, or a pull's author (who offered its head to
    * the base's readers). The lender lends only while they can read it here.
    */
-  readonly reader: Repo.Actor;
+  readonly reader: Acts.Def;
   /**
    * The reader's own claims when the loan reads for its caller now (merge-upstream, opening a pull
    * from a fork): the lender decides as them, token, grant version and chain included. Null for a

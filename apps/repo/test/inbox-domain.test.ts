@@ -17,6 +17,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import type * as Ctx from "../src/inbox/inbox-context.ts";
 import type { InboxDomain } from "../src/inbox/inbox-domain.ts";
 import type * as Inbox from "../src/inbox/inbox.ts";
+import * as InboxClient from "../src/inbox/inbox-client.ts";
 import type { Role } from "../src/repo/actions.ts";
 import type * as Reach from "../src/tenant/reach/reach.ts";
 import * as RetentionOps from "../src/inbox/retention/retention-ops.ts";
@@ -1630,29 +1631,32 @@ async function openChannel(
 }
 
 function readyOf(v: object): Inbox.ChannelFrame {
-  const deliveries =
-    "deliveries" in v && Array.isArray(v.deliveries) ? v.deliveries : [];
-  return {
-    kind: "ready",
-    deliveries: deliveries.flatMap((d: unknown) =>
-      typeof d === "object" &&
-      d !== null &&
-      "deliveryId" in d &&
-      typeof d.deliveryId === "string" &&
-      "leaseUntil" in d &&
-      typeof d.leaseUntil === "number" &&
-      "thread" in d &&
-      isThread(d.thread)
-        ? [
-            {
-              deliveryId: d.deliveryId,
-              leaseUntil: d.leaseUntil,
-              thread: d.thread,
-            },
-          ]
-        : [],
-    ),
-  };
+  const delivery = "delivery" in v ? takenOf(v.delivery) : null;
+  if (delivery === null) throw new Error("not a ready frame");
+  return { kind: "ready", delivery };
+}
+
+/** A delivery as it came over the wire; null for null. */
+function takenOf(d: unknown): Inbox.Taken | null {
+  if (d === null) return null;
+  if (
+    typeof d === "object" &&
+    "deliveryId" in d &&
+    typeof d.deliveryId === "string" &&
+    "leaseUntil" in d &&
+    typeof d.leaseUntil === "number" &&
+    "more" in d &&
+    typeof d.more === "number" &&
+    "threads" in d &&
+    Array.isArray(d.threads)
+  )
+    return {
+      deliveryId: d.deliveryId,
+      leaseUntil: d.leaseUntil,
+      more: d.more,
+      threads: d.threads.filter(isThread),
+    };
+  throw new Error("not a delivery");
 }
 
 const isThread = (v: unknown): v is Inbox.Thread =>
@@ -1695,28 +1699,18 @@ describe("the agents' channel and the wake", () => {
     await until(() => frames.length >= 2);
     const ready = frames[1];
     if (ready?.kind !== "ready") throw new Error("not ready");
-    expect(ready.deliveries).toHaveLength(1);
-    const [d] = ready.deliveries;
-    expect(d?.thread).toMatchObject({ reason: "mention", unread: true });
+    const d = ready.delivery;
+    expect(d.threads).toHaveLength(1);
+    expect(d.threads[0]).toMatchObject({ reason: "mention", unread: true });
     // Unacked past its lease, it's offered again, with the same id.
     await settle(name, 5 * 60_000);
     await until(() => frames.length >= 3);
     const again = frames[2];
-    expect(
-      again?.kind === "ready" ? again.deliveries[0]?.deliveryId : null,
-    ).toBe(d?.deliveryId);
-    await ok(
-      name,
-      "POST",
-      "/deliveries/" + (d?.deliveryId ?? "") + "/ack",
-      as("agent"),
+    expect(again?.kind === "ready" ? again.delivery.deliveryId : null).toBe(
+      d.deliveryId,
     );
-    await ok(
-      name,
-      "POST",
-      "/deliveries/" + (d?.deliveryId ?? "") + "/ack",
-      as("agent"),
-    );
+    await ok(name, "POST", "/deliveries/" + d.deliveryId + "/ack", as("agent"));
+    await ok(name, "POST", "/deliveries/" + d.deliveryId + "/ack", as("agent"));
     await settle(name, 5 * 60_000);
     expect(frames).toHaveLength(3);
     expect(await statsOf(name, "agent")).toMatchObject({
@@ -1824,27 +1818,99 @@ describe("taking without the channel, and a narrowed token", () => {
         : await narrowed(name, "POST", "/deliveries/take", repos);
     expect(res.status).toBe(200);
     const v: unknown = await res.json();
-    if (typeof v !== "object" || v === null || !("deliveries" in v))
+    if (typeof v !== "object" || v === null || !("delivery" in v))
       throw new Error("not a take");
-    return { deliveries: Array.isArray(v.deliveries) ? v.deliveries : [] };
+    return { delivery: takenOf(v.delivery) };
   }
 
   it("takes what's ready at once, leased, and nothing more until the lease ends", async () => {
     const name = await fresh("person");
-    expect(await takeAs(name, null)).toEqual({ deliveries: [] });
+    expect(await takeAs(name, null)).toEqual({ delivery: null });
     await deliver(name, delivery(1, { event: "t1" }));
     await settle(name);
     const first = await takeAs(name, null);
-    expect(first.deliveries).toHaveLength(1);
-    expect(first.deliveries[0]?.thread).toMatchObject({ reason: "mention" });
-    expect(await takeAs(name, null)).toEqual({ deliveries: [] });
+    expect(first.delivery?.deliveryId).toMatch(/^[0-9a-f]{16}$/);
+    expect(first.delivery?.threads).toMatchObject([{ reason: "mention" }]);
+    expect(await takeAs(name, null)).toEqual({ delivery: null });
     await ok(
       name,
       "POST",
-      "/deliveries/" + (first.deliveries[0]?.deliveryId ?? "") + "/ack",
+      "/deliveries/" + (first.delivery?.deliveryId ?? "") + "/ack",
       as("person"),
     );
     expect(await statsOf(name, "person")).toMatchObject({ taken: 1 });
+  });
+
+  it("takes what's ready as one delivery, at most 20 threads, acked together by its id", async () => {
+    const name = await fresh("person");
+    for (let n = 1; n <= 22; n++)
+      await deliver(name, delivery(n, { event: "g" + String(n) }));
+    // A settle's turn has a bound: turns until every one has rung.
+    for (let i = 0; i < 4; i++) await settle(name);
+    const first = (await takeAs(name, null)).delivery;
+    expect(first?.threads).toHaveLength(20);
+    expect(first?.more).toBe(2);
+    // Offered again once the lease ends, the same content carries the same id.
+    await settle(name, 5 * 60_000);
+    const again = (await takeAs(name, null)).delivery;
+    expect(again?.deliveryId).toBe(first?.deliveryId);
+    await ok(
+      name,
+      "POST",
+      "/deliveries/" + (first?.deliveryId ?? "") + "/ack",
+      as("person"),
+    );
+    const rest = (await takeAs(name, null)).delivery;
+    expect(rest?.threads).toHaveLength(2);
+    expect(rest?.more).toBe(0);
+    expect(rest?.deliveryId).not.toBe(first?.deliveryId);
+    expect(await statsOf(name, "person")).toMatchObject({
+      taken: 20,
+      takes: 1,
+    });
+  });
+
+  it("waits on the channel for what settles, with the client's one call, and stops when told", async () => {
+    const name = await fresh("agent");
+    const seal = await testSeal({
+      iss: "auth",
+      key: TEST_KEYS.authPrivate,
+      sub: principal("agent"),
+    });
+    const access = {
+      InboxDomain: { getByName: () => stubOf(name) },
+      token: seal,
+    };
+    const ref = { accountId: A.agent };
+    // Nothing within the wait.
+    expect(await InboxClient.waitForDelivery(access, ref, 20)).toEqual({
+      delivery: null,
+    });
+    await until(async () => (await openSockets(name)) === 0);
+    // What settles while it waits.
+    const waiting = InboxClient.waitForDelivery(access, ref, 20_000);
+    await until(async () => (await openSockets(name)) === 1);
+    await deliver(name, delivery(1, { event: "c1" }));
+    await settle(name);
+    const got = await waiting;
+    expect(got.delivery?.threads).toMatchObject([{ reason: "mention" }]);
+    await until(async () => (await openSockets(name)) === 0);
+    // What's ready already, at once: the lease ended unacked.
+    await settle(name, 5 * 60_000);
+    const again = await InboxClient.waitForDelivery(access, ref, 20_000);
+    expect(again.delivery?.deliveryId).toBe(got.delivery?.deliveryId);
+  });
+
+  it("wakes an agent that took without the channel, then stopped, while work waits", async () => {
+    const name = await fresh("agent");
+    const res = await call(name, "POST", "/deliveries/take", as("agent"));
+    expect(await res.json()).toEqual({ delivery: null });
+    await deliver(name, delivery(1, { event: "k1" }));
+    // Settled, within the quiet minute: it may be between takes.
+    await settle(name, 10_000);
+    expect(fake.wakes).toEqual([]);
+    await settle(name, 2 * 60_000);
+    expect(fake.wakes).toMatchObject([{ kind: "wake", agentId: A.agent }]);
   });
 
   it("shows a token narrowed to some repositories only their notifications", async () => {
@@ -1862,16 +1928,16 @@ describe("taking without the channel, and a narrowed token", () => {
     const count = await narrowed(name, "GET", "/threads/count", mine);
     expect(await count.json()).toEqual({ unread: 1 });
     expect(await unread(name, "person")).toBe(2);
-    // The other repository's thread is as if it weren't there, and its delivery can't be acked.
-    const all = await takeAs(name, null);
-    const other = all.deliveries.find(
-      (d) => d.thread.repo?.repoId === otherRepo.repoId,
-    );
-    if (other === undefined) throw new Error("no other delivery");
+    // The other repository's thread is as if it weren't there, and the ack of a delivery that
+    // holds it acks only what's in scope.
+    const all = (await takeAs(name, null)).delivery;
+    const other = all?.threads.find((t) => t.repo?.repoId === otherRepo.repoId);
+    if (all === null || other === undefined)
+      throw new Error("no other delivery");
     const hidden = await narrowed(
       name,
       "GET",
-      "/threads/" + String(other.thread.threadId),
+      "/threads/" + String(other.threadId),
       mine,
     );
     expect(hidden.status).toBe(404);
@@ -1879,18 +1945,22 @@ describe("taking without the channel, and a narrowed token", () => {
     const acked = await narrowed(
       name,
       "POST",
-      "/deliveries/" + other.deliveryId + "/ack",
+      "/deliveries/" + all.deliveryId + "/ack",
       mine,
     );
     expect(acked.status).toBe(204);
-    expect(await statsOf(name, "person")).toMatchObject({ taken: 0 });
+    expect(await statsOf(name, "person")).toMatchObject({ taken: 1 });
     // After the leases end, a narrowed take leases only what's in scope.
+    await deliver(name, delivery(3, { event: "s3" }));
     await settle(name, 5 * 60_000);
     const scoped = await takeAs(name, mine);
-    expect(scoped.deliveries.map((d) => d.thread.repo?.repoId)).toEqual([
+    expect(scoped.delivery?.threads.map((t) => t.repo?.repoId)).toEqual([
       REPOS.personRepo,
     ]);
-    expect(await takeAs(name, [])).toEqual({ deliveries: [] });
+    expect(
+      (await takeAs(name, null)).delivery?.threads.map((t) => t.repo?.repoId),
+    ).toEqual([otherRepo.repoId]);
+    expect(await takeAs(name, [])).toEqual({ delivery: null });
   });
 });
 

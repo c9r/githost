@@ -14,6 +14,7 @@ import {
   isStr,
 } from "../../tenant/tenant-parse.ts";
 import type { Principal as ClaimsPrincipal } from "@githost/lib/claims";
+import { agentPage } from "../../provenance/session.ts";
 import type * as Ctx from "../inbox-context.ts";
 import { isSubjectType } from "../inbox-json.ts";
 import type * as Inbox from "../inbox.ts";
@@ -175,7 +176,8 @@ function message(
       id,
       title: messageTitle(m.text),
       // The sender's page: who it's from is the way to answer.
-      url: "/" + sender.login,
+      url:
+        sender.kind === "agent" ? agentPage(sender.login) : "/" + sender.login,
     },
     reason: "message",
     involved: null,

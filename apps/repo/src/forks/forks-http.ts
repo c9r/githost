@@ -106,7 +106,7 @@ async function routeForks(
       const track = body["track"] ?? null;
       const ref = body["ref"] ?? null;
       const visibility = body["visibility"];
-      const reader = actorOf(body["reader"]);
+      const reader = Acts.parse(body["reader"]);
       const rawCaller = body["caller"] ?? null;
       const caller =
         rawCaller === null ? null : parsePrincipalClaims(rawCaller);

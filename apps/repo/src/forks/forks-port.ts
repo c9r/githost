@@ -30,7 +30,7 @@ interface ForksPort {
     base: Forks.Borrower,
     networkId: number,
     track: string | null,
-    reader: Repo.Actor,
+    reader: Acts.Def,
     caller: Principal | null,
   ): Promise<Forks.Lent | "refused" | "unreadable">;
   /**
@@ -44,7 +44,7 @@ interface ForksPort {
     fork: Forks.Borrower,
     networkId: number,
     branch: string,
-    reader: Repo.Actor,
+    reader: Acts.Def,
     caller: Principal | null,
   ): Promise<Forks.Lent | "refused" | "unreadable">;
   /**

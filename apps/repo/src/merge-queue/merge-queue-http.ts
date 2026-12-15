@@ -89,7 +89,10 @@ async function routeMergeQueue(
         MergeQueueOps.enqueue(
           access,
           Path.domainPath,
-          { acting: actingOf(access, answer), bypass: answer.bypass !== null },
+          {
+            acting: actingOf(access, answer),
+            bypass: answer.bypass !== null,
+          },
           number,
           ask,
           now,

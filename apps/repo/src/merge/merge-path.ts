@@ -529,9 +529,6 @@ function apply(
       },
       reason: "merge",
       session: null,
-      chain: [],
-      // The merger's login at merge time, so the ref log (and the acceptance log) names them.
-      login: made.login,
     };
     // Judged by a registration another write has replaced since: go again.
     if (hooks !== null && !PushHooksOps.judgedByCurrent(sql, hooks))
@@ -863,7 +860,6 @@ function queueApplyLand(
     act: { ...acting.act, login: login ?? acting.act.login },
     reason: "queue",
     session: null,
-    chain: [],
   };
   const [result] = RefsOps.apply(
     access,
