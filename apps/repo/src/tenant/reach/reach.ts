@@ -20,6 +20,8 @@ interface RoleQuery {
   readonly accountId: number;
   /** The agent's chain, in order, at most MAX_CHAIN ids. The answer is the lowest role over the principal and every link. */
   readonly chain: readonly number[];
+  /** For an agent, its home Tenant (its owner's id, from the seal); null for a person. */
+  readonly homeId: number | null;
 }
 
 const MAX_CHAIN = 8;
@@ -43,8 +45,9 @@ interface RoleAnswer {
   /** Folders and files narrowing writes; empty when no grant narrows them. */
   readonly paths: readonly GrantScope[];
   /**
-   * The principal's latest grant version when it's an agent homed in this Tenant (0 if never
-   * narrowed); null when it isn't, and the caller reads the agent's home with `GET /reach/grants/:accountId`.
+   * For an agent, its latest grant version (0 if never narrowed): read from this Tenant's own rows
+   * when it's the agent's home, else from the home's `GET /reach/grants/:accountId` inside this
+   * route (one Tenant → Tenant call). Null for a person.
    */
   readonly grantVersion: number | null;
 }

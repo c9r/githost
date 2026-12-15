@@ -98,9 +98,9 @@ const TENANT_ROUTES: readonly Route[] = [
     method: "GET",
     path: "/reach/role",
     accepts: [service(["repo"], "authorize")],
-    subrequests: 0,
+    subrequests: 1,
     summary:
-      "{role, epoch} for ?repoId=&accountId=&chain= (≤8 ids): the lowest role over the principal and each link. 400 chain-too-long.",
+      "{role, epoch} for ?repoId=&accountId=&chain= (≤8 ids): the lowest role over the principal and each link, with an agent's grant version (one read at its home Tenant, &homeId=, when that isn't this one). 400 chain-too-long.",
   },
   {
     aspect: "reach",

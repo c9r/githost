@@ -160,6 +160,7 @@ async function tenantRole(
           repoId: q.repoId,
           accountId: q.accountId,
           chain: q.chain.join(","),
+          homeId: q.homeId,
         }),
     )
   ).json<Reach.RoleAnswer>();
