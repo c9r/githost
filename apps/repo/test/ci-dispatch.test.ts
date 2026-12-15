@@ -43,6 +43,20 @@ interface World {
   admit: Tenant.Admitted;
 }
 
+/** A directory whose only use here is logins: anything else is a mistake in the test. */
+const unused = (): Promise<never> =>
+  Promise.reject(new Error("no directory call but logins here"));
+const unusedDirectory: Repo.Ports["directory"] = {
+  markDeleted: unused,
+  restore: unused,
+  release: unused,
+  move: unused,
+  rename: unused,
+  codeOwners: unused,
+  logins: unused,
+  takenNames: unused,
+};
+
 let next = 1;
 
 async function world(): Promise<World> {
@@ -77,6 +91,7 @@ async function world(): Promise<World> {
         expandTeams: () => Promise.resolve([]),
       },
       directory: {
+        ...unusedDirectory,
         logins: (ids: readonly number[]) =>
           Promise.resolve(
             new Map(
@@ -86,7 +101,7 @@ async function world(): Promise<World> {
               ]),
             ),
           ),
-      } as unknown as Repo.Ports["directory"],
+      },
       inbox: {} as Repo.Ports["inbox"],
       engine: {
         ...noEngine,

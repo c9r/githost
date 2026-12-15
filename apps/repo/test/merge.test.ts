@@ -57,6 +57,7 @@ const base = {
   },
   tip: A,
   verdicts: [],
+  verdictsCut: false,
   pusher: AGENT,
   checks: [],
   unresolvedThreads: 0,
@@ -138,6 +139,20 @@ describe("merge: the gate", () => {
     expect(g.approvals).toEqual([]);
     expect(g.blockers.map((b) => [b.rule, b.reason, b.scope])).toEqual([
       ["required_pull_request_reviews", "approval required", "pull"],
+    ]);
+    expect(g.mergeableState).toBe("blocked");
+  });
+
+  it("blocks rather than weigh part of the verdicts when more reviewers reviewed than it reads", () => {
+    const rule = protectedBy(Protection.MIGRATED);
+    const g = evaluate({
+      ...base,
+      protection: rule,
+      verdicts: [approved(OTHER)],
+      verdictsCut: true,
+    });
+    expect(g.blockers.map((b) => [b.rule, b.reason])).toEqual([
+      ["required_pull_request_reviews", "too many reviews"],
     ]);
     expect(g.mergeableState).toBe("blocked");
   });
