@@ -11,6 +11,7 @@
 import { runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import type { DurableObjectStub } from "@cloudflare/workers-types";
+import type { DurableObjectState } from "@cloudflare/workers-types";
 import { describe, expect, it } from "vitest";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
@@ -142,8 +143,10 @@ async function due(
 /** One request to the Repo, as small as a request gets: its time in ms. */
 async function probe(repoId: number): Promise<number> {
   const t0 = Date.now();
-  await runInDurableObject(stub(repoId), (instance: RepoDomain) =>
-    instance.ctx.storage.sql.exec("SELECT 1").toArray(),
+  await runInDurableObject(
+    stub(repoId),
+    (_instance: RepoDomain, state: DurableObjectState) =>
+      state.storage.sql.exec("SELECT 1").toArray(),
   );
   return Date.now() - t0;
 }

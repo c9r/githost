@@ -52,7 +52,7 @@ function verified(): Credential.Verified {
     ...f.answer,
     seal: "v2.seal",
     principal: { ...f.answer.principal, login: "ada" },
-    viewer: { siteAdmin: true },
+    viewer: { siteAdmin: true, signedIn: true },
   };
 }
 
@@ -70,7 +70,7 @@ function verifiedAgent(): Credential.Verified {
       type: "Bot",
       ownerId: 101,
     },
-    viewer: { siteAdmin: false },
+    viewer: { siteAdmin: false, signedIn: true },
   };
 }
 
