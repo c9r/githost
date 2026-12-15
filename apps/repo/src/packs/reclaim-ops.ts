@@ -34,6 +34,7 @@ import { grantFor, storageKey } from "../git/git-fetch.ts";
 import * as MergeQueueSql from "../merge-queue/merge-queue-sql.ts";
 import * as PullsSql from "../pulls/pulls-sql.ts";
 import * as RefsSql from "../refs/refs-sql.ts";
+import * as ReleasesSql from "../releases/releases-sql.ts";
 import type * as Repo from "../repo/repo.ts";
 import {
   JOB_DEADLINE_MS,
@@ -63,7 +64,7 @@ const ROOTS_PAGE = 4_096;
 /**
  * What everything live is reachable from, each a SELECT of `oid` from the aspect that owns it: the
  * refs and kept tips (with peeled targets), the pull requests' heads, bases and merge commits, the
- * merge queue's heads and groups, and open decisions' heads. Run inside packs' SQL
+ * merge queue's heads and groups, open decisions' heads, and draft releases' commit targets. Run inside packs' SQL
  * (PacksSql.fillJobRoots, selectRootMoved), so no list of them is held, however many.
  */
 const ROOT_QUERIES: readonly string[] = [
@@ -71,6 +72,7 @@ const ROOT_QUERIES: readonly string[] = [
   ...PullsSql.ROOTS,
   ...MergeQueueSql.ROOTS,
   ...DecisionsSql.ROOTS,
+  ...ReleasesSql.ROOTS,
 ];
 
 /**
