@@ -13,7 +13,7 @@ import ListSheet from "../../../../components/collab/ListSheet.astro";
 import PullRow from "../../../../components/collab/PullRow.astro";
 import RecentPushes from "../../../../components/collab/RecentPushes.astro";
 import Layout from "../../../../layouts/Layout.astro";
-import { kindOf, ms, ownersOf } from "../../../../lib/collab";
+import { kindOf, ms, ownersOf, sentenceName } from "../../../../lib/collab";
 import { waitOf } from "../../../../lib/pull-row";
 import { comparePath, pullPath, queuePath, repoIssuesPath, repoPullsPath, repoParam } from "../../../../lib/format";
 import { viewerCan } from "../../../../lib/can";
@@ -40,7 +40,12 @@ const repo = found.detail;
 const data = await load(Astro, async () => {
   const page = await onRepo(s, "repo pulls", (a) => PullsClient.list(a, found.repoId, { state, sort: "updated", direction: "desc", cursor, limit: 25 }));
   const who = await people(s, page.items.flatMap(pullIds));
-  return { page, items: page.items.map((p) => pullOf(p, who)) };
+  return {
+    page,
+    items: page.items.map((p) => pullOf(p, who)),
+    // Each queued pull's place in its base's queue, as the list carries it.
+    places: new Map(page.items.flatMap((p): [number, number][] => (p.queue === null ? [] : [[p.number, p.queue.position]]))),
+  };
 });
 if (data instanceof Response) return data;
 const list = data.items;
@@ -54,8 +59,8 @@ const at = (s: string) => repoPullsPath(name, { state: s === "open" ? undefined 
 const paging = cursorLinks(pageAt, data.page.next, (c, t) => withCursor(at(state), c, t));
 const canReview = viewerCan(repo, "pulls:review");
 // Branches whose merge queue has a pull request on this page in it (no extra call: the list carries
-// each one's entry), to link their queue pages from the head.
-const queued = [...new Set(list.filter((p) => p.merge_queue_entry).map((p) => p.base.ref))];
+// each one's place), to link their queue pages from the head.
+const queued = [...new Set(list.filter((p) => data.places.has(p.number)).map((p) => p.base.ref))];
 const caption = `${state === "all" ? "All" : state === "open" ? "Open" : "Closed"} pull requests, most recently updated first`;
 ---
 <Layout title={`Pull requests · ${name}`} repo={{ name, tab: "pulls", detail: repo, openPulls: nOpen }}>
@@ -95,7 +100,7 @@ const caption = `${state === "all" ? "All" : state === "open" ? "Open" : "Closed
           revision={p.revision}
           review={p.review_state === "approved" ? "approved" : p.review_state === "rejected" ? "rejected" : null}
           conflict={p.mergeable === false}
-          wait={waitOf({ open: p.state === "open", author: p.user.login, base: p.base.ref, waitingOn: p.waiting_on, draft: p.draft, conflict: p.mergeable === false, queued: p.merge_queue_entry?.position ?? null, failing: p.checks?.failing ?? [], me: me?.name, canReview })}
+          wait={waitOf({ open: p.state === "open", author: p.user.login, authorShown: sentenceName(p.user), base: p.base.ref, waitingOn: p.waiting_on, draft: p.draft, conflict: p.mergeable === false, queued: data.places.get(p.number) ?? null, failing: p.checks?.failing ?? [], me: me?.name, canReview })}
           requested={p.requested_reviewers.map((u) => ({ login: u.login, kind: kindOf(u) }))}
           comments={p.comments + p.review_comments}
         >
