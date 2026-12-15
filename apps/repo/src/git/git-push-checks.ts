@@ -28,14 +28,14 @@ function protectedPush(
   // The engine checks every update within one budget per push; past it, a protected ref is
   // refused rather than moved unchecked.
   if (check === undefined)
-    return "protected: too many updates in one push to check; push this branch on its own";
+    return "protected: more updates than this host checks in one push";
   if (check.forced && !rule.forcePushes && !bypass)
-    return "protected: force pushes are not allowed (allow_force_pushes); fetch it, rebase your work onto it, and push again";
+    return "protected: force pushes are not allowed (allow_force_pushes)";
   // Fails closed: anything but a definite "no merges" refuses.
   if (rule.linearHistory && check.merges !== false)
     return check.merges === null
-      ? `protected: couldn't verify linear history${check.limit !== undefined ? ` within ${String(check.limit)} commits` : ""} (required_linear_history); push in smaller steps or ask an admin`
-      : "protected: merge commits are not allowed (required_linear_history); rebase instead of merging";
+      ? `protected: couldn't verify linear history${check.limit !== undefined ? ` within ${String(check.limit)} commits` : ""} (required_linear_history)`
+      : "protected: merge commits are not allowed (required_linear_history)";
   return null;
 }
 
