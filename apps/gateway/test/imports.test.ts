@@ -1,6 +1,11 @@
 // Imports (src/imports.ts): what `complete` refuses before it touches the upload or the engine.
 import { SELF } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
+import {
+  MAX_COMPLETE_BYTES,
+  MAX_OPEN_IMPORTS,
+  TOO_MANY_IMPORTS,
+} from "../src/imports";
 
 const ADMIN = {
   authorization: "Bearer test-admin",
@@ -74,5 +79,48 @@ describe("POST /api/repos/:r/imports/:id/complete", () => {
     expect(await r.text()).toContain(
       "this host accepts at most 5000 ref updates in one import",
     );
+  });
+
+  it("refuses a body past its bound as a 413, without a length too", async () => {
+    const name = `imp-big-${Date.now()}`;
+    const id = await started(name);
+    const big = "x".repeat(MAX_COMPLETE_BYTES + 1);
+    const r = await complete(name, id, big);
+    expect(r.status).toBe(413);
+    const bytes = new TextEncoder().encode(big);
+    const streamed = await SELF.fetch(
+      `http://h/api/repos/${name}/imports/${id}/complete`,
+      {
+        method: "POST",
+        headers: ADMIN,
+        body: new ReadableStream<Uint8Array>({
+          start(c) {
+            c.enqueue(bytes);
+            c.close();
+          },
+        }),
+      },
+    );
+    expect(streamed.status).toBe(413);
+  });
+});
+
+describe("POST /api/repos/:r/imports", () => {
+  it("holds at most MAX_OPEN_IMPORTS open in one repository", async () => {
+    const name = `imp-open-${Date.now()}`;
+    await started(name);
+    for (let i = 1; i < MAX_OPEN_IMPORTS; i += 1) {
+      const r = await SELF.fetch(`http://h/api/repos/${name}/imports`, {
+        method: "POST",
+        headers: ADMIN,
+      });
+      expect(r.status).toBe(201);
+    }
+    const r = await SELF.fetch(`http://h/api/repos/${name}/imports`, {
+      method: "POST",
+      headers: ADMIN,
+    });
+    expect(r.status).toBe(409);
+    expect(await r.text()).toContain(TOO_MANY_IMPORTS);
   });
 });

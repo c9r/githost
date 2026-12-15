@@ -67,6 +67,17 @@ export function nextUploadDue(sql: SqlStorage): number | undefined {
   );
 }
 
+/** How many uploads the record holds under `prefix` (an import's are under tmp/imports/). */
+export function ownedUnder(sql: SqlStorage, prefix: string): number {
+  return sql
+    .exec<{ n: number }>(
+      "SELECT count(*) AS n FROM r2_uploads WHERE substr(key, 1, ?) = ?",
+      prefix.length,
+      prefix,
+    )
+    .one().n;
+}
+
 /** How many uploads the record holds (tests and the storage report). */
 export function ownedUploads(sql: SqlStorage): number {
   return sql.exec<{ n: number }>("SELECT count(*) AS n FROM r2_uploads").one()

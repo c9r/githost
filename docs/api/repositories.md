@@ -100,7 +100,8 @@ uploaded in parts, then checked and applied like a push. The ref
 updates go through the same rules, compare-and-swap and ref log as a push, credited to the caller.
 [Imports](../using/repositories.md#imports) shows it end to end with `curl`.
 - `POST …/imports` → `201 {id, partSize, direct}`. `partSize` is 64 MiB. `direct` is true when
-  parts can go straight to storage.
+  parts can go straight to storage. A repository has at most 4 imports open at once; a fifth is
+  `409`. An import stays open until it completes, or for a day.
 - `GET …/imports/:id/parts/:n`, when `direct` → `{partNumber, method, url, expires}`: `PUT` the
   part's bytes to `url`, with no credentials, before `expires` (an hour). The response's `ETag`
   header is the part's `etag`. Without `direct`, `404`.
@@ -112,7 +113,8 @@ updates go through the same rules, compare-and-swap and ref log as a push, credi
   `old`, a branch pointing at something other than a commit). Without `updates`, a bundle's own
   refs are the updates, and `old` defaults to the ref's current value. Imports update refs directly:
   for review, push to `refs/for/*` instead. A pack the engine rejects (missing objects, say) is
-  `422 import rejected: …`, and nothing is kept.
+  `422 import rejected: …`, and nothing is kept. One import updates at most 5,000 refs, as one
+  push does, and complete's body is at most 2 MiB: past either it's `413`.
 
 Each request makes a fixed number of subrequests, whatever the size; completing makes about 7.
 An upload never completed expires with R2's lifecycle rule for `tmp/`
