@@ -311,9 +311,9 @@ export const area: Area = {
       main: "apps/gateway/src/repo.ts:7285",
       check:
         "A decision is asked of or delegated to a live account, never an org, that can read the repository.",
-      system: null,
-      status: "missing",
-      how: "No check: a decision can be asked of someone who can't read a private repository, whose card then shows the subject's title and question.",
+      system: "apps/repo/src/decisions/decisions-http.ts:114",
+      status: "same",
+      how: "",
       owner: "collab-port",
       finding: "collab-port (4)",
     },
@@ -334,9 +334,9 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/routes.ts:1638",
       check:
         "Disabling auto-merge follows the base's merge rule, not only the enabler.",
-      system: null,
-      status: "missing",
-      how: "The port refuses an author who isn't the enabler and doesn't consult the base's merge rule; collab-lead: fix as main had it.",
+      system: "apps/repo/src/merge/merge-http.ts:138",
+      status: "same",
+      how: "",
       owner: "collab-port",
       finding: "collab-port (6)",
     },
@@ -371,8 +371,8 @@ export const area: Area = {
       check:
         "Editing or deleting a record comment file needs its author or triage.",
       system: null,
-      status: "missing",
-      how: "No author-or-triage check on DELETE and PATCH /record/file for comment files; collab-lead made it blocking.",
+      status: "declined",
+      how: "collab-lead, on collab-port's reasoning: editing or deleting a record comment file needs contents:write on the default branch, the same as pushing the change, and goes through the caller's path grants as a push does (record-writes.test.ts: a writer whose grants leave out the record folder is refused). The record API is no looser than git, so an author-or-triage rule over it would guard nothing git doesn't already let through.",
       owner: "collab-port",
       finding: "collab-port (9)",
     },
@@ -404,9 +404,9 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/store.ts:1381",
       check:
         "A pull's approvers are capped at MAX_REVIEWERS, and a review names the current head.",
-      system: null,
-      status: "missing",
-      how: "The cap is missing (collab-lead: fix as main had it). The current-head half is declined: GitHub accepts a review's commit_id at an older commit.",
+      system: "apps/repo/src/pulls/pulls-ops.ts:1195",
+      status: "different",
+      how: "The cap is the same: a new verdict-giver past MAX_VERDICTS is refused (422) and told to comment. A review naming an older head is kept, as GitHub keeps it, and counts at that head's revision, so it never decides the current one (collab-lead's call).",
       owner: "collab-port",
       finding: "collab-port (12)",
     },
@@ -416,8 +416,8 @@ export const area: Area = {
       main: "apps/gateway/src/api/decisions.ts:154",
       check: "Reading decisions needs metadata:read.",
       system: null,
-      status: "missing",
-      how: "The port uses issues:read; collab-lead left it to collab-port (keep issues:read if decisions are content). Until decided, it differs from main.",
+      status: "declined",
+      how: "collab-port: decisions are the record of issues and pulls, read under issues:read as the issues they're about (decisions-http.ts); a separate metadata:read rule would let a token read the decisions on issues it can't read.",
       owner: "collab-port",
       finding: "collab-port (13)",
     },
@@ -426,9 +426,9 @@ export const area: Area = {
       kind: "authorization",
       main: "apps/gateway/src/pulls/routes.ts:1171",
       check: "Merge routes check access before saying whether a pull exists.",
-      system: null,
-      status: "missing",
-      how: "merge-http answers 404 before the access check, so an outsider learns whether a private pull exists; collab-lead made it blocking.",
+      system: "apps/repo/src/merge/merge-http.ts:88",
+      status: "same",
+      how: "",
       owner: "collab-port",
       finding: "collab-port (14)",
     },
@@ -437,9 +437,9 @@ export const area: Area = {
       kind: "validation",
       main: "apps/gateway/src/api/v3.ts:742",
       check: "A job claim without an account gets 401.",
-      system: null,
-      status: "missing",
-      how: "The port answers 500; collab-lead made it blocking with (14).",
+      system: "apps/repo/src/repo/acting.ts:42",
+      status: "same",
+      how: "",
       owner: "collab-port",
       finding: "collab-port (15)",
     },
@@ -2679,9 +2679,9 @@ export const area: Area = {
       main: "apps/gateway/src/repo.ts:7277",
       check:
         "POST /decisions asked_of and POST /decisions/:id delegate `to` must be an existing person or agent, not an organization (Account DO profile lookup, 422 otherwise).",
-      system: null,
-      status: "missing",
-      how: "apps/repo/src/decisions/decisions-http.ts:34,49 take any integer id (Parse.id) and decisions-ops.ts:332/:374-378 store it with no account lookup: a decision can be asked of or delegated to a nonexistent id or an organization, stranding it with a holder that can never act.",
+      system: "apps/repo/src/decisions/decisions-http.ts:114",
+      status: "same",
+      how: "",
       owner: "collab-port",
     },
     {
@@ -2701,9 +2701,9 @@ export const area: Area = {
       main: "apps/gateway/src/repo.ts:7284",
       check:
         "On a private personal repository, asked_of and delegate `to` must be the owner or a collaborator (422 'has no access to this repository').",
-      system: null,
-      status: "missing",
-      how: "System checks no reach for askedOf/to (decisions-ops.ts:297-380). A writer can ask or delegate to any account id; DecisionsFeed.moved (decisions-ops.ts:146) puts the decision's card (issue title, question) in that account's Inbox, and web Home lists it without a readability filter (apps/web/src/lib/inbox/read.ts:287): the title and question leak to a non-reader.",
+      system: "apps/repo/src/decisions/decisions-http.ts:114",
+      status: "same",
+      how: "",
       owner: "collab-port",
     },
     {
@@ -3278,9 +3278,9 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3-watches.ts:118",
       check:
         "PUT watch: a ref containing whitespace, NUL, backslash or '..' is refused (422).",
-      system: null,
-      status: "missing",
-      how: "parsePut (watches-http.ts:24) takes any string and fullRef (watches-ops.ts:60) only prefixes refs/heads/; such refs are stored and indexed (they can never match a real push, so the harm is junk rows within the glob cap).",
+      system: "apps/repo/src/watches/watches-http.ts:26",
+      status: "same",
+      how: "",
       owner: "collab-port",
     },
     {
@@ -4343,8 +4343,8 @@ export const area: Area = {
       check:
         'POST /issues/:n/comments on a locked issue is refused (403 "issue is locked") for every caller.',
       system: null,
-      status: "missing",
-      how: "System lets callers with write role and up comment on (and react to) a locked conversation (issues-ops.ts:858, :1060); main refused everyone. Looser: a write-role agent or token can keep posting to a locked thread.",
+      status: "declined",
+      how: "collab-lead: GitHub lets those who write to a repository comment on a locked conversation; the port keeps that. Readers are refused.",
       owner: "collab-port",
     },
     {
@@ -4375,9 +4375,9 @@ export const area: Area = {
       main: "apps/gateway/src/issues/routes.ts:85",
       check:
         "Assignees (POST /issues, PATCH /issues/:n, POST /issues/:n/assignees) and requested reviewers (POST /pulls/:n/requested_reviewers) must be assignable in this repository (a direct collaborator or the caller); any other login is 422.",
-      system: null,
-      status: "missing",
-      how: "Assignees: System resolves any existing account (packages/rest/src/names.ts:185; web/mcp the same way) and Repo setAssignees (issues-ops.ts:279) inserts any account id unchecked. A triager can assign a non-collaborator, including one who cannot read a private repository, who then receives the issue's assignment notification/title. Reviewers: System requestReviewers (pulls-ops.ts:723) inserts any account id and team id given, with no collaborator/reader check; DecisionsOps.askReview (decisions-ops.ts:543) then opens a review decision for that account, so a non-collaborator (who may not be able to read a private repository) is asked and told about its pull.",
+      system: "apps/repo/src/issues/issues-http.ts:201",
+      status: "same",
+      how: "",
       owner: "collab-port",
     },
     {
@@ -4636,9 +4636,9 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/store.ts:1372",
       check:
         "A verdict (approve/request changes) is refused (422) when the reviewer is the pull's author OR a Bot the author owns or whose chain includes the author (canDecide/isAuthorish), on every review path including pending submit.",
-      system: null,
-      status: "missing",
-      how: "Weaker check at apps/repo/src/pulls/pulls-ops.ts:1173: System refuses only reviewer.accountId === author (also :1397 for pending submit); the author's own agents (ownerId === author, or chain containing author) can record APPROVED/CHANGES_REQUESTED reviews. merge-gate.ts:185-187 excludes them from the approval count, but the verdict is stored, shown, and settles the bot's review decisions (pulls-http.ts:58), so the write-time refusal is weaker.",
+      system: "apps/repo/src/pulls/pulls-ops.ts:1189",
+      status: "same",
+      how: "",
       owner: "collab-port",
     },
     {
@@ -4648,8 +4648,8 @@ export const area: Area = {
       check:
         "Starting, adding to and submitting a pending review, and submitting a direct review of any event, are refused on a merged (409) or closed (422) pull (mustOpen; submitReview store.ts:1379-1380).",
       system: null,
-      status: "missing",
-      how: "Weaker check at apps/repo/src/pulls/pulls-ops.ts:1129: System refuses only a non-COMMENT direct review on a closed/merged pull; pending creation, addPendingComment (:1278) and submitPending (:1372, no state check at all) run on closed or merged pulls, so an APPROVE/REQUEST_CHANGES can be recorded on a merged or closed pull through the pending path and settle review decisions.",
+      status: "declined",
+      how: "collab-lead: GitHub takes comment reviews on a closed pull; the port keeps that. Approving or requesting changes on a closed or merged pull is refused.",
       owner: "collab-port",
     },
     {
@@ -4659,8 +4659,8 @@ export const area: Area = {
       check:
         "A submitted review's commit_id must be the pull's current head (422), and a pending review's commit_id must have been a head of the pull (pending.ts:165).",
       system: null,
-      status: "missing",
-      how: "System submitReview takes any commitOid (pulls-ops.ts:1130) unchecked and records it at revision 0 (pulls-ops.ts:1060); with stale-review dismissal off the gate counts such an approval (merge-gate.ts:188), so an approval of an arbitrary or foreign oid counts as one of the pull.",
+      status: "declined",
+      how: "collab-lead: GitHub keeps a review of an older head, as the port does; it counts at that head's revision, so it never decides the current one (A-34).",
       owner: "collab-port",
     },
     {
@@ -4747,8 +4747,8 @@ export const area: Area = {
       check:
         "POST/DELETE /pulls/:n/requested_reviewers require pulls:triage: triage role (plus pull_requests:write on a token).",
       system: null,
-      status: "missing",
-      how: "Weaker check at apps/repo/src/pulls/pulls-ops.ts:739: System requires only pulls:write (pulls-http.ts:211) and lets the pull's author or triage through; an author with read role (a fork contributor, a read-only agent) can request and withdraw reviewers and so ask/withdraw review decisions, which main refused.",
+      status: "declined",
+      how: "collab-lead: GitHub lets a pull's author request reviewers; the port keeps that, beside triage. Whom they may ask is guarded (A-397).",
       owner: "collab-port",
     },
     {
@@ -4889,8 +4889,8 @@ export const area: Area = {
       check:
         "POST /pulls/:n/comments and …/comments/:id/replies are refused (403) on a locked pull, for every caller.",
       system: null,
-      status: "missing",
-      how: "Weaker check at apps/repo/src/pulls/pulls-ops.ts:1564: System refuses only callers below write on a locked pull; write/maintain/admin callers can still add line comments and replies to a locked conversation, which main refused for all.",
+      status: "declined",
+      how: "collab-lead: GitHub lets those who write to a repository comment on a locked pull, review comments included; the port keeps that. Readers are refused.",
       owner: "collab-port",
     },
     {
@@ -4910,9 +4910,9 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/threads.ts:110",
       check:
         "PUT/DELETE /pulls/:n/threads/:id/resolution: only the pull's author, the thread's author, or pulls:triage; on a locked conversation only pulls:triage.",
-      system: null,
-      status: "missing",
-      how: "Weaker check at apps/repo/src/pulls/pulls-ops.ts:1763: System lets the pull's author or a write-role caller resolve, and has no locked check: on a locked pull the (read-role) author can still resolve/unresolve threads, which main refused. (System is stricter on the thread author and triage-only callers.)",
+      system: "apps/repo/src/pulls/pulls-ops.ts:1803",
+      status: "different",
+      how: "On a locked conversation resolving needs write, not main's triage; otherwise the pull's author or a writer resolves, where main also let a thread's author and triage. collab-lead kept the port's rule for the unlocked case.",
       owner: "collab-port",
     },
     {
@@ -4985,9 +4985,9 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/routes.ts:1638",
       check:
         "DELETE /pulls/:n/auto-merge: only who enabled it, the pull's author, or can(pulls:merge, target) (write role, contents:write + pull_requests:write, base in merge ref scope).",
-      system: null,
-      status: "missing",
-      how: "Weaker check at apps/repo/src/merge/merge-ops.ts:494: System allows the enabler or any write-role caller holding pulls:write (merge-http.ts:133): no contents:write token permission and no base ref-scope check, so a ref-scoped or pulls-only token with write role can turn off another's auto-merge on any base.",
+      system: "apps/repo/src/merge/merge-http.ts:138",
+      status: "same",
+      how: "",
       owner: "collab-port",
     },
     {
@@ -5379,9 +5379,9 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/routes.ts:1641",
       check:
         "DELETE /pulls/:n/auto-merge: only its enabler, the pull's author, or someone with can(pulls:merge) on the base turns it off.",
-      system: null,
-      status: "missing",
-      how: "merge-http.ts:133 asks only pulls:write and merge-ops.ts:493 lets anyone with the write role through: a writer outside the base's ref scope (e.g. a ref-scoped agent) can turn off another's auto-merge on a base they can't merge into.",
+      system: "apps/repo/src/merge/merge-http.ts:138",
+      status: "same",
+      how: "",
       owner: "collab-port",
     },
     {
@@ -5990,7 +5990,7 @@ export const area: Area = {
         "Conversation, column and project commits are judged by the repository's push hooks (writeJudged/judgeWrite) as a push of that commit would be, and refused when a hook refuses.",
       system: null,
       status: "missing",
-      how: "commitFiles states push hooks are 'not here yet' (commits-ops.ts:22). Record writes (issues, comments, schema files, status files) land on the default branch without the repository's push hooks seeing them.",
+      how: "The Repo has no push-hook registration at all yet, so git pushes (git-receive.ts) and merges (merge-path.ts) skip hooks the same way record writes do: no registered hook is bypassed today. Record, schema, column and project commits all go through CommitsOps.commitFiles (commits-ops.ts), the one place to judge them once registration lands; protection already applies there through can()'s checkRef. Whoever builds hook registration closes this with A-473's merge half.",
       owner: "collab-port",
     },
     {
@@ -6106,9 +6106,9 @@ export const area: Area = {
       main: "apps/gateway/src/repo.ts:7277",
       check:
         "A decision's asked_of and a delegate's to must be an existing user or agent account: not an organization (repo.ts:7277) and not revoked (repo.ts:7279).",
-      system: null,
-      status: "missing",
-      how: "POST /decisions takes askedOf and delegate to as bare account ids (decisions-http.ts:34, :49) and stores them unchecked (decisions-ops.ts:332). A decision can be asked of, or delegated to, an organization, a revoked agent or a nonexistent id. It then sits open with a holder who can never act, and still counts toward the 50-open cap on that subject.",
+      system: "apps/repo/src/decisions/decisions-http.ts:114",
+      status: "different",
+      how: "An organization is refused through the Tenant's people flag (reach-ops.ts); a revoked account isn't, since the Tenant can't see revocation yet: that half is A-243's, with plat-retire.",
       owner: "collab-port",
     },
     {
@@ -6117,9 +6117,9 @@ export const area: Area = {
       main: "apps/gateway/src/repo.ts:7285",
       check:
         "On a private personal repository, a decision can't be asked of or delegated to an account that is neither the owner nor a collaborator.",
-      system: null,
-      status: "missing",
-      how: "Nothing checks the asked or delegated account's access. askAt notifies the holder with a mention (decisions-ops.ts:280), and the delegate path notifies too. An outsider to a private repository can be made a holder and sent the subject's title and question.",
+      system: "apps/repo/src/decisions/decisions-http.ts:138",
+      status: "same",
+      how: "",
       owner: "collab-port",
     },
     {
