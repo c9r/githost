@@ -29,6 +29,7 @@ import { blobPath, commitPath, repoParam, short } from "../../../../lib/format";
 import { load } from "../../../../lib/page";
 import { decisionPath, projectsPath, recordPath } from "../../../../lib/record";
 import { gap } from "../../../../lib/gaps";
+import { ASSIGNABLE_LISTED, assignable } from "../../../../lib/repo/assignable";
 import type { User } from "../../../../lib/collab";
 import { onRepo, people } from "../../../../lib/repo/collab";
 import { decisionPageOf, decisionPeople } from "../../../../lib/repo/decision";
@@ -153,10 +154,12 @@ const by = d.decided_by;
 const pushersSeen = gap("decision-pusher", false);
 const decider = by ? (by.pusher?.login ?? by.author.login ?? by.author.name) : undefined;
 const deciderKind = by ? (by.pusher ? (by.pusher.kind === "agent" ? "agent" : "user") : by.author.kind === "unknown" ? undefined : by.author.kind) : undefined;
-// For whoever can decide, who could take it instead (writers: "Hand to…"); past the first 100
-// people, Hand to… takes a typed login, those writers as suggestions.
-// Who can take it isn't served yet (assignable): Hand to… takes a typed login meanwhile.
-const { writers, cut: writersCut } = gap("assignable", { writers: new Array<User>(), cut: false });
+// For whoever can decide, who could take it instead (Hand to…: whoever may be assigned here, 1,
+// lib/repo/assignable.ts); past the first 100, Hand to… takes a typed login, those as suggestions.
+const handTo = canDecide ? await load(Astro, () => assignable(s, Astro.locals.me !== null, repo.full_name ?? name, "")) : { items: new Array<User>(), more: false };
+if (handTo instanceof Response) return handTo;
+const writers = handTo.items;
+const writersCut = handTo.more || writers.length >= ASSIGNABLE_LISTED;
 // The file's text, rendered.
 const doc = d.body.trim() !== "" ? await code.readme(name, { ref: branch, path }).catch(() => null) : null;
 // Two to four options are all full buttons; past four, the recommended one leads as a full button and

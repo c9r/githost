@@ -14,7 +14,6 @@ const CEILING: readonly string[] = [
   // web-collab's, raised with platform-lead (2026-12-14).
   "pull-revision",
   "issue-files",
-  "assignable",
   // main's reach line, which came with the sync from main (2026-12-15).
   "comment-reach",
   // web-collab's, approved by platform-lead (2026-12-15).
