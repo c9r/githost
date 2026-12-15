@@ -13,11 +13,12 @@
 // a client sending a fresh random cookie each time costs auth at most one verify per isolate per
 // period once it's over, and never gets a bucket of its own.
 
-import { ApiError } from "../api-error.ts";
-import type { Credential, Rate } from "./auth-contract.ts";
-import { verify } from "./auth-client.ts";
-import { verifiable } from "./auth-contract.ts";
-import type { DomainNamespace } from "./domain.ts";
+import type * as Credential from "@githost/auth/credential";
+import { verifiable } from "@githost/auth/credential";
+import { verifyCredential } from "@githost/auth/credential-client";
+import type { DomainStub } from "@githost/lib/domain-fetch";
+import { HttpError } from "@githost/lib/http-error";
+import type * as Rate from "@githost/lib/ratelimit";
 
 /** The AnonLimiter binding as web uses it (config/resources.ts ANON_LIMITER). */
 export interface AnonLimiter {
@@ -46,8 +47,13 @@ export type Identity =
   /** Over a limit: the page is a 429 with this Retry-After. */
   | { kind: "limited"; retryAfter: number };
 
+/** auth's Account namespace, as its clients call it. */
+export interface AccountNamespace {
+  getByName(name: string): DomainStub;
+}
+
 export interface IdentityDeps {
-  AccountDomain: DomainNamespace;
+  AccountDomain: AccountNamespace;
   AnonLimiter: AnonLimiter | undefined;
   /** Counts one subrequest (the page's Budget). */
   spend(what: string): void;
@@ -155,17 +161,22 @@ export async function identify(
       ? { kind: "anonymous", dropCookie: true }
       : { kind: "limited", retryAfter: ANON_PERIOD_S };
   // A cookie that names no account is refused here, as auth would refuse it, without asking.
-  if (verifiable(request.cookie) === null) return refused();
+  const named = verifiable(request.cookie);
+  if (named === null) return refused();
   let v: Credential.Verified;
   try {
     deps.spend("auth verify");
-    v = await verify({ AccountDomain: deps.AccountDomain }, request.cookie, {
-      aud: ["repo", "auth"],
-      rid: request.rid,
-      meter: pageMeter(request.method),
-    });
+    v = await verifyCredential(
+      { AccountDomain: deps.AccountDomain, token: request.cookie },
+      { accountId: named.accountId },
+      {
+        aud: ["repo", "auth"],
+        rid: request.rid,
+        meter: pageMeter(request.method),
+      },
+    );
   } catch (e) {
-    if (!(e instanceof ApiError) || e.status !== 401) throw e;
+    if (!(e instanceof HttpError) || e.status !== 401) throw e;
     // Refused: no bucket of its own, so it's charged to the address.
     return refused();
   }
