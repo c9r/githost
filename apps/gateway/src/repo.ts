@@ -572,6 +572,41 @@ const LIVE_REFS =
 /** Above every kept tip's name and below every later ref's ('/' + the highest code point < '0'). */
 const ARCHIVE_END = "refs/archive/\u{10FFFF}";
 
+/** A kept tip's name: refs/archive/<ref without refs/>/<yyyymmddThhmmssZ>[-n]. */
+const KEPT = /^refs\/archive\/(.+)\/(\d{8}T\d{6}Z)(?:-\d+)?$/;
+
+/** The ref a kept tip was, and when it was replaced (ms), or null for a name that isn't one. */
+export function keptOf(name: string): { ref: string; at: number } | null {
+  const m = KEPT.exec(name);
+  if (m === null) return null;
+  const [, ref, t] = m as unknown as [string, string, string];
+  const at = Date.UTC(
+    Number(t.slice(0, 4)),
+    Number(t.slice(4, 6)) - 1,
+    Number(t.slice(6, 8)),
+    Number(t.slice(9, 11)),
+    Number(t.slice(11, 13)),
+    Number(t.slice(13, 15)),
+  );
+  return { ref: `refs/${ref}`, at };
+}
+
+/** Who made the update that kept a tip (its ref_log row). */
+export type KeptBy = {
+  agent: string;
+  kind: string;
+  agentId: number | null;
+  owner: string | null;
+  /** What replaced the tip: a force push (any non-fast-forward update), a deletion, a restore. */
+  reason: "force_push" | "deletion" | "restore";
+};
+
+/** The most deletions one page of deleted refs reads from the log. */
+const DELETED_SCAN = 500;
+
+/** A kept tip, with who replaced it. */
+export type KeptRow = RefRow & { by: KeptBy | null };
+
 /** `yyyymmddThhmmssZ` in UTC, as the archive names stamp it (githostd's util.rs `stamp`). */
 export function archiveStamp(now: number): string {
   return new Date(now)
@@ -5270,7 +5305,7 @@ export class Repo extends CountedDurableObject<Env> {
   }
 
   /** The log for the API, newest first. */
-  history(limit: number, before: number | null) {
+  history(limit: number, before: number | null, ref: string | null = null) {
     type Row = {
       seq: number;
       agent: string;
@@ -5289,16 +5324,21 @@ export class Repo extends CountedDurableObject<Env> {
     return (
       this.sql
         .exec<Row>(
-          "SELECT seq, agent, kind, ref, old, new, at, reason, agent_id, owner, owner_id, session, chain FROM ref_log WHERE seq < ? ORDER BY seq DESC LIMIT ?",
+          // One ref's history reads ref_log_ref (ref, seq); the whole log, its key.
+          `SELECT seq, agent, kind, ref, old, new, at, reason, agent_id, owner, owner_id, session, chain FROM ref_log WHERE ${ref !== null ? "ref = ?3 AND " : ""}seq < ?1 ORDER BY seq DESC LIMIT ?2`,
           before ?? Number.MAX_SAFE_INTEGER,
           limit,
+          ...(ref !== null ? [ref] : []),
         )
         .toArray()
-        // Ours (provenance): who by id, for whom, and the push's session option.
+        // Ours (provenance): who by id, for whom, and the push's session option; and the tip the
+        // update kept, if it kept one and it's still kept (docs/api/archived-refs.md).
         .map(({ owner, owner_id, chain, ...r }) => ({
           ...r,
           on_behalf_of: owner !== null ? { login: owner, id: owner_id } : null,
           chain: prov.chainJson(prov.parseChain(chain)),
+          archived:
+            r.old === ZERO_ID ? null : this.keptName(r.ref, r.old, r.at),
         }))
     );
   }
@@ -7254,7 +7294,11 @@ export class Repo extends CountedDurableObject<Env> {
    * (a name, for the next page), at most `limit`: one range of the refs primary key, however many
    * tips are kept.
    */
-  archivedPage(prefix: string, before: string | null, limit: number): RefRow[] {
+  archivedPage(
+    prefix: string,
+    before: string | null,
+    limit: number,
+  ): KeptRow[] {
     if (!prefix.startsWith(ARCHIVE_PREFIX)) return [];
     const end = prefix + "\u{10FFFF}";
     return this.sql
@@ -7264,7 +7308,93 @@ export class Repo extends CountedDurableObject<Env> {
         before !== null && before < end ? before : end,
         limit,
       )
+      .toArray()
+      .map((r) => ({ ...r, by: this.archivedBy(r) }));
+  }
+
+  /**
+   * Who replaced a kept tip: the ref_log row of the update that archived it, the same transaction's,
+   * so the same ref, `old` the kept id and `at` within the name's second. One read of ref_log_old.
+   */
+  private archivedBy(r: RefRow): KeptBy | null {
+    const k = keptOf(r.name);
+    if (k === null) return null;
+    return (
+      this.sql
+        .exec<KeptBy>(
+          "SELECT agent, kind, agent_id AS agentId, owner, CASE WHEN new = ?5 THEN 'deletion' WHEN reason = 'restore' THEN 'restore' ELSE 'force_push' END AS reason FROM ref_log WHERE old = ?1 AND ref = ?2 AND at >= ?3 AND at < ?4 ORDER BY seq LIMIT 1",
+          r.oid,
+          k.ref,
+          k.at,
+          k.at + 1000,
+          ZERO_ID,
+        )
+        .toArray()[0] ?? null
+    );
+  }
+
+  /**
+   * The kept tip an update of `ref` from `oid` at `at` left, if it's still kept: its name is
+   * refs/archive/<ref>/<stamp of at>[-n], so one range of the refs key ('-' and '/' sort before '0').
+   */
+  private keptName(ref: string, oid: string, at: number): string | null {
+    if (!keepsTips(ref)) return null;
+    const base =
+      ARCHIVE_PREFIX + ref.slice("refs/".length) + "/" + archiveStamp(at);
+    return (
+      this.sql
+        .exec<{ name: string }>(
+          "SELECT name FROM refs WHERE name >= ? AND name < ? AND oid = ? ORDER BY name LIMIT 1",
+          base,
+          base + "0",
+          oid,
+        )
+        .toArray()[0]?.name ?? null
+    );
+  }
+
+  /**
+   * Deleted refs that still have a kept tip, newest deletion first: one per ref that doesn't
+   * exist now, with the tip its deletion kept. Walks the log's deletions by ref_log_new, newest
+   * first from `before` (a seq), reading at most DELETED_SCAN of them a page and stopping at the
+   * window's start. `next` is where the following page starts, null when there's no more.
+   */
+  deletedPage(
+    before: number | null,
+    limit: number,
+    now: number,
+  ): { items: (KeptRow & { deletedSeq: number })[]; next: number | null } {
+    const cutoff = now - RESTORE_WINDOW_DAYS * 86_400_000;
+    const rows = this.sql
+      .exec<{ seq: number; ref: string; old: string; at: number }>(
+        "SELECT seq, ref, old, at FROM ref_log WHERE new = ? AND seq < ? ORDER BY seq DESC LIMIT ?",
+        ZERO_ID,
+        before ?? Number.MAX_SAFE_INTEGER,
+        DELETED_SCAN,
+      )
       .toArray();
+    const items: (KeptRow & { deletedSeq: number })[] = [];
+    for (const r of rows) {
+      if (r.at < cutoff) return { items, next: null };
+      if (items.length === limit) return { items, next: r.seq + 1 };
+      // Only a ref's latest update, and only while the ref is still gone: one listing per ref,
+      // on whichever page holds its last deletion (one read of ref_log_ref, one of the refs key).
+      const latest = this.sql
+        .exec<{ seq: number }>(
+          "SELECT seq FROM ref_log WHERE ref = ? ORDER BY seq DESC LIMIT 1",
+          r.ref,
+        )
+        .one().seq;
+      if (latest !== r.seq || this.cur(r.ref) !== ZERO_ID) continue;
+      const name = this.keptName(r.ref, r.old, r.at);
+      if (name === null) continue;
+      const row = { name, oid: r.old, peeled: null };
+      items.push({ ...row, by: this.archivedBy(row), deletedSeq: r.seq });
+    }
+    return {
+      items,
+      next: rows.length === DELETED_SCAN ? (rows.at(-1)?.seq ?? null) : null,
+    };
   }
 
   /** Refs under `prefix`, by name (descending by default), one page (tags lists). */
