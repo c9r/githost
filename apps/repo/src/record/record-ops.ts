@@ -1002,7 +1002,8 @@ function tellsOf(
 
 /**
  * `next`: a column whose top card changed tells the new top's assignees and the old top's (if it's
- * still an issue), each under that card's own subject, after whatever else its event tells. The
+ * still an issue), each under that card's own subject, after whatever else its event tells. A top
+ * the diff only moved to a new path is the same card: it tells no one. The
  * actor is the diff's first author; never told. Bounded by NEXT_PROJECTS boards.
  */
 function nextTells(
@@ -1015,6 +1016,8 @@ function nextTells(
   >,
   files: readonly CodeRecordFile[],
   people: RecordPeople.People,
+  /** Issue files the diff moved (renamesOf): new path → old. */
+  moved: ReadonlyMap<string, string>,
 ): void {
   let actor: Repo.AccountId | null = null;
   for (const f of files)
@@ -1048,6 +1051,10 @@ function nextTells(
     const was = before.get(key)?.[0]?.path;
     const is = after.get(key)?.[0]?.path;
     if (was === is) continue;
+    // The top moved to a new path: the same card, not a new top. Whom the move assigned, tellsOf
+    // already tells.
+    if (is !== undefined && was !== undefined && moved.get(is) === was)
+      continue;
     if (is !== undefined) add(is);
     if (was !== undefined) add(was);
   }
@@ -1117,6 +1124,7 @@ function applyIssues(
       topsOf(sql, next.boards, 1),
       i.files,
       people,
+      moved,
     );
     // The engine walks newest first; history is kept in the order it happened.
     for (const e of [...(i.history?.entries ?? [])].reverse())
