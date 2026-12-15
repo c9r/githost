@@ -624,6 +624,24 @@ const REST_ROUTES: readonly Route[] = [
   {
     aspect: "rest",
     method: "GET",
+    path: "/api/v3/repos/:owner/:repo/check-suites/:check_suite_id",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "GitHub's check suite, its status and conclusion from its newest checks: the repository (1), the Repo's GET /ci/suites/:id (checks:read) (1), its creator's name (1) (rest getCheckSuite). 404 none.",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/repos/:owner/:repo/commits/:ref/check-suites",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "GitHub's {total_count, check_suites} for a commit, at most 100: the repository (1), the Repo's GET /ci/commits/:oid/suites (checks:read) (1), their creators' names (1) (rest listCommitCheckSuites). `ref` is a full commit sha; a branch name is refused 422.",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
     path: "/api/v3/repos/:owner/:repo/actions/jobs/:job_id",
     accepts: [raw, anonymous],
     subrequests: CALLER_CALLS + 2,

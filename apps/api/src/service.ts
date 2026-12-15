@@ -450,6 +450,24 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
       const ref = tail.slice(1, -1).join("/");
       return await get(() => CiOps.getCheckRuns(call, b, c, ref));
     }
+    // Check suites: one by id, or a commit's (…/commits/:sha/check-suites, before the commit read below).
+    if (
+      tail.length === 2 &&
+      tail[0] === "check-suites" &&
+      tail[1] !== undefined
+    ) {
+      const suiteId = tail[1];
+      return await get(() => CiOps.getCheckSuite(call, b, c, suiteId));
+    }
+    if (
+      tail.length === 3 &&
+      tail[0] === "commits" &&
+      tail[1] !== undefined &&
+      tail[2] === "check-suites"
+    ) {
+      const sha = tail[1];
+      return await get(() => CiOps.getCommitCheckSuites(call, b, c, sha));
+    }
     // A ref may hold slashes (a branch `feature/x`): the rest of the path is the ref.
     if (
       tail.length >= 2 &&

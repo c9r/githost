@@ -447,6 +447,23 @@ async function routeCi(
       const acting = await writer(access, "checks:write");
       return json(CiOps.createCheck(access, acting, write, now), 201);
     }
+    case "GET /ci/suites/:id(\\d+)": {
+      await allows(access, "checks:read");
+      const id = Parse.numberParam(params, "id");
+      const found = CiSql.selectSuite(sql, repoId, id);
+      if (found === undefined)
+        throw new HttpError({
+          status: 404,
+          type: "not-found",
+          message: "check suite " + String(id) + " not found",
+        });
+      return json(found);
+    }
+    case "GET /ci/commits/:oid/suites": {
+      await allows(access, "checks:read");
+      const oid = CiOps.oidOf(Parse.param(params, "oid"), "sha");
+      return json(CiSql.selectCommitSuites(sql, repoId, oid));
+    }
     case "GET /ci/checks/:id(\\d+)": {
       await allows(access, "checks:read");
       const id = Parse.numberParam(params, "id");

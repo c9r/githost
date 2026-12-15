@@ -142,6 +142,24 @@ const CI_ROUTES: readonly Route[] = [
   {
     aspect: "ci",
     method: "GET",
+    path: "/ci/suites/:id(\\d+)",
+    accepts: read,
+    subrequests: 1,
+    summary:
+      "One check suite (checks:read through allows()): its status, conclusion and check count from its checks, GitHub's precedence. 404 none.",
+  },
+  {
+    aspect: "ci",
+    method: "GET",
+    path: "/ci/commits/:oid/suites",
+    accepts: read,
+    subrequests: 1,
+    summary:
+      "A commit's check suites, oldest first, at most MAX_COMMIT_SUITES (100) (checks:read through allows()).",
+  },
+  {
+    aspect: "ci",
+    method: "GET",
     path: "/ci/checks/:id(\\d+)",
     accepts: read,
     subrequests: 1,
