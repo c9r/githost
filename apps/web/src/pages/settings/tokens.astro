@@ -151,7 +151,7 @@ const isAgent = !!agent || me?.kind === "agent";
     <section aria-labelledby="tokens-h" class="set-sec">
       <div class="set-head">
         <h2 id="tokens-h">{agent ? `${agent}'s tokens` : "Your tokens"}</h2>
-        {tokens.length > 0 && <p class="set-count">{tokens.filter((t) => !t.revokedAt).length} active</p>}
+        {tokens.length > 0 && <p class="set-count">{tokens.filter((t) => t.revokedAt === null && (t.expiresAt === null || t.expiresAt > now)).length} active</p>}
       </div>
       <div class="set-sheet">
         {tokens.length === 0 ? (
@@ -160,22 +160,22 @@ const isAgent = !!agent || me?.kind === "agent";
           <ul class="set-rows" aria-labelledby="tokens-h">
             {tokens.map((t) => {
               const expired = t.expiresAt !== null && t.expiresAt <= now;
-              const dead = !!t.revokedAt || expired;
+              const dead = t.revokedAt !== null || expired;
               return (
                 <li class:list={["token-row", { dead }]}>
                   <div class="set-row">
                     <div class="set-who">
                       <span class="set-icon" aria-hidden="true"><Icon name="key" /></span>
                       <div class="set-row-main">
-                        <p class="set-row-h"><span class="token-name">{t.name}</span> {t.revokedAt ? <Label size="sm" variant="danger">Revoked</Label> : expired ? <Label size="sm" variant="attention">Expired</Label> : null}</p>
+                        <p class="set-row-h"><span class="token-name">{t.name}</span> {t.revokedAt !== null ? <Label size="sm" variant="danger">Revoked</Label> : expired ? <Label size="sm" variant="attention">Expired</Label> : null}</p>
                         <p class="set-row-d token-what">{describePermissions(t)} · {t.repositories === "all" ? "all repositories" : t.repositories.join(", ")}{t.refs?.length ? ` · refs ${t.refs.join(", ")}` : ""}</p>
                         <p class="set-row-d">
-                          {t.expiresAt === null ? "Never expires" : <>{expired ? "Expired" : "Expires"} <Time at={t.expiresAt} /></>}
+                          {t.revokedAt !== null ? <>Revoked <Time at={t.revokedAt} /></> : t.expiresAt === null ? "Never expires" : <>{expired ? "Expired" : "Expires"} <Time at={t.expiresAt} /></>}
                           {" · "}{t.lastUsedAt ? <>Last used <Time at={t.lastUsedAt} /></> : "Never used"}
                         </p>
                       </div>
                     </div>
-                    {!t.revokedAt && confirming !== t && <div class="set-row-side"><Button size="sm" href={withQ({ confirm: "revoke", id: t.id })} aria-label={`Revoke ${t.name}`}>Revoke…</Button></div>}
+                    {!dead && confirming !== t && <div class="set-row-side"><Button size="sm" href={withQ({ confirm: "revoke", id: t.id })} aria-label={`Revoke ${t.name}`}>Revoke…</Button></div>}
                   </div>
                   {confirming === t && (
                     <Confirm id="revoke" title={`Revoke “${t.name}”?`} action={here} value="revoke" confirm="Yes, revoke it" cancel={here}>

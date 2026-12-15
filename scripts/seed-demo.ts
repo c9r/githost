@@ -1985,6 +1985,24 @@ await api(
   { merge_method: "merge" },
   ines.token,
 );
+// ines's tokens beside her live one: one that ran out and one she revoked, so settings › Tokens
+// shows how a dead token reads next to a live one. Minted on the clock of 12 days ago (an expiry
+// must be in the future when it's set), the first runs out a day later.
+await clock(12 * D);
+await api(
+  "POST",
+  "/api/v3/user/tokens",
+  { name: "old laptop", permissions: { contents: "read", metadata: "read" }, repositories: "all", expires_at: ago(11 * D) },
+  ines.token,
+);
+const deploy = await api<{ id: number }>(
+  "POST",
+  "/api/v3/user/tokens",
+  { name: "deploy script", permissions: { contents: "write", metadata: "read" }, repositories: "all", expires_at: ago(-78 * D) },
+  ines.token,
+);
+await clock(2 * D);
+await api("DELETE", `/api/v3/user/tokens/${deploy.id}`, undefined, ines.token);
 // 11. builder-7 claims the diacritics issue.
 await orbit(
   builder,
