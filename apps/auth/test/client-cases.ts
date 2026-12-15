@@ -16,6 +16,14 @@ interface Case {
 }
 
 const ACCOUNT_CASES: Readonly<Record<keyof typeof AccountF, Case>> = {
+  authAsksWhetherAnAccountIsASiteAdministrator: {
+    f: AccountF.authAsksWhetherAnAccountIsASiteAdministrator,
+    call: (sent) =>
+      CALLS["GET /site-admin"](
+        AccountF.authAsksWhetherAnAccountIsASiteAdministrator,
+        sent,
+      ),
+  },
   anAgentAsksWhoItIsItsAccountSessionAndBudget: {
     f: AccountF.anAgentAsksWhoItIsItsAccountSessionAndBudget,
     call: (sent) =>

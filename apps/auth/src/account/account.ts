@@ -3,10 +3,16 @@
 // organizations and agents are one Domain with a kind. An organization's membership, teams, base
 // role and invitations are its Tenant's, never this Domain's.
 //
-// This file holds the aspect's entity types and the wire types of its routes: the contract its
-// callers code against. The Context type joins it when the Domain's body is ported.
+// This file holds the aspect's entity types, the wire types of its routes (the contract its callers
+// code against) and the Domain's Context.
 
+import type {
+  DurableObjectStorage,
+  SqlStorage,
+} from "@cloudflare/workers-types";
 import type * as Budget from "../budget/budget.ts";
+import type { Env } from "../cloudflare.ts";
+import type { Caller } from "../route-guard.ts";
 import type * as Session from "../session/session.ts";
 
 /** An account's address: the id the directory issued. Its object is `"a" + accountId`. */
@@ -118,6 +124,30 @@ interface AccountWhoAmI {
   readonly budget: Budget.State | null;
 }
 
+/** The Domain's state for one invocation (backend-types): what every aspect's ops read and write. */
+interface AccountContext {
+  readonly env: Env;
+  readonly storage: DurableObjectStorage;
+  readonly sql: SqlStorage;
+  /** This object's name, `a<accountId>`. */
+  readonly selfName: string;
+  /** The account row: every write that changes it reassigns it. */
+  entity: AccountVal;
+}
+
+/** The Context, and who is calling (route-guard.ts): what a route's ops take. */
+interface AccountContextAccess {
+  readonly context: AccountContext;
+  readonly caller: Caller;
+  /** The request's id, carried into the seals it signs. */
+  readonly rid: string;
+}
+
+/** GET /site-admin: whether this account is a site administrator (auth's own check). */
+interface AccountSiteAdmin {
+  readonly siteAdmin: boolean;
+}
+
 /** The SQL row: siteAdmin as 0 or 1. */
 type AccountRow = {
   readonly accountId: number;
@@ -178,6 +208,9 @@ export type {
   AccountProfileChange as ProfileChange,
   AccountView as View,
   AccountWhoAmI as WhoAmI,
+  AccountContext as Context,
+  AccountContextAccess as ContextAccess,
+  AccountSiteAdmin as SiteAdmin,
 };
 export {
   fromAccountRow as fromRow,
