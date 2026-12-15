@@ -34,6 +34,7 @@ import {
   type Fixture,
 } from "./fixtures/fixture.ts";
 import { INBOX_FIXTURES } from "./fixtures/inbox.ts";
+import { addAccount } from "./directory.ts";
 import { TEST_KEYS } from "./keys.ts";
 import { testSeal } from "./seal.ts";
 
@@ -242,6 +243,37 @@ const repoSvc = (purpose: string): Caller => ({
   for: null,
 });
 const as = (who: Account): Caller => ({ kind: "seal", as: who });
+
+/** The person's seal carrying a fine-grained token over these repositories. */
+async function tokenSeal(repos: readonly number[] | "all"): Promise<string> {
+  return testSeal({
+    iss: "auth",
+    key: TEST_KEYS.authPrivate,
+    sub: {
+      ...principal("person"),
+      token: {
+        id: "t1",
+        scopes: { metadata: "read" },
+        repos,
+        refs: null,
+        paths: null,
+      },
+    },
+  });
+}
+
+/** A GET on a fine-grained token narrowed to these repositories; its JSON answer. */
+async function tokenGet(
+  object: string,
+  path: string,
+  repos: readonly number[],
+): Promise<unknown> {
+  const res = await stubOf(object).fetch("https://inbox.local" + path, {
+    headers: { Authorization: "Bearer " + (await tokenSeal(repos)) },
+  });
+  expect(res.status, path).toBe(200);
+  return res.json();
+}
 
 /** Run the actor queue as the alarm would, until nothing is due now. */
 async function runQueue(name: string): Promise<void> {
@@ -469,9 +501,11 @@ describe("the Inbox's edge", () => {
     expect(fake.calls).toContain("roles");
   });
 
-  it("takes a message from another principal, as a Message thread", async () => {
+  it("takes a message from under the recipient's own root, as a Message thread, and from no one else", async () => {
     const name = inboxName("person");
-    const sent = await ok(name, "POST", "/messages", as("stranger"), {
+    // The directory names person a person: a message reaches them from their own agents.
+    await addAccount(env.directory, { id: A.person, login: LOGINS.person });
+    const sent = await ok(name, "POST", "/messages", as("agent"), {
       text: "Can you look at the kiosk build?\nIt drops a frame.",
       repoId: null,
     });
@@ -487,7 +521,7 @@ describe("the Inbox's edge", () => {
       reason: "message",
       subject: { title: "Can you look at the kiosk build?" },
       text: "Can you look at the kiosk build?\nIt drops a frame.",
-      actor: { accountId: A.stranger, kind: "User" },
+      actor: { accountId: A.agent, kind: "Bot" },
     });
     const self = await call(name, "POST", "/messages", as("person"), {
       text: "hi",
@@ -495,6 +529,51 @@ describe("the Inbox's edge", () => {
     });
     expect(self.status).toBe(422);
     await self.text();
+    // Someone under another root is told there's no one there (main's rootOf).
+    const stranger = await call(name, "POST", "/messages", as("stranger"), {
+      text: "hi",
+      repoId: null,
+    });
+    expect(stranger.status).toBe(404);
+    await stranger.text();
+  });
+
+  it("takes the account's own writes only on its full credential, never a fine-grained token", async () => {
+    const name = inboxName("person");
+    const seal = await tokenSeal("all");
+    const writes: [string, string, unknown][] = [
+      ["PUT", "/mutes/repo/" + String(REPOS.personRepo), {}],
+      ["DELETE", "/mutes/repo/" + String(REPOS.personRepo), null],
+      ["DELETE", "/devices/d1", null],
+      ["POST", "/marks/thing-1", { at: 1 }],
+    ];
+    for (const [method, path, body] of writes) {
+      const res = await env.InboxDomain.getByName(name).fetch(
+        "https://inbox.local" + path,
+        {
+          method,
+          headers: {
+            Authorization: "Bearer " + seal,
+            ...(body === null ? {} : { "Content-Type": "application/json" }),
+          },
+          ...(body === null ? {} : { body: JSON.stringify(body) }),
+        },
+      );
+      expect([method, path, res.status]).toEqual([method, path, 403]);
+      await res.text();
+    }
+    // A token narrowed to other repositories lists none of this one's mutes.
+    await ok(
+      name,
+      "PUT",
+      "/mutes/repo/" + String(REPOS.personRepo),
+      as("person"),
+      { label: "mona/kiosk", until: null },
+    );
+    const listed = async (repos: readonly number[]): Promise<unknown> =>
+      Reflect.get(Object(await tokenGet(name, "/mutes", repos)), "mutes");
+    expect(await listed([REPOS.personRepo])).toHaveLength(1);
+    expect(await listed([REPOS.personRepo + 1])).toEqual([]);
   });
 });
 
@@ -580,6 +659,21 @@ describe("a Repo's stream of notifications", () => {
     };
     expect(open.total).toBe(1);
     expect(open.decisions[0]?.card.title).toBe("Width");
+    // A token narrowed to other repositories sees none of this one's decisions, asked or not.
+    for (const path of [
+      "/decisions",
+      "/decisions?repoIds=" + String(REPOS.personRepo),
+    ])
+      expect(await tokenGet(name, path, [REPOS.personRepo + 1]), path).toEqual({
+        decisions: [],
+        total: 0,
+      });
+    expect(
+      Reflect.get(
+        Object(await tokenGet(name, "/decisions", [REPOS.personRepo])),
+        "total",
+      ),
+    ).toBe(1);
     await send(name, [decision(4, 6, false)]);
     expect(
       ((await ok(name, "GET", "/decisions", as("person"))) as { total: number })
@@ -665,6 +759,11 @@ describe("a Repo's stream of notifications", () => {
       as("person"),
     )) as Inbox.WatchesAnswer;
     expect(next.watches).toEqual([]);
+    // A token narrowed to other repositories lists none of this one's watches.
+    const narrowed = async (repos: readonly number[]): Promise<unknown> =>
+      Reflect.get(Object(await tokenGet(name, "/watches", repos)), "watches");
+    expect(await narrowed([REPOS.personRepo])).toHaveLength(1);
+    expect(await narrowed([REPOS.personRepo + 1])).toEqual([]);
     for (const bad of ["abc", "x:y", "12:"]) {
       const res = await call(
         name,

@@ -2799,9 +2799,9 @@ export const area: Area = {
       main: "apps/gateway/src/api/user-decisions.ts:65",
       check:
         "GET /api/user/decisions shows a decision only if the caller can read its repository now (readableEach contents:read, narrowed by a fine-grained token's repositories and an agent's grant; auth/readable.ts:90-102); a repository lost or deleted shows nothing.",
-      system: null,
-      status: "missing",
-      how: "The system's equivalent read passes repoIds [] (apps/web/src/lib/inbox/read.ts:287), which the Inbox treats as every repository (apps/repo/src/inbox/decisions/decisions-sql.ts:78), and the Inbox's GET /decisions applies no token scope (apps/repo/src/inbox/inbox-domain.ts:431): a decision's title/question stays listed after the viewer loses access to its repository.",
+      system: "apps/web/src/lib/home/read.ts:251",
+      status: "same",
+      how: "",
       owner: "plat-git",
     },
     {
@@ -2821,9 +2821,9 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3.ts:715",
       check:
         "POST /api/v3/users/:login/messages (a 'user' write with no fineGrained opt-in, events/messages.ts:135-140) is refused for fine-grained tokens.",
-      system: null,
-      status: "missing",
-      how: "The Inbox's POST /messages accepts any principal claim, narrowed token included (apps/repo/src/inbox/inbox-domain.ts:402-405, 624-627; threads-ops.ts:130), and MCP send_message calls it for any caller (apps/mcp/src/tools/inbox-tools.ts:339): a repository-scoped token can message accounts.",
+      system: "apps/repo/src/inbox/inbox-domain.ts:427",
+      status: "same",
+      how: "",
       owner: "plat-git",
     },
     {
@@ -2843,9 +2843,9 @@ export const area: Area = {
       main: "apps/gateway/src/events/messages.ts:113",
       check:
         "POST /users/:login/messages: the recipient must share the sender's root (the same person's tree of agents, rootOf :29-39); anyone else is 404.",
-      system: null,
-      status: "missing",
-      how: "apps/repo/src/inbox/threads/threads-ops.ts:130-168 checks only that the recipient isn't the sender: any account or agent can message any person or any other owner's agent, landing in that agent's take channel (a prompt-injection path main closed).",
+      system: "apps/repo/src/inbox/threads/threads-ops.ts:135",
+      status: "different",
+      how: "The recipient's root is read from the directory (packages/directory/src/read.ts messageRoot: an agent's owner, or a person) and must be one of the sender's roots: the sender, its owner or the top of its chain; anyone else is 404. Where it differs: a person messaging an organization's agent they made is refused, since the agent's root is the organization, where main followed its chain to the person. The Inbox's own chain table is never filled, so the directory is the root's one source.",
       owner: "plat-git",
     },
     {
@@ -2854,9 +2854,9 @@ export const area: Area = {
       main: "apps/gateway/src/events/messages.ts:111",
       check:
         "POST /users/:login/messages: a revoked recipient, or one that is not a person or agent, is refused 404.",
-      system: null,
-      status: "missing",
-      how: "The Inbox does no revocation or type check (threads-ops.ts:130-168); fronts only resolve the login in the directory (apps/mcp/src/tools/inbox-tools.ts:322-333, apps/web/src/lib/inbox/read.ts:191-198), so a revoked agent's Inbox still receives messages.",
+      system: "packages/directory/src/read.ts:591",
+      status: "same",
+      how: "",
       owner: "plat-git",
     },
     {
@@ -3311,9 +3311,9 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3-watches.ts:179",
       check:
         "GET /user/watches: a fine-grained token limited to some repositories lists only watches in them (tokenScope).",
-      system: null,
-      status: "missing",
-      how: "The Inbox's GET /watches (apps/repo/src/inbox/inbox-domain.ts:712) lists every watch with no token narrowing; the REST route is not ported (packages/rest listWatches unwired), and MCP/any principal seal with a narrowed token reads all watched repo ids and paths.",
+      system: "apps/repo/src/inbox/inbox-domain.ts:770",
+      status: "same",
+      how: "",
       owner: "plat-git",
     },
     {
@@ -3322,9 +3322,9 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3-mutes.ts:162",
       check:
         "GET /user/mutes: a fine-grained token limited to some repositories lists only their mutes.",
-      system: null,
-      status: "missing",
-      how: "The Inbox's GET /mutes (inbox-domain.ts:795) lists every mute regardless of the seal's token repos; REST route not ported (packages/rest listMutes unwired).",
+      system: "apps/repo/src/inbox/inbox-domain.ts:855",
+      status: "same",
+      how: "",
       owner: "plat-git",
     },
     {
@@ -3333,9 +3333,9 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3.ts:717",
       check:
         "Mute writes on user routes (PUT/DELETE /notifications/threads/:id/subscription, DELETE /user/mutes) refuse fine-grained tokens (fineGrainedWrite, no opt-in).",
-      system: null,
-      status: "missing",
-      how: "The Inbox's PUT/DELETE /mutes/:kind/:key (inbox-domain.ts:807, :814) accept any principal seal, fine-grained token included; a narrowed token can mute or unmute any thread, subject or repository for the account. REST routes not ported.",
+      system: "apps/repo/src/inbox/inbox-domain.ts:427",
+      status: "same",
+      how: "",
       owner: "plat-git",
     },
     {
@@ -7014,9 +7014,9 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3-mutes.ts:95",
       check:
         "Mutes — PUT/DELETE /notifications/threads/:id/subscription (:95, :109), DELETE /user/mutes (:173) — refuse a fine-grained token.",
-      system: null,
-      status: "missing",
-      how: "apps/repo/src/inbox/inbox-domain.ts:807-816 runs mutes with no token check and without the token's repository scope (computed at :410-414 but not applied): a token narrowed to one repository mutes/unmutes any thread or repository.",
+      system: "apps/repo/src/inbox/inbox-domain.ts:427",
+      status: "same",
+      how: "",
       owner: "plat-git",
     },
     {
@@ -7025,9 +7025,9 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3-push.ts:140",
       check:
         "Push devices — POST/PATCH/DELETE /user/push/devices(/:id) and POST …/:id/test (:140-200) — refuse a fine-grained token.",
-      system: null,
-      status: "missing",
-      how: "apps/repo/src/inbox/inbox-domain.ts:841-860: own inbox only (:402-406), no token check: any fine-grained token registers, changes or deletes its person's push devices and sends test pushes.",
+      system: "apps/repo/src/inbox/inbox-domain.ts:427",
+      status: "same",
+      how: "",
       owner: "plat-git",
     },
     {
@@ -7036,9 +7036,9 @@ export const area: Area = {
       main: "apps/gateway/src/events/messages.ts:136",
       check:
         "POST /api/v3/users/:login/messages refuses a fine-grained token (router rule; it backs MCP `send`).",
-      system: null,
-      status: "missing",
-      how: "apps/repo/src/inbox/inbox-domain.ts:624-627 requires only some principal (:404 lets any principal post to another's inbox): a fine-grained token can message anyone its root allows.",
+      system: "apps/repo/src/inbox/inbox-domain.ts:427",
+      status: "same",
+      how: "",
       owner: "plat-git",
     },
     {
@@ -7047,9 +7047,9 @@ export const area: Area = {
       main: "apps/gateway/src/events/notifications.ts:301",
       check:
         "PUT /api/v3/user/marks/*thing refuses a fine-grained token (no own-inbox opt-in).",
-      system: null,
-      status: "missing",
-      how: "apps/repo/src/inbox/inbox-domain.ts:629: own inbox, no token check and no repository-scope narrowing.",
+      system: "apps/repo/src/inbox/inbox-domain.ts:427",
+      status: "same",
+      how: "",
       owner: "plat-git",
     },
     {

@@ -576,6 +576,29 @@ export async function agentNamed(
   return (await query(r, agentNamedQuery(ownerId, name))).length > 0;
 }
 
+/**
+ * Whom a message may reach, by the account's root: a person's is its own id, a live agent's its
+ * owner's. Undefined for an organization, a revoked or retired agent, or no such account. One query.
+ */
+export async function messageRoot(
+  r: Reads,
+  id: number,
+): Promise<number | undefined> {
+  const rows = await query<{ root: number }>(
+    r,
+    isAgentId(id)
+      ? {
+          sql: "SELECT owner_id AS root FROM agents WHERE id = ? AND revoked = 0 AND retired_at IS NULL",
+          params: [id],
+        }
+      : {
+          sql: "SELECT id AS root FROM accounts WHERE id = ? AND type = 'User'",
+          params: [id],
+        },
+  );
+  return rows[0]?.root;
+}
+
 export function repoTenantQuery(repoId: number): Query<{ tenant: number }[]> {
   return {
     sql: "SELECT tenant FROM repo_tenants WHERE id = ?",
