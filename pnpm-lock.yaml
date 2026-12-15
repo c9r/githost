@@ -696,6 +696,9 @@ importers:
       '@githost/repo':
         specifier: workspace:*
         version: link:../repo
+      '@githost/rest':
+        specifier: workspace:*
+        version: link:../../packages/rest
       '@types/react':
         specifier: 'catalog:'
         version: 19.3.3

@@ -14,7 +14,8 @@ import { load } from "../../../lib/page";
 
 const name = repoParam(Astro.params);
 const pageNo = Math.max(1, Number.parseInt(Astro.url.searchParams.get("page") ?? "1", 10) || 1);
-const data = await load(Astro, () => Astro.locals.api.tags(name, { page: pageNo }));
+const code = await Astro.locals.services.code();
+const data = await load(Astro, () => code.tags(name, { page: pageNo }));
 if (data instanceof Response) return data;
 const { tags, total, perPage } = data;
 const pages = Math.max(1, Math.ceil(total / perPage));

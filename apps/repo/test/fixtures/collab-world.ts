@@ -71,6 +71,7 @@ const ports: Repo.Ports = {
     reserve: () => Promise.reject(new Error("collab ops never reserve")),
     settle: () => Promise.reject(new Error("collab ops never settle")),
     teamIds: () => Promise.resolve([]),
+    expandTeams: () => Promise.resolve([]),
     deliver: () => Promise.reject(new Error("collab ops never deliver")),
     unlist: () => Promise.reject(new Error("collab ops never unlist")),
   },

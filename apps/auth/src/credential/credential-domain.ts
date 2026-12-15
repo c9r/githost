@@ -26,7 +26,7 @@ async function postVerify(
   request: Request,
 ): Promise<Response> {
   const credential = credentialOf(access);
-  const body = CredentialOps.parseAccountVerifyBody(
+  const body = CredentialOps.parseVerifyBody(
     await AccountOps.readJson(request),
   );
   return AccountOps.json(
@@ -35,6 +35,22 @@ async function postVerify(
       credential,
       now: Date.now(),
     }),
+  );
+}
+
+/**
+ * POST /verify/front: auth's service scope verifying a credential for the front `via` (only auth's
+ * own service claim reaches it). The credential rides in the body; the seal is minted as at /verify.
+ */
+async function postVerifyFront(
+  access: Account.ContextAccess,
+  request: Request,
+): Promise<Response> {
+  const body = CredentialOps.parseFrontVerifyBody(
+    await AccountOps.readJson(request),
+  );
+  return AccountOps.json(
+    await CredentialOps.verify(access.context, { ...body, now: Date.now() }),
   );
 }
 
@@ -168,4 +184,5 @@ export {
   postTokenRotate,
   postTokens,
   postVerify,
+  postVerifyFront,
 };
