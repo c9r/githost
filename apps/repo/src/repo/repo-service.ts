@@ -29,12 +29,21 @@ import { storageKey } from "../git/git-fetch.ts";
 import { mintRepoSeal } from "./mint.ts";
 import { parseCreate } from "./repo-messages.ts";
 import { validName } from "./repo-ops.ts";
+import type * as Repo from "./repo.ts";
 import type * as Tenant from "./tenant-port.ts";
 
 /** A front creating for its caller, on the caller's seal: under the caller's own account. */
 const CREATE = { iss: ["api", "mcp", "web"], purpose: "create" } as const;
 /** The acceptance battery's administrator, through api: under any owner (the built-in org, id 1). */
 const ACCEPTANCE = { iss: ["api"], purpose: "acceptance" } as const;
+
+/** `POST /repos`'s body (parseCreate reads it). */
+interface CreateBody {
+  readonly owner: { readonly id: number };
+  readonly name: string;
+  readonly visibility?: Repo.Visibility | undefined;
+  readonly description?: string | null | undefined;
+}
 
 /** What a create answers: 201. */
 interface Created {
@@ -234,5 +243,5 @@ async function readJson(request: Request): Promise<unknown> {
   }
 }
 
-export type { Created };
+export type { Created, CreateBody };
 export { routeReposService };

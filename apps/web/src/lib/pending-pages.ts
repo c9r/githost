@@ -52,7 +52,6 @@ export const PENDING_PAGES: ReadonlySet<string> = new Set([
   "/new",
   "/notifications",
   "/notifications/[id]",
-  "/oauth/consent",
   "/orgs",
   "/orgs/[org]/agents",
   "/orgs/[org]/invitation",
@@ -67,7 +66,6 @@ export const PENDING_PAGES: ReadonlySet<string> = new Set([
   "/seen",
   "/settings/agents",
   "/settings/billing",
-  "/settings/connections",
   "/settings/instance/sign-in",
   "/settings/notifications",
   "/settings/notifications/renew",
@@ -77,12 +75,6 @@ export const PENDING_PAGES: ReadonlySet<string> = new Set([
   "/settings/sign-in",
   "/settings/tokens",
   "/settings/watching",
-  "/signin",
-  "/signin/claim",
-  "/signin/link",
-  "/signin/refused",
-  "/signin/username",
-  "/signout",
 ]);
 
 /** Whether the page at `routePattern` (Astro's ctx.routePattern) still reaches the gateway. */

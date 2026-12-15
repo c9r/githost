@@ -90,6 +90,17 @@ const CASES: Readonly<Record<keyof typeof F, Case>> = {
         actorId: null,
       }),
   },
+  aMemberPullsTheOrgsRepositories: {
+    f: F.aMemberPullsTheOrgsRepositories,
+    call: (a) =>
+      TenantClient.pull(a, org, {
+        kind: "repos",
+        cursor: null,
+        limit: 30,
+        filter: null,
+        state: null,
+      }),
+  },
   theMergeReadsTheHead: {
     f: F.theMergeReadsTheHead,
     call: (a) => TenantClient.head(a, org),

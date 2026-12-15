@@ -2,6 +2,8 @@
 // `?error=<code>`, from the lists in @githost/auth/service (test/signin.test.ts holds every code to
 // a sentence here). Plain statements of what happened and what to do next.
 
+import type * as Service from "@githost/auth/service";
+
 export const SIGNIN_ERRORS: Record<string, string> = {
   state:
     "That sign-in didn't finish: it took longer than ten minutes, it started in another browser or at another address for this instance, or the Back button returned to a sign-in that had already finished. Start again.",
@@ -35,7 +37,7 @@ export const errorText = (code: string | null): string | null =>
     ? (SIGNIN_ERRORS[code] ?? "Signing in didn't work. Start again.")
     : null;
 
-/** What /signin/username says when choosing a username didn't work (auth's JOIN_ERRORS). */
+/** What /join says when choosing a username didn't work (auth's JOIN_ERRORS). */
 export const JOIN_ERRORS: Record<string, string> = {
   taken: "That username is taken. Choose another.",
   busy: "Too many sign-ups from here. Wait a minute, then send this form again.",
@@ -46,11 +48,11 @@ export const JOIN_ERRORS: Record<string, string> = {
 };
 
 /**
- * What /signin/claim says when claiming didn't work (auth's CLAIM_ERRORS). `claimed` isn't an
+ * What /join/claim says when claiming didn't work (auth's CLAIM_ERRORS). `claimed` isn't an
  * error there: the page shows that the instance has its administrator, with a 410.
  */
 export const CLAIM_ERRORS: Record<string, string> = {
-  code: "That claim link isn't valid. Use the exact link the setup command printed.",
+  code: "That code didn't match. The setup printed it; copy it again.",
   claimed:
     "This instance already has its administrator, so this link no longer does anything.",
   session:
@@ -59,6 +61,28 @@ export const CLAIM_ERRORS: Record<string, string> = {
 };
 
 export { safeNext } from "./next.ts";
+
+/** What a sign-in page shows when auth's sign-in info can't be had: no provider, nothing open. */
+export const noSignInInfo: Service.SignInInfo = {
+  name: "",
+  join: "invite",
+  providers: [],
+  claimOpen: false,
+  plans: null,
+  billing: false,
+};
+
+/** The cookies a page may ask about (Astro.cookies). */
+interface CookieJar {
+  has(name: string): boolean;
+}
+
+/**
+ * Whether the first administrator's claim is under way in this browser: auth's claim cookie, set
+ * when the claim code proved good, is there. Only its presence is read; its value is auth's.
+ */
+export const claimInProgress = (cookies: CookieJar): boolean =>
+  cookies.has("githost_claim") || cookies.has("__Host-githost_claim");
 
 /**
  * Who the provider said this was, from the page's `as` parameter: shown only when it's shaped like

@@ -82,6 +82,15 @@ const CASES: Readonly<Record<keyof typeof F, Case>> = {
     f: F.autoMergeIsOffHere,
     call: (a) => MergeClient.enableAutoMerge(a, R, 2, { method: "squash" }),
   },
+  aStrangerCantMerge: {
+    f: F.aStrangerCantMerge,
+    call: (a) => MergeClient.mergePull(a, R, 2, F.aStrangerCantMerge.body),
+  },
+  aMergeOfAMovedHeadIsRefused: {
+    f: F.aMergeOfAMovedHeadIsRefused,
+    call: (a) =>
+      MergeClient.mergePull(a, R, 2, F.aMergeOfAMovedHeadIsRefused.body),
+  },
   theOwnerTurnsOffAutoMerge: {
     f: F.theOwnerTurnsOffAutoMerge,
     call: (a) => MergeClient.disableAutoMerge(a, R, 2),

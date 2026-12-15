@@ -16,6 +16,7 @@ function created(repo: Repo.Val): Outgoing {
     name: repo.name,
     ownerId: repo.ownerId,
     visibility: repo.visibility,
+    createdAt: repo.createdAt,
   };
 }
 
@@ -81,7 +82,13 @@ function translate(
         });
       return out;
     }
+    // Deleted: out of the listing for the window; restored: listed again as itself (its createdAt,
+    // its state now); purged: gone, with everything the window kept.
     case "repo.deleted":
+      return [{ type: "repo/deleted", repoId }];
+    case "repo.restored":
+      return [created(repo)];
+    case "repo.purged":
       return [{ type: "repo/removed", repoId }];
     case "repo.transferred":
       return [];
