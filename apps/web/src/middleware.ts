@@ -1,6 +1,10 @@
 import { defineMiddleware } from "astro:middleware";
+import { count as countUnread } from "@githost/repo/inbox";
 import { BUDGET, Budget } from "./lib/budget";
-import { ApiError, api } from "./lib/api";
+import { api } from "./lib/api";
+import { addressKey, chargeAddress, identify } from "./lib/services/identity";
+import { services } from "./lib/services/request";
+import { pendingPage } from "./lib/pending-pages";
 import { BOOKMARK_COOKIE, Bookmarks } from "./lib/bookmark";
 import { movedTo } from "./lib/docs/sections";
 import { TOP_LEVEL } from "./lib/nav";
@@ -36,6 +40,7 @@ const PUBLIC = new Set([
   "/signin/username",
   "/signin/refused",
   "/signin/claim",
+  "/signin/link",
 ]);
 
 /** First path segments that are pages of their own, never an owner (lib/nav.ts). */
@@ -73,6 +78,9 @@ const STRANGER_CACHE = "strangers";
 
 /** The Worker's bindings, loaded on use: prerendering in Node (/docs) loads this module too. */
 const workerEnv = async () => (await import("cloudflare:workers")).env;
+/** The bindings once per isolate, loaded on first use. */
+let bound: ReturnType<typeof workerEnv> | undefined;
+const boundEnv = (): ReturnType<typeof workerEnv> => (bound ??= workerEnv());
 
 /**
  * `res` with the renderer's image markers signed as it streams (lib/image-proxy/sign.ts), when it's
@@ -94,11 +102,8 @@ async function signImages(res: Response): Promise<Response> {
   return out;
 }
 
-/** A 429's `retry_after`, in seconds: 60 when it's missing, zero or not a number. */
-function retryAfter(v: unknown): number {
-  const n = Number(v);
-  return Number.isNaN(n) || n === 0 ? 60 : n;
-}
+/** Addresses this isolate has seen go over the AnonLimiter, and until when (identity.ts). */
+const over = new Map<string, number>();
 
 export const onRequest = defineMiddleware(async (ctx, next) => {
   // An outside image from rendered Markdown (lib/image-proxy/serve.ts): no session, no page view,
@@ -124,19 +129,30 @@ export const onRequest = defineMiddleware(async (ctx, next) => {
     ctx.cookies.get(SESSION_COOKIE)?.value ??
     null;
   ctx.locals.session = session;
-  // Charter: a small, fixed number of subrequests per invocation. Every page's API calls count
-  // here, and past the budget the page fails (in every mode: no UI page needs more).
+  // Charter: a small, fixed number of subrequests per invocation. Every page's calls count here,
+  // and past the budget the page fails (in every mode: no UI page needs more).
   const budget = new Budget(BUDGET, true);
   budget.label = `UI ${ctx.url.pathname}`;
-  // Read-your-writes across a redirect: the browser's bookmark goes on every API call, and a
+  // Read-your-writes across a redirect: the browser's bookmark goes on every directory read, and a
   // render that wrote hands the new one back (lib/bookmark.ts).
   const bookmarks = new Bookmarks(
     ctx.cookies.get(BOOKMARK_COOKIE)?.value ?? null,
   );
+  // The gateway's API, which no served page calls: a page still written against it is pending
+  // (lib/pending-pages.ts) and answered below as not found.
   ctx.locals.api = api(session, budget, bookmarks);
   ctx.locals.me = null;
+  ctx.locals.unread = null;
   const path = ctx.url.pathname;
-  // The documentation is public and the same for everyone: no API call, so a docs page makes no
+  const rid = ctx.request.headers.get("cf-ray") ?? crypto.randomUUID();
+  const ip = ctx.request.headers.get("cf-connecting-ip");
+  const https = ctx.url.protocol === "https:";
+  const status = async (to: string): Promise<Response> => {
+    const res = await next(to);
+    res.headers.set("x-githost-web-subrequests", String(budget.used));
+    return res;
+  };
+  // The documentation is public and the same for everyone: no call, so a docs page makes no
   // subrequests (most are prerendered; /docs/search renders here).
   // (Prerendering asks for /docs as /docs.html.)
   const docs = /^\/docs(?:$|\/|\.html$)/.test(path);
@@ -155,37 +171,55 @@ export const onRequest = defineMiddleware(async (ctx, next) => {
       path,
     );
 
-  ctx.locals.unread = null;
-  // A page that rewrites to /404 (a repository you can't see, a page that isn't there) keeps its
-  // header: signed in, the 404 knows who you are, so it doesn't read as signed out. Only /404: on
+  // Who it's for: the session cookie, opaque here, verified by auth on the Account it names (one
+  // call), or charged to the address when it doesn't verify (lib/services/identity.ts). A page
+  // that rewrites to /404 keeps its header: signed in, the 404 knows who you are. Only /404: on
   // /429 or /500 asking who you are could fail the same way again.
+  let seal: string | null = null;
   if (session !== null && (!isPublic || path === "/404")) {
-    // Who's signed in, and their unread count for the header's dot, in parallel. A missing or
-    // failing count only means no dot.
-    const [me, unread] = await Promise.allSettled([
-      ctx.locals.api.me(
-        ctx.request.method === "GET" || ctx.request.method === "HEAD",
-      ),
-      ctx.locals.api.unreadCount(),
-    ]);
-    if (me.status === "fulfilled") ctx.locals.me = me.value;
-    else {
-      const e: unknown = me.reason;
-      // Too many pages in a short time (the gateway's page-view limit): GitHub-style 429, in HTML.
-      if (e instanceof ApiError && e.status === 429) {
-        ctx.locals.retryAfter = retryAfter(e.body.retry_after);
-        ctx.locals.retryPath = path + ctx.url.search;
-        const res = await next("/429");
-        res.headers.set("x-githost-web-subrequests", String(budget.used));
-        return res;
-      }
-      if (!(e instanceof ApiError && e.status === 401)) throw e;
-      deleteSessionCookie(ctx.cookies, ctx.url.protocol === "https:");
+    const env = await boundEnv();
+    const id = await identify(
+      { cookie: session, ip, method: ctx.request.method, rid },
+      {
+        AccountDomain: env.AccountDomain,
+        AnonLimiter: env.AnonLimiter,
+        spend: (what) => budget.spend(what),
+        now: Date.now(),
+        over,
+      },
+    );
+    if (id.kind === "limited") {
+      ctx.locals.retryAfter = id.retryAfter;
+      ctx.locals.retryPath = path + ctx.url.search;
+      return status("/429");
     }
-    // An empty answer parses as null (lib/api.ts), whatever the call's type says.
-    const count: { unread: number } | null =
-      unread.status === "fulfilled" ? unread.value : null;
-    if (typeof count?.unread === "number") ctx.locals.unread = count.unread;
+    if (id.kind === "anonymous") {
+      if (id.dropCookie) deleteSessionCookie(ctx.cookies, https);
+    } else {
+      seal = id.seal;
+      ctx.locals.me = {
+        name: id.viewer.name,
+        kind: id.viewer.kind,
+        admin: id.viewer.admin,
+      };
+      // Their unread count for the header's dot. A missing or failing count only means no dot.
+      budget.spend("inbox unread");
+      ctx.locals.unread = await countUnread(
+        { InboxDomain: env.InboxDomain, token: seal },
+        { accountId: id.viewer.accountId },
+      ).then(
+        (c) => c.unread,
+        () => null,
+      );
+    }
+  }
+  ctx.locals.services = services(boundEnv, seal, rid, budget);
+  // A page still written against the gateway's API isn't served yet (lib/pending-pages.ts).
+  if (pendingPage(ctx.routePattern)) {
+    const res = await status("/404");
+    // Which page isn't ported yet, for whoever is looking (and ui.test.ts, which skips it).
+    res.headers.set("x-githost-pending", ctx.routePattern);
+    return res;
   }
   // Signed out, a repository's page: the stranger's page-view limit, by the address Cloudflare saw
   // (one call; no viewer, so locals.me stays null and pages leave out what's someone's own).
@@ -206,24 +240,19 @@ export const onRequest = defineMiddleware(async (ctx, next) => {
     !ctx.request.headers.has("cookie");
   const cacheKey = new Request(ctx.url.origin + path + ctx.url.search);
   if (read) {
-    try {
-      await ctx.locals.api.anonymousPageView(
-        ctx.request.headers.get("cf-connecting-ip"),
-      );
-    } catch (e) {
-      // Only the limit's answer stops the page; a limiter that can't answer lets it through, as the
-      // gateway does when its binding fails.
-      if (!(e instanceof ApiError)) throw e;
-      if (e.status === 429) {
-        ctx.locals.retryAfter = retryAfter(e.body.retry_after);
-        ctx.locals.retryPath = path + ctx.url.search;
-        const res = await next("/429");
-        res.headers.set("x-githost-web-subrequests", String(budget.used));
-        return res;
-      }
+    const ok = await chargeAddress(addressKey(ip), {
+      AnonLimiter: (await boundEnv()).AnonLimiter,
+      spend: (what) => budget.spend(what),
+      now: Date.now(),
+      over,
+    });
+    if (!ok) {
+      ctx.locals.retryAfter = 60;
+      ctx.locals.retryPath = path + ctx.url.search;
+      return status("/429");
     }
     // Charged; a stranger's copy rendered in the last STRANGER_TTL_S seconds answers without
-    // reaching the gateway (one cache call). A failing cache is a miss.
+    // reaching auth or repo (one cache call). A failing cache is a miss.
     if (cacheable) {
       budget.spend("cache.match");
       const hit = await caches
@@ -240,8 +269,8 @@ export const onRequest = defineMiddleware(async (ctx, next) => {
     }
     // The header asks whether a stranger can join (AppHeader's "Get started"): start that now, so
     // it's answered by the time the header renders instead of after the page's own calls
-    // (signInInfo is memoized per request; the header awaits the same promise).
-    ctx.locals.api.signInInfo().catch(() => undefined);
+    // (memoized per request; the header awaits the same promise).
+    ctx.locals.services.signInInfo().catch(() => undefined);
   }
   // Signed out at /: the instance's public front page (pages/-/front.astro, under "-", which no login can be), served at / itself.
   const front =

@@ -133,6 +133,36 @@ const uninvite = {
   match: [],
 } satisfies Fixture<null, null>;
 
+const signInLink = {
+  name: "an administrator issues a person a one-time sign-in link",
+  method: "POST",
+  route: "/service/signin/links",
+  path: "/service/signin/links",
+  account: null,
+  caller: { kind: "service", iss: "web", purpose: "admin", for: "admin" },
+  body: { login: "Mona", hours: 24 },
+  status: 201,
+  answer: {
+    login: "mona",
+    url: "http://127.0.0.1:8787/signin/link?code=<code>",
+    expiresAt: "2026-12-15T00:00:00.000Z",
+  },
+  match: ["login"],
+} satisfies Fixture<Service.SignInLinkBody, Service.SignInLink>;
+
+const signInLinkRevoke = {
+  name: "an administrator revokes a person's sign-in link",
+  method: "DELETE",
+  route: "/service/signin/links/:login",
+  path: "/service/signin/links/mona",
+  account: null,
+  caller: { kind: "service", iss: "web", purpose: "admin", for: "admin" },
+  body: null,
+  status: 204,
+  answer: null,
+  match: [],
+} satisfies Fixture<null, null>;
+
 const identities = {
   name: "a person lists their identities",
   method: "GET",
@@ -298,6 +328,8 @@ const SERVICE_FIXTURES = {
   instance,
   invite,
   uninvite,
+  signInLink,
+  signInLinkRevoke,
   identities,
   unlinkLast,
   createOrg,

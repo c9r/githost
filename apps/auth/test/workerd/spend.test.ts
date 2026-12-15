@@ -1,0 +1,832 @@
+// Spend (V9) beyond its fixtures: what's spent written once to the one budget an agent spends from, a
+// budget used up once and funded back, handed on down the tree and returned, its ledger paged; and each
+// route's calls counted against its row in routes.ts.
+import type { DurableObjectNamespace } from "@cloudflare/workers-types";
+import { getAuthClaims, importIssuerKeys } from "@githost/lib/claims";
+import { env, runInDurableObject } from "cloudflare:test";
+import { describe, expect, inject, it } from "vitest";
+import * as Account from "../../src/account/account.ts";
+import { AccountDomain } from "../../src/account/account-domain.ts";
+import * as BudgetOps from "../../src/budget/budget-ops.ts";
+import * as BudgetMoneyOps from "../../src/budget/budget-money-ops.ts";
+import * as BudgetSpendOps from "../../src/budget/budget-spend-ops.ts";
+import type * as Budget from "../../src/budget/budget.ts";
+import * as Ledger from "../../src/budget/ledger.ts";
+import * as LedgerSql from "../../src/budget/ledger-sql.ts";
+import type { Env } from "../../src/cloudflare.ts";
+import type { Caller } from "../../src/route-guard.ts";
+import { ACCOUNT_ROUTES } from "../../src/routes.ts";
+import type * as Session from "../../src/session/session.ts";
+import * as UsageOps from "../../src/usage/usage-ops.ts";
+import { SESSION_FIXTURES } from "../fixtures/session.ts";
+import {
+  ACCOUNTS,
+  type Account as FixtureAccount,
+} from "../fixtures/fixture.ts";
+import {
+  construct,
+  makeWorld,
+  principalSeal,
+  sentTo,
+  serviceSeal,
+} from "./replay.ts";
+
+/** The world: the agent, its person owner, a stranger and an administrator. */
+async function world(): Promise<void> {
+  await makeWorld(SESSION_FIXTURES.usageGoalsStranger);
+  const made = await construct("person");
+  if (made.status !== 201) throw new Error(await made.text());
+}
+
+/** A call to one of the world's Accounts as `as`, answered as status and JSON. */
+async function call(
+  account: number,
+  as: string,
+  method: string,
+  path: string,
+  body: unknown,
+): Promise<{ status: number; body: unknown }> {
+  const response = await env.AccountDomain.getByName(
+    Account.objectName({ accountId: account }),
+  ).fetch("https://auth" + path, {
+    method,
+    headers: {
+      Authorization: "Bearer " + as,
+      ...(body === null ? {} : { "Content-Type": "application/json" }),
+    },
+    ...(body === null ? {} : { body: JSON.stringify(body) }),
+  });
+  const text = await response.text();
+  return {
+    status: response.status,
+    body: text === "" ? null : JSON.parse(text),
+  };
+}
+
+const seal = (as: FixtureAccount): Promise<string> =>
+  principalSeal(as, "session");
+
+/** One turn on claude-opus-5-5: 4 micro-dollars an input token, 20 an output one. */
+const turn = (id: string, at: number, output: number): Session.Turn => ({
+  turn: id,
+  state: "working",
+  at,
+  usage: [
+    {
+      model: "claude-opus-5-5",
+      input: 0,
+      output,
+      cacheCreation: 0,
+      cacheRead: 0,
+    },
+  ],
+});
+
+async function report(
+  turns: readonly Session.Turn[],
+  session = "s1",
+): Promise<{ status: number; body: unknown }> {
+  return await call(
+    ACCOUNTS.agent,
+    await seal("agent"),
+    "POST",
+    "/session/usage",
+    {
+      session,
+      turns,
+    },
+  );
+}
+
+/** The agent's budget as a person's fund left it. */
+async function funded(budget: number): Promise<void> {
+  const answer = await call(
+    ACCOUNTS.agent,
+    await seal("person"),
+    "POST",
+    "/budget/fund",
+    { amount: budget },
+  );
+  expect(answer.status).toBe(200);
+}
+
+function inAgent<R>(
+  id: number,
+  run: (context: Account.Context) => R | Promise<R>,
+): Promise<R> {
+  return runInDurableObject(
+    env.AccountDomain.getByName(Account.objectName({ accountId: id })),
+    async (instance) => {
+      if (!(instance instanceof AccountDomain))
+        throw new Error("not an Account");
+      const context = instance.initContext();
+      if (context === undefined) throw new Error("not constructed");
+      return await run(context);
+    },
+  );
+}
+
+/** What an Inbox fake was delivered. */
+/** What `id` is to be told of its budget, told. */
+const told = (id: number): Promise<void> => runs(id, "budget/tell");
+
+/** An agent's ledger, newest first, as a page reads it. */
+const ledgerOf = async (id: number): Promise<readonly Budget.Line[]> =>
+  await inAgent(id, (context) =>
+    Ledger.linesOf(LedgerSql.booksOf(context)).toReversed(),
+  );
+
+/** An agent's own ledger, added up. */
+const stateOf = async (id: number): Promise<Budget.State> =>
+  await inAgent(id, (context) => Ledger.stateOf(LedgerSql.booksOf(context)));
+
+/** `id` spends `microUsd`, from whichever budget it spends from; how that one stands after it. */
+const spendMicros = async (
+  id: number,
+  microUsd: number,
+  session = "s1",
+): Promise<Budget.Standing> =>
+  await inAgent(id, async (context) => {
+    const { accountId } = context.entity;
+    return await BudgetSpendOps.spend(
+      context,
+      "test",
+      [
+        {
+          ...Ledger.moneyEntry({
+            id: "call:" + crypto.randomUUID(),
+            kind: "open",
+            at: Date.now(),
+            microUsd: -microUsd,
+            agentId: accountId,
+          }),
+          kind: "spend",
+          session,
+          model: "claude-opus-5-5",
+        },
+      ],
+      null,
+    );
+  });
+
+/** A person gives `id` a budget of its own, without a word to it. */
+const given = async (id: number, dollars: number): Promise<void> => {
+  await inAgent(id, (context) =>
+    context.storage.transactionSync(() => {
+      BudgetMoneyOps.receive(
+        context,
+        Ledger.moneyEntry({
+          id: "fund:" + crypto.randomUUID(),
+          kind: "transfer",
+          at: Date.now(),
+          microUsd: dollars * 1e6,
+          agentId: id,
+          byId: ACCOUNTS.person,
+        }),
+        Date.now(),
+      );
+    }),
+  );
+};
+
+/** `id` retires: its budget closes, and what that set off lands. */
+const retires = async (id: number): Promise<void> => {
+  await runInDurableObject(
+    env.AccountDomain.getByName(Account.objectName({ accountId: id })),
+    (instance, state) => {
+      if (!(instance instanceof AccountDomain))
+        throw new Error("not an Account");
+      const context = instance.initContext();
+      if (context === undefined) throw new Error("not constructed");
+      const now = Date.now();
+      state.storage.transactionSync(() => {
+        BudgetMoneyOps.close(context, ACCOUNTS.person, now);
+        AccountSql.update(state.storage.sql, { accountId: id, retiredAt: now });
+      });
+      instance.context = undefined;
+    },
+  );
+  await runs(id, "budget/land");
+};
+
+async function deliveries(id: number): Promise<unknown[]> {
+  // As an Inbox takes them: one told twice, by its event, is heard once.
+  const heard = new Map<unknown, unknown>();
+  for (const { path, body } of await sentTo(
+    env.InboxDomain,
+    "i" + String(id),
+  )) {
+    const event = field(body, "event");
+    if (path === "/deliver" && !heard.has(event)) heard.set(event, body);
+  }
+  return [...heard.values()];
+}
+
+/** A child agent of the world's agent (or of `creatorId`), made afresh at `id`. */
+async function child(id: number, creatorId: number): Promise<void> {
+  for (const stub of [
+    env.AccountDomain.getByName(Account.objectName({ accountId: id })),
+    env.InboxDomain.getByName("i" + String(id)),
+  ])
+    await runInDurableObject(stub, async (instance, state) => {
+      await state.storage.deleteAll();
+      if (instance instanceof AccountDomain) instance.context = undefined;
+    });
+  const body: Account.CreateBody = {
+    accountId: id,
+    login: "mona/child" + String(id),
+    type: "Bot",
+    name: "child",
+    ownerId: ACCOUNTS.person,
+    grant: null,
+    creatorId,
+    chain:
+      creatorId === ACCOUNTS.person
+        ? [ACCOUNTS.person]
+        : [creatorId, ACCOUNTS.person],
+  };
+  const made = await call(
+    id,
+    await serviceSeal("auth", "create", { for: id }),
+    "POST",
+    "/",
+    body,
+  );
+  expect(made.status).toBe(201);
+}
+
+function field(value: unknown, ...path: string[]): unknown {
+  let at: unknown = value;
+  for (const key of path)
+    at =
+      typeof at === "object" && at !== null ? Reflect.get(at, key) : undefined;
+  return at;
+}
+
+describe("usage", () => {
+  it("records each turn once: a retried report counts once and answers the same", async () => {
+    await world();
+    const first = await report([turn("t1", 1, 10), turn("t2", 2, 5)]);
+    const again = await report([turn("t1", 1, 10), turn("t2", 2, 5)]);
+    expect(first).toEqual(again);
+    expect(field(first.body, "budget", "spent")).toBe(300);
+    expect(await ledgerOf(ACCOUNTS.agent)).toMatchObject([
+      { kind: "spend", amount: 300, session: "s1", output: 15 },
+    ]);
+    expect(totals).toEqual([
+      {
+        model: "claude-opus-5-5",
+        requests: 2,
+        input: 0,
+        output: 15,
+        cacheCreation: 0,
+        cacheRead: 0,
+      },
+    ]);
+  });
+
+  it("keeps the session's activity at its latest turn by the turn's own time", async () => {
+    await world();
+    await report([{ ...turn("t2", 20, 1), state: "idle" }]);
+    // An older turn sent late is counted, but doesn't say what the session is doing now.
+    await report([{ ...turn("t1", 10, 1), state: "working" }]);
+    const doing = await inAgent(
+      ACCOUNTS.agent,
+      (context) =>
+        SessionSql.select(context.sql, { accountId: ACCOUNTS.agent, id: "s1" })
+          ?.doing,
+    );
+    expect(doing).toMatchObject({ activity: "idle", activityAt: 20 });
+    expect(await stateOf(ACCOUNTS.agent)).toMatchObject({ spent: 40 });
+  });
+
+  it("takes a report from the agent itself only, within its bounds", async () => {
+    await world();
+    const asOwner = await call(
+      ACCOUNTS.agent,
+      await seal("person"),
+      "POST",
+      "/session/usage",
+      { session: "s1", turns: [turn("t1", 1, 1)] },
+    );
+    expect(asOwner.status).toBe(403);
+    const models = Array.from({ length: 9 }, (_, i): Session.Turn => ({
+      ...turn("t" + String(i), i, 1),
+      usage: [
+        {
+          model: "m" + String(i),
+          input: 0,
+          output: 1,
+          cacheCreation: 0,
+          cacheRead: 0,
+        },
+      ],
+    }));
+    expect((await report(models)).status).toBe(422);
+  });
+});
+
+describe("budget", () => {
+  it("is exhausted once, by the turn that spends it, and its creator is told once", async () => {
+    await world();
+    await funded(1000);
+    const under = await report([turn("t1", 1, 40)]); // 800
+    expect(field(under.body, "budget", "exhaustedAt")).toBeNull();
+    const over = await report([turn("t2", 2, 20)]); // 400 more
+    expect(field(over.body, "budget", "exhaustedAt")).toEqual(
+      expect.any(Number),
+    );
+    await report([turn("t3", 3, 1)]);
+    const news = await deliveries(ACCOUNTS.person);
+    expect(news).toHaveLength(1);
+    expect(news[0]).toMatchObject({
+      reason: "budget",
+      repo: null,
+      subject: {
+        type: "AccountNotice",
+        url: "/agents/mona/scout#budget",
+      },
+      actor: { accountId: ACCOUNTS.agent, kind: "Bot" },
+    });
+  });
+
+  it("used up at work on an issue, that issue's repository hears, once for each funding", async () => {
+    const REPO = 4242;
+    await world();
+    await env.directory
+      .prepare(
+        "INSERT OR REPLACE INTO repos (id, owner_id, name, name_lc, created_at, state, at) VALUES (?, ?, 'notes', 'notes', 1, 'ready', 1)",
+      )
+      .bind(REPO, ACCOUNTS.person)
+      .run();
+    const on = (goal: Session.Goal): Promise<void> =>
+      inAgent(ACCOUNTS.agent, (context) => {
+        context.sql
+          .exec(
+            "UPDATE Session SET goal = ? WHERE id = 's1' RETURNING id",
+            JSON.stringify(goal),
+          )
+          .toArray();
+      });
+    const heard = async (): Promise<unknown[]> => {
+      await runs(ACCOUNTS.agent, "budget/spent");
+      return (await sentTo(env.RepoDomain, "r" + String(REPO)))
+        .filter((s) => s.path === "/spend/spent")
+        .map((s) => s.body);
+    };
+    await funded(1000);
+    await on({ repo: "mona/notes", number: 7 });
+    await report([turn("t1", 1, 40)]); // 800
+    expect(await heard()).toEqual([]);
+    await report([turn("t2", 2, 20)]); // 400 more
+    await report([turn("t3", 3, 20)]);
+    const first = await heard();
+    expect(first).toEqual([
+      {
+        ownerId: ACCOUNTS.person,
+        chain: [ACCOUNTS.person],
+        budgetId: ACCOUNTS.agent,
+        issue: { number: 7 },
+        funded: anyNumber,
+      },
+    ]);
+    await funded(1000);
+    await report([turn("t4", 4, 40)]);
+    const second = await heard();
+    expect(second).toHaveLength(2);
+    expect(field(second[1], "funded")).not.toBe(field(first[0], "funded"));
+    // On words alone, there's no repository to tell.
+    await funded(1000);
+    await on({ text: "tidy the docs" });
+    await report([turn("t5", 5, 100)]);
+    expect(await heard()).toHaveLength(2);
+  });
+
+  it("goes on when funded: a fund that gives headroom back says resumed, and tells the agent", async () => {
+    await world();
+    await funded(100);
+    await report([turn("t1", 1, 10)]); // 200
+    const fund = await call(
+      ACCOUNTS.agent,
+      await seal("person"),
+      "POST",
+      "/budget/fund",
+      { amount: 1000 },
+    );
+    expect(fund.body).toMatchObject({
+      resumed: true,
+      state: { budget: 1100, spent: 200, exhaustedAt: null },
+    });
+    const told = await deliveries(ACCOUNTS.agent);
+    expect(told).toHaveLength(1);
+    expect(told[0]).toMatchObject({
+      subject: { type: "Session" },
+      state: { now: { budget: "funded" }, was: { budget: "exhausted" } },
+      actor: { accountId: ACCOUNTS.person, kind: "User" },
+    });
+  });
+
+  it("is funded from above it: never by itself or a stranger; by an administrator", async () => {
+    await world();
+    const by = async (as: FixtureAccount): Promise<number> =>
+      (
+        await call(ACCOUNTS.agent, await seal(as), "POST", "/budget/fund", {
+          amount: 1,
+        })
+      ).status;
+    expect(await by("agent")).toBe(403);
+    expect(await by("stranger")).toBe(403);
+    expect(await by("admin")).toBe(200);
+  });
+
+  it("is funded through a front as the person it acts on, and refused for a stranger", async () => {
+    await world();
+    const through = async (as: FixtureAccount, iss: "api" | "web" | "mcp") =>
+      await call(
+        ACCOUNTS.agent,
+        await serviceSeal(iss, "budget", { on: await seal(as) }),
+        "POST",
+        "/budget/fund",
+        { amount: 1_000_000 },
+      );
+    expect((await through("person", "api")).status).toBe(200);
+    expect((await through("person", "mcp")).status).toBe(200);
+    expect((await through("stranger", "web")).status).toBe(403);
+    // A front speaking for the creator, as only auth's allotment may: refused.
+    const forged = await call(
+      ACCOUNTS.agent,
+      await serviceSeal("api", "budget", { for: ACCOUNTS.person }),
+      "POST",
+      "/budget/fund",
+      { amount: 1_000_000 },
+    );
+    expect(forged.status).toBe(403);
+    expect(await stateOf(ACCOUNTS.agent)).toMatchObject({
+      budget: 2_000_000,
+    });
+  });
+
+  it("narrows down the tree: allotted to a child, funded there, and given back when it retires", async () => {
+    await world();
+    await funded(5_000_000);
+    const childId = ACCOUNTS.agent + 100;
+    await child(childId, ACCOUNTS.agent);
+    const allotted = await call(
+      ACCOUNTS.agent,
+      await seal("agent"),
+      "PUT",
+      "/budget/children/" + String(childId),
+      { amount: 2_000_000 },
+    );
+    expect(allotted.body).toMatchObject({
+      allotted: true,
+      state: { budget: 5_000_000, allotted: 2_000_000 },
+    });
+    expect(await stateOf(childId)).toMatchObject({
+      budget: 2_000_000,
+      spent: 0,
+    });
+          ACCOUNTS.person,
+          Date.now(),
+    // The child spends half a dollar and retires: its creator gets back the rest, once.
+    await spendMicros(childId, 500_000);
+    await retires(childId);
+    await runs(ACCOUNTS.agent, "budget/land");
+    expect(await stateOf(ACCOUNTS.agent)).toMatchObject({
+      budget: 5_000_000,
+      spent: 500_000,
+      allotted: 0,
+    });
+    expect((await ledgerOf(ACCOUNTS.agent)).map((e) => e.kind)).toEqual([
+      "returned",
+      "allot",
+      "set",
+    ]);
+  });
+
+  it("takes back what it gave a child, once; its other children stay allotted", async () => {
+    await world();
+    await funded(5_000_000);
+    const c1 = ACCOUNTS.agent + 102;
+    const c2 = ACCOUNTS.agent + 103;
+    for (const c of [c1, c2]) {
+      await child(c, ACCOUNTS.agent);
+      const allot = await call(
+        ACCOUNTS.agent,
+        await seal("agent"),
+        "PUT",
+        "/budget/children/" + String(c),
+        { amount: 1_000_000 },
+      );
+      expect(allot.status).toBe(200);
+    }
+    // c1's person funds it too, and it spends past what its creator gave: 1.2 of its 1.5 dollars.
+    const extra = await call(c1, await seal("person"), "POST", "/budget/fund", {
+      amount: 500_000,
+    });
+    expect(extra.status).toBe(200);
+        ACCOUNTS.person,
+        Date.now(),
+    await spendMicros(c1, 1_200_000);
+    await retires(c1);
+    const creator = {
+      budget: 5_000_000,
+      spent: 700_000,
+      allotted: 1_000_000,
+    };
+    // Of the dollar it gave c1, 0.3 came back unspent and 0.7 was spent; c2's dollar stays allotted.
+    expect(await stateOf(ACCOUNTS.agent)).toMatchObject(creator);
+    // The same return again, as a retry sends it: nothing moves.
+    const again = await call(
+      ACCOUNTS.agent,
+      await serviceSeal("auth", "budget", { for: c1 }),
+      "POST",
+      "/budget/land",
+      {
+        entry: Ledger.moneyEntry({
+          id: "close:" + String(c1),
+          kind: "close",
+          at: Date.now(),
+          microUsd: 300_000,
+          agentId: c1,
+          otherId: c1,
+        }),
+      },
+    );
+    expect(again.status).toBe(200);
+    expect(await stateOf(ACCOUNTS.agent)).toMatchObject(creator);
+  });
+
+  it("goes below nothing when a child comes back with less than it was given, and stops", async () => {
+    await world();
+    await funded(1_000_000);
+    const childId = ACCOUNTS.agent + 104;
+    await child(childId, ACCOUNTS.agent);
+    await call(
+      ACCOUNTS.agent,
+      await seal("agent"),
+      "PUT",
+      "/budget/children/" + String(childId),
+      { amount: 400_000 },
+    );
+    // Its last call ran past what was left: $1.20 of its $0.40.
+    await spendMicros(childId, 1_200_000);
+    await retires(childId);
+    expect(await stateOf(ACCOUNTS.agent)).toMatchObject({
+      budget: 1_000_000,
+      spent: 1_200_000,
+      allotted: 0,
+      exhaustedAt: anyNumber,
+    });
+  });
+
+  it("with no budget of its own, hands on from the one it spends from", async () => {
+    const MID = 1_099_511_700_003;
+    const LEAF = 1_099_511_700_004;
+    await world();
+    await funded(10e6);
+    await child(MID, ACCOUNTS.agent);
+    await child(LEAF, MID, [ACCOUNTS.agent]);
+    const answer = await inAgent(MID, async (context) =>
+      BudgetMoneyOps.handOn(
+        {
+          context,
+          rid: "test",
+          caller: await callerOf(await agentSeal(MID)),
+        },
+        LEAF,
+        { amount: 4e6 },
+        Date.now(),
+      ),
+    );
+    expect(answer).toMatchObject({
+      allotted: true,
+      state: { budget: 10e6, allotted: 4e6 },
+      child: { state: { budget: 4e6 } },
+    });
+    expect(await ledgerOf(MID)).toEqual([]);
+    // Lowered, what it doesn't need goes back to the budget it came from, by its maker's word.
+    const low = await inAgent(LEAF, async (context) =>
+      BudgetMoneyOps.setBudget(
+        {
+          context,
+          rid: "test",
+          caller: await callerOf(await agentSeal(MID)),
+        },
+        { budget: 1e6, was: 4e6 },
+        Date.now(),
+      ),
+    );
+    expect(low).toMatchObject({ set: true, back: 3e6 });
+    await runs(LEAF, "budget/land");
+    expect(await stateOf(ACCOUNTS.agent)).toMatchObject({ allotted: 1e6 });
+  });
+
+  it("gives nothing to one that refuses it", async () => {
+    await world();
+    await funded(1_000_000);
+    // Not this agent's child: its creator is the person.
+    const childId = ACCOUNTS.agent + 101;
+    await child(childId, ACCOUNTS.person);
+    const refused = await call(
+      ACCOUNTS.agent,
+      await seal("agent"),
+      "PUT",
+      "/budget/children/" + String(childId),
+      { amount: 400_000 },
+    );
+    expect(refused.status).toBe(403);
+    expect(await stateOf(ACCOUNTS.agent)).toMatchObject({ allotted: 0 });
+    expect((await ledgerOf(ACCOUNTS.agent)).map((e) => e.kind)).toEqual([
+      "set",
+    ]);
+  });
+
+  it("pages its ledger newest first", async () => {
+    await world();
+    for (const amount of [1, 2, 3]) {
+      await funded(amount);
+      // Pages start from a time.
+      await new Promise((resolve) => setTimeout(resolve, 2));
+    }
+    const read = async (path: string): Promise<unknown> =>
+      (await call(ACCOUNTS.agent, await seal("person"), "GET", path, null))
+        .body;
+    const first = await read("/budget?limit=2");
+    expect(field(first, "ledger")).toMatchObject([
+      { amount: 3 },
+      { amount: 2 },
+    ]);
+    const next = field(first, "next");
+    expect(next).toEqual(expect.any(Number));
+    const second = await read("/budget?limit=2&before=" + String(next));
+    expect(field(second, "ledger")).toMatchObject([{ amount: 1 }]);
+    expect(field(second, "next")).toBeNull();
+    expect(field(first, "state")).toMatchObject({ budget: 6 });
+  });
+
+  it("says its budget isn't ready, and moves nothing, while it isn't set up", async () => {
+    await world();
+    await funded(1000);
+    const from = await inAgent(ACCOUNTS.agent, (context) =>
+      context.sql
+        .exec<{ since: number }>("DELETE FROM SpendsFrom RETURNING since")
+        .toArray(),
+    );
+    const spend = await report([turn("t1", 1, 10)]);
+    expect(spend).toMatchObject({
+      status: 503,
+      body: { type: "budget-not-ready" },
+    });
+    const more = await call(
+      ACCOUNTS.agent,
+      await seal("person"),
+      "POST",
+      "/budget/fund",
+      { amount: 5 },
+    );
+    expect(more.status).toBe(503);
+    // Set up from outside, it's seen at once, with the same report counted once.
+    await inAgent(ACCOUNTS.agent, (context) => {
+      context.sql.exec(
+        "INSERT INTO SpendsFrom (accountId, since, budgetId) VALUES (?, ?, ?)",
+        ACCOUNTS.agent,
+        from[0]?.since ?? 1,
+        ACCOUNTS.agent,
+      );
+    });
+    expect((await report([turn("t1", 1, 10)])).body).toMatchObject({
+      budget: { budget: 1000, spent: 200 },
+    });
+  });
+});
+
+// ---- Each route's calls, counted at the bindings, against its row's `subrequests`.
+
+/** The route's ceiling, from the table. */
+function ceiling(key: string): number {
+  const route = ACCOUNT_ROUTES.find((r) => r.method + " " + r.path === key);
+  if (route === undefined) throw new Error("no route " + key);
+  return route.subrequests;
+}
+
+/** A namespace that counts each object's fetch. */
+function counting(
+  namespace: DurableObjectNamespace,
+  calls: string[],
+): DurableObjectNamespace {
+  return new Proxy(namespace, {
+    get(target, prop): unknown {
+      if (prop !== "getByName") {
+        const value: unknown = Reflect.get(target, prop);
+        return value;
+      }
+      return (name: string) =>
+        new Proxy(target.getByName(name), {
+          get(stub, key): unknown {
+            if (key !== "fetch") {
+              const value: unknown = Reflect.get(stub, key);
+              return value;
+            }
+            return (...args: Parameters<typeof stub.fetch>) => {
+              calls.push(name);
+              return stub.fetch(...args);
+            };
+          },
+        });
+    },
+  });
+}
+
+/** The caller a seal makes, as the edge reads it. */
+async function callerOf(token: string): Promise<Caller> {
+  const keys = await importIssuerKeys(
+    env.PRINCIPAL_PUBLIC_KEYS,
+    env.SERVICE_PUBLIC_KEYS,
+  );
+  const opened = await getAuthClaims(
+    new Request("https://x/", {
+      headers: { Authorization: "Bearer " + token },
+    }),
+    { keys, self: "auth" },
+  );
+  if (opened === undefined) throw new Error("the seal didn't open");
+  return { kind: "claims", opened, seal: token };
+}
+
+/** Run an op at an Account as `caller`, its Account and Inbox calls counted. */
+async function counted(
+  id: number,
+  caller: Caller,
+  run: (access: Account.ContextAccess) => unknown,
+): Promise<string[]> {
+  const calls: string[] = [];
+  await inAgent(id, async (context) => {
+    const countedEnv: Env = {
+      ...context.env,
+      AccountDomain: counting(context.env.AccountDomain, calls),
+      InboxDomain: counting(context.env.InboxDomain, calls),
+    };
+    await run({
+      context: { ...context, env: countedEnv },
+      caller,
+      rid: "test",
+    });
+  });
+  return calls;
+}
+
+describe("each route's calls, within its row", () => {
+  it("POST /session/usage: the exhausting turn's one delivery", async () => {
+    await world();
+    await funded(100);
+    const calls = await counted(
+      ACCOUNTS.agent,
+      await callerOf(await seal("agent")),
+      (access) =>
+        UsageOps.reportUsage(
+          access,
+          { session: "s1", turns: [turn("t1", 1, 10)] },
+          Date.now(),
+        ),
+    );
+    expect(calls).toEqual(["i" + String(ACCOUNTS.person)]);
+    expect(calls.length).toBeLessThanOrEqual(ceiling("POST /session/usage"));
+  });
+
+  it("POST /budget/fund: an administrator's check and the resumed agent's delivery", async () => {
+    await world();
+    await funded(100);
+    await report([turn("t1", 1, 10)]);
+    const calls = await counted(
+      ACCOUNTS.agent,
+      await callerOf(await seal("admin")),
+      (access) => BudgetMoneyOps.fund(access, { amount: 1000 }, Date.now()),
+    );
+    expect(calls).toEqual([
+      Account.objectName({ accountId: ACCOUNTS.admin }),
+      "i" + String(ACCOUNTS.agent),
+    ]);
+    // Beside asking the budget above, which this one has none of (below).
+    expect(calls.length).toBeLessThanOrEqual(ceiling("POST /budget/fund"));
+  });
+
+  it("PUT /budget/children/:id: whether it may be funded, then its money landing", async () => {
+    await world();
+    await funded(1000);
+    const childId = ACCOUNTS.agent + 102;
+    await child(childId, ACCOUNTS.agent);
+    const calls = await counted(
+      ACCOUNTS.agent,
+      await callerOf(await seal("agent")),
+      (access) =>
+        BudgetMoneyOps.handOn(access, childId, { amount: 10 }, Date.now()),
+    );
+    const at = Account.objectName({ accountId: childId });
+    expect(calls).toEqual([at, at]);
+    expect(calls.length).toBeLessThanOrEqual(
+      ceiling("PUT /budget/children/:id"),
+    );
+  });
+
+});

@@ -3,7 +3,8 @@
   "private": true,
   "type": "module",
   "exports": {
-    "./contract": "./src/engine.ts"
+    "./contract": "./src/engine.ts",
+    "./client": "./src/engine-client.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit -p . && tsc --noEmit -p test",
@@ -17,6 +18,7 @@
     "@cloudflare/workers-types": "catalog:",
     "@types/node": "catalog:",
     "cf": "catalog:",
+    "esbuild": "catalog:",
     "miniflare": "catalog:",
     "typescript": "catalog:",
     "wrangler": "catalog:"

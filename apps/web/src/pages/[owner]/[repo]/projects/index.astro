@@ -3,18 +3,49 @@
  * The Projects tab: the repository's projects, the root first (its page is the Overview),
  * then every folder with a status or plan, most recently active first. The board of every project
  * is on top, since that's where most visits here are going. With none yet, it says how one starts.
+ * A writer starts one here: a name, and the folder it goes in; githost writes its STATUS.md in one
+ * commit by them (POST …/projects), and says so. The list shows it once the push has been read.
  */
 import Layout from "../../../../layouts/Layout.astro";
 import PageHeader from "../../../../components/PageHeader.astro";
 import Icon from "../../../../components/Icon.astro";
 import Blankslate from "../../../../components/Blankslate.astro";
+import Flash from "../../../../components/Flash.astro";
 import ProjectRow from "../../../../components/record/ProjectRow.astro";
-import { repoParam } from "../../../../lib/format";
+import StartProject from "../../../../components/record/StartProject.astro";
+import { viewerCan } from "../../../../lib/can";
+import { ApiError } from "../../../../lib/api";
+import { failure } from "../../../../lib/collab-forms";
+import { blobPath, repoParam } from "../../../../lib/format";
 import { load } from "../../../../lib/page";
-import { boardPath, loadRecord, shortRef, type Record } from "../../../../lib/record";
+import { boardPath, loadRecord, projectsPath, shortRef, type Record } from "../../../../lib/record";
 
 const name = repoParam(Astro.params);
 const { api } = Astro.locals;
+let error: string | null = null;
+// Refused because the folder already holds a project: its status file, to go to instead.
+let taken: string | null = null;
+let values = { name: "", parent: "" };
+if (Astro.request.method === "POST") {
+  const form = await Astro.request.formData();
+  const text = (k: string) => {
+    const v = form.get(k);
+    return typeof v === "string" ? v.trim() : "";
+  };
+  values = { name: text("name"), parent: text("parent") };
+  if (values.name === "") error = "Give the project a name.";
+  else {
+    try {
+      const made = await api.newProject(name, { name: values.name, ...(values.parent !== "" ? { parent: values.parent } : {}) });
+      return Astro.redirect(`${projectsPath(name)}?${new URLSearchParams({ made: made.path, as: values.name })}`, 303);
+    } catch (e) {
+      // POST …/projects says "<folder> already holds a status file (<path>)" when there's one.
+      const held = e instanceof ApiError && e.status === 409 ? /already holds a status file \(([^()]+)\)$/.exec(e.message)?.[1] : undefined;
+      if (held !== undefined) taken = held;
+      error = failure(e);
+    }
+  }
+}
 const data = await load(Astro, () => Promise.all([api.repo(name), loadRecord(api, name, "")]));
 if (data instanceof Response) return data;
 const [repo, record] = data as [Awaited<ReturnType<typeof api.repo>>, Record | null];
@@ -22,12 +53,24 @@ const short = name.split("/").pop() ?? name;
 const base = shortRef(record?.ref ?? repo.defaultBranch ?? "main");
 const projects = record === null ? [] : [...(record.project !== null ? [{ ...record.project, name: record.project.name !== "" ? record.project.name : short }] : []), ...record.projects];
 const unlisted = record === null ? 0 : Math.max(0, record.projects_total - record.projects.length);
+// A project is a commit on the default branch: none until the repository has its first.
+const canStart = viewerCan(repo, "contents:write") && repo.defaultBranch !== null;
+// Just started (after the redirect): its status file (POST …/projects answers the file's path), and
+// whether the list has it yet.
+const made = Astro.url.searchParams.get("made");
+const madeAs = Astro.url.searchParams.get("as") ?? "";
+const madeListed = made !== null && projects.some((p) => p.status_path === made);
 ---
 <Layout title={`Projects · ${repo.name}`} repo={{ name, tab: "projects", detail: repo }}>
   <div class="stack-lg">
     <PageHeader title="Projects">
       <Fragment slot="description">Every folder with a status or plan: who's working in it, where it stands, and its latest change.</Fragment>
     </PageHeader>
+    {made !== null && (
+      <Flash variant="success" title={`Started ${madeAs !== "" ? madeAs : made}:`}>
+        <a href={blobPath(name, base, made)}><code>{made}</code></a>, in one commit by you.{!madeListed && " It's listed here once githost has read the push: reload in a moment."}
+      </Flash>
+    )}
     {projects.length > 0 && <ul class="box box-rows projects" aria-label="Projects">
       {record !== null && record.issues !== null && (
         <li class="box-row every">
@@ -37,12 +80,22 @@ const unlisted = record === null ? 0 : Math.max(0, record.projects_total - recor
       )}
       {projects.map((p) => <ProjectRow repo={name} base={base} project={p} />)}
     </ul>}
-    {projects.length === 0 && (
+    {error !== null && projects.length === 0 && <Flash variant="danger" title="Not started." focus>{taken !== null ? <>There's a project there already: <a href={blobPath(name, base, taken)}><code>{taken}</code></a>.</> : error}</Flash>}
+    {/* Just started and not listed yet: the line above says so; "No projects yet" would contradict it. */}
+    {projects.length === 0 && (made === null || madeListed) && (
       <Blankslate icon="table" title="No projects yet" level={2}>
-        A project is a folder with a <code>STATUS.md</code> that says where its work stands. Write one in any folder, the top one included, and it appears here with who's working in it.
+        A project is a folder with a <code>STATUS.md</code> that says where its work stands. {canStart ? <>Name one here, or write a <code>STATUS.md</code> in any folder.</> : <>Write a <code>STATUS.md</code> in any folder, the top one included, and it shows here.</>}
+        {canStart && <StartProject slot="action" short={short} folders={[]} base={base} values={values} />}
       </Blankslate>
     )}
     {unlisted > 0 && <p class="small muted">and {unlisted} more not listed here</p>}
+    {canStart && projects.length > 0 && (
+      <section class="box start" aria-labelledby="start-h">
+        <h2 id="start-h" class="start-h">Start a project</h2>
+        {error !== null && <Flash variant="danger" title="Not started." focus>{taken !== null ? <>There's a project there already: <a href={blobPath(name, base, taken)}><code>{taken}</code></a>.</> : error}</Flash>}
+        <StartProject short={short} folders={projects.map((p) => p.path).filter((f) => f !== "")} base={base} values={values} />
+      </section>
+    )}
   </div>
 </Layout>
 <style>
@@ -50,4 +103,8 @@ const unlisted = record === null ? 0 : Math.max(0, record.projects_total - recor
   .every-name { font-weight: var(--fw-semibold); }
   .every-name :global(.octicon) { margin-right: var(--space-2); position: relative; top: calc((16px - 1cap) / 2); color: var(--fg-muted); }
   .every p { margin: 0; }
+  .start { padding: var(--space-4); display: grid; gap: var(--space-3); }
+  .start-h { margin: 0; font-size: var(--text-body); font-weight: var(--fw-semibold); }
+  /* The empty state's action: as wide as its text. */
+  .stack-lg :global(.blankslate-action) { width: min(100%, 40rem); margin-inline: auto; }
 </style>

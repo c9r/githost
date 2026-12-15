@@ -657,6 +657,42 @@ export async function seedRunners(a: SeedRunnersArgs): Promise<SeedRunnersIds> {
         .token,
     );
     await clock(6);
+    // The turn's transcript, as the runner sends it at the turn's end: a turn reported with no
+    // transcript would be a runner fault, not what a seeded page should show.
+    const line = (t: string, type: "user" | "assistant", content: unknown) =>
+      JSON.stringify({
+        type,
+        uuid: `00000000-0000-4000-9000-${type === "user" ? "000000000001" : "000000000002"}`,
+        sessionId: "5f8e1a2b-7c3d-4e6f-9a0b-1c2d3e4f5a6b",
+        cwd: "/srv/githostd/agents/scout",
+        timestamp: t,
+        message:
+          type === "user"
+            ? { role: "user", content }
+            : { role: "assistant", model: "claude-opus-5-5", content },
+      });
+    await R(
+      "PUT",
+      `/sessions/${asleep}/transcript?offset=0`,
+      undefined,
+      new TextEncoder().encode(
+        [
+          line(
+            ago(9),
+            "user",
+            "Survey the open issues and say which are duplicates.",
+          ),
+          line(ago(7), "assistant", [
+            {
+              type: "text",
+              text: "Reading every open issue in atlas, then grouping them by the lookup path they touch. Three look like the same diacritics bug; I'll check each against the fold before I say so.",
+            },
+          ]),
+        ]
+          .map((l) => `${l}\n`)
+          .join(""),
+      ),
+    );
     await call(
       "POST",
       `/api/v3/users/scout/sessions/${asleep}/usage`,

@@ -7,8 +7,13 @@ import type * as Inbound from "@githost/lib/inbound";
 
 /** Sessions an agent keeps (newest). */
 const KEEP_SESSIONS = 200;
-/** Most turns one usage report carries. */
+/** Most turns one usage report carries: the plugin's backlog after failed posts. */
 const MAX_TURNS = 20;
+/** Most models one usage report names, across its turns. */
+const MAX_MODELS = 8;
+/** The goals GET /usage/goals lists when none is asked, and the most it lists. */
+const GOALS_TOP = 10;
+const MAX_GOALS_TOP = 50;
 
 type SessionState = Inbound.SessionState;
 
@@ -170,8 +175,22 @@ interface UsageBody {
 
 /** POST /session/usage's answer. */
 interface UsageRecorded {
-  readonly reports: number;
-  readonly budget: Budget.State | null;
+  /** The budget the agent spends from, after the report. */
+  readonly budget: Budget.State;
+  /** Who last lowered it, and when; null when nobody has. */
+  readonly lowered: Budget.Lowered | null;
+}
+
+/** What an agent used and spent on a day (UTC, `YYYY-MM-DD`). */
+interface UsageDay {
+  readonly day: string;
+  readonly microUsd: number;
+  readonly models: readonly UsageModelTokens[];
+}
+
+/** GET /usage/days?days=: the days with any use among the last `days`, newest first. */
+interface UsageDays {
+  readonly days: readonly UsageDay[];
 }
 
 /** What an owner's list shows of an agent's usage, and of its live session. */
@@ -239,4 +258,10 @@ export type {
   TranscriptAppended,
   TranscriptPage,
 };
-export { KEEP_SESSIONS, MAX_TURNS };
+export {
+  GOALS_TOP,
+  KEEP_SESSIONS,
+  MAX_GOALS_TOP,
+  MAX_MODELS,
+  MAX_TURNS,
+};

@@ -50,7 +50,7 @@ export const CEILINGS: Record<string, number> = {
   "[owner]/[repo]/compare.astro": 9, // refs, repo, compare, the open pull request for this head and base (branches, writers), plus the shell's and page's fixed calls; a refused "Create pull request" post adds POST /pulls
   "[owner]/[repo]/index.astro": 12, // the Overview: repo (with its description), refs, the ref log (30), open pulls (100), the README, the status-and-projects summary, the status rendered, the read marker, the watches, plus the shell's fixed calls (was 10, when a root was one or the other)
   "[owner]/[repo]/record/[...path].astro": 3, // where the Record tab's pages were: a 301, past the shell's fixed calls
-  "[owner]/[repo]/projects/index.astro": 5, // the Projects tab: repo, the root's record summary, plus the shell's fixed calls
+  "[owner]/[repo]/projects/index.astro": 6, // the Projects tab: repo, the root's record summary, plus the shell's fixed calls; a refused "Start project" post adds POST /projects (a started one redirects)
   "[owner]/[repo]/projects/[...path].astro": 11, // a project: repo, its record summary (one Repo DO read), the status rendered, the read marker, the watches, its plan rendered, its board, plus the shell's fixed calls
   "[owner]/[repo]/issues/[...path].astro": 6, // an issue file (…/issues/<path>.md): repo, its conversation, the file rendered (a comment, close or reopen: the entry and the state, then a redirect), plus the shell's fixed calls
   "[owner]/[repo]/decisions/[...path].astro": 10,
@@ -146,7 +146,8 @@ export const CEILINGS: Record<string, number> = {
   [ISLAND_FILE]: 2,
   "signin.astro": 2,
   "signin/claim.astro": 1,
-  "signin/refused.astro": 0,
+  "signin/link.astro": 2,
+  "signin/refused.astro": 1,
   "signin/username.astro": 1,
   "signout.astro": 3,
 };

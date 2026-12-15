@@ -2,6 +2,7 @@
 // the clock given: codes last 60 s, access tokens an hour; the replaced refresh token may be retried
 // once within 60 s, and not after; a grant ends after 30 days unused or a year after it was granted,
 // and refreshing never moves the year. tests/api/oauth.ts covers the flow over HTTP.
+import { constructed } from "./construct";
 import type { SqlStorage } from "@cloudflare/workers-types";
 import { env, runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
@@ -85,7 +86,7 @@ const live = async (sql: SqlStorage, t: TokenPair, now: number) =>
 describe("connector time rules", () => {
   it("a code lasts CODE_MS; an access token ACCESS_MS, for its resource only", async () => {
     await runInDurableObject(
-      accountStubByLogin(env, "conn-t1"),
+      await constructed(accountStubByLogin(env, "conn-t1")),
       async (_: Account, state) => {
         const sql = state.storage.sql;
         const t0 = 1_000_000;
@@ -120,7 +121,7 @@ describe("connector time rules", () => {
 
   it("the replaced refresh token: one retry within the grace, revoked after it", async () => {
     await runInDurableObject(
-      accountStubByLogin(env, "conn-t2"),
+      await constructed(accountStubByLogin(env, "conn-t2")),
       async (_: Account, state) => {
         const sql = state.storage.sql;
         const t0 = 2_000_000;
@@ -152,7 +153,7 @@ describe("connector time rules", () => {
 
   it("a grant ends after IDLE_MS unused, and GRANT_MS after it was granted however it's used", async () => {
     await runInDurableObject(
-      accountStubByLogin(env, "conn-t3"),
+      await constructed(accountStubByLogin(env, "conn-t3")),
       async (_: Account, state) => {
         const sql = state.storage.sql;
         const t0 = 3_000_000;

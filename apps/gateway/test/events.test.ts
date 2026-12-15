@@ -1,4 +1,5 @@
 // Events, queues, webhooks and notifications (MODEL.md §5) in the Workers runtime.
+import { constructed } from "./construct";
 import type { QueueRetryOptions } from "@cloudflare/workers-types";
 import {
   SELF,
@@ -645,7 +646,7 @@ describe("queues", () => {
     async () => {
       await call("POST", "/api/repos", { name: "trunc", writers: [] });
       const big = "y".repeat(130_000);
-      const stub = repoStub(env, "acceptance/trunc");
+      const stub = await constructed(repoStub(env, "acceptance/trunc"));
       const { review } = await stub.propose(
         { repo: "trunc", name: "admin", kind: "admin" },
         {
@@ -949,7 +950,7 @@ describe("webhooks", () => {
 
   it("a hook saved with an inside URL isn't delivered; responses are read only as far as the log keeps; errors name nothing", async () => {
     await call("POST", "/api/repos", { name: "inside", writers: [] });
-    const stub = repoStub(env, "acceptance/inside");
+    const stub = await constructed(repoStub(env, "acceptance/inside"));
     await stub.update(
       { repo: "inside", name: "pusher", kind: "agent" },
       [{ ref: "refs/heads/main", old: "0".repeat(40), new: A }],
@@ -1053,7 +1054,7 @@ describe("webhooks", () => {
 
   it("delivers signed, GitHub-shaped requests; retries 5xx with backoff, gives up after five; logs every attempt", async () => {
     await call("POST", "/api/repos", { name: "deliv", writers: [] });
-    const stub = repoStub(env, "acceptance/deliv");
+    const stub = await constructed(repoStub(env, "acceptance/deliv"));
     // Created inactive through the DO (no ping), then the push event is delivered to it.
     await stub.update(
       { repo: "deliv", name: "pusher", kind: "agent" },
@@ -1195,7 +1196,7 @@ describe("notifications", () => {
         writers: ["n-alice"],
         readers: ["n-rita"],
       });
-      const stub = repoStub(env, "acceptance/notes");
+      const stub = await constructed(repoStub(env, "acceptance/notes"));
       const { review } = await stub.propose(
         { repo: "notes", name: "n-alice", kind: "agent" },
         {
@@ -1333,7 +1334,7 @@ describe("notifications", () => {
 describe("events from a DO with no identity", () => {
   it("a stored event goes out only once the repository has an identity; org and repo events are told apart on the wire", async () => {
     // A Repo DO nobody created through the API: no name, id or visibility in its meta.
-    const stub = repoStub(env, "acceptance/nameless-events");
+    const stub = await constructed(repoStub(env, "acceptance/nameless-events"));
     await runInDurableObject(stub, (_r: Repo, state) => {
       const sql = state.storage.sql;
       sql.exec(

@@ -53,6 +53,12 @@ export interface WakeMessage {
    * rule for who may wake it (runners/wake-consumer.ts). Absent: the tree rule.
    */
   reasons?: string[] | undefined;
+  /**
+   * Authors of what waits who can write to its repository where the agent can too (teammates,
+   * program design.md "Who may reach whose agent"): any one wakes it. A "send" line's author is in
+   * neither list. Absent from a producer that doesn't judge it yet.
+   */
+  writers?: string[] | undefined;
 }
 
 /** The agent took after a wake was said: it's listening again. */

@@ -1,6 +1,7 @@
 // The Repo DO's one alarm is shared (repo.ts alarm()): CI's watchdog, pack collection and
 // sweeps each arm it only when sooner, so none holds another back. Delegation end to end is in
 // tests/api/delegation.ts.
+import { constructed } from "./construct";
 import {
   env,
   runDurableObjectAlarm,
@@ -14,11 +15,12 @@ import { setRepoIdentity } from "../src/events/emit";
 
 const DAY = 86_400_000;
 let n = 0;
-const fresh = () => repoStub(env, `dec-unit-${++n}-${Date.now()}`);
-const alarmAt = (stub: ReturnType<typeof fresh>) =>
+const fresh = async () =>
+  await constructed(repoStub(env, `dec-unit-${++n}-${Date.now()}`));
+const alarmAt = (stub: Awaited<ReturnType<typeof fresh>>) =>
   runInDurableObject(stub, (_: Repo, state) => state.storage.getAlarm());
 
-async function register(stub: ReturnType<typeof fresh>) {
+async function register(stub: Awaited<ReturnType<typeof fresh>>) {
   // A repository CI runs in has its identity (initRepo sets it): the alarm names it from there.
   await runInDurableObject(stub, (_: Repo, state) =>
     setRepoIdentity(state.storage.sql, { full_name: "acceptance/x" }),
@@ -43,7 +45,7 @@ async function register(stub: ReturnType<typeof fresh>) {
 
 describe("the Repo DO's shared alarm", () => {
   it("a far alarm doesn't hold CI back: registering a run arms it sooner", async () => {
-    const stub = fresh();
+    const stub = await fresh();
     await runInDurableObject(stub, (_: Repo, state) =>
       state.storage.setAlarm(Date.now() + 23 * DAY),
     );
@@ -53,7 +55,7 @@ describe("the Repo DO's shared alarm", () => {
   });
 
   it("the alarm runs and re-arms CI's watchdog", async () => {
-    const stub = fresh();
+    const stub = await fresh();
     await register(stub);
     await runInDurableObject(stub, (_: Repo, state) =>
       state.storage.setAlarm(Date.now()),
@@ -70,7 +72,7 @@ describe("the Repo DO's shared alarm", () => {
 // own, which canDecide refuses) refuses the merge.
 describe("a decision's auto-merge, at the merge", () => {
   const H = "b".repeat(40);
-  async function seed(stub: ReturnType<typeof fresh>) {
+  async function seed(stub: Awaited<ReturnType<typeof fresh>>) {
     await runInDurableObject(stub, (_: Repo, state) => {
       const sql = state.storage.sql;
       const now = Date.now();
@@ -107,7 +109,7 @@ describe("a decision's auto-merge, at the merge", () => {
       );
     });
   }
-  const merge = (stub: ReturnType<typeof fresh>, auto: boolean) =>
+  const merge = (stub: Awaited<ReturnType<typeof fresh>>, auto: boolean) =>
     runInDurableObject(stub, (r: Repo) =>
       r.merge(
         { repo: "acceptance/x", name: "bot1", kind: "agent", id: 10 },
@@ -124,7 +126,7 @@ describe("a decision's auto-merge, at the merge", () => {
     );
 
   it("refuses auto-merge when the approval no longer holds on the base", async () => {
-    const stub = fresh();
+    const stub = await fresh();
     await seed(stub);
     const out = await merge(stub, true);
     expect(out.error).toBe("blocked");
@@ -141,7 +143,7 @@ describe("a decision's auto-merge, at the merge", () => {
 //    R6 (approving through /decisions → 409) are end to end in tests/api/ci.ts.
 describe("run approval: the author rule and settling", () => {
   async function seedRun(
-    stub: ReturnType<typeof fresh>,
+    stub: Awaited<ReturnType<typeof fresh>>,
     author: { login: string; kind: string; id: number; owner: string | null },
     holder: { id: number; login: string; type: string },
   ) {
@@ -181,7 +183,7 @@ describe("run approval: the author rule and settling", () => {
     });
   }
   const approve = (
-    stub: ReturnType<typeof fresh>,
+    stub: Awaited<ReturnType<typeof fresh>>,
     who: { id: number; login: string; type: string; owner?: string | null },
   ) =>
     runInDurableObject(stub, async (_: Repo, state) => {
@@ -196,7 +198,7 @@ describe("run approval: the author rule and settling", () => {
     });
 
   it("R1': a Bot author's owner, delegated the approval, approves the run and settles it", async () => {
-    const stub = fresh();
+    const stub = await fresh();
     await seedRun(
       stub,
       { login: "anabot", kind: "agent", id: 20, owner: "ana" },
@@ -207,7 +209,7 @@ describe("run approval: the author rule and settling", () => {
   });
 
   it("R1/R2: the author's own Bot, delegated the approval, is refused and nothing settles", async () => {
-    const stub = fresh();
+    const stub = await fresh();
     await seedRun(
       stub,
       { login: "ana", kind: "user", id: 21, owner: null },
@@ -224,7 +226,7 @@ describe("run approval: the author rule and settling", () => {
   });
 
   it("R1: a human author's Bot is refused; so is the author", async () => {
-    const stub = fresh();
+    const stub = await fresh();
     await seedRun(
       stub,
       { login: "ana", kind: "user", id: 21, owner: null },
@@ -249,7 +251,7 @@ describe("run approval: the author rule and settling", () => {
   });
 
   it("R3: the delegate holding it settles it, with the chain; R4: another writer answers it directly", async () => {
-    const stub = fresh();
+    const stub = await fresh();
     await seedRun(
       stub,
       { login: "rita", kind: "user", id: 30, owner: null },
@@ -257,7 +259,7 @@ describe("run approval: the author rule and settling", () => {
     );
     const out = await approve(stub, { id: 40, login: "dlg", type: "User" });
     expect([out.refused, out.state, out.by]).toEqual([null, "approved", "dlg"]);
-    const other = fresh();
+    const other = await fresh();
     await seedRun(
       other,
       { login: "rita", kind: "user", id: 30, owner: null },

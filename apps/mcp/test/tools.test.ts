@@ -5,6 +5,7 @@
 import { describe, expect, it } from "vitest";
 import { MAX_TOOL_BOUND } from "../src/routes.ts";
 import { AGENT_TOOLS, ALL_TOOLS, CONNECTOR_TOOLS } from "../src/tools/tools.ts";
+import type * as Account from "@githost/auth/account";
 import type * as Issues from "@githost/repo/issues";
 import type * as Pulls from "@githost/repo/pulls";
 import {
@@ -26,6 +27,8 @@ const VALID_ARGS: Readonly<Record<string, Readonly<Record<string, unknown>>>> =
     ack_delivery: { id: "d-1" },
     take_delivery: {},
     send: { to: ["hubot", "mona/scout"], text: "the build is green" },
+    whoami: {},
+    report_usage: { session: "0123456789abcdef0123", turns: [] },
     watches: {},
     issues: { repo: "mona/kiosk", assignee: "hubot", labels: ["bug"] },
     issue: { repo: "mona/kiosk", number: 7 },
@@ -130,6 +133,75 @@ const PULL: Pulls.Stored = {
   reviewComments: 0,
   sessions: null,
 };
+
+/** What auth's Account answers scout's whoami: its row, a live session on issue 7, its budget. */
+const WHO: Account.WhoAmI = {
+  account: {
+    accountId: SCOUT,
+    login: "mona/scout",
+    name: "Scout",
+    siteAdmin: false,
+    type: "Bot",
+    ownerId: 101,
+    bio: "",
+    createdAt: 1,
+    revokedAt: null,
+    retiredAt: null,
+  },
+  session: {
+    id: "0123456789abcdef0123",
+    runner: "laptop",
+    runnerOwnerId: 101,
+    harness: "claude-code",
+    state: "running",
+    since: Date.UTC(2026, 11, 3),
+    startedAt: Date.UTC(2026, 11, 3),
+    startedBy: 101,
+    goal: { repo: "mona/kiosk", number: 7 },
+    message: "Fix the flaky test.",
+    renews: null,
+    resumes: null,
+    resumed: null,
+    freshWhy: null,
+    nativeId: null,
+    workdir: null,
+    endedAt: null,
+    endedWhy: null,
+    unheardAt: null,
+    goalSetAt: Date.UTC(2026, 11, 3),
+    goalSetBy: 101,
+    goalVersion: 0,
+    endedBy: null,
+    kept: null,
+    guide: null,
+  },
+  budget: {
+    budget: 10_000_000,
+    spent: 2_500_000,
+    allotted: 1_000_000,
+    unpriced: [],
+    exhaustedAt: null,
+  },
+};
+
+/** auth's Account: whoami, and usage recorded against a spent budget. */
+function accountAnswer(s: Sent): Answer {
+  if (s.path === "/whoami") return { status: 200, body: WHO };
+  if (s.path === "/session/usage")
+    return {
+      status: 200,
+      body: {
+        budget: {
+          budget: 1_000_000,
+          spent: 1_000_000,
+          allotted: 0,
+          unpriced: [],
+          exhaustedAt: 5,
+        },
+      },
+    };
+  return { status: 404, body: { type: "not-found", message: "Not Found" } };
+}
 
 /** The Repo's answers to the issue and pull tools' calls. */
 function repoAnswer(s: Sent): Answer {
@@ -256,6 +328,7 @@ describe("the tool table", () => {
         inbox: answerFor,
         reads: answerFor,
         repo: repoAnswer,
+        account: accountAnswer,
       });
       const token = CONNECTOR_TOOLS.includes(t)
         ? w.accounts.connector.token
@@ -266,7 +339,7 @@ describe("the tool table", () => {
       expect(calls.length, t.name).toBeGreaterThanOrEqual(1);
       expect(calls.length, t.name).toBeLessThanOrEqual(t.bound);
       for (const c of calls.filter((x) => x.to !== "directory")) {
-        const claim = await claimAt(c, "repo");
+        const claim = await claimAt(c, c.to === "account" ? "auth" : "repo");
         expect([claim.iss, claim.purpose, claim.on.id], t.name).toEqual([
           "mcp",
           t.purpose,
@@ -630,5 +703,103 @@ describe("send", () => {
       text: "hi",
     });
     expect(at(many.body, "result", "isError")).toBe(true);
+  });
+});
+
+describe("whoami", () => {
+  it("reads the Account's whoami, names the chain and the session's people, and the goal's title", async () => {
+    const w = fakeWorld({ account: accountAnswer, repo: repoAnswer });
+    const r = await callTool(w, w.accounts.agent.token, "whoami", {});
+    expect(w.repoCalls().map((s) => [s.to, s.name, s.path])).toEqual([
+      ["account", "a" + String(2 ** 40 + 1), "/whoami"],
+      ["directory", "", "2"],
+      ["directory", "", "3"],
+      ["repo", "r501", "/issues/7"],
+    ]);
+    const first = w.repoCalls()[0];
+    if (first === undefined) throw new Error("no Account call");
+    const claim = await claimAt(first, "auth");
+    expect([claim.iss, claim.purpose]).toEqual(["mcp", "profile"]);
+    const out = at(r.body, "result", "structuredContent");
+    expect(at(out, "owner")).toBe("mona");
+    expect(at(out, "chain")).toEqual(["mona"]);
+    expect(at(out, "git", "email")).toMatch(
+      new RegExp("^" + String(SCOUT) + "\\+mona\\.scout@noreply\\."),
+    );
+    expect(at(out, "budget")).toEqual({
+      budget_usd: 10,
+      spent_usd: 2.5,
+      allotted_usd: 1,
+      headroom_usd: 6.5,
+      exhausted: false,
+    });
+    expect(at(out, "session", "started_by")).toBe("mona");
+    expect(at(out, "session", "brief")).toBe("Fix the flaky test.");
+    expect(at(out, "session", "goal", "title")).toBe("Flaky");
+    expect(at(out, "session", "goal", "url")).toMatch(
+      /\/mona\/kiosk\/issues\/7$/,
+    );
+  });
+});
+
+describe("report_usage", () => {
+  it("sends the plugin's turns in auth's terms with S(mcp, session), and says a spent budget", async () => {
+    const w = fakeWorld({ account: accountAnswer });
+    const r = await callTool(w, w.accounts.agent.token, "report_usage", {
+      session: "0123456789abcdef0123",
+      turns: [
+        {
+          turn: "t1",
+          state: "idle",
+          at: "2026-12-14T10:00:00Z",
+          usage: [
+            {
+              model: "claude-opus-5-5",
+              input_tokens: 10,
+              output_tokens: 20,
+              cache_read_input_tokens: 30,
+            },
+          ],
+        },
+      ],
+    });
+    const sent = w.repoCalls();
+    expect(sent.map((s) => [s.to, s.method, s.path])).toEqual([
+      ["account", "POST", "/session/usage"],
+      // Who lowered its budget, by name.
+      ["directory", "BATCH", "2"],
+    ]);
+    expect(sent[0]?.body).toEqual({
+      session: "0123456789abcdef0123",
+      turns: [
+        {
+          turn: "t1",
+          state: "idle",
+          at: Date.UTC(2026, 11, 14, 10),
+          usage: [
+            {
+              model: "claude-opus-5-5",
+              input: 10,
+              output: 20,
+              cacheCreation: 0,
+              cacheRead: 30,
+            },
+          ],
+        },
+      ],
+    });
+    const first = sent[0];
+    if (first === undefined) throw new Error("no Account call");
+    expect((await claimAt(first, "auth")).purpose).toBe("session");
+    expect(at(r.body, "result", "structuredContent")).toMatchObject({
+      exhausted: true,
+      budget: { headroom_usd: 0, lowered_by: "mona" },
+    });
+    const bad = await callTool(w, w.accounts.agent.token, "report_usage", {
+      session: "0123456789abcdef0123",
+      turns: [{ turn: "t2", state: "busy", at: "2026-12-14T10:00:00Z" }],
+    });
+    expect(at(bad.body, "result", "isError")).toBe(true);
+    expect(w.repoCalls()).toHaveLength(1);
   });
 });

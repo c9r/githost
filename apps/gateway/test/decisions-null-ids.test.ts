@@ -1,6 +1,7 @@
 // A decision's principal not known by id yet is NULL, never 0 (repo/decisions.ts; decisions
 // migration 3, program projects/platform/issues/id-zero-means-none.md). Rows from before say 0: the
 // migration makes them NULL, and the login still matches them, so a list by holder finds them.
+import { constructed } from "./construct";
 import { env, runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import decisions0003 from "../migrations/decisions/0003-null-ids.sql";
@@ -11,7 +12,9 @@ import { listDecisions } from "../src/repo/decisions";
 
 describe("decisions without ids", () => {
   it("migration 3 turns 0 into NULL, and a holder known only by login is still found", async () => {
-    const stub = repoStub(env, `decisions-null-${Date.now()}`);
+    const stub = await constructed(
+      repoStub(env, `decisions-null-${Date.now()}`),
+    );
     await stub.state(); // schema
     await runInDurableObject(stub, (_: Repo, s) => {
       const sql = s.storage.sql;

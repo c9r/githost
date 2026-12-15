@@ -5,7 +5,6 @@ import { ApiError } from "./api-error";
 import { exactly, paged, type Paged } from "./paging";
 import { BOOKMARK_HEADER, type Bookmarks } from "./bookmark";
 import type { Budget } from "./budget";
-import type { Env } from "../cloudflare";
 import type { SubjectPage } from "./conversations-model";
 import {
   collabApi,
@@ -779,10 +778,21 @@ export interface CheckAnnotation {
   };
 }
 
-/** The Worker's bindings, loaded when a call is made: pages prerendered in Node at build time
- * (/docs) import this module through the middleware but never call the API. */
-const workers = async (): Promise<Env> =>
-  (await import("cloudflare:workers")).env;
+/**
+ * The gateway's JSON API, which web no longer binds (the web port: auth's and repo's clients
+ * instead). A page still written against it is a pending page (lib/pending-pages.ts), which the
+ * middleware doesn't serve, so this is never reached on a served page; if it is, the call fails
+ * as the gateway being unreachable did.
+ */
+const gateway = {
+  fetch(req: Request): Promise<Response> {
+    return Promise.reject(
+      new Error(
+        `web no longer reaches the gateway (${new URL(req.url).pathname})`,
+      ),
+    );
+  },
+};
 
 export interface CheckRun {
   id: number;
@@ -984,7 +994,7 @@ export function api(
     });
     let res: Response;
     try {
-      res = await (await workers()).GatewayService.fetch(req);
+      res = await gateway.fetch(req);
     } catch (e) {
       throw new ApiError(
         502,
@@ -1068,9 +1078,7 @@ export function api(
     if (given(session)) headers.set("authorization", `Bearer ${session}`);
     let res: Response;
     try {
-      res = await (
-        await workers()
-      ).GatewayService.fetch(
+      res = await gateway.fetch(
         new Request(`http://gateway/api${path}`, { headers }),
       );
     } catch (e) {
@@ -1106,9 +1114,7 @@ export function api(
     if (given(session)) headers.set("authorization", `Bearer ${session}`);
     let res: Response;
     try {
-      res = await (
-        await workers()
-      ).GatewayService.fetch(
+      res = await gateway.fetch(
         new Request(`http://gateway/api${path}`, { headers }),
       );
     } catch (e) {
@@ -1762,6 +1768,14 @@ export function api(
         commit: string | null;
         similar: SimilarIssue[];
       }>("POST", `${repo(r)}/conversations`, undefined, body),
+    /** Make a project: `<parent>/<slug of name>/STATUS.md` in one commit as the caller on the default branch (docs/api/projects.md); `path` is that status file's. */
+    newProject: (r: string, body: { name: string; parent?: string }) =>
+      call<{ path: string; commit: string }>(
+        "POST",
+        `${repo(r)}/projects`,
+        undefined,
+        body,
+      ),
     /** An issue file's unticked checklist item made a child issue, the item a link to it, in one commit as the caller (docs/api/record.md): the child's subject id, `file:<path>`. */
     promote: (r: string, path: string, item: string) =>
       call<{ subject: string; commit: string }>(

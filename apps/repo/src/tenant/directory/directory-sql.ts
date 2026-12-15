@@ -275,6 +275,23 @@ function selectAccounts(sql: SqlStorage, ids: readonly number[]): AccountRow[] {
     .toArray();
 }
 
+/** The agents `ownerId` owns that this Tenant holds, by id, at most `limit`. */
+function selectAgentsOf(
+  sql: SqlStorage,
+  ownerId: number,
+  limit: number,
+): AccountRow[] {
+  return sql
+    .exec<AccountRow>(
+      "SELECT " +
+        ACCOUNT_COLUMNS +
+        " FROM accounts WHERE kind = 'Bot' AND owner_id = ? ORDER BY account_id LIMIT ?",
+      ownerId,
+      limit,
+    )
+    .toArray();
+}
+
 export type { RepoRow, AccountRow, ListedRow, RepoKeyset, RepoPageQuery };
 export {
   directoryMigrations as migrations,
@@ -291,4 +308,5 @@ export {
   removeAccount,
   selectAccount,
   selectAccounts,
+  selectAgentsOf,
 };

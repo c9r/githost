@@ -1,5 +1,6 @@
 // Every Durable Object and WorkerEntrypoint the Worker exports runs each invocation under its own
 // subrequest budget (src/counted.ts): this holds a new class, or a new RPC method on one, to it.
+import { constructed } from "./construct";
 import type { DurableObjectState, R2Bucket } from "@cloudflare/workers-types";
 import { env, runInDurableObject } from "cloudflare:test";
 import type { Repo } from "../src/repo";
@@ -54,7 +55,7 @@ describe("entry-point budgets", () => {
   }
 
   it("counts an invocation's binding calls, nested calls included, and enforces the ceiling", async () => {
-    const stub = repoStub(env, "entry-budgets/one");
+    const stub = await constructed(repoStub(env, "entry-budgets/one"));
     await runInDurableObject(stub, async (repo: Repo) => {
       // Constructor-held bindings and nested methods charge the outer invocation.
       await repo.alarm();
@@ -65,7 +66,7 @@ describe("entry-point budgets", () => {
   });
 
   it("charges constructor-held bindings and nested calls to the invocation, and enforces its ceiling", async () => {
-    const stub = repoStub(env, "entry-budgets/probe");
+    const stub = await constructed(repoStub(env, "entry-budgets/probe"));
     await runInDurableObject(stub, async (_repo, state) => {
       const probe = new Probe(state, { ...env, SUBREQUEST_BUDGET: "enforce" });
       await probe.heads(2);

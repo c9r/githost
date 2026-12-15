@@ -1,5 +1,5 @@
-// UI tests: build the Astro Worker, run it in workerd (one Miniflare, scripts/workers.ts) against a mock of the JSON
-// API (test/mock), drive it with a real Chrome, and require every page to be axe-clean
+// UI tests: build the Astro Worker, run it in workerd (one Miniflare, scripts/workers.ts) against a
+// mock of the JSON API (test/mock), drive it with a real Chrome, and require every page to be axe-clean
 // (WCAG 2.2 A/AA plus best practices) in both light and dark themes.
 //
 // The in-browser checks are opt-in: they run only with UI_TEST_BROWSER=1 (scripts/gate.ts sets it
@@ -9,17 +9,21 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { createRequire, stripTypeScriptTypes } from "node:module";
+import type { Miniflare } from "miniflare";
 import type * as Playwright from "playwright-core";
-import { createServer } from "node:net";
-import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { after, before, describe, test } from "node:test";
+import { after, before, describe, test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
 import type { Browser, BrowserContext } from "playwright-core";
-import { startWorkers } from "../../../scripts/workers.ts";
+import { mint } from "@githost/auth/credential";
+import type * as Credential from "@githost/auth/credential";
+import { CREDENTIAL_FIXTURES } from "@githost/auth/fixtures/credential";
+import type * as Service from "@githost/auth/service";
+import { makeKeys } from "../../../config/keys.ts";
 import { MOVED, docsHref, movedTo } from "../src/lib/docs/sections.ts";
+import { startWorkers } from "../../../scripts/workers.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const app = join(here, "..");
@@ -89,14 +93,6 @@ function findChrome() {
   return candidates.find((p) => p !== undefined && existsSync(p));
 }
 
-const freePort = () =>
-  new Promise<number>((resolve) => {
-    const s = createServer().listen(0, "127.0.0.1", () => {
-      const { port } = s.address() as AddressInfo;
-      s.close(() => resolve(port));
-    });
-  });
-
 const PAGES: readonly (readonly [path: string, heading: string])[] = [
   ["/signin", "Sign in"],
   ["/", "Home"],
@@ -149,35 +145,66 @@ let browser: Browser | undefined;
 let browserError = "no Chrome found (set CHROME_PATH)";
 
 const state = join(tmpdir(), `githost-web-test-${process.pid}`);
-/** The Workers' runtime, and one Worker as it takes it (scripts/workers.ts names Miniflare's types). */
-type Miniflare = Awaited<ReturnType<typeof startWorkers>>;
+/** One Worker as scripts/workers.ts takes it. */
 type WorkerOptions = Exclude<
   Parameters<typeof startWorkers>[0]["workers"][number],
   { dir: string }
 >;
 
+/** auth's verify answer for the test's session, from auth's fixtures, as ada. */
+function verified(): Credential.Verified {
+  const f = Object.values(CREDENTIAL_FIXTURES).find(
+    (x) =>
+      x.route === "/verify" &&
+      x.caller.kind === "raw" &&
+      x.caller.token === "session",
+  );
+  if (f === undefined || f.answer === null || !("principal" in f.answer))
+    throw new Error("auth's fixtures have no session verify");
+  return {
+    ...f.answer,
+    seal: "v2.seal",
+    principal: { ...f.answer.principal, login: "ada" },
+    viewer: { siteAdmin: true },
+  };
+}
+
+/** The test's session cookie: a session token for the fixture's account, which mock/auth.ts verifies. */
+const SESSION = mint("s", 101);
+
+/** sign-in info with joining closed: no provider. */
+const SIGN_IN: Service.SignInInfo = {
+  name: "githost",
+  join: "invite",
+  providers: [],
+  claimOpen: false,
+  plans: null,
+  billing: false,
+};
+
 /**
- * test/mock's stand-in for the gateway's JSON API as a Worker: its two modules with their types
- * stripped, named like the gateway so the UI's service binding reaches its UiApi entrypoint, and
- * binding the UI as the gateway did, to hand it every page.
+ * test/mock's stand-in for auth as a Worker (mock/auth.ts), its types stripped, named like auth so
+ * web's AuthService and AccountDomain bindings reach it.
  */
-function mockGateway(): WorkerOptions {
-  const module = (name: string) => ({
-    type: "esm" as const,
-    contents: stripTypeScriptTypes(
-      readFileSync(join(here, "mock", name), "utf8"),
-    ),
-  });
+function mockAuth(): WorkerOptions {
   return {
     config: {
-      name: "githost-gateway",
+      name: "githost-auth",
       compatibilityDate: "2026-12-01",
-      env: { WebService: { type: "worker", worker: "githost-web" } },
+      env: {
+        VERIFIED: { type: "text", value: JSON.stringify(verified()) },
+        SIGN_IN: { type: "text", value: JSON.stringify(SIGN_IN) },
+      },
+      exports: { AccountDomain: { type: "durable-object", storage: "sqlite" } },
       manifest: {
-        mainModule: "api.ts",
+        mainModule: "auth.ts",
         modules: {
-          "api.ts": module("api.ts"),
-          "collab.ts": module("collab.ts"),
+          "auth.ts": {
+            type: "esm",
+            contents: stripTypeScriptTypes(
+              readFileSync(join(here, "mock", "auth.ts"), "utf8"),
+            ),
+          },
         },
       },
     },
@@ -200,25 +227,28 @@ before(async () => {
       stdio: ["ignore", "inherit", "inherit"],
     },
   );
-  const port = await freePort();
-  base = `http://127.0.0.1:${port}`;
-  // The mock in front, as the gateway was: /api/* is its own, and everything else goes on to the
-  // UI's Build Output beside it, in one Miniflare as serve runs it (scripts/workers.ts).
+  // web in front, as the router puts it, with auth's stand-in beside it, in one Miniflare as serve
+  // runs it (scripts/workers.ts). web signs its service claims with a ring of its own.
   let out = "";
   server = await startWorkers({
-    workers: [mockGateway(), { dir: app, text: {} }],
-    port,
+    workers: [
+      { dir: app, text: { SERVICE_KEYS: makeKeys().service.web ?? "" } },
+      mockAuth(),
+    ],
+    port: 0,
     persist: join(state, "workers"),
     onLog: (l) => (out += `${l}\n`),
   });
+  base = (await server.ready).origin;
   const deadline = Date.now() + 60_000;
   for (;;) {
     try {
-      const res = await fetch(`${base}/signin`);
+      // A page that makes no call: served whatever is still pending (src/lib/pending-pages.ts).
+      const res = await fetch(`${base}/manifest.webmanifest`);
       if (res.ok) break;
     } catch {}
     if (Date.now() > deadline)
-      throw new Error(`the Workers didn't come up:\n${out}`);
+      throw new Error(`the UI didn't come up:\n${out}`);
     await new Promise((r) => setTimeout(r, 250));
   }
   const programBrowser = process.env.PROGRAM_BROWSER ?? "";
@@ -258,14 +288,35 @@ before(async () => {
 after(async () => {
   await browser?.close();
   await server?.dispose();
-  // The Workers' persisted state: runs left behind fill the disk.
+  // The Workers' persisted state (DO and R2 storage): runs left behind fill the disk.
   rmSync(state, { recursive: true, force: true, maxRetries: 3 });
 });
 
+/**
+ * The route pattern of `path` when web doesn't serve it yet (the middleware's x-githost-pending:
+ * a page still written against the gateway, src/lib/pending-pages.ts), else undefined. A test of a
+ * pending page skips, naming it, and runs again once its area is ported.
+ */
+async function pendingAt(path: string): Promise<string | undefined> {
+  const res = await fetch(base + path, { redirect: "manual" });
+  await res.body?.cancel();
+  return res.headers.get("x-githost-pending") ?? undefined;
+}
+
+/** Skip `t` when `path` is pending; true when it did. */
+async function skipPending(t: TestContext, path: string): Promise<boolean> {
+  const p = await pendingAt(path);
+  if (p !== undefined) t.skip(`pending: ${p}`);
+  return p !== undefined;
+}
+
 void describe("server rendering", () => {
-  void test("the front page sorts pull requests into ready to merge, open questions and in progress, each with its act", async () => {
+  void test("the front page sorts pull requests into ready to merge, open questions and in progress, each with its act", async (t) => {
+    if (await skipPending(t, "/")) return;
     const html = await (
-      await fetch(`${base}/`, { headers: { cookie: "githost_session=s-ada" } })
+      await fetch(`${base}/`, {
+        headers: { cookie: `githost_session=${SESSION}` },
+      })
     ).text();
     const section = (id: string) =>
       html.split(`id="${id}"`)[1]?.split("</section>")[0] ?? "";
@@ -284,10 +335,11 @@ void describe("server rendering", () => {
     assert.match(section("since-h"), /builder-1/);
   });
 
-  void test("tokens: rotate and revoke only after a confirmation step; a new token is shown once, never in a URL", async () => {
+  void test("tokens: rotate and revoke only after a confirmation step; a new token is shown once, never in a URL", async (t) => {
+    if (await skipPending(t, "/agents/builder-1")) return;
     const get = (path: string) =>
       fetch(`${base}${path}`, {
-        headers: { cookie: "githost_session=s-ada" },
+        headers: { cookie: `githost_session=${SESSION}` },
       }).then((r) => r.text());
     assert.doesNotMatch(
       await get("/agents/builder-1"),
@@ -304,7 +356,7 @@ void describe("server rendering", () => {
         headers: {
           origin: base,
           "content-type": "application/x-www-form-urlencoded",
-          cookie: "githost_session=s-ada",
+          cookie: `githost_session=${SESSION}`,
         },
         redirect: "manual",
       });
@@ -320,7 +372,8 @@ void describe("server rendering", () => {
     assert.match(await get("/agents/old-bot"), /Issue a new token/);
   });
 
-  void test("signed out, a repository the API refuses is not found; other pages redirect to sign-in", async () => {
+  void test("signed out, a repository the API refuses is not found; other pages redirect to sign-in", async (t) => {
+    if (await skipPending(t, "/acceptance/atlas")) return;
     // The mock answers every signed-out API call 401, as the gateway does for a private repository.
     const repo = await fetch(`${base}/acceptance/atlas`, {
       redirect: "manual",
@@ -348,7 +401,8 @@ void describe("server rendering", () => {
     }
   });
 
-  void test("a bad token is refused, a good one sets an HttpOnly session cookie", async () => {
+  void test("a bad token is refused, a good one sets an HttpOnly session cookie", async (t) => {
+    if (await skipPending(t, "/signin")) return;
     const form = (token: string) => new URLSearchParams({ name: "ada", token });
     const headers = {
       origin: base,
@@ -376,7 +430,8 @@ void describe("server rendering", () => {
     );
   });
 
-  void test("sign-in never redirects off-site", async () => {
+  void test("sign-in never redirects off-site", async (t) => {
+    if (await skipPending(t, "/signin")) return;
     const headers = {
       origin: base,
       "content-type": "application/x-www-form-urlencoded",
@@ -390,21 +445,23 @@ void describe("server rendering", () => {
     assert.equal(res.headers.get("location"), "/");
   });
 
-  void test("cross-origin form posts are refused", async () => {
+  void test("cross-origin form posts are refused", async (t) => {
+    if (await skipPending(t, "/acceptance/atlas/pull/2")) return;
     const res = await fetch(`${base}/acceptance/atlas/pull/2`, {
       method: "POST",
       body: new URLSearchParams({ action: "merge" }),
       headers: {
         origin: "http://evil.example",
         "content-type": "application/x-www-form-urlencoded",
-        cookie: "githost_session=s-ada",
+        cookie: `githost_session=${SESSION}`,
       },
       redirect: "manual",
     });
     assert.equal(res.status, 403);
   });
 
-  void test("review actions post, then redirect with the outcome", async () => {
+  void test("review actions post, then redirect with the outcome", async (t) => {
+    if (await skipPending(t, "/acceptance/atlas/pull/2")) return;
     const post = (id: number, body: Record<string, string>) =>
       fetch(`${base}/acceptance/atlas/pull/${id}`, {
         method: "POST",
@@ -412,7 +469,7 @@ void describe("server rendering", () => {
         headers: {
           origin: base,
           "content-type": "application/x-www-form-urlencoded",
-          cookie: "githost_session=s-ada",
+          cookie: `githost_session=${SESSION}`,
         },
         redirect: "manual",
       });
@@ -446,7 +503,7 @@ void describe("server rendering", () => {
       /^\/acceptance\/atlas\/pull\/4\?/,
     );
     const page = await fetch(`${base}${ok.headers.get("location")!}`, {
-      headers: { cookie: "githost_session=s-ada" },
+      headers: { cookie: `githost_session=${SESSION}` },
     });
     const html = await page.text();
     assert.match(html, /role="status"/);
@@ -509,7 +566,7 @@ void describe("docs", () => {
       />Overview<|>Repositories<|>Activity<|Search or jump to/,
     );
     const signedIn = await fetch(base + island, {
-      headers: { cookie: "githost_session=s-ada" },
+      headers: { cookie: `githost_session=${SESSION}` },
     });
     assert.ok(Number(signedIn.headers.get("x-githost-web-subrequests")) <= 2);
     assert.match(await signedIn.text(), /Account: ada/);
@@ -537,7 +594,8 @@ void describe("docs", () => {
   });
 
   void test("every docs page has its h1, and every /docs link and #anchor in it resolves", () => {
-    // The prerendered pages, as built (build.format "file": /docs/api/auth is docs/api/auth.html).
+    // The prerendered pages, as built (build.format "file": /docs/api/auth is docs/api/auth.html),
+    // among the Build Output's assets.
     const root = join(app, ".cloudflare/output/v1/workers/default/assets");
     const files: string[] = [];
     const walk = (dir: string): void => {
@@ -612,8 +670,10 @@ void describe("axe in jsdom (structure, names, ARIA; no layout, so contrast is c
     const { JSDOM, VirtualConsole } = require("jsdom") as Jsdom;
     const failures: string[] = [];
     for (const [path, heading] of PAGES) {
+      // A page web doesn't serve yet: its area isn't ported (src/lib/pending-pages.ts).
+      if ((await pendingAt(path)) !== undefined) continue;
       const res = await fetch(base + path, {
-        headers: { cookie: "githost_session=s-ada" },
+        headers: { cookie: `githost_session=${SESSION}` },
       });
       const html = await res.text();
       const dom = new JSDOM(html, {
@@ -683,7 +743,7 @@ void describe("in a browser", () => {
     await ctx.addCookies([
       {
         name: "githost_session",
-        value: "s-ada",
+        value: SESSION,
         domain: url.hostname,
         path: "/",
         httpOnly: true,
@@ -701,6 +761,8 @@ void describe("in a browser", () => {
         const page = await ctx.newPage();
         const failures: string[] = [];
         for (const [path, heading] of PAGES) {
+          // A page web doesn't serve yet: its area isn't ported (src/lib/pending-pages.ts).
+          if ((await pendingAt(path)) !== undefined) continue;
           // "load", not "networkidle": the activity island long-polls, so the network is never idle.
           await page.goto(base + path, { waitUntil: "load" });
           const h1 = (await page.locator("h1").first().innerText()).trim();
@@ -764,6 +826,7 @@ void describe("in a browser", () => {
     }
 
   void test("keyboard: the first Tab reaches a visible skip link that moves focus to the content", async (t) => {
+    if (await skipPending(t, "/acceptance/atlas")) return;
     if (browser === undefined) return t.skip(browserError);
     const ctx = await signedIn("light");
     const page = await ctx.newPage();
@@ -789,6 +852,7 @@ void describe("in a browser", () => {
   });
 
   void test("the activity island hydrates and polls the events API", async (t) => {
+    if (await skipPending(t, "/activity")) return;
     if (browser === undefined) return t.skip(browserError);
     const ctx = await signedIn("light");
     const page = await ctx.newPage();

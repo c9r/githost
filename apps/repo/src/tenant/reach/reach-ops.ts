@@ -11,10 +11,12 @@ import type * as Tenant from "../tenant.ts";
 import { storedGrant } from "./reach-grant.ts";
 import * as ReachSql from "./reach-sql.ts";
 import {
+  MAX_BULK_GRANTS,
   MAX_CHAIN,
   MAX_ROLES_ACCOUNTS,
   MAX_ROLES_REPOS,
   MAX_WHICH,
+  type BulkAccessBody,
   type GrantAnswer,
   type GrantScope,
   type Invitation,
@@ -173,6 +175,37 @@ function roles(
       if (role !== null) out.push({ repoId, accountId, role });
     }
   return { roles: out };
+}
+
+/**
+ * `POST /reach/access/:repoId`: each grant written as a direct grant, unrestricted, in one
+ * transaction with one epoch bump. The repository needn't be listed here yet: its `repo/created`
+ * may still be on its way, and a grant waits for it as any row keyed by its id does.
+ */
+function bulkAccess(
+  context: Tenant.Context,
+  repoId: number,
+  grants: BulkAccessBody["grants"],
+): void {
+  if (grants.length > MAX_BULK_GRANTS)
+    refuse(
+      422,
+      "too-many-grants",
+      "At most " + String(MAX_BULK_GRANTS) + " grants",
+    );
+  context.storage.transactionSync(() => {
+    for (const g of grants)
+      ReachSql.putAccess(context.sql, repoId, g.id, {
+        role: g.role,
+        refs: null,
+        paths: null,
+      });
+    if (grants.length > 0)
+      context.entity = {
+        ...context.entity,
+        epoch: TenantSql.bumpEpoch(context.sql),
+      };
+  });
 }
 
 /**
@@ -622,6 +655,7 @@ function accept(
 }
 
 export {
+  bulkAccess,
   roles,
   teamsWhich,
   INVITATION_MS,

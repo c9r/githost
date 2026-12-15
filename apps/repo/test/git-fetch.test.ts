@@ -235,7 +235,7 @@ async function postFetch(
       body: await new Response(body).arrayBuffer(),
     }),
     env,
-    engine,
+    { engine },
   );
   const bytes = new Uint8Array(await res.arrayBuffer());
   if (res.status !== 200)
@@ -487,7 +487,7 @@ describe("RepoService POST /git/fetch", () => {
         body: new Uint8Array([0, 0, 0, 40, 123]),
       }),
       env,
-      fakeEngine().engine,
+      { engine: fakeEngine().engine },
     );
     expect(res.status).toBe(400);
   });

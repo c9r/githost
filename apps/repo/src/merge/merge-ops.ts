@@ -18,6 +18,7 @@ import {
 import type * as Events from "../events/events.ts";
 import * as RecordEvent from "../events/record.ts";
 import * as IssuesOps from "../issues/issues-ops.ts";
+import * as CiSql from "../ci/ci-sql.ts";
 import * as IssuesSql from "../issues/issues-sql.ts";
 import type * as Issues from "../issues/issues.ts";
 import * as ProtectionSql from "../protection/protection-sql.ts";
@@ -71,17 +72,6 @@ function ruleFor(
   return best === null ? null : { pattern: best.pattern, rule: best.rule };
 }
 
-/**
- * The head's check states. TODO: CiSql.checkStates(sql, headOid), plat-actors' ci aspect, once it
- * lands; until then no check has reported, so a rule's required checks read as pending.
- */
-function checkStatesAt(
-  _sql: Repo.Context["sql"],
-  _head: Repo.Oid,
-): Merge.CheckState[] {
-  return [];
-}
-
 /** Who the gate is asked for, from can()'s answer for the pulls:merge action. */
 function whoOf(
   acting: Issues.Acting | null,
@@ -103,9 +93,10 @@ function gate(
   const issue =
     IssuesSql.selectRow(sql, number) ??
     notFound("pull request " + String(number) + " not found");
+  const protection = ruleFor(sql, pull.baseRef);
   return evaluate({
     number,
-    protection: ruleFor(sql, pull.baseRef),
+    protection,
     pull: {
       author: issue.authorId,
       baseRef: pull.baseRef,
@@ -116,7 +107,12 @@ function gate(
     tip: RefsSql.select(sql, fullRef(pull.baseRef))?.oid ?? null,
     verdicts: PullsSql.selectVerdicts(sql, number),
     pusher: PullsSql.selectPusher(sql, number, pull.revision),
-    checks: checkStatesAt(sql, pull.headOid),
+    // The rule's required contexts, each read exactly, and the other failing ones (CiSql).
+    checks: CiSql.checkStates(
+      sql,
+      pull.headOid,
+      protection?.rule.checks?.contexts ?? [],
+    ),
     unresolvedThreads: PullsSql.countUnresolvedThreads(sql, number),
     check: MergeSql.selectCheck(sql, number),
     who,
@@ -636,7 +632,6 @@ function sweep(
 export {
   BASE_PAGE,
   ruleFor,
-  checkStatesAt,
   emitFor,
   whoOf,
   gate,

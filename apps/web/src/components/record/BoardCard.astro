@@ -153,7 +153,10 @@ const at = card.updated === null ? Number.NaN : Date.parse(card.updated);
   /* The goal a card is part of, under its title; a goal's own children, done of all, with a thin bar. */
   .board-parent { margin: 0; overflow-wrap: anywhere; }
   .board-progress { display: flex; align-items: baseline; gap: var(--space-2); margin: 0; color: var(--fg-muted); }
-  .board-progress-bar { flex: 0 0 4rem; height: 4px; border-radius: var(--radius-full); background: var(--border-muted); overflow: hidden; }
+  /* The track is an outline in the control border (3.6:1 on the card, both schemes), so its length
+     reads at 0 done; the fill is solid (7.5:1 and up). A filled track at 3:1 would leave the fill
+     hard to tell from it. */
+  .board-progress-bar { flex: 0 0 4rem; height: 6px; border-radius: var(--radius-full); box-shadow: inset 0 0 0 1px var(--border-control); overflow: hidden; }
   .board-progress-bar > span { display: block; height: 100%; background: var(--fg-done); border-radius: inherit; }
   .board-state { color: var(--fg-default); }
   .board-move-note { margin: var(--space-1) var(--space-3) var(--space-1); padding-top: var(--space-2); border-top: 1px solid var(--border-muted); max-width: 13rem; }

@@ -57,7 +57,7 @@ const current: SectionKey | null = section === "reviews" || section === "pulls" 
       transparent and switching drawing by prefers-color-scheme inside it; and one .ico as the legacy
       fallback, marked sizes="32x32" so a browser matching sizes doesn't take it over the SVG (with
       "any" Chrome picks the .ico). No 16 and 32 PNGs: they only competed with the SVG. The .ico
-      (scripts/favicons.ts) is the day drawing on a transparent ground, readable on light and dark
+      (brand/render.ts) is the day drawing on a transparent ground, readable on light and dark
       tab bars. Each URL carries its file's hash (lib/icons.ts), so a new mark reaches browsers that
       cache favicons. The touch icons stay opaque, on paper and ink: iOS fills a transparent one with black.
     -->
