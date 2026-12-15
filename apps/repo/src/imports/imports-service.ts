@@ -23,6 +23,7 @@ import type { Env } from "../cloudflare.ts";
 import { isRecord } from "../git/git-messages.ts";
 import { outcomeOf } from "../git/git-service.ts";
 import { storageKey } from "../git/git-fetch.ts";
+import { RECEIVE_HEADER } from "../git/git-receive.ts";
 import type { EnginePort } from "../packs/engine-port.ts";
 import { parseAsked, parseParts } from "./imports-http.ts";
 import {
@@ -72,12 +73,19 @@ async function routeImportsService(
   const repoId = (await repoByName(reads(env.directory), owner, name))?.id;
   if (repoId === undefined) return notFound();
   const repo = env.RepoDomain.getByName(storageKey(repoId));
-  const call = async <T>(path: string, body: unknown): Promise<T> => {
+  const call = async <T>(
+    path: string,
+    body: unknown,
+    receive?: string,
+  ): Promise<T> => {
     const res = await repo.fetch("https://repo/imports/" + path, {
       method: "POST",
       headers: {
         Authorization: request.headers.get("Authorization") ?? "",
         "Content-Type": "application/json",
+        // The commit names its receive, so it may present the finish's claim after it expires
+        // (the engine's import of a large upload outlasts a seal, as a long push does).
+        ...(receive === undefined ? {} : { [RECEIVE_HEADER]: receive }),
       },
       body: JSON.stringify(body),
     });
@@ -138,7 +146,7 @@ async function complete(
   routing: Routing<Env>,
   id: string,
   engine: EnginePort,
-  call: <T>(path: string, body: unknown) => Promise<T>,
+  call: <T>(path: string, body: unknown, receive?: string) => Promise<T>,
 ): Promise<Response> {
   const { env, request } = routing;
   let body: unknown;
@@ -180,6 +188,7 @@ async function complete(
         refs: answer.refs,
         outcome: outcomeOf({ kind: "received", ...answer }),
       },
+      finished.receive,
     );
     if (committed.unpack !== "ok")
       return json({ error: `import rejected: ${committed.unpack}` }, 422);

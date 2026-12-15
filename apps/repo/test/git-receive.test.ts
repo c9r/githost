@@ -145,7 +145,14 @@ async function repository(
         usage: () =>
           Promise.resolve({
             limits: { unlimited: true as const, plan: "none" },
-            usage: { storageBytes: 0, reservedBytes: 0, repoCount: 0, ciSeconds: 0, period: "", engineSeconds: 0 },
+            usage: {
+              storageBytes: 0,
+              reservedBytes: 0,
+              repoCount: 0,
+              ciSeconds: 0,
+              period: "",
+              engineSeconds: 0,
+            },
             warnings: [],
           }),
         teamIds: async () => [],
@@ -1389,7 +1396,7 @@ describe("updateRefusal", () => {
 // --- Imports (src/imports): api's REST routes reach RepoService /imports with S(api, imports) ---
 
 /** api's import claim on a principal's seal. */
-async function importClaim(who: Principal): Promise<string> {
+async function importClaim(who: Principal, expMs?: number): Promise<string> {
   const seal = await testSeal({
     iss: "auth",
     key: TEST_KEYS.authPrivate,
@@ -1399,6 +1406,7 @@ async function importClaim(who: Principal): Promise<string> {
     iss: "api",
     key: TEST_KEYS.apiPrivate,
     sub: { kind: "service", purpose: "imports", on: seal },
+    ...(expMs === undefined ? {} : { expMs }),
   });
 }
 
@@ -1537,6 +1545,72 @@ describe("RepoService /imports", () => {
       await sql(r.repoId, (s) => s.exec("SELECT * FROM imports").toArray()),
     ).toEqual([]);
   });
+
+  it("commits an import whose claim expired while the engine imported it, and only on that claim", async () => {
+    const r = await repository("private");
+    // api's claim lives 1 s here; the engine's import takes longer than that and the 5 s skew.
+    const claim = await importClaim(OWNER, 1_000);
+    const other = await importClaim(OWNER, -10_000);
+    const main = { ref: "refs/heads/main", oid: A };
+    let late: number | undefined;
+    const { engine, calls } = importEngine((req) => bundled(req, [main]));
+    const slow: EnginePort = {
+      ...engine,
+      domain: {
+        ...engine.domain,
+        importPack: async (access, req) => {
+          await new Promise((resolve) => setTimeout(resolve, 6_500));
+          // Another expired claim, naming this import's receive, isn't let in late.
+          const [row] = await sql(r.repoId, (q) =>
+            q.exec<{ id: string }>("SELECT id FROM receives").toArray(),
+          );
+          if (row === undefined) throw new Error("no receive");
+          const res = await domain(r.repoId).fetch(
+            `https://repo/imports/${id}/commit`,
+            {
+              method: "POST",
+              headers: {
+                authorization: "Bearer " + other,
+                "content-type": "application/json",
+                "x-githost-receive": row.id,
+              },
+              body: "{}",
+            },
+          );
+          late = res.status;
+          await res.arrayBuffer();
+          return engine.domain.importPack(access, req);
+        },
+      },
+    };
+    const started = await imports(
+      claim,
+      `acme/${r.name}`,
+      { method: "POST" },
+      slow,
+    );
+    const { id } = await started.json<{ id: string }>();
+    const bytes = encoder.encode("PACK");
+    const put = await imports(
+      claim,
+      `acme/${r.name}/${id}/parts/1`,
+      { method: "PUT", body: bytes, length: bytes.byteLength },
+      slow,
+    );
+    const part = await put.json<{ partNumber: number; etag: string }>();
+    const done = await imports(
+      claim,
+      `acme/${r.name}/${id}/complete`,
+      { method: "POST", body: JSON.stringify({ parts: [part] }) },
+      slow,
+    );
+    expect(done.status, await done.clone().text()).toBe(200);
+    expect(calls).toHaveLength(1);
+    expect(late).toBe(401);
+    expect(
+      await sql(r.repoId, (s) => RefsSql.select(s, "refs/heads/main")?.oid),
+    ).toBe(A);
+  }, 30_000);
 
   it("refuses an update the caller's role doesn't allow, all or nothing, and a reader's start", async () => {
     const r = await repository("private", [["refs/heads/main", A]]);
