@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import type { Fetcher } from "@cloudflare/workers-types";
 import type {
   FetchHead,
+  FetchLine,
   GitAccess,
   PacksClient,
   ReceiveHead,
@@ -70,6 +71,8 @@ function world(o: {
     pack: ReadableStream<Uint8Array> | null,
     n: number,
   ) => Promise<ReadableStream<Uint8Array>>;
+  /** What a fetch answers, line by line. */
+  fetch?: readonly FetchLine[];
   admit?: boolean;
   /** What the address's verify key answers a credential that isn't seal-cached. */
   admitVerify?: boolean;
@@ -99,7 +102,7 @@ function world(o: {
     },
     async fetch(_a: GitAccess, head: FetchHead) {
       asked.fetch.push(head);
-      return ndjson([{ error: "not in this test" }]);
+      return ndjson(o.fetch ?? [{ error: "not in this test" }]);
     },
     async receive(
       a: GitAccess,
@@ -395,6 +398,35 @@ describe("shedding (platform-lead: only a credential that verifies earns its own
     expect(shed.asked.starts).toEqual([true, false]);
     expect(shed.asked.verify).toEqual([]);
     expect(shed.asked.claims).toEqual([]);
+  });
+
+  it("a fetch says which way it was served: the stored packs streamed, or the engine", async () => {
+    const want = "want " + "a".repeat(40);
+    const ask = async (fetch: readonly FetchLine[] | undefined) => {
+      const { deps } = world(fetch === undefined ? {} : { fetch });
+      const res = await serveGit(
+        new Request(URL_REFS.replace(/info\/refs.*$/, "git-upload-pack"), {
+          method: "POST",
+          headers: { authorization: basic("u", "ghp_x") },
+          body: `${new TextDecoder().decode(pkt(want + " ofs-delta\n"))}0000${new TextDecoder().decode(pkt("done\n"))}`,
+        }),
+        deps,
+        "r",
+      );
+      await res.arrayBuffer();
+      return [res.status, res.headers.get("x-githost-path")];
+    };
+    const stream = {
+      acks: [],
+      ready: true,
+      shallowInfo: { shallow: [], unshallow: [] },
+    };
+    expect(await ask([{ stream }, { pack: true }])).toEqual([200, "stream"]);
+    expect(
+      await ask([{ engine: { bytes: 0, sideband: 0 } }, { pack: true }]),
+    ).toEqual([200, "engine"]);
+    // An error is neither.
+    expect(await ask(undefined)).toEqual([200, null]);
   });
 
   it("a credential that verified isn't charged to the IP again, nor verified again", async () => {

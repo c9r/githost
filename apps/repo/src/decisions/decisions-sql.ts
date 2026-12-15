@@ -544,7 +544,7 @@ export type { FeedTold };
  * asks about, until it's decided. A SELECT of `oid` that reclaim runs inside its own SQL.
  */
 const ROOTS: readonly string[] = [
-  "SELECT head AS oid FROM decisions WHERE state = 'open' AND head IS NOT NULL",
+  "SELECT rowid AS k, head AS oid FROM decisions WHERE state = 'open' AND head IS NOT NULL",
 ];
 
 export {

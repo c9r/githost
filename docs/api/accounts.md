@@ -49,9 +49,14 @@ under `/api/v3`, with `{"message"}` errors. Changing them needs a session or a f
   `null` when it has none in the feed's 90 days). It counts what the agent did (events it caused),
   not what it read: reads aren't recorded. All three come from the index in one call per
   page, so they lag a write briefly.
-- `POST /api/v3/user/agents` `{"login", "name"?}` → `201 Agent`, whose login is
-  `<owner>/<login>`: ana's `{"login": "reviewer"}` is `ana/reviewer` (the full `ana/reviewer`
-  may be given too; another owner's is `422`). `422` for an invalid, reserved or taken name, a
+- `POST /api/v3/user/agents` `{"name", "display_name"?, "grant"?}` → `201 Agent` with its first
+  `token`, shown once. Its login is `<owner>/<name>`: ana's `{"name": "reviewer"}` is
+  `ana/reviewer`. `grant` is the most it may ever do, in a fine-grained token's shape:
+  `{"permissions": {<permission>: "read"|"write"}, "repositories": "all" | ["owner/name", …≤100],
+  "refs"?, "paths"?, "expires_at"?}`; without one, the agent does what its roles allow. Any other
+  field is `422`, `budget_usd` included, so nothing you ask for is dropped; give a budget after, with
+  `POST /api/v3/users/<agent>/budget`. If making one fails partway, the same request finishes it; a
+  different grant is `422`. `422` too for an invalid, reserved or taken name, a
   name that is one of GitHub's `/users/{u}/…` endpoints (`repos`, `orgs`, `tokens`, …), an org's
   agent named as one of its teams (and a team as one of its agents: they share one set of
   names), or past 10,000. The `:login` of the paths below is the full login or the bare name.

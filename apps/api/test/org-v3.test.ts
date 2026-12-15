@@ -208,8 +208,6 @@ describe("an organization's settings and people at GitHub's paths", () => {
       rate_limit: {
         core: 1000,
         graphql: null,
-        writesPerMinute: null,
-        writesPerHour: null,
       },
     });
     expect(r.w.sent.find((s) => s.to === "account")).toMatchObject({

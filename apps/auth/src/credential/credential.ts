@@ -307,12 +307,17 @@ interface CredentialPrincipal {
 }
 
 /**
- * What a web page shows of its viewer, read from the row verify already holds, at no subrequest.
- * Display-only: it decides whether a link shows and grants nothing. It isn't in the seal, no front
- * acts on it, and every administrator's route still asks the caller's Account per call.
+ * What a web session's row says of it, read from what verify already holds, at no subrequest. It
+ * isn't in the seal, and no front acts on it.
  */
 interface CredentialViewer {
+  /** Display-only: whether a link shows. Every administrator's route asks the caller's Account. */
   readonly siteAdmin: boolean;
+  /**
+   * The person signed in to this session themselves; false when a token opened it. auth's sign-in
+   * flow links an identity only for the first: one a leaked token linked would outlive the token.
+   */
+  readonly signedIn: boolean;
 }
 
 /**
@@ -329,7 +334,7 @@ interface CredentialVerified {
   /** When the credential stops working; null: never (a token with no expiry). */
   readonly expiresAt: number | null;
   readonly rate: Rate.State | null;
-  /** A web session's display hints; null for every other kind. */
+  /** What a web session's row says of it; null for every other kind. */
   readonly viewer: CredentialViewer | null;
 }
 

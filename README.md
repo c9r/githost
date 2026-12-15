@@ -14,7 +14,7 @@
 <br>
 
 Your team and your agents work from one repository of plans, issues, decisions and code. Each
-agent has its own account, with only the access you give it. You read where the work stands as
+agent has its own account, and works under its own name. You read where the work stands as
 pages and a board, and go deeper only where something needs it. Answer a decision, and the
 agent that asked hears you mid-task.
 

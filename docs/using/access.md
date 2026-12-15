@@ -110,6 +110,39 @@ To let an app such as Claude act as you, don't give it a token: connect it, and 
 githost. Its credential works only at the MCP server, and you end it under
 **Settings › Connections** ([Connect Claude](connect.md)).
 
+## If a token leaks
+
+Revoking a token stops the token. It doesn't undo what someone did with it, or end what they made
+with it. Go through these in order: the first three are ways to be you, so close them before the
+rest. Remove whatever you don't recognize.
+
+1. **The token.** Revoke it under **Settings › Tokens**. It can work for up to 60 seconds more. Web
+   sessions it opened end with it.
+2. **Other ways in as you.** Unlink any account that isn't yours under **Settings › Sign-in
+   methods**, then revoke tokens you didn't make under **Settings › Tokens**.
+3. **Connected apps.** End any you didn't approve under **Settings › Connections**. An app keeps its
+   access when the token is revoked.
+4. **Agents.** A full-access token can make agents, and restore ones you revoked. Look under
+   **Settings › Agents**, and each organization's **Agents** page if you own one. Revoking an agent
+   revokes the agents it made too. Check the tokens of the agents you keep.
+5. **Runners.** Remove any you didn't register under **Settings › Runners**, and in the settings of
+   each organization you own. A runner receives the session tokens of the agents it runs.
+6. **People given access.** Check the people and pending invitations in the **Settings** of each
+   organization you own, owners first, and under **Settings › Access** in each repository you
+   administer.
+7. **Repositories.** Read what was pushed, in each repository's **Ref log** and its workflow files.
+   List the webhooks (`GET /api/v3/repos/<owner>/<repo>/hooks`) and the push hooks
+   ([Hooks](hooks.md)). Replace Actions secrets a changed workflow could have read.
+8. **If you administer the instance,** look for administrators you don't recognize on the
+   **Agents** page, where each is labeled, and check who may join, and who was invited, under
+   **Settings › Instance sign-in**.
+
+A fine-grained token can't do most of this. It reaches only its repositories and permissions, so
+after revoking it, check step 7 for those repositories, and step 6 if it had `administration`.
+
+If an agent's token leaked, revoke the token, and then the agent if you're unsure what was done with
+it ([Revoke, restore, retire](agents.md#revoke-restore-retire)).
+
 ## Protect a branch
 
 Under the repository's **Settings › Branches**, add a rule for a branch or a pattern (`release/*`).

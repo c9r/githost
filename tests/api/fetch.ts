@@ -3,16 +3,14 @@
 // - partial-clone filters (blob:none, blob:limit, tree:<depth>, object:type, combine) and
 //   --shallow-exclude (deepen-not), in protocol v0 and v2: the same objects, the same shallow
 //   boundary, and git's own refusals (sparse:oid, a deepen-not that names no ref);
-// - incremental fetches streamed by the Worker (apps/gateway/src/fetch/plan.ts): a push-then-fetch
+// - incremental fetches streamed from the stored packs (apps/repo/src/git/git-fetch.ts): a push-then-fetch
 //   loop never reaches the engine (every upload-pack answer says x-githost-path: stream), with a
 //   client that has commits of its own, and with transfer.fsckObjects on; fetches across a pack
 //   that isn't a cut go to the engine.
 //   node tests/api/fetch.ts --serve     (its own host on a free port)
-//   PORT=<port> ACCEPTANCE_TOKEN=<t> node tests/api/fetch.ts    (a host already running)
-import { execFile, spawn } from "node:child_process";
+import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
-  createWriteStream,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -21,20 +19,18 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { createInterface } from "node:readline";
-import { fileURLToPath } from "node:url";
-import type { ChildProcess } from "node:child_process";
-import type { Principal, ShResult } from "./types.ts";
+import type { ShResult } from "./types.ts";
 import { servePort } from "../port.ts";
+import { startSystem } from "./system.ts";
 
 const env = (k: string): string | undefined =>
   process.env[k] === "" ? undefined : process.env[k];
-const PORT = process.argv.includes("--serve")
-  ? await servePort()
-  : Number(env("PORT") ?? 8792);
+if (!process.argv.includes("--serve")) {
+  console.error("usage: [PORT=<port>] node tests/api/fetch.ts --serve");
+  process.exit(2);
+}
+const PORT = await servePort();
 const TOKEN = env("ACCEPTANCE_TOKEN") ?? "api-test-token";
-const BASE = `http://127.0.0.1:${PORT}`;
-const root = join(dirname(fileURLToPath(import.meta.url)), "../..");
 const tmp = mkdtempSync(
   join(env("GITHOST_TEST_TMP") ?? tmpdir(), "githost-fetch-"),
 );
@@ -95,50 +91,6 @@ async function git(cwd: string, ...args: string[]) {
   if (r.code !== 0) throw new Error(`git ${args.join(" ")}: ${r.stderr}`);
   return r.stdout.trim();
 }
-async function ok<T = unknown>(
-  method: string,
-  path: string,
-  body?: unknown,
-): Promise<T> {
-  const res = await fetch(BASE + path, {
-    method,
-    headers: {
-      authorization: `Bearer ${TOKEN}`,
-      ...(body !== undefined ? { "content-type": "application/json" } : {}),
-    },
-    body: body !== undefined ? JSON.stringify(body) : null,
-  });
-  const text = await res.text();
-  if (res.status >= 300)
-    throw new Error(`${method} ${path} → ${res.status} ${text}`);
-  return (text !== "" ? JSON.parse(text) : null) as T;
-}
-
-async function serve(): Promise<ChildProcess> {
-  const log = createWriteStream(join(tmp, "serve.log"));
-  const child = spawn("pnpm", ["acceptance:serve"], {
-    cwd: root,
-    env: { ...process.env, PORT: String(PORT), ACCEPTANCE_TOKEN: TOKEN },
-    stdio: ["ignore", "pipe", "pipe"],
-    detached: true,
-  });
-  child.stderr.pipe(log);
-  await new Promise<void>((resolve, reject) => {
-    const t = setTimeout(() => reject(new Error("no ready line")), 600_000);
-    createInterface({ input: child.stdout }).on("line", (l) => {
-      log.write(l + "\n");
-      if (l.includes("ready")) {
-        clearTimeout(t);
-        resolve();
-      }
-    });
-    child.on("exit", (c) =>
-      reject(new Error(`serve exited ${c}; see ${join(tmp, "serve.log")}`)),
-    );
-  });
-  return child;
-}
-
 /** Every object in a clone, `<oid> <type>`, sorted. */
 async function objects(dir: string): Promise<string[]> {
   const out = await git(
@@ -193,20 +145,11 @@ async function fixture(dir: string) {
 }
 
 async function main() {
-  const server = process.argv.includes("--serve") ? await serve() : null;
+  const system = await startSystem({ tmp, port: PORT, token: TOKEN });
   const R = `f${Date.now().toString(36)}`;
-  const alice = await ok<Principal>("POST", "/api/principals", {
-    name: `alice-${R}`,
-    kind: "agent",
-  });
-  const mkRepo = async (name: string) => {
-    await ok("POST", "/api/repos", {
-      name,
-      writers: [alice.name],
-      readers: [],
-    });
-    return `http://${alice.name}:${encodeURIComponent(alice.token)}@127.0.0.1:${PORT}/${name}.git`;
-  };
+  const alice = await system.person(`alice-${R}`);
+  const mkRepo = async (name: string) =>
+    system.remote(await system.repo(alice, name), alice);
   try {
     // ---- filters and deepen-not, against git's own server ----
     const src = join(tmp, "src");
@@ -606,14 +549,7 @@ async function main() {
       },
     );
   } finally {
-    if (server !== null) {
-      try {
-        process.kill(-server.pid!, "SIGTERM");
-      } catch {}
-      await new Promise<void>((r) =>
-        server.exitCode !== null ? r() : server.once("exit", () => r()),
-      );
-    }
+    await system.stop();
     if (failures === 0) rmSync(tmp, { recursive: true, force: true });
     else console.log(`kept ${tmp}`);
   }

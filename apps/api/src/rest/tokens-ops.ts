@@ -26,9 +26,7 @@ import {
   reposByIds,
 } from "@githost/directory/read";
 import { HttpError } from "@githost/lib/http-error";
-import { MAX_GRANT_REPOS } from "@githost/lib/claims";
-import * as ReadsClient from "@githost/repo/reads";
-import { serviceClaim } from "../claims/service-claims.ts";
+import { idsOf, parseLimits } from "./limits.ts";
 import { json } from "./rest-http.ts";
 import {
   READ_METER,
@@ -151,112 +149,21 @@ async function list(call: RestCall, holder: Holder): Promise<Response> {
   return response;
 }
 
-/** `repositories`: "all" when left out, else at most MAX_GRANT_REPOS `owner/name`s (422). */
-function repositoriesOf(v: unknown): readonly string[] | "all" {
-  if (v === undefined || v === "all") return "all";
-  if (
-    Array.isArray(v) &&
-    v.length <= MAX_GRANT_REPOS &&
-    v.every((x) => typeof x === "string" && /^[^/\s]+\/[^/\s]+$/.test(x))
-  )
-    return [...new Set(v.map(String))];
-  throw fail(
-    422,
-    `repositories must be "all" or a list of at most ${String(MAX_GRANT_REPOS)} "owner/name"`,
-  );
-}
-
-/** A list field auth checks itself (refs, paths): null when left out. */
-function listOf(v: unknown, key: string): readonly string[] | null {
-  if (v === undefined || v === null) return null;
-  if (Array.isArray(v) && v.every((x) => typeof x === "string"))
-    return v.map(String);
-  throw fail(422, `${key} must be a list of strings`);
-}
-
-/** `permissions`: an object of read or write (auth checks the names). */
-function permissionsOf(v: unknown): Record<string, "read" | "write"> {
-  if (typeof v !== "object" || v === null || Array.isArray(v))
-    throw fail(
-      422,
-      'permissions must be an object, e.g. {"contents": "write"}',
-    );
-  const out: Record<string, "read" | "write"> = {};
-  for (const k of Object.keys(v)) {
-    const level: unknown = Reflect.get(v, k);
-    if (level !== "read" && level !== "write")
-      throw fail(422, `permission ${k} must be read or write`);
-    out[k] = level;
-  }
-  return out;
-}
-
-/**
- * `expires_at`: an ISO 8601 time (or ms) in the future. Left out or null: never for an agent's
- * token, as main's (auth refuses never for a person's), and auth's default for a person's.
- */
-function expiresOf(v: unknown, now: number): number | undefined {
-  if (v === undefined || v === null) return undefined;
-  const at =
-    typeof v === "number"
-      ? v
-      : typeof v === "string"
-        ? Date.parse(v)
-        : Number.NaN;
-  if (!Number.isFinite(at) || at <= now)
-    throw fail(422, "expires_at must be an ISO 8601 time in the future");
-  return at;
-}
-
-/** The repositories' ids, as the caller reads them: one it can't see is one that isn't there. */
-async function idsOf(
-  call: RestCall,
-  r: Resolved,
-  names: readonly string[],
-): Promise<number[]> {
-  const claim = await serviceClaim(
-    call.env.SERVICE_KEYS,
-    {
-      callee: "repo",
-      purpose: "reads",
-      acting: { kind: "on", seal: r.caller.seal },
-      rid: r.caller.rid,
-    },
-    r.caller.now,
-  );
-  const found = await ReadsClient.readable(
-    { RepoService: call.env.RepoService, token: claim },
-    {
-      names: names.map((n) => {
-        const [owner = "", name = ""] = n.split("/");
-        return { owner, name };
-      }),
-    },
-  );
-  const byAsked = new Map(
-    found.found.map((f) => [f.asked.toLowerCase(), f.repo.repoId]),
-  );
-  const missing = names.filter((n) => !byAsked.has(n.toLowerCase()));
-  if (missing.length > 0)
-    throw fail(422, `No repository named ${missing.join(", ")}`);
-  return names.flatMap((n) => {
-    const id = byAsked.get(n.toLowerCase());
-    return id === undefined ? [] : [id];
-  });
-}
-
 async function create(call: RestCall, holder: Holder): Promise<Response> {
   const b = await bodyOf(call.request);
   const now = Date.now();
   const name = b["name"] ?? "";
   if (typeof name !== "string") throw fail(422, "name must be text");
-  const permissions = permissionsOf(b["permissions"]);
-  const names = repositoriesOf(b["repositories"]);
-  const refs = listOf(b["refs"], "refs");
-  const paths = listOf(b["paths"], "paths");
-  const expiresAt = expiresOf(b["expires_at"], now);
+  const {
+    permissions,
+    repositories: names,
+    refs,
+    paths,
+    expiresAt,
+  } = parseLimits(b, now);
   const r = await resolve(call, holder, true);
-  const repositories = names === "all" ? "all" : await idsOf(call, r, names);
+  const repositories =
+    names === "all" ? "all" : await idsOf(call, r.caller, names);
   const made = await CredentialClient.createToken(
     access(call, r),
     { accountId: r.accountId },
@@ -268,7 +175,8 @@ async function create(call: RestCall, holder: Holder): Promise<Response> {
       refs,
       paths,
       expires:
-        expiresAt !== undefined
+        // Null as left out: never for an agent's, and auth's default for a person's.
+        expiresAt !== undefined && expiresAt !== null
           ? { kind: "at", at: expiresAt }
           : r.agent
             ? { kind: "never" }

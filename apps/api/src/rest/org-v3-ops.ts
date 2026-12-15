@@ -403,15 +403,6 @@ async function getOrgAgents(
   return pageResponse(deps.origin, call.url, page);
 }
 
-/** A cap an owner sets: a positive whole number, or null for the default. */
-function capOf(v: unknown, name: string): number | null {
-  if (v === undefined || v === null) return null;
-  if (typeof v === "number" && Number.isSafeInteger(v) && v > 0) return v;
-  return unprocessable(
-    "rate_limit." + name + " must be a positive whole number",
-  );
-}
-
 /** @route PATCH /api/v3/orgs/:org/agents/:name */
 async function patchOrgAgent(
   call: RestCall,
@@ -420,35 +411,11 @@ async function patchOrgAgent(
 ): Promise<Response> {
   const deps = await depsOf(call, WRITE_METER);
   const body = await bodyOf(call.request);
-  if (!("rate_limit" in body))
-    return unprocessable("rate_limit is required: an object or null");
-  const raw = body["rate_limit"];
-  if (raw !== null && (typeof raw !== "object" || Array.isArray(raw)))
-    return unprocessable("rate_limit must be an object or null");
-  const limits: Record<string, unknown> = raw === null ? {} : { ...raw };
-  const unknown = Object.keys(limits).filter(
-    (k) => k !== "core" && k !== "graphql",
-  );
-  if (unknown.length > 0)
-    return unprocessable("rate_limit takes core and graphql only");
+  const caps = Agents.ownerCapsOf(body["rate_limit"]);
   const { person } = await orgAndPerson(deps, orgLogin, orgLogin + "/" + name);
   if (person === undefined || person.type !== "Bot") return notFound();
-  const view = await setRateCaps(
-    deps.auth,
-    { accountId: person.id },
-    {
-      caps:
-        raw === null
-          ? null
-          : {
-              core: capOf(limits["core"], "core"),
-              graphql: capOf(limits["graphql"], "graphql"),
-              writesPerMinute: null,
-              writesPerHour: null,
-            },
-    },
-  );
-  return json({ login: person.login, rate_limit: view.caps });
+  const view = await setRateCaps(deps.auth, { accountId: person.id }, { caps });
+  return json(Agents.ownerCapsShape(person.login, view.caps));
 }
 
 /** A wire invitation id: digits; anything else names no invitation (0). */

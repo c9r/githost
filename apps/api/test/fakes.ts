@@ -382,9 +382,10 @@ function resourceOf(body: unknown): RateState["resource"] {
 function rateState(
   refused: RateState["refused"],
   resource: RateState["resource"] = "core",
+  cost = 1,
 ): RateState {
   const reset = 1_700_003_600;
-  const used = refused === "primary" ? 5000 : 1;
+  const used = refused === "primary" ? 5000 : cost;
   const bucket = { limit: 5000, used, remaining: 5000 - used, reset };
   return {
     core: bucket,
@@ -414,7 +415,25 @@ async function fakeRateCharge(
       status: 401,
       body: { type: "bad_credentials", message: "Bad credentials" },
     };
-  return { status: 200, body: rateState(refused, resourceOf(s.body)) };
+  const cost = field(field(s.body, "meter"), "cost");
+  return {
+    status: 200,
+    body: rateState(
+      refused,
+      resourceOf(s.body),
+      typeof cost === "number" ? cost : 1,
+    ),
+  };
+}
+
+/** auth's Account `POST /rate/late`: S(api, rate) for this account, who and what it charges. */
+async function fakeRateLate(s: Sent): Promise<Answer> {
+  const opened = await claimsOr(s, "auth", { iss: ["api"], purpose: "rate" });
+  if (isAnswer(opened)) return opened;
+  const acting = opened.claims.kind === "service" ? opened.claims.acting : null;
+  if (acting?.kind !== "for" || "a" + String(acting.id) !== s.name)
+    return { status: 403, body: { type: "forbidden", message: "not for" } };
+  return { status: 204, body: undefined };
 }
 
 /** Acceptance agents auth's fake has made, by name, lowercased: a taken name is 409. */
@@ -3501,13 +3520,15 @@ function fakeWorld(options: FakeOptions = {}): FakeWorld {
               options.account?.(st) ??
               (st.path === "/session/reach"
                 ? fakeAccountReach(st, options.reach ?? REACH_DEFAULT)
-                : st.method === "POST" && st.path === "/rate/charge"
-                  ? fakeRateCharge(
-                      st,
-                      options.rateRefused ?? null,
-                      options.revoked ?? false,
-                    )
-                  : fullTokenRefused(st).then((no) => no ?? fakeAccount(st))),
+                : st.method === "POST" && st.path === "/rate/late"
+                  ? fakeRateLate(st)
+                  : st.method === "POST" && st.path === "/rate/charge"
+                    ? fakeRateCharge(
+                        st,
+                        options.rateRefused ?? null,
+                        options.revoked ?? false,
+                      )
+                    : fullTokenRefused(st).then((no) => no ?? fakeAccount(st))),
           ),
       },
       RunnerQueueDomain: {
