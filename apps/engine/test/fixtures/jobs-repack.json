@@ -1,0 +1,31 @@
+{
+  "route": "POST /jobs",
+  "request": {
+    "grant": "v2.fixture.job",
+    "scope": {
+      "read": [
+        "acme/9f2c"
+      ],
+      "keys": [
+        "acme/9f2c/1700000000000-a1.pack",
+        "acme/9f2c/1700000100000-b2.pack"
+      ],
+      "forget": []
+    },
+    "objects": 120,
+    "bytes": 48211,
+    "job_id": "j-01",
+    "job": {
+      "kind": "repack",
+      "merge": [
+        "acme/9f2c/1700000000000-a1.pack",
+        "acme/9f2c/1700000100000-b2.pack"
+      ],
+      "key": "acme/9f2c/1700000400000-e5.pack"
+    }
+  },
+  "response": {
+    "job_id": "j-01",
+    "forgotten": []
+  }
+}

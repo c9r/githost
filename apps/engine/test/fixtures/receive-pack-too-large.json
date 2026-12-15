@@ -1,0 +1,41 @@
+{
+  "route": "POST /receive-pack",
+  "request": {
+    "head": {
+      "grant": "v2.fixture.push",
+      "scope": {
+        "read": [
+          "acme/9f2c"
+        ],
+        "keys": [
+          "acme/9f2c/1700000000000-a1.pack",
+          "acme/9f2c/1700000100000-b2.pack"
+        ],
+        "forget": []
+      },
+      "objects": 2000000,
+      "bytes": 900000000,
+      "key": "acme/9f2c/1700000200000-c4.pack",
+      "commands": [
+        {
+          "ref": "refs/heads/main",
+          "old": "1111111111111111111111111111111111111111",
+          "new": "3333333333333333333333333333333333333333"
+        }
+      ],
+      "maxObjects": 2000000,
+      "head": {
+        "ref": "refs/heads/main",
+        "oid": "1111111111111111111111111111111111111111"
+      },
+      "hooks": null,
+      "pathGrant": null
+    },
+    "body": "the pack"
+  },
+  "response": {
+    "kind": "too-large",
+    "error": "the push needs a larger engine: push again",
+    "needsObjects": 2000400
+  }
+}

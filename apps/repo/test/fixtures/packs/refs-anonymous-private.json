@@ -1,0 +1,20 @@
+{
+  "call": "RepoService POST /git/refs",
+  "claim": "git's service claim for anonymous",
+  "request": {
+    "repo": {
+      "owner": "acme",
+      "name": "widgets"
+    },
+    "service": "upload-pack",
+    "protocol": 0,
+    "symrefs": true,
+    "peel": true,
+    "unborn": false
+  },
+  "response": {
+    "refused": "auth",
+    "message": "authentication required"
+  },
+  "git": "401 with WWW-Authenticate: Basic realm=\"githost\""
+}

@@ -1,0 +1,33 @@
+{
+  "call": "RepoService POST /git/receive",
+  "claim": "git's service claim for a principal whose write access ended after the advertisement",
+  "request": {
+    "head": {
+      "repo": {
+        "owner": "acme",
+        "name": "widgets"
+      },
+      "commands": [
+        {
+          "ref": "refs/heads/main",
+          "old": "1111111111111111111111111111111111111111",
+          "new": "2222222222222222222222222222222222222222"
+        }
+      ],
+      "options": {
+        "atomic": false,
+        "pushOptions": [],
+        "quiet": false,
+        "agent": null
+      }
+    },
+    "body": "the raw pack"
+  },
+  "response": [
+    {
+      "refused": "forbidden",
+      "message": "you can read this repository but not push to it"
+    }
+  ],
+  "git": "403"
+}

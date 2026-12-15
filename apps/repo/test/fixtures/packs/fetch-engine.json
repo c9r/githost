@@ -1,0 +1,45 @@
+{
+  "call": "RepoService POST /git/fetch",
+  "request": {
+    "head": {
+      "repo": {
+        "owner": "acme",
+        "name": "widgets"
+      },
+      "protocol": 0,
+      "wants": [
+        "2222222222222222222222222222222222222222"
+      ],
+      "haves": [],
+      "shallow": [],
+      "deepen": 1,
+      "deepenSince": null,
+      "deepenNot": [],
+      "filter": null,
+      "done": true,
+      "caps": [
+        "multi_ack_detailed",
+        "side-band-64k",
+        "ofs-delta",
+        "shallow"
+      ]
+    },
+    "body": "the client's upload-pack request"
+  },
+  "response": [
+    {
+      "engine": {
+        "bytes": 53,
+        "sideband": 2
+      }
+    },
+    "53 bytes: the engine's shallow and NAK lines, git-encoded",
+    {
+      "progress": "Counting objects: 3, done.\n"
+    },
+    {
+      "pack": true
+    },
+    "the raw pack"
+  ]
+}

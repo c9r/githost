@@ -1,0 +1,38 @@
+{
+  "call": "RepoService POST /git/receive",
+  "request": {
+    "head": {
+      "repo": {
+        "owner": "acme",
+        "name": "widgets"
+      },
+      "commands": [
+        {
+          "ref": "refs/heads/main",
+          "old": "2222222222222222222222222222222222222222",
+          "new": "1111111111111111111111111111111111111111"
+        }
+      ],
+      "options": {
+        "atomic": true,
+        "pushOptions": [],
+        "quiet": true,
+        "agent": null
+      }
+    },
+    "body": null
+  },
+  "response": [
+    {
+      "report": {
+        "unpack": "ok",
+        "refs": [
+          {
+            "ref": "refs/heads/main",
+            "error": "protected branch: force push"
+          }
+        ]
+      }
+    }
+  ]
+}
