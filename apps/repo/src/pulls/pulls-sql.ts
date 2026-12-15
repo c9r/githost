@@ -945,6 +945,8 @@ type ReviewInsert = {
   readonly teams: readonly number[];
   /** The reviewer's agent chain (can()'s), [] for a person. */
   readonly chain: readonly Repo.AccountId[];
+  /** The branches they were held to (can()'s `refs`); null when that isn't known. */
+  readonly refs: readonly (readonly string[])[] | null;
   /** Who delegated it, when it was given through a decision. */
   readonly delegatedBy: readonly Repo.AccountId[];
   readonly at: Repo.Millis;
@@ -1248,6 +1250,35 @@ function selectStaleApprovals(
       revision,
     )
     .toArray();
+}
+
+/** Whether githost itself ever dismissed review `reviewId` (a push or a new base; no actor). */
+function wasDismissedByGithost(sql: SqlStorage, reviewId: number): boolean {
+  return (
+    sql
+      .exec(
+        `SELECT version FROM ${VERSIONS_TABLE} WHERE thing_id = ? AND actor IS NULL LIMIT 1`,
+        "review/" + String(reviewId),
+      )
+      .toArray().length > 0
+  );
+}
+
+/** Whether pull `number` took another base at or after `since`. */
+function baseChangedSince(
+  sql: SqlStorage,
+  number: number,
+  since: Repo.Millis,
+): boolean {
+  return (
+    sql
+      .exec(
+        `SELECT version FROM ${VERSIONS_TABLE} WHERE thing_id = ? AND at >= ? LIMIT 1`,
+        "pull/" + String(number) + "/base",
+        since,
+      )
+      .toArray().length > 0
+  );
 }
 
 function updateReview(
@@ -2159,6 +2190,9 @@ export {
   countUnresolvedThreads,
   selectStanding,
   selectStaleApprovals,
+  wasDismissedByGithost,
+  baseChangedSince,
+  selectHeadAct,
   selectRevisionOf,
   updateReview,
   selectLastSpoke,

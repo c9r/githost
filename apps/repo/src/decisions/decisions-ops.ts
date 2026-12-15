@@ -4,7 +4,7 @@
 // decided (a review submitted as the decider, a requested reviewer swapped, auto-merge turned on
 // for the approved head) happens here, in the act's own transaction.
 //
-// pulls and issues call the hooks (askReview, withdraw, settleBy, headMoved) from their routes'
+// pulls and issues call the hooks (askReview, withdraw, settleBy, changed) from their routes'
 // transactions, so neither imports this module and nothing cycles.
 import * as ActsSql from "../acts/acts-sql.ts";
 import * as Acts from "../acts/acts.ts";
@@ -28,6 +28,7 @@ import * as MergeSql from "../merge/merge-sql.ts";
 import * as PullsOps from "../pulls/pulls-ops.ts";
 import * as PullsSql from "../pulls/pulls-sql.ts";
 import type * as Pulls from "../pulls/pulls.ts";
+import type * as Actions from "../repo/actions.ts";
 import type * as Repo from "../repo/repo.ts";
 import * as StoredSql from "../stored/stored-sql.ts";
 import * as Decisions from "./decisions.ts";
@@ -526,7 +527,12 @@ function decided(
     return;
   }
   if (d.kind !== "review") return;
-  const write = IssuesOps.atLeast(acting, "write");
+  // A change request is a verdict, so it takes the base's branch too; outside it, it's a comment.
+  const base = PullsSql.selectRow(sql, d.subject)?.baseRef;
+  const write =
+    IssuesOps.atLeast(acting, "write") &&
+    base !== undefined &&
+    PullsOps.mayJudge(acting, base);
   const event: Pulls.ReviewVerdict =
     d.state === "approved"
       ? res.counts
@@ -663,15 +669,19 @@ function settleBy(
   }
 }
 
-/** A new head on pull `number`: an approved merge decision opens again (it approved another head). */
-function headMoved(
+/**
+ * A new head or base on pull `number`: an approved merge decision opens again (it approved another
+ * change). `why` is kept with it.
+ */
+function changed(
   access: Repo.ContextAccess,
   number: number,
+  why: "the head moved" | "the base changed",
   now: number,
 ): void {
   const { sql } = access.context;
   for (const d of DecisionsSql.selectApprovedMerges(sql, number)) {
-    keep(access, null, d, "reopened: the head moved", now);
+    keep(access, null, d, "reopened: " + why, now);
     if (!DecisionsSql.reopen(sql, d.id, now)) continue;
     said(
       access,
@@ -962,16 +972,33 @@ function sweep(access: Repo.ContextAccess, now: number): number | null {
 const SWEEP_PAGE = 100;
 
 export type { Restorable };
-/** A merge decision's pull's base branch (approving it turns auto-merge on there); else null. */
-function mergeBaseOf(access: Repo.ContextAccess, id: number): string | null {
+/**
+ * What taking `act` on decision `id` asks of can(), as the thing it does would:
+ * - approving a merge turns auto-merge on: pulls:merge, on the pull's base;
+ * - approving or giving feedback on a review submits the review: a pull request's write, not an
+ *   issue's. Whether it's a verdict, and the base's branch, are judged as it's submitted (a reader's
+ *   approval is kept as a comment), so this asks no role a reader lacks;
+ * - anything else is the decision's own: issues:write.
+ */
+function permissionOf(
+  access: Repo.ContextAccess,
+  id: number,
+  act: Decisions.Act,
+): { readonly action: Actions.Action; readonly ref?: string } {
   const { sql } = access.context;
   const d = DecisionsSql.select(sql, id);
-  if (d === undefined || d.kind !== "merge") return null;
-  return PullsSql.selectRow(sql, d.subject)?.baseRef ?? null;
+  if (d?.kind === "merge" && act === "approve") {
+    const base = PullsSql.selectRow(sql, d.subject)?.baseRef;
+    if (base !== undefined)
+      return { action: "pulls:merge", ref: "refs/heads/" + base };
+  }
+  if (d?.kind === "review" && (act === "approve" || act === "feedback"))
+    return { action: "pulls:write" };
+  return { action: "issues:write" };
 }
 
 export {
-  mergeBaseOf,
+  permissionOf,
   deciderOf,
   read,
   list,
@@ -980,7 +1007,7 @@ export {
   askReview,
   withdraw,
   settleBy,
-  headMoved,
+  changed,
   autoMergeHolds,
   askRunApproval,
   approveRun,
