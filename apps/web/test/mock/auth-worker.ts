@@ -52,7 +52,7 @@ function verified(): Credential.Verified {
     ...f.answer,
     seal: "v2.seal",
     principal: { ...f.answer.principal, login: "ada" },
-    viewer: { siteAdmin: true },
+    viewer: { siteAdmin: true, signedIn: true },
   };
 }
 
@@ -70,7 +70,7 @@ function verifiedAgent(): Credential.Verified {
       type: "Bot",
       ownerId: 101,
     },
-    viewer: { siteAdmin: false },
+    viewer: { siteAdmin: false, signedIn: true },
   };
 }
 
@@ -136,6 +136,17 @@ function tokens(): {
             createdAt: at,
             // In its last two weeks: its row warns.
             expiresAt: Date.now() + 6 * 86_400_000,
+          },
+          // Manages the acceptance org's agents (a1), and never ends.
+          {
+            ...made.view,
+            accountId: 101,
+            tokenId: "t3",
+            name: "enroll",
+            agentsOrg: 1,
+            repositories: [7],
+            createdAt: at,
+            expiresAt: null,
           },
           {
             ...full,
