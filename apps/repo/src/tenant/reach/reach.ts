@@ -100,7 +100,7 @@ interface WhichBody {
 
 const MAX_WHICH = 100;
 
-/** The most teams one `/reach/teams/members` expands (more is 422, never truncated). */
+/** The most teams one `/reach/teams/expand` expands (more is 422, never truncated). */
 const MAX_MENTION_TEAMS = 16;
 /** The most members it answers per team; past it, `truncated`. */
 const MAX_TEAM_MENTION_MEMBERS = 100;

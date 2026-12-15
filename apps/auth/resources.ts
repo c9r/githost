@@ -98,6 +98,9 @@ export const resources: ResourcesOf = (mode) => ({
   vars: {
     ...VERIFY_VARS,
     PUBLIC_ORIGIN: LOCAL_ORIGIN,
+    // mcp's origin: connector tokens are for exactly `<MCP_ORIGIN>/mcp`, the resource mcp serves.
+    // In an instance it is mcp's host, set for auth and mcp alike (config/worker-config.ts).
+    MCP_ORIGIN: LOCAL_ORIGIN,
     AUTH_GITHUB_URL: "",
     AUTH_GITHUB_API_URL: "",
     AUTH_OIDC_ISSUER: "",

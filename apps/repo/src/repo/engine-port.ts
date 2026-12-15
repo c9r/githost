@@ -40,6 +40,12 @@ interface EnginePort {
   listPacks(repo: string, cursor: string | null): Promise<ListPage>;
   /** Delete `keys` (≤ 1,000, each under `repo`'s prefix): EngineService delete. One subrequest. */
   deletePacks(repo: string, keys: readonly string[]): Promise<number>;
+  /**
+   * Store a pack the Domain built itself (a server-side commit's) at `key`, under a push grant
+   * (codeGrant(context, forId, "push")), which writes only this repository's prefix: EngineService
+   * put, so R2 has one writer for packs. A key already stored is a 409 HttpError. One subrequest.
+   */
+  putPack(granted: Granted, key: string, pack: Uint8Array): Promise<void>;
 }
 
 /**

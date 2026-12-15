@@ -146,6 +146,14 @@ function updateRepo(
   return after;
 }
 
+/**
+ * A push moved a ref: pushed_at, which GitHub's `pushed` order reads. Not the version: a push isn't
+ * an edit, and mustn't fail an edit's If-Match.
+ */
+function setPushedAt(sql: SqlStorage, now: number): void {
+  sql.exec("UPDATE repo SET pushed_at = ? RETURNING pushed_at", now).toArray();
+}
+
 /** Change the owner and payer, bumping the generation to the transfer's. */
 function updateRepoOwner(
   sql: SqlStorage,
@@ -377,6 +385,7 @@ export {
   repoExists as exists,
   insertRepo as insert,
   updateRepo as update,
+  setPushedAt,
   updateRepoOwner as updateOwner,
   setRepoState as setState,
   insertRepoDeletion as insertDeletion,
