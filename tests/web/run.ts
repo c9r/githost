@@ -3794,7 +3794,7 @@ try {
       // Another owner's agent is invited and its owner answers: hale administers handback, and
       // grants porter himself.
       await grant("handback", hale, "admin");
-      await grant("handback", porter, "pull", hale);
+      await grant("handback", porter, "push", hale);
       const issue = await api<{ number: number }>("POST", `${A}/issues`, {
         body: { title: "Port the docs" },
       });
@@ -5677,7 +5677,7 @@ try {
       const now = await b.get(given.location ?? byWho);
       expect(
         given.status === 303 &&
-          (given.location ?? "").includes("lanes=assignee") &&
+          (given.location ?? "").includes("group=assignee") &&
           now.html.includes("Reassigned to ada:") &&
           lane(now.html, "ada") >= 0 &&
           inLane(now.html, "ada", "Write the launch copy"),
@@ -6002,11 +6002,18 @@ try {
       await git(cw, "commit", "-qm", "File the epic");
       await git(cw, "push", "-q", cremote, "main");
       for (let i = 0; i < 80; i++) {
-        const s = await api<{ pending: boolean; status: unknown }>(
-          "GET",
-          "/api/repos/acceptance/cvt/record?project=launch",
-        ).catch(() => null);
-        if (s !== null && !s.pending && s.status !== null) break;
+        // The page converts against the record's tip (a mismatch is someone's change: 409), so
+        // wait until the record has read the push.
+        const s = await api<{
+          pending: boolean;
+          activity: { subject: string }[];
+        }>("GET", "/api/repos/acceptance/cvt/record").catch(() => null);
+        if (
+          s !== null &&
+          !s.pending &&
+          s.activity.some((a) => a.subject === "File the epic")
+        )
+          break;
         await new Promise((ok) => setTimeout(ok, 250));
       }
       const page = "/acceptance/cvt/issues/launch/issues/epic.md";
@@ -8315,7 +8322,11 @@ try {
         await git(w, "commit", "-q", "--allow-empty", "-m", `long ${i}`);
       await git(w, "push", "-q", remote, "long");
       await until(
-        () => api<unknown[]>("GET", "/api/v3/user/repos?per_page=100&page=2"),
+        () =>
+          api<unknown[]>(
+            "GET",
+            "/api/v3/orgs/acceptance/repos?per_page=100&page=2",
+          ),
         (rs) => rs.length > 0,
         "repo index",
       );
