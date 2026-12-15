@@ -26,6 +26,7 @@ import {
   PUSH_SERVICE_MESSAGE,
 } from "../src/inbox/inbox.ts";
 import type { IssuerName, Principal } from "@githost/lib/claims";
+import * as Inbound from "@githost/lib/inbound";
 import {
   ACCOUNTS,
   REPOS,
@@ -1591,7 +1592,69 @@ describe("who's asking", () => {
     await deliver(name, delivery(2, { event: "s1" }));
     await settle(name);
     const w = fake.wakes.find((m) => m.kind === "wake");
-    expect(w?.kind === "wake" ? w.writers : null).toEqual([A.member]);
+    expect(w).toMatchObject({
+      writers: [A.member],
+      repo: { repoId: REPOS.personRepo, tenantId: A.person },
+    });
+    expect(Inbound.isWakeQueueMessage(w)).toBe(true);
+  });
+
+  it("names the newest writer's repository, only its writers, and never the agent", async () => {
+    const name = await fresh("agent");
+    await chainOf(name, { owner: A.person, chain: [], version: 1 });
+    const other = REPOS.personRepo + 1;
+    fake.roles.set(String(REPOS.personRepo) + ":" + String(A.member), "write");
+    fake.roles.set(String(other) + ":" + String(A.stranger), "maintain");
+    fake.roles.set(String(other) + ":" + String(A.agent), "write");
+    const first = await openChannel(name);
+    await until(() => first.frames.length >= 1);
+    first.ws.close(1000, "bye");
+    await until(async () => (await openSockets(name)) === 0);
+    const user = (accountId: number): Inbox.ActorRef => ({
+      accountId,
+      kind: "User",
+      ownerId: null,
+    });
+    await deliver(name, delivery(1, { event: "m1", actor: user(A.member) }));
+    await deliver(
+      name,
+      delivery(2, {
+        event: "s2",
+        repo: { ...personRepo, repoId: other },
+        actor: user(A.stranger),
+      }),
+    );
+    await deliver(
+      name,
+      delivery(3, {
+        event: "a3",
+        repo: { ...personRepo, repoId: other },
+        actor: { accountId: A.agent, kind: "Bot", ownerId: A.person },
+      }),
+    );
+    await settle(name);
+    const w = fake.wakes.find((m) => m.kind === "wake");
+    expect(w).toMatchObject({
+      writers: [A.stranger],
+      repo: { repoId: other, tenantId: A.person },
+    });
+    expect(Inbound.isWakeQueueMessage(w)).toBe(true);
+  });
+
+  it("names no writers and no repository when only readers wait", async () => {
+    const name = await fresh("agent");
+    await chainOf(name, { owner: A.person, chain: [], version: 1 });
+    const first = await openChannel(name);
+    await until(() => first.frames.length >= 1);
+    first.ws.close(1000, "bye");
+    await until(async () => (await openSockets(name)) === 0);
+    await deliver(name, delivery(1, { event: "r1" }));
+    await settle(name);
+    const w = fake.wakes.find((m) => m.kind === "wake");
+    expect(w?.kind).toBe("wake");
+    expect(w !== undefined && "writers" in w).toBe(false);
+    expect(w !== undefined && "repo" in w).toBe(false);
+    expect(Inbound.isWakeQueueMessage(w)).toBe(true);
   });
 });
 

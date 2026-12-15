@@ -5,6 +5,7 @@
 // repository ids instead of logins. A front shows names by resolving the ids in one directory read.
 
 import type { DomainStub } from "@githost/lib/domain-fetch";
+import type * as Inbound from "@githost/lib/inbound";
 import type { Role } from "../repo/actions.ts";
 
 /** The address of an Inbox: its principal's account id (a person or an agent). */
@@ -442,19 +443,8 @@ interface StatsHour {
   readonly taken: number;
 }
 
-/** The wake queue's messages (auth consumes them; apps/auth's isWakeQueueMessage until lib holds it). */
-type WakeMessage =
-  | {
-      readonly kind: "wake";
-      readonly agentId: number;
-      /** ≤ 100 ids. */
-      readonly authors: readonly number[];
-      /** The authors who can write where they asked (≤ 20 ids): who's asking, for the consumer. */
-      readonly writers: readonly number[];
-      readonly reasons: readonly string[];
-      readonly at: number;
-    }
-  | { readonly kind: "took"; readonly agentId: number; readonly at: number };
+/** The wake queue's messages: lib's contract, which auth's consumer accepts (Inbound). */
+type WakeMessage = Inbound.WakeQueueMessage;
 
 /** What a client needs to call an Inbox (backend-client): the namespace, and the caller's seal for this call. */
 interface InboxDomainAccess {

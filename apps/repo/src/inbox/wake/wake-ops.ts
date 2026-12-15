@@ -16,7 +16,13 @@
 import type * as Queue from "@githost/lib/queue";
 import { isStrs } from "../../tenant/tenant-parse.ts";
 import type * as Ctx from "../inbox-context.ts";
-import { actorOf, isIdList, parseText, stored } from "../inbox-json.ts";
+import {
+  actorOf,
+  isIdList,
+  parseText,
+  repoRefOf,
+  stored,
+} from "../inbox-json.ts";
 import { SUCCESSOR, armMark, takeMark } from "../inbox-marks.ts";
 import type * as Inbox from "../inbox.ts";
 import * as SlotsSql from "../slots/slots-sql.ts";
@@ -69,30 +75,65 @@ function armJudge(context: Ctx.Context, at: number): void {
   );
 }
 
-/** What waits unacked: who caused it (actors and changers, ≤ WAKE_AUTHORS) and its reasons. */
+const WRITE_ROLES: ReadonlySet<string> = new Set([
+  "write",
+  "maintain",
+  "admin",
+]);
+
+/**
+ * What waits unacked: who caused it (actors and changers, ≤ WAKE_AUTHORS), its reasons, and who's
+ * asking (the gateway's events/wake.ts `asked`): the repository of the newest waiting line whose
+ * actor can write there (its role as the settle turn read it), with the actors of its lines who can,
+ * never the agent (≤ WAKE_WRITERS). One repository only, so the consumer's check is one call.
+ */
 function waiting(context: Ctx.Context): {
   readonly authors: number[];
-  readonly writers: number[];
   readonly reasons: string[];
+  readonly asked:
+    | { readonly repo: Inbox.RepoRef; readonly writers: number[] }
+    | undefined;
 } {
   const rows = SlotsSql.waiting(context.sql, CAUSE_ROWS);
+  const self = context.entity.accountId;
   const authors = new Set<number>();
-  const writers = new Set<number>();
+  const asking: { readonly repo: Inbox.RepoRef; readonly writer: number }[] =
+    [];
   for (const r of rows) {
     const actor = stored(r.actor, actorOf);
     if (actor !== undefined) authors.add(actor.accountId);
+    const repo = stored(r.repo, repoRefOf);
     if (
       actor !== undefined &&
-      (r.role === "write" || r.role === "maintain" || r.role === "admin")
+      actor.accountId !== self &&
+      repo !== undefined &&
+      r.role !== null &&
+      WRITE_ROLES.has(r.role)
     )
-      writers.add(actor.accountId);
+      asking.push({ repo, writer: actor.accountId });
     const by = parseText(r.by);
     if (isIdList(by)) for (const id of by) authors.add(id);
   }
+  // Rows come oldest first: the newest line a writer asked in names the repository.
+  const repo = asking.at(-1)?.repo;
+  const writers =
+    repo === undefined
+      ? []
+      : [
+          ...new Set(
+            asking
+              .filter((a) => a.repo.repoId === repo.repoId)
+              .map((a) => a.writer)
+              .toReversed(),
+          ),
+        ];
   return {
     authors: [...authors].slice(0, WAKE_AUTHORS),
-    writers: [...writers].slice(0, WAKE_WRITERS),
     reasons: [...new Set(rows.map((r) => r.reason))].toSorted(),
+    asked:
+      repo === undefined
+        ? undefined
+        : { repo, writers: writers.slice(0, WAKE_WRITERS) },
   };
 }
 
@@ -158,8 +199,16 @@ function check(context: Ctx.Context, listening: boolean, at: number): Judgment {
       kind: "wake",
       agentId,
       authors: w.authors,
-      writers: w.writers,
       reasons: w.reasons,
+      ...(w.asked === undefined
+        ? {}
+        : {
+            writers: w.asked.writers,
+            repo: {
+              repoId: w.asked.repo.repoId,
+              tenantId: w.asked.repo.tenantId,
+            },
+          }),
       at,
     },
     before: row,

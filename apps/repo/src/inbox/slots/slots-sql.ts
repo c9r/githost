@@ -384,6 +384,8 @@ function nextLeaseEnd(sql: SqlStorage, t: number): number | null {
 }
 
 type WaitingRow = {
+  /** The line's repository as the thread names it (RepoRef JSON); null for one with none. */
+  readonly repo: string | null;
   readonly actor: string | null;
   /** The actor's role on the repository, as the turn that rang the line read it. */
   readonly role: string | null;
@@ -395,7 +397,7 @@ type WaitingRow = {
 function waitingSlots(sql: SqlStorage, limit: number): WaitingRow[] {
   return sql
     .exec<WaitingRow>(
-      "SELECT th.actor, th.role, s.by, th.reason FROM slots s JOIN threads th ON th.key = s.key " +
+      "SELECT th.repo, th.actor, th.role, s.by, th.reason FROM slots s JOIN threads th ON th.key = s.key " +
         "WHERE s.fired IS NOT NULL AND (s.delivered IS NULL OR s.delivered != s.fired) " +
         "AND th.unread = 1 AND th.done = 0 ORDER BY th.updated_at LIMIT ?",
       limit,
