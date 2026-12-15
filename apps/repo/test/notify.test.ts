@@ -149,6 +149,7 @@ describe("notify at ingest: the rule", () => {
     assignees: [OTHER],
     mentions: [],
     teamMentions: [],
+    told: [],
     named: AGENT,
   };
 

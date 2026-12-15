@@ -1776,6 +1776,26 @@ function readIssuePage(
   };
 }
 
+/** GET /issues/:n/lists: the label and open-milestone pickers whose names hold `q`, and the picks. */
+function readLists(
+  access: Repo.ContextAccess,
+  number: number,
+  q: string,
+  limit: number,
+): Issues.Lists {
+  const { sql, entity } = access.context;
+  const issue = mustIssue(access, number);
+  return {
+    labels: IssuesSql.selectLabelPicker(sql, entity.repoId, q, limit),
+    milestones: IssuesSql.selectMilestonePicker(sql, entity.repoId, q, limit),
+    picked: {
+      labels: issue.labels.map((l) => l.name),
+      milestone: issue.milestone?.number ?? null,
+      assignees: issue.assignees,
+    },
+  };
+}
+
 export type {
   SweepStep,
   IssueOpen as Open,
@@ -1810,6 +1830,7 @@ export {
   sweep,
   viewerOf,
   readIssuePage,
+  readLists,
   mayReadHistory,
   mustIssue,
   notFound,

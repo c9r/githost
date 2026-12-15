@@ -3,7 +3,8 @@
 //   coalesced per pull by its mark. At most 3 subrequests: the engine, the directory's one batch,
 //   and the Tenant's team lookup.
 // - merge/base: a base branch moved; pages its open pulls into merge/compute.
-// - merge/auto: a pull with auto-merge may be ready; merges it through MergePath as its enabler.
+// - merge/auto: a pull with auto-merge may be ready; merges it through MergePath as its enabler, or,
+//   on a base with a merge queue, enters it in the queue as its enabler.
 // - merge/sweep: auto-merge's kept versions past the restore window, a bounded page a step.
 //
 // The engine fails two ways (engine-port.ts): a refusal is an answer, recorded and shown; a
@@ -13,11 +14,16 @@ import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
 import type * as Repo from "../repo/repo.ts";
 import { HttpError } from "@githost/lib/http-error";
+import * as DecisionsOps from "../decisions/decisions-ops.ts";
+import * as MergeArranged from "../merge-queue/merge-arranged.ts";
+import * as MergeQueueOps from "../merge-queue/merge-queue-ops.ts";
+import * as MergeQueuePath from "../merge-queue/merge-queue-path.ts";
 import * as PullsSql from "../pulls/pulls-sql.ts";
 import { actingOf } from "../repo/acting.ts";
 import { BRANCH_LOCKED, canStill } from "../repo/can.ts";
 import { computeNow } from "./merge-compute.ts";
 import * as MergeOps from "./merge-ops.ts";
+import * as MergeSql from "./merge-sql.ts";
 import * as MergePath from "./merge-path.ts";
 
 /** Retry a failed sweep after an hour: nothing is lost meanwhile, versions only wait longer. */
@@ -54,11 +60,39 @@ type MergeMessage =
  * merge/compute. May be dropped: its mark is cleared as it starts, so the next cause (a push, a
  * base move) queues another, and a throw (the engine unreachable) leaves the facts unknown.
  */
-function receiveMergeCompute(
+async function receiveMergeCompute(
   access: Repo.ContextAccess,
   message: MergeComputeMessage,
 ): Promise<void> {
-  return computeNow(access, message.number);
+  await computeNow(access, message.number);
+  // A queue landing that waited on this (code owners for the base's new tip) goes again.
+  MergeQueueOps.computed(access, message.number, Date.now());
+}
+
+/** The enabler as can() judges them now; a refusal turns auto-merge off and answers null. */
+async function enablerOf(
+  access: Repo.ContextAccess,
+  number: number,
+  baseRef: string,
+  now: number,
+): Promise<Awaited<ReturnType<typeof canStill>> | null> {
+  try {
+    return await canStill(
+      MergeSql.selectAutoMergeAct(access.context.sql, number),
+    );
+  } catch (error) {
+    if (!(error instanceof HttpError) || error.status >= 500) throw error;
+    MergeOps.autoMergeRefused(
+      access,
+      number,
+      {
+        refused: "paths",
+        reason: "the enabler may no longer merge: " + error.message,
+      },
+      now,
+    );
+    return null;
+  }
 }
 
 /**
@@ -73,9 +107,15 @@ async function receiveMergeAuto(
   access: Repo.ContextAccess,
   message: MergeAutoMessage,
 ): Promise<void> {
-  const due = MergeOps.attemptDue(access, message.number);
-  if (due === null) return;
-  const { auto } = due;
+  // Turned on by approving a merge decision: only while that decision holds for this head.
+  if (!DecisionsOps.autoMergeHolds(access, message.number)) {
+    // Cleared, so a re-approval or a re-enable queues the next attempt.
+    MergeSql.clearAttempt(access.context.sql, message.number);
+    console.info(
+      `merge/auto: pull ${String(message.number)} waits: the merge decision behind its auto-merge no longer holds`,
+    );
+    return;
+  }
   const now = Date.now();
   const pull = PullsSql.selectRow(access.context.sql, message.number);
   if (pull === undefined) return;
@@ -86,8 +126,29 @@ async function receiveMergeAuto(
     const queued = MergeOps.attemptQueued(access, message.number);
     if (queued === null) return;
     const enabler = await enablerOf(access, message.number, pull.baseRef, now);
+    if (enabler === null) return;
+    try {
+      MergeQueueOps.enqueue(
+        access,
+        MergeQueuePath.domainPath,
+        { acting: actingOf(access, enabler), bypass: false },
+        message.number,
+        { expectedHead: pull.headOid },
+        Date.now(),
+      );
+    } catch (error) {
+      if (!(error instanceof HttpError)) throw error;
+      console.info(
+        `merge/auto: pull ${String(message.number)} can't enter the queue yet: ${error.message}`,
+      );
+    }
     return;
   }
+  const due = MergeOps.attemptDue(access, message.number);
+  if (due === null) return;
+  const { auto } = due;
+  const answer = await enablerOf(access, message.number, pull.baseRef, now);
+  if (answer === null) return;
   const out = await MergePath.merge(
     access,
     {

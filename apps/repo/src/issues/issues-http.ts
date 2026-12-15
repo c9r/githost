@@ -19,7 +19,9 @@ import { can } from "../repo/can.ts";
 import type * as Repo from "../repo/repo.ts";
 import { matchRoute, requireAccepted } from "../route-guard.ts";
 import type * as Issues from "./issues.ts";
-import * as MergeOps from "../merge/merge-ops.ts";
+import * as DecisionsOps from "../decisions/decisions-ops.ts";
+import * as MergeQueueOps from "../merge-queue/merge-queue-ops.ts";
+import * as Path from "../merge-queue/merge-queue-path.ts";
 import * as NotifyTeams from "../notify/notify-teams.ts";
 import * as IssuesOps from "./issues-ops.ts";
 import * as Parse from "./issues-parse.ts";
@@ -173,6 +175,17 @@ async function routeIssues(
         }),
       );
     }
+    case "GET /issues/:number(\\d+)/lists": {
+      await can(access, issueAction("issues:read", "pulls:read"));
+      return json(
+        IssuesOps.readLists(
+          access,
+          number(),
+          url.searchParams.get("q") ?? "",
+          Parse.queryLimit(url, DEFAULT_LIMIT),
+        ),
+      );
+    }
     case "PATCH /issues/:number(\\d+)": {
       const { patch, mentions } = Parse.parseIssuePatch(
         await readBody(request),
@@ -193,10 +206,18 @@ async function routeIssues(
         const base = e.isPull
           ? PullsSql.selectRow(access.context.sql, e.number)?.baseRef
           : undefined;
-        if (base !== undefined && patch.state === "closed")
-          MergeOps.closed(access, e.number, now);
-        else if (base !== undefined && patch.state === "open")
-          MergeOps.opened(access, e.number, base, now);
+        if (base !== undefined)
+          MergeQueueOps.pullEdited(
+            access,
+            Path.domainPath,
+            e.number,
+            { state: patch.state, baseChanged: false },
+            base,
+            now,
+          );
+        // Closed: its open decisions are withdrawn (decisions-ops).
+        if (patch.state === "closed")
+          DecisionsOps.withdraw(access, acting, e.number, null, now);
         return e;
       });
       return json(edited);
@@ -434,6 +455,16 @@ async function routeIssues(
     }
     case "GET /milestones": {
       await can(access, "issues:read");
+      const q = url.searchParams.get("q");
+      if (q !== null)
+        return json(
+          IssuesSql.selectMilestonePicker(
+            sql,
+            repoId,
+            q,
+            Parse.queryLimit(url, DEFAULT_LIMIT),
+          ),
+        );
       return json(
         IssuesSql.selectMilestones(
           sql,

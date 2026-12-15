@@ -129,6 +129,22 @@ function requireSelf(access: Account.ContextAccess): Principal {
   return principal;
 }
 
+/**
+ * Not a session's principal (an agent's runner-held `a` token, which ends with its session): what
+ * outlasts a session (a token made, rotated or revoked; the account's own profile) is never done
+ * by one, or a session could mint a credential that outlives it. 403 otherwise.
+ */
+function requireNotSession(access: Account.ContextAccess): void {
+  const principal = principalOf(access);
+  if (principal !== undefined && principal.session !== null)
+    throw new HttpError({
+      status: 403,
+      type: "forbidden",
+      message:
+        "A session's token makes no lasting change to the account or its tokens",
+    });
+}
+
 /** Self, its person owner, or a site administrator: 403 otherwise. */
 async function requireSelfOwnerOrAdmin(
   access: Account.ContextAccess,
@@ -416,6 +432,7 @@ async function putSiteAdmin(
 }
 
 export {
+  requireNotSession,
   constructExternal,
   endAccount,
   isPersonOwner,
