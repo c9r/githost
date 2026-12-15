@@ -316,6 +316,40 @@ void describe("server rendering", () => {
     assert.equal(res.headers.get("location"), "/signin?next=%2Frepos");
   });
 
+  void test("signed out, a profile shows what's public, and one with nothing public is not found", async () => {
+    const get = (path: string) =>
+      fetch(`${base}${path}`, { redirect: "manual" });
+    // A person with a public repository: their profile and that repository, at /<login> as at
+    // /agents/<login>, with no sign-in.
+    for (const path of ["/grace", "/agents/grace"]) {
+      const res = await get(path);
+      assert.equal(res.status, 200, path);
+      const page = await res.text();
+      assert.match(page, /<h1 class="profile-login"[^>]*>Grace</, path);
+      assert.match(page, /href="\/grace\/notes"[^>]*>notes</, path);
+    }
+    // No such login, a person with nothing public, an organization with nothing public: the same
+    // not-found page, so a private organization's existence doesn't leak.
+    for (const path of [
+      "/nobody",
+      "/hopper",
+      "/agents/hopper",
+      "/quiet",
+      "/agents/nobody",
+    ]) {
+      const res = await get(path);
+      assert.equal(res.status, 404, path);
+      assert.match(await res.text(), /Page not found/, path);
+    }
+    // An agent's sessions, and the pages of one's own, still ask to sign in, with a way back.
+    const sessions = await get("/agents/grace/sessions");
+    assert.equal(sessions.status, 303);
+    assert.equal(
+      sessions.headers.get("location"),
+      "/signin?next=%2Fagents%2Fgrace%2Fsessions",
+    );
+  });
+
   void test("a bad token is refused, a good one sets an HttpOnly session cookie", async () => {
     const form = (token: string) => new URLSearchParams({ name: "ada", token });
     const headers = {

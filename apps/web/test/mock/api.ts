@@ -436,6 +436,49 @@ const handler = {
     const cookie = /githost_session=([^;]+)/.exec(
       req.headers.get("cookie") ?? "",
     )?.[1];
+    // The reads the gateway answers anyone ("any"), as a stranger gets them: grace's public profile
+    // and her one public repository; hopper, a person with nothing public; quiet, an organization
+    // with no public repository; any other login doesn't exist.
+    if (req.method === "GET" && auth === "" && cookie === undefined) {
+      const at = /^\/v3\/(users|orgs)\/([^/]+)(\/repos)?$/.exec(p);
+      if (at !== null) {
+        const [, kind, login, list] = at;
+        const people: Record<string, { name: string; repos: string[] }> = {
+          grace: { name: "Grace", repos: ["notes"] },
+          hopper: { name: "Hopper", repos: [] },
+        };
+        const person = kind === "users" ? people[login!] : undefined;
+        if (person !== undefined && list === undefined)
+          return json({
+            login,
+            id: 30,
+            type: "User",
+            name: person.name,
+            created_at: "2026-11-02T09:00:00Z",
+          });
+        if (person !== undefined)
+          return json(
+            person.repos.map((r, i) => ({
+              id: 40 + i,
+              name: r,
+              full_name: `${login}/${r}`,
+              private: false,
+              description: null,
+              pushed_at: "2026-12-01T09:00:00Z",
+            })),
+          );
+        if (login === "quiet" && list === undefined)
+          return json({
+            login,
+            id: 31,
+            type: "Organization",
+            name: null,
+            created_at: "2026-11-02T09:00:00Z",
+          });
+        if (login === "quiet") return json([]);
+        return json({ message: "Not Found" }, 404);
+      }
+    }
     if (auth !== "Bearer s-ada" && cookie !== "s-ada")
       return json({ error: "unauthorized" }, 401);
     if (p === "/session" && req.method === "DELETE")
