@@ -439,6 +439,17 @@ function isToken(value: string): value is FixtureToken {
   return TOKENS.some((t) => t === value);
 }
 
+/** A credential's hash as auth keeps it (Credential.hash): SHA-256, hex. */
+async function sha256Hex(text: string): Promise<string> {
+  const digest = await crypto.subtle.digest(
+    "SHA-256",
+    new TextEncoder().encode(text),
+  );
+  return Array.from(new Uint8Array(digest), (b) =>
+    b.toString(16).padStart(2, "0"),
+  ).join("");
+}
+
 function isAccount(value: string): value is FixtureAccount {
   return Object.hasOwn(ACCOUNTS, value);
 }
@@ -447,17 +458,20 @@ function isAccount(value: string): value is FixtureAccount {
  * The credential a fixture's body carries (fixture.ts `credential`): whose, and which kind; null
  * when its body carries none.
  */
-function bodyCredential(
-  f: AnyFixture,
-): { readonly as: FixtureAccount; readonly token: FixtureToken } | null {
+function bodyCredential(f: AnyFixture): {
+  readonly as: FixtureAccount;
+  readonly token: FixtureToken;
+  readonly hashed: boolean;
+} | null {
   const body: unknown = f.body;
   if (typeof body !== "object" || body === null) return null;
   const text: unknown = Reflect.get(body, "credential");
   if (typeof text !== "string") return null;
-  const [, as, token] = /^fixture-credential:([^:]+):(.+)$/.exec(text) ?? [];
+  const [, hashed, as, token] =
+    /^fixture-credential(-hash)?:([^:]+):(.+)$/.exec(text) ?? [];
   if (as === undefined || token === undefined) return null;
   if (!isAccount(as) || !isToken(token)) throw new Error(f.name + ": " + text);
-  return { as, token };
+  return { as, token, hashed: hashed !== undefined };
 }
 
 async function makeWorld(f: AnyFixture): Promise<void> {
@@ -528,7 +542,10 @@ async function send(
       ? f.body
       : {
           ...(typeof f.body === "object" ? f.body : {}),
-          credential: await rawToken(carried.as, carried.token, null),
+          credential: await (async () => {
+            const raw = await rawToken(carried.as, carried.token, null);
+            return carried.hashed ? await sha256Hex(raw) : raw;
+          })(),
         };
   const init = {
     method: f.method,

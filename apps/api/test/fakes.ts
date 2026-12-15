@@ -345,11 +345,20 @@ function rateState(refused: RateState["refused"]): RateState {
 async function fakeRateCharge(
   s: Sent,
   refused: RateState["refused"],
+  revoked = false,
 ): Promise<Answer> {
   const opened = await claimsOr(s, "auth", { iss: ["api"], purpose: "rate" });
   if (isAnswer(opened)) return opened;
   if (field(field(s.body, "meter"), "resource") === undefined)
     return { status: 400, body: { message: "no meter" } };
+  const credential = field(s.body, "credential");
+  if (typeof credential !== "string" || !/^[0-9a-f]{64}$/.test(credential))
+    return { status: 422, body: { message: "credential" } };
+  if (revoked)
+    return {
+      status: 401,
+      body: { type: "bad_credentials", message: "Bad credentials" },
+    };
   return { status: 200, body: rateState(refused) };
 }
 
@@ -1461,6 +1470,8 @@ interface FakeOptions {
   readonly hidden?: boolean | undefined;
   /** How many grant calls the Tenant fails (503) before it answers. */
   readonly grantFailures?: number | undefined;
+  /** Whether the credential was revoked since its seal was cached: POST /rate/charge answers 401. */
+  readonly revoked?: boolean | undefined;
   /** What an Account's POST /rate/charge says: refused, by which limit, or not (null, the default). */
   readonly rateRefused?: RateState["refused"] | undefined;
   /** What mona/scout's Account and the repository's Tenant say for the reach read. */
@@ -1548,7 +1559,11 @@ function fakeWorld(options: FakeOptions = {}): FakeWorld {
             st.path === "/session/reach"
               ? fakeAccountReach(st, options.reach ?? REACH_DEFAULT)
               : st.method === "POST" && st.path === "/rate/charge"
-                ? fakeRateCharge(st, options.rateRefused ?? null)
+                ? fakeRateCharge(
+                    st,
+                    options.rateRefused ?? null,
+                    options.revoked ?? false,
+                  )
                 : fakeAccount(st),
           ),
       },

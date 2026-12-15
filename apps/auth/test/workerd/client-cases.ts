@@ -274,6 +274,14 @@ const RATELIMIT_CASES: Readonly<Record<keyof typeof RatelimitF, Case>> = {
         sent,
       ),
   },
+  aChargeOnARevokedCredentialIsRefused: {
+    f: RatelimitF.aChargeOnARevokedCredentialIsRefused,
+    call: (sent) =>
+      CALLS["POST /rate/charge"](
+        RatelimitF.aChargeOnARevokedCredentialIsRefused,
+        sent,
+      ),
+  },
   aChargeOnAnotherAccountSSealIsRefused: {
     f: RatelimitF.aChargeOnAnotherAccountSSealIsRefused,
     call: (sent) =>

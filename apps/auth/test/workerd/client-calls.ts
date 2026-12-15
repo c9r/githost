@@ -184,12 +184,15 @@ const CALLS = {
     return ConnectorClient.revokeConnectorGrant(access, ref, arg(f, 0));
   },
   "POST /rate/charge": (
-    f: Fixture<{ readonly meter: Rate.Meter }, unknown>,
+    f: Fixture<
+      { readonly meter: Rate.Meter; readonly credential: string },
+      unknown
+    >,
     sent: Sent[],
   ) => {
     const access = account(f, sent);
     const ref = refOf(f);
-    return RateClient.chargeRate(access, ref, f.body.meter);
+    return RateClient.chargeRate(access, ref, f.body.meter, f.body.credential);
   },
   "POST /rate/late": (f: Fixture<Rate.LateCharge, unknown>, sent: Sent[]) => {
     const access = account(f, sent);
