@@ -265,11 +265,23 @@ describe("who's asked for credentials", () => {
     expect(unverifiedKind("v2.!!!.x")).toBeNull();
   });
 
-  it("a signed-out push is challenged before repo is asked", async () => {
-    const { deps, asked } = world({});
-    const res = await serveGit(new Request(URL_PUSH_REFS), deps, "r");
-    expect(res.status).toBe(401);
-    expect(asked.refs).toEqual([]);
+  it("a signed-out push is challenged before repo is asked, and spends no limiter", async () => {
+    // git probes anonymously and sends its credential after the 401: the probe does no work.
+    const shed = world({ admit: false });
+    for (const req of [
+      new Request(URL_PUSH_REFS),
+      new Request(URL_PUSH_REFS.replace(/info\/refs.*$/, "git-receive-pack"), {
+        method: "POST",
+        body: "0000",
+      }),
+    ]) {
+      const res = await serveGit(req, shed.deps, "r");
+      expect(res.status).toBe(401);
+      expect(res.headers.get("www-authenticate")).not.toBeNull();
+    }
+    expect(shed.asked.ip).toBe(0);
+    expect(shed.asked.verifyIp).toBe(0);
+    expect(shed.asked.refs).toEqual([]);
   });
 
   it("not-found is 404 to a signed-in caller, and forbidden is 403 with repo's words", async () => {
@@ -365,7 +377,7 @@ describe("shedding (platform-lead: only a credential that verifies earns its own
     expect(res.headers.get("www-authenticate")).toBeNull();
     // The GET that begins a conversation, whose body git prints ("remote: …").
     expect(await res.text()).toMatch(
-      /^This host begins at most 100 anonymous git clones, fetches or ls-remotes in 10 s from one address\. Try again in 10 s, or sign in\./,
+      /^This host begins at most 300 anonymous git clones, fetches or ls-remotes in 10 s from one address\. Try again in 10 s, or sign in\./,
     );
     // A POST is charged to the other bucket, and says so in its own words.
     const post = await serveGit(
@@ -378,7 +390,7 @@ describe("shedding (platform-lead: only a credential that verifies earns its own
     );
     expect(post.status).toBe(429);
     expect(await post.text()).toMatch(
-      /^This host serves at most 300 anonymous git requests in 10 s from one address\./,
+      /^This host serves at most 900 anonymous git requests in 10 s from one address\./,
     );
     expect(shed.asked.starts).toEqual([true, false]);
     expect(shed.asked.verify).toEqual([]);

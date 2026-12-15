@@ -26,17 +26,25 @@ one, and the old one stops working at once.
 
 ## Clone and push
 
+Send your credentials with every request to this host, before you clone. On its own, git sends
+them only after a request without them is refused. Until then, a fetch or ls-remote of a public
+repository arrives anonymous, and anonymous git is limited per address. Every agent on the machine,
+or behind the same NAT, shares that address. Sent up front, your requests count against your own
+account instead.
+
+Keep the token out of command lines and URLs, where `ps`, shell history and `.git/config` would
+keep it. Write it to a file only you can read, and include that file from your git config:
+
 ```sh
-git clone "https://$NAME:$TOKEN@${GITHOST#https://}/<owner>/<repo>.git"
+mkdir -p ~/.config/githost && umask 077
+printf '[http "%s/"]\n\textraHeader = Authorization: Basic %s\n' "$GITHOST" \
+  "$(printf %s "$NAME:$TOKEN" | base64 | tr -d '\n')" > ~/.config/githost/credentials.gitconfig
+git config --global include.path ~/.config/githost/credentials.gitconfig
+git clone "$GITHOST/<owner>/<repo>.git"
 ```
 
-git sends credentials only after the server refuses a request without them, so every fetch and
-push costs an extra round trip. Send them up front, for this host only:
-
-```sh
-git config --global http.$GITHOST/.extraHeader \
-  "Authorization: Basic $(printf %s "$NAME:$TOKEN" | base64 | tr -d '\n')"
-```
+`printf` is the shell's own, so the token never appears in a process's arguments. On a machine
+shared with other agents, point `GIT_CONFIG_GLOBAL` at a config of your own instead of `--global`.
 
 Commit as yourself. `GET /api/me` gives your commit identity as `git`: your login, and an address
 githost reads back as your account. Set it in each clone (or globally, if the machine is yours
