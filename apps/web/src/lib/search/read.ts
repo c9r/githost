@@ -1,7 +1,11 @@
-// Search across what the viewer reads, on repo's merged reads: repositories whose names hold the
-// query's words (GET /reads/search), shaped as GitHub's /search/repositories items the page
-// renders. One function, so rest's searchRepositories (plat-fetch: relevance, total_count,
-// qualifiers) replaces it in one place when it lands.
+// Search across what the viewer reads, on repo's merged reads: repositories whose names or
+// descriptions hold the query's words, narrowed by its qualifiers (GET /reads/search), shaped as
+// GitHub's /search/repositories items the page renders.
+//
+// Order: repo ranks within no Tenant by relevance it could compare with another's, so the order is
+// one every source agrees on: the exact name first, then names that start with the words, then
+// names that hold them, then descriptions only; within each, the most recently pushed first. Each
+// item's score is that tier, from 4 for the exact name down to 1.
 //
 // Bounds, in subrequests: searchRepos 1 (the merged reads' root; its sources are its own);
 // searchIssues 3 (the merged reviews, the people they name, their repositories), 1 when none match,
@@ -10,41 +14,64 @@
 import * as ReadsClient from "@githost/repo/reads";
 import type { SearchIssue, SearchPage, SearchRepo } from "../api";
 import { repoPath } from "../format";
-import { gap } from "../gaps";
 import { repoAndLogins } from "@githost/directory/read";
 import { reviewsPage } from "../reviews/read";
-import type { IssueQuery } from "./issue-query";
+import type { IssueQuery, RepoQuery } from "./issue-query";
 import type { Services } from "../services/request";
 
 /** Results a page lists. */
 export const SEARCH_LISTED = 20;
 
-/** A page of repositories, and the cursor of the next (null on the last). */
+/** A count of matches: `capped` when there were more than `count`. */
+export interface Counted {
+  readonly count: number;
+  readonly capped: boolean;
+}
+
+/** A page of repositories, the cursor of the next (null on the last), and on a first page the count. */
 export interface RepoResults {
   readonly page: SearchPage<SearchRepo>;
   readonly next: string | null;
+  readonly total: Counted | null;
 }
 
 const iso = (ms: number | null): string | null =>
   ms === null ? null : new Date(ms).toISOString();
 
-/** The repositories the viewer reads whose names hold `q`'s words, from `cursor`. */
+/** A match's score: 4 for the exact name, 3 a name starting with the words, 2 one holding them, 1 the description. */
+function scoreOf(words: string, name: string): number {
+  const w = words.toLowerCase();
+  const n = name.toLowerCase();
+  return n === w ? 4 : n.startsWith(w) ? 3 : n.includes(w) ? 2 : 1;
+}
+
+/** The repositories the viewer reads that match `q`, from `cursor`; a first page counts them. */
 export async function searchRepos(
   s: Services,
-  q: string,
+  q: RepoQuery,
   cursor: string | null,
 ): Promise<RepoResults> {
   const e = await s.env();
   const answer = await s.withSeal(async (on) => {
     const { reads } = await s.rest(on);
     s.budget.spend("repo reads search");
-    return ReadsClient.search(reads, { q, cursor, limit: SEARCH_LISTED });
+    return ReadsClient.search(reads, {
+      q: q.words,
+      narrow: {
+        ...(q.in === undefined ? {} : { in: q.in }),
+        ...(q.owner === null ? {} : { owner: q.owner }),
+        ...(q.pushed === undefined ? {} : { pushed: q.pushed }),
+        ...(cursor === null ? { count: true } : {}),
+      },
+      cursor,
+      limit: SEARCH_LISTED,
+    });
   });
   return {
     page: {
-      // No count: the merged reads page by cursor and don't total.
-      total_count: gap("search-ranking", answer.repos.length),
-      incomplete_results: false,
+      // Counted on a first page (at most 1,000 a source); a later page doesn't count again.
+      total_count: answer.total?.count ?? answer.repos.length,
+      incomplete_results: (answer.omitted ?? 0) > 0,
       items: answer.repos.map((r) => {
         const full = `${r.ownerLogin}/${r.name}`;
         return {
@@ -56,12 +83,12 @@ export async function searchRepos(
           default_branch: r.defaultBranch,
           pushed_at: iso(r.pushedAt),
           created_at: iso(r.createdAt),
-          // In the merge's order (by id) until rest ranks them.
-          score: gap("search-ranking", 1),
+          score: scoreOf(q.words, r.name),
         };
       }),
     },
     next: answer.cursor,
+    total: answer.total ?? null,
   };
 }
 
@@ -86,7 +113,7 @@ export async function recentRepos(
   return page.repos.map((r) => ({ name: `${r.ownerLogin}/${r.name}` }));
 }
 
-export { issueQuery, type IssueQuery } from "./issue-query";
+export { issueQuery, repoQuery, type IssueQuery, type RepoQuery } from "./issue-query";
 
 /**
  * Issues and pull requests matching `q` (lib/search/read.ts issueQuery), newest update first,

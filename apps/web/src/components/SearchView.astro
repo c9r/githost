@@ -42,10 +42,11 @@ interface Props {
   pageNo: number;
   perPage: number;
   /**
-   * A result read by cursor, with no total (repo's merged search): its pages are Newest and Older,
-   * and the heading counts nothing it doesn't know. Absent: numbered pages from `total_count`.
+   * A result read by cursor (repo's merged search): its pages are Newest and Older, and the heading
+   * counts only what `counted` says (a first page's count; "1,000+" when it stopped there).
+   * Absent: numbered pages from `total_count`.
    */
-  cursor?: { newest: string | undefined; older: string | undefined } | undefined;
+  cursor?: { newest: string | undefined; older: string | undefined; counted?: { count: number; capped: boolean } | undefined } | undefined;
   code?: CodeSearch | null;
   repos?: SearchPage<SearchRepo> | null;
   commits?: SearchPage<SearchCommit> | null;
@@ -95,6 +96,8 @@ const ms = (d: string | null) => (d ? Date.parse(d) : null);
 /** Whether a row names its repository: always on global search; in a repository's, only when the query reaches others. */
 const showRepo = (r: { name: string; full_name: string; owner: { login: string } }) => !within || repoOf(r) !== within;
 const many = !within || /(^|\s)repo:/.test(q);
+/** A first page's count as the heading says it: "1,000+ repositories" when the count stopped there. */
+const countText = (c: { count: number; capped: boolean }) => `${c.count.toLocaleString("en")}${c.capped ? "+" : ""} ${c.count === 1 && !c.capped ? K.noun[0] : K.noun[1]}`;
 ---
 <div class="sr">
   <form class="sr-form" role="search" aria-label={label} action={action} method="get">
@@ -118,7 +121,7 @@ const many = !within || /(^|\s)repo:/.test(q);
       {result && (
         <div class="sr-count">
           {cursor !== undefined ? (
-            <h2 id="results-h" aria-live="polite" class:list={{ "sr-only": result.items.length > 0 }}>{result.items.length === 0 ? "No results" : K.label}</h2>
+            <h2 id="results-h" aria-live="polite" class:list={{ "sr-only": result.items.length > 0 && cursor.counted === undefined }}>{result.items.length === 0 ? "No results" : cursor.counted !== undefined ? countText(cursor.counted) : K.label}</h2>
           ) : (
             <h2 id="results-h" aria-live="polite">{total === 0 ? "No results" : `${total.toLocaleString("en")} ${total === 1 ? K.noun[0] : K.noun[1]}`}</h2>
           )}

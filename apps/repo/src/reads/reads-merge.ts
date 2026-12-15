@@ -7,6 +7,7 @@
 // nearest such frontier is taken; the next read resumes each source after the last item taken
 // from it, so nothing is skipped and nothing repeats.
 import { HttpError } from "@githost/lib/http-error";
+import * as DirectoryNarrow from "../tenant/directory/directory-narrow.ts";
 import type * as Directory from "../tenant/directory/directory.ts";
 import type * as Feed from "../tenant/feed/feed.ts";
 import type * as Reviews from "../tenant/reviews/reviews.ts";
@@ -179,16 +180,26 @@ const WAITING: Order<Reviews.Listed> = {
     String(r.number),
 };
 
-/** Search matches by repo id (each source's keyset: `<repoId>`): ids are global, so every source agrees. */
-const SEARCH: Order<Directory.RepoEntry> = {
-  desc: false,
-  key: (r) => [r.repoId],
-  at(cursor) {
-    const id = Number(cursor);
-    return Number.isSafeInteger(id) ? [id] : gone();
-  },
-  after: (r) => String(r.repoId),
-};
+/**
+ * Search matches for the words `q`, in directory-narrow.ts's order: tier by how the name meets the
+ * words, then pushed newest first, then id. Each source keys a match from its own row exactly as the
+ * merge does here, so every source agrees (each source's keyset: `<tier>.<pushedAt>.<repoId>`).
+ */
+function searchOrder(q: string): Order<Directory.RepoEntry> {
+  return {
+    desc: false,
+    key: (r) => [
+      DirectoryNarrow.searchTier(q, r.name),
+      -(r.pushedAt ?? 0),
+      r.repoId,
+    ],
+    at(cursor) {
+      const k = DirectoryNarrow.searchKeyOf(cursor);
+      return k === undefined ? gone() : [k.tier, -k.pushedAt, k.repoId];
+    },
+    after: (r) => DirectoryNarrow.searchCursor(q, r),
+  };
+}
 
 /** One source's page as the merge sees it. */
 interface SourcePage<T> {
@@ -396,7 +407,7 @@ export {
   REPOS,
   PUSHED,
   REVIEWS,
-  SEARCH,
+  searchOrder,
   decodeCursor,
   encodeCursor,
   eventsCursor,

@@ -35,6 +35,7 @@ import {
   matchRoute,
   requireAccepted,
 } from "../route-guard.ts";
+import * as DirectoryNarrow from "./directory/directory-narrow.ts";
 import * as DirectoryOps from "./directory/directory-ops.ts";
 import * as DirectorySql from "./directory/directory-sql.ts";
 import { MAX_LIST_REPOS } from "./directory/directory.ts";
@@ -652,6 +653,7 @@ class TenantDomain extends DurableObject<Env> {
             context,
             reader,
             url.searchParams.get("q") ?? "",
+            DirectoryNarrow.searchNarrowOf(url.searchParams),
             url.searchParams.get("cursor"),
             limitParam(url, MAX_LIST_REPOS),
             now,
@@ -1102,6 +1104,9 @@ class TenantDomain extends DurableObject<Env> {
                 kind === "events" || reviews ? optionalId(url, "repoId") : null,
               actorId: kind === "events" ? optionalId(url, "actorId") : null,
               narrow: reviews ? ReviewsNarrow.narrowOf(url.searchParams) : null,
+              ...(kind === "search"
+                ? { search: DirectoryNarrow.searchNarrowOf(url.searchParams) }
+                : {}),
             },
             Date.now(),
           ),

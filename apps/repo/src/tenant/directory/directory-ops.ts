@@ -8,7 +8,8 @@ import * as ViewsOps from "../views/views-ops.ts";
 import type * as Tenant from "../tenant.ts";
 import * as DirectorySql from "./directory-sql.ts";
 import type * as Directory from "./directory.ts";
-import { MAX_LIST_REPOS } from "./directory.ts";
+import { MAX_LIST_REPOS, MAX_SEARCH_COUNT } from "./directory.ts";
+import * as DirectoryNarrow from "./directory-narrow.ts";
 
 /** Most rows one listing scans to fill a page for a principal: a bounded read, never one that grows. */
 const MAX_SCAN = 2000;
@@ -273,36 +274,128 @@ function byName(
   };
 }
 
-/** `GET /directory/search`: names containing `q`, the reader's reach only, by id after the cursor. */
+/**
+ * `GET /directory/search`: the repositories the reader reaches whose name or description (or
+ * only the one `in` names) holds each of `q`'s words, in any order, within the narrowing, in the search's order (directory-narrow.ts: tier by
+ * how the name meets the words, then pushed newest first, then id) after the cursor. Visibility is
+ * in the SQL, so a page is never short for rows the reader can't see. Each page reads the Tenant's
+ * repositories once and sorts at most `limit + 1`; a first page asked to count counts once more, up
+ * to MAX_SEARCH_COUNT.
+ */
 function search(
   context: Tenant.Context,
   reader: Directory.Reader,
   q: string,
+  narrow: Directory.SearchNarrow,
   cursor: string | null,
   limit: number,
   now: number,
 ): Directory.SearchAnswer {
-  const after = cursor === null ? 0 : Number(cursor);
-  if (!Number.isSafeInteger(after)) return contract("Bad cursor");
-  const like = "%" + q.replace(/[\\%_]/g, (c) => "\\" + c) + "%";
+  const at = cursor === null ? null : DirectoryNarrow.searchKeyOf(cursor);
+  if (at === undefined) return contract("Bad cursor");
+  const esc = (w: string): string => w.replace(/[\\%_]/g, (c) => "\\" + c);
+  const words = DirectoryNarrow.searchWords(q);
+  const phrase = esc(words.join(" "));
+  const rank = rankSql(reader);
   const granted = grantedIds(reader, now);
-  const rows = rankedWhere(
-    context,
-    reader,
-    "r.repo_id > ? AND r.name LIKE ? ESCAPE '\\'",
-    [after, like],
-    MAX_SCAN,
-  );
-  const repos: Directory.RepoEntry[] = [];
-  let last = after;
-  for (const r of rows) {
-    last = r.repoId;
-    if (visible(r, granted)) repos.push(entry(reader, r));
-    if (repos.length === limit) break;
+  // The matches the reader may see: every page's and the count's. Each word matches somewhere,
+  // in any order: one parameter however many words.
+  const where: string[] = ["(" + rank.sql + ") > 0"];
+  const args: (string | number)[] = [...rank.args];
+  const holds = (column: string): string =>
+    "COALESCE(" + column + ", '') LIKE '%' || w.value || '%' ESCAPE '\\'";
+  if (words.length > 0) {
+    where.push(
+      "NOT EXISTS (SELECT 1 FROM json_each(?) AS w WHERE NOT (" +
+        (narrow.in === "name"
+          ? holds("r.name")
+          : narrow.in === "description"
+            ? holds("r.description")
+            : holds("r.name") + " OR " + holds("r.description")) +
+        "))",
+    );
+    args.push(JSON.stringify(words.map(esc)));
+  } else if (narrow.in === "description")
+    where.push("r.description IS NOT NULL");
+  if (granted !== null) {
+    where.push("r.repo_id IN (SELECT value FROM json_each(?))");
+    args.push(JSON.stringify(granted));
   }
-  const more = repos.length === limit || rows.length === MAX_SCAN;
-  return { repos, cursor: more ? String(last) : null };
+  if (narrow.owner !== undefined) {
+    where.push("lower(o.login) = ?");
+    args.push(narrow.owner.toLowerCase());
+  }
+  if (narrow.pushed?.min !== undefined && narrow.pushed.min !== null) {
+    where.push("r.pushed_at >= ?");
+    args.push(narrow.pushed.min);
+  }
+  if (narrow.pushed?.max !== undefined && narrow.pushed.max !== null) {
+    where.push("r.pushed_at <= ?");
+    args.push(narrow.pushed.max);
+  }
+  const from =
+    " FROM repos AS r LEFT JOIN accounts AS o ON o.account_id = r.owner_id WHERE " +
+    where.join(" AND ");
+  const tierSql =
+    "CASE WHEN r.name_lc = ? THEN 0 WHEN r.name_lc LIKE ? ESCAPE '\\' THEN 1 " +
+    "WHEN r.name_lc LIKE ? ESCAPE '\\' THEN 2 ELSE 3 END";
+  const after =
+    at === null
+      ? ""
+      : " WHERE tier > ? OR (tier = ? AND (pushed < ? OR (pushed = ? AND repoId > ?)))";
+  const rows = context.sql
+    .exec<DirectorySql.ListedRow & { readonly tier: number }>(
+      "SELECT * FROM (SELECT " +
+        DirectorySql.REPO_COLUMNS +
+        ", COALESCE(o.login, '') AS ownerLogin, r.name_lc AS nameLc, " +
+        rank.sql +
+        " AS rank, " +
+        tierSql +
+        " AS tier, r.pushed_at AS pushed" +
+        from +
+        ")" +
+        after +
+        " ORDER BY tier, pushed DESC, repoId LIMIT ?",
+      ...rank.args,
+      words.join(" "),
+      phrase + "%",
+      "%" + phrase + "%",
+      ...args,
+      ...(at === null
+        ? []
+        : [at.tier, at.tier, at.pushedAt, at.pushedAt, at.repoId]),
+      limit + 1,
+    )
+    .toArray();
+  const repos = rows.slice(0, limit).map((r) => entry(reader, r));
+  const last = repos.at(-1);
+  const total =
+    narrow.count === true && cursor === null
+      ? countOf(
+          context.sql
+            .exec<{ readonly n: number }>(
+              "SELECT COUNT(*) AS n FROM (SELECT 1" + from + " LIMIT ?)",
+              ...args,
+              MAX_SEARCH_COUNT + 1,
+            )
+            .one().n,
+        )
+      : undefined;
+  return {
+    repos,
+    cursor:
+      rows.length > limit && last !== undefined
+        ? DirectoryNarrow.searchCursor(q, last)
+        : null,
+    ...(total === undefined ? {} : { total }),
+  };
 }
+
+/** A count as the answer's total: past MAX_SEARCH_COUNT, capped there. */
+const countOf = (n: number): Directory.SearchTotal =>
+  n > MAX_SEARCH_COUNT
+    ? { count: MAX_SEARCH_COUNT, capped: true }
+    : { count: n, capped: false };
 
 /** `DELETE /directory/repos/:repoId` (Repo's delete saga): the repository and its grants go. */
 function unlist(context: Tenant.Context, repoId: number): void {
