@@ -1023,12 +1023,12 @@ export async function pushHooks(t: Helpers) {
         await ok<Comment[]>("GET", `${PV3}/issues/${pr.number}/comments`, {
           auth: bearer(admin),
         })
-      ).filter((c) => c.body.startsWith("The docs moved"));
+      ).filter((c) => c.body.includes("The docs moved"));
       eq(comments.length, 1, JSON.stringify(comments));
       eq(comments[0]?.user.login, "register.ts[hook]", "the comment's author");
       eq(
         comments[0]?.body,
-        `The docs moved to ${head.slice(0, 7)}: how to use it\n\n<sub>register.ts's hook docsChanged, on ${writer.name}'s push</sub>`,
+        `<sub>register.ts's hook docsChanged, on ${writer.name}'s push</sub>\n\nThe docs moved to ${head.slice(0, 7)}: how to use it`,
         "the comment's body",
       );
       // The notice: the admin's inbox, reason hook, titled with what the hook said.
@@ -1141,13 +1141,13 @@ export async function pushHooks(t: Helpers) {
           await ok<Comment[]>("GET", `${FV3}/issues/${n}/comments`, {
             auth: bearer(admin),
           })
-        ).find((c) => c.body.startsWith("built "));
+        ).find((c) => c.body.includes("built "));
         if (said === undefined) await new Promise((r) => setTimeout(r, 250));
       }
       expect(said !== undefined, "no comment file from the hook");
       eq(
         said.body,
-        `built ${head.slice(0, 7)}\n\n<sub>register.ts's hook built, on ${writer.name}'s push</sub>`,
+        `<sub>register.ts's hook built, on ${writer.name}'s push</sub>\n\nbuilt ${head.slice(0, 7)}`,
         "the comment file's text",
       );
       eq(said.user?.login, "register.ts[hook]", "the comment file's author");

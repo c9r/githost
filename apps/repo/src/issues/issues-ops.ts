@@ -950,6 +950,8 @@ interface CommentPost {
   readonly mentions: readonly Repo.AccountId[];
   /** How mentioned agents hear it, as asked: judged here (issues-reach.ts). */
   readonly reach?: Issues.ReachChoices;
+  /** Every agent it tells hears it at its next pause, and none wakes for it: a hook's. */
+  readonly waits?: boolean;
   /** The members of the teams the comment mentions (NotifyTeams.expand). */
   readonly teamMentions?: readonly Repo.AccountId[] | undefined;
 }
@@ -1004,7 +1006,12 @@ function commentOn(
         isPull: row.isPull !== 0,
         excerpt: excerptOf(body),
         // How each mentioned agent hears it, for notify: {"<account id>": "now" | "send"}.
-        ...(told === undefined ? {} : { reach: told }),
+        // One "send" for everyone when it waits, whomever it mentions.
+        ...(post.waits === true
+          ? { reach: "send" }
+          : told === undefined
+            ? {}
+            : { reach: told }),
       },
       now,
       post.mentions,

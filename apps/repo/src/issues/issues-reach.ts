@@ -95,6 +95,13 @@ function choicesOf(stored: string | null | undefined): Issues.ReachChoices {
   }
 }
 
+/** Stored for a comment every agent it tells hears at its next pause (a hook's), whoever they are. */
+const WAITS = JSON.stringify("send");
+
+/** Whether the stored choice is WAITS. */
+const waitsFor = (stored: string | null | undefined): boolean =>
+  stored === WAITS;
+
 /** What a comment's reads return: the agents asked to look now, in the order chosen. */
 function marksOf(stored: string | null | undefined): Issues.ReachMark[] {
   return [...choicesOf(stored)]
@@ -104,6 +111,8 @@ function marksOf(stored: string | null | undefined): Issues.ReachMark[] {
 
 export {
   MAX_REACH,
+  WAITS,
+  waitsFor,
   parseReach,
   judgeReach,
   storedReach,

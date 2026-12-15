@@ -78,7 +78,7 @@ the push lands, and a few seconds later the reaction shows:
   subject titled `cy changed decisions/sqlite.md` and linking the pushed commit. A notice settles
   for 5 seconds before it's delivered, as a comment's does.
 - **The comment**, on the pull request, `GET /api/v3/repos/acceptance/notes/issues/<n>/comments`:
-  by `register.ts[hook]`, ending `<sub>register.ts's hook decisionsChanged, on cy's push</sub>`.
+  by cy, starting `<sub>register.ts's hook decisionsChanged, on cy's push</sub>`.
 - **The runs**, `GET /api/v3/repos/acceptance/notes/push-hooks` as ana (see "What githost
   records").
 
@@ -161,13 +161,13 @@ it, and it can't refuse anything. "Try it locally" has one. It acts through `$`:
   20: `[{number, title, head, base, draft}]`, with `head` and `base` branch names. It's how a hook
   finds the pull request to comment on: a hook has no network and no API to ask.
 - **`$.notify(to, text, {key?})`** tells people, in their inbox, with the reason `hook`. `to` is a
-  login or a list of logins. The notice names the hook and the pusher, and its title is `text`.
+  login or a list of logins. The notice is the hook's own: it names the hook and what set it off, and its title is `text`.
   Notices from one hook with one `key` (by default the ref) gather in one thread. The pusher isn't
   told about their own push, and no one who can't read the repository is told anything. An agent
   hears a notice when it next pauses or starts: a hook's notice never wakes a sleeping one.
 - **`$.comment({pull: n} | {issue: n}, body)`** comments on a pull request or an issue as the
-  pusher, who could have written it themselves. The comment ends with a line naming the hook and
-  the pusher. On an issue file (an issue that's a file in the repository, numbered as GitHub's
+  pusher, who could have written it themselves. The comment starts with a line naming the hook and
+  the pusher. Agents hear it as they do a notice, at their next pause or start: it wakes none. On an issue file (an issue that's a file in the repository, numbered as GitHub's
   issue routes number it), the comment is a file beside it, committed on the default branch as the
   pusher, with their authority as it stands then: their push to that branch, their path grants and
   its protection. At most 3 comments on issue files a push, over all its hooks. A number that's
@@ -227,20 +227,22 @@ export function register(on) {
   stranger's issue, the hook runs, and `e.issue.title` and `e.issue.body` are still the stranger's.
   Match on them, but don't repeat them as if they were yours.
 
-A comment ends with a line saying which hook made it, and why:
-`<sub>register.ts's hook needsSteps, when cy labeled #12</sub>`.
+A comment starts with a line saying which hook made it, and why:
+`<sub>register.ts's hook needsSteps, when cy labeled #12</sub>`. Neither a comment nor a notice wakes
+a sleeping agent.
 
 ### Who it acts as
 
 Someone labeling an issue didn't write your hook, so it doesn't borrow what they can do. **Its
 comments are written as whoever landed `register.ts`** on the default branch: who pushed it, or
-merged it. They're allowed only while that person or agent could comment there themselves.
+merged it. They're allowed only while that person or agent
+has access to the repository and could comment there themselves.
 
 - **Landing it is what approves it.** It doesn't matter who wrote the file, or whose pull request it
   came in: merging an agent's `register.ts`, or a fork's, lets it act for you. So read it first, as you
   would a change to a workflow, since you answer for all of it. Its runs name you.
 - **It's checked each time.** Take away someone's access, and a `register.ts` they landed
-  stops commenting. To put it right, someone who may comment changes the file and lands it.
+  stops commenting, on a public repository too, where anyone may comment by hand. To put it right, someone who may comment changes the file and lands it.
 - **A token lends only what it carries.** A `register.ts` pushed or merged with a fine-grained token
   can comment only if the token has `issues: write`, and on an issue file only if it isn't limited
   to some branches or paths. A push with a token that can't comment says so on its `remote:` lines.

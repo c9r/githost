@@ -37,7 +37,9 @@ function whyOf(s: Settled): string {
     case "hook": {
       const said = s.change.items.find((c) => c.kind === "said");
       return said?.kind === "said"
-        ? "register.ts's hook " + said.hook
+        ? "register.ts's hook " +
+            said.hook +
+            (said.on === null ? "" : ", " + said.on)
         : "A hook in this repository";
     }
     case "state_change":

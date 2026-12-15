@@ -325,7 +325,7 @@ function planIssue(
 
 /**
  * POST /record/comments: a comment file beside issue file `issue`, as the caller. `hook`: a
- * `pushed` hook's comment, made as its pusher (pushhooks-actor.ts), which sets off no `pushed` hook.
+ * register.ts's hook's comment (pushhooks-actor.ts), which sets off no hook and wakes no agent.
  */
 async function comment(
   access: Repo.ContextAccess,
@@ -374,7 +374,11 @@ async function comment(
     ],
     now,
   );
-  RecordSql.setCommentReach(context.sql, path, IssuesReach.storedReach(reach));
+  RecordSql.setCommentReach(
+    context.sql,
+    path,
+    hook === undefined ? IssuesReach.storedReach(reach) : IssuesReach.WAITS,
+  );
   return { path, commit: committed.commit, number: null };
 }
 

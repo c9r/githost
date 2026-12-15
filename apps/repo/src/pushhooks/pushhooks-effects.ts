@@ -2,15 +2,16 @@
 // issue (pushhooks-events.ts). One set of rules: each hook's effects apply at most once for what set
 // them off (push_hook_pushed), in one transaction with the record of its run.
 //
-// A notice goes to each named reader's Inbox (subject Hook, reason `hook`). A comment on a pull
-// request or database issue is written as the reaction's writer, ending with a line naming the
-// hook. A comment on an issue file is a commit, its own message (`pushhooks/comment-file`), at most
+// A notice goes to each named reader's Inbox (subject Hook, reason `hook`), as the hook's: it has no
+// actor, since whoever set the hook off said none of it. A comment on a pull request or database
+// issue is written as the reaction's writer, under a first line naming the hook: first, since
+// nothing written after it can hide it (an HTML comment left open would hide a last one). Neither
+// wakes an agent: each is heard at its next pause, so no hook and agent set each other going. A comment on an issue file is a commit, its own message (`pushhooks/comment-file`), at most
 // FILE_COMMENTS a reaction over all its hooks.
 import type { Effect, Run } from "@githost/hooks/types";
 import { HttpError } from "@githost/lib/http-error";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
-import * as ActorRef from "../inbox/actor-ref.ts";
 import type * as Inbox from "../inbox/inbox.ts";
 import * as IssuesOps from "../issues/issues-ops.ts";
 import * as IssuesSql from "../issues/issues-sql.ts";
@@ -35,7 +36,7 @@ interface Reaction {
   readonly url: string;
   /** Whose act it was, by login: the runs name them, and no notice tells them of it. */
   readonly by: { readonly login: string; readonly actor: Repo.Actor | null };
-  /** Its comments' last line, after the hook's name: `on ines's push`. */
+  /** What set it off, said after the hook's name: `on ines's push`. */
   readonly credit: string;
   /** The act that landed the code that ran, which what it asks for is done as. */
   readonly landing: Acts.Id;
@@ -168,6 +169,10 @@ function apply(
   });
 }
 
+/** A name as a line of Markdown shows it: nothing in it opens a tag, code or a link. */
+const plain = (s: string): string =>
+  s.replace(/[^\p{L}\p{N} .,:;#@/()'_-]/gu, "\ufffd");
+
 /** One effect; null when it applied, else what couldn't be done. */
 function applyEffect(
   access: Repo.ContextAccess,
@@ -197,21 +202,16 @@ function applyEffect(
       },
       reason: "hook",
       involved: null,
-      actor:
-        m.by.actor === null
-          ? null
-          : ActorRef.actorRef(m.by.actor.accountId, m.by.actor.ownerId),
+      actor: null,
       retiredMentionId: null,
       watch: null,
       state: {
         v: now,
-        now: { [`said:${hook}`]: e.text },
+        now: { [`said:${hook}`]: plain(m.credit) + "\n" + e.text },
         was: { [`said:${hook}`]: "" },
       },
       look: false,
       admin: false,
-      // Heard at an agent's next pause, and never waking it: the words are the file's, and the
-      // actor whoever set the hook off, whose say-so to wake their own agent this isn't.
       reach: "send",
       at: now,
     };
@@ -227,7 +227,7 @@ function applyEffect(
     return null;
   }
   const n = "pull" in e.on ? e.on.pull : e.on.issue;
-  const body = `${e.body}\n\n<sub>register.ts's hook ${hook}, ${m.credit}</sub>`;
+  const body = `<sub>register.ts's hook ${plain(hook)}, ${plain(m.credit)}</sub>\n\n${e.body}`;
   const file = "issue" in e.on ? IssuesSql.selectFilePath(sql, n) : undefined;
   if (file !== undefined) return { number: n, path: file, body };
   const row = IssuesSql.selectRow(sql, n);
@@ -249,6 +249,7 @@ function applyEffect(
         number: n,
         body,
         mentions: [],
+        waits: true,
       },
       now,
     );

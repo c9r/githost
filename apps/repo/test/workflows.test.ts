@@ -105,6 +105,7 @@ let nextRepo = 8_100;
 async function inWorld<T>(
   register: Register,
   fn: (w: World) => Promise<T>,
+  visibility: Repo.Visibility = "private",
 ): Promise<T> {
   nextRepo += 1;
   const repoId = nextRepo;
@@ -125,7 +126,7 @@ async function inWorld<T>(
       ownerId: OWNER,
       tenantId: OWNER,
       name: "flows",
-      visibility: "private",
+      visibility,
     }),
   });
   expect(made.status).toBe(201);
@@ -387,7 +388,7 @@ describe("a hook on an issue", () => {
     expect(got.comments).toEqual([
       {
         by: ADMIN,
-        body: "A bug: It breaks\n\n<sub>register.ts's hook triage, when wren labeled #1</sub>",
+        body: "<sub>register.ts's hook triage, when wren labeled #1</sub>\n\nA bug: It breaks",
       },
     ]);
     // The opening sets off no hook on `issues.labeled`.
@@ -486,9 +487,47 @@ describe("a hook on an issue", () => {
     expect(got.map((d) => d.to)).toEqual([`inbox:${String(ADMIN)}`]);
     expect(got[0]?.delivery).toMatchObject({
       reason: "hook",
-      actor: { accountId: WRITER },
+      // The hook's words: no one's who set it off, which is said in their place.
+      actor: null,
       reach: "send",
+      state: {
+        now: { "said:tell": "when wren opened #1\nlook at #1" },
+      },
     });
+  });
+
+  it("wakes no agent its comment tells, and says first whose comment it is", async () => {
+    // An HTML comment left open hides the rest of the text, so the credit comes before it.
+    const hides: Register = (on) => {
+      on("issues.labeled", { name: "x<!--" }, ($: Dollar, e: LabeledEvent) => {
+        $.comment({ issue: e.issue.number }, "ada says so\n\n<!--");
+      });
+    };
+    const got = await inWorld(hides, async (w) => {
+      await land(w, hides);
+      bug(w, WRITER);
+      const { sql } = w.access.context;
+      sql.exec("DELETE FROM replication_out");
+      await react(w);
+      return {
+        body: comments(w)[0]?.body,
+        told: sql
+          .exec<{ dest: string; event: string }>(
+            "SELECT dest, event FROM replication_out WHERE dest LIKE 'inbox:%' ORDER BY seq",
+          )
+          .toArray()
+          .map((r) => ({
+            to: r.dest.split("@")[0],
+            d: (JSON.parse(r.event) as { delivery: Inbox.Delivery }).delivery,
+          }))
+          .filter((r) => !r.d.look)
+          .map((r) => [r.to, r.d.reach]),
+      };
+    });
+    expect(got.body).toBe(
+      "<sub>register.ts's hook x\ufffd\ufffd--, when wren labeled #1</sub>\n\nada says so\n\n<!--",
+    );
+    expect(got.told).toEqual([[`inbox:${String(WRITER)}`, "send"]]);
   });
 
   it("isn't set off by githost itself or a CI job, even with from: anyone", async () => {
@@ -570,6 +609,25 @@ describe("what register.ts may write", () => {
     });
     expect(gone.commented).toBe(false);
     expect(gone.message).toContain("ada landed register.ts and may not");
+  });
+
+  it("is nothing as someone removed, though anyone may comment on a public repository", async () => {
+    const as = (gone: number) =>
+      inWorld(
+        onBug,
+        async (w) => {
+          await land(w, onBug);
+          w.roles.delete(gone);
+          bug(w, WRITER);
+          await react(w);
+          return [comments(w).length, runs(w)[0]?.message ?? ""] as const;
+        },
+        "public",
+      );
+    const [byAda, why] = await as(ADMIN);
+    expect(byAda).toBe(0);
+    expect(why).toContain("ada landed register.ts and may not comment here");
+    expect((await as(STRANGER))[0]).toBe(1);
   });
 
   it("is within the credential it was landed with", async () => {
