@@ -368,6 +368,36 @@ interface CiRunLogsSettle {
   readonly bytes: number;
 }
 
+/** How many of a commit's newest check runs (one per name) stand at a status and conclusion. */
+interface CiCheckCount {
+  readonly status: CiStatus;
+  readonly conclusion: CiConclusion | null;
+  readonly count: number;
+}
+
+/** How many of a commit's newest statuses (one per context) stand at a state. */
+interface CiStatusCount {
+  readonly state: StatusState;
+  readonly count: number;
+}
+
+/**
+ * GET /ci/commits/:oid/rollup: a commit's checks rolled up. The totals and counts are over every
+ * newest check run per name and newest status per context; the page is check runs by name after
+ * the cursor, then statuses by context, `limit` in all. `next` is "c:<name>" (after a check run's
+ * name) or "s:<context>" (after a status's context), null at the end.
+ */
+interface CiRollup {
+  readonly oid: Repo.Oid;
+  readonly checkRunsTotal: number;
+  readonly statusesTotal: number;
+  readonly checkCounts: readonly CiCheckCount[];
+  readonly statusCounts: readonly CiStatusCount[];
+  readonly checks: readonly CheckVal[];
+  readonly statuses: readonly StatusVal[];
+  readonly next: string | null;
+}
+
 /** A re-run asked for (POST …/rerun): the run, the attempt it will be, and the dispatch that carries it. */
 interface CiRerun {
   readonly runId: number;
@@ -376,6 +406,9 @@ interface CiRerun {
 }
 
 export type {
+  CiCheckCount as CheckCount,
+  CiStatusCount as StatusCount,
+  CiRollup as Rollup,
   CiRerun as Rerun,
   CiStatus as Status,
   CiConclusion as Conclusion,

@@ -12,7 +12,8 @@
     "@githost/github-shapes": "workspace:*",
     "@githost/lib": "workspace:*",
     "@githost/repo": "workspace:*",
-    "@githost/rest": "workspace:*"
+    "@githost/rest": "workspace:*",
+    "graphql": "catalog:"
   },
   "devDependencies": {
     "@cloudflare/vitest-plugin": "catalog:",

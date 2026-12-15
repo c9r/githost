@@ -4,6 +4,7 @@
 // pull_sessions, pull_outgoing, pulls_versions (migrations/pulls). A pull's title, body, labels,
 // state and conversation are its issue part (the issues aspect, same number); its auto-merge and
 // queue entry are the merge aspect's.
+import type * as Ci from "../ci/ci.ts";
 import type * as Issues from "../issues/issues.ts";
 import type * as MergeQueue from "../merge-queue/merge-queue.ts";
 import type * as Repo from "../repo/repo.ts";
@@ -366,6 +367,26 @@ interface PullPageRead {
   readonly milestones: Issues.Picker<Issues.MilestoneVal>;
 }
 
+/** How many reviews and comments (first and last) a pull view carries. */
+const VIEW_PAGE = 100;
+
+/**
+ * GET /pulls/:n/view: a pull request with what an API client's one look at it reads, in one call
+ * (the GraphQL front's pull request). The rollup is the head's, null when the caller can't read
+ * checks; `required` is the base branch's required status check contexts.
+ */
+interface PullView {
+  readonly pull: PullVal;
+  /** The first VIEW_PAGE submitted reviews, oldest first. */
+  readonly reviews: Repo.Page<ReviewVal>;
+  /** The first VIEW_PAGE live comments, oldest first. */
+  readonly comments: Repo.Page<Issues.CommentVal>;
+  /** The last VIEW_PAGE live comments, oldest first. */
+  readonly commentsLast: readonly Issues.CommentVal[];
+  readonly rollup: Ci.Rollup | null;
+  readonly required: readonly string[];
+}
+
 export type {
   PullMergeMethod as MergeMethod,
   PullBranch as Branch,
@@ -402,9 +423,11 @@ export type {
   PullViewerAction as ViewerAction,
   PullViewer as Viewer,
   PullPageRead as PageRead,
+  PullView as View,
   PullVerdicts as Verdicts,
 };
 export {
+  VIEW_PAGE,
   MAX_REVIEW_COMMENTS,
   MAX_REVIEWERS,
   MAX_REQUESTED,

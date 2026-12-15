@@ -151,6 +151,15 @@ function stateCursor(cursor: string): { rank: number; name: string } {
   return { rank: Number(m[1]), name: m[2] ?? "" };
 }
 
+/** A rollup's `cursor` (c:<name> or s:<context>, a page's `next`): null when absent, 400 for another. */
+function rollupCursorOf(cursor: string | null): CiSql.RollupCursor | null {
+  if (cursor === null || cursor === "") return null;
+  return (
+    CiSql.parseRollupCursor(cursor) ??
+    Parse.contract("cursor must be c:<name> or s:<context>")
+  );
+}
+
 /** GET /ci/states' `oids`: comma-separated commit ids, 1 to MAX_COMBINED, duplicates dropped. */
 function parseOids(url: URL): Repo.Oid[] {
   const raw = url.searchParams.get("oids") ?? "";
@@ -444,6 +453,20 @@ async function routeCi(
         limit,
       );
       return json(pageOf(items, limit, (s) => s.context));
+    }
+    case "GET /ci/commits/:oid/rollup": {
+      await allows(access, "checks:read");
+      const oid = CiOps.oidOf(Parse.param(params, "oid"), "sha");
+      const limit = Parse.queryLimit(url, MAX_PAGE);
+      return json(
+        CiSql.selectRollup(
+          sql,
+          repoId,
+          oid,
+          rollupCursorOf(url.searchParams.get("cursor")),
+          limit,
+        ),
+      );
     }
     case "GET /ci/commits/:oid/status": {
       await allows(access, "checks:read");

@@ -89,6 +89,23 @@ async function readPullPage(
   ).json<Pulls.PageRead>();
 }
 
+/** `GET /pulls/:n/view`: the pull with its first reviews, first and last comments, and head checks. */
+async function readPullView(
+  access: CollabAccess,
+  repoId: number,
+  number: number,
+  checksCursor: string | null,
+): Promise<Pulls.View> {
+  return (
+    await callRepo(
+      access,
+      repoId,
+      "GET",
+      pullPath(number) + "/view" + query({ checks_cursor: checksCursor }),
+    )
+  ).json<Pulls.View>();
+}
+
 /** `PATCH /pulls/:n`. */
 async function editPull(
   access: CollabAccess,
@@ -536,6 +553,7 @@ export {
   openPull as open,
   getPull as get,
   readPullPage as page,
+  readPullView as view,
   editPull as edit,
   requestReviewers,
   listReviews,

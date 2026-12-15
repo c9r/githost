@@ -1315,6 +1315,33 @@ function selectComments(
   };
 }
 
+/** An issue's last `last` live comments, oldest first: the newest read backwards, then turned. */
+function selectLastComments(
+  sql: SqlStorage,
+  repoId: number,
+  number: number,
+  last: number,
+): Issues.CommentVal[] {
+  return sql
+    .exec<CommentRow>(
+      "SELECT " +
+        COMMENT_COLUMNS +
+        " FROM issue_comments WHERE number = ? AND deleted_at IS NULL " +
+        "ORDER BY comment_id DESC LIMIT ?",
+      number,
+      last,
+    )
+    .toArray()
+    .reverse()
+    .map((row) =>
+      fromCommentRow(
+        repoId,
+        row,
+        selectReactionCounts(sql, "issue-comment", row.commentId),
+      ),
+    );
+}
+
 function updateCommentBody(
   sql: SqlStorage,
   commentId: number,
@@ -2218,6 +2245,7 @@ export {
   selectCommentRow,
   selectComment,
   selectComments,
+  selectLastComments,
   updateCommentBody,
   markCommentDeleted,
   purgeComments,
