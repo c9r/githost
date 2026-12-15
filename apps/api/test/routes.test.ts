@@ -17,6 +17,7 @@ import * as ProvenanceRest from "@githost/rest/provenance";
 import * as RecordRest from "@githost/rest/record";
 import * as Repos from "@githost/rest/repos";
 import * as Users from "@githost/rest/users";
+import * as Collaborator from "../src/rest/collaborator-ops.ts";
 import * as Reach from "../src/rest/reach-ops.ts";
 import { nodeId } from "@githost/github-shapes/ids";
 import {
@@ -707,6 +708,34 @@ const CASES: readonly Case[] = [
       return w;
     },
   },
+  ...(
+    [
+      "/api/v3/repos/:owner/:repo/collaborators/:username",
+      "/api/v3/repos/:owner/:repo/collaborators/:username/permission",
+    ] as const
+  ).map((route) => ({
+    method: "GET",
+    route,
+    name: "an agent's role, its chain from its Account (the worst case)",
+    exact: false,
+    async run() {
+      const w = fakeWorld({
+        reach: {
+          session: null,
+          exhausted: false,
+          roles: { 101: "admin", [SCOUT_ID]: "write" },
+        },
+      });
+      await call(
+        w,
+        "GET",
+        "/api/v3/repos/acceptance/pin/collaborators/mona%2Fscout" +
+          (route.endsWith("/permission") ? "/permission" : ""),
+        { auth: "Bearer " + w.accounts.admin.token },
+      );
+      return w;
+    },
+  })),
   {
     method: "POST",
     route: "/api/runner/ci/dispatches/:id/jobs/:jobId/log",
@@ -834,6 +863,10 @@ describe("each route's subrequest bound", () => {
     ).toEqual({
       "/api/v3/users/:username": 3 + Users.BOUNDS.getUser,
       "/api/v3/users/:agent/reach": 3 + Reach.BOUNDS.getReach,
+      "/api/v3/repos/:owner/:repo/collaborators/:username":
+        3 + Collaborator.BOUNDS.getCollaborator,
+      "/api/v3/repos/:owner/:repo/collaborators/:username/permission":
+        3 + Collaborator.BOUNDS.getCollaboratorPermission,
       "/api/v3/users/:username/repos": 3 + Users.BOUNDS.userRepos,
       "/api/v3/user/repos": 3 + Users.BOUNDS.accountRepos,
       "/api/v3/user/orgs": 3 + Orgs.BOUNDS.userOrgs,

@@ -196,7 +196,11 @@ function roles(
   context: Tenant.Context,
   repos: readonly number[],
   accounts: readonly number[],
-  only: { readonly assignable: boolean; readonly people: boolean } = {
+  only: {
+    readonly assignable: boolean;
+    readonly people: boolean;
+    readonly granted?: boolean | undefined;
+  } = {
     assignable: false,
     people: false,
   },
@@ -217,7 +221,7 @@ function roles(
   for (const repoId of new Set(repos))
     for (const accountId of new Set(accounts)) {
       const rank = ReachSql.rankOn(context.sql, repoId, accountId, {
-        public: !assignable,
+        public: !assignable && only.granted !== true,
         direct: true,
       });
       // An organization is never asked or assigned anything.
@@ -270,7 +274,9 @@ function rolesSeen(
   for (const r of answer.roles) {
     const rank = own.get(r.repoId) ?? 0;
     if (r.accountId === viewer.id) {
-      const role = ReachSql.roleAt(rank);
+      // The lower of the viewer's own rank (an agent's over its chain and grant) and the pair's as
+      // asked (a granted-only read leaves a public repository's openness out).
+      const role = ReachSql.roleAt(Math.min(rank, ReachSql.rankOf(r.role)));
       if (role !== null) roles.push({ ...r, role });
     } else if (rank >= write) roles.push(r);
   }

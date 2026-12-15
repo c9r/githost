@@ -7,7 +7,7 @@ import {
   pageResponse,
 } from "../src/rest/rest-http.ts";
 import { forStranger } from "../src/rest/strangers.ts";
-import { REPO_VIEW, fakeWorld } from "./fakes.ts";
+import { REPO_VIEW, SCOUT_ID, fakeWorld, field } from "./fakes.ts";
 import { ORIGIN, call } from "./http.ts";
 
 describe("GET /api/v3/repos/:owner/:repo", () => {
@@ -463,5 +463,59 @@ describe("what a stranger reads", () => {
       event: { id: 4 },
       n: [1, "x", null, true],
     });
+  });
+});
+
+describe("a collaborator's role", () => {
+  const PIN = "/api/v3/repos/acceptance/pin/collaborators/";
+  it("answers 204 or 404 and GitHub's permission, an agent's lowest over its chain, on granted roles only", async () => {
+    const w = fakeWorld({
+      reach: {
+        session: null,
+        exhausted: false,
+        roles: { 101: "admin", [SCOUT_ID]: "admin", 102: "read" },
+      },
+    });
+    const auth = "Bearer " + w.accounts.admin.token;
+    // scout holds admin, its owner (its chain) admin: admin; a reader is read; hubot holds none.
+    expect((await call(w, "GET", PIN + "mona%2Fscout", { auth })).status).toBe(
+      204,
+    );
+    const p = await call(w, "GET", PIN + "mona/scout/permission", { auth });
+    expect(p.status).toBe(200);
+    expect(p.body).toMatchObject({
+      permission: "admin",
+      role_name: "admin",
+      user: { login: "mona/scout", role_name: "admin" },
+    });
+    expect(
+      w.sent
+        .filter((s) => s.path === "/reach/roles")
+        .every((s) => field(s.body, "granted") === true),
+    ).toBe(true);
+    expect((await call(w, "GET", PIN + "nobody-at-all", { auth })).status).toBe(
+      404,
+    );
+  });
+
+  it("caps an agent by its chain, refuses a reader asking about another 403 and a stranger 401", async () => {
+    const w = fakeWorld({
+      reach: {
+        session: null,
+        exhausted: false,
+        roles: { 101: "read", [SCOUT_ID]: "admin", 102: "admin" },
+      },
+    });
+    const admin = "Bearer " + w.accounts.person.token;
+    const p = await call(w, "GET", PIN + "mona/scout/permission", {
+      auth: admin,
+    });
+    expect(p.body).toMatchObject({ permission: "read", role_name: "read" });
+    const reader = "Bearer " + w.accounts.admin.token;
+    expect(
+      (await call(w, "GET", PIN + "mona/scout/permission", { auth: reader }))
+        .status,
+    ).toBe(403);
+    expect((await call(w, "GET", PIN + "mona/scout")).status).toBe(401);
   });
 });
