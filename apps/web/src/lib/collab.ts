@@ -207,7 +207,7 @@ export interface IssueComment {
   created_at: string;
   updated_at: string;
   reactions: Reactions;
-  /** The agents its commenter reached now (woke or interrupted), when the server records it (lib/reach.ts ReachMark). */
+  /** The agents its author asked to look now, as collab judged it at submit (lib/reach.ts ReachMark). */
   reach?: ReachMark[] | undefined;
 }
 export interface IssueEvent {

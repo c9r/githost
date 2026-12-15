@@ -11,7 +11,7 @@ import type { Reactions as R, User } from "../../lib/collab";
 import { kindOf, ms } from "../../lib/collab";
 import IdentityMark from "../IdentityMark.astro";
 import { agentPath } from "../../lib/format";
-import type { ReachMark } from "../../lib/reach";
+import { markWords, type ReachMark } from "../../lib/reach";
 import Label from "../Label.astro";
 import Time from "../Time.astro";
 import Who from "../Who.astro";
@@ -50,12 +50,13 @@ interface Props {
   editing?: { action: string; entry: string; cancel: string; value?: string | undefined } | undefined;
   /** Confirm the deletion: `action=delete-comment` and `entry`, posted to `action`; `consequence` in words. */
   deleting?: { action: string; entry: string; cancel: string; consequence: string } | undefined;
-  /** The agents its commenter reached now: the verb grows, "commented and woke builder-7". A plain send has no mark. */
+  /** The agents its author asked to look now: the verb grows, "commented and asked builder-7 to look now". A plain send has no mark. */
   reach?: ReachMark[] | undefined;
 }
 const { id, user, at, verb = "commented", body, html, reactions, target, canReact = false, isAuthor = false, empty, variant = "default", forWhom, note, edited = null, actions, editing, deleting, reach = [] } = Astro.props;
-// "and woke builder-7", "and woke builder-7 and interrupted scout": what the commenter chose, as it happened.
-const reached = reach.map((m, i) => ({ ...m, join: i === 0 ? " and " : i === reach.length - 1 ? " and " : ", " }));
+// "and asked builder-7 and scout to look now": what its author did (lib/reach.ts markWords).
+const asked = markWords(reach.filter((m) => m.act === "now").map((m) => m.agent));
+const joinOf = (i: number, n: number) => (i === 0 ? "" : i === n - 1 ? " and " : ", ");
 const editedAt = edited !== null ? ms(edited) : NaN;
 // A review that is only its verdict (no body, nothing below it) is a row, not a card with an empty
 // body: it gets a row's padding and centers its line, whether or not it has a border.
@@ -65,7 +66,7 @@ const bare = !body?.trim() && empty === "" && !Astro.slots.has("default") && !ta
   <span class="comment-avatar"><IdentityMark name={user.login} kind={kindOf(user)} size={32} /></span>
   <article class="comment" id={id} aria-labelledby={`${id}-h`}>
     <header class="comment-head">
-      <p class="comment-who" id={`${id}-h`}><Who name={user.login} kind={kindOf(user)} showKind forWhom={forWhom} /> <span class="comment-verb">{verb}{reached.map((m) => <>{m.join}{m.act} <a class="comment-reached" href={agentPath(m.agent)}>{m.agent}</a></>)}{at !== null && <>{" "}<a href={`#${id}`}><Time at={ms(at)} /></a></>}{Number.isFinite(editedAt) && <span class="comment-edited" title={`Edited ${new Date(editedAt).toISOString().slice(0, 16).replace("T", " ")} UTC`}> · edited</span>}</span></p>
+      <p class="comment-who" id={`${id}-h`}><Who name={user.login} kind={kindOf(user)} showKind forWhom={forWhom} /> <span class="comment-verb">{verb}{asked !== null && <>{asked.lead}{asked.names.map((a, i) => <>{joinOf(i, asked.names.length)}<a class="comment-reached" href={agentPath(a)}>{a}</a></>)}{asked.tail}</>}{at !== null && <>{" "}<a href={`#${id}`}><Time at={ms(at)} /></a></>}{Number.isFinite(editedAt) && <span class="comment-edited" title={`Edited ${new Date(editedAt).toISOString().slice(0, 16).replace("T", " ")} UTC`}> · edited</span>}</span></p>
       {/* A review's verb says its verdict ("requested changes at 62409087") and its card's edge
           carries the tone: a "changes requested" badge beside the verb said it again. */}
       {isAuthor && <Label size="sm">Author</Label>}

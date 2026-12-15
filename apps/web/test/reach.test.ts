@@ -4,6 +4,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   buttonWords,
+  markWords,
   goalIsHere,
   mentions,
   moreWords,
@@ -181,4 +182,13 @@ void test("a submitted form: a ticked box wins over its hidden send; nothing els
   f.append("reach[Scout]", "send");
   f.append("reach[x]", "loud");
   assert.deepEqual(reachChoices(f), { "builder-7": "now", scout: "send" });
+});
+
+void test("the mark: what its author did, the same words for a working or an asleep agent", () => {
+  assert.equal(markWords([]), null);
+  const m = markWords(["builder-7", "scout"])!;
+  assert.equal(
+    `${m.lead}${m.names.join(" and ")}${m.tail}`,
+    " and asked builder-7 and scout to look now",
+  );
 });
