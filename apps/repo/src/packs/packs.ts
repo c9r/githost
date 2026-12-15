@@ -13,6 +13,7 @@ import type {
   CodeActions,
   CodeResult,
   CodeStreams,
+  Job,
 } from "@githost/engine/contract";
 
 /**
@@ -313,4 +314,44 @@ export interface CodeClient {
     access: SurfaceAccess,
     req: CodeStreamRequest<A>,
   ): Promise<CodeStreamed | CodeFailed | Refused>;
+}
+
+// --- RepoDomain GET /packs/reclaim: reclaim's state, for an administrator (api) ---
+
+/** A listed pack, with what the last scan found in it (null: not scanned since it was listed). */
+export interface ReclaimPack {
+  key: string;
+  bytes: number;
+  /** Entries an older pack holds too. */
+  duplicates: number;
+  /** Bytes reachable that no older pack holds. */
+  live: number | null;
+  /** Bytes nothing reaches. */
+  unreachable: number | null;
+}
+
+/**
+ * What the repository stores against what it holds, and what reclaim does next, or why it does
+ * nothing: for measurements and operators (the gateway's reclaimState).
+ */
+export interface ReclaimState {
+  /** The first RECLAIM_STATE_LIST listed packs, oldest first. */
+  packs: ReclaimPack[];
+  packs_total: number;
+  bytes_total: number;
+  /** The scanned packs' live bytes; null when nothing is scanned. */
+  live_total: number | null;
+  /** The last scan's end (ISO 8601), or null for never. */
+  scanned_at: string | null;
+  /** When reclaim's next step is due (ISO 8601), or null when nothing marks it. */
+  due_at: string | null;
+  /** The pack job running now (one at a time), or null. */
+  job: Job["kind"] | null;
+  /** The rewrite collected again on its next start (a root moved, or its start or report was lost). */
+  collect: { pick: string; key: string } | null;
+  /** The merge cap, over half of which a pack is frozen. */
+  cap: number;
+  /** Why the last reclaim step was refused, while no step has swapped since; else null. */
+  error: string | null;
+  why: string;
 }
