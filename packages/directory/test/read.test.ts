@@ -16,6 +16,7 @@ import {
   accountsByIds,
   accountsByLogins,
   accountsPage,
+  agentsPage,
   MAX_NAMED,
   namedByIds,
   ownerRepos,
@@ -146,6 +147,41 @@ void describe("the directory's reads", () => {
     assert.deepEqual(
       users.items.map((x) => x.login),
       ["bob", "Octo"],
+    );
+  });
+
+  void it("lists every live agent by owner/name, a page at a time", async () => {
+    const { d1, r } = fresh();
+    seed(d1);
+    d1.db.exec(
+      "INSERT INTO agents (id, owner_id, name, name_lc, retired_at) VALUES " +
+        "(1099511627777, 2, 'Scout', 'scout', NULL), (1099511627778, 2, 'builder', 'builder', 50), " +
+        "(1099511627779, 3, 'ci', 'ci', NULL), (1099511627780, 4, 'zed', 'zed', NULL);",
+    );
+    const seen: string[] = [];
+    let after = "";
+    for (let i = 0; i < 10; i++) {
+      const page = await agentsPage(r, after, 1);
+      seen.push(...page.items.map((a) => a.login));
+      if (page.next === undefined) break;
+      after = page.next;
+    }
+    // Octo's builder is retired: history names it, the list doesn't.
+    assert.deepEqual(seen, ["acme/ci", "bob/zed", "Octo/Scout"]);
+    const all = await agentsPage(r, "", 10);
+    assert.equal(all.next, undefined);
+    assert.deepEqual(
+      all.items.map((a) => [a.login, a.ownerType, a.retiredAt]),
+      [
+        ["acme/ci", "Organization", undefined],
+        ["bob/zed", "User", undefined],
+        ["Octo/Scout", "User", undefined],
+      ],
+    );
+    // A key past an owner's last agent goes on to the next owner.
+    assert.deepEqual(
+      (await agentsPage(r, "octo/builder", 10)).items.map((a) => a.login),
+      ["Octo/Scout"],
     );
   });
 
