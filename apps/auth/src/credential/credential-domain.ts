@@ -151,6 +151,7 @@ async function postTokens(
     caller.kind === "claims" && caller.opened.claims.kind === "service";
   if (!issued) {
     AccountOps.requireNotSession(access);
+    AccountOps.requireFullCredential(access);
     await AccountOps.requireSelfOwnerOrAdmin(access);
   }
   const now = Date.now();
@@ -170,6 +171,7 @@ async function deleteToken(
   tokenId: string,
 ): Promise<Response> {
   AccountOps.requireNotSession(access);
+  AccountOps.requireFullCredential(access);
   await AccountOps.requireSelfOwnerOrAdmin(access);
   if (CredentialOps.revokeToken(access.context, tokenId, Date.now()))
     await AgentsOps.deliverGrantChange(access, "The token is revoked");
@@ -187,6 +189,7 @@ async function postTokenRotate(
   tokenId: string,
 ): Promise<Response> {
   AccountOps.requireNotSession(access);
+  AccountOps.requireFullCredential(access);
   await AccountOps.requireSelfOwnerOrAdmin(access);
   const { rotated, bumped } = await CredentialOps.rotateToken(
     access.context,

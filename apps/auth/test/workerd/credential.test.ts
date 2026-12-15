@@ -248,3 +248,70 @@ describe("verify through the service scope", () => {
     expect((await serviceVerify(token, "sign-in")).status).toBe(403);
   });
 });
+
+describe("a fine-grained token", () => {
+  /** `method path` at `account`'s Account on `as`'s seal of `kind`. */
+  async function asToken(
+    account: "person",
+    as: "person" | "admin",
+    kind: "full" | "fine-grained",
+    method: string,
+    path: string,
+    body: unknown = null,
+  ): Promise<number> {
+    const response = await stubOf(account).fetch("https://auth" + path, {
+      method,
+      headers: {
+        Authorization: "Bearer " + (await principalSeal(as, kind)),
+        ...(body === null ? {} : { "Content-Type": "application/json" }),
+      },
+      ...(body === null ? {} : { body: JSON.stringify(body) }),
+    });
+    await response.body?.cancel();
+    return response.status;
+  }
+
+  const FULL_TOKEN = {
+    name: "minted",
+    full: true,
+    permissions: {},
+    repositories: "all",
+    refs: null,
+    paths: null,
+    expiresAt: null,
+  };
+
+  it("makes no token for its own account, nor rotates nor revokes one; a full one does", async () => {
+    await makeWorld(ACCOUNT_FIXTURES.theAccountItselfSeesEverything);
+    await rawToken("person", "personal", "person");
+    for (const [method, path, body] of [
+      ["POST", "/tokens", FULL_TOKEN],
+      ["POST", "/tokens/t-personal/rotate", null],
+      ["DELETE", "/tokens/t-personal", null],
+    ] as const)
+      expect(
+        await asToken("person", "person", "fine-grained", method, path, body),
+      ).toBe(403);
+    // The personal token is untouched, and a full credential still makes one.
+    expect(
+      await asToken("person", "person", "full", "POST", "/tokens", FULL_TOKEN),
+    ).toBe(201);
+  });
+
+  it("a site administrator's makes no token for another account; their full one does", async () => {
+    await makeWorld(ACCOUNT_FIXTURES.theAccountItselfSeesEverything);
+    expect(
+      await asToken(
+        "person",
+        "admin",
+        "fine-grained",
+        "POST",
+        "/tokens",
+        FULL_TOKEN,
+      ),
+    ).toBe(403);
+    expect(
+      await asToken("person", "admin", "full", "POST", "/tokens", FULL_TOKEN),
+    ).toBe(201);
+  });
+});
