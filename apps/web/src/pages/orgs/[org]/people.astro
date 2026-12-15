@@ -17,10 +17,10 @@ const { services } = Astro.locals;
 const o = await readOrg(services, org);
 if (o === null) return Astro.rewrite("/404");
 // No membership is public: an outsider reads none.
-const list = o.viewerRole !== null ? await orgMembers(services, o, at.after) : null;
+const list = o.viewerRole !== null ? await orgMembers(services, o, at.after === null ? 0 : Number(at.after)) : null;
 const members = list?.items ?? null;
 const total = list !== null ? exactly(list.total) : null;
-const links = keyLinks(Astro.url, at, list?.next ?? null);
+const links = keyLinks(Astro.url, at, list === null || list.next === null ? null : String(list.next));
 const tabs = orgTabs(o.login, o.viewerRole).map((t) => ({ label: t.label, href: t.href, icon: t.icon, current: t.key === "people", count: t.key === "people" ? total : null }));
 ---
 <ProfileLayout login={o.login} name={o.name} kind="Organization" title={`Members · ${o.login}`} tabs={tabs}>

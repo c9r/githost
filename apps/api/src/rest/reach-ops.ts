@@ -15,13 +15,14 @@
 // for an issue goal in this repository): CALLER_CALLS + 5.
 import { getReach as accountReach } from "@githost/auth/session-client";
 import type * as Session from "@githost/auth/session";
-import { batch, type Query } from "@githost/directory/d1";
 import {
   accountsByIdsQuery,
   agentsByIdsQuery,
   agentsByLoginsQuery,
+  batch,
   isAgentId,
   repoByNameQuery,
+  repoTenantQuery,
 } from "@githost/directory/read";
 import { HttpError } from "@githost/lib/http-error";
 import * as IssuesClient from "@githost/repo/issues-client";
@@ -107,12 +108,6 @@ function repoParam(url: URL): { owner: string; name: string } {
     });
   return { owner: full.slice(0, slash), name: full.slice(slash + 1) };
 }
-
-/** The repository's Tenant, by id: one row of the directory's repo_tenants. */
-const repoTenantQuery = (repoId: number): Query<{ tenant: number }[]> => ({
-  sql: "SELECT tenant FROM repo_tenants WHERE id = ?",
-  params: [repoId],
-});
 
 /** @route GET /api/v3/users/:agent/reach */
 async function getReach(call: RestCall, agentLogin: string): Promise<Response> {

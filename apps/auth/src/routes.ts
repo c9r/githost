@@ -124,36 +124,36 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     method: "GET",
     path: "/tokens",
     accepts: [principal],
-    subrequests: 1,
+    subrequests: 2,
     summary:
-      "The account's live tokens: the account itself, its person owner or an administrator (the caller's Account says it is one, 1).",
+      "The account's tokens, live then ended: the account itself, its person owner, an owner of the organization that owns it (its Tenant says, 1) or an administrator (the caller's Account says it is one, 1).",
   },
   {
     aspect: "credential",
     method: "POST",
     path: "/tokens",
     accepts: [principal, service(["auth"], "issue")],
-    subrequests: 1,
+    subrequests: 2,
     summary:
-      "Make a token, shown once: the account itself, its person owner, an administrator (the caller's Account says it is one, 1; GitHub Enterprise's impersonation token, for a person), or auth's own issue (an agent's first token). An organization holds none (422).",
+      "Make a token, shown once: the account itself, its person owner, an owner of its organization (1), an administrator (the caller's Account says it is one, 1; GitHub Enterprise's impersonation token, for a person), or auth's own issue (an agent's first token). An organization holds none (422).",
   },
   {
     aspect: "credential",
     method: "DELETE",
     path: "/tokens/:tokenId",
     accepts: [principal],
-    subrequests: 2,
+    subrequests: 3,
     summary:
-      "Revoke a token: the account itself, its person owner or an administrator (1). An agent's: its grant version goes up and reaches its home Tenant (1) before this answers.",
+      "Revoke a token: the account itself, its person owner, an owner of its organization (1) or an administrator (1). An agent's: its grant version goes up and reaches its home Tenant (1) before this answers.",
   },
   {
     aspect: "credential",
     method: "POST",
     path: "/tokens/:tokenId/rotate",
     accepts: [principal],
-    subrequests: 2,
+    subrequests: 3,
     summary:
-      "Rotate a token (the account itself, its person owner or an administrator, 1): a new one in its place, shown once, and the old one and every session it opened end. An agent's: its grant version goes up and is delivered to its home Tenant (1); the new token is answered even if that delivery is queued, and the agent waits (grant-pending) until it lands.",
+      "Rotate a token (the account itself, its person owner, an owner of its organization, 1, or an administrator, 1): a new one in its place, shown once, and the old one and every session it opened end. An agent's: its grant version goes up and is delivered to its home Tenant (1); the new token is answered even if that delivery is queued, and the agent waits (grant-pending) until it lands.",
   },
   {
     aspect: "ratelimit",
@@ -625,19 +625,19 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     aspect: "plan",
     method: "GET",
     path: "/plan/usage",
-    accepts: [principal, service(FRONTS, "plan")],
-    subrequests: 2,
+    accepts: [principal, service(FRONTS, "plan"), service(["auth"], "plan")],
+    subrequests: 3,
     summary:
-      "Usage against the plan: the payer's Tenant's GET /usage, and for an agent its payer's Account.",
+      "Usage against the plan, with plans on (404 off): the payer's Tenant's GET /usage (1), after its reader rule: itself, an org's member (whichMembers, 1), one of its agents' Accounts (auth `plan`), or an administrator (1). At an agent: itself, its person owner, an owner of its organization (1) or an administrator (1), then its payer's Account (1).",
   },
   {
     aspect: "plan",
     method: "PUT",
     path: "/plan",
     accepts: [principal, service(["auth"], "stripe")],
-    subrequests: 1,
+    subrequests: 2,
     summary:
-      "Set the plan: an administrator, or billing. `account/plan` reaches the Tenant, acked, before this answers.",
+      "Set a payer's plan: an administrator (1), or billing. `account/plan` reaches the Tenant, acked (1), before this answers; 503 when it hasn't, with the plan set and its delivery queued.",
   },
   {
     aspect: "billing",
@@ -977,9 +977,9 @@ const SERVICE_ROUTES: readonly Route[] = [
     method: "POST",
     path: "/service/accounts",
     accepts: [service(["web", "api", "mcp"], "create")],
-    subrequests: 2,
+    subrequests: 3,
     summary:
-      "A new organization (or, for an administrator, a person): the directory claim (D1), then the account's POST /.",
+      "A new organization, its creator (the claim's `for`, or the seal it's `on`) its first owner; or, for a site administrator (their Account, 1), a person: the directory claim (D1, 1), then the account's POST / (1).",
   },
   {
     aspect: "oauth",

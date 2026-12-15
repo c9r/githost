@@ -11,6 +11,15 @@ interface PlanChange {
   readonly at: number;
 }
 
+/** The plan set for a payer (PlanAssignment's row); none is the configured default. */
+type PlanAssignment = {
+  readonly accountId: number;
+  readonly plan: string;
+  readonly source: "stripe" | "admin";
+  readonly reason: string | null;
+  readonly changedAt: number;
+};
+
 /** PUT /plan's answer: the plan in force, its limits acked by the Tenant. */
 interface PlanSet {
   readonly plan: string;
@@ -139,6 +148,7 @@ interface NoticeList {
 }
 
 export type {
+  PlanAssignment as Assignment,
   PlanChange as Change,
   PlanSet as Set,
   PlanWarning as Warning,

@@ -181,11 +181,15 @@ function requireNotSession(access: Account.ContextAccess): void {
     });
 }
 
-/** Self, its person owner, or a site administrator: 403 otherwise. */
+/**
+ * Self, its person owner, an owner of the organization that owns it (1), or a site administrator
+ * (1): 403 otherwise.
+ */
 async function requireSelfOwnerOrAdmin(
   access: Account.ContextAccess,
 ): Promise<void> {
   if (isSelf(access) || isPersonOwner(access)) return;
+  if (await isOrgOwner(access)) return;
   if (await isSiteAdmin(access)) return;
   throw FORBIDDEN();
 }
