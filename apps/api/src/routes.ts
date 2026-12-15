@@ -3,6 +3,7 @@
 // take a raw bearer (an account's credential, which auth's verify turns into a seal, or the
 // acceptance interface's ACCEPTANCE_TOKEN, which api checks itself) and turn it into service
 // claims. config's `limits.subrequests` for api is the most of these (resources.ts).
+import * as Tags from "@githost/rest/tags";
 import {
   anonymous,
   dispatch,
@@ -1305,6 +1306,69 @@ const REST_ROUTES: readonly Route[] = [
   {
     aspect: "rest",
     method: "GET",
+    path: "/api/v3/repos/:owner/:repo/tags",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + Tags.BOUNDS.listTags,
+    summary:
+      "The repository's tags by name, each with the commit it names (peeled), paged by cursor, per_page at most 100 (rest listTags: the directory 1, the Repo's GET /refs 1). contents:read: others not found.",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/repos/:owner/:repo/git/refs/tags",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + Tags.BOUNDS.getGitRefs,
+    summary:
+      "The git refs under refs/tags/, paged by cursor (rest getGitRefs: the directory 1, the Repo's GET /refs 1).",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/repos/:owner/:repo/git/refs/tags/*rest",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + Tags.BOUNDS.getGitRefs,
+    summary:
+      "One tag ref by its name, else the tag refs starting with it, 404 for none (rest getGitRefs: the directory 1, the exact name 1, the page 1).",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/repos/:owner/:repo/git/matching-refs/tags",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + Tags.BOUNDS.getGitRefs,
+    summary:
+      "The tag refs, maybe none (rest getGitRefs: the directory 1, the Repo's GET /refs 1).",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/repos/:owner/:repo/git/matching-refs/tags/*rest",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + Tags.BOUNDS.getGitRefs,
+    summary:
+      "The tag refs starting with the name, maybe none (rest getGitRefs: the directory 1, the Repo's GET /refs 1).",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/repos/:owner/:repo/git/ref/tags/*rest",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + Tags.BOUNDS.getGitRefs,
+    summary:
+      "One tag ref by its name, 404 for none (rest getGitRefs: the directory 1, the exact name 1).",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/repos/:owner/:repo/git/tags/:sha",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + Tags.BOUNDS.getGitTag,
+    summary:
+      "An annotated tag object by its id, 404 unless it's 40 hex and a tag (rest getGitTag: the code read 1, the engine's tags action for one oid).",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
     path: "/api/v3/repos/:owner/:repo/git/trees/:sha",
     accepts: [raw, anonymous],
     subrequests: CALLER_CALLS + 1,
@@ -2160,6 +2224,96 @@ const REST_ROUTES: readonly Route[] = [
 const PRINCIPAL_ROUTES: readonly Route[] = [
   {
     aspect: "principals",
+    method: "GET",
+    path: "/api/v3/user/runners",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "The owner's live runners: auth's GET /runners at the owner (1), the creators' names (1).",
+  },
+  {
+    aspect: "principals",
+    method: "POST",
+    path: "/api/v3/user/runners",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "{name, kind?, capacity?}: register a runner, its credential answered once: auth's POST /runners at the owner (1), which checks the body and who may, then its RunnerQueue constructed (1). 201.",
+  },
+  {
+    aspect: "principals",
+    method: "GET",
+    path: "/api/v3/user/runners/:runner_id",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 4,
+    summary:
+      "One runner with what it last reported: auth's runner and its RunnerQueue's view together (2), the names (1).",
+  },
+  {
+    aspect: "principals",
+    method: "PATCH",
+    path: "/api/v3/user/runners/:runner_id",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 4,
+    summary:
+      "{capacity}: auth's PUT /runners/:id/capacity (1), then the RunnerQueue's (1), so the queue leases no more than this; the creator's name (1).",
+  },
+  {
+    aspect: "principals",
+    method: "DELETE",
+    path: "/api/v3/user/runners/:runner_id",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "Remove: auth revokes the credential (1), then the RunnerQueue is revoked (1), so it takes nothing more. 204.",
+  },
+  {
+    aspect: "principals",
+    method: "GET",
+    path: "/api/v3/orgs/:org/runners",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "The owner's live runners: auth's GET /runners at the owner (1), an org's id from the directory (1), the creators' names (1).",
+  },
+  {
+    aspect: "principals",
+    method: "POST",
+    path: "/api/v3/orgs/:org/runners",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "{name, kind?, capacity?}: register a runner, its credential answered once: auth's POST /runners at the owner (1), an org's id from the directory (1), which checks the body and who may, then its RunnerQueue constructed (1). 201.",
+  },
+  {
+    aspect: "principals",
+    method: "GET",
+    path: "/api/v3/orgs/:org/runners/:runner_id",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 4,
+    summary:
+      "One runner with what it last reported: auth's runner and its RunnerQueue's view together (2), the names (1).",
+  },
+  {
+    aspect: "principals",
+    method: "PATCH",
+    path: "/api/v3/orgs/:org/runners/:runner_id",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 4,
+    summary:
+      "{capacity}: auth's PUT /runners/:id/capacity (1), an org's id from the directory (1), then the RunnerQueue's (1), so the queue leases no more than this; the creator's name (1).",
+  },
+  {
+    aspect: "principals",
+    method: "DELETE",
+    path: "/api/v3/orgs/:org/runners/:runner_id",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "Remove: auth revokes the credential (1), an org's id from the directory (1), then the RunnerQueue is revoked (1), so it takes nothing more. 204.",
+  },
+  {
+    aspect: "principals",
     method: "POST",
     path: "/api/v3/admin/users",
     accepts: [raw],
@@ -2245,6 +2399,72 @@ const RUNNER_ROUTES: readonly Route[] = [
     subrequests: 1,
     summary:
       "Live part `seq` (0, 1, …) of a running job's log, raw bytes with their Content-Length (411 without), streamed on to RepoService's POST /ci/:repoId/dispatches/:id/jobs/:jobId/log/parts/:seq (1), which counts it at the Repo and stores it through the engine (its own 2). 204; 413 past a MiB, 409 once the whole log is stored, 422 past 1000 parts. No runner sends parts yet: githost's runner uploads the whole log when the job ends.",
+  },
+  // The runner protocol (runner/runner-protocol.ts), on a registered runner's credential: auth's
+  // POST /runner/verify at its owner (1) turns it into the runner's seal, or a refusal charges the
+  // address (the limiter, 1) and answers 401 or 429 with nothing more.
+  {
+    aspect: "runner",
+    method: "GET",
+    path: "/api/runner",
+    accepts: [raw],
+    subrequests: 3,
+    summary:
+      "The runner as githost has it: verify (1), its RunnerQueue's view (1), its owner's and agents' names from the directory (1).",
+  },
+  {
+    aspect: "runner",
+    method: "POST",
+    path: "/api/runner/jobs/take",
+    accepts: [raw],
+    subrequests: 7,
+    summary:
+      "The next job, leased, or null after waiting up to `wait` s (≤ 50): verify (1), a take (1); when none and it waits, the queue's channel (1) and a take each time it says one is ready, 4 at most (TAKE_RETRIES).",
+  },
+  {
+    aspect: "runner",
+    method: "POST",
+    path: "/api/runner/jobs/:id/ack",
+    accepts: [raw],
+    subrequests: 2,
+    summary:
+      "A job's answer, checked and bounded as main's: verify (1), the queue's ack (1). 404 unless the job is this runner's.",
+  },
+  {
+    aspect: "runner",
+    method: "POST",
+    path: "/api/runner/sessions/:id/state",
+    accepts: [raw],
+    subrequests: 2,
+    summary:
+      "A session on this runner went to sleep or runs again: verify (1), the queue's state (1).",
+  },
+  {
+    aspect: "runner",
+    method: "POST",
+    path: "/api/runner/report",
+    accepts: [raw],
+    subrequests: 2,
+    summary:
+      "The runner's reconcile, 413 past 200 sessions or 500 folders before any call: verify (1), the queue's report (1).",
+  },
+  {
+    aspect: "runner",
+    method: "POST",
+    path: "/api/runner/sessions/:id/token",
+    accepts: [raw],
+    subrequests: 3,
+    summary:
+      "An hour-long token for a session on this runner: verify (1), the session's agent from the queue (1), the agent's GET /session/token (1). 409 once it ended.",
+  },
+  {
+    aspect: "runner",
+    method: "PUT",
+    path: "/api/runner/sessions/:id/transcript",
+    accepts: [raw],
+    subrequests: 3,
+    summary:
+      "An append at the transcript's end, ≤ 4 MiB (413 before any call past it): verify (1), the session's agent (1), the agent's POST /transcripts/:session (1), which puts it in R2.",
   },
 ];
 

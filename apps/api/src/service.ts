@@ -34,6 +34,7 @@ import * as OrgPeopleOps from "./rest/org-people-ops.ts";
 import * as RepoTeamGrantOps from "./rest/repo-team-grant-ops.ts";
 import * as CollaboratorOps from "./rest/collaborator-ops.ts";
 import * as ReposOps from "./rest/repos-ops.ts";
+import * as RunnersOps from "./rest/runners-ops.ts";
 import * as RestOps from "./rest/rest-ops.ts";
 import {
   RateRefused,
@@ -43,6 +44,7 @@ import {
 } from "./rest/rate-http.ts";
 import { answerStranger } from "./rest/strangers.ts";
 import * as RunnerOps from "./runner/runner-ops.ts";
+import { runnerProtocol } from "./runner/runner-protocol.ts";
 import { postGraphql } from "./graphql/graphql-ops.ts";
 import type { Bindings, Env } from "./cloudflare.ts";
 
@@ -364,6 +366,16 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
     return await get(() => ReachOps.getReach(call, b + "/" + c));
   if (s.length === 3 && a === "users" && b !== undefined && c === "repos")
     return await get(() => RestOps.getUserRepos(call, b));
+  // Runners (runners-ops.ts): a person's own, or an organization's.
+  if (a === "user" && b === "runners" && (s.length === 2 || s.length === 3))
+    return await RunnersOps.runnersRoute(call, { kind: "user" }, c);
+  if (
+    a === "orgs" &&
+    b !== undefined &&
+    c === "runners" &&
+    (s.length === 3 || s.length === 4)
+  )
+    return await RunnersOps.runnersRoute(call, { kind: "org", login: b }, s[3]);
   if (s.length === 2 && a === "user" && b === "repos") {
     if (routing.request.method === "POST")
       return await ReposOps.postUserRepo(call);
@@ -562,6 +574,37 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
           ? CodeOps.getCommit(call, b, c, ref)
           : CodeOps.getProvenance(call, b, c, ref),
       );
+    }
+    // Tags: the list, the git refs under refs/tags/ three ways, and a tag object (tags.ts).
+    if (tail.length === 1 && tail[0] === "tags")
+      return await get(() => CodeOps.listTags(call, b, c));
+    if (
+      tail.length >= 3 &&
+      tail[0] === "git" &&
+      (tail[1] === "refs" ||
+        tail[1] === "matching-refs" ||
+        (tail[1] === "ref" && tail.length >= 4)) &&
+      tail[2] === "tags" &&
+      routing.request.method === "GET"
+    ) {
+      const mode =
+        tail[1] === "refs" ? "refs" : tail[1] === "ref" ? "ref" : "matching";
+      return await CodeOps.getGitTagRefs(
+        call,
+        b,
+        c,
+        mode,
+        tail.slice(3).join("/"),
+      );
+    }
+    if (
+      tail.length === 3 &&
+      tail[0] === "git" &&
+      tail[1] === "tags" &&
+      tail[2] !== undefined
+    ) {
+      const sha = tail[2];
+      return await get(() => CodeOps.getGitTag(call, b, c, sha));
     }
     // GitHub's git refs: a delete (gh pr merge --delete-branch); the ref is the rest of the path.
     if (tail.length >= 3 && tail[0] === "git" && tail[1] === "refs") {
@@ -1151,7 +1194,12 @@ async function routeRunner(routing: ApiRouting): Promise<Response> {
     return routing.request.method === "POST"
       ? await RunnerOps.postJobLog(routing, id, jobId)
       : notAllowed();
-  return notFound();
+  // The runner protocol: a registered runner's own calls, on its credential (runner-protocol.ts).
+  if (ci === "ci") return notFound();
+  return await runnerProtocol(
+    { env: routing.env, request: routing.request, url: routing.url },
+    s,
+  );
 }
 
 async function routeApi(routing: ApiRouting): Promise<Response> {
