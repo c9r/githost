@@ -9,6 +9,7 @@ import { env } from "cloudflare:workers";
 import type {
   DurableObjectState,
   DurableObjectStub,
+  SqlStorage,
 } from "@cloudflare/workers-types";
 import { describe, expect, it } from "vitest";
 import type {
@@ -918,6 +919,48 @@ describe("RepoService POST /git/receive", () => {
     });
   });
 
+  it("examines a push's newest 20 other refs on its paths, so a push on hot paths reads a bounded few", async () => {
+    const names = Array.from({ length: 25 }, (_, i) => `o${String(i).padStart(2, "0")}`);
+    const r = await repository("private", [
+      ["refs/heads/main", A],
+      ...names.map((n): [string, string] => [`refs/heads/${n}`, C]),
+    ]);
+    await sql(r.repoId, (s) => {
+      names.forEach((n, i) =>
+        s.exec(
+          "INSERT INTO branch_paths (ref, path, agent_id, owner_id, last_push_at) VALUES (?, 'src/map.ts', ?, NULL, ?)",
+          `refs/heads/${n}`,
+          OTHER_ID,
+          i + 1,
+        ),
+      );
+    });
+    const { engine } = fakeEngine((h) =>
+      stored(h, {
+        paths: [{ ref: "refs/heads/geo", paths: ["src/map.ts"], truncated: false }],
+      }),
+    );
+    const answer = await push(
+      await pushClaim(OWNER),
+      r.name,
+      [{ ref: "refs/heads/geo", old: ZERO_OID, new: B }],
+      engine,
+    );
+    expect(answer).toEqual({
+      report: {
+        unpack: "ok",
+        refs: [{ ref: "refs/heads/geo", ok: true }],
+        messages: ["o24", "o23", "o22", "o21"].map(
+          (n) => `overlap: src/map.ts also changing on ${n}`,
+        ),
+        link: {
+          text: "overlap: 20 other branches change them; the newest is o24 compared with main",
+          path: "/compare?base=main&head=o24",
+        },
+      },
+    });
+  });
+
   it("refuses an atomic push whole: no ref moves, the pack is garbage and the reservation is released", async () => {
     const r = await repository("private", [["refs/heads/main", A]]);
     const { engine, calls } = fakeEngine((h) => stored(h));
@@ -1083,6 +1126,57 @@ describe("RepoService POST /git/receive", () => {
     expect(
       await sql(r.repoId, (s) => PacksSql.select(s).map((p) => p.key)),
     ).toEqual([repacked, expect.stringMatching(/\.pack$/)]);
+  });
+
+  it("commits a push whose packs were merged twice over, or into nothing, while the engine held it", async () => {
+    // Battery "5 concurrent pushes": lane-0's pack went through two repacks before its commit. A
+    // repack never drops an object (the output, or a kept pack, holds each), so a merged key, at any
+    // depth, stands; only a rewrite's drops ask for the push again.
+    const r = await repository("private");
+    const key = (n: string): string => `r${String(r.repoId)}/${n}.pack`;
+    const pack = (k: string, merged: string[] | null) => ({
+      key: k,
+      objects: 9,
+      bytes: 900,
+      duplicates: 0,
+      agent: "x",
+      cut: null,
+      merged,
+    });
+    await sql(r.repoId, (s) => {
+      PacksSql.insert(s, pack(key("1-old"), null), null, 1);
+      PacksSql.insert(s, pack(key("1-empty"), null), null, 1);
+    });
+    // What swapRepack does, twice for one pack, and once with an output that held nothing.
+    const repack = (
+      s: SqlStorage,
+      inputs: string[],
+      out: string | undefined,
+    ): void => {
+      for (const k of inputs) {
+        PacksSql.deletePack(s, k);
+        PacksSql.insertGarbage(s, k, "repacked", Date.now());
+      }
+      if (out !== undefined) PacksSql.insert(s, pack(out, inputs), null, 2);
+    };
+    const { engine } = fakeEngine(async (h) => {
+      await sql(r.repoId, (s) => {
+        repack(s, [key("1-old")], key("2-mid"));
+        repack(s, [key("2-mid")], key("3-final"));
+        repack(s, [key("1-empty")], undefined);
+      });
+      return stored(h, { used: [key("1-old"), key("1-empty")] });
+    });
+    expect(
+      await push(
+        await pushClaim(OWNER),
+        r.name,
+        [{ ref: "refs/heads/main", old: ZERO_OID, new: A }],
+        engine,
+      ),
+    ).toEqual({
+      report: { unpack: "ok", refs: [{ ref: "refs/heads/main", ok: true }] },
+    });
   });
 
   it("refuses a branch at anything but a commit, and refs/for reviews, ref by ref", async () => {
