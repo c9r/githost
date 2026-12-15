@@ -280,6 +280,7 @@ const NOT_EXPORTED: Readonly<Record<string, string>> = {
   ci_dispatch_armed: "CI work in flight: the dispatcher's mark",
   ci_dispatches: "CI work in flight: a restore must not start runs",
   ci_registrations: "CI work in flight",
+  ci_concurrency: "CI work in flight: who holds and who waits on a concurrency group",
 
   // Overlap: derived from pushes (its migration: nothing here is exported).
   branch_paths: "derived: rebuilt from the next push of each branch",
