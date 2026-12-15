@@ -25,6 +25,18 @@ export const REF_PATHS = 1000;
 export const OVERLAP_PATHS = 200;
 /** Rows one push-time lookup reads at most. */
 const LOOKUP_ROWS = 200;
+/**
+ * Index rows one push-time lookup scans at most, whoever they belong to. The other branches'
+ * rows are picked from these, so a repository with many branches on the same paths (a mirror's,
+ * all one identity's) costs a push this many reads, not paths × branches.
+ */
+export const LOOKUP_SCAN = 1000;
+/**
+ * Rows one index step reads, about: checked before each pending push and each announced ref, so
+ * a step stops near it and the rest waits for the next alarm. Many branches on the same paths
+ * make each push's announce read more, never the step.
+ */
+export const STEP_READS = 20_000;
 /** `remote:` lines naming an overlap, at most (then one line with the rest and the link). */
 export const REMOTE_LINES = 3;
 /** Rows GET …/overlaps and the pull request page read at most. */
@@ -209,18 +221,36 @@ export function lookup(
   paths: readonly string[],
   pusher: string,
 ): PushOverlap | undefined {
+  // Overlap informs a push and never fails one: it runs inside the ref update's transaction, so
+  // any error here is logged and the push goes on without its `remote:` lines.
+  try {
+    return lookupIn(sql, ref, paths, pusher);
+  } catch (error) {
+    console.error("overlap lookup failed; the push goes on without it", error);
+    return undefined;
+  }
+}
+
+function lookupIn(
+  sql: SqlStorage,
+  ref: string,
+  paths: readonly string[],
+  pusher: string,
+): PushOverlap | undefined {
   if (paths.length === 0) return undefined;
   const sameLine = lineOf(sql, ref);
+  // The scan is capped before the filter, so the pusher's own rows can't make it read every
+  // branch's (LOOKUP_SCAN): a mirror's sync identity owns them all.
   const rows = sql
     .exec<Hit>(
       `SELECT path, ref, agent, agent_kind, author, pr, last_push_at FROM branch_paths
-       WHERE path IN (SELECT value FROM json_each(?)) AND ref != ? AND agent != ? LIMIT ?`,
+       WHERE path IN (SELECT value FROM json_each(?)) LIMIT ?`,
       JSON.stringify(paths.slice(0, OVERLAP_PATHS)),
-      ref,
-      pusher,
-      LOOKUP_ROWS,
+      LOOKUP_SCAN,
     )
     .toArray()
+    .filter((r) => r.ref !== ref && r.agent !== pusher)
+    .slice(0, LOOKUP_ROWS)
     .filter((r) => !sameLine(r.ref));
   if (rows.length === 0) return undefined;
   rows.sort((a, b) =>
@@ -563,10 +593,26 @@ type Pending = {
   at: number;
 };
 
+/** What an index step may still read (STEP_READS), less what its queries have read so far. */
+interface StepReads {
+  left: number;
+}
+
+/** A query's rows, charged to the step by what SQLite read for them (the cursor's rowsRead). */
+function charged<T>(
+  reads: StepReads,
+  cursor: { toArray(): T[]; readonly rowsRead: number },
+): T[] {
+  const rows = cursor.toArray();
+  reads.left -= cursor.rowsRead;
+  return rows;
+}
+
 /**
  * The alarm's index step (local SQL; its events leave with the alarm's flush): fold up to
- * STEP_ROWS pending pushes into branch_paths with their collab.overlap events, then one page of
- * each watch in flight (≤ 2). Returns when to run again: soon while work is left, else null.
+ * STEP_ROWS pending pushes into branch_paths with their collab.overlap events, stopping near
+ * STEP_READS rows read, then one page of each watch in flight (≤ 2). Returns when to run again:
+ * soon while work is left, else null.
  */
 export function step(
   sql: SqlStorage,
@@ -574,6 +620,7 @@ export function step(
   repo: string,
   now: number,
 ): number | undefined {
+  const reads: StepReads = { left: STEP_READS };
   const rows = sql
     .exec<Pending>(
       "SELECT * FROM branch_paths_pending ORDER BY seq LIMIT ?",
@@ -581,6 +628,9 @@ export function step(
     )
     .toArray();
   for (const row of rows) {
+    // The rest wait for the next alarm: a step's reads stay near STEP_READS however many
+    // branches share the pushed paths.
+    if (reads.left <= 0) break;
     sql.exec("DELETE FROM branch_paths_pending WHERE seq = ?", row.seq);
     const p = JSON.parse(row.actor) as Pusher;
     let paths = row.paths !== null ? strings(row.paths) : undefined;
@@ -608,20 +658,20 @@ export function step(
     ) {
       // Its pull request's pass already measured this commit against its base: keep to those paths.
       const kept = new Set(
-        sql
-          .exec<{ path: string }>(
+        charged(
+          reads,
+          sql.exec<{ path: string }>(
             "SELECT path FROM branch_paths WHERE ref = ? AND path IN (SELECT value FROM json_each(?))",
             row.ref,
             JSON.stringify(paths),
-          )
-          .toArray()
-          .map((x) => x.path),
+          ),
+        ).map((x) => x.path),
       );
       paths = paths.filter((x) => kept.has(x));
     }
-    fold(sql, row.ref, p, paths, strings(row.reverted), row.at);
+    fold(sql, row.ref, p, paths, strings(row.reverted), row.at, reads);
     if (paths !== undefined && paths.length > 0)
-      announce(sql, emit, repo, row.ref, p, paths, now);
+      announce(sql, emit, repo, row.ref, p, paths, now, reads);
   }
   for (const w of sql
     .exec<WatchRow>("SELECT * FROM watch_pages ORDER BY id LIMIT 2")
@@ -655,6 +705,7 @@ function fold(
   paths: string[] | undefined,
   reverted: string[],
   at: number,
+  reads: StepReads,
 ): void {
   sql.exec("UPDATE branch_paths SET last_push_at = ? WHERE ref = ?", at, ref);
   if (reverted.length > 0)
@@ -664,21 +715,23 @@ function fold(
       JSON.stringify(reverted),
     );
   if (paths === undefined || paths.length === 0) return;
-  const have = sql
-    .exec<{ n: number }>(
-      "SELECT COUNT(*) AS n FROM branch_paths WHERE ref = ?",
-      ref,
-    )
-    .one().n;
+  const have =
+    charged(
+      reads,
+      sql.exec<{ n: number }>(
+        "SELECT COUNT(*) AS n FROM branch_paths WHERE ref = ?",
+        ref,
+      ),
+    )[0]?.n ?? 0;
   const known = new Set(
-    sql
-      .exec<{ path: string }>(
+    charged(
+      reads,
+      sql.exec<{ path: string }>(
         "SELECT path FROM branch_paths WHERE ref = ? AND path IN (SELECT value FROM json_each(?))",
         ref,
         JSON.stringify(paths),
-      )
-      .toArray()
-      .map((r) => r.path),
+      ),
+    ).map((r) => r.path),
   );
   let room = REF_PATHS - have;
   const pr = pullOfRef(ref);
@@ -719,26 +772,32 @@ function announce(
   p: Pusher,
   paths: string[],
   now: number,
+  reads: StepReads,
 ): void {
   const sameLine = lineOf(sql, ref);
+  // Capped before the filter, as lookup's scan is (LOOKUP_SCAN).
   const others = [
     ...new Set(
-      sql
-        .exec<{ ref: string }>(
-          "SELECT ref FROM branch_paths WHERE path IN (SELECT value FROM json_each(?)) AND ref != ? LIMIT ?",
+      charged(
+        reads,
+        sql.exec<{ ref: string }>(
+          "SELECT ref FROM branch_paths WHERE path IN (SELECT value FROM json_each(?)) LIMIT ?",
           JSON.stringify(paths),
-          ref,
-          LOOKUP_ROWS,
-        )
-        .toArray()
-        .map((r) => r.ref),
+          LOOKUP_SCAN,
+        ),
+      )
+        .map((r) => r.ref)
+        .filter((o) => o !== ref),
     ),
   ]
     .filter((o) => !sameLine(o))
     .slice(0, EVENT_REFS);
   for (const other of others) {
-    const shared = sql
-      .exec<{
+    // Past the step's reads, the other refs aren't told by event; GET …/overlaps still names them.
+    if (reads.left <= 0) break;
+    const shared = charged(
+      reads,
+      sql.exec<{
         path: string;
         agent: string;
         agent_kind: string;
@@ -749,8 +808,8 @@ function announce(
         other,
         ref,
         OVERLAP_PATHS,
-      )
-      .toArray();
+      ),
+    );
     const [first] = shared;
     if (first === undefined) continue;
     // One agent's (or person's) own branches overlapping: nobody else to tell. The pusher saw the
