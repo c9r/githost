@@ -691,6 +691,26 @@ function deleteRenamesFrom(sql: SqlStorage, path: string): void {
     .toArray();
 }
 
+/** The issue files on the default branch holding `numbers`, by number: what "Closes #n" closes. */
+function selectNumberedIssues(
+  sql: SqlStorage,
+  numbers: readonly number[],
+): {
+  readonly number: number;
+  readonly path: string;
+  readonly project: string;
+  readonly title: string;
+}[] {
+  return sql
+    .exec<{ number: number; path: string; project: string; title: string }>(
+      "SELECT n.number, f.path, f.project, f.title FROM issue_numbers n " +
+        "JOIN record_files f ON f.path = n.path AND f.kind = 'issue' AND f.branch IS NULL " +
+        "WHERE n.kind = 'file' AND n.number IN (SELECT value FROM json_each(?)) ORDER BY n.number",
+      JSON.stringify(numbers),
+    )
+    .toArray();
+}
+
 /** Where the file at `oldPath` moved to, one move on; undefined when no move is recorded. */
 function selectRenamedTo(sql: SqlStorage, oldPath: string): string | undefined {
   return sql
@@ -1148,6 +1168,7 @@ function pruneAssignedBy(sql: SqlStorage): void {
 
 export {
   selectIssueChanges,
+  selectNumberedIssues,
   settleParents,
   countComments,
   selectAssignedBy,

@@ -655,6 +655,18 @@ interface ColumnsWritten {
 /** Issues one column rename moves, at most: one commit, one engine read with the schema file. */
 const COLUMN_MOVES = 50;
 
+/** Issue files one "Closes #n" job closes, at most (the gateway's CLOSE_BATCH): one read, one commit. */
+const CLOSE_BATCH = 20;
+
+/** A "Closes #n" job for issue files: the numbers, and what closed them. */
+interface CloseFiles {
+  readonly numbers: readonly number[];
+  /** The pull request whose merge closes them; null for a commit pushed straight to the branch. */
+  readonly pull: number | null;
+  /** The commit that reached the default branch. */
+  readonly commit: string;
+}
+
 /** A card in a board's list layout (`?layout=list`): one flat list, dated first. */
 interface ListCard {
   readonly path: string;
@@ -860,9 +872,11 @@ export type {
   BoardList,
   ListCard,
   ColumnsWritten,
+  CloseFiles,
   Written,
 };
 export {
+  CLOSE_BATCH,
   CHILDREN,
   LATE,
   SUBTREE_ROWS,
