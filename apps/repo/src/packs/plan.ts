@@ -198,23 +198,28 @@ type PackLive = {
   readonly duplicates: number;
 };
 
+/** Duplicated bytes a repository keeps without a rewrite, at least: below it, a rewrite costs more than it frees. */
+const RECLAIM_DUP_FLOOR = 64 * 2 ** 20;
+
 /**
- * The pack the rewrite takes next, or undefined (the gateway's packstore.ts reclaimPick;
- * ARCHITECTURE.md "Frozen-pack rewrite"). `scanned` is pack_live for the packs still listed. In
- * order:
+ * The pack the rewrite takes next (`key`), or none, and why either way (`why`, for the log and the
+ * administrator's view). The gateway's packstore.ts reclaimPick; ARCHITECTURE.md "Frozen-pack
+ * rewrite". `scanned` is pack_live for the packs still listed. In order:
  * 1. Any pack holding unreachable bytes, the most first, with no threshold: one byte of a
  *    pushed-away secret is reason enough, and unreachable bytes appear only after a deletion or a
  *    forced update. Frozen or not: a merge copies unreachable objects along.
  * 2. Any frozen pack (over `rMax / 2`) with duplicates, the most duplicated bytes first, with no
  *    threshold: a merge never takes it in, and while it overlaps an earlier pack every full clone
  *    goes to the engine instead of streaming.
- * 3. Duplicates in unfrozen packs, which merges also drop, by the design's size trigger: a pack
- *    under half live, or more than `rMax / 2` duplicated bytes over all the packs.
+ * 3. Duplicates in unfrozen packs, which merges also drop: a pack under half live, or the most
+ *    duplicated pack once all the packs' duplicated bytes pass max(live / 8, RECLAIM_DUP_FLOOR).
+ *    So what a repository stores converges to about 9/8 of what it holds, whatever its size; a
+ *    bound from `rMax` alone would let a repository far smaller than it keep that much overlap.
  */
 function reclaimPick(
   scanned: readonly PackLive[],
   rMax: number,
-): string | undefined {
+): { readonly key: string | undefined; readonly why: string } {
   const most = (
     ps: readonly PackLive[],
     by: (p: PackLive) => number,
@@ -223,24 +228,37 @@ function reclaimPick(
       (a, p) => (by(p) > 0 && (a === undefined || by(p) > by(a)) ? p : a),
       undefined,
     )?.key;
+  if (scanned.length === 0) return { key: undefined, why: "nothing scanned" };
   const garbage = most(scanned, (p) => p.unreachable);
-  if (garbage !== undefined) return garbage;
+  if (garbage !== undefined)
+    return { key: garbage, why: "it holds unreachable bytes" };
   const dup = (p: PackLive): number =>
     Math.max(0, p.bytes - p.live - p.unreachable);
   const frozen = most(
     scanned.filter((p) => p.bytes > rMax / 2 && p.duplicates > 0),
     (p) => Math.max(dup(p), 1),
   );
-  if (frozen !== undefined) return frozen;
-  const under = scanned.filter((p) => p.live * 2 < p.bytes);
-  if (under.length > 0) return most(under, dup);
+  if (frozen !== undefined)
+    return { key: frozen, why: "a frozen pack overlaps an older one" };
+  const under = most(
+    scanned.filter((p) => p.live * 2 < p.bytes),
+    dup,
+  );
+  if (under !== undefined) return { key: under, why: "it is under half live" };
   const total = scanned.reduce((a, p) => a + dup(p), 0);
-  return total > rMax / 2 ? most(scanned, dup) : undefined;
+  const live = scanned.reduce((a, p) => a + p.live, 0);
+  const threshold = Math.max(live / 8, RECLAIM_DUP_FLOOR);
+  const over = total > threshold ? most(scanned, dup) : undefined;
+  const say = `${String(total)} duplicated bytes of ${String(live)} live, threshold ${String(Math.round(threshold))}`;
+  return over === undefined
+    ? { key: undefined, why: `under threshold: ${say}` }
+    : { key: over, why: `over threshold: ${say}` };
 }
 
 export type { PackLive, StreamPlan };
 export {
   MAX_STREAM_PACKS,
+  RECLAIM_DUP_FLOOR,
   REPACK_MAX_BYTES,
   mergedCut,
   objectsOf,

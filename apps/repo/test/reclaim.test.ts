@@ -638,9 +638,10 @@ describe("reclaim", () => {
   });
 });
 
-// The gateway's cases (repack.test.ts), unchanged: the pick is the same function.
+// The gateway's cases (repack.test.ts): the pick is the same function.
 describe("reclaimPick (the rewrite's trigger)", () => {
   const GiB = 2 ** 30;
+  const MiB = 2 ** 20;
   /** A scanned pack: bytes, live, unreachable (the rest duplicated), duplicated entries. */
   const l = (
     key: string,
@@ -649,20 +650,25 @@ describe("reclaimPick (the rewrite's trigger)", () => {
     unreachable = 0,
     duplicates = bytes - live - unreachable > 0 ? 1 : 0,
   ) => ({ key, bytes, live, unreachable, duplicates });
-  it("takes nothing from clean packs or small duplication in unfrozen ones", () => {
-    expect(
-      reclaimPick([l("a", GiB, 0.9 * GiB), l("b", 100, 50)], 4 * GiB),
-    ).toBe(undefined);
-    expect(reclaimPick([], 4 * GiB)).toBe(undefined);
+  const pick = (ps: Parameters<typeof reclaimPick>[0], rMax = 4 * GiB) =>
+    reclaimPick(ps, rMax).key;
+  it("takes nothing from clean packs or small duplication in unfrozen ones, and says why", () => {
+    const small = [l("a", GiB, 0.9 * GiB), l("b", 100, 50)];
+    expect(pick(small)).toBe(undefined);
+    expect(reclaimPick(small, 4 * GiB).why).toMatch(/^under threshold: /);
+    expect(reclaimPick([], 4 * GiB)).toEqual({
+      key: undefined,
+      why: "nothing scanned",
+    });
   });
   it("takes any pack holding unreachable bytes, however few, the most first", () => {
-    expect(reclaimPick([l("a", 4 * GiB, 4 * GiB - 1, 1)], 4 * GiB)).toBe("a");
+    expect(pick([l("a", 4 * GiB, 4 * GiB - 1, 1)])).toBe("a");
     const packs = [
       l("a", 100, 10, 90),
       l("b", 3 * GiB, 3 * GiB - 1000, 1000),
       l("c", 3 * GiB, GiB),
     ];
-    expect(reclaimPick(packs, 4 * GiB)).toBe("b");
+    expect(pick(packs)).toBe("b");
   });
   it("then a frozen pack with any duplicates, however few", () => {
     const packs = [
@@ -670,23 +676,61 @@ describe("reclaimPick (the rewrite's trigger)", () => {
       l("b", 3 * GiB, 3 * GiB - 10),
       l("c", GiB, 0.4 * GiB),
     ];
-    expect(reclaimPick(packs, 4 * GiB)).toBe("b");
+    expect(pick(packs)).toBe("b");
     // A duplicate of nothing but a few bytes still counts: the exact count says it overlaps.
-    expect(reclaimPick([l("a", 3 * GiB, 3 * GiB, 0, 1)], 4 * GiB)).toBe("a");
+    expect(pick([l("a", 3 * GiB, 3 * GiB, 0, 1)])).toBe("a");
     // Frozen and clean: nothing.
-    expect(reclaimPick([l("a", 3 * GiB, 3 * GiB)], 4 * GiB)).toBe(undefined);
+    expect(pick([l("a", 3 * GiB, 3 * GiB)])).toBe(undefined);
   });
   it("then a duplicated pack under half live, the most duplicated first", () => {
     const packs = [l("a", 100, 10), l("b", 3 * GiB, GiB), l("c", GiB, GiB)];
-    expect(reclaimPick(packs, 4 * GiB)).toBe("b");
+    expect(pick(packs)).toBe("b");
   });
-  it("then the most duplicated pack once duplication passes half the cap", () => {
+  it("then the most duplicated pack once duplication passes an eighth of the live bytes", () => {
     const packs = [
       l("a", 2 * GiB, 1.5 * GiB),
       l("b", 2 * GiB, 1.4 * GiB),
       l("c", 2 * GiB, 2 * GiB),
     ];
-    expect(reclaimPick(packs, 2 * GiB)).toBe("b");
-    expect(reclaimPick(packs, 4 * GiB)).toBe(undefined);
+    // 1.1 GiB duplicated of 4.9 GiB live: over 4.9 / 8, whatever the merge cap.
+    expect(pick(packs, 2 * GiB)).toBe("b");
+    expect(pick(packs, 64 * GiB)).toBe("b");
+    // Under an eighth: kept, until more comes.
+    expect(pick([l("a", 2 * GiB, 1.8 * GiB), l("c", 2 * GiB, 2 * GiB)])).toBe(
+      undefined,
+    );
+  });
+  it("keeps up to the floor's duplication in a small repository, and no more", () => {
+    expect(
+      pick([l("a", 100 * MiB, 100 * MiB), l("b", 60 * MiB, 40 * MiB)]),
+    ).toBe(undefined);
+    expect(
+      pick([l("a", 100 * MiB, 100 * MiB), l("b", 200 * MiB, 120 * MiB)]),
+    ).toBe("b");
+  });
+  it("in r1's shape (an old 1.2 GB pack, newer packs over half live that repeat part of it), converges to 9/8 of the content", () => {
+    // r1 on the dogfood: 2.46 GB stored. Under the old trigger (rMax / 2 = 2 GiB of duplication)
+    // none of this was taken; under max(live / 8, 64 MiB) the newer packs are, the most duplicated
+    // first, until what's left is under the threshold.
+    const G = 1e9;
+    let packs = [
+      l("old", 1.2 * G, 1.2 * G),
+      ...Array.from({ length: 6 }, (_, i) =>
+        l(`new${String(i)}`, 0.21 * G, (0.11 + i * 0.001) * G),
+      ),
+    ];
+    expect(packs.reduce((a, p) => a + p.bytes, 0)).toBeCloseTo(2.46 * G);
+    const content = packs.reduce((a, p) => a + p.live, 0);
+    let rewrites = 0;
+    for (;;) {
+      const k = pick(packs);
+      if (k === undefined) break;
+      rewrites++;
+      packs = packs.map((p) => (p.key === k ? l(k, p.live, p.live) : p));
+    }
+    const stored = packs.reduce((a, p) => a + p.bytes, 0);
+    expect(rewrites).toBeGreaterThan(0);
+    expect(stored).toBeLessThanOrEqual(content * (9 / 8));
+    expect(reclaimPick(packs, 4 * GiB).why).toMatch(/^under threshold: /);
   });
 });
