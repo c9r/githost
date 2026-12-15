@@ -30,20 +30,37 @@ void describe("web's entry", () => {
   });
 
   void it("sends www to the apex, path and query kept, and leaves the apex alone", () => {
+    const apex = "githost.example";
     strictEqual(
-      apexLocation(new URL("https://www.githost.example/alice/tools?tab=code")),
+      apexLocation(
+        new URL("https://www.githost.example/alice/tools?tab=code"),
+        apex,
+      ),
       "https://githost.example/alice/tools?tab=code",
     );
     strictEqual(
-      apexLocation(new URL("https://githost.example/alice")),
+      apexLocation(new URL("https://githost.example/alice"), apex),
       undefined,
     );
-    strictEqual(apexLocation(new URL("http://localhost:7800/")), undefined);
+    strictEqual(
+      apexLocation(new URL("http://localhost:7800/"), "localhost"),
+      undefined,
+    );
+    // Another www host, or an instance that lives at a www. host itself: no redirect.
+    strictEqual(
+      apexLocation(new URL("https://www.other.example/"), apex),
+      undefined,
+    );
+    strictEqual(
+      apexLocation(new URL("https://www.example.org/alice"), "www.example.org"),
+      undefined,
+    );
   });
 
   void it("hands git's request to git as it came, and the rest to the pages", async () => {
     const seen: Request[] = [];
     const env = {
+      PUBLIC_ORIGIN: "https://githost.example",
       GitService: {
         fetch: (r: Request) => {
           seen.push(r);

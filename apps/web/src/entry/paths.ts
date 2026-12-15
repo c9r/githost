@@ -13,13 +13,14 @@ export function isGitPath(path: string): boolean {
 }
 
 /**
- * Where a request to `www.<host>` goes instead: the same path and query on `<host>`, by a
- * permanent redirect. undefined for any other host. web holds both custom domains, so the
- * redirect is code here, tested, not a dashboard rule.
+ * Where a request to `www.<apex>` goes instead, `apex` being the instance's own host (its
+ * PUBLIC_ORIGIN's): the same path and query on the apex, by a permanent redirect. undefined for
+ * any other host, an instance that itself lives at a www. host included. web holds both custom
+ * domains, so the redirect is code here, tested, not a dashboard rule.
  */
-export function apexLocation(url: URL): string | undefined {
-  if (!url.hostname.startsWith("www.")) return undefined;
-  const apex = new URL(url.href);
-  apex.hostname = url.hostname.slice("www.".length);
-  return apex.href;
+export function apexLocation(url: URL, apex: string): string | undefined {
+  if (url.hostname !== `www.${apex}`) return undefined;
+  const to = new URL(url.href);
+  to.hostname = apex;
+  return to.href;
 }
