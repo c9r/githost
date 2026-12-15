@@ -31,6 +31,11 @@ const SIG = "sig-1";
 const SECOND = 1_700_000_000_000;
 
 type RecordParams = CodeActions["record"]["params"];
+/** A project as a full record answer reports it. */
+type EngineProject = Extract<
+  CodeRecordAnswer,
+  { config: unknown }
+>["projects"][number];
 /** An issue, comment, readme or schema file as the engine reports it. */
 type IssueFile = Exclude<
   CodeRecordFile,
@@ -242,7 +247,7 @@ describe("record: keeping the index", () => {
           after: "",
           limit: 30,
         }),
-        summary: RecordOps.summary(access, ""),
+        summary: RecordOps.summary(access, "", { owner: true }),
       };
     });
     expect(out.armed).toEqual([
@@ -1123,5 +1128,130 @@ describe("record: what a pass must not lose, second round (plat-actors)", () => 
     });
     expect(calls[4]).toMatchObject({ issues: { cursor: "" } });
     expect(out).toEqual([]);
+  });
+});
+
+describe("record: the summary a page reads", () => {
+  /** A project as the engine reports it, with `activity` commits on its own branch. */
+  function project(
+    path: string,
+    parent: string | null,
+    activity: (CodeRecordCommit & { branch: string; project: string })[],
+  ): EngineProject {
+    return {
+      path,
+      name: path.split("/").at(-1) ?? "",
+      parent,
+      status_path: path === "" ? "STATUS.md" : path + "/STATUS.md",
+      status_line: null,
+      plan: null,
+      last: activity[0] ?? null,
+      authors: [],
+      branch: null,
+      activity,
+      status: null,
+    };
+  }
+  const on = (sha: string, at: number, p: string) => ({
+    ...commit(sha, at),
+    branch: "refs/heads/main",
+    project: p,
+  });
+
+  it("restores the capped flags and truncation, counts projects below, gates for-you lines to owners, and pages a project's activity with its sub-projects'", async () => {
+    // a holds b; a has 20 commits of its own and b 15 more, one shared: 34 distinct, past a page.
+    const own = Array.from({ length: 20 }, (_, i) =>
+      on("1" + i.toString(16).padStart(39, "0"), SECOND - i * 1000, "a"),
+    );
+    const sub = [
+      on(own[0]?.sha ?? "", SECOND, "a/b"),
+      ...Array.from({ length: 14 }, (_, i) =>
+        on(
+          "2" + i.toString(16).padStart(39, "0"),
+          SECOND - 500 - i * 1000,
+          "a/b",
+        ),
+      ),
+    ];
+    const base = full(A, null);
+    if (!("config" in base)) throw new Error("a full answer has its config");
+    const answer: CodeRecordAnswer = {
+      ...base,
+      config: {
+        tree: null,
+        parsed: { keys: { decisions: ["record/decisions"] }, warnings: [] },
+      },
+      projects: [
+        project("", null, []),
+        project("a", "", own),
+        project("a/b", "a", sub),
+      ],
+      branches: [
+        {
+          name: "refs/heads/feature",
+          sha: B,
+          ahead: 3,
+          behind: 1000,
+          capped: true,
+          ahead_capped: false,
+          behind_capped: true,
+          last: commit(B, SECOND),
+        },
+      ],
+      branches_total: 4,
+      for_you: [
+        {
+          path: "a/STATUS.md",
+          branch: "refs/heads/main",
+          project: "a",
+          line: 3,
+          text: "Decide the wrap width.",
+          last: null,
+        },
+      ],
+    };
+    const out = await withCollab(async (plain) => {
+      const access = withEngine(plain, scripted([answer], []));
+      push(access, ZERO, A, T0);
+      await RecordOps.compute(access, T0 + 1_500);
+      return {
+        root: RecordOps.summary(access, "", { owner: true }),
+        rootReader: RecordOps.summary(access, "", { owner: false }),
+        a: RecordOps.summary(access, "a", { owner: true }),
+        b: RecordOps.summary(access, "a/b", { owner: true }),
+      };
+    });
+    expect(out.root.branches).toMatchObject([
+      { capped: true, aheadCapped: false, behindCapped: true },
+    ]);
+    expect(out.root.branchesTotal).toBe(4);
+    expect(out.root.branchesTruncated).toBe(true);
+    expect(out.root.config).toEqual({
+      status: ["STATUS.md"],
+      plan: ["PLAN.md"],
+      include: [],
+      exclude: [],
+      branch: "project/{name}",
+      issues: "issues",
+      decisions: "record/decisions",
+    });
+    // The root holds a, which holds b: two below the root, one below a.
+    expect(out.root.project?.below).toBe(2);
+    expect(out.root.projects).toMatchObject([{ path: "a", below: 1 }]);
+    expect(out.root.forYou).toHaveLength(1);
+    expect(out.rootReader.forYou).toEqual([]);
+    expect(out.a.forYou).toHaveLength(1);
+    expect(out.b.forYou).toEqual([]);
+    // a's page: its 20 and b's 15, the shared commit once, newest first: 34, a page of 30 and more.
+    expect(out.a.projectActivity).toHaveLength(30);
+    expect(out.a.activityMore).toBe(true);
+    const ats = out.a.projectActivity.map((x) => x.at);
+    expect(ats).toEqual([...ats].sort((x, y) => y - x));
+    expect(new Set(out.a.projectActivity.map((x) => x.sha)).size).toBe(30);
+    expect(out.a.branches).toEqual([]);
+    expect(out.a.branchesTruncated).toBe(false);
+    expect(out.b.projectActivity).toHaveLength(15);
+    expect(out.b.activityMore).toBe(false);
+    expect(out.b.project?.below).toBe(0);
   });
 });

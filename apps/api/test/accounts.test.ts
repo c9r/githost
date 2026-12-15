@@ -31,6 +31,34 @@ describe("REST v3 repository and account writes", () => {
     });
   });
 
+  it("makes a repository in an org on the caller's seal; a person's login is 404 without a create", async () => {
+    const w = fakeWorld();
+    const auth = "Bearer " + w.accounts.person.token;
+    const r = await call(w, "POST", "/api/v3/orgs/acceptance/repos", {
+      auth,
+      body: { name: "field-guide", visibility: "private" },
+    });
+    expect(r.status).toBe(201);
+    const made = w.sent.filter(
+      (s) => s.to === "repo-service" && s.path === "/repos",
+    );
+    expect(made.length).toBe(1);
+    expect(made[0]?.body).toMatchObject({
+      owner: { id: 1 },
+      name: "field-guide",
+      visibility: "private",
+    });
+    const person = await call(w, "POST", "/api/v3/orgs/mona/repos", {
+      auth,
+      body: { name: "x" },
+    });
+    expect(person.status).toBe(404);
+    expect(
+      w.sent.filter((s) => s.to === "repo-service" && s.path === "/repos")
+        .length,
+    ).toBe(1);
+  });
+
   it("invites a person as a collaborator (201) and grants an agent at once (204)", async () => {
     const w = fakeWorld();
     const auth = "Bearer " + w.accounts.person.token;

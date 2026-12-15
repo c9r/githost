@@ -13,6 +13,7 @@ import * as PrincipalsOps from "./rest/principals-ops.ts";
 import * as CiOps from "./rest/ci-ops.ts";
 import * as IssuesOps from "./rest/issues-ops.ts";
 import * as PullsOps from "./rest/pulls-ops.ts";
+import * as RecordOps from "./rest/record-ops.ts";
 import * as ReachOps from "./rest/reach-ops.ts";
 import * as ReposOps from "./rest/repos-ops.ts";
 import * as RestOps from "./rest/rest-ops.ts";
@@ -217,7 +218,9 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
   if (a === "orgs" && b !== undefined) {
     if (s.length === 2) return await get(() => RestOps.getOrg(call, b));
     if (s.length === 3 && c === "repos")
-      return await get(() => RestOps.getOrgRepos(call, b));
+      return routing.request.method === "POST"
+        ? await ReposOps.postOrgRepo(call, b)
+        : await get(() => RestOps.getOrgRepos(call, b));
     if (s.length === 3 && c === "members")
       return await get(() => RestOps.getOrgMembers(call, b));
     if (s.length === 3 && c === "teams")
@@ -397,9 +400,31 @@ async function routeIssues(
 /**
  * @route /api
  */
+/** `/api/repos/:owner/:repo/…`: githost's own reads beside REST v3 (the record). */
+async function routeRepos(routing: ApiRouting): Promise<Response> {
+  const s = segmentsOf(routing.path);
+  if (s === undefined) return notFound();
+  const [owner, name, area] = s;
+  if (
+    s.length === 3 &&
+    owner !== undefined &&
+    name !== undefined &&
+    area === "record"
+  )
+    return routing.request.method === "GET"
+      ? await RecordOps.getRecord(
+          { env: routing.env, request: routing.request, url: routing.url },
+          owner,
+          name,
+        )
+      : notAllowed();
+  return notFound();
+}
+
 async function routeApi(routing: ApiRouting): Promise<Response> {
   const [v3, rest] = nextPathSegment(routing.path);
   if (v3 === "v3") return await routeV3({ ...routing, path: rest });
+  if (v3 === "repos") return await routeRepos({ ...routing, path: rest });
   const [admin, p1] = nextPathSegment(routing.path);
   const [signin, p2] = nextPathSegment(p1);
   const [links, path] = nextPathSegment(p2);

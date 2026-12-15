@@ -242,7 +242,7 @@ const noticeTitle = noticesCut ? `At least: on this page of ${PER_PAGE} notifica
                     {more !== "" && <p class="nt-preview">{more}</p>}
                     <p class="meta">
                       <span>Message</span>
-                      {t.actor && <span class="nt-dot by">from&nbsp;<Who name={t.actor.login} kind={t.actor.type === "Bot" ? "Bot" : "User"} size={16} forWhom={t.actor.owner !== undefined && t.actor.owner.toLowerCase() !== Astro.locals.me?.name.toLowerCase() ? t.actor.owner : undefined} /></span>}
+                      {t.actor && <span class="nt-dot by">from&nbsp;<Who name={t.actor.login} kind={t.actor.type === "Bot" ? "Bot" : "User"} size={16} forWhom={t.actor.owner} /></span>}
                       <span class="nt-dot"><Time at={updatedAt(t)} /></span>
                     </p>
                   </div>
