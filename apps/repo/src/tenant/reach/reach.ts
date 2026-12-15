@@ -110,7 +110,37 @@ type Refusal =
   | "chain-too-long"
   | "too-many-ids";
 
+/** `GET /reach/members` and `GET /reach/people`: a page after an account id. */
+interface PageQuery {
+  readonly after: number;
+  /** 1–100. */
+  readonly limit: number;
+}
+
+interface MembersAnswer {
+  readonly members: readonly Member[];
+  readonly next: number | null;
+}
+
+interface TeamsAnswer {
+  readonly teams: readonly Team[];
+  readonly next: number | null;
+}
+
+interface PeopleQuery extends PageQuery {
+  readonly repoId: number;
+}
+
+interface InvitationsAnswer {
+  readonly invitations: readonly Invitation[];
+}
+
 export type {
+  PageQuery,
+  MembersAnswer,
+  TeamsAnswer,
+  PeopleQuery,
+  InvitationsAnswer,
   Role,
   MemberRole,
   RoleQuery,
