@@ -165,6 +165,23 @@ const COLLAB_FIXTURES = {
     },
     match: ["issue", "viewer", "timeline", "labels", "milestones"],
   } satisfies Fixture<null, Issues.PageRead>,
+  anyoneAsksForLinkFacts: {
+    name: "anyone asks which of a page's #n references exist and which are pulls",
+    method: "GET",
+    route: "/issues/link-facts",
+    path: "/issues/link-facts?numbers=1,2,99",
+    object: personRepo,
+    caller: { kind: "anonymous" },
+    body: null,
+    status: 200,
+    answer: {
+      issues: [
+        { number: 1, pull: false },
+        { number: 2, pull: true },
+      ],
+    },
+    match: ["issues"],
+  } satisfies Fixture<null, Issues.LinkFacts>,
   theOwnerListsBodyVersions: {
     name: "the owner lists an issue body's prior versions: a literal beside /issues/:number",
     method: "GET",

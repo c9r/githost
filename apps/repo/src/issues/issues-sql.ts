@@ -656,6 +656,26 @@ function countStates(
   return { open: row?.open ?? 0, closed: row?.closed ?? 0 };
 }
 
+/** Which of `numbers` exist here, and whether each is a pull request: body autolinks. */
+function selectLinkFacts(
+  sql: SqlStorage,
+  numbers: readonly number[],
+): Issues.LinkFacts {
+  const wanted = [
+    ...new Set(numbers.filter((n) => Number.isSafeInteger(n) && n > 0)),
+  ].slice(0, Issues.MAX_LINK_NUMBERS);
+  if (wanted.length === 0) return { issues: [] };
+  return {
+    issues: sql
+      .exec<{ number: number; isPull: number }>(
+        "SELECT number, is_pull AS isPull FROM issues WHERE number IN (SELECT value FROM json_each(?)) ORDER BY number",
+        JSON.stringify(wanted),
+      )
+      .toArray()
+      .map((row) => ({ number: row.number, pull: row.isPull !== 0 })),
+  };
+}
+
 /** How many open pulls the repository has: the repo header's count. */
 function countOpenPulls(sql: SqlStorage): number {
   return (
@@ -1734,6 +1754,7 @@ export {
   selectMilestonePicker,
   countStates,
   countOpenPulls,
+  selectLinkFacts,
   fromLabelRow,
   fromMilestoneRow,
 };

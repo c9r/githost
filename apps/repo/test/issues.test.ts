@@ -579,3 +579,18 @@ describe("issues: the page read", () => {
     expect(counts.bug).toEqual({ open: 1, closed: 1 });
   });
 });
+
+describe("issues: link facts", () => {
+  it("answers which numbers exist and which are pulls, ignoring junk", async () => {
+    const facts = await withCollab((access) => {
+      IssuesOps.openIssue(
+        access,
+        owner,
+        { create: { title: "A" }, mentions: [] },
+        T0,
+      );
+      return IssuesSql.selectLinkFacts(access.context.sql, [1, 1, 5, -3, 0.5]);
+    });
+    expect(facts).toEqual({ issues: [{ number: 1, pull: false }] });
+  });
+});
