@@ -14,7 +14,7 @@
  */
 import type { RepoDetail } from "../lib/api";
 import { orgPath, repoPath } from "../lib/format";
-import { FEATURES, repoTabs, type CodeViewKey, type RepoTabKey } from "../lib/nav";
+import { repoTabs, type CodeViewKey, type RepoTabKey } from "../lib/nav";
 import Icon from "./Icon.astro";
 import Label from "./Label.astro";
 import UnderlineNav from "./UnderlineNav.astro";
@@ -62,7 +62,7 @@ const overLine = (() => {
     <div class="repo-title-row">
       <Title class="repo-title">
         <Icon name={visibility === "public" ? "repo" : "lock"} class="repo-icon" />
-        {owner && <>{FEATURES.orgs ? <a class="repo-owner" href={orgPath(owner)}>{owner}</a> : <span class="repo-owner">{owner}</span>}<span class="repo-sep" aria-hidden="true">/</span></>}
+        {owner && <><a class="repo-owner" href={orgPath(owner)}>{owner}</a><span class="repo-sep" aria-hidden="true">/</span></>}
         <a class="repo-name" href={repoPath(name)}>{short}</a>
       </Title>
       <span class="repo-labels">

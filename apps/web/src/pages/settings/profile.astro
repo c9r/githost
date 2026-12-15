@@ -1,6 +1,6 @@
 ---
-// Your profile settings: who you are to githost, from GET /api/v3/user. With FEATURES.profileWrite
-// (PATCH /api/v3/user), your display name and bio are editable here; otherwise read-only.
+// Your profile settings: who you are to githost, from GET /api/v3/user; your display name and bio
+// are editable here (PATCH /api/v3/user).
 import Button from "../../components/Button.astro";
 import Flash from "../../components/Flash.astro";
 import IdentityMark from "../../components/IdentityMark.astro";
@@ -11,12 +11,11 @@ import SettingsLayout from "../../layouts/SettingsLayout.astro";
 import { ApiError } from "../../lib/api";
 import { updateProfile } from "../../lib/agents";
 import { orgPath, profilePath, settingsPath } from "../../lib/format";
-import { FEATURES } from "../../lib/nav";
 import { flash } from "../../lib/page";
 
 const { api, me } = Astro.locals;
 const here = settingsPath("profile");
-if (Astro.request.method === "POST" && FEATURES.profileWrite) {
+if (Astro.request.method === "POST") {
   const form = await Astro.request.formData();
   try {
     await updateProfile(api, { name: String(form.get("name") ?? "").trim(), bio: String(form.get("bio") ?? "").trim() });
@@ -38,7 +37,7 @@ const since = str(u.created_at) ? Date.parse(u.created_at as string) : null;
 const note = flash(Astro.url);
 ---
 <SettingsLayout title="Profile" current="profile">
-  <PageHeader title="Profile" description={FEATURES.profileWrite ? "Your name and bio appear on your profile; your login can't change." : "Read-only for now: your name and login come from your account."} />
+  <PageHeader title="Profile" description="Your name and bio appear on your profile; your login can't change." />
   <div class="stack-lg">
     {note && <Flash variant={note.kind === "ok" ? "success" : "danger"} title={note.kind === "ok" ? "Done." : "Not done."} focus>{note.text}</Flash>}
     <section class="set-sec" aria-labelledby="you-h">
@@ -62,8 +61,7 @@ const note = flash(Astro.url);
         </div>
       </div>
     </section>
-    {FEATURES.profileWrite && (
-      <section class="set-sec" aria-labelledby="public-h">
+    <section class="set-sec" aria-labelledby="public-h">
         <h2 id="public-h">Public profile</h2>
         <form method="post" action={here} class="set-sheet">
           <div class="set-body">
@@ -80,7 +78,6 @@ const note = flash(Astro.url);
           <div class="set-foot"><Button type="submit" variant="primary">Update profile</Button></div>
         </form>
       </section>
-    )}
   </div>
 </SettingsLayout>
 <style>

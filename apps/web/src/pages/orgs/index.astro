@@ -6,10 +6,8 @@ import IdentityMark from "../../components/IdentityMark.astro";
 import PageHeader from "../../components/PageHeader.astro";
 import Layout from "../../layouts/Layout.astro";
 import { orgPath, orgPeoplePath } from "../../lib/format";
-import { FEATURES } from "../../lib/nav";
 import { loadMyOrgs } from "../../lib/orgs";
 
-if (!FEATURES.orgs) return Astro.rewrite("/404");
 const orgs = await loadMyOrgs(Astro.locals.api);
 ---
 <Layout title="Your organizations">
