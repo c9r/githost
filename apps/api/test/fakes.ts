@@ -619,6 +619,21 @@ const NEW_REPO_ID = 601;
 
 /** repo's `POST /repos`: S(api, acceptance) for the acceptance org; `taken` 422, `deleted` 409. */
 async function fakeRepoService(s: Sent): Promise<Answer> {
+  // A code search: each repository's index read, found empty at its indexed commit.
+  if (s.method === "POST" && s.path === "/code/search")
+    return {
+      status: 200,
+      body: {
+        ok: true,
+        value: {
+          total_count: 0,
+          incomplete_results: false,
+          items: [],
+          indexed: "c".repeat(40),
+          behind: false,
+        },
+      },
+    };
   // The merged reads' `readable`: acceptance/pin (501) is public, and every reader reads it.
   if (s.method === "POST" && s.path === "/reads/readable") {
     const ids = field(s.body, "ids");

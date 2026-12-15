@@ -18,6 +18,7 @@ import * as Contents from "@githost/rest/contents";
 import * as ProvenanceRest from "@githost/rest/provenance";
 import * as RecordRest from "@githost/rest/record";
 import * as Repos from "@githost/rest/repos";
+import * as Search from "@githost/rest/search";
 import * as Users from "@githost/rest/users";
 import * as Collaborator from "../src/rest/collaborator-ops.ts";
 import * as Reach from "../src/rest/reach-ops.ts";
@@ -497,6 +498,11 @@ const REST_PATHS: readonly (readonly [string, string])[] = [
   ["/api/v3/repos/:owner/:repo", "/api/v3/repos/acceptance/pin"],
   ["/api/v3/repositories/:id", "/api/v3/repositories/501"],
   ["/api/v3/rate_limit", "/api/v3/rate_limit"],
+  // Five repositories, each one call: the bound's worst.
+  [
+    "/api/v3/search/code",
+    "/api/v3/search/code?q=wrap+repo:a/b+repo:a/c+repo:a/d+repo:a/e+repo:a/f",
+  ],
 ];
 
 const CASES: readonly Case[] = [
@@ -1003,6 +1009,7 @@ describe("each route's subrequest bound", () => {
       "/api/v3/repos/:owner/:repo": 3 + Repos.BOUNDS.getRepo,
       "/api/v3/repositories/:id": 3 + Repos.BOUNDS.getRepoById,
       "/api/v3/rate_limit": 3,
+      "/api/v3/search/code": 3 + Search.BOUNDS.searchCode,
       "/api/repos/:owner/:repo/record": 3 + RecordRest.BOUNDS.getRecord,
       "/api/repos/:owner/:repo/projects": 3 + RecordRest.BOUNDS.getProjects,
     });
