@@ -9,6 +9,31 @@ import type * as Refs from "./refs.ts";
 import { isRefName, ZERO_OID } from "./refs.ts";
 import * as RefsSql from "./refs-sql.ts";
 
+/**
+ * Every ref write's one door, inside the caller's transaction (synchronous, no await): RefsSql.apply,
+ * then what follows a moved ref in this Domain. The push (/git/receive/commit), a restore, a merge
+ * and the merge queue's group refs all write through here, so what a moved branch sets off (the
+ * merge aspect's baseMoved: mergeability, the queue, auto-merge) can't be missed by one of them.
+ */
+function applyRefs(
+  access: Repo.ContextAccess,
+  commands: readonly Refs.Command[],
+  write: Refs.Write,
+  now: number,
+  atomic: boolean,
+): Refs.Result[] {
+  const results = RefsSql.apply(
+    access.context.sql,
+    commands,
+    write,
+    now,
+    atomic,
+  );
+  // The merge aspect (collab-port/3) adds MergeOps.baseMoved here for each refs/heads/* that moved
+  // outside refs/heads/gh-readonly-queue/.
+  return results;
+}
+
 const notKept = (): never => {
   throw new HttpError({
     status: 404,
@@ -68,8 +93,8 @@ async function restoreKept(
         type: "conflict",
         message: `${target} moved while restoring: it's at ${now2} now`,
       });
-    const [result] = RefsSql.apply(
-      context.sql,
+    const [result] = applyRefs(
+      access,
       [
         {
           name: target,
@@ -102,4 +127,4 @@ async function restoreKept(
   });
 }
 
-export { restoreKept };
+export { applyRefs as apply, restoreKept };
