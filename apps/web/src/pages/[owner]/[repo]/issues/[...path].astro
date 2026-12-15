@@ -91,7 +91,8 @@ if (Astro.request.method === "POST") {
       if (c.schema === null) return back({ failed: "That file isn't an issue." });
       const base = based;
       if (base === undefined) return back({ failed: older });
-      const to = state === "closed" ? c.schema.state.closed : null;
+      // Reopening writes the schema's first state; without an enum, it removes the key.
+      const to = state === "closed" ? c.schema.state.closed : c.schema.state.open;
       await onRepo(s, "repo record state", (a) => RecordClient.editIssueFile(a, found.repoId, { path, base, state: to }));
     }
     return back({ done: state === "closed" ? "Closed." : state === "open" ? "Reopened." : "Commented." });
