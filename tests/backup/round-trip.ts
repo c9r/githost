@@ -1,4 +1,4 @@
-// Export and restore (docs/selfhost/backup.md), on the upgrade test's seeded state (tests/upgrade/run.ts):
+// Export and restore (docs/selfhost/backup.md), on the backup test's seeded state (tests/backup/run.ts):
 // export the seeded repository `upa` with scripts/backup.ts, verify the files, restore them into a
 // new repository on the same instance, back up the whole instance (accounts too), and restore the
 // backup onto a second, empty instance; then read each copy as the original was read (snapshot.ts)
@@ -143,7 +143,12 @@ export async function exportRestoreCheck({
   admin: string;
   manifest: Manifest;
   work: string;
-  serveEmpty: () => Promise<{ base: string; stop: () => Promise<void> }>;
+  /** A second, empty instance, claimed: its administrator's token is `admin` there. */
+  serveEmpty: () => Promise<{
+    base: string;
+    admin: string;
+    stop: () => Promise<void>;
+  }>;
 }): Promise<string[]> {
   const problems: string[] = [];
   const c = client(base, admin);
@@ -300,7 +305,7 @@ export async function exportRestoreCheck({
   // a credential until an administrator gives one, so each principal gets a new token (rotation).
   const other = await serveEmpty();
   try {
-    const o = client(other.base, admin);
+    const o = client(other.base, other.admin);
     const r = await restoreAll(o, all);
     for (const f of r.failed)
       problems.push(`restore-all: ${JSON.stringify(f)}`);
@@ -406,7 +411,7 @@ export async function exportRestoreCheck({
     }
     const there = await snapshot({
       base: other.base,
-      admin,
+      admin: other.admin,
       manifest: aimed(manifest, "upa", principals),
       work: join(work, "snap-other"),
     });

@@ -1,5 +1,5 @@
 // Export and restore, the Repo DO's side (src/repo/export.ts, docs/selfhost/backup.md). The whole path, through
-// the API and git on seeded state, is tests/upgrade (export-check.ts).
+// the API and git on seeded state, is tests/backup (round-trip.ts).
 import { constructed } from "./construct";
 import { env, runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
