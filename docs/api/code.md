@@ -95,7 +95,8 @@ exist`, or what a push would have been told. `DELETE …/git/refs/{ref}` deletes
 
 **What you may name.** A commit, as a ref's `sha`, a parent or a `base_tree`, must be one this
 repository's own branches, tags, pull requests or kept tips reach, or one you just made. A commit
-that only another repository of its fork network has doesn't exist here.
+that only another repository of its fork network has doesn't exist here. In a history of hundreds of
+thousands of commits, one too far back to find in time reads the same way: push it with git instead.
 
 **What nothing points at goes.** An object is kept for 7 days after it's made, and for good once a
 ref reaches it. It counts toward the owner's storage meanwhile. A repository holds at most 50,000

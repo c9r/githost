@@ -224,17 +224,13 @@ fn tree(g: &gix::Repository, base: Option<String>, entries: Vec<Entry>, unknown:
 }
 
 /// The first commit of `ids` that no tip reaches (anything else is judged by its kind), walking no
-/// further than compare does. `Err`: the caps' 422. A tip that isn't a commit here (a tag of a blob, a
-/// pull request's head that lives in its fork) is passed over.
-fn unreached(g: &gix::Repository, ids: &[ObjectId], tips: &[ObjectId]) -> Result<Option<ObjectId>, Value> {
+/// further than compare does: one too far back to find reads as not reached, since saying that the search
+/// was cut short would say that the commit is stored. A tip that isn't a commit here (a tag of a blob,
+/// a pull request's head that lives in its fork) is passed over.
+fn unreached(g: &gix::Repository, ids: &[ObjectId], tips: &[ObjectId]) -> Option<ObjectId> {
     let commit = |id: ObjectId| kind_of(g, id).ok().flatten() == Some(Kind::Commit);
     let tips: Vec<ObjectId> = if ids.is_empty() { Vec::new() } else { tips.iter().copied().filter(|t| commit(*t)).collect() };
-    for &id in ids {
-        if commit(id) && !super::code::reached(g, id, &tips)? {
-            return Ok(Some(id));
-        }
-    }
-    Ok(None)
+    ids.iter().copied().find(|&id| commit(id) && !super::code::reached(g, id, &tips).unwrap_or(false))
 }
 
 /// `{key, object, tips?, strangers?, api}`: see the module's head.
@@ -260,10 +256,7 @@ fn compose(g: &gix::Repository, o: &Value) -> Made<Composed> {
         Err(e) => return refused(e.to_string()),
     };
     let strangers = api::oids(o, "strangers")?;
-    let unknown = match unreached(g, &strangers, &api::oids(o, "tips")?) {
-        Ok(u) => u,
-        Err(v) => return refused(v["error"].as_str().unwrap_or("too much history to check").to_owned()),
-    };
+    let unknown = unreached(g, &strangers, &api::oids(o, "tips")?);
     let mut fresh = Fresh::default();
     let (id, kind, names) = match ask {
         Ask::Blob { content, encoding } => {
@@ -353,18 +346,15 @@ fn made(cfg: &Cfg, repo: &str, g: &gix::Repository, o: &Value) -> Made<Value> {
 
 /// `{oid, tips, old?}` → `{kind, known, forward}`. `kind` null: no such object. `known`: a commit a
 /// tip reaches, or (for a tag, tree or blob) false. `forward`: `old` is an ancestor of `oid`, or is
-/// `oid`; null when `old` isn't given or either isn't a commit.
+/// `oid`; null when `old` isn't given, it isn't a commit, or `oid` isn't known.
 pub(crate) fn reach(g: &gix::Repository, o: &Value) -> Res<Out> {
     let id = api::oid(o, "oid")?;
     let tips = api::oids(o, "tips")?;
     let kind = kind_of(g, id)?;
-    let known = match unreached(g, &[id], &tips) {
-        Ok(u) => u.is_none() && kind == Some(Kind::Commit),
-        Err(v) => return Ok(Out::Json(422, v)),
-    };
+    let known = kind == Some(Kind::Commit) && unreached(g, &[id], &tips).is_none();
     let old = o.get("old").and_then(Value::as_str).map(|s| ObjectId::from_hex(s.as_bytes())).transpose()?;
     let forward = match old {
-        Some(old) if kind == Some(Kind::Commit) && kind_of(g, old)? == Some(Kind::Commit) => match super::code::reached(g, old, &[id]) {
+        Some(old) if known && kind_of(g, old)? == Some(Kind::Commit) => match super::code::reached(g, old, &[id]) {
             Ok(f) => Some(f),
             Err(v) => return Ok(Out::Json(422, v)),
         },
