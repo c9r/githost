@@ -16,7 +16,7 @@ import * as TenantAuth from "../tenant-auth.ts";
 import * as TenantClient from "../tenant-client.ts";
 import type * as Tenant from "../tenant.ts";
 import * as ViewsSql from "./views-sql.ts";
-import type * as Views from "./views.ts";
+import * as Views from "./views.ts";
 import { MAX_RECEIVE_ITEMS } from "./views.ts";
 
 /** The most sources one account's home answers: what one merge reads, at most. */
@@ -619,7 +619,8 @@ function requireAgentReader(
  * `GET /views/activity`: an agent's activity, at its home: every event it acted in, here and at
  * any other Tenant, newest first, from what's kept (`retainedSince`, the feed's 90 days). Each is
  * the feed row as its Tenant kept it at the time; the reader re-checks that it still reads the
- * repositories (POST /reads/readable). For the agent, its chain, or the Tenant's owners. No calls.
+ * repositories (POST /reads/readable). `kinds` keeps only events of those kinds (at most
+ * MAX_ACTIVITY_KINDS; none: every kind), each read from its own index range. For the agent, its chain, or the Tenant's owners. No calls.
  */
 function activity(
   access: Tenant.ContextAccess,
@@ -641,14 +642,31 @@ function activity(
       return contract("cursor is not one this list gave");
     before = [a, b, c];
   }
+  if (q.kinds.length > Views.MAX_ACTIVITY_KINDS)
+    contract(
+      "kinds names at most " + String(Views.MAX_ACTIVITY_KINDS) + " kinds",
+    );
   const retainedSince = now - RetentionOps.KEEP_MS;
-  const rows = ViewsSql.selectActed(
-    access.context.sql,
-    q.accountId,
-    retainedSince,
-    before,
-    q.limit + 1,
-  );
+  const newer = (x: ViewsSql.ActedRow, y: ViewsSql.ActedRow): number =>
+    y.at !== x.at
+      ? y.at - x.at
+      : y.tenantId !== x.tenantId
+        ? y.tenantId - x.tenantId
+        : y.seq - x.seq;
+  // Each kind asked reads its own index range, a page at most; the newest of them make the page.
+  const rows = (q.kinds.length === 0 ? [null] : [...new Set(q.kinds)])
+    .flatMap((kind) =>
+      ViewsSql.selectActed(
+        access.context.sql,
+        q.accountId,
+        retainedSince,
+        before,
+        kind,
+        q.limit + 1,
+      ),
+    )
+    .toSorted(newer)
+    .slice(0, q.limit + 1);
   const page = rows.slice(0, q.limit);
   const last = page.at(-1);
   return {

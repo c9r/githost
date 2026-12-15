@@ -188,6 +188,7 @@ const CASES: Readonly<Record<keyof typeof F, Case>> = {
     call: (a) =>
       TenantClient.agentActivity(a, person, {
         accountId: ACCOUNTS.agent,
+        kinds: [],
         cursor: null,
         limit: 100,
       }),
