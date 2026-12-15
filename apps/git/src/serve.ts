@@ -157,13 +157,13 @@ export function basicCredential(
   return credential === "" ? null : credential;
 }
 
+/** The seals repo hands to clients, which git takes as credentials: a job's token and a dispatch's. */
+const SEALS_HANDED_OUT: ReadonlySet<string> = new Set(["job", "dispatch"]);
+
 /**
  * The claims kind a seal says it carries, read without verifying: only which way it goes, never
  * what it may do (repo verifies it). null when it can't be read.
  */
-/** The seals repo hands to clients, which git takes as credentials: a job's token and a dispatch's. */
-const SEALS_HANDED_OUT: ReadonlySet<string> = new Set(["job", "dispatch"]);
-
 export function unverifiedKind(seal: string): string | null {
   const payload = seal.split(".")[1];
   if (payload === undefined) return null;

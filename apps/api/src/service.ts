@@ -1621,6 +1621,7 @@ async function routeRunner(routing: ApiRouting): Promise<Response> {
           )
         : notAllowed();
     return notFound();
+  }
   const method = routing.request.method;
   if (ci === "ci" && dispatches === "dispatches" && id !== undefined) {
     // The runner's JSON asks of its dispatch (runner-ops.ts askRepo).
