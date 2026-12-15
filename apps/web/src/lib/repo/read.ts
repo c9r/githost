@@ -130,7 +130,9 @@ function planWarnings(u: NonNullable<Repo.View["usage"]>): PlanWarning[] {
       message:
         (storage ? "Storage" : "CI minutes") +
         ` at ${String(w.level)}% of the ${l.plan} plan; past ${String(Math.round(l.grace * 100))}%, ` +
-        (storage ? "pushes and uploads are refused." : "new CI runs are refused."),
+        (storage
+          ? "pushes and uploads are refused."
+          : "new CI runs are refused."),
     });
   }
   return out;
@@ -143,7 +145,8 @@ export async function readRepo(s: Services, handle: string): Promise<RepoRead> {
   s.budget.spend("directory repo by name");
   const d = await repoByName(dir, owner, name);
   if (d === undefined) throw notFound();
-  if (d.redirected) return { moved: true, fullName: d.owner + "/" + d.name };
+  // Repo answers first, even for an old name: it refuses (404) whoever may not read the
+  // repository, so an old name never tells them the new one (as REST's getRepo).
   const view = await s.withSeal((on) => {
     s.budget.spend("repo view");
     return RepoClient.get(
@@ -151,6 +154,7 @@ export async function readRepo(s: Services, handle: string): Promise<RepoRead> {
       d.id,
     );
   });
+  if (d.redirected) return { moved: true, fullName: d.owner + "/" + d.name };
   const p = view.permission;
   const full = d.owner + "/" + d.name;
   const detail: RepoDetail = {
