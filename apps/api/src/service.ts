@@ -948,6 +948,21 @@ async function routeRunner(routing: ApiRouting): Promise<Response> {
   return notFound();
 }
 
+/**
+ * @route /api/principals
+ * main's accounts for a restore (scripts/backup.ts): an agent's name is one segment, `owner%2Fname`.
+ */
+async function routePrincipals(routing: ApiRouting): Promise<Response> {
+  const s = segmentsOf(routing.path);
+  if (s === undefined) return notFound();
+  const [name, token] = s;
+  if (s.length === 2 && name !== undefined && token === "token")
+    return routing.request.method === "DELETE"
+      ? await AdminAccounts.deletePrincipalToken(adminCall(routing), name)
+      : notAllowed();
+  return notFound();
+}
+
 async function routeApi(routing: ApiRouting): Promise<Response> {
   const [v3, rest] = nextPathSegment(routing.path);
   if (v3 === "v3") {
@@ -976,6 +991,8 @@ async function routeApi(routing: ApiRouting): Promise<Response> {
       request: routing.request,
       url: routing.url,
     });
+  if (v3 === "principals")
+    return await routePrincipals({ ...routing, path: rest });
   const [admin, p1] = nextPathSegment(routing.path);
   const [signin, p2] = nextPathSegment(p1);
   const [links, path] = nextPathSegment(p2);
