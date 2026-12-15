@@ -893,6 +893,18 @@ describe("each route's calls, within its row", () => {
     expect(calls.length).toBeLessThanOrEqual(ceiling("POST /session/usage"));
   });
 
+  it("POST /budget/fund: never on a fine-grained token, its owner's or an administrator's", async () => {
+    await world();
+    for (const as of ["person", "admin"] as const)
+      await expect(
+        counted(
+          ACCOUNTS.agent,
+          await callerOf(await principalSeal(as, "fine-grained")),
+          (access) => BudgetMoneyOps.fund(access, { amount: 1000 }, Date.now()),
+        ),
+      ).rejects.toMatchObject({ status: 403 });
+  });
+
   it("POST /budget/fund: a chain member no longer a member, then an administrator's check, and the resumed agent's delivery", async () => {
     await world();
     // The worst its guard asks: the chain's membership (1), then the administrator's check (1).

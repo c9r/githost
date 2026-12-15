@@ -266,6 +266,24 @@ function endedSession(context: Account.Context, id: string, at: number): void {
   SessionSql.move(context.sql, ref, "ended", at, { why: "stopped" });
 }
 
+describe("a fine-grained token", () => {
+  it("starts, steers and wakes no session: the runner would hold more than it does", async () => {
+    await world();
+    for (const as of ["person", "admin"] as const) {
+      const narrow = await principalSeal(as, "fine-grained");
+      for (const [method, path, body] of [
+        ["POST", "/session", startBody()],
+        ["PUT", "/session/goal", { goal: null, message: "go" }],
+        ["POST", "/session/wake", null],
+      ] as const)
+        expect(
+          (await call(ACCOUNTS.agent, narrow, method, path, body)).status,
+          as + " " + method + " " + path,
+        ).toBe(403);
+    }
+  });
+});
+
 describe("a session's principal", () => {
   it("makes, rotates and revokes no token, and changes no profile; the agent unbound may", async () => {
     await world();
