@@ -128,6 +128,8 @@ export interface RepoLike {
   protected?: string[] | undefined;
   /** Today's clone URL (acceptance repositories keep `/<name>.git`). */
   cloneUrl: string;
+  /** Whether it's a fork: known where the Repo DO answered (GET /repos/:o/:r); false elsewhere. */
+  fork?: boolean | undefined;
 }
 
 /** GitHub's full repository object. */
@@ -150,7 +152,7 @@ export function repoShape(origin: string, r: RepoLike) {
     owner: simpleUser(origin, r.owner),
     html_url: repoHtmlUrl(origin, { owner: r.owner.login, name: r.name }),
     description: r.description ?? null,
-    fork: false,
+    fork: r.fork ?? false,
     url: api,
     archive_url: `${api}/{archive_format}{/ref}`,
     branches_url: `${api}/branches{/branch}`,

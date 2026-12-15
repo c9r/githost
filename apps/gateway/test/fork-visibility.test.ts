@@ -66,6 +66,17 @@ beforeAll(async () => {
   }
 });
 
+describe("a fork's shape", () => {
+  it("says fork: true on the fork, and false on its parent", async () => {
+    const read = async (full: string): Promise<unknown> =>
+      (await call("GET", `/api/v3/repos/${full}`, owner)).json.fork;
+    expect([await read("fvo/open"), await read(`${ORG}/open`)]).toEqual([
+      true,
+      false,
+    ]);
+  });
+});
+
 describe("a fork's visibility", () => {
   it("refuses making a fork of a private repository public, on the legacy route and v3's", async () => {
     expect(await visibility("fvo/secret")).toBe("private");

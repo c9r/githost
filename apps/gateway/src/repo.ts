@@ -5819,6 +5819,7 @@ export class Repo extends CountedDurableObject<Env> {
       lastPush: r ?? null,
       openReviews,
       description: this.meta("description") ?? null,
+      parentId: this.forkInfo().parentId,
     };
   }
 

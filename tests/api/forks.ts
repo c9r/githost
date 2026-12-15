@@ -116,6 +116,16 @@ export async function run(t: Helpers) {
       );
       // No engine call and no R2 call: nothing is copied.
       expect(cost(r) <= 10, `fork cost ${cost(r)}`);
+      // Read back, it says it's a fork; its parent doesn't.
+      const [again, parentRead] = await Promise.all([
+        call<Repo>("GET", V(fork), { auth: bearer(rita) }),
+        call<Repo>("GET", V(repo), { auth: bearer(rita) }),
+      ]);
+      eq(
+        [again.json.fork, parentRead.json.fork],
+        [true, false],
+        "fork read back",
+      );
       const d = await hooks.next((g) => g.event === "fork", "fork delivery");
       const fp = d.payload as ForkPayload;
       eq(

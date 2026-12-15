@@ -30,6 +30,8 @@ export interface RepoSummaryRow {
    * copy (at most MAX_REPO_DESCRIPTION characters) in the repository lists.
    */
   description?: string | null | undefined;
+  /** The parent's id when the repository is a fork (the Repo DO's own summary only). */
+  parentId?: number | null | undefined;
 }
 
 export type RepoListItem = Omit<RepoSummaryRow, "head" | "lastPush"> & {

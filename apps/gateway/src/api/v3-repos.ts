@@ -156,6 +156,7 @@ export async function repoNow(c: V3Ctx) {
     role: d.ok ? d.role : null,
     protected: info.protected,
     cloneUrl: gitUrl(c),
+    fork: (sum.parentId ?? null) !== null,
   });
 }
 
