@@ -111,6 +111,10 @@ describe("a parent named from the file or from the top (shown at read time on ma
       lost: [`${D}/gone.md`, false, null],
       headsStored: `${D}/${D}/sweep.md`,
     });
-    expect(out.both).toEqual([`${D}/${D}/sweep.md`, true, `${D}/${D}/sweep.md`]);
+    expect(out.both).toEqual([
+      `${D}/${D}/sweep.md`,
+      true,
+      `${D}/${D}/sweep.md`,
+    ]);
   });
 });
