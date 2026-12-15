@@ -58,7 +58,11 @@ export async function seedDirectory(mf: Miniflare): Promise<void> {
       "INSERT OR IGNORE INTO accounts (id, login, login_lc, type, created_at) VALUES (1, 'acceptance', 'acceptance', 'Organization', 1), (101, 'ada', 'ada', 'User', 1)",
     ),
     db.prepare(
-      "INSERT OR IGNORE INTO repos (id, owner_id, name, name_lc, created_at, state, at) VALUES (7, 1, 'atlas', 'atlas', 1, 'ready', 1)",
+      "INSERT OR IGNORE INTO repos (id, owner_id, name, name_lc, created_at, state, at) VALUES (7, 1, 'atlas', 'atlas', 1, 'ready', 1), (8, 1, 'empty-repo', 'empty-repo', 1, 'ready', 1)",
+    ),
+    // ada's agent builder-1, who opens pull requests in the repo stand-in's collab answers.
+    db.prepare(
+      "INSERT OR IGNORE INTO agents (id, owner_id, name, name_lc) VALUES (1099511627777, 101, 'builder-1', 'builder-1')",
     ),
   ]);
 }
