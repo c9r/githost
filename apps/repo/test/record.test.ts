@@ -1,0 +1,492 @@
+// The record aspect over real DO SQL, with a scripted engine: the first build taken at the first
+// push's tips (an issue filed right after is a diff, not absorbed), the empty finished index a
+// repository without record parts gets, "edited" by commit rather than by time, a rebuild in pages,
+// comments and history, and commit authors as accounts.
+import { actOf } from "./fixtures/acts.ts";
+import type {
+  CodeAction,
+  CodeActions,
+  CodeRecordAnswer,
+  CodeRecordCommit,
+  CodeRecordFile,
+  CodeRecordIssues,
+  Granted,
+} from "@githost/engine/contract";
+import { describe, expect, it } from "vitest";
+import * as RecordOps from "../src/record/record-ops.ts";
+import * as RecordSql from "../src/record/record-sql.ts";
+import * as RefsOps from "../src/refs/refs-ops.ts";
+import type * as Engine from "../src/repo/engine-port.ts";
+import type * as Repo from "../src/repo/repo.ts";
+import { noEngine } from "./fixtures/engine-fake.ts";
+import { T0, queued, withCollab } from "./fixtures/collab-world.ts";
+
+const ZERO = "0".repeat(40);
+const A = "a".repeat(40);
+const B = "b".repeat(40);
+const C = "c".repeat(40);
+const SIG = "sig-1";
+/** git's times are whole seconds: these two commits share one. */
+const SECOND = 1_700_000_000_000;
+
+type RecordParams = CodeActions["record"]["params"];
+/** An issue, comment, readme or schema file as the engine reports it. */
+type IssueFile = Exclude<
+  CodeRecordFile,
+  { deleted: true } | { kind: "decision" }
+>;
+
+/** An engine that answers the record pass from `answers`, in order, recording each call's params. */
+function scripted(
+  answers: CodeRecordAnswer[],
+  calls: RecordParams[],
+): Engine.Port {
+  return {
+    ...noEngine,
+    code<T>(
+      _granted: Granted,
+      action: CodeAction,
+      params: Engine.Params,
+    ): Promise<Engine.Answer<T>> {
+      if (action !== "record")
+        return Promise.reject(new Error("unexpected " + action));
+      calls.push(params as RecordParams);
+      const next = answers.shift();
+      if (next === undefined)
+        return Promise.reject(new Error("no answer scripted"));
+      return Promise.resolve({ ok: true, value: next as T });
+    },
+  };
+}
+
+function withEngine(
+  access: Repo.ContextAccess,
+  engine: Engine.Port,
+  codeOwners?: Repo.Context["ports"]["directory"]["codeOwners"],
+): Repo.ContextAccess {
+  const { context } = access;
+  return {
+    ...access,
+    context: {
+      ...context,
+      ports: {
+        ...context.ports,
+        engine,
+        directory: {
+          ...context.ports.directory,
+          ...(codeOwners === undefined ? {} : { codeOwners }),
+        },
+      },
+    },
+  };
+}
+
+const commit = (
+  sha: string,
+  at: number,
+  email = "7+alice@noreply.127.0.0.1",
+): CodeRecordCommit => ({
+  sha,
+  subject: "a change",
+  at,
+  author: { name: "Alice", email },
+});
+
+function issue(path: string, over: Partial<IssueFile> = {}): CodeRecordFile {
+  return {
+    path,
+    project: "",
+    kind: "issue",
+    title: "Wrap the header",
+    front: { state: "open" },
+    body: "It overflows.",
+    body_truncated: false,
+    ...over,
+  };
+}
+
+function index(
+  builtFrom: string,
+  files: CodeRecordFile[],
+  mode: "diff" | { next: string | null } = { next: null },
+  history?: Extract<CodeRecordIssues, { mode: "diff" }>["history"],
+): CodeRecordIssues {
+  const base = {
+    sig: SIG,
+    built_from: builtFrom,
+    sources: {},
+    at: SECOND,
+    files,
+  };
+  return mode === "diff"
+    ? { ...base, mode: "diff", ...(history === undefined ? {} : { history }) }
+    : { ...base, mode: "page", next: mode.next, truncated: false };
+}
+
+/** A full answer at `builtFrom`: the root a project with a status file, and the index's part. */
+function full(builtFrom: string, issues: CodeRecordIssues): CodeRecordAnswer {
+  return {
+    githost: true,
+    config: { tree: null, parsed: { keys: {}, warnings: [] } },
+    places: {
+      from: builtFrom,
+      sig: "places",
+      projects: [""],
+      truncated: false,
+    },
+    built_from: builtFrom,
+    ref: "refs/heads/main",
+    status: null,
+    plan: null,
+    projects: [
+      {
+        path: "",
+        name: "",
+        parent: null,
+        status_path: "STATUS.md",
+        status_line: "Going well.",
+        plan: null,
+        last: commit(builtFrom, SECOND),
+        authors: [{ name: "Alice", email: "7+alice@noreply.127.0.0.1" }],
+        branch: null,
+        activity: [],
+        status: null,
+      },
+    ],
+    projects_truncated: false,
+    notes: [],
+    branches: [],
+    branches_total: 1,
+    activity: [],
+    for_you: [],
+    issues,
+  };
+}
+
+/** Move main to `oid` through RefsOps' one door, as a push does. */
+function push(
+  access: Repo.ContextAccess,
+  old: string,
+  oid: string,
+  at: number,
+): void {
+  access.context.storage.transactionSync(() =>
+    RefsOps.apply(
+      access,
+      [{ name: "refs/heads/main", old, new: oid }],
+      {
+        act: actOf(1),
+        reason: "push",
+        session: null,
+        chain: [],
+      },
+      at,
+      true,
+    ),
+  );
+}
+
+describe("record: keeping the index", () => {
+  it("builds first at the first push's tips, so an issue filed right after is the next pass's diff", async () => {
+    const calls: RecordParams[] = [];
+    const out = await withCollab(async (plain) => {
+      const access = withEngine(
+        plain,
+        scripted(
+          [
+            // No record parts yet: an empty, finished index (the engine's empty_index).
+            full(A, index(A, [])),
+            full(
+              B,
+              index(
+                B,
+                [
+                  issue("issues/wrap.md", {
+                    added_by: commit(B, SECOND),
+                    changed_by: commit(B, SECOND),
+                  }),
+                ],
+                "diff",
+              ),
+            ),
+          ],
+          calls,
+        ),
+      );
+      push(access, ZERO, A, T0);
+      const armed = queued(access).filter((m) => m.type === "record/compute");
+      // The issue, committed before the first pass runs.
+      push(access, A, B, T0 + 100);
+      await RecordOps.compute(access, T0 + 1_500);
+      const rearmed = queued(access).filter(
+        (m) => m.type === "record/compute",
+      ).length;
+      await RecordOps.compute(access, T0 + 1_600);
+      return {
+        armed,
+        rearmed,
+        listed: RecordOps.files(access, {
+          kind: "issue",
+          project: "",
+          state: null,
+          after: "",
+          limit: 30,
+        }),
+        summary: RecordOps.summary(access, ""),
+      };
+    });
+    expect(out.armed).toEqual([
+      { type: "record/compute", scheduled: T0 + 1_500 },
+    ]);
+    expect(calls[0]?.tips).toEqual([["refs/heads/main", A]]);
+    expect(calls[0]?.issues).toEqual({});
+    expect(out.rearmed).toBeGreaterThan(1);
+    expect(calls[1]?.tips).toEqual([["refs/heads/main", B]]);
+    expect(calls[1]?.issues).toEqual({ from: A, sig: SIG, sources: {} });
+    expect(out.listed.items).toMatchObject([
+      {
+        path: "issues/wrap.md",
+        kind: "issue",
+        state: "open",
+        edited: false,
+        added: { sha: B, author: { accountId: 7, name: "Alice" } },
+      },
+    ]);
+    expect(out.listed.items[0]?.number).toBeGreaterThan(0);
+    expect(out.summary).toMatchObject({
+      pending: false,
+      projects: [],
+      projectsTotal: 0,
+    });
+  });
+
+  it("edited is a different commit, not a later time: an add and an edit in the same second", async () => {
+    const out = await withCollab(async (plain) => {
+      const file = (over: Partial<IssueFile>) => issue("issues/wrap.md", over);
+      const access = withEngine(
+        plain,
+        scripted(
+          [
+            full(
+              A,
+              index(A, [
+                file({
+                  added_by: commit(A, SECOND),
+                  changed_by: commit(A, SECOND),
+                }),
+              ]),
+            ),
+            // The edit: another commit in the same second; a diff names no adder for an edit.
+            full(
+              B,
+              index(
+                B,
+                [
+                  file({
+                    body: "It overflows on phones.",
+                    changed_by: commit(B, SECOND),
+                  }),
+                ],
+                "diff",
+              ),
+            ),
+            // A rebuild whose walk didn't reach the file: the same content keeps who changed it.
+            full(
+              B,
+              index(B, [
+                file({
+                  body: "It overflows on phones.",
+                  added_by: commit(A, SECOND),
+                }),
+              ]),
+            ),
+            // Then the content differs and the walk still didn't reach it: unknown, not edited.
+            full(
+              C,
+              index(C, [file({ body: "Fixed.", added_by: commit(A, SECOND) })]),
+            ),
+          ],
+          [],
+        ),
+      );
+      const read = () => RecordOps.conversation(access, "issues/wrap.md").file;
+      push(access, ZERO, A, T0);
+      await RecordOps.compute(access, T0);
+      const added = read();
+      await RecordOps.compute(access, T0 + 1);
+      const edited = read();
+      RecordSql.metaSet(access.context.sql, "issues_from", undefined);
+      await RecordOps.compute(access, T0 + 2);
+      const kept = read();
+      RecordSql.metaSet(access.context.sql, "issues_from", undefined);
+      await RecordOps.compute(access, T0 + 3);
+      return { added, edited, kept, unknown: read() };
+    });
+    expect(out.added).toMatchObject({
+      edited: false,
+      added: { sha: A },
+      changed: { sha: A },
+    });
+    expect(out.edited).toMatchObject({
+      edited: true,
+      added: { sha: A, at: SECOND },
+      changed: { sha: B, at: SECOND },
+    });
+    expect(out.edited.body).toBe("It overflows on phones.");
+    expect(out.kept).toMatchObject({ edited: true, changed: { sha: B } });
+    expect(out.unknown).toMatchObject({ edited: false, changed: null });
+  });
+
+  it("rebuilds in pages: staged until its last page, then the live files are replaced whole", async () => {
+    const calls: RecordParams[] = [];
+    const out = await withCollab(async (plain) => {
+      const access = withEngine(
+        plain,
+        scripted(
+          [
+            full(A, index(A, [issue("issues/a.md")], { next: "issues/a.md" })),
+            {
+              githost: true,
+              places: {
+                from: A,
+                sig: "places",
+                projects: [""],
+                truncated: false,
+              },
+              built_from: A,
+              issues: index(A, [issue("issues/b.md")], { next: null }),
+            },
+          ],
+          calls,
+        ),
+      );
+      push(access, ZERO, A, T0);
+      await RecordOps.compute(access, T0);
+      const between = RecordOps.files(access, {
+        kind: "issue",
+        project: "",
+        state: null,
+        after: "",
+        limit: 30,
+      }).items.length;
+      await RecordOps.compute(access, T0 + 1);
+      return {
+        between,
+        after: RecordOps.files(access, {
+          kind: "issue",
+          project: "",
+          state: null,
+          after: "",
+          limit: 30,
+        }).items.map((f) => f.path),
+      };
+    });
+    expect(calls[1]).toMatchObject({
+      issues: { cursor: "issues/a.md" },
+      summary: false,
+    });
+    expect(out.between).toBe(0);
+    expect(out.after).toEqual(["issues/a.md", "issues/b.md"]);
+  });
+});
+
+describe("record: reading it", () => {
+  it("an issue's comments (with ids far above the database's) and its history, and authors as accounts", async () => {
+    const out = await withCollab(async (plain) => {
+      const access = withEngine(
+        plain,
+        scripted(
+          [
+            full(
+              A,
+              index(A, [
+                issue("issues/wrap.md", {
+                  added_by: commit(A, SECOND),
+                  changed_by: commit(A, SECOND),
+                }),
+              ]),
+            ),
+            full(
+              B,
+              index(
+                B,
+                [
+                  issue("issues/wrap.md", {
+                    front: { state: "closed" },
+                    changed_by: commit(B, SECOND + 1_000, "bob@agents.invalid"),
+                  }),
+                  {
+                    path: "issues/wrap/2026-12-15-carol.md",
+                    project: "",
+                    kind: "comment",
+                    issue: "issues/wrap.md",
+                    title: "",
+                    front: {},
+                    body: "Done on my side.",
+                    body_truncated: false,
+                    added_by: commit(B, SECOND + 1_000, "carol@example.com"),
+                    changed_by: commit(B, SECOND + 1_000, "carol@example.com"),
+                  },
+                ],
+                "diff",
+                {
+                  entries: [
+                    {
+                      subject: "issues/wrap.md",
+                      sha: B,
+                      at: SECOND + 1_000,
+                      author: { name: "Bob", email: "bob@agents.invalid" },
+                      changed: { state: { old: "open", new: "closed" } },
+                      body: false,
+                      comments: ["issues/wrap/2026-12-15-carol.md"],
+                      created: false,
+                    },
+                  ],
+                  cut: [],
+                },
+              ),
+            ),
+          ],
+          [],
+        ),
+        (_owner, names) =>
+          Promise.resolve({
+            owner: null,
+            ids: new Map(names.filter((n) => n === "bob").map((n) => [n, 9])),
+          }),
+      );
+      push(access, ZERO, A, T0);
+      await RecordOps.compute(access, T0);
+      await RecordOps.compute(access, T0 + 1);
+      return {
+        talk: RecordOps.conversation(access, "issues/wrap.md"),
+        closed: RecordOps.files(access, {
+          kind: "issue",
+          project: "",
+          state: "closed",
+          after: "",
+          limit: 30,
+        }).items.length,
+      };
+    });
+    expect(out.talk.file).toMatchObject({
+      state: "closed",
+      edited: true,
+      changed: { author: { accountId: 9, name: "Alice" } },
+    });
+    expect(out.talk.comments).toHaveLength(1);
+    expect(out.talk.comments[0]?.id).toBeGreaterThan(1_500_000_000);
+    expect(out.talk.comments[0]?.added?.author).toEqual({
+      accountId: null,
+      name: "Alice",
+    });
+    expect(out.talk.history).toMatchObject([
+      {
+        sha: B,
+        author: { accountId: 9 },
+        changed: { state: { old: "open", new: "closed" } },
+      },
+    ]);
+    expect(out.closed).toBe(1);
+  });
+});

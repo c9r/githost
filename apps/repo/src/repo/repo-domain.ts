@@ -19,6 +19,8 @@ import type { Env } from "../cloudflare.ts";
 import { routeCi } from "../ci/ci-http.ts";
 import { routeDecisions } from "../decisions/decisions-http.ts";
 import * as DecisionsSql from "../decisions/decisions-sql.ts";
+import { routeRecord } from "../record/record-http.ts";
+import * as RecordSql from "../record/record-sql.ts";
 import { routeCode } from "../code/code-routes.ts";
 import * as CiSql from "../ci/ci-sql.ts";
 import * as EventsSql from "../events/events-sql.ts";
@@ -74,6 +76,7 @@ const MIGRATIONS: readonly Migration[] = [
   ...MergeSql.migrations,
   ...MergeQueueSql.migrations,
   ...DecisionsSql.migrations,
+  ...RecordSql.migrations,
   ...CiSql.migrations,
   ...StoredSql.migrations,
   ...ReplicationSql.migrations,
@@ -105,6 +108,7 @@ const ASPECT_ROUTES: Readonly<Record<string, AspectRouter>> = {
         : routePulls(access, routing),
   "merge-queue": routeMergeQueue,
   decisions: routeDecisions,
+  record: routeRecord,
   // GET /commits/:oid/pulls only, for now: POST /commits (RepoService's write path) takes this
   // segment over when it lands, and hands that one row to routePulls.
   commits: routePulls,

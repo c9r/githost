@@ -1,0 +1,432 @@
+// The record aspect's tables (migrations/record). Only this module writes them. Every read is
+// bounded: a page of projects, files or comments, the last HISTORY_KEEP history entries.
+import type * as Acts from "../acts/acts.ts";
+import type { SqlStorage, SqlStorageValue } from "@cloudflare/workers-types";
+import type { Migration } from "@githost/lib/migrate";
+import migration0001 from "../../migrations/record/0001-record.sql";
+import * as Record_ from "./record.ts";
+
+const migrations: readonly Migration[] = [
+  { aspect: "record", version: 1, name: "record", sql: migration0001 },
+];
+
+/** A file's row as stored; the two tables (live and a rebuild's staging) share it. */
+type FileRow = {
+  readonly path: string;
+  readonly project: string;
+  readonly kind: Record_.FileKind;
+  readonly issue: string | null;
+  readonly title: string;
+  readonly front: string;
+  readonly state: string | null;
+  readonly body: string;
+  readonly body_truncated: number;
+  readonly branch: string | null;
+  readonly diverged: number;
+  readonly oid: string | null;
+  readonly added_sha: string | null;
+  readonly added_at: number | null;
+  readonly added_by: string | null;
+  readonly changed_sha: string | null;
+  readonly changed_at: number | null;
+  readonly changed_by: string | null;
+  readonly decided_sha: string | null;
+  readonly decided_at: number | null;
+  readonly decided_by: string | null;
+  readonly known: number;
+  readonly feedback_sha: string | null;
+  readonly feedback_at: number | null;
+  readonly feedback_by: string | null;
+  readonly built_from: string;
+};
+
+type Table = "record_files" | "record_files_next";
+
+const FILE_COLUMNS =
+  "path, project, kind, issue, title, front, state, body, body_truncated, branch, diverged, oid, " +
+  "added_sha, added_at, added_by, changed_sha, changed_at, changed_by, decided_sha, decided_at, " +
+  "decided_by, known, feedback_sha, feedback_at, feedback_by, built_from";
+
+// ---- meta ----
+
+type MetaKey =
+  | "gen"
+  | "armed"
+  | "places"
+  | "issues_from"
+  | "issues_sig"
+  | "issues_sources"
+  | "issues_cursor"
+  | "issues_build"
+  | "issues_build_sources"
+  | "build_tips";
+
+function metaGet(sql: SqlStorage, k: MetaKey): string | undefined {
+  return sql
+    .exec<{ v: string }>("SELECT v FROM record_meta WHERE k = ?", k)
+    .toArray()[0]?.v;
+}
+
+function metaSet(sql: SqlStorage, k: MetaKey, v: string | undefined): void {
+  if (v === undefined) sql.exec("DELETE FROM record_meta WHERE k = ?", k);
+  else
+    sql.exec(
+      "INSERT INTO record_meta (k, v) VALUES (?, ?) ON CONFLICT (k) DO UPDATE SET v = excluded.v",
+      k,
+      v,
+    );
+}
+
+/** The ref generation: bumped by every branch update, compared after a pass. */
+function gen(sql: SqlStorage): number {
+  return Number(metaGet(sql, "gen") ?? 0);
+}
+
+function bumpGen(sql: SqlStorage): void {
+  sql.exec(
+    "INSERT INTO record_meta (k, v) VALUES ('gen', '1') ON CONFLICT (k) DO UPDATE SET v = CAST(v AS INTEGER) + 1",
+  );
+}
+
+// ---- summary and projects ----
+
+type SummaryRow = {
+  readonly githost: number;
+  readonly body: string;
+  readonly gen: number;
+  readonly computed_at: number;
+};
+
+function selectSummary(sql: SqlStorage): SummaryRow | undefined {
+  return sql
+    .exec<SummaryRow>(
+      "SELECT githost, body, gen, computed_at FROM record_summary WHERE id = 1",
+    )
+    .toArray()[0];
+}
+
+function putSummary(
+  sql: SqlStorage,
+  githost: boolean,
+  body: Record_.Stored | null,
+  g: number,
+  now: number,
+): void {
+  sql.exec(
+    "INSERT OR REPLACE INTO record_summary (id, githost, body, gen, computed_at) VALUES (1, ?, ?, ?, ?)",
+    githost ? 1 : 0,
+    JSON.stringify(body),
+    g,
+    now,
+  );
+}
+
+/** A project as a pass stores it: its facts, status document and activity. */
+interface StoredProject {
+  readonly project: Record_.Project;
+  readonly doc: Record_.Doc | null;
+  readonly activity: readonly Record_.Activity[];
+}
+
+/** Replace the projects whole (at most 500, record.rs MAX_PROJECTS). */
+function replaceProjects(
+  sql: SqlStorage,
+  projects: readonly StoredProject[],
+): void {
+  sql.exec("DELETE FROM record_projects");
+  for (const p of projects)
+    sql.exec(
+      "INSERT INTO record_projects (path, parent, last_at, body, doc, activity) VALUES (?, ?, ?, ?, ?, ?)",
+      p.project.path,
+      p.project.parent,
+      p.project.last?.at ?? null,
+      JSON.stringify(p.project),
+      p.doc === null ? null : JSON.stringify(p.doc),
+      JSON.stringify(p.activity),
+    );
+}
+
+type ProjectRow = {
+  readonly body: string;
+  readonly doc: string | null;
+  readonly activity: string;
+};
+
+function parseProject(r: ProjectRow): StoredProject {
+  return {
+    project: JSON.parse(r.body) as Record_.Project,
+    doc: r.doc === null ? null : (JSON.parse(r.doc) as Record_.Doc),
+    activity: JSON.parse(r.activity) as Record_.Activity[],
+  };
+}
+
+function selectProject(
+  sql: SqlStorage,
+  path: string,
+): StoredProject | undefined {
+  const r = sql
+    .exec<ProjectRow>(
+      "SELECT body, doc, activity FROM record_projects WHERE path = ?",
+      path,
+    )
+    .toArray()[0];
+  return r === undefined ? undefined : parseProject(r);
+}
+
+/** The projects directly below `parent`, most recently active first, at most `limit`, and how many. */
+function selectChildren(
+  sql: SqlStorage,
+  parent: string,
+  limit: number,
+): { readonly items: Record_.Project[]; readonly total: number } {
+  const items = sql
+    .exec<ProjectRow>(
+      "SELECT body, doc, activity FROM record_projects WHERE parent = ? ORDER BY last_at DESC NULLS LAST, path LIMIT ?",
+      parent,
+      limit,
+    )
+    .toArray()
+    .map((r) => parseProject(r).project);
+  const total = sql
+    .exec<{ n: number }>(
+      "SELECT COUNT(*) AS n FROM record_projects WHERE parent = ?",
+      parent,
+    )
+    .one().n;
+  return { items, total };
+}
+
+// ---- files ----
+
+/** The fields a pass writes for one file (FileRow). */
+type FileInput = FileRow;
+
+function putFile(sql: SqlStorage, table: Table, f: FileInput): void {
+  sql.exec(
+    `INSERT OR REPLACE INTO ${table} (${FILE_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    f.path,
+    f.project,
+    f.kind,
+    f.issue,
+    f.title,
+    f.front,
+    f.state,
+    f.body,
+    f.body_truncated,
+    f.branch,
+    f.diverged,
+    f.oid,
+    f.added_sha,
+    f.added_at,
+    f.added_by,
+    f.changed_sha,
+    f.changed_at,
+    f.changed_by,
+    f.decided_sha,
+    f.decided_at,
+    f.decided_by,
+    f.known,
+    f.feedback_sha,
+    f.feedback_at,
+    f.feedback_by,
+    f.built_from,
+  );
+}
+
+function deleteFile(sql: SqlStorage, path: string): void {
+  sql.exec("DELETE FROM record_files WHERE path = ?", path);
+}
+
+/** The live row for `path` (or, while a rebuild stages, its staged one). */
+function selectFileRow(
+  sql: SqlStorage,
+  table: Table,
+  path: string,
+): FileRow | undefined {
+  return sql
+    .exec<FileRow & Record<string, SqlStorageValue>>(
+      `SELECT ${FILE_COLUMNS} FROM ${table} WHERE path = ?`,
+      path,
+    )
+    .toArray()[0];
+}
+
+function clearNext(sql: SqlStorage): void {
+  sql.exec("DELETE FROM record_files_next");
+}
+
+/** A rebuild's last page: the staged files replace the live ones. */
+function swapNext(sql: SqlStorage): void {
+  sql.exec("DELETE FROM record_files");
+  sql.exec(
+    `INSERT INTO record_files (${FILE_COLUMNS}) SELECT ${FILE_COLUMNS} FROM record_files_next`,
+  );
+  sql.exec("DELETE FROM record_files_next");
+}
+
+function clearFiles(sql: SqlStorage): void {
+  sql.exec("DELETE FROM record_files");
+  sql.exec("DELETE FROM record_files_next");
+  sql.exec("DELETE FROM record_history");
+}
+
+/** A file row with its number (an issue's) and id (a comment's). */
+type ListedRow = FileRow & {
+  readonly number: number | null;
+  readonly comment_id: number | null;
+};
+
+const LISTED =
+  `SELECT ${FILE_COLUMNS.split(", ")
+    .map((c) => "f." + c)
+    .join(", ")}, n.number AS number, c.id AS comment_id FROM record_files f ` +
+  "LEFT JOIN issue_numbers n ON n.kind = 'file' AND n.path = f.path " +
+  "LEFT JOIN record_comment_ids c ON c.path = f.path";
+
+function selectListed(sql: SqlStorage, path: string): ListedRow | undefined {
+  return sql
+    .exec<ListedRow & Record<string, SqlStorageValue>>(
+      LISTED + " WHERE f.path = ?",
+      path,
+    )
+    .toArray()[0];
+}
+
+/** Files of a kind in `project` and below (all of them for the root ""), by path after `after`. */
+function selectFiles(sql: SqlStorage, q: Record_.FilesQuery): ListedRow[] {
+  const under = q.project === "" ? "" : q.project + "/";
+  return sql
+    .exec<ListedRow & Record<string, SqlStorageValue>>(
+      LISTED +
+        " WHERE f.kind = ? AND (f.project = ? OR substr(f.project, 1, ?) = ?) AND f.path > ? " +
+        "AND (? IS NULL OR f.state = ?) ORDER BY f.path LIMIT ?",
+      q.kind,
+      q.project,
+      under.length,
+      under,
+      q.after,
+      q.state,
+      q.state,
+      q.limit,
+    )
+    .toArray();
+}
+
+/** A file's comments, oldest first (then by path), at most `limit`. */
+function selectComments(
+  sql: SqlStorage,
+  issue: string,
+  limit: number,
+): ListedRow[] {
+  return sql
+    .exec<ListedRow & Record<string, SqlStorageValue>>(
+      LISTED +
+        " WHERE f.issue = ? AND f.kind = 'comment' ORDER BY f.added_at NULLS LAST, f.path LIMIT ?",
+      issue,
+      limit,
+    )
+    .toArray();
+}
+
+/** A comment file's id: given the first time its path is indexed, kept after. Two statements. */
+function commentId(sql: SqlStorage, path: string): number {
+  sql.exec(
+    "INSERT OR IGNORE INTO record_comment_ids (id, path) " +
+      "SELECT MAX(COALESCE((SELECT MAX(id) FROM record_comment_ids), 0), ?) + 1, ?",
+    Record_.COMMENT_ID_BASE,
+    path,
+  );
+  return sql
+    .exec<{ id: number }>(
+      "SELECT id FROM record_comment_ids WHERE path = ?",
+      path,
+    )
+    .one().id;
+}
+
+// ---- history ----
+
+type HistoryRow = {
+  readonly sha: string;
+  readonly at: number;
+  readonly author: string;
+  readonly changed: string;
+  readonly body: number;
+  readonly comments: string;
+  readonly created: number;
+};
+
+/** Add one entry (once per subject and commit), then keep the subject's last HISTORY_KEEP. */
+function insertHistory(
+  sql: SqlStorage,
+  subject: string,
+  e: Record_.HistoryEntry,
+): void {
+  sql.exec(
+    "INSERT OR IGNORE INTO record_history (subject, sha, at, author, changed, body, comments, created) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+    subject,
+    e.sha,
+    e.at,
+    JSON.stringify(e.author),
+    JSON.stringify(e.changed),
+    e.body ? 1 : 0,
+    JSON.stringify(e.comments),
+    e.created ? 1 : 0,
+  );
+  sql.exec(
+    "DELETE FROM record_history WHERE subject = ? AND seq NOT IN (SELECT seq FROM record_history WHERE subject = ? ORDER BY seq DESC LIMIT ?)",
+    subject,
+    subject,
+    Record_.HISTORY_KEEP,
+  );
+}
+
+/** A subject's history, oldest first. */
+function selectHistory(
+  sql: SqlStorage,
+  subject: string,
+): Record_.HistoryEntry[] {
+  return sql
+    .exec<HistoryRow & Record<string, SqlStorageValue>>(
+      "SELECT sha, at, author, changed, body, comments, created FROM record_history WHERE subject = ? ORDER BY seq DESC LIMIT ?",
+      subject,
+      Record_.HISTORY_KEEP,
+    )
+    .toArray()
+    .reverse()
+    .map((r) => ({
+      sha: r.sha,
+      at: r.at,
+      author: JSON.parse(r.author) as Record_.Who,
+      changed: JSON.parse(r.changed) as Record_.HistoryEntry["changed"],
+      body: r.body !== 0,
+      comments: JSON.parse(r.comments) as string[],
+      created: r.created !== 0,
+    }));
+}
+
+export type { FileRow, FileInput, ListedRow, Table, StoredProject, MetaKey };
+export {
+  migrations,
+  metaGet,
+  metaSet,
+  gen,
+  bumpGen,
+  selectSummary,
+  putSummary,
+  replaceProjects,
+  selectProject,
+  selectChildren,
+  putFile,
+  deleteFile,
+  selectFileRow,
+  clearNext,
+  swapNext,
+  clearFiles,
+  selectListed,
+  selectFiles,
+  selectComments,
+  commentId,
+  insertHistory,
+  selectHistory,
+};
