@@ -106,7 +106,8 @@ interface EnqueueBody {
 type EnqueueRefusal =
   | "revoked"
   | "wrong-owner"
-  | "full"
+  | "jobs-full"
+  | "sessions-full"
   | "busy"
   | "no-session"
   | "session-exists"
