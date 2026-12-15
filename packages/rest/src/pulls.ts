@@ -23,6 +23,8 @@ import {
   listLineComments,
   open as openPull,
   submitReview,
+  type WireLineComment,
+  type WireReview,
 } from "@githost/repo/pulls-client";
 import type * as Pulls from "@githost/repo/pulls";
 import type { Deps } from "./deps.ts";
@@ -305,7 +307,7 @@ export async function mergePull(
 }
 
 /** A line comment as GitHub's review and comment bodies give it. `field` names it in a refusal. */
-function lineCommentOf(c: unknown, field: string): Pulls.ReviewCommentCreate {
+function lineCommentOf(c: unknown, field: string): WireLineComment {
   if (typeof c !== "object" || c === null || Array.isArray(c))
     throw invalid(field + " must be an object");
   const b: Body = { ...c };
@@ -347,7 +349,7 @@ export async function createReview(
   const comments = (Array.isArray(raw) ? raw : []).map((c: unknown, i) =>
     lineCommentOf(c, "comments[" + String(i) + "]"),
   );
-  const review: Pulls.ReviewCreate = {
+  const review: WireReview = {
     event: oneOf(b, "event", [
       "APPROVE",
       "REQUEST_CHANGES",
@@ -408,7 +410,7 @@ export async function createReviewComment(
 }
 
 /** A reply: its body, and the comment it answers; Repo puts it on that comment's line. */
-function replyOf(b: Body, inReplyTo: number): Pulls.ReviewCommentCreate {
+function replyOf(b: Body, inReplyTo: number): WireLineComment {
   const body = text(b, "body");
   if (body === undefined) throw invalid("body is required");
   return { path: "", line: 1, body, inReplyTo };
@@ -434,7 +436,7 @@ async function commentAs(
   owner: string,
   name: string,
   number: number,
-  comment: Pulls.ReviewCommentCreate,
+  comment: WireLineComment,
 ) {
   const d = await repoNamed(deps, owner, name);
   const m = await commentOnLine(deps.collab, d.id, number, comment);
