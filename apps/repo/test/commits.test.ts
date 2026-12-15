@@ -114,6 +114,7 @@ function owner(scopes: PathScope[] = []): CanAnswer {
     },
     pushes: true,
     bypass: null,
+    refs: [],
     paths: pathGate(
       scopes,
       scopes.length > 0 ? "write" : "admin",
@@ -598,7 +599,7 @@ describe("POST /commits", () => {
     expect(out.again.status).toBe(422);
   });
 
-  it("starts a path-limited caller's branch at a branch's tip, never at a commit no branch is at", async () => {
+  it("starts a path-limited caller's branch at a commit accepted here, never at any other", async () => {
     const out = await withCollab(async (base) => {
       const w = world(base);
       const one = await first(w);

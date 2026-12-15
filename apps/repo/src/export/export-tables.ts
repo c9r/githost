@@ -17,6 +17,9 @@ const EXPORTED: Readonly<Record<string, Readonly<Record<string, IdKind>>>> = {
     parent_id: "repo",
   },
 
+  // Who did each thing the rows below point at, and with what access (acts.ts).
+  acts: { account_id: "account", owner_id: "account", role_from: "account" },
+
   // Refs: the refs, their attributed log, kept tips (undo), and each commit's provenance.
   refs: {},
   ref_log: { agent_id: "account", agent_owner_id: "account" },
@@ -383,6 +386,7 @@ const JSON_IDS: Readonly<Record<string, Readonly<Record<string, string>>>> = {
   reviews: {
     teams: "array of team ids (the reviewer's teams, for code owners)",
     delegated_by: "array of account ids (who delegated it through a decision)",
+    refs: "array of ref pattern lists (the branches the reviewer was held to), or null",
     reach:
       'object keyed by account id: {"<account id>": "now" | "send"}, or null',
   },

@@ -6,6 +6,8 @@ import type { Routing } from "@githost/lib/routing";
 import type { Env } from "../cloudflare.ts";
 import { json, openedOf, writer, writerOrJob } from "../issues/issues-http.ts";
 import * as Parse from "../issues/issues-parse.ts";
+import { actingOf } from "../repo/acting.ts";
+import { allows, can } from "../repo/can.ts";
 import type * as Repo from "../repo/repo.ts";
 import { MAX_PAGE } from "../repo/repo.ts";
 import { matchRoute, requireAccepted } from "../route-guard.ts";
@@ -404,12 +406,13 @@ async function routeCi(
         now,
       );
       // Its secrets, opened for its runner alone: none for a fork's pull or a run that waits.
-      const fork =
-        CiDispatchSql.select(sql, { dispatchId: id })?.body.pr?.fork === true;
+      const untrusted = CiDispatchOps.untrusted(
+        CiDispatchSql.select(sql, { dispatchId: id })?.body,
+      );
       const secrets =
         registered.cancelled === true
           ? {}
-          : await CiSecretsOps.secretsForRun(access.context, fork);
+          : await CiSecretsOps.secretsForRun(access.context, untrusted);
       return json(
         Object.keys(secrets).length === 0
           ? registered
@@ -1208,7 +1211,16 @@ async function routeCi(
       );
     }
     case "POST /ci/runs/:id(\\d+)/approve": {
-      const acting = await writer(access, "actions:write");
+      const answer = await can(access, "actions:write");
+      // Approving runs a stranger's code, at any path.
+      if (answer.paths.limited)
+        throw new HttpError({
+          status: 403,
+          type: "forbidden",
+          message:
+            "your writes are limited to some paths, so someone who can write the whole repository approves this run",
+        });
+      const acting = actingOf(access, answer);
       return json(
         CiControlOps.approve(
           access,

@@ -218,6 +218,8 @@ function settleTag(
     session: null,
     chain: subject.chain,
     login: subject.login,
+    // The target is a branch's tip.
+    accepted: true,
   };
   const [result] = RefsOps.apply(
     access,

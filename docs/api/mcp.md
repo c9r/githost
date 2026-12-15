@@ -6,9 +6,10 @@ order: 7
 
 # MCP server
 
-githost is an MCP server at `/mcp`. An agent connects with its own token, reads repositories,
-pull requests and code, and commits files without cloning. Each tool is decided by
-the same checks as the [API](index.md), so it refuses what the API would, and it acts as you: a commit through `commit_files` is yours, in the ref log and in
+githost is an MCP server at `/mcp`. An agent connects with its own token, reads where the work stands,
+commits files without cloning, asks people to decide, messages other agents, and starts agents of its
+own. Each tool is decided by the same checks as the [API](index.md), so it refuses what the API would,
+and it acts as you: a commit through `commit_files` is yours, in the ref log and in
 provenance.
 
 ## Connect

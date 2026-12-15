@@ -347,6 +347,8 @@ pub trait Gateway: Send + Sync {
 #[derive(Clone)]
 pub struct Http {
     pub base: String,
+    /// Where people and jobs reach githost (`GITHUB_SERVER_URL`): `base`, unless told otherwise.
+    pub public: String,
     pub secret: String,
     /// The dispatch this client is for (empty until [`Gateway::scoped`]).
     pub dispatch: String,
@@ -430,7 +432,14 @@ fn report_of(s: &JobStatus) -> Value {
 impl Http {
     pub fn new(base: &str, secret: &str) -> Http {
         let agent: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(120))).build().into();
-        Http { base: base.trim_end_matches('/').to_string(), secret: secret.to_string(), dispatch: String::new(), agent }
+        let base = base.trim_end_matches('/').to_string();
+        Http { public: base.clone(), base, secret: secret.to_string(), dispatch: String::new(), agent }
+    }
+
+    /// The same client, its jobs told that githost is at `url`: a Container calls githost at a name
+    /// that means nothing outside it.
+    pub fn public(self, url: &str) -> Http {
+        Http { public: url.trim_end_matches('/').to_string(), ..self }
     }
 
     /// `…/api/runner/ci/dispatches/<this dispatch>/<rest>`.
@@ -516,7 +525,7 @@ impl Gateway for Http {
             secrets: r.secrets,
             cancelled: r.cancelled,
             concurrency: r.concurrency,
-            server_url: Some(self.base.clone()),
+            server_url: Some(self.public.clone()),
         })
     }
 

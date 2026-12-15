@@ -386,8 +386,13 @@ ready for review (event `pull_request` `ready_for_review`), and an auto-merge it
 goes ahead; `true` converts it to a draft (`converted_to_draft`), turning auto-merge off and taking
 it out of the merge queue. 422 on a closed or merged pull request.
 
-#### `GET /api/v3/repos/:owner/:repo/pulls/:number/commits`, `GET …/files`
+**A new base** dismisses every approval: each was given to what the pull request changed on the old one,
+so ask for a new review. A stacked pull request's too, when it moves to the branch the one below it
+merged into. Change requests stand. The pull request leaves the merge queue, an approved merge decision opens again,
+and auto-merge turns off unless whoever changed the base is its enabler. The base it already has
+changes nothing.
 
+#### `GET /api/v3/repos/:owner/:repo/pulls/:number/commits`, `GET …/files`
 Commits base..head, oldest first (at most 250), as GitHub's commit objects; changed files
 `{"filename", "status", "additions", "deletions", "changes", "patch"?, "previous_filename"?,
 "blob_url", "raw_url", "contents_url"}`. Paged (`per_page` ≤ 100): the engine builds only the

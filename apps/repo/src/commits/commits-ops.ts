@@ -147,7 +147,7 @@ function checkRequest(req: Commits.Request): string {
  * The commit's parent at `tip`, or a refusal: a new branch starts at `from` (a branch or a commit),
  * only while it doesn't exist; without `from`, a missing branch is only the first commit of an
  * empty repository. Without every edit's base, the tip must be the one the caller read. `limited`:
- * the caller may only change some folders, so a commit id in `from` must be a branch's tip. Any other
+ * the caller may only change some folders, so a commit id in `from` must have been a tip here. Any other
  * commit could hold changes outside them that no one could make (a refs/for proposal's), and the new
  * branch would carry them.
  */
@@ -166,12 +166,14 @@ function parentAt(
         req.branch + " exists: commit to it, or name a new branch",
       );
     if (OID.test(req.from)) {
-      if (limited && RefsSql.branchesAt(sql, req.from, 1).length === 0)
+      const from = RefsSql.wasTip(sql, req.from);
+      if (limited && !from.ok)
         fail(
           403,
           "forbidden",
-          "from: your writes are limited to some paths, so start at a branch or a branch's tip; no branch is at " +
-            req.from,
+          "from: " +
+            from.why +
+            " Your writes are limited to some paths, so start at a branch, or a commit that was one's tip",
         );
       return req.from;
     }
@@ -435,6 +437,8 @@ async function commitFiles(
           session: null,
           chain: answer.subject.chain,
           login,
+          // Its edits are inside the caller's paths, and its parent is or was a tip.
+          accepted: true,
           ...(req.hook === undefined ? {} : { hook: req.hook }),
         };
         const [result] = RefsOps.apply(
