@@ -8,6 +8,7 @@ import { HttpError } from "@githost/lib/http-error";
 import * as DirectorySql from "../directory/directory-sql.ts";
 import * as FeedSql from "../feed/feed-sql.ts";
 import { grantOf } from "../reach/reach-grant.ts";
+import * as Reach from "../reach/reach.ts";
 import * as ReachSql from "../reach/reach-sql.ts";
 import * as ReviewsSql from "../reviews/reviews-sql.ts";
 import * as RetentionOps from "../retention/retention-ops.ts";
@@ -155,6 +156,22 @@ function parseEvent(v: unknown): StreamEvent | null {
       const limits = parseLimits(v.limits);
       return isInt(v.accountId) && limits !== null
         ? { ...base, type: v.type, accountId: v.accountId, limits }
+        : null;
+    }
+    case "account/chain": {
+      const ids = Array.isArray(v.chain) ? v.chain.filter(isInt) : [];
+      return isInt(v.accountId)
+        ? {
+            ...base,
+            type: v.type,
+            accountId: v.accountId,
+            chain:
+              Array.isArray(v.chain) &&
+              ids.length === v.chain.length &&
+              ids.length <= Reach.MAX_CHAIN
+                ? ids
+                : "unreadable",
+          }
         : null;
     }
     case "account/grant": {
@@ -322,6 +339,7 @@ function applyEvent(
     case "account/revoked":
     case "account/retired":
     case "account/grant":
+    case "account/chain":
       if (stream.kind !== "account" || stream.id !== e.accountId) return false;
       break;
     case "repo/created":
@@ -366,6 +384,14 @@ function applyEvent(
     case "account/retired":
       // Applied as no-ops until a listing shows them (plat-retire: never refused).
       return true;
+    case "account/chain":
+      // An unreadable chain is kept as none: only the agent and the home's owners read its pages.
+      DirectorySql.setChain(
+        sql,
+        e.accountId,
+        e.chain === "unreadable" ? null : e.chain,
+      );
+      return e.chain !== "unreadable";
     case "account/grant":
       // An unreadable grant keeps its version with limits that read as no grant, so the agent is
       // refused until a readable one arrives; and it's logged as refused.
