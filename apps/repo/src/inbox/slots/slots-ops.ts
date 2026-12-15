@@ -71,23 +71,30 @@ const settlePolicy: Queue.TypePolicy = {
   cost: 1,
 };
 
-type SettleKind = "comment" | "file" | "board" | "goal";
+type SettleKind = "ask" | "comment" | "file" | "board";
 
-/** How long each kind waits for more, and its class on the settle mark. */
+/**
+ * How long each kind waits for more, and its class on the settle mark (never SUCCESSOR's). What's
+ * asked of someone waits least: an agent with nothing else to do is waiting for it. Two seconds
+ * still folds what one act does (an issue opened, assigned and commented on) into one line, and an
+ * ask undone later than that is withdrawn while it's unread.
+ */
 const SETTLE_MS: Readonly<Record<SettleKind, number>> = {
+  ask: 2_000,
   comment: 5_000,
   file: 30_000,
   board: 60_000,
-  goal: 5_000,
 };
 const SETTLE_BIT: Readonly<Record<SettleKind, number>> = {
   comment: 1,
   file: 2,
   board: 4,
-  goal: 1,
+  ask: 16,
 };
 /** The longest a slot waits after its first change, however often it keeps changing. */
 const SETTLE_CEILING_MS = 300_000;
+/** The same for a slot with an ask in it: no conversation around an ask holds it back for long. */
+const ASK_CEILING_MS = 10_000;
 /** Slots one settle fires at most; the rest wait for its successor, due at once. */
 const SETTLE_TURN = 50;
 /** A failed readability check waits this long, doubling per attempt, up to the ceiling. */
@@ -95,14 +102,21 @@ const RETRY_MS = 30_000;
 
 function kindOf(reason: string): SettleKind {
   if (
+    reason === "assign" ||
+    reason === "review_requested" ||
+    reason === "delegated" ||
+    reason === "decision" ||
+    reason === "goal" ||
+    reason === "message"
+  )
+    return "ask";
+  if (
     reason === "comment" ||
     reason === "mention" ||
     reason === "team_mention" ||
-    reason === "hook" ||
-    reason === "message"
+    reason === "hook"
   )
     return "comment";
-  if (reason === "goal") return "goal";
   if (reason === "next" || reason === "watch") return "board";
   return "file";
 }
@@ -228,12 +242,20 @@ function deliverSlot(
     if (earlier && row !== undefined) SlotsSql.updateSeen(sql, key, seen);
     return row?.due ?? undefined;
   }
-  const kind = kindOf(reason);
+  // The slot waits as its most pressing pending change does: a slower one folds in behind an ask
+  // rather than holding it back.
+  const pending = (row?.due ?? null) === null ? [] : differing(seen, now);
+  const kind = pending
+    .map((k) => kindOf(now[k]?.[2] ?? reason))
+    .reduce((a, b) => (SETTLE_MS[b] < SETTLE_MS[a] ? b : a), kindOf(reason));
   const firstAt = row?.firstAt ?? t;
-  const due = Math.min(
-    firstAt + SETTLE_CEILING_MS,
-    Math.max(row?.due ?? 0, t + SETTLE_MS[kind]),
-  );
+  const due =
+    kind === "ask"
+      ? Math.max(t, Math.min(t + SETTLE_MS.ask, firstAt + ASK_CEILING_MS))
+      : Math.min(
+          firstAt + SETTLE_CEILING_MS,
+          Math.max(row?.due ?? 0, t + SETTLE_MS[kind]),
+        );
   const by: number[] =
     row === undefined ? [] : [...(stored(row.by, idsOf) ?? [])];
   if (d.actor !== null && !by.includes(d.actor.accountId) && by.length < 5)
