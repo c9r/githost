@@ -15,7 +15,7 @@ const ORIGIN = "https://githost.test";
 const u = (q: string) => new URL("http://inner/repos/o/r/issues" + q);
 
 void describe("paging", () => {
-  it("reads page and per_page, capping per_page at 100", () => {
+  void it("reads page and per_page, capping per_page at 100", () => {
     assert.deepEqual(paging(u("")), { page: 1, perPage: 30 });
     assert.deepEqual(paging(u("?page=3&per_page=500")), {
       page: 3,
@@ -24,12 +24,12 @@ void describe("paging", () => {
     assert.deepEqual(paging(u("?per_page="), 50), { page: 1, perPage: 50 });
   });
 
-  it("refuses what isn't a positive integer", () => {
+  void it("refuses what isn't a positive integer", () => {
     for (const q of ["?page=0", "?page=-1", "?page=1.5", "?per_page=x"])
       assert.throws(() => paging(u(q)), PagingError, q);
   });
 
-  it("links prev, next, last and first when the total is known", () => {
+  void it("links prev, next, last and first when the total is known", () => {
     const link = linkHeader(
       u("?state=open&page=2"),
       ORIGIN,
@@ -48,7 +48,7 @@ void describe("paging", () => {
     );
   });
 
-  it("links next from `more` when the total isn't known, and nothing on a lone page", () => {
+  void it("links next from `more` when the total isn't known, and nothing on a lone page", () => {
     assert.equal(
       linkHeader(u(""), ORIGIN, { page: 1, perPage: 30 }, true),
       '<https://githost.test/repos/o/r/issues?per_page=30&page=2>; rel="next"',
@@ -63,7 +63,7 @@ void describe("paging", () => {
     );
   });
 
-  it("pages a keyed list after a key, or by page's offset", () => {
+  void it("pages a keyed list after a key, or by page's offset", () => {
     assert.deepEqual(keyPaging(u("?page=3&per_page=10")), {
       page: 3,
       perPage: 10,
@@ -92,7 +92,7 @@ void describe("paging", () => {
     );
   });
 
-  it("reads cursor lists' per_page leniently and links their next", () => {
+  void it("reads cursor lists' per_page leniently and links their next", () => {
     assert.equal(perPage(u("?per_page=0")), 30);
     assert.equal(perPage(u("?per_page=1000")), 100);
     assert.equal(
