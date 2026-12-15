@@ -1,7 +1,8 @@
 // What someone edited away or deleted is gone for a stranger, on the whole system: a secret posted in
 // a public repository as a comment, an issue's body, a review and a line comment,
 // seen by someone else first (so the reads below do find it), then taken back, and looked for again in
-// every page and API read that shows what happened there. apps/repo/test/words.test.ts looks in the
+// every page and API read that shows what happened there. The pages drawn from the feed show only
+// repositories a person has something to do with, so those are read as the reviewer too. apps/repo/test/words.test.ts looks in the
 // rows themselves.
 import { deepStrictEqual, ok } from "node:assert/strict";
 import { randomBytes } from "node:crypto";
@@ -43,11 +44,31 @@ void describe("words taken back, as a stranger reads", () => {
   let idp: { close: () => Promise<unknown> } | undefined;
   let base = "";
   let ada = "";
-  let bob = "";
+  let bob = { token: "", session: "" };
   let sam = { token: "", session: "" };
   let ready = 0;
   /** The pull request's head. */
   let head = "";
+
+  /**
+   * Wait until the Repo's alarms have been still for a moment, or ten seconds: the trace can count an
+   * alarm's calls against a request that overlaps it (subrequests.ts WAIVERS), and the last case
+   * holds each request to its bound.
+   */
+  async function quiet(): Promise<void> {
+    const end = Date.now() + 10_000;
+    while (Date.now() < end) {
+      const { invocations } = await countSubrequests(base);
+      const since = Date.now() - 500;
+      if (
+        !invocations.some(
+          (i) => i.name === "alarm" && (i.end === null || i.end > since),
+        )
+      )
+        return;
+      await new Promise((r) => setTimeout(r, 200));
+    }
+  }
 
   async function did(
     credential: string,
@@ -55,6 +76,7 @@ void describe("words taken back, as a stranger reads", () => {
     path: string,
     body?: unknown,
   ): Promise<unknown> {
+    if (method !== "GET") await quiet();
     const res = await fetch(base + path, {
       method,
       redirect: "manual",
@@ -69,8 +91,9 @@ void describe("words taken back, as a stranger reads", () => {
     return text === "" ? null : JSON.parse(text);
   }
 
-  /** The pages (with the stranger's session) and API reads (with their token) that tell what happened. */
+  /** The pages drawn from the feed, read by the stranger and by the reviewer. */
   const PAGES = [`/${OWNER}`, `/${REVIEWER}`, "/activity", `/${OWNER}/open`];
+  /** The API reads that tell what happened, with the stranger's token. */
   const reads = (pull: number, issue: number): readonly string[] => [
     `${REPO}/events`,
     `${REPO}/activity`,
@@ -84,7 +107,7 @@ void describe("words taken back, as a stranger reads", () => {
     `/api/v3/search/issues?q=hunter2`,
   ];
 
-  /** Every place's secret the stranger finds in any of the reads. */
+  /** Every place's secret found in any of the reads, or only in the reviewer's pages of the feed. */
   async function found(
     pull: number,
     issue: number,
@@ -95,22 +118,22 @@ void describe("words taken back, as a stranger reads", () => {
       for (const m of text.matchAll(/hunter2-([a-z-]+)/g))
         if (m[1] !== undefined) seen.add(m[1]);
     };
-    for (const path of [
-      ...PAGES,
-      ...(feedOnly
-        ? []
-        : [
-            `/${OWNER}/open/issues/${String(issue)}`,
-            `/${OWNER}/open/pull/${String(pull)}`,
-          ]),
-    ]) {
+    const page = async (path: string, session: string): Promise<void> => {
       const res = await fetch(base + path, {
-        headers: { cookie: "githost_session=" + sam.session },
+        headers: { cookie: "githost_session=" + session },
       });
       const text = await res.text();
       ok(res.ok, `${path}: ${String(res.status)} ${text.slice(0, 300)}`);
       look(text);
-    }
+    };
+    for (const path of PAGES) await page(path, bob.session);
+    if (!feedOnly)
+      for (const path of [
+        ...PAGES,
+        `/${OWNER}/open/issues/${String(issue)}`,
+        `/${OWNER}/open/pull/${String(pull)}`,
+      ])
+        await page(path, sam.session);
     for (const path of feedOnly ? [] : reads(pull, issue))
       look(JSON.stringify(await did(sam.token, "GET", path)));
     return [...seen].toSorted();
@@ -125,6 +148,7 @@ void describe("words taken back, as a stranger reads", () => {
   ): Promise<string[]> {
     const end = Date.now() + 10_000;
     for (;;) {
+      await quiet();
       const now = await found(pull, issue, feedOnly);
       if (JSON.stringify(now) === JSON.stringify(want) || Date.now() > end)
         return now;
@@ -171,7 +195,7 @@ void describe("words taken back, as a stranger reads", () => {
       return signInByLink(base, String(field(link, "url")), login, login);
     };
     sam = await person(STRANGER);
-    bob = (await person(REVIEWER)).token;
+    bob = await person(REVIEWER);
     await did(ada, "POST", "/api/v3/user/repos", {
       name: "open",
       private: false,
@@ -212,14 +236,14 @@ void describe("words taken back, as a stranger reads", () => {
       permission: "push",
     });
     const invites = await did(
-      bob,
+      bob.token,
       "GET",
       "/api/v3/user/repository_invitations",
     );
     const invite = Array.isArray(invites) ? field(invites[0], "id") : undefined;
     if (typeof invite === "number")
       await did(
-        bob,
+        bob.token,
         "PATCH",
         `/api/v3/user/repository_invitations/${String(invite)}`,
       );
@@ -282,7 +306,7 @@ void describe("words taken back, as a stranger reads", () => {
     );
     const review = String(
       field(
-        await did(bob, "POST", `${REPO}/pulls/${String(pull)}/reviews`, {
+        await did(bob.token, "POST", `${REPO}/pulls/${String(pull)}/reviews`, {
           body: secret("review"),
           event: "COMMENT",
         }),
@@ -304,9 +328,14 @@ void describe("words taken back, as a stranger reads", () => {
     });
     await did(ada, "DELETE", `${REPO}/issues/comments/${deleted}`);
     await did(ada, "DELETE", `${REPO}/pulls/comments/${line}`);
-    await did(bob, "PUT", `${REPO}/pulls/${String(pull)}/reviews/${review}`, {
-      body: "never mind",
-    });
+    await did(
+      bob.token,
+      "PUT",
+      `${REPO}/pulls/${String(pull)}/reviews/${review}`,
+      {
+        body: "never mind",
+      },
+    );
     deepStrictEqual(await until([], pull, issue), []);
     // And once everything queued has had time to arrive, still none.
     await new Promise((r) => setTimeout(r, 3_000));
