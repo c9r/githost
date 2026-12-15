@@ -504,4 +504,4 @@ function apply(
 }
 
 export type { MergeAs as As };
-export { mergePull as merge, PATHS_CHECKED };
+export { identityOf, mergePull as merge, noreplyHost, PATHS_CHECKED };

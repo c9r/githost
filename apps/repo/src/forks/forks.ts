@@ -92,8 +92,11 @@ interface ForkLent {
 
 /** POST /forks/merge-upstream's answer: what moved the fork's branch to its parent's. */
 interface ForkMergedUpstream {
-  /** "none": the branch already has the parent's. "fast-forward": it moved to the parent's tip. */
-  readonly mergeType: "none" | "fast-forward";
+  /**
+   * "none": the branch already has the parent's. "fast-forward": it moved to the parent's tip.
+   * "merge": it had diverged, and a merge commit of the two is its tip now.
+   */
+  readonly mergeType: "none" | "fast-forward" | "merge";
   readonly branch: string;
   readonly parentId: number;
 }
