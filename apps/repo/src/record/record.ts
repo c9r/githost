@@ -240,6 +240,10 @@ interface Card {
   readonly due: string | null;
   /** Open, and its date has passed (UTC). */
   readonly pastDue: boolean;
+  /** When the work begins (YYYY-MM-DD, the schema's start key); null without one. */
+  readonly start: string | null;
+  /** Its number fields (the schema's summed ones) that hold a number. */
+  readonly fields: Readonly<Record<string, number>>;
 }
 
 interface Column {
@@ -249,6 +253,13 @@ interface Column {
   readonly cards: readonly Card[];
   /** A state set that the schema doesn't list. */
   readonly unlisted: boolean;
+  /** Its look, from the schema's `x-githost.columns`; null where it names none. */
+  readonly color: string | null;
+  readonly description: string | null;
+  /** A soft limit: over it when `count` is above. */
+  readonly limit: number | null;
+  /** Each summed number field over every card in the column the board read, not only those shown. */
+  readonly sums: Readonly<Record<string, number>>;
 }
 
 /**
@@ -265,6 +276,9 @@ interface Board {
     readonly column: string;
     readonly order: string;
     readonly due: string;
+    readonly start: string;
+    /** The number fields each column sums, in the schema's order. */
+    readonly sums: readonly string[];
     readonly states: readonly string[];
     readonly closed: string | null;
   } | null;

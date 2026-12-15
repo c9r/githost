@@ -734,6 +734,92 @@ describe("record: the board, similar issues, and decision files", () => {
     ]);
   });
 
+  it("a column's look, limit and sums, and a card's start and number fields, from the schema", async () => {
+    const fields: CodeRecordFile = {
+      ...schemaFile,
+      body:
+        "type: object\n" +
+        "x-githost:\n" +
+        "  columns:\n" +
+        "    doing: {color: yellow, description: Being worked on, limit: 2}\n" +
+        "    done: {color: magenta, limit: 0}\n" +
+        "properties:\n" +
+        "  state:\n    enum: [todo, doing, done]\n" +
+        "  rank:\n    type: number\n" +
+        "  estimate:\n    type: number\n" +
+        "  points:\n    type: integer\n",
+    };
+    const out = await withCollab(async (plain) => {
+      const cards = [
+        fields,
+        // Past the shown page of a column too: the sums count every card the board read.
+        ...Array.from({ length: Record_.PAGE_CARDS + 2 }, (_, i) =>
+          card("issues/t" + String(i).padStart(3, "0") + ".md", "Todo", {
+            state: "todo",
+            estimate: "1",
+          }),
+        ),
+        card("issues/a.md", "Wrap the header", {
+          state: "doing",
+          estimate: "2.5",
+          points: "3",
+          start: "2026-12-14",
+          due: "2026-12-20",
+        }),
+        card("issues/b.md", "Fix the footer", {
+          state: "doing",
+          estimate: "lots",
+          start: "soon",
+        }),
+      ];
+      const access = withEngine(
+        plain,
+        scripted([full(A, index(A, cards))], []),
+      );
+      push(access, ZERO, A, T0);
+      await RecordOps.compute(access, T0);
+      return RecordOps.board(access, "", null, Date.UTC(2026, 11, 15));
+    });
+    expect(out.schema).toMatchObject({
+      start: "start",
+      sums: ["estimate", "points"],
+    });
+    expect(out.schema?.warnings).toEqual([
+      "issues/schema.yaml: x-githost.columns.done.color is one of gray, blue, green, yellow, orange, red, pink, purple",
+      "issues/schema.yaml: x-githost.columns.done.limit is a whole number above 0",
+    ]);
+    const [todo, doing, done] = out.columns;
+    expect(todo).toMatchObject({
+      count: Record_.PAGE_CARDS + 2,
+      color: null,
+      limit: null,
+      sums: { estimate: Record_.PAGE_CARDS + 2, points: 0 },
+    });
+    expect(todo?.cards).toHaveLength(Record_.PAGE_CARDS);
+    expect(doing).toMatchObject({
+      color: "yellow",
+      description: "Being worked on",
+      limit: 2,
+      sums: { estimate: 2.5, points: 3 },
+    });
+    expect(done).toMatchObject({
+      color: null,
+      limit: null,
+      sums: { estimate: 0, points: 0 },
+    });
+    expect(doing?.cards.map((c) => [c.path, c.start, c.due, c.fields])).toEqual(
+      [
+        [
+          "issues/a.md",
+          "2026-12-14",
+          "2026-12-20",
+          { estimate: 2.5, points: 3 },
+        ],
+        ["issues/b.md", null, null, {}],
+      ],
+    );
+  });
+
   it("a decision file tells whom `for:` newly names, then its asker when it's decided", async () => {
     const decision = (
       front: Record<string, string | string[]>,
