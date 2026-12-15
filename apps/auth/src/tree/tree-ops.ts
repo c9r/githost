@@ -157,18 +157,19 @@ async function revoke(
 }
 
 /**
- * Who may restore an agent: its person owner, an account in its chain, an owner of its organization
- * (its Tenant, 1) or a site administrator (their own Account, 1), each asked only when nothing
- * nearer settles it. Never a session's principal.
+ * Who may restore an agent: who may revoke it, its person owner, an owner of its organization (its
+ * Tenant, 1) or a site administrator (their own Account, 1), each asked only when nothing nearer
+ * settles it. Not its chain: a restore undoes a revocation and hands back a new full token, so a
+ * creator could otherwise undo its owner's revocation and hold the agent again. Never a session's
+ * principal, nor a fine-grained token, which a full token outranks.
  */
 async function requireRestorer(access: Account.ContextAccess): Promise<void> {
   AccountOps.requireNotSession(access);
-  if (AccountOps.isPersonOwner(access) || isChainMember(access)) return;
+  AccountOps.requireFullCredential(access);
+  if (AccountOps.isPersonOwner(access)) return;
   if (await AccountOps.isOrgOwner(access)) return;
   if (await AccountOps.isSiteAdmin(access)) return;
-  throw forbidden(
-    "Only an agent's owner, its chain or a site administrator restores it",
-  );
+  throw forbidden("Only an agent's owner or a site administrator restores it");
 }
 
 /**
