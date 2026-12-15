@@ -14,6 +14,7 @@ import * as Webhooks from "@githost/rest/webhooks";
 import * as Pulls from "@githost/rest/pulls";
 import * as Releases from "@githost/rest/releases";
 import * as CommitsRest from "@githost/rest/commits";
+import * as Code from "@githost/rest/code";
 import * as Contents from "@githost/rest/contents";
 import * as ProvenanceRest from "@githost/rest/provenance";
 import * as RecordRest from "@githost/rest/record";
@@ -67,7 +68,7 @@ const pullsRoute = (path: string): boolean =>
 
 /** A write of the accounts and repositories area: its key is `METHOD path`. */
 const accountRoute = (key: string): boolean =>
-  /^(POST \/api\/v3\/(user|orgs\/:org)\/repos|(PATCH|DELETE) \/api\/v3\/repos\/:owner\/:repo|PATCH \/api\/v3\/user|\w+ \/api\/v3\/users\/:username\/site_admin|(PUT|DELETE) \/api\/v3\/repos\/:owner\/:repo\/collaborators\/:username|GET \/api\/v3\/repos\/:owner\/:repo\/collaborators|\w+ \/api\/v3\/user\/repository_invitations(\/:invitation_id)?|GET \/api\/v3\/repos\/:owner\/:repo\/activity|\w+ \/api\/v3\/repos\/:owner\/:repo\/(forks|merge-upstream)|\w+ \/api\/v3\/repos\/:owner\/:repo\/archived-refs(\/restore)?|DELETE \/api\/v3\/repos\/:owner\/:repo\/git\/refs\/:ref|POST \/api\/v3\/repos\/:owner\/:repo\/provenance\/sessions|GET \/api\/v3\/repos\/:owner\/:repo\/(commits|provenance)\/:ref|POST \/api\/v3\/repos\/:owner\/:repo\/files|(PUT|DELETE) \/api\/v3\/repos\/:owner\/:repo\/contents\/\*path|POST \/api\/repos\/:owner\/:repo\/projects)$/.test(
+  /^(POST \/api\/v3\/(user|orgs\/:org)\/repos|(PATCH|DELETE) \/api\/v3\/repos\/:owner\/:repo|PATCH \/api\/v3\/user|\w+ \/api\/v3\/users\/:username\/site_admin|(PUT|DELETE) \/api\/v3\/repos\/:owner\/:repo\/collaborators\/:username|GET \/api\/v3\/repos\/:owner\/:repo\/collaborators|\w+ \/api\/v3\/user\/repository_invitations(\/:invitation_id)?|GET \/api\/v3\/repos\/:owner\/:repo\/activity|\w+ \/api\/v3\/repos\/:owner\/:repo\/(forks|merge-upstream)|\w+ \/api\/v3\/repos\/:owner\/:repo\/archived-refs(\/restore)?|DELETE \/api\/v3\/repos\/:owner\/:repo\/git\/refs\/:ref|POST \/api\/v3\/repos\/:owner\/:repo\/provenance\/sessions|GET \/api\/v3\/repos\/:owner\/:repo\/(commits|provenance)\/:ref|POST \/api\/v3\/repos\/:owner\/:repo\/files|GET \/api\/v3\/repos\/:owner\/:repo\/(commits|contents\/\*path|readme|readme\/\*dir|git\/trees\/:sha|git\/blobs\/:sha)|(PUT|DELETE) \/api\/v3\/repos\/:owner\/:repo\/contents\/\*path|POST \/api\/repos\/:owner\/:repo\/projects)$/.test(
     key,
   );
 
@@ -218,6 +219,17 @@ const ACCOUNT_CALLS: readonly (readonly [string, string, string, unknown])[] = [
   ],
   ["GET", R_ + "/commits/:ref", PIN_ + "/commits/main?per_page=10", undefined],
   ["GET", R_ + "/provenance/:ref", PIN_ + "/provenance/feature/x", undefined],
+  ["GET", R_ + "/commits", PIN_ + "/commits?per_page=2", undefined],
+  ["GET", R_ + "/contents/*path", PIN_ + "/contents/docs/a.md", undefined],
+  ["GET", R_ + "/readme", PIN_ + "/readme", undefined],
+  ["GET", R_ + "/readme/*dir", PIN_ + "/readme/docs", undefined],
+  [
+    "GET",
+    R_ + "/git/trees/:sha",
+    PIN_ + "/git/trees/main?recursive=1",
+    undefined,
+  ],
+  ["GET", R_ + "/git/blobs/:sha", PIN_ + "/git/blobs/" + SHA_, undefined],
   [
     "POST",
     R_ + "/files",
@@ -1147,6 +1159,16 @@ describe("each route's subrequest bound", () => {
         3 + CommitsRest.BOUNDS.getProvenance,
       "POST /api/repos/:owner/:repo/projects":
         3 + RecordRest.BOUNDS.createProject,
+      "GET /api/v3/repos/:owner/:repo/commits":
+        3 + CommitsRest.BOUNDS.listCommits,
+      "GET /api/v3/repos/:owner/:repo/contents/*path":
+        3 + Code.BOUNDS.getContents,
+      "GET /api/v3/repos/:owner/:repo/readme": 3 + Code.BOUNDS.getReadme,
+      "GET /api/v3/repos/:owner/:repo/readme/*dir": 3 + Code.BOUNDS.getReadme,
+      "GET /api/v3/repos/:owner/:repo/git/trees/:sha":
+        3 + Code.BOUNDS.getGitTree,
+      "GET /api/v3/repos/:owner/:repo/git/blobs/:sha":
+        3 + Code.BOUNDS.getGitBlob,
       "POST /api/v3/repos/:owner/:repo/files": 3 + Contents.BOUNDS.postFiles,
       "PUT /api/v3/repos/:owner/:repo/contents/*path":
         3 + Contents.BOUNDS.putContents,
