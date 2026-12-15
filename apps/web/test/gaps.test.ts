@@ -50,7 +50,6 @@ const CEILING: readonly string[] = [
   "repo-row-facts",
   // plat-web's, for design-head's dates on the commit page; asked of platform-lead (2026-12-15).
   "watch-purge",
-  "deleted-by",
   "agent-repos",
   // Asked of platform-lead (2026-12-15), owner plat-git: plat-web's /11 review, item 4.
   "admin-principals",

@@ -317,6 +317,8 @@ export interface DeletedRepo {
   readonly deletedAt: number;
   /** Who deleted it: an account id, or null (no one, as a retirement, or before this was kept). */
   readonly deletedBy: number | null;
+  /** That account's login, joined in the same query; null with no deleter. */
+  readonly deletedByLogin: string | null;
 }
 
 interface DeletedRepoRow {
@@ -326,6 +328,7 @@ interface DeletedRepoRow {
   created_at: number;
   at: number;
   deleted_by: number | null;
+  deleted_by_login: string | null;
 }
 
 /** Where a deleted list's page starts: before this deletion (its time, then its id). */
@@ -348,9 +351,10 @@ export function deletedReposQuery(
   const id = before?.id ?? Number.MAX_SAFE_INTEGER;
   return {
     sql:
-      "SELECT id, owner_id, name, created_at, at, deleted_by FROM repos " +
-      "WHERE owner_id = ? AND state = 'deleted' AND (at < ? OR (at = ? AND id < ?)) " +
-      "ORDER BY at DESC, id DESC LIMIT ?",
+      "SELECT r.id, r.owner_id, r.name, r.created_at, r.at, r.deleted_by, a.login AS deleted_by_login " +
+      "FROM repos r LEFT JOIN accounts a ON a.id = r.deleted_by " +
+      "WHERE r.owner_id = ? AND r.state = 'deleted' AND (r.at < ? OR (r.at = ? AND r.id < ?)) " +
+      "ORDER BY r.at DESC, r.id DESC LIMIT ?",
     params: [ownerId, at, at, id, Math.min(limit, MAX_LOOKUP) + 1],
   };
 }
@@ -377,6 +381,7 @@ export async function deletedRepos(
     createdAt: x.created_at,
     deletedAt: x.at,
     deletedBy: x.deleted_by,
+    deletedByLogin: x.deleted_by_login,
   }));
   const last = items.at(-1);
   return {

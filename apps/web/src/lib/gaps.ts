@@ -232,13 +232,6 @@ export const GAPS = {
     closes:
       "plat-git (repo/facts into Directory.RepoEntry: lastPush, refs, openPulls)",
   },
-  "deleted-by": {
-    missing: "who deleted a repository, on the Directory's deleted record",
-    meanwhile:
-      "a deleted repository's row says when it was deleted, not by whom",
-    closes:
-      "plat-actors (markDeleted takes the deleter; deletedRepos returns it)",
-  },
   "admin-principals": {
     missing:
       "a site administrator's /agents as main had it: every account in the directory by login, with how many repositories each reaches (its home's count)",
