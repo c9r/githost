@@ -161,6 +161,7 @@ function readSlots(sql: SqlStorage, keys: readonly string[]): void {
 type DueRow = {
   readonly key: string;
   readonly repo: string | null;
+  readonly actor: string | null;
   readonly admin: number;
   readonly attempts: number;
 };
@@ -169,7 +170,7 @@ type DueRow = {
 function dueSlots(sql: SqlStorage, t: number, limit: number): DueRow[] {
   return sql
     .exec<DueRow>(
-      "SELECT key, repo, admin, attempts FROM slots WHERE due IS NOT NULL AND due <= ? ORDER BY due, key LIMIT ?",
+      "SELECT key, repo, actor, admin, attempts FROM slots WHERE due IS NOT NULL AND due <= ? ORDER BY due, key LIMIT ?",
       t,
       limit,
     )
@@ -384,6 +385,8 @@ function nextLeaseEnd(sql: SqlStorage, t: number): number | null {
 
 type WaitingRow = {
   readonly actor: string | null;
+  /** The actor's role on the repository, as the turn that rang the line read it. */
+  readonly role: string | null;
   readonly by: string;
   readonly reason: string;
 };
@@ -392,7 +395,7 @@ type WaitingRow = {
 function waitingSlots(sql: SqlStorage, limit: number): WaitingRow[] {
   return sql
     .exec<WaitingRow>(
-      "SELECT th.actor, s.by, th.reason FROM slots s JOIN threads th ON th.key = s.key " +
+      "SELECT th.actor, th.role, s.by, th.reason FROM slots s JOIN threads th ON th.key = s.key " +
         "WHERE s.fired IS NOT NULL AND (s.delivered IS NULL OR s.delivered != s.fired) " +
         "AND th.unread = 1 AND th.done = 0 ORDER BY th.updated_at LIMIT ?",
       limit,

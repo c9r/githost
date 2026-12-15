@@ -5,7 +5,10 @@
 //   push) for receive-pack, whose advertisement needs write. ≤ 1 subrequest (can()'s reach).
 // - `POST /git/fetch` (FetchHead → FetchPlan): S(git, fetch) and read; the plan and its pack grant
 //   (git-fetch.ts). ≤ 1 subrequest (can()'s reach).
-import { requireService, type OpenedClaims } from "@githost/lib/claims";
+// - `POST /git/receive/start` (ReceiveStart → ReceiveStarted) and `POST /git/receive/commit`
+//   (ReceiveCommit → {report}): S(git, push), a push's two halves (git-receive.ts). Start ≤ 2 (the
+//   reach, the reservation); commit 0 (its settle goes by queue).
+import { requireService } from "@githost/lib/claims";
 import { HttpError } from "@githost/lib/http-error";
 import { isPathEnd, nextPathSegment, type Routing } from "@githost/lib/routing";
 import type { Env } from "../cloudflare.ts";
@@ -20,16 +23,28 @@ import type * as Repo from "../repo/repo.ts";
 import * as RefsSql from "../refs/refs-sql.ts";
 import {
   type FetchPlan,
+  type ReceiveStarted,
+  type Report,
   GIT_FETCH,
   GIT_PUSH,
   RECEIVE_CAPABILITIES,
+  anonymous,
+  opened,
   refusalOf,
 } from "./git.ts";
 import { planFetch } from "./git-fetch.ts";
+import { commitReceive, startReceive } from "./git-receive.ts";
 import * as GitSql from "./git-sql.ts";
-import { parseFetchHead, parseRefsRequest } from "./git-messages.ts";
+import {
+  parseFetchHead,
+  parseReceiveCommit,
+  parseReceiveStart,
+  parseRefsRequest,
+} from "./git-messages.ts";
 
-const json = (body: RefsResult | FetchPlan): Response =>
+const json = (
+  body: RefsResult | FetchPlan | ReceiveStarted | { report: Report },
+): Response =>
   new Response(JSON.stringify(body), {
     headers: { "Content-Type": "application/json" },
   });
@@ -43,14 +58,16 @@ async function routeGit(
   routing: Routing<Env>,
 ): Promise<Response> {
   const [segment, rest] = nextPathSegment(routing.path);
-  if (!isPathEnd(rest)) return notFound();
+  const [part, end] = nextPathSegment(rest);
+  const path = isPathEnd(rest) ? segment : `${segment}/${part}`;
+  if (!isPathEnd(rest) && !isPathEnd(end)) return notFound();
   if (routing.request.method !== "POST")
     throw new HttpError({
       status: 405,
       type: "method",
       message: "Method not allowed",
     });
-  switch (segment) {
+  switch (path) {
     case "refs":
       return json(
         await refs(access, parseRefsRequest(await readJson(routing.request))),
@@ -62,6 +79,20 @@ async function routeGit(
           parseFetchHead(await readJson(routing.request)),
         ),
       );
+    case "receive/start":
+      return json(
+        await startReceive(
+          access,
+          parseReceiveStart(await readJson(routing.request)),
+        ),
+      );
+    case "receive/commit":
+      return json({
+        report: commitReceive(
+          access,
+          parseReceiveCommit(await readJson(routing.request)),
+        ),
+      });
     default:
       return notFound();
   }
@@ -104,18 +135,6 @@ async function refs(
     refs: GitSql.selectAdvertised(sql, req.refPrefixes, req.peel),
     capabilities: push ? [...RECEIVE_CAPABILITIES] : [],
   };
-}
-
-function opened(access: Repo.ContextAccess): OpenedClaims | undefined {
-  return access.iss === undefined || access.claims === undefined
-    ? undefined
-    : { iss: access.iss, claims: access.claims };
-}
-
-/** Whether git's claim acts for no one: a signed-out clone. */
-function anonymous(access: Repo.ContextAccess): boolean {
-  const c = access.claims;
-  return c?.kind === "service" && c.acting.kind === "anonymous";
 }
 
 async function readJson(request: Request): Promise<unknown> {

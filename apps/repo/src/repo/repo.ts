@@ -148,7 +148,8 @@ type RepoRefReason =
   | "fork"
   | "suggestion"
   | "bypass"
-  | "queue";
+  | "queue"
+  | "restore";
 
 /** One entry of the ref log: GET /log, acceptance's attributed record of ref updates. */
 interface RepoRefUpdate {
@@ -167,6 +168,8 @@ interface RepoRefUpdate {
   /** An agent's chain, creator first, ending at a person; [] for a person. */
   readonly chain: readonly AccountId[];
   readonly at: Millis;
+  /** Whether the tip this update replaced is still kept (GET /refs/kept): what to offer to restore. */
+  readonly kept: boolean;
 }
 
 /**

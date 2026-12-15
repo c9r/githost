@@ -17,8 +17,14 @@
 // principal's open WebSockets as one "ready" frame and leases them for LEASE_MS; the agent acks each
 // over HTTP. One that lapses unacked is offered again, with whatever folded in since.
 //
-// Interleaving (settle): the one await is the readability check, between reading the due slots and
-// firing them; each slot is fired from its row as re-read in the second transaction.
+// Who's asking (design/inbox.md): on an agent's Inbox (one with a chain), each line carries its
+// actor's relation to the agent and role on the repository. Settle reads them, with readability, in
+// one Tenant call a turn (`POST /reach/roles`): the Tenant of the earliest due slot that needs one.
+// Slots that need another Tenant, or don't fit the call's bounds, wait for the successor (due at
+// once), never labeled from a guess.
+//
+// Interleaving (settle): the one await is that call, between reading the due slots and firing them;
+// each slot is fired from its row as re-read in the second transaction.
 import type * as Queue from "@githost/lib/queue";
 import * as WatchesSql from "../watches/watches-sql.ts";
 import type * as Ctx from "../inbox-context.ts";
@@ -37,6 +43,9 @@ import * as MutesSql from "../mutes/mutes-sql.ts";
 import * as PushOps from "../push/push-ops.ts";
 import * as PushSql from "../push/push-sql.ts";
 import * as ThreadsSql from "../threads/threads-sql.ts";
+import type { Role } from "../../repo/actions.ts";
+import * as Reach from "../../tenant/reach/reach.ts";
+import * as ChainSql from "../chain/chain-sql.ts";
 import * as WakeOps from "../wake/wake-ops.ts";
 import * as SlotsSql from "./slots-sql.ts";
 import type { Held } from "./slots-sql.ts";
@@ -346,6 +355,7 @@ function fireSlot(
   context: Ctx.Context,
   key: string,
   t: number,
+  who: Who = NO_ONE,
 ): Settled | undefined {
   const sql = context.sql;
   const row = SlotsSql.select(sql, key);
@@ -425,6 +435,8 @@ function fireSlot(
     reason,
     at: row.at,
     actor,
+    relation: who.relation,
+    role: who.role,
     retiredMentionId: row.retiredMentionId,
     watch: match,
   };
@@ -613,11 +625,60 @@ function say(c: Inbox.Change): string {
 
 // ---- slots/settle ----
 
+/** A line's actor as the agent sees them: relation and role, or nulls. */
+interface Who {
+  readonly relation: Inbox.Relation | null;
+  readonly role: Role | null;
+}
+
+const NO_ONE: Who = { relation: null, role: null };
+
+const WRITES: readonly Role[] = ["write", "maintain", "admin"];
+const writes = (role: Role | undefined): boolean =>
+  role !== undefined && WRITES.includes(role);
+
+/** One settle turn's Tenant call: which repositories and accounts, and what it answered. */
+interface Turn {
+  readonly tenantId: number;
+  readonly repos: Set<number>;
+  readonly accounts: Set<number>;
+  roles: Map<string, Role> | "failed";
+}
+
+const pairKey = (repoId: number, accountId: number): string =>
+  String(repoId) + ":" + String(accountId);
+
 /**
- * Fire the slots due now, at most SETTLE_TURN, earliest first. A slot in a repository that isn't
- * public is fired only once the principal is known to read it: one readability check a turn, for the
- * earliest such slot's repository (slots of other repositories wait for the successor, due at once).
- * A failed check is recorded on those slots with a backoff; it never throws.
+ * Who's asking on a line: the agent's person, an agent above it, a teammate (both write the
+ * repository), or a reader. Null on a person's Inbox, for a line with no actor, and for one with
+ * neither a repository nor a place in the chain.
+ */
+function whoOf(
+  chain: Inbox.Chain | undefined,
+  self: number,
+  actorId: number | undefined,
+  repo: Inbox.RepoRef | undefined,
+  roles: ReadonlyMap<string, Role>,
+): Who {
+  if (chain === undefined || actorId === undefined) return NO_ONE;
+  const role =
+    repo === undefined
+      ? null
+      : (roles.get(pairKey(repo.repoId, actorId)) ?? null);
+  if (actorId === chain.owner) return { relation: "person", role };
+  if (chain.chain.includes(actorId)) return { relation: "tree", role };
+  if (repo === undefined) return NO_ONE;
+  const teammate =
+    writes(role ?? undefined) && writes(roles.get(pairKey(repo.repoId, self)));
+  return { relation: teammate ? "teammate" : "reader", role };
+}
+
+/**
+ * Fire the slots due now, at most SETTLE_TURN, earliest first. A slot needs the turn's Tenant call
+ * when its repository isn't public (is it still read?) or when it's an agent's line with an actor
+ * (who's asking). The call goes to the earliest such slot's Tenant, for as many of that Tenant's
+ * slots as its bounds hold; the rest wait for the successor, due at once. A failed call is recorded
+ * on its slots with a backoff; it never throws.
  */
 async function settle(
   access: Queue.ReceiveAccess<Ctx.Context>,
@@ -631,32 +692,72 @@ async function settle(
   );
   if (go !== "run") return;
   const due = SlotsSql.due(sql, start, SETTLE_TURN);
+  const self = context.entity.accountId;
+  const chain = ChainSql.select(sql);
   const checked = (r: SlotsSql.DueRow): Inbox.RepoRef | undefined => {
     const repo = stored(r.repo, repoRefOf);
     return repo !== undefined && repo.visibility !== "public" && r.admin === 0
       ? repo
       : undefined;
   };
-  const first = due.map(checked).find((r) => r !== undefined);
-  let readable: boolean | "failed" = true;
-  if (first !== undefined)
+  const actorIdOf = (r: SlotsSql.DueRow): number | undefined =>
+    stored(r.actor, actorOf)?.accountId;
+  const asks = (r: SlotsSql.DueRow): Inbox.RepoRef | undefined => {
+    const repo = stored(r.repo, repoRefOf);
+    if (repo === undefined) return undefined;
+    if (checked(r) !== undefined) return repo;
+    return chain !== undefined && actorIdOf(r) !== undefined ? repo : undefined;
+  };
+  // The turn: the earliest asking slot's Tenant, and what of it fits one call.
+  let turn: Turn | undefined;
+  const inTurn = new Set<string>();
+  for (const r of due) {
+    const repo = asks(r);
+    if (repo === undefined) continue;
+    turn ??= {
+      tenantId: repo.tenantId,
+      repos: new Set(),
+      accounts: new Set([self]),
+      roles: new Map(),
+    };
+    if (repo.tenantId !== turn.tenantId) continue;
+    const actorId = actorIdOf(r);
+    const repos = new Set(turn.repos).add(repo.repoId);
+    const accounts = new Set(turn.accounts);
+    if (chain !== undefined && actorId !== undefined) accounts.add(actorId);
+    if (
+      repos.size > Reach.MAX_ROLES_REPOS ||
+      accounts.size > Reach.MAX_ROLES_ACCOUNTS
+    )
+      continue;
+    turn.repos.add(repo.repoId);
+    for (const a of accounts) turn.accounts.add(a);
+    inTurn.add(r.key);
+  }
+  if (turn !== undefined)
     try {
-      readable = await context.ports.tenant.readable(
-        first,
-        context.entity.accountId,
-      );
+      const answer = await context.ports.tenant.roles(turn.tenantId, {
+        repos: [...turn.repos],
+        accounts: [...turn.accounts],
+      });
+      const roles = new Map<string, Role>();
+      for (const x of answer.roles)
+        roles.set(pairKey(x.repoId, x.accountId), x.role);
+      turn.roles = roles;
     } catch (error) {
-      console.warn("inbox settle: the readability check failed", error);
-      readable = "failed";
+      console.warn("inbox settle: the Tenant's roles call failed", error);
+      turn.roles = "failed";
     }
   const t = context.ports.now();
   storage.transactionSync(() => {
     const fired: Settled[] = [];
     for (const r of due) {
-      const repo = checked(r);
-      if (repo !== undefined && first !== undefined) {
-        if (repo.repoId !== first.repoId) continue;
-        if (readable === "failed") {
+      const repo = asks(r);
+      let roles: ReadonlyMap<string, Role> = new Map();
+      if (repo !== undefined) {
+        // Another Tenant's, or past the call's bounds: the successor's turn.
+        if (turn === undefined || !inTurn.has(r.key)) continue;
+        if (turn.roles === "failed") {
           SlotsSql.retry(
             sql,
             r.key,
@@ -664,7 +765,11 @@ async function settle(
           );
           continue;
         }
-        if (!readable) {
+        roles = turn.roles;
+        if (
+          checked(r) !== undefined &&
+          !roles.has(pairKey(repo.repoId, self))
+        ) {
           SlotsSql.drop(sql, r.key);
           continue;
         }
@@ -675,7 +780,8 @@ async function settle(
         SlotsSql.drop(sql, r.key);
         continue;
       }
-      const out = fireSlot(context, r.key, t);
+      const who = whoOf(chain, self, actorIdOf(r), repo, roles);
+      const out = fireSlot(context, r.key, t, who);
       if (out !== undefined) fired.push(out);
     }
     if (fired.length > 0) {
