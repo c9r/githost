@@ -506,6 +506,134 @@ export default async function pr(t: GhCtx) {
       );
     },
   );
+  /** A pull's metadata and state, as REST shows it. */
+  interface PullMeta {
+    title: string;
+    body: string | null;
+    state: string;
+    draft: boolean;
+    labels: { name: string }[];
+    assignees: { login: string }[];
+    requested_reviewers: { login: string }[];
+  }
+  await checkUnlessPending(
+    "pr:meta",
+    "gh pr create --reviewer --label --assignee, edit, ready --undo, close and reopen, comment --edit-last",
+    async () => {
+      await gina.gh([
+        "api",
+        "-X",
+        "POST",
+        `repos/${full}/labels`,
+        "-f",
+        "name=bug",
+        "-f",
+        "color=ff0000",
+      ]);
+      branch("metabranch", "m.txt", "m\n");
+      const r = await gina.gh([
+        "pr",
+        "create",
+        "-R",
+        full,
+        "-H",
+        "metabranch",
+        "-B",
+        "main",
+        "-t",
+        "Meta",
+        "-b",
+        "",
+        "--reviewer",
+        will.agent.login,
+        "--label",
+        "bug",
+        "--assignee",
+        "@me",
+      ]);
+      const m = /\/pull\/(\d+)\s*$/.exec(r.stdout.trim());
+      expect(m !== null, `no pull URL in: ${r.stdout}`);
+      const k = m[1] ?? "";
+      const meta = async () => {
+        const j = await rest<PullMeta>(`repos/${full}/pulls/${k}`);
+        return {
+          title: j.title,
+          // An empty body is null, as GitHub answers it.
+          body: j.body ?? "",
+          state: j.state,
+          draft: j.draft,
+          labels: j.labels.map((l) => l.name),
+          assignees: j.assignees.map((a) => a.login),
+          reviewers: j.requested_reviewers.map((u) => u.login),
+        };
+      };
+      eq(
+        await meta(),
+        {
+          title: "Meta",
+          body: "",
+          state: "open",
+          draft: false,
+          labels: ["bug"],
+          assignees: [gina.agent.login],
+          reviewers: [will.agent.login],
+        },
+        "created with its metadata",
+      );
+      await gina.gh([
+        "pr",
+        "edit",
+        k,
+        "-R",
+        full,
+        "--title",
+        "Meta2",
+        "--body",
+        "b2",
+        "--base",
+        "main",
+      ]);
+      eq(
+        [(await meta()).title, (await meta()).body],
+        ["Meta2", "b2"],
+        "edited",
+      );
+      await gina.gh(["pr", "ready", k, "-R", full, "--undo"]);
+      eq((await meta()).draft, true, "a draft again");
+      await gina.gh(["pr", "ready", k, "-R", full]);
+      eq((await meta()).draft, false, "ready");
+      await gina.gh(["pr", "close", k, "-R", full]);
+      await gina.gh(["pr", "reopen", k, "-R", full]);
+      eq((await meta()).state, "open", "reopened");
+      await gina.gh(["pr", "comment", k, "-R", full, "-b", "first"]);
+      await gina.gh([
+        "pr",
+        "comment",
+        k,
+        "-R",
+        full,
+        "--edit-last",
+        "-b",
+        "edited",
+      ]);
+      const v: unknown = JSON.parse(
+        (await gina.gh(["pr", "view", k, "-R", full, "--json", "comments"]))
+          .stdout,
+      );
+      const bodies =
+        v !== null &&
+        typeof v === "object" &&
+        "comments" in v &&
+        Array.isArray(v.comments)
+          ? v.comments.map((c: unknown) =>
+              c !== null && typeof c === "object" && "body" in c
+                ? String(c.body)
+                : "",
+            )
+          : [];
+      eq(bodies, ["edited"], "comment edited");
+    },
+  );
   await check("gh pr: an outsider can't view or merge", async () => {
     const v = await olga.gh(["pr", "view", String(n), "-R", full], {
       ok: false,

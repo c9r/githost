@@ -2262,6 +2262,60 @@ const unsupportedIssueFields = (i: {
     );
 };
 
+interface UpdatePullRequestArgs {
+  readonly pullRequestId: string;
+  readonly baseRefName: string | null | undefined;
+  readonly title: string | null | undefined;
+  readonly body: string | null | undefined;
+  readonly state: string | null | undefined;
+  readonly maintainerCanModify: boolean | null | undefined;
+  readonly assigneeIds: readonly string[] | null | undefined;
+  readonly milestoneId: string | null | undefined;
+  readonly labelIds: readonly string[] | null | undefined;
+  readonly projectIds: readonly string[] | null | undefined;
+}
+interface RequestReviewsArgs {
+  readonly pullRequestId: string;
+  readonly userLogins: readonly string[] | null | undefined;
+  readonly botLogins: readonly string[] | null | undefined;
+  readonly teamSlugs: readonly string[] | null | undefined;
+  readonly union: boolean | null | undefined;
+}
+
+/** A write's answer as a pull request: the pull as stored, or only its issue part. */
+function pullAfter(
+  ctx: GraphqlContext,
+  s: PullRequestNode,
+  j: Named<Pulls.Stored> | Named<Issues.Val>,
+): PullRequestNode {
+  const v = j.value;
+  return "head" in v
+    ? new PullRequestNode(ctx, s.scope, s.number, {
+        base: { value: v, names: j.names },
+      })
+    : new PullRequestNode(ctx, s.scope, s.number, {
+        issue: { value: v, names: j.names },
+      });
+}
+
+/** The ids of the accounts `logins` name (one directory batch), or NOT_FOUND for one nobody has. */
+async function accountIdsOf(
+  ctx: GraphqlContext,
+  logins: readonly string[],
+): Promise<number[]> {
+  const found =
+    logins.length === 0 ? undefined : await ctx.data.accounts(logins);
+  return logins.map((l) => {
+    const id = found?.get(l.toLowerCase());
+    if (id === undefined)
+      throw new GqlFail(
+        "NOT_FOUND",
+        "Could not resolve to an Actor with the login of '" + l + "'.",
+      );
+    return id;
+  });
+}
+
 interface CreatePullRequestArgs {
   readonly repositoryId: string;
   readonly baseRefName: string;
@@ -2581,11 +2635,135 @@ const rootValue = {
     ctx: GraphqlContext,
   ) {
     const s = conversationOf(ctx, i.assignableId, ["Issue", "PullRequest"]);
-    const logins = i.actorLogins ?? [];
     const byId = (i.actorIds ?? []).map(assigneeIdOf);
+    const byLogin = await accountIdsOf(ctx, i.actorLogins ?? []);
+    const j = await ctx.data
+      .editIssue(s.scope, s.number, {
+        assignees: [...new Set([...byId, ...byLogin])],
+      })
+      .catch(mutationFail("replace the assignees"));
+    return {
+      clientMutationId: mutationId(i),
+      assignable: afterWrite(ctx, s, j),
+    };
+  },
+  async reopenPullRequest(
+    { input: i }: Input<{ readonly pullRequestId: string }>,
+    ctx: GraphqlContext,
+  ) {
+    const s = pullOf(ctx, i.pullRequestId);
+    const j = await ctx.data
+      .editPull(s.scope, s.number, { state: "open" })
+      .catch(mutationFail("reopen the pull request"));
+    return {
+      clientMutationId: mutationId(i),
+      pullRequest: pullAfter(ctx, s, j),
+    };
+  },
+  async convertPullRequestToDraft(
+    { input: i }: Input<{ readonly pullRequestId: string }>,
+    ctx: GraphqlContext,
+  ) {
+    const s = pullOf(ctx, i.pullRequestId);
+    const j = await ctx.data
+      .editPull(s.scope, s.number, { draft: true })
+      .catch(mutationFail("convert the pull request to a draft"));
+    return {
+      clientMutationId: mutationId(i),
+      pullRequest: pullAfter(ctx, s, j),
+    };
+  },
+  async markPullRequestReadyForReview(
+    { input: i }: Input<{ readonly pullRequestId: string }>,
+    ctx: GraphqlContext,
+  ) {
+    const s = pullOf(ctx, i.pullRequestId);
+    const j = await ctx.data
+      .editPull(s.scope, s.number, { draft: false })
+      .catch(mutationFail("mark the pull request ready for review"));
+    return {
+      clientMutationId: mutationId(i),
+      pullRequest: pullAfter(ctx, s, j),
+    };
+  },
+  /**
+   * GitHub's updatePullRequest: each field given replaces it. A baseRefName other than the pull's
+   * own is refused (changing the base isn't supported yet); gh sends the unchanged one.
+   */
+  async updatePullRequest(
+    { input: i }: Input<UpdatePullRequestArgs>,
+    ctx: GraphqlContext,
+  ) {
+    const s = pullOf(ctx, i.pullRequestId);
+    unsupportedIssueFields(i);
+    const title = i.title ?? undefined;
+    const body = i.body ?? undefined;
+    const labelIds = i.labelIds ?? undefined;
+    const assigneeIds = i.assigneeIds ?? undefined;
+    const milestoneId = i.milestoneId;
+    const issue: Issues.Patch = {
+      ...(title === undefined ? {} : { title }),
+      ...(body === undefined ? {} : { body }),
+      ...(labelIds === undefined
+        ? {}
+        : { labels: labelIds.map((id) => labelNameOf(ctx, s.scope, id)) }),
+      ...(assigneeIds === undefined
+        ? {}
+        : { assignees: assigneeIds.map(assigneeIdOf) }),
+      ...(milestoneId === undefined
+        ? {}
+        : {
+            milestone:
+              milestoneId === null
+                ? null
+                : milestoneNumberOf(ctx, s.scope, milestoneId),
+          }),
+    };
+    const mcm = i.maintainerCanModify ?? undefined;
+    const pull: Pulls.Patch = {
+      ...(i.state === "OPEN"
+        ? { state: "open" as const }
+        : i.state === "CLOSED"
+          ? { state: "closed" as const }
+          : {}),
+      ...(mcm === undefined ? {} : { maintainerCanModify: mcm }),
+    };
+    const j = await ctx.data
+      .updatePull(s.scope, s.number, {
+        base: given(i.baseRefName),
+        issue: Object.keys(issue).length === 0 ? undefined : issue,
+        pull: Object.keys(pull).length === 0 ? undefined : pull,
+      })
+      .catch(mutationFail("update the pull request"));
+    return {
+      clientMutationId: mutationId(i),
+      pullRequest: pullAfter(ctx, s, j),
+    };
+  },
+  /** Reviewers by login (people's, and agents' as owner/name); union adds, otherwise replaces. */
+  async requestReviewsByLogin(
+    { input: i }: Input<RequestReviewsArgs>,
+    ctx: GraphqlContext,
+  ) {
+    const s = pullOf(ctx, i.pullRequestId);
+    // gh sends any reviewer with a slash as a team (`org/team`), and an agent's login is
+    // `owner/name`: a slug that names an agent is that agent; one that doesn't is a team, which
+    // isn't served here. One directory batch either way.
+    const slugs = i.teamSlugs ?? [];
+    const logins = [...(i.userLogins ?? []), ...(i.botLogins ?? [])];
     const found =
-      logins.length === 0 ? undefined : await ctx.data.accounts(logins);
-    const byLogin = logins.map((l) => {
+      logins.length + slugs.length === 0
+        ? undefined
+        : await ctx.data.accounts([...logins, ...slugs]);
+    const team = slugs.find((t) => found?.get(t.toLowerCase()) === undefined);
+    if (team !== undefined)
+      throw new GqlFail(
+        "UNPROCESSABLE",
+        "teamSlugs name agents (owner/name) here; '" +
+          team +
+          "' names none, and teams aren't served (request one with POST /repos/{owner}/{repo}/pulls/{n}/requested_reviewers)",
+      );
+    const ids = [...logins, ...slugs].map((l) => {
       const id = found?.get(l.toLowerCase());
       if (id === undefined)
         throw new GqlFail(
@@ -2595,13 +2773,11 @@ const rootValue = {
       return id;
     });
     const j = await ctx.data
-      .editIssue(s.scope, s.number, {
-        assignees: [...new Set([...byId, ...byLogin])],
-      })
-      .catch(mutationFail("replace the assignees"));
+      .requestReviews(s.scope, s.number, [...new Set(ids)], i.union === true)
+      .catch(mutationFail("request the reviews"));
     return {
       clientMutationId: mutationId(i),
-      assignable: afterWrite(ctx, s, j),
+      pullRequest: pullAfter(ctx, s, j),
     };
   },
   async closePullRequest(
