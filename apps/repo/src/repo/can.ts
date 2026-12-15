@@ -385,7 +385,9 @@ function checkEnded(s: CanSubject, ref: string, params: CanParams): void {
   const cut = rest.lastIndexOf("/");
   const login = rest.slice(0, cut);
   const time = rest.slice(cut + 1);
-  const me = s.login ?? "";
+  if (s.login === null)
+    refuse(403, "forbidden", `${ENDED}* takes only an agent's own ended work`);
+  const me = s.login;
   const hint = `push to ${ENDED}${me}/<yyyymmddThhmmssZ>, a new ref`;
   if (
     cut <= 0 ||
@@ -569,8 +571,11 @@ function checkRef(
     if (ref.startsWith("refs/reviews/"))
       refuse(403, "forbidden", "refs/reviews/* is managed by the server");
   }
+  // Main held every Bot to this, a CI job's token among them: a job has no ended work of its own.
   const ended =
-    rule.ref === "write" && f.subject.kind === "agent" && ref.startsWith(ENDED);
+    rule.ref === "write" &&
+    (f.subject.kind === "agent" || f.subject.kind === "job") &&
+    ref.startsWith(ENDED);
   if (ended) checkEnded(f.subject, ref, params);
   const outside = refScopes(f, ended).find((scope) => !matchesAny(ref, scope));
   if (outside !== undefined)
