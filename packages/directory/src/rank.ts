@@ -2,10 +2,11 @@
 // Three pieces, each pure but the leaf's one batch:
 //
 // - leafSearch: one store's answer in one D1 batch (one subrequest): its public corpus statistics,
-//   each query term's document frequency, its count of matches, and its top K candidates by local
-//   bm25 among the newest WALK matches, with their text.
-// - combine: answers summed on the way up a tree: statistics added, candidates taken once by id and
-//   trimmed back to K by local rank (the one approximation; none with one store).
+//   each query term's document frequency, its count of matches, and its top K candidates among the
+//   newest WALK matches (exact names, then local bm25), with their text. That cut, by the store's
+//   own statistics, is the one approximation; none with one store.
+// - combine: answers summed on the way up a tree: statistics added, candidates taken once by id,
+//   ordered as the root orders them over the summed statistics, and cut back to K.
 // - rank: the root's order. Each candidate is scored with BM25 as FTS5 computes it (k1 1.2, b 0.75,
 //   name and description unweighted), fed the summed statistics, so the order is the one a single
 //   index over every store would give. Term frequencies come from the candidate's own text through
@@ -152,7 +153,9 @@ export function leafQueries(
     narrow.sql;
   const order =
     query.sort === "best"
-      ? "x.rank AS local " + from + " ORDER BY x.rank, f.id"
+      ? "x.rank AS local " +
+        from +
+        " ORDER BY lower(f.name) = ? DESC, x.rank, f.id"
       : "coalesce(f.pushed_at, 0) AS local " +
         from +
         " ORDER BY coalesce(f.pushed_at, 0) DESC, f.id";
@@ -174,8 +177,17 @@ export function leafQueries(
         cand +
         "SELECT (SELECT count(*) FROM (SELECT 1 " +
         from +
-        " LIMIT ?)) AS n, (SELECT count(*) FROM cand) AS walked",
-      params: [match, WALK, match, ...narrow.params, COUNT_CAP],
+        " LIMIT ?)) AS n, (SELECT count(*) FROM (SELECT 1 FROM repos_fts WHERE repos_fts MATCH ? " +
+        "ORDER BY rowid DESC LIMIT ?)) AS walked",
+      params: [
+        match,
+        WALK,
+        match,
+        ...narrow.params,
+        COUNT_CAP,
+        match,
+        WALK + 1,
+      ],
     },
     {
       sql:
@@ -184,7 +196,14 @@ export function leafQueries(
         "f.default_branch AS defaultBranch, f.pushed_at AS pushedAt, f.created_at AS createdAt, " +
         order +
         " LIMIT ?",
-      params: [match, WALK, match, ...narrow.params, query.k],
+      params: [
+        match,
+        WALK,
+        match,
+        ...narrow.params,
+        ...(query.sort === "best" ? [exactOf(query.q)] : []),
+        query.k,
+      ],
     },
   ];
 }
@@ -211,7 +230,7 @@ export async function leafSearch(
     },
     candidates,
     count: n?.n ?? 0,
-    incomplete: (n?.walked ?? 0) >= WALK || (n?.n ?? 0) > MAX_RESULTS,
+    incomplete: (n?.walked ?? 0) > WALK || (n?.n ?? 0) > MAX_RESULTS,
   };
 }
 
@@ -221,18 +240,14 @@ function then(...order: readonly number[]): number {
   return 0;
 }
 
-/** Local order: best match by bm25 (lower first), updated by push time (newer first); then id. */
-function byLocal(
-  sort: RankSort,
-): (a: RankCandidate, b: RankCandidate) => number {
-  return sort === "best"
-    ? (a, b) => then(a.local - b.local, a.id - b.id)
-    : (a, b) => then(b.local - a.local, a.id - b.id);
-}
+/** Updated's order: the newest push first (local holds it), then the lower id. */
+const byPush = (a: RankCandidate, b: RankCandidate): number =>
+  then(b.local - a.local, a.id - b.id);
 
 /**
  * Answers from several stores as one: statistics summed, candidates taken once by id (a repository
- * mid-move can be in two) and trimmed to `query.k` by local order, the count summed to COUNT_CAP.
+ * mid-move can be in two), ordered as the root orders them over the summed statistics and cut to
+ * `query.k`, the count summed to COUNT_CAP.
  */
 export function combine(
   query: RankQuery,
@@ -259,10 +274,17 @@ export function combine(
         candidates.push(c);
       }
   }
-  candidates.sort(byLocal(query.sort));
+  const stats: RankStats = {
+    docs,
+    nameTokens,
+    descriptionTokens,
+    df: [...df],
+  };
   return {
-    stats: { docs, nameTokens, descriptionTokens, df: [...df] },
-    candidates: candidates.slice(0, query.k),
+    stats,
+    candidates: ordered(query, stats, candidates)
+      .slice(0, query.k)
+      .map(({ score: _score, ...c }) => c),
     count: Math.min(count, COUNT_CAP),
     incomplete: incomplete || count > MAX_RESULTS,
   };
@@ -313,27 +335,43 @@ export function rank(
   offset: number,
   limit: number,
 ): RankedRepo[] {
-  if (query.sort === "updated")
-    return [...answer.candidates]
-      .sort(byLocal("updated"))
-      .slice(offset, offset + limit)
-      .map((c) => ({ ...c, score: 0 }));
-  const terms = termsOf(query.q);
-  // The exact name as the Tenant's tiers read it (directory-narrow.ts searchTier), so both agree.
-  const exact = query.q
+  return ordered(query, answer.stats, answer.candidates).slice(
+    offset,
+    offset + limit,
+  );
+}
+
+/** The exact name as the Tenant's tiers read it (directory-narrow.ts searchTier): the query's words, lowercased, single-spaced. */
+function exactOf(q: string): string {
+  return q
     .toLowerCase()
     .split(/\s+/)
     .filter((w) => w !== "")
     .join(" ");
-  const scored = answer.candidates.map((c) => ({
+}
+
+/**
+ * Candidates in the root's order over `stats`. Best match: the exact name first, then BM25 over
+ * `stats`, then the lower id. Updated: the newest push first, then the lower id. A tree node orders
+ * by its subtree's summed statistics before it cuts, so a candidate's place never rests on another
+ * store's local scores, and an exact name is never cut ahead of a scored one.
+ */
+function ordered(
+  query: RankQuery,
+  stats: RankStats,
+  candidates: readonly RankCandidate[],
+): RankedRepo[] {
+  if (query.sort === "updated")
+    return [...candidates].sort(byPush).map((c) => ({ ...c, score: 0 }));
+  const terms = termsOf(query.q);
+  const exact = exactOf(query.q);
+  const scored = candidates.map((c) => ({
     ...c,
-    score: bm25(terms, query.narrow.in, answer.stats, c),
+    score: bm25(terms, query.narrow.in, stats, c),
     exact: c.name.toLowerCase() === exact ? 1 : 0,
   }));
   scored.sort((a, b) =>
     then(b.exact - a.exact, b.score - a.score, a.id - b.id),
   );
-  return scored
-    .slice(offset, offset + limit)
-    .map(({ exact: _exact, ...c }) => c);
+  return scored.map(({ exact: _exact, ...c }) => c);
 }

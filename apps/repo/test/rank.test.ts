@@ -2,10 +2,11 @@
 // scored at the root as FTS5 would, and only repo's `rank` seal let in.
 import { env } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
-import { reads } from "@githost/directory/d1";
+import { reads, type D1Like } from "@githost/directory/d1";
 import { indexFacts, type RepoFacts } from "@githost/directory/facts";
 import { rank, type RankAnswer, type RankQuery } from "@githost/directory/rank";
 import { FACTS_MIGRATIONS } from "@githost/directory/schema";
+import type { FactStores } from "../src/fact-stores.ts";
 import { handleRepoService } from "../src/service.ts";
 import { TEST_KEYS } from "./keys.ts";
 import { testSeal } from "./seal.ts";
@@ -95,5 +96,93 @@ describe("the ranked search tree", () => {
     expect((await search(token, { ...body, query: query(many) })).status).toBe(
       400,
     );
+  });
+});
+
+describe("the tree past one node", () => {
+  // Ten stand-in stores (each the one `facts`, so each holds the same rows), one of them down: the
+  // root splits them among children, and the failed store leaves the answer incomplete.
+  const down: D1Like = {
+    withSession: () => ({
+      prepare: (sql) => env.facts.withSession().prepare(sql),
+      batch: async () => {
+        throw new Error("store 3 is down");
+      },
+      getBookmark: () => null,
+    }),
+  };
+  const stores: FactStores = {
+    count: 10,
+    store: (i) => (i === 3 ? down : env.facts),
+  };
+
+  it("splits among children, sums their statistics, and marks a failed store incomplete", async () => {
+    await indexFacts(
+      { reads: reads(env.facts), expected: FACTS_MIGRATIONS.length },
+      [repo(880101, "platypus", "a platypus")],
+    );
+    const q = query("platypus");
+    const one = await handleRepoService(
+      new Request("https://repo.local/rank/search", {
+        method: "POST",
+        headers: {
+          Authorization: "Bearer " + (await seal("rank")),
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ query: q, from: 0, to: 1 }),
+      }),
+      env,
+      { stores },
+    );
+    const single = await one.json<RankAnswer>();
+    const res = await handleRepoService(
+      new Request("https://repo.local/rank/search", {
+        method: "POST",
+        headers: {
+          Authorization: "Bearer " + (await seal("rank")),
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ query: q, from: 0, to: 10 }),
+      }),
+      env,
+      { stores },
+    );
+    expect(res.status).toBe(200);
+    const answer = await res.json<RankAnswer>();
+    // Ten stores split among five children of two (⌈10 / 8⌉ each); nine answered, one failed.
+    expect(answer.incomplete).toBe(true);
+    expect(answer.stats.docs).toBe(single.stats.docs * 9);
+    expect(answer.stats.df).toEqual([["platypus", 9]]);
+    expect(answer.candidates.map((c) => c.id)).toEqual([880101]);
+  });
+
+  it("asks no store about a query with no terms, and refuses a body that isn't JSON", async () => {
+    const none: FactStores = {
+      count: 10,
+      store: () => {
+        throw new Error("no store should be asked");
+      },
+    };
+    const call = async (body: string): Promise<Response> =>
+      handleRepoService(
+        new Request("https://repo.local/rank/search", {
+          method: "POST",
+          headers: {
+            Authorization: "Bearer " + (await seal("rank")),
+            "Content-Type": "application/json",
+          },
+          body,
+        }),
+        env,
+        { stores: none },
+      );
+    const empty = await call(
+      JSON.stringify({ query: query("  ...  "), from: 0, to: 10 }),
+    );
+    expect(await empty.json<RankAnswer>()).toMatchObject({
+      candidates: [],
+      incomplete: false,
+    });
+    expect((await call("{")).status).toBe(400);
   });
 });
