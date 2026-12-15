@@ -1,0 +1,28 @@
+---
+/**
+ * The button that shows a document's Outline: beside the document it shows or hides the panel,
+ * where there's no room it opens it as a popover anchored here (Outline.astro). An icon button in
+ * a toolbar, or with its words where it stands alone (the docs' head).
+ *
+ * @example <OutlineButton for="file-outline" />
+ */
+import Icon from "./Icon.astro";
+interface Props {
+  /** The Outline's id. */
+  for: string;
+  /** Say "On this page" beside the icon, not only to assistive tech. */
+  words?: boolean;
+  class?: string;
+}
+const { for: target, words = false, class: cls } = Astro.props;
+---
+<button
+  type="button"
+  class:list={["btn btn-sm outline-btn", !words && "outline-btn-icon", cls]}
+  popovertarget={target}
+  aria-label={words ? undefined : "On this page"}
+  style={`anchor-name: --${target}`}
+  data-outline-for={target}
+>
+  <Icon name="list-unordered" />{words && "On this page"}
+</button>

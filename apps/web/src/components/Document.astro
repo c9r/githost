@@ -4,13 +4,12 @@
  * box's latest commit row; its views, FileHead): its title, its front matter as quiet Facts under
  * the title (never raw YAML), then its text. The box takes its column's width; the reading measure
  * belongs to the prose inside it (paragraphs, lists, headings, quotes), while tables, code,
- * diagrams and pictures use the box's full width. With three or more h2s an outline of its sections
- * sits inside the box at its right, on wide screens: nothing beside the box reserves a track.
- * docs/contributing/ui.md "Widths".
+ * diagrams and pictures use the box's full width. Its outline is the page's (an Outline beside the
+ * box, blob.astro). docs/contributing/ui.md "Widths".
  *
  * @example <Document html={preview.html} facts={frontMatter(blob.content)} />
  */
-import { type Fact, factLabel, outline, splitTitle } from "../lib/doc";
+import { type Fact, factLabel, splitTitle } from "../lib/doc";
 interface Props {
   html: string;
   facts: Fact[] | null;
@@ -19,13 +18,9 @@ interface Props {
 }
 const { html, facts, truncated } = Astro.props;
 const { title, rest } = splitTitle(html);
-const heads = outline(html);
-// Three or more sections get an outline; a long notebook lists its sections only, not their parts.
-const h2s = heads.filter((h) => h.level === 2);
-const sections = h2s.length >= 3 ? (heads.length > 16 ? h2s : heads) : [];
 const url = (v: string) => /^https?:\/\/\S+$/.test(v);
 ---
-<div class:list={["doc", sections.length && "has-outline"]}>
+<div class="doc">
   <article class="doc-body">
     <div class="markdown doc-text">
       {title && <Fragment set:html={title} />}
@@ -43,23 +38,11 @@ const url = (v: string) => /^https?:\/\/\S+$/.test(v);
     </div>
     {truncated && <p class="doc-cut small muted">This file is longer than the part shown. <a href={truncated}>Read its code</a>.</p>}
   </article>
-  {sections.length > 0 && (
-    <nav class="doc-outline" aria-labelledby="doc-outline-h">
-      <h2 id="doc-outline-h" class="doc-outline-h">On this page</h2>
-      <ol>
-        {sections.map((h) => <li class:list={[h.level === 3 && "sub"]}><a href={`#${h.id}`}>{h.text}</a></li>)}
-      </ol>
-    </nav>
-  )}
 </div>
 <style>
-  /* The document fills its box: the text in the first track, and on wide screens the outline in a
-     second one as wide as its entries (up to a modest cap), both inside the box's padding. Spacing
-     is the levels (tokens.css), nothing else. */
-  .doc { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--gap-section); align-items: start; padding: var(--gap-section) var(--sheet-inset); }
-  @media (min-width: 63.25rem) {
-    .doc.has-outline { grid-template-columns: minmax(0, 1fr) fit-content(15rem); }
-  }
+  /* The document fills its box, inside the box's padding. Spacing is the levels (tokens.css),
+     nothing else. */
+  .doc { padding: var(--gap-section) var(--sheet-inset); }
   .doc-body { min-width: 0; }
   /* Its size, line and measure are a document's (.markdown, content.css). The facts are a list of
      values, not prose: they and their rule take the text track's width, as wide as the title. */
@@ -87,18 +70,6 @@ const url = (v: string) => /^https?:\/\/\S+$/.test(v);
   .doc-text :global(.doc-table:focus-visible) { outline: var(--focus-width, 2px) solid var(--focus-color); outline-offset: 2px; }
   .doc-cut { margin: var(--gap-rows) 0 0; }
 
-  /* The outline: the sections, sticky beside the text, as wide as its entries up to a modest cap
-     (fit-content above), a longer entry wrapping. Quieter than the text: the meta size, muted, the
-     same in /docs (docs.css .docs-toc). */
-  .doc-outline { position: sticky; top: var(--gap-rows); max-block-size: calc(100vh - 2 * var(--gap-rows)); overflow-y: auto; font-size: var(--text-meta); }
-  .doc-outline-h { font-size: var(--text-meta); font-weight: var(--fw-semibold); color: var(--fg-muted); margin: 0 0 var(--space-inline); }
-  .doc-outline ol { list-style: none; margin: 0; padding: 0 0 0 var(--space-inline); border-left: 1px solid var(--border-muted); }
-  .doc-outline li > a { display: block; padding: var(--space-pair) 0; color: var(--fg-muted); text-decoration: none; line-height: var(--lh-tight); }
-  .doc-outline li > a:hover { color: var(--fg-default); text-decoration: underline; }
-  .doc-outline li.sub > a { padding-left: var(--space-inline); }
-  @media (max-width: 63.24rem) {
-    .doc-outline { display: none; }
-  }
   @media (max-width: 47.99rem) {
     .doc { padding: var(--pad-sheet); }
   }

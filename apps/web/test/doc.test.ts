@@ -37,12 +37,31 @@ void test("a block scalar and nested keys stay text", () => {
   );
 });
 
-void test("outline: h2s and h3s with the engine's ids, text without tags", () => {
+void test("outline: h2s to h4s with the engine's ids, text without tags", () => {
   const html =
-    '<h1 id="user-content-t">T</h1><h2 id="user-content-a">A &amp; <code>b</code></h2><p>x</p><h3 id="user-content-c">C</h3><h4 id="user-content-d">D</h4>';
+    '<h1 id="user-content-t">T</h1><h2 id="user-content-a">A &amp; <code>b</code></h2><p>x</p><h3 id="user-content-c">C</h3><h4 id="user-content-d">D</h4><h5 id="user-content-e">E</h5>';
   assert.deepEqual(outline(html), [
-    { level: 2, id: "user-content-a", text: "A & b" },
-    { level: 3, id: "user-content-c", text: "C" },
+    {
+      level: 2,
+      id: "user-content-a",
+      text: "A & b",
+      parts: [
+        { text: "A & ", code: false },
+        { text: "b", code: true },
+      ],
+    },
+    {
+      level: 3,
+      id: "user-content-c",
+      text: "C",
+      parts: [{ text: "C", code: false }],
+    },
+    {
+      level: 4,
+      id: "user-content-d",
+      text: "D",
+      parts: [{ text: "D", code: false }],
+    },
   ]);
 });
 

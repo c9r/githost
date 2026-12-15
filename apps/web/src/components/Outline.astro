@@ -1,0 +1,154 @@
+---
+/**
+ * A document's outline, "On this page": its h2s, h3s and h4s as nested lists of links, with a field
+ * that filters them, the section being read marked as you scroll. One piece wherever a document
+ * has one: a file's preview, the docs.
+ *
+ * It's a panel of its own beside the document, apart from it: its own edge and ground, sticky as
+ * the page scrolls, scrolling on its own when it's longer than the screen. Where there's no room
+ * beside the document (the `.with-outline` box narrower than 58rem), it's a popover instead,
+ * opened by its OutlineButton and anchored to it, with the browser's light dismiss. The page puts
+ * the document and the Outline in `.with-outline > .outline-grid`, and an OutlineButton in its
+ * toolbar: beside the document it shows or hides the panel, otherwise it opens the popover.
+ *
+ * Without JavaScript the panel stands beside the document where there's room, and the button opens
+ * it as a popover where there isn't; the filter is the script's, so it shows only with it.
+ *
+ * @example
+ * <div class="with-outline"><div class="outline-grid">
+ *   <section class="file">…<OutlineButton for="file-outline" />…</section>
+ *   <Outline id="file-outline" heads={outline(html)} />
+ * </div></div>
+ */
+import Icon from "./Icon.astro";
+import OutlineList from "./OutlineList.astro";
+import type { Branch, Heading } from "../lib/doc";
+interface Props {
+  /** The panel's id: its OutlineButton names it. */
+  id: string;
+  heads: Heading[];
+}
+const { id, heads } = Astro.props;
+// Nested as the headings are: an h3 under the h2 before it, an h4 under its h3. A heading deeper
+// than the one before it by more than a level (an h4 straight under an h2) nests one level in.
+const top: Branch[] = [];
+const path: Branch[] = [];
+for (const head of heads) {
+  while (path.length > 0 && (path.at(-1)?.head.level ?? 0) >= head.level) path.pop();
+  const branch: Branch = { head, kids: [] };
+  (path.at(-1)?.kids ?? top).push(branch);
+  path.push(branch);
+}
+// A short outline reads at a glance: the filter is for long ones.
+const filter = heads.length >= 6;
+---
+<nav id={id} class="outline pop-panel align-end" popover="auto" aria-labelledby={`${id}-h`} style={`position-anchor: --${id}`} data-outline>
+  <div class="outline-head">
+    <h2 id={`${id}-h`}>On this page</h2>
+    <button type="button" class="btn btn-sm btn-invisible outline-x" popovertarget={id} popovertargetaction="hide" aria-label="Close" data-outline-close><Icon name="x" /></button>
+  </div>
+  {filter && <input class="input outline-filter" type="search" placeholder="Filter headings" aria-label="Filter headings" aria-controls={`${id}-list`} autocomplete="off" spellcheck="false" hidden />}
+  <OutlineList id={`${id}-list`} branches={top} />
+  {filter && <p class="outline-none small muted" role="status"></p>}
+</nav>
+<script>
+  // For every outline on the page: where it is (beside the document, or a popover: the page's CSS
+  // says, by --outline-side), the button's state, the filter, and the section being read.
+  for (const panel of document.querySelectorAll<HTMLElement>("nav[data-outline]")) {
+    const wrap = panel.closest<HTMLElement>(".with-outline");
+    const buttons = Array.from(document.querySelectorAll<HTMLButtonElement>(`[data-outline-for="${panel.id}"]`));
+    const side = (): boolean => getComputedStyle(panel).getPropertyValue("--outline-side").trim() === "1";
+    const shown = (): boolean => (side() ? wrap?.hasAttribute("data-outline-closed") !== true : panel.matches(":popover-open"));
+    const close = panel.querySelector<HTMLElement>("[data-outline-close]");
+    const sync = (): void => {
+      panel.dataset.live = "";
+      // Beside the document, ✕ hides the panel only where a button can bring it back.
+      if (close !== null) close.hidden = side() && !buttons.some((b) => b.checkVisibility());
+      for (const b of buttons) {
+        b.dataset.live = "";
+        b.setAttribute("aria-expanded", String(shown()));
+      }
+    };
+    // Beside the document, the button and the panel's ✕ show and hide the panel in place; focus in
+    // a panel that hides goes back to the button.
+    const toggle = (e: Event): void => {
+      if (!side() || wrap === null) return;
+      e.preventDefault();
+      const closing = !wrap.hasAttribute("data-outline-closed");
+      if (closing && panel.contains(document.activeElement)) buttons[0]?.focus();
+      wrap.toggleAttribute("data-outline-closed", closing);
+      sync();
+    };
+    for (const b of buttons) b.addEventListener("click", toggle);
+    close?.addEventListener("click", toggle);
+    panel.addEventListener("toggle", sync);
+    // Room beside the document comes and goes with the width: a popover open then closes.
+    if (wrap !== null)
+      new ResizeObserver(() => {
+        if (side() && panel.matches(":popover-open")) panel.hidePopover();
+        sync();
+      }).observe(wrap);
+    // As a popover: following a link closes it, and so does focus leaving it for somewhere else
+    // (not for its button, nor for an ancestor: WebKit focuses no link it clicks).
+    panel.addEventListener("click", (e) => {
+      if (e.target instanceof Element && e.target.closest("a") !== null && panel.matches(":popover-open")) panel.hidePopover();
+    });
+    panel.addEventListener("focusout", (e) => {
+      const to = e.relatedTarget;
+      if (!panel.matches(":popover-open") || !(to instanceof Node) || panel.contains(to) || to.contains(panel) || buttons.some((b) => b.contains(to))) return;
+      panel.hidePopover();
+    });
+
+    // The filter: a heading shows when its words match, with the headings it sits under (muted,
+    // for where it is); the count is said politely, and "No headings match" shown.
+    const field = panel.querySelector<HTMLInputElement>(".outline-filter");
+    const none = panel.querySelector<HTMLElement>(".outline-none");
+    const items = Array.from(panel.querySelectorAll<HTMLLIElement>(".outline-list li"));
+    if (field !== null && none !== null) {
+      field.hidden = false;
+      field.addEventListener("input", () => {
+        const q = field.value.trim().toLocaleLowerCase();
+        let hits = 0;
+        for (const li of items) {
+          const own = li.querySelector(":scope > a")?.textContent?.toLocaleLowerCase() ?? "";
+          const hit = q !== "" && own.includes(q);
+          li.toggleAttribute("data-hit", hit);
+          if (hit) hits++;
+        }
+        for (const li of items) {
+          const show = q === "" || li.hasAttribute("data-hit") || li.querySelector("[data-hit]") !== null;
+          li.hidden = !show;
+          li.toggleAttribute("data-context", q !== "" && show && !li.hasAttribute("data-hit"));
+        }
+        none.textContent = q === "" ? "" : hits === 0 ? "No headings match." : `${hits} ${hits === 1 ? "heading matches" : "headings match"}.`;
+        none.classList.toggle("sr-only", hits > 0);
+      });
+    }
+
+    // The section being read: the last heading whose top has passed under the page's sticky
+    // toolbar (its scroll-margin) and a little more.
+    const links = Array.from(panel.querySelectorAll<HTMLAnchorElement>(".outline-list a"));
+    const heads = links.map((a) => document.getElementById(decodeURIComponent(a.hash.slice(1))));
+    let queued = false;
+    const mark = (): void => {
+      queued = false;
+      let at = -1;
+      heads.forEach((h, i) => {
+        if (h === null) return;
+        const margin = parseFloat(getComputedStyle(h).scrollMarginTop) || 0;
+        if (h.getBoundingClientRect().top <= margin + 8) at = i;
+      });
+      links.forEach((a, i) => {
+        if (i === at) a.setAttribute("aria-current", "location");
+        else a.removeAttribute("aria-current");
+      });
+    };
+    addEventListener("scroll", () => {
+      if (queued) return;
+      queued = true;
+      requestAnimationFrame(mark);
+    }, { passive: true });
+    mark();
+    sync();
+  }
+</script>

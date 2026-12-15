@@ -1,0 +1,26 @@
+---
+/**
+ * An Outline's list: each heading a link to it, the headings under it nested in a list of their
+ * own (Outline.astro builds the branches).
+ */
+import type { Branch } from "../lib/doc";
+interface Props {
+  branches: Branch[];
+  id?: string;
+}
+const { branches, id } = Astro.props;
+// A long path in a heading (the API reference's endpoints) breaks after a "/", "?" or "&", and
+// what the heading set as code shows as code, so a column of endpoints can be scanned.
+const parts = (t: string): string[] => t.split(/(?<=[/?&])/);
+---
+<ol id={id} class:list={[id !== undefined && "outline-list"]}>
+  {branches.map((b) => (
+    <li>
+      <a href={`#${b.head.id}`}>{b.head.parts.map((run) => {
+        const words = parts(run.text).map((p, i) => <>{i > 0 && <wbr />}{p}</>);
+        return run.code ? <code>{words}</code> : words;
+      })}</a>
+      {b.kids.length > 0 && <Astro.self branches={b.kids} />}
+    </li>
+  ))}
+</ol>
