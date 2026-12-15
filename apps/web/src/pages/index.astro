@@ -30,7 +30,7 @@ const { me, services } = Astro.locals;
 const note = flash(Astro.url);
 
 // On the merged reads (lib/home/read.ts): the open pull requests across every repository the
-// viewer reads, most recently updated first and capped; the feed's newest page; and the viewer's
+// viewer reads, longest waiting first and capped; the feed's newest page; and the viewer's
 // feed marker. The people and repositories they name come in one directory batch each; the first
 // few conflicting pull requests' paths from their merge boxes.
 const home = await readHome(services);
@@ -325,7 +325,7 @@ const cloneCommand = `git clone ${Astro.url.protocol}//${Astro.url.host}/${me?.n
             ); })}
           </ul>
         )}
-        {truncated && <p class="hint">Showing the {HOME_PULLS} {gap("review-order", "most recently updated")}. <a href={pullsPath()}>See all pull requests</a>.</p>}
+        {truncated && <p class="hint">Showing the {HOME_PULLS} least recently updated. <a href={pullsPath()}>See all pull requests</a>.</p>}
       </section>
 
       {ready.length > 0 && (

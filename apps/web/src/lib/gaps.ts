@@ -187,13 +187,6 @@ export const GAPS = {
     closes:
       "collab-port (the record posting decision cards to the Inbox's feed)",
   },
-  "review-order": {
-    missing:
-      "open pull requests longest waiting first (the merged reviews order by last update)",
-    meanwhile:
-      "Home lists the most recently updated pull requests, not those waiting longest",
-    closes: "plat-git (a waiting order on the merged reviews)",
-  },
   "feed-payloads": {
     missing:
       "in the feed's payloads: comment and review bodies, a merge's method and base, and why a ref moved",
