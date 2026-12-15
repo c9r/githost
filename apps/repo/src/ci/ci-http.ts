@@ -108,6 +108,34 @@ async function readBody(request: Request): Promise<unknown> {
   }
 }
 
+/** A 422 for a body GitHub's validation refuses. */
+function invalid(message: string): HttpError {
+  return new HttpError({ status: 422, type: "validation", message });
+}
+
+/** POST /ci/workflows/dispatches' body: a workflow, a ref, and inputs of strings, numbers or booleans. */
+function parseWorkflowDispatch(body: unknown): Ci.WorkflowDispatchAsk {
+  const b = Parse.record(body);
+  const workflow = Parse.str(b.workflow, "workflow");
+  if (workflow === "") Parse.contract("workflow is required");
+  const ref = typeof b.ref === "string" ? b.ref : "";
+  if (ref === "") throw invalid("ref is required");
+  const raw: unknown = b.inputs ?? {};
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw))
+    throw invalid("inputs must be an object");
+  const inputs: { [key: string]: string | number | boolean } = {};
+  for (const [k, v] of Object.entries(raw)) {
+    if (
+      typeof v !== "string" &&
+      typeof v !== "number" &&
+      typeof v !== "boolean"
+    )
+      throw invalid("input " + k + " must be a string, a number or a boolean");
+    inputs[k] = v;
+  }
+  return { workflow, ref, inputs };
+}
+
 /** POST /ci/checks' and PATCH /ci/checks/:id's body. Unknown fields are ignored. */
 /** A live part's number: 0, 1, 2, … as written (no leading zero), else 400. */
 function partSeq(raw: string): number {
@@ -677,6 +705,11 @@ async function routeCi(
       return json(
         CiRunsSql.selectJob(sql, repoId, id) ?? notFoundAs("job", id),
       );
+    }
+    case "POST /ci/workflows/dispatches": {
+      const ask = parseWorkflowDispatch(await readBody(request));
+      const answer = await can(access, "actions:write");
+      return json(CiControlOps.workflowDispatch(access, answer, ask, now), 201);
     }
     case "POST /ci/runs/:id(\\d+)/rerun":
     case "POST /ci/runs/:id(\\d+)/rerun-failed-jobs": {

@@ -320,6 +320,15 @@ const CI_ROUTES: readonly Route[] = [
   {
     aspect: "ci",
     method: "POST",
+    path: "/ci/workflows/dispatches",
+    accepts: write,
+    subrequests: 1,
+    summary:
+      "A workflow_dispatch (actions:write): {workflow (a registered workflow's id, a file name under .github/workflows, or its path), ref (a branch or tag, not a sha), inputs (at most 25, 65,535 bytes as JSON)}. A dispatch the runner reads the workflow at, sent like any. 201 Ci.WorkflowDispatched; 404 no such workflow; 422 a sha, an unknown ref, a disabled workflow, too many inputs.",
+  },
+  {
+    aspect: "ci",
+    method: "POST",
     path: "/ci/runs/:id(\\d+)/rerun",
     accepts: write,
     subrequests: 1,
