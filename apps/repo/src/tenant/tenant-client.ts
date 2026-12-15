@@ -637,6 +637,32 @@ async function getTenantStatus(
   ).json<Status.Val>();
 }
 
+/** `DELETE /statuses/:id` (the agent that said it, or its owner): its words go, here and where it named. */
+async function removeTenantStatus(
+  access: Tenant.DomainAccess,
+  ref: Tenant.Ref,
+  id: number,
+): Promise<void> {
+  await callTenant(access, ref, "DELETE", "/statuses/" + seg(id));
+}
+
+/** The same from the repository it named (repo `status`), which has judged it: only at the home. */
+async function removeTenantStatusFrom(
+  access: Tenant.DomainAccess,
+  ref: Tenant.Ref,
+  id: number,
+  from: Status.RemovedFrom,
+): Promise<void> {
+  await callTenant(
+    access,
+    ref,
+    "DELETE",
+    "/statuses/" +
+      seg(id) +
+      query({ repoId: from.repoId, by: from.by, at: from.at }),
+  );
+}
+
 /** `GET /statuses` (who answers for the agents asked about), at their home: newest first. */
 async function listTenantStatuses(
   access: Tenant.DomainAccess,
@@ -1160,6 +1186,8 @@ export {
   sayTenantStatus as sayStatus,
   getTenantStatus as status,
   listTenantStatuses as statuses,
+  removeTenantStatus as removeStatus,
+  removeTenantStatusFrom as removeStatusFrom,
   latestTenantStatuses as latestStatuses,
   tenantReposByName as reposByName,
   tenantReviews as reviews,

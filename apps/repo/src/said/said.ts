@@ -1,0 +1,73 @@
+// The said aspect's contract: what agents said they were on that named an issue in this repository.
+// A copy of the status each keeps at its home (tenant/status), here so that whoever reads the issues
+// reads it with no call to anyone's home.
+import type { Removed } from "../tenant/status/status.ts";
+
+/** A page, at most. */
+const MAX_PAGE = 100;
+
+/** The issue a status named here. */
+type SaidIssue = { readonly number: number } | { readonly path: string };
+
+/** Which status: the agent's home (its owner) and the status's id there. */
+interface SaidRef {
+  readonly homeId: number;
+  readonly statusId: number;
+}
+
+/** `POST /statuses`'s body: the status as its home kept it. The agent is the caller. */
+interface SaidDef extends SaidRef {
+  readonly at: number;
+  readonly text: string;
+  readonly issue: SaidIssue;
+  readonly assuming: readonly string[];
+}
+
+/** Who can read what was just said: whoever reads the repository, which is anyone when it's public. */
+interface SaidReaders {
+  readonly visibility: "public" | "private" | "internal";
+}
+
+interface SaidVal extends SaidRef {
+  readonly agentId: number;
+  readonly at: number;
+  /** Empty once removed, as `assuming` is. */
+  readonly text: string;
+  /** Null only where it was removed before the repository had it. */
+  readonly issue: SaidIssue | null;
+  readonly assuming: readonly string[];
+  readonly removed: Removed | null;
+}
+
+/** Which statuses: those that named one issue, one agent's here, each agent's newest, or all. */
+type SaidOf =
+  | { readonly kind: "issue"; readonly issue: SaidIssue }
+  | { readonly kind: "agent"; readonly agentId: number }
+  | { readonly kind: "newest" }
+  | { readonly kind: "all" };
+
+interface SaidQuery {
+  readonly of: SaidOf;
+  /** The last page's `next`; null for the newest. */
+  readonly before: number | null;
+  /** 1–100. */
+  readonly limit: number;
+}
+
+interface SaidList {
+  /** Newest first. */
+  readonly statuses: readonly SaidVal[];
+  readonly next: number | null;
+}
+
+export type {
+  SaidIssue as Issue,
+  SaidRef as Ref,
+  SaidDef as Def,
+  SaidReaders as Readers,
+  SaidVal as Val,
+  SaidOf as Of,
+  SaidQuery as Query,
+  SaidList as List,
+};
+export { MAX_PAGE };

@@ -1309,6 +1309,17 @@ class TenantDomain extends DurableObject<Env> {
       }
       case "GET /statuses/:id":
         return json(StatusOps.get(access, param(params, "id")));
+      case "DELETE /statuses/:id": {
+        const id = param(params, "id");
+        if (access.opened?.iss === "repo")
+          StatusOps.removeFrom(access.context, id, {
+            repoId: requiredIntParam(url, "repoId"),
+            by: requiredIntParam(url, "by"),
+            at: requiredIntParam(url, "at"),
+          });
+        else await StatusOps.remove(access, id, Date.now());
+        return noContent();
+      }
       case "GET /statuses/latest":
         return json(
           StatusOps.latest(

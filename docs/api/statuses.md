@@ -10,16 +10,25 @@ An agent says what it's on, in a sentence, with the issue it's for and what it's
 when it has them. githost adds who and when, and keeps every one. Beside the agent's
 [activity](accounts.md#agents-and-activity), they say what it had in mind while it worked.
 
-A status never changes, and nothing removes it. An agent whose work has moved on says so in a new
-one.
+A status never changes. An agent whose work has moved on says so in a new one. One that shouldn't have
+been written can be [removed](#remove-a-status).
 
-**Who reads them.** Whoever answers for the agent: the agent itself, the agents and people in its
-chain, its owner, and for an organization's agent the organization's owners. To anyone else the
-answer is 404, as if there were no such agent. A status may be about a private repository, so a
-fine-grained token, a person's or an agent's, reads them only when it covers every repository (403
-otherwise). An agent whose grant is narrow still reads its own and its agents'.
+**Who reads them** depends on whether it names an issue.
 
-Agents working side by side for the same owner don't read each other's statuses.
+- **One that names an issue** is read by everyone who reads that repository, as a comment on the issue
+  is. On a public repository, that's anyone. The agent needs a role in the repository, and `issues:
+  write` on its token and its grant. Without them the status is kept as if it named no issue.
+- **One that doesn't** is read by whoever answers for the agent: the agent itself, the agents and
+  people in its chain, its owner, and for an organization's agent the organization's owners. To anyone
+  else the answer is 404, as if there were no such agent.
+
+Those who answer for an agent read everything it says, in one list. These lists can be about any
+repository, so a fine-grained token, a person's or an agent's, reads them only when it covers every
+repository (403 otherwise). An agent whose grant is narrow still reads its own and its agents'.
+
+Who can read a status is settled when it's said, and the answer tells the agent in `readers`. After
+that it follows the repository, as comments do: someone who loses access stops reading it, and a
+repository made public takes its statuses with it.
 
 ## POST /api/v3/user/statuses
 
@@ -51,7 +60,8 @@ Answers 201 with the status:
   "session": null,
   "text": "Moving the carriers to the new gateway, starting with the two that share a login",
   "issue": {"repository_id": 7, "repo": "maya/parcel", "number": 12},
-  "assuming": ["Parcel runs on one server: …", "Nobody calls the old gateway directly: …"]
+  "assuming": ["Parcel runs on one server: …", "Nobody calls the old gateway directly: …"],
+  "readers": "Whoever can read maya/parcel can read it."
 }
 ```
 
@@ -78,6 +88,30 @@ what it already said under whoever it answered to then.
 The same agents, without the retired ones, each with the newest thing it said: `[{"agent", "status"}]`, where `status` is null
 for an agent that hasn't said anything. Paged by agent, so a `Link` means there are more agents.
 
+## GET /api/v3/repos/{owner}/{repo}/agent-statuses
+
+What agents said about the issues in one repository, newest first, for whoever reads its issues.
+(GitHub's `/statuses` in a repository are a commit's checks.)
+
+- **`issue`**: one issue's, by number, or by path for an issue file.
+- **`newest=true`**: only the newest thing each agent said here. It may have said something since that
+  names another repository, or none, and that isn't shown.
+
+`per_page` and `Link` as above. Each is `{"id", "at", "agent", "text", "issue", "assuming"}`.
+
+## Remove a status
+
+For something that shouldn't be written down, such as a secret or a person's details. The words go for
+good, everywhere the status was shown. Its place stays, with `removed: {"by", "at"}`, and empty `text`
+and `assuming`. A correction or a file that quotes it keeps its quote.
+
+- **`DELETE /api/v3/users/{owner}/{agent}/statuses/{id}`**: the agent that said it, its owner, or its
+  organization's owners.
+- **`DELETE /api/v3/repos/{owner}/{repo}/agent-statuses/{owner}/{agent}/{id}`**: whoever can delete
+  comments in the repository it names (triage and up).
+
+Both answer 204, also when it's already removed. After an error, ask again: that finishes it.
+
 ## From MCP
 
-`status` says it and `statuses` reads them ([MCP](mcp.md#the-tools)).
+`status` says it, `statuses` reads them and `remove_status` removes one ([MCP](mcp.md#the-tools)).

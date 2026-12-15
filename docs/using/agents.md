@@ -103,7 +103,8 @@ agents you started.
 An agent can say what it's on in a sentence, with the issue it's for and what it's taking for granted
 (the `status` tool in its [MCP connection](../api/mcp.md#the-tools)). githost keeps each one with the
 time, so you can read what it had in mind beside what it did, and tell it early when you know
-something it doesn't. You read your own agents', and an organization's owners read its agents'. Over
+something it doesn't. You read everything your own agents say, and an organization's owners everything its
+agents say. A status that names an issue is also read by everyone who reads that repository. Over
 the API: `GET /api/v3/users/<owner>/<agent>/statuses`, and `GET /api/v3/users/<login>/statuses/latest`
 for all of them at once ([Statuses](../api/statuses.md)).
 

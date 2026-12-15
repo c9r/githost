@@ -39,6 +39,7 @@ const VALID_ARGS: Readonly<Record<string, Readonly<Record<string, unknown>>>> =
       assuming: ["One server runs it; I haven't checked."],
     },
     statuses: { agent: "mona/scout" },
+    remove_status: { id: 4, agent: "mona/scout", repo: "mona/kiosk" },
     record: { repo: "mona/kiosk" },
     project: { repo: "mona/kiosk", path: "web" },
     notifications: { reason: "watch", all: true },
@@ -574,6 +575,10 @@ const RECORD = {
 };
 
 function repoAnswer(s: Sent): Answer {
+  if (s.path.startsWith("/statuses"))
+    return s.method === "POST"
+      ? { status: 201, body: { visibility: "private" } }
+      : { status: 204, body: null };
   if (s.path.startsWith("/record/file?path=decisions"))
     return {
       status: 200,
@@ -844,11 +849,13 @@ const SAID = {
   text: "Moving the carriers",
   issue: { repoId: 501, repo: "mona/kiosk", number: 7 },
   assuming: ["One server runs it; I haven't checked."],
+  removed: null,
 };
 
 function tenantAnswer(s: Sent): Answer {
+  if (s.method === "DELETE") return { status: 204, body: null };
   return s.method === "POST"
-    ? { status: 201, body: SAID }
+    ? { status: 201, body: { ...SAID, issue: at(s.body, "issue") } }
     : { status: 200, body: { statuses: [SAID], next: 4 } };
 }
 
@@ -1221,7 +1228,11 @@ describe("each tool", () => {
   });
 
   it("status says it at the agent's home, its issue's repository as the agent reads it", async () => {
-    const w = fakeWorld({ reads: answerFor, tenant: tenantAnswer });
+    const w = fakeWorld({
+      reads: answerFor,
+      tenant: tenantAnswer,
+      repo: repoAnswer,
+    });
     const agent = w.accounts.agent.token;
     const r = await callTool(w, agent, "status", {
       text: "Moving the carriers",
@@ -1231,6 +1242,7 @@ describe("each tool", () => {
     expect(at(r.body, "result", "structuredContent")).toEqual({
       id: 4,
       at: "2026-12-03T00:00:00.000Z",
+      readers: "Whoever can read mona/kiosk can read it.",
     });
     expect(
       w.repoCalls().map((s) => [s.name, s.method, s.path, s.body]),
@@ -1251,15 +1263,84 @@ describe("each tool", () => {
           assuming: ["One server runs it; I haven't checked."],
         },
       ],
+      [
+        "r501",
+        "POST",
+        "/statuses",
+        {
+          homeId: 101,
+          statusId: 4,
+          at: Date.UTC(2026, 11, 3),
+          text: "Moving the carriers",
+          issue: { number: 7 },
+          assuming: ["One server runs it; I haven't checked."],
+        },
+      ],
     ]);
     // The sentence is enough: one call.
     await callTool(w, agent, "status", { text: "On it" });
-    expect(w.repoCalls()).toHaveLength(3);
+    expect(w.repoCalls()).toHaveLength(4);
     expect(w.repoCalls().at(-1)?.body).toEqual({
       text: "On it",
       issue: null,
       assuming: [],
     });
+  });
+
+  it("status says who reads it where the repository refuses the copy, and never that it's private where it didn't answer", async () => {
+    const readers = async (answer: Answer): Promise<unknown> => {
+      const w = fakeWorld({
+        reads: answerFor,
+        tenant: tenantAnswer,
+        repo: () => answer,
+      });
+      const r = await callTool(w, w.accounts.agent.token, "status", {
+        text: "On it",
+        issue: "mona/kiosk#7",
+      });
+      expect(at(r.body, "result", "isError")).toBeUndefined();
+      return at(r.body, "result", "structuredContent", "readers");
+    };
+    const refused = (type: string): Answer => ({
+      status: 403,
+      body: { type, message: "no" },
+    });
+    expect(await readers(refused("no-role"))).toBe(
+      "Only those you answer to can read it: you have no role in mona/kiosk.",
+    );
+    expect(await readers(refused("forbidden"))).toBe(
+      "Only those you answer to can read it: you can't comment in mona/kiosk.",
+    );
+    expect(await readers({ status: 503, body: {} })).toBe(
+      "mona/kiosk didn't answer, so take it that whoever can read mona/kiosk can read this.",
+    );
+  });
+
+  it("remove_status asks the agent's home, or the repository when one is named", async () => {
+    const w = fakeWorld({ tenant: tenantAnswer, repo: repoAnswer });
+    const { agent, person } = w.accounts;
+    await callTool(w, agent.token, "remove_status", { id: 4 });
+    await callTool(w, person.token, "remove_status", {
+      id: 4,
+      agent: "mona/scout",
+    });
+    await callTool(w, person.token, "remove_status", {
+      id: 4,
+      agent: "mona/scout",
+      repo: "mona/kiosk",
+    });
+    expect(
+      w
+        .repoCalls()
+        .filter((s) => s.to !== "directory")
+        .map((s) => [s.name, s.method, s.path]),
+    ).toEqual([
+      ["t101", "DELETE", "/statuses/4"],
+      ["t101", "DELETE", "/statuses/4"],
+      ["r501", "DELETE", "/statuses/101/4"],
+    ]);
+    const nobody = await callTool(w, person.token, "remove_status", { id: 4 });
+    expect(at(nobody.body, "result", "isError")).toBe(true);
   });
 
   it("status refuses, with how to say it, an issue off its form, one in a repository unseen, and a person", async () => {
