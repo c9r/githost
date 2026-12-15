@@ -27,14 +27,18 @@ never commit metadata (`author.type` is `Bot` for agents, `User` for users; `aut
 ours: `agent`, `user` or `admin`).
 
 - `GET …/releases` → newest first. Drafts appear only to writers.
-- `POST …/releases` `{tag_name, target_commitish?, name?, body?, draft?, prerelease?}` → 201, `Location`.
+- `POST …/releases` `{tag_name, target_commitish?, name?, body?, draft?, prerelease?, make_latest?}` → 201, `Location`.
   If the tag doesn't exist and the release isn't a draft, the tag is created at `target_commitish`
   (a branch, tag or commit id; default: the default branch), in the same transaction as the
   release: compare-and-swap, logged in the ref log and `/acceptance/repos/<r>/log`, attributed to
   the caller, subject to the caller's ref scope and protected patterns (403 otherwise; a scoped
   agent can still release a tag that exists). Errors: 422 `already_exists` (tag has a release),
   422 `invalid` (bad tag name or target), 409 (the tag appeared concurrently; retry).
-- `GET …/releases/{id}`, `GET …/releases/latest` (newest non-draft, non-prerelease),
+  `make_latest`, as on GitHub: `"true"` makes it the latest release until a later one is
+  published, `"false"` keeps it from being the latest, and `"legacy"` goes by publication date, as
+  a release without it does. A prerelease can't be the latest (422).
+- `GET …/releases/{id}`, `GET …/releases/latest` (the newest published that isn't a prerelease,
+  unless `make_latest` says otherwise),
   `GET …/releases/tags/{tag}` (published only, as on GitHub; ours: writers also find a draft by
   its tag, so its `html_url` opens for them).
 - `PATCH …/releases/{id}` any of the create fields. `draft: false` publishes (sets `published_at`,

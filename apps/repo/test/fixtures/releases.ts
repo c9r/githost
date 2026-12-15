@@ -111,18 +111,17 @@ const RELEASES_FIXTURES = {
     match: ["type", "message"],
   } satisfies Fixture<Releases.Create, Releases.Val>,
   aTargetThatIsntABranchIsRefused: {
-    name: "a release from a target that isn't a branch or a branch's tip is refused",
+    name: "a release from a target that names nothing here is refused",
     method: "POST",
     route: "/releases",
     path: "/releases",
     object: personRepo,
     caller: { kind: "seal", as: "person" },
-    // No branch's tip (the replay's main is MAIN and its dev "b"…).
-    body: { tag: "v2.0.0", target: "c".repeat(40) },
+    body: { tag: "v2.0.0", target: "nowhere" },
     status: 422,
     answer: {
       type: "validation",
-      message: "target_commitish must be a branch or a branch's tip",
+      message: "target_commitish must be a branch, a tag or a commit here",
     },
     match: ["type", "message"],
   } satisfies Fixture<Releases.Create, Releases.Val>,
@@ -171,9 +170,9 @@ const RELEASES_FIXTURES = {
     caller: { kind: "seal", as: "stranger" },
     body: null,
     status: 200,
-    answer: { items: [one], next: null },
+    answer: { items: [one], next: null, latest: one.releaseId },
     match: ["next"],
-  } satisfies Fixture<null, { items: Releases.Val[]; next: string | null }>,
+  } satisfies Fixture<null, Releases.List>,
   theOwnerPublishesTheDraft: {
     name: "the owner publishes the draft: its tag is made",
     method: "PATCH",

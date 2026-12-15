@@ -37,16 +37,16 @@ const RELEASES_ROUTES: readonly Route[] = [
     accepts: readers,
     subrequests: 1,
     summary:
-      "`?before=<releaseId>&limit=<1..100>` (30 when absent): releases newest first by id, {items: Release.Val[], next}, `next` the last id when the page is full. Drafts only to a caller with contents:write (contents:read).",
+      "`?before=<releaseId>&limit=<1..100>` (30 when absent): releases newest first by id, {items: Release.Val[], next, latest}, `next` the last id when the page is full, `latest` the latest release's id, on this page or not. Drafts only to a caller with contents:write (contents:read).",
   },
   {
     aspect: "releases",
     method: "POST",
     path: "/releases",
     accepts: callers,
-    subrequests: 1,
+    subrequests: 2,
     summary:
-      "Release.Create → 201 Release.Val (contents:write). The tag is created at `target` (a branch, or a branch's 40-hex tip; the default branch when absent) when it doesn't exist and the release isn't a draft. 422 a bad tag or target, or `already_exists` for a tag with a release.",
+      "Release.Create → 201 Release.Val (contents:write). The tag is created at `target` (a branch, a tag or a commit's 40-hex id, one the engine's read more when no branch is at it; the default branch when absent) when it doesn't exist and the release isn't a draft. 422 a bad tag or target, or `already_exists` for a tag with a release.",
   },
   {
     aspect: "releases",
@@ -55,7 +55,7 @@ const RELEASES_ROUTES: readonly Route[] = [
     accepts: readers,
     subrequests: 1,
     summary:
-      "The newest published release that isn't a draft or a prerelease (contents:read). 404 when there's none.",
+      "The latest release: the newest published that isn't a draft or a prerelease, or as `makeLatest` said (contents:read). 404 when there's none.",
   },
   {
     aspect: "releases",
@@ -89,7 +89,7 @@ const RELEASES_ROUTES: readonly Route[] = [
     method: "PATCH",
     path: "/releases/:releaseId(\\d+)",
     accepts: callers,
-    subrequests: 1,
+    subrequests: 2,
     summary:
       "Release.Patch → Release.Val (contents:write). Publishing a draft sets publishedAt and creates its tag if it must; a new tag too. 422 as for POST.",
   },

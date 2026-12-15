@@ -105,8 +105,9 @@ interface Input<T> {
  * omitted one absent and passes an explicit one as null, and a client can send "". All three mean
  * "not given", as they always have.
  */
-const given = (s: string | null | undefined): string | undefined =>
-  s === undefined || s === null || s === "" ? undefined : s;
+const given = <T extends string | boolean>(
+  v: T | null | undefined,
+): T | undefined => (v === undefined || v === null || v === "" ? undefined : v);
 /** A number argument: absent and null alike are not given. */
 const givenNumber = (n: number | null | undefined): number | undefined =>
   n === undefined || n === null ? undefined : n;
@@ -2197,6 +2198,10 @@ interface CreateRepositoryArgs {
   readonly description: string | null | undefined;
   readonly visibility: string;
   readonly template: boolean | null | undefined;
+  readonly homepageUrl: string | null | undefined;
+  readonly hasWikiEnabled: boolean | null | undefined;
+  readonly hasIssuesEnabled: boolean | null | undefined;
+  readonly teamId: string | null | undefined;
 }
 interface CreateIssueArgs {
   readonly repositoryId: string;
@@ -2405,12 +2410,23 @@ const rootValue = {
         "UNPROCESSABLE",
         "template repositories are not supported",
       );
+    if (given(i.teamId) !== undefined)
+      throw new GqlFail(
+        "UNPROCESSABLE",
+        "teamId gives a team access to an organization's repository; this creates one for the viewer",
+      );
     const description = given(i.description);
+    const homepage = given(i.homepageUrl);
+    const wiki = given(i.hasWikiEnabled);
+    const issues = given(i.hasIssuesEnabled);
     const made = await ctx.data
       .createRepository(
         {
           name: i.name,
           ...(description === undefined ? {} : { description }),
+          ...(homepage === undefined ? {} : { homepage }),
+          ...(wiki === undefined ? {} : { has_wiki: wiki }),
+          ...(issues === undefined ? {} : { has_issues: issues }),
           visibility: i.visibility === "PUBLIC" ? "public" : "private",
         },
         ctx.createRepo,

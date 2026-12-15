@@ -30,7 +30,8 @@ void describe("branch protection", () => {
         bypass_pull_request_allowances: { users: ["mona", "mona/helper"] },
       },
       enforce_admins: true,
-      restrictions: null,
+      // None named, as Terraform sends for no restriction.
+      restrictions: { users: [], teams: [], apps: [] },
       merge_queue: {
         check_response_timeout_minutes: 60,
         grouping_strategy: "ALLGREEN",
@@ -95,7 +96,8 @@ void describe("branch protection", () => {
   void it("refuses restrictions, an unknown app and an unknown login, Repo asked only to read the repository for the login", async () => {
     const { deps, counts } = world(mona);
     const bad = [
-      { restrictions: { users: [], teams: [] } },
+      { restrictions: { users: ["mona"], teams: [] } },
+      { restrictions: { users: [], teams: ["docs"], apps: [] } },
       {
         required_status_checks: {
           strict: true,
