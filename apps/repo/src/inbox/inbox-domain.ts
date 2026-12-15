@@ -858,6 +858,26 @@ class InboxDomain extends DurableObject<Env> {
         };
         return json(answer);
       }
+      case "GET /mutes/:kind/:key": {
+        const mute = MutesSql.get(
+          context.sql,
+          MutesOps.kindOf(params.kind ?? ""),
+          params.key ?? "",
+          now,
+        );
+        // A narrowed token sees only its repositories' mutes, as GET /mutes lists them.
+        if (
+          mute === undefined ||
+          (scope !== null &&
+            (mute.repoId === null || !scope.includes(mute.repoId)))
+        )
+          throw new HttpError({
+            status: 404,
+            type: "not-found",
+            message: "no such mute",
+          });
+        return json(mute);
+      }
       case "PUT /mutes/:kind/:key": {
         const kind = MutesOps.kindOf(params.kind ?? "");
         const body = MutesOps.mutePutOf(await readObject(request));

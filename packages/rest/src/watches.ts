@@ -15,6 +15,7 @@ import { repoNamedShape } from "@githost/github-shapes/repos";
 import { HttpError } from "@githost/lib/http-error";
 import {
   deleteMute as inboxDeleteMute,
+  getMute as inboxGetMute,
   mutes as inboxMutes,
   putMute,
   watches as inboxWatches,
@@ -42,6 +43,7 @@ import {
 
 /** Each function's subrequests at most: directory queries and Domain calls together. */
 export const BOUNDS = {
+  getRepoSubscription: 3,
   setRepoSubscription: 3,
   deleteRepoSubscription: 3,
   listMutes: 2,
@@ -54,6 +56,23 @@ export const BOUNDS = {
 } as const;
 
 const MUTE_KINDS: readonly MuteKind[] = ["repo", "thread", "subject"];
+
+/**
+ * `GET /repos/:owner/:repo/subscription`: the caller's subscription to a repository they read,
+ * which is its mute (`ignored: true`); 404 when there's none, as GitHub answers when there's no
+ * subscription. Calls: directory repoByName, the Repo's GET /, Inbox GET /mutes/repo/:id (3).
+ */
+export async function getRepoSubscription(
+  deps: Deps,
+  owner: string,
+  name: string,
+): Promise<ReturnType<typeof repoSubscriptionShape>> {
+  const ref = { accountId: signedIn(deps).accountId };
+  const d = await readableRepo(deps, owner, name);
+  const mute = await inboxGetMute(deps.inbox, ref, "repo", String(d.id));
+  if (mute === null) throw notFound();
+  return repoSubscriptionShape(deps.origin, d.owner + "/" + d.name, mute);
+}
 
 /**
  * `PUT /repos/:owner/:repo/subscription` `{ignored}`: ignored mutes the repository the caller
