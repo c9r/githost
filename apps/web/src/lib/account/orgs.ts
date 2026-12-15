@@ -15,6 +15,7 @@ import {
   isAgentId,
   MAX_LOOKUP,
   namedByIds,
+  type Named,
 } from "@githost/directory/read";
 import * as Tenant from "@githost/repo/tenant";
 import type { Org, OrgMember, OrgTeam } from "../orgs";
@@ -136,7 +137,19 @@ export async function orgMembers(
   org: OrgRef,
   after: number,
 ): Promise<KeyPage<OrgMember>> {
-  const answer = await s.withSeal(async (on) => {
+  const answer = await orgMemberIds(s, org, after);
+  const ids = memberIds(answer);
+  s.budget.spend("directory names by id");
+  return membersNamed(answer, await namedByIds(await s.directory(), ids));
+}
+
+/** A page of the org's members as the Tenant answers it, by account id, unnamed. */
+export function orgMemberIds(
+  s: Services,
+  org: OrgRef,
+  after: number,
+): Promise<Tenant.Reach.MembersAnswer> {
+  return s.withSeal(async (on) => {
     s.budget.spend("tenant members");
     return Tenant.members(
       await tenantAccess(s, on),
@@ -144,12 +157,18 @@ export async function orgMembers(
       { after, limit: ORG_PAGE, role: null },
     );
   });
+}
+
+/** The ids on a page of members to name: its active members'. */
+export const memberIds = (answer: Tenant.Reach.MembersAnswer): number[] =>
+  answer.members.filter((m) => m.state === "active").map((m) => m.accountId);
+
+/** A page of members, named (the directory's `named`, which holds at least memberIds'). */
+export function membersNamed(
+  answer: Tenant.Reach.MembersAnswer,
+  named: Named,
+): KeyPage<OrgMember> {
   const active = answer.members.filter((m) => m.state === "active");
-  s.budget.spend("directory names by id");
-  const named = await namedByIds(
-    await s.directory(),
-    active.map((m) => m.accountId),
-  );
   const items: OrgMember[] = [];
   for (const m of active) {
     const agent = isAgentId(m.accountId)

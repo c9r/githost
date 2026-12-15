@@ -6,8 +6,12 @@
 // and with `?team=<slug>` one team's members to add or remove, and a repository to grant it).
 // Every change is the org's Tenant's, on the viewer's seal (lib/account/org-settings.ts); its
 // refusals become Flashes. Each list pages by key on its own (`m`, `t`, `tm` prefixes).
-// Subrequests stay fixed: the org, its owners, its members, invitations, teams, and one team's.
+// Subrequests stay fixed: the org, its owners, its members, invitations and one team's (named in
+// one directory call), its teams;
+// on a host with plans, the org's plan and, with billing, its subscription (lib/account/billing.ts).
+import BillingBox from "../../../components/BillingBox.astro";
 import Button from "../../../components/Button.astro";
+import PlanUsage from "../../../components/PlanUsage.astro";
 import Confirm from "../../../components/Confirm.astro";
 import InvitedRow from "../../../components/InvitedRow.astro";
 import Flash from "../../../components/Flash.astro";
@@ -21,10 +25,12 @@ import { accountPath, orgSettingsPath, plural, runnersPath } from "../../../lib/
 import { orgTabs } from "../../../lib/nav";
 import { flash } from "../../../lib/page";
 import type { BaseRole } from "../../../lib/orgs";
-import { orgMembers, orgTeams, readOrg } from "../../../lib/account/orgs";
+import { orgTeams, readOrg } from "../../../lib/account/orgs";
+import { billingOf, billingRedirect, planOf, switches } from "../../../lib/account/billing";
+import { checkoutNote, isBillingAction } from "../../../lib/billing";
 import {
-  addTeamMember, cancelInvite, createTeam, deleteTeam, grantTeamRepo, orgInvites, ownerCount, removeMember, removeTeamMember,
-  setBase, setMember, teamIdOf, teamMembers as loadTeamMembers,
+  addTeamMember, cancelInvite, createTeam, deleteTeam, grantTeamRepo, ownerCount, removeMember, removeTeamMember,
+  setBase, setMember, settingsPeople, teamIdOf,
 } from "../../../lib/account/org-settings";
 import Count from "../../../components/Count.astro";
 import Pagination from "../../../components/Pagination.astro";
@@ -53,6 +59,8 @@ if (Astro.request.method === "POST") {
   const t = slug !== "" ? slug : (team ?? "");
   const go = (done: string, q: Record<string, string> = {}) => Astro.redirect(`${orgSettingsPath(o.login, { ...q, done })}`, 303);
   try {
+    // Billing: off to Stripe Checkout or the customer portal for the org.
+    if (isBillingAction(action) && (await switches(services)).billing) return Astro.redirect(await billingRedirect(services, o.id, action, form, here), 303);
     switch (action) {
       case "base": {
         const asked = String(form.get("role") ?? "none");
@@ -106,13 +114,15 @@ if (Astro.request.method === "POST") {
 
 const num = (k: string | null) => (k === null ? 0 : Number(k));
 const teamId = team !== null ? await teamIdOf(services, o, team) : null;
-const [memberList, teamList, teamMemberList, invites, owners] = await Promise.all([
-  orgMembers(services, o, num(atMembers.after)),
+const on = await switches(services);
+const [people, teamList, owners, plan, billing] = await Promise.all([
+  settingsPeople(services, o, { membersAfter: num(atMembers.after), teamId, teamAfter: num(atTeam.after) }),
   orgTeams(services, o, num(atTeams.after)),
-  teamId !== null ? loadTeamMembers(services, o, teamId, num(atTeam.after)) : Promise.resolve(null),
-  orgInvites(services, o),
   ownerCount(services, o),
+  on.plans ? planOf(services, o.id, o.login) : Promise.resolve(null),
+  on.billing ? billingOf(services, o.id) : Promise.resolve(null),
 ]);
+const { members: memberList, team: teamMemberList, invites } = people;
 const membersLinks = keyLinks(Astro.url, atMembers, memberList.next === null ? null : String(memberList.next), "m");
 const teamsLinks = keyLinks(Astro.url, atTeams, teamList.next === null ? null : String(teamList.next), "t");
 const teamLinks = teamMemberList === null ? null : keyLinks(Astro.url, atTeam, teamMemberList.next === null ? null : String(teamMemberList.next), "tm");
@@ -127,7 +137,7 @@ const current = team !== null ? (teams.find((t) => t.slug === team) ?? (teamId !
 const removing = q.get("confirm") === "remove-member" ? members.find((m) => m.login === q.get("login")) : undefined;
 const deleting = q.get("confirm") === "delete-team" ? current : undefined;
 const removingFromTeam = q.get("confirm") === "remove-team-member" ? teamMembers?.find((m) => m.login === q.get("login")) : undefined;
-const note = flash(Astro.url);
+const note = flash(Astro.url) ?? checkoutNote(Astro.url);
 const tabs = orgTabs(o.login, o.viewerRole).map((t) => ({ label: t.label, href: t.href, icon: t.icon, current: t.key === "settings" }));
 const BASE: { key: BaseRole; label: string }[] = [
   { key: "none", label: "No access: only what teams and grants give" },
@@ -141,6 +151,8 @@ const soleOwner = owners === 1;
   <div class="stack-lg">
     {note && <Flash variant={note.kind === "ok" ? "success" : note.kind === "bad" ? "danger" : "default"} title={note.kind === "ok" ? "Done." : note.kind === "bad" ? "Not done." : "Canceled."} focus>{note.text}</Flash>}
 
+    {plan && <PlanUsage plan={plan} level={2} id="plan" />}
+    {billing && <BillingBox billing={billing} action={here} level={2} org />}
 
     <section class="set-sec" aria-labelledby="base-h">
       <h2 id="base-h">Base role</h2>

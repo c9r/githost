@@ -4,7 +4,7 @@
  * or manage the subscription in Stripe's customer portal. Shown only on hosts with billing
  * (Me.billing) and only to the account's person or its org's owners. The forms post `action`
  * (billing-checkout with `plan`, or billing-portal) to the page, which sends the person on to
- * Stripe (lib/billing.ts billingRedirect). Composed as settings sheets, like PlanUsage beside it:
+ * Stripe (lib/account/billing.ts billingRedirect). Composed as settings sheets, like PlanUsage beside it:
  * where the account stands, the offers as rows with their prices, Manage billing at the foot.
  *
  * @example <BillingBox billing={view} action={here} />
