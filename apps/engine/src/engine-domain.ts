@@ -310,18 +310,47 @@ export class EngineDomain extends DurableObject<EngineEnv> {
     const own: Record<string, unknown> =
       typeof params === "object" && params !== null ? { ...params } : {};
     if (action === "archive") return this.archive(v, own);
-    return this.codeCall(v, action, own);
+    if (action === "merge") return this.merge(v, own);
+    return this.codeCall(v, action, own, null);
   }
 
-  /** The Container's code action, with the packs and the egress grants added. */
+  /**
+   * POST /code/merge: the one code action that writes, the merge's pack under its `key`. Only on a
+   * push grant that writes this repository, for a key under its prefix; the engine checks both
+   * again (code.rs), from the `write` this passes and no other code call carries.
+   */
+  private merge(v: Verified, own: Record<string, unknown>): Promise<Response> {
+    const repo = v.claim.repo;
+    const key = own["key"];
+    if (
+      v.claim.purpose !== "push" ||
+      v.claim.write !== repo ||
+      typeof key !== "string" ||
+      !key.startsWith(`${repo}/`)
+    )
+      throw new HttpError({
+        status: 403,
+        type: "grant-purpose",
+        message:
+          "A merge writes only on a push grant, under its repository's prefix",
+      });
+    return this.codeCall(v, "merge", own, repo);
+  }
+
+  /**
+   * The Container's code action, with the packs and the egress grants added, and the prefix it may
+   * write: a merge's alone, null for every read.
+   */
   private async codeCall(
     v: Verified,
     action: string,
     own: Record<string, unknown>,
+    write: string | null,
   ): Promise<Response> {
     const egress = await this.egressFor(v);
     const payload = JSON.stringify({
       ...own,
+      write,
       repo: v.claim.repo,
       packs: v.scope.keys,
       egress_grants: Object.fromEntries(egress.grants),
@@ -352,7 +381,12 @@ export class EngineDomain extends DurableObject<EngineEnv> {
     const commit = params.commit;
     const format = params.format;
     for (const force of [false, true]) {
-      const built = await this.codeCall(v, "archive", { ...params, force });
+      const built = await this.codeCall(
+        v,
+        "archive",
+        { ...params, force },
+        null,
+      );
       if (!built.ok) return built;
       const a: unknown = await built.json();
       const key: unknown =

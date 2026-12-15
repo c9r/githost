@@ -129,12 +129,22 @@ pub fn handle(cfg: &Cfg, action: &str, body: &[u8]) -> Out {
             // CI's dispatch: a commit's workflow files, read here so the runner fetches nothing
             // for a push without any (LANDING #107).
             "workflows" => Out::Json(200, workflows(&g, o)?),
-            // Repo's reads, which the gateway sent to /repos/:r/ (api.rs) and the port sends here,
-            // as every other code action (EngineDomain's /code). Never "merge": it writes a pack,
-            // and a code grant only reads (NOT_HERE in the tests).
+            // Repo's reads and its merge, which the gateway sent to /repos/:r/ (api.rs) and the port
+            // sends here, as every other code action (EngineDomain's /code).
             "tags" => Out::Json(200, super::tags::tags(&g, o)?),
             "dirs" => super::mirror::dirs(&g, o)?,
             "mergeability" => api::mergeability(g, o)?,
+            // The one action that writes: only with the `write` EngineDomain passes on a push grant
+            // (and on no read), and a key under it.
+            "merge" => {
+                let write = o.get("write").and_then(Value::as_str);
+                let key = o.get("key").and_then(Value::as_str);
+                if write == Some(repo) && key.is_some_and(|k| super::valid_key(k, repo)) {
+                    api::merge(cfg, repo, g, o)?
+                } else {
+                    Out::Json(403, json!({"error": "a merge writes only under a grant's own repository"}))
+                }
+            }
             _ => Out::Json(404, json!({"error": "unknown action"})),
         })
     })() {
@@ -1401,13 +1411,38 @@ mod tests {
     /// why. Adding a name to the union means an arm, or a line here.
     const NOT_HERE: &[(&str, &str)] = &[
         ("search", "its own route, /repos/:r/search/:op (main.rs)"),
-        ("merge", "writes a pack: needs a write-scoped grant checked here first, and has none"),
         ("suggest", "writes a commit: the same as merge"),
         ("rawdiff", "no caller in the new system yet: the gateway's /repos/:r/ only"),
         ("hunks", "no caller in the new system yet: the gateway's /repos/:r/ only"),
         ("tree-delta", "the mirror's, served by api::handle only"),
         ("push-hooks", "receive-pack's, served by api::handle only"),
     ];
+
+    /// A merge writes its pack only with the `write` EngineDomain passes on a push grant, for its
+    /// own repository, and a key under it: a read's body (no `write`) is refused before any work.
+    #[test]
+    fn a_merge_without_its_repositorys_write_is_refused() {
+        let cfg = Cfg {
+            data: std::env::temp_dir().join(format!("code-merge-{}", std::process::id())),
+            gateway: String::new(),
+            inbound: String::new(),
+            egress: String::new(),
+            grants: std::sync::Arc::default(),
+            fill: std::sync::Arc::default(),
+        };
+        let status = |body: Value| match handle(&cfg, "merge", &serde_json::to_vec(&body).unwrap()) {
+            Out::Json(s, _) => s,
+            _ => 0,
+        };
+        let (ours, theirs) = ("1".repeat(40), "2".repeat(40));
+        let at = |write: Value, key: &str| json!({"repo": "m1", "packs": [], "write": write, "key": key, "ours": ours, "theirs": theirs});
+        assert_eq!(status(at(Value::Null, "m1/1-merge.pack")), 403, "a read's body");
+        assert_eq!(status(at(json!("m2"), "m1/1-merge.pack")), 403, "another repository's write");
+        assert_eq!(status(at(json!("m1"), "m2/1-merge.pack")), 403, "a key outside the write");
+        // Past the gate, the merge itself: its commits aren't here (500), but it ran.
+        assert_eq!(status(at(json!("m1"), "m1/1-merge.pack")), 500);
+        std::fs::remove_dir_all(&cfg.data).ok();
+    }
 
     /// Every name in the `CodeAction` union has an arm in code::handle or a reason in NOT_HERE: a
     /// missing arm answers 404 "unknown action" to callers whose unit suites see only a fake engine
