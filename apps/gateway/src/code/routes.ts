@@ -343,6 +343,35 @@ async function route(
     });
   }
 
+  // The Code page's file list: each row's last commit, in one bounded engine walk (code.rs
+  // tree_commits). Rows past the walk's cap are absent and `complete` is false; each of them last
+  // changed before `before` (ms).
+  if (a === "tree" && b === "commits") {
+    const s = await c.state([q.get("ref")]);
+    const { ref, oid } = resolve(s, q.get("ref"));
+    const names = q.getAll("name");
+    const t = await codeJson<{
+      entries: Record<string, string>;
+      commits: Record<string, Commit>;
+      complete: boolean;
+      scanned: number;
+      before: number | null;
+    }>(env, key, "tree-commits", s.packs, {
+      commit: oid,
+      path: q.get("path") ?? "",
+      ...(names.length > 0 ? { names } : {}),
+    });
+    const commits = await withPushedBy(c, Object.values(t.commits));
+    return json({
+      ref,
+      commit: oid,
+      entries: t.entries,
+      commits: Object.fromEntries(commits.map((x) => [x.oid, x])),
+      complete: t.complete,
+      before: t.before,
+    });
+  }
+
   if ((a === "tree" || a === "blob" || a === "raw") && b === undefined) {
     const s = await c.state([q.get("ref")]);
     const { ref, oid } = resolve(s, q.get("ref"));

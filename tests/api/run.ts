@@ -1151,6 +1151,20 @@ async function main() {
         [1, c1, alice.name],
         "commits",
       );
+      // The file list's last commits (tree/commits): each row's, given once, attributed.
+      const tc = await ok<{
+        entries: Record<string, string>;
+        commits: Record<string, { pushedBy: { agent: string } | null }>;
+        complete: boolean;
+        before: number | null;
+      }>("GET", `/api/repos/${R}/tree/commits?ref=main`, {
+        auth: bearer(rita),
+      });
+      eq(
+        [tc.entries, tc.complete, tc.before, tc.commits[c1]?.pushedBy?.agent],
+        [{ "a.txt": c1 }, true, null, alice.name],
+        "tree/commits",
+      );
       const c = await ok<{
         files: { path: string; status: string; additions: number }[];
       }>("GET", `/api/repos/${R}/commits/${c1}`, { auth: bearer(rita) });
