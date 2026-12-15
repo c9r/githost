@@ -28,6 +28,7 @@ import { PROTECTION_FIXTURES } from "./fixtures/protection.ts";
 import { COLLAB_FIXTURES } from "./fixtures/collab.ts";
 import { COMMITS_FIXTURES } from "./fixtures/commits.ts";
 import { WATCHES_FIXTURES } from "./fixtures/watches.ts";
+import { OVERLAP_FIXTURES } from "./fixtures/overlap.ts";
 import { ACCOUNTS, REPOS, type Caller } from "./fixtures/fixture.ts";
 import { TEST_KEYS } from "./keys.ts";
 import { testSeal } from "./seal.ts";
@@ -822,6 +823,7 @@ describe("the collab fixtures, replayed against the Domain", () => {
     ...Object.values(PROTECTION_FIXTURES),
     ...Object.values(COMMITS_FIXTURES),
     ...Object.values(WATCHES_FIXTURES),
+    ...Object.values(OVERLAP_FIXTURES),
   ]) {
     it(f.name, async () => {
       const stub = await world();

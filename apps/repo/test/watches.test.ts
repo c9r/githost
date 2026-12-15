@@ -157,6 +157,7 @@ function push(
 
 const paths = (...p: string[]): Refs.Changed => ({
   paths: p,
+  reverted: [],
   oids: null,
   truncated: false,
 });
@@ -444,6 +445,7 @@ describe("watches: ringing", () => {
       const o2 = "2".repeat(40);
       push(access, OTHER, MAIN, A, B, {
         paths: ["src/a.ts", "README.md"],
+        reverted: [],
         oids: [
           [o1, o2],
           [o1, o2],
@@ -504,6 +506,7 @@ describe("watches: ringing", () => {
       );
       push(access, OTHER, MAIN, A, B, {
         paths: ["src/a.ts"],
+        reverted: [],
         oids: null,
         truncated: true,
       });
@@ -543,6 +546,7 @@ describe("watches: ringing", () => {
         );
       push(access, OTHER, MAIN, A, B, {
         paths: [],
+        reverted: [],
         oids: null,
         truncated: true,
       });
@@ -713,6 +717,7 @@ describe("watches: what a push says changed", () => {
       const n = Watches.CHANGED_MAX + 5;
       push(access, OTHER, MAIN, A, B, {
         paths: Array.from({ length: n }, (_, i) => "f/" + String(i)),
+        reverted: [],
         oids: Array.from({ length: n }, (): readonly [string, string] => [
           B,
           C,
