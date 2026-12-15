@@ -76,6 +76,11 @@ const TOKEN_PERMISSIONS = [
   "administration",
   "metadata",
 ] as const;
+/**
+ * What an agent's grant may name: a token's permissions, and `agents: "write"`, to make agents and
+ * start them. A person's token says the same with the organization it's for (`agentsOrg`).
+ */
+const GRANT_PERMISSIONS = [...TOKEN_PERMISSIONS, "agents"] as const;
 /** What a job token may carry: write at most; never secrets, repository_hooks, administration. */
 const JOB_PERMISSIONS = [
   "contents",
@@ -1693,6 +1698,7 @@ export {
   SEALED_KINDS,
   SEAL_PREFIX,
   SEAL_VERSION,
+  GRANT_PERMISSIONS,
   TOKEN_PERMISSIONS,
   TOKEN_SCOPES,
   canonicalJson,

@@ -2570,7 +2570,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/ci/dispatchtoken.ts:24",
     check:
       "Runner door: dispatch token covers only its repository and its dispatchId (221)",
-    system: "packages/lib/src/claims.ts:1449",
+    system: "packages/lib/src/claims.ts:1454",
     anchor: "if (sealed.repoId !== repoId || sealed.dispatch !== dispatch)",
     status: "same",
     how: "[G-ci-46] ",
@@ -3264,7 +3264,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/ci/dispatchtoken.ts:24",
     check:
       "the dispatch token lives 24 h, ended early by the Repo DO's liveness check.",
-    system: "packages/lib/src/claims.ts:161",
+    system: "packages/lib/src/claims.ts:166",
     anchor: "const MAX_DISPATCH_CLAIMS_MS = MAX_JOB_CLAIMS_MS;",
     status: "same",
     how: "[G-ci-105] Same since ci-attempts-1 (7e4d60e9c in f8f82df5c): dispatch claims live 24 h, as main's token. The liveness half (ended with its run) is G-217's, still missing.",
