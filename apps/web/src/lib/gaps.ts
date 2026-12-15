@@ -15,14 +15,6 @@ export const GAPS = {
     closes:
       "plat-pack (repo's commit index over the engine's log, beside code search)",
   },
-  "search-ranking": {
-    missing:
-      "repository search's relevance as main ranked it: full-text scores over names and descriptions, compared across every repository, and sort=updated",
-    meanwhile:
-      "each word matches a name or description; results come exact name first, then names starting with the words, then holding them, then descriptions only, and within each the most recently pushed (scores from different Tenants wouldn't compare, so the order is one every source computes the same way)",
-    closes:
-      "a later piece: a search index across Tenants (platform-lead, 2026-12-15); plat-fetch's search-ranking-1 brought the count and the in:, org:, user: and pushed: qualifiers",
-  },
   "uploading-assets": {
     missing:
       "a release's assets still uploading, shown to whoever may write it (repo answers them; the page leaves them out)",

@@ -11,6 +11,9 @@ import type * as Reads from "../src/reads/reads.ts";
 import * as Merge from "../src/reads/reads-merge.ts";
 import type * as Ingest from "../src/tenant/ingest/ingest.ts";
 import type { TenantDomain } from "../src/tenant/tenant-domain.ts";
+import { reads } from "@githost/directory/d1";
+import { indexFacts, type RepoFacts } from "@githost/directory/facts";
+import { FACTS_MIGRATIONS } from "@githost/directory/schema";
 import { handleRepoService } from "../src/service.ts";
 import {
   addAccount,
@@ -1249,6 +1252,110 @@ describe("the merged reads", () => {
       },
     });
     await expectFixtureAnswer(f, await service("POST", f.path, claim, f.body));
+  });
+});
+
+describe("a search ranked by relevance (rank=bm25)", () => {
+  beforeEach(buildWorld);
+
+  // A stranger's public repositories, in the fact store only; the member reads neither's Tenant.
+  const stranger = (
+    id: number,
+    name: string,
+    description: string,
+  ): RepoFacts => ({
+    id,
+    tenant: 9100,
+    owner: "stranger",
+    name,
+    createdAt: 1,
+    stateV: 1,
+    visSeq: 1,
+    public: true,
+    description,
+    entry: {
+      ownerId: 9100,
+      parentId: null,
+      updatedAt: 1,
+      lastPush: null,
+      refs: 1,
+      openPulls: 0,
+    },
+  });
+
+  const search = async (query: string): Promise<Reads.SearchAnswer> => {
+    const res = await service(
+      "GET",
+      "/reads/search?" + query,
+      await readsClaim("member"),
+    );
+    expect(res.status).toBe(200);
+    return res.json<Reads.SearchAnswer>();
+  };
+
+  it("ranks every public repository with the reader's own, the exact name first", async () => {
+    await addRepo(A.org, 721, "quillwort", "private");
+    await addRepo(A.member, 724, "quillwort-garden", "public");
+    const w = { reads: reads(env.facts), expected: FACTS_MIGRATIONS.length };
+    await indexFacts(w, [
+      {
+        ...stranger(722, "quillwort-tools", "quillwort quillwort"),
+        pushedAt: 300,
+      },
+      {
+        ...stranger(
+          723,
+          "notes",
+          "about quillwort, among many other words in a long description",
+        ),
+        pushedAt: 500,
+      },
+      // The member's own public repository is in the store too: taken once, as theirs.
+      { ...stranger(724, "quillwort-garden", "a garden"), tenant: A.member },
+    ]);
+    const a = await search("q=quillwort&rank=bm25&count=1");
+    expect(a.repos.map((r) => r.repoId)).toEqual([721, 722, 724, 723]);
+    const byId = new Map(a.repos.map((r) => [r.repoId, r]));
+    expect(byId.get(721)).toMatchObject({ visibility: "private" });
+    expect(byId.get(722)).toMatchObject({
+      ownerLogin: "stranger",
+      ownerId: 9100,
+      visibility: "public",
+      role: null,
+    });
+    expect(byId.get(724)?.role).not.toBeNull();
+    expect(a.total).toEqual({ count: 4, capped: false });
+    // Paged by offset, in the same order.
+    const seen: number[] = [];
+    let cursor: string | null = null;
+    for (let i = 0; i < 6; i++) {
+      const p: Reads.SearchAnswer = await search(
+        "q=quillwort&rank=bm25&limit=1" +
+          (cursor === null ? "" : "&cursor=" + cursor),
+      );
+      seen.push(...p.repos.map((r) => r.repoId));
+      cursor = p.cursor;
+      if (cursor === null) break;
+    }
+    expect(seen).toEqual([721, 722, 724, 723]);
+    // sort=updated: the newest push first, never pushed last.
+    const updated = await search("q=quillwort&rank=bm25&sort=updated");
+    expect(updated.repos.map((r) => r.repoId)).toEqual([723, 722, 721, 724]);
+  });
+
+  it("refuses another rank, a cursor it didn't give, and too many words", async () => {
+    const claim = await readsClaim("member");
+    for (const bad of [
+      "q=a&rank=stars",
+      "q=a&sort=updated",
+      "q=a&rank=bm25&cursor=nope",
+      "q=" +
+        Array.from({ length: 17 }, (_, i) => "w" + String(i)).join("+") +
+        "&rank=bm25",
+    ])
+      expect((await service("GET", "/reads/search?" + bad, claim)).status).toBe(
+        400,
+      );
   });
 });
 

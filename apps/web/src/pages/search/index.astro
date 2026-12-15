@@ -11,12 +11,11 @@ import PageHeader from "../../components/PageHeader.astro";
 import Layout from "../../layouts/Layout.astro";
 import type { SearchIssue, SearchPage, SearchRepo } from "../../lib/api";
 import { repoHandle, repoSearchPath, searchPath } from "../../lib/format";
-import { gap } from "../../lib/gaps";
 import { load } from "../../lib/page";
 import { SEARCH_LISTED, issueQuery, recentRepos, repoQuery, searchIssues, searchRepos, type Counted } from "../../lib/search/read";
 
 const KINDS: SearchKind[] = [
-  { key: "repositories", label: "Repositories", icon: "repo", noun: ["repository", "repositories"], hint: gap("search-ranking", "Words match repository names and descriptions, exact names first, then the most recently pushed. Narrow with in:name, org:, user: and pushed:."), placeholder: "atlas" },
+  { key: "repositories", label: "Repositories", icon: "repo", noun: ["repository", "repositories"], hint: "Words match repository names and descriptions, ranked by relevance across every public repository and yours, exact names first. Narrow with in:name, org:, user: and pushed:, or put the latest pushes first with sort:updated.", placeholder: "atlas" },
   { key: "issues", label: "Involving you", icon: "issue-opened", noun: ["issue or pull request", "issues and pull requests"], hint: `Issues and pull requests you or your agents opened, are assigned, were asked to review, or are mentioned in. Words match titles, bodies and comments. Narrow with is:open, is:pr, author:, label:, review-requested:, created: and more.`, placeholder: "is:open is:pr" },
 ];
 const PER_PAGE = SEARCH_LISTED;

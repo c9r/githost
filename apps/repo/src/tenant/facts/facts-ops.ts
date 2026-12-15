@@ -8,8 +8,8 @@
 //
 // A Tenant records its store at its first write and keeps it: today the one store, `facts`
 // (NEW_STORE). The first write also starts the backfill, which marks every repository this Tenant
-// lists a page at a time, so the ones from before the writer get rows. Running the backfill again
-// rebuilds the Tenant's rows the same way.
+// lists a page at a time, so the ones from before the writer get rows. Its marks rewrite (forget,
+// then index), so running it again rebuilds the Tenant's rows even at the versions already written.
 import type { SqlStorage } from "@cloudflare/workers-types";
 import { reads, type Writer } from "@githost/directory/d1";
 import * as FactsD1 from "@githost/directory/facts";
@@ -127,7 +127,7 @@ async function write(context: Tenant.Context): Promise<void> {
     const ids = FactsSql.repoIdsAfter(sql, backfillAfter, BACKFILL_PAGE);
     for (const repoId of ids) {
       const s = IngestSql.selectStream(sql, { kind: "repo", id: repoId });
-      FactsSql.markChanged(sql, repoId, versionOf(s.epoch, s.ackedSeq));
+      FactsSql.markRewrite(sql, repoId, versionOf(s.epoch, s.ackedSeq));
     }
     FactsSql.setBackfill(
       sql,
@@ -162,6 +162,20 @@ async function write(context: Tenant.Context): Promise<void> {
       description: isPublic ? (repo.description ?? undefined) : undefined,
       defaultBranch: isPublic ? (repo.defaultBranch ?? undefined) : undefined,
       pushedAt: isPublic && repo.pushedAt > 0 ? repo.pushedAt : undefined,
+      // What a search result shows beyond the text, as the Tenant's own entry has it (directory-ops).
+      entry: isPublic
+        ? {
+            ownerId: repo.ownerId,
+            parentId: repo.parentId,
+            updatedAt: repo.updatedAt,
+            lastPush:
+              repo.lastPushRef === null
+                ? null
+                : { accountId: repo.lastPushId, ref: repo.lastPushRef },
+            refs: repo.refs,
+            openPulls: repo.openPulls,
+          }
+        : undefined,
     });
   }
   if (page.length > 0 && store !== null) {
