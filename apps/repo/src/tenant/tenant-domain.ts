@@ -1127,6 +1127,8 @@ class TenantDomain extends DurableObject<Env> {
           ),
         );
       case "GET /feed/head":
+        // When the Tenant last acted: repo's merge, or someone inside it, never a stranger.
+        if (TenantAuth.isPrincipal(access)) TenantAuth.requireInside(access);
         return json(FeedOps.head(context));
       case "GET /feed/agents":
         // Read-only, so whoever reads the Tenant's people reads it: an org's members too.
