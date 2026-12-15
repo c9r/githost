@@ -3378,7 +3378,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3-repos.ts:704",
       check:
         "hideRemoved on direct-collaborator removal (DELETE /repos/:o/:r/collaborators/:u): the owner's Tenant revokes the grant and the person's home hides that repo's fed copies (views, feed, reviews) in the request.",
-      system: "apps/repo/src/tenant/tenant-domain.ts:984",
+      system: "apps/repo/src/tenant/tenant-domain.ts:1005",
       anchor:
         "if (home !== null) await ViewsOps.deliver(access.context, home);",
       status: "same",
@@ -3885,7 +3885,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3-invitations.ts:308",
       check:
         "GET /user/repository_invitations, /user/memberships/orgs[/:org]: only invitations the caller holds as invitee or as the invited agent's owner.",
-      system: "apps/repo/src/tenant/tenant-domain.ts:1004",
+      system: "apps/repo/src/tenant/tenant-domain.ts:1009",
       anchor: "return json(",
       status: "same",
       how: "",
@@ -4008,7 +4008,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3-repos.ts:963",
       check:
         "GET /repos/:o/:r/teams requires metadata:read (any reader, public included).",
-      system: "apps/repo/src/tenant/tenant-domain.ts:909",
+      system: "apps/repo/src/tenant/tenant-domain.ts:928",
       anchor: 'param(params, "repoId"),',
       status: "different",
       how: "REST route not ported; Tenant GET /reach/repos/:repoId/teams requires maintain or admin (requireRepoMaintainer), stricter than main.",
@@ -4495,7 +4495,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3-accounts.ts:437",
       check:
         "GET /orgs/:org/members: a non-member gets an empty list, since no membership is public.",
-      system: "packages/rest/src/orgs.ts:132",
+      system: "packages/rest/src/orgs.ts:142",
       anchor: "if (!(await standing(deps, org)).member) return emptyPage();",
       status: "same",
       how: "",
@@ -4507,7 +4507,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3-accounts.ts:103",
       check:
         "GET /orgs/:org (and GET /api/orgs/:org at orgs.ts:173): default_repository_permission (base role), the caller's role, and (on /api/orgs) the team list go only to members.",
-      system: "packages/rest/src/orgs.ts:95",
+      system: "packages/rest/src/orgs.ts:105",
       anchor: "{ ...s, baseRole: s.member ? base : null },",
       status: "same",
       how: "",
@@ -4519,7 +4519,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3-accounts.ts:504",
       check:
         "GET /user/orgs (and GET /api/me/orgs, api.ts:1192) lists only the caller's own memberships, read from their own account.",
-      system: "packages/rest/src/orgs.ts:210",
+      system: "packages/rest/src/orgs.ts:220",
       anchor:
         "if (v === undefined || isAgentId(v.accountId)) return emptyPage();",
       status: "same",
@@ -4666,9 +4666,10 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3-orgs.ts:168",
       check:
         "These org read routes gate on membership: GET /orgs/:org/members/:u, GET /orgs/:org/memberships/:u, GET /orgs/:org/teams/:slug, GET /orgs/:org/teams/:slug/memberships/:u (v3-orgs.ts:168-350), and GET /api/orgs/:org/teams/:slug/members.",
-      system: null,
-      status: "missing",
-      how: "Route not ported: the REST API has no single-member, membership, single-team or team-membership read (apps/api/src/routes.ts lists only the org, members, teams and repos). The Tenant's reads behind them (members/which, teams/:id/members) keep requireInside, so no data leaks. The routes are simply absent.",
+      system: "packages/rest/src/orgs.ts:281",
+      anchor: "if (roleOf(viewer.accountId) === null) throw notFound();",
+      status: "different",
+      how: "Ported as GET /api/v3/orgs/:org/members/:u, /memberships/:u, /teams/:slug, /teams/:slug/members and /teams/:slug/memberships/:u. Each refuses an anonymous caller 401 (signedIn) and a signed-in non-member 404, judged by the org's Tenant membersWhich (orgs.ts:281 and teamAsking at orgs.ts:339); the Tenant's own reads (members/which, teams/by-slug, teams/:id/members) refuse a non-member 404 again with requireInside. Stronger than main in two ways: a site administrator who is not a member is refused, where main treated one as owner, and an agent login as the target answers 404.",
       owner: "plat-fetch",
     },
     {
@@ -7496,7 +7497,7 @@ export const area: Area = {
       main: "apps/gateway/src/index.ts:661",
       check:
         "Every successful JSON answer under /api/ to a request with no (readable) credential is scrubbed by forStranger (auth/strangers.ts): agent_owner, on_behalf_of, delegated_by, a user's creator/chain removed, a repository's grants/teams nulled — one rule for every route, so a new route can't forget it.",
-      system: "apps/api/src/service.ts:909",
+      system: "apps/api/src/service.ts:924",
       anchor: "await answerStranger(",
       status: "same",
       how: "",
@@ -7545,7 +7546,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3.ts:666",
       check:
         "An /api/v3 request that matches no route (404/405) still authenticates and is charged to the caller's meter (or its IP), and is refused 429 when over.",
-      system: "apps/api/src/service.ts:836",
+      system: "apps/api/src/service.ts:851",
       anchor: "? await RunnerOps.postJobLog(routing, id, jobId)",
       status: "same",
       how: "",

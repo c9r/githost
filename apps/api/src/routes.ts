@@ -275,6 +275,51 @@ const REST_ROUTES: readonly Route[] = [
   {
     aspect: "rest",
     method: "GET",
+    path: "/api/v3/orgs/:org/members/:username",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "204 when they're the organization's member; members ask (anyone else 404, as for no such member), anonymous 401: rest orgMember (≤2: the org and the login in one directory query, the Tenant's membersWhich).",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/orgs/:org/memberships/:username",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "Their membership (`admin` for an owner, `member`), 404 for a non-member; members ask (anyone else 404), anonymous 401: rest orgMembership (≤2).",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/orgs/:org/teams/:team_slug",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "One team; members ask (anyone else 404, as for no such team), anonymous 401: rest orgTeam (≤3: the org, the Tenant's membersWhich, its by-slug read).",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/orgs/:org/teams/:team_slug/members",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 5,
+    summary:
+      "A team's members, Link-paged; members ask (anyone else 404), anonymous 401: rest orgTeamMembers (≤5: orgTeam's three, the Tenant's page of the team's members, the page's names in one directory batch).",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/orgs/:org/teams/:team_slug/memberships/:username",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "Their team membership (`member`, `active`), 404 when they aren't on it; members ask (anyone else 404), anonymous 401: rest orgTeamMembership (≤3: the org and the login in one directory query, the Tenant's membersWhich, its by-slug read with the account).",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
     path: "/api/v3/repos/:owner/:repo",
     accepts: [raw, anonymous],
     subrequests: CALLER_CALLS + 2,

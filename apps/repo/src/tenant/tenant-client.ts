@@ -897,6 +897,25 @@ async function listTenantTeamMembers(
   ).json<Reach.TeamMembersAnswer>();
 }
 
+/** `GET /reach/teams/by-slug/:slug` (a principal inside): the team, and whether `accountId` is on it. */
+async function tenantTeamNamed(
+  access: Tenant.DomainAccess,
+  ref: Tenant.Ref,
+  slug: string,
+  accountId?: number,
+): Promise<Reach.TeamNamedAnswer> {
+  return (
+    await callTenant(
+      access,
+      ref,
+      "GET",
+      "/reach/teams/by-slug/" +
+        seg(slug) +
+        query({ account: accountId ?? null }),
+    )
+  ).json<Reach.TeamNamedAnswer>();
+}
+
 /** `GET /reach/repos/:repoId/teams` (a repository maintainer): a page by team id. */
 async function listTenantRepoTeams(
   access: Tenant.DomainAccess,
@@ -920,6 +939,7 @@ async function listTenantRepoTeams(
 export {
   createTenantTeam as createTeam,
   listTenantTeamMembers as teamMembers,
+  tenantTeamNamed as teamNamed,
   listTenantRepoTeams as repoTeams,
   acceptTenantInvitation as acceptInvitation,
   admitTenantCi as admitCi,

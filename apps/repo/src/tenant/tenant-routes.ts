@@ -266,6 +266,15 @@ const TENANT_ROUTES: readonly Route[] = [
   },
   {
     aspect: "reach",
+    method: "GET",
+    path: "/reach/teams/by-slug/:slug",
+    accepts: [principal],
+    subrequests: 0,
+    summary:
+      "One team by slug with its member count, and with ?account= whether that account is on it (api's team reads). A principal inside only: anyone else, and an unknown slug, 404.",
+  },
+  {
+    aspect: "reach",
     method: "PUT",
     path: "/reach/teams/:teamId/grants/:repoId",
     accepts: [principal],
