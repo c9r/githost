@@ -219,8 +219,9 @@ interface Page {
   html: string;
 }
 
-/** A browser-ish client for the UI: keeps the session and bookmark cookies, posts forms with an Origin. */
-function browser(session = "") {
+/** A browser-ish client for the UI: keeps the session and bookmark cookies (and sends `also`, a
+ * cookie of the caller's), posts forms with an Origin. */
+function browser(session = "", also = "") {
   let cookie = session !== "" ? `githost_session=${session}` : "";
   let bookmark = ""; // githost_bookmark: read-your-writes across a form post's redirect (apps/web lib/bookmark.ts)
   const store = (res: Response) => {
@@ -236,7 +237,7 @@ function browser(session = "") {
       bookmark = v !== "" ? `githost_bookmark=${v}` : "";
     }
   };
-  const jar = () => [cookie, bookmark].filter(Boolean).join("; ");
+  const jar = () => [cookie, bookmark, also].filter((c) => c !== "").join("; ");
   return {
     get cookie() {
       return cookie;
@@ -712,7 +713,7 @@ try {
     body: {
       tag_name: "v1.0.0",
       name: "Atlas 1.0",
-      body: `## Highlights\n\n- **Quote-aware** parsing (#${r1.number}, ${must(commits[0], "atlas's first commit").oid.slice(0, 7)}, thanks @builder)\n- <script>alert(1)</script>tables\n- \`#${r1.number}\` in code stays text; #99999 doesn't exist\n`,
+      body: `## Highlights\n\n- **Quote-aware** parsing (#${r1.number}, ${must(commits[0], "atlas's first commit").oid.slice(0, 7)}, thanks @acceptance-agents/builder)\n- <script>alert(1)</script>tables\n- \`#${r1.number}\` in code stays text; #99999 doesn't exist\n`,
     },
   });
   {
@@ -1010,7 +1011,11 @@ try {
       "/acceptance/atlas/settings/branches",
       ["Branch protection", "refs/heads/main"],
     ],
-    ["/agents/acceptance-agents/builder?tab=repositories", ["atlas"]],
+    // ada is neither builder nor an owner of its home, so its repositories aren't listed to her (A-721).
+    [
+      "/agents/acceptance-agents/builder?tab=repositories",
+      ["No repositories you can see"],
+    ],
     [
       "/agents/acceptance-agents/builder?tab=activity",
       ['opened <a class="fe-title"'],
@@ -1181,9 +1186,9 @@ try {
       );
       expect(
         one.html.includes(
-          `href="/agents/acceptance-agents/builder" class="user-mention" rel="nofollow ugc noopener">@builder</a>`,
+          `href="/agents/acceptance-agents/builder" class="user-mention" rel="nofollow ugc noopener">@acceptance-agents/builder</a>`,
         ),
-        "@builder links to the profile",
+        "@acceptance-agents/builder links to the profile",
       );
       expect(
         one.html.includes(`<code>#${r1.number}</code>`) &&
@@ -2422,24 +2427,16 @@ try {
         );
       }
       await git(w, "reset", "-q", "--hard", "HEAD~3");
-      await until(
-        () =>
-          api<{ type: string; payload: { ref?: string } }[]>(
-            "GET",
-            "/api/v3/repos/acceptance/atlas/events?per_page=50",
-          ),
-        (f) =>
-          f.filter(
-            (e) =>
-              e.type === "PushEvent" &&
-              e.payload.ref ===
-                "refs/heads/burst/a-rather-long-branch-name-for-truncation",
-          ).length >= 3,
-        "feed",
-      );
+      // The creating push counts as one of the three: the page's feed makes every push a row of its
+      // own, where REST's events give the first as a CreateEvent.
+      const textOf = (html: string): string => html.replace(/<!-- -->/g, "");
       for (const path of ["/activity", "/agents/acceptance-agents/builder"]) {
-        const r = await b.get(path);
-        const text = r.html.replace(/<!-- -->/g, "");
+        const r = await until(
+          () => b.get(path),
+          (p) => textOf(p.html).includes("3 times in"),
+          `${path}: the three pushes in one row`,
+        );
+        const text = textOf(r.html);
         expect(r.status === 200, `${path}: status ${r.status}`);
         expect(
           text.includes("3 times in") && text.includes("Each of the 3 updates"),
@@ -2705,11 +2702,9 @@ try {
         owned.includes('href="/ada"') && owned.includes(">ada<"),
         `no owner on the bot's profile: ${owned.slice(0, 200)}`,
       );
-      const go = await b.get("/ada-bot");
-      expect(
-        go.status === 302 && go.location === "/agents/ada/ada-bot",
-        `/ada-bot: ${go.status} ${go.location}`,
-      );
+      // An agent's name is its owner's to give: alone, it names no account.
+      const bare = await b.get("/ada-bot");
+      expect(bare.status === 404, `/ada-bot: ${bare.status}`);
       const org = await b.get("/acceptance");
       expect(
         org.status === 200 && org.html.includes('href="/acceptance/atlas"'),
@@ -2824,21 +2819,23 @@ try {
         "";
       expect(
         at('id="people-write"') > 0 &&
-          at('id="people-write"') < at('data-login="builder"') &&
-          at('data-login="builder"') < at('id="people-read"') &&
-          at('id="people-read"') < at('data-login="critic"'),
+          at('id="people-write"') <
+            at(`data-login="${AGENT_LOGIN("builder")}"`) &&
+          at(`data-login="${AGENT_LOGIN("builder")}"`) <
+            at('id="people-read"') &&
+          at('id="people-read"') < at(`data-login="${AGENT_LOGIN("critic")}"`),
         "builder isn't under Write, or critic under Read",
       );
       expect(
-        /added directly/.test(row("builder")) &&
-          !/pp-role/.test(row("builder")),
-        `builder's row: ${row("builder")
+        /added directly/.test(row(AGENT_LOGIN("builder"))) &&
+          !/pp-role/.test(row(AGENT_LOGIN("builder"))),
+        `builder's row: ${row(AGENT_LOGIN("builder"))
           .replace(/<[^>]+>/g, " ")
           .replace(/\s+/g, " ")}`,
       );
       expect(
-        /added directly/.test(row("critic")),
-        `critic's row: ${row("critic")
+        /added directly/.test(row(AGENT_LOGIN("critic"))),
+        `critic's row: ${row(AGENT_LOGIN("critic"))
           .replace(/<[^>]+>/g, " ")
           .replace(/\s+/g, " ")}`,
       );
@@ -2976,7 +2973,7 @@ try {
       expect(
         access.status === 200 &&
           access.html.includes('id="invited-h"') &&
-          /Cancel ada-bot(&#39;|')s invitation/.test(access.html),
+          /Cancel ada\/ada-bot(&#39;|')s invitation/.test(access.html),
         `Access doesn't list the pending invitations (${access.status})`,
       );
       const av = await audit("/rhea/invited/settings/access", access.html);
@@ -3549,12 +3546,14 @@ try {
   await check(
     "the front page shows the conflicting review as blocked, and asks for a rebase in one click",
     async () => {
-      const home = await b.get("/");
-      const blocked =
-        home.html.split('id="blocked-h"')[1]?.split("</section>")[0] ?? "";
-      expect(
-        blocked.includes(r2.title) && blocked.includes("README.md"),
-        "not listed under blocked",
+      const home = await until(
+        () => b.get("/"),
+        (h) => {
+          const blocked =
+            h.html.split('id="blocked-h"')[1]?.split("</section>")[0] ?? "";
+          return blocked.includes(r2.title) && blocked.includes("README.md");
+        },
+        "the review under Blocked",
       );
       const v = await audit("/", home.html);
       expect(v.length === 0, v.join("\n    "));
@@ -4248,7 +4247,7 @@ try {
     async () => {
       let r = await b.post("/acceptance/atlas/issues/new", {
         title: "Quoted fields with newlines break the parser",
-        body: "See #1 and ask @builder.",
+        body: "See #1 and ask @acceptance-agents/builder.",
       });
       expect(
         r.status === 303 &&
@@ -6221,7 +6220,7 @@ try {
       const made = await b.post(page, {
         action: "promote",
         item: "Write the copy",
-        base: base ?? "",
+        base,
       });
       const back = await b.get(made.location ?? page);
       expect(
@@ -6829,7 +6828,7 @@ try {
       );
       const list = await b.get("/agents");
       expect(
-        /ada-keys[\s\S]{0,400}revoked/.test(list.html),
+        /ada-keys[\s\S]{0,400}>Revoked</.test(list.html),
         "agents page doesn't show revoked",
       );
       const res = await fetch(BASE + "/settings/agents", {
@@ -7052,16 +7051,17 @@ try {
       });
       // The signed-out steps of a provider sign-in, as a stranger sees them (no providers here, so
       // the claim page offers none; its worst case is the same calls).
-      const anon = browser();
+      // Choosing a username needs a provider's answer waiting: the page reads only that its cookie is there.
+      const anon = browser("", "githost_join=waiting");
       for (const [path, status] of [
-        ["/signin/claim", 200],
-        ["/signin/link?for=ada", 200],
-        ["/signin/username?provider=github&login=ada", 200],
-        ["/signin/refused?reason=domain&provider=github&as=a%40b.example", 403],
+        ["/join/claim", 200],
+        ["/join/link?for=ada", 200],
+        ["/join?provider=github&login=ada", 200],
+        ["/join/refused?reason=domain&provider=github&as=a%40b.example", 403],
       ] as [string, number][]) {
         const r = await anon.get(path);
         expect(
-          r.status === status || (path === "/signin/claim" && r.status === 410),
+          r.status === status || (path === "/join/claim" && r.status === 410),
           `${path}: ${r.status}`,
         );
         const v = await audit(path, r.html);
@@ -7341,7 +7341,10 @@ try {
         const text = await r.text();
         const json: unknown =
           text.startsWith("{") || text.startsWith("[") ? JSON.parse(text) : {};
-        return { status: r.status, body: { ...Object(json) } };
+        return {
+          status: r.status,
+          body: typeof json === "object" && json !== null ? { ...json } : {},
+        };
       };
       const is = (
         what: string,
@@ -8088,6 +8091,7 @@ try {
       expect(
         own.status === 200 &&
           own.html.includes("ada/ada-helper") &&
+          own.html.includes('href="/acceptance/helper-reach"') &&
           own.html.includes('href="/agents/ada/ada-helper?tab=activity"'),
         `the agent's page at /agents/ada/ada-helper: ${own.status}`,
       );
@@ -8107,7 +8111,7 @@ try {
       );
       const revoked = row((await b.get(page)).html);
       expect(
-        revoked.includes("revoked") &&
+        revoked.includes(">Revoked<") &&
           revoked.includes("until it's restored") &&
           revoked.includes("confirm=restore"),
         "not shown as revoked, with why and Restore",
@@ -8133,11 +8137,11 @@ try {
         login: "ada/ada-helper",
       });
       expect(
-        rs.status === 303 && rs.location!.includes("for=ada%2Fada-helper"),
-        `restore: ${rs.status} ${rs.location}`,
+        rs.status === 200 && shownToken(rs.html) !== undefined,
+        `restore shows no new token: ${rs.status} ${rs.location}`,
       );
       expect(
-        !row((await b.get(page)).html).includes(">revoked<"),
+        !row((await b.get(page)).html).includes(">Revoked<"),
         "still revoked after a restore",
       );
       const prof = "/settings/profile";
@@ -8238,7 +8242,7 @@ try {
       );
       const revoked = row((await b.get(page)).html);
       expect(
-        revoked.includes(">revoked<") &&
+        revoked.includes(">Revoked<") &&
           revoked.includes("until it's restored") &&
           revoked.includes("confirm=restore"),
         "not shown as revoked, with why and Restore",
@@ -8248,11 +8252,11 @@ try {
         login: "guild/guild-triage",
       });
       expect(
-        rs.status === 303 && rs.location!.includes("for=guild%2Fguild-triage"),
-        `restore: ${rs.status} ${rs.location}`,
+        rs.status === 200 && shownToken(rs.html) !== undefined,
+        `restore shows no new token: ${rs.status} ${rs.location}`,
       );
       expect(
-        !row((await b.get(page)).html).includes(">revoked<"),
+        !row((await b.get(page)).html).includes(">Revoked<"),
         "still revoked after a restore",
       );
       // A member sees the list, read-only, and can't change it.
