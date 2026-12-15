@@ -22,12 +22,14 @@ export interface Startable<Egress> {
 export interface StartPlan<Egress> {
   /** For errors: "Engine", "Runner". */
   name: string;
+  /** Its calls to `host`, answered by `egress`: its only way out, unless it has the internet. */
+  out: { host: string; egress: () => Egress };
   /**
-   * Its calls out: to `host`, answered by `egress` (the engine's, its only way out), or "internet",
-   * left as they are (the runner's, to the public origin's /api/runner).
+   * Whether it reaches the internet. The engine doesn't: it parses bytes anyone may have sent, and
+   * needs nothing there. A CI runner does, as GitHub's do (runner-start.ts).
    */
-  out: { host: string; egress: () => Egress } | "internet";
-  /** Its image, instance and environment. */
+  internet: boolean;
+  /** Its image, instance and environment; `internet` is said above, not here. */
   options: () => Promise<ContainerStartupOptions>;
   idleMs: number;
   /** Whether it answers yet (its /health); a throw counts as not yet. */
@@ -51,9 +53,9 @@ export async function startContainer<Egress>(
   // Read afresh each time: the Container's state moves while this awaits.
   const running = (): boolean => c.running;
   if (!running()) {
-    if (plan.out !== "internet")
-      await c.interceptOutboundHttp(plan.out.host, plan.out.egress());
+    await c.interceptOutboundHttp(plan.out.host, plan.out.egress());
     const options = await plan.options();
+    options.enableInternet = plan.internet;
     if (!running()) {
       try {
         c.start(options);

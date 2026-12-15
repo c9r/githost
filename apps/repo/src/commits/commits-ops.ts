@@ -146,13 +146,17 @@ function checkRequest(req: Commits.Request): string {
 /**
  * The commit's parent at `tip`, or a refusal: a new branch starts at `from` (a branch or a commit),
  * only while it doesn't exist; without `from`, a missing branch is only the first commit of an
- * empty repository. Without every edit's base, the tip must be the one the caller read.
+ * empty repository. Without every edit's base, the tip must be the one the caller read. `limited`:
+ * the caller may only change some folders, so a commit id in `from` must be a branch's tip. Any other
+ * commit could hold changes outside them that no one could make (a refs/for proposal's), and the new
+ * branch would carry them.
  */
 function parentAt(
   sql: SqlStorage,
   req: Commits.Request,
   ref: string,
   tip: Repo.Oid | null,
+  limited: boolean,
 ): Repo.Oid | null {
   if (req.from !== undefined) {
     if (tip !== null)
@@ -161,7 +165,16 @@ function parentAt(
         "validation",
         req.branch + " exists: commit to it, or name a new branch",
       );
-    if (OID.test(req.from)) return req.from;
+    if (OID.test(req.from)) {
+      if (limited && RefsSql.branchesAt(sql, req.from, 1).length === 0)
+        fail(
+          403,
+          "forbidden",
+          "from: your writes are limited to some paths, so start at a branch or a branch's tip; no branch is at " +
+            req.from,
+        );
+      return req.from;
+    }
     const at = RefsSql.select(sql, "refs/heads/" + req.from)?.oid;
     if (at === undefined)
       fail(422, "validation", "from: no branch " + req.from);
@@ -269,7 +282,13 @@ async function commitFiles(
   try {
     for (let attempt = 0; attempt < TRIES; attempt++) {
       const tip = tipNow();
-      const parent = parentAt(sql, req, ref, tip);
+      const parent = parentAt(
+        sql,
+        req,
+        ref,
+        tip,
+        onto === null && answer.paths.limited,
+      );
       const dirs: Record<string, Row[]> = {};
       if (parent !== null) {
         // Contents are capped at MAX_BYTES, but the trees rewritten are not: up to 64 directories
