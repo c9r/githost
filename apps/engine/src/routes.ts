@@ -6,9 +6,9 @@
 // most of these (resources.ts). Plain data: config reads it, and the code takes its caps from here,
 // so a bound can't drift from what the code does.
 //
-// EngineDomain's bounds are dominated by the Container's start: each call to the Container may
-// start it first and ask /health until it answers, up to HEALTH_TRIES times. Fixed, but large:
-// program notebooks/subrequest-bounds.md has it as plat-pack's to shrink.
+// Each call to the Container may start it first and ask /health until it answers: HEALTH_TRIES
+// times at most, waiting longer after each (HEALTH_WAITS_MS), so a slow start costs time, never
+// subrequests.
 import {
   maxSubrequests,
   packs,
@@ -19,8 +19,16 @@ import {
 /** Most packs a streamed clone concatenates: RepoDomain plans a stream only up to this many. */
 const MAX_CONCAT = 8;
 
-/** How many times a Container's start asks /health before giving up (100 ms apart). */
-const HEALTH_TRIES = 300;
+/**
+ * What a Container's start waits after each /health that didn't answer, doubling from 100 ms to
+ * 6.4 s: about 32 s in all, as long as the 300 tries 100 ms apart that it replaces, in 10 fetches.
+ */
+const HEALTH_WAITS_MS: readonly number[] = [
+  100, 200, 400, 800, 1600, 3200, 6400, 6400, 6400, 6400,
+];
+
+/** How many times a Container's start asks /health before giving up. */
+const HEALTH_TRIES = HEALTH_WAITS_MS.length;
 
 /**
  * One call to the Container (engine-domain.ts send): the call, after a start's three control calls
@@ -157,6 +165,7 @@ export {
   EGRESS_ROUTES,
   ENGINE_ROUTES,
   HEALTH_TRIES,
+  HEALTH_WAITS_MS,
   MAX_CONCAT,
   SERVICE_ROUTES,
   engineMaxSubrequests,
