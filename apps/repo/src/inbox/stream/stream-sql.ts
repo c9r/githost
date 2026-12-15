@@ -8,23 +8,27 @@ const streamMigrations: readonly Migration[] = [
   { aspect: "stream", version: 1, name: "stream", sql: migration0001 },
 ];
 
-/** The last seq applied from `stream`; 0 before its first. */
-function ackedSeq(sql: SqlStorage, stream: Stream.Ref): number {
-  const row = sql
-    .exec<{ acked: number }>(
-      "SELECT acked FROM inbox_streams WHERE kind = ? AND id = ? AND epoch = ?",
+/** Where a sender's stream stands here: its newest epoch and that epoch's last applied seq. */
+interface StreamPlace {
+  readonly epoch: number;
+  readonly acked: number;
+}
+
+/** The place of `stream`'s sender (by kind and id, any epoch); undefined before its first. */
+function place(sql: SqlStorage, stream: Stream.Ref): StreamPlace | undefined {
+  return sql
+    .exec<{ epoch: number; acked: number }>(
+      "SELECT epoch, acked FROM inbox_streams WHERE kind = ? AND id = ?",
       stream.kind,
       stream.id,
-      stream.epoch,
     )
     .toArray()[0];
-  return row?.acked ?? 0;
 }
 
 function setAckedSeq(sql: SqlStorage, stream: Stream.Ref, acked: number): void {
   sql.exec(
     "INSERT INTO inbox_streams (kind, id, epoch, acked) VALUES (?, ?, ?, ?) " +
-      "ON CONFLICT (kind, id, epoch) DO UPDATE SET acked = excluded.acked",
+      "ON CONFLICT (kind, id) DO UPDATE SET epoch = excluded.epoch, acked = excluded.acked",
     stream.kind,
     stream.id,
     stream.epoch,
@@ -32,4 +36,5 @@ function setAckedSeq(sql: SqlStorage, stream: Stream.Ref, acked: number): void {
   );
 }
 
-export { ackedSeq, setAckedSeq, streamMigrations as migrations };
+export type { StreamPlace as Place };
+export { place, setAckedSeq, streamMigrations as migrations };
