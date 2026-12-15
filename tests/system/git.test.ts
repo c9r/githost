@@ -12,7 +12,11 @@ import { createInterface } from "node:readline";
 import { after, before, describe, it } from "node:test";
 import { promisify } from "node:util";
 import { servePort } from "../port.ts";
-import { countSubrequests, describeCount } from "./subrequests.ts";
+import {
+  countSubrequests,
+  describeCount,
+  summarizeCount,
+} from "./subrequests.ts";
 
 const ROOT = join(import.meta.dirname, "../..");
 const TOKEN = "t";
@@ -215,8 +219,9 @@ void describe("git on serve:system", () => {
       )) !== "",
     );
   });
-  void it("kept every invocation within its route's subrequest bound", async () => {
+  void it("kept every invocation within its route's subrequest bound", async (t) => {
     const count = await countSubrequests(base);
+    for (const line of summarizeCount(count)) t.diagnostic(line);
     ok(count.invocations.length > 0, "the serve recorded no invocation");
     strictEqual(describeCount(count), "");
   });

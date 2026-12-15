@@ -238,3 +238,16 @@ export function describeCount(c: Count): string {
     ...c.unrouted.map((i) => `in no route table: ${line(i)}`),
   ].join("\n");
 }
+
+/** Each route's most subrequests seen, and what wasn't reached: a test's diagnostics. */
+export function summarizeCount(c: Count): string[] {
+  const most = new Map<string, number>();
+  for (const i of c.invocations) {
+    const key = `${i.worker} ${i.name} ${i.url === null ? "" : new URL(i.url).pathname}`;
+    most.set(key, Math.max(most.get(key) ?? 0, i.subrequests));
+  }
+  return [
+    ...[...most].map(([k, n]) => `${k}: ${String(n)}`),
+    `${String(c.unreached.length)} routes not reached`,
+  ];
+}
