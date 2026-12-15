@@ -72,10 +72,9 @@ export interface Env {
   ENGINE_URL: string;
   /**
    * Push hooks (src/pushhooks/): runs a repository's .githost/register.ts in a Dynamic Worker, no
-   * network, no bindings. Unbound, a push any program hook matches is refused (fail closed).
-   * Dynamic Workers are Workers Paid, billed per use: binding it in production is the owner's call.
+   * network, no bindings. Every instance binds it (cloudflare.config.ts): hooks have no off switch.
    */
-  HookLoader?: WorkerLoader | undefined;
+  HookLoader: WorkerLoader;
   /** Production: the engine as a Container, one instance per repository (src/container.ts). */
   EngineDomain?: DurableObjectNamespace<Engine>;
   /** Identifies this serve run, so its readiness probe can't be answered by another process. */
