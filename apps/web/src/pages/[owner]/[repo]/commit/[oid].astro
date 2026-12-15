@@ -1,5 +1,4 @@
 ---
-import type { CheckRun, CommitCheckState, CommitStatus } from "../../../../lib/api";
 import ChecksSummary from "../../../../components/ChecksSummary.astro";
 import Diff from "../../../../components/Diff.astro";
 import Oid from "../../../../components/Oid.astro";
@@ -12,28 +11,32 @@ import { bodyOf, commitPath, pullPath, short, subject, treePath, repoParam } fro
 import { load } from "../../../../lib/page";
 import { repoPage } from "../../../../lib/repo/page";
 import { shownOwner } from "../../../../lib/collab";
-import { gap } from "../../../../lib/gaps";
+import { commitChecks } from "../../../../lib/ci/read";
 import { commitPulls } from "../../../../lib/repo/read";
-import { pageParam, withParam, type MoreWindow } from "../../../../lib/paging";
+import { withParam } from "../../../../lib/paging";
 
 const name = repoParam(Astro.params);
 const oid = Astro.params.oid!;
 const found = await repoPage(Astro, name);
 if (found instanceof Response) return found;
 const code = await Astro.locals.services.code();
-// The commit, its checks beside it, and the pull request it landed (three calls; the last two may
-// fail alone: no checks, or no link, shown then). Past 100 check runs, the checks are a window
-// (lib/paging.ts moreWindow, keyed: the first page and the slice Load more asked for, checks_page)
-// with the host's roll-up of them all: at most two more calls, whatever the count.
-const checksAt = pageParam(Astro.url, "checks_page");
-const loaded = await load(Astro, () => Promise.all([code.commit(name, oid, { hl: 1 }), commitPulls(Astro.locals.services, name, oid)]));
+// The commit (1), the pull request it landed (2: the repository by name, its pulls), and its
+// checks beside them (lib/ci/read.ts commitChecks: a page of check runs failing first and the
+// combined status, then the people they name, 3); the last two may fail alone: no checks, or no
+// link, shown then. Past 100 check runs, the checks are a window: the first page and the slice
+// Load more asked for (checks_after, repo's cursor), with repo's roll-up of them all: at most two
+// more calls, whatever the count. Eight at most.
+const checksAfter = Astro.url.searchParams.get("checks_after") ?? undefined;
+const s = Astro.locals.services;
+const loaded = await load(Astro, () =>
+  Promise.all([
+    code.commit(name, oid, { hl: 1 }),
+    commitPulls(s, name, oid),
+    commitChecks(s, found.repoId, oid, checksAfter).catch(() => null),
+  ]),
+);
 if (loaded instanceof Response) return loaded;
-const [c, pulls] = loaded;
-// Until CI's checks and commit states are served, the commit shows without them.
-void checksAt;
-const checksWin = gap("commit-checks", null as MoreWindow<CheckRun> | null);
-const status = gap("commit-checks", null as { statuses: CommitStatus[] } | null);
-const rollup = gap("commit-checks", null as CommitCheckState | null);
+const [c, pulls, checksWin] = loaded;
 const body = bodyOf(c.message);
 // The pull request this commit landed as (merge, squash or rebase), linked by the title.
 const mergedIn = pulls.find((p) => p.merged)?.number;
@@ -82,7 +85,7 @@ const linked = Astro.locals.me !== null;
       </div>
       {body && <pre class="message" tabindex="0" aria-label="Commit message body">{body}</pre>}
     </header>
-    <ChecksSummary repo={name} checks={checksWin?.head ?? []} chunk={checksWin?.chunk ?? []} more={checksWin?.more ? { n: checksWin.more.n, href: withParam(Astro.url, "checks_page", checksWin.more.page, "checks-chunk"), load: true } : null} rollup={rollup} statuses={status?.statuses ?? []} />
+    <ChecksSummary repo={name} checks={checksWin?.head ?? []} chunk={checksWin?.chunk ?? []} more={checksWin?.more ? { n: checksWin.more.n, href: withParam(Astro.url, "checks_after", checksWin.more.after, "checks-chunk"), load: true } : null} rollup={checksWin?.rollup ?? null} statuses={checksWin?.statuses ?? []} />
     <section aria-labelledby="changes-h" class="stack">
       <h2 id="changes-h" class="changes-h">Changes{c.parents.length > 1 ? " against the first parent" : ""}</h2>
       {/* Beside a file tree, as Files changed and compare show theirs: one summary, in the tree's card,
