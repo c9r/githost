@@ -2,17 +2,20 @@
 // (the Domain sends a path this table knows here, the rest to pulls-routes.ts). Bounds as
 // issues-routes.ts: can() once (1), then the gate over the Domain's own rows and one transaction.
 //
-// PUT /pulls/:number/merge is plat-actors' MergePath (the engine's merge, hooks, the ref update),
-// beside GET here: the same path, another method and another table.
+// PUT /pulls/:number/merge is MergePath (merge-path.ts): the engine's merge and the ref update.
 import {
   anonymous,
+  FRONTS,
   job,
   principal,
+  service,
   type Route,
 } from "@githost/lib/route-table";
 
 const read = [anonymous, principal, job];
 const write = [principal, job];
+/** The fronts' merge (mcp's merge_pull_request, the web's merge button) on the caller's seal. */
+const merging = [principal, job, service(FRONTS, "collab")];
 
 const MERGE_ROUTES: readonly Route[] = [
   {
@@ -23,6 +26,15 @@ const MERGE_ROUTES: readonly Route[] = [
     subrequests: 3,
     summary:
       "The merge box for the caller (Merge.MergeBox): the gate (blockers, each with its reason and hint, the mergeable state, the methods), the methods the repository allows, auto-merge if on, and whether the caller may merge or turn on auto-merge. An agent's auto-merge or place in a merge queue, once it's stopped, is put down first (its home asked, ≤2).",
+  },
+  {
+    aspect: "merge",
+    method: "PUT",
+    path: "/pulls/:number(\\d+)/merge",
+    accepts: merging,
+    subrequests: 8,
+    summary:
+      "Merge the pull (MergePath, merge-path.ts): {method?, commitTitle?, commitMessage?, sha?}. 200 Merge.Done; 405 not mergeable (blockers, conflicts), 409 the head or base moved, 403 path grants or the payer's plan, 422/503 the engine. can() 1, the compute ≤3 when stale, the paths' dry run ≤1, the Tenant's reserve 1, the directory's logins 1, the engine's merge 1.",
   },
   {
     aspect: "merge",
