@@ -37,6 +37,8 @@ export interface Services {
    * null for a stranger.
    */
   readonly seal: string | null;
+  /** The viewer's account id (their Account object's ref); null for a stranger. */
+  readonly viewerId: number | null;
   /**
    * `call` with the viewer's seal, re-made as a grant refusal allows (lib/grant.ts): `grant-pending`
    * waits and calls again, `grant-stale` asks auth for a fresh seal and calls again, once. Later
@@ -115,6 +117,7 @@ export function services(init: ServicesInit): Services {
     get seal() {
       return held.seal;
     },
+    viewerId,
     withSeal,
     rid,
     budget,
