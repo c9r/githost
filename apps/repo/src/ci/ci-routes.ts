@@ -4,6 +4,7 @@
 // Each: can() once (1), then the aspect's own rows in one transaction.
 import {
   anonymous,
+  dispatch,
   FRONTS,
   job,
   principal,
@@ -17,7 +18,28 @@ const COLLAB = service(FRONTS, "collab");
 const read = [anonymous, principal, job, COLLAB];
 const write = [principal, COLLAB];
 
+/** The runner before its jobs exist: its dispatch claims, or api passing them on (S(api, "ci.runner") on them). */
+const runner = [dispatch, service(["api"], "ci.runner")];
+
 const CI_ROUTES: readonly Route[] = [
+  {
+    aspect: "ci",
+    method: "GET",
+    path: "/ci/dispatches/:id/workflows",
+    accepts: runner,
+    subrequests: 1,
+    summary:
+      "The runner's read of a sent dispatch's workflow files at its commit (that dispatch's claims only): the engine's `workflows`, {files: [{path, content}], truncated}. The commit is the dispatch's own, never the caller's.",
+  },
+  {
+    aspect: "ci",
+    method: "POST",
+    path: "/ci/dispatches/:id/runs",
+    accepts: runner,
+    subrequests: 0,
+    summary:
+      "The runner registers the run it made of one of the dispatch's workflows (that dispatch's claims only): {workflowPath, workflowName, jobs: [{key, name, needs?}] (1 to 256), title?}. 201 {runId, runNumber, jobs: [{key, jobId}]}, queued; the same workflow again answers the same run (200).",
+  },
   {
     aspect: "ci",
     method: "POST",
