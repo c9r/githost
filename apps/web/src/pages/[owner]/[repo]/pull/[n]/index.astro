@@ -95,7 +95,8 @@ const data = await load(Astro, async () => {
     narrowed(menuQ.labels),
     menuQ.milestones === menuQ.labels ? null : narrowed(menuQ.milestones),
     onRepo(s, "repo pull", (a) => PullsClient.get(a, found.repoId, num)),
-    onRepo(s, "repo overlaps", (a) => OverlapClient.overlapsOfPull(a, found.repoId, num)),
+    // Who else is changing its files is for people signed in: repo answers no stranger.
+    me === null ? { groups: [], more: false } : onRepo(s, "repo overlaps", (a) => OverlapClient.overlapsOfPull(a, found.repoId, num)),
     // The head's checks; none shown to a viewer who may not read them.
     commitChecks(s, found.repoId, page.pull.head.oid, undefined).catch((e: unknown) => {
       if (e instanceof HttpError && (e.status === 403 || e.status === 404)) return null;

@@ -26,6 +26,22 @@ export const validPackKey = (key: string) =>
   /^[^/]+\/archive-[0-9a-f]{40}-[0-9a-f]{16}\.(tar\.gz|zip)$/.test(key);
 
 /**
+ * A pack's index, `<repo>/<id>.idx`, stored beside its pack by the Container: what a receive reads
+ * of a pack its cache lacks (crates/engine/src/ranged.rs). It's the engine's alone: it goes with its
+ * pack (indexKey), and a listing names it by its pack (packOfIndex), so repo never sees one.
+ */
+export const validIndexKey = (key: string): boolean =>
+  /^[^/]+\/[A-Za-z0-9-]+\.idx$/.test(key);
+
+/** The index key of the pack under `key`; undefined for what has none (an archive, roots). */
+export const indexKey = (key: string): string | undefined =>
+  key.endsWith(".pack") ? `${key.slice(0, -".pack".length)}.idx` : undefined;
+
+/** The pack key an index belongs to; undefined when `key` isn't an index's. */
+export const packOfIndex = (key: string): string | undefined =>
+  key.endsWith(".idx") ? `${key.slice(0, -".idx".length)}.pack` : undefined;
+
+/**
  * A reclaim job's roots (engine.ts Job): `<repo>/<id>.roots`, stored beside the packs (`packs/<key>`)
  * so the purge's listing and collect's delete cover it. Its bytes are object ids, each 40 hex
  * digits and a newline (ROOT_LINE bytes).
@@ -137,12 +153,4 @@ export function sliced(
     },
     { highWaterMark: 0 },
   );
-}
-
-/** Delete packs in one batched call (R2 takes up to 1000 keys). */
-export async function deletePacks(
-  packs: R2Bucket,
-  keys: string[],
-): Promise<void> {
-  if (keys.length > 0) await packs.delete(keys.map(packKey));
 }

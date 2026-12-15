@@ -4,9 +4,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
+  accountOf,
   assigneeNames,
   inOrder,
   lanesOf,
+  markOf,
   place,
   rankBetween,
   reassigned,
@@ -336,6 +338,39 @@ void test("an agent named bare and by its login is one account, called by its na
   assert.equal(two.name("ines/bot"), "ines/bot");
   assert.equal(two.name("rhea/bot"), "rhea/bot");
   assert.equal(two.name("bot"), "bot");
+});
+
+void test("a mark is drawn from the whole login, however the board calls the account", () => {
+  const names = assigneeNames([
+    "builder-7",
+    "ines/builder-7",
+    "ines",
+    "scout",
+    "gone",
+  ]);
+  const named = (n: string) =>
+    n === "ines"
+      ? { login: "ines", kind: "user" as const }
+      : n === "scout"
+        ? { login: "ines/scout", kind: "agent" as const }
+        : undefined;
+  const mark = (n: string) => markOf(n, accountOf(n, names, named));
+  assert.deepEqual(
+    mark("builder-7"),
+    { name: "ines/builder-7", kind: "agent" },
+    "the login a card writes",
+  );
+  assert.deepEqual(mark("ines"), { name: "ines", kind: "user" });
+  assert.deepEqual(
+    mark("scout"),
+    { name: "ines/scout", kind: "agent" },
+    "the directory's, where no card says",
+  );
+  assert.deepEqual(
+    mark("gone"),
+    { name: "gone", kind: "unknown" },
+    "nobody's: no creature",
+  );
 });
 
 void test("reassigning from a lane takes the account as the file wrote it, and keeps the rest as written", () => {

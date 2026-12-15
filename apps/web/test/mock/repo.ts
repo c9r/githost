@@ -277,6 +277,33 @@ function code(action: string, p: Record<string, unknown>): Response {
               ]
             : [],
       });
+    // Commit search over the default branch's history: the commit that added parse(), for "parse";
+    // "merge:maybe" is a qualifier it can't read.
+    case "searchCommits": {
+      if (p.q === "merge:maybe")
+        return failed(
+          422,
+          "can't read merge:maybe as a commit search qualifier",
+        );
+      const found =
+        p.q === "parse"
+          ? commits.filter((c) => c.message.startsWith("Add parse()"))
+          : [];
+      return answered({
+        total_count: found.length,
+        incomplete_results: false,
+        indexed: oid(0xa1),
+        items: found.map((c) => ({
+          oid: c.oid,
+          tree: oid(0xe5),
+          message: c.message,
+          author: c.author,
+          committer: c.committer,
+          parents: c.parents,
+          score: 1,
+        })),
+      });
+    }
     // A pull request's commits, oldest first: the stand-in's two newest, whatever the range.
     // Two refs compared, as the engine answers: a ref against itself is identical; anything else
     // is the stand-in's two newest commits ahead, oldest first, and the one changed file. `far` is
@@ -796,7 +823,7 @@ function legacyBlob(p: Record<string, unknown>): Response {
   });
 }
 
-/** legacy's object: its view and its one branch, to anyone signed in; no issues or pulls. */
+/** legacy's object: its view and its one branch, to anyone signed in; no issues, pulls or watches. */
 function legacyRepo(request: Request): Response {
   if (request.headers.get("authorization") === null)
     return json({ type: "not-found", message: "Not Found" }, 404);
@@ -839,6 +866,7 @@ function legacyRepo(request: Request): Response {
   }
   if (url.pathname === "/issues" || url.pathname === "/pulls")
     return json({ items: [], next: null, counts: { open: 0, closed: 0 } });
+  if (url.pathname === "/watches") return json({ watches: [] });
   // Its record: no .githost/config and no status or plan file, so no project; its pushes are
   // the latest changes.
   if (url.pathname === "/record")
@@ -3982,7 +4010,7 @@ const TENANTS: Record<
                 role: "write",
                 sources: [{ kind: "direct", role: "write" }],
                 refs: ["refs/heads/feature/*"],
-                paths: null,
+                paths: ["docs/", "AGENTS.md"],
                 // A stand-in's cap, to show the line: an owner with no role here (hopper).
                 limitedBy: { accountId: 103, role: null },
               },

@@ -437,7 +437,7 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
     a === "agents" &&
     b !== undefined &&
     c !== undefined &&
-    (act === "revoke" || act === "restore")
+    (act === "revoke" || act === "restore" || act === "token")
   )
     return await post(() => PrincipalsOps.postAgentState(call, b, c, act));
   if (s.length === 2 && a === "users" && b !== undefined)
@@ -518,6 +518,14 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
         ),
       );
   }
+  if (
+    s.length === 4 &&
+    a === "user" &&
+    b === "tokens" &&
+    c !== undefined &&
+    s[3] === "agents"
+  )
+    return await get(() => TokensOps.getTokenAgents(call, c));
   if (a === "user" && b === "tokens" && (s.length === 2 || s.length === 3))
     return await TokensOps.tokensRoute(call, { kind: "self" }, c);
   if (
@@ -1945,6 +1953,10 @@ async function routeRunner(routing: ApiRouting): Promise<Response> {
     if (s.length === 4 && jobs === "settled")
       return method === "POST"
         ? await RunnerOps.postSettled(routing, id)
+        : notAllowed();
+    if (s.length === 4 && jobs === "failed")
+      return method === "POST"
+        ? await RunnerOps.postFailed(routing, id)
         : notAllowed();
     if (s.length === 5 && jobs === "jobs" && jobId !== undefined)
       return method === "POST"

@@ -59,6 +59,7 @@ function fakes(
           calls.push("role " + String(q.accountId));
           return {
             role: roles.get(q.accountId) ?? null,
+            inside: (roles.get(q.accountId) ?? null) !== null,
             epoch: 1,
             refs: [],
             paths: [],
@@ -147,6 +148,7 @@ const user = (id: number, login = "u" + String(id)): Principal => ({
   chain: [],
   token: null,
   grantVersion: null,
+  credential: { kind: "signed-in" },
   session: null,
 });
 

@@ -11,6 +11,7 @@ import * as IssuesSql from "../issues/issues-sql.ts";
 import type * as Repo from "../repo/repo.ts";
 import * as Notify from "./notify.ts";
 import * as NotifyRecipients from "./notify-recipients.ts";
+import * as NotifyState from "./notify-state.ts";
 
 /** The item an event is about: an issue's or pull request's number, from its subject or payload. */
 function itemNumber(event: Events.Val): number | null {
@@ -26,11 +27,21 @@ function itemNumber(event: Events.Val): number | null {
   return typeof n === "number" ? n : null;
 }
 
-/** The account an event names (assigned, or asked to review), if it's one. */
+/** The account an event names (assigned or asked to review, or no longer), if it's one. */
 function namedOf(event: Events.Val): number | null {
   const p = event.payload;
-  const n = event.type.endsWith(".assigned") ? p.assignee : p.reviewer;
+  const n = event.type.endsWith("assigned") ? p.assignee : p.reviewer;
   return typeof n === "number" ? n : null;
+}
+
+/** Whom an event's text mentions; for an edit, only whom it newly names (its payload's `named`). */
+function mentionsOf(event: Events.Val): readonly number[] {
+  if (event.type !== "issues.edited" && event.type !== "pulls.edited")
+    return event.mentions ?? [];
+  const named = event.payload.named;
+  if (!Array.isArray(named)) return [];
+  const items: readonly unknown[] = named;
+  return items.filter((id) => typeof id === "number");
 }
 
 const TOLD_REASONS: readonly Inbox.Reason[] = [
@@ -155,14 +166,15 @@ function record(
   const { sql, entity } = context;
   const row = IssuesSql.selectRow(sql, number);
   if (row === undefined) return;
+  const named = namedOf(event);
   const recipients = NotifyRecipients.recipients({
     type: event.type,
     actorId: event.actor?.accountId ?? null,
     authorId: row.authorId,
     assignees: IssuesSql.selectAssignees(sql, number),
-    mentions: event.mentions ?? [],
+    mentions: mentionsOf(event),
     teamMentions: event.teamMentions ?? [],
-    named: namedOf(event),
+    named,
     told: toldOf(event),
   });
   const isPull = row.isPull !== 0;
@@ -203,18 +215,36 @@ function record(
     admin: false,
     at: event.at,
   };
+  const change = NotifyState.subjectChange(sql, event, row);
+  const stateOf = (
+    accountId: number,
+    reason: Inbox.Reason | null,
+  ): Inbox.SlotState =>
+    NotifyState.stateFor(
+      event,
+      base.event,
+      change,
+      accountId === named
+        ? NotifyState.namedChange(event.type)
+        : NotifyState.UNCHANGED,
+      reason,
+    );
   for (const [accountId, reason] of recipients)
     outbox.put(Notify.inboxDest(accountId), {
       type: "inbox/delivery",
       at: event.at,
-      delivery: { ...base, reason },
+      delivery: { ...base, reason, state: stateOf(accountId, reason) },
     });
   // The actor's own change is a look: their thread on the item is read up to it.
   if (event.actor !== null)
     outbox.put(Notify.inboxDest(event.actor.accountId), {
       type: "inbox/delivery",
       at: event.at,
-      delivery: { ...base, look: true },
+      delivery: {
+        ...base,
+        look: true,
+        state: stateOf(event.actor.accountId, null),
+      },
     });
 }
 

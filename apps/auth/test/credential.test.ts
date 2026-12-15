@@ -66,6 +66,7 @@ const row: Credential.Row = {
   repositories: "[7]",
   refs: '["refs/heads/main"]',
   paths: null,
+  agentsOrg: null,
   expiresAt: null,
   lastUsedAt: null,
   revokedAt: null,

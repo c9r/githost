@@ -83,6 +83,8 @@ export function makeKeys(): KeySet {
       // c1, c2…: the kids CI_SECRETS_KEYS stored envelopes name, which a migrating instance copies
       // in verbatim, so every instance's data ring counts one way (design/secrets.md, "Formats").
       DATA_KEYS: symmetricRing("c1"),
+      // The CI runner's door: engine sends it, and its Container checks it (at least 32 characters).
+      RUNNER_SECRET: randomBytes(32).toString("hex"),
       VAPID_KEYS: JSON.stringify(vapid),
       VAPID_PUBLIC_KEY: vapid.publicKey,
     },

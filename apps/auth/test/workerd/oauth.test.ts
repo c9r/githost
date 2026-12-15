@@ -307,6 +307,23 @@ describe("connecting an OAuth client to mcp", () => {
     );
   });
 
+  it("makes none of its person's tokens: the seal it verifies to is a connector's", async () => {
+    const pair = await exchangeCode(await approvedCode());
+    const verified = await verify(String(field(pair.body, "access_token")));
+    expect(verified.status).toBe(200);
+    const made = await atAccount("/tokens", "Bearer " + String(verified.seal), {
+      name: "minted",
+      full: false,
+      permissions: { contents: "read" },
+      repositories: "all",
+      refs: null,
+      paths: null,
+      agentsOrg: null,
+      expires: { kind: "default" },
+    });
+    expect(made.status).toBe(403);
+  });
+
   it("refuses a replayed code, and revokes what its first use made", async () => {
     const code = await approvedCode();
     const first = await exchangeCode(code);

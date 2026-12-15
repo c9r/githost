@@ -15,7 +15,7 @@ import IdentityMark from "./IdentityMark.astro";
 import Label from "./Label.astro";
 interface Props {
   name: string;
-  kind?: Kind | "User" | "Bot" | "Organization" | undefined;
+  kind?: Kind | "User" | "Bot" | "Organization" | "unknown" | undefined;
   /** Link the name to the identity's page. Default true. */
   link?: boolean;
   /** Show an "agent" Label after an agent's name (people and organizations get none). */

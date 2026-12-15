@@ -407,6 +407,13 @@ async function routeCi(
         CiDispatchOps.settle(access.context, { dispatchId: id }, keep),
       );
     }
+    case "POST /ci/dispatches/:id/failed": {
+      const id = liveDispatch(access, params, now);
+      const report = CiDispatchOps.parseFailed(await readBody(request));
+      return json(
+        CiDispatchOps.fail(access.context, { dispatchId: id }, report, now),
+      );
+    }
     case "POST /ci/dispatches/:id/runs/:runId(\\d+)/concurrency":
     case "POST /ci/dispatches/:id/jobs/:jobId(\\d+)/concurrency": {
       const id = liveDispatch(access, params, now);

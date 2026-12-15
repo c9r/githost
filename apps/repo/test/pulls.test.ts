@@ -1533,6 +1533,7 @@ describe("pulls: what a closed, merged or draft pull keeps", () => {
             owner: OWNER,
             chain: [OWNER],
             token: null,
+            credential: { kind: "token", id: "t-agent" },
             grantVersion: 7,
             session: null,
           },

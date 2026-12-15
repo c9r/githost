@@ -124,7 +124,9 @@ function rerun(
         );
       if (picked.length === 0)
         fail(422, "validation", "no job of the run's latest attempt failed");
-      jobs = picked.flatMap((j) => (j.key === null ? [] : [j.key]));
+      // A run that couldn't start has no job of its own to pick: the whole workflow runs again.
+      if (!picked.some((j) => j.key === CiDispatchOps.WORKFLOW_JOB))
+        jobs = picked.flatMap((j) => (j.key === null ? [] : [j.key]));
     }
     const dispatchId = queueRerun(sql, run, first, jobs, by, now);
     return { runId, attempt: run.attempt + 1, dispatchId };

@@ -43,6 +43,8 @@ const SIGNIN_ERRORS = [
   "linked",
   /** The session changed while linking. */
   "session",
+  /** A token opened the session, and a token links nothing: the identity would outlive it. */
+  "token_session",
   /** The identity is linked to another account. */
   "linked_other",
   /** The account has as many identities as it may. */

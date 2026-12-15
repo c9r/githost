@@ -392,11 +392,13 @@ async function rerun(
 /**
  * What the runner asks of a sent dispatch, passed on by api on that dispatch's own claims (the
  * Repo checks them, and each body, whole): its workflow files, a run's registration, a job's
- * report, a run's or job's place in its `concurrency:` group, or the workflows it starts.
+ * report, a run's or job's place in its `concurrency:` group, the workflows it starts,
+ * or why it can't go on.
  */
 type RunnerAsk =
   | { readonly kind: "workflows" }
   | { readonly kind: "settled"; readonly body: unknown }
+  | { readonly kind: "failed"; readonly body: unknown }
   | { readonly kind: "register"; readonly body: unknown }
   | { readonly kind: "report"; readonly jobId: number; readonly body: unknown }
   | {
@@ -419,23 +421,25 @@ async function runnerAsk(
       ? await callRepo(access, repoId, "GET", base + "/workflows")
       : ask.kind === "settled"
         ? await callRepo(access, repoId, "POST", base + "/settled", ask.body)
-        : ask.kind === "register"
-          ? await callRepo(access, repoId, "POST", base + "/runs", ask.body)
-          : ask.kind === "report"
-            ? await callRepo(
-                access,
-                repoId,
-                "POST",
-                base + "/jobs/" + seg(ask.jobId),
-                ask.body,
-              )
-            : await callRepo(
-                access,
-                repoId,
-                "POST",
-                base + "/" + ask.of + "/" + seg(ask.id) + "/concurrency",
-                ask.body,
-              );
+        : ask.kind === "failed"
+          ? await callRepo(access, repoId, "POST", base + "/failed", ask.body)
+          : ask.kind === "register"
+            ? await callRepo(access, repoId, "POST", base + "/runs", ask.body)
+            : ask.kind === "report"
+              ? await callRepo(
+                  access,
+                  repoId,
+                  "POST",
+                  base + "/jobs/" + seg(ask.jobId),
+                  ask.body,
+                )
+              : await callRepo(
+                  access,
+                  repoId,
+                  "POST",
+                  base + "/" + ask.of + "/" + seg(ask.id) + "/concurrency",
+                  ask.body,
+                );
   return response.json<unknown>();
 }
 

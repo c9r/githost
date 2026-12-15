@@ -101,6 +101,7 @@ function fakes(
           calls.push(`role ${String(q.accountId)}`);
           return {
             role: roles.get(q.accountId) ?? null,
+            inside: (roles.get(q.accountId) ?? null) !== null,
             epoch: 1,
             refs: [...scoped]
               .filter(([id]) => id === q.accountId)
@@ -200,6 +201,7 @@ const user = (id: number): Principal => ({
   chain: [],
   token: null,
   grantVersion: null,
+  credential: { kind: "signed-in" },
   session: null,
 });
 
@@ -812,6 +814,8 @@ describe("an API client's reads over HTTP", () => {
           repos: "all",
           refs: null,
           paths: null,
+          expiresAt: null,
+          agentsOrg: null,
         },
       },
     });
@@ -844,7 +848,15 @@ describe("reach over HTTP", () => {
         key: TEST_KEYS.authPrivate,
         sub: {
           ...user(OWNER),
-          token: { id: "t1", scopes, repos: "all", refs: null, paths: null },
+          token: {
+            id: "t1",
+            scopes,
+            repos: "all",
+            refs: null,
+            paths: null,
+            expiresAt: null,
+            agentsOrg: null,
+          },
         },
       });
       const res = await stub.fetch("https://repo" + path, {
@@ -1359,6 +1371,7 @@ describe("the collab fixtures, replayed against the Domain", () => {
       chain: [],
       token: null,
       grantVersion: owner === null ? null : 0,
+      credential: { kind: "signed-in" },
       session: null,
     };
     return {

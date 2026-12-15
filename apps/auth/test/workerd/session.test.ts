@@ -322,6 +322,7 @@ describe("a session's principal", () => {
       repositories: [7],
       refs: null,
       paths: null,
+      agentsOrg: null,
       expires: { kind: "default" },
     };
     const made = await call(ACCOUNTS.agent, bound, "POST", "/tokens", body);

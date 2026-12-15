@@ -4,8 +4,8 @@
 //   profile_name?, admin?}`: GitHub Enterprise's site-administrator routes, onto auth's
 //   POST /service/accounts with S(api, create) on the caller's seal. auth decides: a person only
 //   for a site administrator, an organization for any person, who becomes its first owner.
-// - `POST /api/v3/user/agents` and `POST /api/v3/orgs/:org/agents {name, display_name?}`: an owned
-//   agent, made by its owner's Account object on the caller's seal, its token answered once.
+// - `POST /api/v3/user/agents` and `POST /api/v3/orgs/:org/agents {name, display_name?, grant?}`: an
+//   owned agent, made by its owner's Account object on the caller's seal, its token answered once.
 //   GitHub has no agents; these are ours.
 // - `POST /api/v3/admin/users/:username/authorizations {scopes?, note?}`: GitHub Enterprise's path,
 //   but only for yourself, and only with your own web session's text as the bearer (an operator's
@@ -18,6 +18,7 @@
 // Subrequests: the caller (CALLER_CALLS), then at most 3 (routes.ts has each).
 import {
   createAgent,
+  replaceAgentTokens,
   resolveAgent,
   restoreAgent,
   retireAgent,
@@ -29,9 +30,10 @@ import { registerAccount } from "@githost/auth/service-client";
 import { accountByLogin, namedByIds, reads } from "@githost/directory/read";
 import { simpleUser } from "@githost/github-shapes/users";
 import { HttpError } from "@githost/lib/http-error";
-import { onlyFields } from "@githost/rest/body";
+import { grantOf, parseGrant, requireKnown } from "@githost/rest/limits";
 import { bearerOf } from "../caller/caller.ts";
 import { serviceClaim } from "../claims/service-claims.ts";
+import { readableBy } from "./limits.ts";
 import { json } from "./rest-http.ts";
 import {
   WRITE_METER,
@@ -228,6 +230,9 @@ function agentAnswer(
   };
 }
 
+/** What an agent's creation takes: anything else is refused, so nothing asked for is dropped. */
+const AGENT_FIELDS: readonly string[] = ["name", "display_name", "grant"];
+
 /**
  * @route POST /api/v3/user/agents
  * @route POST /api/v3/orgs/:org/agents
@@ -238,10 +243,10 @@ async function postAgent(
   org: string | undefined,
 ): Promise<Response> {
   const body = await bodyOf(call.request);
-  // A `grant` too: this makes an agent with its owner's reach, so one asked for less is refused.
-  onlyFields(body, ["name", "display_name"]);
+  requireKnown(body, AGENT_FIELDS, "");
   const name = requiredText(body, "name");
   const displayName = optionalText(body, "display_name") ?? null;
+  const asked = parseGrant(body["grant"], Date.now());
   const caller = await signedIn(call);
   let ownerId = caller.principal?.id ?? 0;
   if (org !== undefined) {
@@ -249,10 +254,11 @@ async function postAgent(
     if (o?.type !== "Organization") throw notFound();
     ownerId = o.id;
   }
+  const grant = await grantOf(asked, readableBy(call, caller));
   const made = await createAgent(
     { AccountDomain: call.env.AccountDomain, token: caller.seal },
     { accountId: ownerId },
-    { name, displayName, budget: null, grant: null },
+    { name, displayName, budget: null, grant },
   );
   return json(agentAnswer(call, made.agent, made.token.token), 201);
 }
@@ -260,12 +266,14 @@ async function postAgent(
 /**
  * @route POST /api/v3/agents/:owner/:name/revoke
  * @route POST /api/v3/agents/:owner/:name/restore
+ * @route POST /api/v3/agents/:owner/:name/token
+ * `token`: one new token in place of every one the agent had, its children, roles and grant kept.
  */
 async function postAgentState(
   call: RestCall,
   owner: string,
   name: string,
-  act: "revoke" | "restore",
+  act: "revoke" | "restore" | "token",
 ): Promise<Response> {
   const caller = await signedIn(call);
   const o = await accountByLogin(reads(call.env.directory), owner);
@@ -276,6 +284,10 @@ async function postAgentState(
   if (act === "revoke") {
     await revokeAccount(access, ref);
     return json(agentAnswer(call, { ...key, revoked: true }, undefined));
+  }
+  if (act === "token") {
+    const replaced = await replaceAgentTokens(access, ref);
+    return json(agentAnswer(call, replaced.agent, replaced.token.token), 201);
   }
   const restored = await restoreAgent(access, ref);
   return json(

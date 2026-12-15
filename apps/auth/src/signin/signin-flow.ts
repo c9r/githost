@@ -233,6 +233,12 @@ function same(a: string, b: string): boolean {
   return diff === 0;
 }
 
+/** The person a browser is signed in as, and whether they signed in themselves (not with a token). */
+interface SessionPerson {
+  readonly accountId: number;
+  readonly signedIn: boolean;
+}
+
 /**
  * The person signed in with this request's session cookie, verified at their account (1
  * subrequest); undefined for no cookie, a cookie that doesn't verify, or one that isn't a person's
@@ -241,7 +247,7 @@ function same(a: string, b: string): boolean {
 async function sessionPerson(
   access: FlowAccess,
   request: Request,
-): Promise<Credential.Principal | undefined> {
+): Promise<SessionPerson | undefined> {
   const token = readCookie(request, SESSION_COOKIE, originOf(access.env));
   const parsed = token === undefined ? null : Credential.verifiable(token);
   if (token === undefined || parsed === null) return undefined;
@@ -252,7 +258,10 @@ async function sessionPerson(
       { aud: ["auth"], rid: access.rid, meter: null },
     );
     return verified.kind === "s" && verified.principal.type === "User"
-      ? verified.principal
+      ? {
+          accountId: verified.principal.accountId,
+          signedIn: verified.viewer?.signedIn === true,
+        }
       : undefined;
   } catch (error) {
     if (error instanceof HttpError && error.status < 500) return undefined;
@@ -552,6 +561,7 @@ async function start(
       return redirect(
         "/signin?next=" + encodeURIComponent("/settings/sign-in"),
       );
+    if (!person.signedIn) return redirect(errorPage("link", "token_session"));
     accountId = person.accountId;
   }
   const flow: Flow = {
@@ -651,6 +661,9 @@ async function callback(
     const person = await sessionPerson(access, request);
     if (person === undefined || person.accountId !== flow.accountId)
       return redirect(errorPage("link", "session"), [done]);
+    // Again here: the browser may hold another of their sessions by now.
+    if (!person.signedIn)
+      return redirect(errorPage("link", "token_session"), [done]);
     const refused = await SignInOps.link(
       signin,
       person.accountId,

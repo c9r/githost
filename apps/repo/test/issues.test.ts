@@ -93,6 +93,84 @@ describe("issues: opening", () => {
   });
 });
 
+describe("issues: promoting a checklist item", () => {
+  it("opens an issue and names it on the item's line, for the author or triage, or changes nothing", async () => {
+    const body =
+      "Plan:\r\n\r\n```\r\n- [ ] Ship it\r\n```\r\n- [x] Ship it\r\n- [ ] Ship it\r\n* [ ] Tell them\r\n";
+    const out = await withCollab((access) => {
+      const { sql } = access.context;
+      const n = IssuesOps.openIssue(
+        access,
+        person,
+        { create: { title: "Epic", body }, mentions: [] },
+        T0,
+      ).number;
+      const promote = (who: Issues.Acting, promotion: Issues.Promotion) =>
+        IssuesOps.promoteItem(
+          access,
+          who,
+          { number: n, promotion, mentions: [] },
+          T0 + 1,
+        );
+      const made = promote(person, { item: " Ship it " });
+      const child = IssuesOps.mustIssue(access, made.number ?? 0);
+      const after = IssuesOps.mustIssue(access, n).body;
+      const types = eventTypes(access);
+      const refused = [
+        thrown(() => promote(other, { item: "Tell them" })).status,
+        thrown(() => promote(person, { item: "Ship it" })).status,
+        thrown(() => promote(person, { item: "Tell them", title: " " })).status,
+      ];
+      return {
+        made,
+        child,
+        after,
+        types,
+        refused,
+        unchanged: IssuesOps.mustIssue(access, n).body === after,
+        next: IssuesSql.allocateNumber(sql, "issue", null, T0 + 2),
+        timeline: IssuesSql.selectEvents(
+          sql,
+          access.context.entity.repoId,
+          child.number,
+          0,
+          10,
+        ),
+        prior: listVersions(
+          sql,
+          IssuesSql.VERSIONS_TABLE,
+          "issue/" + String(n) + "/body",
+          { limit: 10 },
+        ),
+      };
+    });
+    expect(out.made).toEqual({ number: 2, path: null, commit: null });
+    expect(out.child).toMatchObject({
+      title: "Ship it",
+      body: "",
+      state: "open",
+      author: { accountId: PERSON },
+    });
+    // The first unticked item only: not the fenced line, nor the ticked one.
+    expect(out.after).toBe(
+      body.replace(
+        "- [x] Ship it\r\n- [ ] Ship it",
+        "- [x] Ship it\r\n- Ship it (#2)",
+      ),
+    );
+    expect(out.types).toEqual([
+      "issues.opened",
+      "issues.opened",
+      "issues.edited",
+    ]);
+    expect(out.refused).toEqual([403, 422, 422]);
+    // A refusal takes back the issue it had opened, number and all.
+    expect([out.unchanged, out.next]).toEqual([true, 3]);
+    expect(JSON.stringify(out.timeline)).toContain("cross-referenced");
+    expect(out.prior).toHaveLength(1);
+  });
+});
+
 describe("issues: editing", () => {
   it("lets the author edit and close their own, refuses others, and keeps labels to triage", async () => {
     const out = await withCollab((access) => {
