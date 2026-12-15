@@ -49,6 +49,10 @@ const SIGNIN_ERRORS = [
   "linked_full",
   /** Shed: too many attempts from this address. */
   "busy",
+  /** The sign-in started at another address for this instance than its public one. */
+  "host",
+  /** The sign-in link expired, was used already, or was replaced or revoked. */
+  "link",
 ] as const;
 type ServiceSignInError = (typeof SIGNIN_ERRORS)[number];
 
@@ -170,6 +174,20 @@ interface ServiceInviteBody {
   readonly email: string;
 }
 
+/** POST /signin/links: a one-time sign-in link for an existing person, lasting `hours` (1 to 168; a day by default). */
+interface ServiceSignInLinkBody {
+  readonly login: string;
+  readonly hours: number;
+}
+
+/** The link, shown once: only its code's hash is kept. */
+interface ServiceSignInLink {
+  readonly login: string;
+  readonly url: string;
+  /** ISO 8601. */
+  readonly expiresAt: string;
+}
+
 /** PUT /signin/instance. */
 interface ServiceInstanceName {
   readonly name: string;
@@ -261,6 +279,8 @@ export type {
   ServiceSignInSettings as SignInSettings,
   ServiceInvite as Invite,
   ServiceInviteBody as InviteBody,
+  ServiceSignInLinkBody as SignInLinkBody,
+  ServiceSignInLink as SignInLink,
   ServiceInstanceName as InstanceName,
   ServiceIdentity as Identity,
   ServiceIdentityList as IdentityList,

@@ -116,6 +116,33 @@ async function deleteInvite(
   );
 }
 
+/** `POST /service/signin/links`: a one-time sign-in link for an existing person: administrators. */
+async function createSignInLink(
+  access: Client.ServiceAccess,
+  body: Service.SignInLinkBody,
+): Promise<Service.SignInLink> {
+  const response = await Client.callService(
+    access,
+    "POST",
+    "/service/signin/links",
+    { json: body },
+  );
+  return response.json<Service.SignInLink>();
+}
+
+/** `DELETE /service/signin/links/:login`: revoke a person's sign-in link: administrators. */
+async function deleteSignInLink(
+  access: Client.ServiceAccess,
+  login: string,
+): Promise<void> {
+  await Client.callService(
+    access,
+    "DELETE",
+    "/service/signin/links/" + segment(login),
+    null,
+  );
+}
+
 /** `GET /service/signin/identities`: the signed-in person's linked identities. */
 async function listIdentities(
   access: Client.ServiceAccess,
@@ -220,6 +247,8 @@ export {
   setInstanceName,
   createInvite,
   deleteInvite,
+  createSignInLink,
+  deleteSignInLink,
   listIdentities,
   unlinkIdentity,
   registerAccount,
