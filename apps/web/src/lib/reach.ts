@@ -249,6 +249,36 @@ export function reachChoices(form: FormData): Record<string, Choice> {
   return out;
 }
 
+/**
+ * A comment's mentions and the reach line's choices, from logins to the account ids repo's comment
+ * write takes (`reach`: account id to choice). `found` is the directory's answer for both, by login
+ * in any case; a login it didn't find is left out (repo judges the rest against the mentions).
+ */
+export function reachByIds(
+  mentioned: readonly string[],
+  reach: Readonly<Record<string, Choice>>,
+  found: ReadonlyMap<string, number>,
+): { mentions: number[]; reach: Record<string, Choice> } {
+  const byLogin = new Map(
+    [...found].map(([l, id]): [string, number] => [l.toLowerCase(), id]),
+  );
+  const idOf = (l: string) => byLogin.get(l.toLowerCase());
+  const mentions = [
+    ...new Set(
+      mentioned.flatMap((l) => {
+        const id = idOf(l);
+        return id === undefined ? [] : [id];
+      }),
+    ),
+  ];
+  const chosen: Record<string, Choice> = {};
+  for (const [l, c] of Object.entries(reach)) {
+    const id = idOf(l);
+    if (id !== undefined) chosen[String(id)] = c;
+  }
+  return { mentions, reach: chosen };
+}
+
 /** The mark a sent comment carries: what its author did, as collab judged it at submit, never what
  *  happened to the agent afterwards (its page and session say that). A plain send has none. On a
  *  comment: `reach: [{ "agent": "builder-7", "act": "now" }]` (design-head, 2026-12-14). */
