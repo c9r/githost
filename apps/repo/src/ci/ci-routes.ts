@@ -16,7 +16,7 @@ import {
 const COLLAB = service(FRONTS, "collab");
 
 const read = [anonymous, principal, job, COLLAB];
-const write = [principal, COLLAB];
+const write = [principal, job, COLLAB];
 
 /** The runner before its jobs exist: its dispatch claims, or api passing them on (S(api, "ci.runner") on them). */
 const runner = [dispatch, service(["api"], "ci.runner")];

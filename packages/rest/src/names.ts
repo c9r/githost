@@ -27,15 +27,41 @@ import type { Deps, Viewer } from "./deps.ts";
 export const notFound = (): HttpError =>
   new HttpError({ status: 404, type: "not-found", message: "Not Found" });
 
-/** The caller, or 401 `unauthenticated` for an anonymous one (GitHub's "Requires authentication"). */
+const unauthenticated = (): HttpError =>
+  new HttpError({
+    status: 401,
+    type: "unauthenticated",
+    message: "Requires authentication",
+  });
+
+/** GitHub's 403 for a workflow's GITHUB_TOKEN where an account is needed. */
+export const jobRefused = (): HttpError =>
+  new HttpError({
+    status: 403,
+    type: "forbidden",
+    message: "Resource not accessible by integration",
+  });
+
+/**
+ * The account asking, or 401 `unauthenticated` for an anonymous caller (GitHub's "Requires
+ * authentication"). 403 for a CI job's token: it's no account, so it has none of an account's own
+ * things and takes no part that needs one.
+ */
 export function signedIn(deps: Deps): Viewer {
-  if (deps.viewer === undefined)
-    throw new HttpError({
-      status: 401,
-      type: "unauthenticated",
-      message: "Requires authentication",
-    });
-  return deps.viewer;
+  if (deps.viewer !== undefined) return deps.viewer;
+  throw signInRefusal(deps);
+}
+
+/** What signedIn refuses a caller that is no account with. */
+export const signInRefusal = (deps: Deps): HttpError =>
+  deps.job === true ? jobRefused() : unauthenticated();
+
+/**
+ * 401 for an anonymous caller, for a write to one repository, whose Repo decides who may: an
+ * account, or a CI job's token within its workflow's `permissions`.
+ */
+export function credentialed(deps: Deps): void {
+  if (deps.viewer === undefined && deps.job !== true) throw unauthenticated();
 }
 
 /**

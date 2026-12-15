@@ -13,6 +13,7 @@
 // name (one directory batch), the agent's Account (1), the names of its owner and creator with the
 // repository's Tenant (one directory batch), the Tenant's roles (1), and the goal's title (1, only
 // for an issue goal in this repository): CALLER_CALLS + 5.
+import { signInRefusal } from "@githost/rest/names";
 import { getReach as accountReach } from "@githost/auth/session-client";
 import type * as Session from "@githost/auth/session";
 import {
@@ -116,11 +117,7 @@ async function getReach(call: RestCall, agentLogin: string): Promise<Response> {
   const deps = await depsOf(call);
   const seal = deps.auth.token;
   if (deps.viewer === undefined || seal === undefined)
-    throw new HttpError({
-      status: 401,
-      type: "unauthenticated",
-      message: "Requires authentication",
-    });
+    throw signInRefusal(deps);
   const viewer = deps.viewer.accountId;
   const rid = request.headers.get("cf-ray") ?? crypto.randomUUID();
   const now = Date.now();

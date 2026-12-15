@@ -4,6 +4,8 @@
 // repositories opened before execution, and one Domain call per source on the caller's seal. What
 // each field may load is fixed in graphql-sources.ts, which graphql-plan.ts charges. Nothing here
 // decides access or changes state on its own: every Domain decides on the seal.
+import { JOB_ID } from "@githost/directory/read";
+import { JOB_USER } from "@githost/github-shapes/users";
 import { Kind, type GraphQLResolveInfo, type SelectionSetNode } from "graphql";
 import {
   accountNodeId,
@@ -37,7 +39,8 @@ import { FORK_VIEW_FIELDS } from "./graphql-sources.ts";
 /** What every resolver reads: the request's data, its plan, and who is asking. */
 interface GraphqlContext {
   readonly origin: string;
-  readonly viewer: Principal;
+  /** The account asking; null for a CI job's token, which acts as github-actions[bot]. */
+  readonly viewer: Principal | null;
   readonly scopes: GraphqlScopes;
   readonly data: GraphqlData;
   readonly plan: GraphqlPlan;
@@ -351,6 +354,7 @@ function actorOf(
 /** The caller, from the seal it verified with: no further call. */
 function viewerOf(ctx: GraphqlContext): ActorNode {
   const p = ctx.viewer;
+  if (p === null) return new ActorNode(ctx, JOB_USER);
   return new ActorNode(ctx, {
     id: p.id,
     login: p.login,
@@ -360,7 +364,7 @@ function viewerOf(ctx: GraphqlContext): ActorNode {
 
 /** Whether `a` is the caller (an agent's own account, not its owner's). */
 const isViewer = (ctx: GraphqlContext, a: Repo.Actor | null): boolean =>
-  a !== null && a.accountId === ctx.viewer.id;
+  a !== null && a.accountId === (ctx.viewer?.id ?? JOB_ID);
 
 // ---- repositories ----
 

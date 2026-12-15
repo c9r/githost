@@ -5,6 +5,7 @@
 //
 // Subrequests: the caller (CALLER_CALLS), then the rest function's own bound (its BOUNDS), each
 // route's sum in routes.ts.
+import { credentialed } from "@githost/rest/names";
 import { repoByName } from "@githost/directory/read";
 import { HttpError } from "@githost/lib/http-error";
 import {
@@ -42,12 +43,7 @@ async function writing(
   call: RestCall,
 ): Promise<{ readonly deps: Deps; readonly body: Ci.Body }> {
   const deps = await depsOf(call, WRITE_METER);
-  if (deps.viewer === undefined)
-    throw new HttpError({
-      status: 401,
-      type: "unauthenticated",
-      message: "Requires authentication",
-    });
+  credentialed(deps);
   return { deps, body: await bodyOf(call.request) };
 }
 
@@ -515,12 +511,7 @@ async function deleteProtection(
   branch: string,
 ): Promise<Response> {
   const deps = await depsOf(call, WRITE_METER);
-  if (deps.viewer === undefined)
-    throw new HttpError({
-      status: 401,
-      type: "unauthenticated",
-      message: "Requires authentication",
-    });
+  credentialed(deps);
   await Protection.deleteProtection(deps, owner, name, branch);
   return new Response(null, { status: 204 });
 }
@@ -561,12 +552,7 @@ async function deleteArtifact(
   artifactId: string,
 ): Promise<Response> {
   const deps = await depsOf(call, WRITE_METER);
-  if (deps.viewer === undefined)
-    throw new HttpError({
-      status: 401,
-      type: "unauthenticated",
-      message: "Requires authentication",
-    });
+  credentialed(deps);
   await Ci.deleteArtifact(deps, owner, name, artifactId);
   return new Response(null, { status: 204 });
 }
