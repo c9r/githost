@@ -566,6 +566,12 @@ interface CiWorkflowDispatchAsk {
   readonly inputs: { readonly [key: string]: string | number | boolean };
 }
 
+/** PUT /ci/workflows/enabled's body: the workflow (id, file name or path), on or off. */
+interface CiWorkflowEnable {
+  readonly workflow: string;
+  readonly enabled: boolean;
+}
+
 /** A workflow_dispatch taken: its dispatch, and the workflow, ref and commit it runs. */
 interface CiWorkflowDispatched {
   readonly dispatchId: string;
@@ -579,6 +585,7 @@ export type {
   CiConcurrencyAnswer as ConcurrencyAnswer,
   CiWorkflowDispatchAsk as WorkflowDispatchAsk,
   CiWorkflowDispatched as WorkflowDispatched,
+  CiWorkflowEnable as WorkflowEnable,
   CiCheckCount as CheckCount,
   CiStatusCount as StatusCount,
   CiRollup as Rollup,

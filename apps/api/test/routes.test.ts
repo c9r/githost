@@ -852,6 +852,18 @@ const CI_CALLS: readonly (readonly [string, string, string, unknown])[] = [
     { ref: "main" },
   ],
   [
+    "PUT",
+    R_ + "/actions/workflows/:workflow_id/enable",
+    PIN_ + "/actions/workflows/ci.yml/enable",
+    undefined,
+  ],
+  [
+    "PUT",
+    R_ + "/actions/workflows/:workflow_id/disable",
+    PIN_ + "/actions/workflows/ci.yml/disable",
+    undefined,
+  ],
+  [
     "GET",
     R_ + "/commits/:ref/check-runs",
     PIN_ + "/commits/" + SHA_ + "/check-runs",

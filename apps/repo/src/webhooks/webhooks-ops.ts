@@ -216,7 +216,8 @@ async function ping(
 /** The event `seq`, if the log still has it. */
 function eventAt(
   access: Pick<Repo.ContextAccess, "context">,
-  seq: number): Events.Val | null {
+  seq: number,
+): Events.Val | null {
   const [ev] = EventsSql.selectAfter(access.context.sql, seq - 1, 1);
   return ev !== undefined && ev.seq === seq ? ev : null;
 }

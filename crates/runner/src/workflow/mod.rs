@@ -115,7 +115,8 @@ pub struct Triggers {
     pub workflow_dispatch: Option<Dispatch>,
     /// `merge_group`: `types` (only checks_requested) and branch filters on the queue's base branch.
     pub merge_group: Option<PrFilter>,
-    /// Events GitHub knows that githost doesn't trigger on (schedule, issues, ...): accepted, ignored.
+    /// Events the runner doesn't judge: githost starts the ones for the default branch itself
+    /// (schedule, issues, issue_comment), and the rest (release, ...) are accepted and start nothing.
     pub ignored: Vec<String>,
 }
 
@@ -246,8 +247,9 @@ impl Step {
     }
 }
 
-/// Events GitHub defines. Triggers githost runs are push, pull_request and workflow_dispatch;
-/// the rest are accepted so existing workflows parse, and never fire here.
+/// Events GitHub defines besides the ones judged here (push, pull_request, merge_group and
+/// workflow_dispatch), accepted so existing workflows parse. githost starts schedule, issues and
+/// issue_comment itself; the rest never fire.
 const GITHUB_EVENTS: &[&str] = &[
     "branch_protection_rule", "check_run", "check_suite", "create", "delete", "deployment", "deployment_status",
     "discussion", "discussion_comment", "fork", "gollum", "issue_comment", "issues", "label",

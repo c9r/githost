@@ -201,7 +201,12 @@ function listeningOf(content: string): Listening | null {
   const asked = list !== null ? list.includes("schedule") : "schedule" in map;
   if (!asked) return { name, events, schedules: [], problem: null };
   try {
-    return { name, events, schedules: schedulesOf(map["schedule"]), problem: null };
+    return {
+      name,
+      events,
+      schedules: schedulesOf(map["schedule"]),
+      problem: null,
+    };
   } catch (error) {
     if (!(error instanceof CronError)) throw error;
     return { name, events, schedules: [], problem: error.message };
