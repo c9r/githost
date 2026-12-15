@@ -236,16 +236,16 @@ const newIssue = (state: string | null) => `${repoPath(repo)}/issues/new?${new U
   .board-cols > .board-slot { flex: 1 1 0; min-width: 15rem; }
   .board-cols > .board-slot:has(> details.board-col:not([open])) { flex: 0 0 auto; min-width: 0; }
   .board-col { display: grid; gap: var(--space-2); align-content: start; padding: var(--space-2); background: var(--bg-subtle); border-radius: var(--radius-container); min-height: 6rem; }
-  .board-col-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); min-height: 32px; padding-inline-start: calc(var(--head-inset) - var(--space-2) + var(--space-3)); padding-inline-end: 0; }
+  .board-col-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); min-height: 32px; padding-inline-start: var(--head-inset); padding-inline-end: 0; }
   .board-col-acts { display: inline-flex; align-items: center; gap: var(--space-1); }
   .board-col-h { display: flex; align-items: baseline; gap: var(--space-2); margin: 0; font-size: var(--text-md); font-weight: var(--fw-semibold); }
   .board-col-h .count, .board-lane-h .count { font-size: var(--text-sm); font-weight: var(--fw-normal); color: var(--fg-muted); }
   .board-add { padding-inline: var(--space-1); color: var(--fg-muted); }
-  .board-col p.small { padding-inline: calc(var(--head-inset) - var(--space-2) + var(--space-3)); }
+  .board-col p.small { padding-inline: var(--head-inset); }
   details.board-col > summary { cursor: pointer; position: relative; padding: var(--space-1) 0 var(--space-1) var(--head-inset); list-style: none; min-height: 32px; display: flex; align-items: center; }
   details.board-col > summary::-webkit-details-marker { display: none; }
-  details.board-col > summary::before { content: "▸"; position: absolute; inset-inline-start: 0; width: var(--head-inset); text-align: center; color: var(--fg-muted); }
-  details.board-col[open] > summary::before { content: "▾"; }
+  /* The system's disclosure chevron (components.css), centered in the head's inset. */
+  details.board-col > summary::before { content: ""; position: absolute; inset-inline-start: calc((var(--head-inset) - var(--chevron)) / 2); top: 50%; margin: calc(var(--chevron) / -2) 0 0; }
   details.board-col > summary .board-col-h { display: inline-flex; }
   .board-list { display: grid; gap: var(--space-2); margin: 0; padding: 0; list-style: none; min-height: 2.5rem; align-content: start; }
   .board-col > p { margin: 0; }
@@ -280,7 +280,8 @@ const newIssue = (state: string | null) => `${repoPath(repo)}/issues/new?${new U
   @media (max-width: 719.98px) {
     .board-jump { display: block; overflow-x: auto; margin-inline: calc(-1 * var(--space-4)); padding-inline: var(--space-4); scrollbar-width: none; }
     .board-jump ul { display: flex; gap: var(--space-1); margin: 0; padding: 0; list-style: none; }
-    .board-jump a { display: inline-flex; align-items: baseline; gap: var(--space-1); padding: var(--space-1) var(--space-3); min-height: 32px; box-sizing: border-box; align-items: center; border-radius: var(--radius-full); color: var(--fg-muted); text-decoration: none; white-space: nowrap; font-size: var(--text-sm); }
+    /* One line box, so the name and its count share a baseline; 24px of line and 4px above and below make 32px. */
+    .board-jump a { display: inline-block; line-height: 24px; padding: var(--space-1) var(--space-3); border-radius: var(--radius-full); color: var(--fg-muted); text-decoration: none; white-space: nowrap; font-size: var(--text-sm); }
     .board-jump a[aria-current="true"] { background: var(--bg-neutral-muted, var(--bg-subtle)); color: var(--fg-default); font-weight: var(--fw-medium); }
     .board-jump .count { color: var(--fg-muted); }
     /* One column at a time, the next peeking in at the edge, snapping as it scrolls. */

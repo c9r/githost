@@ -1883,6 +1883,10 @@ export function api(
         project?: string;
         assignees?: string[];
         labels?: string[];
+        /** One of the project's schema columns; absent, its first. */
+        state?: string;
+        /** The issue file it's part of, by its path from the repository's top. */
+        parent?: string;
       },
     ) =>
       call<{
