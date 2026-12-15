@@ -1647,7 +1647,7 @@ async function browserFlows(cdp: string) {
           (await page.getByLabel("Username").inputValue()) === "ada",
           "suggested username",
         );
-        await page.getByRole("button", { name: /claim this instance/ }).click();
+        await page.getByRole("button", { name: "Create account" }).click();
         // The account is made, signed in; claiming is its own step (auth's POST /signin/claim).
         await waitUrl(page, /\/join\/claim/);
         await axe(page, "claim page, signed in");
