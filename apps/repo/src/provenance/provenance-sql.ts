@@ -194,4 +194,100 @@ function attachSessions(
 }
 
 export type { CommitPush, Via };
-export { attachSessions, recordCommits, recordRewrites, selectCommitPushes };
+/** Sessions a pull request keeps, the newest (the gateway's MAX_PULL_SESSIONS); its count, all. */
+const MAX_PULL_SESSIONS = 20;
+
+/**
+ * Provenance for open pull requests: each of `pulls` gains `urls` (a push's session option and its
+ * pack's trailers, or a session attached by API) as `agentId`'s, each URL once. A pull keeps its
+ * newest MAX_PULL_SESSIONS, the oldest dropped, and pull_session_counts the total it was given, so
+ * a read says how many it no longer lists (a URL dropped and given again counts twice).
+ */
+function addPullSessions(
+  sql: SqlStorage,
+  pulls: readonly number[],
+  urls: readonly string[],
+  agentId: Repo.AccountId,
+  at: number,
+): void {
+  if (urls.length === 0) return;
+  for (const number of pulls) {
+    let added = 0;
+    for (const url of new Set(urls))
+      added += sql
+        .exec(
+          "INSERT OR IGNORE INTO pull_sessions (number, session_id, agent_id, attached_at) VALUES (?, ?, ?, ?) RETURNING number",
+          number,
+          url,
+          agentId,
+          at,
+        )
+        .toArray().length;
+    if (added === 0) continue;
+    sql.exec(
+      "INSERT INTO pull_session_counts (number, total) VALUES (?, ?) " +
+        "ON CONFLICT (number) DO UPDATE SET total = total + excluded.total",
+      number,
+      added,
+    );
+    sql.exec(
+      "DELETE FROM pull_sessions WHERE number = ? AND session_id NOT IN " +
+        "(SELECT session_id FROM pull_sessions WHERE number = ? ORDER BY attached_at DESC, session_id DESC LIMIT ?)",
+      number,
+      number,
+      MAX_PULL_SESSIONS,
+    );
+  }
+}
+
+/** How many sessions pull `number` has been given, all told (it lists the newest MAX_PULL_SESSIONS). */
+function pullSessionsTotal(sql: SqlStorage, number: number): number {
+  return (
+    sql
+      .exec<{ total: number }>(
+        "SELECT total FROM pull_session_counts WHERE number = ?",
+        number,
+      )
+      .toArray()[0]?.total ?? 0
+  );
+}
+
+/** Open pulls one attach's page adds its session to: the rest go in the next page (provenance-actor.ts). */
+const ATTACH_PULLS_PAGE = 100;
+
+/**
+ * The open pull requests whose head (in this repository) is one of `oids`, by number after
+ * `after`, at most ATTACH_PULLS_PAGE: an attach's, a page at a time, since a commit may head pulls
+ * on any number of branches.
+ */
+function selectOpenPullsAt(
+  sql: SqlStorage,
+  repoId: number,
+  oids: readonly string[],
+  after: number,
+): number[] {
+  return sql
+    .exec<{ number: number }>(
+      "SELECT p.number FROM pulls p JOIN issues i ON i.number = p.number " +
+        "WHERE p.head_repo_id = ? AND p.head_oid IN (SELECT value FROM json_each(?)) AND i.state = 'open' " +
+        "AND p.number > ? ORDER BY p.number LIMIT ?",
+      repoId,
+      JSON.stringify(oids),
+      after,
+      ATTACH_PULLS_PAGE,
+    )
+    .toArray()
+    .map((r) => r.number);
+}
+
+export {
+  MAX_PULL_SESSIONS,
+  ATTACH_PULLS_PAGE,
+  addPullSessions,
+  pullSessionsTotal,
+  selectOpenPullsAt,
+  attachSessions,
+  recordCommits,
+  recordRewrites,
+  selectCommitPushes,
+};

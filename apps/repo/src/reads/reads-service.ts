@@ -222,6 +222,13 @@ const REVIEWS_KIND: Kind<Reviews.Listed, Reviews.Listed> = {
   sourceCursor: (p) => p,
 };
 
+const WAITING_KIND: Kind<Reviews.Listed, Reviews.Listed> = {
+  pick: (p) => p.reviews,
+  merge: (pages, before, limit) =>
+    Merge.mergePages(Merge.WAITING, pages, before, limit),
+  sourceCursor: (p) => p,
+};
+
 const SEARCH_KIND: Kind<Directory.RepoEntry, Directory.RepoEntry> = {
   pick: (p) => p.repos,
   merge: (pages, before, limit) =>
@@ -561,10 +568,13 @@ function sourcesBodyOf(v: unknown): Reads.SourcesBody {
     kind !== "repos" &&
     kind !== "recent" &&
     kind !== "reviews" &&
+    kind !== "waiting" &&
     kind !== "events" &&
     kind !== "search"
   )
-    return contract("kind must be repos, recent, reviews, events or search");
+    return contract(
+      "kind must be repos, recent, reviews, waiting, events or search",
+    );
   const q: unknown = Reflect.get(v, "q");
   if (!(q === null || (typeof q === "string" && q.length <= MAX_QUERY)))
     return contract(
@@ -690,12 +700,13 @@ async function routeReadsService(
     }
     case "reviews": {
       const reader = readerOf(opened, FRONTS, "reads");
+      const waiting = oneOf(url, "sort", ["updated", "waiting"]) === "waiting";
       const page = await mergedPage(
         env,
         ports,
         reader,
         {
-          kind: "reviews",
+          kind: waiting ? "waiting" : "reviews",
           cursor: url.searchParams.get("cursor"),
           limit: limitOf(url),
           filter: oneOf(url, "filter", FILTERS),
@@ -705,7 +716,7 @@ async function routeReadsService(
           repoId: optionalId(url, "repoId"),
           actorId: null,
         },
-        REVIEWS_KIND,
+        waiting ? WAITING_KIND : REVIEWS_KIND,
       );
       const answer: Reads.ReviewsAnswer = {
         reviews: page.items,
