@@ -264,8 +264,8 @@ const sources = new Map<number, Views.SourcesAnswer>([
     MONA,
     {
       sources: [
-        { sourceId: ACME, sig: "s", epoch: 1 },
-        { sourceId: ORG, sig: "s", epoch: 1 },
+        { sourceId: ACME, sig: "s", epoch: 1, role: "member" },
+        { sourceId: ORG, sig: "s", epoch: 1, role: "owner" },
       ],
     },
   ],
@@ -330,16 +330,21 @@ function tenantHandler(
   if (path === "GET /reach/members" && id === ORG) {
     // The role filter is the Tenant's, in its read, so a page stays full.
     const role = url.searchParams.get("role");
-    const p = idPage(
-      orgMembers.filter((m) => role === null || m.role === role),
-      (m) => m.accountId,
-      url,
-    );
-    return { members: p.items, next: p.next } satisfies Reach.MembersAnswer;
+    const asked = orgMembers.filter((m) => role === null || m.role === role);
+    const p = idPage(asked, (m) => m.accountId, url);
+    return {
+      members: p.items,
+      next: p.next,
+      total: asked.length,
+    } satisfies Reach.MembersAnswer;
   }
   if (path === "GET /reach/teams" && id === ORG) {
     const p = idPage(orgTeams, (t) => t.teamId, url);
-    return { teams: p.items, next: p.next } satisfies Reach.TeamsAnswer;
+    return {
+      teams: p.items,
+      next: p.next,
+      total: orgTeams.length,
+    } satisfies Reach.TeamsAnswer;
   }
   if (path === "GET /views/sources")
     return sources.get(id) ?? ({ sources: [] } satisfies Views.SourcesAnswer);
