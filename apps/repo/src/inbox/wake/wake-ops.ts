@@ -79,7 +79,11 @@ function waiting(context: Ctx.Context): {
   readonly writers: number[];
   readonly reasons: string[];
 } {
-  const rows = SlotsSql.waiting(context.sql, CAUSE_ROWS);
+  const rows = SlotsSql.waiting(
+    context.sql,
+    CAUSE_ROWS,
+    ChainSql.selectScope(context.sql),
+  );
   const authors = new Set<number>();
   const writers = new Set<number>();
   const maker = ChainSql.makerOf(ChainSql.select(context.sql));

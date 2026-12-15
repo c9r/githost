@@ -3103,9 +3103,8 @@ export const area: Area = {
       main: "apps/gateway/src/api/user-decisions.ts:27",
       check:
         "GET /api/user/decisions looks in at most MAX_DECISION_REPOS (500) repositories and pages at most 100 (events/inbox.ts:709), marking incomplete_results past that.",
-      system: "apps/repo/src/inbox/inbox-domain.ts:712",
-      anchor:
-        "DecisionsSql.list(sql, ids, offsetCursor(url), limitParam(url, PAGE))",
+      system: "apps/repo/src/inbox/inbox-domain.ts:745",
+      anchor: "...DecisionsSql.list(",
       status: "same",
       how: "",
       owner: "collab-port",
@@ -3116,7 +3115,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3.ts:715",
       check:
         "POST /api/v3/users/:login/messages (a 'user' write with no fineGrained opt-in, events/messages.ts:135-140) is refused for fine-grained tokens.",
-      system: "apps/repo/src/inbox/inbox-domain.ts:432",
+      system: "apps/repo/src/inbox/inbox-domain.ts:448",
       anchor: "FULL_CREDENTIAL.has(key)",
       status: "same",
       how: "",
@@ -3128,7 +3127,7 @@ export const area: Area = {
       main: "apps/gateway/src/events/messages.ts:91",
       check:
         "POST /users/:login/messages: only a signed-in person or agent with an account id may send (401 otherwise).",
-      system: "apps/repo/src/inbox/inbox-domain.ts:660",
+      system: "apps/repo/src/inbox/inbox-domain.ts:684",
       anchor: "if (principal === undefined) return notFound();",
       status: "same",
       how: "",
@@ -3187,7 +3186,7 @@ export const area: Area = {
       main: "apps/gateway/src/events/notifications.ts:156",
       check:
         "GET /notifications?wait (an agent's take) and POST /notifications/deliveries/:id/ack act only on the caller's own Inbox, and a fine-grained token narrowed to some repositories takes and acks only their threads (tokenScope).",
-      system: "apps/repo/src/inbox/inbox-domain.ts:422",
+      system: "apps/repo/src/inbox/inbox-domain.ts:438",
       anchor:
         "// A principal reads and writes its own Inbox only; a message is the one call to another's.",
       status: "same",
@@ -3199,7 +3198,7 @@ export const area: Area = {
       kind: "size",
       main: "apps/gateway/src/events/inbox.ts:1110",
       check: "GET /notifications?wait holds at most WAIT_MAX_S (50) seconds.",
-      system: "packages/rest/src/notifications.ts:405",
+      system: "packages/rest/src/notifications.ts:409",
       anchor: "export const WAIT_MAX_S = 50;",
       status: "same",
       how: "The front holds the wait on the Inbox's hibernating channel (repo/inbox waitForDelivery); api refuses a longer one with 422.",
@@ -3343,7 +3342,7 @@ export const area: Area = {
       main: "apps/gateway/src/tenant.ts:2468",
       check:
         "readersOf (notify consumer, inbox, forks): notification recipients are filtered to those who read the repository (public: all; else rank > 0 or site admin).",
-      system: "apps/repo/src/inbox/slots/slots-ops.ts:857",
+      system: "apps/repo/src/inbox/slots/slots-ops.ts:861",
       anchor:
         "const answer = await context.ports.tenant.roles(turn.tenantId, {",
       status: "different",
@@ -3661,8 +3660,8 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3-watches.ts:179",
       check:
         "GET /user/watches: a fine-grained token limited to some repositories lists only watches in them (tokenScope).",
-      system: "apps/repo/src/inbox/inbox-domain.ts:778",
-      anchor: ": watches.filter((w) => scope.includes(w.repoId)),",
+      system: "apps/repo/src/inbox/inbox-domain.ts:815",
+      anchor: "watches.filter((w) => reaches(scope, w.repoId)),",
       status: "same",
       how: "",
       owner: "plat-git",
@@ -3673,8 +3672,8 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3-mutes.ts:162",
       check:
         "GET /user/mutes: a fine-grained token limited to some repositories lists only their mutes.",
-      system: "apps/repo/src/inbox/inbox-domain.ts:863",
-      anchor: "(m) => m.repoId !== null && scope.includes(m.repoId),",
+      system: "apps/repo/src/inbox/inbox-domain.ts:896",
+      anchor: "mutes.filter((m) => muteShown(scope, m)),",
       status: "same",
       how: "",
       owner: "plat-git",
@@ -3685,7 +3684,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3.ts:717",
       check:
         "Mute writes on user routes (PUT/DELETE /notifications/threads/:id/subscription, DELETE /user/mutes) refuse fine-grained tokens (fineGrainedWrite, no opt-in).",
-      system: "apps/repo/src/inbox/inbox-domain.ts:432",
+      system: "apps/repo/src/inbox/inbox-domain.ts:448",
       anchor: "FULL_CREDENTIAL.has(key)",
       status: "same",
       how: "",
@@ -4659,7 +4658,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3-accounts.ts:439",
       check:
         "Lists are bounded per call. GET /orgs/:org/members lists the first 1000 and refuses deeper pages (422). Account repo lists refuse an offset past 1000 (v3-accounts.ts:192). /api/orgs lists take limit ≤500 (orgs.ts:43). per_page ≤100.",
-      system: "packages/rest/src/page.ts:65",
+      system: "packages/rest/src/page.ts:70",
       anchor: "export function limitOf(q: PageQuery): number {",
       status: "different",
       how: "Lists are keyset-paged with limit ≤ MAX_LIMIT (limitOf), and the Tenant caps each read at PAGE 100 (tenant-domain.ts:722, :821, :868). Each call costs one bounded page however deep it goes, so this is at least as bounded.",
@@ -7757,7 +7756,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3-mutes.ts:95",
       check:
         "Mutes — PUT/DELETE /notifications/threads/:id/subscription (:95, :109), DELETE /user/mutes (:173) — refuse a fine-grained token.",
-      system: "apps/repo/src/inbox/inbox-domain.ts:432",
+      system: "apps/repo/src/inbox/inbox-domain.ts:448",
       anchor: "FULL_CREDENTIAL.has(key)",
       status: "same",
       how: "",
@@ -7769,7 +7768,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3-push.ts:140",
       check:
         "Push devices — POST/PATCH/DELETE /user/push/devices(/:id) and POST …/:id/test (:140-200) — refuse a fine-grained token.",
-      system: "apps/repo/src/inbox/inbox-domain.ts:432",
+      system: "apps/repo/src/inbox/inbox-domain.ts:448",
       anchor: "FULL_CREDENTIAL.has(key)",
       status: "same",
       how: "",
@@ -7781,7 +7780,7 @@ export const area: Area = {
       main: "apps/gateway/src/events/messages.ts:136",
       check:
         "POST /api/v3/users/:login/messages refuses a fine-grained token (router rule; it backs MCP `send`).",
-      system: "apps/repo/src/inbox/inbox-domain.ts:432",
+      system: "apps/repo/src/inbox/inbox-domain.ts:448",
       anchor: "FULL_CREDENTIAL.has(key)",
       status: "same",
       how: "",
@@ -7793,7 +7792,7 @@ export const area: Area = {
       main: "apps/gateway/src/events/notifications.ts:301",
       check:
         "PUT /api/v3/user/marks/*thing refuses a fine-grained token (no own-inbox opt-in).",
-      system: "apps/repo/src/inbox/inbox-domain.ts:432",
+      system: "apps/repo/src/inbox/inbox-domain.ts:448",
       anchor: "FULL_CREDENTIAL.has(key)",
       status: "same",
       how: "",
@@ -7805,8 +7804,8 @@ export const area: Area = {
       main: "apps/gateway/src/events/notifications.ts:315",
       check:
         "Own-inbox writes (deliveries ack :315, POST /notifications/read :329, PUT /notifications :337, PATCH/DELETE threads :367, :384) allow a fine-grained token only on the caller's own inbox.",
-      system: "apps/repo/src/inbox/inbox-domain.ts:451",
-      anchor: "const scope: Inbox.RepoScope =",
+      system: "apps/repo/src/inbox/inbox-domain.ts:474",
+      anchor: "const scope = scopeOf(principal, grant, context.ports.now());",
       status: "same",
       how: "",
       owner: "collab-port",

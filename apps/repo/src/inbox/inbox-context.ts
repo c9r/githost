@@ -51,8 +51,8 @@ interface WakePort {
 
 /** The Tenant reads the Inbox makes, one subrequest each. */
 interface InboxTenantPort {
-  /** An agent's grant version at its home Tenant; 403 `no-grant` when the home holds none (fail closed). */
-  grantVersion(homeId: number, accountId: number): Promise<number>;
+  /** An agent's grant and its version at its home Tenant; 403 `no-grant` when the home holds none (fail closed). */
+  grant(homeId: number, accountId: number): Promise<Reach.GrantAnswer>;
   /**
    * `POST /reach/roles` at one Tenant: each (repository, account) pair's role, for a settle turn's
    * readability and who's asking. A pair with no role is left out.
@@ -90,7 +90,7 @@ interface InboxContextAccess {
   readonly context: InboxContext;
   readonly opened: OpenedClaims | undefined;
   /** What the caller's token may see (null: everything; always null for service claims). */
-  readonly scope: Inbox.RepoScope;
+  readonly scope: Inbox.Scope | null;
 }
 
 export type {

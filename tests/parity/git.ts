@@ -5019,7 +5019,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/code/branches.ts:174",
     check:
       "archived-refs paging: per_page clamped to ≤100; page must be a positive integer, else 422; ?deleted=1 `before` must be a safe integer > 0, else 422.",
-    system: "packages/rest/src/page.ts:63",
+    system: "packages/rest/src/page.ts:70",
     anchor: "export function limitOf(q: PageQuery): number {",
     status: "different",
     how: "[G-rest-142] Stricter: per_page past 100 gets 422 instead of a clamp, and paging is by opaque cursor, so a main-style `?before=<name>` link is ignored. Compatibility only.",

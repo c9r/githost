@@ -319,9 +319,9 @@ function readySlots(
   sql: SqlStorage,
   t: number,
   limit: number,
-  scope: Inbox.RepoScope,
+  scope: Inbox.Scope | null,
 ): ReadyRow[] {
-  const scoped = scopeTerm(scope, "th.repo_id");
+  const scoped = scopeTerm(scope, "th");
   return sql
     .exec<ReadyRow>(
       "SELECT s.key, s.fired, s.now_facets AS now, th.thread_id AS threadId" +
@@ -339,9 +339,9 @@ function readySlots(
 function countReady(
   sql: SqlStorage,
   t: number,
-  scope: Inbox.RepoScope,
+  scope: Inbox.Scope | null,
 ): number {
-  const scoped = scopeTerm(scope, "th.repo_id");
+  const scoped = scopeTerm(scope, "th");
   return sql
     .exec<{ n: number }>(
       "SELECT COUNT(*) AS n" + READY + " AND " + scoped.sql,
@@ -386,10 +386,10 @@ type AckedRow = {
 function ackSlots(
   sql: SqlStorage,
   deliveryId: string,
-  scope: Inbox.RepoScope,
+  scope: Inbox.Scope | null,
 ): AckedRow[] {
   const prefix = deliveryId + "\t";
-  const scoped = scopeTerm(scope, "repo_id");
+  const scoped = scopeTerm(scope);
   return sql
     .exec<AckedRow>(
       "UPDATE slots SET delivered = CASE WHEN fired = substr(lease, ?) THEN fired ELSE delivered END, " +
@@ -470,14 +470,23 @@ type WaitingRow = {
 
 /**
  * What waits unacked in the channel (leased or not), oldest first: the wake's causes. A line whose
- * every part was only sent waits for the agent's next pause, so it's no cause.
+ * every part was only sent waits for the agent's next pause, so it's no cause, and neither is one
+ * the agent's grant wouldn't let it take.
  */
-function waitingSlots(sql: SqlStorage, limit: number): WaitingRow[] {
+function waitingSlots(
+  sql: SqlStorage,
+  limit: number,
+  scope: Inbox.Scope | null,
+): WaitingRow[] {
+  const scoped = scopeTerm(scope, "th");
   return sql
     .exec<WaitingRow>(
       "SELECT th.actor, s.askers, s.by, th.reason, s.maker_out AS makerOut FROM slots s JOIN threads th ON th.key = s.key " +
         "WHERE s.fired IS NOT NULL AND (s.delivered IS NULL OR s.delivered != s.fired) " +
-        "AND th.unread = 1 AND th.done = 0 AND (s.reach IS NULL OR s.reach != 'send') ORDER BY th.updated_at LIMIT ?",
+        "AND th.unread = 1 AND th.done = 0 AND (s.reach IS NULL OR s.reach != 'send') AND " +
+        scoped.sql +
+        " ORDER BY th.updated_at LIMIT ?",
+      ...scoped.args,
       limit,
     )
     .toArray();

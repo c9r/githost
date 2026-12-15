@@ -59,7 +59,7 @@ const notifications: Tool = {
   name: "notifications",
   title: "Notifications",
   description:
-    "Your unread notifications, newest first (GitHub's threads). `reason: \"watch\"` lists what your watches rang: each thread's `watch` names the watch, the range (before...after) and the paths, and subject.url compares the range. Read one with read_notification, and its watch rings again on the next change.",
+    "Your unread notifications, newest first (GitHub's threads). `reason: \"watch\"` lists what your watches rang: each thread's `watch` names the watch, the range (before...after) and the paths, and subject.url compares the range. Read one with read_notification, and its watch rings again on the next change. `withheld`, when it's there, names what your token or grant keeps from you: permissions such as `issues`, and `account` for notices and messages.",
   inputSchema: object(
     {
       reason: {
@@ -117,7 +117,11 @@ const notifications: Tool = {
       reason === undefined
         ? answer.threads
         : answer.threads.filter((t) => t.reason === reason);
-    return toolResult(false, { threads, next: answer.next });
+    return toolResult(false, {
+      threads,
+      next: answer.next,
+      ...(answer.withheld === undefined ? {} : { withheld: answer.withheld }),
+    });
   },
 };
 

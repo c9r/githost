@@ -483,6 +483,55 @@ void describe("an agent makes, runs and retires another", () => {
       body: "",
     });
     strictEqual(field(opened, "number"), 1);
+    // A private issue given to its person reaches their inbox, and not a token without `issues`,
+    // which is told so.
+    const title = "Choose the launch date";
+    await tool(orgWorker, "open_issue", {
+      repo: ORG + "/plans",
+      title,
+      body: "",
+      assignees: [PERSON],
+    });
+    const inbox = async (
+      token: string,
+    ): Promise<{ readonly text: string; readonly held: string | null }> => {
+      const res = await fetch(base + "/api/v3/notifications?all=true", {
+        headers: { Authorization: "Bearer " + token },
+      });
+      strictEqual(res.status, 200);
+      return {
+        text: await res.text(),
+        held: res.headers.get("x-githost-withheld"),
+      };
+    };
+    const deadline = Date.now() + 20_000;
+    let whole = await inbox(person);
+    while (!whole.text.includes(title) && Date.now() < deadline) {
+      await new Promise((r) => setTimeout(r, 250));
+      whole = await inbox(person);
+    }
+    ok(whole.text.includes(title), whole.text.slice(0, 600));
+    strictEqual(whole.held, null);
+    const narrow = async (permissions: unknown) =>
+      inbox(
+        String(
+          field(
+            await rest("POST", "/api/v3/user/tokens", person, {
+              name: "reads " + JSON.stringify(permissions),
+              permissions,
+              repositories: "all",
+            }),
+            "token",
+          ),
+        ),
+      );
+    const metadata = await narrow({ metadata: "read" });
+    ok(!metadata.text.includes(title), metadata.text.slice(0, 600));
+    ok(
+      (metadata.held ?? "").split(", ").includes("issues"),
+      String(metadata.held),
+    );
+    ok((await narrow({ issues: "read" })).text.includes(title));
     await refused(orgWorker, "open_issue", { repo: SHOP, title: "x" });
     await tool(orgLead, "fund", { agent: "worker", amount_usd: 1 });
     await tool(orgLead, "stop_agent", { agent: "worker" });

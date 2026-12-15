@@ -39,6 +39,7 @@ import {
   watchMatchOf,
 } from "../inbox-json.ts";
 import { SUCCESSOR, armMark, takeMark } from "../inbox-marks.ts";
+import { NOTHING, narrower, parseScope, withheldBy } from "../inbox-scope.ts";
 import type * as Inbox from "../inbox.ts";
 import * as MutesSql from "../mutes/mutes-sql.ts";
 import * as PushOps from "../push/push-ops.ts";
@@ -985,7 +986,7 @@ function deliveryIdOf(rows: readonly SlotsSql.ReadyRow[]): string {
 function lease(
   context: Ctx.Context,
   t: number,
-  scope: Inbox.RepoScope,
+  scope: Inbox.Scope | null,
 ): Inbox.Taken | null {
   const sql = context.sql;
   return context.storage.transactionSync(() => {
@@ -1025,9 +1026,9 @@ function lease(
 function take(
   context: Ctx.Context,
   t: number,
-  scope: Inbox.RepoScope,
+  scope: Inbox.Scope | null,
 ): Inbox.TakeAnswer {
-  return { delivery: lease(context, t, scope) };
+  return { delivery: lease(context, t, scope), ...withheldBy(scope) };
 }
 
 /**
@@ -1037,8 +1038,9 @@ function take(
  */
 function offer(context: Ctx.Context, t: number): number {
   let offered = 0;
+  const heard = ChainSql.selectScope(context.sql);
   for (const ws of context.state.getWebSockets()) {
-    const delivery = lease(context, t, socketScope(ws));
+    const delivery = lease(context, t, narrower(socketScope(ws), heard));
     if (delivery === null) continue;
     const frame: Inbox.ChannelFrame = { kind: "ready", delivery };
     offered += delivery.threads.length;
@@ -1052,21 +1054,20 @@ function offer(context: Ctx.Context, t: number): number {
 }
 
 /** The scope a channel's socket was accepted with; a socket without one sees nothing (fail closed). */
-function socketScope(ws: WebSocket): Inbox.RepoScope {
+function socketScope(ws: WebSocket): Inbox.Scope | null {
   const attached: unknown = ws.deserializeAttachment();
-  if (typeof attached !== "object" || attached === null) return [];
-  const scope: unknown = Reflect.get(attached, "scope");
-  if (scope === null) return null;
-  return Array.isArray(scope) && scope.every((n) => Number.isSafeInteger(n))
-    ? scope.filter((n): n is number => typeof n === "number")
-    : [];
+  const scope =
+    typeof attached === "object" && attached !== null
+      ? parseScope(Reflect.get(attached, "scope"))
+      : undefined;
+  return scope === undefined ? NOTHING : scope;
 }
 
 /** What's ready now within the scope, for a channel's hello. */
 function pending(
   context: Ctx.Context,
   t: number,
-  scope: Inbox.RepoScope,
+  scope: Inbox.Scope | null,
 ): number {
   return SlotsSql.countReady(context.sql, t, scope);
 }
@@ -1083,7 +1084,7 @@ function ack(
   context: Ctx.Context,
   deliveryId: string,
   t: number,
-  scope: Inbox.RepoScope,
+  scope: Inbox.Scope | null,
 ): void {
   const sql = context.sql;
   context.storage.transactionSync(() => {

@@ -39,16 +39,14 @@ function inboxPortsFromEnv(env: Env): Ctx.Ports {
       },
     },
     tenant: {
-      async grantVersion(homeId, accountId) {
+      async grant(homeId, accountId) {
         const home: Tenant.Ref = { tenantId: homeId };
         try {
-          return (
-            await TenantClient.grant(
-              await tenantAccess(env, home, accountId),
-              home,
-              accountId,
-            )
-          ).version;
+          return await TenantClient.grant(
+            await tenantAccess(env, home, accountId),
+            home,
+            accountId,
+          );
         } catch (error) {
           // No grant at the agent's home: refused, never read as unrestricted (fail closed).
           if (error instanceof HttpError && error.status === 404) noGrant();

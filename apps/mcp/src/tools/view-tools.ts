@@ -798,9 +798,21 @@ const showForYou: Tool = {
     );
     return toolResult(
       false,
-      { items: shown, page: p, more, total: items.length },
+      {
+        items: shown,
+        page: p,
+        more,
+        total: items.length,
+        ...(threads.withheld === undefined
+          ? {}
+          : { withheld: threads.withheld }),
+      },
       shown.length === 0
-        ? "Nothing needs you right now."
+        ? threads.withheld === undefined
+          ? "Nothing needs you right now."
+          : "Nothing you may see here needs you. Your token or grant leaves out: " +
+            threads.withheld.join(", ") +
+            "."
         : lines.join("\n") +
             (more
               ? "\n" +

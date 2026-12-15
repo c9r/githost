@@ -76,9 +76,15 @@ function nextUrl(origin: string, url: URL, next: string): string {
   return u.toString();
 }
 
-/** A page as GitHub answers a list: the items, and `Link: <…>; rel="next"` unless it's the last. */
+/**
+ * A page as GitHub answers a list: the items, and `Link: <…>; rel="next"` unless it's the last. What
+ * the caller's token or grant kept out of it is in `X-Githost-Withheld`, as the body is a bare list.
+ */
 function pageResponse<T>(origin: string, url: URL, page: Page<T>): Response {
-  return linkedResponse(origin, url, page.items, page.next);
+  const response = linkedResponse(origin, url, page.items, page.next);
+  if (page.withheld !== undefined && page.withheld.length > 0)
+    response.headers.set("X-Githost-Withheld", page.withheld.join(", "));
+  return response;
 }
 
 /**
