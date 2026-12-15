@@ -2,7 +2,12 @@ import { defineMiddleware } from "astro:middleware";
 import { count as countUnread } from "@githost/repo/inbox";
 import { BUDGET, Budget } from "./lib/budget";
 import { api } from "./lib/api";
-import { addressKey, chargeAddress, identify } from "./lib/services/identity";
+import {
+  addressKey,
+  chargeAddress,
+  identify,
+  tokenOf,
+} from "./lib/services/identity";
 import { services } from "./lib/services/request";
 import { pendingPage } from "./lib/pending-pages";
 import { BOOKMARK_COOKIE, Bookmarks } from "./lib/bookmark";
@@ -185,7 +190,15 @@ export const onRequest = defineMiddleware(async (ctx, next) => {
   const readerHeader = path === "/_server-islands/DocsHeader";
   // A repository's downloads (raw files, archives): bytes only, so the answer never sets, refreshes
   // or drops a cookie, whatever the session did (plat-d1).
-  const download = /^\/[^/]+\/[^/]+\/(?:raw$|archive\/)/.test(path);
+  const download =
+    /^\/[^/]+\/[^/]+\/(?:raw$|archive\/|releases\/download\/)/.test(path);
+  // A download takes any credential the API takes, as main's did: with no session cookie, the
+  // token in Authorization (curl, an agent, a CI job's script), verified on `core`.
+  const bearer =
+    download && session === null
+      ? tokenOf(ctx.request.headers.get("authorization"))
+      : null;
+  const credential = session ?? bearer;
   const isPublic =
     docs ||
     changelog ||
@@ -214,10 +227,16 @@ export const onRequest = defineMiddleware(async (ctx, next) => {
       bookmark: bookmarks.header(),
       // A fresh seal for the same cookie, when a grant refusal asks for one (lib/grant.ts).
       reverify: async () => {
-        if (session === null) return null;
+        if (credential === null) return null;
         const env = await boundEnv();
         const again = await identify(
-          { cookie: session, ip, method: ctx.request.method, rid },
+          {
+            cookie: credential,
+            ip,
+            method: ctx.request.method,
+            rid,
+            token: bearer !== null,
+          },
           {
             AccountDomain: env.AccountDomain,
             AnonLimiter: env.AnonLimiter,
@@ -230,10 +249,16 @@ export const onRequest = defineMiddleware(async (ctx, next) => {
       },
     });
   };
-  if (session !== null && (!isPublic || ASKS_WHO.has(path))) {
+  if (credential !== null && (!isPublic || ASKS_WHO.has(path))) {
     const env = await boundEnv();
     const id = await identify(
-      { cookie: session, ip, method: ctx.request.method, rid },
+      {
+        cookie: credential,
+        ip,
+        method: ctx.request.method,
+        rid,
+        token: bearer !== null,
+      },
       {
         AccountDomain: env.AccountDomain,
         AnonLimiter: env.AnonLimiter,
@@ -249,6 +274,14 @@ export const onRequest = defineMiddleware(async (ctx, next) => {
       ctx.locals.retryPath = path + ctx.url.search;
       return status("/429");
     }
+    if (id.kind === "refused")
+      return new Response("Bad credentials\n", {
+        status: 401,
+        headers: {
+          "content-type": "text/plain; charset=utf-8",
+          "x-githost-web-subrequests": String(budget.used),
+        },
+      });
     if (id.kind === "anonymous") {
       if (id.dropCookie && !download) deleteSessionCookie(ctx.cookies, https);
     } else {

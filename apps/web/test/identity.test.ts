@@ -13,6 +13,8 @@ import {
   addressKey,
   identify,
   pageMeter,
+  TOKEN_METER,
+  tokenOf,
   type AccountNamespace,
   type AnonLimiter,
   type IdentityDeps,
@@ -83,7 +85,13 @@ function world(answer: (bearer: string) => Response, allow = 60): World {
   };
 }
 
-const page = (cookie: string | null, ip = "203.0.113.7", method = "GET") => ({
+const page = (
+  cookie: string | null,
+  ip = "203.0.113.7",
+  method = "GET",
+  token = false,
+) => ({
+  token,
   cookie,
   ip,
   method,
@@ -268,4 +276,45 @@ void test("an address's key: IPv4 whole, IPv6 by its /64", () => {
   assert.equal(addressKey("2001:DB8:0001:0002::9"), "anon:2001:db8:1:2::/64");
   assert.equal(addressKey("2001:db8::1"), "anon:2001:db8:0:0::/64");
   assert.equal(addressKey(null), "anon:unknown");
+});
+
+void test("a download's token is read from Authorization as the API and git present it", () => {
+  assert.equal(tokenOf("Bearer ghp_a.1.2"), "ghp_a.1.2");
+  assert.equal(tokenOf("token ghp_a.1.2"), "ghp_a.1.2");
+  assert.equal(tokenOf("Basic " + btoa("builder:ghp_a.1.2")), "ghp_a.1.2");
+  assert.equal(tokenOf("Basic " + btoa("ghp_a.1.2:")), "ghp_a.1.2");
+  assert.equal(tokenOf(null), null);
+  assert.equal(tokenOf("Digest x"), null);
+  assert.equal(tokenOf("Basic !!!"), null);
+});
+
+void test("a download's token: any credential the API takes, charged to core; refused, a 401", async () => {
+  const token = mint("p", 101);
+  const w = world(() => Response.json({ ...sessionAnswer(false), kind: "p" }));
+  assert.deepEqual(
+    await identify(page(token, undefined, "GET", true), w.deps),
+    {
+      kind: "viewer",
+      seal: "v2.seal",
+      viewer: { name: "mona", kind: "user", admin: false, accountId: 101 },
+    },
+  );
+  assert.deepEqual(w.verifies[0]?.body, {
+    aud: ["repo", "auth"],
+    rid: "rid-1",
+    meter: TOKEN_METER,
+  });
+  // The same token as a page's cookie is dropped: a page takes only a session.
+  const asCookie = world(() =>
+    Response.json({ ...sessionAnswer(false), kind: "p" }),
+  );
+  assert.deepEqual(await identify(page(token), asCookie.deps), {
+    kind: "anonymous",
+    dropCookie: true,
+  });
+  const bad = world(refuse);
+  assert.deepEqual(
+    await identify(page(token, undefined, "GET", true), bad.deps),
+    { kind: "refused" },
+  );
 });
