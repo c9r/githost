@@ -497,6 +497,16 @@ export type CodeContents =
     }
   | { type: "submodule"; name: string; path: string; oid: string };
 
+/** An annotated tag object as the engine reads it (tags.rs): null for an id that isn't a tag. */
+export interface CodeTagObject {
+  sha: string;
+  tag: string;
+  message: string;
+  tagger: { name: string; email: string; at: number } | null;
+  object: { sha: string; type: string };
+  signature: string | null;
+}
+
 /** GitHub's git/trees body (code.rs git_tree). */
 export interface CodeGitTree {
   sha: string;
@@ -805,6 +815,14 @@ export interface CodeActions {
   gitTree: {
     params: { sha: string; recursive?: boolean; api: string };
     answer: CodeGitTree;
+  };
+  /**
+   * An annotated tag object by its id (tags.rs, the engine's `tags` action for one oid): 404 for
+   * anything but 40 hex or an object that isn't a tag.
+   */
+  gitTag: {
+    params: { sha: string };
+    answer: CodeTagObject;
   };
   /** 404 "directory not found". */
   tree: {

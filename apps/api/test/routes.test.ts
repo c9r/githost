@@ -25,10 +25,12 @@ import * as RecordRest from "@githost/rest/record";
 import * as Repos from "@githost/rest/repos";
 import * as Search from "@githost/rest/search";
 import * as Users from "@githost/rest/users";
+import * as Tags from "@githost/rest/tags";
 import * as Collaborator from "../src/rest/collaborator-ops.ts";
 import * as Reach from "../src/rest/reach-ops.ts";
 import * as OrgPeople from "../src/rest/org-people-ops.ts";
 import * as RepoTeamGrant from "../src/rest/repo-team-grant-ops.ts";
+import * as Credential from "@githost/auth/credential";
 import { nodeId } from "@githost/github-shapes/ids";
 import {
   API_ROUTES,
@@ -50,6 +52,106 @@ function boundOf(method: string, path: string): number {
   if (route === undefined) throw new Error("no route " + method + " " + path);
   return route.subrequests;
 }
+
+/** A runner's credential, which runnerWorld's Account verifies as runner rn-1 of account 9. */
+const RUNNER_CREDENTIAL = Credential.mint("n", 9);
+
+/** A world whose Account verifies RUNNER_CREDENTIAL and whose RunnerQueue answers each call. */
+function runnerWorld(): FakeWorld {
+  return fakeWorld({
+    account: (s) =>
+      s.path === "/runner/verify"
+        ? { status: 200, body: { seal: "seal", runner: "rn-1", ownerId: 9 } }
+        : s.path.startsWith("/session/token")
+          ? { status: 200, body: { token: "t", expiresAt: 1000 } }
+          : s.path.startsWith("/transcripts/")
+            ? { status: 200, body: { bytes: 1, final: false } }
+            : undefined,
+    runnerQueue: (s) =>
+      s.path === "/"
+        ? {
+            status: 200,
+            body: {
+              runner: {
+                runnerId: "rn-1",
+                ownerId: 9,
+                ownerType: "User",
+                name: "box",
+                kind: "local",
+                capacity: 4,
+              },
+              sessions: [],
+              folders: [],
+              jobs: [],
+              jobsPrunedBefore: null,
+            },
+          }
+        : s.path === "/jobs/take"
+          ? { status: 200, body: { job: null } }
+          : s.path.endsWith("/ack")
+            ? {
+                status: 200,
+                body: {
+                  job: { id: "0123456789abcdef", kind: "start", state: "done" },
+                },
+              }
+            : s.path === "/report"
+              ? { status: 200, body: { stop: [], unknown: [] } }
+              : s.path.endsWith("/state")
+                ? { status: 204, body: null }
+                : s.path.endsWith("/agent")
+                  ? { status: 200, body: { agentId: 2 ** 40 + 5 } }
+                  : undefined,
+  });
+}
+
+/** Each runner protocol route, a path that reaches it, its body, and whether the case is its worst. */
+const RUNNER_CALLS: readonly (readonly [
+  string,
+  string,
+  string,
+  unknown,
+  boolean,
+])[] = [
+  ["GET", "/api/runner", "/api/runner", undefined, false],
+  // Its worst waits on a channel the fakes don't answer: the bound counts its retries.
+  [
+    "POST",
+    "/api/runner/jobs/take",
+    "/api/runner/jobs/take",
+    { wait: 1 },
+    false,
+  ],
+  [
+    "POST",
+    "/api/runner/jobs/:id/ack",
+    "/api/runner/jobs/0123456789abcdef/ack",
+    { ok: true },
+    true,
+  ],
+  [
+    "POST",
+    "/api/runner/sessions/:id/state",
+    "/api/runner/sessions/s-1/state",
+    { state: "asleep" },
+    true,
+  ],
+  ["POST", "/api/runner/report", "/api/runner/report", {}, true],
+  [
+    "POST",
+    "/api/runner/sessions/:id/token",
+    "/api/runner/sessions/s-1/token",
+    undefined,
+    true,
+  ],
+  [
+    "PUT",
+    "/api/runner/sessions/:id/transcript",
+    "/api/runner/sessions/s-1/transcript?offset=0",
+    "x",
+    true,
+  ],
+];
 
 interface Case {
   readonly method: string;
@@ -74,7 +176,7 @@ const pullsRoute = (path: string): boolean =>
 
 /** A write of the accounts and repositories area: its key is `METHOD path`. */
 const accountRoute = (key: string): boolean =>
-  /^(POST \/api\/v3\/(user|orgs\/:org)\/repos|(PATCH|DELETE) \/api\/v3\/repos\/:owner\/:repo|PATCH \/api\/v3\/user|\w+ \/api\/v3\/users\/:username\/site_admin|(PUT|DELETE) \/api\/v3\/repos\/:owner\/:repo\/collaborators\/:username|GET \/api\/v3\/repos\/:owner\/:repo\/collaborators|\w+ \/api\/v3\/user\/repository_invitations(\/:invitation_id)?|GET \/api\/v3\/repos\/:owner\/:repo\/(activity|events)|\w+ \/api\/v3\/repos\/:owner\/:repo\/(forks|merge-upstream)|\w+ \/api\/v3\/repos\/:owner\/:repo\/archived-refs(\/restore)?|DELETE \/api\/v3\/repos\/:owner\/:repo\/git\/refs\/:ref|POST \/api\/v3\/repos\/:owner\/:repo\/provenance\/sessions|GET \/api\/v3\/repos\/:owner\/:repo\/push-hooks|GET \/api\/v3\/repos\/:owner\/:repo\/(commits|provenance)\/:ref|POST \/api\/v3\/repos\/:owner\/:repo\/files|GET \/api\/v3\/repos\/:owner\/:repo\/(commits|compare\/\*basehead|blame\/\*path|tarball\/\*ref|zipball\/\*ref|contents\/\*path|readme|readme\/\*dir|git\/trees\/:sha|git\/blobs\/:sha)|(PUT|DELETE) \/api\/v3\/repos\/:owner\/:repo\/contents\/\*path|POST \/api\/repos\/:owner\/:repo\/projects)$/.test(
+  /^(POST \/api\/v3\/(user|orgs\/:org)\/repos|(PATCH|DELETE) \/api\/v3\/repos\/:owner\/:repo|PATCH \/api\/v3\/user|\w+ \/api\/v3\/users\/:username\/site_admin|(PUT|DELETE) \/api\/v3\/repos\/:owner\/:repo\/collaborators\/:username|GET \/api\/v3\/repos\/:owner\/:repo\/collaborators|\w+ \/api\/v3\/user\/repository_invitations(\/:invitation_id)?|GET \/api\/v3\/repos\/:owner\/:repo\/(activity|events)|\w+ \/api\/v3\/repos\/:owner\/:repo\/(forks|merge-upstream)|\w+ \/api\/v3\/repos\/:owner\/:repo\/archived-refs(\/restore)?|DELETE \/api\/v3\/repos\/:owner\/:repo\/git\/refs\/:ref|POST \/api\/v3\/repos\/:owner\/:repo\/provenance\/sessions|GET \/api\/v3\/repos\/:owner\/:repo\/push-hooks|GET \/api\/v3\/repos\/:owner\/:repo\/(commits|provenance)\/:ref|POST \/api\/v3\/repos\/:owner\/:repo\/files|GET \/api\/v3\/repos\/:owner\/:repo\/(commits|compare\/\*basehead|blame\/\*path|tarball\/\*ref|zipball\/\*ref|contents\/\*path|readme|readme\/\*dir|git\/trees\/:sha|git\/blobs\/:sha|tags|git\/(refs|matching-refs)\/tags(\/\*rest)?|git\/ref\/tags\/\*rest|git\/tags\/:sha)|(PUT|DELETE) \/api\/v3\/repos\/:owner\/:repo\/contents\/\*path|POST \/api\/repos\/:owner\/:repo\/projects)$/.test(
     key,
   );
 
@@ -244,6 +346,23 @@ const ACCOUNT_CALLS: readonly (readonly [string, string, string, unknown])[] = [
   ],
   ["GET", R_ + "/git/blobs/:sha", PIN_ + "/git/blobs/" + SHA_, undefined],
   ["GET", R_ + "/push-hooks", PIN_ + "/push-hooks?per_page=5", undefined],
+  ["GET", R_ + "/tags", PIN_ + "/tags?per_page=2", undefined],
+  ["GET", R_ + "/git/refs/tags", PIN_ + "/git/refs/tags", undefined],
+  ["GET", R_ + "/git/refs/tags/*rest", PIN_ + "/git/refs/tags/v1", undefined],
+  [
+    "GET",
+    R_ + "/git/matching-refs/tags",
+    PIN_ + "/git/matching-refs/tags",
+    undefined,
+  ],
+  [
+    "GET",
+    R_ + "/git/matching-refs/tags/*rest",
+    PIN_ + "/git/matching-refs/tags/v",
+    undefined,
+  ],
+  ["GET", R_ + "/git/ref/tags/*rest", PIN_ + "/git/ref/tags/v1", undefined],
+  ["GET", R_ + "/git/tags/:sha", PIN_ + "/git/tags/" + SHA_, undefined],
   [
     "POST",
     R_ + "/files",
@@ -1450,6 +1569,55 @@ const CASES: readonly Case[] = [
       return w;
     },
   },
+  ...(
+    [
+      ["GET", "", undefined],
+      ["POST", "", { name: "box" }],
+      ["GET", "/:runner_id", undefined],
+      ["PATCH", "/:runner_id", { capacity: 2 }],
+      ["DELETE", "/:runner_id", undefined],
+    ] as const
+  ).flatMap(([method, suffix, body]) =>
+    (
+      [
+        ["/api/v3/user/runners", "/api/v3/user/runners"],
+        ["/api/v3/orgs/:org/runners", "/api/v3/orgs/acceptance/runners"],
+      ] as const
+    ).map(([base, path]): Case => ({
+      method,
+      route: base + suffix,
+      name: "a person's runner registration call",
+      exact: false,
+      async run() {
+        const w = fakeWorld();
+        await call(
+          w,
+          method,
+          path + (suffix === "" ? "" : "/0123456789abcdef"),
+          {
+            auth: "Bearer " + w.accounts.person.token,
+            ...(body === undefined ? {} : { body }),
+          },
+        );
+        return w;
+      },
+    })),
+  ),
+  ...RUNNER_CALLS.map(([method, route, path, body, exact]): Case => ({
+    method,
+    route,
+    name: "a runner's call, on its credential",
+    exact,
+    async run() {
+      const w = runnerWorld();
+      const r = await call(w, method, path, {
+        auth: "Bearer " + RUNNER_CREDENTIAL,
+        ...(typeof body === "string" ? { raw: body } : { body }),
+      });
+      expect(r.status, JSON.stringify(r.body)).toBe(200);
+      return w;
+    },
+  })),
   ...[
     ...ISSUE_CALLS,
     ...PULL_CALLS,
@@ -1762,6 +1930,18 @@ describe("each route's subrequest bound", () => {
         3 + Code.BOUNDS.getGitTree,
       "GET /api/v3/repos/:owner/:repo/git/blobs/:sha":
         3 + Code.BOUNDS.getGitBlob,
+      "GET /api/v3/repos/:owner/:repo/tags": 3 + Tags.BOUNDS.listTags,
+      "GET /api/v3/repos/:owner/:repo/git/refs/tags":
+        3 + Tags.BOUNDS.getGitRefs,
+      "GET /api/v3/repos/:owner/:repo/git/refs/tags/*rest":
+        3 + Tags.BOUNDS.getGitRefs,
+      "GET /api/v3/repos/:owner/:repo/git/matching-refs/tags":
+        3 + Tags.BOUNDS.getGitRefs,
+      "GET /api/v3/repos/:owner/:repo/git/matching-refs/tags/*rest":
+        3 + Tags.BOUNDS.getGitRefs,
+      "GET /api/v3/repos/:owner/:repo/git/ref/tags/*rest":
+        3 + Tags.BOUNDS.getGitRefs,
+      "GET /api/v3/repos/:owner/:repo/git/tags/:sha": 3 + Tags.BOUNDS.getGitTag,
       "POST /api/v3/repos/:owner/:repo/files": 3 + Contents.BOUNDS.postFiles,
       "PUT /api/v3/repos/:owner/:repo/contents/*path":
         3 + Contents.BOUNDS.putContents,
@@ -1901,6 +2081,13 @@ describe("each route's subrequest bound", () => {
         3 + RecordRest.BOUNDS.changeColumns,
       "POST /api/runner/ci/dispatches/:id/jobs/:jobId/log": 1,
       "POST /api/runner/ci/dispatches/:id/jobs/:jobId/log/parts/:seq": 1,
+      "GET /api/runner": 3,
+      "POST /api/runner/jobs/take": 7,
+      "POST /api/runner/jobs/:id/ack": 2,
+      "POST /api/runner/sessions/:id/state": 2,
+      "POST /api/runner/report": 2,
+      "POST /api/runner/sessions/:id/token": 3,
+      "PUT /api/runner/sessions/:id/transcript": 3,
       "POST /api/graphql": 10,
       ...Object.fromEntries(
         ["/api/repos/:owner/:repo/imports", "/api/repos/:repo/imports"].flatMap(

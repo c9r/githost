@@ -850,6 +850,27 @@ function fakeCode(s: Sent): Answer | undefined {
   if (!s.path.startsWith("/code/")) return undefined;
   const action = s.path.slice("/code/".length);
   const params = field(s.body, "params");
+  // An annotated tag object: "a"×40 is one, by mona; any other id isn't a tag (404).
+  if (action === "gitTag")
+    return field(params, "sha") === "a".repeat(40)
+      ? {
+          status: 200,
+          body: {
+            ok: true,
+            value: {
+              sha: "a".repeat(40),
+              tag: "v1",
+              message: "first\n",
+              tagger: { name: "Mona", email: "mona@example.com", at: 0 },
+              object: { sha: "c".repeat(40), type: "commit" },
+              signature: null,
+            },
+          },
+        }
+      : {
+          status: 200,
+          body: { ok: false, status: 404, value: { error: "Not Found" } },
+        };
   if (action === "log") {
     const after = field(params, "after");
     const limit = Number(field(params, "limit") ?? 50);
@@ -2692,6 +2713,10 @@ interface FakeOptions {
   readonly repos?: readonly FakeRepoRow[] | undefined;
   /** A test's own Repo answers, asked before the shared ones (undefined: not this test's). */
   readonly repo?: ((s: Sent) => Answer | undefined) | undefined;
+  /** A test's own Account answers, asked before the shared ones (undefined: not this test's). */
+  readonly account?: ((s: Sent) => Answer | undefined) | undefined;
+  /** A RunnerQueue's answers (undefined: 404). */
+  readonly runnerQueue?: ((s: Sent) => Answer | undefined) | undefined;
 }
 
 /** The reach read's answers: scout's live session, whether it's spent, and roles on acceptance/pin. */
@@ -2771,16 +2796,30 @@ function fakeWorld(options: FakeOptions = {}): FakeWorld {
       RepoService: fakeStub("repo-service", "", sent, fakeRepoService),
       AccountDomain: {
         getByName: (name: string) =>
-          fakeStub("account", name, sent, (st) =>
-            st.path === "/session/reach"
-              ? fakeAccountReach(st, options.reach ?? REACH_DEFAULT)
-              : st.method === "POST" && st.path === "/rate/charge"
-                ? fakeRateCharge(
-                    st,
-                    options.rateRefused ?? null,
-                    options.revoked ?? false,
-                  )
-                : fakeAccount(st),
+          fakeStub(
+            "account",
+            name,
+            sent,
+            (st) =>
+              options.account?.(st) ??
+              (st.path === "/session/reach"
+                ? fakeAccountReach(st, options.reach ?? REACH_DEFAULT)
+                : st.method === "POST" && st.path === "/rate/charge"
+                  ? fakeRateCharge(
+                      st,
+                      options.rateRefused ?? null,
+                      options.revoked ?? false,
+                    )
+                  : fakeAccount(st)),
+          ),
+      },
+      RunnerQueueDomain: {
+        getByName: (name: string) =>
+          fakeStub(
+            "runner-queue",
+            name,
+            sent,
+            (st) => options.runnerQueue?.(st) ?? NOT_FOUND,
           ),
       },
       InboxDomain: {
