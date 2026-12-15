@@ -9,6 +9,8 @@ import { candidates } from "@githost/rest/bodies";
 import { HttpError } from "@githost/lib/http-error";
 import * as IssuesClient from "@githost/repo/issues-client";
 import type * as Issues from "@githost/repo/issues";
+import * as PullsClient from "@githost/repo/pulls-client";
+import type * as Pulls from "@githost/repo/pulls";
 import type { IssueUpdate, IssueWrites, ReactTarget } from "../collab-forms";
 import type { Services } from "../services/request";
 import { accountIds, onRepo } from "./collab";
@@ -179,4 +181,43 @@ export async function openIssue(
     IssuesClient.open(a, repo.repoId, create),
   );
   return i.number;
+}
+
+/** A new pull request as compare's form opens it: between two of this repository's branches. */
+export interface PullOpening {
+  readonly title: string;
+  readonly body: string;
+  /** The branches by short name (`topic/x`, not `refs/heads/topic/x`). */
+  readonly head: string;
+  readonly base: string;
+  readonly draft: boolean;
+}
+
+/**
+ * Open a pull request (POST /pulls): the body's @mentions as ids in one directory batch (none
+ * asked when it names no one), then one call. Repo reads both tips as it opens it, and refuses
+ * one already open for the branches, or with nothing between them. Its number.
+ */
+export async function openPull(
+  s: Services,
+  repo: { readonly repoId: number; readonly full: string },
+  o: PullOpening,
+): Promise<number> {
+  const mentioned = candidates(o.body, repo.full).logins;
+  const ids =
+    mentioned.length === 0
+      ? new Map<string, number>()
+      : await accountIds(s, mentioned);
+  const create: Pulls.Create & IssuesClient.Mentions = {
+    title: o.title,
+    body: o.body,
+    head: { ref: o.head, repoId: repo.repoId },
+    base: { ref: o.base, repoId: repo.repoId },
+    mentions: mentioned.flatMap((l) => ids.get(l.toLowerCase()) ?? []),
+    ...(o.draft ? { draft: true } : {}),
+  };
+  const p = await onRepo(s, "repo pull open", (a) =>
+    PullsClient.open(a, repo.repoId, create),
+  );
+  return p.number;
 }
