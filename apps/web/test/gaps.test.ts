@@ -44,6 +44,7 @@ const CEILING: readonly string[] = [
   "ci-run-count",
   "ci-live",
   // web-account's, approved by platform-lead (2026-12-15).
+  "agent-activity",
   "members-by-login",
   "invitation-agent-owner",
   "repo-people",

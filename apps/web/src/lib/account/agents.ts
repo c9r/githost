@@ -16,6 +16,7 @@ import { HttpError } from "@githost/lib/http-error";
 import * as Tenant from "@githost/repo/tenant";
 import type { OwnedAgent } from "../agents";
 import { formText } from "../form";
+import { gap } from "../gaps";
 import type { Services } from "../services/request";
 
 /** Whose agents: the account's id (the viewer's, or an org's) and its login. */
@@ -109,7 +110,8 @@ export async function listOwned(
               e instanceof HttpError &&
               (e.status === 403 || e.status === 404)
             )
-              return null;
+              // An org's member: main showed them these too.
+              return gap("agent-activity", null);
             throw e;
           });
   const byId = new Map((stats?.agents ?? []).map((x) => [x.agentId, x]));
