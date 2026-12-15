@@ -218,14 +218,20 @@ const BAD_CREDENTIALS = {
 
 /**
  * What a bearer for POST /verify names, or null when its shape alone refuses it: not this format
- * (login-tailed, a job token, a runner credential, anything else) or a kind verify doesn't take.
+ * (login-tailed, a job token, a runner credential, anything else), a version this release doesn't
+ * mint, or a kind verify doesn't take.
  * Refused with BAD_CREDENTIALS before any lookup, so a refusal looks the same however it came.
  * The client calls it before choosing the object; the object calls it again, and then checks that
  * the id is its own.
  */
 function verifiable(token: string): ParsedToken | null {
   const parsed = parseToken(token);
-  if (parsed === undefined || !VERIFIED_KINDS.has(parsed.kind)) return null;
+  if (
+    parsed === undefined ||
+    parsed.version !== TOKEN_VERSION ||
+    !VERIFIED_KINDS.has(parsed.kind)
+  )
+    return null;
   return parsed;
 }
 

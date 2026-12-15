@@ -28,6 +28,8 @@ void describe("verifiable", () => {
       "ghn_" + SECRET + ".1.101",
       "ghr_" + SECRET + ".1.101",
       "ghc_" + SECRET + ".1.101",
+      // a version this release doesn't mint
+      "ghp_" + SECRET + ".2.101",
       // not a token, and an id past the safe range
       "",
       "ghp_" + SECRET + ".1.99999999999999999",
