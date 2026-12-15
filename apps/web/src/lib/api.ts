@@ -961,7 +961,7 @@ export function overCap(e: unknown): boolean {
   return (
     e instanceof ApiError &&
     e.status === 422 &&
-    e.message.startsWith("Timeout:")
+    (e.message.startsWith("Timeout:") || e.message.startsWith("Too large:"))
   );
 }
 
