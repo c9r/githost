@@ -8,16 +8,29 @@
 // most two more calls (grant-pending's waits) and one more verify (grant-stale): 6 (routes.ts).
 import type { ExportedHandler } from "@cloudflare/workers-types";
 import { packsClient } from "@githost/repo/packs-client";
+import type { PacksClient } from "@githost/repo/packs";
 import { gitDeps } from "./deps.ts";
 import type { GitEnv } from "./env.ts";
 import { serveGit } from "./serve.ts";
+import { sliced } from "./sliced.ts";
+
+/** repo's client, its fetch answer (the lines, then the pack) read in slices (sliced.ts). */
+const packs: PacksClient = {
+  ...packsClient,
+  async fetch(access, head, request) {
+    return sliced(await packsClient.fetch(access, head, request));
+  },
+};
 
 export default {
   async fetch(req, env) {
     const rid = req.headers.get("cf-ray") ?? crypto.randomUUID();
     const where = `${req.method} ${new URL(req.url).pathname} (${rid})`;
     try {
-      const res = await serveGit(req, gitDeps(env, packsClient), rid);
+      // A push's body in slices too, before anything counts or reads it (sliced.ts).
+      const sent =
+        req.body === null ? req : new Request(req, { body: sliced(req.body) });
+      const res = await serveGit(sent, gitDeps(env, packs), rid);
       // Every 5xx leaves a line: the cause, if one was answered, is in the body.
       if (res.status >= 500)
         console.error(`git: ${String(res.status)} for ${where}`);

@@ -103,9 +103,9 @@ function concat(
 /**
  * `keys`' entries under one header and trailer (the gateway's streamPacks, unframed): a header with
  * their summed count, each pack's entries (its own header and trailer left out), then a trailer
- * hashed as the bytes pass. Each slice is hashed natively (crypto.DigestStream), never in wasm,
- * which cost almost three times the CPU (engine.ts STREAM_CPU_MS_PER_GIB); repo keeps the packs'
- * bytes under MAX_STREAM_BYTES, so the stream fits the Worker's CPU limit.
+ * hashed as the bytes pass. Each 1 MiB slice is hashed natively (crypto.DigestStream), never in
+ * wasm, which cost the gateway 2.1 s a GiB; this costs 1.3 s (engine.ts STREAM_CPU_MS_PER_GIB), and
+ * repo keeps the packs' bytes under MAX_STREAM_BYTES, so the stream fits the Worker's CPU limit.
  */
 function concatenated(
   packs: R2Bucket,
