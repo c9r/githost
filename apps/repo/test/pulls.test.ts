@@ -140,6 +140,12 @@ describe("pulls: opening by branch name", () => {
         forkNoOid: thrown(
           asked({ ref: "named", repoId: 2002 }, { ref: "main", repoId: 1001 }),
         ).message,
+        moved: thrown(
+          asked(
+            { ref: "named", oid: B, repoId: 1001 },
+            { ref: "main", repoId: 1001 },
+          ),
+        ).status,
         foreignBase: thrown(
           asked(
             { ref: "named", oid: B, repoId: 1001 },
@@ -154,6 +160,7 @@ describe("pulls: opening by branch name", () => {
     expect(out.forkNoOid).toBe(
       "head.oid is required for a branch of another repository",
     );
+    expect(out.moved).toBe(409);
     expect(out.foreignBase).toBe("base must be a branch of this repository");
   });
 });
