@@ -809,6 +809,10 @@ describe("the record over HTTP", () => {
     expect(
       (await call(pub.stub, null, "GET", "/record/files?kind=pulls")).status,
     ).toBe(400);
+    // An anonymous reader gets the list layout: being unable to move cards doesn't refuse it.
+    const list = await call(pub.stub, null, "GET", "/record/board?layout=list");
+    expect(list.status).toBe(200);
+    expect(list.body).toMatchObject({ layout: "list", cards: [], next: null });
     // A view's new settings past a limit are refused, never cut short; the view as read isn't held to them.
     const long = "x".repeat(1025);
     const tooLong = await call(pub.stub, OWNER, "POST", "/record/views", {

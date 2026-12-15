@@ -463,6 +463,58 @@ const BUILT_IN = new Set([
 /** A front-matter value's first string, as the board reads a key. */
 const first = (v: unknown): string | null => strings(v)[0] ?? null;
 
+/** The keys an issue file is read by: its schema's, each passed through keyOr. */
+interface ItemKeys {
+  readonly column: string;
+  readonly order: string;
+  readonly dueKey: string;
+  readonly startKey: string;
+  readonly parentKey: string;
+  readonly closed: string | null;
+}
+
+/** An issue file as a view's query sees it (view-query's Item): its parent as written, untitled. */
+function itemOf(
+  r: {
+    readonly path: string;
+    readonly project: string;
+    readonly title: string;
+    readonly changed_at: number | null;
+  },
+  front: Record<string, unknown>,
+  o: ItemKeys,
+): ViewQuery.Item {
+  // Every key but those view-query reads by name: a schema's own rank, state, due, start or
+  // parent key (`rank:<2`, `stage:doing`, `deadline:<@today`) is matched as a field too.
+  const fields: Record<string, string | string[]> = {};
+  for (const [k, v] of Object.entries(front)) {
+    if (BUILT_IN.has(k)) continue;
+    if (typeof v === "string") fields[k] = v;
+    else if (Array.isArray(v)) fields[k] = strings(v);
+  }
+  const raw = first(front[o.column]);
+  const due = first(front[o.dueKey]);
+  const start = first(front[o.startKey]);
+  const parent = first(front[o.parentKey]);
+  return {
+    title: r.title,
+    path: r.path,
+    project: r.project,
+    state: raw,
+    closed: o.closed !== null && raw === o.closed,
+    assignees: strings(front["assignees"]),
+    labels: strings(front["labels"]),
+    parent: parent === null ? null : { path: parent, title: null },
+    due: due !== null && DATE.test(due) ? due : null,
+    start: start !== null && DATE.test(start) ? start : null,
+    updated:
+      r.changed_at === null
+        ? null
+        : new Date(r.changed_at).toISOString().slice(0, 10),
+    fields,
+  };
+}
+
 /**
  * With a view's query: the board's range read once (at most BOARD_SCAN rows), filtered by the
  * query's matcher, then grouped, ordered, paged and summed here as the SQL path does it.
@@ -504,36 +556,10 @@ function gatherQueried(
   const keys = new Set<string>();
   const kept = all.flatMap((r) => {
     const front = JSON.parse(r.front) as Record<string, unknown>;
-    const fields: Record<string, string | string[]> = {};
-    for (const [k, v] of Object.entries(front)) {
-      keys.add(k);
-      // Every key but those view-query reads by name: a schema's own rank, state, due, start or
-      // parent key (`rank:<2`, `stage:doing`, `deadline:<@today`) is matched as a field too.
-      if (BUILT_IN.has(k)) continue;
-      if (typeof v === "string") fields[k] = v;
-      else if (Array.isArray(v)) fields[k] = strings(v);
-    }
-    const raw = first(front[o.column]);
+    for (const k of Object.keys(front)) keys.add(k);
+    const item = itemOf(r, front, o);
+    const raw = item.state;
     const due = first(front[o.dueKey]);
-    const start = first(front[o.startKey]);
-    const parent = first(front[o.parentKey]);
-    const item: ViewQuery.Item = {
-      title: r.title,
-      path: r.path,
-      project: r.project,
-      state: raw,
-      closed: o.closed !== null && raw === o.closed,
-      assignees: strings(front["assignees"]),
-      labels: strings(front["labels"]),
-      parent: parent === null ? null : { path: parent, title: null },
-      due: due !== null && DATE.test(due) ? due : null,
-      start: start !== null && DATE.test(start) ? start : null,
-      updated:
-        r.changed_at === null
-          ? null
-          : new Date(r.changed_at).toISOString().slice(0, 10),
-      fields,
-    };
     if (!test(item)) return [];
     if (o.due !== null && (item.due === null || item.due > o.due)) return [];
     const rnk = first(front[o.order]);
@@ -735,8 +761,66 @@ function columnIssues(
   return { issues, truncated };
 }
 
+/**
+ * The first `n` cards of each open column of `project`'s board, as the board orders them (rank as
+ * a number, then path): who is on top, for `next` (record-ops). The closed value and "no state"
+ * aside. One bounded query (BOARD_SCAN rows).
+ */
+function columnTops(
+  sql: SqlStorage,
+  project: string,
+  issuesFolder: string,
+  n: number,
+): Map<string, { readonly path: string; readonly front: string }[]> {
+  const schema = RecordSchema.effectiveSchema(sql, project, issuesFolder);
+  const column = keyOr(schema.state.key, "state");
+  const order = keyOr(schema.rank, "rank");
+  const dueKey = keyOr(schema.due, "due");
+  const open = schema.state.values.filter((v) => v !== schema.state.closed);
+  const under = project === "" ? "" : project + "/";
+  const rows = sql
+    .exec<CardRow & Record<string, SqlStorageValue>>(
+      BOARD_CARDS,
+      pathOf(column),
+      pathOf(column),
+      pathOf(order),
+      pathOf(order),
+      pathOf(dueKey),
+      pathOf(dueKey),
+      under,
+      project === "" ? PATH_END : project + "0",
+      project,
+      under.length,
+      under,
+      Record_.BOARD_SCAN,
+      JSON.stringify(open),
+      null,
+      null,
+      JSON.stringify([]),
+      n,
+    )
+    .toArray();
+  const out = new Map<string, { path: string; front: string }[]>();
+  for (const r of rows)
+    if (r.place !== null)
+      out.set(r.place, [
+        ...(out.get(r.place) ?? []),
+        { path: r.path, front: r.front },
+      ]);
+  return out;
+}
+
+export type { ItemKeys };
 export {
+  columnTops,
+  DATE,
+  PATH_END,
+  BOARD_ALL,
   boardSums,
+  itemOf,
+  keyOr,
+  strings,
+  today,
   readBoard,
   similar,
   columnIssues,

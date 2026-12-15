@@ -458,6 +458,67 @@ interface ColumnsWritten {
 /** Issues one column rename moves, at most: one commit, one engine read with the schema file. */
 const COLUMN_MOVES = 50;
 
+/** A card in a board's list layout (`?layout=list`): one flat list, dated first. */
+interface ListCard {
+  readonly path: string;
+  readonly project: string;
+  readonly number: number | null;
+  readonly title: string;
+  /** Its state as written; null without one. */
+  readonly state: string | null;
+  /** Its column: its state when the schema lists it, else null. */
+  readonly column: string | null;
+  readonly start: string | null;
+  readonly due: string | null;
+  /** Open (not in the closed state) and due before today. */
+  readonly pastDue: boolean;
+  /** Its rank as written (a board's order, compared as a number when it is one); null without one. */
+  readonly rank: string | null;
+  /** Its parent issue file, resolved like a link from it; its title when the index has it. */
+  readonly parent: {
+    readonly path: string;
+    readonly title: string | null;
+  } | null;
+  /** The issue files among those read that name it as their parent. */
+  readonly children: {
+    readonly total: number;
+    readonly closed: number;
+    readonly late: number;
+  };
+  readonly assignees: readonly string[];
+  readonly labels: readonly string[];
+  /**
+   * Whether the page offers to change its dates: the viewer has contents:write on the default
+   * branch and the card is on it. A hint, not a promise: a path grant, a diverged file or an index
+   * still catching up can still refuse the write itself, which says why.
+   */
+  readonly movable: boolean;
+}
+
+/** GET /record/board?layout=list: dated cards by start, then due, then path; then, with include=undated, open undated cards by path. */
+interface BoardList {
+  readonly project: string;
+  readonly layout: "list";
+  readonly schema: {
+    readonly source: string;
+    readonly warnings: readonly string[];
+    readonly start: string;
+    readonly due: string;
+    readonly states: readonly string[];
+    readonly closed: string | null;
+  } | null;
+  readonly pending: boolean;
+  readonly builtFrom: string | null;
+  /** At most LIST_CARDS. */
+  readonly cards: readonly ListCard[];
+  /** The cursor for the next page (`after=`); null on the last. */
+  readonly next: string | null;
+  /** The query as applied; its text is "" without one. */
+  readonly query: BoardQuery;
+  /** The project has more than BOARD_SCAN issue files: the list holds only the first BOARD_SCAN by path, so later ones are missing. */
+  readonly truncated: boolean;
+}
+
 /** A board's query as applied: what didn't parse, keys no card has, and how many matched of how many read. */
 interface BoardQuery {
   readonly text: string;
@@ -491,6 +552,8 @@ const OUTSIDE_COLUMNS = 20;
 const SIMILAR_SCAN = 500;
 /** Issue files a board reads, at most: its queries' work stays bounded however many there are. */
 const BOARD_SCAN = 2_000;
+/** Cards a list layout's page shows, at most. */
+const LIST_CARDS = 200;
 const SIMILAR_MAX = 5;
 /** Projects a page lists, at most; comments a conversation reads, at most; files a page lists. */
 const PAGE_PROJECTS = 100;
@@ -558,6 +621,8 @@ export type {
   Promotion,
   ColumnChange,
   BoardQuery,
+  BoardList,
+  ListCard,
   ColumnsWritten,
   Written,
 };
@@ -567,6 +632,7 @@ export {
   OUTSIDE_COLUMNS,
   SIMILAR_SCAN,
   BOARD_SCAN,
+  LIST_CARDS,
   SIMILAR_MAX,
   PAGE_PROJECTS,
   PAGE_ACTIVITY,

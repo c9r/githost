@@ -13,6 +13,7 @@ import type {
   Granted,
 } from "@githost/engine/contract";
 import { applyAspectMigrations } from "@githost/lib/migrate";
+import { HttpError } from "@githost/lib/http-error";
 import { describe, expect, it } from "vitest";
 import * as RecordBoard from "../src/record/record-board.ts";
 import * as RecordOps from "../src/record/record-ops.ts";
@@ -534,6 +535,135 @@ describe("record: whom a diff tells", () => {
       ),
     });
 
+  it("tells a column's new and old top card's assignees `next`, under each card's own subject", async () => {
+    const out = await withCollab(async (plain) => {
+      const card = (
+        path: string,
+        state: string,
+        rank: number,
+        who: string,
+        sha: string,
+      ): CodeRecordFile =>
+        issue(path, {
+          front: { state, rank: String(rank), assignees: [who] },
+          ...(sha === B
+            ? { added_by: commit(B, SECOND, "7+alice@noreply.127.0.0.1") }
+            : {}),
+          changed_by: commit(
+            sha,
+            SECOND,
+            sha === B
+              ? "7+alice@noreply.127.0.0.1"
+              : "13+dave@noreply.127.0.0.1",
+          ),
+        });
+      const access = withEngine(
+        plain,
+        scripted(
+          [
+            full(A, index(A, [])),
+            full(
+              B,
+              index(
+                B,
+                [
+                  card("issues/a.md", "todo", 1, "erin", B),
+                  card("issues/b.md", "todo", 2, "carol", B),
+                ],
+                "diff",
+              ),
+            ),
+            // Dave moves a to doing: b is todo's top now, and a is doing's.
+            full(
+              C,
+              index(C, [card("issues/a.md", "doing", 1, "erin", C)], "diff"),
+            ),
+          ],
+          [],
+        ),
+        directory,
+      );
+      push(access, ZERO, A, T0);
+      for (let i = 0; i < 3; i += 1) await RecordOps.compute(access, T0 + i);
+      return access.context.sql
+        .exec<{ payload: string }>(
+          "SELECT payload FROM repo_events WHERE type = 'record.file_changed' ORDER BY seq",
+        )
+        .toArray()
+        .map((r) => JSON.parse(r.payload) as { path: string; tell: unknown })
+        .map((p) => [p.path, p.tell]);
+    });
+    expect(out.slice(-2)).toEqual([
+      ["issues/b.md", [{ accountId: 12, reason: "next" }]],
+      ["issues/a.md", [{ accountId: 14, reason: "next" }]],
+    ]);
+  });
+
+  it("tells a closed issue's confirmer (its filer, else its parent's first assignee) goal_closed, a reopen state_change, a column change no one", async () => {
+    const D = "d".repeat(40);
+    const E = "e".repeat(40);
+    const F = "f".repeat(40);
+    const out = await withCollab(async (plain) => {
+      const by = (sha: string, who: string) => commit(sha, SECOND, who);
+      const DAVE = "13+dave@noreply.127.0.0.1";
+      // Filed by Alice (7), assigned to Dave (13): Alice confirms.
+      const wrap = (state: string, sha: string): CodeRecordFile =>
+        issue("issues/wrap.md", {
+          front: { state, assignees: ["dave"] },
+          ...(sha === B
+            ? { added_by: by(B, "7+alice@noreply.127.0.0.1") }
+            : {}),
+          changed_by: by(sha, DAVE),
+        });
+      // Filed by Dave for himself, under an epic Erin (14) holds: Erin confirms.
+      const own = (state: string, sha: string): CodeRecordFile =>
+        issue("issues/own.md", {
+          front: { state, assignees: ["dave"], parent: "epic.md" },
+          ...(sha === B ? { added_by: by(B, DAVE) } : {}),
+          changed_by: by(sha, DAVE),
+        });
+      const epic = issue("issues/epic.md", {
+        front: { state: "doing", assignees: ["erin"] },
+        added_by: by(B, "14+erin@noreply.127.0.0.1"),
+        changed_by: by(B, "14+erin@noreply.127.0.0.1"),
+      });
+      const access = withEngine(
+        plain,
+        scripted(
+          [
+            full(A, index(A, [])),
+            full(B, index(B, [epic, wrap("todo", B), own("todo", B)], "diff")),
+            full(C, index(C, [wrap("doing", C)], "diff")),
+            full(D, index(D, [wrap("done", D), own("done", D)], "diff")),
+            full(E, index(E, [wrap("doing", E)], "diff")),
+            full(F, index(F, [], "diff")),
+          ],
+          [],
+        ),
+        directory,
+      );
+      push(access, ZERO, A, T0);
+      for (let i = 0; i < 5; i += 1) await RecordOps.compute(access, T0 + i);
+      return access.context.sql
+        .exec<{ payload: string }>(
+          "SELECT payload FROM repo_events WHERE type = 'record.file_changed' ORDER BY seq",
+        )
+        .toArray()
+        .map((r) => JSON.parse(r.payload) as { path?: string; tell: unknown })
+        .map((p) => p.tell);
+    });
+    expect(out.slice(-3)).toEqual([
+      [{ accountId: 7, reason: "goal_closed" }],
+      [{ accountId: 14, reason: "goal_closed" }],
+      [{ accountId: 7, reason: "state_change" }],
+    ]);
+    // todo → doing (C) told no one: a column change is `next`'s.
+    expect(out).not.toContainEqual([
+      { accountId: 7, reason: "state_change" },
+      expect.anything(),
+    ]);
+  });
+
   it("tells whom an issue file newly names (an edit only whom it adds), its new assignees, and a comment's issue's people", async () => {
     const out = await withCollab(async (plain) => {
       const wrap = (body: string, at: number, sha: string): CodeRecordFile =>
@@ -1040,6 +1170,134 @@ describe("record: the board, similar issues, and decision files", () => {
     });
     expect(json).not.toContain("doing");
     expect(json).not.toContain("red");
+  });
+
+  it("lists a roadmap: dated cards by start, due and path, then open undated ones, with parents, children and pages", async () => {
+    const out = await withCollab(async (plain) => {
+      const cards = [
+        schemaFile,
+        card("issues/epic.md", "Launch", {
+          rank: "2",
+          state: "doing",
+          start: "2026-12-01",
+          due: "2027-01-31",
+        }),
+        card("issues/a.md", "Wrap the header", {
+          state: "todo",
+          parent: "epic.md",
+          due: "2026-12-10",
+        }),
+        card("issues/b.md", "Shrink the logo", {
+          state: "done",
+          parent: "/issues/epic.md",
+          start: "2026-12-01",
+        }),
+        card("issues/c.md", "Write the docs", {
+          state: "todo",
+          parent: "epic.md",
+        }),
+        card("issues/d.md", "Old idea", { state: "done" }),
+        card("issues/e.md", "Spring cleaning", {
+          state: "todo",
+          start: "2027-04-01",
+        }),
+        // A page past LIST_CARDS: dated cards that sort after every other.
+        ...Array.from({ length: Record_.LIST_CARDS }, (_, i) =>
+          card("issues/z" + String(i).padStart(3, "0") + ".md", "Later", {
+            state: "todo",
+            due: "2028-01-01",
+          }),
+        ),
+      ];
+      const access = withEngine(
+        plain,
+        scripted([full(A, index(A, cards))], []),
+      );
+      push(access, ZERO, A, T0);
+      await RecordOps.compute(access, T0);
+      const now = Date.UTC(2026, 11, 15);
+      const ask = {
+        q: "",
+        me: undefined,
+        undated: false,
+        after: null,
+        canWrite: true,
+      };
+      const first = RecordOps.list(access, "", now, ask);
+      return {
+        first,
+        second: RecordOps.list(access, "", now, { ...ask, after: first.next }),
+        undated: RecordOps.list(access, "", now, {
+          ...ask,
+          q: "during:2026-12-01..2026-12-31",
+          undated: true,
+        }),
+        badAfter: (() => {
+          try {
+            RecordOps.list(access, "", now, { ...ask, after: "page-2" });
+            return 200;
+          } catch (e) {
+            return e instanceof HttpError ? e.status : 500;
+          }
+        })(),
+        reader: RecordOps.list(access, "", now, {
+          ...ask,
+          q: "label:none",
+          canWrite: false,
+        }),
+      };
+    });
+    const paths = (l: Record_.BoardList) => l.cards.map((c) => c.path);
+    // Where a card begins (its start, else its due), then its due (none last), then its path.
+    expect(paths(out.first).slice(0, 4)).toEqual([
+      "issues/epic.md",
+      "issues/b.md",
+      "issues/a.md",
+      "issues/e.md",
+    ]);
+    expect(out.first.cards).toHaveLength(Record_.LIST_CARDS);
+    expect(out.first.next).not.toBeNull();
+    expect(paths(out.second)).toEqual([
+      "issues/z196.md",
+      "issues/z197.md",
+      "issues/z198.md",
+      "issues/z199.md",
+    ]);
+    expect(out.second.next).toBeNull();
+    const epic = out.first.cards[0];
+    expect(epic).toMatchObject({
+      column: "doing",
+      start: "2026-12-01",
+      due: "2027-01-31",
+      pastDue: false,
+      parent: null,
+      children: { total: 3, closed: 1, late: 1 },
+      rank: "2",
+      movable: true,
+    });
+    expect(out.first.cards[2]).toMatchObject({
+      rank: null,
+      pastDue: true,
+      parent: { path: "issues/epic.md", title: "Launch" },
+    });
+    expect(out.first.cards[1]?.parent).toEqual({
+      path: "issues/epic.md",
+      title: "Launch",
+    });
+    // during: picks dated cards; undated open ones follow, matched by the rest of the query.
+    expect(paths(out.undated)).toEqual([
+      "issues/epic.md",
+      "issues/b.md",
+      "issues/a.md",
+      "issues/c.md",
+    ]);
+    expect(out.undated.query).toMatchObject({
+      matched: 4,
+      read: Record_.LIST_CARDS + 6,
+    });
+    expect(out.badAfter).toBe(422);
+    expect(out.reader.cards).toEqual([]);
+    expect(out.reader.schema).toMatchObject({ start: "start", due: "due" });
   });
 
   it("a decision file tells whom `for:` newly names, then its asker when it's decided", async () => {
