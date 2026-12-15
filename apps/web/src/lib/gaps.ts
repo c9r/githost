@@ -155,8 +155,7 @@ export const GAPS = {
       "collab-port (ids on PendingReviewVal's comments, and their edit and delete)",
   },
   "ci-log-download": {
-    missing:
-      'a run\'s logs as one ZIP (main\'s "Download all logs (ZIP)")',
+    missing: "a run's logs as one ZIP (main's \"Download all logs (ZIP)\")",
     meanwhile:
       "a run's page has no ZIP link; each job's page links its raw log",
     closes:
@@ -288,12 +287,7 @@ export const GAPS = {
       "/agents doesn't say which repositories an agent writes or reads, and an agent's page has no Repositories list",
     closes: "plat-git (agent-repos)",
   },
-  "agent-feed": {
-    missing:
-      "one agent's events across the Tenants it acts in, past the viewer's own sources, and newer-than paging back",
-    meanwhile: "an agent's acts are those in repositories the viewer reads",
-    closes: "plat-git (ReadsClient.events for one actor across its Tenants)",
-  },
+
   "watch-purge": {
     missing:
       "ending a watch whose repository was deleted: its Repo answers 404, and nothing drops the Inbox's copy when the repository is purged",
