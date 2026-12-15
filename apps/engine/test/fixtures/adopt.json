@@ -25,7 +25,8 @@
       "1111111111111111111111111111111111111111"
     ],
     "ancestor": "1111111111111111111111111111111111111111",
-    "key": "acme/9f2c/1700000500000-f6.pack"
+    "key": "acme/9f2c/1700000500000-f6.pack",
+    "maxBytes": 104857600
   },
   "response": {
     "forgotten": [],
@@ -36,6 +37,8 @@
     "commits": [
       "6666666666666666666666666666666666666666"
     ],
-    "fastForward": true
+    "fastForward": true,
+    "tooLarge": false,
+    "headMissing": false
   }
 }

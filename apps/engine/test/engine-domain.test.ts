@@ -1016,10 +1016,13 @@ void describe("engine clients", () => {
       have: string[],
       from = [source],
       purpose: Purpose = "push",
-    ): Promise<Response> =>
-      client("adopt", {
-        grant: await grant(purpose, scope, TARGET, TARGET),
-        scope,
+      maxBytes?: number,
+      packs: string[] = [],
+    ): Promise<Response> => {
+      const reads: GrantScope = { ...scope, keys: [...scope.keys, ...packs] };
+      return client("adopt", {
+        grant: await grant(purpose, reads, TARGET, TARGET),
+        scope: reads,
         objects: 0,
         bytes: 0,
         source: REPO,
@@ -1028,7 +1031,9 @@ void describe("engine clients", () => {
         have,
         ancestor: null,
         key,
+        maxBytes,
       });
+    };
     const key = `${TARGET}/1700000000005-0000-adopt.pack`;
     const res = await adopt(key, []);
     assert.equal(res.status, 200, await res.clone().text());
@@ -1059,8 +1064,20 @@ void describe("engine clients", () => {
     );
     // What the target holds already: nothing new, nothing stored.
     const none = `${TARGET}/1700000000006-0000-adopt.pack`;
-    const held = record(await (await adopt(none, [main])).json());
+    const held = record(
+      await (
+        await adopt(none, [main], [source], "push", undefined, [key])
+      ).json(),
+    );
     assert.equal(held.objects, 0);
+    assert.equal(held.tooLarge, false);
+    assert.equal(await bucket.head(`packs/${none}`), null);
+    // More bytes than the caller allows: said so, and nothing stored.
+    const large = record(
+      await (await adopt(none, [], [source], "push", 100)).json(),
+    );
+    assert.equal(large.tooLarge, true);
+    assert.equal(large.objects, 0);
     assert.equal(await bucket.head(`packs/${none}`), null);
     // A source pack the grant doesn't name, and a grant that writes nothing, are refused.
     const outside = await adopt(none, [], [`${REPO}/1-unnamed.pack`]);
