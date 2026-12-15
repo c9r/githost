@@ -23,6 +23,16 @@ type SourceRow = {
 };
 
 /** An account's sources, by id: at most `limit`. */
+/** How many sources an account has (its primary key's range). */
+function countSources(sql: SqlStorage, accountId: number): number {
+  return sql
+    .exec<{ readonly n: number }>(
+      "SELECT COUNT(*) AS n FROM sources WHERE account_id = ?",
+      accountId,
+    )
+    .one().n;
+}
+
 function selectSources(
   sql: SqlStorage,
   accountId: number,
@@ -305,6 +315,7 @@ function selectReceived(
 
 export type { CursorRow, ReceivedRow, SourceRow };
 export {
+  countSources,
   viewsMigrations as migrations,
   ackThrough,
   append,

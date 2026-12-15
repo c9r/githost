@@ -1667,10 +1667,11 @@ describe("sources: what a home reads, told by each Tenant in order", () => {
 
   it("makes an org a source at its new member's home, with the role, and signs it after a miss", async () => {
     await ok(org(), "POST", "/reach/invitations/1/accept", as("stranger"));
-    expect(await sources()).toEqual({ sources: [] });
+    expect(await sources()).toEqual({ sources: [], total: 0 });
     await drainOrg();
     expect(await sources()).toEqual({
       sources: [{ sourceId: A.org, role: "member", sig: null, epoch: 0 }],
+      total: 1,
     });
     await ok(home(), "PUT", "/views/sources/" + String(A.org), as("stranger"), {
       sig: "s1",
@@ -1678,6 +1679,7 @@ describe("sources: what a home reads, told by each Tenant in order", () => {
     });
     expect(await sources()).toEqual({
       sources: [{ sourceId: A.org, role: "member", sig: "s1", epoch: 4 }],
+      total: 1,
     });
     // A role change clears what it signed: the next read asks the org again.
     await ok(
@@ -1690,6 +1692,7 @@ describe("sources: what a home reads, told by each Tenant in order", () => {
     // No drain: the role change delivered it before it answered.
     expect(await sources()).toEqual({
       sources: [{ sourceId: A.org, role: "owner", sig: null, epoch: 0 }],
+      total: 1,
     });
     expect(
       (
@@ -1711,7 +1714,7 @@ describe("sources: what a home reads, told by each Tenant in order", () => {
       as("person"),
     );
     // No drain: the removal delivered it itself.
-    expect(await sources()).toEqual({ sources: [] });
+    expect(await sources()).toEqual({ sources: [], total: 0 });
   });
 
   it("makes a direct grant a source with no role, until the last grant goes", async () => {
@@ -1721,10 +1724,11 @@ describe("sources: what a home reads, told by each Tenant in order", () => {
     await drainOrg();
     expect(await sources()).toEqual({
       sources: [{ sourceId: A.org, role: null, sig: null, epoch: 0 }],
+      total: 1,
     });
     await ok(org(), "DELETE", access, as("person"));
     await drainOrg();
-    expect(await sources()).toEqual({ sources: [] });
+    expect(await sources()).toEqual({ sources: [], total: 0 });
   });
 
   it("applies a sender's items once each, in order, and asks for what it missed", async () => {
@@ -1757,6 +1761,7 @@ describe("sources: what a home reads, told by each Tenant in order", () => {
     ).toEqual({ applied: 2 });
     expect(await sources()).toEqual({
       sources: [{ sourceId: 77, role: "owner", sig: null, epoch: 0 }],
+      total: 1,
     });
     // Only repo's views claim delivers.
     expect(
