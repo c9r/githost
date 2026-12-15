@@ -287,6 +287,13 @@ export const GAPS = {
       "/agents doesn't say which repositories an agent writes or reads, and an agent's page has no Repositories list",
     closes: "plat-git (agent-repos)",
   },
+  "agent-acts": {
+    missing:
+      "an agent's activity read by the kinds a page shows, at its home, so a page gets the latest 50 shown acts",
+    meanwhile:
+      "a session's \"What it did\" keeps the shown acts among the agent's latest 100 events, up to 50, so it can show fewer than main",
+    closes: "plat-git (Tenant.agentActivity takes the kinds)",
+  },
 
   "watch-purge": {
     missing:

@@ -58,6 +58,8 @@ const CEILING: readonly string[] = [
   "deleted-by",
   "agent-repos",
   "viewer-people",
+  // plat-web's call on /11 (2026-12-15): until the home filters an agent's activity by kind.
+  "agent-acts",
   // web-collab's, with platform-lead's OK (2026-12-15): until collab-port's commentsTotal.
   "issue-comment-total",
 ];

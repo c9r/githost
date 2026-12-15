@@ -22,6 +22,7 @@ import {
 } from "../events/read";
 import * as ReadsClient from "@githost/repo/reads";
 import * as Tenant from "@githost/repo/tenant";
+import { gap } from "../gaps";
 import { people } from "../repo/collab";
 import { repoNames } from "../reviews/read";
 import {
@@ -69,10 +70,15 @@ export interface TranscriptChunk {
 
 /**
  * How many of the agent's latest events a session page asks its home for: the most a read gives,
- * since only the kinds a page shows are kept, and of those the session's own (main asked for 50
- * shown ones).
+ * since only the kinds a page shows are kept, and of those the session's own.
  */
 const ACTS_ASKED = 100;
+
+/**
+ * How many of those shown events a session page keeps, the latest, as main's did (it asked for 50
+ * shown ones). The 100 asked can hold fewer: gap agent-acts.
+ */
+const ACTS_SHOWN = 50;
 
 const bytesOf = (text: string): number => new TextEncoder().encode(text).length;
 
@@ -334,7 +340,8 @@ export async function sessionPage(
     budget: budget === null ? null : budgetFrom(budget),
     transcript,
     runners,
-    events: feed.events,
+    // Fewer than main's 50 when the latest 100 events hold fewer shown kinds.
+    events: gap("agent-acts", feed.events.slice(-ACTS_SHOWN)),
   };
 }
 
@@ -346,7 +353,8 @@ export interface SessionTick {
 }
 
 /**
- * Agent `login`'s session `id`'s state now, and the agent's latest acts (30).
+ * Agent `login`'s session `id`'s state now, and the agent's latest acts, as many as its page
+ * shows.
  *
  * Bounds, in subrequests: directory 1, its tree 1, the session 1, its budget 1, the agent's
  * activity 4: 8.
@@ -378,7 +386,8 @@ export async function sessionTick(
         ? budgetFrom(budget.state)
         : null,
     ),
-    events: feed.events,
+    // Fewer than main's 50 when the latest 100 events hold fewer shown kinds.
+    events: gap("agent-acts", feed.events.slice(-ACTS_SHOWN)),
   };
 }
 
