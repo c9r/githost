@@ -148,6 +148,28 @@ describe("waking an agent", () => {
     });
   });
 
+  it("wakes for a teammate in `writers`, in one Account call; never for itself alone there", async () => {
+    const { agent, runner, session } = await asleep("wk-team");
+    await user("wk-mate");
+    // The agent itself as the only writer is no teammate: the tree rule, as without writers.
+    expect(
+      await wakeOne(env, { ...msg(agent, [agent]), writers: [agent] }),
+    ).toEqual({ skipped: "no author inside its tree" });
+    expect(await take(runner)).toBeNull();
+    // A writer where the line is, outside the agent's tree: notify judged it a teammate.
+    const budget = new Budget(1000);
+    const out = await runWith(budget, () =>
+      wakeOne(budgeted(env, budget, BINDINGS), {
+        ...msg(agent, ["wk-mate"]),
+        writers: ["wk-mate"],
+      }),
+    );
+    expect(out).toMatchObject({ woke: session });
+    // The agent's Account, then its runner's queue: no author's Account is asked.
+    expect(budget.used).toBe(2);
+    expect((await take(runner))!).toMatchObject({ kind: "wake", session });
+  });
+
   it("a message wakes it from a peer under the same root, never from a stranger's agent", async () => {
     const { person, agent, runner, session } = await asleep("wk-peer");
     // A peer: another agent of the same person, outside its tree.

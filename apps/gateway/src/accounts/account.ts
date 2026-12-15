@@ -4395,7 +4395,8 @@ export class Account extends CountedDurableObject<Env> {
   /**
    * notify says this agent has a delivery waiting and nothing is taking (events/wake.ts). Wake it
    * only for an author inside its tree (V7): its chain, its person, an agent it made, or
-   * `trusted` (an author the consumer found further below it, by that author's chain). Asleep: the wake to queue. Running: nothing
+   * `trusted` (an author the consumer found further below it, by that author's chain, or a teammate
+   * notify judged can write where the line is, as the agent can). Asleep: the wake to queue. Running: nothing
    * is taking its deliveries, so its plugin died or never loaded; it's marked `unheard` (the
    * owner's list hears, one call), never woken twice. An author not judged here comes back as
    * `ask` for the consumer to look up, once.
