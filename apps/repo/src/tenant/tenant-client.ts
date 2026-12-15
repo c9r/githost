@@ -525,7 +525,7 @@ async function tenantAgentRepos(
 }
 
 /**
- * `GET /views/activity` (the agent, its person, or an org's owner), at the agent's home: what it
+ * `GET /views/activity` (the agent, its chain, or the Tenant's owners), at the agent's home: what it
  * acted in at any Tenant, newest first, from `retainedSince`.
  */
 async function tenantAgentActivity(
@@ -539,7 +539,12 @@ async function tenantAgentActivity(
       ref,
       "GET",
       "/views/activity" +
-        query({ accountId: q.accountId, cursor: q.cursor, limit: q.limit }),
+        query({
+          accountId: q.accountId,
+          chain: q.chain.join(","),
+          cursor: q.cursor,
+          limit: q.limit,
+        }),
     )
   ).json<Views.ActivityAnswer>();
 }
