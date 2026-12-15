@@ -164,6 +164,25 @@ async function registerRun(
   ).json<Dispatch.Registered>();
 }
 
+/** `POST /ci/dispatches/:id/jobs/:jobId`: the runner reports a job; the answer says stop, or hands it its claims. */
+async function reportJob(
+  access: CollabAccess,
+  repoId: number,
+  dispatchId: string,
+  jobId: number,
+  body: Ci.JobReport,
+): Promise<Ci.JobAnswer> {
+  return (
+    await callRepo(
+      access,
+      repoId,
+      "POST",
+      "/ci/dispatches/" + seg(dispatchId) + "/jobs/" + String(jobId),
+      body,
+    )
+  ).json<Ci.JobAnswer>();
+}
+
 /** `GET /ci/workflows`: the repository's workflows, by id. */
 async function listWorkflows(
   access: CollabAccess,
@@ -261,6 +280,7 @@ export {
   combinedStatus,
   dispatchWorkflows,
   registerRun,
+  reportJob,
   commitStates,
   createCheck,
   createStatus,

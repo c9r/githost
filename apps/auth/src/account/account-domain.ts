@@ -30,6 +30,8 @@ import * as ConnectorDomain from "../connector/connector-domain.ts";
 import * as ConnectorSql from "../connector/connector-sql.ts";
 import * as CredentialDomain from "../credential/credential-domain.ts";
 import * as CredentialSql from "../credential/credential-sql.ts";
+import * as PlanOps from "../plan/plan-ops.ts";
+import * as PlanSql from "../plan/plan-sql.ts";
 import * as RateLimitDomain from "../ratelimit/ratelimit-domain.ts";
 import * as RateLimitSql from "../ratelimit/ratelimit-sql.ts";
 import * as RunnerDomain from "../runner/runner-domain.ts";
@@ -67,6 +69,7 @@ const MIGRATIONS: readonly Migration[] = [
   ...SessionSql.migrations,
   ...TranscriptSql.migrations,
   ...TreeSql.migrations,
+  ...PlanSql.migrations,
 ];
 
 const notFound = (): HttpError =>
@@ -330,6 +333,15 @@ class AccountDomain extends DurableObject<Env> {
             Date.now(),
           ),
         );
+      case "GET /plan/usage":
+        return AccountOps.json(await PlanOps.usageView(access));
+      case "PUT /plan":
+        return AccountOps.json(
+          await PlanOps.setPlan(
+            access,
+            PlanOps.parseChange(await AccountOps.readJson(request), Date.now()),
+          ),
+        );
       case "GET /whoami":
         return this.whoAmI(access);
       default:
@@ -379,6 +391,8 @@ class AccountDomain extends DurableObject<Env> {
       },
       now,
     );
+    // A payer's limits follow, so its Tenant admits against them from the first push.
+    PlanOps.recordLimits(context, now);
     if (body.type === "Bot") {
       AgentsOps.constructGrant(context, body.grant, now);
       AgentsSql.insertTree(context.sql, entity.accountId, {
