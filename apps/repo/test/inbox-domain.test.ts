@@ -1196,3 +1196,111 @@ describe("the agents' channel and the wake", () => {
     next.ws.close(1000, "bye");
   });
 });
+
+describe("taking without the channel, and a narrowed token", () => {
+  beforeEach(() => {
+    fake = freshFake();
+  });
+
+  const otherRepo: Inbox.RepoRef = { ...personRepo, repoId: 777 };
+
+  /** A call with person's seal on a token limited to `repos`. */
+  async function narrowed(
+    name: string,
+    method: string,
+    path: string,
+    repos: readonly number[],
+  ): Promise<Response> {
+    const seal = await testSeal({
+      iss: "auth",
+      key: TEST_KEYS.authPrivate,
+      sub: {
+        ...principal("person"),
+        token: { id: "tok-1", scopes: {}, repos, refs: null, paths: null },
+      },
+    });
+    return stubOf(name).fetch("https://inbox.local" + path, {
+      method,
+      headers: { Authorization: "Bearer " + seal },
+    });
+  }
+
+  async function takeAs(
+    name: string,
+    repos: readonly number[] | null,
+  ): Promise<Inbox.TakeAnswer> {
+    const res =
+      repos === null
+        ? await call(name, "POST", "/deliveries/take", as("person"))
+        : await narrowed(name, "POST", "/deliveries/take", repos);
+    expect(res.status).toBe(200);
+    const v: unknown = await res.json();
+    if (typeof v !== "object" || v === null || !("deliveries" in v))
+      throw new Error("not a take");
+    return { deliveries: Array.isArray(v.deliveries) ? v.deliveries : [] };
+  }
+
+  it("takes what's ready at once, leased, and nothing more until the lease ends", async () => {
+    const name = await fresh("person");
+    expect(await takeAs(name, null)).toEqual({ deliveries: [] });
+    await deliver(name, delivery(1, { event: "t1" }));
+    await settle(name);
+    const first = await takeAs(name, null);
+    expect(first.deliveries).toHaveLength(1);
+    expect(first.deliveries[0]?.thread).toMatchObject({ reason: "mention" });
+    expect(await takeAs(name, null)).toEqual({ deliveries: [] });
+    await ok(
+      name,
+      "POST",
+      "/deliveries/" + (first.deliveries[0]?.deliveryId ?? "") + "/ack",
+      as("person"),
+    );
+    expect(await statsOf(name, "person")).toMatchObject({ taken: 1 });
+  });
+
+  it("shows a token narrowed to some repositories only their notifications", async () => {
+    const name = await fresh("person");
+    await deliver(name, delivery(1, { event: "s1" }));
+    await deliver(name, delivery(2, { event: "s2", repo: otherRepo }));
+    await settle(name);
+    const mine = [REPOS.personRepo];
+    const list = await narrowed(name, "GET", "/threads", mine);
+    const listed: unknown = await list.json();
+    expect(listed).toMatchObject({
+      threads: [{ repo: { repoId: REPOS.personRepo } }],
+    });
+    expect(Reflect.get(Object(listed), "threads")).toHaveLength(1);
+    const count = await narrowed(name, "GET", "/threads/count", mine);
+    expect(await count.json()).toEqual({ unread: 1 });
+    expect(await unread(name, "person")).toBe(2);
+    // The other repository's thread is as if it weren't there, and its delivery can't be acked.
+    const all = await takeAs(name, null);
+    const other = all.deliveries.find(
+      (d) => d.thread.repo?.repoId === otherRepo.repoId,
+    );
+    if (other === undefined) throw new Error("no other delivery");
+    const hidden = await narrowed(
+      name,
+      "GET",
+      "/threads/" + String(other.thread.threadId),
+      mine,
+    );
+    expect(hidden.status).toBe(404);
+    await hidden.text();
+    const acked = await narrowed(
+      name,
+      "POST",
+      "/deliveries/" + other.deliveryId + "/ack",
+      mine,
+    );
+    expect(acked.status).toBe(204);
+    expect(await statsOf(name, "person")).toMatchObject({ taken: 0 });
+    // After the leases end, a narrowed take leases only what's in scope.
+    await settle(name, 5 * 60_000);
+    const scoped = await takeAs(name, mine);
+    expect(scoped.deliveries.map((d) => d.thread.repo?.repoId)).toEqual([
+      REPOS.personRepo,
+    ]);
+    expect(await takeAs(name, [])).toEqual({ deliveries: [] });
+  });
+});

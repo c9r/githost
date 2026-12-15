@@ -158,6 +158,16 @@ async function markInboxSubjectsRead(
 
 // slots and wake
 
+/** `POST /deliveries/take` (the owner): what's ready now, leased; no wait. */
+async function takeInboxDeliveries(
+  access: Inbox.DomainAccess,
+  ref: Inbox.Ref,
+): Promise<Inbox.TakeAnswer> {
+  return (
+    await callInbox(access, ref, "POST", "/deliveries/take")
+  ).json<Inbox.TakeAnswer>();
+}
+
 /** `POST /deliveries/:deliveryId/ack` (the owner). Idempotent. */
 async function ackInboxDelivery(
   access: Inbox.DomainAccess,
@@ -444,6 +454,7 @@ async function markInbox(
 }
 
 export {
+  takeInboxDeliveries as take,
   markInbox as mark,
   messageInbox as message,
   ackInboxDelivery as ack,

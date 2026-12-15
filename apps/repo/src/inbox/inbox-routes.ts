@@ -139,6 +139,15 @@ const INBOX_ROUTES: readonly Route[] = [
   {
     aspect: "slots",
     method: "POST",
+    path: "/deliveries/take",
+    accepts: [principal],
+    subrequests: 1,
+    summary:
+      "Lease what's ready now and return it, with no wait (MCP's take_delivery, REST's wait=0, the plugin until the channel is proven for it). Within a narrowed token's repositories.",
+  },
+  {
+    aspect: "slots",
+    method: "POST",
     path: "/deliveries/:deliveryId/ack",
     accepts: [principal],
     subrequests: 1,
