@@ -1058,6 +1058,44 @@ const TENANTS: Record<
         { type: "not-a-user", message: "Only a person can be a member" },
         422,
       );
+    // atlas's people, as its admin (ada) reads them: ada as an org owner, grace through a team,
+    // builder-1 through her, and scout added directly on feature branches.
+    if (method === "GET" && url.pathname === "/reach/people")
+      return url.searchParams.get("repoId") !== "7"
+        ? json({ type: "not-found", message: "Not Found" }, 404)
+        : json({
+            people: [
+              {
+                accountId: 101,
+                role: "admin",
+                via: ["org-owner"],
+                refs: null,
+                paths: null,
+              },
+              {
+                accountId: 102,
+                role: "write",
+                via: ["team", "base"],
+                refs: null,
+                paths: null,
+              },
+              {
+                accountId: BUILDER,
+                role: "write",
+                via: ["agent-owner"],
+                refs: null,
+                paths: null,
+              },
+              {
+                accountId: SCOUT,
+                role: "write",
+                via: ["direct"],
+                refs: ["refs/heads/feature/*"],
+                paths: null,
+              },
+            ],
+            next: null,
+          });
     if (method === "POST" && url.pathname === "/reach/teams/which") {
       const slugs: unknown[] =
         typeof body === "object" &&

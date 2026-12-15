@@ -114,6 +114,7 @@ const PAGES: readonly (readonly [
   ["/settings/profile", "Profile"],
   ["/orgs", "Your organizations"],
   ["/orgs/acceptance/people", "Acceptance"],
+  ["/acceptance/atlas/people", "Members"],
   ["/orgs/acceptance/teams", "Acceptance"],
   ["/acceptance", "Acceptance"],
   ["/settings/runners", "Runners"],
@@ -1424,7 +1425,10 @@ void describe("server rendering", () => {
     const org = await get("/orgs/acceptance/settings");
     assert.match(org, /Team plan/);
     // A team's page is about the team.
-    assert.doesNotMatch(await get("/orgs/acceptance/settings?team=core"), /Team plan/);
+    assert.doesNotMatch(
+      await get("/orgs/acceptance/settings?team=core"),
+      /Team plan/,
+    );
     const orgCheckout = await post("/orgs/acceptance/settings", {
       action: "billing-checkout",
       plan: "team",
@@ -1480,6 +1484,21 @@ void describe("server rendering", () => {
       await post({ owner: "grace", name: "x", visibility: "private" })
     ).text();
     assert.match(other, /only for yourself or an organization you own/);
+  });
+
+  void test("a repository's People are its Tenant's, named from the directory, grouped by role", async () => {
+    const page = await (
+      await fetch(`${base}/acceptance/atlas/people`, {
+        headers: { cookie: `githost_session=${SESSION}` },
+      })
+    ).text();
+    // Admin and Write, each by login; an agent for its owner; a direct grant's ref limit.
+    assert.match(page, /Admin[\s\S]*ada[\s\S]*Write/);
+    assert.match(page, /grace/);
+    assert.match(page, />builder-1<[\s\S]*?for[\s\S]*?ada/);
+    assert.match(page, /acceptance\/scout|scout/);
+    assert.match(page, /limited to/);
+    assert.match(page, /via team/);
   });
 
   void test("notification settings read and change the viewer's Inbox: devices, mutes, watches", async () => {
