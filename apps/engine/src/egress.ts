@@ -20,10 +20,9 @@
 // the call holds a read grant for (`x-githost-grant`).
 
 import type {
-  R2MultipartUpload,
+  R2Bucket,
   R2ObjectBody,
   R2UploadedPart,
-  ReadableStream,
 } from "@cloudflare/workers-types";
 import {
   type EgressClaims,
@@ -65,17 +64,8 @@ const json = (v: unknown, status = 200): Response =>
   Response.json(v, { status });
 
 /** What the egress needs: the bucket, the secrets its tokens derive from, and the start's repository. */
-/** The R2 calls the egress makes, as R2Bucket has them (and a test's fake can). */
-export interface EgressBucket {
-  get(key: string): Promise<R2ObjectBody | null>;
-  put(key: string, value: ReadableStream | null): Promise<unknown>;
-  delete(key: string): Promise<void>;
-  createMultipartUpload(key: string): Promise<{ uploadId: string }>;
-  resumeMultipartUpload(key: string, uploadId: string): R2MultipartUpload;
-}
-
 export interface EgressContext {
-  packs: EgressBucket;
+  packs: R2Bucket;
   secrets: EngineSecrets;
   /** The repository this Container start serves (the entrypoint's props); undefined: any. */
   repo: string | undefined;
