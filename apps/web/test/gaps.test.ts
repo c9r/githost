@@ -95,7 +95,9 @@ void test("the parity record's rows are well formed and point at this tree", () 
         problems.push(at + r.status + " without how");
       const located = r.status === "same" || r.status === "different";
       if (located !== (r.system !== null))
-        problems.push(at + "system is set exactly when the row is same or different");
+        problems.push(
+          at + "system is set exactly when the row is same or different",
+        );
       if (r.system === null) continue;
       const m = LOCATION.exec(r.system);
       if (m === null) {
