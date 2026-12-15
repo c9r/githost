@@ -677,8 +677,8 @@ async function readableParts(
 }
 
 /**
- * `POST /reads/readable`: which of the names the reader reads. The directory finds each (an old
- * name too) in one batch; an agent's repository lives in its person's Tenant (one more batch);
+ * `POST /reads/readable`: which of the names and ids the reader reads. The directory finds each (an
+ * old name too, an id by its current name) in one batch; an agent's repository lives in its person's Tenant (one more batch);
  * then each owner's Tenant ranks its names for the reader. A repository the reader can't see is
  * left out exactly as a missing one is.
  */
@@ -688,11 +688,17 @@ async function readable(
   reader: Reader,
   body: Reads.ReadableBody,
 ): Promise<Reads.ReadableAnswer> {
-  if (body.names.length > MAX_READABLE)
-    contract("At most " + String(MAX_READABLE) + " names");
-  if (body.names.length === 0) return { found: [] };
+  const ids = [...new Set(body.ids ?? [])];
+  if (body.names.length + ids.length > MAX_READABLE)
+    contract("At most " + String(MAX_READABLE) + " names and ids");
+  if (body.names.length === 0 && ids.length === 0) return { found: [] };
   const directory = reads(env.directory);
-  const rows = await DirectoryRead.reposByNames(directory, body.names);
+  const { byName, byId } = await DirectoryRead.reposByNamesAndIds(
+    directory,
+    body.names,
+    ids,
+  );
+  const rows = [...byName, ...byId.values()];
   const agentOwners = [
     ...new Set(
       rows.flatMap((r) =>
@@ -727,22 +733,40 @@ async function readable(
       names: [...names],
     })),
   });
-  const byId = new Map(repos.map((r) => [r.repoId, r]));
+  const readableById = new Map(repos.map((r) => [r.repoId, r]));
   const found: { asked: string; repo: Directory.RepoEntry }[] = [];
   body.names.forEach((n, i) => {
-    const row = rows[i];
-    const repo = row === undefined ? undefined : byId.get(row.id);
+    const row = byName[i];
+    const repo = row === undefined ? undefined : readableById.get(row.id);
     if (repo !== undefined) found.push({ asked: n.owner + "/" + n.name, repo });
   });
+  for (const id of ids) {
+    const repo = byId.has(id) ? readableById.get(id) : undefined;
+    if (repo !== undefined)
+      found.push({ asked: repo.ownerLogin + "/" + repo.name, repo });
+  }
   return { found };
 }
 
 function readableBodyOf(v: unknown): Reads.ReadableBody {
   const names: unknown =
     typeof v === "object" && v !== null ? Reflect.get(v, "names") : undefined;
+  const ids: unknown =
+    typeof v === "object" && v !== null ? Reflect.get(v, "ids") : undefined;
   if (!Array.isArray(names))
     return contract("names must be a list of {owner, name}");
+  if (ids !== undefined && !Array.isArray(ids))
+    return contract("ids must be a list of repository ids");
   return {
+    ...(ids === undefined
+      ? {}
+      : {
+          ids: ids.map((id: unknown) =>
+            typeof id === "number" && Number.isSafeInteger(id) && id > 0
+              ? id
+              : contract("each id is a repository id"),
+          ),
+        }),
     names: names.map((n: unknown) => {
       const owner: unknown =
         typeof n === "object" && n !== null
