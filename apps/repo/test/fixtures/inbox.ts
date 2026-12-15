@@ -62,6 +62,8 @@ const thread: Inbox.Thread = {
   updatedAt: 1_700_000_000_000,
   lastReadAt: null,
   actor: mention.actor,
+  relation: null,
+  role: null,
   retiredMentionId: null,
   watch: null,
   change: {
@@ -275,6 +277,18 @@ const INBOX_FIXTURES = {
     answer: { deliveries: [] },
     match: ["deliveries"],
   } satisfies Fixture<null, Inbox.TakeAnswer>,
+  accountSaysTheAgentsChain: {
+    name: "Account says an agent's upward chain",
+    method: "PUT",
+    route: "/chain",
+    path: "/chain",
+    object: inbox("agent"),
+    caller: { kind: "service", iss: "auth", purpose: "chain", for: null },
+    body: { owner: ACCOUNTS.person, chain: [], version: 1 },
+    status: 200,
+    answer: { owner: ACCOUNTS.person, chain: [], version: 1 },
+    match: ["owner", "chain", "version"],
+  } satisfies Fixture<Inbox.Chain, Inbox.Chain>,
   theAgentAcksATakenDelivery: {
     name: "the agent acks a taken delivery",
     method: "POST",

@@ -3,6 +3,7 @@
 // by test/repo-replay.test.ts): personRepo (`r501`, "kiosk") public and owned by person, with
 // main and a tag pushed; orgRepo (`r502`, "ledger") private and owned by org, where member reads;
 // `r503` and `r504`, person's, for the transfer and the delete; `r505` not yet constructed.
+import { RESTORE_WINDOW_MS } from "@githost/lib/versions";
 import type * as Refs from "../../src/refs/refs.ts";
 import type * as Repo from "../../src/repo/repo.ts";
 import { ACCOUNTS, REPOS, type Fixture } from "./fixture.ts";
@@ -230,6 +231,7 @@ const REPO_FIXTURES = {
           session: null,
           chain: [],
           at: 0,
+          kept: false,
         },
       ],
       next: "1",
@@ -258,6 +260,7 @@ const REPO_FIXTURES = {
           session: null,
           chain: [],
           at: 0,
+          kept: false,
         },
       ],
       next: "2",
@@ -291,6 +294,45 @@ const REPO_FIXTURES = {
     answer: { branches: 1, tags: 1 },
     match: ["branches", "tags"],
   } satisfies Fixture<null, Refs.Counts>,
+  webListsDeletedBranches: {
+    name: "web lists the deleted branches it can offer to restore, newest first",
+    method: "GET",
+    route: "/refs/kept",
+    path: "/refs/kept?deleted=1&limit=30",
+    object: repoObject(REPOS.personRepo),
+    caller: { kind: "seal", as: "person" },
+    body: null,
+    status: 200,
+    answer: {
+      items: [
+        {
+          seq: 3,
+          ref: "refs/heads/topic",
+          oid: MAIN,
+          peeled: null,
+          at: 0,
+          expiresAt: RESTORE_WINDOW_MS,
+          reason: "deletion",
+          by: { accountId: ACCOUNTS.person, ownerId: null },
+          kind: "user",
+        },
+      ],
+      next: null,
+    },
+    match: ["next", "items.0.ref", "items.0.oid", "items.0.reason"],
+  } satisfies Fixture<null, Repo.Page<Refs.KeptVal>>,
+  aWriterRestoresABranch: {
+    name: "a writer restores a deleted branch from its kept tip",
+    method: "POST",
+    route: "/refs/kept/:seq(\\d+)/restore",
+    path: "/refs/kept/3/restore",
+    object: repoObject(REPOS.personRepo),
+    caller: { kind: "seal", as: "person" },
+    body: {},
+    status: 200,
+    answer: { ref: "refs/heads/topic", oid: MAIN },
+    match: ["ref", "oid"],
+  } satisfies Fixture<Refs.KeptRestore, Refs.KeptRestored>,
 } as const;
 
 export { MAIN, REPO_FIXTURES, TAG, WORLD_REPOS };

@@ -283,6 +283,83 @@ export async function ownerRepos(
   };
 }
 
+/** A repository in its restore window, for its owner's deleted list. */
+export interface DeletedRepo {
+  readonly id: number;
+  readonly ownerId: number;
+  readonly name: string;
+  readonly createdAt: number;
+  /** When it was deleted: restorable until this plus the window (RESTORE_WINDOW_MS). */
+  readonly deletedAt: number;
+}
+
+interface DeletedRepoRow {
+  id: number;
+  owner_id: number;
+  name: string;
+  created_at: number;
+  at: number;
+}
+
+/** Where a deleted list's page starts: before this deletion (its time, then its id). */
+export interface DeletedCursor {
+  readonly at: number;
+  readonly id: number;
+}
+
+/**
+ * One page of an owner's deleted repositories, newest deletion first, before `before` (a keyset on
+ * repos_deleted); one more than `limit` says there's a next. These are names hidden everywhere
+ * else: the front that calls it shows them only to the owner or an organization's admin.
+ */
+export function deletedReposQuery(
+  ownerId: number,
+  before: DeletedCursor | undefined,
+  limit: number,
+): Query<DeletedRepoRow[]> {
+  const at = before?.at ?? Number.MAX_SAFE_INTEGER;
+  const id = before?.id ?? Number.MAX_SAFE_INTEGER;
+  return {
+    sql:
+      "SELECT id, owner_id, name, created_at, at FROM repos " +
+      "WHERE owner_id = ? AND state = 'deleted' AND (at < ? OR (at = ? AND id < ?)) " +
+      "ORDER BY at DESC, id DESC LIMIT ?",
+    params: [ownerId, at, at, id, Math.min(limit, MAX_LOOKUP) + 1],
+  };
+}
+
+/** A page of deleted repositories, and where the next starts (none when done). */
+export interface DeletedPage {
+  readonly items: readonly DeletedRepo[];
+  readonly next: DeletedCursor | undefined;
+}
+
+/** An owner's deleted repositories, newest first: one page, and where the next starts. */
+export async function deletedRepos(
+  r: Reads,
+  ownerId: number,
+  before: DeletedCursor | undefined,
+  limit: number,
+): Promise<DeletedPage> {
+  const n = Math.min(limit, MAX_LOOKUP);
+  const rows = await query(r, deletedReposQuery(ownerId, before, n));
+  const items = rows.slice(0, n).map((x) => ({
+    id: x.id,
+    ownerId: x.owner_id,
+    name: x.name,
+    createdAt: x.created_at,
+    deletedAt: x.at,
+  }));
+  const last = items.at(-1);
+  return {
+    items,
+    next:
+      rows.length > n && last !== undefined
+        ? { at: last.deletedAt, id: last.id }
+        : undefined,
+  };
+}
+
 /** Top-level accounts by login, after `after` (exclusive), optionally one type: the administrators' list. */
 export function accountsPageQuery(
   after: string,

@@ -286,6 +286,10 @@ async function constructExternal(
           tenantId: body.accountId,
           kind: body.type,
           firstOwner: body.type === "Organization" ? body.firstOwner : null,
+          // The built-in org (accountId 1, `acceptance`) is the only one nobody founded.
+          ...(body.type === "Organization" && body.firstOwner === null
+            ? { ownerless: true }
+            : {}),
         },
       );
     } catch (error) {
