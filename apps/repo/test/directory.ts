@@ -6,21 +6,40 @@ import m0002 from "../../../packages/directory/migrations/directory/0002-agents.
 import m0003 from "../../../packages/directory/migrations/directory/0003-join-keys.sql";
 import m0004 from "../../../packages/directory/migrations/directory/0004-deleted-by.sql";
 import m0005 from "../../../packages/directory/migrations/directory/0005-site-admins.sql";
+import m0006 from "../../../packages/directory/migrations/directory/0006-repo-counts.sql";
 
 /** Every migration, in order (schema.ts DIRECTORY_MIGRATIONS), so tests see the schema D1 has. */
-const schema = [m0001, m0002, m0003, m0004, m0005].join(";\n");
+const schema = [m0001, m0002, m0003, m0004, m0005, m0006].join(";\n");
 
 let applied: Promise<void> | undefined;
 
-/** The schema's statements, without comments: D1 batches them as the migration runner does. */
+/**
+ * The schema's statements, without comments: D1 batches them as the migration runner does. A
+ * trigger's body (BEGIN … END) holds its own semicolons, so it stays one statement.
+ */
 function statements(sql: string): string[] {
-  return sql
+  const parts = sql
     .split("\n")
     .map((line) => line.replace(/--.*$/, ""))
     .join("\n")
     .split(";")
     .map((s) => s.trim())
     .filter((s) => s !== "");
+  const out: string[] = [];
+  let trigger: string[] | null = null;
+  for (const part of parts) {
+    if (trigger === null && /^CREATE TRIGGER\b/i.test(part)) trigger = [];
+    if (trigger === null) {
+      out.push(part);
+      continue;
+    }
+    trigger.push(part);
+    if (/^END$/i.test(part)) {
+      out.push(trigger.join(";\n"));
+      trigger = null;
+    }
+  }
+  return out;
 }
 
 /** Apply the directory's schema to `db`, once, recording each file in d1_migrations as wrangler does (a write's guard counts them). */
