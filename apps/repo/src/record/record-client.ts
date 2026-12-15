@@ -37,6 +37,17 @@ async function listProjects(
   ).json<Record_.ProjectList>();
 }
 
+/** `POST /record/projects`: a new project's status file, one commit by the caller. Refusals throw. */
+async function createProject(
+  access: CollabAccess,
+  repoId: number,
+  req: Record_.NewProject,
+): Promise<Record_.ProjectMade> {
+  return (
+    await callRepo(access, repoId, "POST", "/record/projects", req)
+  ).json<Record_.ProjectMade>();
+}
+
 /** `GET /record/files`. */
 async function listRecordFiles(
   access: CollabAccess,
@@ -77,4 +88,10 @@ async function readRecordFile(
   ).json<Record_.Conversation>();
 }
 
-export { readRecord, listProjects, listRecordFiles, readRecordFile };
+export {
+  readRecord,
+  listProjects,
+  createProject,
+  listRecordFiles,
+  readRecordFile,
+};

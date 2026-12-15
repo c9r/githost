@@ -29,6 +29,7 @@ const VALID_ARGS: Readonly<Record<string, Readonly<Record<string, unknown>>>> =
   {
     repos: { limit: 30 },
     record: { repo: "mona/kiosk" },
+    project: { repo: "mona/kiosk", path: "web" },
     notifications: { reason: "watch", all: true },
     read_notification: { id: "7" },
     ack_delivery: { id: "d-1" },
@@ -1087,6 +1088,32 @@ describe("the merge tools", () => {
     ]);
     const tool = ALL_TOOLS.find((t) => t.name === "merge_pull_request");
     expect(w.repoCalls().length).toBeLessThanOrEqual(tool?.bound ?? 0);
+  });
+
+  it("project reads one project's page without the root's branches, and needs a path", async () => {
+    const w = fakeWorld({ repo: repoAnswer });
+    const r = await callTool(w, w.accounts.agent.token, "project", {
+      repo: "mona/kiosk",
+      path: "/web/",
+    });
+    const page = at(r.body, "result", "structuredContent");
+    expect(page).toMatchObject({ pending: false, activity_more: false });
+    expect(at(page, "branches")).toBeUndefined();
+    expect(
+      w
+        .repoCalls()
+        .filter((c) => c.to === "repo")
+        .map((c) => c.method + " " + c.path),
+    ).toEqual(["GET /record?project=web"]);
+    const root = await callTool(w, w.accounts.agent.token, "project", {
+      repo: "mona/kiosk",
+      path: "",
+    });
+    expect(at(root.body, "result", "isError")).toBeUndefined();
+    const none = await callTool(w, w.accounts.agent.token, "project", {
+      repo: "mona/kiosk",
+    });
+    expect(at(none.body, "result", "isError")).toBe(true);
   });
 
   it("record reads the page in one Repo call, names its authors, and keeps the top when brief", async () => {
