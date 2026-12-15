@@ -101,3 +101,46 @@ export function repoIssueWrites(
     },
   };
 }
+
+/** A new database issue as the New issue form makes it: people by login, labels by name. */
+export interface IssueOpening {
+  readonly title: string;
+  readonly body: string;
+  readonly labels: readonly string[];
+  readonly assignees: readonly string[];
+  readonly milestone: number | undefined;
+}
+
+/**
+ * Open a database issue (POST /issues): the assignees' logins and the body's @mentions as ids in
+ * one directory batch, then one call. Its number. Repo drops labels, assignees and a milestone for
+ * someone who may not triage, as GitHub does.
+ */
+export async function openIssue(
+  s: Services,
+  repo: { readonly repoId: number; readonly full: string },
+  o: IssueOpening,
+): Promise<number> {
+  const mentioned = candidates(o.body, repo.full).logins;
+  const asked = [...new Set([...o.assignees, ...mentioned])];
+  const ids =
+    asked.length === 0 ? new Map<string, number>() : await accountIds(s, asked);
+  const missing = o.assignees.filter((l) => !ids.has(l.toLowerCase()));
+  if (missing.length > 0) throw refused(`No one goes by ${missing.join(", ")}`);
+  const create: Issues.Create & IssuesClient.Mentions = {
+    title: o.title,
+    body: o.body,
+    mentions: mentioned.flatMap((l) => ids.get(l.toLowerCase()) ?? []),
+    ...(o.labels.length > 0 ? { labels: o.labels } : {}),
+    ...(o.assignees.length > 0
+      ? {
+          assignees: o.assignees.flatMap((l) => ids.get(l.toLowerCase()) ?? []),
+        }
+      : {}),
+    ...(o.milestone === undefined ? {} : { milestone: o.milestone }),
+  };
+  const i = await onRepo(s, "repo issue open", (a) =>
+    IssuesClient.open(a, repo.repoId, create),
+  );
+  return i.number;
+}

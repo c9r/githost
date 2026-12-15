@@ -554,6 +554,36 @@ void describe("server rendering", () => {
     );
   });
 
+  void test("New issue opens one on repo and goes to it", async () => {
+    const form = await (
+      await fetch(`${base}/acceptance/atlas/issues/new`, {
+        headers: { cookie: `githost_session=${SESSION}` },
+      })
+    ).text();
+    // The labels and milestones come from repo.
+    assert.match(form, /value="docs"/);
+    assert.match(form, /v1\.0/);
+    const posted = await fetch(`${base}/acceptance/atlas/issues/new`, {
+      method: "POST",
+      body: new URLSearchParams({
+        title: "Trailing commas",
+        body: "See @ada",
+        label: "bug",
+      }),
+      headers: {
+        origin: base,
+        "content-type": "application/x-www-form-urlencoded",
+        cookie: `githost_session=${SESSION}`,
+      },
+      redirect: "manual",
+    });
+    assert.equal(posted.status, 303);
+    assert.match(
+      posted.headers.get("location")!,
+      /^\/acceptance\/atlas\/issues\/6\?done=Opened\+issue\+%236\./,
+    );
+  });
+
   void test("a ref picker past its first 100 branches says so, and links them all", async () => {
     const page = await (
       await fetch(
