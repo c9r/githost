@@ -580,53 +580,30 @@ fn patch_hl(patch: &str, old: Option<&[Value]>, new: Option<&[Value]>) -> Value 
     if out.iter().all(Value::is_null) { Value::Null } else { Value::Array(out) }
 }
 
-/// The changed files between two trees, sorted by path, at most MAX_FILES with patches, and with
-/// `hl` (see [`patch_hl`]) when `hl` is given. `{files, truncated, totalFiles}`.
+/// The changed files between two trees, sorted by path: listed up to api::MAX_CHANGES, the first
+/// MAX_FILES built with patches and `hl` (see [`patch_hl`]) when `hl` is given, their blobs read
+/// within api::READ_BUDGET and never past api::FILE_SIZE a side (api::bounded_diff).
+/// `{files, truncated, totalFiles, totalCapped, statsPartial}`: `statsPartial` when some file's
+/// counts weren't read, so sums over `files` don't cover the change.
 pub(crate) fn changed_files(g: &gix::Repository, old: Option<ObjectId>, new: ObjectId, mut hl: Option<&mut DiffHl>) -> Res<Value> {
-    use gix::object::tree::diff::ChangeDetached as C;
-    let old_tree = match old {
-        Some(id) => Some(g.find_tree(id)?),
-        None => None,
-    };
-    let new_tree = g.find_tree(new)?;
-    let mut changes: Vec<C> = g
-        .diff_tree_to_tree(old_tree.as_ref(), Some(&new_tree), None)?
-        .into_iter()
-        .filter(|c| !c.entry_mode().is_tree())
-        .collect();
-    changes.sort_by(|a, b| a.location().cmp(b.location()));
+    let (changes, capped) = api::tree_changes(g, old, new, api::MAX_CHANGES, "copied")?;
     let total = changes.len();
-    changes.truncate(MAX_FILES);
-    let mut files = Vec::with_capacity(changes.len());
-    let null = ObjectId::null(g.object_hash());
-    for c in changes {
-        // (path, old path, status, old blob, new blob)
-        let (path, from, status, (oid, omode), (nid, nmode)) = match c {
-            C::Addition { location, entry_mode, id, .. } => (location.to_string(), None, "added", (null, entry_mode), (id, entry_mode)),
-            C::Deletion { location, entry_mode, id, .. } => (location.to_string(), None, "deleted", (id, entry_mode), (null, entry_mode)),
-            C::Modification { location, previous_entry_mode, previous_id, entry_mode, id, .. } => {
-                (location.to_string(), None, "modified", (previous_id, previous_entry_mode), (id, entry_mode))
-            }
-            C::Rewrite { source_location, source_entry_mode, source_id, entry_mode, id, location, copy, .. } => (
-                location.to_string(),
-                Some(source_location.to_string()),
-                if copy { "copied" } else { "renamed" },
-                (source_id, source_entry_mode),
-                (id, entry_mode),
-            ),
-        };
-        let (od, nd) = (api::blob_data(g, &oid, omode), api::blob_data(g, &nid, nmode));
-        let mut v = api::file_diff(path.clone(), from.clone(), status, &od, &nd);
-        if let Some(h) = hl.as_deref_mut() {
-            h.annotate(&mut v, from.as_deref().unwrap_or(&path), &path, (&oid, &od), (&nid, &nd));
+    let mut read = api::READ_BUDGET;
+    let mut partial = capped || total > MAX_FILES;
+    let mut files = Vec::with_capacity(total.min(MAX_FILES));
+    for c in changes.iter().take(MAX_FILES) {
+        let (mut v, blobs) = api::bounded_diff(g, c, &mut read);
+        partial |= blobs.is_none();
+        if let (Some(h), Some((od, nd))) = (hl.as_deref_mut(), blobs.as_ref()) {
+            h.annotate(&mut v, c.from.as_deref().unwrap_or(&c.path), &c.path, (&c.old.0, od), (&c.new.0, nd));
         }
         let changes = v["additions"].as_u64().unwrap_or(0) + v["deletions"].as_u64().unwrap_or(0);
         // A deletion's sha is the removed blob's, as before.
-        v["sha"] = json!(if status == "deleted" { oid } else { nid }.to_string());
+        v["sha"] = json!(if c.status == "deleted" { c.old.0 } else { c.new.0 }.to_string());
         v["changes"] = json!(changes);
         files.push(v);
     }
-    Ok(json!({"files": files, "truncated": total > MAX_FILES, "totalFiles": total}))
+    Ok(json!({"files": files, "truncated": total > MAX_FILES || capped, "totalFiles": total, "totalCapped": capped, "statsPartial": partial}))
 }
 
 /// `{oid, hl?}` → the commit (as `commits`) with `files` against its first parent (or the empty

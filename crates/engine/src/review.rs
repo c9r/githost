@@ -604,7 +604,7 @@ mod tests {
             Out::Json(200, v) => v,
             o => panic!("{o:?}"),
         };
-        assert_eq!(sized["size"], json!({"files": 1, "additions": 1, "deletions": 0}));
+        assert_eq!(sized["size"], json!({"files": 1, "additions": 1, "deletions": 0, "totalCapped": false, "statsPartial": false}));
         assert!(sized.get("rebase").is_none());
     }
 

@@ -378,6 +378,105 @@ pub(crate) struct Paged {
     pub(crate) files: Vec<Value>,
     pub(crate) total: usize,
     pub(crate) stats: Option<(u64, u64)>,
+    /// The list stopped at MAX_CHANGES: `total` is at least this many.
+    pub(crate) capped: bool,
+    /// Some file's counts weren't read (FILE_SIZE, READ_BUDGET): the sums don't cover the change.
+    pub(crate) partial: bool,
+}
+
+/// Most changes a tree diff lists before it stops (GitHub stops a pull request's files at 3,000):
+/// the list holds no blobs, but a change of a million files shouldn't list them all.
+pub(crate) const MAX_CHANGES: usize = 3_000;
+/// A side larger than this is never loaded to diff (it's sized from its object header).
+pub(crate) const FILE_SIZE: u64 = 4 << 20;
+/// Blob bytes one diff read loads at most over its files: a page, a commit, a compare, or a pull
+/// request's sums. Past it a file is listed with `omitted: "budget"` and isn't read.
+pub(crate) const READ_BUDGET: u64 = 64 << 20;
+
+/// One side of a change: its blob and mode (null for an absent side).
+pub(crate) type Side = (ObjectId, gix::objs::tree::EntryMode);
+
+/// One change of a tree diff, its blobs not read.
+pub(crate) struct Changed {
+    pub(crate) path: String,
+    pub(crate) from: Option<String>,
+    pub(crate) status: &'static str,
+    pub(crate) old: Side,
+    pub(crate) new: Side,
+}
+
+/// The changes between two trees, files only, sorted by path, at most `cap` (and whether there
+/// were more). A copy is reported as `copies_as`.
+pub(crate) fn tree_changes(g: &gix::Repository, old: Option<ObjectId>, new: ObjectId, cap: usize, copies_as: &'static str) -> Res<(Vec<Changed>, bool)> {
+    use gix::object::tree::diff::ChangeDetached as C;
+    let old_tree = match old {
+        Some(id) => g.find_tree(id)?,
+        None => g.empty_tree(),
+    };
+    let new_tree = g.find_tree(new)?;
+    let null = ObjectId::null(g.object_hash());
+    let mut out: Vec<Changed> = Vec::new();
+    let mut more = false;
+    let walked = old_tree.changes()?.for_each_to_obtain_tree(&new_tree, |c| {
+        if c.entry_mode().is_tree() {
+            return Ok(std::ops::ControlFlow::Continue(()));
+        }
+        if out.len() >= cap {
+            more = true;
+            return Ok(std::ops::ControlFlow::Break(()));
+        }
+        out.push(match c.detach() {
+            C::Addition { location, entry_mode, id, .. } => Changed { path: location.to_string(), from: None, status: "added", old: (null, entry_mode), new: (id, entry_mode) },
+            C::Deletion { location, entry_mode, id, .. } => Changed { path: location.to_string(), from: None, status: "deleted", old: (id, entry_mode), new: (null, entry_mode) },
+            C::Modification { location, previous_entry_mode, previous_id, entry_mode, id, .. } => {
+                Changed { path: location.to_string(), from: None, status: "modified", old: (previous_id, previous_entry_mode), new: (id, entry_mode) }
+            }
+            C::Rewrite { source_location, source_entry_mode, source_id, entry_mode, id, location, copy, .. } => Changed {
+                path: location.to_string(),
+                from: Some(source_location.to_string()),
+                status: if copy { copies_as } else { "renamed" },
+                old: (source_id, source_entry_mode),
+                new: (id, entry_mode),
+            },
+        });
+        Ok(std::ops::ControlFlow::Continue(()))
+    });
+    // Stopped at the cap, the walk answers "cancelled": that's the cap, not a failure.
+    if let Err(e) = walked
+        && !more
+    {
+        return Err(e.into());
+    }
+    out.sort_by(|a, b| a.path.cmp(&b.path));
+    Ok((out, more))
+}
+
+fn side_size(g: &gix::Repository, (id, mode): &Side) -> u64 {
+    if id.is_null() || mode.is_commit() { 0 } else { g.find_header(*id).map(|h| h.size()).unwrap_or(0) }
+}
+
+/// One change's file diff (`file_diff`), its blobs read only within `read`: a side past FILE_SIZE
+/// is never read (`omitted: "large"`), and past the budget a file isn't (`omitted: "budget"`).
+/// A file not read has no patch and counts of 0, so the sums say `statsPartial`. With the blobs,
+/// for highlighting: (old, new), empty when not read.
+pub(crate) fn bounded_diff(g: &gix::Repository, c: &Changed, read: &mut u64) -> (Value, Option<(Vec<u8>, Vec<u8>)>) {
+    let (osize, nsize) = (side_size(g, &c.old), side_size(g, &c.new));
+    let why = if osize > FILE_SIZE || nsize > FILE_SIZE {
+        Some("large")
+    } else if osize + nsize > *read {
+        Some("budget")
+    } else {
+        None
+    };
+    if let Some(why) = why {
+        let v = json!({"path": c.path, "oldPath": c.from, "status": c.status, "additions": 0, "deletions": 0,
+            "binary": false, "patch": null, "omitted": why});
+        return (v, None);
+    }
+    *read -= osize + nsize;
+    let od = blob_data(g, &c.old.0, c.old.1);
+    let nd = blob_data(g, &c.new.0, c.new.1);
+    (file_diff(c.path.clone(), c.from.clone(), c.status, &od, &nd), Some((od, nd)))
 }
 
 #[cfg(test)]
@@ -393,53 +492,32 @@ pub(crate) fn diff_paged(
     stats: bool,
     mut hl: Option<&mut super::code::DiffHl>,
 ) -> Res<Paged> {
-    use gix::object::tree::diff::ChangeDetached as C;
-    let old_tree = match old {
-        Some(id) => Some(g.find_tree(id)?),
-        None => None,
-    };
-    let new_tree = g.find_tree(new)?;
-    let null = ObjectId::null(g.object_hash());
-    let mut changes: Vec<C> = g.diff_tree_to_tree(old_tree.as_ref(), Some(&new_tree), None)?.into_iter().filter(|c| !c.entry_mode().is_tree()).collect();
-    changes.sort_by(|a, b| a.location().cmp(b.location()));
+    let (changes, capped) = tree_changes(g, old, new, MAX_CHANGES, "added")?;
     let total = changes.len();
     let (from_i, count) = range.unwrap_or((0, total));
     let mut files = Vec::new();
     let (mut adds, mut dels) = (0u64, 0u64);
-    for (i, c) in changes.into_iter().enumerate() {
+    // The page and the sums read from budgets of their own: a page past the sums' still shows.
+    let (mut page_read, mut sums_read) = (READ_BUDGET, READ_BUDGET);
+    let mut partial = capped;
+    for (i, c) in changes.iter().enumerate() {
         let wanted = i >= from_i && i < from_i.saturating_add(count);
         if !wanted && !stats {
             continue;
         }
-        // (path, old path, status, old blob, new blob)
-        let (path, from, status, (oid, omode), (nid, nmode)) = match c {
-            C::Addition { location, entry_mode, id, .. } => (location.to_string(), None, "added", (null, entry_mode), (id, entry_mode)),
-            C::Deletion { location, entry_mode, id, .. } => (location.to_string(), None, "deleted", (id, entry_mode), (null, entry_mode)),
-            C::Modification { location, previous_entry_mode, previous_id, entry_mode, id, .. } => {
-                (location.to_string(), None, "modified", (previous_id, previous_entry_mode), (id, entry_mode))
-            }
-            C::Rewrite { source_location, source_entry_mode, source_id, entry_mode, id, location, copy, .. } => (
-                location.to_string(),
-                Some(source_location.to_string()),
-                if copy { "added" } else { "renamed" },
-                (source_id, source_entry_mode),
-                (id, entry_mode),
-            ),
-        };
-        let od = if oid.is_null() { Vec::new() } else { blob_data(g, &oid, omode) };
-        let nd = if nid.is_null() { Vec::new() } else { blob_data(g, &nid, nmode) };
-        let mut v = file_diff(path.clone(), from.clone(), status, &od, &nd);
+        let (mut v, blobs) = bounded_diff(g, c, if wanted { &mut page_read } else { &mut sums_read });
+        partial |= blobs.is_none();
         adds += v["additions"].as_u64().unwrap_or(0);
         dels += v["deletions"].as_u64().unwrap_or(0);
         if !wanted {
             continue;
         }
-        if let Some(h) = hl.as_deref_mut() {
-            h.annotate(&mut v, from.as_deref().unwrap_or(&path), &path, (&oid, &od), (&nid, &nd));
+        if let (Some(h), Some((od, nd))) = (hl.as_deref_mut(), blobs.as_ref()) {
+            h.annotate(&mut v, c.from.as_deref().unwrap_or(&c.path), &c.path, (&c.old.0, od), (&c.new.0, nd));
         }
         files.push(v);
     }
-    Ok(Paged { files, total, stats: stats.then_some((adds, dels)) })
+    Ok(Paged { files, total, stats: stats.then_some((adds, dels)), capped, partial })
 }
 
 /// Most files one `diff` call builds (GitHub's per_page limit for a pull request's files).
@@ -481,10 +559,11 @@ pub(crate) fn diff_with(cfg: &Cfg, g: &gix::Repository, o: &Value, merge_base: &
     let range = Some(((page - 1).saturating_mul(per_page), per_page));
     let stats = o.get("stats").and_then(Value::as_bool).unwrap_or(false);
     let d = diff_paged(g, old_tree, hc.tree_id()?.detach(), range, stats, hl.as_mut())?;
-    let mut v = json!({"mergeBase": mb.map(|m| m.to_string()), "files": d.files, "totalFiles": d.total});
+    let mut v = json!({"mergeBase": mb.map(|m| m.to_string()), "files": d.files, "totalFiles": d.total, "totalCapped": d.capped});
     if let Some((a, del)) = d.stats {
         v["additions"] = json!(a);
         v["deletions"] = json!(del);
+        v["statsPartial"] = json!(d.partial);
     }
     Ok(Out::Json(200, v))
 }
@@ -702,7 +781,7 @@ pub(crate) fn mergeability(cfg: &Cfg, repo: &str, g: gix::Repository, o: &Value,
         let new_tree = g.find_commit(theirs)?.tree_id()?.detach();
         let d = diff_paged(&g, old_tree, new_tree, Some((0, 0)), true, None)?;
         let (a, del) = d.stats.unwrap_or((0, 0));
-        Some(json!({"files": d.total, "additions": a, "deletions": del}))
+        Some(json!({"files": d.total, "additions": a, "deletions": del, "totalCapped": d.capped, "statsPartial": d.partial}))
     } else {
         None
     };
@@ -892,6 +971,45 @@ mod tests {
     use super::*;
     use std::io::Write;
     use std::process::{Command, Stdio};
+
+    /// A diff read loads no side past FILE_SIZE and no more than its budget, and a tree diff lists
+    /// at most its cap (E-59: 300 large generated files opened on a commit page ran the engine
+    /// out of memory, every blob read whole).
+    #[test]
+    fn a_diff_reads_within_its_bounds() {
+        let r = crate::merge::tests::Repo::new("diff-bounds");
+        let base = r.commit("small.txt", "one\n", "base");
+        r.write("big.txt", &"x\n".repeat(FILE_SIZE as usize / 2 + 1));
+        r.write("small.txt", "two\n");
+        let next = r.commit("third.txt", "three\n", "next");
+        let g = r.open();
+        let tree = |c: ObjectId| g.find_commit(c).unwrap().tree_id().unwrap().detach();
+        let (old, new) = (tree(base), tree(next));
+
+        let (all, more) = tree_changes(&g, Some(old), new, MAX_CHANGES, "added").unwrap();
+        let paths: Vec<&str> = all.iter().map(|c| c.path.as_str()).collect();
+        assert_eq!((paths, more), (vec!["big.txt", "small.txt", "third.txt"], false));
+        let (two, more) = tree_changes(&g, Some(old), new, 2, "added").unwrap();
+        assert_eq!((two.len(), more), (2, true), "the list stops at its cap");
+
+        // A side past FILE_SIZE is never read, and spends nothing.
+        let mut read = READ_BUDGET;
+        let (v, blobs) = bounded_diff(&g, &all[0], &mut read);
+        assert!(blobs.is_none());
+        assert_eq!((v["omitted"].as_str(), v["patch"].is_null(), v["additions"].as_u64()), (Some("large"), true, Some(0)));
+        assert_eq!(read, READ_BUDGET);
+        // Past the budget a file isn't read either; within it, it is, and spends its sides.
+        let mut read = 4;
+        let (v, blobs) = bounded_diff(&g, &all[1], &mut read);
+        assert_eq!((v["omitted"].as_str(), blobs.is_none(), read), (Some("budget"), true, 4));
+        let mut read = 8;
+        let (v, blobs) = bounded_diff(&g, &all[1], &mut read);
+        assert_eq!((v["additions"].as_u64(), v["deletions"].as_u64(), blobs.is_some(), read), (Some(1), Some(1), true, 0));
+
+        // A pull request's page and sums say when the sums don't cover the change.
+        let d = diff_paged(&g, Some(old), new, Some((0, 100)), true, None).unwrap();
+        assert_eq!((d.total, d.capped, d.partial, d.stats), (3, false, true, Some((2, 1))));
+    }
 
     /// Past REBASE_LIMIT, only the rebase is unavailable: merge and squash still answer.
     #[test]
