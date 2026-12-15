@@ -3066,6 +3066,8 @@ export const area: Area = {
       check:
         "GET /api/user/decisions shows a decision only if the caller can read its repository now (readableEach contents:read, narrowed by a fine-grained token's repositories and an agent's grant; auth/readable.ts:90-102); a repository lost or deleted shows nothing.",
       system: "apps/web/src/lib/home/read.ts:251",
+      anchor:
+        "const shownHeld = held.filter(({ entry }) => readable.has(entry.repoId));",
       status: "same",
       how: "",
       owner: "plat-git",
@@ -3076,8 +3078,9 @@ export const area: Area = {
       main: "apps/gateway/src/api/user-decisions.ts:27",
       check:
         "GET /api/user/decisions looks in at most MAX_DECISION_REPOS (500) repositories and pages at most 100 (events/inbox.ts:709), marking incomplete_results past that.",
-      system: "apps/repo/src/inbox/inbox-domain.ts:666",
-      anchor: "limitParam(url, PAGE),",
+      system: "apps/repo/src/inbox/inbox-domain.ts:704",
+      anchor:
+        "DecisionsSql.list(sql, ids, offsetCursor(url), limitParam(url, PAGE))",
       status: "same",
       how: "",
       owner: "collab-port",
@@ -3089,6 +3092,7 @@ export const area: Area = {
       check:
         "POST /api/v3/users/:login/messages (a 'user' write with no fineGrained opt-in, events/messages.ts:135-140) is refused for fine-grained tokens.",
       system: "apps/repo/src/inbox/inbox-domain.ts:427",
+      anchor: "FULL_CREDENTIAL.has(key)",
       status: "same",
       how: "",
       owner: "plat-git",
@@ -3099,7 +3103,7 @@ export const area: Area = {
       main: "apps/gateway/src/events/messages.ts:91",
       check:
         "POST /users/:login/messages: only a signed-in person or agent with an account id may send (401 otherwise).",
-      system: "apps/repo/src/inbox/inbox-domain.ts:625",
+      system: "apps/repo/src/inbox/inbox-domain.ts:652",
       anchor: "if (principal === undefined) return notFound();",
       status: "same",
       how: "",
@@ -3112,6 +3116,7 @@ export const area: Area = {
       check:
         "POST /users/:login/messages: the recipient must share the sender's root (the same person's tree of agents, rootOf :29-39); anyone else is 404.",
       system: "apps/repo/src/inbox/threads/threads-ops.ts:135",
+      anchor: "async function requireMessageable(",
       status: "different",
       how: "The recipient's root is read from the directory (packages/directory/src/read.ts messageRoot: an agent's owner, or a person) and must be one of the sender's roots: the sender, its owner or the top of its chain; anyone else is 404. Where it differs: a person messaging an organization's agent they made is refused, since the agent's root is the organization, where main followed its chain to the person. The Inbox's own chain table is never filled, so the directory is the root's one source.",
       owner: "plat-git",
@@ -3123,6 +3128,8 @@ export const area: Area = {
       check:
         "POST /users/:login/messages: a revoked recipient, or one that is not a person or agent, is refused 404.",
       system: "packages/directory/src/read.ts:591",
+      anchor:
+        'sql: "SELECT owner_id AS root FROM agents WHERE id = ? AND revoked = 0 AND retired_at IS NULL",',
       status: "same",
       how: "",
       owner: "plat-git",
@@ -3144,7 +3151,7 @@ export const area: Area = {
       kind: "validation",
       main: "apps/gateway/src/events/messages.ts:105",
       check: "POST /users/:login/messages: a message to oneself is refused.",
-      system: "apps/repo/src/inbox/threads/threads-ops.ts:135",
+      system: "apps/repo/src/inbox/threads/threads-ops.ts:161",
       anchor: "if (sender.id === context.entity.accountId)",
       status: "same",
       how: "",
@@ -3156,7 +3163,7 @@ export const area: Area = {
       main: "apps/gateway/src/events/notifications.ts:156",
       check:
         "GET /notifications?wait (an agent's take) and POST /notifications/deliveries/:id/ack act only on the caller's own Inbox, and a fine-grained token narrowed to some repositories takes and acks only their threads (tokenScope).",
-      system: "apps/repo/src/inbox/inbox-domain.ts:402",
+      system: "apps/repo/src/inbox/inbox-domain.ts:417",
       anchor:
         "// A principal reads and writes its own Inbox only; a message is the one call to another's.",
       status: "same",
@@ -3630,6 +3637,7 @@ export const area: Area = {
       check:
         "GET /user/watches: a fine-grained token limited to some repositories lists only watches in them (tokenScope).",
       system: "apps/repo/src/inbox/inbox-domain.ts:770",
+      anchor: ": watches.filter((w) => scope.includes(w.repoId)),",
       status: "same",
       how: "",
       owner: "plat-git",
@@ -3641,6 +3649,7 @@ export const area: Area = {
       check:
         "GET /user/mutes: a fine-grained token limited to some repositories lists only their mutes.",
       system: "apps/repo/src/inbox/inbox-domain.ts:855",
+      anchor: "(m) => m.repoId !== null && scope.includes(m.repoId),",
       status: "same",
       how: "",
       owner: "plat-git",
@@ -3652,6 +3661,7 @@ export const area: Area = {
       check:
         "Mute writes on user routes (PUT/DELETE /notifications/threads/:id/subscription, DELETE /user/mutes) refuse fine-grained tokens (fineGrainedWrite, no opt-in).",
       system: "apps/repo/src/inbox/inbox-domain.ts:427",
+      anchor: "FULL_CREDENTIAL.has(key)",
       status: "same",
       how: "",
       owner: "plat-git",
@@ -5476,6 +5486,7 @@ export const area: Area = {
       check:
         "PUT /pulls/:n/queue checks the caller's path grants (and the hooks rule on the default branch) cover every path the pull changes before it enters the queue (mayWritePaths, 403).",
       system: "apps/repo/src/merge-queue/merge-queue-http.ts:78",
+      anchor: "const paths = await MergePath.queuePathsRefusal(",
       status: "same",
       how: "",
       owner: "collab-port",
@@ -5486,7 +5497,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/routes.ts:1690",
       check:
         "DELETE /pulls/:n/queue: only the enqueuer, the pull's author, or can(pulls:merge, target).",
-      system: "apps/repo/src/merge-queue/merge-queue-http.ts:91",
+      system: "apps/repo/src/merge-queue/merge-queue-http.ts:104",
       anchor: 'await can(access, "pulls:merge", { ref });',
       status: "same",
       how: "",
@@ -5626,8 +5637,9 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/merge.ts:183",
       check:
         "A merge by a path-limited caller (or a non-admin into the default branch, the hooks rule) reads the change's paths (≤10,000; truncated fails closed) and refuses 403 when any lies outside their path grants or touches .githost/register.ts; a missing base fails closed.",
-      system: "apps/repo/src/merge/merge-path.ts:269",
-      anchor: "const paths = await pathsRefusal(access, as, pre, borrowed);",
+      system: "apps/repo/src/merge/merge-path.ts:294",
+      anchor:
+        "const paths = await pathsRefusal(access, as.paths, pre, borrowed);",
       status: "same",
       how: "",
       owner: "plat-actors",
@@ -5650,7 +5662,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/merge.ts:234",
       check:
         "PUT /merge refuses 405 with every blocker when the protection gate (evaluated for the merger) has any unbypassed blocker.",
-      system: "apps/repo/src/merge/merge-path.ts:264",
+      system: "apps/repo/src/merge/merge-path.ts:289",
       anchor: "const gate = blocked(access, as, number);",
       status: "same",
       how: "",
@@ -5662,7 +5674,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/store.ts:1833",
       check:
         "The gate is evaluated again inside the transaction that moves the base, together with the base-tip CAS (stale → 409) and head-unchanged check.",
-      system: "apps/repo/src/merge/merge-path.ts:430",
+      system: "apps/repo/src/merge/merge-path.ts:455",
       anchor: "const gate = blocked(access, as, number);",
       status: "same",
       how: "",
@@ -5674,7 +5686,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/merge.ts:309",
       check:
         "An engine conflict refuses the merge 405 with conflicts; an engine that made a merge commit for a squash/rebase request is refused 422.",
-      system: "apps/repo/src/merge/merge-path.ts:370",
+      system: "apps/repo/src/merge/merge-path.ts:395",
       anchor: "if (out.conflicts.length > 0 && out.pack === undefined)",
       status: "same",
       how: "",
@@ -5903,7 +5915,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/consumer.ts:728",
       check:
         "Auto-merge's merge uses the enabler's path grants as they stand now; a path refusal (403) turns auto-merge off.",
-      system: "apps/repo/src/merge/merge-actor.ts:180",
+      system: "apps/repo/src/merge/merge-actor.ts:200",
       anchor: 'if (out.type === "paths" || out.type === "over-limit")',
       status: "same",
       how: "",
@@ -5915,7 +5927,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/store.ts:1840",
       check:
         "An auto-merge turned on by a merge decision merges only while that decision holds for this head, checked inside the transaction that moves the base.",
-      system: "apps/repo/src/merge/merge-path.ts:434",
+      system: "apps/repo/src/merge/merge-path.ts:459",
       anchor:
         "if (as.auto === true && !DecisionsOps.autoMergeHolds(access, number))",
       status: "same",
@@ -5976,6 +5988,7 @@ export const area: Area = {
       check:
         "PUT /pulls/:n/queue: the enqueuer's path grants (and the hooks rule on the default branch) must cover the pull's changed paths (mayWritePaths), else 403.",
       system: "apps/repo/src/merge-queue/merge-queue-http.ts:78",
+      anchor: "const paths = await MergePath.queuePathsRefusal(",
       status: "same",
       how: "",
       owner: "collab-port",
@@ -6011,6 +6024,8 @@ export const area: Area = {
       check:
         "Enqueue refuses (422) while any gate blocker other than merge_queue and strict stands for the enqueuer, including failing or pending required status checks at the head.",
       system: "apps/repo/src/merge-queue/merge-queue-ops.ts:302",
+      anchor:
+        "const blockers = gate.blockers.filter((b) => !QUEUE_DECIDES.has(b.rule));",
       status: "same",
       how: "",
       owner: "collab-port",
@@ -6033,7 +6048,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/routes.ts:1697",
       check:
         "DELETE /pulls/:n/queue: only its enqueuer, the author, or someone with can(pulls:merge) on the base.",
-      system: "apps/repo/src/merge-queue/merge-queue-http.ts:90",
+      system: "apps/repo/src/merge-queue/merge-queue-http.ts:103",
       anchor: "if (entry.enqueuer.accountId !== id && author !== id)",
       status: "same",
       how: "",
@@ -6079,7 +6094,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/queue.ts:1150",
       check:
         "At landing, the gate for the enqueuer (minus merge_queue, strict, required checks, check source, conflict) must pass, else the entry is removed.",
-      system: "apps/repo/src/merge-queue/merge-queue-ops.ts:929",
+      system: "apps/repo/src/merge-queue/merge-queue-ops.ts:933",
       anchor: ").blockers.filter((b) => !LANDING_SKIPS.has(b.rule));",
       status: "same",
       how: "",
@@ -7035,7 +7050,7 @@ export const area: Area = {
       main: "apps/gateway/src/index.ts:615",
       check:
         "Any request (collab writes included) with Content-Length over MAX_REQUEST_BODY (100 MB) is refused 413 before it is read.",
-      system: "apps/api/src/rest/rest-ops.ts:250",
+      system: "apps/api/src/rest/rest-ops.ts:290",
       anchor: "/** @route GET /api/v3/orgs/:org/teams */",
       status: "different",
       how: "apps/api reads the JSON body without its own cap (rest-ops.ts:250), but Cloudflare's edge refuses bodies over 100 MB before the Worker runs in production (as main's limits.ts:1-5 records); main's own check existed for local serve. Same bound in production.",
@@ -7371,7 +7386,7 @@ export const area: Area = {
       main: "apps/gateway/src/index.ts:615",
       check:
         "Every request whose Content-Length exceeds MAX_REQUEST_BODY (100 MB, limits.ts:8) is refused 413 at the entry, in every mode.",
-      system: "apps/api/src/rest/rest-ops.ts:250",
+      system: "apps/api/src/rest/rest-ops.ts:290",
       anchor: "/** @route GET /api/v3/orgs/:org/teams */",
       status: "different",
       how: "No Worker checks it; api reads JSON bodies whole (rest-ops.ts:250 bodyOf, admin-ops.ts:144). As strong in production only because Cloudflare's edge refuses >100 MB first (main's own limits.ts:1-5 note); local serve has no cap. mcp keeps its own 4 MiB cap (separate row).",
@@ -7527,6 +7542,7 @@ export const area: Area = {
       check:
         "Every write on a \"user\"/\"any\" route made with a fine-grained token is refused 403 (auth/can.ts:511 fineGrainedWrite) unless the route opts in ('create-repository': repositories all + administration:write; 'own-inbox'); a new route is refused by default. Legacy /api/* applies the same to every non-repository write (api.ts:1166-1177; only POST /api/repos opts in).",
       system: "apps/api/src/rest/rest-ops.ts:144",
+      anchor: "function refuseFineGrainedWrite(",
       status: "same",
       how: "",
       owner: "plat-fetch",
@@ -7671,6 +7687,7 @@ export const area: Area = {
       check:
         "Mutes — PUT/DELETE /notifications/threads/:id/subscription (:95, :109), DELETE /user/mutes (:173) — refuse a fine-grained token.",
       system: "apps/repo/src/inbox/inbox-domain.ts:427",
+      anchor: "FULL_CREDENTIAL.has(key)",
       status: "same",
       how: "",
       owner: "plat-git",
@@ -7682,6 +7699,7 @@ export const area: Area = {
       check:
         "Push devices — POST/PATCH/DELETE /user/push/devices(/:id) and POST …/:id/test (:140-200) — refuse a fine-grained token.",
       system: "apps/repo/src/inbox/inbox-domain.ts:427",
+      anchor: "FULL_CREDENTIAL.has(key)",
       status: "same",
       how: "",
       owner: "plat-git",
@@ -7693,6 +7711,7 @@ export const area: Area = {
       check:
         "POST /api/v3/users/:login/messages refuses a fine-grained token (router rule; it backs MCP `send`).",
       system: "apps/repo/src/inbox/inbox-domain.ts:427",
+      anchor: "FULL_CREDENTIAL.has(key)",
       status: "same",
       how: "",
       owner: "plat-git",
@@ -7704,6 +7723,7 @@ export const area: Area = {
       check:
         "PUT /api/v3/user/marks/*thing refuses a fine-grained token (no own-inbox opt-in).",
       system: "apps/repo/src/inbox/inbox-domain.ts:427",
+      anchor: "FULL_CREDENTIAL.has(key)",
       status: "same",
       how: "",
       owner: "plat-git",
@@ -7714,7 +7734,7 @@ export const area: Area = {
       main: "apps/gateway/src/events/notifications.ts:315",
       check:
         "Own-inbox writes (deliveries ack :315, POST /notifications/read :329, PUT /notifications :337, PATCH/DELETE threads :367, :384) allow a fine-grained token only on the caller's own inbox.",
-      system: "apps/repo/src/inbox/inbox-domain.ts:409",
+      system: "apps/repo/src/inbox/inbox-domain.ts:436",
       anchor: "const scope: Inbox.RepoScope =",
       status: "same",
       how: "",
@@ -7812,7 +7832,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3.ts:504",
       check:
         "Conditional answers are private to the caller: ETags carry cache-control private and Vary: Accept, Authorization, Cookie; conditional() tags include the caller's login (api/etag.ts:25), and a 304 is given only after authorization.",
-      system: "apps/api/src/rest/rest-ops.ts:241",
+      system: "apps/api/src/rest/rest-ops.ts:281",
       anchor: "const role = roleOf(call.url);",
       status: "different",
       how: "ETag is the version only (rest-http.ts:81), with no Cache-Control/Vary, but the 304/200 is answered only after the Domain authorized the read (rest-ops.ts:238-242), api accepts only Authorization bearers (which RFC 9111 §3.5 keeps out of shared caches), and no Worker caches api answers. As strong.",
@@ -8103,6 +8123,8 @@ export const area: Area = {
       check:
         "Every tools/call runs inside index.ts limited(): charged 1 on the core meter as a read or, for a write tool (Tool.write), toward the secondary write limit; tools/list is charged 1 (mcp.ts:464).",
       system: "apps/mcp/src/caller/caller-ops.ts:189",
+      anchor:
+        "rate = await charge(env, cached, principal.id, credential, req);",
       status: "same",
       how: "",
       owner: "plat-record",
@@ -8114,6 +8136,8 @@ export const area: Area = {
       check:
         "An inner route's answer over MAX_INNER (8 MiB) is refused (413 to the tool) without being read whole (boundedText, mcp.ts:644).",
       system: "apps/mcp/src/transport/bounded.ts:29",
+      anchor:
+        "async function boundedResponse(res: Response, max: number): Promise<Response> {",
       status: "same",
       how: "",
       owner: "plat-record",
