@@ -467,6 +467,20 @@ describe("ci/dispatch", () => {
     expect(await queued(w)).toEqual([]);
   });
 
+  it("ends a dispatch the runner finally refuses, with its reason, and never sends it again", async () => {
+    const w = await world();
+    w.runner = { kind: "refused", error: "the runner answered 422: bad event" };
+    await pushed(w, "refs/heads/main", ZERO, A);
+    const t0 = Date.now();
+    await step(w, t0);
+    expect(await rows(w)).toMatchObject([{ state: "refused" }]);
+    expect((await rows(w))[0]?.error).toBe(
+      "The runner refused this push run, so it will not start: the runner answered 422: bad event. Nothing retries it; re-run it once the runner is fixed.",
+    );
+    await step(w, t0 + 60 * 60_000);
+    expect(w.sent).toHaveLength(1);
+  });
+
   it("sends at most a batch a step, and arms the next step at once for the rest", async () => {
     const w = await world();
     for (let i = 0; i < CiDispatchOps.DISPATCH_BATCH + 2; i++)
@@ -1052,6 +1066,74 @@ describe("a job's reports", () => {
     ]);
   });
 
+  it("keeps a report's annotations on the job's check run, and refuses a report with a bad one whole", async () => {
+    const w = await world();
+    const r = await registered(w);
+    const error = {
+      path: "src/lib.rs",
+      startLine: 3,
+      endLine: 3,
+      startColumn: 5,
+      endColumn: 9,
+      level: "failure",
+      title: "E,1",
+      message: "bad thing",
+    };
+    const ok = await report(
+      w,
+      r.id,
+      r.build,
+      {
+        status: "in_progress",
+        annotations: [
+          {
+            path: ".github",
+            startLine: 1,
+            endLine: 1,
+            level: "warning",
+            message: "no file",
+          },
+          error,
+        ],
+      },
+      r.seal,
+    );
+    expect(ok.status, await ok.clone().text()).toBe(200);
+    const bad = await report(
+      w,
+      r.id,
+      r.build,
+      {
+        status: "completed",
+        conclusion: "success",
+        annotations: [{ ...error, startLine: 0 }],
+      },
+      r.seal,
+    );
+    expect(bad.status).toBe(422);
+    const stored = await runInDurableObject(
+      w.stub,
+      (_i: RepoDomain, state: DurableObjectState) => ({
+        list: CiSql.selectAnnotations(
+          state.storage.sql,
+          w.repoId,
+          r.build,
+          0,
+          10,
+        ),
+        job: CiSql.selectCheck(state.storage.sql, w.repoId, r.build),
+      }),
+    );
+    expect(
+      stored.list.map((a) => [a.path, a.level, a.startColumn, a.title]),
+    ).toEqual([
+      [".github", "warning", null, null],
+      ["src/lib.rs", "failure", 5, "E,1"],
+    ]);
+    // The refused report changed nothing: the job still runs.
+    expect(stored.job?.status).toBe("in_progress");
+  });
+
   it("takes reports of its own dispatch's jobs only, and tells a cancelled run's runner to stop", async () => {
     const w = await world();
     const r = await registered(w);
@@ -1219,6 +1301,59 @@ const jobsOf = (w: World, runId: number) =>
   });
 
 describe("run control", () => {
+  it("lets a sent dispatch's claims read its own private repository, and nothing more", async () => {
+    const w = await world();
+    await pushed(w, "refs/heads/main", ZERO, A);
+    await step(w);
+    const id = await withAccess(
+      w,
+      (a) =>
+        a.context.sql
+          .exec<{ id: string }>("SELECT dispatch_id AS id FROM ci_dispatches")
+          .one().id,
+    );
+    const as =
+      (repoId: number, dispatch: string) =>
+      (action: "contents:read" | "contents:write") =>
+        runInDurableObject(w.stub, async (instance: RepoDomain) => {
+          const context = instance.context;
+          if (context === undefined) throw new Error("not constructed");
+          try {
+            await allows(
+              {
+                context,
+                claims: { kind: "dispatch", repoId, dispatch },
+                iss: "repo",
+              },
+              action,
+            );
+            return "ok";
+          } catch (e) {
+            if (e instanceof HttpError) return e.status;
+            throw e;
+          }
+        });
+    const own = as(w.repoId, id);
+    expect(await own("contents:read")).toBe("ok");
+    expect(await own("contents:write")).not.toBe("ok");
+    expect(await as(w.repoId + 1, id)("contents:read")).not.toBe("ok");
+    expect(await as(w.repoId, "d-unknown")("contents:read")).not.toBe("ok");
+    // Its runs finished, within the grace and past it.
+    const reg = await registerAs(w, id, JOBS);
+    const finish = (at: number) =>
+      withAccess(w, (a) =>
+        a.context.sql.exec(
+          "UPDATE ci_runs SET status = 'completed', conclusion = 'success', updated_at = ? WHERE run_id = ?",
+          at,
+          reg.runId,
+        ),
+      );
+    await finish(Date.now());
+    expect(await own("contents:read")).toBe("ok");
+    await finish(Date.now() - CiDispatchSql.DISPATCH_GRACE_MS - 1000);
+    expect(await own("contents:read")).not.toBe("ok");
+  });
+
   it("holds a concurrency group: one running, one pending, a newer pending replacing it, cancel-in-progress", async () => {
     const w = await world();
     for (const [ref, at] of [

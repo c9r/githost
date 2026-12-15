@@ -376,6 +376,8 @@ interface CiJobReport {
   readonly completedAt?: Repo.Millis | undefined;
   /** The job's steps so far, whole: each report replaces the last. */
   readonly steps?: readonly CiStep[] | undefined;
+  /** Annotations its workflow commands made since the last report, at most 50 a report. */
+  readonly annotations?: readonly AnnotationWrite[] | undefined;
 }
 
 /** What the runner hears back: stop, or carry on with the job's own claims while it runs. */

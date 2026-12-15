@@ -27,7 +27,6 @@ import type {
 } from "../api";
 import type { CiConclusion } from "../ci";
 import { jobPath, repoPath } from "../format";
-import { gap } from "../gaps";
 import { exactly, type Tally } from "../paging";
 import { namedOf } from "../reviews/read";
 import { onRepo, people, type People } from "../repo/collab";
@@ -107,7 +106,7 @@ export function runOf(r: Ci.RunVal, who: People): CiRun {
   };
 }
 
-/** repo's job as the pages draw it. Its live log isn't tailed yet (ci-live); the stored one is read apart. */
+/** repo's job as the pages draw it. Its log, live or stored, is read apart. */
 export function jobOf(c: Ci.CheckVal): CiJob {
   return {
     id: c.checkId,
@@ -132,12 +131,12 @@ export function jobOf(c: Ci.CheckVal): CiJob {
       started_at: isoOrNull(s.startedAt),
       completed_at: isoOrNull(s.completedAt),
     })),
-    log: gap("ci-live", {
+    log: {
       complete: c.log !== "live",
       parts: 0,
       live_url: "",
       expired_at: c.log === "expired" ? isoOrNull(c.logExpiresAt) : null,
-    }),
+    },
   };
 }
 
@@ -554,6 +553,26 @@ export async function jobLogRange(
     next: page.from + new TextEncoder().encode(kept).length,
     size,
   };
+}
+
+/**
+ * A running job's live log from its first part: the parts its runner has posted, and the part to
+ * ask after next (one call). Null when the job has none (it isn't running, or its log is stored).
+ */
+export async function jobLiveLog(
+  s: Services,
+  repoId: number,
+  jobId: number,
+): Promise<Ci.LiveLog | null> {
+  try {
+    return await onRepo(s, "repo ci job live log", (a) =>
+      CiClient.liveLog(a, repoId, jobId),
+    );
+  } catch (e) {
+    if (e instanceof HttpError && (e.status === 404 || e.status === 410))
+      return null;
+    throw e;
+  }
 }
 
 /** What a writer asks of a run from its page. */

@@ -369,6 +369,17 @@ async function sendDue(context: Repo.Context, now: number): Promise<void> {
         repo.repoId,
       );
       if (sent.kind === "taken") CiDispatchSql.markSent(sql, d, Date.now());
+      else if (sent.kind === "refused")
+        CiDispatchSql.markEnded(
+          sql,
+          d,
+          "refused",
+          "The runner refused this " +
+            d.body.event +
+            " run, so it will not start: " +
+            sent.error +
+            ". Nothing retries it; re-run it once the runner is fixed.",
+        );
       else retry(sql, d, now, sent.error);
     }
   }
