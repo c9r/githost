@@ -356,6 +356,52 @@ describe("the CI log retention", () => {
   });
 });
 
+describe("a workflow_dispatch", () => {
+  const PATH = PIN + "/actions/workflows/ci.yml/dispatches";
+
+  it("passes the workflow, ref and inputs to the Repo and answers 204; refuses before it what GitHub's would", async () => {
+    const w = fakeWorld();
+    const auth = "Bearer " + w.accounts.person.token;
+    const r = await call(w, "POST", PATH, {
+      auth,
+      body: { ref: "main", inputs: { who: "ann", loud: true } },
+    });
+    expect(r.status).toBe(204);
+    expect(
+      w.sent
+        .filter((s) => s.to === "repo")
+        .map((s) => [s.method, s.path, s.body]),
+    ).toEqual([
+      [
+        "POST",
+        "/ci/workflows/dispatches",
+        {
+          workflow: "ci.yml",
+          ref: "main",
+          inputs: { who: "ann", loud: true },
+        },
+      ],
+    ]);
+    expect(
+      (await call(w, "POST", PATH, { body: { ref: "main" } })).status,
+    ).toBe(401);
+    const many = Object.fromEntries(
+      Array.from({ length: 26 }, (_, i) => ["i" + String(i), "x"]),
+    );
+    for (const body of [
+      {},
+      { ref: "" },
+      { ref: "main", inputs: [] },
+      { ref: "main", inputs: { a: { b: 1 } } },
+      { ref: "main", inputs: many },
+      { ref: "main", inputs: { big: "x".repeat(65_536) } },
+    ])
+      expect((await call(w, "POST", PATH, { auth, body })).status).toBe(422);
+    expect((await call(w, "GET", PATH, { auth })).status).toBe(405);
+    expect(w.sent.filter((s) => s.to === "repo")).toHaveLength(1);
+  });
+});
+
 describe("the runner's job log", () => {
   const path = "/api/runner/ci/dispatches/d-1/jobs/7/log";
 

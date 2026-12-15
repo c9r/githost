@@ -322,6 +322,27 @@ async function putTenantMember(
   ).json<Reach.Member>();
 }
 
+/**
+ * `PUT /reach/members/:accountId/restore` (S(api, admin)): a member restored from a backup, with
+ * no invitation. 409 `last-owner`, 422 `not-a-user`.
+ */
+async function restoreTenantMember(
+  access: Tenant.DomainAccess,
+  ref: Tenant.Ref,
+  accountId: number,
+  body: Reach.MemberPut,
+): Promise<Reach.Member> {
+  return (
+    await callTenant(
+      access,
+      ref,
+      "PUT",
+      "/reach/members/" + seg(accountId) + "/restore",
+      body,
+    )
+  ).json<Reach.Member>();
+}
+
 /** `DELETE /reach/members/:accountId` (an org owner, or the member leaving). 409 `last-owner`. */
 async function deleteTenantMember(
   access: Tenant.DomainAccess,
@@ -897,6 +918,43 @@ async function listTenantTeamMembers(
   ).json<Reach.TeamMembersAnswer>();
 }
 
+/** The path of team `slug`'s grant on `repoId`. */
+const slugGrantPath = (slug: string, repoId: number): string =>
+  "/reach/team-slugs/" + seg(slug) + "/grants/" + seg(repoId);
+
+/** `GET /reach/team-slugs/:slug/grants/:repoId` (inside the org): the team and its role; 404 none. */
+async function getTenantTeamGrantBySlug(
+  access: Tenant.DomainAccess,
+  ref: Tenant.Ref,
+  slug: string,
+  repoId: number,
+): Promise<{ readonly team: Reach.Team; readonly role: Reach.Role }> {
+  return (
+    await callTenant(access, ref, "GET", slugGrantPath(slug, repoId))
+  ).json<{ readonly team: Reach.Team; readonly role: Reach.Role }>();
+}
+
+/** `PUT /reach/team-slugs/:slug/grants/:repoId {role}` (an org owner). */
+async function putTenantTeamGrantBySlug(
+  access: Tenant.DomainAccess,
+  ref: Tenant.Ref,
+  slug: string,
+  repoId: number,
+  role: Reach.Role,
+): Promise<void> {
+  await callTenant(access, ref, "PUT", slugGrantPath(slug, repoId), { role });
+}
+
+/** `DELETE /reach/team-slugs/:slug/grants/:repoId` (an org owner). */
+async function deleteTenantTeamGrantBySlug(
+  access: Tenant.DomainAccess,
+  ref: Tenant.Ref,
+  slug: string,
+  repoId: number,
+): Promise<void> {
+  await callTenant(access, ref, "DELETE", slugGrantPath(slug, repoId));
+}
+
 /** `GET /reach/repos/:repoId/teams` (a repository maintainer): a page by team id. */
 async function listTenantRepoTeams(
   access: Tenant.DomainAccess,
@@ -921,6 +979,9 @@ export {
   createTenantTeam as createTeam,
   listTenantTeamMembers as teamMembers,
   listTenantRepoTeams as repoTeams,
+  getTenantTeamGrantBySlug as teamGrantBySlug,
+  putTenantTeamGrantBySlug as putTeamGrantBySlug,
+  deleteTenantTeamGrantBySlug as deleteTeamGrantBySlug,
   acceptTenantInvitation as acceptInvitation,
   admitTenantCi as admitCi,
   chargeTenantCi as chargeCi,
@@ -944,6 +1005,7 @@ export {
   pullTenantFeed as pull,
   putTenantAccess as putAccess,
   restoreTenantAccess as restoreAccess,
+  restoreTenantMember as restoreMember,
   putTenantBase as putBase,
   putTenantMember as putMember,
   putTenantTeam as putTeam,

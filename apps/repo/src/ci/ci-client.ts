@@ -367,6 +367,17 @@ async function rerun(
   return (await callRepo(access, repoId, "POST", path, {})).json<Ci.Rerun>();
 }
 
+/** `POST /ci/workflows/dispatches`: a workflow_dispatch, sent like any dispatch. */
+async function workflowDispatch(
+  access: CollabAccess,
+  repoId: number,
+  ask: Ci.WorkflowDispatchAsk,
+): Promise<Ci.WorkflowDispatched> {
+  return (
+    await callRepo(access, repoId, "POST", "/ci/workflows/dispatches", ask)
+  ).json<Ci.WorkflowDispatched>();
+}
+
 /** `POST /ci/runs/:id/cancel`: its runner stops at its next report. */
 async function cancelRun(
   access: CollabAccess,
@@ -841,6 +852,7 @@ export {
   logUpload,
   cancelRun,
   rerun,
+  workflowDispatch,
   combinedStatus,
   commitAnnotations,
   listCheckAnnotations,

@@ -1,4 +1,4 @@
-// The ci aspect's dependency cache rows (migration ci 15). Only ci-caches-ops writes them.
+// The ci aspect's dependency cache rows (migration ci 16). Only ci-caches-ops writes them.
 import type { SqlStorage } from "@cloudflare/workers-types";
 
 type Status = "uploading" | "ready" | "failed" | "deleted";

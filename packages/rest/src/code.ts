@@ -67,7 +67,7 @@ const failureMessage = (f: CodeFailed): string =>
   "error" in f.value ? f.value.error : f.value.message;
 
 /** A code read's value; a refusal, an unknown ref or path (404) or a failure as its HttpError. */
-function answered<T>(r: CodeAnswered<T> | CodeFailed | Refused): T {
+export function answered<T>(r: CodeAnswered<T> | CodeFailed | Refused): T {
   if ("refused" in r) throw refusal(r);
   if (!r.ok) {
     if (r.status === 404) throw notFound();
