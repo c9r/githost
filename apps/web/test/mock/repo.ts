@@ -3007,7 +3007,8 @@ const TENANTS: Record<
         cursor: null,
         retainedSince: Date.UTC(2026, 8, 10),
       });
-    // The org's Users list: ada, its owner, and its agent scout (on its Agents list already).
+    // The org's Users list: ada, its owner; grace, a member, by the base role and an admin grant
+    // on atlas; and its agent scout (on its Agents list already).
     if (method === "GET" && url.pathname === "/reach/users")
       return json({
         users: [
@@ -3016,6 +3017,13 @@ const TENANTS: Record<
             standing: "owner",
             all: "admin",
             repos: [],
+            more: false,
+          },
+          {
+            accountId: 102,
+            standing: "member",
+            all: "write",
+            repos: [{ repoId: 7, role: "admin" }],
             more: false,
           },
           {
@@ -3231,6 +3239,21 @@ const TENANTS: Record<
       const after = url.searchParams.get("after");
       if (after === "103.hopper") return json({ users: [], next: "999.zz" });
       if (after === "999.zz") return json({ users: [], next: null });
+      // More repositories than one directory read names: 21 rows of 5 each, none it has.
+      if (after === "300.overflow")
+        return json({
+          users: Array.from({ length: 21 }, (_, i) => ({
+            accountId: 102,
+            standing: null,
+            all: null,
+            repos: Array.from({ length: 5 }, (_, j) => ({
+              repoId: 1000 + i * 5 + j,
+              role: "read",
+            })),
+            more: false,
+          })),
+          next: null,
+        });
       if (after !== null)
         return json({ type: "invalid", message: "after: not a cursor" }, 400);
       return json({
