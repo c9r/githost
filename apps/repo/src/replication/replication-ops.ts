@@ -28,7 +28,7 @@ import type * as Notify from "../notify/notify.ts";
 import type * as Repo from "../repo/repo.ts";
 import { parseEvent } from "../tenant/ingest/ingest-ops.ts";
 import type * as Ingest from "../tenant/ingest/ingest.ts";
-import { isInt, isObject } from "../tenant/tenant-parse.ts";
+import { isInt, isObject, isStr, isStrs } from "../tenant/tenant-parse.ts";
 import * as ReplicationSql from "./replication-sql.ts";
 import { created, facts, translate } from "./replication-translate.ts";
 import { destKey, type Delivered, type Dest } from "./replication.ts";
@@ -115,10 +115,49 @@ function inboxOutbox(
 /** An Inbox stream's row, read back: append wrote it from a Notify.Item, so it parses. */
 function inboxEvent(v: unknown): Stream.Event | null {
   if (!isObject(v) || !isInt(v.seq) || !isInt(v.at)) return null;
-  if (v.type !== "inbox/delivery" || !isObject(v.delivery)) return null;
-  const delivery = deliveryOf(v.delivery);
-  if (typeof delivery === "string") return null;
-  return { seq: v.seq, at: v.at, type: "inbox/delivery", delivery };
+  const { seq, at } = v;
+  switch (v.type) {
+    case "inbox/delivery": {
+      if (!isObject(v.delivery)) return null;
+      const delivery = deliveryOf(v.delivery);
+      if (typeof delivery === "string") return null;
+      return { seq, at, type: "inbox/delivery", delivery };
+    }
+    case "inbox/watch-put": {
+      const w = v.watch;
+      if (
+        !isObject(w) ||
+        !isInt(w.repoId) ||
+        !isStr(w.watchId) ||
+        (w.ref !== null && !isStr(w.ref)) ||
+        !isStrs(w.paths)
+      )
+        return null;
+      return {
+        seq,
+        at,
+        type: "inbox/watch-put",
+        watch: {
+          repoId: w.repoId,
+          watchId: w.watchId,
+          ref: w.ref,
+          paths: w.paths,
+        },
+      };
+    }
+    case "inbox/watch-delete": {
+      const w = v.watch;
+      if (!isObject(w) || !isInt(w.repoId) || !isStr(w.watchId)) return null;
+      return {
+        seq,
+        at,
+        type: "inbox/watch-delete",
+        watch: { repoId: w.repoId, watchId: w.watchId },
+      };
+    }
+    default:
+      return null;
+  }
 }
 
 /** Send what `cursor` hasn't acked to its destination: undefined when nothing is pending. */

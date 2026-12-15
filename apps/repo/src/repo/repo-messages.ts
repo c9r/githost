@@ -14,6 +14,7 @@ import * as PullsActor from "../pulls/pulls-actor.ts";
 import * as RefsActor from "../refs/refs-actor.ts";
 import * as ReplicationActor from "../replication/replication-actor.ts";
 import * as StoredActor from "../stored/stored-actor.ts";
+import * as WatchesActor from "../watches/watches-actor.ts";
 import * as RepoActor from "./repo-actor.ts";
 import type * as Repo from "./repo.ts";
 import type * as RepoSql from "./repo-sql.ts";
@@ -30,7 +31,8 @@ type RepoDomainMessage =
   | MergeActor.Message
   | MergeQueueActor.Message
   | DecisionsActor.Message
-  | ProtectionActor.Message;
+  | ProtectionActor.Message
+  | WatchesActor.Message;
 
 async function receiveRepoDomainMessage(
   access: Queue.ReceiveAccess<Repo.Context>,
@@ -70,6 +72,8 @@ async function receiveRepoDomainMessage(
         access,
         message as ProtectionActor.Message,
       );
+    case "watches":
+      return WatchesActor.receive(access, message as WatchesActor.Message);
     default:
       throw new Error("Unknown actor-queue prefix: " + message.type);
   }
@@ -87,6 +91,7 @@ const repoDomainPolicies: Queue.Policies<RepoDomainMessage> = {
   ...DecisionsActor.policies,
   ...PacksActor.policies,
   ...ProtectionActor.policies,
+  ...WatchesActor.policies,
 };
 
 const contract = (message: string): never => {

@@ -22,7 +22,10 @@ import type {
 } from "@githost/repo/tenant";
 import type { ReposAnswer } from "@githost/repo/reads";
 import type * as Inbox from "@githost/repo/inbox";
-import { INBOX_FIXTURES } from "../../../apps/repo/test/fixtures/inbox.ts";
+import {
+  INBOX_FIXTURES,
+  OWNER_WATCH,
+} from "../../../apps/repo/test/fixtures/inbox.ts";
 import { COLLAB_FIXTURES } from "../../../apps/repo/test/fixtures/collab.ts";
 import { REPOS as INBOX_REPOS } from "../../../apps/repo/test/fixtures/fixture.ts";
 import { repo as repoFixture } from "../../../apps/repo/test/fixtures/repo-values.ts";
@@ -507,7 +510,7 @@ const inboxMutes: readonly Inbox.Mute[] = [
   },
   { ...REPO_MUTE, key: String(GONE), repoId: GONE, label: "hubber/gone" },
 ];
-export const WATCH = INBOX_FIXTURES.theOwnerWatchesAPath.answer;
+export const WATCH = OWNER_WATCH;
 const inboxWatches: readonly Inbox.Watch[] = [
   WATCH,
   { ...WATCH, watchId: "w-2", repoId: GONE },

@@ -19,6 +19,7 @@ import { CI_FIXTURES } from "./fixtures/ci.ts";
 import { PROTECTION_FIXTURES } from "./fixtures/protection.ts";
 import { COLLAB_FIXTURES } from "./fixtures/collab.ts";
 import { COMMITS_FIXTURES } from "./fixtures/commits.ts";
+import { WATCHES_FIXTURES } from "./fixtures/watches.ts";
 import { ACCOUNTS, REPOS, type Caller } from "./fixtures/fixture.ts";
 import { TEST_KEYS } from "./keys.ts";
 import { testSeal } from "./seal.ts";
@@ -89,9 +90,10 @@ function fakes(
       inbox: {
         deliver: async (a, b) => {
           for (const e of b.events)
-            told.push(
-              `${String(a)} ${e.delivery.look ? "look" : (e.delivery.reason ?? "look")}`,
-            );
+            if (e.type === "inbox/delivery")
+              told.push(
+                `${String(a)} ${e.delivery.look ? "look" : (e.delivery.reason ?? "look")}`,
+              );
           return { acked: b.events.at(-1)?.seq ?? 0, refused: [] };
         },
       },
@@ -664,6 +666,7 @@ describe("the collab fixtures, replayed against the Domain", () => {
     ...Object.values(CI_FIXTURES),
     ...Object.values(PROTECTION_FIXTURES),
     ...Object.values(COMMITS_FIXTURES),
+    ...Object.values(WATCHES_FIXTURES),
   ]) {
     it(f.name, async () => {
       const stub = await world();

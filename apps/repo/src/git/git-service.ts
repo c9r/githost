@@ -39,7 +39,9 @@ import {
   type ReceiveStarted,
   type Report,
 } from "./git.ts";
-import type { ReceiveAnswer } from "@githost/engine/contract";
+import type { ReceiveAnswer, TipPaths } from "@githost/engine/contract";
+import { CHANGED_MAX } from "../watches/watches.ts";
+import type * as Refs from "../refs/refs.ts";
 import { storageKey } from "./git-fetch.ts";
 import {
   parseFetchHead,
@@ -250,6 +252,27 @@ function outcomeOf(a: ReceiveAnswer): ReceiveOutcome {
     protect: a.protected ?? [],
     outside: a.paths_outside ?? [],
     forgotten: a.forgotten,
+    changed: (a.paths ?? []).map((t) => ({
+      ref: t.ref,
+      changed: changedOf(t),
+    })),
+  };
+}
+
+/**
+ * One branch's changed paths as a ref update carries them: what it changes and what it set back
+ * (both differ from the old tip), with their blob ids in that order, at most CHANGED_MAX; past it,
+ * or past the engine's own cap, `truncated` (changed somewhere not listed). Null: unknown.
+ */
+function changedOf(t: TipPaths): Refs.Changed | null {
+  if (t.paths === null) return null;
+  const all = [...t.paths, ...(t.reverted ?? [])];
+  const oids =
+    t.oids !== undefined && t.oids.length === all.length ? t.oids : null;
+  return {
+    paths: all.slice(0, CHANGED_MAX),
+    oids: oids === null ? null : oids.slice(0, CHANGED_MAX),
+    truncated: t.truncated === true || all.length > CHANGED_MAX,
   };
 }
 

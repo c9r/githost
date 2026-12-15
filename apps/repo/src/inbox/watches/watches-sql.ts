@@ -1,7 +1,9 @@
 // The watches aspect's table: the principal's copy of its watches, so its list is one local read
-// and a watch's ring can name its globs. Only this module writes it; slots calls `rang`.
+// and a watch's ring can name its globs. The repository's stream writes it (inbox/watch-put and
+// inbox/watch-delete, stream-ops.ts); slots calls `rang`. A watch is named by its repository and id.
 import type { SqlStorage } from "@cloudflare/workers-types";
 import migration0001 from "../../../migrations/watches/0001-watches.sql";
+import migration0002 from "../../../migrations/watches/0002-by-repo.sql";
 import type { Migration } from "@githost/lib/migrate";
 import { isStrs } from "../../tenant/tenant-parse.ts";
 import { parseText } from "../inbox-json.ts";
@@ -9,6 +11,7 @@ import type * as Inbox from "../inbox.ts";
 
 const watchesMigrations: readonly Migration[] = [
   { aspect: "watches", version: 1, name: "watches", sql: migration0001 },
+  { aspect: "watches", version: 2, name: "by-repo", sql: migration0002 },
 ];
 
 type WatchRow = {
@@ -40,12 +43,13 @@ function watchOf(r: WatchRow): Inbox.Watch {
 
 function selectWatch(
   sql: SqlStorage,
-  watchId: string,
+  ref: Inbox.WatchCopyRef,
 ): Inbox.Watch | undefined {
   const r = sql
     .exec<WatchRow>(
-      "SELECT " + COLUMNS + " FROM watches WHERE watch_id = ?",
-      watchId,
+      "SELECT " + COLUMNS + " FROM watches WHERE repo_id = ? AND watch_id = ?",
+      ref.repoId,
+      ref.watchId,
     )
     .toArray()[0];
   return r === undefined ? undefined : watchOf(r);
@@ -54,19 +58,18 @@ function selectWatch(
 /** Create or change a watch; it keeps when it was made and when it last rang. */
 function putWatch(
   sql: SqlStorage,
-  watchId: string,
-  w: Inbox.WatchPut,
+  w: Inbox.WatchCopy,
   now: number,
 ): Inbox.Watch {
   return watchOf(
     sql
       .exec<WatchRow>(
-        "INSERT INTO watches (watch_id, repo_id, ref, paths, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?) " +
-          "ON CONFLICT (watch_id) DO UPDATE SET repo_id = excluded.repo_id, ref = excluded.ref, " +
+        "INSERT INTO watches (repo_id, watch_id, ref, paths, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?) " +
+          "ON CONFLICT (repo_id, watch_id) DO UPDATE SET ref = excluded.ref, " +
           "paths = excluded.paths, updated_at = excluded.updated_at RETURNING " +
           COLUMNS,
-        watchId,
         w.repoId,
+        w.watchId,
         w.ref,
         JSON.stringify(w.paths),
         now,
@@ -77,42 +80,56 @@ function putWatch(
 }
 
 /** Remove a watch; its thread stays, as a notification already sent. */
-function deleteWatch(sql: SqlStorage, watchId: string): void {
+function deleteWatch(sql: SqlStorage, ref: Inbox.WatchCopyRef): void {
   sql
-    .exec("DELETE FROM watches WHERE watch_id = ? RETURNING watch_id", watchId)
+    .exec(
+      "DELETE FROM watches WHERE repo_id = ? AND watch_id = ? RETURNING watch_id",
+      ref.repoId,
+      ref.watchId,
+    )
     .toArray();
 }
 
-/** A page by id, after `after`. */
+/** A page by (repository, id), after the cursor `<repoId>:<watchId>` ("" from the start). */
 function listWatches(
   sql: SqlStorage,
   after: string,
   limit: number,
 ): Inbox.Watch[] {
+  const colon = after.indexOf(":");
+  const repoId = colon < 0 ? -1 : Number(after.slice(0, colon));
+  const watchId = colon < 0 ? "" : after.slice(colon + 1);
   return sql
     .exec<WatchRow>(
       "SELECT " +
         COLUMNS +
-        " FROM watches WHERE watch_id > ? ORDER BY watch_id LIMIT ?",
-      after,
+        " FROM watches WHERE (repo_id, watch_id) > (?, ?) ORDER BY repo_id, watch_id LIMIT ?",
+      Number.isSafeInteger(repoId) ? repoId : -1,
+      watchId,
       limit,
     )
     .toArray()
     .map(watchOf);
 }
 
+/** The cursor that follows `w` in listWatches. */
+const cursorAfter = (w: Inbox.WatchCopyRef): string =>
+  String(w.repoId) + ":" + w.watchId;
+
 /** The watch rang at `at`. */
-function rangWatch(sql: SqlStorage, watchId: string, at: number): void {
+function rangWatch(sql: SqlStorage, ref: Inbox.WatchCopyRef, at: number): void {
   sql
     .exec(
-      "UPDATE watches SET last_rang_at = ? WHERE watch_id = ? RETURNING watch_id",
+      "UPDATE watches SET last_rang_at = ? WHERE repo_id = ? AND watch_id = ? RETURNING watch_id",
       at,
-      watchId,
+      ref.repoId,
+      ref.watchId,
     )
     .toArray();
 }
 
 export {
+  cursorAfter,
   deleteWatch as delete,
   listWatches as list,
   putWatch as put,
