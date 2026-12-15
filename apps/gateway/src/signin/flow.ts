@@ -505,7 +505,11 @@ async function callback(
   }
   if (claim && !r.claimable)
     return redirect(errorPage("claim", "claimed"), [done]);
-  if (!r.admit.ok) return redirect(refusedUrl(r.admit.reason, ext), [done]);
+  if (!r.admit.ok)
+    return redirect(refusedUrl(r.admit.reason, ext), [
+      done,
+      ...staleSession(req, origin),
+    ]);
   // A new person: choose a username, then join (POST /signin/join).
   // Only what joining needs, bounded so the cookie stays well under browsers' 4 KB.
   const pending: Pending = {
@@ -579,7 +583,10 @@ async function join(
       return redirect(errorPage("claim", "claimed"), [done]);
     if (r.error === "linked")
       return redirect(errorPage("signin", "linked"), [done]);
-    return redirect(refusedUrl(r.error, pending.ext), [done]);
+    return redirect(refusedUrl(r.error, pending.ext), [
+      done,
+      ...staleSession(req, origin),
+    ]);
   }
   const mine = accountStub(env, { id: r.id, login });
   await mine.create({
@@ -662,6 +669,15 @@ function usernameUrl(
   return `/signin/username?${q.toString()}`;
 }
 
+/**
+ * A refusal reached here only after signedInAs found no one, so a session cookie the browser still
+ * sends is stale: cleared, so the refusal page (which sends anyone with a session home, with no
+ * call to ask) shows.
+ */
+const staleSession = (req: Request, origin: string): string[] =>
+  (cookie(req, HOST_SESSION_COOKIE) ?? cookie(req, SESSION_COOKIE)) !== null
+    ? [clearCookie(SESSION_COOKIE, origin, "/")]
+    : [];
 const sessionCookie = (session: string, origin: string) =>
   setCookie(SESSION_COOKIE, session, origin, SESSION_MS / 1000, "/");
 
