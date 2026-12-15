@@ -4,6 +4,7 @@
 import { HttpError } from "@githost/lib/http-error";
 import * as ReachSql from "../reach/reach-sql.ts";
 import * as TenantSql from "../tenant-sql.ts";
+import * as ViewsOps from "../views/views-ops.ts";
 import type * as Tenant from "../tenant.ts";
 import * as DirectorySql from "./directory-sql.ts";
 import type * as Directory from "./directory.ts";
@@ -300,6 +301,7 @@ function search(
 /** `DELETE /directory/repos/:repoId` (Repo's delete saga): the repository and its grants go. */
 function unlist(context: Tenant.Context, repoId: number): void {
   context.storage.transactionSync(() => {
+    ViewsOps.repoGone(context, repoId, Date.now());
     if (DirectorySql.removeRepo(context.sql, repoId) !== undefined)
       context.entity = {
         ...context.entity,
