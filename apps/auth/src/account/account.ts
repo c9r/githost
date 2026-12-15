@@ -61,6 +61,10 @@ interface AccountPublicView {
   readonly bio: string;
   readonly createdAt: number;
   readonly retiredAt: number | null;
+  /** An agent's owner (a person or an organization); null for everyone else. */
+  readonly ownerId: number | null;
+  /** When the account was revoked (an agent stopped by its owner); null while it isn't. */
+  readonly revokedAt: number | null;
 }
 
 /**

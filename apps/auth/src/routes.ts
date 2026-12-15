@@ -143,8 +143,18 @@ const ACCOUNT_ROUTES: readonly AuthRoute[] = [
     method: "DELETE",
     path: "/tokens/:tokenId",
     accepts: [principal],
-    subrequests: 0,
-    summary: "Revoke a token.",
+    subrequests: 1,
+    summary:
+      "Revoke a token. An agent's: its grant version goes up and reaches its home Tenant (1) before this answers.",
+  },
+  {
+    aspect: "credential",
+    method: "POST",
+    path: "/tokens/:tokenId/rotate",
+    accepts: [principal],
+    subrequests: 1,
+    summary:
+      "Rotate a token: a new one in its place, shown once, and the old one and every session it opened end. An agent's: its grant version reaches its home Tenant (1) first.",
   },
   {
     aspect: "ratelimit",
@@ -220,18 +230,27 @@ const ACCOUNT_ROUTES: readonly AuthRoute[] = [
     method: "POST",
     path: "/revoke",
     accepts: [principal, service(["auth"], "cascade")],
+    subrequests: 1,
+    summary:
+      "Revoke this account and the agents it made: an agent's grant version reaches its home Tenant (1) before this answers; the `tree/revoke` saga carries the cascade, one child per run.",
+  },
+  {
+    aspect: "tree",
+    method: "POST",
+    path: "/restore",
+    accepts: [principal],
     subrequests: 0,
     summary:
-      "Revoke this account and the agents it made: the `tree/revoke` saga carries the cascade, one child per run.",
+      "Restore a revoked agent, that agent only, with a new token shown once: its person owner, its creator's chain or an administrator.",
   },
   {
     aspect: "tree",
     method: "POST",
     path: "/retire",
     accepts: [principal],
-    subrequests: 1,
+    subrequests: 2,
     summary:
-      "Retire an agent: its creator, a chain member, its person owner or an administrator; an org owner (whichMembers). The `tree/retire` saga hands its repositories back.",
+      "Retire an agent: its creator, a chain member, its person owner or an administrator; an org owner (whichMembers). The `tree/retire` saga hands its repositories back. Its grant version reaches its home Tenant (1) first.",
   },
   {
     aspect: "tree",
@@ -256,6 +275,24 @@ const ACCOUNT_ROUTES: readonly AuthRoute[] = [
     accepts: [service(["auth"], "tree")],
     subrequests: 0,
     summary: "A creator drops a child (a saga's step).",
+  },
+  {
+    aspect: "agents",
+    method: "GET",
+    path: "/grant",
+    accepts: [principal, service(FRONTS, "agents")],
+    subrequests: 0,
+    summary:
+      "The agent's grant and its version: the agent itself, its chain, its person owner or an administrator.",
+  },
+  {
+    aspect: "agents",
+    method: "PUT",
+    path: "/grant",
+    accepts: [principal],
+    subrequests: 2,
+    summary:
+      "Narrow the agent's grant: its creator, a chain member, its person owner or an administrator; an org owner (whichMembers, 1). The new version reaches its home Tenant (1) before this answers.",
   },
   {
     aspect: "agents",
@@ -348,8 +385,9 @@ const ACCOUNT_ROUTES: readonly AuthRoute[] = [
     method: "DELETE",
     path: "/session",
     accepts: [principal],
-    subrequests: 1,
-    summary: "Stop it: RunnerQueue's stop job.",
+    subrequests: 2,
+    summary:
+      "Stop it: RunnerQueue's stop job. Its grant version reaches its home Tenant (1) first, so the stop bites on the agent's next request.",
   },
   {
     aspect: "session",
@@ -366,6 +404,15 @@ const ACCOUNT_ROUTES: readonly AuthRoute[] = [
     accepts: [principal],
     subrequests: 1,
     summary: "Set or clear its guide: RunnerQueue's wake.",
+  },
+  {
+    aspect: "session",
+    method: "POST",
+    path: "/session/wake",
+    accepts: [principal],
+    subrequests: 1,
+    summary:
+      "Wake the agent's asleep session now (mayRun): RunnerQueue's wake. Renew is POST /session with `fresh`.",
   },
   {
     aspect: "session",
@@ -555,6 +602,32 @@ const ACCOUNT_ROUTES: readonly AuthRoute[] = [
     summary:
       "The account's notice: a plan limit near or reached, a failed payment.",
   },
+  {
+    aspect: "notice",
+    method: "GET",
+    path: "/notices",
+    accepts: [principal],
+    subrequests: 0,
+    summary:
+      "The account's notices, newest first, a page at a time (?before=&limit=).",
+  },
+];
+
+/**
+ * The routes that narrow an agent: each bumps its grant version and delivers it to the agent's home
+ * Tenant (`account/grant`, acked) before it answers, which its bound counts (system-design.md, the
+ * claims section). A test per route holds the bump.
+ */
+const NARROWING: readonly {
+  readonly method: AuthMethod;
+  readonly path: string;
+}[] = [
+  { method: "PUT", path: "/grant" },
+  { method: "DELETE", path: "/tokens/:tokenId" },
+  { method: "POST", path: "/tokens/:tokenId/rotate" },
+  { method: "DELETE", path: "/session" },
+  { method: "POST", path: "/revoke" },
+  { method: "POST", path: "/retire" },
 ];
 
 /** auth's queue consumers: each message's subrequests at most, and the batch it takes. */
@@ -842,6 +915,7 @@ export type {
 export {
   ACCOUNT_ROUTES,
   CONSUMERS,
+  NARROWING,
   PUBLIC_PATTERNS,
   PUBLIC_ROUTES,
   FRONTS,
