@@ -61,6 +61,7 @@ import {
   decision,
   recordReportedDecision,
 } from "./decision-tools.ts";
+import { showDecision, viewDecide } from "./view-tools.ts";
 import { unwatch, watch } from "./watch-tools.ts";
 
 /** The agents' tools that are ported, in the gateway's AGENT_TOOLS order. */
@@ -126,8 +127,8 @@ const SUPERVISOR_TOOLS: readonly Tool[] = [
 /** What a person's own connection sees, in the gateway's CONNECTOR_TOOLS order. */
 const CONNECTOR_TOOLS: readonly Tool[] = [repos, programStatus, project, board];
 
-/** The views' tools: none until repo's record reads land. */
-const VIEW_TOOLS: readonly Tool[] = [];
+/** The views' tools: listed only to a person's connection whose client draws views. */
+const VIEW_TOOLS: readonly Tool[] = [showDecision, viewDecide];
 
 /** Every registered tool, once each: what the table's own test walks. */
 const ALL_TOOLS: readonly Tool[] = [

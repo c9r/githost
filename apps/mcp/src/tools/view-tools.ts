@@ -1,0 +1,296 @@
+// The decision view's tools (the gateway's show_decision and view_decide; program
+// tests/parity/authority.ts A-718, A-719): show_decision is `decision`'s answer drawn as a view,
+// and view_decide is the view's button. Listed only to a person's connection whose client draws
+// views (tools.ts toolsFor).
+//
+// A view acts only through a binding: what it was drawn from (the repository, the file, its blob
+// and the options shown), kept as a row in the connection's own MCP session for 15 minutes
+// (program design/mcp.md, "SessionDomain"), where the gateway sealed it under AUTH_SECRET. The view
+// is given the row's id. A session is its principal's alone, so another connection's binding isn't
+// found (the gateway's not_yours), and an expired one isn't either. A binding is made only for
+// someone the decision asks who can write (`decision`'s viewer.can_decide), and the tap commits
+// against the blob that was shown: a file changed since is refused (stale), never overwritten.
+import { withDecided } from "@githost/lib/front-matter";
+import * as CommitsClient from "@githost/repo/commits-client";
+import * as SessionClient from "../session/session-client.ts";
+import type * as Session from "../session/session.ts";
+import { DECISION_VIEW } from "../ui/ui.ts";
+import { CODE_PURPOSE, readText } from "./code-tools.ts";
+import {
+  COLLAB_PURPOSE,
+  S,
+  collab,
+  isResult,
+  repoName,
+  resolve,
+} from "./collab-kit.ts";
+import { decision } from "./decision-tools.ts";
+import {
+  READ,
+  badArguments,
+  object,
+  str,
+  toolResult,
+  type Tool,
+  type ToolContext,
+  type ToolResult,
+} from "./tool.ts";
+
+/** S(mcp, session): mcp's own call to the connection's session, where the bindings are. */
+const SESSION_PURPOSE = "session";
+/** How long a view may act on what it drew. */
+const BINDING_MS = 15 * 60_000;
+
+/** What a decision view was drawn from: the repository, the file, its blob, the options shown. */
+interface DecideBinding {
+  readonly repo: string;
+  readonly path: string;
+  readonly oid: string;
+  readonly options: readonly string[];
+}
+
+const isRecord = (v: unknown): v is Readonly<Record<string, unknown>> =>
+  typeof v === "object" && v !== null && !Array.isArray(v);
+const isStrings = (v: unknown): v is string[] =>
+  Array.isArray(v) && v.every((x) => typeof x === "string");
+
+/** A binding's payload read back; undefined when it isn't one. */
+function decideBindingOf(payload: string): DecideBinding | undefined {
+  let v: unknown;
+  try {
+    v = JSON.parse(payload);
+  } catch {
+    return undefined;
+  }
+  if (
+    !isRecord(v) ||
+    typeof v.repo !== "string" ||
+    typeof v.path !== "string" ||
+    typeof v.oid !== "string" ||
+    !isStrings(v.options)
+  )
+    return undefined;
+  return { repo: v.repo, path: v.path, oid: v.oid, options: v.options };
+}
+
+const sessionAccess = (
+  ctx: ToolContext,
+  token: string,
+): Session.DomainAccess => ({
+  SessionDomain: ctx.bindings.SessionDomain,
+  token,
+});
+
+/** A new binding in this connection's session; "" when the request names no session. */
+async function bind(ctx: ToolContext, b: DecideBinding): Promise<string> {
+  const session = ctx.session;
+  if (session === undefined) return "";
+  const bindingId = crypto.randomUUID();
+  await ctx.call(
+    "mcp",
+    (token) =>
+      SessionClient.putBinding(
+        sessionAccess(ctx, token),
+        { sessionId: session.id, bindingId },
+        {
+          use: "view-decide",
+          payload: JSON.stringify(b),
+          expiresAt: Date.now() + BINDING_MS,
+        },
+      ),
+    SESSION_PURPOSE,
+  );
+  return bindingId;
+}
+
+/** The binding `id` names in this connection's session, if it's a live view-decide one. */
+async function boundTo(
+  ctx: ToolContext,
+  id: string,
+): Promise<DecideBinding | undefined> {
+  const session = ctx.session;
+  if (session === undefined || !/^[A-Za-z0-9_-]{1,64}$/.test(id))
+    return undefined;
+  try {
+    const got = await ctx.call(
+      "mcp",
+      (token) =>
+        SessionClient.binding(sessionAccess(ctx, token), {
+          sessionId: session.id,
+          bindingId: id,
+        }),
+      SESSION_PURPOSE,
+    );
+    return got.use === "view-decide" && got.expiresAt > Date.now()
+      ? decideBindingOf(got.payload)
+      : undefined;
+  } catch {
+    // Not found, expired, or another connection's session: no binding of this view's.
+    return undefined;
+  }
+}
+
+/** A view tool's refusal, with the code the view and the model read (`reason`). */
+const refusal = (tool: string, reason: string, msg: string): ToolResult =>
+  toolResult(true, { error: msg, reason }, tool + ": " + msg);
+
+const showDecision: Tool = {
+  name: "show_decision",
+  title: "Show a decision",
+  description:
+    "Shows the decision file `item` as a view with its question and options, where you can decide it with one tap. The answer also carries the decision's data and its page.",
+  inputSchema: object(
+    {
+      repo: S.repo,
+      item: {
+        type: "string",
+        description:
+          "The decision file's path, a .md file in a project's decisions/ folder.",
+      },
+    },
+    ["repo", "item"],
+  ),
+  annotations: { title: "Show a decision", ...READ },
+  purpose: COLLAB_PURPOSE,
+  otherPurposes: [SESSION_PURPOSE],
+  // `decision`'s three, and the binding.
+  bound: 4,
+  write: false,
+  view: "show",
+  resource: DECISION_VIEW,
+  async handler(a, ctx) {
+    const shown = await decision.handler(
+      { repo: a["repo"], path: a["item"] },
+      ctx,
+    );
+    if (shown.isError === true) return shown;
+    const d = shown.structuredContent;
+    const viewer = d["viewer"];
+    const path = d["path"];
+    const oid = d["oid"];
+    const options = d["options"];
+    const repo = str(a, "repo") ?? "";
+    // A binding only for someone who may decide it: the view shows the options as buttons then.
+    const binding =
+      isRecord(viewer) &&
+      viewer["can_decide"] === true &&
+      typeof path === "string" &&
+      typeof oid === "string" &&
+      isStrings(options)
+        ? await bind(ctx, { repo, path, oid, options })
+        : "";
+    return toolResult(false, { ...d, repo, binding });
+  },
+};
+
+/**
+ * The trailers that say how a person's act came (program notebooks/mcp.md, "Attribution"):
+ * `Via: view`, and the client's name as it said at initialize, its control characters made spaces
+ * (a newline would start a trailer of its own) and cut to 100.
+ */
+function viaTrailers(client: string): string {
+  let line = "";
+  for (const ch of client) {
+    const c = ch.charCodeAt(0);
+    line += c < 0x20 || c === 0x7f ? " " : ch;
+  }
+  const name = line.trim().slice(0, 100);
+  return name === "" ? "Via: view" : "Via: view\nVia-Client: " + name;
+}
+
+const viewDecide: Tool = {
+  name: "view_decide",
+  title: "Decide (from the view)",
+  description:
+    "The decision view's button: commits `decided: <option>` to the decision the view showed, as you, labeled as made in the view. Only for the view that drew it; refused if the decision changed since. Answers with a new binding for the file as it now is, so the view can change the answer.",
+  inputSchema: object(
+    {
+      binding: { type: "string", description: "The view's binding." },
+      option: { type: "string", description: "The option tapped." },
+    },
+    ["binding", "option"],
+  ),
+  annotations: {
+    title: "Decide (from the view)",
+    readOnlyHint: false,
+    destructiveHint: false,
+    idempotentHint: false,
+    openWorldHint: false,
+  },
+  purpose: COLLAB_PURPOSE,
+  otherPurposes: [CODE_PURPOSE, SESSION_PURPOSE],
+  // The binding, the directory batch, the file's text, the commit, the new binding.
+  bound: 5,
+  write: true,
+  view: "app",
+  resource: DECISION_VIEW,
+  async handler(a, ctx) {
+    const b = await boundTo(ctx, str(a, "binding") ?? "");
+    if (b === undefined)
+      return refusal(
+        "view_decide",
+        "not_yours",
+        "that view wasn't drawn for this connection in the last 15 minutes: show the decision again",
+      );
+    const option = str(a, "option") ?? "";
+    if (!b.options.includes(option))
+      return badArguments(
+        "option must be one of those shown: " + b.options.join(", "),
+      );
+    const r = repoName({ repo: b.repo });
+    if (typeof r === "string") return badArguments(r);
+    const names = await resolve(ctx, r.owner, r.name, []);
+    if (isResult(names)) return names;
+    const read = await readText(ctx, names.repo, b.path, "view_decide");
+    if (!("oid" in read)) return read;
+    // What was shown is what's decided: a file changed since it was drawn isn't decided from it.
+    if (read.oid !== b.oid)
+      return refusal(
+        "view_decide",
+        "stale",
+        "the decision changed since it was shown: show it again",
+      );
+    const decided = withDecided(read.text, option);
+    if ("refused" in decided)
+      return refusal(
+        "view_decide",
+        "stale",
+        decided.refused === "not an option"
+          ? option + " isn't one of " + b.path + "'s options: show it again"
+          : b.path + " is no longer a decision file",
+      );
+    const repoId = names.repo.id;
+    const done = await ctx.call("repo", (token) =>
+      CommitsClient.commitFiles(collab(ctx, token), repoId, {
+        message:
+          "Decided: " +
+          option +
+          "\n\n" +
+          viaTrailers(ctx.session?.clientName ?? ""),
+        edits: [{ path: b.path, content: decided.text, base: read.oid }],
+      }),
+    );
+    const now = done.blobs[b.path];
+    const page =
+      ctx.links +
+      "/" +
+      names.repo.owner +
+      "/" +
+      names.repo.name +
+      "/decisions/" +
+      b.path.split("/").map(encodeURIComponent).join("/");
+    return toolResult(
+      false,
+      {
+        decided: option,
+        commit: done.commit,
+        page,
+        // The file as it now is, so the view can change the answer.
+        binding: now === undefined ? "" : await bind(ctx, { ...b, oid: now }),
+      },
+      "decided: " + page,
+    );
+  },
+};
+
+export { showDecision, viewDecide };
