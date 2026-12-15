@@ -1,0 +1,159 @@
+---
+/**
+ * The reach line: under a comment box, above its buttons, one row per agent the draft mentions,
+ * saying what the agent is doing and, when the viewer's role allows, offering to reach it now
+ * (interrupt a working agent, wake an asleep one) or just send it (DESIGN.md, program repo
+ * projects/design/review/reach-agent/). The comment is the act; reaching is a property of it.
+ *
+ * Nothing shows until the draft mentions an agent in prose. Without JavaScript nothing shows and the
+ * server applies the role's default, which is what an untouched control sends anyway.
+ *
+ * PROTOTYPE: every agent's row is rendered from the stubbed reads, hidden, and the script shows the
+ * mentioned ones. The real form reads `GET …/users/<agent>/reach` once per completed mention.
+ *
+ * @example <Reach reads={reads} viewer="ines" here={{ repo, path }} form="check" />
+ */
+import IdentityMark from "../IdentityMark.astro";
+import Icon from "../Icon.astro";
+import { agentPath, issuePath } from "../../lib/format";
+import { issueFilePath } from "../../lib/record";
+import { checkLabel, choiceLabels, goalIsHere, nowWords, sendWords, stateWords, type ReachForm, type ReachGoal, type ReachRead } from "../../lib/reach";
+interface Props {
+  reads: ReachRead[] | null;
+  viewer: string;
+  /** The page's own issue or issue file, so a goal that is it reads "this issue". */
+  here: { repo: string; number?: number; path?: string } | null;
+  form?: ReachForm;
+}
+const { reads, viewer, here, form = "check" } = Astro.props;
+const goalHref = (g: ReachGoal) => (g.number !== undefined ? issuePath(g.repo, g.number) : issueFilePath(g.repo, g.path ?? ""));
+const MAX = 5;
+---
+{reads !== null && (
+  <div class:list={["reach", `reach-${form}`]} data-reach data-max={MAX}>
+    {reads.map((r) => {
+      const w = stateWords(r, r.goal !== null && goalIsHere(r.goal, here));
+      const [sendL, nowL] = choiceLabels(r);
+      const choose = r.may_now;
+      const id = `reach-${r.login}`;
+      const head = (
+        <p class="reach-state" id={`${id}-s`}>
+          <IdentityMark name={r.login} kind="agent" size={20} />
+          <span><a class="reach-who" href={agentPath(r.login)}>{r.login}</a>{w.lead}{w.goal === "link" && r.goal !== null && <><a href={goalHref(r.goal)}>{r.goal.title}</a>{w.tail}</>}
+          {!choose && (r.state === "working" || r.state === "asleep") && <> {sendWords(r)}</>}
+          {r.manage && r.state === "stopped" && <> <a class="reach-go" href={agentPath(r.login)}>Start it…</a></>}
+          {r.manage && r.state === "exhausted" && <> <a class="reach-go" href={`${agentPath(r.login)}#budget`}>Fund it…</a></>}</span>
+        </p>
+      );
+      return choose ? (
+        <fieldset class="reach-row" data-login={r.login} data-state={r.state} data-default={r.default} aria-describedby={`${id}-s`} hidden>
+          <legend class="sr-only">How {r.login} hears this</legend>
+          {head}
+          {form === "check" ? (
+            <div class="reach-choice">
+              <input type="hidden" name={`reach[${r.login}]`} value="send" />
+              <label class="choice reach-check"><input type="checkbox" name={`reach[${r.login}]`} value="now" checked={r.default === "now"} aria-describedby={`${id}-then`} /><span>{checkLabel(r)}</span></label>
+              <span class="reach-then" id={`${id}-then`}><span class="reach-if-now">{nowWords(r, viewer)}</span><span class="reach-if-send">{sendWords(r)}</span></span>
+            </div>
+          ) : (
+            <div class="reach-choice">
+              <span class="reach-opts">
+                <label class="choice reach-opt"><input type="radio" name={`reach[${r.login}]`} value="send" checked={r.default === "send"} /><span>{sendL}</span></label>
+                <label class="choice reach-opt"><input type="radio" name={`reach[${r.login}]`} value="now" checked={r.default === "now"} aria-describedby={`${id}-then`} /><span>{nowL}</span></label>
+              </span>
+              <span class="reach-then reach-if-now" id={`${id}-then`}>{nowWords(r, viewer)}</span>
+            </div>
+          )}
+        </fieldset>
+      ) : (
+        <div class="reach-row reach-told" data-login={r.login} data-state={r.state} hidden>{head}</div>
+      );
+    })}
+    <p class="reach-more" hidden><Icon name="info" size={16} /><span></span></p>
+    <p class="sr-only" aria-live="polite" data-reach-live></p>
+  </div>
+)}
+<script>
+  import { buttonWords, mentions, type Choice, type ReachState } from "../../lib/reach";
+  // Each reach line: show the rows of the agents the draft mentions (in the draft's order, five at
+  // most), keep each choice while its mention stays, and name the act on the submit button.
+  for (const box of document.querySelectorAll<HTMLElement>("[data-reach]")) {
+    const form = box.closest("form");
+    const text = form?.querySelector("textarea");
+    if (!form || !text) continue;
+    const max = Number(box.dataset.max ?? 5);
+    const rows = new Map([...box.querySelectorAll<HTMLElement>(".reach-row")].map((r) => [r.dataset.login!, r]));
+    const more = box.querySelector<HTMLElement>(".reach-more")!;
+    const live = box.querySelector<HTMLElement>("[data-reach-live]")!;
+    const buttons = [...form.querySelectorAll<HTMLButtonElement>("[data-reach-button]")];
+    for (const b of buttons) b.dataset.base ??= b.textContent?.trim() ?? "";
+    let shown: string[] = [];
+    const choiceOf = (row: HTMLElement): Choice => (row.querySelector<HTMLInputElement>("input[value=now]")?.checked ? "now" : "send");
+    const name = () => {
+      const chosen = shown.map((l) => rows.get(l)!).filter((r) => r.tagName === "FIELDSET" && !r.hidden).map((r) => ({ r: { login: r.dataset.login!, state: r.dataset.state as ReachState }, c: choiceOf(r) }));
+      for (const b of buttons) b.textContent = buttonWords(b.dataset.base!, chosen);
+    };
+    const update = () => {
+      const now = mentions(text.value).filter((l) => rows.has(l));
+      const visible = now.slice(0, max);
+      const fresh = visible.filter((l) => !shown.includes(l));
+      for (const [login, row] of rows) {
+        const on = visible.includes(login);
+        if (row.hidden === on) row.hidden = !on;
+        // A row that leaves forgets its choice: a mention made again starts from the default.
+        if (!on && row.tagName === "FIELDSET")
+          for (const i of row.querySelectorAll<HTMLInputElement>("input:not([type=hidden])")) i.checked = i.value === row.dataset.default;
+      }
+      // The draft's order, whatever the markup's.
+      for (const l of visible) box.insertBefore(rows.get(l)!, more);
+      const rest = now.length - visible.length;
+      more.hidden = rest <= 0;
+      if (rest > 0) more.querySelector("span")!.textContent = `…and ${rest} more agents, who read it at their next pause.`;
+      shown = visible;
+      name();
+      // Said politely as each row appears; focus stays in the comment box.
+      if (fresh.length > 0)
+        live.textContent = fresh.map((l) => {
+          const r = rows.get(l)!;
+          const s = r.querySelector(".reach-state")?.textContent?.replace(/\s+/g, " ").trim() ?? "";
+          if (r.tagName !== "FIELDSET") return s;
+          const label = r.querySelector<HTMLInputElement>("input[value=now]")?.checked ? r.querySelector("input[value=now] + span")?.textContent : r.querySelector("input[value=send] + span")?.textContent ?? "Sent for later";
+          return `${s} ${label ?? ""}.`;
+        }).join(" ");
+    };
+    text.addEventListener("input", update);
+    box.addEventListener("change", name);
+    update();
+  }
+</script>
+<style>
+  /* One quiet block between the box and its buttons; each agent a row: who and what it's doing, then
+     the choice and what it means. */
+  .reach { display: grid; gap: var(--space-2); }
+  .reach:not(:has(.reach-row:not([hidden]))) { display: none; }
+  .reach-row { margin: 0; padding: 0; border: 0; min-width: 0; display: grid; gap: var(--space-1); font-size: var(--text-sm); }
+  .reach-state { margin: 0; display: flex; gap: var(--space-2); align-items: baseline; }
+  .reach-state > :global(.mark) { flex: none; align-self: center; }
+  .reach-who { font-weight: var(--fw-semibold); color: var(--fg-default); }
+  .reach-told .reach-state > span { color: var(--fg-muted); }
+  .reach-told .reach-who { color: var(--fg-default); }
+  .reach-go { white-space: nowrap; }
+  /* The choice sits under the words, where the name's text starts (past the 20px mark and its gap). */
+  .reach-choice { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-1) var(--space-3); padding-inline-start: calc(20px + var(--space-2)); }
+  .reach-opts { display: inline-flex; flex-wrap: wrap; gap: var(--space-1) var(--space-4); }
+  .reach-then { color: var(--fg-muted); font-size: var(--text-meta); }
+  /* What "now" or "send" means follows the control's state, without script. */
+  .reach-if-now { display: none; }
+  .reach-row:has(input[value=now]:checked) .reach-if-now { display: inline; }
+  .reach-row:has(input[value=now]:checked) .reach-if-send { display: none; }
+  .reach-more { margin: 0; display: flex; gap: var(--space-2); align-items: baseline; font-size: var(--text-sm); color: var(--fg-muted); }
+  .reach-more > :global(svg) { flex: none; align-self: center; }
+  /* The segmented form (for comparison only): the radios as one joined control. */
+  .reach-seg .reach-opts { gap: 0; border: 1px solid var(--border-control); border-radius: var(--radius-control); overflow: hidden; }
+  .reach-seg .reach-opt { position: relative; min-height: var(--control-sm); padding: 0 var(--space-3); align-items: center; font-weight: var(--fw-medium); cursor: pointer; }
+  .reach-seg .reach-opt + .reach-opt { border-left: 1px solid var(--border-control); }
+  .reach-seg .reach-opt input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; margin: 0; cursor: pointer; }
+  .reach-seg .reach-opt:has(input:checked) { background: var(--bg-selected); }
+  .reach-seg .reach-opt:has(input:focus-visible) { outline: 2px solid var(--focus-ring, var(--fg-accent)); outline-offset: -2px; }
+  .reach-seg .reach-choice { align-items: center; }
+</style>

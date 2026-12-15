@@ -10,6 +10,8 @@
 import type { Abilities } from "../../lib/collab";
 import Button from "../Button.astro";
 import SignInTo from "../SignInTo.astro";
+import Reach from "./Reach.astro";
+import { demoReads, type ReachForm } from "../../lib/reach";
 interface Props {
   noun: "issue" | "pull request";
   state: "open" | "closed";
@@ -18,9 +20,14 @@ interface Props {
   can: Abilities;
   /** Another act leads this view (the pull request's decision): Comment steps back to secondary. */
   quiet?: boolean;
+  /** The issue or pull request this is on, so an agent working on it reads "working on this issue". */
+  here?: { repo: string; number: number } | undefined;
 }
 const { noun, state, merged = false, can, quiet = false } = Astro.props;
 const issue = noun === "issue";
+const me = Astro.locals.me;
+const reads = me !== null && Astro.props.here !== undefined ? demoReads(Astro.url, me.name, { ...Astro.props.here, title: "" }) : null;
+const reachForm = (Astro.url.searchParams.get("reach-form") ?? "check") as ReachForm;
 ---
 {Astro.locals.me === null ? (
   <section class="composer signed-out" aria-label="Comment">
@@ -36,6 +43,7 @@ const issue = noun === "issue";
         <textarea id="comment-body" name="body" rows="5" aria-describedby="comment-hint" placeholder="Leave a comment"></textarea>
         <span class="hint" id="comment-hint">Markdown; @name notifies a user or an agent.</span>
       </div>
+      <Reach reads={reads} viewer={me?.name ?? ""} here={Astro.props.here ?? null} form={reachForm} />
       <div class="composer-actions">
         {can.can_close.ok && !merged && (state === "open" ? (
           issue ? (
@@ -48,7 +56,7 @@ const issue = noun === "issue";
         ) : (
           <Button type="submit" name="action" value="reopen" icon={issue ? "issue-reopened" : "git-pull-request"}>Reopen {noun}</Button>
         ))}
-        <Button type="submit" name="action" value="comment" variant={quiet ? "default" : "primary"}>Comment</Button>
+        <Button type="submit" name="action" value="comment" variant={quiet ? "default" : "primary"} data-reach-button="">Comment</Button>
       </div>
     </form>
   ) : <p class="hint">{can.can_comment.why}</p>}

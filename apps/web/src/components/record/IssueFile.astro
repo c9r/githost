@@ -21,6 +21,8 @@ import StateLabel from "../StateLabel.astro";
 import Time from "../Time.astro";
 import Who from "../Who.astro";
 import Comment from "../collab/Comment.astro";
+import Reach from "../collab/Reach.astro";
+import { demoReads, type ReachForm } from "../../lib/reach";
 import EventNote from "../collab/EventNote.astro";
 import EventRow from "../collab/EventRow.astro";
 import type { Readme } from "../../lib/api";
@@ -103,6 +105,10 @@ const asEvent = (f: FileEvent, i: number): IssueEvent => ({
 // so a sort by time leaves a second's moves in the order they were made.
 const timeline = fileEntries(comments, conv.events.toReversed().map(asEvent));
 const historyHref = commitsPath(name, { ref: branch, path });
+// PROTOTYPE (reach-ui): the reach line's reads, stubbed from the query until runner's read lands.
+const me = Astro.locals.me;
+const reads = me !== null ? demoReads(Astro.url, me.name, { repo: name, path, title: subject.title }) : null;
+const reachForm = (Astro.url.searchParams.get("reach-form") ?? "check") as ReachForm;
 ---
   <article class="issue stack-lg">
     <div class="stack-sm">
@@ -195,11 +201,12 @@ const historyHref = commitsPath(name, { ref: branch, path });
           <form method="post" class="issue-reply stack-sm">
             <label for="reply" class="small">Comment</label>
             <textarea id="reply" name="markdown" rows="4"></textarea>
+            <Reach reads={reads} viewer={me?.name ?? ""} here={{ repo: name, path }} form={reachForm} />
             <div class="btn-row">
               {viewer.write && (subject.state === "closed"
                 ? <Button type="submit" name="action" value="reopen">Reopen with comment</Button>
                 : <Button type="submit" name="action" value="close">Close with comment</Button>)}
-              <Button type="submit" variant="primary">Comment</Button>
+              <Button type="submit" variant="primary" data-reach-button="">Comment</Button>
             </div>
             <p class="small muted">Saved as a commit by you, beside the issue.</p>
           </form>
