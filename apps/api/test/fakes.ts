@@ -630,6 +630,39 @@ const RECORD_SUMMARY = {
   issues: null,
 };
 
+/** The Repo's projects list: the root and one project below it, a page with more past it. */
+const RECORD_PROJECTS = {
+  projects: [
+    {
+      path: "",
+      name: "pin",
+      parent: null,
+      statusPath: "STATUS.md",
+      statusLine: null,
+      plan: null,
+      last: RECORD_COMMIT,
+      authors: [],
+      branch: null,
+      below: 1,
+    },
+    {
+      path: "web",
+      name: "web",
+      parent: "",
+      statusPath: "web/STATUS.md",
+      statusLine: "Shipping the header.",
+      plan: null,
+      last: null,
+      authors: [{ accountId: 101, name: "Mona" }],
+      branch: null,
+      below: 0,
+    },
+  ],
+  next: "web",
+  truncated: false,
+  pending: false,
+};
+
 /** A Repo object: `GET /` (anyone; the seal's as it came) and the acceptance log. */
 async function fakeRepo(
   s: Sent,
@@ -644,6 +677,11 @@ async function fakeRepo(
     (s.path === "/record" || s.path.startsWith("/record?"))
   )
     return { status: 200, body: RECORD_SUMMARY };
+  if (
+    s.method === "GET" &&
+    (s.path === "/record/projects" || s.path.startsWith("/record/projects?"))
+  )
+    return { status: 200, body: RECORD_PROJECTS };
   if (s.method === "POST" && s.path === "/pulls")
     return { status: 201, body: COLLAB_FIXTURES.anAgentOpensAPull.answer };
   const pulls = fakePulls(s);

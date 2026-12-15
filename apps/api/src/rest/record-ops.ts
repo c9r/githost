@@ -2,7 +2,7 @@
 // as @githost/rest/record shapes it, on the caller's seal. The Repo object decides who may read
 // it (contents:read) and whose for-you lines it shows (a repository admin's).
 //
-// Subrequests: the caller (CALLER_CALLS), then rest getRecord's own (BOUNDS.getRecord, 3).
+// Subrequests: the caller (CALLER_CALLS), then rest getRecord's or getProjects' own (3 each).
 import * as Record_ from "@githost/rest/record";
 import { READ_METER, depsOf, type RestCall } from "./rest-ops.ts";
 import { json } from "./rest-http.ts";
@@ -27,4 +27,22 @@ async function getRecord(
   );
 }
 
-export { getRecord };
+/** @route GET /api/repos/:owner/:repo/projects */
+async function getProjects(
+  call: RestCall,
+  owner: string,
+  name: string,
+): Promise<Response> {
+  const q = call.url.searchParams;
+  const trim = (v: string) => v.replace(/^\/+|\/+$/g, "");
+  const path = q.get("path");
+  return json(
+    await Record_.getProjects(await depsOf(call, READ_METER), owner, name, {
+      path: path === null ? null : trim(path),
+      under: trim(q.get("under") ?? ""),
+      after: q.get("after"),
+    }),
+  );
+}
+
+export { getProjects, getRecord };
