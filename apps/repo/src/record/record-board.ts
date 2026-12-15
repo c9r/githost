@@ -272,7 +272,15 @@ function readBoard(
           today: today(now),
         });
   const { outsideRows, rows, sums } = gathered;
-  const outside = outsideRows.slice(0, Record_.OUTSIDE_COLUMNS);
+  // States projects below list in schemas of their own: the board's too, not unlisted (old main's).
+  const below = RecordSchema.statesBelow(
+    sql,
+    project,
+    schema.state.key,
+    listed,
+  );
+  const shownOutside = outsideRows.slice(0, Record_.OUTSIDE_COLUMNS);
+  const outside = shownOutside.filter((o) => !below.includes(o.value));
   const zero = Object.fromEntries(sumKeys.map((k) => [k, 0]));
   const look = (v: string | null) => {
     const l = v === null ? undefined : schema.looks.get(v);
@@ -306,7 +314,7 @@ function readBoard(
         value: v,
         count: 0,
         cards: [],
-        unlisted: v !== null && !listed.includes(v),
+        unlisted: v !== null && !listed.includes(v) && !below.includes(v),
         ...look(v),
       };
       byValue.set(v, c);
@@ -362,9 +370,13 @@ function readBoard(
   const columns: Record_.Column[] = [];
   const none = byValue.get(null);
   if (none !== undefined) columns.push(none);
-  // Unlisted states in use, before the closed column, so what's still open reads before what's done.
-  const extra = outside.flatMap((o) => {
-    const c = byValue.get(o.value);
+  // States only projects below have, while they hold cards, in their schemas' order; then states no
+  // schema here lists, most used first. Before the closed column, so what's still open reads before
+  // what's done.
+  const extra = [
+    ...new Set([...below, ...shownOutside.map((o) => o.value)]),
+  ].flatMap((v) => {
+    const c = byValue.get(v);
     return c === undefined ? [] : [c];
   });
   const closedAt =

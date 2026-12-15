@@ -4,6 +4,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
+  assigneeNames,
   inOrder,
   lanesOf,
   place,
@@ -314,4 +315,28 @@ void test("reassigning swaps the lane's assignee for the new one and keeps the r
   assert.deepEqual(reassigned(["@ada"], "ADA", "bo"), ["bo"]);
   assert.deepEqual(reassigned([], null, "bo"), ["bo"]);
   assert.equal(reassigned(["ada", "bo"], "ada", "Bo"), undefined);
+});
+
+void test("an agent named bare and by its login is one account, called by its name", () => {
+  const names = assigneeNames(["builder-7", "ines/builder-7", "@Ines/Builder-7", "ada", "pat"]);
+  assert.equal(names.name("ines/builder-7"), "builder-7");
+  assert.equal(names.name("@builder-7"), "builder-7");
+  assert.equal(names.name("ada"), "ada");
+  assert.deepEqual(names.forms("builder-7"), ["builder-7", "ines/builder-7"]);
+  // Only by its login: still called by its name.
+  assert.equal(assigneeNames(["ines/scout"]).name("ines/scout"), "scout");
+  // Two owners' agents of one name stay apart, each by its login; the bare one stays bare.
+  const two = assigneeNames(["ines/bot", "rhea/bot", "bot"]);
+  assert.equal(two.name("ines/bot"), "ines/bot");
+  assert.equal(two.name("rhea/bot"), "rhea/bot");
+  assert.equal(two.name("bot"), "bot");
+});
+
+void test("reassigning from a lane takes the account as the file wrote it, and keeps the rest as written", () => {
+  const names = assigneeNames(["builder-7", "ines/builder-7", "ada"]);
+  assert.deepEqual(
+    reassigned(["ines/builder-7", "ada"], "builder-7", "scout", names),
+    ["ada", "scout"],
+  );
+  assert.equal(reassigned(["ines/builder-7"], null, "builder-7", names), undefined);
 });

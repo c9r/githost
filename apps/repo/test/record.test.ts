@@ -1225,6 +1225,57 @@ describe("record: the board, similar issues, and decision files", () => {
     ]);
   });
 
+  it("a state a project below lists in a schema of its own is the board's, not unlisted (old main's)", async () => {
+    const answer = full(
+      A,
+      index(A, [
+        schemaFile,
+        {
+          ...schemaFile,
+          path: "billing/issues/schema.yaml",
+          project: "billing",
+          body: "type: object\nproperties:\n  state:\n    enum: [todo, doing, blocked, done]\n",
+        },
+        card("issues/a.md", "Root work", { state: "todo" }),
+        issue("billing/issues/runbook.md", {
+          project: "billing",
+          title: "Cutover runbook",
+          front: { state: "blocked" },
+        }),
+        card("issues/w.md", "Waiting on someone", { state: "waiting" }),
+      ]),
+    );
+    const billing = { ...answer.projects[0]!, path: "billing", name: "billing", parent: "" };
+    const out = await withCollab(async (plain) => {
+      const access = withEngine(
+        plain,
+        scripted(
+          [
+            {
+              ...answer,
+              places: { ...answer.places, projects: ["", "billing"] },
+              projects: [...answer.projects, billing],
+            },
+          ],
+          [],
+        ),
+      );
+      push(access, ZERO, A, T0);
+      await RecordOps.compute(access, T0);
+      return RecordOps.board(access, "", null, Date.UTC(2026, 11, 15));
+    });
+    // blocked: billing's own state, before the unlisted waiting, both before the closed column.
+    expect(out.columns.map((c) => [c.value, c.unlisted])).toEqual([
+      ["todo", false],
+      ["doing", false],
+      ["blocked", false],
+      ["waiting", true],
+      ["done", false],
+    ]);
+    // Only waiting is suggested as a state to add.
+    expect(out.outside.map((o) => o.value)).toEqual(["waiting"]);
+  });
+
   it("a column's look, limit and sums, and a card's start and number fields, from the schema", async () => {
     const fields: CodeRecordFile = {
       ...schemaFile,
