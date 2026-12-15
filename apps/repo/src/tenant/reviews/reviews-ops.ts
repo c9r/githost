@@ -4,6 +4,7 @@
 import { HttpError } from "@githost/lib/http-error";
 import * as DirectoryOps from "../directory/directory-ops.ts";
 import type * as Directory from "../directory/directory.ts";
+import * as ReachSql from "../reach/reach-sql.ts";
 import type * as Tenant from "../tenant.ts";
 import * as ReviewsSql from "./reviews-sql.ts";
 import type * as Reviews from "./reviews.ts";
@@ -31,7 +32,75 @@ function keysetOf(cursor: string): ReviewsSql.ReviewKeyset {
 const cursorOf = (k: ReviewsSql.ReviewKeyset): string =>
   String(k.updatedAt) + "." + String(k.repoId) + "." + String(k.number);
 
-function entryOf(r: ReviewsSql.ReviewRow): Reviews.Entry {
+/** A stored pull's state, as this aspect wrote it (null for an issue, or one that doesn't parse). */
+function pullOf(stored: string | null): Reviews.Pull | null {
+  if (stored === null) return null;
+  const v: unknown = JSON.parse(stored);
+  return parsePull(v);
+}
+
+const isCount = (v: unknown): v is number =>
+  typeof v === "number" && Number.isSafeInteger(v) && v >= 0;
+
+/** A pull's state from JSON (the Repo's stream, or this aspect's column); null when it isn't one. */
+function parsePull(v: unknown): Reviews.Pull | null {
+  if (typeof v !== "object" || v === null) return null;
+  const baseRef: unknown = Reflect.get(v, "baseRef");
+  const draft: unknown = Reflect.get(v, "draft");
+  const reviewState: unknown = Reflect.get(v, "reviewState");
+  const mergeable: unknown = Reflect.get(v, "mergeable");
+  const waitingOn: unknown = Reflect.get(v, "waitingOn");
+  const additions: unknown = Reflect.get(v, "additions");
+  const deletions: unknown = Reflect.get(v, "deletions");
+  const changedFiles: unknown = Reflect.get(v, "changedFiles");
+  if (typeof waitingOn !== "object" || waitingOn === null) return null;
+  const waitKind: unknown = Reflect.get(waitingOn, "kind");
+  const waitAccounts: unknown = Reflect.get(waitingOn, "accounts");
+  if (
+    typeof baseRef !== "string" ||
+    typeof draft !== "boolean" ||
+    !(
+      reviewState === "none" ||
+      reviewState === "commented" ||
+      reviewState === "approved" ||
+      reviewState === "changes_requested"
+    ) ||
+    !(
+      mergeable === "clean" ||
+      mergeable === "conflicting" ||
+      mergeable === "unknown"
+    ) ||
+    !(
+      waitKind === "author" ||
+      waitKind === "reviewers" ||
+      waitKind === "merger" ||
+      waitKind === "nobody"
+    ) ||
+    !Array.isArray(waitAccounts) ||
+    !isCount(additions) ||
+    !isCount(deletions) ||
+    !isCount(changedFiles)
+  )
+    return null;
+  return {
+    baseRef,
+    draft,
+    reviewState,
+    mergeable,
+    waitingOn: {
+      kind: waitKind,
+      accounts: waitAccounts.filter((x): x is number => typeof x === "number"),
+    },
+    additions,
+    deletions,
+    changedFiles,
+  };
+}
+
+function entryOf(
+  reader: Directory.Reader,
+  r: ReviewsSql.ReviewRow,
+): Reviews.Listed {
   const involved: unknown = JSON.parse(r.involved);
   return {
     repoId: r.repoId,
@@ -44,6 +113,9 @@ function entryOf(r: ReviewsSql.ReviewRow): Reviews.Entry {
       ? involved.filter((x): x is number => typeof x === "number")
       : [],
     updatedAt: r.updatedAt,
+    comments: r.comments,
+    pull: pullOf(r.pull),
+    role: reader.kind === "account" ? ReachSql.roleAt(r.rank) : null,
   };
 }
 
@@ -62,12 +134,13 @@ function list(
   const rank = DirectoryOps.readerRank(reader);
   const granted = DirectoryOps.readerGrants(reader, now);
   let after = q.cursor === null ? null : keysetOf(q.cursor);
-  const out: Reviews.Entry[] = [];
+  const out: Reviews.Listed[] = [];
   let scanned = 0;
   while (out.length < q.limit && scanned < MAX_SCAN) {
     const rows = ReviewsSql.reviewsPage(context.sql, {
       state: q.state,
       repoId: q.repoId,
+      kind: q.kind,
       authorId: q.filter === "authored" ? self : null,
       involvedId: q.filter === "involved" ? self : null,
       after,
@@ -77,7 +150,7 @@ function list(
     for (const r of rows) {
       scanned++;
       after = { updatedAt: r.updatedAt, repoId: r.repoId, number: r.number };
-      if (DirectoryOps.readerSees(r, granted)) out.push(entryOf(r));
+      if (DirectoryOps.readerSees(r, granted)) out.push(entryOf(reader, r));
       if (out.length === q.limit) break;
     }
     if (rows.length < STEP && out.length < q.limit)
@@ -86,4 +159,4 @@ function list(
   return { reviews: out, cursor: after === null ? null : cursorOf(after) };
 }
 
-export { list };
+export { list, parsePull };

@@ -605,6 +605,7 @@ async function pullTenantFeed(
           state: q.state,
           after: q.after,
           q: q.q,
+          reviewKind: q.reviewKind,
         }),
     )
   ).json<Feed.PullAnswer>();
@@ -663,6 +664,7 @@ async function tenantReviews(
           filter: q.filter,
           state: q.state,
           repoId: q.repoId,
+          kind: q.kind,
           cursor: q.cursor,
           limit: q.limit,
         }),
