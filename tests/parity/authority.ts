@@ -380,7 +380,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/store.ts:1706",
       check:
         "Resolving a thread or applying a suggestion on a locked conversation is refused below the locked-conversation role.",
-      system: "apps/repo/src/pulls/pulls-ops.ts:1603",
+      system: "apps/repo/src/pulls/pulls-ops.ts:1609",
       anchor: 'forbidden("this conversation is locked");',
       status: "same",
       how: "",
@@ -440,7 +440,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/store.ts:1381",
       check:
         "A pull's approvers are capped at MAX_REVIEWERS, and a review names the current head.",
-      system: "apps/repo/src/pulls/pulls-ops.ts:1196",
+      system: "apps/repo/src/pulls/pulls-ops.ts:1201",
       anchor: "PullsSql.verdictsFull(sql, number, acting.actor.accountId)",
       status: "different",
       how: "The cap is the same: a new verdict-giver past MAX_VERDICTS is refused (422) and told to comment. A review naming an older head is kept, as GitHub keeps it, and counts at that head's revision, so it never decides the current one (collab-lead's call).",
@@ -4716,7 +4716,7 @@ export const area: Area = {
       main: "apps/gateway/src/issues/routes.ts:105",
       check:
         "PATCH /issues/:n: title, body or state may be changed only by the issue's author or a caller with issues:triage (pulls:triage for a pull).",
-      system: "apps/repo/src/issues/issues-ops.ts:603",
+      system: "apps/repo/src/issues/issues-ops.ts:628",
       anchor: "const own = isAuthor(acting, row.authorId);",
       status: "same",
       how: "",
@@ -4728,7 +4728,7 @@ export const area: Area = {
       main: "apps/gateway/src/issues/routes.ts:135",
       check:
         "POST /issues and PATCH /issues/:n set labels, assignees and milestone only for a caller with triage; others' values are dropped.",
-      system: "apps/repo/src/issues/issues-ops.ts:611",
+      system: "apps/repo/src/issues/issues-ops.ts:636",
       anchor:
         'forbidden("only the author or someone with triage access can edit this");',
       status: "different",
@@ -4741,7 +4741,7 @@ export const area: Area = {
       main: "apps/gateway/src/issues/routes.ts:268",
       check:
         "PATCH and DELETE /issues/comments/:id (database comments): only the comment's author or a caller with issues:triage.",
-      system: "apps/repo/src/issues/issues-ops.ts:934",
+      system: "apps/repo/src/issues/issues-ops.ts:961",
       anchor:
         'if (!isAuthor(acting, row.authorId) && !atLeast(acting, "triage"))',
       status: "same",
@@ -4766,7 +4766,7 @@ export const area: Area = {
       main: "apps/gateway/src/issues/store.ts:1540",
       check:
         "DELETE …/reactions/:reaction: only the reaction's own author (or a site admin) may remove it.",
-      system: "apps/repo/src/issues/issues-ops.ts:1103",
+      system: "apps/repo/src/issues/issues-ops.ts:1093",
       anchor: "acting.actor.accountId,",
       status: "different",
       how: "The system deletes by (subject, caller's account id, content), so a caller can only ever remove their own reaction; no site-admin override. As strong.",
@@ -4789,9 +4789,10 @@ export const area: Area = {
       main: "apps/gateway/src/issues/store.ts:1137",
       check:
         'PATCH /issues/:n {state:"open"} on a merged pull request is refused (422 "a merged pull request cannot be reopened"); setState is shared by every route.',
-      system: null,
-      status: "missing",
-      how: "Only PATCH /pulls/:n checks mergedAt (pulls-ops.ts:445). PATCH /issues/:n on a pull goes IssuesOps.editIssue -> setState (issues-ops.ts:396) with no merged check, so a merged pull can be reopened through its issue part (state open while mergedAt is set), re-entering merge queue listing via MergeQueueOps.pullEdited (issues-http.ts:216).",
+      system: "apps/repo/src/issues/issues-ops.ts:596",
+      anchor: "invalid(\"a merged pull request cannot be reopened\");",
+      status: "same",
+      how: "",
       owner: "collab-port",
     },
     {
@@ -4800,9 +4801,10 @@ export const area: Area = {
       main: "apps/gateway/src/issues/store.ts:1099",
       check:
         "Reopening a pull request (any route, including PATCH /issues/:n) is refused when MAX_TRACKING (100) open pulls already track its head branch.",
-      system: null,
-      status: "missing",
-      how: "The cap is enforced in PATCH /pulls/:n (pulls-ops.ts:449-456) but not in IssuesOps.setState, so reopening through PATCH /issues/:n bypasses it; a branch can head more than 100 open pulls, unbounding head-move fan-out (merge-queue-ops.ts:1084 assumes the cap).",
+      system: "apps/repo/src/issues/issues-ops.ts:644",
+      anchor: "if (patch.state === \"open\" && row.state === \"closed\") mayReopen(access, row);",
+      status: "same",
+      how: "",
       owner: "collab-port",
     },
     {
@@ -4895,7 +4897,7 @@ export const area: Area = {
       main: "apps/gateway/src/issues/store.ts:1644",
       check:
         'Label color must be 6 hex digits; label names are unique (422 "label already exists").',
-      system: "apps/repo/src/issues/issues-ops.ts:1141",
+      system: "apps/repo/src/issues/issues-ops.ts:1168",
       anchor: 'conflict("a label named " + name + " exists");',
       status: "same",
       how: "",
@@ -4919,7 +4921,7 @@ export const area: Area = {
       main: "apps/gateway/src/issues/store.ts:1762",
       check:
         "Milestone titles are unique; a milestone set on an issue must exist (422).",
-      system: "apps/repo/src/issues/issues-ops.ts:1266",
+      system: "apps/repo/src/issues/issues-ops.ts:1293",
       anchor: "if (taken !== undefined && taken.number !== current?.number)",
       status: "same",
       how: "",
@@ -5094,7 +5096,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/store.ts:1372",
       check:
         "A verdict (approve/request changes) is refused (422) when the reviewer is the pull's author OR a Bot the author owns or whose chain includes the author (canDecide/isAuthorish), on every review path including pending submit.",
-      system: "apps/repo/src/pulls/pulls-ops.ts:1190",
+      system: "apps/repo/src/pulls/pulls-ops.ts:1195",
       anchor: 'if (state !== "COMMENTED" && authorish(acting, issue.authorId))',
       status: "same",
       how: "",
@@ -5151,7 +5153,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/store.ts:1539",
       check:
         "Only APPROVED or CHANGES_REQUESTED reviews can be dismissed (422 otherwise).",
-      system: "apps/repo/src/pulls/pulls-ops.ts:1562",
+      system: "apps/repo/src/pulls/pulls-ops.ts:1568",
       anchor: 'invalid("only approvals and change requests can be dismissed");',
       status: "same",
       how: "",
@@ -5163,7 +5165,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/store.ts:1514",
       check:
         "PUT /pulls/:n/reviews/:id edits a submitted review only for its author (403); a pending one only for its owner (pendingReview by actor).",
-      system: "apps/repo/src/pulls/pulls-ops.ts:1518",
+      system: "apps/repo/src/pulls/pulls-ops.ts:1524",
       anchor: 'forbidden("only the review\'s author can edit it");',
       status: "same",
       how: "",
@@ -5187,7 +5189,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/pending.ts:194",
       check:
         "A pending review holds at most MAX_PENDING_COMMENTS (100) comments, at start (pending.ts:261) and on each add.",
-      system: "apps/repo/src/pulls/pulls-ops.ts:1334",
+      system: "apps/repo/src/pulls/pulls-ops.ts:1340",
       anchor:
         "PullsSql.selectPendingCommentIds(context.sql, p.reviewId).length >=",
       status: "same",
@@ -5261,9 +5263,10 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/store.ts:1191",
       check:
         "PATCH /pulls/:n base must be an existing branch of this repository (its tip read from the repo's refs; 422 when absent).",
-      system: null,
-      status: "missing",
-      how: "System editPull takes patch.base {ref, oid, repoId} from the request body (pulls-parse.ts:78) and writes it (pulls-ops.ts:482) without checking repoId is this repository or that the ref exists at that oid; a front or caller can retarget a pull to a nonexistent branch or a fabricated base oid. (REST refuses base edits, packages/rest/src/pulls.ts:323, but the Repo route accepts them from any sealed front.)",
+      system: "apps/repo/src/pulls/pulls-ops.ts:459",
+      anchor: "? invalid(\"base must be a branch of this repository\")",
+      status: "same",
+      how: "",
       owner: "collab-port",
     },
     {
@@ -5272,9 +5275,10 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/store.ts:1142",
       check:
         "The draft state (store.ts:1142) and the base (store.ts:1189) of a closed or merged pull cannot be changed (422).",
-      system: null,
-      status: "missing",
-      how: "Weaker check at apps/repo/src/pulls/pulls-ops.ts:448: System refuses a base change only on a merged pull; a closed (unmerged) pull can be retargeted and either can be toggled draft/ready, which main refused.",
+      system: "apps/repo/src/pulls/pulls-ops.ts:453",
+      anchor: "invalid(\"this pull request is closed: reopen it first\");",
+      status: "same",
+      how: "",
       owner: "collab-port",
     },
     {
@@ -5307,8 +5311,8 @@ export const area: Area = {
       main: "apps/gateway/src/issues/store.ts:1092",
       check:
         "At most MAX_TRACKING (100) open pulls track one head branch; opening (store.ts:800) or reopening one past it is refused (422).",
-      system: "apps/repo/src/pulls/pulls-ops.ts:360",
-      anchor: "if (tracking.length >= MAX_TRACKING)",
+      system: "apps/repo/src/pulls/pulls-ops.ts:358",
+      anchor: "if (tracking.length >= Pulls.MAX_TRACKING)",
       status: "same",
       how: "",
       owner: "collab-port",
@@ -5342,7 +5346,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/routes.ts:1057",
       check:
         "PATCH/DELETE /pulls/comments/:id on a submitted review comment: only its author or pulls:triage (403).",
-      system: "apps/repo/src/pulls/pulls-ops.ts:1703",
+      system: "apps/repo/src/pulls/pulls-ops.ts:1709",
       anchor:
         'forbidden("only the comment\'s author or someone with triage access");',
       status: "same",
@@ -5355,7 +5359,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/routes.ts:1081",
       check:
         "Reactions on /pulls/comments/:id require the id to be an existing review (line) comment (404 otherwise).",
-      system: "apps/repo/src/pulls/pulls-ops.ts:1635",
+      system: "apps/repo/src/pulls/pulls-ops.ts:1641",
       anchor: "function mustReviewComment(",
       status: "same",
       how: "",
@@ -5390,7 +5394,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/threads.ts:110",
       check:
         "PUT/DELETE /pulls/:n/threads/:id/resolution: only the pull's author, the thread's author, or pulls:triage; on a locked conversation only pulls:triage.",
-      system: "apps/repo/src/pulls/pulls-ops.ts:1804",
+      system: "apps/repo/src/pulls/pulls-ops.ts:1810",
       anchor: 'if (issue.locked !== 0 && !IssuesOps.atLeast(acting, "write"))',
       status: "different",
       how: "On a locked conversation resolving needs write, not main's triage; otherwise the pull's author or a writer resolves, where main also let a thread's author and triage. collab-lead kept the port's rule for the unlocked case.",
@@ -5415,8 +5419,8 @@ export const area: Area = {
       check:
         "Applying suggestions is refused on a closed/merged pull (422), on a locked pull (403), and when the head is in a fork (422, store.ts:1710).",
       system: null,
-      status: "missing",
-      how: "Weaker check at apps/repo/src/pulls/pulls-suggest.ts:140: System refuses closed/merged (:140) and a fork head (:142), but has no locked check: a caller who may push the head branch can commit suggestions on a locked pull, which main refused.",
+      status: "declined",
+      how: "collab-port: applying suggestions commits on the head branch and needs push rights there (contents:write on the head, can()'s ref rules and path grants), so on a locked pull it's no looser than pushing the same change, which the lock doesn't stop either. As with (10), writers keep working on a locked pull; readers can't apply.",
       owner: "collab-port",
     },
     {
@@ -5530,7 +5534,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/routes.ts:1261",
       check:
         "GET /pulls/:n/page includes the base's required checks only when the caller has checks:read.",
-      system: "apps/repo/src/pulls/pulls-ops.ts:2371",
+      system: "apps/repo/src/pulls/pulls-ops.ts:2377",
       anchor:
         "* GET /pulls/:n/page: the pull, what the caller may do, the issue part's timeline window with the",
       status: "different",
@@ -5964,9 +5968,10 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/store.ts:1148",
       check:
         "Converting a pull to a draft turns its auto-merge off, so it needs re-enabling after it is ready again.",
-      system: null,
-      status: "missing",
-      how: "No draft hook in merge-ops.ts (only close, merge and head move disable it): a pull converted to draft and back keeps its auto-merge armed and merges as the enabler without them re-arming it for the changed pull.",
+      system: "apps/repo/src/merge-queue/merge-queue-ops.ts:1158",
+      anchor: "\"the pull request was converted to a draft\",",
+      status: "same",
+      how: "",
       owner: "collab-port",
     },
     {
