@@ -368,7 +368,8 @@ export async function boardPage(Astro: AstroGlobal, project: string): Promise<Bo
     const inherited = fresh === null && upViews?.content != null ? parseViews(upViews.content).views : [];
     const w = writeViews(fresh?.content ?? null, change, fresh === null && inherited.length === 0 && viewsFile.views.length === 0 && op !== "view-add" ? [cur] : inherited);
     const formBack = op === "view-add" || op === "view-rename" ? { op, name: form("to") } : undefined;
-    if ("refused" in w) return said(w.refused, w.kind === "conflict" ? "attention" : "danger", formBack);
+    if ("refused" in w)
+      return said(w.kind === "conflict" && op === "view-save" ? `${w.refused} Your version is still here: Save again to save over theirs, or Discard to see it.` : w.refused, w.kind === "conflict" ? "attention" : "danger", formBack);
     try {
       await api.commitFiles(name, { message: w.message, edits: [{ path: viewsPath, content: w.text, base: (fresh?.oid ?? null) as string }] });
     } catch (e) {

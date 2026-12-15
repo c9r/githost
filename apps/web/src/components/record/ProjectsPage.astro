@@ -189,7 +189,10 @@ const newIssue = `${repoPath(name)}/issues/new?${new URLSearchParams({ kind: "fi
           </Blankslate>
         ) : total === 0 ? (
           <Blankslate icon="search" title="Nothing matches" level={2}>
-            No issue here passes these filters. <a href={p.href({ filters: { q: "" } })}>Clear filters</a>
+            {/@me\b/i.test(f.q) && p.me === undefined
+              ? <>Sign in to see issues assigned to you: <code>@me</code> is whoever's signed in.</>
+              : <>No issue here matches <code>{f.q}</code>.</>}{" "}
+            {p.views.changed.length > 0 && p.views.current.query !== f.q.trim() ? <a href={p.views.href(p.views.current)}>Back to {p.views.current.name} as saved</a> : <a href={p.href({ filters: { q: "" } })}>Clear the filter</a>}
           </Blankslate>
         ) : list ? (
           <BoardList repo={name} board={board} base={p.base} group={a.group} sort={a.sort} steer={steer} />
@@ -215,10 +218,12 @@ const newIssue = `${repoPath(name)}/issues/new?${new URLSearchParams({ kind: "fi
   .projects { min-width: 0; }
   .pj-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2) var(--space-3); }
   .pj-where { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); min-width: 0; }
-  .pj-tools { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+  /* Lined up along the top: the filter box's help line grows its own column downward only. */
+  .pj-tools { display: flex; flex-wrap: wrap; align-items: flex-start; gap: var(--space-2); }
   .pj-filters { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
   .pj-save { display: inline-flex; align-items: center; gap: var(--space-1); flex: none; }
-  .pj-tools :global(.pj-views a) { min-height: 28px; padding-block: 0; font-size: var(--text-sm); }
+  /* Board | Table at the bar's size: a small button's height, border included, and its words. */
+  .pj-tools :global(.pj-views a) { min-height: calc(var(--control-sm) - 2px); padding-block: max(0px, calc((var(--control-sm) - 2px - 1lh) / 2)); padding-inline: var(--space-2); font-size: var(--text-xs); }
   .pj-save form { margin: 0; }
   /* The head (picker, tabs, bar) is one block: its rows sit close, so the work starts high. */
   .projects > :global(.vt) { margin-top: var(--space-2); }
