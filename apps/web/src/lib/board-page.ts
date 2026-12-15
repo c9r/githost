@@ -13,7 +13,7 @@
  * expected outcome (attention), with the board as it stands.
  */
 import type { AstroGlobal } from "astro";
-import { ApiError, type Blob, type Readme } from "./api";
+import { ApiError, type Readme } from "./api";
 import {
   place,
   placeAt,
@@ -121,7 +121,7 @@ export const QUERY_MAX = 500;
  */
 export function arrangementOf(
   params: URLSearchParams,
-  _me?: string | undefined,
+  _me?: string,
 ): Arrangement {
   const layout =
     params.get("layout") ?? (params.get("view") === "list" ? "table" : null);
@@ -132,7 +132,11 @@ export function arrangementOf(
       ? pick(g, ["none", "assignee", "project", "parent"], "none")
       : params.get("by") === "assignees"
         ? "assignee"
-        : pick(params.get("lanes"), ["none", "assignee", "project", "parent"], "none");
+        : pick(
+            params.get("lanes"),
+            ["none", "assignee", "project", "parent"],
+            "none",
+          );
   const group: Group =
     view === "list"
       ? pick(g, ["state", "assignee", "project", "parent", "none"], "state")
@@ -140,9 +144,13 @@ export function arrangementOf(
   let q = (params.get("q") ?? "").trim().slice(0, QUERY_MAX);
   const who = params.get("assignee");
   if (who !== null && /^@?[\w.-]{1,60}$/.test(who))
-    q = who === "none" ? addToken(q, "no:assignee") : setQualifier(q, "assignee", who);
+    q =
+      who === "none"
+        ? addToken(q, "no:assignee")
+        : setQualifier(q, "assignee", who);
   const label = params.get("label");
-  if (label !== null && label.length <= 100) q = setQualifier(q, "label", label);
+  if (label !== null && label.length <= 100)
+    q = setQualifier(q, "label", label);
   const project = params.get("project");
   if (project !== null && project.length <= 500)
     q = setQualifier(q, "project", project);
@@ -155,7 +163,10 @@ export function arrangementOf(
     lanes,
     group,
     sort: sortOf(params.get("sort")),
-    fields: fields !== null && !sameFields(fields, defaultFields(group)) ? fields : null,
+    fields:
+      fields !== null && !sameFields(fields, defaultFields(group))
+        ? fields
+        : null,
     hide: [
       ...new Set(
         (params.get("hide") ?? "")
@@ -184,7 +195,8 @@ export function arrangementParams(a: Arrangement): [string, string][] {
   if (a.view === "list" && a.group !== "state") q.push(["group", a.group]);
   const sort = sortParam(a.sort);
   if (a.view === "list" && sort !== null) q.push(["sort", sort]);
-  if (a.view === "list" && a.fields !== null) q.push(["fields", a.fields.join(",")]);
+  if (a.view === "list" && a.fields !== null)
+    q.push(["fields", a.fields.join(",")]);
   if (a.hide.length > 0) q.push(["hide", a.hide.join(",")]);
   if (a.filters.q !== "") q.push(["q", a.filters.q]);
   return q;
@@ -204,7 +216,9 @@ export type Shortcuts = {
 export function shortcutsOf(q: string): Shortcuts {
   const one = (k: string) =>
     valuesFor(q, k).length === 1 ? valuesFor(q, k)[0]! : null;
-  const assignee = q.split(/\s+/).includes("no:assignee") ? "none" : one("assignee");
+  const assignee = q.split(/\s+/).includes("no:assignee")
+    ? "none"
+    : one("assignee");
   return {
     assignee,
     mine: hasQualifier(q, "assignee", "@me"),
@@ -225,7 +239,8 @@ export function queryEdited(q: string, e: Edit): string {
   if (e.assignee !== undefined) {
     next = setQualifier(dropToken(next, "no:assignee"), "assignee", null);
     if (e.assignee === "none") next = addToken(next, "no:assignee");
-    else if (e.assignee !== null) next = setQualifier(next, "assignee", e.assignee);
+    else if (e.assignee !== null)
+      next = setQualifier(next, "assignee", e.assignee);
   }
   if (e.label !== undefined) next = setQualifier(next, "label", e.label);
   if (e.project !== undefined) next = setQualifier(next, "project", e.project);
@@ -439,7 +454,9 @@ export type ViewsState = {
   /** What the last write said, from its redirect. */
   said: string | null;
   /** A refused write: what happened to it (its title, "Not saved."), then why, in words. */
-  error: { title: string; text: string; kind: "danger" | "attention" } | undefined;
+  error:
+    | { title: string; text: string; kind: "danger" | "attention" }
+    | undefined;
   /** The New view and Rename forms' values after a refusal. */
   form: { op: string; name: string } | undefined;
 };
@@ -476,12 +493,7 @@ export async function boardPage(
     ]),
   );
   if (data instanceof Response) return data;
-  const [ownViews, repo, read, listed] = data as [
-    Blob | null,
-    BoardPage["repo"],
-    Board | null,
-    Awaited<ReturnType<typeof api.projects>> | null,
-  ];
+  const [ownViews, repo, read, listed] = data;
   const rootViewsPath = `${folder("")}/views.yaml`;
   const upViews =
     ownViews === null && project !== "" ? await readBlob(rootViewsPath) : null;
@@ -519,7 +531,10 @@ export async function boardPage(
       ...arrangement,
       ...rest,
       filters: {
-        q: e !== undefined ? queryEdited(arrangement.filters.q, e) : arrangement.filters.q,
+        q:
+          e !== undefined
+            ? queryEdited(arrangement.filters.q, e)
+            : arrangement.filters.q,
       },
     };
     return viewHref(next);
@@ -1182,7 +1197,8 @@ export async function boardPage(
       warnings: viewsFile.warnings,
       missing,
       canSave,
-      href: (v) => slugHref(v.slug, (viewsFile.views[0] ?? cur).slug === v.slug),
+      href: (v) =>
+        slugHref(v.slug, (viewsFile.views[0] ?? cur).slug === v.slug),
       was: JSON.stringify(settingsOf(cur)),
       said: viewSaid(params.get("vsaid")),
       error: viewError,

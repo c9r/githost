@@ -25,7 +25,16 @@ export interface DayRange {
   hi: string | undefined;
 }
 
-export type Cmp = { op: "eq"; values: string[] } | { op: "range"; days: DayRange } | { op: "num"; lo: number | undefined; hi: number | undefined; loIncl: boolean; hiIncl: boolean };
+export type Cmp =
+  | { op: "eq"; values: string[] }
+  | { op: "range"; days: DayRange }
+  | {
+      op: "num";
+      lo: number | undefined;
+      hi: number | undefined;
+      loIncl: boolean;
+      hiIncl: boolean;
+    };
 
 export type Term =
   | { kind: "text"; text: string; phrase: boolean; neg: boolean }
@@ -86,9 +95,27 @@ export interface Item {
   fields: Record<string, string | string[]>;
 }
 
-const ALIASES: Record<string, string> = { assignees: "assignee", labels: "label", status: "state" };
+const ALIASES: Record<string, string> = {
+  assignees: "assignee",
+  labels: "label",
+  status: "state",
+};
 /** Keys with meaning of their own. Any other key is a front-matter key. */
-export const KNOWN_KEYS = ["is", "has", "no", "assignee", "label", "state", "project", "parent", "due", "start", "updated", "during", "sort"] as const;
+export const KNOWN_KEYS = [
+  "is",
+  "has",
+  "no",
+  "assignee",
+  "label",
+  "state",
+  "project",
+  "parent",
+  "due",
+  "start",
+  "updated",
+  "during",
+  "sort",
+] as const;
 const DATE_KEYS = new Set(["due", "start", "updated"]);
 const IS_VALUES = ["open", "closed", "past-due"] as const;
 
@@ -122,8 +149,19 @@ export function tokenize(text: string): Token[] {
       body = body.slice(1);
     }
     const colon = body.indexOf(":");
-    const key = colon > 0 && !body.slice(0, colon).includes('"') ? body.slice(0, colon) : undefined;
-    if (key !== undefined && KEY_RE.test(key)) out.push({ start, end: i, raw, neg, key: canonicalKey(key), value: body.slice(colon + 1) });
+    const key =
+      colon > 0 && !body.slice(0, colon).includes('"')
+        ? body.slice(0, colon)
+        : undefined;
+    if (key !== undefined && KEY_RE.test(key))
+      out.push({
+        start,
+        end: i,
+        raw,
+        neg,
+        key: canonicalKey(key),
+        value: body.slice(colon + 1),
+      });
     else out.push({ start, end: i, raw, neg, key: undefined, value: body });
   }
   return out;
@@ -145,7 +183,10 @@ export function splitValues(value: string): string[] {
   return out.map((v) => v.trim()).filter((v) => v !== "");
 }
 
-const unquote = (s: string) => (s.length >= 2 && s.startsWith('"') && s.endsWith('"') ? s.slice(1, -1) : s.replace(/"/g, ""));
+const unquote = (s: string) =>
+  s.length >= 2 && s.startsWith('"') && s.endsWith('"')
+    ? s.slice(1, -1)
+    : s.replace(/"/g, "");
 
 // ---- Dates --------------------------------------------------------------------------------------
 
@@ -162,7 +203,10 @@ const addMonths = (s: string, n: number) => {
   d.setUTCMonth(d.getUTCMonth() + n);
   return ymd(d);
 };
-const validDay = (s: string) => /^\d{4}-\d{2}-\d{2}$/.test(s) && !Number.isNaN(utc(s).getTime()) && ymd(utc(s)) === s;
+const validDay = (s: string) =>
+  /^\d{4}-\d{2}-\d{2}$/.test(s) &&
+  !Number.isNaN(utc(s).getTime()) &&
+  ymd(utc(s)) === s;
 
 /**
  * A date as the days it covers: a day, a month (`2026-12`), a quarter (`2027-q1`), `@today` with
@@ -187,15 +231,20 @@ export function dayRange(s: string, today: string): DayRange | undefined {
     let day = today;
     if (m[1] !== undefined) {
       const n = Number(m[2]) * (m[1] === "-" ? -1 : 1);
-      day = m[3] === "m" ? (() => {
-        const d = utc(today);
-        const want = d.getUTCDate();
-        d.setUTCDate(1);
-        d.setUTCMonth(d.getUTCMonth() + n);
-        const last = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 0)).getUTCDate();
-        d.setUTCDate(Math.min(want, last));
-        return ymd(d);
-      })() : addDays(today, m[3] === "w" ? n * 7 : n);
+      day =
+        m[3] === "m"
+          ? (() => {
+              const d = utc(today);
+              const want = d.getUTCDate();
+              d.setUTCDate(1);
+              d.setUTCMonth(d.getUTCMonth() + n);
+              const last = new Date(
+                Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 0),
+              ).getUTCDate();
+              d.setUTCDate(Math.min(want, last));
+              return ymd(d);
+            })()
+          : addDays(today, m[3] === "w" ? n * 7 : n);
     }
     return { lo: day, hi: addDays(day, 1) };
   }
@@ -217,9 +266,16 @@ function dateCmp(value: string, today: string): DayRange | undefined {
   if (dots >= 0) {
     const a = value.slice(0, dots);
     const b = value.slice(dots + 2);
-    const lo = a === "*" || a === "" ? { lo: undefined, hi: undefined } : dayRange(a, today);
-    const hi = b === "*" || b === "" ? { lo: undefined, hi: undefined } : dayRange(b, today);
-    if (lo === undefined || hi === undefined || (a === "*" && b === "*")) return undefined;
+    const lo =
+      a === "*" || a === ""
+        ? { lo: undefined, hi: undefined }
+        : dayRange(a, today);
+    const hi =
+      b === "*" || b === ""
+        ? { lo: undefined, hi: undefined }
+        : dayRange(b, today);
+    if (lo === undefined || hi === undefined || (a === "*" && b === "*"))
+      return undefined;
     return { lo: lo.lo, hi: hi.hi };
   }
   const m = /^(>=|<=|>|<)?(.+)$/.exec(value);
@@ -227,11 +283,16 @@ function dateCmp(value: string, today: string): DayRange | undefined {
   const r = dayRange(m[2]!, today);
   if (r === undefined) return undefined;
   switch (m[1]) {
-    case ">": return { lo: r.hi, hi: undefined };
-    case ">=": return { lo: r.lo, hi: undefined };
-    case "<": return { lo: undefined, hi: r.lo };
-    case "<=": return { lo: undefined, hi: r.hi };
-    default: return r;
+    case ">":
+      return { lo: r.hi, hi: undefined };
+    case ">=":
+      return { lo: r.lo, hi: undefined };
+    case "<":
+      return { lo: undefined, hi: r.lo };
+    case "<=":
+      return { lo: undefined, hi: r.hi };
+    default:
+      return r;
   }
 }
 
@@ -241,17 +302,32 @@ function numCmp(value: string): Cmp | undefined {
   if (dots >= 0) {
     const a = value.slice(0, dots);
     const b = value.slice(dots + 2);
-    if ((a !== "*" && !NUM.test(a)) || (b !== "*" && !NUM.test(b)) || (a === "*" && b === "*")) return undefined;
-    return { op: "num", lo: a === "*" ? undefined : Number(a), hi: b === "*" ? undefined : Number(b), loIncl: true, hiIncl: true };
+    if (
+      (a !== "*" && !NUM.test(a)) ||
+      (b !== "*" && !NUM.test(b)) ||
+      (a === "*" && b === "*")
+    )
+      return undefined;
+    return {
+      op: "num",
+      lo: a === "*" ? undefined : Number(a),
+      hi: b === "*" ? undefined : Number(b),
+      loIncl: true,
+      hiIncl: true,
+    };
   }
   const m = /^(>=|<=|>|<)(.+)$/.exec(value);
   if (m === null || !NUM.test(m[2]!)) return undefined;
   const n = Number(m[2]);
   switch (m[1]) {
-    case ">": return { op: "num", lo: n, hi: undefined, loIncl: false, hiIncl: true };
-    case ">=": return { op: "num", lo: n, hi: undefined, loIncl: true, hiIncl: true };
-    case "<": return { op: "num", lo: undefined, hi: n, loIncl: true, hiIncl: false };
-    default: return { op: "num", lo: undefined, hi: n, loIncl: true, hiIncl: true };
+    case ">":
+      return { op: "num", lo: n, hi: undefined, loIncl: false, hiIncl: true };
+    case ">=":
+      return { op: "num", lo: n, hi: undefined, loIncl: true, hiIncl: true };
+    case "<":
+      return { op: "num", lo: undefined, hi: n, loIncl: true, hiIncl: false };
+    default:
+      return { op: "num", lo: undefined, hi: n, loIncl: true, hiIncl: true };
   }
 }
 
@@ -266,15 +342,27 @@ export function parseQuery(text: string, today = "2026-01-01"): Query {
   const terms: Term[] = [];
   const errors: QueryError[] = [];
   let sort: string | undefined;
-  const err = (t: Token, message: string) => errors.push({ start: t.start, end: t.end, token: t.raw, message });
+  const err = (t: Token, message: string) =>
+    errors.push({ start: t.start, end: t.end, token: t.raw, message });
   if ((text.match(/"/g)?.length ?? 0) % 2 === 1) {
     const at = text.lastIndexOf('"');
-    errors.push({ start: at, end: text.length, token: text.slice(at), message: "A quote isn't closed." });
+    errors.push({
+      start: at,
+      end: text.length,
+      token: text.slice(at),
+      message: "A quote isn't closed.",
+    });
   }
   for (const t of tokens) {
     if (t.key === undefined) {
       const words = unquote(t.value).trim();
-      if (words !== "") terms.push({ kind: "text", text: words.toLowerCase(), phrase: t.value.startsWith('"'), neg: t.neg });
+      if (words !== "")
+        terms.push({
+          kind: "text",
+          text: words.toLowerCase(),
+          phrase: t.value.startsWith('"'),
+          neg: t.neg,
+        });
       continue;
     }
     const values = splitValues(t.value);
@@ -289,38 +377,78 @@ export function parseQuery(text: string, today = "2026-01-01"): Query {
       case "is":
         for (const v of values) {
           const lv = v.toLowerCase();
-          if ((IS_VALUES as readonly string[]).includes(lv)) terms.push({ kind: "is", value: lv as (typeof IS_VALUES)[number], neg: t.neg });
+          if ((IS_VALUES as readonly string[]).includes(lv))
+            terms.push({
+              kind: "is",
+              value: lv as (typeof IS_VALUES)[number],
+              neg: t.neg,
+            });
           else err(t, "`is:` takes open, closed or past-due.");
         }
         break;
       case "has":
       case "no":
         for (const v of values) {
-          if (!KEY_RE.test(v)) err(t, `\`${t.key}:\` takes a field's name, like \`${t.key}:assignee\`.`);
-          else terms.push({ kind: "has", key: canonicalKey(v), neg: t.key === "no" ? !t.neg : t.neg });
+          if (!KEY_RE.test(v))
+            err(
+              t,
+              `\`${t.key}:\` takes a field's name, like \`${t.key}:assignee\`.`,
+            );
+          else
+            terms.push({
+              kind: "has",
+              key: canonicalKey(v),
+              neg: t.key === "no" ? !t.neg : t.neg,
+            });
         }
         break;
       case "during": {
-        const days = values.length === 1 ? dateCmp(values[0]!, today) : undefined;
-        if (days === undefined) err(t, "`during:` takes dates, like `during:2026-12..2027-03` or `during:@this-quarter`.");
+        const days =
+          values.length === 1 ? dateCmp(values[0]!, today) : undefined;
+        if (days === undefined)
+          err(
+            t,
+            "`during:` takes dates, like `during:2026-12..2027-03` or `during:@this-quarter`.",
+          );
         else terms.push({ kind: "during", days, neg: t.neg });
         break;
       }
       default: {
         if (DATE_KEYS.has(t.key)) {
-          const days = values.length === 1 ? dateCmp(values[0]!, today) : undefined;
-          if (days === undefined) err(t, `\`${t.key}:\` takes a date, like \`${t.key}:<@today+7d\` or \`${t.key}:2026-12-20\`.`);
-          else terms.push({ kind: "field", key: t.key, cmp: { op: "range", days }, neg: t.neg });
+          const days =
+            values.length === 1 ? dateCmp(values[0]!, today) : undefined;
+          if (days === undefined)
+            err(
+              t,
+              `\`${t.key}:\` takes a date, like \`${t.key}:<@today+7d\` or \`${t.key}:2026-12-20\`.`,
+            );
+          else
+            terms.push({
+              kind: "field",
+              key: t.key,
+              cmp: { op: "range", days },
+              neg: t.neg,
+            });
           break;
         }
         const first = values[0]!;
         if (values.length === 1 && /^(>=|<=|>|<)|\.\./.test(first)) {
-          const cmp = numCmp(first) ?? (dateCmp(first, today) !== undefined ? ({ op: "range", days: dateCmp(first, today)! } as Cmp) : undefined);
-          if (cmp === undefined) err(t, `\`${first}\` isn't a number or a date to compare with.`);
+          const cmp =
+            numCmp(first) ??
+            (dateCmp(first, today) !== undefined
+              ? { op: "range", days: dateCmp(first, today)! }
+              : undefined);
+          if (cmp === undefined)
+            err(t, `\`${first}\` isn't a number or a date to compare with.`);
           else terms.push({ kind: "field", key: t.key, cmp, neg: t.neg });
           break;
         }
-        terms.push({ kind: "field", key: t.key, cmp: { op: "eq", values }, neg: t.neg });
+        terms.push({
+          kind: "field",
+          key: t.key,
+          cmp: { op: "eq", values },
+          neg: t.neg,
+        });
       }
     }
   }
@@ -330,23 +458,42 @@ export function parseQuery(text: string, today = "2026-01-01"): Query {
 // ---- Match --------------------------------------------------------------------------------------
 
 const norm = (s: string) => s.replace(/^@/, "").toLowerCase();
-const inDays = (day: string | null, r: DayRange) => day !== null && (r.lo === undefined || day >= r.lo) && (r.hi === undefined || day < r.hi);
+const inDays = (day: string | null, r: DayRange) =>
+  day !== null &&
+  (r.lo === undefined || day >= r.lo) &&
+  (r.hi === undefined || day < r.hi);
 
 /** A key's values on an item, as strings; empty when it has none. */
 export function valuesOf(item: Item, key: string): string[] {
   switch (key) {
-    case "assignee": return item.assignees;
-    case "label": return item.labels;
-    case "state": return item.state !== null ? [item.state] : [];
-    case "project": return [item.project];
-    case "parent": return item.parent !== null ? [item.parent.path, ...(item.parent.title !== null ? [item.parent.title] : [])] : [];
-    case "due": return item.due !== null ? [item.due] : [];
-    case "start": return item.start !== null ? [item.start] : [];
-    case "updated": return item.updated !== null ? [item.updated.slice(0, 10)] : [];
-    case "title": return [item.title];
+    case "assignee":
+      return item.assignees;
+    case "label":
+      return item.labels;
+    case "state":
+      return item.state !== null ? [item.state] : [];
+    case "project":
+      return [item.project];
+    case "parent":
+      return item.parent !== null
+        ? [
+            item.parent.path,
+            ...(item.parent.title !== null ? [item.parent.title] : []),
+          ]
+        : [];
+    case "due":
+      return item.due !== null ? [item.due] : [];
+    case "start":
+      return item.start !== null ? [item.start] : [];
+    case "updated":
+      return item.updated !== null ? [item.updated.slice(0, 10)] : [];
+    case "title":
+      return [item.title];
     default: {
       const v = item.fields[key];
-      return v === undefined ? [] : (Array.isArray(v) ? v : [v]).filter((x) => x !== "");
+      return v === undefined
+        ? []
+        : (Array.isArray(v) ? v : [v]).filter((x) => x !== "");
     }
   }
 }
@@ -354,7 +501,10 @@ export function valuesOf(item: Item, key: string): string[] {
 function eqMatch(item: Item, key: string, want: string, ctx: Context): boolean {
   const have = valuesOf(item, key);
   if (key === "assignee") {
-    if (want.toLowerCase() === "@me") return ctx.me !== undefined && have.some((a) => norm(a) === norm(ctx.me!));
+    if (want.toLowerCase() === "@me")
+      return (
+        ctx.me !== undefined && have.some((a) => norm(a) === norm(ctx.me!))
+      );
     return have.some((a) => norm(a) === norm(want));
   }
   if (key === "project") {
@@ -372,26 +522,42 @@ function termMatch(item: Item, t: Term, ctx: Context): boolean {
   switch (t.kind) {
     case "text": {
       const hay = `${item.title} ${item.path}`.toLowerCase();
-      return t.phrase ? hay.includes(t.text) : t.text.split(/\s+/).every((w) => hay.includes(w));
+      return t.phrase
+        ? hay.includes(t.text)
+        : t.text.split(/\s+/).every((w) => hay.includes(w));
     }
     case "is":
-      return t.value === "open" ? !item.closed : t.value === "closed" ? item.closed : !item.closed && item.due !== null && item.due < ctx.today;
+      return t.value === "open"
+        ? !item.closed
+        : t.value === "closed"
+          ? item.closed
+          : !item.closed && item.due !== null && item.due < ctx.today;
     case "has":
       return valuesOf(item, t.key).length > 0;
     case "during": {
       const a = item.start ?? item.due;
       const b = item.due ?? item.start;
       if (a === null || b === null) return false;
-      return (t.days.hi === undefined || a < t.days.hi) && (t.days.lo === undefined || b >= t.days.lo);
+      return (
+        (t.days.hi === undefined || a < t.days.hi) &&
+        (t.days.lo === undefined || b >= t.days.lo)
+      );
     }
     case "field": {
       const c = t.cmp;
-      if (c.op === "eq") return c.values.some((v) => eqMatch(item, t.key, v, ctx));
-      if (c.op === "range") return valuesOf(item, t.key).some((d) => inDays(d.slice(0, 10), c.days));
+      if (c.op === "eq")
+        return c.values.some((v) => eqMatch(item, t.key, v, ctx));
+      if (c.op === "range")
+        return valuesOf(item, t.key).some((d) =>
+          inDays(d.slice(0, 10), c.days),
+        );
       return valuesOf(item, t.key).some((s) => {
         if (!NUM.test(s.trim())) return false;
         const n = Number(s);
-        return (c.lo === undefined || (c.loIncl ? n >= c.lo : n > c.lo)) && (c.hi === undefined || (c.hiIncl ? n <= c.hi : n < c.hi));
+        return (
+          (c.lo === undefined || (c.loIncl ? n >= c.lo : n > c.lo)) &&
+          (c.hi === undefined || (c.hiIncl ? n <= c.hi : n < c.hi))
+        );
       });
     }
   }
@@ -406,31 +572,50 @@ export function matches(item: Item, q: Query, ctx: Context): boolean {
 }
 
 /** A compiled matcher, for filtering many items with one parse. */
-export function matcher(text: string, ctx: Context): { query: Query; test: (item: Item) => boolean } {
+export function matcher(
+  text: string,
+  ctx: Context,
+): { query: Query; test: (item: Item) => boolean } {
   const query = parseQuery(text, ctx.today);
-  return { query, test: (item) => query.terms.every((t) => termMatch(item, t, ctx) !== t.neg) };
+  return {
+    query,
+    test: (item) => query.terms.every((t) => termMatch(item, t, ctx) !== t.neg),
+  };
 }
 
 // ---- Edit (the shortcuts) -----------------------------------------------------------------------
 
-const quoteIfNeeded = (v: string) => (/[\s,"]/.test(v) ? `"${v.replace(/"/g, "")}"` : v);
+const quoteIfNeeded = (v: string) =>
+  /[\s,"]/.test(v) ? `"${v.replace(/"/g, "")}"` : v;
 
 /** The non-negated values the query sets for a key (`assignee:@me` → ["@me"]). */
 export function valuesFor(text: string, key: string): string[] {
   const k = canonicalKey(key);
-  return tokenize(text).filter((t) => t.key === k && !t.neg).flatMap((t) => splitValues(t.value));
+  return tokenize(text)
+    .filter((t) => t.key === k && !t.neg)
+    .flatMap((t) => splitValues(t.value));
 }
 
 /** Is `key:value` in the query, as a non-negated token (alone or among a comma's values)? */
-export function hasQualifier(text: string, key: string, value: string): boolean {
-  return valuesFor(text, key).some((v) => v.toLowerCase() === value.toLowerCase());
+export function hasQualifier(
+  text: string,
+  key: string,
+  value: string,
+): boolean {
+  return valuesFor(text, key).some(
+    (v) => v.toLowerCase() === value.toLowerCase(),
+  );
 }
 
 /**
  * The query with every non-negated `key:` token removed and, unless `value` is null, `key:value`
  * appended. Everything else stays as written, spacing included.
  */
-export function setQualifier(text: string, key: string, value: string | null): string {
+export function setQualifier(
+  text: string,
+  key: string,
+  value: string | null,
+): string {
   const k = canonicalKey(key);
   let out = "";
   let at = 0;
@@ -441,12 +626,20 @@ export function setQualifier(text: string, key: string, value: string | null): s
     }
   }
   out = (out + text.slice(at)).replace(/\s{2,}/g, " ").trim();
-  return value === null ? out : `${out}${out !== "" ? " " : ""}${k}:${quoteIfNeeded(value)}`;
+  return value === null
+    ? out
+    : `${out}${out !== "" ? " " : ""}${k}:${quoteIfNeeded(value)}`;
 }
 
 /** Add or remove one `key:value` (Mine: `assignee:@me`). Adding replaces the key's other values. */
-export function toggleQualifier(text: string, key: string, value: string): string {
-  return hasQualifier(text, key, value) ? setQualifier(text, key, null) : setQualifier(text, key, value);
+export function toggleQualifier(
+  text: string,
+  key: string,
+  value: string,
+): string {
+  return hasQualifier(text, key, value)
+    ? setQualifier(text, key, null)
+    : setQualifier(text, key, value);
 }
 
 // ---- Help ---------------------------------------------------------------------------------------
@@ -458,7 +651,11 @@ function distance(a: string, b: string): number {
     d[0] = i;
     for (let j = 1; j <= b.length; j++) {
       const tmp = d[j]!;
-      d[j] = Math.min(d[j]! + 1, d[j - 1]! + 1, prev + (a[i - 1] === b[j - 1] ? 0 : 1));
+      d[j] = Math.min(
+        d[j]! + 1,
+        d[j - 1]! + 1,
+        prev + (a[i - 1] === b[j - 1] ? 0 : 1),
+      );
       prev = tmp;
     }
   }
@@ -470,15 +667,35 @@ function distance(a: string, b: string): number {
  * not errors, since front matter is loose, but worth a quiet "did you mean". `inUse` is every
  * front-matter key the page knows of.
  */
-export function strangeKeys(q: Query, inUse: readonly string[]): { key: string; token: Token; suggest: string | undefined }[] {
-  const known = new Set<string>([...KNOWN_KEYS, ...inUse.map(canonicalKey), "title"]);
-  const pool = [...new Set([...KNOWN_KEYS.filter((k) => k !== "sort"), ...inUse.map(canonicalKey)])];
+export function strangeKeys(
+  q: Query,
+  inUse: readonly string[],
+): { key: string; token: Token; suggest: string | undefined }[] {
+  const known = new Set<string>([
+    ...KNOWN_KEYS,
+    ...inUse.map(canonicalKey),
+    "title",
+  ]);
+  const pool = [
+    ...new Set([
+      ...KNOWN_KEYS.filter((k) => k !== "sort"),
+      ...inUse.map(canonicalKey),
+    ]),
+  ];
   const out: { key: string; token: Token; suggest: string | undefined }[] = [];
   for (const t of q.tokens) {
-    const keys = t.key === "has" || t.key === "no" ? splitValues(t.value).map(canonicalKey) : t.key !== undefined ? [t.key] : [];
+    const keys =
+      t.key === "has" || t.key === "no"
+        ? splitValues(t.value).map(canonicalKey)
+        : t.key !== undefined
+          ? [t.key]
+          : [];
     for (const key of keys) {
       if (known.has(key) || out.some((o) => o.key === key)) continue;
-      const best = pool.map((k) => [k, distance(key, k)] as const).filter(([, n]) => n <= 2).sort((a, b) => a[1] - b[1])[0];
+      const best = pool
+        .map((k) => [k, distance(key, k)] as const)
+        .filter(([, n]) => n <= 2)
+        .sort((a, b) => a[1] - b[1])[0];
       out.push({ key, token: t, suggest: best?.[0] });
     }
   }
