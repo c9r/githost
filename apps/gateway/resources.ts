@@ -184,8 +184,10 @@ export function resources(mode: Mode): GatewayResources {
       : [],
     services: [{ binding: "WebService", service: "githost-web" }],
     // Anonymous /api/v3 and /api/graphql callers, per IP (src/auth/authorize.ts): 60 a minute.
+    // Anonymous git, per IP, its own: 200 in 10 s (src/auth/client.ts withinGitLimit).
     ratelimits: [
       { binding: "AnonLimiter", namespaceId: "1001", limit: 60, period: 60 },
+      { binding: "GitLimiter", namespaceId: "1003", limit: 200, period: 10 },
     ],
     secrets: SECRETS,
   };

@@ -39,6 +39,16 @@ async function freshWindow(needMs = 40_000): Promise<void> {
     await new Promise((resolve) => setTimeout(resolve, left + 250));
 }
 
+/** Anonymous git's limit per IP per 10 s (GitLimiter in wrangler.jsonc). */
+const GIT_LIMIT = 200;
+
+/** freshWindow for GitLimiter's 10 s window: start with at least 8 s of it left. */
+async function freshGitWindow(): Promise<void> {
+  const left = 10_000 - (Date.now() % 10_000);
+  if (left < 8_000)
+    await new Promise((resolve) => setTimeout(resolve, left + 100));
+}
+
 /** A test that waits out a window: the wait plus its requests. */
 const WINDOW_TEST_MS = 150_000;
 
@@ -66,7 +76,7 @@ describe("H4: rate limits everywhere", () => {
   });
 
   it(
-    "anonymous git is limited per IP, refused in plain text git prints",
+    "anonymous git has its own per-IP limit, apart from the API's: 429 with Retry-After, in plain text git prints",
     async () => {
       const u = await (
         await SELF.fetch("http://h/api/users", {
@@ -89,20 +99,43 @@ describe("H4: rate limits everywhere", () => {
       });
       expect(made.status).toBe(201);
       const ip = { "cf-connecting-ip": "203.0.113.41" };
+      // The API's anonymous limit, spent first, leaves git's alone.
       await freshWindow();
-      let last: Response | null = null;
       for (let i = 0; i < 61; i++) {
+        const r = await SELF.fetch("http://h/api/v3/users/h4-pat", {
+          headers: ip,
+        });
+        await r.body?.cancel();
+      }
+      const api = await SELF.fetch("http://h/api/v3/users/h4-pat", {
+        headers: ip,
+      });
+      await api.body?.cancel();
+      expect(api.status).toBe(403);
+      // Git's own window is 10 s: start it with most of that left.
+      await freshGitWindow();
+      let last: Response | null = null;
+      let served = 0;
+      for (let i = 0; i < GIT_LIMIT + 1; i++) {
         last = await SELF.fetch(
           "http://h/h4-pat/pub.git/info/refs?service=git-upload-pack",
           { headers: ip },
         );
         if (last.status !== 200) break;
+        served++;
+        // Served anonymous git isn't on the API's meter.
+        expect(last.headers.get("x-ratelimit-limit")).toBeNull();
         await last.body?.cancel();
       }
-      expect(last!.status).toBe(403);
+      expect(served).toBe(GIT_LIMIT);
+      expect(last!.status).toBe(429);
+      const wait = Number(last!.headers.get("retry-after"));
+      expect(wait).toBeGreaterThanOrEqual(1);
+      expect(wait).toBeLessThanOrEqual(10);
       expect(last!.headers.get("content-type")).toMatch(/^text\/plain/);
+      expect(last!.headers.get("x-ratelimit-limit")).toBeNull();
       expect(await last!.text()).toMatch(
-        /rate limit exceeded for your IP address/,
+        /^Too many anonymous git requests from your address\. Try again in \d+ s/,
       );
     },
     WINDOW_TEST_MS,

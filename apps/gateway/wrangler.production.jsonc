@@ -102,7 +102,10 @@
   // rules: docs/selfhost/deploy.md; ci/live/ parts expire after 7 days).
   // Anonymous /api/v3 and /api/graphql callers, per IP (src/auth/authorize.ts; docs/selfhost/deploy.md
   // "Rate limits"). The binding's period is 10 or 60 s: 60 a minute, not GitHub's 60 an hour.
-  "ratelimits": [{ "name": "AnonLimiter", "namespace_id": "1001", "simple": { "limit": 60, "period": 60 } }],
+  "ratelimits": [
+    { "name": "AnonLimiter", "namespace_id": "1001", "simple": { "limit": 60, "period": 60 } },
+    { "name": "GitLimiter", "namespace_id": "1003", "simple": { "limit": 200, "period": 10 } }
+  ],
   // The directory's sweep (src/directory/sweep.ts): creates and deletes a request left unfinished.
   "triggers": { "crons": ["*/5 * * * *"] },
   // The directory (src/directory/; program reads.md). Ids are the owner's, at deploy

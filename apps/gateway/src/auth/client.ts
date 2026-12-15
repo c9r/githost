@@ -42,8 +42,28 @@ export function withinAnonLimit(
   env: { AnonLimiter?: RateLimit | undefined },
   key: string,
 ): Promise<boolean> {
-  if (env.AnonLimiter === undefined) return Promise.resolve(false);
-  return env.AnonLimiter.limit({ key }).then(
+  return within(env.AnonLimiter, key);
+}
+
+/**
+ * Anonymous git's own per-address limit (the GitLimiter binding, one call), apart from the API's:
+ * git clones and fetches come in bursts (a clone is about 3 requests, and CI boxes and NATs share
+ * an address), so it's far looser than AnonLimiter, and spending it never spends the API's. The
+ * same failure rules as withinAnonLimit.
+ */
+export function withinGitLimit(
+  env: { GitLimiter?: RateLimit | undefined },
+  key: string,
+): Promise<boolean> {
+  return within(env.GitLimiter, key);
+}
+
+function within(
+  limiter: RateLimit | undefined,
+  key: string,
+): Promise<boolean> {
+  if (limiter === undefined) return Promise.resolve(false);
+  return limiter.limit({ key }).then(
     (r) => r.success,
     () => true,
   );
