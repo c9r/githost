@@ -434,8 +434,7 @@ const ANCHORS: Readonly<Record<string, string>> = {
   "E-65":
     "const results = RefsOps.apply(access, going, write, now, req.atomic);",
   "E-66": "if (applied.length > 0 && o.stored) {",
-  "E-67":
-    'if (context.entity.state !== "live" || PacksSql.selectJobRunning(sql))',
+  "E-67": "PacksSql.selectJobRunning(sql) ||",
   "E-70": "const live = PacksSql.select(sql);",
   "E-73": "const MAX_STREAM_PACKS = 8;",
   "E-74": "function staleOf(",
@@ -844,7 +843,7 @@ const ENGINE: readonly Row[] = [
     "rate",
     "repo.ts:2409",
     "One pack engine call per alarm turn: repack, else reclaim, else an orphan page.",
-    "apps/repo/src/packs/jobs-ops.ts:94",
+    "apps/repo/src/packs/jobs-ops.ts:110",
     "same",
     "",
   ),
@@ -873,7 +872,7 @@ const ENGINE: readonly Row[] = [
     "validation",
     "repo.ts:3258",
     "A repack swaps only if every merged input is still listed.",
-    "apps/repo/src/packs/jobs-ops.ts:242",
+    "apps/repo/src/packs/jobs-ops.ts:263",
     "same",
     "",
   ),
