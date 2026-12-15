@@ -253,10 +253,18 @@ const historyHref = commitsPath(name, { ref: branch, path });
   .issue-doc :global(.convert-b) { font-size: var(--text-sm); color: var(--fg-muted); }
   .issue-doc :global(form.convert) { display: block; }
   .issue-doc :global(form.convert .convert-b) { padding-inline: 0; }
+  /* With a fine pointer it's out of the flow, so showing it moves nothing: at the line's trailing
+     end, over padding the line keeps for it; in a narrow window, where that room would cost the
+     text too much, just below the line, over what follows, while it shows. */
   @media (hover: hover) and (pointer: fine) {
-    .issue-doc :global(form.convert) { display: inline; margin-inline-start: var(--space-2); }
+    .issue-doc :global(li:has(> form.convert)) { position: relative; padding-inline-end: 9rem; }
+    .issue-doc :global(li > form.convert) { position: absolute; inset-inline-end: 0; top: 0.5lh; translate: 0 -50%; }
     .issue-doc :global(form.convert .convert-b) { padding-inline: var(--space-2); }
-    .issue-doc :global(li:not(:hover):not(:focus-within) > form.convert) { opacity: 0; }
+    .issue-doc :global(li:not(:hover):not(:focus-within) > form.convert) { opacity: 0; pointer-events: none; }
+  }
+  @media (hover: hover) and (pointer: fine) and (width < 40rem) {
+    .issue-doc :global(li:has(> form.convert)) { padding-inline-end: 0; }
+    .issue-doc :global(li > form.convert) { inset-inline-end: auto; inset-inline-start: 0; top: 100%; translate: none; z-index: 1; background: var(--bg-canvas); border-radius: var(--radius-control); box-shadow: var(--shadow-overlay, 0 4px 12px rgba(0,0,0,.12)); }
   }
   .issue-file { overflow-wrap: anywhere; }
   .issue :global(.page-header h1) { font-size: var(--text-2xl); line-height: 1.2; }
