@@ -66,7 +66,6 @@ export const PENDING_PAGES: ReadonlySet<string> = new Set([
   "/seen",
   "/settings/agents",
   "/settings/billing",
-  "/settings/connections",
   "/settings/instance/sign-in",
   "/settings/notifications",
   "/settings/notifications/renew",
