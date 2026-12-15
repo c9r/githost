@@ -698,7 +698,7 @@ const ENGINE: readonly Row[] = [
     "rate",
     "container.ts:201",
     "The Container restarts once half its memory of push bytes has been ingested.",
-    "apps/engine/src/engine-domain.ts:1521",
+    "apps/engine/src/engine-domain.ts:1525",
     "same",
     "",
   ),
