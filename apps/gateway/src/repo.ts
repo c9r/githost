@@ -252,7 +252,7 @@ export interface Update {
   /** For annotated tags: the object the tag points to, finally. */
   peeled?: string | null | undefined;
   /** Logged as a bypass of branch protection (internal: not in the acceptance log). */
-  reason?: "bypass" | undefined;
+  reason?: "bypass" | "restore" | undefined;
   /** From the engine at receive: whether the new tip has workflow files. Absent: not known. */
   workflows?: boolean | undefined;
   /**
@@ -419,7 +419,9 @@ export type Reason =
   | "fork"
   | "suggestion"
   | "bypass"
-  | "queue";
+  | "queue"
+  /** A kept tip put back (code/branches.ts restoreArchived). */
+  | "restore";
 export type ReviewState =
   | "open"
   | "approved"
@@ -552,6 +554,39 @@ export const reviewRef = pulls.reviewRef;
  */
 /** How long a merged pack stays in R2 after a repack, for fetches that listed it. */
 const PACK_GRACE_MS = 15 * 60_000;
+/**
+ * Kept tips (docs/api/archived-refs.md): every tip a deletion or a non-fast-forward update replaces
+ * stays a ref under refs/archive/<ref without refs/>/<yyyymmddThhmmssZ>[-n], never advertised or
+ * listed, for RESTORE_WINDOW_DAYS (@githost/lib's, 90: one window for everything githost keeps).
+ * The rewrite's roots are every refs row, so the objects stay; the expiry pass deletes the ref after
+ * the window. Writes from outside are refused (auth/can.ts).
+ */
+export const ARCHIVE_PREFIX = "refs/archive/";
+export const RESTORE_WINDOW_DAYS = 90;
+/**
+ * Every ref but the kept tips, as a table: two ranges of the refs primary key ('0' follows '/').
+ * Two unioned ranges, not an OR, which SQLite answers by scanning every row, kept tips included.
+ */
+const LIVE_REFS =
+  "(SELECT name, oid, peeled FROM refs WHERE name < 'refs/archive/' UNION ALL SELECT name, oid, peeled FROM refs WHERE name >= 'refs/archive0')";
+/** Above every kept tip's name and below every later ref's ('/' + the highest code point < '0'). */
+const ARCHIVE_END = "refs/archive/\u{10FFFF}";
+
+/** `yyyymmddThhmmssZ` in UTC, as the archive names stamp it (githostd's util.rs `stamp`). */
+export function archiveStamp(now: number): string {
+  return new Date(now)
+    .toISOString()
+    .replace(/[-:]/g, "")
+    .replace(/\.\d{3}Z$/, "Z");
+}
+
+/** A ref the server keeps when it's replaced: not a kept tip itself, nor the queue's own refs. */
+function keepsTips(ref: string): boolean {
+  return (
+    !ref.startsWith(ARCHIVE_PREFIX) &&
+    !ref.startsWith("refs/heads/gh-readonly-queue/")
+  );
+}
 /** The reclaim scan runs at most this often, and only after a deletion or a forced update. */
 const RECLAIM_EVERY_MS = 24 * 3600_000;
 /** The pause before the swap's forget is tried a second time (reclaim). */
@@ -1721,6 +1756,11 @@ export class Repo extends CountedDurableObject<Env> {
   private async flush(): Promise<void> {
     await this.outbox.flush();
     await this.reportStorage();
+    if (this.keptDue !== undefined) {
+      const due = this.keptDue;
+      this.keptDue = undefined;
+      await retainBy(this.ctx.storage, "archive_expiry", due);
+    }
     // Refs moved since the record summary was computed: compute it shortly (coalesced).
     if (record.recordStale(this.sql))
       await retainBy(
@@ -3685,7 +3725,7 @@ export class Repo extends CountedDurableObject<Env> {
     // refs/pull/<n>/head is every pull request's head, as on GitHub; derived, never stored.
     const refs = this.sql
       .exec<RefRow>(
-        `SELECT name, oid, peeled FROM refs UNION ALL SELECT 'refs/pull/' || id || '/head', head, NULL FROM reviews ORDER BY name`,
+        `SELECT name, oid, peeled FROM ${LIVE_REFS} UNION ALL SELECT 'refs/pull/' || id || '/head', head, NULL FROM reviews ORDER BY name`,
       )
       .toArray();
     const packs = this.sql
@@ -3751,7 +3791,7 @@ export class Repo extends CountedDurableObject<Env> {
         for (const r of this.sql
           .exec<RefRow>(
             `SELECT name, oid, peeled FROM (
-               SELECT name, oid, peeled FROM refs WHERE ${hit}
+               SELECT name, oid, peeled FROM ${LIVE_REFS} WHERE ${hit}
                UNION ALL SELECT 'refs/pull/' || id || '/head', head, NULL FROM reviews WHERE substr(head, 1, ${ref.length}) = ?
              ) GROUP BY coalesce(peeled, oid) LIMIT 2`,
             ref,
@@ -3823,7 +3863,7 @@ export class Repo extends CountedDurableObject<Env> {
         .map((p) => p.key),
       tags: this.sql
         .exec<{ oid: string; peeled: string }>(
-          "SELECT oid, peeled FROM refs WHERE peeled IS NOT NULL ORDER BY name",
+          `SELECT oid, peeled FROM ${LIVE_REFS} WHERE peeled IS NOT NULL ORDER BY name`,
         )
         .toArray(),
     };
@@ -3859,12 +3899,17 @@ export class Repo extends CountedDurableObject<Env> {
     return this.sql
       .exec<RefRow>(
         `SELECT name, oid, peeled FROM (
-           SELECT * FROM (SELECT name, oid, peeled FROM refs WHERE name > ?1 AND name NOT LIKE 'refs/reviews/%' ORDER BY name LIMIT ?2)
+           SELECT * FROM (SELECT name, oid, peeled FROM refs WHERE name > ?1 AND name < 'refs/archive/' ORDER BY name LIMIT ?2)
+           UNION ALL
+           SELECT * FROM (SELECT name, oid, peeled FROM refs WHERE name > ?3 AND name NOT LIKE 'refs/reviews/%' ORDER BY name LIMIT ?2)
            UNION ALL
            SELECT * FROM (SELECT 'refs/pull/' || id || '/head' AS name, head AS oid, NULL AS peeled FROM reviews WHERE name > ?1 ORDER BY name LIMIT ?2)
          ) ORDER BY name LIMIT ?2`,
         after,
         limit,
+        // The page past the kept tips starts after the later of `after` and the archive's end, as
+        // one bound: SQLite ranges the index on one lower bound, so two would scan every kept tip.
+        after > ARCHIVE_END ? after : ARCHIVE_END,
       )
       .toArray();
   }
@@ -4387,6 +4432,42 @@ export class Repo extends CountedDurableObject<Env> {
     );
   }
 
+  /**
+   * Keep `oid`, the tip `ref` had, as refs/archive/<ref>/<stamp>[-n]. Inside the update's
+   * transaction; the update's own ref_log row records it (its `old`). A tag's peeled id goes with it.
+   */
+  private archiveTip(ref: string, oid: string, now: number): void {
+    const base =
+      ARCHIVE_PREFIX + ref.slice("refs/".length) + "/" + archiveStamp(now);
+    const peeled =
+      this.sql
+        .exec<{ peeled: string | null }>(
+          "SELECT peeled FROM refs WHERE name = ? AND oid = ?",
+          ref,
+          oid,
+        )
+        .toArray()[0]?.peeled ?? null;
+    // Several replacements of one ref in one second take -2, -3, …: one existence check each.
+    let name = base;
+    for (
+      let n = 2;
+      this.sql.exec("SELECT 1 FROM refs WHERE name = ?", name).toArray()
+        .length > 0;
+      n++
+    )
+      name = `${base}-${String(n)}`;
+    this.sql.exec("INSERT INTO refs VALUES (?, ?, ?)", name, oid, peeled);
+    const due = now + RESTORE_WINDOW_DAYS * 86_400_000;
+    this.keptDue = Math.min(this.keptDue ?? due, due);
+  }
+
+  /**
+   * When the earliest tip kept since the last flush expires: archiveTip runs inside a synchronous
+   * transaction, so flush() arms the expiry pass ("archive_expiry") once the transaction is done.
+   * A rolled-back transaction leaves it set, and the pass then finds nothing to expire.
+   */
+  private keptDue: number | undefined;
+
   /** Apply one checked update and record it in the log and the event log. Inside a transaction. */
   private apply(
     a: Actor,
@@ -4396,8 +4477,11 @@ export class Repo extends CountedDurableObject<Env> {
     quiet = false,
   ): void {
     // What this update may have left unreachable: the reclaim scan is due (frozen-pack rewrite).
-    if (u.new === ZERO_ID || (u.old !== ZERO_ID && u.forced !== false))
-      this.setMeta("reclaim_due", "1");
+    const replaces =
+      u.old !== ZERO_ID && (u.new === ZERO_ID || u.forced !== false);
+    if (u.new === ZERO_ID || replaces) this.setMeta("reclaim_due", "1");
+    // Whatever protection says, a replaced tip is kept (a rule can be relaxed, then force-pushed).
+    if (replaces && keepsTips(u.ref)) this.archiveTip(u.ref, u.old, now);
     if (u.new === ZERO_ID) {
       this.sql.exec("DELETE FROM refs WHERE name = ?", u.ref);
       // A deleted branch is no longer anyone's work (overlap/store.ts).
@@ -4932,7 +5016,8 @@ export class Repo extends CountedDurableObject<Env> {
         tip === ZERO_ID &&
         (expect !== ZERO_ID ||
           (head !== undefined && this.cur(head) !== ZERO_ID) ||
-          this.sql.exec("SELECT 1 FROM refs LIMIT 1").toArray().length > 0)
+          this.sql.exec(`SELECT 1 FROM ${LIVE_REFS} LIMIT 1`).toArray().length >
+            0)
       )
         return {
           error: `no branch ${req.ref.slice("refs/heads/".length)}: start it with from (a branch or commit to start at)`,
@@ -5071,6 +5156,8 @@ export class Repo extends CountedDurableObject<Env> {
               ref: req.ref,
               old: tip,
               new: out.commit,
+              // The commit's parent is the tip it replaces: a fast-forward, nothing to keep.
+              forced: false,
               author: { name: a.name, email: who.email, username: a.name },
               edited: req.edits.map((e) => e.path),
               editedOids: editedOids(req.edits, dirs, raw, out.blobs),
@@ -5224,7 +5311,7 @@ export class Repo extends CountedDurableObject<Env> {
       .toArray()[0];
     const refs = this.sql
       .exec<{ n: number }>(
-        "SELECT COUNT(*) AS n FROM refs WHERE name NOT LIKE 'refs/reviews/%'",
+        `SELECT COUNT(*) AS n FROM ${LIVE_REFS} WHERE name NOT LIKE 'refs/reviews/%'`,
       )
       .one().n;
     const openReviews = this.sql
@@ -7124,7 +7211,7 @@ export class Repo extends CountedDurableObject<Env> {
         .one().state === "open";
     const have = this.sql
       .exec<{ oid: string }>(
-        "SELECT DISTINCT oid FROM refs WHERE name NOT LIKE 'refs/reviews/%' LIMIT 1000",
+        `SELECT DISTINCT oid FROM ${LIVE_REFS} WHERE name NOT LIKE 'refs/reviews/%' LIMIT 1000`,
       )
       .toArray()
       .map((x) => x.oid);
@@ -7161,6 +7248,24 @@ export class Repo extends CountedDurableObject<Env> {
   }
 
   // ---- releases (code-releases; tables and queries in releases/store.ts) ----
+
+  /**
+   * Kept tips under `prefix` (refs/archive/…, ARCHIVE_PREFIX), newest name first, before `before`
+   * (a name, for the next page), at most `limit`: one range of the refs primary key, however many
+   * tips are kept.
+   */
+  archivedPage(prefix: string, before: string | null, limit: number): RefRow[] {
+    if (!prefix.startsWith(ARCHIVE_PREFIX)) return [];
+    const end = prefix + "\u{10FFFF}";
+    return this.sql
+      .exec<RefRow>(
+        "SELECT name, oid, peeled FROM refs WHERE name >= ? AND name < ? ORDER BY name DESC LIMIT ?",
+        prefix,
+        before !== null && before < end ? before : end,
+        limit,
+      )
+      .toArray();
+  }
 
   /** Refs under `prefix`, by name (descending by default), one page (tags lists). */
   refsPage(

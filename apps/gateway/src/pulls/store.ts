@@ -1655,7 +1655,13 @@ export function applySuggestions(
     );
   if (r.headRef !== null) {
     if (db.cur(r.headRef) !== s.old) moved();
-    db.apply(a, { ref: r.headRef, old: s.old, new: s.new }, "suggestion", now);
+    db.apply(
+      a,
+      // The suggestion's commit is on the head: a fast-forward.
+      { ref: r.headRef, old: s.old, new: s.new, forced: false },
+      "suggestion",
+      now,
+    );
     if (mustPull(db.sql, n).head !== s.new)
       newRevision(db, a, n, s.new, null, now);
   } else {
@@ -1790,7 +1796,13 @@ export function mergePull(
     true,
   );
   if (m.merged !== m.old)
-    db.apply(a, { ref: r.target, old: m.old, new: m.merged }, "merge", now);
+    db.apply(
+      a,
+      // The merge is built on the base's tip: a fast-forward, nothing to keep.
+      { ref: r.target, old: m.old, new: m.merged, forced: false },
+      "merge",
+      now,
+    );
   db.sql.exec(
     "UPDATE reviews SET state = 'merged', merged_oid = ?, merged_by = ?, merge_method = ?, updated_at = ?, auto_merge = NULL, auto_merge_due = NULL, dirty = dirty + 1 WHERE id = ?",
     m.merged,

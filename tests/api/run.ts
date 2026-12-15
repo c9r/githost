@@ -286,6 +286,7 @@ const PARTS = [
   "search",
   "delegation",
   "provenance",
+  "archive",
   "conversation",
   "retire",
   "record",
@@ -2577,6 +2578,8 @@ async function main() {
   if (part("delegation")) await (await import("./delegation.ts")).run(helpers);
   // Provenance: who pushed, for whom, and why (tests/api/provenance.ts).
   if (part("provenance")) await (await import("./provenance.ts")).run(helpers);
+  // Kept tips: what a force push or a deletion replaced, restorable (tests/api/archive.ts).
+  if (part("archive")) await (await import("./archive.ts")).run(helpers);
   // The conversation: @org/team mentions and GitHub-shaped comment webhooks (tests/api/conversation.ts).
   if (part("conversation"))
     await (await import("./conversation.ts")).run(helpers);
