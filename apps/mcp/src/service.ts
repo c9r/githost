@@ -2,6 +2,8 @@
 // its path; /mcp reaches SessionDomain through its client. routes.ts MCP_ROUTES lists them, with
 // what each accepts and its bound.
 import { boundedBindings } from "./transport/bounded.ts";
+import { Budget, budgeted } from "@githost/lib/subrequest-budget";
+import { mcpMaxSubrequests } from "./routes.ts";
 import { WorkerEntrypoint } from "cloudflare:workers";
 import { HttpError } from "@githost/lib/http-error";
 import { toHttpErrorResponse } from "@githost/lib/http-error-response";
@@ -78,7 +80,9 @@ async function handleMcpRequest(
   try {
     // Every answer a tool reads from another Domain is capped at 8 MiB (bounded.ts).
     return await routeMcpService({
-      env: boundedBindings(env),
+      // Every call that leaves the Worker counts, and the one past the most any route declares
+      // throws instead of being made, in every mode (main's enforced budget).
+      env: budgeted(boundedBindings(env), new Budget(mcpMaxSubrequests())),
       url,
       path: url.pathname,
       request,
