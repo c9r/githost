@@ -135,7 +135,7 @@ describe("agents", () => {
 });
 
 describe("POST /api/v3/admin/users/:username/authorizations", () => {
-  it("makes the person's full token at their Account object, on the administrator's seal", async () => {
+  it("makes the caller's own full token at their Account object, on the bearer's own text", async () => {
     const w = fakeWorld();
     const r = await call(w, "POST", "/api/v3/admin/users/mona/authorizations", {
       auth: "Bearer " + w.accounts.admin.token,
@@ -147,20 +147,35 @@ describe("POST /api/v3/admin/users/:username/authorizations", () => {
       token_last_eight: "sonated1",
       note: "demo seed",
       scopes: ["repo"],
+      expires_at: new Date(1_707_776_000_000).toISOString(),
       user: { id: 101, login: "mona", type: "User" },
     });
-    const made = w.sent.find((s) => s.path === "/tokens");
+    // auth checks it's a session the person signed in to; a seal couldn't show it.
+    const made = w.sent.find((s) => s.path === "/tokens/full");
     expect([made?.name, made?.method]).toEqual(["a101", "POST"]);
-    expect(made?.authorization).toMatch(/^Bearer \S+$/);
+    expect(made?.authorization).toBe("Bearer " + w.accounts.admin.token);
     expect(made?.body).toEqual({
       name: "demo seed",
-      full: true,
-      permissions: {},
-      repositories: "all",
-      refs: null,
-      paths: null,
       expires: { kind: "default" },
     });
+  });
+
+  it("refuses making someone else's, an administrator's, another person's or an agent's call alike, before Account", async () => {
+    const w = fakeWorld();
+    for (const [who, login] of [
+      ["admin", "acceptance-agents"],
+      ["person", "mona"],
+      ["agent", "mona"],
+    ] as const) {
+      const r = await call(
+        w,
+        "POST",
+        `/api/v3/admin/users/${login}/authorizations`,
+        { auth: "Bearer " + w.accounts[who].token, body: {} },
+      );
+      expect(r.status).toBe(403);
+    }
+    expect(w.sent.filter((s) => s.path === "/tokens/full")).toEqual([]);
   });
 
   it("refuses an organization 422, no such login 404 and a stranger 401, before Account", async () => {
@@ -192,6 +207,6 @@ describe("POST /api/v3/admin/users/:username/authorizations", () => {
       },
     );
     expect(anon.status).toBe(401);
-    expect(w.sent.filter((s) => s.path === "/tokens")).toEqual([]);
+    expect(w.sent.filter((s) => s.path.startsWith("/tokens"))).toEqual([]);
   });
 });

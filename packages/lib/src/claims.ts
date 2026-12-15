@@ -382,7 +382,7 @@ interface ClaimsPrincipal {
    * seal's minute (a rename after that is a new seal).
    */
   readonly login: string;
-  /** An agent's owner account id; null for a person. */
+  /** An agent's owner account id; null for a person or a connector. The parser refuses any other combination. */
   readonly owner: number | null;
   /** An agent's chain of account ids, its creator first (at most MAX_CLAIMS_CHAIN). */
   readonly chain: readonly number[];
@@ -859,11 +859,20 @@ function parsePrincipal(
       : value.grantVersion === null
         ? null
         : undefined;
+  // As its owner is: without one, nothing says where an agent's grant is.
+  const owner =
+    kind === "agent"
+      ? isId(value.owner)
+        ? value.owner
+        : undefined
+      : value.owner === null
+        ? null
+        : undefined;
   if (
     !hasOnly(value, PRINCIPAL_KEYS) ||
     !isId(value.id) ||
     !isName(value.login) ||
-    !(value.owner === null || isId(value.owner)) ||
+    owner === undefined ||
     !isIds(value.chain) ||
     value.chain.length > MAX_CLAIMS_CHAIN ||
     token === undefined ||
@@ -875,7 +884,7 @@ function parsePrincipal(
     kind,
     id: value.id,
     login: value.login,
-    owner: value.owner,
+    owner,
     chain: value.chain,
     token,
     session: value.session,

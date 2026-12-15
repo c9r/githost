@@ -103,6 +103,25 @@ async function createToken(
   return response.json<Credential.TokenCreated>();
 }
 
+/**
+ * `POST /tokens/full`: a person's full-access token, its text shown once. `access.token` is their web
+ * session's own text, not a seal: auth checks it's a session they signed in to themselves.
+ */
+async function createFullToken(
+  access: Client.AccountAccess,
+  ref: Account.Ref,
+  body: Credential.FullTokenBody,
+): Promise<Credential.TokenCreated> {
+  const response = await Client.callAccount(
+    access,
+    ref,
+    "POST",
+    "/tokens/full",
+    { json: body },
+  );
+  return response.json<Credential.TokenCreated>();
+}
+
 /** `POST /tokens/made-by`: end the tokens `memberId` made here (`S(auth, member-left)`). */
 async function revokeTokensMadeBy(
   access: Client.AccountAccess,
@@ -168,6 +187,7 @@ export {
   endSession,
   listTokens,
   createToken,
+  createFullToken,
   revokeToken,
   revokeTokensMadeBy,
   rotateToken,

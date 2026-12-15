@@ -22,7 +22,7 @@ interface IssueMeta {
 }
 
 export default async function issue(t: GhCtx) {
-  const { R, admin, mkAgent, ghUser, check, checkUnlessPending, eq } = t;
+  const { R, admin, mkAgent, ghUser, check, eq } = t;
   const expect: GhCtx["expect"] = t.expect; // an assertion function must be called through an annotated name
   const gina = ghUser(await mkAgent("igina"));
   const olga = ghUser(await mkAgent("iolga"));
@@ -194,8 +194,7 @@ export default async function issue(t: GhCtx) {
       j.milestone?.title ?? null,
     ];
   };
-  await checkUnlessPending(
-    "issue:meta",
+  await check(
     "gh issue create --label --assignee @me --milestone: the issue has all three",
     async () => {
       await gina.gh([
@@ -241,8 +240,7 @@ export default async function issue(t: GhCtx) {
       );
     },
   );
-  await checkUnlessPending(
-    "issue:meta",
+  await check(
     "gh issue edit: title and body, then labels, assignee and milestone added and removed",
     async () => {
       await gina.gh([
@@ -287,61 +285,57 @@ export default async function issue(t: GhCtx) {
       eq(await meta(n), [[], [], null], "removed");
     },
   );
-  await checkUnlessPending(
-    "issue:meta",
-    "gh issue comment --edit-last, then --delete-last",
-    async () => {
-      await gina.gh([
-        "issue",
-        "comment",
-        String(n),
-        "-R",
-        full,
-        "--edit-last",
-        "-b",
-        "Edited comment",
-      ]);
-      const comments = async (): Promise<string[]> => {
-        const v: unknown = JSON.parse(
-          (
-            await gina.gh([
-              "issue",
-              "view",
-              String(n),
-              "-R",
-              full,
-              "--json",
-              "comments",
-            ])
-          ).stdout,
-        );
-        const list =
-          v !== null &&
-          typeof v === "object" &&
-          "comments" in v &&
-          Array.isArray(v.comments)
-            ? v.comments
-            : [];
-        return list.map((c: unknown) =>
-          c !== null && typeof c === "object" && "body" in c
-            ? String(c.body)
-            : "",
-        );
-      };
-      eq((await comments()).at(-1), "Edited comment", "edited");
-      const before = (await comments()).length;
-      await gina.gh([
-        "issue",
-        "comment",
-        String(n),
-        "-R",
-        full,
-        "--delete-last",
-        "--yes",
-      ]);
-      eq((await comments()).length, before - 1, "deleted");
-    },
-  );
+  await check("gh issue comment --edit-last, then --delete-last", async () => {
+    await gina.gh([
+      "issue",
+      "comment",
+      String(n),
+      "-R",
+      full,
+      "--edit-last",
+      "-b",
+      "Edited comment",
+    ]);
+    const comments = async (): Promise<string[]> => {
+      const v: unknown = JSON.parse(
+        (
+          await gina.gh([
+            "issue",
+            "view",
+            String(n),
+            "-R",
+            full,
+            "--json",
+            "comments",
+          ])
+        ).stdout,
+      );
+      const list =
+        v !== null &&
+        typeof v === "object" &&
+        "comments" in v &&
+        Array.isArray(v.comments)
+          ? v.comments
+          : [];
+      return list.map((c: unknown) =>
+        c !== null && typeof c === "object" && "body" in c
+          ? String(c.body)
+          : "",
+      );
+    };
+    eq((await comments()).at(-1), "Edited comment", "edited");
+    const before = (await comments()).length;
+    await gina.gh([
+      "issue",
+      "comment",
+      String(n),
+      "-R",
+      full,
+      "--delete-last",
+      "--yes",
+    ]);
+    eq((await comments()).length, before - 1, "deleted");
+  });
   await check(
     "gh issue: an outsider can neither see nor open issues",
     async () => {

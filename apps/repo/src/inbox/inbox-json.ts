@@ -10,6 +10,7 @@ import {
   isStrs,
   type Json,
 } from "../tenant/tenant-parse.ts";
+import { actorRef } from "./actor-ref.ts";
 import type * as Inbox from "./inbox.ts";
 
 /** A slot's facets: name to value (the contract's SlotState.now and .was). */
@@ -127,9 +128,9 @@ function subjectOf(v: unknown): Inbox.Subject | undefined {
 function actorOf(v: unknown): Inbox.ActorRef | undefined {
   if (!isObject(v) || !isInt(v.accountId) || !isIntOrNull(v.ownerId))
     return undefined;
-  const kind = oneOf(["User", "Bot"] as const, v.kind);
-  if (kind === undefined) return undefined;
-  return { accountId: v.accountId, kind, ownerId: v.ownerId };
+  if (oneOf(["User", "Bot"] as const, v.kind) === undefined) return undefined;
+  // The kind is the id's to say, whatever the sender inferred.
+  return actorRef(v.accountId, v.ownerId);
 }
 
 function watchMatchOf(v: unknown): Inbox.WatchMatch | undefined {

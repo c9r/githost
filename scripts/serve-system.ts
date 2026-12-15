@@ -11,7 +11,7 @@
 // Environment: PORT (default 8787), ACCEPTANCE_TOKEN (admin bearer token), GITHOST_STATE_DIR
 // (default: a fresh temporary directory per run, removed when serve stops),
 // GITHOST_COUNT_SUBREQUESTS=1 (record each invocation's subrequests for tests/system/subrequests.ts),
-// ADMIN_CLAIM and AUTH_* (sign-in's providers, as acceptance:serve takes them).
+// ADMIN_CLAIM and AUTH_* (sign-in's providers), GITHOST_PLANS and GITHOST_STRIPE_* (plans and billing).
 //
 // The CI runner (crates/runner) stands in for RunnerDomain's Container the same way: a native
 // process on loopback at RUNNER_URL, behind a door secret made fresh each start (RUNNER_SECRET), that
@@ -244,7 +244,21 @@ for (const p of ["GITHUB", "GOOGLE", "OIDC"])
     const v = process.env[`AUTH_${p}_${part}`] ?? "";
     if (v !== "") signIn[`${p}_${part}`] = v;
   }
-vars.auth = { ...vars.auth, ...signIn };
+// Plans and billing (docs/selfhost/deploy.md), off unless set, for tests/billing and
+// scripts/stripe-check.ts. Prefixed, so a STRIPE_SECRET_KEY in someone's shell never turns
+// billing on by accident.
+const billing: Record<string, string> = {};
+for (const name of [
+  "PLANS",
+  "STRIPE_SECRET_KEY",
+  "STRIPE_WEBHOOK_SECRET",
+  "STRIPE_API_BASE",
+  "STRIPE_PORTAL_CONFIGURATION",
+]) {
+  const v = env(`GITHOST_${name}`);
+  if (v !== undefined) billing[name] = v;
+}
+vars.auth = { ...vars.auth, ...signIn, ...billing };
 // Web Push's VAPID pair (docs/selfhost/push.md): GITHOST_VAPID_KEYS if given, else one kept in the
 // state directory, so a device subscribed before a restart stays subscribed. repo signs with the
 // pair; api and web hand browsers its public half, so push reads as on.

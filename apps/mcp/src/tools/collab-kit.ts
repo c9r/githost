@@ -19,6 +19,8 @@ import {
 } from "./tool.ts";
 
 const COLLAB_PURPOSE = "collab";
+/** The purpose the Inbox's routes take from a front. */
+const INBOX_PURPOSE = "inbox";
 
 /** GitHub's most assignees on one issue. */
 const MAX_ASSIGNEES = 10;
@@ -214,6 +216,7 @@ export type { Resolved };
 export {
   COLLAB_PURPOSE,
   EDIT,
+  INBOX_PURPOSE,
   MAX_ASSIGNEES,
   MAX_LABELS,
   MAX_LIST,
