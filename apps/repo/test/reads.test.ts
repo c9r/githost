@@ -402,8 +402,8 @@ describe("the merged reads", () => {
     });
   });
 
-  it("reads only the home when the reader has no sources", async () => {
-    expect((await readRepos("person", "")).names).toEqual(["kiosk"]);
+  it("reads the home and the org its reader founded, a source since the org's construction", async () => {
+    expect((await readRepos("person", "")).names).toEqual(["kiosk", "ledger"]);
   });
 
   it("says how many sources it left out past 16, and nothing when it read them all", async () => {

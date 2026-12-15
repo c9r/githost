@@ -200,7 +200,7 @@ const CASES: Readonly<Record<keyof typeof F, Case>> = {
       TenantClient.putViewSource(
         a,
         person,
-        ACCOUNTS.org,
+        ACCOUNTS.newOrg,
         F.theMergeSignsASourceItDoesntHold.body,
       ),
   },
