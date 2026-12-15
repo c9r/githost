@@ -41,6 +41,19 @@ export const GAPS = {
     closes:
       "web-collab: read the repository's own list (repo's watches-client listWatches, one call) on the file page",
   },
+  "tree-commits": {
+    missing:
+      "each entry's last commit in a folder's list (the engine's tree-commits, which repo's /code doesn't serve)",
+    meanwhile:
+      "a folder's rows, and Code's front page's, show each file's size instead of its last commit and when; the folder's latest commit still heads the list",
+    closes: "plat-pack (repo's /code serving the engine's tree-commits)",
+  },
+  "ref-counts": {
+    missing:
+      "a repository's branch and tag totals past the 100 of each a page reads (repo's GET /refs/counts has no client)",
+    meanwhile: 'About counts the first 100 and says "100+"',
+    closes: "plat-actors (refs-client: counts, GET /refs/counts)",
+  },
   "tag-releases": {
     missing: "the releases of a page of tags",
     meanwhile: "no release labels on Tags",
@@ -53,14 +66,6 @@ export const GAPS = {
       "a review reads as of revision 1, and a push in the feed names none",
     closes:
       "collab-port (revision on Pulls.ReviewVal; the synchronize event's payload)",
-  },
-
-  "recent-pushes": {
-    missing:
-      "the repository's newest ref updates: GET /log serves them newest first, but refs-client has only logAfter",
-    meanwhile: 'no "Compare & pull request" for the viewer\'s recent pushes',
-    closes:
-      "plat-actors (refs-client: a newest-first log read, GET /log?before=&limit=)",
   },
   "issue-files": {
     missing: "the record's issue files, listed with the database's issues",
