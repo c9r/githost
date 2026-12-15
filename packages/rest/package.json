@@ -18,7 +18,8 @@
     "./protection": "./src/protection.ts",
     "./collaborators": "./src/collaborators.ts",
     "./archived": "./src/archived.ts",
-    "./invitations": "./src/invitations.ts"
+    "./invitations": "./src/invitations.ts",
+    "./record": "./src/record.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",

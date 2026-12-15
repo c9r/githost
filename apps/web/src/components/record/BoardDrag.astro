@@ -1,0 +1,464 @@
+---
+/**
+ * Dragging on a board or a list, on pointer events and nothing else (no library: review/ui-primitives
+ * on the program repository). The page works without it: every move is also the Move menu's.
+ *
+ * - Mouse and pen: press a card and move 4px to lift it, so a click still opens it.
+ * - Touch: hold a card for 350ms (moving under 8px) to lift it; a swipe still scrolls.
+ * - Keyboard: Space on a card's link lifts it; ↑ and ↓ move it within its column (and on past the
+ *   end into the next), ← and → to the column beside; Space or Enter drops it; Escape puts it back.
+ *
+ * The card itself moves through the page as the slot it will land in, and a copy follows the
+ * pointer. Dropping it posts one form, `{path, into, after}`, to the page (`data-action`), which
+ * commits one file as the person and answers with the board as it stands. The card stays where it
+ * was dropped, saying "Saving…", and stays usable meanwhile. Drops are sent one at a time, each
+ * with the page's latest carry of recent moves (lib/board-order.ts `writtenParams`), so two quick
+ * drops land in order. The board is swapped for the answer once nothing is in flight and nothing
+ * is being dragged; a refused drop swaps it at once, so the card visibly goes back, and its reason
+ * shows above the board.
+ *
+ * Markup it reads: `[data-board]` (with `data-action`) holds `[data-lane]`s, which hold lists
+ * `[data-column]`, which hold items `[data-path][data-movable]` with `data-title`, each with a link.
+ * A `[data-board-flash]` above the board holds the page's outcome.
+ */
+---
+<div id="board-live" class="sr-only" aria-live="polite" aria-atomic="true"></div>
+<script>
+  const ITEM = "[data-path][data-movable]";
+  const LIST = "[data-column]";
+  const live = document.getElementById("board-live");
+  const say = (text: string) => {
+    if (live === null) return;
+    live.textContent = "";
+    window.setTimeout(() => (live.textContent = text), 30);
+  };
+  const boardOf = (el: Element) => el.closest<HTMLElement>("[data-board]");
+  const laneOf = (el: Element) => el.closest<HTMLElement>("[data-lane]");
+  const listsIn = (lane: Element) => [...lane.querySelectorAll<HTMLElement>(LIST)];
+  const items = (list: Element) => [...list.children].filter((c): c is HTMLElement => c instanceof HTMLElement && c.matches("[data-path]"));
+  const nameOf = (list: Element) => {
+    // The column's own heading: the first id (in lanes the lane's name follows it).
+    const id = list.getAttribute("aria-labelledby")?.split(" ")[0] ?? null;
+    const h = id !== null ? document.getElementById(id) : null;
+    return (h?.firstChild?.textContent ?? list.getAttribute("data-name") ?? "").trim();
+  };
+  const where = (item: HTMLElement) => {
+    const list = item.parentElement!;
+    const all = items(list);
+    return `${nameOf(list)}, ${all.indexOf(item) + 1} of ${all.length}`;
+  };
+
+  type Spot = { list: HTMLElement; next: Element | null };
+  type Drag = {
+    item: HTMLElement;
+    from: Spot;
+    lane: HTMLElement | null;
+    ghost: HTMLElement | null;
+    dx: number;
+    dy: number;
+    keyboard: boolean;
+  };
+  let drag: Drag | null = null;
+  let pending = 0;
+  let deferred: Document | null = null;
+  let queue: Promise<void> = Promise.resolve();
+
+  // ---- Lifting and dropping, whatever started it.
+
+  function lift(item: HTMLElement, keyboard: boolean, x = 0, y = 0) {
+    const list = item.parentElement as HTMLElement;
+    const r = item.getBoundingClientRect();
+    drag = { item, from: { list, next: item.nextElementSibling }, lane: laneOf(item), ghost: null, dx: x - r.left, dy: y - r.top, keyboard };
+    item.classList.add("is-lifted");
+    document.documentElement.classList.add("board-dragging");
+    if (!keyboard) {
+      const ghost = item.cloneNode(true) as HTMLElement;
+      ghost.classList.remove("is-lifted");
+      ghost.classList.add("board-ghost");
+      ghost.removeAttribute("data-movable");
+      ghost.setAttribute("aria-hidden", "true");
+      // Its own ids: an avatar's clip and gradients are `url(#id)`, which would otherwise resolve to
+      // the lifted original's, hidden, and draw it blank.
+      const ids = new Map<string, string>();
+      for (const e of ghost.querySelectorAll("[id]")) { ids.set(e.id, `${e.id}-ghost`); e.id = `${e.id}-ghost`; }
+      if (ids.size > 0) {
+        for (const e of ghost.querySelectorAll("*")) {
+          for (const at of [...e.attributes]) {
+            if (!at.value.includes("#")) continue;
+            const v = at.value.replace(/url\(#([^)]+)\)|^#(.+)$/g, (m, u?: string, h?: string) => { const n = ids.get(u ?? h ?? ""); return n === undefined ? m : u !== undefined ? `url(#${n})` : `#${n}`; });
+            if (v !== at.value) e.setAttribute(at.name, v);
+          }
+        }
+      }
+      ghost.style.width = `${r.width}px`;
+      ghost.style.height = `${r.height}px`;
+      document.body.append(ghost);
+      drag.ghost = ghost;
+      follow(x, y);
+    }
+    item.style.setProperty("--slot-h", `${r.height}px`);
+    say(`Picked up “${item.dataset.title}”, ${where(item)}.${keyboard ? " Arrow keys move it, Space drops it, Escape puts it back." : ""}`);
+  }
+
+  function follow(x: number, y: number) {
+    if (drag?.ghost == null) return;
+    drag.ghost.style.transform = `translate(${x - drag.dx}px, ${y - drag.dy}px)`;
+  }
+
+  function end() {
+    if (drag === null) return;
+    drag.item.classList.remove("is-lifted");
+    drag.item.style.removeProperty("--slot-h");
+    drag.ghost?.remove();
+    document.documentElement.classList.remove("board-dragging");
+    document.querySelectorAll(".is-over").forEach((e) => e.classList.remove("is-over"));
+    drag = null;
+    stopScroll();
+    if (deferred !== null && pending === 0) {
+      const d = deferred;
+      deferred = null;
+      swap(d, null);
+    }
+  }
+
+  function cancel() {
+    if (drag === null) return;
+    const { item, from } = drag;
+    from.list.insertBefore(item, from.next && from.next.parentElement === from.list ? from.next : null);
+    const title = item.dataset.title;
+    const link = drag.keyboard ? item.querySelector<HTMLElement>("a") : null;
+    end();
+    link?.focus();
+    say(`“${title}” put back, ${where(item)}.`);
+  }
+
+  function drop() {
+    if (drag === null) return;
+    const { item, from, keyboard } = drag;
+    const list = item.parentElement as HTMLElement;
+    const prev = item.previousElementSibling as HTMLElement | null;
+    const same = list === from.list && item.nextElementSibling === from.next;
+    const board = boardOf(item);
+    end();
+    if (keyboard) item.querySelector<HTMLElement>("a")?.focus();
+    if (same || board === null) {
+      say(`“${item.dataset.title}” dropped where it was.`);
+      return;
+    }
+    const after = prev?.dataset.path ?? "";
+    const into = list.dataset.column ?? "";
+    say(`“${item.dataset.title}” moved to ${where(item)}${prev !== null ? `, after “${prev.dataset.title}”` : ", at the top"}. Saving…`);
+    commit(board, item, into, after, keyboard);
+  }
+
+  // ---- Where a lifted card goes.
+
+  /** Put the card where the pointer is: the list under it (in its own lane), before the first card whose middle is below. */
+  function moveTo(x: number, y: number) {
+    if (drag === null) return;
+    const hit = document.elementFromPoint(x, y);
+    if (hit === null) return;
+    const col = hit.closest<HTMLElement>("[data-col]");
+    let list = hit.closest<HTMLElement>(LIST) ?? col?.querySelector<HTMLElement>(LIST) ?? null;
+    if (list === null || (drag.lane !== null && laneOf(list) !== drag.lane) || boardOf(list) !== boardOf(drag.item)) return;
+    // A folded column (done) opens to take it, at its top.
+    const fold = list.closest("details");
+    if (fold !== null && !fold.open) fold.open = true;
+    document.querySelectorAll(".is-over").forEach((e) => e !== col && e.classList.remove("is-over"));
+    col?.classList.add("is-over");
+    const others = items(list).filter((i) => i !== drag!.item);
+    const before = others.find((i) => {
+      const r = i.getBoundingClientRect();
+      return y < r.top + r.height / 2;
+    }) ?? null;
+    if (drag.item.parentElement === list && drag.item.nextElementSibling === before) return;
+    if (before === null && drag.item.parentElement === list && drag.item === list.lastElementChild) return;
+    list.insertBefore(drag.item, before);
+  }
+
+  /** The keyboard's moves: by one within the list, or to the list beside. */
+  function step(key: string) {
+    if (drag === null) return;
+    const item = drag.item;
+    const list = item.parentElement as HTMLElement;
+    const lists = listsIn(drag.lane ?? boardOf(item)!);
+    const at = lists.indexOf(list);
+    const here = items(list);
+    const i = here.indexOf(item);
+    if (key === "ArrowUp") {
+      if (i > 0) list.insertBefore(item, here[i - 1]!);
+      else if (at > 0) lists[at - 1]!.append(item);
+      else return say("At the top of the first column.");
+    } else if (key === "ArrowDown") {
+      if (i < here.length - 1) list.insertBefore(item, here[i + 1]!.nextElementSibling);
+      else if (at < lists.length - 1) lists[at + 1]!.prepend(item);
+      else return say("At the end of the last column.");
+    } else {
+      const to = lists[at + (key === "ArrowLeft" ? -1 : 1)];
+      if (to === undefined) return say(key === "ArrowLeft" ? "This is the first column." : "This is the last column.");
+      const fold = to.closest("details");
+      if (fold !== null && !fold.open) fold.open = true;
+      const there = items(to);
+      to.insertBefore(item, there[Math.min(i, there.length)] ?? null);
+    }
+    refocus(item);
+    item.scrollIntoView({ block: "nearest", inline: "nearest", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth" });
+    say(where(item));
+  }
+
+  /** Moving a focused card through the page drops its focus: give it back, once the move has settled. */
+  function refocus(item: HTMLElement) {
+    const link = item.querySelector<HTMLElement>(".board-card-t, .blist-title a, a");
+    link?.focus({ preventScroll: true });
+    requestAnimationFrame(() => { if (document.activeElement !== link) link?.focus({ preventScroll: true }); });
+  }
+
+  // ---- Scrolling the board and the page near their edges while dragging.
+
+  let scrollX = 0;
+  let scrollY = 0;
+  let scroller: HTMLElement | null = null;
+  let raf = 0;
+  function edges(x: number, y: number) {
+    const EDGE = 56;
+    const cols = document.elementFromPoint(x, y)?.closest<HTMLElement>(".board-cols") ?? drag?.item.closest<HTMLElement>(".board-cols") ?? null;
+    scroller = cols;
+    scrollX = 0;
+    if (cols !== null) {
+      const r = cols.getBoundingClientRect();
+      if (x < r.left + EDGE) scrollX = -Math.ceil((r.left + EDGE - x) / 4);
+      else if (x > r.right - EDGE) scrollX = Math.ceil((x - (r.right - EDGE)) / 4);
+    }
+    scrollY = y < EDGE ? -Math.ceil((EDGE - y) / 4) : y > innerHeight - EDGE ? Math.ceil((y - (innerHeight - EDGE)) / 4) : 0;
+    if ((scrollX !== 0 || scrollY !== 0) && raf === 0) raf = requestAnimationFrame(tick);
+  }
+  let lastX = 0;
+  let lastY = 0;
+  function tick() {
+    raf = 0;
+    if (drag === null || (scrollX === 0 && scrollY === 0)) return;
+    if (scrollX !== 0 && scroller !== null) scroller.scrollLeft += scrollX;
+    if (scrollY !== 0) window.scrollBy(0, scrollY);
+    moveTo(lastX, lastY);
+    raf = requestAnimationFrame(tick);
+  }
+  function stopScroll() {
+    scrollX = scrollY = 0;
+    if (raf !== 0) cancelAnimationFrame(raf);
+    raf = 0;
+  }
+
+  // ---- Pointer and touch.
+
+  let press: { item: HTMLElement; x: number; y: number; id: number; touch: boolean; timer: number } | null = null;
+  let swallowClick = false;
+  document.addEventListener("pointerdown", (e) => {
+    if (drag !== null || e.button !== 0 || !(e.target instanceof Element)) return;
+    const item = e.target.closest<HTMLElement>(ITEM);
+    if (item === null || e.target.closest(".board-move, .board-card-a, button, input, summary") !== null || boardOf(item) === null) return;
+    const touch = e.pointerType === "touch";
+    press = { item, x: e.clientX, y: e.clientY, id: e.pointerId, touch, timer: 0 };
+    if (touch) {
+      press.timer = window.setTimeout(() => {
+        if (press === null) return;
+        lift(press.item, false, press.x, press.y);
+        navigator.vibrate?.(10);
+      }, 350);
+    }
+  });
+  document.addEventListener("pointermove", (e) => {
+    if (press === null || e.pointerId !== press.id) return;
+    lastX = e.clientX;
+    lastY = e.clientY;
+    if (drag === null) {
+      const far = Math.hypot(e.clientX - press.x, e.clientY - press.y);
+      if (press.touch) {
+        if (far > 8) {
+          window.clearTimeout(press.timer);
+          press = null;
+        }
+        return;
+      }
+      if (far < 4) return;
+      lift(press.item, false, press.x, press.y);
+      try { press.item.setPointerCapture(e.pointerId); } catch { /* the pointer may be gone */ }
+    }
+    e.preventDefault();
+    follow(e.clientX, e.clientY);
+    moveTo(e.clientX, e.clientY);
+    edges(e.clientX, e.clientY);
+  });
+  // Once a card is lifted by touch, a finger's move drags it instead of scrolling the page.
+  document.addEventListener("touchmove", (e) => { if (drag !== null && !drag.keyboard) e.preventDefault(); }, { passive: false });
+  const up = (e: PointerEvent) => {
+    if (press === null || e.pointerId !== press.id) return;
+    window.clearTimeout(press.timer);
+    press = null;
+    if (drag !== null && !drag.keyboard) {
+      swallowClick = true;
+      window.setTimeout(() => (swallowClick = false), 0);
+      if (e.type === "pointercancel") cancel();
+      else drop();
+    }
+  };
+  document.addEventListener("pointerup", up);
+  document.addEventListener("pointercancel", up);
+  // A drag ends in a click on the card's link: that click isn't a visit.
+  document.addEventListener("click", (e) => {
+    if (!swallowClick) return;
+    e.preventDefault();
+    e.stopPropagation();
+    swallowClick = false;
+  }, true);
+  // A card's link would start the browser's own link drag, which cancels the pointer: this drag is ours.
+  document.addEventListener("dragstart", (e) => {
+    if (e.target instanceof Element && e.target.closest(ITEM) !== null && boardOf(e.target) !== null) e.preventDefault();
+  });
+  // A long press on touch would open the link's own menu instead.
+  document.addEventListener("contextmenu", (e) => { if (drag !== null || (press?.touch && e.target instanceof Element && e.target.closest(ITEM))) e.preventDefault(); });
+
+  // ---- Keyboard.
+
+  document.addEventListener("keydown", (e) => {
+    if (!(e.target instanceof Element)) return;
+    if (drag !== null && drag.keyboard) {
+      if (e.key === "ArrowUp" || e.key === "ArrowDown" || e.key === "ArrowLeft" || e.key === "ArrowRight") {
+        e.preventDefault();
+        step(e.key);
+      } else if (e.key === " " || e.key === "Enter") {
+        e.preventDefault();
+        drop();
+      } else if (e.key === "Escape") {
+        e.preventDefault();
+        cancel();
+      } else if (e.key === "Tab") cancel();
+      return;
+    }
+    if (e.key === "Escape" && drag !== null) {
+      e.preventDefault();
+      cancel();
+      return;
+    }
+    if (e.key !== " " || e.repeat || e.altKey || e.ctrlKey || e.metaKey) return;
+    const link = e.target.closest("a");
+    const item = link?.closest<HTMLElement>(ITEM);
+    if (link == null || item == null || boardOf(item) === null || link.closest(".board-move") !== null) return;
+    e.preventDefault();
+    lift(item, true);
+  });
+
+  // ---- Saving: one drop at a time, each with the page's latest carry.
+
+  function commit(board: HTMLElement, item: HTMLElement, into: string, after: string, keyboard: boolean) {
+    item.classList.add("saving");
+    const note = item.querySelector<HTMLElement>(".board-saving");
+    if (note !== null) note.hidden = false;
+    pending++;
+    const path = item.dataset.path ?? "";
+    queue = queue.then(async () => {
+      let doc: Document | null = null;
+      try {
+        const action = document.querySelector<HTMLElement>("[data-board]")?.dataset.action ?? board.dataset.action ?? location.href;
+        const res = await fetch(action, {
+          method: "POST",
+          body: new URLSearchParams({ path, into, after, drop: "1" }),
+          credentials: "same-origin",
+        });
+        doc = new DOMParser().parseFromString(await res.text(), "text/html");
+        // The page's address keeps the carry of recent moves, not the outcome: a reload shows no old flash.
+        if (res.ok) {
+          const u = new URL(res.url);
+          for (const k of ["moved", "said", "now"]) u.searchParams.delete(k);
+          history.replaceState(history.state, "", u);
+        }
+      } catch {
+        doc = null;
+      }
+      pending--;
+      const refused = doc?.querySelector("[data-board-flash] [data-kind]") ?? null;
+      if (doc === null || doc.querySelector("[data-board]") === null) {
+        item.classList.remove("saving");
+        if (note !== null) note.hidden = true;
+        say("Couldn't reach githost, so the move wasn't saved. Reload to see the board as it stands.");
+        return;
+      }
+      // Keep the answer's carry for the next drop even while this page is left as it is.
+      const next = doc.querySelector<HTMLElement>("[data-board]")?.dataset.action;
+      const cur = document.querySelector<HTMLElement>("[data-board]");
+      if (next !== undefined && cur !== null) cur.dataset.action = next;
+      if (refused !== null) {
+        if (drag !== null) cancel();
+        swap(doc, keyboard ? path : null);
+        say(refused.textContent?.trim() ?? "Not moved.");
+      } else if (pending === 0 && drag === null) swap(doc, keyboard ? path : null);
+      else deferred = doc;
+      if (refused === null) {
+        item.classList.remove("saving");
+        if (note !== null) note.hidden = true;
+        say(`Saved “${item.dataset.title}” as a commit by you.`);
+      }
+    });
+  }
+
+  /** The board, and the outcome above it, as the answer drew them; focus back on a card the keyboard moved. */
+  function swap(doc: Document, focus: string | null) {
+    for (const sel of ["[data-board]", "[data-board-flash]"]) {
+      const now = document.querySelector(sel);
+      const next = doc.querySelector(sel);
+      if (now !== null && next !== null) now.replaceWith(document.adoptNode(next));
+    }
+    // A move that went through says so on the card (its landing edge); only a refusal keeps a flash.
+    const flash = document.querySelector("[data-board-flash]");
+    if (flash !== null && flash.querySelector("[data-kind]") === null) flash.replaceChildren();
+    if (focus !== null) {
+      const link = [...document.querySelectorAll<HTMLElement>("[data-board] [data-path]")].find((i) => i.dataset.path === focus)?.querySelector<HTMLElement>("a");
+      link?.focus();
+    } else document.querySelector<HTMLElement>("[data-board-flash] [data-kind]")?.focus();
+  }
+
+  // ---- The phone's column strip: marks the column in view, and jumps without a page jump.
+
+  function strips() {
+    for (const nav of document.querySelectorAll<HTMLElement>(".board-jump")) {
+      if (nav.dataset.ready === "1") continue;
+      nav.dataset.ready = "1";
+      const links = [...nav.querySelectorAll<HTMLAnchorElement>("a[data-jump]")];
+      const cols = links.map((a) => document.getElementById(a.dataset.jump ?? ""));
+      const io = new IntersectionObserver((entries) => {
+        for (const en of entries) {
+          if (!en.isIntersecting) continue;
+          const i = cols.indexOf(en.target as HTMLElement);
+          links.forEach((a, j) => a.setAttribute("aria-current", j === i ? "true" : "false"));
+          links[i]?.scrollIntoView({ block: "nearest", inline: "nearest" });
+        }
+      }, { threshold: 0.6 });
+      cols.forEach((c) => c && io.observe(c));
+      links[0]?.setAttribute("aria-current", "true");
+      nav.addEventListener("click", (e) => {
+        const a = e.target instanceof Element ? e.target.closest<HTMLAnchorElement>("a[data-jump]") : null;
+        const col = a !== null ? document.getElementById(a.dataset.jump ?? "") : null;
+        if (a === null || col === null) return;
+        e.preventDefault();
+        col.parentElement?.scrollTo({ left: col.offsetLeft - (col.parentElement.firstElementChild as HTMLElement).offsetLeft, behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth" });
+      });
+    }
+  }
+  strips();
+  new MutationObserver(strips).observe(document.body, { childList: true, subtree: true });
+</script>
+<style is:global>
+  /* These outrank the card's and row's own scoped styles (a class and a data attribute each). */
+  /* While dragging: no text selection, and the grabbing hand. */
+  html.board-dragging, html.board-dragging * { user-select: none; -webkit-user-select: none; cursor: grabbing; }
+  [data-board] [data-movable] a { -webkit-touch-callout: none; }
+  @media (pointer: fine) { html [data-board] [data-movable] { cursor: grab; } }
+  /* The card where it will land: a slot its own height, drawn as a dashed outline in the accent. */
+  html [data-board] [data-movable].is-lifted { background: color-mix(in srgb, var(--fg-accent) 7%, var(--bg-subtle)); border: 1px dashed var(--fg-accent); box-shadow: none; }
+  html [data-board] [data-movable].is-lifted > * { visibility: hidden; }
+  /* Lifted by the keyboard there's no copy to follow: the card itself shows, raised, in the accent. */
+  html.board-dragging [data-board] [data-movable].is-lifted:has(a:focus) { border: 2px solid var(--fg-accent); background: var(--bg-canvas); box-shadow: 0 10px 28px rgb(0 0 0 / 0.18); }
+  html.board-dragging [data-board] [data-movable].is-lifted:has(a:focus) > * { visibility: visible; }
+  html body > .board-ghost.board-ghost { position: fixed; top: 0; left: 0; z-index: 1000; margin: 0; list-style: none; pointer-events: none; border-color: var(--border-control); box-shadow: 0 14px 36px rgb(0 0 0 / 0.22), 0 2px 6px rgb(0 0 0 / 0.08); will-change: transform; }
+  html body > .board-ghost .board-move { display: none; }
+  html [data-board] [data-col].is-over { outline: 2px solid color-mix(in srgb, var(--fg-accent) 50%, transparent); outline-offset: -2px; }
+</style>

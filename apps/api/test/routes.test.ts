@@ -9,6 +9,7 @@ import * as Invitations from "@githost/rest/invitations";
 import * as Issues from "@githost/rest/issues";
 import * as Protection from "@githost/rest/protection";
 import * as Pulls from "@githost/rest/pulls";
+import * as RecordRest from "@githost/rest/record";
 import * as Repos from "@githost/rest/repos";
 import * as Users from "@githost/rest/users";
 import * as Reach from "../src/rest/reach-ops.ts";
@@ -290,6 +291,19 @@ const REST_PATHS: readonly (readonly [string, string])[] = [
 
 const CASES: readonly Case[] = [
   {
+    method: "GET",
+    route: "/api/repos/:owner/:repo/record",
+    name: "a signed-in caller's record page, its authors named",
+    exact: false,
+    async run() {
+      const w = fakeWorld();
+      await call(w, "GET", "/api/repos/acceptance/pin/record", {
+        auth: "Bearer " + w.accounts.person.token,
+      });
+      return w;
+    },
+  },
+  {
     method: "POST",
     route: "/acceptance/agents",
     name: "a new agent",
@@ -486,6 +500,7 @@ describe("each route's subrequest bound", () => {
       "/api/v3/orgs/:org/teams": 3 + Orgs.BOUNDS.orgTeams,
       "/api/v3/repos/:owner/:repo": 3 + Repos.BOUNDS.getRepo,
       "/api/v3/repositories/:id": 3 + Repos.BOUNDS.getRepoById,
+      "/api/repos/:owner/:repo/record": 3 + RecordRest.BOUNDS.getRecord,
     });
     const P = "/api/v3/repos/:owner/:repo";
     expect(
@@ -588,6 +603,7 @@ describe("each route's subrequest bound", () => {
       "GET /acceptance/repos/:name/log": 2,
       "POST /api/admin/signin/links": 4,
       "DELETE /api/admin/signin/links/:login": 4,
+      "GET /api/repos/:owner/:repo/record": 3 + RecordRest.BOUNDS.getRecord,
     });
     expect(apiMaxSubrequests()).toBe(3 + Users.BOUNDS.getUser);
   });

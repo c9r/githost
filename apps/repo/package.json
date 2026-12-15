@@ -22,6 +22,8 @@
     "./pulls": "./src/pulls/pulls.ts",
     "./pulls-client": "./src/pulls/pulls-client.ts",
     "./reads": "./src/reads/index.ts",
+    "./record": "./src/record/record.ts",
+    "./record-client": "./src/record/record-client.ts",
     "./refs": "./src/refs/refs.ts",
     "./refs-client": "./src/refs/refs-client.ts",
     "./repo": "./src/repo/repo.ts",
@@ -35,6 +37,11 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run"
   },
+  "dependencies": {
+    "@githost/directory": "workspace:*",
+    "@githost/engine": "workspace:*",
+    "@githost/lib": "workspace:*"
+  },
   "devDependencies": {
     "@cloudflare/vitest-plugin": "catalog:",
     "@cloudflare/workers-types": "catalog:",
@@ -42,10 +49,5 @@
     "typescript": "catalog:",
     "vitest": "catalog:",
     "wrangler": "catalog:"
-  },
-  "dependencies": {
-    "@githost/directory": "workspace:*",
-    "@githost/engine": "workspace:*",
-    "@githost/lib": "workspace:*"
   }
 }

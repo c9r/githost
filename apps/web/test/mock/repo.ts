@@ -750,6 +750,9 @@ export class RepoDomain {
         milestones: { items: milestones, total: 1 },
       });
     }
+    // An issue opened: 201 as #6.
+    if (request.method === "POST" && url.pathname === "/issues")
+      return json(issue(6, "opened", ADA), 201);
     // A comment posted: 201 with the comment's id.
     if (
       request.method === "POST" &&

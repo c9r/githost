@@ -32,6 +32,7 @@ import * as RecordEvent from "../events/record.ts";
 import type * as Inbox from "../inbox/inbox.ts";
 import * as IssuesSql from "../issues/issues-sql.ts";
 import type * as Repo from "../repo/repo.ts";
+import { configOf } from "./record-config.ts";
 import * as RecordPeople from "./record-people.ts";
 import * as RecordSql from "./record-sql.ts";
 import * as Record_ from "./record.ts";
@@ -221,6 +222,7 @@ function shape(
   const top = (p: string | null): string | null => (p === "" ? null : p);
   return {
     body: {
+      config: configOf(parsed),
       ref: raw.ref,
       builtFrom: raw.built_from,
       configError: "error" in parsed ? parsed.error : null,
@@ -240,6 +242,8 @@ function shape(
         ahead: b.ahead,
         behind: b.behind,
         capped: b.capped,
+        aheadCapped: b.ahead_capped,
+        behindCapped: b.behind_capped,
         last: commit(b.last),
       })),
       branchesTotal: raw.branches_total,
@@ -273,6 +277,8 @@ function shape(
                 ahead: p.branch.ahead,
                 behind: p.branch.behind,
                 capped: p.branch.capped,
+                aheadCapped: p.branch.ahead_capped,
+                behindCapped: p.branch.behind_capped,
                 last: commit(p.branch.last),
                 statusLine: p.branch.status_line,
               },
@@ -817,7 +823,38 @@ function fullOf(r: RecordSql.ListedRow): Record_.FileFull {
 }
 
 /** GET /record (?project=): the root's page or one project's. Fixed reads. */
-function summary(access: Repo.ContextAccess, project: string): Record_.Summary {
+/** Newest first, each commit once (a commit on two projects' branches counts once). */
+function newestOnce(activity: readonly Record_.Activity[]): Record_.Activity[] {
+  const seen = new Set<string>();
+  const out: Record_.Activity[] = [];
+  for (const a of [...activity].sort((x, y) => y.at - x.at)) {
+    if (seen.has(a.sha)) continue;
+    seen.add(a.sha);
+    out.push(a);
+  }
+  return out;
+}
+
+/** What a pass read of `.githost/config` before any pass: nothing yet. */
+const NO_CONFIG: Record_.Config = {
+  status: [],
+  plan: [],
+  include: [],
+  exclude: [],
+  branch: null,
+  issues: null,
+  decisions: null,
+};
+
+/**
+ * GET /record (?project=): the root's page or a project's. The for-you lines are an owner's to read
+ * (a repository admin's, `viewer.owner`); everyone else's page has none.
+ */
+function summary(
+  access: Repo.ContextAccess,
+  project: string,
+  viewer: Record_.Viewer,
+): Record_.Summary {
   const { sql } = access.context;
   const row = RecordSql.selectSummary(sql);
   const stored: Record_.Stored | null =
@@ -837,9 +874,21 @@ function summary(access: Repo.ContextAccess, project: string): Record_.Summary {
     Record_.PAGE_PROJECTS,
   );
   const root = project === "";
+  const within = (p: string | null): boolean =>
+    root || p === project || (p?.startsWith(project + "/") ?? false);
+  const branches = root ? (stored?.branches ?? []) : [];
+  const branchesTotal = root ? (stored?.branchesTotal ?? 0) : 0;
+  // A project page: its own work and its sub-projects', on any branch.
+  const projectActivity = root
+    ? []
+    : newestOnce([
+        ...(here?.activity ?? []),
+        ...RecordSql.selectActivityBelow(sql, project),
+      ]);
   return {
     pending: row === undefined,
     computedAt: row?.computed_at ?? null,
+    config: stored?.config ?? NO_CONFIG,
     ref: stored?.ref ?? null,
     builtFrom: stored?.builtFrom ?? null,
     configError: stored?.configError ?? null,
@@ -847,25 +896,22 @@ function summary(access: Repo.ContextAccess, project: string): Record_.Summary {
     status: root ? (stored?.status ?? null) : (here?.doc ?? null),
     plan: root ? (stored?.plan ?? null) : (here?.project.plan ?? null),
     projectsTruncated: stored?.projectsTruncated ?? false,
-    notes: (stored?.notes ?? []).filter(
-      (n) =>
-        root ||
-        n.project === project ||
-        (n.project?.startsWith(project + "/") ?? false),
-    ),
-    branches: root ? (stored?.branches ?? []) : [],
-    branchesTotal: root ? (stored?.branchesTotal ?? 0) : 0,
+    notes: (stored?.notes ?? []).filter((n) => within(n.project)),
+    branches,
+    branchesTotal,
+    branchesTruncated: branchesTotal > branches.length,
     activity: root ? (stored?.activity ?? []) : [],
-    forYou: (stored?.forYou ?? []).filter(
-      (f) =>
-        root ||
-        f.project === project ||
-        (f.project?.startsWith(project + "/") ?? false),
-    ),
-    project: here?.project ?? null,
+    forYou: viewer.owner
+      ? (stored?.forYou ?? []).filter((f) => within(f.project))
+      : [],
+    project:
+      here === undefined
+        ? null
+        : { ...here.project, below: RecordSql.countBelow(sql, project) },
     projects: children.items,
     projectsTotal: children.total,
-    projectActivity: here?.activity ?? [],
+    projectActivity: projectActivity.slice(0, Record_.PAGE_ACTIVITY),
+    activityMore: projectActivity.length > Record_.PAGE_ACTIVITY,
   };
 }
 

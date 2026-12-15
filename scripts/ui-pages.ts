@@ -9,6 +9,8 @@ export interface Seed {
   pulls?: Record<string, string | number>;
   commits: Record<string, string>;
   merged: { oid: string; method: string };
+  /** Kept tips (seed-demo): spike/tile-shapes's force-pushed tip, and deleted spike/hex-index's. */
+  kept?: { tip: string; deleted: string };
   ci?: {
     main: string;
     runs: Record<string, string | number | undefined>;
@@ -118,26 +120,38 @@ export function shots(s: Seed): Shot[] {
     },
     {
       id: "project",
-      title: "A project's page: geocoding in orbit (status, plan, its board)",
-      path: "/acceptance/orbit/projects/projects/geocoding",
+      title:
+        "A project's overview: geocoding in orbit (status, plan, what's being worked)",
+      path: "/acceptance/orbit/projects/projects/geocoding/overview",
     },
     {
       id: "board",
       title:
-        "The board: orbit's issue files by state, rolled up from its projects",
-      path: "/acceptance/orbit/projects/board",
+        "Projects: every project's board in orbit, the picker and Board | List above it",
+      path: "/acceptance/orbit/projects",
+    },
+    {
+      id: "board-project",
+      title:
+        "One project's board: geocoding in orbit, its status line under the picker",
+      path: "/acceptance/orbit/projects/projects/geocoding",
+    },
+    {
+      id: "board-list",
+      title: "The list: orbit's issues grouped by state, in priority order",
+      path: "/acceptance/orbit/projects?view=list",
     },
     {
       id: "board-lanes",
       title:
-        "The board by assignee: each person's open cards in orbit, as their queue",
-      path: "/acceptance/orbit/projects/board?by=assignees",
+        "The board in swimlanes by assignee: each person's open cards in orbit, as their queue",
+      path: "/acceptance/orbit/projects?lanes=assignee",
     },
     {
       id: "board-due",
       title:
         "The board due by a date: only cards with one on or before it, and the way back to every issue",
-      path: "/acceptance/orbit/projects/board?due=2099-12-31",
+      path: "/acceptance/orbit/projects?due=2099-12-31",
     },
     {
       id: "issue-file",
@@ -288,6 +302,25 @@ export function shots(s: Seed): Shot[] {
       path: "/acceptance/atlas/settings/branches/stable",
     },
     { id: "log", title: "Ref log", path: "/acceptance/atlas/log" },
+    {
+      id: "log-branch",
+      title: "Ref log of one branch, a force-pushed tip kept to restore",
+      path: "/acceptance/atlas/log?ref=refs%2Fheads%2Fspike%2Ftile-shapes",
+    },
+    ...(s.kept !== undefined
+      ? [
+          {
+            id: "log-restore",
+            title: "Restoring a kept tip: the confirmation",
+            path: `/acceptance/atlas/log?ref=refs%2Fheads%2Fspike%2Ftile-shapes&confirm=restore&archive=${encodeURIComponent(s.kept.tip)}#restore`,
+          },
+          {
+            id: "branches-restore",
+            title: "Branches: restoring a deleted branch",
+            path: `/acceptance/atlas/branches?confirm=restore&archive=${encodeURIComponent(s.kept.deleted)}#restore`,
+          },
+        ]
+      : []),
     {
       id: "log-many",
       title: "Ref log, many updates (orbit's week)",
