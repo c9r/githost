@@ -300,6 +300,28 @@ function setHolder(
   );
 }
 
+/**
+ * `review`'s body changed to `body`: a decision it answered that took the same words as its note
+ * follows it, so a note edited away in one place isn't left in the other. The pull's decided review
+ * decisions, by index.
+ */
+function renote(
+  sql: SqlStorage,
+  pull: number,
+  review: { readonly authorId: number; readonly body: string },
+  body: string,
+): void {
+  if (review.body === "") return;
+  sql.exec(
+    "UPDATE decisions SET note = ? WHERE kind = 'review' AND subject = ? " +
+      "AND state IN ('approved', 'feedback') AND decided_by_id = ? AND note = ?",
+    body === "" ? null : body.slice(0, Decisions.NOTE_CHARS),
+    pull,
+    review.authorId,
+    review.body.slice(0, Decisions.NOTE_CHARS),
+  );
+}
+
 /** The hops after `seq` go (a take back); at most MAX_CHAIN. */
 function deleteHopsAfter(sql: SqlStorage, id: number, seq: number): void {
   sql.exec("DELETE FROM decision_hops WHERE decision = ? AND seq > ?", id, seq);
@@ -548,6 +570,7 @@ const ROOTS: readonly string[] = [
 ];
 
 export {
+  renote,
   ROOTS,
   selectFeedTold,
   putFeedTold,

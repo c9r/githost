@@ -3,7 +3,9 @@ import type { SqlStorage } from "@cloudflare/workers-types";
 import migration0001 from "../../../migrations/feed/0001-feed.sql";
 import migration0002 from "../../../migrations/feed/0002-window.sql";
 import migration0003 from "../../../migrations/feed/0003-subject.sql";
+import migration0004 from "../../../migrations/feed/0004-words.sql";
 import type { Migration } from "@githost/lib/migrate";
+import { POSTED_SQL, type Excerpt } from "../../events/excerpt.ts";
 import type * as Ingest from "../ingest/ingest.ts";
 import type * as ReachSql from "../reach/reach-sql.ts";
 
@@ -11,6 +13,7 @@ const feedMigrations: readonly Migration[] = [
   { aspect: "feed", version: 1, name: "feed", sql: migration0001 },
   { aspect: "feed", version: 2, name: "window", sql: migration0002 },
   { aspect: "feed", version: 3, name: "subject", sql: migration0003 },
+  { aspect: "feed", version: 4, name: "words", sql: migration0004 },
 ];
 
 function insertEvent(sql: SqlStorage, e: Ingest.FeedEvent): number {
@@ -30,6 +33,24 @@ function insertEvent(sql: SqlStorage, e: Ingest.FeedEvent): number {
       e.title,
     )
     .one().seq;
+}
+
+/** Replace the words on the one row that posted `subject` (a comment, a review), by its index. */
+function rewordEvent(
+  sql: SqlStorage,
+  repoId: number,
+  subject: Ingest.Subject,
+  excerpt: Excerpt,
+): void {
+  sql.exec(
+    "UPDATE feed_events SET payload = json_set(payload, '$.excerpt', json(?)) " +
+      "WHERE repo_id = ? AND subject_kind = ? AND subject_id = ? AND " +
+      POSTED_SQL,
+    JSON.stringify(excerpt),
+    repoId,
+    subject.kind,
+    subject.id,
+  );
 }
 
 /** A removed repository's events go with it. */
@@ -263,6 +284,7 @@ export {
   eventsPage,
   pruneEvents,
   insertEvent,
+  rewordEvent as reword,
   removeRepoEvents,
   eventsAfter,
   selectHead,

@@ -11,6 +11,8 @@ import migration0005 from "../../../migrations/views/0005-actor-feed.sql";
 import migration0006 from "../../../migrations/views/0006-actor-kinds.sql";
 import migration0007 from "../../../migrations/views/0007-grants-public.sql";
 import migration0008 from "../../../migrations/views/0008-agent-reach.sql";
+import migration0009 from "../../../migrations/views/0009-words.sql";
+import { POSTED_SQL } from "../../events/excerpt.ts";
 import type * as Feed from "../feed/feed.ts";
 import type * as Reach from "../reach/reach.ts";
 import type * as Views from "./views.ts";
@@ -24,6 +26,7 @@ const viewsMigrations: readonly Migration[] = [
   { aspect: "views", version: 6, name: "actor-kinds", sql: migration0006 },
   { aspect: "views", version: 7, name: "grants-public", sql: migration0007 },
   { aspect: "views", version: 8, name: "agent-reach", sql: migration0008 },
+  { aspect: "views", version: 9, name: "words", sql: migration0009 },
 ];
 
 // ---- a home's sources ----
@@ -469,6 +472,23 @@ function putActed(
     .toArray();
 }
 
+/**
+ * Replace the words on the account's one row that posted the item's subject, by its index. Found by
+ * repository and subject, not the sender's seq, so a repository transferred since still reaches it.
+ */
+function rewordActed(sql: SqlStorage, r: Omit<Views.Reworded, "kind">): void {
+  sql.exec(
+    "UPDATE actor_feed SET payload = json_set(payload, '$.excerpt', json(?)) " +
+      "WHERE account_id = ? AND repo_id = ? AND subject_kind = ? AND subject_id = ? AND " +
+      POSTED_SQL,
+    JSON.stringify(r.excerpt),
+    r.accountId,
+    r.repoId,
+    r.subject.kind,
+    r.subject.id,
+  );
+}
+
 type ActedRow = {
   readonly tenantId: number;
   readonly seq: number;
@@ -581,6 +601,7 @@ function patterns(stored: string | null): readonly string[] | null {
 export type { ActedRow, CursorRow, GrantRow, ReceivedRow, SourceRow };
 export {
   actedSummary,
+  rewordActed,
   countGrants,
   putActed,
   selectActed,
