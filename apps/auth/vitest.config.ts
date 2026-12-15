@@ -7,6 +7,7 @@ import { cloudflareTest, readD1Migrations } from "@cloudflare/vitest-plugin";
 import { defineConfig } from "vitest/config";
 import { makeKeys } from "../../config/keys.ts";
 import { COMPATIBILITY_DATE } from "../../config/worker-config.ts";
+import { fakeGitHub } from "./test/fake-github.ts";
 
 const keys = makeKeys();
 
@@ -55,8 +56,22 @@ export default defineConfig({
         },
         d1Databases: ["signin", "directory"],
         r2Buckets: ["transcripts"],
-        outboundService: (req: Request) => {
-          throw new Error(`tests reach no network: ${req.method} ${req.url}`);
+        // Sign-in's GitHub is a fake (test/fake-github.ts); nothing else is reachable.
+        outboundService: async (req: Request) => {
+          const answer = await fakeGitHub(req);
+          if (answer === undefined)
+            throw new Error(`tests reach no network: ${req.method} ${req.url}`);
+          return answer;
+        },
+        ratelimits: {
+          AnonLimiter: {
+            namespace_id: "1001",
+            simple: { limit: 1000, period: 60 },
+          },
+          CredentialLimiter: {
+            namespace_id: "1002",
+            simple: { limit: 1000, period: 60 },
+          },
         },
         bindings: {
           PRINCIPAL_KEYS: keys.principal,
@@ -68,6 +83,8 @@ export default defineConfig({
           // GitHub is the one provider on, as the service fixtures list it.
           GITHUB_CLIENT_ID: "fixture-github-client",
           GITHUB_CLIENT_SECRET: "fixture-github-secret",
+          // The setup's first-administrator code (at least 32 characters).
+          ADMIN_CLAIM: "fixture-claim-code-0123456789-abcdef",
           AUTH_GITHUB_URL: "",
           AUTH_GITHUB_API_URL: "",
           AUTH_OIDC_ISSUER: "",
