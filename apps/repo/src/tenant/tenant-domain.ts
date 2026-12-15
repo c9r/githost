@@ -897,7 +897,8 @@ class TenantDomain extends DurableObject<Env> {
         const repoId = param(params, "repoId");
         if (DirectorySql.selectRepo(context.sql, repoId) === undefined)
           return notFound();
-        TenantAuth.requireRepoAdmin(access, repoId);
+        // Its maintainers read which teams it has (they manage its people's page), as admins do.
+        TenantAuth.requireRepoMaintainer(access, repoId);
         return json({ teams: ReachSql.repoTeams(context.sql, repoId) });
       }
       case "POST /reach/access/:repoId": {

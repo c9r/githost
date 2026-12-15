@@ -14,7 +14,6 @@ import { isAgentId, namedByIds } from "@githost/directory/read";
 import { HttpError } from "@githost/lib/http-error";
 import type { Collaborator, Permission, RepoTeam } from "../access";
 import { accountIdOf } from "../account/org-settings";
-import { gap } from "../gaps";
 import type { Services } from "../services/request";
 import type { FoundRepo } from "./page";
 
@@ -200,9 +199,8 @@ export async function accessView(
           ];
     }),
     invitesMore: invitations?.more ?? false,
-    // The repository's teams are its admins' to read for now: a maintainer sees that they're
-    // there, not which (gap repo-people).
-    teams: (repoTeams?.teams ?? gap("repo-people", [])).map((t) => ({
+    // The repository's teams, which its maintainers and admins read.
+    teams: (repoTeams?.teams ?? []).map((t) => ({
       slug: t.slug,
       name: t.name,
       permission: PERMISSION[t.role],

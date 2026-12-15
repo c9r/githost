@@ -86,6 +86,23 @@ function requireRepoAdmin(
   access: Tenant.ContextAccess,
   repoId: number,
 ): ClaimsPrincipal {
+  return requireRepoRole(access, repoId, "admin");
+}
+
+/** A repository maintainer or admin here by the one rule (an owner is both), or 403/404. */
+function requireRepoMaintainer(
+  access: Tenant.ContextAccess,
+  repoId: number,
+): ClaimsPrincipal {
+  return requireRepoRole(access, repoId, "maintain");
+}
+
+/** At least `role` on a repository here by the one rule (an owner has every role), or 403/404. */
+function requireRepoRole(
+  access: Tenant.ContextAccess,
+  repoId: number,
+  role: Reach.Role,
+): ClaimsPrincipal {
   const p = principalOf(access);
   if (isOwner(access, p)) return p;
   const rank = ReachSql.rankOn(access.context.sql, repoId, p.id, {
@@ -93,7 +110,12 @@ function requireRepoAdmin(
     direct: true,
   });
   if (rank === 0) return notFound();
-  if (rank < 5) return forbidden("Only a repository admin may do this");
+  if (rank < ReachSql.rankOf(role))
+    return forbidden(
+      role === "admin"
+        ? "Only a repository admin may do this"
+        : "Only a repository maintainer or admin may do this",
+    );
   return p;
 }
 
@@ -179,4 +201,5 @@ export {
   requireInside,
   requireOwner,
   requireRepoAdmin,
+  requireRepoMaintainer,
 };
