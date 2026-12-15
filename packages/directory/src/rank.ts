@@ -385,7 +385,13 @@ const isInt = (v: unknown): v is number =>
 /** A stored entry, read back; null for none, or for one that isn't what the writer writes. */
 function entryOf(text: string | null): PublicEntry | null {
   if (text === null) return null;
-  const v: unknown = JSON.parse(text);
+  let v: unknown;
+  try {
+    v = JSON.parse(text);
+  } catch {
+    // One bad row is one result short, never a whole store's answer.
+    return null;
+  }
   if (typeof v !== "object" || v === null) return null;
   const ownerId: unknown = Reflect.get(v, "ownerId");
   const parentId: unknown = Reflect.get(v, "parentId");

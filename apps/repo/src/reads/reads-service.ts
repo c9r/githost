@@ -1206,6 +1206,8 @@ async function rankedSearch(
   const repos: Directory.RepoEntry[] = [];
   let unwritten = false;
   for (const c of page) {
+    // A row stored before the stores kept entries has none until its Tenant's backfill rewrites it
+    // (tenant-facts 0002, queued at the Tenant's next wake): left out meanwhile, and said (capped).
     const r = own.get(c.id) ?? entryOf(c);
     if (r === null) unwritten = true;
     else repos.push(r);
