@@ -11,7 +11,9 @@ import * as Account from "../../src/account/account.ts";
 import { AccountDomain } from "../../src/account/account-domain.ts";
 import * as AgentsSql from "../../src/agents/agents-sql.ts";
 import type * as Agents from "../../src/agents/agents.ts";
-import * as BudgetOps from "../../src/budget/budget-ops.ts";
+import * as BudgetMoneyOps from "../../src/budget/budget-money-ops.ts";
+import * as Ledger from "../../src/budget/ledger.ts";
+import * as LedgerSql from "../../src/budget/ledger-sql.ts";
 import * as SessionSql from "../../src/session/session-sql.ts";
 import * as TreeSql from "../../src/tree/tree-sql.ts";
 import { AGENTS_FIXTURES } from "../fixtures/agents.ts";
@@ -466,5 +468,69 @@ describe("the budget an agent is made with", () => {
       );
     expect((await asPerson(9_000_000)).status).toBe(422);
     expect((await asPerson(5_000_000)).status).toBe(201);
+  });
+
+  it("comes back when it's retired, each agent it made keeping its own, down to the last", async () => {
+    await world();
+    const maker = await lead(GRANT, 5_000_000);
+    const worker = madeOf(await makes(maker, body("worker", READ, 3_000_000)));
+    const helper = madeOf(await makes(worker, body("helper", READ, 1_000_000)));
+    await within(worker.id, (c) => {
+      c.storage.transactionSync(() =>
+        LedgerSql.append(c, {
+          ...Ledger.moneyEntry({
+            id: "call:1",
+            kind: "open",
+            at: Date.now(),
+            microUsd: -500_000,
+            agentId: worker.id,
+          }),
+          kind: "spend",
+          session: "s1",
+          model: "claude-opus-5-5",
+        }),
+      );
+    });
+    const retires = async (agent: Agent) => {
+      const answer = await send(
+        agent.id,
+        await verified(maker.id, maker.token),
+        "POST",
+        "/retire",
+        { reason: null },
+      );
+      expect(answer.status).toBe(202);
+      for (let i = 0; i < 8; i++)
+        if (!(await runDurableObjectAlarm(stub(agent.id)))) break;
+    };
+    await retires(worker);
+    // $1.50 came back, and the helper, the lead's now, has its dollar.
+    expect(await stateOf(maker.id)).toMatchObject({
+      budget: 5_000_000,
+      spent: 1_500_000,
+      allotted: 0,
+    });
+    expect(
+      await within(helper.id, (c) => ({
+        creatorId: AgentsSql.selectTree(c.sql, helper.id)?.creatorId,
+        budget: Ledger.stateOf(LedgerSql.booksOf(c)).budget,
+      })),
+    ).toEqual({ creatorId: maker.id, budget: 1_000_000 });
+    await retires(helper);
+    // The helper's dollar comes back to the lead's budget, where it began.
+    expect(await stateOf(maker.id)).toMatchObject({
+      budget: 5_000_000,
+      spent: 500_000,
+      allotted: 0,
+    });
+    expect(
+      await within(
+        maker.id,
+        (c) =>
+          Ledger.linesOf(LedgerSql.booksOf(c)).filter(
+            (e) => e.kind === "returned",
+          ).length,
+      ),
+    ).toBe(2);
   });
 });

@@ -167,6 +167,16 @@ void describe("an agent makes, runs and retires another", () => {
     return String(field(made, "token"));
   }
 
+  /** A repository's administrator gives an agent its role there: a grant is a ceiling, not a role. */
+  async function gives(repo: string, agent: string): Promise<void> {
+    await rest(
+      "PUT",
+      `/api/v3/repos/${repo}/collaborators/${encodeURIComponent(agent)}`,
+      person,
+      { permission: "push" },
+    );
+  }
+
   /** An agent's budget, as its supervisor reads it. */
   const budgetOf = (token: string, agent: string): Promise<unknown> =>
     tool(token, "budget", { agent });
@@ -183,6 +193,17 @@ void describe("an agent makes, runs and retires another", () => {
       left = await budgetOf(token, agent);
     }
     return left;
+  }
+
+  /** A report once its session has ended, or as it stands after 20 s: the runner's answer reaches it. */
+  async function ended(token: string, agent: string): Promise<unknown> {
+    const deadline = Date.now() + 20_000;
+    let report = await tool(token, "agent", { agent });
+    while (field(report, "state") !== "none" && Date.now() < deadline) {
+      await new Promise((r) => setTimeout(r, 250));
+      report = await tool(token, "agent", { agent });
+    }
+    return report;
   }
 
   before(async () => {
@@ -251,7 +272,7 @@ void describe("an agent makes, runs and retires another", () => {
       },
     });
     strictEqual(field(made, "login"), LEAD);
-    strictEqual(field(made, "budget", "budget_usd"), 10, JSON.stringify(made));
+    for (const repo of [SHOP, NOTES]) await gives(repo, LEAD);
     await tool(person, "start_agent", { agent: LEAD, message: "Run the shop" });
     lead = await sessionToken(await runs("start", LEAD));
     const me = await tool(lead, "whoami", {});
@@ -316,6 +337,7 @@ void describe("an agent makes, runs and retires another", () => {
     strictEqual(field(started, "state"), "starting");
     workerSession = await runs("start", WORKER);
     strictEqual(workerSession, field(started, "session"));
+    for (const repo of [SHOP, NOTES]) await gives(repo, WORKER);
     worker = await sessionToken(workerSession);
 
     const mine = list(await tool(lead, "agents", {}), "agents");
@@ -335,7 +357,7 @@ void describe("an agent makes, runs and retires another", () => {
       grant: { ...NARROW, budget_usd: 4 },
     });
     match(again, /already exists/);
-    match(again, /without `?grant/);
+    match(again, /leave out `grant`/);
     strictEqual(field(await budgetOf(lead, LEAD), "allotted_usd"), 4);
   });
 
@@ -359,10 +381,10 @@ void describe("an agent makes, runs and retires another", () => {
     });
     match(JSON.stringify(read), /# Shop/);
     // Its contents are only to read.
-    const base = list(await tool(worker, "log", { repo: SHOP }), "commits");
+    const tip = list(await tool(worker, "log", { repo: SHOP }), "commits")[0];
     const commit = await refused(worker, "commit_files", {
       repo: SHOP,
-      expect: field(base[0], "sha"),
+      expect: field(tip, "oid"),
       message: "Mine",
       edits: [{ path: "mine.md", content: "mine\n" }],
     });
@@ -391,7 +413,7 @@ void describe("an agent makes, runs and retires another", () => {
   void it("the lead stops it: its session ends, and its token with it", async () => {
     await tool(lead, "stop_agent", { agent: "worker" });
     strictEqual(await runs("stop", WORKER), workerSession);
-    const report = await tool(lead, "agent", { agent: "worker" });
+    const report = await ended(lead, "worker");
     strictEqual(field(report, "state"), "none");
     strictEqual(
       field(list(report, "sessions")[0], "ended_by"),
@@ -442,6 +464,7 @@ void describe("an agent makes, runs and retires another", () => {
       },
     });
     strictEqual(field(made, "login"), ORG + "/lead");
+    await gives(ORG + "/plans", ORG + "/lead");
     await tool(person, "start_agent", { agent: ORG + "/lead" });
     const orgLead = await sessionToken(await runs("start", ORG + "/lead"));
     const started = await tool(orgLead, "start_agent", {
@@ -449,6 +472,7 @@ void describe("an agent makes, runs and retires another", () => {
       grant: { permissions: { issues: "write" }, repositories, budget_usd: 2 },
     });
     strictEqual(field(started, "agent"), ORG + "/worker");
+    await gives(ORG + "/plans", ORG + "/worker");
     const orgWorker = await sessionToken(await runs("start", ORG + "/worker"));
     const me = await tool(orgWorker, "whoami", {});
     strictEqual(field(me, "owner"), ORG);

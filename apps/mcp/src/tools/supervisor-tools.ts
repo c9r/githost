@@ -884,10 +884,11 @@ const fund: Tool = {
     const report = await reportOf(ctx, a);
     if (!isReport(report)) return report;
     const funded = await ctx.call("auth", (token) =>
-      BudgetClient.fundBudget(
+      BudgetClient.fundBy(
         at(ctx, token),
+        ctx.principal,
         { accountId: report.id },
-        { amount },
+        amount,
       ),
     );
     const view = budgetView(funded.state);

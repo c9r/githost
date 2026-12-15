@@ -74,32 +74,7 @@ async function postChild(
   request: Request,
 ): Promise<Response> {
   const body = await AccountOps.readJson(request);
-  const childId = AccountOps.isRecord(body) ? body["childId"] : undefined;
-  const tokenId = AccountOps.isRecord(body) ? body["tokenId"] : undefined;
-  if (
-    typeof childId !== "number" ||
-    !Number.isSafeInteger(childId) ||
-    childId <= 0 ||
-    (tokenId !== null && typeof tokenId !== "string")
-  )
-    throw invalidChild();
-  const version = AccountOps.isRecord(body) ? body["grantVersion"] : undefined;
-  if (
-    version !== undefined &&
-    (typeof version !== "number" ||
-      !Number.isSafeInteger(version) ||
-      version < 0)
-  )
-    throw new HttpError({
-      status: 422,
-      type: "invalid",
-      message: "grantVersion: a grant's version, or absent",
-    });
-  TreeOps.addChild(
-    access,
-    { childId, tokenId, grantVersion: version },
-    Date.now(),
-  );
+  TreeOps.addChild(access, TreeOps.parseChild(body), Date.now());
   return new Response(null, { status: 204 });
 }
 
