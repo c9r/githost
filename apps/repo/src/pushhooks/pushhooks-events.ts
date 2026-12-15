@@ -319,7 +319,8 @@ async function receiveEvent(
       const changed =
         moved === null ? null : await changesOf(context, reg, hooks, moved);
       const cut = hooks.filter(
-        (i) => changed?.cut.includes(i) === true && !reg.hooks[i]?.partial,
+        (i) =>
+          changed?.cut.includes(i) === true && reg.hooks[i]?.partial !== true,
       );
       const run = hooks.filter(
         (i) =>
@@ -386,7 +387,7 @@ async function receiveEvent(
     const seqs = PushHooksSql.insertRuns(
       sql,
       sender,
-      taken.map(({ effects: _, ...r }) => ({ ...of, ...r, bundle })),
+      taken.map((r) => ({ ...of, ...r, bundle })),
       now,
     );
     for (const [i, r] of taken.entries()) {

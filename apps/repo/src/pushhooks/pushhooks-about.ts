@@ -28,8 +28,13 @@ function at(body: Body, ...keys: readonly string[]): string {
   return typeof v === "string" || typeof v === "number" ? String(v) : "";
 }
 
+/** `text`, or `other` where it's "". */
+const or = (text: string, other: string): string =>
+  text === "" ? other : text;
+
 /** The login of whoever did it, as the body names them. */
-const senderOf = (body: Body): string => at(body, "sender", "login") || "ghost";
+const senderOf = (body: Body): string =>
+  or(at(body, "sender", "login"), "ghost");
 
 /** An event's name with its action: `issues.labeled`, `push`. */
 const nameOf = (w: WebhookEvent): string =>
@@ -99,7 +104,7 @@ function aboutOf(w: WebhookEvent, body: Body): About {
     case "delete": {
       const ref = at(body, "ref");
       return {
-        subject: { type: at(body, "ref_type") || "ref", id: ref },
+        subject: { type: or(at(body, "ref_type"), "ref"), id: ref },
         path: "",
         key: ref,
         credit: `when ${who} ${w.event}d ${ref}`,
@@ -111,7 +116,7 @@ function aboutOf(w: WebhookEvent, body: Body): About {
       return {
         subject: { type: "release", id: tag },
         path: `/releases/tags/${tag.split("/").map(encodeURIComponent).join("/")}`,
-        key: tag || "release",
+        key: or(tag, "release"),
         credit: `when ${who} ${action} release ${tag}`,
         build: null,
       };
@@ -133,9 +138,9 @@ function aboutOf(w: WebhookEvent, body: Body): About {
       return {
         subject: { type: w.event, id },
         path: run === "" ? `/commits/${sha}` : `/actions/runs/${run}`,
-        key: short(sha) || w.event,
+        key: or(short(sha), w.event),
         credit: `when ${who}'s ${what}${name === "" ? "" : ` ${name}`} ${REACHED[action] ?? action}`,
-        build: sha || id,
+        build: or(sha, id),
       };
     }
     case "status": {
@@ -143,7 +148,7 @@ function aboutOf(w: WebhookEvent, body: Body): About {
       return {
         subject: { type: "commit", id: sha },
         path: `/commits/${sha}`,
-        key: short(sha) || "status",
+        key: or(short(sha), "status"),
         credit: `when ${who} set ${at(body, "context")} to ${at(body, "state")} on ${short(sha)}`,
         build: sha,
       };
@@ -180,8 +185,10 @@ function aboutOf(w: WebhookEvent, body: Body): About {
       // has a pull request as an issue with a `pull_request`.
       const pull =
         "pull_request" in body || "pull_request" in object(body["issue"]);
-      const n =
-        at(body, "issue", "number") || at(body, "pull_request", "number");
+      const n = or(
+        at(body, "issue", "number"),
+        at(body, "pull_request", "number"),
+      );
       return {
         subject: { type: pull ? "pull_request" : "issue", id: n },
         path: `/${pull ? "pulls" : "issues"}/${n}`,

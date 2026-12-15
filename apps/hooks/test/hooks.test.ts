@@ -165,7 +165,7 @@ void describe("with hooks on", () => {
       runs.map((r) => r.outcome),
       ["pass", "threw"],
     );
-    ok(runs[1]?.message?.includes('on("pre-receive"'));
+    ok(runs[1]?.message?.includes('on("pre-receive"') === true);
   });
 
   void it("names an event's actions when the action is wrong, and every event when there's none such", async () => {

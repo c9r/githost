@@ -2684,10 +2684,7 @@ describe("a push's hooks", () => {
           ...ports.webhooks,
           names: async () => ({
             people: new Map([
-              [
-                OWNER_ID,
-                { id: OWNER_ID, login: "acme", type: "User" as const },
-              ],
+              [OWNER_ID, { id: OWNER_ID, login: "acme", type: "User" }],
             ]),
             forks: new Map(),
           }),

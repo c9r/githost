@@ -99,10 +99,10 @@ schedule. What works:
 - **A schedule** is a cron job on a machine the program controls. CI accepts `on: schedule` so
   existing workflows parse, but never triggers it.
 
-> **Planned:** hooks that run after a ref moves (`pushed`, in `.githost/register.ts`) and runs
-> githost starts itself, so "evaluate every landing on main" becomes a file in the repository,
-> reviewed and undone like any other change, with the evaluator listed under whoever registered
-> it.
+> **Planned:** starting an agent from a hook. A [hook](../using/hooks.md) in `.githost/register.ts`
+> already hears every landing on main, and can tell people or comment, but not yet start anyone. Once
+> it can, "evaluate every landing on main" is a file in the repository, reviewed and undone like any
+> other change.
 
 ## Judgments are files, linked to what they judge
 

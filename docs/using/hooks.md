@@ -11,9 +11,9 @@ is a file in the repository, `.githost/register.ts`. Commit it, and once it's on
 it works, like any other file there. There's nothing to register and no one to ask.
 
 The file is your repository's mod, and each function in it is a hook. A hook hears whatever a
-[webhook](../api/v3.md#webhooks) would be sent: pushes, issues, comments, pull requests, reviews, releases, builds
-and the rest. It can tell people, or comment on a pull request or an issue. One event is different:
-a `pre-receive` hook runs inside a push, before any ref moves, and can refuse it, with a message the
+[webhook](../api/v3.md#webhooks) would be sent: pushes, issues, comments, pull requests, reviews,
+releases, builds and the rest. It can tell people, or comment on a pull request or an issue. One event
+is different: a `pre-receive` hook runs inside a push, before any ref moves, and can refuse it, with a message the
 pusher reads on git's `remote:` lines.
 
 Your own git hooks (`.git/hooks`) still run on your machine, as always.
@@ -113,7 +113,7 @@ the push lands, and a few seconds later the reaction shows:
     `{refuse, by}`. Return it to pass it on, or return your own refusal to reword it.
   - `$.log(...)` writes a line on the pusher's `remote:` output (at most 20 lines a push).
 - **A throw refuses the push, naming the hook**, unless the hook has a handler:
-  `on("push", m, hook).catch((err, $, e, next) => …)` answers instead, the way a hook does.
+  `on("pre-receive", m, hook).catch((err, $, e, next) => …)` answers instead, the way a hook does.
 
 Hooks run in the order they're registered, the last one outermost: a hook's `next` runs the ones
 registered before it. A hook that answers without calling `next` means the ones beneath it don't
@@ -182,20 +182,20 @@ export function register(on) {
 They're the ones githost's webhooks are sent, under GitHub's names. `"issues"` hears every action of
 an issue, `"issues.labeled"` that one.
 
-| Event                                      | What happened, and its actions                                                                                                                                                                                                                                              |
-| ------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `push`                                     | A branch or tag moved, however it moved: a push, a merge, a file committed through the API                                                                                                                                                                                  |
-| `create`, `delete`                         | A branch or tag was made, or deleted: a `push` too                                                                                                                                                                                                                          |
-| `issues`                                   | An issue: `opened`, `edited`, `closed`, `reopened`, `labeled`, `unlabeled`, `assigned`, `unassigned`, `milestoned`, `demilestoned`, `locked`, `unlocked`                                                                                                                     |
-| `issue_comment`                            | A comment on an issue or in a pull request's conversation: `created`, `edited`, `deleted`                                                                                                                                                                                   |
-| `pull_request`                             | A pull request: an issue's actions, and `synchronize` (pushed to), `ready_for_review`, `converted_to_draft`, `review_requested`, `review_request_removed`, `auto_merge_enabled`, `auto_merge_disabled`, `enqueued`, `dequeued`. A merge is `closed`, with `merged` true       |
-| `pull_request_review`                      | A review: `submitted`, `edited`, `dismissed`                                                                                                                                                                                                                                |
-| `pull_request_review_comment`              | A comment on a pull request's changes: `created`, `edited`, `deleted`                                                                                                                                                                                                       |
-| `pull_request_review_thread`               | A thread on them: `resolved`, `unresolved`                                                                                                                                                                                                                                  |
-| `release`                                  | A release: `created`, `published`, `edited`, `deleted`                                                                                                                                                                                                                      |
-| `workflow_run`, `workflow_job`             | A build, and each of its jobs: `requested` (a job: `queued`, `waiting`), `in_progress`, `completed`                                                                                                                                                                         |
-| `check_suite`, `check_run`, `status`       | A commit's checks: a suite's `completed`, a check's `created` and `completed`; a status has no actions                                                                                                                                                                      |
-| `repository`, `fork`                       | The repository: `edited`, `renamed`, `publicized`, `privatized`, `deleted`; someone forked it                                                                                                                                                                               |
+| Event                                | What happened, and its actions                                                                                                                                                                                                                                          |
+| ------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `push`                               | A branch or tag moved, however it moved: a push, a merge, a file committed through the API                                                                                                                                                                              |
+| `create`, `delete`                   | A branch or tag was made, or deleted: a `push` too                                                                                                                                                                                                                      |
+| `issues`                             | An issue: `opened`, `edited`, `closed`, `reopened`, `labeled`, `unlabeled`, `assigned`, `unassigned`, `milestoned`, `demilestoned`, `locked`, `unlocked`                                                                                                                |
+| `issue_comment`                      | A comment on an issue or in a pull request's conversation: `created`, `edited`, `deleted`                                                                                                                                                                               |
+| `pull_request`                       | A pull request: an issue's actions, and `synchronize` (pushed to), `ready_for_review`, `converted_to_draft`, `review_requested`, `review_request_removed`, `auto_merge_enabled`, `auto_merge_disabled`, `enqueued`, `dequeued`. A merge is `closed`, with `merged` true |
+| `pull_request_review`                | A review: `submitted`, `edited`, `dismissed`                                                                                                                                                                                                                            |
+| `pull_request_review_comment`        | A comment on a pull request's changes: `created`, `edited`, `deleted`                                                                                                                                                                                                   |
+| `pull_request_review_thread`         | A thread on them: `resolved`, `unresolved`                                                                                                                                                                                                                              |
+| `release`                            | A release: `created`, `published`, `edited`, `deleted`                                                                                                                                                                                                                  |
+| `workflow_run`, `workflow_job`       | A build, and each of its jobs: `requested` (a job: `queued`, `waiting`), `in_progress`, `completed`                                                                                                                                                                     |
+| `check_suite`, `check_run`, `status` | A commit's checks: a suite's `requested` and `completed`, a check's `created`, `rerequested` and `completed`; a status has no actions                                                                                                                                                                  |
+| `repository`, `fork`                 | The repository: `edited`, `renamed`, `publicized`, `privatized`, `deleted`; someone forked it                                                                                                                                                                           |
 
 - **`e`** is the body that webhook carries, as [GitHub documents it](https://docs.github.com/en/webhooks/webhook-events-and-payloads):
   `action`, `sender`, `repository`, and what it's about (`issue`, `pull_request`, `comment`,
@@ -262,10 +262,10 @@ an issue, `"issues.labeled"` that one.
 ### Who it acts as
 
 This holds for every hook but a `pre-receive` one, which writes nothing. Someone who pushes or labels
-an issue didn't write your hook, so it doesn't borrow what they can do. **Its
-comments are written as whoever landed `register.ts`** on the default branch: who pushed it, or
-merged it. They're allowed only while that person or agent
-has access to the repository and could comment there themselves.
+an issue didn't write your hook, so it doesn't borrow what they can do. **Its comments are written as
+whoever landed `register.ts`** on the default branch: who pushed it, or merged it. They're allowed
+only while that person or agent has access to the repository
+and could comment there themselves.
 
 - **Landing it is what approves it.** It doesn't matter who wrote the file, or whose pull request it
   came in: merging an agent's `register.ts`, or a fork's, lets it act for you. So read it first, as you
@@ -316,10 +316,10 @@ Anyone who may push to the default branch, as with the rest of its code. `.githo
 
 ## Limits
 
-Hooks are sandboxed: no network, no bindings, nothing but what the push hands them.
+Hooks are sandboxed: no network, no bindings, nothing but the event githost hands them.
 
 - **Time:** 50 ms of CPU per push for all of a repository's hooks, and 5 seconds by the clock.
-  Past either, the push is refused naming the hooks. _Running locally (`pnpm serve:system`),
+  Past either, the push is refused naming the hooks, or a reaction's run fails. _Running locally (`pnpm serve:system`),
   the CPU limit isn't enforced: a hook stuck in a loop hangs the push that runs it._
 - **What a hook sees:** at most 1,000 changed paths a push; with `content: true`, text of at most
   64 KiB per side and 1 MiB in all. A side that isn't text comes as `binary: true` with no text.

@@ -1017,9 +1017,7 @@ describe("everything a webhook is told", () => {
     const names = Object.entries(WEBHOOK_EVENTS).flatMap(([e, actions]) =>
       actions.length === 0 ? [e] : actions.map((a) => `${e}.${a}`),
     );
-    expect([...new Set(got.map(([event]) => event))].sort()).toEqual(
-      names.sort(),
-    );
+    expect(new Set(got.map(([event]) => event))).toEqual(new Set(names));
     for (const [event, outcome, message] of got)
       expect([outcome, message]).toEqual([
         "pass",
