@@ -859,6 +859,22 @@ describe("threads: settling, counts and reads", () => {
     expect(await unread(name, "stranger")).toBe(1);
   });
 
+  it("tells a team's member nothing of a private repository they can't read", async () => {
+    const name = await fresh("stranger");
+    const secret: Inbox.RepoRef = {
+      ...personRepo,
+      repoId: 778,
+      visibility: "private",
+    };
+    fake.readable.set(778, false);
+    await deliver(
+      name,
+      delivery(1, { event: "t", repo: secret, reason: "team_mention" }),
+    );
+    await settle(name);
+    expect(await unread(name, "stranger")).toBe(0);
+  });
+
   it("delivers an account notice at once, as its own thread", async () => {
     const name = await fresh("stranger");
     await ok(name, "POST", "/deliver", auth("deliver"), {
