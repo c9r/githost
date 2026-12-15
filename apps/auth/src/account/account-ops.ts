@@ -14,6 +14,7 @@ import * as StreamOps from "../stream/stream-ops.ts";
 import * as SignInD1 from "../signin/signin-d1.ts";
 import type * as Account from "./account.ts";
 import * as Agents from "../agents/agents.ts";
+import * as Budget from "../budget/budget.ts";
 import * as AccountClient from "./account-client.ts";
 import * as AccountSql from "./account-sql.ts";
 import * as ConnectorSql from "../connector/connector-sql.ts";
@@ -298,6 +299,19 @@ function parseAgentGrant(value: unknown): Agents.Grant {
   return grant;
 }
 
+/** The budget an agent starts with: none, or an amount a fund would take. */
+function parseStartingBudget(value: unknown): number | null {
+  if (value === undefined || value === null) return null;
+  if (
+    typeof value === "number" &&
+    Number.isSafeInteger(value) &&
+    value > 0 &&
+    value <= Budget.MAX_AMOUNT
+  )
+    return value;
+  throw invalid("budget: micro-dollars, more than 0, or null");
+}
+
 /** An agent's creator and chain: the creator first in a chain of distinct ids, within the seal's cap. */
 function parseLineage(
   creatorId: unknown,
@@ -371,6 +385,7 @@ function parseCreateBody(body: unknown): Account.CreateBody {
         ownerId,
         grant: grant === null ? null : parseAgentGrant(grant),
         ...parseLineage(creatorId, chain),
+        budget: parseStartingBudget(body["budget"]),
       };
     default:
       throw invalid("type: User, Organization or Bot");

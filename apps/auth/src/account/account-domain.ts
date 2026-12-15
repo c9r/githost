@@ -474,6 +474,7 @@ class AccountDomain extends DurableObject<Env> {
         creatorId: body.creatorId,
         chain: body.chain,
       });
+      if (body.budget !== undefined && body.budget !== null)
       // Its home keeps its chain: who may read its pages there is auth's tree, not a caller's word.
       StreamOps.record(
         context,

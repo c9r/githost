@@ -17,6 +17,7 @@ import { reads } from "@githost/directory/d1";
 import { isAgentId } from "@githost/directory/read";
 import { setRevoked } from "@githost/directory/accounts";
 import { DIRECTORY_MIGRATIONS } from "@githost/directory/schema";
+import { MAX_CLAIMS_CHAIN } from "@githost/lib/claims";
 import { HttpError } from "@githost/lib/http-error";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
@@ -586,10 +587,10 @@ function startMaking(
     if (excess.length > 0)
       throw invalid("the grant exceeds this agent's own: " + excess.join(", "));
     const chain = [entity.accountId, ...tree.chain];
-    if (chain.length > TenantClient.Reach.MAX_CHAIN)
+    if (chain.length > MAX_CLAIMS_CHAIN)
       throw invalid(
         "an agent's chain is at most " +
-          String(TenantClient.Reach.MAX_CHAIN) +
+          String(MAX_CLAIMS_CHAIN) +
           " deep (this one would be " +
           String(chain.length) +
           ")",

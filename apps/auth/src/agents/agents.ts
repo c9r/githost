@@ -64,7 +64,10 @@ interface AgentsCreateBody {
   readonly name: string;
   /** Its display name; null: the name. */
   readonly displayName: string | null;
-  /** Micro-dollars allotted from the creator's budget when the creator is an agent; null: none. */
+  /**
+   * What it may spend, in micro-dollars; null: no limit of its own. Out of its creator's headroom when
+   * an agent makes it (required when that agent has a budget).
+   */
   readonly budget: number | null;
   /** Its grant: required when an agent creates it (no wider than its own), optional for a person. */
   readonly grant: AgentsGrant | null;
@@ -73,6 +76,8 @@ interface AgentsCreateBody {
 /** POST /agents' answer: the agent, and its first token, shown once. */
 interface AgentsCreated {
   readonly agent: AgentsKey;
+  /** Who made it, up to the root: its creator first. */
+  readonly chain: readonly number[];
   readonly token: Credential.TokenCreated;
 }
 

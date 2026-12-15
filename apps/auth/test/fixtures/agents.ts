@@ -29,6 +29,7 @@ const create = {
       login: "mona/builder",
       revoked: false,
     },
+    chain: [ACCOUNTS.person],
     token: {
       token: "ghp_",
       view: {
