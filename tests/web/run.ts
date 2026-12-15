@@ -7200,7 +7200,8 @@ try {
         expires: "7",
       });
       expect(
-        shown(again.html) === "" && again.html.includes("identity provider"),
+        shown(again.html) === "" &&
+          again.html.includes("You signed in with a token"),
         "a session a token opened made a full-access token, or doesn't say why not",
       );
       const crossed = await fetch(BASE + page, {

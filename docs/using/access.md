@@ -103,8 +103,8 @@ after they end.
 A script that sets up agents for an organization doesn't need your full access. Give a fine-grained
 token **Agents: write** for one organization you own: on the form, **Agents** is the last permission
 listed. githost shows you the organization, repositories, permissions and expiration together before
-it makes the token. Choose **No expiration** if the script runs for as long as you use it. Within the token's own permissions and
-repositories, it can:
+it makes the token. Choose **No expiration** if the script runs for as long as you use it. Within the
+token's own permissions and repositories, it can:
 
 - make the organization's agents, each with a grant that fits inside the token;
 - give them a role, up to maintain, on the repositories it names (the token needs `metadata: read`);
