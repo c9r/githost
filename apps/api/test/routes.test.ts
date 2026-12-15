@@ -26,6 +26,7 @@ import * as Repos from "@githost/rest/repos";
 import * as Search from "@githost/rest/search";
 import * as Users from "@githost/rest/users";
 import * as Watches from "@githost/rest/watches";
+import * as NotificationsRest from "@githost/rest/notifications";
 import * as DecisionsRest from "@githost/rest/decisions";
 import * as Tags from "@githost/rest/tags";
 import * as Collaborator from "../src/rest/collaborator-ops.ts";
@@ -385,6 +386,54 @@ const ACCOUNT_CALLS: readonly (readonly [string, string, string, unknown])[] = [
     PIN_ + "/contents/docs/a.md",
     { message: "x", sha: SHA_ },
   ],
+];
+
+/** A route of the notifications area: the caller's own Inbox. */
+const notificationsRoute = (path: string): boolean =>
+  /^\/api\/v3\/(notifications|repos\/:owner\/:repo\/notifications$)/.test(path);
+
+const N_ = "/api/v3/notifications";
+
+/** The notifications area's routes, each called by a person. */
+const NOTIFICATION_CALLS: readonly (readonly [
+  string,
+  string,
+  string,
+  unknown,
+])[] = [
+  ["GET", N_, N_ + "?all=true", undefined],
+  ["GET", N_, N_ + "?wait=5", undefined],
+  ["PUT", N_, N_, { last_read_at: "2026-12-15T00:00:00Z" }],
+  ["GET", N_ + "/count", N_ + "/count", undefined],
+  ["GET", N_ + "/threads/:thread_id", N_ + "/threads/1", undefined],
+  ["PATCH", N_ + "/threads/:thread_id", N_ + "/threads/1", undefined],
+  ["DELETE", N_ + "/threads/:thread_id", N_ + "/threads/1", undefined],
+  [
+    "PUT",
+    N_ + "/threads/:thread_id/subscription",
+    N_ + "/threads/1/subscription",
+    { ignored: true },
+  ],
+  [
+    "DELETE",
+    N_ + "/threads/:thread_id/subscription",
+    N_ + "/threads/1/subscription",
+    undefined,
+  ],
+  [
+    "POST",
+    N_ + "/deliveries/:delivery_id/ack",
+    N_ + "/deliveries/0123456789abcdef/ack",
+    undefined,
+  ],
+  [
+    "POST",
+    N_ + "/read",
+    N_ + "/read",
+    { repo: "acceptance/pin", type: "Issue", number: 1 },
+  ],
+  ["GET", R_ + "/notifications", PIN_ + "/notifications", undefined],
+  ["PUT", R_ + "/notifications", PIN_ + "/notifications", {}],
 ];
 
 /** The CI and protection area's routes, each called by a person. */
@@ -1769,6 +1818,20 @@ const CASES: readonly Case[] = [
       return w;
     },
   },
+  ...NOTIFICATION_CALLS.map(([method, route, path, body]) => ({
+    method,
+    route,
+    name: "the caller's own Inbox",
+    exact: false,
+    async run() {
+      const w = fakeWorld();
+      await call(w, method, path, {
+        auth: "Bearer " + w.accounts.person.token,
+        ...(body === undefined ? {} : { body }),
+      });
+      return w;
+    },
+  })),
   ...(["GET", "PUT", "DELETE"] as const).map((method) => ({
     method,
     route: "/api/v3/repos/:owner/:repo/subscription",
@@ -2276,6 +2339,33 @@ describe("each route's subrequest bound", () => {
       expect(covered.has(r.method + " " + r.path), r.path).toBe(true);
   });
 
+  it("the notifications area's bounds are the caller's 3 and rest's own BOUNDS", () => {
+    const B = NotificationsRest.BOUNDS;
+    expect(
+      Object.fromEntries(
+        REST_ROUTES.filter((r) => notificationsRoute(r.path)).map((r) => [
+          r.method + " " + r.path,
+          r.subrequests,
+        ]),
+      ),
+    ).toEqual({
+      ["GET " + N_]: 3 + Math.max(B.listNotifications, B.takeDeliveries),
+      ["PUT " + N_]: 3 + B.markAllRead,
+      ["GET " + N_ + "/count"]: 3 + B.countNotifications,
+      ["GET " + N_ + "/threads/:thread_id"]: 3 + B.getThread,
+      ["PATCH " + N_ + "/threads/:thread_id"]: 3 + B.markThreadRead,
+      ["DELETE " + N_ + "/threads/:thread_id"]: 3 + B.markThreadDone,
+      ["PUT " + N_ + "/threads/:thread_id/subscription"]:
+        3 + B.setThreadSubscription,
+      ["DELETE " + N_ + "/threads/:thread_id/subscription"]:
+        3 + B.deleteThreadSubscription,
+      ["POST " + N_ + "/deliveries/:delivery_id/ack"]: 3 + B.ackDelivery,
+      ["POST " + N_ + "/read"]: 3 + B.readSubject,
+      ["GET " + R_ + "/notifications"]: 3 + B.repoNotifications,
+      ["PUT " + R_ + "/notifications"]: 3 + B.markRepoRead,
+    });
+  });
+
   it("REST's bounds are the caller's 3 and rest's own BOUNDS", () => {
     expect(
       Object.fromEntries(
@@ -2290,7 +2380,8 @@ describe("each route's subrequest bound", () => {
             !exportRoute(r.path) &&
             !r.path.startsWith("/api/orgs/") &&
             r.path !== "/api/repos/:repo/teams/:slug" &&
-            !accountRoute(r.method + " " + r.path),
+            !accountRoute(r.method + " " + r.path) &&
+            !notificationsRoute(r.path),
         ).map((r) => [r.path, r.subrequests]),
       ),
     ).toEqual({
