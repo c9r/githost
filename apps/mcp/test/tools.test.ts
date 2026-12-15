@@ -93,6 +93,7 @@ const VALID_ARGS: Readonly<Record<string, Readonly<Record<string, unknown>>>> =
     show_decision: { repo: "mona/kiosk", item: "decisions/ship.md" },
     view_decide: { binding: "none", option: "yes" },
     show_project: { repo: "mona/kiosk", project: "app" },
+    show_for_you: {},
     view_mark_seen: { binding: "none" },
     ask_decision: {
       repo: "mona/kiosk",
@@ -865,8 +866,77 @@ function answerFor(s: Sent): Answer {
         threads: [
           { threadId: 1, reason: "watch" },
           { threadId: 2, reason: "mention" },
+          {
+            threadId: 3,
+            reason: "goal_closed",
+            repo: { repoId: 501, tenantId: 1, visibility: "public" },
+            subject: { type: "Issue", number: 9, title: "Ship 1.0", url: "" },
+            updatedAt: Date.UTC(2026, 11, 1),
+          },
         ],
         next: "n",
+      },
+    };
+  if (s.path.startsWith("/decisions?"))
+    return {
+      status: 200,
+      body: {
+        decisions: [
+          {
+            repoId: 501,
+            path: "decisions/ship.md",
+            v: 1,
+            open: true,
+            askedAt: Date.UTC(2026, 11, 4),
+            card: {
+              kind: "file",
+              title: "Ship it?",
+              project: "",
+              options: ["yes", "no"],
+              recommend: "yes",
+              askedBy: { accountId: 101, name: "Mona" },
+              updatedAt: Date.UTC(2026, 11, 4),
+            },
+          },
+          {
+            repoId: 501,
+            path: "decisions/done.md",
+            v: 2,
+            open: false,
+            askedAt: Date.UTC(2026, 11, 5),
+            card: { kind: "file", title: "Done", options: [] },
+          },
+        ],
+        total: 2,
+      },
+    };
+  if (s.path.startsWith("/reads/reviews"))
+    return {
+      status: 200,
+      body: {
+        reviews: [
+          {
+            repoId: 501,
+            number: 7,
+            kind: "pull",
+            state: "open",
+            title: "Fix",
+            authorId: SCOUT,
+            updatedAt: Date.UTC(2026, 11, 3),
+            pull: { waitingOn: { kind: "reviewers", accounts: [PERSON.id] } },
+          },
+          {
+            repoId: 501,
+            number: 8,
+            kind: "pull",
+            state: "open",
+            title: "Not yours",
+            authorId: SCOUT,
+            updatedAt: Date.UTC(2026, 11, 6),
+            pull: { waitingOn: { kind: "author", accounts: [SCOUT] } },
+          },
+        ],
+        cursor: null,
       },
     };
   if (s.path.startsWith("/watches"))
@@ -2466,6 +2536,56 @@ describe("the project view", () => {
       "not_yours",
     );
     expect(marks()).toHaveLength(2);
+  });
+});
+
+describe("the For you view", () => {
+  it("lists decisions asked, reviews waiting on you and goals claimed done, newest first; a row decides in place", async () => {
+    const w = fakeWorld({
+      repo: repoAnswer,
+      reads: answerFor,
+      inbox: answerFor,
+    });
+    const token = w.accounts.connector.token;
+    const init = await rpc(w, {
+      token,
+      method: "initialize",
+      modern: false,
+      params: {
+        protocolVersion: "2025-06-18",
+        clientInfo: { name: "x" },
+        capabilities: { "io.modelcontextprotocol/ui": {} },
+      },
+    });
+    const id = String(init.headers.get("mcp-session-id"));
+    const r = await callTool(
+      w,
+      token,
+      "show_for_you",
+      {},
+      { modern: false, sessionId: id },
+    );
+    const items = arrayAt(at(r.body, "result", "structuredContent", "items"));
+    expect(items.map((i) => [at(i, "kind"), at(i, "title")])).toEqual([
+      ["decision", "Ship it?"],
+      ["review", "Fix"],
+      ["goal_done", "Ship 1.0"],
+    ]);
+    expect(at(items[1], "author")).toBe("mona/scout");
+    const binding = String(at(items[0], "binding"));
+    expect(binding).toMatch(/_0$/);
+    const tapped = await callTool(
+      w,
+      token,
+      "view_decide",
+      { binding, option: "no" },
+      { modern: false, sessionId: id },
+    );
+    expect(at(tapped.body, "result", "isError")).toBeUndefined();
+    const commit = w.repoCalls().find((c) => c.path === "/commits");
+    expect(
+      String(at(arrayAt(at(commit?.body, "edits"))[0], "content")),
+    ).toContain("decided: no");
   });
 });
 

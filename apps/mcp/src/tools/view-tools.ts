@@ -12,11 +12,14 @@
 // against the blob that was shown: a file changed since is refused (stale), never overwritten.
 import { withDecided } from "@githost/lib/front-matter";
 import * as CommitsClient from "@githost/repo/commits-client";
+import { namedByIds, reposByIds } from "@githost/directory/read";
+import { frontOf, frontValue } from "@githost/lib/front-matter";
 import * as InboxClient from "@githost/repo/inbox";
+import { reviews as readReviews } from "@githost/repo/reads";
 import * as RecordClient from "@githost/repo/record-client";
 import * as SessionClient from "../session/session-client.ts";
 import type * as Session from "../session/session.ts";
-import { DECISION_VIEW, PROJECT_VIEW } from "../ui/ui.ts";
+import { DECISION_VIEW, FOR_YOU_VIEW, PROJECT_VIEW } from "../ui/ui.ts";
 import { CODE_PURPOSE, readText } from "./code-tools.ts";
 import {
   COLLAB_PURPOSE,
@@ -24,6 +27,7 @@ import {
   collab,
   isResult,
   iso,
+  loginOf,
   repoName,
   resolve,
 } from "./collab-kit.ts";
@@ -31,6 +35,7 @@ import { decision } from "./decision-tools.ts";
 import {
   READ,
   badArguments,
+  int,
   object,
   str,
   toolResult,
@@ -50,7 +55,11 @@ const BINDING_MS = 15 * 60_000;
 interface DecideBinding {
   readonly repo: string;
   readonly path: string;
-  readonly oid: string;
+  /**
+   * The blob shown; null for a For you row, drawn from the Inbox's card: deciding it then needs the
+   * file still open with the options shown.
+   */
+  readonly oid: string | null;
   readonly options: readonly string[];
 }
 
@@ -83,23 +92,37 @@ const isRecord = (v: unknown): v is Readonly<Record<string, unknown>> =>
 const isStrings = (v: unknown): v is string[] =>
   Array.isArray(v) && v.every((x) => typeof x === "string");
 
-/** A binding's payload read back; undefined when it isn't one. */
-function decideBindingOf(payload: string): DecideBinding | undefined {
+/** One decision a binding holds; undefined when it isn't one. */
+function decideRowOf(v: unknown): DecideBinding | undefined {
+  if (
+    !isRecord(v) ||
+    typeof v.repo !== "string" ||
+    typeof v.path !== "string" ||
+    !(typeof v.oid === "string" || v.oid === null) ||
+    !isStrings(v.options)
+  )
+    return undefined;
+  return { repo: v.repo, path: v.path, oid: v.oid, options: v.options };
+}
+
+/**
+ * A binding's payload read back: one decision, or a For you page's (`rows`, `row` the one asked);
+ * undefined when it isn't one.
+ */
+function decideBindingOf(
+  payload: string,
+  row: number | undefined,
+): DecideBinding | undefined {
   let v: unknown;
   try {
     v = JSON.parse(payload);
   } catch {
     return undefined;
   }
-  if (
-    !isRecord(v) ||
-    typeof v.repo !== "string" ||
-    typeof v.path !== "string" ||
-    typeof v.oid !== "string" ||
-    !isStrings(v.options)
-  )
-    return undefined;
-  return { repo: v.repo, path: v.path, oid: v.oid, options: v.options };
+  if (row === undefined) return decideRowOf(v);
+  return isRecord(v) && Array.isArray(v.rows)
+    ? decideRowOf(v.rows[row])
+    : undefined;
 }
 
 const sessionAccess = (
@@ -113,7 +136,7 @@ const sessionAccess = (
 /** A new binding in this connection's session; "" when the request names no session. */
 async function bind(
   ctx: ToolContext,
-  b: DecideBinding | SeenBinding,
+  b: DecideBinding | SeenBinding | { readonly rows: readonly DecideBinding[] },
   use: Session.BindingUse = "view-decide",
 ): Promise<string> {
   const session = ctx.session;
@@ -164,13 +187,37 @@ async function boundPayload(
   }
 }
 
-/** The view-decide binding `id` names, if it's this connection's and live. */
+/**
+ * The view-decide binding `id` names, if it's this connection's and live: a binding's id, or a For
+ * you row's, `<id>_<row>`.
+ */
 async function boundTo(
   ctx: ToolContext,
   id: string,
 ): Promise<DecideBinding | undefined> {
-  const payload = await boundPayload(ctx, id, "view-decide");
-  return payload === undefined ? undefined : decideBindingOf(payload);
+  const m = /^([A-Za-z0-9-]{1,64})(?:_(\d{1,2}))?$/.exec(id);
+  const base = m?.[1];
+  if (base === undefined) return undefined;
+  const row = m?.[2] === undefined ? undefined : Number(m[2]);
+  const payload = await boundPayload(ctx, base, "view-decide");
+  return payload === undefined ? undefined : decideBindingOf(payload, row);
+}
+
+/** Whether a decision file is still open (no `decided:`) and lists exactly `options`. */
+function openWith(text: string, options: readonly string[]): boolean {
+  const front = frontOf(text);
+  if (front === null) return false;
+  const decided = frontValue(front.lines, "decided");
+  const listed = frontValue(front.lines, "options");
+  const now =
+    listed === undefined ? [] : typeof listed === "string" ? [listed] : listed;
+  return (
+    (decided === undefined ||
+      (typeof decided === "string" ? decided : decided.join("")).trim() ===
+        "") &&
+    now.length === options.length &&
+    now.every((o, i) => o === options[i])
+  );
 }
 
 /** A view tool's refusal, with the code the view and the model read (`reason`). */
@@ -286,8 +333,9 @@ const viewDecide: Tool = {
     if (isResult(names)) return names;
     const read = await readText(ctx, names.repo, b.path, "view_decide");
     if (!("oid" in read)) return read;
-    // What was shown is what's decided: a file changed since it was drawn isn't decided from it.
-    if (read.oid !== b.oid)
+    // What was shown is what's decided: a file changed since it was drawn isn't decided from it. A
+    // For you row showed the Inbox's card, not a blob: the file must still be open, its options those.
+    if (b.oid === null ? !openWith(read.text, b.options) : read.oid !== b.oid)
       return refusal(
         "view_decide",
         "stale",
@@ -551,4 +599,218 @@ const viewMarkSeen: Tool = {
   },
 };
 
-export { showDecision, showProject, viewDecide, viewMarkSeen };
+/** For you's rows a page, as main's; and how far into each source it reads. */
+const FOR_YOU_PAGE = 3;
+const FOR_YOU_READ = 30;
+/** A binding's payload at most (the session's MAX_BINDING_PAYLOAD is 4096 bytes), with room. */
+const ROWS_PAYLOAD = 3800;
+
+interface ForYouItem {
+  readonly kind: "decision" | "review" | "goal_done";
+  readonly title: string;
+  readonly repo: string;
+  readonly page: string;
+  readonly at: string;
+  readonly path?: string;
+  readonly options?: readonly string[];
+  readonly recommend?: string | null;
+  readonly asked_by?: string | null;
+  readonly number?: number;
+  readonly author?: string;
+  binding?: string;
+}
+
+const showForYou: Tool = {
+  name: "show_for_you",
+  title: "Show what needs you",
+  description:
+    "Shows what needs you across your programs as a view: decisions asked of you (each answerable in place), review requests waiting on you, and goals you set that are claimed done, newest first, " +
+    String(FOR_YOU_PAGE) +
+    " at a time (`page` for more). Every row links to its page. Showing it marks nothing as seen.",
+  inputSchema: object(
+    {
+      page: {
+        type: "integer",
+        minimum: 1,
+        maximum: 10,
+        description: "Which page: 1 is the newest.",
+      },
+    },
+    [],
+  ),
+  annotations: { title: "Show what needs you", ...READ },
+  purpose: INBOX_PURPOSE,
+  otherPurposes: ["reads", SESSION_PURPOSE],
+  // The decisions asked, the review requests, the notifications, the repositories' and the
+  // authors' names, and the page's one binding.
+  bound: 6,
+  write: false,
+  view: "show",
+  resource: FOR_YOU_VIEW,
+  async handler(a, ctx) {
+    const page = int(a, "page", 1, 10);
+    if (typeof page === "string") return badArguments(page);
+    const p = page ?? 1;
+    const inbox = (token: string) => ({
+      InboxDomain: ctx.bindings.InboxDomain,
+      token,
+    });
+    const me = { accountId: ctx.principal.id };
+    const asked = await ctx.call("repo", (token) =>
+      InboxClient.decisions(inbox(token), me, {
+        repoIds: [],
+        cursor: null,
+        limit: FOR_YOU_READ,
+      }),
+    );
+    const reviews = await ctx.call(
+      "repo",
+      (token) =>
+        readReviews(
+          { RepoService: ctx.bindings.RepoService, token },
+          {
+            filter: "involved",
+            state: "open",
+            kind: "pull",
+            repoId: null,
+            cursor: null,
+            limit: FOR_YOU_READ,
+          },
+        ),
+      "reads",
+    );
+    const threads = await ctx.call("repo", (token) =>
+      InboxClient.threads(inbox(token), me, {
+        all: false,
+        participating: false,
+        since: null,
+        before: null,
+        repoId: null,
+        cursor: null,
+        limit: 50,
+      }),
+    );
+    const decisions = asked.decisions.filter(
+      (d) => d.open && d.card["kind"] === "file",
+    );
+    const waiting = reviews.reviews.filter(
+      (r) =>
+        r.pull !== null &&
+        r.pull.waitingOn.kind === "reviewers" &&
+        r.pull.waitingOn.accounts.includes(ctx.principal.id),
+    );
+    const goals = threads.threads.filter(
+      (t) => t.reason === "goal_closed" && t.repo !== null,
+    );
+    const repos = await reposByIds(ctx.directory, [
+      ...decisions.map((d) => d.repoId),
+      ...waiting.map((r) => r.repoId),
+      ...goals.flatMap((t) => (t.repo === null ? [] : [t.repo.repoId])),
+    ]);
+    const named = await namedByIds(ctx.directory, [
+      ...new Set(waiting.map((r) => r.authorId)),
+    ]);
+    const full = (id: number): string | undefined => {
+      const r = repos.get(id);
+      return r === undefined ? undefined : r.owner + "/" + r.name;
+    };
+    const segs = (path: string): string =>
+      path.split("/").map(encodeURIComponent).join("/");
+    const items: ForYouItem[] = [];
+    for (const d of decisions) {
+      const repo = full(d.repoId);
+      if (repo === undefined) continue;
+      const card = d.card;
+      const asker = card["askedBy"];
+      const updated = card["updatedAt"];
+      items.push({
+        kind: "decision",
+        title: typeof card["title"] === "string" ? card["title"] : d.path,
+        repo,
+        path: d.path,
+        page: ctx.links + "/" + repo + "/decisions/" + segs(d.path),
+        at: iso(typeof updated === "number" ? updated : d.askedAt) ?? "",
+        options: isStrings(card["options"]) ? card["options"] : [],
+        recommend:
+          typeof card["recommend"] === "string" ? card["recommend"] : null,
+        asked_by:
+          isRecord(asker) && typeof asker["name"] === "string"
+            ? asker["name"]
+            : null,
+      });
+    }
+    for (const r of waiting) {
+      const repo = full(r.repoId);
+      if (repo === undefined) continue;
+      items.push({
+        kind: "review",
+        title: r.title,
+        repo,
+        number: r.number,
+        author: loginOf(named, r.authorId) ?? "",
+        page: ctx.links + "/" + repo + "/pull/" + String(r.number),
+        at: iso(r.updatedAt) ?? "",
+      });
+    }
+    for (const t of goals) {
+      const repo = t.repo === null ? undefined : full(t.repo.repoId);
+      if (repo === undefined) continue;
+      items.push({
+        kind: "goal_done",
+        title: t.subject.title,
+        repo,
+        page: t.subject.url !== "" ? t.subject.url : ctx.links + "/" + repo,
+        at: iso(t.updatedAt) ?? "",
+      });
+    }
+    items.sort((x, y) => (x.at < y.at ? 1 : x.at > y.at ? -1 : 0));
+    const shown = items.slice((p - 1) * FOR_YOU_PAGE, p * FOR_YOU_PAGE);
+    // The page's decision rows share one binding, each row its own `<id>_<n>`, as long as they fit.
+    const rows: DecideBinding[] = [];
+    const rowOf = new Map<ForYouItem, number>();
+    for (const i of shown) {
+      if (i.kind !== "decision" || i.path === undefined) continue;
+      const row = {
+        repo: i.repo,
+        path: i.path,
+        oid: null,
+        options: i.options ?? [],
+      };
+      if (JSON.stringify({ rows: [...rows, row] }).length > ROWS_PAYLOAD) break;
+      rowOf.set(i, rows.length);
+      rows.push(row);
+    }
+    const id = rows.length === 0 ? "" : await bind(ctx, { rows });
+    if (id !== "") for (const [i, n] of rowOf) i.binding = id + "_" + String(n);
+    const more = items.length > p * FOR_YOU_PAGE;
+    const lines = shown.map(
+      (i) =>
+        (i.kind === "decision"
+          ? "Decide"
+          : i.kind === "review"
+            ? "Review"
+            : "Confirm done") +
+        ": " +
+        i.title +
+        " (" +
+        i.repo +
+        ") " +
+        i.page,
+    );
+    return toolResult(
+      false,
+      { items: shown, page: p, more, total: items.length },
+      shown.length === 0
+        ? "Nothing needs you right now."
+        : lines.join("\n") +
+            (more
+              ? "\n" +
+                String(items.length - p * FOR_YOU_PAGE) +
+                " more: page " +
+                String(p + 1)
+              : ""),
+    );
+  },
+};
+
+export { showDecision, showForYou, showProject, viewDecide, viewMarkSeen };
