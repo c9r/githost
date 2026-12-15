@@ -7165,7 +7165,7 @@ try {
   );
 
   await check(
-    "repository access: add an agent limited to refs, change its role, remove it through Confirm; axe-clean",
+    "repository access: add an agent limited to refs and folders, change its role without lifting either, remove it through Confirm; axe-clean",
     async () => {
       const page = "/ada/e2e-new/settings/access";
       const r = await b.get(`${page}?add=1`);
@@ -7180,6 +7180,7 @@ try {
         login: "ada/ada-bot",
         permission: "push",
         patterns: "refs/heads/bot/*",
+        paths: "docs/",
       });
       expect(
         add.status === 303 && add.location!.includes("done="),
@@ -7189,14 +7190,15 @@ try {
       const rowOf = (html: string) =>
         html
           .split('<li class="ac-row')
-          .find((r) => r.includes(">ada-bot<"))
+          .find((r) => r.includes(">ada/ada-bot<"))
           ?.split("</li>")[0] ?? "";
       const row = rowOf(list.html);
       expect(
         row.includes("Write") &&
           row.includes("limited to") &&
           row.includes(">branches under bot/<") &&
-          row.includes("refs/heads/bot/*"),
+          row.includes("refs/heads/bot/*") &&
+          /changing only <code[^>]*>docs\/<\/code>/.test(row),
         `ada-bot isn't listed as Write, limited to branches under bot/: ${row
           .replace(/<[^>]+>/g, " ")
           .replace(/\s+/g, " ")
@@ -7204,9 +7206,28 @@ try {
       );
       const edit = await b.get(`${page}?edit=ada%2Fada-bot`);
       expect(
-        edit.html.includes("Change ada-bot") &&
+        edit.html.includes("Change ada/ada-bot") &&
           edit.html.includes("refs/heads/bot/*</textarea>"),
         "no change form, or it lost the patterns",
+      );
+      // What the form shows is what saving sends: a new role keeps both limits, at the API too.
+      const field = (name: string) =>
+        new RegExp(`name="${name}"[^>]*>([^<]*)</textarea>`).exec(
+          edit.html,
+        )?.[1] ?? "";
+      await b.post(page, {
+        action: "change",
+        login: "ada/ada-bot",
+        permission: "maintain",
+        patterns: field("patterns"),
+        paths: field("paths"),
+      });
+      const kept = rowOf((await b.get(page)).html);
+      expect(
+        kept.includes("Maintain") &&
+          kept.includes(">branches under bot/<") &&
+          /changing only <code[^>]*>docs\/<\/code>/.test(kept),
+        "changing the role lifted a limit",
       );
       v = await audit(`${page}?edit=ada%2Fada-bot`, edit.html);
       expect(v.length === 0, v.join("\n    "));
@@ -7221,7 +7242,7 @@ try {
         rowOf((await b.get(page)).html).includes("Read"),
         "the role didn't change to Read",
       );
-      const c = await b.get(`${page}?confirm=remove&login=ada-bot`);
+      const c = await b.get(`${page}?confirm=remove&login=ada%2Fada-bot`);
       expect(c.html.includes("Yes, remove access"), "no confirmation");
       const rm = await b.post(page, { action: "remove", login: "ada/ada-bot" });
       expect(
