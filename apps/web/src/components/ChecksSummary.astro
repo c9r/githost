@@ -3,7 +3,7 @@
  * A commit's checks (the latest check run of each name, and the latest status of each context):
  * one line rolling them up ("2 successful, 1 failing"), then each check run
  * (workflow jobs and agents' own) and commit status, linked to its job page or details. The page
- * loads them with `api.ci.checkRuns` and `api.ci.status` (two calls).
+ * reads them through repo (lib/ci/read.ts commitChecks).
  *
  * Each says where it came from: a workflow job's check run was run by githost (its own runner,
  * from the workflow at that commit); a check run or status posted through the API was reported
