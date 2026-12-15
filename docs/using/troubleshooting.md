@@ -248,8 +248,15 @@ The limits and headers are in [Rate limits](../api/rate-limits.md#rate-limits).
 ### `Invalid workflow file` (a failed job)
 The workflow file doesn't parse, or uses something githost doesn't support. The log lists each
 error as `<path>:<line>: <message>`, such as
-`jobs.<id> needs runs-on (githost records it; any value works)`.
+`jobs.<id> needs runs-on (ubuntu-latest, for githost's runner)`.
 [The supported subset](ci.md#workflow-files-the-supported-subset)
+
+### `jobs.<id>.runs-on: <label> asks for macOS, and githost doesn't have macOS runners yet …`
+githost runs jobs on x86 Linux only. A job that asks for macOS, Windows, ARM, a machine of your own
+(`self-hosted`), a runner group or a label githost doesn't know fails before its first step, because
+a pass on another machine could be untrue. If the job can run on x86 Linux, use
+`runs-on: ubuntu-latest`.
+[Jobs](ci.md#jobs)
 
 ### `uses: <action> isn't supported by githost's runner: the built-in actions are actions/checkout, actions/upload-artifact, actions/download-artifact and actions/cache …`
 Third-party actions don't run. Replace the step with `run:` commands that do the same.

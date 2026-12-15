@@ -616,6 +616,15 @@ fn run_workflow(sh: &Arc<Shared>, d: &Dispatch, store: Arc<git::Snapshot>, sha: 
     Ok(())
 }
 
+/// Whether a matrix job's outcome cancels its siblings. `result` is the failure that counts:
+/// continue-on-error makes it a success, and then the siblings carry on, as on GitHub. A refused job
+/// counts only where the workflow writes `fail-fast`, since by default it would cancel, within
+/// seconds, every job that could have run.
+fn cancels_siblings(wf: &Workflow, p: &Plan, out: &Outcome) -> bool {
+    let Some(st) = &wf.jobs[p.job].strategy else { return false };
+    out.result == "failure" && p.strategy["fail-fast"].as_bool().unwrap_or(true) && (!out.refused || st.fail_fast.is_some())
+}
+
 /// Run plans in `needs` order. Jobs not `selected` (a partial re-run) count as succeeded with
 /// no outputs and aren't reported.
 pub fn schedule(sh: &Arc<Shared>, env: &Arc<RunEnv>, plans: &[Plan], ids: &BTreeMap<String, u64>, selected: &HashSet<String>) {
@@ -623,7 +632,7 @@ pub fn schedule(sh: &Arc<Shared>, env: &Arc<RunEnv>, plans: &[Plan], ids: &BTree
     let mut done: HashMap<String, Outcome> = HashMap::new();
     for p in plans {
         if !selected.contains(&p.key) {
-            done.insert(p.key.clone(), Outcome { conclusion: "success".into(), result: "success".into(), outputs: Map::new() });
+            done.insert(p.key.clone(), Outcome::of("success"));
         }
     }
     let mut running: HashMap<String, Arc<AtomicBool>> = HashMap::new();
@@ -639,19 +648,18 @@ pub fn schedule(sh: &Arc<Shared>, env: &Arc<RunEnv>, plans: &[Plan], ids: &BTree
                     continue;
                 }
                 let group = group_of(p);
-                let ff = p.strategy["fail-fast"].as_bool().unwrap_or(true) && wf.jobs[p.job].strategy.is_some();
-                let sibling_failed = ff && plans.iter().any(|q| group_of(q) == group && done.get(&q.key).is_some_and(|o| o.conclusion == "failure" || o.conclusion == "timed_out"));
+                let sibling_failed = plans.iter().any(|q| group_of(q) == group && done.get(&q.key).is_some_and(|o| cancels_siblings(&wf, q, o)));
                 if !p.needs.iter().all(|n| done.contains_key(n)) && !sibling_failed {
                     continue;
                 }
                 let Some(&job_id) = ids.get(&p.key) else {
-                    done.insert(p.key.clone(), Outcome { conclusion: "skipped".into(), result: "skipped".into(), outputs: Map::new() });
+                    done.insert(p.key.clone(), Outcome::of("skipped"));
                     progressed = true;
                     continue;
                 };
                 if sibling_failed || env.cancel.load(Ordering::Relaxed) {
                     complete_without_running(env, p, job_id, "cancelled");
-                    done.insert(p.key.clone(), Outcome { conclusion: "cancelled".into(), result: "cancelled".into(), outputs: Map::new() });
+                    done.insert(p.key.clone(), Outcome::of("cancelled"));
                     progressed = true;
                     continue;
                 }
@@ -677,7 +685,7 @@ pub fn schedule(sh: &Arc<Shared>, env: &Arc<RunEnv>, plans: &[Plan], ids: &BTree
                     Ok(true) => {}
                     Ok(false) => {
                         complete_without_running(env, p, job_id, "skipped");
-                        done.insert(p.key.clone(), Outcome { conclusion: "skipped".into(), result: "skipped".into(), outputs: Map::new() });
+                        done.insert(p.key.clone(), Outcome::of("skipped"));
                         progressed = true;
                         continue;
                     }
@@ -716,16 +724,11 @@ pub fn schedule(sh: &Arc<Shared>, env: &Arc<RunEnv>, plans: &[Plan], ids: &BTree
         let Ok((key, out)) = rx.recv() else { break };
         running.remove(&key);
         // Fail-fast: cancel running siblings.
-        if out.conclusion == "failure" || out.conclusion == "timed_out" {
-            if let Some(p) = plans.iter().find(|p| p.key == key) {
-                let ff = p.strategy["fail-fast"].as_bool().unwrap_or(true) && wf.jobs[p.job].strategy.is_some();
-                if ff {
-                    let g = group_of(p);
-                    for (k, flag) in &running {
-                        if plans.iter().any(|q| &q.key == k && group_of(q) == g) {
-                            flag.store(true, Ordering::Relaxed);
-                        }
-                    }
+        if let Some(p) = plans.iter().find(|p| p.key == key && cancels_siblings(&wf, p, &out)) {
+            let g = group_of(p);
+            for (k, flag) in &running {
+                if plans.iter().any(|q| &q.key == k && group_of(q) == g) {
+                    flag.store(true, Ordering::Relaxed);
                 }
             }
         }
@@ -775,7 +778,7 @@ fn start_in_group(
                 Ok("running") => {}
                 Ok(_) => {
                     // Replaced, or a deadlock with the run's own group: the gateway ended the job.
-                    tx.send((p.key.clone(), Outcome { conclusion: "cancelled".into(), result: "cancelled".into(), outputs: Map::new() })).ok();
+                    tx.send((p.key.clone(), Outcome::of("cancelled"))).ok();
                     return;
                 }
                 Err(e) => p.error = Some(format!("concurrency group {:?}: {e}", req.group)),
@@ -789,7 +792,7 @@ fn start_in_group(
         });
         let out = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| job::run(&env, &p, job_id, needs, flag)));
         sh.slots.give();
-        let out = out.unwrap_or_else(|_| Outcome { conclusion: "failure".into(), result: "failure".into(), outputs: Map::new() });
+        let out = out.unwrap_or_else(|_| Outcome::of("failure"));
         tx.send((p.key.clone(), out)).ok();
     });
 }
