@@ -478,7 +478,7 @@ const issues = [
   issue(5, "Empty input crashes parse()", ADA, {
     labels: [BUG],
     assignees: [BUILDER],
-    comments: 2,
+    comments: 1,
     at: now - 2 * H,
   }),
   issue(4, "Header row detection", BUILDER, {
@@ -654,6 +654,17 @@ export class RepoDomain {
             actor: { accountId: ADA, ownerId: null },
             at: now - 3 * H,
             data: { event: "labeled", label: { name: "bug", color: "d73a4a" } },
+            source: null,
+          },
+        },
+        {
+          kind: "event",
+          event: {
+            eventId: 2,
+            issue: it.number,
+            actor: { accountId: ADA, ownerId: null },
+            at: now - 2.5 * H,
+            data: { event: "assigned", assignee: BUILDER },
             source: null,
           },
         },

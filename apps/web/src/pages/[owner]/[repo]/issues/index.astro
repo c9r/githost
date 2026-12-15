@@ -135,7 +135,7 @@ const desc = [
 ].filter(Boolean).join(", ");
 const caption = `${f.state === "all" ? "All" : f.state === "open" ? "Open" : "Closed"} issues${desc ? ` ${desc}` : ""}, newest first`;
 ---
-<Layout title={`Issues · ${name}`} repo={{ name, tab: "issues", detail: repo }}>
+<Layout title={`Issues · ${name}`} repo={{ name, tab: "issues", detail: repo, openPulls: found.openPulls }}>
   <div class="stack-lg">
     <PageHeader title="Issues" named>
       {Astro.locals.me !== null && <Button slot="actions" variant="primary" href={newIssuePath(name)} icon="issue-opened">New issue</Button>}
