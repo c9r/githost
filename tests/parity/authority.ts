@@ -8494,9 +8494,10 @@ export const area: Area = {
       main: "apps/gateway/src/mcp/tools.ts:1417",
       check:
         "MCP `commit_files` acts as the caller through POST /api/v3/repos/:o/:r/files (expect or every edit's base required, tools.ts:1468), so that route's authorization applies to the tool.",
-      system: null,
-      status: "missing",
-      how: "Tool not ported: apps/mcp/src/tools/tools.ts:49-97 registers no `commit_files`, so agents can't commit over MCP at all. No hole (nothing to call), but the check and the tool are absent.",
+      system: "apps/mcp/src/tools/commit-tools.ts:182",
+      anchor: "CommitsClient.commitFiles(collab(ctx, token)",
+      status: "same",
+      how: "commit_files calls the Repo's POST /commits as the caller (S(mcp, collab) on the caller's seal), so the route's checks are the tool's: contents:write on the branch, path grants, the plan, and each edit's base or the tip against expect, checked inside the commit. Before sending, the tool refuses as main's plan did: no expect unless every edit gives its base or from is given, from without branch, and malformed edits. A branch left out is HEAD's branch, resolved by the Repo. A 409 names the files that changed rather than returning their blobs.",
       owner: "plat-record",
     },
     {
