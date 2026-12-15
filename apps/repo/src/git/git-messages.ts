@@ -1,7 +1,25 @@
 // The git aspect's request bodies, read from what git sent: a body that isn't one is 400 `contract`.
 import * as Acts from "../acts/acts.ts";
 import { HttpError } from "@githost/lib/http-error";
-import type { FetchHead, RefsRequest, RepoName } from "../packs/packs.ts";
+import type {
+  PathsOutside,
+  ProtectCheck,
+  TipInfo,
+} from "@githost/engine/contract";
+import type {
+  Command,
+  FetchHead,
+  ReceiveHead,
+  RefsRequest,
+  RepoName,
+} from "../packs/packs.ts";
+import type { PathScope } from "../repo/path-gate.ts";
+import type {
+  ReceiveCommit,
+  ReceiveOutcome,
+  ReceiveStart,
+  RefReport,
+} from "./git.ts";
 
 const contract = (message: string): never => {
   throw new HttpError({ status: 400, type: "contract", message });
@@ -91,4 +109,167 @@ function parseFetchHead(body: unknown): FetchHead {
   };
 }
 
-export { isRecord, parseFetchHead, parseRefsRequest, repoName };
+function str(v: unknown, name: string): string {
+  return typeof v === "string" ? v : contract(name + " must be a string");
+}
+
+function nullableStr(v: unknown, name: string): string | null {
+  return v === null ? null : str(v, name);
+}
+
+function size(v: unknown, name: string): number {
+  return typeof v === "number" && Number.isSafeInteger(v) && v >= 0
+    ? v
+    : contract(name + " must be a non-negative integer");
+}
+
+function list<T>(
+  v: unknown,
+  name: string,
+  item: (x: Record<string, unknown>, at: string) => T,
+): T[] {
+  if (!Array.isArray(v)) return contract(name + " must be a list");
+  return v.map((x: unknown, i) => {
+    const at = `${name}[${String(i)}]`;
+    return isRecord(x) ? item(x, at) : contract(at + " must be an object");
+  });
+}
+
+function commands(v: unknown): Command[] {
+  return list(v, "commands", (c, at) => {
+    const [old, next] = oids([c.old, c.new], at);
+    return {
+      ref: str(c.ref, at + ".ref"),
+      old: old ?? contract(at + ".old"),
+      new: next ?? contract(at + ".new"),
+    };
+  });
+}
+
+function refReports(v: unknown, name: string): RefReport[] {
+  return list(v, name, (r, at) =>
+    r.ok === true
+      ? { ref: str(r.ref, at + ".ref"), ok: true }
+      : { ref: str(r.ref, at + ".ref"), error: str(r.error, at + ".error") },
+  );
+}
+
+function scopes(v: unknown): PathScope[] {
+  return list(v, "scopes", (s, at) => ({
+    source: str(s.source, at + ".source"),
+    paths: strings(s.paths, at + ".paths"),
+  }));
+}
+
+/** packs.ts ReceiveHead: what git sends RepoService. */
+function parseReceiveHead(body: unknown): ReceiveHead {
+  if (!isRecord(body)) return contract("The head must be an object");
+  const o = body.options;
+  if (!isRecord(o)) return contract("options must be an object");
+  return {
+    repo: repoName(body.repo),
+    commands: commands(body.commands),
+    options: {
+      atomic: bool(o.atomic, "options.atomic"),
+      pushOptions: strings(o.pushOptions, "options.pushOptions"),
+      quiet: bool(o.quiet, "options.quiet"),
+      agent: nullableStr(o.agent, "options.agent"),
+    },
+  };
+}
+
+function parseReceiveStart(body: unknown): ReceiveStart {
+  if (!isRecord(body)) return contract("Body must be an object");
+  return {
+    commands: commands(body.commands),
+    atomic: bool(body.atomic, "atomic"),
+    bytes: size(body.bytes, "bytes"),
+  };
+}
+
+function tips(v: unknown): TipInfo[] {
+  return list(v, "outcome.tips", (t, at) => ({
+    oid: str(t.oid, at + ".oid"),
+    kind: str(t.kind, at + ".kind"),
+    peeled: nullableStr(t.peeled, at + ".peeled"),
+  }));
+}
+
+function protects(v: unknown): ProtectCheck[] {
+  return list(v, "outcome.protect", (p, at) => {
+    const merges = p.merges;
+    return {
+      ref: str(p.ref, at + ".ref"),
+      forced: bool(p.forced, at + ".forced"),
+      merges: merges === null ? null : bool(merges, at + ".merges"),
+      ...(p.limit === undefined ? {} : { limit: size(p.limit, at + ".limit") }),
+    };
+  });
+}
+
+function outsides(v: unknown): PathsOutside[] {
+  return list(v, "outcome.outside", (p, at) => ({
+    ref: str(p.ref, at + ".ref"),
+    ...(p.outside === undefined
+      ? {}
+      : { outside: strings(p.outside, at + ".outside") }),
+    ...(p.count === undefined ? {} : { count: size(p.count, at + ".count") }),
+    ...(p.unknown === undefined
+      ? {}
+      : { unknown: bool(p.unknown, at + ".unknown") }),
+  }));
+}
+
+function outcome(v: unknown): ReceiveOutcome {
+  if (!isRecord(v)) return contract("outcome must be an object");
+  if (v.kind === "too-large")
+    return { kind: "too-large", error: str(v.error, "outcome.error") };
+  if (v.kind !== "received")
+    return contract("outcome.kind must be received or too-large");
+  const cut = v.cut;
+  return {
+    kind: "received",
+    error: nullableStr(v.error, "outcome.error"),
+    stored: bool(v.stored, "outcome.stored"),
+    objects: size(v.objects, "outcome.objects"),
+    bytes: size(v.bytes, "outcome.bytes"),
+    duplicates: size(v.duplicates, "outcome.duplicates"),
+    tips: tips(v.tips),
+    used: strings(v.used, "outcome.used"),
+    cut:
+      cut === null
+        ? null
+        : isRecord(cut)
+          ? {
+              bottom: strings(cut.bottom, "outcome.cut.bottom"),
+              heads: strings(cut.heads, "outcome.cut.heads"),
+            }
+          : contract("outcome.cut must be an object or null"),
+    protect: protects(v.protect),
+    outside: outsides(v.outside),
+    forgotten: strings(v.forgotten, "outcome.forgotten"),
+  };
+}
+
+function parseReceiveCommit(body: unknown): ReceiveCommit {
+  if (!isRecord(body)) return contract("Body must be an object");
+  return {
+    id: str(body.id, "id"),
+    atomic: bool(body.atomic, "atomic"),
+    commands: commands(body.commands),
+    refused: refReports(body.refused, "refused"),
+    bypass: strings(body.bypass, "bypass"),
+    scopes: scopes(body.scopes),
+    outcome: outcome(body.outcome),
+  };
+}
+
+export {
+  isRecord,
+  parseFetchHead,
+  parseReceiveCommit,
+  parseReceiveHead,
+  parseReceiveStart,
+  parseRefsRequest,
+  repoName,
+};
