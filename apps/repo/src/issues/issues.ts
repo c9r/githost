@@ -425,6 +425,12 @@ type IssueTimelineItem =
 const TIMELINE_HEAD = 20;
 const TIMELINE_TAIL = 20;
 const TIMELINE_SLICE = 50;
+/**
+ * The most a timeline read carries in comment bodies and event facts, in characters: a window, or
+ * a page of /timeline. 90 bodies at GitHub's 65,536 each would be 5.9 M; this keeps the issue page
+ * (and the pull page, beside its threads' own MAX_THREAD_BYTES) a few MiB whatever is written.
+ */
+const TIMELINE_BYTES = 4 * 1024 * 1024;
 
 /**
  * A page's view of a long timeline (plat-web's window): its head, its tail, and optionally a middle
@@ -604,6 +610,7 @@ export {
   MAX_LINK_NUMBERS,
   MAX_TITLE,
   REACTIONS,
+  TIMELINE_BYTES,
   TIMELINE_HEAD,
   TIMELINE_SLICE,
   TIMELINE_TAIL,
