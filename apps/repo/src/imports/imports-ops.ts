@@ -20,20 +20,20 @@ import { HttpError } from "@githost/lib/http-error";
 import { directR2, presignPart } from "@githost/lib/presign";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
-import type { R2Object } from "@cloudflare/workers-types";
 import type { Command as EngineCommand } from "@githost/engine/contract";
 import { opened, type RefReport, type Report } from "../git/git.ts";
 import { storageKey, readPrefixes } from "../git/git-fetch.ts";
 import {
   applyReceive,
+  MAX_REF_UPDATES,
   refCheck,
   REVIEWS_NOT_YET,
   roleOnce,
 } from "../git/git-receive.ts";
-import type * as PacksActor from "../packs/packs-actor.ts";
+import * as PacksActor from "../packs/packs-actor.ts";
 import * as PacksSql from "../packs/packs-sql.ts";
 import { can, subjectOf } from "../repo/can.ts";
-import { mintPacksGrant, REQUEST_GRANT_MS } from "../repo/mint.ts";
+import { mintPacksGrant } from "../repo/mint.ts";
 import type * as Repo from "../repo/repo.ts";
 import { isRefName, ZERO_OID } from "../refs/refs.ts";
 import * as RefsSql from "../refs/refs-sql.ts";
@@ -44,6 +44,9 @@ import {
   IMPORT_UPLOAD_MS,
   importKey,
   importObject,
+  importWindowMs,
+  MAX_OPEN_IMPORTS,
+  TOO_MANY_IMPORT_UPDATES,
   PART,
   PART_URL_SECONDS,
   type ImportCommit,
@@ -55,8 +58,7 @@ import {
   type PartUrl,
 } from "./imports.ts";
 
-const NOTHING =
-  "nothing to update: give updates, or upload a bundle with refs";
+const NOTHING = "nothing to update: give updates, or upload a bundle with refs";
 
 const unknown = (): never => {
   throw new HttpError({
@@ -75,6 +77,13 @@ async function writer(access: Repo.ContextAccess): Promise<void> {
 async function start(access: Repo.ContextAccess): Promise<ImportStarted> {
   await writer(access);
   const { context } = access;
+  // Each open import holds R2 bytes nothing reserves until it completes: a repository holds a few.
+  if (ImportsSql.countOpen(context.sql) >= MAX_OPEN_IMPORTS)
+    throw new HttpError({
+      status: 409,
+      type: "too-many-imports",
+      message: `a repository has at most ${String(MAX_OPEN_IMPORTS)} imports open`,
+    });
   const id = crypto.randomUUID();
   const objectKey = importKey(
     importObject(storageKey(context.entity.repoId), id),
@@ -105,7 +114,7 @@ async function start(access: Repo.ContextAccess): Promise<ImportStarted> {
 async function openImport(
   access: Repo.ContextAccess,
   id: string,
-): Promise<ImportsSql.OpenImport> {
+): Promise<ImportsSql.ImportRow> {
   await writer(access);
   return ImportsSql.select(access.context.sql, id) ?? unknown();
 }
@@ -154,26 +163,50 @@ async function finish(
 ): Promise<ImportFinished> {
   const row = await openImport(access, id);
   const { context } = access;
-  let done: R2Object;
-  try {
-    done = await context.env.packs
-      .resumeMultipartUpload(row.objectKey, row.uploadId)
-      .complete([...req.parts]);
-  } catch (error) {
+  if (req.tips.length > MAX_REF_UPDATES)
     throw new HttpError({
-      status: 400,
-      type: "validation",
-      message:
-        "the parts don't complete the upload: " +
-        (error instanceof Error ? error.message : String(error)),
+      status: 413,
+      type: "too-large",
+      message: TOO_MANY_IMPORT_UPDATES,
     });
+  // The upload completes once; a later complete (after a refusal or a failure) takes the object as
+  // it stands. The row stays until a commit applies it or `until` passes, so nothing here loses it.
+  let size = row.size;
+  if (size === null) {
+    try {
+      size = (
+        await context.env.packs
+          .resumeMultipartUpload(row.objectKey, row.uploadId)
+          .complete([...req.parts])
+      ).size;
+    } catch (error) {
+      throw new HttpError({
+        status: 400,
+        type: "validation",
+        message:
+          "the parts don't complete the upload: " +
+          (error instanceof Error ? error.message : String(error)),
+      });
+    }
+    ImportsSql.completed(context.sql, id, size);
   }
-  // Completed: the upload is no longer ours to abort, and its object expires under tmp/'s rule.
-  ImportsSql.take(context.sql, id);
+  // A complete still open for it (its engine failed, or its caller went) gives way to this one:
+  // its commit then finds its receive gone, and applies nothing.
+  if (row.receive !== null) {
+    const stale = PacksSql.takeReceive(context.sql, row.receive);
+    if (stale !== undefined)
+      PacksActor.expireReceive(
+        context,
+        stale,
+        "import completed again",
+        Date.now(),
+      );
+    ImportsSql.setReceive(context.sql, id, null);
+  }
   const repo = context.entity;
   const held = await context.ports.tenant.reserve(repo.tenantId, {
     repoId: repo.repoId,
-    bytes: done.size,
+    bytes: size,
     use: "push",
   });
   if (!held.ok)
@@ -186,8 +219,9 @@ async function finish(
   const receive = crypto.randomUUID();
   const prefix = storageKey(repo.repoId);
   const key = `${prefix}/${String(now)}-${crypto.randomUUID()}.pack`;
-  const exp = now + REQUEST_GRANT_MS;
+  const exp = now + importWindowMs(size);
   const packs = context.storage.transactionSync(() => {
+    ImportsSql.setReceive(context.sql, id, receive);
     PacksSql.insertReceive(context.sql, {
       id: receive,
       packKey: key,
@@ -216,6 +250,8 @@ async function finish(
     repo: prefix,
     write: prefix,
     scope,
+    // A call's grant (10 minutes; the engine checks it once, when the call opens): only the
+    // receive's exp follows the import's window.
     rid: crypto.randomUUID(),
   });
   return {
@@ -234,8 +270,9 @@ async function finish(
 
 async function commit(
   access: Repo.ContextAccess,
+  id: string,
   req: ImportCommit,
-): Promise<{ results: ImportResult[]; unpack: string }> {
+): Promise<{ results: ImportResult[]; unpack: string; done: boolean }> {
   requireService(opened(access), API_IMPORTS);
   const once = roleOnce(access);
   const { paths } = await can(once, "contents:write");
@@ -251,7 +288,12 @@ async function commit(
   const allowed: EngineCommand[] = [];
   const bypass: string[] = [];
   const seen = new Set<string>();
-  for (const c of wanted) {
+  // Past the cap nothing is checked: every check is work the cap exists to bound.
+  const over = wanted.length > MAX_REF_UPDATES;
+  if (over)
+    for (const c of wanted)
+      refused.push({ ref: c.ref, error: TOO_MANY_IMPORT_UPDATES });
+  for (const c of over ? [] : wanted) {
     const checked = !isRefName(c.ref)
       ? { error: "funny refname" }
       : seen.has(c.ref)
@@ -296,17 +338,29 @@ async function commit(
   }));
   if (wanted.length === 0)
     results.push({ ref: "", old: ZERO_OID, new: ZERO_OID, error: NOTHING });
-  return { results, unpack: report.unpack };
+  // Applied: the import is done, and RepoService deletes its object. Anything less leaves it to
+  // complete again (other updates, a freed quota) until it expires.
+  const done = report.unpack === "ok" && results.every((r) => r.error === null);
+  access.context.storage.transactionSync(() => {
+    if (done) ImportsSql.take(access.context.sql, id);
+    else ImportsSql.clearReceive(access.context.sql, id, req.receive);
+  });
+  return { results, unpack: report.unpack, done };
 }
 
-/** imports/expire: an upload still open at its expiry is aborted, and its row dropped. */
+/**
+ * imports/expire: an import not applied by its expiry goes. Its upload is aborted, or its object,
+ * completed but never applied, deleted.
+ */
 async function expire(context: Repo.Context, id: string): Promise<void> {
   const row = ImportsSql.take(context.sql, id);
   if (row === undefined) return;
   try {
-    await context.env.packs
-      .resumeMultipartUpload(row.objectKey, row.uploadId)
-      .abort();
+    if (row.size !== null) await context.env.packs.delete(row.objectKey);
+    else
+      await context.env.packs
+        .resumeMultipartUpload(row.objectKey, row.uploadId)
+        .abort();
   } catch (error) {
     // Already gone (R2's own rule for unfinished uploads): nothing left to abort.
     console.error(

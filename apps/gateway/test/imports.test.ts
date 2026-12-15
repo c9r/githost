@@ -57,4 +57,22 @@ describe("POST /api/repos/:r/imports/:id/complete", () => {
       expect(await r.text()).toContain("40-hex");
     }
   });
+
+  it("refuses more ref updates than a push takes, before the upload or the engine", async () => {
+    const name = `imp-many-${Date.now()}`;
+    const id = await started(name);
+    const updates = Array.from({ length: 5_001 }, (_, i) => ({
+      ref: `refs/tags/v${String(i)}`,
+      new: SHA,
+    }));
+    const r = await complete(
+      name,
+      id,
+      JSON.stringify({ parts: [{ partNumber: 1, etag: "e" }], updates }),
+    );
+    expect(r.status).toBe(413);
+    expect(await r.text()).toContain(
+      "this host accepts at most 5000 ref updates in one import",
+    );
+  });
 });

@@ -13,8 +13,26 @@ const API_IMPORTS: Accept = { iss: ["api"], purpose: "imports" };
 const PART = 64 << 20;
 /** R2 allows 10,000 parts. */
 const MAX_PARTS = 10_000;
-/** An upload not completed by then is aborted (imports/expire). */
+/** An import not applied by then goes (imports/expire): its upload aborted, or its object deleted. */
 const IMPORT_UPLOAD_MS = 86_400_000;
+/** Open imports a repository holds at once: each holds R2 bytes no reservation covers yet. */
+const MAX_OPEN_IMPORTS = 4;
+const TOO_MANY_IMPORT_UPDATES =
+  "this host accepts at most 5000 ref updates in one import";
+/**
+ * The rate an import's window is sized for: the engine reads the object from R2, indexes and checks
+ * it at no less than this. Its receive lasts as long as its size takes at it, at least 10 minutes,
+ * and at most a job grant's 6 hours.
+ */
+const IMPORT_BYTES_PER_S = 1 << 20;
+
+/** How long an import's receive lasts, for an object of `size` bytes. */
+function importWindowMs(size: number): number {
+  return Math.min(
+    6 * 3_600_000,
+    Math.max(600_000, Math.ceil(size / IMPORT_BYTES_PER_S) * 1000),
+  );
+}
 /** How long a part's presigned URL holds, in seconds. */
 const PART_URL_SECONDS = 3600;
 
@@ -23,7 +41,8 @@ const importObject = (repo: string, id: string): string => `${repo}/${id}`;
 const importKey = (object: string): string => `tmp/imports/${object}`;
 
 /** An import's id: a UUID. */
-const IMPORT_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const IMPORT_ID =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 /** POST /imports/start's answer. */
 interface ImportStarted {
@@ -107,4 +126,7 @@ export {
   MAX_PARTS,
   PART,
   PART_URL_SECONDS,
+  importWindowMs,
+  MAX_OPEN_IMPORTS,
+  TOO_MANY_IMPORT_UPDATES,
 };

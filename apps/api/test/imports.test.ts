@@ -78,6 +78,17 @@ describe("imports", () => {
       headers: { "content-length": String((64 << 20) + 1) },
     });
     expect(big.status).toBe(413);
+    // complete's body past 2 MiB, counted as it's read: refused without buffering the rest.
+    const long = await call(
+      w,
+      "POST",
+      `/api/repos/pin/imports/${ID}/complete`,
+      {
+        auth,
+        raw: "x".repeat((2 << 20) + 1),
+      },
+    );
+    expect(long.status).toBe(413);
     expect(
       (await call(w, "GET", "/api/repos/pin/imports", { auth })).status,
     ).toBe(405);
