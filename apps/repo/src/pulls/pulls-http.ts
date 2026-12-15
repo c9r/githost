@@ -21,6 +21,9 @@ import { can } from "../repo/can.ts";
 import type * as Repo from "../repo/repo.ts";
 import { matchRoute, requireAccepted } from "../route-guard.ts";
 import * as MergeOps from "../merge/merge-ops.ts";
+import * as MergeQueueOps from "../merge-queue/merge-queue-ops.ts";
+import * as MergeQueuePath from "../merge-queue/merge-queue-path.ts";
+import * as Path from "../merge-queue/merge-queue-path.ts";
 import * as PullsOps from "./pulls-ops.ts";
 import * as PullsParse from "./pulls-parse.ts";
 import { PULLS_ROUTES } from "./pulls-routes.ts";
@@ -86,7 +89,7 @@ async function routePulls(
         number(),
       );
       return json(
-        MergeOps.pullVal(access, PullsOps.mustPull(access, number())),
+        MergeQueueOps.pullVal(access, PullsOps.mustPull(access, number())),
       );
     }
     case "GET /pulls/:number(\\d+)/page": {
@@ -114,10 +117,19 @@ async function routePulls(
           { number: number(), patch, mentions },
           now,
         );
-        // Closing turns auto-merge off; reopening or a new base lists it and computes it again.
-        if (patch.state === "closed") MergeOps.closed(access, e.number, now);
-        else if (patch.state === "open" || patch.base !== undefined)
-          MergeOps.opened(access, e.number, e.base.ref, now);
+        // Closing, a draft or a new base: auto-merge and the queue follow (merge-queue-ops).
+        MergeQueueOps.pullEdited(
+          access,
+          Path.domainPath,
+          e.number,
+          {
+            state: patch.state,
+            draft: patch.draft,
+            baseChanged: patch.base !== undefined,
+          },
+          e.base.ref,
+          now,
+        );
         return e;
       });
       return json(edited);

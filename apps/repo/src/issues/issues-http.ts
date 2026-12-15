@@ -19,7 +19,8 @@ import { can } from "../repo/can.ts";
 import type * as Repo from "../repo/repo.ts";
 import { matchRoute, requireAccepted } from "../route-guard.ts";
 import type * as Issues from "./issues.ts";
-import * as MergeOps from "../merge/merge-ops.ts";
+import * as MergeQueueOps from "../merge-queue/merge-queue-ops.ts";
+import * as Path from "../merge-queue/merge-queue-path.ts";
 import * as IssuesOps from "./issues-ops.ts";
 import * as Parse from "./issues-parse.ts";
 import { ISSUES_ROUTES } from "./issues-routes.ts";
@@ -188,10 +189,15 @@ async function routeIssues(
         const base = e.isPull
           ? PullsSql.selectRow(access.context.sql, e.number)?.baseRef
           : undefined;
-        if (base !== undefined && patch.state === "closed")
-          MergeOps.closed(access, e.number, now);
-        else if (base !== undefined && patch.state === "open")
-          MergeOps.opened(access, e.number, base, now);
+        if (base !== undefined)
+          MergeQueueOps.pullEdited(
+            access,
+            Path.domainPath,
+            e.number,
+            { state: patch.state, baseChanged: false },
+            base,
+            now,
+          );
         return e;
       });
       return json(edited);

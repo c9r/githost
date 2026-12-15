@@ -16,6 +16,7 @@ import {
   sweepVersions,
 } from "@githost/lib/versions";
 import type * as Events from "../events/events.ts";
+import * as RecordEvent from "../events/record.ts";
 import * as IssuesOps from "../issues/issues-ops.ts";
 import * as IssuesSql from "../issues/issues-sql.ts";
 import type * as Issues from "../issues/issues.ts";
@@ -320,6 +321,27 @@ function reconsider(
     requestAttempt(access, number, now);
 }
 
+/** A Repo event about pull `number`, by whoever did it or by githost itself (null). */
+function emitFor(
+  access: Repo.ContextAccess,
+  by: Pick<Issues.Acting, "actor" | "act"> | null,
+  type: Events.Type,
+  number: number,
+  payload: { readonly [key: string]: Events.Json },
+  now: number,
+): void {
+  RecordEvent.event(
+    access.context,
+    {
+      type,
+      actor: by?.actor ?? null,
+      subject: pullSubject(number),
+      payload,
+    },
+    now,
+  );
+}
+
 // ---- auto-merge ----
 
 /** Queue merge/auto for `number` unless one is queued already. */
@@ -601,6 +623,8 @@ function sweep(
 export {
   BASE_PAGE,
   ruleFor,
+  checkStatesAt,
+  emitFor,
   whoOf,
   gate,
   requestCompute,
