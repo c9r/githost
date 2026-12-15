@@ -71,7 +71,7 @@ export async function resumeContainer(
     const runs = (await c.inspect())?.image ?? "";
     return { stale: runs !== "" && runs !== image };
   };
-  let timer: ReturnType<typeof setTimeout> | undefined;
+  let timer: ReturnType<typeof setTimeout> | null = null;
   const late = new Promise<never>((_, reject) => {
     timer = setTimeout(() => {
       reject(new Error(`no answer in ${String(limitMs)} ms`));
