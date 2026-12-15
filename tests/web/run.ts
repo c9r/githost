@@ -4303,6 +4303,93 @@ try {
   );
 
   await check(
+    "a writer starts a project from the Projects page: one commit, said so; again is refused; an empty repository offers no form",
+    async () => {
+      const { url: surl } = await api<{ url: string }>(
+        "POST",
+        "/acceptance/repos",
+        { body: { name: "starts", writers: ["builder"], readers: [] } },
+      );
+      const sw = join(tmp, "starts");
+      await git(tmp, "init", "-q", "-b", "main", sw);
+      writeFileSync(join(sw, "README.md"), "# starts\n");
+      await git(sw, "add", ".");
+      await git(sw, "commit", "-qm", "Initial commit");
+      await git(
+        sw,
+        "push",
+        "-q",
+        surl.replace("://", `://builder:${encodeURIComponent(builder.token)}@`),
+        "main",
+      );
+      const wb = browser();
+      await wb.post("/signin", { name: "builder", token: builder.token });
+      const page = "/acceptance/starts/projects";
+      const form = await wb.get(page);
+      expect(
+        form.html.includes("Start project"),
+        "no Start project form for a writer",
+      );
+      const r = await wb.post(page, { name: "Field notes", parent: "" });
+      expect(
+        r.status === 303 &&
+          (r.location ?? "").includes("made=field-notes%2FSTATUS.md"),
+        `start: ${r.status} ${r.location}`,
+      );
+      const after = await wb.get(
+        new URL(r.location!, BASE).pathname + new URL(r.location!, BASE).search,
+      );
+      expect(
+        after.html.includes("Started Field notes:") &&
+          after.html.includes("field-notes/STATUS.md") &&
+          !after.html.includes("STATUS.md/STATUS.md"),
+        "the page doesn't say the project was started",
+      );
+      const v = await audit(page, after.html);
+      expect(v.length === 0, v.join("\n    "));
+      const again = await wb.post(page, { name: "Field notes", parent: "" });
+      expect(
+        again.status === 200 && again.html.includes("Not started."),
+        `again: ${again.status}`,
+      );
+      const blank = await wb.get("/acceptance/blank/projects");
+      expect(
+        blank.status === 200 && !blank.html.includes("Start project"),
+        "an empty repository offers a form that can't work",
+      );
+      // An issue in the new project needs no setup: New issue files it as an issue file, and the
+      // project's issues/ folder comes in the same commit.
+      let listed = false;
+      for (let i = 0; i < 40 && !listed; i++) {
+        listed = (await wb.get(page)).html.includes(
+          'href="/acceptance/starts/projects/field-notes"',
+        );
+        if (!listed) await new Promise((ok) => setTimeout(ok, 250));
+      }
+      expect(listed, "the started project never listed");
+      const fresh = await wb.get(
+        "/acceptance/starts/issues/new?project=field-notes",
+      );
+      expect(
+        fresh.status === 200 && fresh.html.includes("?kind=file"),
+        "New issue doesn't file an issue file in a repository with a project",
+      );
+      const filed = await wb.post("/acceptance/starts/issues/new?kind=file", {
+        title: "Walk the north ridge",
+        project: "field-notes",
+        body: "## Done when\n\n- the ridge is walked",
+      });
+      expect(
+        filed.status === 303 &&
+          (filed.location ?? "").startsWith(
+            "/acceptance/starts/issues/field-notes/issues/",
+          ),
+        `file an issue with no issues folder yet: ${filed.status} ${filed.location}`,
+      );
+    },
+  );
+
+  await check(
     "an issue fixed by a pull request: the issue's timeline says where it was mentioned and that the merge closed it, with links",
     async () => {
       const { url: furl } = await api<{ url: string }>(

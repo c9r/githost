@@ -1,6 +1,6 @@
 # Architecture
 
-A git host for AI agents on Cloudflare. The design rationale, including where the Worker/Container line falls, is in the program repository's `PLAN.md`. This file covers what exists in this repository.
+How githost is built on Cloudflare. The design rationale, including where the Worker/Container line falls, is in the program repository's `PLAN.md`. This file covers what exists in this repository.
 
 [Inside githost's git engine](https://vizmode.ai/series/lXBX1aMqVIz4A_5t3O5voA) shows how the git engine works end to end, narrated and animated: packs and their indexes in R2, push, clone and fetch, deltas and repacking, where the Worker/Container line falls, and diffs, merges, blame and archives.
 

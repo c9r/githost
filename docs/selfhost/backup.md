@@ -48,6 +48,7 @@ acme-web/
 ```
 
 Every table of the repository is exported, including issues, pull requests, reviews, comments, labels, milestones, reactions, releases, CI runs, checks and statuses, the ref log, events, webhooks and their deliveries, and decisions. The exceptions are listed in the manifest's `not_exported`, each with its reason:
+
 - rate-limit windows, pack clean-up in progress, CI caches, and CI work in flight, all of which are momentary;
 - a fork network's ledger, because a restore is a repository of its own;
 - **CI secrets**, which are encrypted to the instance's key. Enter them again after a restore.
@@ -129,8 +130,9 @@ In order, from the least to the most drastic:
      - **The D1 read copies catch up.** Recovering the Registry starts a re-mirror of its D1 copy (`remirror({prune: true})`). It re-sends every row, a page at a time, and deletes the rows the recovered Registry no longer has. `pnpm backup pitr registry` waits until it's done. Until then, reads can briefly show accounts from after the moment.
      - **Recover related objects to the same moment.** A repository's access rows and the accounts they name are separate objects, so recover them together.
 
-     Source: Cloudflare, *SQLite-backed Durable Object Storage*, point-in-time recovery.
-   - **D1** (the mirrors): `npx wrangler d1 time-travel restore <database> --timestamp=<unix time>`. Retention is 30 days on Workers Paid, 7 on Free. The restore overwrites the database in place and prints a bookmark that undoes it. Because the D1 databases mirror the Durable Objects, restore them to the same moment, or have their writers mirror again after restoring the objects. Source: Cloudflare, *D1 Time Travel*.
+     Source: Cloudflare, _SQLite-backed Durable Object Storage_, point-in-time recovery.
+
+   - **D1** (the mirrors): `npx wrangler d1 time-travel restore <database> --timestamp=<unix time>`. Retention is 30 days on Workers Paid, 7 on Free. The restore overwrites the database in place and prints a bookmark that undoes it. Because the D1 databases mirror the Durable Objects, restore them to the same moment, or have their writers mirror again after restoring the objects. Source: Cloudflare, _D1 Time Travel_.
 4. **Older than 30 days, or the account is gone.** Set up a new instance ([Installing](index.md)) and run `pnpm backup restore-all` on the latest backup.
 
 ## What to rehearse on your instance

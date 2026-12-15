@@ -23,8 +23,11 @@
 //
 //   node tests/selfhost/run.ts [--no-build]
 import { execFileSync } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import {
   existsSync,
+  mkdirSync,
+  readdirSync,
   mkdtempSync,
   readFileSync,
   rmSync,
@@ -56,7 +59,7 @@ import {
 } from "../../scripts/selfhost/preflight.ts";
 import type { Finding, Lookup } from "../../scripts/selfhost/preflight.ts";
 import { LEGACY_TEMPLATE } from "../../scripts/selfhost/prune.ts";
-import { inside } from "../../scripts/selfhost/secrets.ts";
+import { inside, readEnvFile } from "../../scripts/selfhost/secrets.ts";
 import { gitIn } from "../../scripts/selfhost/stops.ts";
 
 /** What a dry run's log file records, with its stdout. */
@@ -164,15 +167,17 @@ const deploys = (r: DryRun) =>
   r.log
     .filter((l) => l.effect === "deploy")
     .map((l) => `${l.worker ?? "?"} ${l.instance ?? "?"}`);
-/** The instance files the last dry run wrote (scripts/selfhost/instance.ts). */
-const instance = (first = false) =>
-  readJson<Instance>(
-    join(
-      root,
-      ".cloudflare/selfhost-dry-run",
-      first ? "instance-first.json" : "instance.json",
-    ),
-  );
+/** An instance file the last dry run wrote (scripts/selfhost/instance.ts): one folder per hostname. */
+const instanceFile = (first = false) => {
+  const base = join(root, ".cloudflare/selfhost-dry-run");
+  const [latest] = readdirSync(base)
+    .map((h) => join(base, h, "instance.json"))
+    .filter((f) => existsSync(f))
+    .sort((a, b) => statSync(b).mtimeMs - statSync(a).mtimeMs);
+  assert(latest !== undefined, "no instance written");
+  return first ? join(latest, "..", "instance-first.json") : latest;
+};
+const instance = (first = false) => readJson<Instance>(instanceFile(first));
 const stateOf = (file: string) => readJson<DryState>(file);
 /** The pretend account's D1 database, as the stand-in keeps it: a SQLite file. */
 const d1File = (stateFile: string, name: string) => {
@@ -317,12 +322,7 @@ writeFileSync(
   acmeCfg,
   JSON.stringify({
     signin: {
-      github: { clientId: "Iv1.abc" },
-      oidc: {
-        issuer: "https://idp.example.com",
-        clientId: "githost",
-        name: "Okta",
-      },
+      oidc: { issuer: "https://idp.example.com", name: "Okta" },
     },
     rateLimitNamespace: "4242",
     push: { subject: "mailto:ops@acme.dev" },
@@ -330,6 +330,33 @@ writeFileSync(
   }),
 );
 const acmeState = join(dir, "acme-state.json");
+// The sign-in providers' credentials, in the secrets folder beside the pretend account: fakes made
+// at run time, never in a real key's shape.
+const fake = () => `fake-${randomBytes(9).toString("hex")}`;
+const acmeSignin = {
+  GITHUB_CLIENT_ID: `Iv1.${fake()}`,
+  GITHUB_CLIENT_SECRET: fake(),
+  OIDC_CLIENT_ID: fake(),
+  OIDC_CLIENT_SECRET: fake(),
+};
+const writeAuth = (folder: string, values: Record<string, string>) => {
+  mkdirSync(folder, { recursive: true, mode: 0o700 });
+  writeFileSync(
+    join(folder, "githost-auth.prod.env"),
+    Object.entries(values)
+      .map(([k, v]) => `${k}=${v}\n`)
+      .join(""),
+    { mode: 0o600 },
+  );
+};
+writeAuth(`${acmeState}.secrets`, acmeSignin);
+/** What every acme run gives the gateway: the providers' credentials, under the gateway's names. */
+const SIGNIN_PUT = [
+  "AUTH_GITHUB_CLIENT_ID",
+  "AUTH_GITHUB_CLIENT_SECRET",
+  "AUTH_OIDC_CLIENT_ID",
+  "AUTH_OIDC_CLIENT_SECRET",
+];
 const acmeArgs = [
   "--host",
   "code.acme.dev",
@@ -371,8 +398,7 @@ await check(
         "SETUP_TOKEN",
         "ADMIN_CLAIM",
         "ACCEPTANCE_TOKEN",
-        "AUTH_GITHUB_CLIENT_SECRET",
-        "AUTH_OIDC_CLIENT_SECRET",
+        ...SIGNIN_PUT,
         "VAPID_KEYS",
       ],
       "secrets set",
@@ -415,15 +441,23 @@ await check(
       `PUBLIC_ORIGIN ${String(inst.vars.PUBLIC_ORIGIN)}`,
     );
     assert(
-      inst.vars.AUTH_GITHUB_CLIENT_ID === "Iv1.abc" &&
-        inst.vars.AUTH_OIDC_ISSUER === "https://idp.example.com" &&
+      inst.vars.AUTH_OIDC_ISSUER === "https://idp.example.com" &&
         inst.vars.AUTH_OIDC_NAME === "Okta",
       "sign-in vars",
     );
+    // A client id is a secret: never a var, never in the instance file, never printed.
     assert(
-      !("AUTH_GOOGLE_CLIENT_ID" in inst.vars),
-      "an unconfigured provider has vars",
+      !Object.keys(inst.vars).some((k) =>
+        /^AUTH_\w+_CLIENT_(ID|SECRET)$/.test(k),
+      ),
+      `a client credential is a var: ${Object.keys(inst.vars).join(", ")}`,
     );
+    const rendered = readFileSync(instanceFile(), "utf8");
+    for (const v of Object.values(acmeSignin))
+      assert(
+        !rendered.includes(v) && !r2.stdout.includes(v),
+        "a sign-in credential reached the instance file or the output",
+      );
     // The callbacks it prints are the gateway's own (src/signin/providers.ts callbackUrl; tests/signin drives them).
     const cb = readFileSync(
       join(root, "apps/gateway/src/signin/providers.ts"),
@@ -515,7 +549,7 @@ await check(
   () => {
     const r3 = selfhost("acme-again", acmeArgs);
     eqSet(r3.created, [], "created");
-    eqSet(r3.put, ["SETUP_TOKEN"], "secrets set");
+    eqSet(r3.put, ["SETUP_TOKEN", ...SIGNIN_PUT], "secrets set");
     assert(
       r3.log.every((l) => l.effect !== "create"),
       "a create command ran",
@@ -532,42 +566,40 @@ await check(
   "secrets: a secret the gateway lacks is given from the folder, a newly declared one with its deploy, and the stand-in refuses one neither had nor given",
   async () => {
     // The Worker lost AUTH_SECRET (or never had it): the folder's value goes with the deploy.
-    const folder = join(secretsFolder(acmeState), "gateway.json");
-    const before = readJson<Record<string, string>>(folder);
+    const folder = join(secretsFolder(acmeState), "githost-gateway.prod.env");
+    const before = readEnvFile(folder);
     const st = stateOf(acmeState);
     const w = st.workers["acme-gateway"];
     assert(w !== undefined, "no acme-gateway");
     w.secrets = w.secrets.filter((s) => s !== "AUTH_SECRET");
     writeFileSync(acmeState, JSON.stringify(st));
     const lost = selfhost("acme-lost", acmeArgs);
-    eqSet(lost.put, ["SETUP_TOKEN", "AUTH_SECRET"], "secrets set");
+    eqSet(
+      lost.put,
+      ["SETUP_TOKEN", "AUTH_SECRET", ...SIGNIN_PUT],
+      "secrets set",
+    );
     assert(
-      readJson<Record<string, string>>(folder).AUTH_SECRET ===
-        before.AUTH_SECRET,
+      readEnvFile(folder).AUTH_SECRET === before.AUTH_SECRET,
       "AUTH_SECRET was made anew, not taken from the folder",
     );
-    // A rerun that newly declares a secret (Google sign-in configured since): it's given then.
-    const cfg = parseJsonc<Record<string, unknown>>(
-      readFileSync(acmeCfg, "utf8"),
-    );
-    const withGoogle = join(dir, "acme-google.jsonc");
-    writeFileSync(
-      withGoogle,
-      JSON.stringify({
-        ...cfg,
-        signin: {
-          ...(cfg.signin as object),
-          google: { clientId: "g.apps" },
-        },
-      }),
-    );
-    const args = acmeArgs.map((a) => (a === acmeCfg ? withGoogle : a));
-    const google = selfhost("acme-google", args, {
-      GITHOST_AUTH_GOOGLE_CLIENT_SECRET: "google-secret",
+    // A rerun that newly declares secrets (Google sign-in set up since): they're given then.
+    const authDir = secretsFolder(acmeState);
+    writeAuth(authDir, {
+      ...acmeSignin,
+      GOOGLE_CLIENT_ID: "g.apps",
+      GOOGLE_CLIENT_SECRET: fake(),
     });
+    const google = selfhost("acme-google", acmeArgs);
+    writeAuth(authDir, acmeSignin);
     eqSet(
       google.put,
-      ["SETUP_TOKEN", "AUTH_GOOGLE_CLIENT_SECRET"],
+      [
+        "SETUP_TOKEN",
+        ...SIGNIN_PUT,
+        "AUTH_GOOGLE_CLIENT_ID",
+        "AUTH_GOOGLE_CLIENT_SECRET",
+      ],
       "secrets set",
     );
     assert(
@@ -672,14 +704,14 @@ await check(
 
 await check("--new-claim: a new claim, nothing else new", () => {
   const r4 = selfhost("acme-claim", [...acmeArgs, "--new-claim"]);
-  eqSet(r4.put, ["SETUP_TOKEN", "ADMIN_CLAIM"], "secrets set");
+  eqSet(r4.put, ["SETUP_TOKEN", "ADMIN_CLAIM", ...SIGNIN_PUT], "secrets set");
 });
 
 await check(
   "--rotate: replaces exactly the secrets named, and keeps the new values; refuses ones it can't make",
   () => {
-    const folder = join(secretsFolder(acmeState), "gateway.json");
-    const before = readJson<Record<string, string>>(folder);
+    const folder = join(secretsFolder(acmeState), "githost-gateway.prod.env");
+    const before = readEnvFile(folder);
     const r = selfhost("acme-rotate", [
       ...acmeArgs,
       "--rotate",
@@ -689,10 +721,10 @@ await check(
     ]);
     eqSet(
       r.put,
-      ["SETUP_TOKEN", "INTERNAL_SECRET", "JOB_TOKEN_KEYS"],
+      ["SETUP_TOKEN", "INTERNAL_SECRET", "JOB_TOKEN_KEYS", ...SIGNIN_PUT],
       "secrets set",
     );
-    const after = readJson<Record<string, string>>(folder);
+    const after = readEnvFile(folder);
     assert(
       after.INTERNAL_SECRET !== before.INTERNAL_SECRET &&
         after.JOB_TOKEN_KEYS !== before.JOB_TOKEN_KEYS &&
@@ -721,7 +753,7 @@ await check(
       "--rotate",
       "VAPID_KEYS",
     ]);
-    eqSet(r.put, ["SETUP_TOKEN", "VAPID_KEYS"], "secrets set");
+    eqSet(r.put, ["SETUP_TOKEN", "VAPID_KEYS", ...SIGNIN_PUT], "secrets set");
     assert(
       /--rotate VAPID_KEYS: every device subscribed to push/.test(r.stdout),
       "no warning about subscribed devices",
@@ -752,23 +784,21 @@ await check(
   "the secrets folder: every generated and given value, mode 600 in a 700 folder, never SETUP_TOKEN; refused inside the checkout",
   () => {
     const folder = secretsFolder(acmeState);
-    const values = readJson<Record<string, string>>(
-      join(folder, "gateway.json"),
-    );
-    eqSet(
-      Object.keys(values),
-      [
-        "INTERNAL_SECRET",
-        "AUTH_SECRET",
-        "JOB_TOKEN_KEYS",
-        "ADMIN_CLAIM",
-        "ACCEPTANCE_TOKEN",
-        "AUTH_GITHUB_CLIENT_SECRET",
-        "AUTH_GOOGLE_CLIENT_SECRET",
-        "AUTH_OIDC_CLIENT_SECRET",
-        "VAPID_KEYS",
-      ],
-      "kept",
+    const values = readEnvFile(join(folder, "githost-gateway.prod.env"));
+    for (const k of [
+      "INTERNAL_SECRET",
+      "AUTH_SECRET",
+      "JOB_TOKEN_KEYS",
+      "ADMIN_CLAIM",
+      "ACCEPTANCE_TOKEN",
+      "VAPID_KEYS",
+    ])
+      assert(k in values, `${k} isn't kept`);
+    assert(
+      !Object.keys(values).some((k) =>
+        /SETUP_TOKEN|CLIENT_(ID|SECRET)/.test(k),
+      ),
+      "the gateway's file keeps a run's token or a provider's credential",
     );
     assert(
       Object.values(values).every((v) => v !== ""),
@@ -777,9 +807,9 @@ await check(
     const mode = (p: string) => statSync(p).mode & 0o777;
     assert(
       mode(folder) === 0o700 &&
-        mode(join(folder, "gateway.json")) === 0o600 &&
+        mode(join(folder, "githost-gateway.prod.env")) === 0o600 &&
         mode(join(folder, "README.md")) === 0o600,
-      `modes: ${mode(folder).toString(8)} ${mode(join(folder, "gateway.json")).toString(8)}`,
+      `modes: ${mode(folder).toString(8)} ${mode(join(folder, "githost-gateway.prod.env")).toString(8)}`,
     );
     assert(
       /apart from the instance's backups/.test(
@@ -805,17 +835,145 @@ await check(
       GITHOST_GHCR_TOKEN: token,
       GITHOST_GHCR_USER: "acme-bot",
     });
-    eqSet(r.put, ["SETUP_TOKEN"], "secrets set");
+    eqSet(r.put, ["SETUP_TOKEN", ...SIGNIN_PUT], "secrets set");
     for (const f of [
       acmeCfg,
       acmeState,
-      join(secretsFolder(acmeState), "gateway.json"),
-      join(root, ".cloudflare/selfhost-dry-run/instance.json"),
+      join(secretsFolder(acmeState), "githost-gateway.prod.env"),
+      instanceFile(),
     ])
       assert(
         !readFileSync(f, "utf8").includes(token),
         `the token was written to ${f}`,
       );
+  },
+);
+
+await check(
+  "secrets folder: the gateway's keys kept in its env file, private; the README a table of every file; no value printed",
+  () => {
+    const folder = secretsFolder(acmeState);
+    assert((statSync(folder).mode & 0o777) === 0o700, "the folder isn't 700");
+    const gwFile = join(folder, "githost-gateway.prod.env");
+    assert((statSync(gwFile).mode & 0o777) === 0o600, "the env file isn't 600");
+    const kept = readFileSync(gwFile, "utf8");
+    for (const k of [
+      "INTERNAL_SECRET",
+      "AUTH_SECRET",
+      "JOB_TOKEN_KEYS",
+      "VAPID_KEYS",
+      "ADMIN_CLAIM",
+      "ACCEPTANCE_TOKEN",
+    ])
+      assert(new RegExp(`^${k}=.+$`, "m").test(kept), `${k} isn't kept`);
+    assert(
+      !/SETUP_TOKEN|CLIENT_(ID|SECRET)/.test(kept),
+      "the gateway's file keeps a run's token or a provider's credential",
+    );
+    const readme = readFileSync(join(folder, "README.md"), "utf8");
+    for (const f of readdirSync(folder).filter((n) => n !== "README.md"))
+      assert(readme.includes(`| ${f} |`), `the README doesn't list ${f}`);
+    const values = kept
+      .split("\n")
+      .map((l) => l.slice(l.indexOf("=") + 1))
+      .filter((v) => v.length > 8);
+    for (const f of readdirSync(dir).filter(
+      (n) => n.endsWith(".out") || n.endsWith(".log.json"),
+    ))
+      for (const v of values)
+        assert(
+          !readFileSync(join(dir, f), "utf8").includes(v) ||
+            /ADMIN_CLAIM/.test(
+              kept.split("\n").find((l) => l.endsWith(v)) ?? "",
+            ),
+          `${f} carries a kept value`,
+        );
+  },
+);
+
+await check(
+  "sign-in credentials: a clientId in the config is refused; one key of a pair fails, naming it and its file; a dry run reads a given folder and writes nothing to it",
+  () => {
+    const run = (name: string, cfg: object, folder?: string) => {
+      const c = join(dir, `${name}.jsonc`);
+      writeFileSync(c, JSON.stringify(cfg));
+      try {
+        selfhost(name, [
+          "--host",
+          `${name}.example.com`,
+          "--config",
+          c,
+          "--state",
+          join(dir, `${name}-state.json`),
+          ...(folder !== undefined ? ["--secrets-dir", folder] : []),
+        ]);
+        return "";
+      } catch (e) {
+        return (e as Error).message;
+      }
+    };
+    const old = run("old-config", {
+      signin: { github: { clientId: "Iv1.x" } },
+    });
+    assert(
+      /signin\.github\.clientId: a client id is a secret/.test(old) &&
+        /githost-auth\.prod\.env as GITHUB_CLIENT_ID/.test(old),
+      `a clientId in the config: ${old}`,
+    );
+    const half = join(dir, "half-secrets");
+    writeAuth(half, { GOOGLE_CLIENT_ID: "x.apps.example" });
+    const e = run("half", {}, half);
+    assert(
+      /githost-auth\.prod\.env has GOOGLE_CLIENT_ID but not GOOGLE_CLIENT_SECRET/.test(
+        e,
+      ) && e.includes(join(half, "githost-auth.prod.env")),
+      `half a pair: ${e}`,
+    );
+    const given = join(dir, "given-secrets");
+    writeAuth(given, {
+      GITHUB_CLIENT_ID: "Iv1.given",
+      GITHUB_CLIENT_SECRET: fake(),
+    });
+    const before = readdirSync(given).join();
+    const ok = run("given", {}, given);
+    assert(ok === "", `a dry run with a given folder failed: ${ok}`);
+    assert(
+      readdirSync(given).join() === before &&
+        !existsSync(join(given, "README.md")),
+      "the dry run wrote to the folder it was given",
+    );
+    const out = readFileSync(join(dir, "given.log.json"), "utf8");
+    assert(
+      /AUTH_GITHUB_CLIENT_ID/.test(out) && !out.includes("Iv1.given"),
+      "the given folder's GitHub credentials weren't read, or their value was logged",
+    );
+  },
+);
+
+await check(
+  "settings: defaults stay in the code, never saved; a GHCR token needs its user; each instance has its own instance file",
+  () => {
+    const saved = readFileSync(acmeCfg, "utf8");
+    assert(
+      !/ghcr\.io|"from"|"acceptance": false/.test(saved),
+      `defaults were saved into the instance's config:\n${saved}`,
+    );
+    let refused = "";
+    try {
+      selfhost("ghcr-no-user", acmeArgs, { GITHOST_GHCR_TOKEN: "x" });
+    } catch (e) {
+      refused = (e as Error).message;
+    }
+    assert(
+      /GITHOST_GHCR_TOKEN is set without GITHOST_GHCR_USER/.test(refused),
+      `a token without its user: ${refused}`,
+    );
+    const base = join(root, ".cloudflare/selfhost-dry-run");
+    assert(
+      existsSync(join(base, "code.acme.dev", "instance.json")) &&
+        existsSync(join(base, "git.example.com", "instance.json")),
+      `not one instance file per hostname: ${readdirSync(base).join(", ")}`,
+    );
   },
 );
 
