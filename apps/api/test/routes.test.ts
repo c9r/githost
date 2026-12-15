@@ -1002,6 +1002,7 @@ const PRINCIPAL_CALLS: readonly (readonly [string, string, unknown])[] = [
 
 /** Each REST route, and a path that reaches it. */
 const REST_PATHS: readonly (readonly [string, string])[] = [
+  ["/api/v3/user", "/api/v3/user"],
   ["/api/v3/users/:username", "/api/v3/users/mona"],
   ["/api/v3/users/:username/repos", "/api/v3/users/mona/repos"],
   ["/api/v3/user/repos", "/api/v3/user/repos"],
@@ -2351,6 +2352,7 @@ describe("each route's subrequest bound", () => {
         ).map((r) => [r.path, r.subrequests]),
       ),
     ).toEqual({
+      "/api/v3/user": 3 + Users.BOUNDS.getViewer,
       "/api/v3/users/:username": 3 + Users.BOUNDS.getUser,
       "/api/v3/users/:agent/reach": 3 + Reach.BOUNDS.getReach,
       "/api/v3/repos/:owner/:repo/collaborators/:username":

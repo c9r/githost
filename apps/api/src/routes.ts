@@ -304,6 +304,15 @@ const REST_ROUTES: readonly Route[] = [
   {
     aspect: "rest",
     method: "GET",
+    path: "/api/v3/user",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "The caller as GitHub's authenticated user (gh's first call): a person, or an agent (`owner/name`, type Bot) with its owner: rest getViewer (≤2). 401 signed out.",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
     path: "/api/v3/users/:username",
     accepts: [raw, anonymous],
     subrequests: CALLER_CALLS + 5,

@@ -458,7 +458,7 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
   if (s.length === 1 && a === "user")
     return routing.request.method === "PATCH"
       ? await ReposOps.patchUser(call)
-      : notAllowed();
+      : await get(() => RestOps.getViewer(call));
   if (
     s.length === 3 &&
     a === "users" &&

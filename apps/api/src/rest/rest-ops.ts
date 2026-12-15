@@ -255,6 +255,11 @@ async function getUser(call: RestCall, login: string): Promise<Response> {
   return json(await Users.getUser(await depsOf(call), login));
 }
 
+/** @route GET /api/v3/user */
+async function getViewer(call: RestCall): Promise<Response> {
+  return json(await Users.getViewer(await depsOf(call)));
+}
+
 /** @route GET /api/v3/users/:username/repos */
 async function getUserRepos(call: RestCall, login: string): Promise<Response> {
   const deps = await depsOf(call);
@@ -472,6 +477,7 @@ export {
   getRateLimit,
   getRepoById,
   getUser,
+  getViewer,
   getUserRepos,
   getViewerOrgs,
   getViewerRepos,
