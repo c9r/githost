@@ -531,13 +531,13 @@ export function comparePath(
   const s = q.toString();
   return `${repoPath(repo)}/compare${s !== "" ? `?${s}` : ""}`;
 }
-/** A download of the tree at `ref` (the gateway streams it; the session cookie authenticates). */
+/** A download of the tree at `ref`, next to the repository's pages (pages/[owner]/[repo]/archive). */
 export function archivePath(
   repo: string,
   ref: string,
   format: "tar.gz" | "zip",
 ): string {
-  return `/api/repos/${seg(repo)}/archive/${seg(ref)}.${format}`;
+  return `${repoPath(repo)}/archive/${ref.split("/").map(encodeURIComponent).join("/")}.${format}`;
 }
 /** The /api listing of a directory at `ref` (JSON; up to 10,000 entries, docs/API.md). */
 export function treeApiPath(repo: string, ref: string, path = ""): string {
@@ -545,9 +545,9 @@ export function treeApiPath(repo: string, ref: string, path = ""): string {
   if (path !== "") q.set("path", path);
   return `/api/repos/${seg(repo)}/tree?${q}`;
 }
-/** The raw bytes of a file at `ref`. */
+/** The raw bytes of a file at `ref`, next to the repository's pages (pages/[owner]/[repo]/raw.ts). */
 export function rawPath(repo: string, ref: string, path: string): string {
-  return `/api/repos/${seg(repo)}/raw?${new URLSearchParams({ ref, path })}`;
+  return `${repoPath(repo)}/raw?${new URLSearchParams({ ref, path })}`;
 }
 
 /** A branch's merge queue page (GitHub's /<owner>/<repo>/queue/<branch>). */

@@ -7,6 +7,9 @@ import RefBar from "../../../components/RefBar.astro";
 import { blobPath, branchesPath, bytes, commitsPath, rawPath, refName, treePath, repoParam } from "../../../lib/format";
 import { frontMatter, splitTitle } from "../../../lib/doc";
 import { load } from "../../../lib/page";
+import { gap } from "../../../lib/gaps";
+import { repoPage } from "../../../lib/repo/page";
+import { readRefs } from "../../../lib/repo/read";
 import WatchButton from "../../../components/WatchButton.astro";
 import type { Watch } from "../../../lib/api";
 import { fileGlob, findWatch, watchable } from "../../../lib/watch";
@@ -24,17 +27,21 @@ const plain = Astro.url.searchParams.get("plain") === "1";
 // The viewer's watches here, beside the file: Watch on it shows whether they already do.
 const canWatch = Astro.locals.me !== null && watchable(ref);
 // The repository too, handed to the header (so it needn't ask) and naming the default branch Watch compares with.
+const found = await repoPage(Astro, name);
+if (found instanceof Response) return found;
+const repo = found.detail;
+const code = await Astro.locals.services.code();
 const data = await load(Astro, () => Promise.all([
-  Astro.locals.api.repo(name),
   // The branch picker's branches and tags, as a folder's page has them.
-  Astro.locals.api.refs(name),
-  canWatch ? Astro.locals.api.watches(name).catch((): Watch[] => []) : Promise.resolve<Watch[]>([]),
-  Astro.locals.api.blob(name, { ref: ref || undefined, path }),
-  Astro.locals.api.history(name, { ref: ref || undefined, path, limit: 1 }).catch(() => null),
-  markdown && !plain ? Astro.locals.api.readme(name, { ref: ref || undefined, path }).catch(() => null) : Promise.resolve(null),
+  readRefs(Astro.locals.services, found),
+  code.blob(name, { ref: ref || undefined, path }),
+  code.history(name, { ref: ref || undefined, path, limit: 1 }).catch(() => null),
+  markdown && !plain ? code.readme(name, { ref: ref || undefined, path }).catch(() => null) : Promise.resolve(null),
 ]));
 if (data instanceof Response) return data;
-const [repo, refs, watches, blob, hist, rendered] = data;
+const [refs, blob, hist, rendered] = data;
+// The viewer's watches here: Watch shows as not watching until repo answers them by repository.
+const watches = gap("watches", [] as Watch[]);
 const shown = ref || (repo.defaultBranch ?? "");
 const current = refs.find((r) => r.name === shown || refName(r.name) === shown)?.name ?? shown;
 const base = repo.defaultBranch ?? "main";
@@ -50,7 +57,7 @@ const latest = hist?.commits[0] ?? null;
 // for its preview doesn't highlight either (if rendering failed, its code shows plain), so the
 // page's calls stay fixed: blob, history, then one of render or highlight.
 const hl = !(markdown && !plain) && !blob.binary && blob.content !== null
-  ? await Astro.locals.api.highlight(name, { ref: ref || undefined, path }).catch(() => null)
+  ? await code.highlight(name, { ref: ref || undefined, path }).catch(() => null)
   : null;
 const parts = path.split("/");
 const lines = !blob.binary && blob.content !== null && blob.encoding === "utf-8" ? blob.content.replace(/\n$/, "").split("\n") : null;

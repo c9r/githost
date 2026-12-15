@@ -2,13 +2,7 @@
 // fakes, makes no more calls than the table says (resources.ts declares the table's most).
 import { describe, expect, it } from "vitest";
 import { API_ROUTES, apiMaxSubrequests } from "../src/routes.ts";
-import {
-  READER_ID,
-  WRITER_ID,
-  fakeWorld,
-  update,
-  type FakeWorld,
-} from "./fakes.ts";
+import { fakeWorld, update, type FakeWorld } from "./fakes.ts";
 import { ADMIN_AUTH, call } from "./http.ts";
 
 function boundOf(method: string, path: string): number {
@@ -58,26 +52,13 @@ const CASES: readonly Case[] = [
   {
     method: "GET",
     route: "/acceptance/repos/:name/log",
-    name: "a log of every page it reads, named",
+    name: "a long log, streamed through",
     exact: true,
     async run() {
       const w = fakeWorld({
-        log: Array.from({ length: 4999 }, (_, i) =>
-          update(i + 1, i % 2 === 0 ? WRITER_ID : READER_ID),
+        log: Array.from({ length: 6000 }, (_, i) =>
+          update(i + 1, i % 2 === 0 ? "w" : "r"),
         ),
-      });
-      await call(w, "GET", "/acceptance/repos/pin/log", { auth: ADMIN_AUTH });
-      return w;
-    },
-  },
-  {
-    method: "GET",
-    route: "/acceptance/repos/:name/log",
-    name: "a log longer than it reads",
-    exact: false,
-    async run() {
-      const w = fakeWorld({
-        log: Array.from({ length: 6000 }, (_, i) => update(i + 1, WRITER_ID)),
       });
       await call(w, "GET", "/acceptance/repos/pin/log", { auth: ADMIN_AUTH });
       return w;
@@ -127,7 +108,7 @@ describe("each route's subrequest bound", () => {
       expect(covered.has(r.method + " " + r.path), r.path).toBe(true);
   });
 
-  it("the bounds: agents 1, repos 4, log 7, sign-in links 4; api's limit is the most", () => {
+  it("the bounds: agents 1, repos 4, log 2, sign-in links 4; api's limit is the most", () => {
     expect(
       Object.fromEntries(
         API_ROUTES.map((r) => [r.method + " " + r.path, r.subrequests]),
@@ -135,10 +116,10 @@ describe("each route's subrequest bound", () => {
     ).toEqual({
       "POST /acceptance/agents": 1,
       "POST /acceptance/repos": 4,
-      "GET /acceptance/repos/:name/log": 7,
+      "GET /acceptance/repos/:name/log": 2,
       "POST /api/admin/signin/links": 4,
       "DELETE /api/admin/signin/links/:login": 4,
     });
-    expect(apiMaxSubrequests()).toBe(7);
+    expect(apiMaxSubrequests()).toBe(4);
   });
 });

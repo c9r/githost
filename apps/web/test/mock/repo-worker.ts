@@ -1,0 +1,64 @@
+// test/mock/repo.ts as a Worker beside web, for ui.test and the review serve (review-serve.ts):
+// its types stripped and named like repo, so web's RepoService and Repo objects reach it. With it,
+// the directory web reads names the repository: seedDirectory migrates web's local D1 as a deploy
+// does and adds acceptance/atlas, the stand-in's one repository.
+import { readFileSync } from "node:fs";
+import { stripTypeScriptTypes } from "node:module";
+import { join } from "node:path";
+import type { Miniflare } from "miniflare";
+import { applyD1Migrations } from "../../../../scripts/d1-migrations.ts";
+import type { startWorkers } from "../../../../scripts/workers.ts";
+
+type WorkerOptions = Exclude<
+  Parameters<typeof startWorkers>[0]["workers"][number],
+  { dir: string }
+>;
+
+const DO = { type: "durable-object", storage: "sqlite" } as const;
+
+/** The stand-in repo Worker. */
+export function mockRepo(): WorkerOptions {
+  return {
+    config: {
+      name: "githost-repo",
+      compatibilityDate: "2026-12-01",
+      env: {},
+      exports: {
+        RepoDomain: DO,
+        TenantDomain: DO,
+        InboxDomain: DO,
+        RunnerQueueDomain: DO,
+      },
+      manifest: {
+        mainModule: "repo.ts",
+        modules: {
+          "repo.ts": {
+            type: "esm",
+            contents: stripTypeScriptTypes(
+              readFileSync(join(import.meta.dirname, "repo.ts"), "utf8"),
+            ),
+          },
+        },
+      },
+    },
+  };
+}
+
+const MIGRATIONS = join(
+  import.meta.dirname,
+  "../../../../packages/directory/migrations/directory",
+);
+
+/** Migrate web's directory D1 and name acceptance/atlas in it (the org 1, the repository 7). */
+export async function seedDirectory(mf: Miniflare): Promise<void> {
+  const db = await mf.getD1Database("directory", "githost-web");
+  await applyD1Migrations(db, MIGRATIONS);
+  await db.batch([
+    db.prepare(
+      "INSERT OR IGNORE INTO accounts (id, login, login_lc, type, created_at) VALUES (1, 'acceptance', 'acceptance', 'Organization', 1), (101, 'ada', 'ada', 'User', 1)",
+    ),
+    db.prepare(
+      "INSERT OR IGNORE INTO repos (id, owner_id, name, name_lc, created_at, state, at) VALUES (7, 1, 'atlas', 'atlas', 1, 'ready', 1)",
+    ),
+  ]);
+}
