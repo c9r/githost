@@ -13,7 +13,7 @@ import Flash from "../../../components/Flash.astro";
 import RefBar from "../../../components/RefBar.astro";
 import WatchButton from "../../../components/WatchButton.astro";
 import Layout from "../../../layouts/Layout.astro";
-import type { Commit, Tree, Watch } from "../../../lib/api";
+import type { Commit, Tree, TreeCommits, Watch } from "../../../lib/api";
 import { findWatch, folderGlob, watchable, watchRef } from "../../../lib/watch";
 import { ApiError } from "../../../lib/api";
 import { archivePath, blobPath, branchesPath, cloneUrl, refName, treeApiPath, treePath, repoParam } from "../../../lib/format";
@@ -33,14 +33,13 @@ const ref = home !== undefined ? "" : (Astro.url.searchParams.get("ref") ?? repo
 // The viewer's watches here, beside the tree: Watch on this folder shows whether they already do.
 const canWatch = Astro.locals.me !== null && ref !== "" && watchable(ref);
 const watches = canWatch ? api.watches(name).catch((): Watch[] => []) : Promise.resolve<Watch[]>([]);
-// The folder's latest commit heads the list. Below the root it's the newest commit that changed
-// the folder; none in the stretch the history walks leaves the row out (History still finds it).
-const latest: Promise<Commit | null> =
-  ref === ""
-    ? Promise.resolve(null)
-    : (path === "" ? api.commits(name, { ref, limit: 1 }) : api.history(name, { ref, path, limit: 1 }).then((h) => h.commits))
-        .then((cs) => cs[0] ?? null)
-        .catch(() => null);
+// Each entry's last commit (one bounded engine walk), and from it the folder's latest, which heads
+// the list: the newest commit that changed any entry is the newest that changed the folder. A
+// failed read leaves both out (the list shows sizes; History still finds the commits).
+const entryCommits: Promise<TreeCommits | null> = ref === "" ? Promise.resolve(null) : api.treeCommits(name, { ref, path: path || undefined }).catch(() => null);
+const latest: Promise<Commit | null> = entryCommits.then((t) =>
+  t === null ? null : Object.values(t.commits).reduce<Commit | null>((a, c) => (a === null || (c.pushedBy?.at ?? c.author.at) > (a.pushedBy?.at ?? a.author.at) ? c : a), null),
+);
 let tree: Tree | null = null;
 if (ref) {
   try {
@@ -77,7 +76,7 @@ const head = await latest;
           (up to 10,000), v3 <code>git/trees</code> (up to 100,000), or a clone.
         </Flash>
       )}
-      <FileList repo={name} ref={ref} path={path} entries={tree.entries} latest={head} />
+      <FileList repo={name} ref={ref} path={path} entries={tree.entries} latest={head} commits={await entryCommits} />
       {more > 0 && <p class="muted small">{n(more)} more {more === 1 ? "entry" : "entries"} not listed; see above.</p>}
     </div>
   )}

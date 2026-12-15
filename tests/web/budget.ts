@@ -78,7 +78,7 @@ export const CEILINGS: Record<string, number> = {
   "[owner]/[repo]/settings/index.astro": 6,
   // Watch or Unwatch: the session's calls, then at most your watches here and one write.
   "[owner]/[repo]/watch.ts": 4,
-  "[owner]/[repo]/tree.astro": 10, // at the top, Code's front page: repo, refs, the ref log, open pulls, the tree, the latest commit, README, plus the shell's; below it repo, refs (the branch picker), the tree, the folder's latest commit and the viewer's watches, plus the shell's
+  "[owner]/[repo]/tree.astro": 11, // at the top, Code's front page: repo, refs, the ref log, open pulls, the tree, the latest commit, each entry's last commit (one tree/commits walk), README, plus the shell's; below it repo, refs (the branch picker), the tree, each entry's last commit (which names the folder's latest too) and the viewer's watches, plus the shell's
   "activity.astro": 3,
   "agents/[...name].astro": 8, // the agent, its activity, its account, its sessions (docs/api/runners.md), and the owner's runners (names), plus the shell's, and on the Sessions tab its budget ledger
   // A session: the agent's sessions, the transcript's first page, the agent's activity (its acts), its account, the owner's runners.

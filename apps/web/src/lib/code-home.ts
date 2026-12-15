@@ -7,6 +7,7 @@ import {
   type Ref,
   type RepoDetail,
   type Tree,
+  type TreeCommits,
 } from "./api";
 import type { ListPage, Pull } from "./collab";
 import { load } from "./page";
@@ -19,6 +20,8 @@ export interface CodeHomeData {
   openPulls: ListPage<Pull>;
   tree: Tree | null;
   latestList: Commit[] | null;
+  /** Each entry's last commit (null: the read failed, and the list shows sizes instead). */
+  entryCommits: TreeCommits | null;
   readme: Readme | null;
 }
 
@@ -51,6 +54,8 @@ export async function codeHomeData(
       api.pulls(name, { state: "open", sort: "updated", per_page: 100 }),
       orEmpty(api.tree(name, at)),
       orEmpty(api.commits(name, { ...at, limit: 1 })),
+      // Each entry's last commit, one bounded engine walk; the list does without it if it fails.
+      api.treeCommits(name, at).catch(() => null),
       // A ref without a README has none to show: null, not the page's 404 (api.readme says so).
       api.readme(name, at).catch((e: unknown) => {
         if (e instanceof ApiError && e.status === 404) return null;
@@ -59,7 +64,7 @@ export async function codeHomeData(
     ]),
   );
   if (data instanceof Response) return data;
-  const [refList, log, openPulls, tree, latestList, readme] = data;
+  const [refList, log, openPulls, tree, latestList, entryCommits, readme] = data;
   return {
     repo,
     refs: refList,
@@ -67,6 +72,7 @@ export async function codeHomeData(
     openPulls,
     tree,
     latestList,
+    entryCommits,
     readme,
   };
 }
