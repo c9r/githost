@@ -38,6 +38,8 @@ const VALID_ARGS: Readonly<Record<string, Readonly<Record<string, unknown>>>> =
     whoami: {},
     report_usage: { session: "0123456789abcdef0123", turns: [] },
     watches: {},
+    watch: { repo: "mona/kiosk", id: "agents", paths: ["**/AGENTS.md"] },
+    unwatch: { repo: "mona/kiosk", id: "agents" },
     issues: { repo: "mona/kiosk", assignee: "hubot", labels: ["bug"] },
     issue: { repo: "mona/kiosk", number: 7 },
     open_issue: { repo: "mona/kiosk", title: "Flaky", assignees: ["hubot"] },
@@ -605,6 +607,23 @@ function repoAnswer(s: Sent): Answer {
   if (s.path === "/issues")
     return { status: 201, body: { ...ISSUE, number: 8 } };
   if (s.path === "/issues/7") return { status: 200, body: ISSUE };
+  if (s.path === "/watches/agents")
+    return s.method === "DELETE"
+      ? { status: 204, body: null }
+      : {
+          status: 201,
+          body: {
+            watch: {
+              accountId: PERSON.id,
+              watchId: "agents",
+              ref: null,
+              paths: at(s.body, "paths"),
+              createdAt: 0,
+              updatedAt: 0,
+            },
+            created: true,
+          },
+        };
   return { status: 404, body: { type: "not-found", message: "Not Found" } };
 }
 
@@ -903,6 +922,55 @@ describe("the issue tools", () => {
     });
     expect(at(bad.body, "result", "isError")).toBe(true);
     expect(w.repoCalls().filter((s) => s.to === "repo")).toEqual([]);
+  });
+});
+
+describe("the watch tools", () => {
+  it("watch puts the caller's watch in the repository's Repo object; unwatch removes it", async () => {
+    const w = fakeWorld({ repo: repoAnswer });
+    const r = await callTool(w, w.accounts.agent.token, "watch", {
+      repo: "mona/kiosk",
+      id: "agents",
+      paths: ["**/AGENTS.md"],
+      ref: "dev",
+    });
+    const sent = w.repoCalls().filter((s) => s.to === "repo");
+    expect(sent.map((s) => [s.method, s.path])).toEqual([
+      ["PUT", "/watches/agents"],
+    ]);
+    expect(sent[0]?.body).toEqual({ ref: "dev", paths: ["**/AGENTS.md"] });
+    expect(at(r.body, "result", "structuredContent")).toEqual({
+      id: "agents",
+      paths: ["**/AGENTS.md"],
+      ref: null,
+      branch: null,
+      created: true,
+    });
+    const u = fakeWorld({ repo: repoAnswer });
+    const gone = await callTool(u, u.accounts.agent.token, "unwatch", {
+      repo: "mona/kiosk",
+      id: "agents",
+    });
+    expect(at(gone.body, "result", "structuredContent")).toEqual({
+      removed: "agents",
+    });
+    expect(
+      u
+        .repoCalls()
+        .filter((s) => s.to === "repo")
+        .map((s) => s.method),
+    ).toEqual(["DELETE"]);
+  });
+
+  it("refuses a watch without paths before any call", async () => {
+    const w = fakeWorld({ repo: repoAnswer });
+    const r = await callTool(w, w.accounts.agent.token, "watch", {
+      repo: "mona/kiosk",
+      id: "agents",
+      paths: [],
+    });
+    expect(at(r.body, "result", "isError")).toBe(true);
+    expect(w.repoCalls()).toEqual([]);
   });
 });
 

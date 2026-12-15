@@ -287,6 +287,7 @@ function commitReceive(access: Repo.ContextAccess, req: ReceiveCommit): Report {
       protect: new Map(o.protect.map((p) => [p.ref, p])),
       outside: new Map(o.outside.map((p) => [p.ref, p])),
     };
+    const changed = new Map(o.changed.map((c) => [c.ref, c.changed]));
     const rules = ProtectionSql.list(sql).map(Protection.summary);
     const refusals: RefReport[] = [];
     const going: Refs.Command[] = [];
@@ -308,6 +309,7 @@ function commitReceive(access: Repo.ContextAccess, req: ReceiveCommit): Report {
           peeled: facts.tips.get(c.new)?.peeled ?? null,
           forced: facts.protect.get(c.ref)?.forced,
           ...(bypass.has(c.ref) ? { reason: "bypass" as const } : {}),
+          changed: changed.get(c.ref) ?? null,
         });
     }
     if (going.length === 0 || (req.atomic && refusals.length > 0))

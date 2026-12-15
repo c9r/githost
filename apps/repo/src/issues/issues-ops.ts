@@ -17,6 +17,7 @@ import {
   RESTORE_WINDOW_MS,
   sweepVersions,
 } from "@githost/lib/versions";
+import * as OverlapOps from "../overlap/overlap-ops.ts";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
 import * as StoredSql from "../stored/stored-sql.ts";
@@ -432,6 +433,9 @@ function setState(
     closedBy: closing ? (acting?.actor ?? null) : null,
     updatedAt: now,
   });
+  // A pull request closed or merged is no longer active work: its rows leave the overlap index.
+  if (closing && row.isPull !== 0)
+    OverlapOps.pullClosed(access, row.number, now);
   happened(
     access,
     acting,

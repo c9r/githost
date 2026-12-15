@@ -1,14 +1,17 @@
-// The viewer's watches, as Settings → Watching reads and ends them: their Inbox's watches (repo's
-// InboxClient, on the viewer's seal), each named by the directory. The Inbox lists them by watch id,
-// a page at a time; the page groups each page's by repository, those whose repository is gone
-// last.
+// The viewer's watches, as Settings → Watching reads and ends them: their Inbox's copies of their
+// watches (repo's InboxClient, on the viewer's seal), each named by the directory; ending one is the
+// repository's to do (repo's watches client), which takes the Inbox's copy away on its stream. The
+// Inbox lists them by (repository, watch id), a page at a time; the page groups each page's by
+// repository, those whose repository is gone last.
 //
 // Bounds, in subrequests: myWatches 2 (the Inbox's page, then the directory's names for its
 // repositories, at most WATCH_PAGE of them); unwatch 1.
 
 import * as InboxClient from "@githost/repo/inbox";
+import * as WatchesClient from "@githost/repo/watches-client";
 import { reposByIds } from "@githost/directory/read";
 import { HttpError } from "@githost/lib/http-error";
+import { onRepo } from "../repo/collab";
 import type { Services } from "../services/request";
 
 /** How many watches a page lists (at most MAX_LOOKUP, so one directory read names them). */
@@ -17,6 +20,8 @@ export const WATCH_PAGE = 50;
 /** A watch as the page shows it. */
 export interface MyWatch {
   readonly id: string;
+  /** Its repository, which holds the watch (Unwatch goes there). */
+  readonly repoId: number;
   /** Its repository's `owner/name`; null when the directory no longer has it. */
   readonly repo: string | null;
   readonly paths: readonly string[];
@@ -32,8 +37,9 @@ export interface WatchPage {
   readonly next: string | null;
 }
 
-/** A watch id, as a paging key: what the Inbox mints (letters, digits, `.`, `_`, `~`, `-`). */
-export const watchKey = (k: string): boolean => /^[\w.~-]{1,100}$/.test(k);
+/** A paging key, as the Inbox mints it: `<repository id>:<watch id>`. */
+export const watchKey = (k: string): boolean =>
+  /^\d{1,15}:[\w.~-]{1,100}$/.test(k);
 
 const inboxAccess = async (s: Services, on: string | null) => ({
   InboxDomain: (await s.env()).InboxDomain,
@@ -74,6 +80,7 @@ export async function myWatches(
       const r = repos.get(w.repoId);
       return {
         id: w.watchId,
+        repoId: w.repoId,
         repo: r === undefined ? null : `${r.owner}/${r.name}`,
         paths: w.paths,
         ref: w.ref,
@@ -84,11 +91,14 @@ export async function myWatches(
   };
 }
 
-/** Ends the viewer's watch `id`. */
-export async function unwatch(s: Services, id: string): Promise<void> {
-  const ref = viewerInbox(s);
-  await s.withSeal(async (on) => {
-    s.budget.spend("inbox unwatch");
-    return InboxClient.deleteWatch(await inboxAccess(s, on), ref, id);
-  });
+/** Ends the viewer's watch `id` in repository `repoId`: the repository's to do. */
+export async function unwatch(
+  s: Services,
+  repoId: number,
+  id: string,
+): Promise<void> {
+  viewerInbox(s);
+  await onRepo(s, "repo unwatch", (a) =>
+    WatchesClient.deleteWatch(a, repoId, id),
+  );
 }

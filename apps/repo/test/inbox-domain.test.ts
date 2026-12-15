@@ -619,6 +619,64 @@ describe("a Repo's stream of notifications", () => {
     });
   });
 
+  it("keeps the person's watch copies by (repository, id), refusing odd ids and other repositories'", async () => {
+    const name = await fresh("person");
+    const at = 1_700_000_000_000;
+    const put = (seq: number, watch: unknown) => ({
+      seq,
+      at,
+      type: "inbox/watch-put",
+      watch,
+    });
+    const w = (watchId: string, repoId: number = REPOS.personRepo) => ({
+      repoId,
+      watchId,
+      ref: null,
+      paths: ["AGENTS.md"],
+    });
+    expect(
+      await send(name, [
+        put(1, w("agents")),
+        put(2, w("../odd")),
+        put(3, w("agents", REPOS.personRepo + 1)),
+        put(4, w("plans")),
+        {
+          seq: 5,
+          at,
+          type: "inbox/watch-delete",
+          watch: { repoId: REPOS.personRepo, watchId: "plans" },
+        },
+      ]),
+    ).toEqual({ acked: 5, refused: [2, 3] });
+    const list = (await ok(
+      name,
+      "GET",
+      "/watches?limit=1",
+      as("person"),
+    )) as Inbox.WatchesAnswer;
+    expect(list.watches.map((x) => [x.repoId, x.watchId])).toEqual([
+      [REPOS.personRepo, "agents"],
+    ]);
+    expect(list.next).toBe(String(REPOS.personRepo) + ":agents");
+    const next = (await ok(
+      name,
+      "GET",
+      "/watches?limit=1&cursor=" + String(list.next),
+      as("person"),
+    )) as Inbox.WatchesAnswer;
+    expect(next.watches).toEqual([]);
+    for (const bad of ["abc", "x:y", "12:"]) {
+      const res = await call(
+        name,
+        "GET",
+        "/watches?cursor=" + bad,
+        as("person"),
+      );
+      expect(res.status, bad).toBe(400);
+      await res.text();
+    }
+  });
+
   it("refuses the stream route to anyone but repo's replication seal", async () => {
     const name = await fresh("person");
     const res = await call(
@@ -1051,7 +1109,7 @@ describe("mutes", () => {
     fake = freshFake();
   });
 
-  it("holds at most 1,000 mutes in force and 1,000 watches; a change to one held is taken", async () => {
+  it("holds at most 1,000 mutes in force (watches are written in the Repo Domain)", async () => {
     const name = await fresh("stranger");
     await runInDurableObject(stubOf(name), (_: InboxDomain, state) => {
       for (let i = 0; i < 1_000; i++) {
@@ -1059,11 +1117,6 @@ describe("mutes", () => {
           "INSERT INTO mutes (kind, key, target, repo_id, label, until, created_at) VALUES ('thread', ?, ?, NULL, 'm', NULL, 0)",
           String(i + 1),
           String(i + 1),
-        );
-        state.storage.sql.exec(
-          "INSERT INTO watches (watch_id, repo_id, ref, paths, created_at, updated_at) VALUES (?, ?, NULL, '[]', 0, 0)",
-          "w-" + String(i),
-          REPOS.personRepo,
         );
       }
     });
@@ -1076,29 +1129,6 @@ describe("mutes", () => {
     );
     expect(mute.status).toBe(422);
     expect(await mute.json()).toMatchObject({ type: "too-many-mutes" });
-    const watch = {
-      repoId: REPOS.personRepo,
-      ref: "refs/heads/main",
-      paths: ["src/**"],
-    };
-    const more = await call(
-      name,
-      "PUT",
-      "/watches/w-new",
-      as("stranger"),
-      watch,
-    );
-    expect(more.status).toBe(422);
-    expect(await more.json()).toMatchObject({ type: "too-many-watches" });
-    const again = await call(
-      name,
-      "PUT",
-      "/watches/w-1",
-      as("stranger"),
-      watch,
-    );
-    expect(again.status).toBe(200);
-    await again.text();
   });
 
   it("a repository mute drops what waits and what comes, until it's lifted", async () => {
