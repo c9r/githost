@@ -32,7 +32,7 @@ import { mostSpecific } from "../repo/patterns.ts";
 import { recorded } from "../repo/acting.ts";
 import type * as Repo from "../repo/repo.ts";
 import * as StoredSql from "../stored/stored-sql.ts";
-import { evaluate } from "./merge-gate.ts";
+import { evaluate, type GateVerdicts } from "./merge-gate.ts";
 import * as MergeSql from "./merge-sql.ts";
 import type * as Merge from "./merge.ts";
 
@@ -105,7 +105,7 @@ function gate(
       draft: pull.draft !== 0,
     },
     tip: RefsSql.select(sql, fullRef(pull.baseRef))?.oid ?? null,
-    verdicts: PullsSql.selectVerdicts(sql, number),
+    ...verdictsOf(sql, number),
     pusher: PullsSql.selectPusher(sql, number, pull.revision),
     // The rule's required contexts, each read exactly, and the other failing ones (CiSql).
     checks: CiSql.checkStates(
@@ -117,6 +117,18 @@ function gate(
     check: MergeSql.selectCheck(sql, number),
     who,
   });
+}
+
+/**
+ * The gate's verdicts, at most PullsSql.MAX_VERDICTS reviewers'; past it, `verdictsCut` blocks the
+ * merge rather than weighing part (a cut list could drop the review that requests changes).
+ */
+function verdictsOf(sql: Repo.Context["sql"], number: number): GateVerdicts {
+  const all = PullsSql.selectVerdicts(sql, number);
+  return {
+    verdicts: all.slice(0, PullsSql.MAX_VERDICTS),
+    verdictsCut: all.length > PullsSql.MAX_VERDICTS,
+  };
 }
 
 // ---- mergeability ----

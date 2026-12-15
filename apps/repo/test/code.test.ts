@@ -13,6 +13,7 @@ import type {
 import { beforeAll, describe, expect, it } from "vitest";
 import type {
   CodeAction,
+  CodeActions,
   CodeRequest,
   CodeResult,
   Granted,
@@ -24,6 +25,7 @@ import {
   type Principal,
 } from "@githost/lib/claims";
 import { codeClient } from "../src/code/code-client.ts";
+import { MAX_TIPS } from "../src/code/code-ops.ts";
 import type { EnginePort } from "../src/packs/engine-port.ts";
 import type { CodeBytes, SurfaceAccess } from "../src/packs/packs.ts";
 import * as PacksSql from "../src/packs/packs-sql.ts";
@@ -307,6 +309,46 @@ describe("RepoService /code", () => {
     });
   });
 
+  it("pages diff's files from the merge base, refs resolved, and keeps perPage 0 for the sums alone", async () => {
+    const answer = {
+      mergeBase: MAIN,
+      files: [],
+      totalFiles: 0,
+      additions: 0,
+      deletions: 0,
+    };
+    const calls = await repository(3110, "diff", "private", REFS, () => ({
+      ok: true,
+      value: answer,
+    }));
+    const read = (params: CodeActions["diff"]["params"]) =>
+      codeClient.read(access(owner, serviceEngine([])), {
+        repo: { owner: "acme", name: "diff" },
+        action: "diff",
+        params,
+      });
+    expect(
+      await read({ base: "main", head: "main", page: 2, stats: true }),
+    ).toEqual({ ok: true, value: answer });
+    await read({ head: "main", perPage: 0, stats: true });
+    await read({ head: "main", perPage: 500 });
+    expect(calls.map((c) => [c.action, c.params])).toEqual([
+      [
+        "diff",
+        {
+          head: MAIN,
+          base: MAIN,
+          page: 2,
+          perPage: 100,
+          stats: true,
+          hl: false,
+        },
+      ],
+      ["diff", { head: MAIN, page: 1, perPage: 0, stats: true, hl: false }],
+      ["diff", { head: MAIN, page: 1, perPage: 100, stats: false, hl: false }],
+    ]);
+  });
+
   it("resolves a tag by its short name, peeled, and joins each commit's provenance: its push and its trailers", async () => {
     const calls = await repository(3102, "log", "public", REFS, () => ({
       ok: true,
@@ -318,8 +360,7 @@ describe("RepoService /code", () => {
         state.storage.sql,
         [TAGGED],
         {
-          by: { accountId: 2 ** 40 + 1, ownerId: 11 },
-          kind: "agent",
+          act: actOf(2 ** 40 + 1, 11, { login: "acme/scout" }),
           reason: "push",
           session: "https://example.com/s/0",
           chain: [11],
@@ -526,6 +567,44 @@ describe("RepoService /code", () => {
           perPage: 30,
         },
       ],
+    ]);
+  });
+
+  it("sends the engine at most MAX_TIPS branches, the first by name, and answers the true total, truncated", async () => {
+    const many = Array.from(
+      { length: MAX_TIPS + 1 },
+      (_, i) =>
+        ["refs/heads/b" + String(i).padStart(5, "0"), DEV, null] as const,
+    );
+    const calls = await repository(
+      3190,
+      "wide",
+      "public",
+      [["refs/heads/main", MAIN, null], ...many],
+      (_action, params) => ({
+        ok: true,
+        // The engine counts what it was sent.
+        value: {
+          total: Array.isArray(params["tips"]) ? params["tips"].length : 0,
+          branches: [],
+        },
+      }),
+    );
+    const out = await codeClient.read(access(owner, serviceEngine([])), {
+      repo: { owner: "acme", name: "wide" },
+      action: "branches",
+      params: {},
+    });
+    expect(out).toMatchObject({
+      ok: true,
+      value: { total: MAX_TIPS + 2, truncated: true },
+    });
+    const tips = calls[0]?.params["tips"];
+    expect(Array.isArray(tips) ? tips.length : -1).toBe(MAX_TIPS);
+    // The first by name: b00000 … b04999; main and b05000 are past the cut.
+    expect(Array.isArray(tips) ? tips.at(-1) : null).toEqual([
+      "refs/heads/b04999",
+      DEV,
     ]);
   });
 

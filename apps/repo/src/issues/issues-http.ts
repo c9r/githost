@@ -379,15 +379,15 @@ async function routeIssues(
       if (onIssue) IssuesOps.mustIssue(access, subjectId);
       else if (IssuesSql.selectComment(sql, repoId, subjectId) === undefined)
         IssuesOps.notFound("comment not found");
-      return json({
-        items: IssuesSql.selectReactions(
+      return json(
+        IssuesSql.selectReactions(
           sql,
           onIssue ? "issue" : "issue-comment",
           subjectId,
           Parse.queryLimit(url, DEFAULT_LIMIT),
+          Parse.reactionsCursor(url),
         ),
-        next: null,
-      });
+      );
     }
     case "POST /issues/:number(\\d+)/reactions":
     case "POST /issues/comments/:commentId(\\d+)/reactions": {

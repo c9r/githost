@@ -11,6 +11,8 @@ type PullMergeMethod = "merge" | "squash" | "rebase";
 
 /** The most reviewers and teams one request names (GitHub's cap), so a request stays bounded. */
 const MAX_REVIEWERS = 15;
+/** The most reviewers and teams one pull request has requested at a time, so every read of them is bounded. */
+const MAX_REQUESTED = 100;
 /** The most line comments one review submits at once. */
 const MAX_REVIEW_COMMENTS = 100;
 
@@ -338,6 +340,7 @@ export type {
 export {
   MAX_REVIEW_COMMENTS,
   MAX_REVIEWERS,
+  MAX_REQUESTED,
   PAGE_THREAD_COMMENTS,
   PAGE_THREADS,
 };

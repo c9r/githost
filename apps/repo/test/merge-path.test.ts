@@ -172,6 +172,7 @@ const merged = (pack = true): Engine.Answer<EngineMerge> => ({
     method: "merge",
     oid: C,
     conflicts: [],
+    rewritten: [],
     ...(pack ? { pack: { key: "k", objects: 3, bytes: 120 } } : {}),
   },
 });
@@ -267,6 +268,7 @@ describe("MergePath", () => {
           method: "squash",
           oid: C,
           conflicts: [],
+          rewritten: [],
           pack: { key: String(p["key"]), objects: 1, bytes: 10 },
         },
       }));
@@ -383,7 +385,12 @@ describe("MergePath", () => {
     const out = await withCollab(async (base) => {
       const w = world(base, () => ({
         ok: true,
-        value: { method: "merge", oid: "", conflicts: ["README.md"] },
+        value: {
+          method: "merge",
+          oid: "",
+          conflicts: ["README.md"],
+          rewritten: [],
+        },
       }));
       const n = openPull(w.access);
       const r = await MergePath.merge(w.access, asOwner, n, {
