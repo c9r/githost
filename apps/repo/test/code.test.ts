@@ -10,6 +10,7 @@ import type {
   DurableObjectStub,
   Fetcher,
 } from "@cloudflare/workers-types";
+import { formatAuthorization } from "@githost/lib/domain-fetch";
 import { beforeAll, describe, expect, it } from "vitest";
 import type {
   CodeAction,
@@ -319,6 +320,7 @@ describe("RepoService /code", () => {
         entries: { "a.txt": TAGGED },
         commits: { [TAGGED]: engineCommit(TAGGED, []) },
         complete: false,
+        scanned: 5_000,
         before: 1_000,
       },
     }));
@@ -357,16 +359,28 @@ describe("RepoService /code", () => {
           },
         },
         complete: false,
+        scanned: 5_000,
         before: 1_000,
       },
     });
-    // A names list that isn't one is the caller's 400, before the engine.
-    const bad = await codeClient.read(access(stranger, serviceEngine([])), {
-      repo: { owner: "acme", name: "rows" },
-      action: "treeCommits",
-      params: { names: "a.txt" },
-    });
-    expect(bad).toMatchObject({ ok: false, status: 400 });
+    // A names list that isn't one is the caller's 400, before the engine: sent raw, as a client
+    // the typed one can't be would send it.
+    const a = access(stranger, serviceEngine([]));
+    const bad = await a.RepoService.fetch(
+      "https://repo.local/code/treeCommits",
+      {
+        method: "POST",
+        headers: {
+          ...formatAuthorization(a.claim),
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          repo: { owner: "acme", name: "rows" },
+          params: { names: "a.txt" },
+        }),
+      },
+    );
+    expect(await bad.json()).toMatchObject({ ok: false, status: 400 });
     expect(calls).toHaveLength(1);
   });
 

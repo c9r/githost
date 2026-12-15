@@ -29,6 +29,7 @@ import { HttpError } from "@githost/lib/http-error";
 import { ApiError } from "../api-error.ts";
 import { repoPath } from "../format.ts";
 import type { Person } from "../directory/people.ts";
+import type { TreeCommits } from "../api.ts";
 import {
   INLINE,
   bodyOf,
@@ -273,6 +274,15 @@ export function codeReads(d: CodeReadDeps) {
           limit: Math.min(q.limit ?? TREE_MAX, TREE_MAX),
         }),
       ),
+    /**
+     * Each entry's last commit in the folder at `ref`: one bounded engine walk. Past its bound
+     * `complete` is false and the rows it didn't reach are absent, each older than `before`.
+     */
+    treeCommits: (
+      r: string,
+      q: { ref?: string | undefined; path?: string | undefined },
+    ): Promise<TreeCommits> =>
+      json(d, r, "treeCommits", given({ ref: q.ref, path: q.path ?? "" })),
     /** The directory's README, or null when it has none. */
     readme: async (
       r: string,

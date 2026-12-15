@@ -299,6 +299,8 @@ export interface TreeCommits {
   entries: Record<string, string>;
   commits: Record<string, Commit>;
   complete: boolean;
+  /** How many commits the walk read (repo's /code says; the gateway didn't). */
+  scanned?: number;
   /** When `complete` is false: the entries left out last changed before this (ms). */
   before: number | null;
 }

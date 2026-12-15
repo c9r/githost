@@ -13,7 +13,6 @@ import type {
 } from "./api";
 import { ApiError } from "./api-error";
 import type { ListPage, Pull } from "./collab";
-import { gap } from "./gaps";
 import { load } from "./page";
 import { onRepo, people, pullIds, pullOf, type People } from "./repo/collab";
 import type { FoundRepo } from "./repo/page";
@@ -107,9 +106,10 @@ export interface CodeHomeData {
  * Code's front page reads, for /tree at the root. `asked` is `?ref=`, if any. An empty repository
  * has no tree: null, and the page shows how to push the first branch instead.
  *
- * Calls: the side column's 4 (sideReads), and beside them the tree, the latest commit and the
- * README (1 each; none in an empty repository); then the people they name (1). With the
- * repository's 2 (repoPage), at most 10.
+ * Calls: the side column's 4 (sideReads), and beside them the tree, the latest commit, the README
+ * and each entry's last commit (1 each; none in an empty repository); then the people they name
+ * (1); the side column's refs add their totals (1) when a page of them is capped. With the
+ * repository's 2 (repoPage), at most 12.
  */
 export async function codeHomeData(
   Astro: AstroGlobal,
@@ -134,10 +134,12 @@ export async function codeHomeData(
       empty ? null : orEmpty(code.commits(name, { ref: asked, limit: 1 })),
       // A ref without a README has none to show: null (code.readme says so).
       empty ? null : code.readme(name, { ref: asked }),
+      // Each entry's last commit, one bounded engine walk; the list does without it if it fails.
+      empty ? null : code.treeCommits(name, { ref: asked }).catch(() => null),
     ]),
   );
   if (data instanceof Response) return data;
-  const [side, tree, latestList, readme] = data;
+  const [side, tree, latestList, readme, entryCommits] = data;
   const who = await people(s, sideIds(side));
   return {
     repo: found.detail,
@@ -145,8 +147,7 @@ export async function codeHomeData(
     ...sideOf(side, who),
     tree,
     latestList,
-    // Each entry's last commit: repo's /code doesn't serve the engine's tree-commits yet.
-    entryCommits: gap("tree-commits", null),
+    entryCommits,
     readme,
   };
 }
