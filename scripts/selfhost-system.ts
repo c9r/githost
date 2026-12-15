@@ -73,6 +73,31 @@ const { values: flags } = parseArgs({
   },
 });
 
+/** An R2 lifecycle rule, in the API's shape. */
+interface LifecycleRule {
+  id: string;
+  enabled: boolean;
+  conditions: { prefix: string };
+  deleteObjectsTransition?: { condition: { type: "Age"; maxAge: number } };
+  abortMultipartUploadsTransition?: {
+    condition: { type: "Age"; maxAge: number };
+  };
+}
+/** A rule that deletes objects under `prefix` once they're `maxAge` seconds old. */
+const expire = (id: string, prefix: string, maxAge: number): LifecycleRule => ({
+  id,
+  enabled: true,
+  conditions: { prefix },
+  deleteObjectsTransition: { condition: { type: "Age", maxAge } },
+});
+/** A rule that aborts multipart uploads left incomplete for `maxAge` seconds. */
+const abortMultipart = (id: string, maxAge: number): LifecycleRule => ({
+  id,
+  enabled: true,
+  conditions: { prefix: "" },
+  abortMultipartUploadsTransition: { condition: { type: "Age", maxAge } },
+});
+
 const say = (s = "") => process.stdout.write(`${s}\n`);
 const step = (s: string) => say(`\n▸ ${s}`);
 const fail: (msg: string) => never = (msg) => {
@@ -198,12 +223,82 @@ step("R2 buckets");
 const buckets = [
   ...new Set(WORKERS.flatMap((w) => prod[w.role].r2.map((b) => rn(b.name)))),
 ];
+const newBuckets = new Set<string>();
 for (const b of buckets) {
   const r = await run(["r2", "buckets", "get", b]);
   if (r.code === 0) say(`  ${b}: exists`);
-  else if (isNotFound(r))
+  else if (isNotFound(r)) {
     await create(`R2 ${b}`, ["r2", "buckets", "create", "--name", b]);
-  else fail(`cf r2 buckets get ${b} failed:\n${said(r)}`);
+    newBuckets.add(b);
+  } else fail(`cf r2 buckets get ${b} failed:\n${said(r)}`);
+}
+
+// The packs bucket's lifecycle rules: the backstop for what githost writes and doesn't delete
+// itself. The engine and the repository objects delete what they write once it's used, and abort
+// the uploads they start; these catch what that misses, such as a deleted repository's uploads.
+// The bucket's rules are one document, so read it, add or fix githost's own, and keep the rest.
+const packsName = prod.engine.r2.find((b) => b.binding === "packs")?.name;
+if (packsName !== undefined) {
+  const bucket = rn(packsName);
+  const day = 86400;
+  const want: LifecycleRule[] = [
+    // Temporary fetch packs, archives and import uploads (apps/engine/src/packstore.ts, egress.ts)
+    // a failed response or an abandoned import left behind.
+    expire("expire-fetch-tmp", "tmp/", 1 * day),
+    // CI's logs, logs ZIPs, artifacts and caches (`ci/<repo>/…`) past the longest retention a
+    // repository may set (MAX_RETENTION_DAYS, 90) that a missed sweep left behind. A cache entry
+    // made longer ago than this goes too, used or not, and the next restore misses.
+    expire("expire-ci", "ci/", 90 * day),
+  ];
+  // In a plan, a bucket that doesn't exist yet has only R2's default: a rule that aborts
+  // incomplete multipart uploads after 7 days.
+  const rules: LifecycleRule[] =
+    plan && newBuckets.has(bucket)
+      ? [abortMultipart("Default Multipart Abort Rule", 7 * day)]
+      : ((
+          await mustJson<{ rules?: LifecycleRule[] }>([
+            "r2",
+            "buckets",
+            "lifecycle",
+            "get",
+            bucket,
+          ])
+        ).rules ?? []);
+  // Imports, restores, release assets, artifacts and caches upload in parts, and an upload a
+  // killed client never finished is cleaned up only by that abort rule. Put one back if it's gone.
+  if (!rules.some((r) => r.abortMultipartUploadsTransition !== undefined))
+    want.push(abortMultipart("abort-multipart", 7 * day));
+  const same = (x: LifecycleRule, y: LifecycleRule) =>
+    JSON.stringify(x) === JSON.stringify(y);
+  const changed = want.filter(
+    (w) => !rules.some((r) => r.id === w.id && same(r, w)),
+  );
+  if (changed.length === 0) say(`  ${bucket} lifecycle: as it should be`);
+  else if (plan)
+    say(
+      `  would set ${bucket} lifecycle ${changed.map((w) => w.id).join(", ")}`,
+    );
+  else {
+    const next = [
+      ...rules.filter((r) => !want.some((w) => w.id === r.id)),
+      ...want,
+    ];
+    await must([
+      "r2",
+      "buckets",
+      "lifecycle",
+      "replace",
+      bucket,
+      "--rules",
+      JSON.stringify(next),
+      "--force",
+    ]);
+    for (const w of changed) created.push(`R2 lifecycle ${w.id}`);
+    say(`  ${bucket} lifecycle: set ${changed.map((w) => w.id).join(", ")}`);
+  }
+  say(
+    "  rules: tmp/ after 1 day, ci/ after 90 days, incomplete multipart uploads after 7 days",
+  );
 }
 
 step("KV namespaces");
