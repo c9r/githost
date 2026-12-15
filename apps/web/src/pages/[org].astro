@@ -67,7 +67,7 @@ const roles = { none: "No access", read: "Read", write: "Write", admin: "Admin" 
                 <a href={href(`${r.ownerLogin}/${r.name}`, r.name)} class="org-repo">{r.name}</a>
                 {r.description !== null && r.description !== "" && <span class="muted small org-repo-desc">{r.description}</span>}
               </span>
-              <span class="box-row-side">
+              <span class="box-row-side org-repo-side">
                 <Label size="sm">{r.visibility === "public" ? "Public" : "Private"}</Label>
                 {r.pushedAt !== null && <span class="muted small">Updated <Time at={r.pushedAt} /></span>}
               </span>
@@ -82,4 +82,5 @@ const roles = { none: "No access", read: "Read", write: "Write", admin: "Admin" 
 <style>
   .org-repo { font-weight: var(--fw-medium); }
   .org-repo-desc { display: block; }
+  .org-repo-side { display: inline-flex; align-items: center; gap: var(--space-2); }
 </style>
