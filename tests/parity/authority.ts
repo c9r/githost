@@ -5006,9 +5006,9 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/routes.ts:205",
       check:
         "PUT /pulls/:n/queue checks the caller's path grants (and the hooks rule on the default branch) cover every path the pull changes before it enters the queue (mayWritePaths, 403).",
-      system: null,
-      status: "missing",
-      how: "System enqueue passes only acting and bypass (merge-queue-http.ts:73-75); answer.paths is not consulted and MergeQueueOps.enqueue (merge-queue-ops.ts:251) has no path check, so a path-limited caller can queue (and have the queue land) changes outside its path grants.",
+      system: "apps/repo/src/merge-queue/merge-queue-http.ts:78",
+      status: "same",
+      how: "",
       owner: "collab-port",
     },
     {
@@ -5465,9 +5465,9 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/routes.ts:1660",
       check:
         "PUT /pulls/:n/queue: the enqueuer's path grants (and the hooks rule on the default branch) must cover the pull's changed paths (mayWritePaths), else 403.",
-      system: null,
-      status: "missing",
-      how: "merge-queue-http.ts:68-79 passes no PathGate to MergeQueueOps.enqueue and nothing reads the paths at enqueue; a path-limited caller enters (and, with auto-merge, arms) a pull changing paths outside its grants. Landing is meant to re-check (merge-queue-path.ts:47) but is unwired, so no landing check exists yet.",
+      system: "apps/repo/src/merge-queue/merge-queue-http.ts:78",
+      status: "same",
+      how: "",
       owner: "collab-port",
     },
     {
@@ -5498,9 +5498,9 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/queue.ts:308",
       check:
         "Enqueue refuses (422) while any gate blocker other than merge_queue and strict stands for the enqueuer, including failing or pending required status checks at the head.",
-      system: null,
-      status: "missing",
-      how: "merge-queue-ops.ts:299 also drops required_status_checks (QUEUE_DECIDES, :244): a pull whose required checks failed or never ran at its head enters the queue; the group's checks still gate landing, but entry is looser than main's.",
+      system: "apps/repo/src/merge-queue/merge-queue-ops.ts:302",
+      status: "same",
+      how: "",
       owner: "collab-port",
     },
     {

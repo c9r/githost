@@ -6,6 +6,7 @@ import * as ActsSql from "../src/acts/acts-sql.ts";
 import type * as Acts from "../src/acts/acts.ts";
 import { actOf } from "./fixtures/acts.ts";
 import { describe, expect, it } from "vitest";
+import * as CiOps from "../src/ci/ci-ops.ts";
 import * as MergeActor from "../src/merge/merge-actor.ts";
 import * as MergeQueueActor from "../src/merge-queue/merge-queue-actor.ts";
 import * as MergeQueueOps from "../src/merge-queue/merge-queue-ops.ts";
@@ -66,6 +67,18 @@ function protect(
     OWNER,
     T0,
   );
+}
+
+/** ci/test passing at each pull head, so the pull's own required checks let it into the queue. */
+function passing(access: Repo.ContextAccess, ...heads: string[]): void {
+  for (const head of heads)
+    CiOps.createStatus(
+      access,
+      acting(AGENT, "write", OWNER),
+      head,
+      { state: "success", context: "ci/test" },
+      T0,
+    );
 }
 
 /** A pull from `head` onto main, with a mergeability check recorded so the gate reads it checked. */
@@ -585,13 +598,28 @@ describe("merge queue: building and landing", () => {
     expect(out.left).toBe(0);
   });
 
-  it("waits on the rule's required checks, and the tick removes a group past its timeout (CI_TIMEOUT)", async () => {
+  it("keeps a pull out until its own required checks pass, waits on the group's, and the tick removes a group past its timeout (CI_TIMEOUT)", async () => {
     const out = await withCollab(async (access) => {
       world(access);
       protect(access, config, ["ci/test"]);
       const a = open(access, "a", G1);
       const calls: FakeCalls = { groups: [], lands: [], refs: [] };
       const path = fakePath([{ ok: true, oid: "3".repeat(40) }], LANDS, calls);
+      // The pull's own required checks keep it out until they pass at its head, as main kept it.
+      const entry = () =>
+        thrown(() => MergeQueueOps.enqueue(access, path, owner, a, {}, T0));
+      const pending = entry();
+      const status = (state: "failure" | "success") =>
+        CiOps.createStatus(
+          access,
+          acting(AGENT, "write", OWNER),
+          G1,
+          { state, context: "ci/test" },
+          T0,
+        );
+      status("failure");
+      const failing = entry();
+      status("success");
       MergeQueueOps.enqueue(access, path, owner, a, {}, T0);
       await drain(access, path, 2);
       const waiting = MergeQueueSql.selectEntry(access.context.sql, a)?.state;
@@ -607,12 +635,22 @@ describe("merge queue: building and landing", () => {
       const ticks = queued(access).filter((m) => m.type === "merge-queue/tick");
       MergeQueueOps.tick(access, path, "main", due, due);
       return {
+        pending: [pending.status, pending.message],
+        failing: [failing.status, failing.message],
         waiting,
         due,
         ticks,
         after: MergeQueueSql.selectEntry(access.context.sql, a),
       };
     });
+    expect(out.pending).toEqual([
+      422,
+      expect.stringMatching(/waiting for required checks .*ci\/test/),
+    ]);
+    expect(out.failing).toEqual([
+      422,
+      expect.stringMatching(/required checks failed .*ci\/test/),
+    ]);
     expect(out.waiting).toBe("awaiting_checks");
     expect(out.ticks.map((t) => t.scheduled)).toContain(out.due);
     expect(out.after).toBeUndefined();
@@ -732,8 +770,10 @@ describe("merge queue: judged as things stand", () => {
     const out = await withCollab((access) => {
       world(access);
       protect(access, config, ["ci/test"]);
-      const a = open(access, "a", G1);
-      const b = open(access, "b", G2);
+      // Their own heads passed; the groups' head (G1, below) has no checks.
+      const a = open(access, "a", "4".repeat(40));
+      const b = open(access, "b", "5".repeat(40));
+      passing(access, "4".repeat(40), "5".repeat(40));
       const path = fakePath([], LANDS, { groups: [], lands: [], refs: [] });
       MergeQueueOps.enqueue(access, path, owner, a, {}, T0);
       MergeQueueOps.enqueue(access, path, owner, b, {}, T0);
@@ -765,6 +805,7 @@ describe("merge queue: judged as things stand", () => {
       world(access);
       protect(access, config, ["ci/test"]);
       const a = open(access, "a", G1);
+      passing(access, G1);
       const path = fakePath([{ ok: true, oid: "3".repeat(40) }], LANDS, calls);
       MergeQueueOps.enqueue(access, path, owner, a, {}, T0);
       await drain(access, path, 1);
@@ -918,6 +959,7 @@ describe("merge queue: judged as things stand", () => {
         checks: { strict: true, contexts: ["ci/test"], runner: [] },
       });
       const a = open(access, "a", G1);
+      passing(access, G1);
       MergeSql.putAutoMerge(
         access.context.sql,
         a,

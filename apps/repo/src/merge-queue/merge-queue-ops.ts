@@ -242,12 +242,15 @@ interface Enterer {
   readonly bypass: boolean;
 }
 
-/** The gate's blockers that don't keep a pull out of the queue: the queue itself decides them. */
+/**
+ * The gate's blockers that don't keep a pull out of the queue: the queue itself decides them. A
+ * pull's own required checks do keep it out, failing or not yet run at its head, as main refused
+ * it; the group's checks then decide its landing (LANDING_SKIPS).
+ */
 const QUEUE_DECIDES: ReadonlySet<Merge.BlockerRule> = new Set([
   "merge_queue",
   "strict",
   "unknown",
-  "required_status_checks",
 ]);
 
 /**
@@ -881,6 +884,7 @@ const OWNERS_PENDING = "code owners pending";
 /** The gate's rules that still apply at landing: the queue settled checks and mergeability. */
 const LANDING_SKIPS: ReadonlySet<Merge.BlockerRule> = new Set([
   ...QUEUE_DECIDES,
+  "required_status_checks",
   "conflict",
 ]);
 

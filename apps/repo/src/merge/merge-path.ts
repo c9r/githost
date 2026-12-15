@@ -156,12 +156,12 @@ function blocked(
 /** A path-limited merger's check of the change's paths: one dry run, or none when not needed. */
 async function pathsRefusal(
   access: Repo.ContextAccess,
-  as: MergeAs,
-  pre: Prepared,
+  gate: PathGate,
+  pre: Pick<Prepared, "baseRef" | "head" | "tip">,
   borrowed: readonly string[],
 ): Promise<Merge.Refused | null> {
   const ref = fullRef(pre.baseRef);
-  if (!as.paths.needed(ref)) return null;
+  if (!gate.needed(ref)) return null;
   let paths: readonly string[] = [];
   let complete = false;
   if (pre.tip !== null) {
@@ -180,8 +180,33 @@ async function pathsRefusal(
       complete = !r.value.paths.truncated;
     }
   }
-  const ok = as.paths.check(ref, paths, complete);
+  const ok = gate.check(ref, paths, complete);
   return ok.ok ? null : refused(403, "paths", ok.reason);
+}
+
+/**
+ * PUT /pulls/:n/queue's path check, as a merge's: whether `gate` covers every path pull `number`
+ * changes against its base's tip, so a path-limited caller can't queue what it couldn't merge.
+ * forks/lend 1 for a fork's head, and the dry run 1, only when the caller is path-limited.
+ */
+async function queuePathsRefusal(
+  access: Repo.ContextAccess,
+  gate: PathGate,
+  number: number,
+): Promise<Merge.Refused | null> {
+  const { sql, entity } = access.context;
+  const pull = PullsSql.selectRow(sql, number);
+  if (pull === undefined || !gate.needed(fullRef(pull.baseRef))) return null;
+  const pre = {
+    baseRef: pull.baseRef,
+    head: pull.headOid,
+    tip: RefsSql.select(sql, fullRef(pull.baseRef))?.oid ?? null,
+  };
+  const borrowed =
+    pull.headRepoId !== entity.repoId
+      ? await ForksOps.borrowedFor(access.context, number)
+      : [];
+  return pathsRefusal(access, gate, pre, borrowed);
 }
 
 /** A git identity for an account: its login, and the host's noreply address with its id. */
@@ -266,7 +291,7 @@ async function mergePull(
   // The gate blocks a missing base; this keeps the engine's `ours` a commit if that ever changes.
   if (pre.tip === null)
     return refused(405, "not-mergeable", "the base branch doesn't exist");
-  const paths = await pathsRefusal(access, as, pre, borrowed);
+  const paths = await pathsRefusal(access, as.paths, pre, borrowed);
   if (paths !== null) return paths;
 
   const repo = context.entity;
@@ -524,4 +549,10 @@ function apply(
 }
 
 export type { MergeAs as As };
-export { identityOf, mergePull as merge, noreplyHost, PATHS_CHECKED };
+export {
+  identityOf,
+  mergePull as merge,
+  noreplyHost,
+  PATHS_CHECKED,
+  queuePathsRefusal,
+};

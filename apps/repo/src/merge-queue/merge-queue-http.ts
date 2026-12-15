@@ -5,6 +5,7 @@ import type { Env } from "../cloudflare.ts";
 import { json, noContent, openedOf, readBody } from "../issues/issues-http.ts";
 import * as Parse from "../issues/issues-parse.ts";
 import * as IssuesSql from "../issues/issues-sql.ts";
+import * as MergePath from "../merge/merge-path.ts";
 import * as PullsSql from "../pulls/pulls-sql.ts";
 import { actingOf } from "../repo/acting.ts";
 import { allows, can } from "../repo/can.ts";
@@ -70,6 +71,20 @@ async function routeMergeQueue(
       const answer = await can(access, "pulls:merge", { ref });
       const id = answer.subject.accountId;
       if (id === null) return notFound("an account enters the queue");
+      // An entry a stopped agent made isn't there to answer with: the caller makes their own.
+      await MergeArranged.settle(access, Path.domainPath, number);
+      // A path-limited caller queues only what their grants cover, as a merge checks them.
+      const paths = await MergePath.queuePathsRefusal(
+        access,
+        answer.paths,
+        number,
+      );
+      if (paths !== null)
+        throw new HttpError({
+          status: paths.status,
+          type: paths.status === 403 ? "forbidden" : "unavailable",
+          message: paths.message,
+        });
       return json(
         MergeQueueOps.enqueue(
           access,
