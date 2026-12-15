@@ -312,8 +312,12 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
     return await get(() => RestOps.getRateLimit(call));
   if (s.length === 2 && a === "repositories" && b !== undefined)
     return await get(() => RestOps.getRepoById(call, b));
-  if (s.length === 3 && a === "repos" && b !== undefined && c !== undefined)
+  if (s.length === 3 && a === "repos" && b !== undefined && c !== undefined) {
+    const method = routing.request.method;
+    if (method === "PATCH") return await ReposOps.patchRepo(call, b, c);
+    if (method === "DELETE") return await ReposOps.deleteRepo(call, b, c);
     return await get(() => RestOps.getRepo(call, b, c));
+  }
   if (a === "repos" && b !== undefined && c !== undefined) {
     const tail = s.slice(3);
     if (tail[0] === "pulls" || tail[0] === "merge-queue")

@@ -226,6 +226,28 @@ async function deleteCollaborator(
   return new Response(null, { status: 204 });
 }
 
+/** @route PATCH /api/v3/repos/:owner/:repo */
+async function patchRepo(
+  call: RestCall,
+  owner: string,
+  name: string,
+): Promise<Response> {
+  const deps = await writer(call);
+  const body = await bodyOf(call.request);
+  return json((await Repos.editRepo(deps, owner, name, body)).repository);
+}
+
+/** @route DELETE /api/v3/repos/:owner/:repo */
+async function deleteRepo(
+  call: RestCall,
+  owner: string,
+  name: string,
+): Promise<Response> {
+  const deps = await writer(call);
+  await Repos.deleteRepo(deps, owner, name);
+  return new Response(null, { status: 204 });
+}
+
 /** @route PATCH /api/v3/user */
 async function patchUser(call: RestCall): Promise<Response> {
   const deps = await writer(call);
@@ -343,6 +365,8 @@ export {
   postRestoreArchived,
   postUserRepo,
   deleteCollaborator,
+  deleteRepo,
+  patchRepo,
   putCollaborator,
   putSiteAdmin,
 };
