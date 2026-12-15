@@ -86,19 +86,25 @@ async function start(access: Repo.ContextAccess): Promise<ImportStarted> {
   await writer(access);
   const { context } = access;
   // Each open import holds R2 bytes nothing reserves until it completes: a repository holds a few.
-  if (ImportsSql.countOpen(context.sql) >= MAX_OPEN_IMPORTS)
-    throw new HttpError({
+  // Counted before the upload starts and again in the transaction that records it, since starts
+  // interleave at the await between.
+  const full = (): boolean =>
+    ImportsSql.countOpen(context.sql) >= MAX_OPEN_IMPORTS;
+  const tooMany = (): HttpError =>
+    new HttpError({
       status: 409,
       type: "too-many-imports",
       message: `a repository has at most ${String(MAX_OPEN_IMPORTS)} imports open`,
     });
+  if (full()) throw tooMany();
   const id = crypto.randomUUID();
   const objectKey = importKey(
     importObject(storageKey(context.entity.repoId), id),
   );
   const upload = await context.env.packs.createMultipartUpload(objectKey);
   const until = Date.now() + IMPORT_UPLOAD_MS;
-  context.storage.transactionSync(() => {
+  const recorded = context.storage.transactionSync(() => {
+    if (full()) return false;
     ImportsSql.insert(context.sql, {
       importId: id,
       uploadId: upload.uploadId,
@@ -110,7 +116,12 @@ async function start(access: Repo.ContextAccess): Promise<ImportStarted> {
       { type: "imports/expire", id },
       { priority: Queue.PRIORITY_BACKGROUND, scheduled: until },
     );
+    return true;
   });
+  if (!recorded) {
+    await upload.abort().catch(() => {});
+    throw tooMany();
+  }
   return {
     id,
     partSize: PART,
