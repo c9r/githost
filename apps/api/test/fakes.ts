@@ -2008,6 +2008,117 @@ function fakeIssues(s: Sent): Answer | undefined {
     };
   if (s.method === "POST" && /^\/issues\/\d+\/comments$/.test(s.path))
     return { status: 201, body: COLLAB_FIXTURES.anAgentComments.answer };
+  const comment = COLLAB_FIXTURES.anAgentComments.answer;
+  const label = {
+    repoId: 501,
+    labelId: 9,
+    name: "bug",
+    color: "d73a4a",
+    description: null,
+    isDefault: true,
+  };
+  const milestone = {
+    repoId: 501,
+    number: 1,
+    title: "v1",
+    description: null,
+    dueOn: null,
+    state: "open",
+    creator: { accountId: 101, ownerId: null },
+    openIssues: 0,
+    closedIssues: 0,
+    createdAt: 0,
+    updatedAt: 0,
+    closedAt: null,
+  };
+  const event = {
+    eventId: 4,
+    issue: 1,
+    actor: { accountId: 101, ownerId: null },
+    at: 1_700_000_000_000,
+    data: { event: "labeled", label: { name: "bug", color: "d73a4a" } },
+    source: null,
+  };
+  if (s.method === "GET" && /^\/issues(\?|$)/.test(s.path))
+    return {
+      status: 200,
+      body: {
+        items: [issue],
+        next: null,
+        counts: { open: 1, closed: 0 },
+      },
+    };
+  if (s.method === "GET" && /^\/issues\/comments(\?|$)/.test(s.path))
+    return { status: 200, body: { items: [comment], next: "1" } };
+  if (/^\/issues\/comments\/\d+$/.test(s.path))
+    return s.method === "DELETE"
+      ? { status: 204, body: null }
+      : {
+          status: 200,
+          body:
+            s.method === "PATCH" ? { ...comment, body: body["body"] } : comment,
+        };
+  if (s.method === "GET" && /\/reactions(\?|$)/.test(s.path))
+    return {
+      status: 200,
+      body: {
+        items: [
+          {
+            subject: "issue",
+            subjectId: 1,
+            account: 101,
+            content: "heart",
+            at: 1_700_000_000_000,
+          },
+          {
+            subject: "issue",
+            subjectId: 1,
+            account: 101,
+            content: "rocket",
+            at: 1_700_000_000_001,
+          },
+        ],
+        next: null,
+      },
+    };
+  if (s.method === "DELETE" && /\/reactions\/[^/]+$/.test(s.path))
+    return { status: 204, body: null };
+  if (/^\/issues\/\d+\/labels(\/[^/]+)?$/.test(s.path))
+    return { status: 200, body: { ...issue, labels: [label] } };
+  if (/^\/issues\/\d+\/assignees$/.test(s.path))
+    return { status: 200, body: issue };
+  if (/^\/issues\/\d+\/lock$/.test(s.path))
+    return { status: 204, body: null };
+  if (s.method === "GET" && /^\/issues\/\d+\/events(\?|$)/.test(s.path))
+    return { status: 200, body: { items: [event], next: null } };
+  if (s.method === "GET" && /^\/issues\/\d+\/timeline(\?|$)/.test(s.path))
+    return {
+      status: 200,
+      body: {
+        items: [
+          { kind: "comment", comment },
+          { kind: "event", event },
+        ],
+        next: null,
+      },
+    };
+  if (s.method === "GET" && /^\/labels(\?|$)/.test(s.path))
+    return { status: 200, body: { items: [label], next: "bug" } };
+  if (s.method === "GET" && s.path.startsWith("/labels/"))
+    return s.path === "/labels/bug"
+      ? { status: 200, body: label }
+      : { status: 404, body: { message: "label not found" } };
+  if (s.method === "DELETE" && s.path.startsWith("/labels/"))
+    return { status: 204, body: null };
+  if (s.method === "GET" && /^\/milestones(\?|$)/.test(s.path))
+    return { status: 200, body: { items: [milestone], next: null } };
+  if (/^\/milestones\/\d+$/.test(s.path))
+    return s.method === "DELETE"
+      ? { status: 204, body: null }
+      : {
+          status: 200,
+          body: { ...milestone, state: body["state"] ?? milestone.state },
+        };
   if (s.method === "POST" && s.path.endsWith("/reactions"))
     return {
       status: 201,
