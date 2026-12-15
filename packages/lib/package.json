@@ -9,6 +9,7 @@
     "./http-error": "./src/http-error.ts",
     "./http-error-response": "./src/http-error-response.ts",
     "./routing": "./src/routing.ts",
+    "./shed": "./src/shed.ts",
     "./route-table": "./src/route-table.ts",
     "./domain-fetch": "./src/domain-fetch.ts",
     "./domain-fetch-stream": "./src/domain-fetch-stream.ts",

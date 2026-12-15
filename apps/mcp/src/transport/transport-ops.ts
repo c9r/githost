@@ -19,7 +19,7 @@ import {
   type CallerRequest,
 } from "../caller/caller-ops.ts";
 import { bearerOf, isConnector, type Caller } from "../caller/caller.ts";
-import { chargeAddress, ANON_PERIOD_S } from "../caller/shed.ts";
+import { chargeAddress, ANON_PERIOD_S } from "@githost/lib/shed";
 import { serviceClaim } from "../claims/service-claims.ts";
 import type { Bindings } from "../cloudflare.ts";
 import { publicOrigin, wwwAuthenticate } from "../metadata/metadata.ts";

@@ -1,82 +1,46 @@
-// The shed in front of the Durable Objects (program rate-limit-binding.md): each presented
-// credential, keyed by its hash, on the CredentialLimiter binding, once per request, at the public
-// Worker it arrives at. Its ceiling is far above any rate GitHub's limits allow, so only a runaway
-// loop meets it; the exact limits are counted behind it. Keyed by the credential, a bad token burns
-// only its own key, so nobody can shed someone else by naming them.
-import type { RateLimit } from "@cloudflare/workers-types";
+// The shed in front of the Durable Objects (platform-lead's rule; program rate-limit-binding.md and
+// design/worker-config.md "Decided on the way"), at the front that serves the request: api, mcp
+// and git, once per request. A credential earns a bucket of its own only once it verifies. A
+// request whose credential hasn't verified (no cached seal: a new token, a fresh random one each
+// time, or none) is charged to its address on the AnonLimiter, before auth is asked, so random
+// credentials never escape shedding and never cost auth a verify once the address is over. Only a
+// credential with a cached seal is charged to its own key on the CredentialLimiter. Both ceilings
+// are far above any rate GitHub's limits allow; the exact limits are counted behind them.
+import { addressKey } from "./client-ip.ts";
 
-/** The limiter's period, seconds (config/resources.ts CREDENTIAL_LIMITER): a refusal's Retry-After. */
-export const SHED_PERIOD_S = 10;
-
-/**
- * The credential a request presents in its Authorization header: a Bearer or `token` value, or
- * Basic's password (git's credential is the token there). undefined when it presents none.
- */
-export function credentialOf(authorization: string | null): string | undefined {
-  if (authorization === null) return undefined;
-  const m = /^(\S+)\s+(\S+)$/.exec(authorization.trim());
-  if (m === null) return undefined;
-  const [, scheme = "", value = ""] = m;
-  const s = scheme.toLowerCase();
-  if (s === "bearer" || s === "token") return value;
-  if (s !== "basic") return undefined;
-  let decoded: string;
-  try {
-    decoded = atob(value);
-  } catch {
-    return undefined;
-  }
-  const colon = decoded.indexOf(":");
-  const secret = colon === -1 ? "" : decoded.slice(colon + 1);
-  return secret === "" ? undefined : secret;
+/** A rate-limit binding, as the shed calls it. */
+export interface Limiter {
+  limit(options: { key: string }): Promise<{ success: boolean }>;
 }
 
-async function sha256Hex(s: string): Promise<string> {
-  const d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s));
-  return [...new Uint8Array(d)]
-    .map((b) => b.toString(16).padStart(2, "0"))
-    .join("");
-}
+/** The limiters' periods, seconds (config/resources.ts): a refusal's Retry-After. */
+export const ANON_PERIOD_S = 60;
+export const CREDENTIAL_PERIOD_S = 10;
 
 /**
- * Whether a request may go on: true without a credential, without the binding, or when the
- * limiter fails (it only protects the objects; the exact counts are still kept behind it).
+ * Charge `key` once on `limiter`: whether it's still under. A limiter that fails lets the request
+ * through: it protects the objects, and the exact limits are counted behind it (auth's meter).
  */
-export async function underShed(
-  limiter: RateLimit | undefined,
-  authorization: string | null,
-): Promise<boolean> {
-  const cred = credentialOf(authorization);
-  if (cred === undefined || limiter === undefined) return true;
+async function charge(limiter: Limiter, key: string): Promise<boolean> {
   try {
-    const r = await limiter.limit({ key: `cred:${await sha256Hex(cred)}` });
-    return r.success;
+    return (await limiter.limit({ key })).success;
   } catch {
     return true;
   }
 }
 
-/**
- * The refusal, as a secondary rate limit is GitHub's: 429 with Retry-After. git prints a plain
- * line; anything else gets GitHub's JSON error.
- */
-export function shedResponse(git: boolean): Response {
-  const message =
-    "You have exceeded a secondary rate limit. Please wait a few seconds before you try again.";
-  const headers = {
-    "retry-after": String(SHED_PERIOD_S),
-    "content-type": git
-      ? "text/plain; charset=utf-8"
-      : "application/json; charset=utf-8",
-  };
-  return new Response(
-    git
-      ? `${message}\n`
-      : JSON.stringify({
-          message,
-          documentation_url:
-            "https://docs.github.com/rest/using-the-rest-api/rate-limits-for-the-rest-api#about-secondary-rate-limits",
-        }),
-    { status: 429, headers },
-  );
+/** Charge the request's address: a request whose credential hasn't verified. */
+export async function chargeAddress(
+  limiter: Limiter,
+  ip: string | null,
+): Promise<boolean> {
+  return await charge(limiter, addressKey(ip));
+}
+
+/** Charge a verified credential's own bucket, keyed by its seal-cache key (its sha256). */
+export async function chargeCredential(
+  limiter: Limiter,
+  sealKey: string,
+): Promise<boolean> {
+  return await charge(limiter, "cred:" + sealKey);
 }

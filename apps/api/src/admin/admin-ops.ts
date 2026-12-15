@@ -19,7 +19,7 @@ import { HttpError } from "@githost/lib/http-error";
 import type { Meter } from "@githost/lib/ratelimit";
 import { authenticate, type CallerRequest } from "../caller/caller-ops.ts";
 import { bearerOf, type Caller } from "../caller/caller.ts";
-import { ANON_PERIOD_S, chargeAddress } from "../caller/shed.ts";
+import { ANON_PERIOD_S, chargeAddress } from "@githost/lib/shed";
 import { serviceClaim } from "../claims/service-claims.ts";
 import type { Bindings } from "../cloudflare.ts";
 
