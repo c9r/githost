@@ -1,12 +1,12 @@
 // What an issue and pull request search narrows a reviews read to beyond the list's own filters:
 // those of main's search qualifiers the Tenant's reviews table answers exactly (author:, assignee:
-// and no:assignee, review-requested:, mentions:, commenter:, involves:, is:merged and is:unmerged,
-// draft:, comments: and updated:), and whether to count the matches. One wire form
+// and no:assignee, review-requested:, mentions:, commenter:, involves:, label: and no:label,
+// is:merged and is:unmerged, draft:, comments: and updated:), and whether to count the matches. One wire form
 // for every hop (web's read, the merged reads' sources, the Tenant's pull): query parameters,
 // written by narrowParams and read back by narrowOf.
 
 import { HttpError } from "@githost/lib/http-error";
-import type * as Reviews from "./reviews.ts";
+import * as Reviews from "./reviews.ts";
 
 /** The parameters narrowParams writes, in the order it writes them. */
 const NARROW_KEYS = [
@@ -17,6 +17,8 @@ const NARROW_KEYS = [
   "mentionedId",
   "commenterId",
   "involvesId",
+  "labels",
+  "noLabel",
   "merged",
   "draft",
   "comments",
@@ -36,6 +38,11 @@ function narrowParams(
     mentionedId: n.mentionedId ?? null,
     commenterId: n.commenterId ?? null,
     involvesId: n.involvesId ?? null,
+    labels:
+      n.labels === undefined || n.labels.length === 0
+        ? null
+        : JSON.stringify(n.labels),
+    noLabel: n.noLabel === true ? "true" : null,
     merged: n.merged === undefined ? null : String(n.merged),
     draft: n.draft === undefined ? null : String(n.draft),
     comments: n.comments === undefined ? null : rangeText(n.comments),
@@ -61,6 +68,8 @@ function narrowOf(params: URLSearchParams): Reviews.Narrow {
   const mentionedId = idOf(params, "mentionedId");
   const commenterId = idOf(params, "commenterId");
   const involvesId = idOf(params, "involvesId");
+  const labels = labelsOf(params);
+  const noLabel = boolOf(params, "noLabel");
   const merged = boolOf(params, "merged");
   const draft = boolOf(params, "draft");
   const comments = rangeOf(params, "comments");
@@ -75,6 +84,8 @@ function narrowOf(params: URLSearchParams): Reviews.Narrow {
     ...(mentionedId === undefined ? {} : { mentionedId }),
     ...(commenterId === undefined ? {} : { commenterId }),
     ...(involvesId === undefined ? {} : { involvesId }),
+    ...(labels === undefined ? {} : { labels }),
+    ...(noLabel === true ? { noLabel } : {}),
     ...(merged === undefined ? {} : { merged }),
     ...(draft === undefined ? {} : { draft }),
     ...(comments === undefined ? {} : { comments }),
@@ -93,6 +104,8 @@ function narrows(n: Reviews.Narrow): boolean {
     n.mentionedId !== undefined ||
     n.commenterId !== undefined ||
     n.involvesId !== undefined ||
+    (n.labels !== undefined && n.labels.length > 0) ||
+    n.noLabel === true ||
     n.merged !== undefined ||
     n.draft !== undefined ||
     n.comments !== undefined ||
@@ -112,6 +125,46 @@ function idOf(params: URLSearchParams, key: string): number | undefined {
   return /^[1-9]\d*$/.test(v) && Number.isSafeInteger(n)
     ? n
     : contract(key + " must be an id");
+}
+
+/**
+ * `labels`: a JSON array of groups, each an array of names (label:a,b is one group of two), at most
+ * MAX_NARROW_LABELS of each, every name between 1 and 256 characters.
+ */
+function labelsOf(params: URLSearchParams): (readonly string[])[] | undefined {
+  const v = params.get("labels");
+  if (v === null) return undefined;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(v);
+  } catch {
+    return contract("labels must be JSON");
+  }
+  const out: (readonly string[])[] = [];
+  if (!Array.isArray(parsed) || parsed.length > Reviews.MAX_NARROW_LABELS)
+    return contract(
+      "labels must be at most " + String(Reviews.MAX_NARROW_LABELS) + " groups",
+    );
+  for (const group of parsed) {
+    if (
+      !Array.isArray(group) ||
+      group.length === 0 ||
+      group.length > Reviews.MAX_NARROW_LABELS
+    )
+      return contract(
+        "each labels group must hold 1 to " +
+          String(Reviews.MAX_NARROW_LABELS) +
+          " names",
+      );
+    const names: string[] = [];
+    for (const name of group) {
+      if (typeof name !== "string" || name.length === 0 || name.length > 256)
+        return contract("a label name must be 1 to 256 characters");
+      names.push(name);
+    }
+    out.push(names);
+  }
+  return out.length === 0 ? undefined : out;
 }
 
 function boolOf(params: URLSearchParams, key: string): boolean | undefined {

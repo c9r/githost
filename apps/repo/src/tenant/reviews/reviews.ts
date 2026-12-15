@@ -61,6 +61,8 @@ interface ReviewEntry {
   readonly assignees: readonly number[];
   /** A pull request's requested reviewers that are accounts (a team's request isn't listed). */
   readonly requested: readonly number[];
+  /** Its labels that aren't deleted, by id (at most the Repo's MAX_LABELS): repo/label names them. */
+  readonly labelIds: readonly number[];
   readonly updatedAt: number;
   /** Comments on the conversation. */
   readonly comments: number;
@@ -74,13 +76,36 @@ interface ReviewEntry {
  */
 interface ReviewListed extends Omit<
   ReviewEntry,
-  "pull" | "assignees" | "requested"
+  "pull" | "assignees" | "requested" | "labelIds"
 > {
   readonly pull: ReviewListedPull | null;
+  /** Its labels, as they're named now, by name. */
+  readonly labels: readonly ReviewListedLabel[];
   readonly role: Reach.Role | null;
   /** A pull request's wait: since when it has waited on whom it waits on; null for an issue. */
   readonly waitingSince: number | null;
 }
+
+/** A repository's label as the Tenant keeps it (repo/label): deleted ones stay, hidden. */
+interface ReviewLabel {
+  readonly labelId: number;
+  readonly name: string;
+  /** Six hex digits, without the #. */
+  readonly color: string;
+  readonly deleted: boolean;
+}
+
+/** A label as a list shows it on an entry. */
+interface ReviewListedLabel {
+  readonly name: string;
+  readonly color: string;
+}
+
+/** The most labels one entry carries: the Repo's MAX_LABELS. */
+const MAX_LABELS = 100;
+
+/** The most label: qualifiers one search narrows by, and the most names in one (label:a,b). */
+const MAX_NARROW_LABELS = 10;
 
 /** An inclusive range of whole numbers; null leaves a side open. */
 interface ReviewRange {
@@ -107,6 +132,13 @@ interface ReviewNarrow {
   readonly commenterId?: number | undefined;
   /** involves: its author, or anyone it assigned, asked to review, mentioned or heard from. */
   readonly involvesId?: number | undefined;
+  /**
+   * label: each group's labels, by name (case-insensitive), of which the entry carries at least
+   * one; it carries one of every group's. At most MAX_NARROW_LABELS groups of as many names.
+   */
+  readonly labels?: readonly (readonly string[])[] | undefined;
+  /** no:label: it carries none. */
+  readonly noLabel?: boolean | undefined;
   /** is:merged (true) or is:unmerged (false): pull requests, merged or closed without it. */
   readonly merged?: boolean | undefined;
   /** draft: or is:draft: pull requests that are (or aren't) drafts. */
@@ -177,5 +209,7 @@ export type {
   ReviewRange as Range,
   ReviewTotal as Total,
   ReviewPeopleAdded as PeopleAdded,
+  ReviewLabel as Label,
+  ReviewListedLabel as ListedLabel,
 };
-export { MAX_COUNT, MAX_VERDICTS };
+export { MAX_COUNT, MAX_LABELS, MAX_NARROW_LABELS, MAX_VERDICTS };
