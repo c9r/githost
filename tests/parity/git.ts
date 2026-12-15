@@ -749,7 +749,7 @@ const GIT: readonly Row[] = [
     main: "apps/gateway/src/git.ts:231",
     check:
       "Streamed clone or fetch only with ≤8 packs, no duplicates, under 2^32 objects, and ≤4 MiB redundant.",
-    system: "apps/repo/src/packs/plan.ts:41",
+    system: "apps/repo/src/packs/plan.ts:49",
     anchor: "packs.length > MAX_STREAM_PACKS ||",
     status: "same",
     how: "[G-git-63] ",
@@ -2436,7 +2436,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/ci/store.ts:1111",
     check:
       "Fork PR run held for approval unless its author writes here, author capped by its agent chain.",
-    system: "apps/repo/src/ci/ci-http.ts:227",
+    system: "apps/repo/src/ci/ci-http.ts:236",
     anchor:
       'await canFor(access, author.actor, "contents:write", {}, author.chain);',
     status: "same",
