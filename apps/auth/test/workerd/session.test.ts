@@ -254,6 +254,41 @@ function endedSession(context: Account.Context, id: string, at: number): void {
   SessionSql.move(context.sql, ref, "ended", at, { why: "stopped" });
 }
 
+describe("a session's principal", () => {
+  it("makes, rotates and revokes no token, and changes no profile; the agent unbound may", async () => {
+    await world();
+    const bound = await principalSeal("agent", "session", false, "s-bound");
+    const body = {
+      name: "ci",
+      full: false,
+      permissions: { contents: "read" },
+      repositories: [7],
+      refs: null,
+      paths: null,
+      expiresAt: null,
+    };
+    const made = await call(ACCOUNTS.agent, bound, "POST", "/tokens", body);
+    expect(made).toMatchObject({ status: 403 });
+    for (const [method, path, b] of [
+      ["DELETE", "/tokens/t1", null],
+      ["POST", "/tokens/t1/rotate", null],
+      ["PATCH", "/", { name: "renamed" }],
+    ] as const)
+      expect((await call(ACCOUNTS.agent, bound, method, path, b)).status).toBe(
+        403,
+      );
+    // The same agent, not bound to a session, still makes its own.
+    const own = await call(
+      ACCOUNTS.agent,
+      await seal("agent"),
+      "POST",
+      "/tokens",
+      body,
+    );
+    expect(own.status).toBe(201);
+  });
+});
+
 describe("starting", () => {
   it("starts on the owner's pick, records it starting, and queues the start on that runner", async () => {
     await world();

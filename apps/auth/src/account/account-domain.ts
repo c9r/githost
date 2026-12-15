@@ -389,6 +389,7 @@ class AccountDomain extends DurableObject<Env> {
     request: Request,
   ): Promise<Response> {
     AccountOps.requireSelf(access);
+    AccountOps.requireNotSession(access);
     const change = AccountOps.parseProfileChange(
       await AccountOps.readJson(request),
     );
