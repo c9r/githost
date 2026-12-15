@@ -40,7 +40,11 @@ import { isSignInFlow, signInFlow } from "./signin/flow";
 import { ghError, v3 } from "./api/v3";
 import { isNamed, statusOf } from "./crossed";
 import { graphqlHttp } from "./api/graphql";
-import { authorize, chargeDeferred } from "./auth/authorize";
+import {
+  authorize,
+  chargeAnonymousGit,
+  chargeDeferred,
+} from "./auth/authorize";
 import { browserDownload } from "./releases/routes";
 import { MAX_REQUEST_BODY } from "./limits";
 import { budgeted, newBudget, runWith } from "./budget";
@@ -253,6 +257,8 @@ async function git(
       : write
         ? { push: true }
         : undefined;
+  // Signed out: charged before the repository's object is asked anything (chargeAnonymousGit).
+  const charged = await chargeAnonymousGit(env, req, rest === "info/refs");
   const auth = await authorize(env, req, repo, {
     action: write ? "contents:write" : "contents:read",
     ...(also !== undefined ? { also } : {}),
@@ -285,7 +291,7 @@ async function git(
   }
 
   // Served: a caller with no credential is charged to its IP now (index.ts limited(), H4 2).
-  await chargeDeferred(env, rest === "info/refs").catch((e) => {
+  await chargeDeferred(env, rest === "info/refs", charged).catch((e) => {
     refuse(new Response());
     throw e;
   });

@@ -157,17 +157,27 @@ describe("H4: rate limits everywhere", () => {
     WINDOW_TEST_MS,
   );
 
-  it("git's credential probe isn't charged: every authenticated git command starts with it", async () => {
-    const ip = { "cf-connecting-ip": "203.0.113.43" };
-    for (let i = 0; i < 70; i++) {
-      const r = await SELF.fetch(
-        "http://h/h4-repo.git/info/refs?service=git-upload-pack",
-        { headers: ip },
-      );
-      expect(r.status).toBe(401);
-      await r.body?.cancel();
-    }
-  });
+  it(
+    "signed-out git is charged before the repository is asked, the credential probe too: past the bucket, 429 rather than a challenge",
+    async () => {
+      const ip = { "cf-connecting-ip": "203.0.113.43" };
+      await freshGitWindow();
+      const statuses: number[] = [];
+      for (let i = 0; i < GIT_STARTS + 1; i++) {
+        const r = await SELF.fetch(
+          "http://h/h4-repo.git/info/refs?service=git-upload-pack",
+          { headers: ip },
+        );
+        statuses.push(r.status);
+        await r.body?.cancel();
+      }
+      // A private repository's probe is challenged while the bucket lasts, then refused outright:
+      // a burst from one address never reaches the repository's object (chargeAnonymousGit).
+      expect(statuses.slice(0, GIT_STARTS).every((s) => s === 401)).toBe(true);
+      expect(statuses.at(-1)).toBe(429);
+    },
+    WINDOW_TEST_MS,
+  );
 
   it(
     "credentials that don't verify count against the IP (4a), malformed or well-formed",

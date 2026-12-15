@@ -265,20 +265,51 @@ async function settle(env: Env, p: Pending, v: Verified | null): Promise<void> {
 }
 
 /**
+ * A git request with no credential, before anything else is asked: charge its IP to anonymous
+ * git's own limit (one call) and refuse (GitLimited) past it, so a refused request never reaches
+ * the repository's Durable Object. Under a burst from one address the refusals cost the object
+ * nothing (they had cost it an authorize and a cancelled advertisement each). As the system's git
+ * Worker does (apps/git serve.ts identify): git probes anonymously before it sends credentials, so
+ * an authenticated client behind an address that has spent the bucket waits too; at 100
+ * conversations in 10 s that's a runaway, not a CI box. Returns whether it charged.
+ */
+export async function chargeAnonymousGit(
+  env: Env,
+  req: Request,
+  start: boolean,
+): Promise<boolean> {
+  if (req.headers.get("authorization") !== null) return false;
+  const ip = req.headers.get("cf-connecting-ip");
+  if (ip === null || ip === "") return false;
+  const key = `git:${clientKey(ip)}`;
+  const within = start
+    ? await withinGitStartLimit(env, key)
+    : await withinGitLimit(env, key);
+  if (!within) throw new GitLimited(start);
+  return true;
+}
+
+/**
  * A git request with no credential that is about to be served: charge its IP to anonymous git's
- * own limit now (one call), and refuse (GitLimited) past it. `start` is a GET info/refs, the
+ * own limit now (one call), and refuse (GitLimited) past it; or, when chargeAnonymousGit charged
+ * it already (`charged`), only settle the meter. `start` is a GET info/refs, the
  * request that begins a conversation, charged to GitStartLimiter, where a refusal's words reach
  * the person (git prints a refused GET's body and not a refused POST's); the POSTs that follow are
  * charged to GitLimiter. Not the API's limit: a clone or a CI box's fetches never spend what the
  * address's API calls have, nor the reverse. Nothing to do for any other request.
  */
-export async function chargeDeferred(env: Env, start: boolean): Promise<void> {
+export async function chargeDeferred(
+  env: Env,
+  start: boolean,
+  charged = false,
+): Promise<void> {
   const m = currentMeter();
   if (m?.anonIp === undefined) return;
   const ip = m.anonIp;
   m.anonIp = undefined;
   // Not the API's meter: no X-RateLimit-* headers on anonymous git.
   m.rate = undefined;
+  if (charged) return;
   const key = `git:${clientKey(ip)}`;
   const within = start
     ? await withinGitStartLimit(env, key)
