@@ -1962,8 +1962,29 @@ describe("record: the summary a page reads", () => {
         },
       ],
     };
+    const calls: RecordParams[] = [];
     const out = await withCollab(async (plain) => {
-      const access = withEngine(plain, scripted([answer], []));
+      const engined = withEngine(plain, scripted([answer], calls));
+      const { entity } = engined.context;
+      // The owner's login, as the directory names it: the status documents' links are built on it.
+      const access: Repo.ContextAccess = {
+        ...engined,
+        context: {
+          ...engined.context,
+          ports: {
+            ...engined.context.ports,
+            directory: {
+              ...engined.context.ports.directory,
+              logins: async (ids) =>
+                new Map(
+                  ids
+                    .filter((id) => id === entity.ownerId)
+                    .map((id) => [id, "my org"]),
+                ),
+            },
+          },
+        },
+      };
       push(access, ZERO, A, T0);
       await RecordOps.compute(access, T0 + 1_500);
       // Index rows as a pass leaves them: decisions under a and a/b, and issues assigned to mona.
@@ -2062,6 +2083,17 @@ describe("record: the summary a page reads", () => {
           accountId: 2,
           login: "mona",
         }),
+        name: entity.name,
+        all: RecordOps.projects(access, "", null),
+        afterRoot: RecordOps.projects(access, "", ""),
+        underA: RecordOps.projects(access, "a", null),
+        unknown: (() => {
+          try {
+            return RecordOps.projects(access, "nowhere", null);
+          } catch (e) {
+            return e;
+          }
+        })(),
         anonymous: RecordOps.summary(access, "a/b", {
           owner: false,
           accountId: null,
@@ -2148,5 +2180,23 @@ describe("record: the summary a page reads", () => {
     expect(paths(out.root.issues?.forYou)).toEqual(["a/b/issues/kern.md"]);
     expect(out.anonymous.issues).toEqual({ forYou: [], forYouMore: false });
     expect(out.anonymous.decisions?.forYou).toEqual([]);
+    // Projects: every one, the root first; after a cursor; under one, itself first.
+    expect(out.all.projects.map((p) => [p.path, p.below])).toEqual([
+      ["", 2],
+      ["a", 1],
+      ["a/b", 0],
+    ]);
+    expect(out.all.next).toBeNull();
+    expect(out.all.pending).toBe(false);
+    expect(out.afterRoot.projects.map((p) => p.path)).toEqual(["a", "a/b"]);
+    expect(out.underA.projects.map((p) => p.path)).toEqual(["a", "a/b"]);
+    expect(out.unknown).toMatchObject({ status: 404 });
+    // The engine renders status documents' links as a README's, from the site's root.
+    const page = "/my%20org/" + encodeURIComponent(out.name);
+    expect(calls[0]?.links).toEqual({
+      blob: page + "/blob?ref={ref}&path={path}",
+      tree: page + "/tree?ref={ref}&path={path}",
+      raw: page + "/raw?ref={ref}&path={path}",
+    });
   });
 });
