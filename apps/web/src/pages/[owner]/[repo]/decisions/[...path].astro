@@ -176,7 +176,7 @@ const crumbs = [
 ];
 // The trail ends at the project: the page's own title is the h1 right under it.
 ---
-<Layout title={`${d.title} · Decision · ${repo.name}`} repo={{ name, tab: "projects", detail: repo }}>
+<Layout title={`${d.title} · Decision · ${repo.name}`} repo={{ name, tab: "projects", detail: repo, openPulls: found.openPulls }}>
   <article class="decision stack-lg" aria-labelledby="decision-h">
     <header class="stack">
       <Breadcrumbs items={crumbs} />
