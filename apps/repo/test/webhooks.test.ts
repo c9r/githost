@@ -1295,7 +1295,11 @@ describe("delivery bodies are GitHub's", () => {
     expect(at(body, "pull_request.merged_by.login")).toBe("ada");
     expect(at(body, "pull_request.head.label")).toBe("wren:fix");
     expect(at(body, "pull_request.head.repo.full_name")).toBe("wren/hooked");
+    expect(at(body, "pull_request.head.repo.fork")).toBe(true);
+    // The base's side has this repository whole, as `repository` does, and names its owner.
     expect(at(body, "pull_request.base.ref")).toBe("main");
+    expect(at(body, "pull_request.base.label")).toMatch(/^[^:]+:main$/);
+    expect(at(body, "pull_request.base.repo")).toEqual(at(body, "repository"));
     expect(ds[0]?.asked).toEqual(["names 11,33,44 fork 900"]);
   });
 

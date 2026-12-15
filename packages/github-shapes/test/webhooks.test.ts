@@ -319,6 +319,30 @@ void describe("delivery bodies", () => {
     assert.equal("permissions" in r, false);
   });
 
+  void it("writes a push's repository as GitHub does: times in seconds, the owner's name and email", () => {
+    const body = deliveryBody(
+      s,
+      event,
+      { event: "push", action: null },
+      repo,
+      {},
+    );
+    const whole = repositoryObject(s, repo);
+    assert.deepEqual(body["repository"], {
+      ...whole,
+      owner: {
+        ...whole.owner,
+        name: "rita",
+        email: "11+rita@noreply.githost.test",
+      },
+      created_at: Math.floor(repo.createdAt / 1000),
+      pushed_at:
+        repo.pushedAt === null ? null : Math.floor(repo.pushedAt / 1000),
+      stargazers: 0,
+      master_branch: "main",
+    });
+  });
+
   void it("falls back to the event's own payload, and leaves out the sender of work done for no one", () => {
     const body = deliveryBody(
       s,
@@ -361,6 +385,7 @@ void describe("delivery bodies", () => {
     const p = pingBody(s, webhook, repo);
     assert.equal(p.zen, "Keep it logically awesome.");
     assert.equal(p.hook_id, 1);
+    assert.deepEqual(p.hook, hookShape(s, webhook));
     assert.equal(p.hook.config.secret, "********");
     assert.deepEqual(p.repository, repositoryObject(s, repo));
   });

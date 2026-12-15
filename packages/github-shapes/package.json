@@ -26,6 +26,9 @@
     "typecheck": "tsc --noEmit",
     "test": "node --test test/"
   },
+  "dependencies": {
+    "@githost/lib": "workspace:*"
+  },
   "devDependencies": {
     "@types/node": "catalog:",
     "typescript": "catalog:"

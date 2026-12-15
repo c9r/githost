@@ -10,6 +10,7 @@ import { repoUnscopedShape, type RepoFacts } from "./repos.ts";
 import { iso } from "./time.ts";
 import { simpleUser } from "./users.ts";
 import type { Shaping } from "./people.ts";
+import { gitIdentity } from "@githost/lib/git-identity";
 
 /** The parts of Repo's Webhooks.Val the hook shapes read. */
 export interface HookFacts {
@@ -369,6 +370,26 @@ export function repositoryObject(s: Shaping, r: HookRepoFacts) {
   });
 }
 
+const seconds = (ms: number | null): number | null =>
+  ms === null ? null : Math.floor(ms / 1000);
+
+/**
+ * A push's `repository`, which GitHub writes as it did before its API: times in seconds since the
+ * epoch, the owner with a name and an email, and the default branch as `master_branch` too.
+ */
+function pushedRepository(s: Shaping, r: HookRepoFacts) {
+  const whole = repositoryObject(s, r);
+  const owner = s.people(r.ownerId);
+  return {
+    ...whole,
+    owner: { ...whole.owner, ...gitIdentity(owner.login, owner.id, s.origin) },
+    created_at: seconds(r.createdAt),
+    pushed_at: seconds(r.pushedAt),
+    stargazers: whole.stargazers_count,
+    master_branch: whole.default_branch,
+  };
+}
+
 /**
  * A delivery's body: the event's own payload (`shaped`, from the helpers here and in push.ts,
  * ci.ts and releases.ts), with `repository`, `organization` (an organization's repository) and
@@ -387,7 +408,10 @@ export function deliveryBody(
   return {
     ...(action !== null ? { action } : {}),
     ...(shaped ?? ev.payload),
-    repository: repositoryObject(s, repo),
+    repository:
+      w.event === "push"
+        ? pushedRepository(s, repo)
+        : repositoryObject(s, repo),
     ...(owner.type === "Organization"
       ? { organization: orgListShape(s.origin, owner) }
       : {}),
@@ -402,14 +426,7 @@ export function pingBody(s: Shaping, h: HookFacts, repo: HookRepoFacts) {
   return {
     zen: "Keep it logically awesome.",
     hook_id: h.webhookId,
-    hook: {
-      type: "Repository",
-      id: h.webhookId,
-      name: h.name,
-      active: h.active,
-      events: h.events,
-      config: configShape(h.config),
-    },
+    hook: hookShape(s, h),
     repository: repositoryObject(s, repo),
   };
 }

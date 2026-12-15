@@ -42,7 +42,7 @@ import {
   type CommitFacts,
 } from "@githost/github-shapes/push";
 import { releasePayload } from "@githost/github-shapes/releases";
-import { repoMinimalShape } from "@githost/github-shapes/repos";
+import { repoMinimalShape, repoNamedShape } from "@githost/github-shapes/repos";
 import {
   changesOf,
   deliveryBody,
@@ -50,6 +50,7 @@ import {
   issuesPayload,
   pullRequestPayload,
   pullRequestReviewPayload,
+  repositoryObject,
   reviewCommentPayload,
   type EventFacts,
   type WebhookEvent,
@@ -268,7 +269,25 @@ async function pushed(
 
 // ---- each event's own part ----
 
-/** A pull as GET /pulls/:n has it. A fork it came from that can't be named any more shows as gone. */
+/** A pull's head fork: what its names settle. Its own facts are its Repo's, and not read here. */
+function forkSide(s: PullShaping, f: ForkNaming) {
+  const owner = s.people(f.ownerId);
+  return {
+    ...repoNamedShape(
+      { repoId: f.id, name: f.name },
+      {
+        origin: s.origin,
+        owner,
+        cloneUrl: s.origin + "/" + f.owner + "/" + f.name + ".git",
+      },
+    ),
+    // A fork keeps the visibility of what it's a fork of.
+    private: s.private ?? true,
+    fork: true,
+  };
+}
+
+/** A pull as GET /pulls/:n has it, with both its sides' repositories. A fork it came from that can't be named any more shows as gone. */
 function pullOf(
   access: Repo.ContextAccess,
   number: number,
@@ -281,7 +300,14 @@ function pullOf(
   const pull = pullAsOf(MergeQueueOps.pullVal(access, stored), action, ev);
   return (s) =>
     pullShape(
-      s,
+      {
+        ...s,
+        whole: {
+          ownerId: context.entity.ownerId,
+          repository: repositoryObject(s, context.entity),
+          fork: (f) => forkSide(s, f),
+        },
+      },
       pull.head.goneAt === null &&
         pull.head.repoId !== s.repo.id &&
         s.forks(pull.head.repoId) === undefined
@@ -519,7 +545,7 @@ function reviewThread(access: Repo.ContextAccess, ev: Events.Val): Shaped {
   });
 }
 
-/** A deleted release, whose rows are gone: as its event kept it (releases-ops.ts releaseEvent). */
+/** A release deleted since its event, whose rows are gone: as the event kept it (releases-ops.ts releaseEvent). */
 function deletedRelease(
   repoId: number,
   ev: Events.Val,
@@ -560,13 +586,11 @@ function release(
 ): Shaped {
   const { sql, entity } = access.context;
   const r =
-    action === "deleted"
-      ? deletedRelease(entity.repoId, ev)
-      : ReleasesSql.select(
-          sql,
-          { kind: "id", releaseId: Number(ev.subject.id) },
-          false,
-        );
+    ReleasesSql.select(
+      sql,
+      { kind: "id", releaseId: Number(ev.subject.id) },
+      false,
+    ) ?? deletedRelease(entity.repoId, ev);
   return (s) => (r === undefined ? null : releasePayload(s, action, r));
 }
 

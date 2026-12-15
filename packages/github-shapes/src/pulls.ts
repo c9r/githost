@@ -71,6 +71,10 @@ export interface PullFacts {
     | "first-time"
     | "none";
   readonly commits: number;
+  /** The diff's size, 0 until it's computed (absent: not read). */
+  readonly additions?: number | undefined;
+  readonly deletions?: number | undefined;
+  readonly changedFiles?: number | undefined;
   readonly reviewComments: number;
   readonly queue: {
     readonly position: number;
@@ -98,6 +102,17 @@ export interface ForkNaming extends RepoNaming {
 
 /** What a pull's shape needs besides the Shaping every shape takes. */
 export interface PullShaping extends Shaping {
+  /**
+   * What a webhook's pull carries of the repositories its sides are in: this one's whole object, and
+   * its owner, whom the sides' labels name (`owner:branch`). Absent in REST, whose sides are short.
+   */
+  readonly whole?:
+    | {
+        readonly ownerId: number;
+        readonly repository: Readonly<Record<string, unknown>>;
+        readonly fork: (f: ForkNaming) => Readonly<Record<string, unknown>>;
+      }
+    | undefined;
   /** This repository's visibility (absent: private, as the gateway showed it). */
   readonly private?: boolean | undefined;
   /**
@@ -196,17 +211,53 @@ function branchRepo(
   };
 }
 
+/** A side in this repository, as a webhook's pull has it. */
+const wholeSide = (
+  s: PullShaping,
+  whole: NonNullable<PullShaping["whole"]>,
+  ref: string,
+  sha: string,
+) => ({
+  label: `${s.repo.owner}:${ref}`,
+  ref,
+  sha,
+  user: person(s, whole.ownerId),
+  repo: whole.repository,
+});
+
+/** The base side, always this repository's. */
+const baseShape = (s: PullShaping, p: PullFacts) => {
+  const ref = short(p.base.ref);
+  return s.whole === undefined
+    ? {
+        label: ref,
+        ref,
+        sha: p.base.oid,
+        user: null,
+        repo: branchRepo(s.origin, s.repo, s.private ?? true, false),
+      }
+    : wholeSide(s, s.whole, ref, p.base.oid);
+};
+
+/** A resource's links, as GitHub's `_links` writes them. */
+const links = <K extends string>(to: Readonly<Record<K, string>>) =>
+  Object.fromEntries(
+    Object.entries<string>(to).map(([k, href]) => [k, { href }]),
+  );
+
 /** The head side: this repository's branch, or a fork's (repo null once the fork is gone). */
 function headShape(s: PullShaping, p: PullFacts) {
   const ref = short(p.head.ref);
   if (p.head.repoId === s.repo.id)
-    return {
-      label: ref,
-      ref,
-      sha: p.head.oid,
-      user: actor(s, p.issue.author),
-      repo: branchRepo(s.origin, s.repo, s.private ?? true, false),
-    };
+    return s.whole === undefined
+      ? {
+          label: ref,
+          ref,
+          sha: p.head.oid,
+          user: actor(s, p.issue.author),
+          repo: branchRepo(s.origin, s.repo, s.private ?? true, false),
+        }
+      : wholeSide(s, s.whole, ref, p.head.oid);
   const fork = s.forks(p.head.repoId);
   if (fork === undefined) {
     if (p.head.goneAt === null)
@@ -221,9 +272,11 @@ function headShape(s: PullShaping, p: PullFacts) {
     sha: p.head.oid,
     user: person(s, fork.ownerId),
     repo:
-      p.head.goneAt === null
-        ? branchRepo(s.origin, fork, fork.private ?? true, true)
-        : null,
+      p.head.goneAt !== null
+        ? null
+        : s.whole === undefined
+          ? branchRepo(s.origin, fork, fork.private ?? true, true)
+          : s.whole.fork(fork),
   };
 }
 
@@ -256,6 +309,7 @@ export function pullShape(s: PullShaping, p: PullFacts) {
   const url = `${api}/pulls/${p.number}`;
   const assignees = i.assignees.map((id) => person(s, id));
   const merged = p.merged !== null;
+  const sized = p.mergeable !== "unknown" || (p.changedFiles ?? 0) > 0;
   return {
     url,
     id: p.number,
@@ -268,6 +322,7 @@ export function pullShape(s: PullShaping, p: PullFacts) {
     review_comments_url: `${url}/comments`,
     review_comment_url: `${api}/pulls/comments{/number}`,
     comments_url: `${api}/issues/${p.number}/comments`,
+    statuses_url: `${api}/statuses/${p.head.oid}`,
     number: p.number,
     state: i.state,
     locked: i.locked,
@@ -292,13 +347,17 @@ export function pullShape(s: PullShaping, p: PullFacts) {
         : [teamShape(s.origin, s.teams.org, t)];
     }),
     head: headShape(s, p),
-    base: {
-      label: short(p.base.ref),
-      ref: short(p.base.ref),
-      sha: p.base.oid,
-      user: null,
-      repo: branchRepo(s.origin, s.repo, s.private ?? true, false),
-    },
+    base: baseShape(s, p),
+    _links: links({
+      self: url,
+      html: `${page}/pull/${p.number}`,
+      issue: `${api}/issues/${p.number}`,
+      comments: `${api}/issues/${p.number}/comments`,
+      review_comments: `${url}/comments`,
+      review_comment: `${api}/pulls/comments{/number}`,
+      commits: `${url}/commits`,
+      statuses: `${api}/statuses/${p.head.oid}`,
+    }),
     author_association: ASSOCIATION[p.authorRelation],
     draft: p.draft,
     merged,
@@ -320,9 +379,10 @@ export function pullShape(s: PullShaping, p: PullFacts) {
     review_comments: p.reviewComments,
     maintainer_can_modify: false,
     commits: p.commits,
-    additions: null,
-    deletions: null,
-    changed_files: null,
+    // Null until the diff has been computed.
+    additions: sized ? (p.additions ?? null) : null,
+    deletions: sized ? (p.deletions ?? null) : null,
+    changed_files: sized ? (p.changedFiles ?? null) : null,
     // Ours: the reviews' outcome so far, the ref git fetches the head from, how it merged, and
     // whose move it is.
     review_state: reviewStateOf(p),
@@ -378,14 +438,16 @@ export function pullShape(s: PullShaping, p: PullFacts) {
 
 export function reviewShape(s: Shaping, v: ReviewFacts) {
   const api = repoApiUrl(s.origin, s.repo);
+  const html = `${repoPageUrl(s.origin, s.repo)}/pull/${v.pull}#pullrequestreview-${v.reviewId}`;
   return {
     id: v.reviewId,
     node_id: nodeId("PullRequestReview", s.repo, v.reviewId),
     user: actor(s, v.author),
     body: v.body,
     state: v.state,
-    html_url: `${repoPageUrl(s.origin, s.repo)}/pull/${v.pull}#pullrequestreview-${v.reviewId}`,
+    html_url: html,
     pull_request_url: `${api}/pulls/${v.pull}`,
+    _links: links({ html, pull_request: `${api}/pulls/${v.pull}` }),
     author_association: "COLLABORATOR",
     // A pending review hasn't been submitted (GitHub leaves submitted_at out).
     ...(v.state === "PENDING" ? {} : { submitted_at: iso(v.submittedAt) }),
@@ -404,6 +466,7 @@ export function reviewCommentShape(
 ) {
   const api = repoApiUrl(s.origin, s.repo);
   const url = `${api}/pulls/comments/${m.commentId}`;
+  const html = `${repoPageUrl(s.origin, s.repo)}/pull/${m.pull}#discussion_r${m.commentId}`;
   return {
     url,
     id: m.commentId,
@@ -417,8 +480,13 @@ export function reviewCommentShape(
     body: m.body,
     created_at: iso(m.createdAt),
     updated_at: iso(m.updatedAt ?? m.createdAt),
-    html_url: `${repoPageUrl(s.origin, s.repo)}/pull/${m.pull}#discussion_r${m.commentId}`,
+    html_url: html,
     pull_request_url: `${api}/pulls/${m.pull}`,
+    _links: links({
+      self: url,
+      html,
+      pull_request: `${api}/pulls/${m.pull}`,
+    }),
     author_association: "COLLABORATOR",
     ...(m.inReplyTo === null ? {} : { in_reply_to_id: m.inReplyTo }),
     start_line: m.startLine,

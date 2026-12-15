@@ -1,11 +1,11 @@
 // GitHub's `push`, `create` and `delete` webhook payloads and the commits webhook payloads carry,
 // from what the engine read of the push (apps/repo's webhooks-body.ts). webhooks.ts adds
 // `repository` and `sender`.
+import { gitIdentity } from "@githost/lib/git-identity";
 import { nodeId } from "./ids.ts";
 import {
   commitPerson,
   emailLogin,
-  gitIdentity,
   repoApiUrl,
   repoPageUrl,
   type Shaping,
@@ -159,6 +159,14 @@ export function statusCommitShape(s: Shaping, c: CommitFacts) {
       tree: { sha: c.tree, url: api + "/git/trees/" + c.tree },
       url: api + "/git/commits/" + c.oid,
       comment_count: 0,
+      // As the REST commit's: githost checks no signatures.
+      verification: {
+        verified: false,
+        reason: "unsigned",
+        signature: null,
+        payload: null,
+        verified_at: null,
+      },
     },
     url: api + "/commits/" + c.oid,
     html_url: page + c.oid,
