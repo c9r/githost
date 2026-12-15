@@ -511,27 +511,100 @@ const NEXT_PROJECTS = 20;
 /** Cards per column whose assignees are looked up before a pass: the top and those that may rise. */
 const NEXT_NAMES = 3;
 
-/** The projects a diff's issue files are on boards of (their own), ≤ NEXT_PROJECTS. */
-function boardsOf(sql: SqlStorage, files: readonly CodeRecordFile[]): string[] {
+/** The keys of a project's schema a pass reads: state, its closed value, parent, rank and due. */
+interface PassKeys {
+  readonly key: string;
+  readonly closed: string | null;
+  readonly parent: string;
+  readonly rank: string;
+  readonly due: string;
+}
+
+/** A pass's schema reader: the issues folder read once, each project's schema once. */
+function schemasOf(sql: SqlStorage): (project: string) => PassKeys {
+  const folder = issuesFolderOf(sql);
+  const kept = new Map<string, PassKeys>();
+  return (project) => {
+    let s = kept.get(project);
+    if (s === undefined) {
+      const e =
+        folder === null
+          ? null
+          : RecordSchema.effectiveSchema(sql, project, folder);
+      s =
+        e === null
+          ? {
+              key: "state",
+              closed: null,
+              parent: "parent",
+              rank: "rank",
+              due: "due",
+            }
+          : {
+              key: e.state.key,
+              closed: e.state.closed,
+              parent: e.parent,
+              rank: e.rank,
+              due: e.due,
+            };
+      kept.set(project, s);
+    }
+    return s;
+  };
+}
+
+/**
+ * What a file was before this change: githost's own commit put its row in at once (noted), so the
+ * row it replaced is what the change is compared with.
+ */
+function priorOf(sql: SqlStorage, path: string): RecordSql.FileRow | undefined {
+  const noted = RecordSql.selectNotedWas(sql, path);
+  return noted === undefined
+    ? RecordSql.selectFileRow(sql, "record_files", path)
+    : (noted ?? undefined);
+}
+
+/**
+ * The projects whose column tops a diff can move, ≤ NEXT_PROJECTS: an issue added or deleted, or
+ * one whose state, rank or due value changed (what columnTops filters and orders by). A diff that
+ * only edits bodies, labels or comments reads no board.
+ */
+function boardsOf(
+  sql: SqlStorage,
+  files: readonly CodeRecordFile[],
+  schemaOf: (project: string) => PassKeys,
+): string[] {
   const out = new Set<string>();
+  const same = (a: unknown, b: unknown) =>
+    JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
   for (const f of files) {
     if (out.size >= NEXT_PROJECTS) break;
     if ("deleted" in f) {
       const was = RecordSql.selectFileRow(sql, "record_files", f.path);
       if (was !== undefined && was.kind === "issue") out.add(was.project);
-    } else if (f.kind === "issue") out.add(f.project);
+      continue;
+    }
+    if (f.kind !== "issue" || out.has(f.project)) continue;
+    const was = frontOf(priorOf(sql, f.path)?.front);
+    const k = schemaOf(f.project);
+    if (
+      was === undefined ||
+      !same(was[k.key], f.front[k.key]) ||
+      !same(was[k.rank], f.front[k.rank]) ||
+      !same(was[k.due], f.front[k.due])
+    )
+      out.add(f.project);
   }
   return [...out];
 }
 
-/** Each board's column tops (≤ `n` cards each), keyed `project|value`. */
-function topsOf(
-  sql: SqlStorage,
-  projects: readonly string[],
-  n: number,
-): Map<string, { readonly path: string; readonly front: string }[]> {
+/** Column tops keyed `project|value`, each its first cards in board order. */
+type Tops = Map<string, { readonly path: string; readonly front: string }[]>;
+
+/** Each board's column tops (≤ `n` cards each): one bounded query per board. */
+function topsOf(sql: SqlStorage, projects: readonly string[], n: number): Tops {
   const folder = issuesFolderOf(sql);
-  const out = new Map<string, { path: string; front: string }[]>();
+  const out: Tops = new Map();
   if (folder === null) return out;
   for (const p of projects)
     for (const [value, cards] of RecordBoard.columnTops(sql, p, folder, n))
@@ -539,12 +612,36 @@ function topsOf(
   return out;
 }
 
+/**
+ * `next`, before a diff: the boards it can move and their tops (≤ NEXT_NAMES cards each, for the
+ * names the pass looks up; the first is the top). Read once, before the directory batch.
+ */
+interface NextBefore {
+  readonly boards: readonly string[];
+  readonly tops: Tops;
+}
+
+function nextBefore(
+  sql: SqlStorage,
+  i: CodeRecordIssues | null,
+  schemaOf: (project: string) => PassKeys,
+): NextBefore {
+  if (i === null || i.mode !== "diff") return { boards: [], tops: new Map() };
+  const boards = boardsOf(sql, i.files, schemaOf);
+  return { boards, tops: topsOf(sql, boards, NEXT_NAMES) };
+}
+
 /** Every name a diff's issue and comment files mention or assign, for the directory batch. */
-function namesOf(sql: SqlStorage, i: CodeRecordIssues | null): string[] {
+function namesOf(
+  sql: SqlStorage,
+  i: CodeRecordIssues | null,
+  next: NextBefore,
+  schemaOf: (project: string) => PassKeys,
+): string[] {
   if (i === null || i.mode !== "diff") return [];
   const out = new Set<string>();
   // `next`: the assignees of the cards at or near each touched column's top.
-  for (const cards of topsOf(sql, boardsOf(sql, i.files), NEXT_NAMES).values())
+  for (const cards of next.tops.values())
     for (const c of cards)
       for (const n of assigneesOf(frontOf(c.front))) out.add(n);
   for (const f of i.files) {
@@ -557,15 +654,9 @@ function namesOf(sql: SqlStorage, i: CodeRecordIssues | null): string[] {
     // A closed or reopened issue may tell its parent's first assignee (its confirmer): a state
     // changed reads the parent's row, one indexed read.
     if (f.kind === "issue") {
-      const folder = issuesFolderOf(sql);
-      const k =
-        folder === null
-          ? null
-          : RecordSchema.effectiveSchema(sql, f.project, folder);
-      const was = frontOf(
-        RecordSql.selectFileRow(sql, "record_files", f.path)?.front,
-      );
-      const written = k === null ? undefined : f.front[k.parent];
+      const k = schemaOf(f.project);
+      const was = frontOf(priorOf(sql, f.path)?.front);
+      const written = f.front[k.parent];
       const parent =
         typeof written === "string"
           ? written
@@ -573,10 +664,8 @@ function namesOf(sql: SqlStorage, i: CodeRecordIssues | null): string[] {
             ? written[0]
             : undefined;
       if (
-        k !== null &&
         typeof parent === "string" &&
-        JSON.stringify(was?.[k.state.key]) !==
-          JSON.stringify(f.front[k.state.key])
+        JSON.stringify(was?.[k.key]) !== JSON.stringify(f.front[k.key])
       ) {
         const path = RecordList.resolveParent(f.path, parent);
         if (path !== null)
@@ -620,6 +709,7 @@ function tellsOf(
   sql: SqlStorage,
   files: readonly CodeRecordFile[],
   people: RecordPeople.People,
+  schemaOf: (project: string) => PassKeys,
 ): Map<string, { actor: Repo.AccountId | null; tell: Told[] }> {
   const out = new Map<
     string,
@@ -631,38 +721,12 @@ function tellsOf(
   >();
   const live = (path: string) =>
     RecordSql.selectFileRow(sql, "record_files", path);
-  // What a file was before this change: githost's own commit put its row in at once (noted), so
-  // the row it replaced is what the change is compared with.
-  const prior = (path: string) => {
-    const noted = RecordSql.selectNotedWas(sql, path);
-    return noted === undefined ? live(path) : (noted ?? undefined);
-  };
+  const prior = (path: string) => priorOf(sql, path);
   const accounts = (names: readonly string[]) =>
     names.flatMap((n) => {
       const a = people.account(n);
       return a === null ? [] : [a];
     });
-  // Each project's state key and closed value, read once per diff.
-  const folder = issuesFolderOf(sql);
-  const schemas = new Map<
-    string,
-    { key: string; closed: string | null; parent: string }
-  >();
-  const schemaOf = (project: string) => {
-    let s = schemas.get(project);
-    if (s === undefined) {
-      const e =
-        folder === null
-          ? null
-          : RecordSchema.effectiveSchema(sql, project, folder);
-      s =
-        e === null
-          ? { key: "state", closed: null, parent: "parent" }
-          : { key: e.state.key, closed: e.state.closed, parent: e.parent };
-      schemas.set(project, s);
-    }
-    return s;
-  };
   const firstOf = (v: unknown): string | null =>
     typeof v === "string"
       ? v
@@ -848,6 +912,8 @@ function applyIssues(
   i: CodeRecordIssues | null,
   people: RecordPeople.People,
   now: number,
+  /** `next`'s boards and tops as the pass read them before its directory batch; else read here. */
+  before?: NextBefore,
 ): void {
   const { sql } = context;
   const who = people.who;
@@ -857,16 +923,24 @@ function applyIssues(
     return;
   }
   if (i.mode === "diff") {
+    // Read in the transaction: the pass may have just replaced the config (its issues folder).
+    const schemaOf = schemasOf(sql);
+    const next = before ?? nextBefore(sql, i, schemaOf);
     // Who is told, read before the rows change: what each file names that it didn't.
-    const tells = tellsOf(sql, i.files, people);
-    // `next`: each touched board's column tops, before and after the diff.
-    const boards = boardsOf(sql, i.files);
-    const topBefore = topsOf(sql, boards, 1);
+    const tells = tellsOf(sql, i.files, people, schemaOf);
     for (const f of i.files) {
       if ("deleted" in f) RecordSql.deleteFile(sql, f.path);
       else put(sql, "record_files", f, i.built_from, who, now);
     }
-    nextTells(sql, tells, topBefore, topsOf(sql, boards, 1), i.files, people);
+    // `next`: each board the diff can move, its tops before and after (one query a board).
+    nextTells(
+      sql,
+      tells,
+      next.tops,
+      topsOf(sql, next.boards, 1),
+      i.files,
+      people,
+    );
     // The engine walks newest first; history is kept in the order it happened.
     for (const e of [...(i.history?.entries ?? [])].reverse())
       RecordSql.insertHistory(sql, e.subject, {
@@ -1003,13 +1077,21 @@ async function compute(access: Repo.ContextAccess, now: number): Promise<void> {
     }
     raw = answer.value;
   }
+  // `next`'s tops before the diff, read once: their assignees join the directory batch, and the top
+  // of each is what applyIssues compares with.
+  const schemaOf = schemasOf(sql);
+  const next = nextBefore(
+    sql,
+    raw?.githost === true ? raw.issues : null,
+    schemaOf,
+  );
   const people: RecordPeople.People =
     raw === null
       ? { who: (a) => ({ accountId: null, name: a.name }), account: () => null }
       : await RecordPeople.people(
           context,
           emailsOf(raw),
-          raw.githost === true ? namesOf(sql, raw.issues) : [],
+          raw.githost === true ? namesOf(sql, raw.issues, next, schemaOf) : [],
         );
   const who = people.who;
   context.storage.transactionSync(() => {
@@ -1037,7 +1119,15 @@ async function compute(access: Repo.ContextAccess, now: number): Promise<void> {
       RecordSql.replaceProjects(sql, projects);
     }
     RecordSql.metaSet(sql, "places", JSON.stringify(raw.places));
-    applyIssues(context, ask, raw.issues, people, now);
+    // A pass that replaced the config may have moved the issues folder: its tops are read anew.
+    applyIssues(
+      context,
+      ask,
+      raw.issues,
+      people,
+      now,
+      "config" in raw ? undefined : next,
+    );
     // Every rebuild reads one set of tips to its last page (pinned), so pushes meanwhile neither
     // restart it nor go untold: the pass after it diffs from the pinned tip to the branch's.
     const building = RecordSql.metaGet(sql, "issues_cursor") !== undefined;
