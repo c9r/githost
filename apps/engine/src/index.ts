@@ -3,7 +3,11 @@
 // RunnerEgress, those Containers' only ways out; and the default entry,
 // EngineService, which repo calls for streams and storage. It binds nothing in the platform.
 import { WorkerEntrypoint } from "cloudflare:workers";
-import { importIssuerKeys } from "@githost/lib/claims";
+import {
+  getAuthClaims,
+  importIssuerKeys,
+  requireService,
+} from "@githost/lib/claims";
 import { HttpError } from "@githost/lib/http-error";
 import { toHttpErrorResponse } from "@githost/lib/http-error-response";
 import type { EngineEnv } from "./cloudflare.ts";
@@ -15,8 +19,10 @@ import {
   logPartsRoute,
   logRangeRoute,
 } from "./logs.ts";
+import { planRoute } from "./plan-route.ts";
 import { runnerEgress } from "./runner-egress.ts";
 import { logPutRoute, packsRoute, putRoute } from "./service.ts";
+import workflowWasm from "../build/workflow.wasm";
 
 export { EngineDomain } from "./engine-domain.ts";
 export { RunnerDomain } from "./runner-domain.ts";
@@ -63,12 +69,18 @@ export class RunnerEgress extends WorkerEntrypoint<
   }
 }
 
-/** EngineService: streams and storage for repo (service.ts: concat, tmp, delete, list, put; logs.ts: a CI log's put, range and get, and expired logs' delete. Imports' uploads are repo's, read back through EngineEgress). */
+/** repo's seal on a planning call (routes.ts). */
+const PLAN = { iss: ["repo"], purpose: "ci.plan" } as const;
+
+/** EngineService: planning for repo (plan-route.ts), and streams and storage (service.ts: concat, tmp, delete, list, put; logs.ts: a CI log's put, range and get, and expired logs' delete. Imports' uploads are repo's, read back through EngineEgress). */
 export default class EngineService extends WorkerEntrypoint<EngineEnv> {
   override async fetch(req: Request): Promise<Response> {
     try {
       const [, first, route] = new URL(req.url).pathname.split("/");
-      if ((first !== "packs" && first !== "logs") || route === undefined)
+      if (
+        (first !== "packs" && first !== "logs" && first !== "plan") ||
+        route === undefined
+      )
         throw new HttpError({ status: 404, message: "Not found" });
       if (req.method !== "POST")
         throw new HttpError({ status: 405, message: "POST only" });
@@ -76,6 +88,13 @@ export default class EngineService extends WorkerEntrypoint<EngineEnv> {
         this.env.PRINCIPAL_PUBLIC_KEYS,
         this.env.SERVICE_PUBLIC_KEYS,
       );
+      if (first === "plan") {
+        requireService(
+          await getAuthClaims(req, { keys, self: "engine" }),
+          PLAN,
+        );
+        return await planRoute(route, req, workflowWasm);
+      }
       if (first === "logs") {
         if (route === "put") {
           if (req.body === null)

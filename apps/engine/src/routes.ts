@@ -43,6 +43,24 @@ const FORWARD = 2 * SEND;
 
 const SERVICE_ROUTES: readonly Route[] = [
   {
+    aspect: "plan",
+    method: "POST",
+    path: "/plan/start",
+    accepts: [service(["repo"], "ci.plan")],
+    subrequests: 0,
+    summary:
+      "Which of a commit's workflows an event starts, each with its jobs: {files, event, commit?, only?, changedRead?, changed?} (plan.ts). Pure: no secret's value comes in. {ok} or {error}, which is final.",
+  },
+  {
+    aspect: "plan",
+    method: "POST",
+    path: "/plan/step",
+    accepts: [service(["repo"], "ci.plan")],
+    subrequests: 0,
+    summary:
+      "What a run does next, from its workflow file and its jobs as they stand: {path, source, github, inputs, vars, cancelled, jobs} (plan.ts). {ok} or {error}, which is final.",
+  },
+  {
     aspect: "packs",
     method: "POST",
     path: "/packs/concat",
