@@ -5,6 +5,7 @@
 // /v3/user/push routes, so these can move into rest as they are.
 
 import * as Inbox from "@githost/repo/inbox";
+import { b64url, unb64url } from "@githost/lib/bytes";
 import { ApiError } from "../api-error.ts";
 
 /** Longest device name. */
@@ -101,12 +102,6 @@ export function deviceOut(d: Inbox.Device): PushDevice {
   };
 }
 
-const b64url = (b: Uint8Array): string => {
-  let s = "";
-  for (const x of b) s += String.fromCharCode(x);
-  return btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-};
-
 /**
  * A device's id: its endpoint's SHA-256, first 16 bytes. So the same endpoint is the same device
  * (subscribing again updates it), and the endpoint, a credential, is never the id or answered back.
@@ -118,15 +113,6 @@ export async function deviceIdOf(endpoint: string): Promise<string> {
   );
   return b64url(new Uint8Array(h).subarray(0, 16));
 }
-
-const unb64urlLength = (s: string): number | undefined => {
-  if (!/^[A-Za-z0-9_-]*$/.test(s)) return undefined;
-  try {
-    return atob(s.replace(/-/g, "+").replace(/_/g, "/")).length;
-  } catch {
-    return undefined;
-  }
-};
 
 /**
  * A browser's PushSubscription (`PushSubscription.toJSON()`), checked for shape as the gateway did,
@@ -149,8 +135,8 @@ function subscriptionOf(v: unknown): Inbox.Subscription {
   const auth = "auth" in keys ? keys.auth : undefined;
   if (typeof p256dh !== "string" || typeof auth !== "string") return refuse();
   const strip = (s: string) => s.replace(/=+$/, "");
-  if (unb64urlLength(strip(p256dh)) !== 65) return refuse();
-  if (unb64urlLength(strip(auth)) !== 16) return refuse();
+  if (unb64url(strip(p256dh))?.length !== 65) return refuse();
+  if (unb64url(strip(auth))?.length !== 16) return refuse();
   return { endpoint, keys: { p256dh: strip(p256dh), auth: strip(auth) } };
 }
 
