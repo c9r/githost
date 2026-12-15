@@ -1,28 +1,47 @@
 // The pack aspect's contracts (program projects/platform/notebooks/design/repo-packs.md): what git
 // sends repo to serve the git protocol, and what repo answers. git owns the protocol (pkt-lines, v0
 // and v2 advertisement, negotiation, side-band, report-status); repo sees structured data and pack
-// bytes (settled with plat-d1, 2026-12-14). Types only, until the bodies land; each call's request
+// bytes (settled with plat-d1, 2026-12-14). git calls RepoService only; RepoService resolves the
+// repository in D1 and forwards to its RepoDomain (system-design.md's paths table). Types only, until the bodies land; each call's request
 // and answer are in test/fixtures/packs/, which git's tests replay.
 
-import type {
-  DurableObjectNamespace,
-  Fetcher,
-  ReadableStream,
-} from "@cloudflare/workers-types";
+import type { Fetcher, ReadableStream } from "@cloudflare/workers-types";
 
-/** What git holds to call repo: the RepoDomain namespace, RepoService, and git's own seal. */
+/**
+ * What git holds to call repo: RepoService alone (config/workers.ts: git binds no Domain and no
+ * D1). RepoService resolves the repository's name in D1 and forwards to its RepoDomain.
+ */
 export interface GitAccess {
-  RepoDomain: DurableObjectNamespace;
   RepoService: Fetcher;
-  /** git's service claim for the principal it serves (lib's claims v2, iss git). */
-  token: string;
+  /**
+   * git's service claim (lib's claims v2, iss git), stating whom the call serves: the principal
+   * git authenticated, or anonymous. Never the client's own credential or a raw seal it sent.
+   */
+  claim: string;
 }
 
-// --- RepoDomain POST /git/refs ---
+/** The repository as git has it, from the URL; RepoService resolves it. */
+export interface RepoName {
+  owner: string;
+  name: string;
+}
+
+/**
+ * A refusal, which git turns into its status: `auth` → 401 with WWW-Authenticate (an anonymous
+ * request for a private or missing repository: git clients send credentials only after one);
+ * `not-found` → 404, the same for a missing repository and one the principal can't read;
+ * `forbidden` → 403 (a reader pushing). Any call can answer it, since access can change between
+ * the advertisement and the fetch or push.
+ */
+export interface Refused {
+  refused: "auth" | "not-found" | "forbidden";
+  message: string;
+}
+
+// --- RepoService POST /git/refs ---
 
 export interface RefsRequest {
-  /** The repository's storage key (D1-resolved by git), which names its RepoDomain. */
-  repo: string;
+  repo: RepoName;
   service: "upload-pack" | "receive-pack";
   protocol: 0 | 2;
   /** ls-refs' ref-prefix arguments; absent: all. */
@@ -57,7 +76,7 @@ export interface RefsResult {
  * upload-pack request bytes untouched, which the engine needs when it answers).
  */
 export interface FetchHead {
-  repo: string;
+  repo: RepoName;
   protocol: 0 | 2;
   wants: string[];
   haves: string[];
@@ -81,6 +100,8 @@ export interface FetchHead {
  * progress on band 2, and the pack on band 1 (or the band `engine` names).
  */
 export type FetchLine =
+  /** Only as the first line. */
+  | Refused
   | { error: string }
   | {
       stream: {
@@ -96,7 +117,7 @@ export type FetchLine =
   | { progress: string }
   | { pack: true };
 
-// --- RepoDomain POST /git/receive ---
+// --- RepoService POST /git/receive ---
 
 /** One ref update, as git parsed it from the command list. */
 export interface Command {
@@ -110,7 +131,7 @@ export interface Command {
  * git refuses a head over 1 MB).
  */
 export interface ReceiveHead {
-  repo: string;
+  repo: RepoName;
   commands: Command[];
   options: {
     atomic: boolean;
@@ -126,6 +147,8 @@ export interface ReceiveHead {
  * (`remote:`), and the last line is the report, which git encodes as report-status on band 1.
  */
 export type ReceiveLine =
+  /** Only as the first line. */
+  | Refused
   | { progress: string }
   | {
       report: {
@@ -138,15 +161,15 @@ export type ReceiveLine =
 // --- The typed client (packs-client.ts implements it once lib lands; git calls it) ---
 
 export interface PacksClient {
-  /** RepoDomain POST /git/refs. */
-  refs(access: GitAccess, req: RefsRequest): Promise<RefsResult>;
+  /** RepoService POST /git/refs. */
+  refs(access: GitAccess, req: RefsRequest): Promise<RefsResult | Refused>;
   /** RepoService POST /git/fetch: the head lines and the pack, as they come. */
   fetch(
     access: GitAccess,
     head: FetchHead,
     request: ReadableStream<Uint8Array>,
   ): Promise<ReadableStream<Uint8Array>>;
-  /** RepoDomain POST /git/receive: NDJSON ReceiveLine, as it comes. */
+  /** RepoService POST /git/receive: NDJSON ReceiveLine, as it comes. */
   receive(
     access: GitAccess,
     head: ReceiveHead,

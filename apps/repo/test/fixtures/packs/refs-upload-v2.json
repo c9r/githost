@@ -1,7 +1,10 @@
 {
-  "call": "RepoDomain POST /git/refs",
+  "call": "RepoService POST /git/refs",
   "request": {
-    "repo": "acme/9f2c",
+    "repo": {
+      "owner": "acme",
+      "name": "widgets"
+    },
     "service": "upload-pack",
     "protocol": 2,
     "refPrefixes": [

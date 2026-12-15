@@ -1,0 +1,20 @@
+{
+  "call": "RepoService POST /git/refs",
+  "claim": "git's service claim for a reader",
+  "request": {
+    "repo": {
+      "owner": "acme",
+      "name": "widgets"
+    },
+    "service": "receive-pack",
+    "protocol": 0,
+    "symrefs": true,
+    "peel": true,
+    "unborn": false
+  },
+  "response": {
+    "refused": "forbidden",
+    "message": "you can read this repository but not push to it"
+  },
+  "git": "403"
+}

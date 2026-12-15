@@ -6,6 +6,7 @@
     "kind": "repack",
     "result": {
       "ok": true,
+      "kind": "repack",
       "value": {
         "key": "acme/9f2c/1700000400000-e5.pack",
         "objects": 120,
