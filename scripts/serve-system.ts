@@ -311,7 +311,7 @@ const projects = systemProjects({
 );
 try {
   miniflare = await startWorkers({
-    // gh's local hosts last: the first Worker takes what no route does (tests/gh, --system).
+    // gh's local hosts last: the first Worker takes what no route does (tests/gh, tests/serve).
     workers: [
       ...projects,
       ghLocalWorker({ GATEWAY: "githost-web", API: "githost-api" }),
