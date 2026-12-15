@@ -369,6 +369,44 @@ describe("pulls over HTTP", () => {
       },
     );
     expect(own.status).toBe(422);
+    // A draft comment, edited then removed by its id over HTTP.
+    const drafted = await call(
+      stub,
+      MEMBER,
+      "POST",
+      "/pulls/" + String(number) + "/reviews",
+      { comments: [{ path: "a.ts", line: 1, body: "Hmm." }] },
+    );
+    expect(drafted.status).toBe(201);
+    const pending = await call(
+      stub,
+      MEMBER,
+      "GET",
+      "/pulls/" + String(number) + "/reviews/pending",
+    );
+    const draftId = (pending.body as Pulls.PendingReviewVal).comments[0]
+      ?.commentId;
+    const draftPath =
+      "/pulls/" +
+      String(number) +
+      "/reviews/pending/comments/" +
+      String(draftId);
+    const edited = await call(stub, MEMBER, "PATCH", draftPath, {
+      body: "Hmm, why?",
+    });
+    expect(edited.status).toBe(200);
+    expect((edited.body as Pulls.PendingReviewVal).comments).toMatchObject([
+      { commentId: draftId, body: "Hmm, why?" },
+    ]);
+    const removed = await call(stub, MEMBER, "DELETE", draftPath);
+    expect((removed.body as Pulls.PendingReviewVal).comments).toEqual([]);
+    expect((await call(stub, OWNER, "DELETE", draftPath)).status).toBe(404);
+    await call(
+      stub,
+      MEMBER,
+      "DELETE",
+      "/pulls/" + String(number) + "/reviews/pending",
+    );
     const approved = await call(
       stub,
       MEMBER,

@@ -1456,7 +1456,7 @@ function updatePendingBody(
 function selectPendingComments(
   sql: SqlStorage,
   reviewId: number,
-): Pulls.ReviewCommentCreate[] {
+): Pulls.PendingCommentVal[] {
   return sql
     .exec<PendingCommentRow>(
       "SELECT comment_id AS commentId, review_id AS reviewId, body, path, line, side, start_line AS startLine, " +
@@ -1466,6 +1466,7 @@ function selectPendingComments(
     )
     .toArray()
     .map((r) => ({
+      commentId: r.commentId,
       path: r.path,
       body: r.body,
       line: r.line,
@@ -1486,6 +1487,44 @@ function selectPendingCommentIds(sql: SqlStorage, reviewId: number): number[] {
     )
     .toArray()
     .map((r) => r.commentId);
+}
+
+/** Change a draft comment's body; whether it's in the review. */
+function updatePendingComment(
+  sql: SqlStorage,
+  reviewId: number,
+  commentId: number,
+  body: string,
+  now: number,
+): boolean {
+  return (
+    sql
+      .exec(
+        "UPDATE pending_comments SET body = ?, updated_at = ? WHERE comment_id = ? AND review_id = ? RETURNING comment_id",
+        body,
+        now,
+        commentId,
+        reviewId,
+      )
+      .toArray().length > 0
+  );
+}
+
+/** Remove a draft comment; whether it was in the review. */
+function deletePendingComment(
+  sql: SqlStorage,
+  reviewId: number,
+  commentId: number,
+): boolean {
+  return (
+    sql
+      .exec(
+        "DELETE FROM pending_comments WHERE comment_id = ? AND review_id = ? RETURNING comment_id",
+        commentId,
+        reviewId,
+      )
+      .toArray().length > 0
+  );
 }
 
 function insertPendingComment(
@@ -1703,6 +1742,8 @@ export {
   selectPendingComments,
   selectPendingCommentIds,
   insertPendingComment,
+  updatePendingComment,
+  deletePendingComment,
   deletePendingReview,
   selectSessions,
   insertSession,
