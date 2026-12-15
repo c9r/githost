@@ -17,7 +17,7 @@ import * as Repos from "@githost/rest/repos";
 import * as Users from "@githost/rest/users";
 import { authenticate } from "../caller/caller-ops.ts";
 import { bearerOf } from "../caller/caller.ts";
-import { ANON_PERIOD_S, chargeAddress } from "../caller/shed.ts";
+import { ANON_PERIOD_S, chargeAddress } from "@githost/lib/shed";
 import { serviceClaim } from "../claims/service-claims.ts";
 import type { Bindings } from "../cloudflare.ts";
 import {
