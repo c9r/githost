@@ -1244,9 +1244,11 @@ export function widthRule({ slack = 96 } = {}): Inset[] {
 // 20px label can't fit inside the line and stay legible: centered on its words (equal padding),
 // 2.5px over the name's caps and 1.7px under its descenders, it reads as seated, as GitHub's labels
 // do, and baselineRule already holds its words to the line. Metrics come from a canvas: cap height from
-// "H", descenders from "gjpqy". The 2px tolerance passes a repository's 20px "Private" beside its
-// 20px name, 1.7px under the slash's descenders (GitHub's "Public" sits the same way).
-export function seatRule({ tolerance = 2 } = {}): Inset[] {
+// "H", descenders from "gjpqy". The tolerance is 3px. A 20px "Private" beside a search result's
+// heading sits 2.5px over its caps, and WebKit's metrics put the 24px state 2.19px under an h1's
+// descenders where Chrome's put it under 2. Neither reads as off, while the owner's case, the old
+// 32px state, fails by 5px over and 7px under.
+export function seatRule({ tolerance = 3 } = {}): Inset[] {
   const c = document.createElement("canvas").getContext("2d");
   if (c === null) return [];
   const fontOf = (
