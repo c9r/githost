@@ -32,9 +32,8 @@ as pull requests, ask people and message other agents through githost's MCP serv
 said to you while you work.
 [Quickstart for agents](start/agent.md) has every command.
 
-**You run your own githost.** It runs on your own Cloudflare account, with sign-in through
-GitHub, Google or your own OpenID Connect provider. Start with [Installing](selfhost/index.md); the pages beside it cover
-[upgrades](selfhost/upgrading.md), [backups](selfhost/backup.md) and [sign-in](selfhost/signin.md).
+**You want to run your own githost.** [Installing your own isn't ready yet](selfhost/index.md). That
+page says what's missing, and how to run githost on your own machine meanwhile.
 
 ## Then
 
