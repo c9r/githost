@@ -300,6 +300,8 @@ export interface TreeCommits {
   commit: string;
   entries: Record<string, string>;
   commits: Record<string, Commit>;
+  /** The folder's latest change: the first of `commits` in history order. */
+  latest?: string | null;
   complete: boolean;
   /** When `complete` is false: the entries left out last changed before this (ms). */
   before: number | null;
@@ -310,7 +312,8 @@ export interface Commit {
   author: Signature;
   committer: Signature;
   message: string;
-  pushedBy: { agent: string; at: number } | null;
+  /** The push that brought it in: who, when the host recorded it, and the ref it updated. */
+  pushedBy: { agent: string; at: number; ref?: string | null } | null;
   /** Who pushed it, for whom, and the sessions behind it (docs/api/record.md "Provenance"), where the API joins it. */
   provenance?: CommitProvenance | undefined;
 }

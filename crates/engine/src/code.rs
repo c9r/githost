@@ -318,8 +318,9 @@ const TREE_COMMITS_CACHE: usize = 512;
 /// The Code page's file list: for each entry of the directory at `path` in `commit`, the last
 /// commit that changed it, in one walk.
 ///
-/// `{commit, path?, names?, maxScan?}` → `{entries: {name: oid}, commits: {oid: commit}, complete,
-/// scanned, before}`. `names` limits the rows (a page of a long listing); without it, the first
+/// `{commit, path?, names?, maxScan?}` → `{entries: {name: oid}, commits: {oid: commit}, latest,
+/// complete, scanned, before}`: `latest` is the first of them in history order (the folder's
+/// latest change), null when none. `names` limits the rows (a page of a long listing); without it, the first
 /// TREE_COMMITS_NAMES entries. Each name follows git's default history simplification for its own
 /// path (`git log -1 -- <dir>/<name>`): at a commit where its entry matches a parent's, only that
 /// parent is followed, and a commit is its answer when the entry differs from every parent's. A
@@ -384,6 +385,9 @@ fn tree_commits(g: &gix::Repository, o: &Value) -> Res<Out> {
     carried.insert(commit, names.clone());
     let mut found: HashMap<Vec<u8>, ObjectId> = HashMap::new();
     let mut commits = serde_json::Map::new();
+    // The first commit the walk reaches that changed an entry: the folder's latest, in history
+    // order (the map above is keyed by id, which loses the order).
+    let mut latest: Option<ObjectId> = None;
     let mut scanned = 0usize;
     while scanned < max_scan {
         let Some((_, _, id)) = queue.pop() else { break };
@@ -430,6 +434,7 @@ fn tree_commits(g: &gix::Repository, o: &Value) -> Res<Out> {
             }
         }
         if !changed.is_empty() {
+            latest.get_or_insert(id);
             commits.insert(id.to_string(), api::commit_json(&c)?);
             for n in changed {
                 found.insert(n, id);
@@ -457,7 +462,8 @@ fn tree_commits(g: &gix::Repository, o: &Value) -> Res<Out> {
     let before = if complete { Value::Null } else { queue.iter().map(|(t, _, _)| *t).max().map_or(Value::Null, |t| json!(t * 1000)) };
     let entries: serde_json::Map<String, Value> =
         names.iter().filter_map(|n| found.get(n).map(|id| (n.to_str_lossy().into_owned(), json!(id.to_string())))).collect();
-    Ok(Out::Json(200, json!({"entries": entries, "commits": commits, "complete": complete, "scanned": scanned, "before": before})))
+    let latest = latest.map_or(Value::Null, |id| json!(id.to_string()));
+    Ok(Out::Json(200, json!({"entries": entries, "commits": commits, "latest": latest, "complete": complete, "scanned": scanned, "before": before})))
 }
 
 /// Highlighting for diff lines (`hl` in compare's files[]): blobs over the highlight cap aren't
@@ -1429,6 +1435,14 @@ mod tests {
         assert!(complete);
         assert_eq!(docs["b.md"], b.to_string());
         assert_eq!(docs["c.md"], d.to_string());
+        // The folder's latest is the first in history order, whatever the ids sort as.
+        let latest = |path: &str| match tree_commits(&g, &json!({"commit": d.to_string(), "path": path})).unwrap() {
+            Out::Json(200, v) => v["latest"].clone(),
+            _ => panic!("not a 200"),
+        };
+        assert_eq!((latest(""), latest("docs")), (json!(d.to_string()), json!(d.to_string())));
+        let Out::Json(200, v) = tree_commits(&g, &json!({"commit": c.to_string(), "path": ""})).unwrap() else { panic!() };
+        assert_eq!(v["latest"], json!(c.to_string()));
         let _ = a;
     }
 

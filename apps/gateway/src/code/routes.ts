@@ -102,7 +102,9 @@ export async function withPushedBy(
     return {
       ...x,
       pushedBy:
-        r !== undefined ? { agent: r.agent, at: r.at, seq: r.seq } : null,
+        r !== undefined
+          ? { agent: r.agent, at: r.at, seq: r.seq, ref: r.ref }
+          : null,
       provenance: provenanceJson(r, sessions),
     };
   });
@@ -356,6 +358,7 @@ async function route(
     const t = await codeJson<{
       entries: Record<string, string>;
       commits: Record<string, Commit>;
+      latest: string | null;
       complete: boolean;
       scanned: number;
       before: number | null;
@@ -370,6 +373,8 @@ async function route(
       commit: oid,
       entries: t.entries,
       commits: Object.fromEntries(commits.map((x) => [x.oid, x])),
+      // The folder's latest change, in history order (docs/api/repositories.md).
+      latest: t.latest,
       complete: t.complete,
       before: t.before,
     });

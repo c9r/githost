@@ -24,7 +24,7 @@ const word = (s: CommitCheckState) =>
   s.state === "failure" ? `checks failing: ${s.failing} of ${s.total}` : s.state === "pending" ? `checks running: ${s.pending} of ${s.total}` : s.state === "success" ? `checks passing: ${s.total}` : `${s.total} neutral checks`;
 const look = (s: CommitCheckState) => lookOf(s.state === "pending" ? "in_progress" : s.state, "run");
 // Days, as GitHub groups history: "Commits on Dec 7, 2026", by the push (else the authored) time.
-const dayOf = (c: Commit) => new Date(c.pushedBy?.at ?? c.author.at).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
+const dayOf = (c: Commit) => new Date(c.committer.at).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
 const days: { day: string; commits: Commit[] }[] = [];
 for (const c of commits) { const d = dayOf(c); if (days.at(-1)?.day !== d) days.push({ day: d, commits: [] }); days.at(-1)!.commits.push(c); }
 ---

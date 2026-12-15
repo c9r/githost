@@ -7,7 +7,7 @@ import Time from "../../../../components/Time.astro";
 import CommitWho from "../../../../components/CommitWho.astro";
 import Icon from "../../../../components/Icon.astro";
 import Layout from "../../../../layouts/Layout.astro";
-import { bodyOf, commitPath, comparePath, pullPath, short, subject, treePath, repoParam } from "../../../../lib/format";
+import { bodyOf, commitPath, comparePath, pullPath, refName, short, subject, treePath, repoParam } from "../../../../lib/format";
 import { load } from "../../../../lib/page";
 import { moreWindow, pageParam, withParam } from "../../../../lib/paging";
 
@@ -37,6 +37,11 @@ const mergedIn = pulls.find((p) => p.merged_at !== null)?.number;
 // CommitWho leads with the author and adds "pushed by" only for someone else: the label says both then.
 const pusher = c.provenance?.pushed_by?.login ?? c.pushedBy?.agent;
 const pushedByOther = pusher !== undefined && pusher !== c.author.name;
+// The committed line only where it says something the authored one doesn't.
+const otherCommitter = c.committer.name !== c.author.name || c.committer.email !== c.author.email;
+const committedApart = otherCommitter || Math.abs(c.committer.at - c.author.at) >= 60_000;
+const pushedRef = c.pushedBy?.ref ?? "";
+const pushedTo = pushedRef !== "" ? refName(pushedRef) : null;
 // A file the diff budget left out loads alone on compare's fragment URL, parent to commit.
 const parent = c.parents[0];
 const loadDiff = parent === undefined ? undefined : (path: string) => `${comparePath(name, parent, c.oid)}&${new URLSearchParams({ file: path })}#files-h`;
@@ -49,10 +54,12 @@ const loadDiff = parent === undefined ? undefined : (path: string) => `${compare
       <div class="ch-card">
         <div class="ch-who">
           <p class="ch-k">{pushedByOther ? "Author" : "Pushed by"} <span class="ch-verified" title="Recorded by the host as the push happened"><Icon name="shield-check" size={12} />verified</span></p>
-          <CommitWho commit={c} />
-          {/* The line above names the author: this one adds only what the commit itself claims (the
-             address, when it was written, a different committer), each once. */}
-          <p class="ch-claim"><span class="ch-note">As the commit claims:</span> {c.author.email} · written <Time at={c.author.at} />{(c.committer.name !== c.author.name || c.committer.email !== c.author.email) && <> · committed by {c.committer.name}</>}</p>
+          <CommitWho commit={c} when={false} />
+          {/* What the commit itself claims: who wrote it and when, and when it was committed (into
+             this history) where that differs, as the code pages date it. */}
+          <p class="ch-claim"><span class="ch-note">As the commit claims:</span> authored by {c.author.name} <Time at={c.author.at} />{committedApart && <> · committed{otherCommitter && <> by {c.committer.name}</>} <Time at={c.committer.at} /></>} · {c.author.email}</p>
+          {/* What the host recorded: the push that brought it here, its subject on this page. */}
+          {c.pushedBy && <p class="ch-claim"><span class="ch-note">As the host recorded:</span> pushed by {c.pushedBy.agent}{pushedTo && <> to <span class="mono">{pushedTo}</span></>} <Time at={c.pushedBy.at} />, verified</p>}
         </div>
         <dl class="ch-ids">
           <div><dt>Commit</dt><dd class="mono">{c.oid}</dd></div>
