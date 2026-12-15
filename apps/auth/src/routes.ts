@@ -1088,7 +1088,7 @@ const SERVICE_ROUTES: readonly Route[] = [
     accepts: [service(["web", "api", "mcp"], "create")],
     subrequests: 3,
     summary:
-      "A new organization, its creator (the claim's `for`, or the seal it's `on`) its first owner; or, for a site administrator (their Account, 1), a person: the directory claim (D1, 1), then the account's POST / (1).",
+      "A new organization, its creator (the claim's `for`, or the seal it's `on`) its first owner; or, for a site administrator (their Account, 1), a person or an organization with no owner (`ownerless`, a restore's): the directory claim (D1, 1), then the account's POST / (1), with the bio given from the start.",
   },
   {
     aspect: "oauth",

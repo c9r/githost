@@ -335,12 +335,12 @@ export const area: Area = {
       main: "apps/gateway/src/api/orgs.ts:84",
       check:
         "POST /api/orgs is for people and administrators only (403); a login that isn't valid is 400, one taken 409; owners are existing people (422).",
-      system: null,
-      status: "missing",
-      how:
-        UNPORTED +
-        "; the system serves POST /api/v3/admin/organizations, which backup.ts can call instead.",
-      owner: "plat-record",
+      system: "apps/api/src/rest/legacy-accounts-ops.ts:128",
+      anchor:
+        'return fail(403, "only people and administrators create organizations");',
+      status: "different",
+      how: "api's POST /api/orgs (rest/legacy-accounts-ops.ts) at main's path: an agent is 403; the login, fullName, bio, baseRole and owners are checked with main's 400s; a taken login is 409. A person's organization is theirs whatever owners says, as main. A site administrator's (auth's site-admin, 1) has the owners it names, who must be existing people (422), and none when it names none: auth's POST /service/accounts makes it `ownerless` only after asking the caller's own Account, and the Tenant's PUT /reach/restore/base (S(api, admin) only) gives it main's default base role, read, or the one asked. Different: an administrator may name only themselves (422 for anyone else; main invited them), and auth refuses a session or a fine-grained token (403), where main took any credential of a person (test/legacy-accounts.test.ts, auth test/workerd/accounts.test.ts, repo test/tenant-domain.test.ts).",
+      owner: "port-backup-auth",
     },
     {
       id: "B-26",

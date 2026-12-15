@@ -9,6 +9,7 @@ import { isPathEnd, nextPathSegment, type Routing } from "@githost/lib/routing";
 import * as Acceptance from "./acceptance/acceptance.ts";
 import * as AcceptanceOps from "./acceptance/acceptance-ops.ts";
 import * as AdminAccounts from "./admin/admin-accounts.ts";
+import * as LegacyAccounts from "./rest/legacy-accounts-ops.ts";
 import * as AdminGrants from "./admin/admin-grants.ts";
 import * as AdminPitr from "./admin/admin-pitr.ts";
 import * as AdminLists from "./admin/admin-lists.ts";
@@ -993,6 +994,14 @@ async function routeApi(routing: ApiRouting): Promise<Response> {
     });
   if (v3 === "principals")
     return await routePrincipals({ ...routing, path: rest });
+  if (v3 === "orgs" && isPathEnd(rest))
+    return routing.request.method === "POST"
+      ? await LegacyAccounts.postOrg({
+          env: routing.env,
+          request: routing.request,
+          url: routing.url,
+        })
+      : notAllowed();
   const [admin, p1] = nextPathSegment(routing.path);
   const [signin, p2] = nextPathSegment(p1);
   const [links, path] = nextPathSegment(p2);
