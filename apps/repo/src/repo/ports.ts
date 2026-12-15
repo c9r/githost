@@ -17,6 +17,7 @@ import { engineDomain, engineService } from "@githost/engine/client";
 import type { CodeAction, Granted, GrantScope } from "@githost/engine/contract";
 import { mintPacksGrant, mintRepoSeal } from "./mint.ts";
 import type * as Repo from "./repo.ts";
+import type * as Runner from "./runner-port.ts";
 import type * as Tenant from "./tenant-port.ts";
 
 /** The constraint a rename to a name its owner already has meets (classify's naming). */
@@ -57,6 +58,21 @@ function tenantPort(env: Env): Tenant.Port {
           r,
         );
         return { ok: true, reservationId: held.reservationId };
+      } catch (error) {
+        if (error instanceof HttpError && error.type === "over-limit")
+          return { ok: false, reason: "over-limit", message: error.message };
+        throw error;
+      }
+    },
+    async admitCi(tenantId, body) {
+      const ref = { tenantId };
+      try {
+        await TenantClient.admitCi(
+          await tenantAccess(env, ref, "admit"),
+          ref,
+          body,
+        );
+        return { ok: true };
       } catch (error) {
         if (error instanceof HttpError && error.type === "over-limit")
           return { ok: false, reason: "over-limit", message: error.message };
@@ -349,9 +365,54 @@ function engineAnswer<T>(
   });
 }
 
+/**
+ * The engine's Runner for a dispatch: `RunnerDomain.getByName(dispatchId)`, whose own name the
+ * runner checks against the dispatch. 202 and 409 are taken; anything else, thrown or answered, is
+ * tried again later, its reason kept.
+ */
+function runnerPort(env: Env): Runner.Port {
+  return {
+    async dispatch(dispatch, token) {
+      try {
+        const seal = await mintRepoSeal(env.SERVICE_KEYS, {
+          sub: { kind: "service", purpose: "runner.dispatch", anonymous: true },
+          aud: ["engine"],
+          rid: crypto.randomUUID(),
+        });
+        const res = await env.RunnerDomain.getByName(dispatch.dispatchId).fetch(
+          "https://runner/dispatch",
+          {
+            method: "POST",
+            headers: {
+              authorization: "Bearer " + seal,
+              "content-type": "application/json",
+            },
+            body: JSON.stringify({ dispatch, token }),
+          },
+        );
+        const text = await res.text();
+        if (res.status === 202 || res.status === 409) return { kind: "taken" };
+        return {
+          kind: "retry",
+          error:
+            "runner: " + String(res.status) + " " + text.slice(0, 200).trim(),
+        };
+      } catch (error) {
+        return {
+          kind: "retry",
+          error:
+            "runner: " +
+            (error instanceof Error ? error.message : String(error)),
+        };
+      }
+    },
+  };
+}
+
 function portsFromEnv(env: Env): Repo.Ports {
   return {
     tenant: tenantPort(env),
+    runner: runnerPort(env),
     directory: directoryPort(env),
     engine: enginePort(env),
     inbox: inboxPort(env),

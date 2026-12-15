@@ -5,6 +5,7 @@ import type { SqlStorage } from "@cloudflare/workers-types";
 import type { Migration } from "@githost/lib/migrate";
 import migration0001 from "../../migrations/ci/0001-checks.sql";
 import migration0002 from "../../migrations/ci/0002-runs.sql";
+import migration0003 from "../../migrations/ci/0003-dispatches.sql";
 import type * as Merge from "../merge/merge.ts";
 import type * as Repo from "../repo/repo.ts";
 import type * as Ci from "./ci.ts";
@@ -12,6 +13,7 @@ import type * as Ci from "./ci.ts";
 const ciMigrations: readonly Migration[] = [
   { aspect: "ci", version: 1, name: "checks", sql: migration0001 },
   { aspect: "ci", version: 2, name: "runs", sql: migration0002 },
+  { aspect: "ci", version: 3, name: "dispatches", sql: migration0003 },
 ];
 
 /** The most failing contexts besides the required ones that one read reports (GitHub's checks box). */
