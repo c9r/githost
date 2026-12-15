@@ -4,7 +4,12 @@
 // acceptance interface's ACCEPTANCE_TOKEN, which api checks itself) and turn it into service
 // claims. config's `limits.subrequests` for api is the most of these (resources.ts).
 import { maxSubrequests, raw, type Route } from "@githost/lib/route-table";
-import { LOG_PAGES } from "./acceptance/acceptance.ts";
+
+/**
+ * The most pages of the ref log one acceptance log request reads (each repo's LOG_LIMIT_MAX,
+ * 1,000, updates). Here, not in acceptance.ts, so the table config reads has no runtime imports.
+ */
+export const LOG_PAGES = 5;
 
 /**
  * An authenticated caller's fixed calls before its route's own: the limiter (two when a cached seal
@@ -27,9 +32,9 @@ const ACCEPTANCE_ROUTES: readonly Route[] = [
     method: "POST",
     path: "/acceptance/repos",
     accepts: [raw],
-    subrequests: 3,
+    subrequests: 4,
     summary:
-      "ACCEPTANCE_TOKEN, then the writers and readers by login, one directory query (≤1); repo's POST /repos (1); their grants, one Tenant POST /reach/access/:repoId (≤1). 201 {url}; 400 invalid name or lists, 422 unknown names (nothing made), 409 repo exists.",
+      "ACCEPTANCE_TOKEN, then the writers and readers by login, one directory query (≤1); repo's POST /repos (1); their grants, one Tenant POST /reach/access/:repoId, tried once more if it fails (≤2). 201 {url}; 502 when granting fails twice; 400 invalid name or lists, 422 unknown names (nothing made), 409 repo exists.",
   },
   {
     aspect: "acceptance",

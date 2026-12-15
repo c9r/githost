@@ -179,16 +179,37 @@ async function postRepos(call: AcceptanceCall): Promise<Response> {
     throw error;
   }
 
-  if (resolved.length > 0)
-    await TenantClient.bulkAccess(
-      {
-        TenantDomain: env.TenantDomain,
-        token: await acceptanceClaim(call, "repo"),
-      },
-      { tenantId: Acceptance.ACCEPTANCE_ORG_ID },
-      created.repoId,
-      { grants: resolved },
-    );
+  // The grants, once more if the first try fails (bulkAccess is idempotent). A repository its
+  // writers can't push to is never a 2xx: after the second failure the battery sees one.
+  if (resolved.length > 0) {
+    const grant = async (): Promise<void> => {
+      await TenantClient.bulkAccess(
+        {
+          TenantDomain: env.TenantDomain,
+          token: await acceptanceClaim(call, "repo"),
+        },
+        { tenantId: Acceptance.ACCEPTANCE_ORG_ID },
+        created.repoId,
+        { grants: resolved },
+      );
+    };
+    try {
+      await grant();
+    } catch (first) {
+      console.error("acceptance: granting failed; trying once more", first);
+      try {
+        await grant();
+      } catch (second) {
+        console.error("acceptance: granting failed again", second);
+        return Acceptance.refuse(
+          502,
+          "repository " +
+            name +
+            " was made, but its writers and readers weren't granted",
+        );
+      }
+    }
+  }
   const answer: Acceptance.RepoAnswer = {
     url: publicOrigin(env, call.url) + "/" + name + ".git",
   };
