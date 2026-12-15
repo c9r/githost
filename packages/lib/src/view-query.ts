@@ -333,12 +333,18 @@ function numCmp(value: string): Cmp | undefined {
 
 // ---- Parse --------------------------------------------------------------------------------------
 
+/** The most tokens a query applies, and values one token does: the work per item stays bounded. */
+export const TERMS_MAX = 32;
+export const VALUES_MAX = 20;
+
 /**
  * Parse the filter box's text. Dates are checked for shape against `today` (any day works: only
  * the shape is judged), and resolved again at match time so a saved `@today` moves.
  */
 export function parseQuery(text: string, today = "2026-01-01"): Query {
-  const tokens = tokenize(text);
+  const all = tokenize(text);
+  // Bounded work per item: at most TERMS_MAX tokens and VALUES_MAX values each apply.
+  const tokens = all.slice(0, TERMS_MAX);
   const terms: Term[] = [];
   const errors: QueryError[] = [];
   let sort: string | undefined;
@@ -353,6 +359,14 @@ export function parseQuery(text: string, today = "2026-01-01"): Query {
       message: "A quote isn't closed.",
     });
   }
+  const over = all[TERMS_MAX];
+  if (over !== undefined)
+    errors.push({
+      start: over.start,
+      end: text.length,
+      token: text.slice(over.start),
+      message: `Only the first ${String(TERMS_MAX)} terms apply.`,
+    });
   for (const t of tokens) {
     if (t.key === undefined) {
       const words = unquote(t.value).trim();
@@ -365,7 +379,10 @@ export function parseQuery(text: string, today = "2026-01-01"): Query {
         });
       continue;
     }
-    const values = splitValues(t.value);
+    const split = splitValues(t.value);
+    if (split.length > VALUES_MAX)
+      err(t, `Only the first ${String(VALUES_MAX)} values apply.`);
+    const values = split.slice(0, VALUES_MAX);
     if (values.length === 0) {
       err(t, `\`${t.key}:\` needs a value.`);
       continue;
@@ -497,30 +514,59 @@ export function valuesOf(item: Item, key: string): string[] {
   }
 }
 
-function eqMatch(item: Item, key: string, want: string, ctx: Context): boolean {
-  const have = valuesOf(item, key);
+/** One item's values, lowercased once per key, and its searchable text, for one match. */
+interface Lowered {
+  readonly item: Item;
+  readonly keys: Map<string, string[]>;
+  hay: string | undefined;
+}
+
+function lowered(l: Lowered, key: string): string[] {
+  let v = l.keys.get(key);
+  if (v === undefined) {
+    v = valuesOf(l.item, key).map((x) => x.toLowerCase());
+    l.keys.set(key, v);
+  }
+  return v;
+}
+
+/** `want` is lowercased already. */
+function eqMatch(
+  l: Lowered,
+  key: string,
+  want: string,
+  me: string | undefined,
+): boolean {
+  const have = lowered(l, key);
   if (key === "assignee") {
-    if (want.toLowerCase() === "@me")
-      return (
-        ctx.me !== undefined && have.some((a) => norm(a) === norm(ctx.me!))
-      );
-    return have.some((a) => norm(a) === norm(want));
+    const w = want === "@me" ? me : want;
+    if (w === undefined) return false;
+    const n = norm(w);
+    return have.some((a) => norm(a) === n);
   }
   if (key === "project") {
     const p = want.replace(/^\/+|\/+$/g, "");
-    return p === "" || item.project === p || item.project.startsWith(`${p}/`);
+    const project = l.item.project.toLowerCase();
+    return p === "" || project === p || project.startsWith(`${p}/`);
   }
   if (key === "parent") {
-    const w = want.toLowerCase().replace(/^\/+/, "");
-    return have.some((h) => h.toLowerCase().replace(/^\/+/, "") === w);
+    const w = want.replace(/^\/+/, "");
+    return have.some((h) => h.replace(/^\/+/, "") === w);
   }
-  return have.some((h) => h.toLowerCase() === want.toLowerCase());
+  return have.some((h) => h === want);
 }
 
-function termMatch(item: Item, t: Term, ctx: Context): boolean {
+function termMatch(
+  l: Lowered,
+  t: Term,
+  wants: readonly string[],
+  ctx: Context,
+): boolean {
+  const item = l.item;
   switch (t.kind) {
     case "text": {
-      const hay = `${item.title} ${item.path}`.toLowerCase();
+      l.hay ??= `${item.title} ${item.path}`.toLowerCase();
+      const hay = l.hay;
       return t.phrase
         ? hay.includes(t.text)
         : t.text.split(/\s+/).every((w) => hay.includes(w));
@@ -544,8 +590,7 @@ function termMatch(item: Item, t: Term, ctx: Context): boolean {
     }
     case "field": {
       const c = t.cmp;
-      if (c.op === "eq")
-        return c.values.some((v) => eqMatch(item, t.key, v, ctx));
+      if (c.op === "eq") return wants.some((v) => eqMatch(l, t.key, v, ctx.me));
       if (c.op === "range")
         return valuesOf(item, t.key).some((d) =>
           inDays(d.slice(0, 10), c.days),
@@ -576,9 +621,20 @@ export function matcher(
   ctx: Context,
 ): { query: Query; test: (item: Item) => boolean } {
   const query = parseQuery(text, ctx.today);
+  // Each term's wanted values lowercased once, not per item.
+  const wants = query.terms.map((t) =>
+    t.kind === "field" && t.cmp.op === "eq"
+      ? t.cmp.values.map((v) => v.toLowerCase())
+      : [],
+  );
   return {
     query,
-    test: (item) => query.terms.every((t) => termMatch(item, t, ctx) !== t.neg),
+    test: (item) => {
+      const l: Lowered = { item, keys: new Map(), hay: undefined };
+      return query.terms.every(
+        (t, i) => termMatch(l, t, wants[i] ?? [], ctx) !== t.neg,
+      );
+    },
   };
 }
 

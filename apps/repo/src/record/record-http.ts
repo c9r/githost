@@ -119,7 +119,7 @@ async function routeRecord(
       const id = reader.subject.accountId;
       const me =
         reader.subject.login ??
-        (q.includes("@me") && id !== null
+        (/@me\b/i.test(q) && id !== null
           ? (await access.context.ports.directory.logins([id])).get(id)
           : undefined);
       return json(
