@@ -127,6 +127,8 @@ const EXPORTED: Readonly<Record<string, Readonly<Record<string, IdKind>>>> = {
   },
   ci_suites: { creator_id: "account", creator_owner_id: "account" },
   ci_checks: { creator_id: "account", creator_owner_id: "account" },
+  // A check run's annotations: history, keyed by its check run here; no account ids.
+  ci_annotations: {},
   ci_statuses: { creator_id: "account", creator_owner_id: "account" },
 
   // Releases and their assets (the bytes travel as R2 objects at releases/<repo id>/<asset id>).
