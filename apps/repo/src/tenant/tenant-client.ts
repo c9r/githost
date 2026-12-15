@@ -456,6 +456,15 @@ async function putTenantAccess(
   );
 }
 
+/** `PUT /reach/restore/base` (S(api, admin)): an organization's base role, no owner asked. */
+async function restoreTenantBase(
+  access: Tenant.DomainAccess,
+  ref: Tenant.Ref,
+  body: Reach.BasePut,
+): Promise<void> {
+  await callTenant(access, ref, "PUT", "/reach/restore/base", body);
+}
+
 /** `PUT /reach/restore/:repoId/:accountId` (S(api, admin)): a grant restored from a backup. */
 async function restoreTenantAccess(
   access: Tenant.DomainAccess,
@@ -944,6 +953,7 @@ export {
   pullTenantFeed as pull,
   putTenantAccess as putAccess,
   restoreTenantAccess as restoreAccess,
+  restoreTenantBase as restoreBase,
   putTenantBase as putBase,
   putTenantMember as putMember,
   putTenantTeam as putTeam,

@@ -964,6 +964,13 @@ class TenantDomain extends DurableObject<Env> {
         );
         return noContent();
       }
+      case "PUT /reach/restore/base": {
+        const body = await readObject(request);
+        if (body.base !== null && !isRole(body.base))
+          return contract("base must be a repository role or null");
+        ReachOps.restoreBase(context, body.base);
+        return noContent();
+      }
       case "PUT /reach/restore/:repoId/:accountId": {
         const body = await readObject(request);
         await ReachOps.restoreAccess(

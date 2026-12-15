@@ -517,6 +517,22 @@ function putBase(access: Tenant.ContextAccess, base: Role | null): void {
   });
 }
 
+/**
+ * `PUT /reach/restore/base` (S(api, admin), a site administrator's restore from a backup): the
+ * organization's base role as it was, with no owner asked: a restored organization's owners come
+ * back after it (scripts/backup.ts), and one a site administrator made has none yet.
+ */
+function restoreBase(context: Tenant.Context, base: Role | null): void {
+  requireOrg(context);
+  context.storage.transactionSync(() => {
+    ReachSql.putBase(context.sql, base);
+    context.entity = {
+      ...context.entity,
+      epoch: TenantSql.bumpEpoch(context.sql),
+    };
+  });
+}
+
 // ---- teams ----
 
 function slugTaken(
@@ -1636,6 +1652,7 @@ export {
   putTeamMember,
   removeAccess,
   restoreAccess,
+  restoreBase,
   mayCreate,
   removeInvitation,
   removeMember,

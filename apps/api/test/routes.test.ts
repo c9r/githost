@@ -721,22 +721,26 @@ const CASES: readonly Case[] = [
       ["PATCH", "/board/columns", "/doing", { limit: 3 }],
       ["DELETE", "/board/columns", "/todo", undefined],
     ] as const
-  ).map(
-    ([method, path, value, body]): Case => ({
-      method,
-      route: "/api/repos/:owner/:repo/board/columns" + (value === "" ? "" : "/:value"),
-      name: "a signed-in caller changes a board's columns: " + method + " " + path + value,
-      exact: false,
-      async run() {
-        const w = fakeWorld();
-        await call(w, method, "/api/repos/acceptance/pin" + path + value, {
-          auth: "Bearer " + w.accounts.person.token,
-          ...(body === undefined ? {} : { body }),
-        });
-        return w;
-      },
-    }),
-  ),
+  ).map(([method, path, value, body]): Case => ({
+    method,
+    route:
+      "/api/repos/:owner/:repo/board/columns" + (value === "" ? "" : "/:value"),
+    name:
+      "a signed-in caller changes a board's columns: " +
+      method +
+      " " +
+      path +
+      value,
+    exact: false,
+    async run() {
+      const w = fakeWorld();
+      await call(w, method, "/api/repos/acceptance/pin" + path + value, {
+        auth: "Bearer " + w.accounts.person.token,
+        ...(body === undefined ? {} : { body }),
+      });
+      return w;
+    },
+  })),
   ...[
     "/api/repos/acceptance/pin/projects",
     "/api/repos/acceptance/pin/projects?path=",
@@ -902,6 +906,20 @@ const CASES: readonly Case[] = [
       const w = fakeWorld();
       await call(w, "GET", "/api/admin/repos/pin/check", {
         auth: "Bearer " + w.accounts.admin.token,
+      });
+      return w;
+    },
+  },
+  {
+    method: "POST",
+    route: "/api/orgs",
+    name: "a site administrator's ownerless organization, not yet verified",
+    exact: false,
+    async run() {
+      const w = fakeWorld();
+      await call(w, "POST", "/api/orgs", {
+        auth: "Bearer " + w.accounts.admin.token,
+        body: { login: "octo", owners: ["mona"], baseRole: "admin" },
       });
       return w;
     },
@@ -1490,6 +1508,7 @@ describe("each route's subrequest bound", () => {
       "PUT /api/admin/repos/:repo/grants/:login": 7,
       "POST /api/admin/accounts/:login/identities": 4,
       "DELETE /api/principals/:name/token": 6,
+      "POST /api/orgs": 7,
       "POST /api/admin/pitr": 7,
       "POST /api/admin/signin/links": 4,
       "DELETE /api/admin/signin/links/:login": 4,

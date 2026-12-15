@@ -593,6 +593,11 @@ async function fakeAuth(
       purpose: "create",
     });
     if (isAnswer(opened)) return opened;
+    if (field(s.body, "login") === "taken")
+      return {
+        status: 422,
+        body: { type: "already_exists", message: "Login is taken" },
+      };
     return {
       status: 201,
       body: { accountId: MADE_ACCOUNT_ID, login: field(s.body, "login") },
@@ -1180,6 +1185,9 @@ async function fakeTenant(
     return { status: 204, body: null };
   // A site administrator's restored grant (S(api, admin)).
   if (s.method === "PUT" && s.path.startsWith("/reach/restore/"))
+    return { status: 204, body: null };
+  // An org owner's base role, on their seal.
+  if (s.method === "PUT" && s.path === "/reach/base")
     return { status: 204, body: null };
   if (s.method === "POST" && s.path === "/reach/invitations")
     return {
