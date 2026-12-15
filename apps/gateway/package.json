@@ -3,23 +3,25 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "typecheck": "tsc --noEmit && tsc --noEmit -p test && tsc --noEmit -p src/mcp/views",
-    "test": "vitest run"
-  },
-  "devDependencies": {
-    "@cloudflare/vitest-plugin": "^1.10.4",
-    "@cloudflare/workers-types": "^5.20261207.1",
-    "@modelcontextprotocol/ext-apps": "2.0.4",
-    "esbuild": "0.28.2",
-    "typescript": "^7.0.2",
-    "vitest": "^5.1.2",
-    "wrangler": "^4.171.1"
+    "typecheck": "tsc --noEmit && tsc --noEmit -p test && tsc --noEmit -p src/mcp/views && tsc --noEmit -p checks",
+    "test": "vitest run",
+    "check:bindings": "node --test checks/bindings.ts"
   },
   "dependencies": {
-    "@noble/hashes": "2.5.0",
-    "graphql": "17.1.0",
-    "sucrase": "3.35.1",
-    "tweetnacl": "1.0.3",
-    "yaml": "2.9.1"
+    "@noble/hashes": "catalog:",
+    "graphql": "catalog:",
+    "sucrase": "catalog:",
+    "tweetnacl": "catalog:",
+    "yaml": "catalog:"
+  },
+  "devDependencies": {
+    "@cloudflare/vitest-plugin": "catalog:",
+    "@cloudflare/workers-types": "catalog:",
+    "@modelcontextprotocol/ext-apps": "catalog:",
+    "cf": "catalog:",
+    "esbuild": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:",
+    "wrangler": "catalog:"
   }
 }

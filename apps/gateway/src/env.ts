@@ -75,7 +75,7 @@ export interface Env {
    * network, no bindings. Unbound, a push any program hook matches is refused (fail closed).
    * Dynamic Workers are Workers Paid, billed per use: binding it in production is the owner's call.
    */
-  HookLoader?: WorkerLoader;
+  HookLoader?: WorkerLoader | undefined;
   /** Production: the engine as a Container, one instance per repository (src/container.ts). */
   EngineDomain?: DurableObjectNamespace<Engine>;
   /** Identifies this serve run, so its readiness probe can't be answered by another process. */

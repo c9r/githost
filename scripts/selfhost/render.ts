@@ -1,73 +1,30 @@
-// From the production templates to one instance's wrangler configurations.
+// From the gateway's resources to one instance (scripts/selfhost/instance.ts), which both Workers'
+// cloudflare.config.ts read when `pnpm selfhost` builds and deploys them.
 //
-// apps/gateway/wrangler.production.jsonc is the template: every binding githost needs, with
-// `githost-` names and placeholder ids. The rendered config (apps/gateway/wrangler.selfhost.jsonc,
-// gitignored) has the instance's names, hostname, resource ids and image digests. The web
-// Worker's config comes from the Astro build (apps/web/dist/server/wrangler.json) and is rendered
-// beside it as wrangler.selfhost.json.
-//
-// Nothing here knows which D1 databases, buckets or queues exist: they're read from the template,
-// so a binding added to it is provisioned on the next run.
+// apps/gateway/resources.ts is the template: every resource the gateway binds, with `githost-`
+// names. An instance renames them to its prefix, fills in its D1 ids, pins its container images
+// by digest, and names the secrets it has. Nothing here knows which databases, buckets or queues
+// exist: they're read from the resources, so one added there is provisioned on the next run.
 
+import { SECRETS } from "../../apps/gateway/resources.ts";
+import type { GatewayResources } from "../../apps/gateway/resources.ts";
 import type { Config, SigninConfig } from "./config.ts";
+import type { Instance } from "./instance.ts";
 
-/** An image entry of a container in the template: the Dockerfile to build, or an image reference. */
-export interface ContainerImage {
-  dockerfile?: string;
-  image?: string;
-  [other: string]: unknown;
-}
+/** The Workers' names before an instance renames them. */
+export const GATEWAY = "githost-gateway";
+export const WEB = "githost-web";
 
-/** apps/gateway/wrangler.production.jsonc, as far as this command reads or rewrites it. */
-export interface Template {
-  $schema?: string;
-  name: string;
-  routes?: { pattern: string; custom_domain: boolean }[];
-  workers_dev?: boolean;
-  preview_urls?: boolean;
-  vars?: Record<string, string>;
-  d1_databases?: {
-    binding: string;
-    database_name: string;
-    database_id?: string;
-  }[];
-  r2_buckets?: { bucket_name: string }[];
-  queues?: {
-    producers?: { binding: string; queue: string }[];
-    consumers?: {
-      queue: string;
-      max_batch_size?: number;
-      dead_letter_queue?: string | undefined;
-    }[];
-  };
-  containers?: {
-    class_name: string;
-    images?: Record<string, ContainerImage>;
-  }[];
-  services?: { binding: string; service: string }[];
-  ratelimits?: { namespace_id?: string }[];
-  secrets?: { required?: string[] };
-  [other: string]: unknown;
-}
-
-/** The Astro build's wrangler.json for the web Worker. */
-export interface BuiltWeb {
-  name: string;
-  topLevelName?: string | undefined;
-  configPath?: string;
-  userConfigPath?: string;
-  workers_dev?: boolean;
-  preview_urls?: boolean;
-  services?: { service: string }[];
-  [other: string]: unknown;
-}
-
-/** What the template asks to exist, with each container image as the template names it. */
+/** What the resources ask to exist in the account. */
 export interface Resources {
-  d1: { binding: string; name: string }[];
+  d1: {
+    binding: string;
+    name: string;
+    migrationsDir?: string | undefined;
+  }[];
   r2: string[];
   queues: string[];
-  images: ({ className: string; key: string } & ContainerImage)[];
+  images: { className: string; key: string; dockerfile: string }[];
   secrets: string[];
 }
 
@@ -93,22 +50,21 @@ export const SHARDED_UNTIL_2026_12 = [
 
 /**
  * An instance configured with `eventShards` n > 1 from before the event path went to one queue each
- * (program projects/architecture/events.md): the template, plus a consumer on each of its shard
+ * (program projects/architecture/events.md): the resources, plus a consumer on each of its shard
  * queues, configured as shard 0's, and nothing that sends to them. Every send goes to shard 0's
  * queues, and what the copies still hold drains through their consumers (the gateway's consumerFor
  * takes `<queue>-i` as `<queue>`'s). `draining` lists them, for the run to say: once they're empty,
  * remove `eventShards` and run again, which drops their consumers and lists the queues as unused.
- * With n absent or 1 it's the template as it is.
+ * With n absent or 1 it's the resources as they are.
  */
 export function drainShards(
-  template: Template,
+  resources: GatewayResources,
   n = 1,
-): { template: Template; draining: string[] } {
+): { resources: GatewayResources; draining: string[] } {
   if (!Number.isInteger(n) || n < 1)
     throw new Error(`eventShards must be a whole number, 1 or more: ${n}`);
-  const t = structuredClone(template);
   const draining: string[] = [];
-  const consumers = t.queues?.consumers ?? [];
+  const consumers = [...resources.queues.consumers];
   for (const queue of SHARDED_UNTIL_2026_12) {
     const c = consumers.find((x) => x.queue === queue);
     if (c === undefined) continue;
@@ -117,30 +73,34 @@ export function drainShards(
       draining.push(`${queue}-${i}`);
     }
   }
-  return { template: t, draining };
+  return {
+    resources: { ...resources, queues: { ...resources.queues, consumers } },
+    draining,
+  };
 }
 
-/** What the template asks to exist in the account. */
-export function resourcesOf(template: Template): Resources {
+/** What the resources ask to exist in the account. */
+export function resourcesOf(r: GatewayResources): Resources {
   const queues = new Set<string>();
-  for (const p of template.queues?.producers ?? []) queues.add(p.queue);
-  for (const c of template.queues?.consumers ?? []) {
+  for (const p of r.queues.producers) queues.add(p.queue);
+  for (const c of r.queues.consumers) {
     queues.add(c.queue);
-    if (c.dead_letter_queue !== undefined) queues.add(c.dead_letter_queue);
+    if (c.deadLetterQueue !== undefined) queues.add(c.deadLetterQueue);
   }
-  const images: Resources["images"] = [];
-  for (const c of template.containers ?? [])
-    for (const [key, img] of Object.entries(c.images ?? {}))
-      images.push({ className: c.class_name, key, ...img });
   return {
-    d1: (template.d1_databases ?? []).map((d) => ({
+    d1: r.d1.map((d) => ({
       binding: d.binding,
-      name: d.database_name,
+      name: d.name,
+      migrationsDir: d.migrationsDir,
     })),
-    r2: (template.r2_buckets ?? []).map((b) => b.bucket_name),
+    r2: r.r2.map((b) => b.name),
     queues: [...queues],
-    images,
-    secrets: template.secrets?.required ?? [],
+    images: r.containers.map((c) => ({
+      className: c.className,
+      key: c.key,
+      dockerfile: c.dockerfile,
+    })),
+    secrets: [...r.secrets],
   };
 }
 
@@ -167,86 +127,125 @@ function signinVars(signin: SigninConfig = {}): Record<string, string> {
 }
 
 /**
- * The gateway's config for this instance.
+ * One instance, from the gateway's resources.
  * - cfg: the instance config (host, prefix, signin, push, rateLimitNamespace)
  * - d1Ids: database name (renamed) -> id
- * - images: `${className}/${key}` -> image reference; absent keeps the template's Dockerfile build
+ * - images: `${className}/${key}` -> image reference; absent keeps the Dockerfile build
+ * - secrets: the gateway secrets to declare: those it has, and those this run sets
  * - withWeb: false for the first deploy, before the web Worker exists to bind to
  */
-export function renderGateway(
-  template: Template,
+export function resolveInstance(
+  resources: GatewayResources,
   {
     cfg,
     d1Ids = {},
     images = {},
+    secrets,
     withWeb = true,
   }: {
     cfg: Config;
-    d1Ids?: Record<string, string>;
-    images?: Record<string, string>;
-    withWeb?: boolean;
+    d1Ids?: Record<string, string> | undefined;
+    images?: Record<string, string> | undefined;
+    secrets: string[];
+    withWeb?: boolean | undefined;
   },
-): Template {
+): Instance {
   const rn = renamer(cfg.prefix);
-  const t = structuredClone(template);
-  delete t.$schema;
-  t.name = rn(t.name);
-  t.routes = [{ pattern: cfg.host!, custom_domain: true }];
-  // Only the instance's own hostname: no *.workers.dev or preview URLs, whose origin wouldn't
-  // match PUBLIC_ORIGIN (and would serve the host on a second name).
-  t.workers_dev = false;
-  t.preview_urls = false;
-  t.vars = {
-    ...t.vars,
-    PUBLIC_ORIGIN: `https://${cfg.host}`,
-    ...signinVars(cfg.signin),
-    // Web Push's contact; absent, the gateway uses the instance's origin (docs/selfhost/push.md).
-    ...(cfg.push?.subject !== undefined && cfg.push.subject !== ""
-      ? { VAPID_SUBJECT: cfg.push.subject }
-      : {}),
-  };
-  for (const d of t.d1_databases ?? []) {
-    d.database_name = rn(d.database_name);
-    const id = d1Ids[d.database_name] ?? "";
-    if (id === "") throw new Error(`no id for D1 database ${d.database_name}`);
-    d.database_id = id;
-  }
-  for (const b of t.r2_buckets ?? []) b.bucket_name = rn(b.bucket_name);
-  for (const p of t.queues?.producers ?? []) p.queue = rn(p.queue);
-  for (const c of t.queues?.consumers ?? []) {
-    c.queue = rn(c.queue);
-    if (c.dead_letter_queue !== undefined)
-      c.dead_letter_queue = rn(c.dead_letter_queue);
-  }
-  for (const c of t.containers ?? [])
-    for (const key of Object.keys(c.images ?? {})) {
-      const ref = images[`${c.class_name}/${key}`] ?? "";
-      if (ref !== "") c.images![key] = { image: ref };
-    }
-  if (withWeb) for (const s of t.services ?? []) s.service = rn(s.service);
-  else
-    t.services = (t.services ?? []).filter((s) => s.binding !== "WebService");
-  // Unset when left out, empty or 0 (the config file's own JSON).
+  const host = cfg.host ?? "";
+  if (host === "") throw new Error("an instance needs a hostname");
   const ns = cfg.rateLimitNamespace;
-  if (ns !== undefined && ns !== "" && ns !== 0)
-    for (const r of t.ratelimits ?? []) r.namespace_id = String(ns);
-  return t;
+  const r: GatewayResources = {
+    d1: resources.d1.map((d) => {
+      const name = rn(d.name);
+      const id = d1Ids[name] ?? "";
+      if (id === "") throw new Error(`no id for D1 database ${name}`);
+      return { ...d, name, id };
+    }),
+    r2: resources.r2.map((b) => ({ ...b, name: rn(b.name) })),
+    queues: {
+      producers: resources.queues.producers.map((p) => ({
+        ...p,
+        queue: rn(p.queue),
+      })),
+      consumers: resources.queues.consumers.map((c) => ({
+        ...c,
+        queue: rn(c.queue),
+        ...(c.deadLetterQueue !== undefined
+          ? { deadLetterQueue: rn(c.deadLetterQueue) }
+          : {}),
+      })),
+    },
+    containers: resources.containers.map((c) => {
+      const ref = images[`${c.className}/${c.key}`] ?? "";
+      return { ...c, name: rn(c.name), ...(ref !== "" ? { image: ref } : {}) };
+    }),
+    services: withWeb
+      ? resources.services.map((s) => ({ ...s, service: rn(s.service) }))
+      : resources.services.filter((s) => s.binding !== "WebService"),
+    // Unset when left out, empty or 0 (the config file's own JSON).
+    ratelimits:
+      ns !== undefined && ns !== "" && ns !== 0
+        ? resources.ratelimits.map((l) => ({ ...l, namespaceId: String(ns) }))
+        : resources.ratelimits,
+    secrets: [...new Set(secrets)].sort(),
+  };
+  return {
+    gateway: rn(GATEWAY),
+    web: rn(WEB),
+    host,
+    vars: {
+      // The operator's own settings first: varsRefusal keeps them off every name set below.
+      ...cfg.vars,
+      PUBLIC_ORIGIN: `https://${host}`,
+      ...signinVars(cfg.signin),
+      // Web Push's contact; absent, the gateway uses the instance's origin (docs/selfhost/push.md).
+      ...(cfg.push?.subject !== undefined && cfg.push.subject !== ""
+        ? { VAPID_SUBJECT: cfg.push.subject }
+        : {}),
+    },
+    withWeb,
+    hooks: cfg.hooks !== false,
+    resources: r,
+  };
 }
 
-/** The web Worker's config: the Astro build's, renamed, bound to this instance's gateway. */
-export function renderWeb(built: BuiltWeb, { cfg }: { cfg: Config }): BuiltWeb {
-  const rn = renamer(cfg.prefix);
-  const w = structuredClone(built);
-  delete w.configPath;
-  delete w.userConfigPath;
-  w.name = rn(w.name);
-  if (w.topLevelName !== undefined) w.topLevelName = rn(w.topLevelName);
-  // Reached only through the gateway's WEB binding.
-  w.workers_dev = false;
-  w.preview_urls = false;
-  for (const s of w.services ?? []) s.service = rn(s.service);
-  return w;
-}
+/** Vars `pnpm selfhost` sets itself, or only a local serve may: never the operator's `vars`. */
+const OWN_VARS = new Set([
+  "PUBLIC_ORIGIN",
+  "ENGINE_URL",
+  "SUBREQUEST_BUDGET",
+  "VAPID_SUBJECT",
+  "EVENT_SHARDS",
+  // Local only: DEV_CLOCK moves every timestamp (docs/selfhost/deploy.md); the rest are serve's.
+  "DEV_CLOCK",
+  "RUNNER_URL",
+  "RUN_ID",
+  "STRICT",
+  "AUDIT",
+  // Tests only (apps/gateway/src/env.ts).
+  "IMAGE_PROXY_PRIVATE_TARGETS",
+  "OAUTH_CIMD_ALLOW_LOOPBACK",
+  "STRIPE_API_BASE",
+  "ORPHAN_AGE_MS",
+  "NOTIFY_SETTLE",
+  "PUSH_ORIGINS",
+  "RATE_LIMITS",
+]);
 
-export const GENERATED_HEADER = (from: string): string =>
-  `// Generated by \`pnpm selfhost\` from ${from} and githost.config.jsonc. Don't edit: rerun it.\n`;
+/** Why githost.config.jsonc's `vars` can't be deployed, or undefined when it can. */
+export function varsRefusal(vars: unknown): string | undefined {
+  if (vars === undefined) return undefined;
+  if (typeof vars !== "object" || vars === null || Array.isArray(vars))
+    return 'vars must be an object of names and string values: { "PLANS": "{…}" }.';
+  for (const [k, v] of Object.entries(vars)) {
+    if (!/^[A-Z][A-Z0-9_]*$/.test(k))
+      return `vars: "${k}" isn't a var name (capitals, digits and underscores).`;
+    if (typeof v !== "string")
+      return `vars.${k} must be a string (JSON, such as PLANS, goes in as a string).`;
+    if (SECRETS.includes(k))
+      return `vars.${k} is a secret: vars are readable by anyone who can see the Worker's settings. Set it with \`pnpm exec wrangler secret put ${k} --name <prefix>-gateway\` in apps/gateway.`;
+    if (OWN_VARS.has(k) || k.startsWith("AUTH_"))
+      return `vars.${k} is set by \`pnpm selfhost\` itself${k.startsWith("AUTH_") ? " (from signin)" : ""}, or only by a local serve: remove it from vars.`;
+  }
+  return undefined;
+}

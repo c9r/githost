@@ -8,24 +8,24 @@
     "test": "node --test --test-reporter=spec 'test/*.test.*'"
   },
   "dependencies": {
-    "@astrojs/cloudflare": "^14.4.10",
-    "@astrojs/react": "^7.1.9",
-    "@fontsource/host-grotesk": "^5.3.1",
-    "@fontsource/jetbrains-mono": "^5.3.1",
-    "@fontsource/red-hat-text": "^5.3.1",
-    "astro": "~7.4.14",
-    "mermaid": "^12.4.1",
-    "react": "^19.3.1",
-    "react-dom": "^19.3.1"
+    "@astrojs/cloudflare": "catalog:",
+    "@astrojs/react": "catalog:",
+    "@fontsource/host-grotesk": "catalog:",
+    "@fontsource/jetbrains-mono": "catalog:",
+    "@fontsource/red-hat-text": "catalog:",
+    "astro": "catalog:",
+    "mermaid": "catalog:",
+    "react": "catalog:",
+    "react-dom": "catalog:"
   },
   "devDependencies": {
-    "@cloudflare/workers-types": "^5.20261207.1",
-    "@types/react": "^19.3.3",
-    "@types/react-dom": "^19.3.0",
-    "axe-core": "^4.14.1",
-    "jsdom": "^31.0.1",
-    "playwright-core": "^1.66.0",
-    "typescript": "^7.0.2",
-    "wrangler": "^4.171.1"
+    "@cloudflare/workers-types": "catalog:",
+    "@types/react": "catalog:",
+    "@types/react-dom": "catalog:",
+    "axe-core": "catalog:",
+    "cf": "catalog:",
+    "jsdom": "catalog:",
+    "playwright-core": "catalog:",
+    "typescript": "catalog:"
   }
 }

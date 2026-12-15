@@ -1,5 +1,5 @@
-# The engine's Container image (production). Built by `wrangler deploy` from the repository
-# root (image_build_context in apps/gateway/wrangler.production.jsonc).
+# The engine's Container image (production). Built by `cf build --mode production` from the
+# repository root (the gateway's containers: buildContext in apps/gateway/resources.ts).
 FROM rust:1.98-slim-bookworm AS build
 WORKDIR /src
 COPY Cargo.toml Cargo.lock ./

@@ -3,5 +3,51 @@ packages:
 allowBuilds:
   esbuild: true
   workerd: true
-patchedDependencies:
-  wrangler@4.171.1: patches/wrangler@4.171.1.patch
+minimumReleaseAgeExclude:
+  - '@cloudflare/workers-types@5.20261211.1'
+# Every external dependency's version, in one place; packages name it as `catalog:`.
+catalog:
+  '@astrojs/check': '0.9.12'
+  '@astrojs/cloudflare': '^15.0.0'
+  '@astrojs/react': '^7.1.10'
+  '@cloudflare/build-output-utils': '^1.0.2'
+  '@cloudflare/vitest-plugin': '^1.11.3'
+  '@cloudflare/workers-types': '^5.20261211.1'
+  '@fontsource/host-grotesk': '^5.3.1'
+  '@fontsource/jetbrains-mono': '^5.3.1'
+  '@fontsource/red-hat-text': '^5.3.1'
+  '@modelcontextprotocol/client': '2.5.0'
+  '@modelcontextprotocol/ext-apps': '2.0.4'
+  '@noble/hashes': '2.5.0'
+  '@octokit/plugin-throttling': '^11.0.5'
+  '@octokit/rest': '^22.0.1'
+  '@types/node': '24.19.5'
+  '@types/react': '^19.3.3'
+  '@types/react-dom': '^19.3.0'
+  'astro': '~7.5.1'
+  'axe-core': '^4.14.1'
+  'cf': '^1.1.0'
+  'esbuild': '0.28.2'
+  'graphql': '17.1.0'
+  'jsdom': '^31.3.0'
+  # serve runs both Workers' Build Output in one Miniflare (scripts/serve.ts): the version wrangler and cf use.
+  'miniflare': '5.20261208.1'
+  'mermaid': '^12.4.1'
+  'oxfmt': '0.82.0'
+  'oxlint': '1.97.0'
+  'oxlint-tsgolint': '7.0.2009'
+  'pixelmatch': '^8.0.0'
+  'playwright-core': '^1.66.0'
+  'pngjs': '^7.0.0'
+  'react': '^19.3.1'
+  'react-dom': '^19.3.1'
+  'sucrase': '3.35.1'
+  'tweetnacl': '1.0.3'
+  'typescript': '^7.0.2'
+  'vitest': '^5.1.2'
+  'wrangler': '^4.173.1'
+  'yaml': '2.9.1'
+# @astrojs/check runs on TypeScript's JS API, which the native TypeScript 7 lacks (until 7.1).
+catalogs:
+  typescript6:
+    typescript: '~6.0.3'

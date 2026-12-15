@@ -66,10 +66,10 @@ The engine and runner a local build compiles are kept in a per-user cache (`~/Li
 ## Sign in to Cloudflare
 
 ```sh
-cd apps/gateway && pnpm exec wrangler login && cd ../..
+cd apps/gateway && pnpm exec cf auth login && cd ../..
 ```
 
-This opens a browser. On a machine without one, or to give the command no more than it needs, create an API token instead and `export CLOUDFLARE_API_TOKEN=...`.
+`pnpm selfhost` drives Cloudflare with `cf`, Cloudflare's CLI. `cf auth login` opens a browser and signs you in with your own account; its default grant covers everything the command does (D1, R2, queues, containers and their registry, Workers and their secrets, custom domains). Nothing else is needed in the environment: the command finds the account from your login, and asks which one if you have several. On a machine without a browser, `cf auth login --no-browser` prints the link to open elsewhere. Or, to give the command no more than it needs, create an API token instead and `export CLOUDFLARE_API_TOKEN=...`.
 
 ### The API token
 
@@ -82,12 +82,12 @@ This opens a browser. On a machine without one, or to give the command no more t
 | Account | D1 | Edit | creating the D1 databases and turning on read replication |
 | Account | Workers R2 Storage | Edit | the bucket and its lifecycle rules |
 | Account | Queues | Edit | creating the queues |
-| Account | Account Settings | Read | finding the account (`wrangler whoami`) |
+| Account | Account Settings | Read | finding the account (`cf auth whoami`) |
 | Zone | Workers Routes | Edit | the custom domain on your hostname |
 | Zone | DNS | Edit | the custom domain's DNS record (may be needed; see below) |
 | Zone | Zone | Read | finding the zone the hostname is in (may be needed; see below) |
-| User | User Details | Read | `wrangler whoami`'s login line (optional) |
-| User | Memberships | Read | `wrangler whoami`'s role line (optional) |
+| User | User Details | Read | `cf auth whoami`'s login line (optional) |
+| User | Memberships | Read | `cf auth whoami`'s list of accounts |
 
 Then, under **Account Resources**, include only your account. Under **Zone Resources**, choose **Specific zone** and your domain (`example.com`). Leave **Client IP Address Filtering** empty, or set it to your machine's address. A **TTL** that ends after your deploy limits what a leaked token can do. The token is shown once. Keep it in a password manager, not in a file in the repository.
 
@@ -110,16 +110,16 @@ First it checks, reading only, what would otherwise stop it partway or deploy so
 - **Uncommitted changes to tracked files** stop a deploy: the instance would run code no commit holds, while its version record names the commit. Commit them (a branch of your own is fine) or `git stash` them. Files git ignores, such as `githost.config.jsonc`, don't count, and `--dry-run` only warns.
 - **A checkout that isn't a release** gets a warning naming the newest release, since only releases passed the acceptance battery.
 - **R2 not enabled** on the account stops it, saying where to enable it.
-- **On a first deploy, a DNS record already on the hostname** stops it. The custom domain makes its own record, and wrangler would replace yours without asking. Delete the record if it's yours to replace, or choose another hostname. A record that only a wildcard (`*.example.com`) answers for is fine. A zone whose nameservers aren't Cloudflare's gets a warning: the custom domain needs the zone Active on your account.
+- **On a first deploy, a DNS record already on the hostname** stops it. The custom domain makes its own record, and `cf deploy` would replace yours without asking. Delete the record if it's yours to replace, or choose another hostname. A record that only a wildcard (`*.example.com`) answers for is fine. A zone whose nameservers aren't Cloudflare's gets a warning: the custom domain needs the zone Active on your account.
 
 Then, in order. Each step finds what already exists before creating anything:
 
-1. **Builds** the WebAssembly protocol module and the web UI.
-2. **D1 databases, the R2 bucket and its lifecycle rules, and the queues**, all named `githost-*`. The list comes from `apps/gateway/wrangler.production.jsonc`, so whatever a release adds is created the next time you run it. It turns on read replication for each D1 database, so reads are served near whoever makes them.
+1. **Builds** the WebAssembly protocol module.
+2. **D1 databases, the R2 bucket and its lifecycle rules, and the queues**, all named `githost-*`. The list comes from `apps/gateway/resources.ts`, so whatever a release adds is created the next time you run it. It turns on read replication for each D1 database, so reads are served near whoever makes them.
 3. **Container images.** It copies this release's engine and runner images from GitHub's registry into your account's Cloudflare registry, and pins them by digest ([below](#container-images)).
-4. **Configuration.** It writes your instance's wrangler config to `apps/gateway/wrangler.selfhost.jsonc` (gitignored, regenerated every run; don't edit it).
-5. **Secrets.** It generates the ones that don't exist yet: the gateway–engine secret, the key that signs sign-in, the keys that sign CI job tokens, the Web Push key pair ([Push notifications](push.md)), and the one-time first-admin claim. Secrets are written straight to Cloudflare and never stored on your machine.
-6. **Deploys** the gateway Worker, with its Durable Objects and containers, then the web UI Worker.
+4. **Secrets.** It generates the ones that don't exist yet: the gateway–engine secret, the key that signs sign-in, the keys that sign CI job tokens, the Web Push key pair ([Push notifications](push.md)), and the one-time first-admin claim. Each value is kept in [the secrets folder](#the-secrets-folder) before it's uploaded, and reaches Cloudflare as a Worker secret, never as a plain variable.
+5. **The instance file.** It writes your instance's names, ids and image digests to `.cloudflare/selfhost/instance.json` (gitignored, rewritten every run; don't edit it). Both Workers' `cloudflare.config.ts` read it, and it builds the web UI for your instance.
+6. **Deploys** the gateway Worker, with its Durable Objects and containers, then the web UI Worker, with `cf deploy`.
 7. **Migrates.** It asks the deployed gateway to bring every database's schema up to date, and to fill the D1 read copies, and it waits until they're complete before it reports success. Until then, lists and searches could show partial results.
 8. **Prints** your instance's URL and the **first-admin claim link**.
 
@@ -149,6 +149,8 @@ The first run takes a few minutes. A new custom domain needs a minute or two for
 | `push.subject` | | A `mailto:` or `https:` address where the browser vendors' push services can reach whoever runs the instance ([Push notifications](push.md)). Default: the instance's origin. |
 | `acceptance` | `--acceptance` | Turns on the `/acceptance/*` administration interface used by githost's test battery, and prints its token once. Off by default. Without it, those routes answer 404. |
 | `rateLimitNamespace` | | The anonymous rate limiter's `namespace_id` (default 1001). It must be unique in the account. |
+| `hooks` | | Push hooks (a repository's `.githost/register.ts`): on unless `false`. They run in Dynamic Workers, billed per use ([Deploying](deploy.md#push-hooks-run-in-the-worker-loader-on-by-default)). |
+| `vars` | | The gateway's optional settings, such as `PLANS` ([Deploying](deploy.md#optional-settings)). |
 | `eventShards` | | No longer used: githost's queues aren't sharded. An instance that had it set drains its shard queues on the next deploy, then you remove it ([Upgrading](upgrading.md#event-shards)). |
 
 ## Rotating secrets
@@ -168,7 +170,17 @@ pnpm selfhost --rotate INTERNAL_SECRET
 | `ADMIN_CLAIM` | The first-admin claim (the same as `--new-claim`). |
 | `ACCEPTANCE_TOKEN` | The acceptance interface's token, when it's on. The new one is printed once. |
 
-A sign-in provider's client secret comes from the provider. Generate a new one there, then set it with `pnpm exec wrangler secret put AUTH_GITHUB_CLIENT_SECRET -c wrangler.selfhost.jsonc` in `apps/gateway` (or the Google or OIDC equivalent).
+Each rotated value replaces the old one in [the secrets folder](#the-secrets-folder).
+
+A sign-in provider's client secret comes from the provider. Generate a new one there, then set it with `pnpm exec wrangler secret put AUTH_GITHUB_CLIENT_SECRET --name githost-gateway` in `apps/gateway` (or the Google or OIDC equivalent; with a prefix, `<prefix>-gateway`), and put the same value in the secrets folder's `gateway.json`.
+
+## The secrets folder
+
+Cloudflare never hands a secret back, so `pnpm selfhost` keeps every value it generates or is given in a folder on your machine, outside the checkout: `~/.config/githost/secrets/<hostname>/` (or under `$XDG_CONFIG_HOME`), or wherever `--secrets-dir` says. It writes each value there before the deploy that uploads it, so a run that stops partway loses nothing. It never deletes a value. The folder is readable only by you (mode 700, its files 600), and it refuses a folder inside the checkout, so no commit or copy of the checkout carries it.
+
+Some of these can't be remade without loss: `AUTH_SECRET` signs every session, and `VAPID_KEYS` is what push subscriptions were made with. Keep the folder, or a copy in a password manager, **apart from the instance's backups** ([Backups](backup.md)): a backup that carries its own keys protects nothing. To run `pnpm selfhost` from another machine, copy the folder there.
+
+The gateway's secrets are declared in its `cloudflare.config.ts` (from `apps/gateway/resources.ts`), so a deploy fails, naming them, if any it declares is neither set on the Worker nor given. `pnpm selfhost` declares exactly the ones the Worker has and the ones it sets in that run.
 
 ## Container images
 
@@ -176,7 +188,7 @@ The engine (git packing, merges, repacks) and the CI runner run as Cloudflare Co
 
 - **GitHub Actions builds the images** ([.github/workflows/images.yml](../../.github/workflows/images.yml)) for `linux/amd64` and publishes them to `ghcr.io/c9r/githost-engine` and `githost-runner`.
 - Each image is tagged `src-<hash>`, a hash of everything its Dockerfile copies at that commit. A commit that doesn't change the engine reuses the engine image built before it, and the image you deploy always matches the code you deploy.
-- **`pnpm selfhost` copies** the image matching your checkout into your account's registry over the registry protocol, with short-lived credentials from `wrangler containers registries credentials`, and pins it by digest. You need no Docker and no GitHub account.
+- **`pnpm selfhost` copies** the image matching your checkout into your account's registry over the registry protocol, with short-lived credentials from `cf containers registries credentials generate`, and pins it by digest. You need no Docker and no GitHub account.
 
 **Private images.** A package in GitHub's registry is private until its owner makes it public. `pnpm selfhost` can still pull it, with a GitHub token that may read it:
 
@@ -214,17 +226,17 @@ Cloudflare's [Deploy to Cloudflare button](https://developers.cloudflare.com/wor
 pnpm selfhost --dry-run --host git.example.com
 ```
 
-`--dry-run` runs every step against a stand-in for wrangler's account commands that records what it would create, and a local stand-in registry for the image copy. It runs `wrangler deploy --dry-run` on the configs it generates, so wrangler builds both Workers and checks the configuration. Nothing is created or uploaded. The pretend account persists in `.wrangler/selfhost-dry-run.json`, so a second dry run shows what a rerun does: nothing new. githost's gate runs this on every change (`tests/selfhost/run.ts`).
+`--dry-run` runs every step with the real `cf`, pointed at a local stand-in for Cloudflare's API that records what it would create (scripts/selfhost/dry-api.ts), and a local stand-in registry for the image copy. It builds both Workers for the pretend instance and checks each with `cf deploy --dry-run`. Nothing is created or uploaded, and no Cloudflare login is needed. The pretend account persists in `.cloudflare/selfhost-dry-run.json`, its secrets folder beside it, so a second dry run shows what a rerun does: nothing new. githost's gate runs this on every change (`tests/selfhost/run.ts`).
 
 ## After your first deploy
 
 The dry run and githost's gate check everything that doesn't need a Cloudflare account. These are the things only your own account can show, worth watching on your first deploy:
 
-- **wrangler against a real account:** creating D1 databases, the bucket, lifecycle rules and queues, and the error text `pnpm selfhost` reads as "doesn't exist" (`[code: 10006]`, `[code: 10007]`, `[code: 11000]`).
-- **The API token permissions** [listed above](#the-api-token), as the minimum that works: Cloudflare doesn't document what containers and the registry credentials need, nor whether a custom domain needs DNS Edit and Zone Read beyond Workers Routes Edit. To find out, a later token can leave those two rows out, and the next run shows whether anything fails.
+- **`cf` against a real account:** creating D1 databases, the bucket, lifecycle rules and queues, and the error codes `pnpm selfhost` reads as "doesn't exist" (`[7404]`, `[10006]`, `[10007]`, `[11000]`) and "R2 isn't enabled" (`[10042]`).
+- **The API token permissions** [listed above](#the-api-token), if you deploy with a token rather than `cf auth login`, as the minimum that works: Cloudflare doesn't document what containers and the registry credentials need, nor whether a custom domain needs DNS Edit and Zone Read beyond Workers Routes Edit. To find out, a later token can leave those two rows out, and the next run shows whether anything fails.
 - **The image copy:** that GitHub's registry hands a pull token for a private package to a classic `read:packages` token sent as Basic credentials to its token endpoint (and serves public packages anonymously), and that Cloudflare's registry accepts the copy (monolithic blob uploads, the manifest type) and runs the result. Until the images are published publicly, a token is needed ([Container images](#container-images)).
 - **The images themselves,** if you build them in your own fork: the workflow and both Dockerfiles.
-- **Secrets through `wrangler deploy --secrets-file`** on the first deploy, and kept across later deploys.
+- **Secrets through `cf deploy --secrets-file`** on the first deploy, and kept across later deploys that don't pass them.
 - **The custom domain** coming up, and the wait for it before migrating.
 - **The CI sandbox in a Container:** whether bubblewrap starts inside a Cloudflare Container (it needs user namespaces). The runner logs its isolation mode in every job's log. If bubblewrap doesn't start, CI refuses every job until the coming container-as-boundary mode lands. If it does start, that mode never triggers.
 - **Rotating `INTERNAL_SECRET` with containers running:** engine and runner containers started before the rotation may hold the old credential until they stop (the engine after 2 idle minutes, the runner after 5). Watch for refused internal calls in that window.
@@ -245,7 +257,7 @@ A new account's first deploy is best a staging instance: the same code under its
 - The checkout is a release (`git checkout v…`, [Install](#install)), with no uncommitted changes to tracked files.
 
 `pnpm selfhost` checks these too, before it builds or creates anything (step 3 below, **Preflight**), but finding out now saves a run. Before the first deploy, `dig +short staging.githost.ai` should print nothing, and `dig +short NS githost.ai` should print two `*.ns.cloudflare.com` names.
-- You're signed in with `wrangler login`, or `CLOUDFLARE_API_TOKEN` holds [the API token](#the-api-token), scoped to that account and the `githost.ai` zone.
+- You're signed in with `cf auth login` ([Sign in to Cloudflare](#sign-in-to-cloudflare)), or `CLOUDFLARE_API_TOKEN` holds [the API token](#the-api-token), scoped to that account and the `githost.ai` zone.
 - The images: until they're published publicly, a GitHub token that can read them, in `GITHOST_GHCR_TOKEN` ([Container images](#container-images)). Add `--image-source ghcr.io/<owner>` if they're built in your own GitHub repository.
 
 **1. A config file of its own.** Then production later keeps the default `githost.config.jsonc`. The rate limiter's namespace has to differ from production's, or the two would share counters.
@@ -277,9 +289,9 @@ It runs these steps in order, each under its own heading:
 - **R2**: the bucket `githost-staging-packs` and its three lifecycle rules.
 - **Queues**: eleven `githost-staging-*` queues.
 - **Container images**: "pulling from ghcr.io/… with GITHOST_GHCR_TOKEN", then the engine and runner copied into `registry.cloudflare.com/<account>/githost-staging-{engine,runner}` and pinned by digest. The first copy moves the whole images. Later runs copy only the layers that changed.
-- **Configuration**: the generated wrangler configs.
-- **Secrets**: "setting INTERNAL_SECRET, AUTH_SECRET, JOB_TOKEN_KEYS, VAPID_KEYS, SETUP_TOKEN, ADMIN_CLAIM, ACCEPTANCE_TOKEN".
-- **Deploy**: three `wrangler deploy` runs on the first deploy (the gateway without the web binding, the web UI, then the gateway again). The container deploys take the longest.
+- **Secrets**: "setting INTERNAL_SECRET, AUTH_SECRET, JOB_TOKEN_KEYS, VAPID_KEYS, SETUP_TOKEN, ADMIN_CLAIM, ACCEPTANCE_TOKEN", and "kept in" the secrets folder (`~/.config/githost/secrets/staging.githost.ai`). Copy it to a password manager now.
+- **Instance**: `.cloudflare/selfhost/instance.json`, then the web UI built for it.
+- **Deploy**: three `cf deploy` runs on the first deploy (the gateway without the web binding, the web UI, then the gateway again). The container deploys take the longest.
 - **Migrations**: it waits for `https://staging.githost.ai` to answer while the custom domain gets its DNS record and certificate, a minute or two and at most five. Then it syncs until "pending: 0".
 - **The summary**: the URL, the **claim link** and the **`ACCEPTANCE_TOKEN`**, each shown once. Put both in a password manager now.
 

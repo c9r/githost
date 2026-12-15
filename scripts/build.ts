@@ -1,5 +1,5 @@
 // Build the native engine and CI runner, the wire crate for wasm (staged at
-// apps/gateway/build/wire.wasm), the web UI (apps/web, Astro, into apps/web/dist), and the MCP views
+// apps/gateway/build/wire.wasm), the web UI (apps/web, Astro, into apps/web/.cloudflare/output), and the MCP views
 // (apps/gateway/src/mcp/views/*.html, each one self-contained page).
 //
 // The four are independent and run in parallel. The wasm build has its own target directory
@@ -332,11 +332,19 @@ const webInputs = [
 const webSkip = new Set([
   "node_modules",
   "dist",
+  ".cloudflare",
   ".astro",
   ".wrangler",
   "test",
 ]);
-const webStamp = join(root, "apps/web/dist/.githost-build");
+/** The web UI's Build Output (adapter 15, Vite plugin 2): its worker.config.json, bundle/ and assets/. */
+export const webOutput = join(
+  root,
+  "apps/web/.cloudflare/output/v1/workers/default",
+);
+// In the output directory, which every build of apps/web empties: a build by anything else (pnpm
+// selfhost's production build for an instance) leaves no stamp, so the next serve rebuilds.
+const webStamp = join(webOutput, ".githost-build");
 
 function webHash(): string {
   const h = createHash("sha256");
@@ -362,13 +370,14 @@ function webHash(): string {
   return h.digest("hex");
 }
 
-/** apps/web/dist (the web UI Worker, dist/server/wrangler.json, and its assets). */
+/** The web UI's Build Output (webOutput): the Worker and its assets. No --mode: Vite refuses
+ * "local" (it is .env's .local suffix), and nothing in apps/web/cloudflare.config.ts depends on one. */
 export async function buildWeb(): Promise<void> {
   const t0 = performance.now();
   const hash = webHash();
   const outputs =
-    existsSync(join(root, "apps/web/dist/server/wrangler.json")) &&
-    existsSync(join(root, "apps/web/dist/client"));
+    existsSync(join(webOutput, "worker.config.json")) &&
+    existsSync(join(webOutput, "assets"));
   if (
     outputs &&
     existsSync(webStamp) &&
@@ -443,6 +452,44 @@ export async function buildViews(): Promise<void> {
   log(`views built in ${since(t0)}`);
 }
 
+/** The gateway's Build Output (apps/gateway/.cloudflare/output/v1), `cf build --mode local` through
+ * Wrangler's bundler (apps/gateway/wrangler.config.ts has its module rules). It bundles wire.wasm,
+ * commit.wasm and the views' pages, so it runs after buildWasm and buildViews. esbuild takes a few
+ * seconds, so it's built every time rather than stamped. */
+export const gatewayOutput = join(
+  root,
+  "apps/gateway/.cloudflare/output/v1/workers/default",
+);
+export async function buildGateway(): Promise<void> {
+  const t0 = performance.now();
+  await run(
+    "[gateway]",
+    process.execPath,
+    [
+      join(root, "apps/gateway/node_modules/cf/bin/cf"),
+      "build",
+      "--mode",
+      "local",
+    ],
+    {
+      cwd: join(root, "apps/gateway"),
+      env: {
+        ...process.env,
+        CF_SEND_TELEMETRY: "false",
+        WRANGLER_SEND_METRICS: "false",
+        WRANGLER_HIDE_BANNER: "true",
+      },
+    },
+  );
+  log(`gateway built in ${since(t0)}`);
+}
+
+/** The gateway's own inputs, then the gateway. */
+export async function buildGatewayAll(): Promise<void> {
+  await all([buildWasm(), buildViews()]);
+  await buildGateway();
+}
+
 /** Wait for every promise; then throw the first failure, if any. */
 export async function all(promises: Promise<unknown>[]): Promise<void> {
   const failed = (await Promise.allSettled(promises)).find(
@@ -456,7 +503,7 @@ export async function build(): Promise<void> {
   const t0 = performance.now();
   const unlock = await lock();
   try {
-    await all([buildNative(), buildWasm(), buildWeb(), buildViews()]);
+    await all([buildNative(), buildGatewayAll(), buildWeb()]);
   } finally {
     unlock();
   }
