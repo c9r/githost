@@ -3632,6 +3632,15 @@ const PRINCIPAL_ROUTES: readonly Route[] = [
       "{name, display_name?}: an agent of the organization's: the org by login (1), its Account POST /agents on the caller's seal (1). 201.",
   },
   {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/orgs/:org/agents",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "The org's agents by name, each with repos_count, pushed_at and last_active_at, Link-paged; members only (the org's Account decides: others 404), anonymous 401, acceptance 404: rest listOrgAgents (≤3: the org from the directory, its Account's GET /agents on the caller's seal, its Tenant's agent stats).",
+  },
+  {
     aspect: "principals",
     method: "POST",
     path: "/api/v3/agents/:owner/:name/revoke",

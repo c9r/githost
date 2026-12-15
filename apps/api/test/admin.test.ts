@@ -247,6 +247,13 @@ describe("an administrator's instance lists (GET /api/admin/repos, /export/accou
         createdAt: 1,
       },
       { name: "mona", id: 101, type: "User", revoked: false, createdAt: 1 },
+      {
+        name: "octo-org",
+        id: 3,
+        type: "Organization",
+        revoked: false,
+        createdAt: 1,
+      },
     ]);
   });
 
@@ -269,6 +276,13 @@ describe("an administrator's instance lists (GET /api/admin/repos, /export/accou
     );
     expect(rest.body).toEqual([
       { name: "mona", id: 101, type: "User", revoked: false, createdAt: 1 },
+      {
+        name: "octo-org",
+        id: 3,
+        type: "Organization",
+        revoked: false,
+        createdAt: 1,
+      },
     ]);
     expect(rest.headers.get("link")).toBeNull();
     const repos = await call(w, "GET", "/api/admin/repos?limit=1", { auth });

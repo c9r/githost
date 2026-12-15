@@ -1397,6 +1397,13 @@ const ORG_V3: readonly (readonly [string, string, string, unknown, number])[] =
     ],
     [
       "GET",
+      "/api/v3/orgs/:org/agents",
+      "/api/v3/orgs/octo-org/agents",
+      undefined,
+      OrgV3.BOUNDS.orgAgents,
+    ],
+    [
+      "GET",
       "/api/v3/users/:agent/repository_invitations",
       "/api/v3/users/mona%2Fscout/repository_invitations",
       undefined,

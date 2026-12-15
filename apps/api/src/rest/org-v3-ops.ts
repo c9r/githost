@@ -35,6 +35,7 @@ import type { Account } from "@githost/github-shapes/users";
 import { HttpError } from "@githost/lib/http-error";
 import type { Deps } from "@githost/rest/deps";
 import { orgNamed } from "@githost/rest/names";
+import * as Agents from "@githost/rest/agents";
 import * as Invitations from "@githost/rest/invitations";
 import * as Orgs from "@githost/rest/orgs";
 import { planShape } from "@githost/rest/plans";
@@ -61,6 +62,7 @@ const BOUNDS = {
   teamRepos: Orgs.BOUNDS.orgTeamRepos,
   orgPlan: 2,
   patchOrgAgent: 2,
+  orgAgents: Agents.BOUNDS.listOrgAgents,
   orgInvitations: Invitations.BOUNDS.orgInvitations,
   cancelOrgInvitation: Invitations.BOUNDS.cancelOrgInvitation,
   repoInvitations: Invitations.BOUNDS.repoInvitations,
@@ -365,6 +367,20 @@ async function getOrgPlan(call: RestCall, orgLogin: string): Promise<Response> {
   }
 }
 
+/** @route GET /api/v3/orgs/:org/agents */
+async function getOrgAgents(
+  call: RestCall,
+  orgLogin: string,
+): Promise<Response> {
+  const deps = await depsOf(call);
+  const page = await Agents.listOrgAgents(
+    deps,
+    orgLogin,
+    pageQueryOf(call.url),
+  );
+  return pageResponse(deps.origin, call.url, page);
+}
+
 /** A cap an owner sets: a positive whole number, or null for the default. */
 function capOf(v: unknown, name: string): number | null {
   if (v === undefined || v === null) return null;
@@ -552,6 +568,7 @@ export {
   BOUNDS,
   answerAgentInvitation,
   getAgentInvitations,
+  getOrgAgents,
   deleteOrgInvitation,
   deleteRepoInvitation,
   getOrgInvitations,
