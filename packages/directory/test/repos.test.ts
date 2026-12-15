@@ -3,18 +3,27 @@ import { join } from "node:path";
 import { describe, it } from "node:test";
 import { createAccount } from "../src/accounts.ts";
 import { Conflict, Refused, reads, type Writer } from "../src/d1.ts";
-import { repoByName, tenantsOf } from "../src/read.ts";
+import {
+  deletedRepos,
+  deletedReposQuery,
+  ownerRepos,
+  repoByName,
+  tenantsOf,
+} from "../src/read.ts";
 import {
   SWEEP_AFTER_MS,
   SWEEP_ROWS,
   claimRepo,
   finishRepos,
+  markDeleted,
   markDeleting,
   moveRepo,
   releaseRepo,
   renameRepo,
+  restoreRepo,
   settleRepo,
   sweep,
+  takenRepo,
   unmarkDeleting,
   unsettledRepos,
   type UnsettledRepo,
@@ -261,5 +270,114 @@ void describe("the sweep", () => {
     await unmarkDeleting(w, id);
     await finishRepos(w, [], [id]);
     assert.equal((await repoByName(w.reads, "octo", "busy"))?.id, id);
+  });
+});
+
+void describe("deleted repositories (the restore window)", () => {
+  void it("hides a deleted one from every read but its owner's list, holds its name, and restores it", async () => {
+    const { w, octo } = await fresh();
+    const id = await ready(w, octo, "cat");
+    assert.equal(await markDeleted(w, id, 1000), true);
+    assert.equal(
+      await markDeleted(w, id, 2000),
+      false,
+      "a repeat keeps the first time",
+    );
+    assert.equal(await repoByName(w.reads, "octo", "cat"), undefined);
+    assert.deepEqual((await ownerRepos(w.reads, octo, "", 10)).items, []);
+    await assert.rejects(
+      claimRepo(w, { ownerId: octo, name: "Cat" }),
+      (e) => e instanceof Conflict,
+    );
+    assert.deepEqual(await takenRepo(w.reads, octo, "CAT"), {
+      id,
+      state: "deleted",
+      at: 1000,
+    });
+    assert.equal(await takenRepo(w.reads, octo, "dog"), undefined);
+    const listed = await deletedRepos(w.reads, octo, undefined, 10);
+    assert.deepEqual(listed.items, [
+      {
+        id,
+        ownerId: octo,
+        name: "cat",
+        createdAt: listed.items[0]?.createdAt,
+        deletedAt: 1000,
+      },
+    ]);
+    assert.equal(listed.next, undefined);
+    assert.equal(await restoreRepo(w, id), true);
+    assert.equal(await restoreRepo(w, id), false, "a repeat changes nothing");
+    assert.equal((await repoByName(w.reads, "octo", "cat"))?.id, id);
+    assert.deepEqual(
+      (await deletedRepos(w.reads, octo, undefined, 10)).items,
+      [],
+    );
+  });
+
+  void it("doesn't count deleted ones against the plan, and the sweep leaves them alone", async () => {
+    const { w, octo } = await fresh();
+    const id = await ready(w, octo, "one");
+    await markDeleted(w, id, 1);
+    const two = await claimRepo(w, { ownerId: octo, name: "two", max: 1 });
+    assert.ok("id" in two, "a deleted repository frees its slot");
+    await settleRepo(w, two.id);
+    assert.deepEqual(await unsettledRepos(w.reads, 10 * SWEEP_AFTER_MS), []);
+  });
+
+  void it("releases a deleted one by id (the purge), freeing its name", async () => {
+    const { d1, w, octo } = await fresh();
+    const id = await ready(w, octo, "cat");
+    await markDeleted(w, id);
+    assert.equal(await releaseRepo(w, id), true);
+    assert.equal(count(d1, "SELECT count(*) AS n FROM repos"), 0);
+    const again = await claimRepo(w, { ownerId: octo, name: "cat" });
+    assert.ok("id" in again);
+    assert.ok(again.id > id, "ids are never reused");
+  });
+
+  void it("pages the deleted list newest first by (at, id), on its own index", async () => {
+    const { d1, w, octo } = await fresh();
+    const ids: number[] = [];
+    for (const name of ["a", "b", "c"]) ids.push(await ready(w, octo, name));
+    await markDeleted(w, ids[0] ?? 0, 5);
+    await markDeleted(w, ids[1] ?? 0, 7);
+    await markDeleted(w, ids[2] ?? 0, 7);
+    const first = await deletedRepos(w.reads, octo, undefined, 2);
+    assert.deepEqual(
+      first.items.map((r) => r.name),
+      ["c", "b"],
+    );
+    const second = await deletedRepos(w.reads, octo, first.next, 2);
+    assert.deepEqual(
+      second.items.map((r) => r.name),
+      ["a"],
+    );
+    assert.equal(second.next, undefined);
+    const q = deletedReposQuery(octo, undefined, 2);
+    const plan = d1.db
+      .prepare("EXPLAIN QUERY PLAN " + q.sql)
+      .all(...(q.params as (string | number)[]))
+      .map((row) => String(row["detail"]))
+      .join("; ");
+    assert.match(plan, /repos_deleted/);
+    assert.doesNotMatch(plan, /TEMP B-TREE/);
+  });
+
+  void it("keeps ids and rows across the table's rebuild (migration 0004)", async () => {
+    const { d1 } = await fresh();
+    const seq = d1.db
+      .prepare("SELECT name FROM sqlite_sequence WHERE name LIKE 'repos%'")
+      .all()
+      .map((r) => String(r["name"]));
+    assert.ok(!seq.includes("repos_next"));
+    const plan = d1.db
+      .prepare(
+        "EXPLAIN QUERY PLAN SELECT id FROM repos WHERE state = 'pending' AND state IN ('pending', 'deleting') AND at < 5 ORDER BY at",
+      )
+      .all()
+      .map((row) => String(row["detail"]))
+      .join("; ");
+    assert.match(plan, /repos_unsettled/);
   });
 });

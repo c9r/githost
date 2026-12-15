@@ -2,7 +2,9 @@
 // repo_tenants. repo is their one writer, and this its one module. A create or delete spans D1
 // and the Repo DO, so a row says how far it got: `pending` until the DO is set up (claimRepo, then
 // settleRepo), `deleting` until the DO is gone (markDeleting, then releaseRepo). The sweep finishes
-// what a request left. Every call is keyed by id and idempotent: at-least-once sagas repeat them,
+// what a request left. A repository in its restore window is `deleted` (markDeleted): its name is
+// held and only its owner's deleted list shows it, until restoreRepo makes it ready again or repo's
+// purge releases it (releaseRepo). The sweep leaves deleted rows alone. Every call is keyed by id and idempotent: at-least-once sagas repeat them,
 // and a newer repository under the same name has another id, so it's never touched.
 
 import {
@@ -103,7 +105,8 @@ export async function claimRepo(
       sql:
         "INSERT INTO repos (owner_id, name, name_lc, created_at, state, at) " +
         "SELECT a.id, ?, ?, ?, 'pending', ? FROM accounts a WHERE a.id = ? AND a.retired_at IS NULL " +
-        "AND (? IS NULL OR (SELECT count(*) FROM repos WHERE owner_id = a.id) < ?) RETURNING id",
+        "AND (? IS NULL OR (SELECT count(*) FROM repos WHERE owner_id = a.id AND state != 'deleted') < ?) " +
+        "RETURNING id",
       params: [c.name, n, at, at, c.ownerId, c.max ?? null, c.max ?? 0],
     }),
     statement<{ id: number; tenant: number }[]>({
@@ -159,6 +162,69 @@ export async function markDeleting(
     }),
   ]);
   return rows.length > 0;
+}
+
+/**
+ * A repository enters its restore window: ready becomes deleted, its name held, every read but
+ * deletedRepos blind to it. `at` is when it was deleted (restorable until at + the window). One
+ * subrequest. Whether it changed (a repeated call doesn't, and keeps the first time).
+ */
+export async function markDeleted(
+  w: Writer,
+  id: number,
+  at = Date.now(),
+): Promise<boolean> {
+  const [rows] = await write(w, [
+    statement<{ id: number }[]>({
+      sql: "UPDATE repos SET state = 'deleted', at = ? WHERE id = ? AND state = 'ready' RETURNING id",
+      params: [at, id],
+    }),
+  ]);
+  return rows.length > 0;
+}
+
+/** A deleted repository is restored: ready again under its name. One subrequest. Whether it changed. */
+export async function restoreRepo(
+  w: Writer,
+  id: number,
+  at = Date.now(),
+): Promise<boolean> {
+  const [rows] = await write(w, [
+    statement<{ id: number }[]>({
+      sql: "UPDATE repos SET state = 'ready', at = ? WHERE id = ? AND state = 'deleted' RETURNING id",
+      params: [at, id],
+    }),
+  ]);
+  return rows.length > 0;
+}
+
+/** What holds a name a claim found taken (claimRepo's Conflict): its state, and since when. */
+export interface TakenRepo {
+  readonly id: number;
+  readonly state: "pending" | "ready" | "deleting" | "deleted";
+  readonly at: number;
+}
+
+/**
+ * The repository holding `name` under `ownerId`, for the create's refusal: a deleted one is
+ * restorable until its `at` plus the window, and the front says so. Read only on the conflict path,
+ * on the primary. One subrequest.
+ */
+export async function takenRepo(
+  r: Reads,
+  ownerId: number,
+  name: string,
+): Promise<TakenRepo | undefined> {
+  const [rows] = await primary(r, [
+    statement<TakenRepo[]>({
+      sql: "SELECT id, state, at FROM repos WHERE owner_id = ? AND name_lc = ?",
+      params: [ownerId, lc(name)],
+    }),
+  ] as const);
+  const row = rows[0];
+  return row === undefined
+    ? undefined
+    : { id: row.id, state: row.state, at: row.at };
 }
 
 /** The Repo DO refused to delete (busy): the repository stands, ready again. One subrequest. Whether it changed. */
@@ -306,8 +372,10 @@ function unsettledQuery(
     sql:
       "SELECT r.id, r.owner_id, r.state, r.at, t.tenant FROM repos r " +
       "LEFT JOIN repo_tenants t ON t.id = r.id " +
-      "WHERE r.state = ? AND r.at < ? ORDER BY r.at LIMIT ?",
-    params: [state, before, SWEEP_ROWS],
+      // The state inline (a closed union, never input), so SQLite sees the partial index's terms.
+      `WHERE r.state = '${state}' AND r.state IN ('pending', 'deleting') AND r.at < ? ` +
+      "ORDER BY r.at LIMIT ?",
+    params: [before, SWEEP_ROWS],
   };
 }
 
