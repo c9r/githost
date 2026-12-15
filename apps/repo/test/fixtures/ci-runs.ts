@@ -215,6 +215,18 @@ const CI_RUN_FIXTURES = {
     answer: { type: "not-found", message: "job 1 not found" },
     match: ["type", "message"],
   } satisfies Fixture<null, unknown>,
+  aJobsLogBeforeItsStored: {
+    name: "a job's log reads 404 until its runner stores it",
+    method: "GET",
+    route: "/ci/jobs/:id(\\d+)/log",
+    path: "/ci/jobs/3/log",
+    object: personRepo,
+    caller: { kind: "anonymous" },
+    body: null,
+    status: 404,
+    answer: { type: "not-found", message: "the log of job 3 not found" },
+    match: ["type", "message"],
+  } satisfies Fixture<null, unknown>,
 };
 
 export { CI_RUN_FIXTURES, CI_RUNS_WORLD };

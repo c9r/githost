@@ -115,6 +115,10 @@ function lineComment(v: unknown, field: string): Pulls.ReviewCommentCreate {
     startLine: Parse.optId(c["startLine"], field + ".startLine"),
     startSide: Parse.optOneOf(SIDES, c["startSide"], field + ".startSide"),
     diffHunk: Parse.optStr(c["diffHunk"], field + ".diffHunk"),
+    commitOid:
+      c["commitOid"] === undefined
+        ? undefined
+        : oid(c["commitOid"], field + ".commitOid"),
     inReplyTo,
     mentions: Parse.mentionIds(c["mentions"], field + ".mentions"),
     reach: IssuesReach.parseReach(c["reach"]),

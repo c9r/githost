@@ -56,6 +56,7 @@ function fakeTenant(): FakeTenant {
     openTo: new Set(),
     port: {
       role: () => Promise.reject(new Error("create asks no role")),
+      grant: () => Promise.reject(new Error("no grant reads here")),
       reserve: async (tenantId, body) => {
         reserves.push({ tenantId, body });
         // As the Tenant's reserve does: a creator other than the owner, only where it may.

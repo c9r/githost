@@ -30,7 +30,7 @@ import Body from "./Body.astro";
 import Reactions from "./Reactions.astro";
 interface Props {
   /** Whom each agent acts for, by login (provenance), shown after its name. */
-  owners?: Map<string, string>;
+  owners?: Map<string, string> | undefined;
   thread: Thread;
   canReply: Can;
   canApply: Can;
@@ -50,8 +50,12 @@ interface Props {
   /** Posted comments the viewer may edit and delete: whose (`may`), the page they post to, and the
    *  comment being edited or deleted now (the page's `edit-line` or `delete-line`), if any. */
   change?: { may: (login: string) => boolean; here: string; editing: string | null; deleting: string | null } | undefined;
+  /** Where a thread cut short (`thread.more`) is read further; absent, it only says it's cut. */
+  moreHref?: string | undefined;
+  /** What the `moreHref` link says: where the rest is read. */
+  moreLabel?: string | undefined;
 }
-const { thread: t, canReply, canApply, context = false, original, head, author, tokensAt, owners, rootNamed = false, pending = null, change } = Astro.props;
+const { thread: t, canReply, canApply, context = false, original, head, author, tokensAt, owners, rootNamed = false, pending = null, change, moreHref, moreLabel = "See them on Files changed" } = Astro.props;
 // Its ⋯ menu: a posted comment its viewer may change.
 const mayChange = (c: { user: { login: string }; pull_request_review_id: number | null }) => change !== undefined && !(pending !== null && c.pull_request_review_id === pending) && change.may(c.user.login);
 // The page with `edit-line` or `delete-line` set (its own query kept: the Files tab's page).
@@ -94,9 +98,9 @@ const replyId = `reply-${t.id}`;
     {t.comments.map((c, i) => (
       <li class="thread-comment" id={`discussion_r${c.id}`}>
         {(!(rootNamed && i === 0) || isDraft(c) || mayChange(c)) && (
-          <div class="tc-head">
+          <div class:list={["tc-head", { "tc-menu-only": rootNamed && i === 0 && !isDraft(c) }]}>
             <p class="tc-who">
-              {!(rootNamed && i === 0) && <><Who name={c.user.login} kind={kindOf(c.user)} showKind forWhom={owners?.get(c.user.login)} /> <a class="muted" href={`#discussion_r${c.id}`}><Time at={ms(c.created_at)} /></a></>}
+              {!(rootNamed && i === 0) && <><Who name={c.user.login} kind={kindOf(c.user)} showKind forWhom={owners?.get(c.user.login)} />{!isDraft(c) && <> <a class="muted" href={`#discussion_r${c.id}`}><Time at={ms(c.created_at)} /></a></>}</>}
               {edited(c) && !(rootNamed && i === 0) && <span class="tc-edited muted" title={`Edited ${new Date(ms(c.updated_at ?? c.created_at)).toISOString().slice(0, 16).replace("T", " ")} UTC`}> · edited</span>}
               {author === c.user.login && !(rootNamed && i === 0) && <> <Label size="sm">Author</Label></>}{isDraft(c) && <> <Label size="sm" variant="attention">Pending</Label></>}
             </p>
@@ -161,6 +165,7 @@ const replyId = `reply-${t.id}`;
       </li>
     ))}
   </ol>
+  {t.more === true && <p class="tc-more small muted">{moreHref !== undefined ? <>Later replies aren't shown here. <a href={moreHref}>{moreLabel}</a>.</> : "Later replies past these aren't shown."}</p>}
   {draftThread ? null : canReply.ok ? (
     <details class="thread-reply">
       <summary><Icon name="reply" /> Reply…</summary>
@@ -182,6 +187,12 @@ const replyId = `reply-${t.id}`;
   .thread-comments { list-style: none; margin: 0; padding: 0; }
   .thread-comment { padding: var(--space-3) var(--space-4); font-size: var(--text-body); line-height: var(--lh-body); border-top: 1px solid var(--border-muted); display: flex; flex-direction: column; gap: var(--space-2); }
   .thread-comment:first-child { border-top: 0; }
+  .tc-more { margin: 0; padding: var(--space-2) var(--space-4); border-top: 1px solid var(--border-muted); }
+  /* The card already names the first comment's author: its head holds only the ⋯ menu, which sits
+     in the comment's corner beside the text rather than on a row of its own. */
+  .thread-comment:has(> .tc-menu-only) { position: relative; padding-inline-end: calc(var(--space-4) + 2rem); }
+  .tc-head.tc-menu-only { position: absolute; inset-block-start: var(--space-3); inset-inline-end: var(--space-3); }
+  .tc-head.tc-menu-only > .tc-who { display: none; }
   /* Its links are 24px targets (WCAG 2.5.8): a 25px line keeps the name's padded box off the time
      on the next line when a narrow thread wraps, and the name wraps whole rather than clipping. */
   .tc-head { display: flex; align-items: flex-start; gap: var(--space-2); }

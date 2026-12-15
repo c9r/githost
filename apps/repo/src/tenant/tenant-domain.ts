@@ -55,7 +55,7 @@ import {
   type MembersAnswer,
   type TeamsAnswer,
   type Role,
-  type Via,
+  type PeopleAnswer,
 } from "./reach/reach.ts";
 import * as RetentionSql from "./retention/retention-sql.ts";
 import * as ReachLoginsOps from "./reach/reach-logins-ops.ts";
@@ -225,15 +225,6 @@ const notYet = (): never => {
 const MEMBER_ROLES: readonly MemberRole[] = ["owner", "member"];
 const isMemberRole = (v: unknown): v is MemberRole =>
   typeof v === "string" && (MEMBER_ROLES as readonly string[]).includes(v);
-const VIAS: readonly Via[] = [
-  "owner",
-  "org-owner",
-  "base",
-  "team",
-  "direct",
-  "agent-owner",
-];
-const isVia = (v: string): v is Via => (VIAS as readonly string[]).includes(v);
 const isUse = (v: unknown): v is Usage.Use =>
   typeof v === "string" && (UsageOps.USES as readonly string[]).includes(v);
 
@@ -916,21 +907,28 @@ class TenantDomain extends DurableObject<Env> {
           ReachOps.assignable(access, requiredIntParam(url, "repoId")),
         );
       case "GET /reach/people": {
-        const via = url.searchParams.get("via");
-        if (via !== null && via !== "" && !isVia(via))
-          return contract("via must be one of " + VIAS.join(", "));
-        return json(
-          ReachOps.people(
-            access,
-            requiredIntParam(url, "repoId"),
-            via === null || via === "" ? null : via,
-            intParam(url, "after", 0),
-            limitParam(url, PAGE),
-          ),
-        );
+        const answer: PeopleAnswer = ReachOps.people(access, {
+          repoId: requiredIntParam(url, "repoId"),
+          affiliation: oneOf(url, "affiliation", ["all", "direct", "outside"]),
+          after: url.searchParams.get("after"),
+          limit: limitParam(url, PAGE),
+        });
+        return json(answer);
       }
       case "GET /reach/invitations":
-        const answer: InvitationsAnswer = ReachOps.invitations(access, now);
+        // Absent: every kind.
+        const kind = url.searchParams.has("kind")
+          ? oneOf(url, "kind", ["org", "repo"])
+          : null;
+        const repoId = intParam(url, "repoId", 0);
+        const answer: InvitationsAnswer = ReachOps.invitations(
+          access,
+          {
+            ...(kind === null ? {} : { kind }),
+            ...(repoId === 0 ? {} : { repoId }),
+          },
+          now,
+        );
         return json(answer);
       case "POST /reach/invitations":
         return json(

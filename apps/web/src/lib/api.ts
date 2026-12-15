@@ -177,6 +177,9 @@ export type AskedDecision = {
     name: string;
     at: string;
     pushed_by: string | null;
+    /** An agent asker (githost's): "agent", and whom it acts for, so it reads "builder-1 for ada". */
+    kind?: Kind | undefined;
+    owner?: string | undefined;
   } | null;
   recommend: string | null;
   options: string[];

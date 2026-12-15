@@ -1,22 +1,21 @@
 ---
 // Create a repository (GitHub's /new): an owner (you, or an organization you own), a name and a
-// visibility. POST /user/repos or /orgs/:org/repos; on success, the new repository's page. The API
-// decides who may create where: its refusal (403, or 422 for a taken or invalid name) is shown
-// on the form, with what was typed kept.
+// visibility. RepoService's create (lib/account/new-repo.ts); on success, the new repository's
+// page. RepoService decides who may create where: its refusal (403, 409 for a name a deleted
+// repository holds, or 422 for a taken or invalid name) is shown on the form, with what was typed kept.
 import Icon from "../components/Icon.astro";
 import Button from "../components/Button.astro";
 import Flash from "../components/Flash.astro";
 import PageHeader from "../components/PageHeader.astro";
 import Layout from "../layouts/Layout.astro";
-import { ApiError } from "../lib/api";
+import { HttpError } from "@githost/lib/http-error";
+import { createRepository, owners as ownersOf } from "../lib/account/new-repo";
 import { newRepoPath, repoPath } from "../lib/format";
-import { loadMyOrgs } from "../lib/orgs";
-import { createRepo } from "../lib/users";
 
-const { api, me } = Astro.locals;
+const { services, me } = Astro.locals;
 if (!me || me.kind === "admin") return Astro.rewrite("/404");
 
-const orgs = (await loadMyOrgs(api)).filter((o) => o.role === "owner").map((o) => o.org);
+const owners = await ownersOf(services, me.name);
 let owner = Astro.url.searchParams.get("owner") ?? me.name;
 let name = "";
 let description = "";
@@ -31,18 +30,17 @@ if (Astro.request.method === "POST") {
   description = String(form.get("description") ?? "").trim();
   if (!name) formError = "Give the repository a name.";
   else if (!/^[A-Za-z0-9._-]+$/.test(name)) formError = "A name is letters, digits, “.”, “-” and “_” only.";
-  else if (owner !== me.name && !orgs.includes(owner)) formError = "You can create repositories only for yourself or an organization you own.";
+  else if (!owners.includes(owner)) formError = "You can create repositories only for yourself or an organization you own.";
   else {
     try {
-      const full = await createRepo(api, owner === me.name ? null : owner, name, visibility, description);
+      const full = await createRepository(services, me.name, { owner, name, visibility, description });
       return Astro.redirect(repoPath(full), 303);
     } catch (e) {
-      if (!(e instanceof ApiError) || e.status >= 500) throw e;
-      formError = e.status === 422 ? `${owner}/${name} can't be created: ${e.message}.` : `That wasn't allowed: ${e.message}.`;
+      if (!(e instanceof HttpError) || e.status >= 500) throw e;
+      formError = e.status === 422 || e.status === 409 ? `${owner}/${name} can't be created: ${e.message}.` : `That wasn't allowed: ${e.message}.`;
     }
   }
 }
-const owners = [me.name, ...orgs];
 if (!owners.includes(owner)) owner = me.name;
 ---
 <Layout title="New repository">

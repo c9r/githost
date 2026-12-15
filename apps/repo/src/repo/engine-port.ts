@@ -1,7 +1,7 @@
 // What the Repo Domain needs of its engine, as one interface, so tests fake it with no namespace:
 // one JSON code action against this repository's own packs, one DO subrequest to EngineDomain; and
 // collection's list and delete, one EngineService subrequest each; a server-side pack's put; and a
-// pack job's start, one EngineDomain subrequest.
+// pack job's start, one EngineDomain subrequest; and a CI log's range, one EngineService subrequest.
 // The caller mints the pack grant from the Domain's own packs (the code aspect's codeGrant), and the
 // real port calls EngineDomainClient.code with it (ports.ts). merge/compute asks `mergeability`;
 // the /code path every read action; MergePath `mergeability` and `merge`, under a push grant.
@@ -11,6 +11,7 @@ import type {
   JobAccepted,
   JobRequest,
   ListPage,
+  LogRange,
 } from "@githost/engine/contract";
 
 /**
@@ -59,6 +60,17 @@ interface EnginePort {
    * or no answer is a throw. One subrequest.
    */
   startJob(req: JobRequest): Promise<JobAccepted>;
+  /**
+   * At most `length` bytes of the CI log at `key` from byte `from`, under a `log` grant naming that
+   * key (ci-logs-ops.ts), and the log's whole size: EngineService /logs/range. A log not stored is
+   * a 404 HttpError, a `from` past its end a 416. One subrequest.
+   */
+  logRange(
+    granted: Granted,
+    key: string,
+    from: number,
+    length: number,
+  ): Promise<LogRange>;
 }
 
 /**

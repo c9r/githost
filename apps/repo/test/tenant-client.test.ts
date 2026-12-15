@@ -105,6 +105,16 @@ const CASES: Readonly<Record<keyof typeof F, Case>> = {
     f: F.aMemberAsksWhoCanBeAssigned,
     call: (a) => TenantClient.assignable(a, org, REPOS.orgRepo),
   },
+  aMemberListsARepositorysPeople: {
+    f: F.aMemberListsARepositorysPeople,
+    call: (a) =>
+      TenantClient.people(a, org, {
+        repoId: REPOS.orgRepo,
+        affiliation: "all",
+        after: null,
+        limit: 100,
+      }),
+  },
   aMemberPullsTheOrgsRepositories: {
     f: F.aMemberPullsTheOrgsRepositories,
     call: (a) =>
