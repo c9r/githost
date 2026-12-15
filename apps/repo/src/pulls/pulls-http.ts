@@ -19,7 +19,7 @@ import * as Parse from "../issues/issues-parse.ts";
 import * as IssuesSql from "../issues/issues-sql.ts";
 import type * as Issues from "../issues/issues.ts";
 import { actingOf, readerOf } from "../repo/acting.ts";
-import { allows, can } from "../repo/can.ts";
+import { allows, callerOf, can, sameCaller } from "../repo/can.ts";
 import type * as Repo from "../repo/repo.ts";
 import { matchRoute, requireAccepted } from "../route-guard.ts";
 import * as DecisionsOps from "../decisions/decisions-ops.ts";
@@ -169,6 +169,7 @@ async function routePulls(
                   asked.repoId,
                   asked.ref,
                   acting.actor,
+                  sameCaller(callerOf(access), acting.actor),
                 )
               ).tip ?? null,
             );

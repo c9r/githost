@@ -2,6 +2,8 @@
 // copy that pages the rest, and the parent's list of its direct forks. Objects aren't copied: a
 // fork's packs table lists its parent's keys, and the network's ledger (NetworkDomain) says who
 // borrows them.
+import type * as Acts from "../acts/acts.ts";
+import type { Principal } from "@githost/lib/claims";
 import type * as Repo from "../repo/repo.ts";
 
 /** Most refs a snapshot or a copy step carries; `forks/copy-refs` pages the rest. */
@@ -78,6 +80,13 @@ interface ForkLoan {
    * the base's readers). The lender lends only while they can read it here.
    */
   readonly reader: Repo.Actor;
+  /**
+   * The reader's own claims when the loan reads for its caller now (merge-upstream, opening a pull
+   * from a fork): the lender decides as them, token, grant version and chain included. Null for a
+   * pull's author read later, who isn't the caller (the account's role as it stands, within what
+   * `reader` was let do).
+   */
+  readonly caller: Principal | null;
 }
 
 /** The repository a loan is for: its id and its visibility, which the lender checks. */

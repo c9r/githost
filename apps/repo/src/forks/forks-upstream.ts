@@ -32,7 +32,7 @@ import * as ProvenanceSql from "../provenance/provenance-sql.ts";
 import type * as Refs from "../refs/refs.ts";
 import * as RefsOps from "../refs/refs-ops.ts";
 import * as RefsSql from "../refs/refs-sql.ts";
-import { can } from "../repo/can.ts";
+import { callerOf, can, sameCaller } from "../repo/can.ts";
 import type * as Engine from "../repo/engine-port.ts";
 import { REQUEST_GRANT_MS } from "../repo/mint.ts";
 import type * as Repo from "../repo/repo.ts";
@@ -108,6 +108,10 @@ async function mergeUpstream(
     networkId,
     branch,
     reader,
+    sameCaller(callerOf(access), {
+      accountId: subject.accountId,
+      ownerId: subject.ownerId,
+    }),
   );
   if (upstream === "unreadable")
     throw new HttpError({

@@ -766,6 +766,7 @@ describe("forks", () => {
               track: null,
               ref: null,
               reader: { accountId: OWNER, ownerId: null },
+              caller: null,
             },
           );
           return null;
@@ -825,15 +826,36 @@ describe("forks", () => {
           instance.context = undefined;
         }
       });
-    const loan = (reader: number) => (access: Repo.ContextAccess) =>
-      ForksOps.lend(access, {
-        base: forkId,
-        networkId: parentId,
-        visibility: "private",
-        track: null,
-        ref: "main",
-        reader: { accountId: reader, ownerId: null },
-      }).then((l) => l.keys.length >= 0);
+    const loan =
+      (reader: number, caller: Principal | null = null) =>
+      (access: Repo.ContextAccess) =>
+        ForksOps.lend(access, {
+          base: forkId,
+          networkId: parentId,
+          visibility: "private",
+          track: null,
+          ref: "main",
+          reader: { accountId: reader, ownerId: null },
+          caller,
+        }).then((l) => l.keys.length >= 0);
+    // G-fork-18: read as the caller, with the claims it presented: a fine-grained token scoped to
+    // the fork alone doesn't read the parent, though the account does.
+    const withToken = (repos: readonly number[] | "all"): Principal => ({
+      kind: "user",
+      id: STAYING,
+      login: "staying",
+      owner: null,
+      chain: [],
+      token: {
+        id: "t-fork",
+        scopes: { contents: "read" },
+        repos,
+        refs: null,
+        paths: null,
+      },
+      session: null,
+      grantVersion: null,
+    });
     const readers = (access: Repo.ContextAccess) =>
       ForksOps.readersOf(access.context, [
         { accountId: COLLABORATOR, ownerId: null },
@@ -841,6 +863,12 @@ describe("forks", () => {
       ]).then((a) => a.readers);
     // (can() keeps a Tenant's answer a minute, so each loan here is its reader's first.)
     expect(await asParent(loan(STAYING))).toBe(true);
+    expect(await asParent(loan(STAYING, withToken([forkId])))).toBe(
+      "the reader can't read this repository",
+    );
+    expect(await asParent(loan(STAYING, withToken([forkId, parentId])))).toBe(
+      true,
+    );
     expect(await asParent(readers)).toEqual([COLLABORATOR, 4302]);
     granted.delete(COLLABORATOR);
     expect(await asParent(loan(COLLABORATOR))).toBe(
