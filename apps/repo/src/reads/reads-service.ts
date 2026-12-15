@@ -24,6 +24,7 @@ import { mintRepoSeal } from "../repo/mint.ts";
 import type * as Directory from "../tenant/directory/directory.ts";
 import type * as Feed from "../tenant/feed/feed.ts";
 import type * as Reviews from "../tenant/reviews/reviews.ts";
+import * as ReviewsNarrow from "../tenant/reviews/reviews-narrow.ts";
 import * as TenantClient from "../tenant/tenant-client.ts";
 import * as ReadsClient from "./reads-client.ts";
 import * as Merge from "./reads-merge.ts";
@@ -256,6 +257,21 @@ const EVENTS_KIND: Kind<Feed.Item, Reads.MergedEvent> = {
   sourceCursor: Merge.eventsCursor,
 };
 
+/** The sources' totals summed: capped when one capped, or didn't answer with one. */
+function totalOf(pages: Reads.SourcesAnswer["pages"]): Reviews.Total {
+  let count = 0;
+  let capped = false;
+  for (const p of pages) {
+    const t = p.page?.total;
+    if (t === undefined) capped = true;
+    else {
+      count += t.count;
+      capped ||= t.capped;
+    }
+  }
+  return { count, capped };
+}
+
 async function mergedPage<T, R>(
   env: Env,
   ports: ReadsPorts,
@@ -270,11 +286,15 @@ async function mergedPage<T, R>(
     readonly reviewKind: Reviews.Query["kind"];
     readonly repoId: number | null;
     readonly actorId: number | null;
+    /** Reviews only: a search's qualifiers. */
+    readonly narrow: Reviews.Narrow | null;
   },
   kind: Kind<T, R>,
 ): Promise<{
   readonly items: R[];
   readonly cursor: string | null;
+  /** Reviews counted on a first page: the sources' totals summed. */
+  readonly total: Reviews.Total | undefined;
   /** Each source's head, when this was a first page and every source answered with one. */
   readonly tail: string | null;
   /** Sources past MAX_SOURCES, not read. */
@@ -290,8 +310,15 @@ async function mergedPage<T, R>(
       epoch: sigs.get(tenantId)?.epoch ?? 0,
       cursor: kind.sourceCursor(before.get(tenantId) ?? null),
     }));
+  const counting = q.narrow?.count === true && q.cursor === null;
   if (sources.length === 0)
-    return { items: [], cursor: null, tail: null, omitted };
+    return {
+      items: [],
+      cursor: null,
+      total: counting ? { count: 0, capped: false } : undefined,
+      tail: null,
+      omitted,
+    };
   const answer = await ReadsClient.sources(
     { RepoService: ports.self, token: await onSeal(env, reader, "sources") },
     {
@@ -304,6 +331,7 @@ async function mergedPage<T, R>(
       reviewKind: q.reviewKind,
       repoId: q.repoId,
       actorId: q.actorId,
+      narrow: q.narrow === null ? null : ReviewsNarrow.narrowText(q.narrow),
       sources,
     },
   );
@@ -325,6 +353,7 @@ async function mergedPage<T, R>(
   return {
     items: merged.items,
     cursor: Merge.encodeCursor(merged.positions),
+    total: counting ? totalOf(answer.pages) : undefined,
     tail:
       q.cursor === null && heads.size === ids.length
         ? Merge.encodeCursor(heads)
@@ -421,6 +450,7 @@ async function tailRead(
         reviewKind: null,
         repoId: q.repoId,
         actorId: q.actorId,
+        narrow: null,
         sources,
       },
     );
@@ -707,6 +737,7 @@ async function childPages(
                 reviewKind: null,
                 repoId: body.repoId,
                 actorId: body.actorId,
+                narrow: null,
               }
             : {
                 kind: body.kind,
@@ -719,6 +750,10 @@ async function childPages(
                 reviewKind: body.reviewKind,
                 repoId: body.repoId,
                 actorId: body.actorId,
+                narrow:
+                  body.narrow === null
+                    ? null
+                    : ReviewsNarrow.narrowOf(new URLSearchParams(body.narrow)),
               },
         );
         const ranked =
@@ -821,6 +856,12 @@ function sourcesBodyOf(v: unknown): Reads.SourcesBody {
     return contract("actorId filters events only");
   if (kind !== "events" && kind !== "reviews" && repoId !== null)
     return contract("repoId filters events and reviews only");
+  // Absent from a caller that never narrows.
+  const narrow: unknown = Reflect.get(v, "narrow") ?? null;
+  if (!(narrow === null || typeof narrow === "string"))
+    return contract("narrow must be a string of query parameters or null");
+  if (narrow !== null && kind !== "reviews" && kind !== "waiting")
+    return contract("narrow narrows reviews only");
   return {
     mode,
     kind,
@@ -831,6 +872,7 @@ function sourcesBodyOf(v: unknown): Reads.SourcesBody {
     reviewKind,
     repoId,
     actorId,
+    narrow,
     sources: refs,
   };
 }
@@ -889,6 +931,7 @@ async function routeReadsService(
           reviewKind: null,
           repoId: null,
           actorId: null,
+          narrow: null,
         },
         sort === "updated"
           ? RECENT_KIND
@@ -920,12 +963,14 @@ async function routeReadsService(
           reviewKind: optionalReviewKind(url),
           repoId: optionalId(url, "repoId"),
           actorId: null,
+          narrow: ReviewsNarrow.narrowOf(url.searchParams),
         },
         waiting ? WAITING_KIND : REVIEWS_KIND,
       );
       const answer: Reads.ReviewsAnswer = {
         reviews: page.items,
         cursor: page.cursor,
+        ...(page.total === undefined ? {} : { total: page.total }),
         ...omittedOf(page.omitted),
       };
       return json(answer);
@@ -949,6 +994,7 @@ async function routeReadsService(
           reviewKind: null,
           repoId: null,
           actorId: null,
+          narrow: null,
         },
         SEARCH_KIND,
       );
@@ -1001,6 +1047,7 @@ async function routeReadsService(
           reviewKind: null,
           repoId: optionalId(url, "repoId"),
           actorId: optionalId(url, "actorId"),
+          narrow: null,
         },
         EVENTS_KIND,
       );

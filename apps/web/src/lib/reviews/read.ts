@@ -38,6 +38,8 @@ export interface ReviewsPage {
   readonly next: string | null;
   /** Owners' reviews the merged reads left out, past their 16 sources: their entries aren't here. */
   readonly omitted: number;
+  /** The matches, when the ask counted and this was a first page (repo's Reviews.Total). */
+  readonly total?: ReadsClient.ReviewsAnswer["total"];
 }
 
 export interface ReviewsAsk {
@@ -50,6 +52,8 @@ export interface ReviewsAsk {
   readonly q: string | null;
   /** Most recently updated first (the default), or open pull requests longest waiting first. */
   readonly sort?: "updated" | "waiting" | undefined;
+  /** A search's qualifiers, and whether to count a first page's matches. */
+  readonly narrow?: ReadsClient.ReviewsQuery["narrow"];
   readonly cursor: string | null;
   readonly limit: number;
 }
@@ -132,7 +136,9 @@ export async function reviewsPage(
   const answer = await readReviews(s, ask);
   const entries = answer.reviews;
   const omitted = answer.omitted ?? 0;
-  if (entries.length === 0) return { rows: [], next: answer.cursor, omitted };
+  const counted = answer.total === undefined ? {} : { total: answer.total };
+  if (entries.length === 0)
+    return { rows: [], next: answer.cursor, omitted, ...counted };
   const [who, repo] = await Promise.all([
     people(s, reviewIds(entries)),
     repoNames(
@@ -144,6 +150,7 @@ export async function reviewsPage(
     rows: reviewRows(entries, who, repo),
     next: answer.cursor,
     omitted,
+    ...counted,
   };
 }
 

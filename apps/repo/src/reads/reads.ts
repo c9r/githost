@@ -57,6 +57,8 @@ interface ReviewsQuery {
   readonly repoId: number | null;
   /** Newest update first (absent: the default), or open pull requests the longest waiting first. */
   readonly sort?: "updated" | "waiting";
+  /** A search's qualifiers; absent: none. */
+  readonly narrow?: Reviews.Narrow | undefined;
   readonly cursor: string | null;
   readonly limit: number;
 }
@@ -64,6 +66,11 @@ interface ReviewsQuery {
 interface ReviewsAnswer {
   readonly reviews: readonly Reviews.Listed[];
   readonly cursor: string | null;
+  /**
+   * The matches across the sources read, when the narrowing asked to count and this was a first
+   * page; `capped` when a source stopped counting at MAX_COUNT or didn't answer, so it's at least.
+   */
+  readonly total?: Reviews.Total | undefined;
   /**
    * Sources the read left out: past its 16 (the reader's home first), their items aren't here.
    * Absent when every source was read.
@@ -203,6 +210,8 @@ interface SourcesBody {
   /** Events and reviews (null otherwise, and then all): one repository's. Events only: one actor's. */
   readonly repoId: number | null;
   readonly actorId: number | null;
+  /** Reviews only (null otherwise): a search's qualifiers, as query parameters (reviews-narrow.ts). */
+  readonly narrow: string | null;
   /** ≤ 16; past MAX_CHILD_SOURCES the child splits. */
   readonly sources: readonly SourceRef[];
 }
