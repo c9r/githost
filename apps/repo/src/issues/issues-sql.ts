@@ -681,7 +681,13 @@ function markLabelDeleted(
     .toArray();
 }
 
-/** Bump the version of every issue a label or milestone is on: one statement, its ETags change. */
+/**
+ * Bump the version of every issue a label or milestone is on: one statement, so every ETag that
+ * showed it changes. Its cost grows with the issues carrying it, but it's local SQL in this Domain
+ * (no subrequests) and indexed (issue_labels_label, issues_milestone): a deliberate choice, since
+ * a stale ETag would serve a deleted label. If a repository's label ever carries enough issues for
+ * this to stall the object, move it to a bounded actor message that bumps a page at a time.
+ */
 function touchIssuesWith(
   sql: SqlStorage,
   on: { readonly labelId: number } | { readonly milestone: number },
@@ -1218,6 +1224,21 @@ function selectCommenters(
     .map((r) => r.accountId);
 }
 
+/** What an account has authored here: pull requests, and how many of them merged (author_association). */
+type AuthorHistory = { readonly pulls: number; readonly mergedPulls: number };
+
+function selectAuthorHistory(
+  sql: SqlStorage,
+  accountId: Repo.AccountId,
+): AuthorHistory {
+  return sql
+    .exec<AuthorHistory>(
+      "SELECT COUNT(*) AS pulls, COUNT(merged_at) AS mergedPulls FROM issues WHERE author_id = ? AND is_pull = 1",
+      accountId,
+    )
+    .one();
+}
+
 // ---- reactions ----
 
 function selectReactionCounts(
@@ -1413,6 +1434,7 @@ export {
   markCommentDeleted,
   purgeComments,
   selectLastCommentAt,
+  selectAuthorHistory,
   selectCommenters,
   selectReactionCounts,
   selectReactions,

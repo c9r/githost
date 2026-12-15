@@ -5,6 +5,8 @@ import { actOf } from "./fixtures/acts.ts";
 import { RESTORE_WINDOW_MS, listVersions } from "@githost/lib/versions";
 import { describe, expect, it } from "vitest";
 import * as IssuesOps from "../src/issues/issues-ops.ts";
+import { actingOf } from "../src/repo/acting.ts";
+import { pathGate } from "../src/repo/path-gate.ts";
 import * as IssuesSql from "../src/issues/issues-sql.ts";
 import {
   OTHER,
@@ -15,7 +17,7 @@ import {
   eventTypes,
   thrown,
   withCollab,
-} from "./fixtures/collab.ts";
+} from "./fixtures/collab-world.ts";
 
 const owner = acting(OWNER, "admin");
 const person = acting(PERSON, "read");
@@ -402,5 +404,31 @@ describe("issues: every change can be undone", () => {
     expect(out.noMilestone).toBeNull();
     expect(out.milestone).toBe("v1");
     expect(out.open).toBe(1);
+  });
+});
+
+describe("actingOf", () => {
+  it("reads the author's relation from can()'s answer and this repository's pulls", async () => {
+    const out = await withCollab((access) => {
+      const subject = (accountId: number) => ({
+        accountId,
+        ownerId: null,
+        login: null,
+        kind: "user" as const,
+        chain: [],
+      });
+      const answer = (accountId: number, role: "read" | "write") => ({
+        role,
+        subject: subject(accountId),
+        bypass: null,
+        paths: pathGate([], role, () => false),
+      });
+      return [
+        actingOf(access, answer(11, "write")).relation,
+        actingOf(access, answer(PERSON, "write")).relation,
+        actingOf(access, answer(OTHER, "read")).relation,
+      ];
+    });
+    expect(out).toEqual(["owner", "collaborator", "none"]);
   });
 });

@@ -6,6 +6,7 @@ import { describe, expect, it } from "vitest";
 import type { Accepts, Route } from "@githost/lib/route-table";
 import * as Routes from "../src/routes.ts";
 import type { Caller, Fixture } from "./fixtures/fixture.ts";
+import { COLLAB_FIXTURES } from "./fixtures/collab.ts";
 import { INBOX_FIXTURES } from "./fixtures/inbox.ts";
 import { READS_FIXTURES } from "./fixtures/reads.ts";
 import { REPO_FIXTURES } from "./fixtures/repo.ts";
@@ -16,7 +17,10 @@ import { TENANT_FIXTURES } from "./fixtures/tenant.ts";
 const OBJECT_FIXTURES: Readonly<
   Record<string, readonly Fixture<unknown, unknown>[]>
 > = {
-  RepoDomain: Object.values(REPO_FIXTURES),
+  RepoDomain: [
+    ...Object.values(REPO_FIXTURES),
+    ...Object.values(COLLAB_FIXTURES),
+  ],
   TenantDomain: Object.values(TENANT_FIXTURES),
   InboxDomain: Object.values(INBOX_FIXTURES),
   RunnerQueueDomain: Object.values(RUNNER_QUEUE_FIXTURES),

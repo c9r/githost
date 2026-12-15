@@ -1,0 +1,307 @@
+// The issues aspect's routes, within the repository's object `r<repoId>` (a draft for plat-actors'
+// review, before the handlers).
+//
+// Bounds: every route calls can() once, which asks the payer's Tenant at most once (repo-routes.ts),
+// and then runs one transaction in this Domain: 1. Nothing else leaves the object. People are account
+// ids both ways: a front resolves the logins it was given (assignees, @mentions in a body) in its one
+// bulk directory read and sends ids, and resolves the ids it gets back the same way. Mentions only
+// decide who's notified, so taking them from the front trusts it with nothing more than the front
+// already decides.
+//
+// Writes accept a job too: a CI job's token with `issues: write` comments and labels, as GitHub's
+// GITHUB_TOKEN does. can() checks the job's permissions block.
+import {
+  anonymous,
+  job,
+  principal,
+  type Route,
+} from "@githost/lib/route-table";
+
+const read = [anonymous, principal, job];
+const write = [principal, job];
+
+const ISSUES_ROUTES: readonly Route[] = [
+  {
+    aspect: "issues",
+    method: "GET",
+    path: "/issues",
+    accepts: read,
+    subrequests: 1,
+    summary:
+      "A page of issues (and pull requests with `pulls=true`): state, labels, assignee, author, mentioned, milestone, since, sort, direction, cursor, limit (at most 100).",
+  },
+  {
+    aspect: "issues",
+    method: "POST",
+    path: "/issues",
+    accepts: write,
+    subrequests: 1,
+    summary:
+      "Open an issue (issues:write). Labels, assignees and a milestone are set for triage and up, and dropped for others, as GitHub does. 201 with Issues.Val.",
+  },
+  {
+    aspect: "issues",
+    method: "GET",
+    path: "/issues/:number",
+    accepts: read,
+    subrequests: 1,
+    summary: "An issue, or a pull request's issue part.",
+  },
+  {
+    aspect: "issues",
+    method: "GET",
+    path: "/issues/:number/page",
+    accepts: read,
+    subrequests: 1,
+    summary:
+      "The issue page's one read: the issue, the first page of its timeline (comments and events in order), the caller's permission and reactions. Shape settled with plat-web.",
+  },
+  {
+    aspect: "issues",
+    method: "PATCH",
+    path: "/issues/:number",
+    accepts: write,
+    subrequests: 1,
+    summary:
+      "Edit: title, body and state for the author or triage; labels, assignees and milestone for triage. Each changed field keeps its prior value.",
+  },
+  {
+    aspect: "issues",
+    method: "PUT",
+    path: "/issues/:number/lock",
+    accepts: write,
+    subrequests: 1,
+    summary: "Lock the conversation, with an optional reason (triage). 204.",
+  },
+  {
+    aspect: "issues",
+    method: "DELETE",
+    path: "/issues/:number/lock",
+    accepts: write,
+    subrequests: 1,
+    summary: "Unlock the conversation (triage). 204.",
+  },
+  {
+    aspect: "issues",
+    method: "POST",
+    path: "/issues/:number/labels",
+    accepts: write,
+    subrequests: 1,
+    summary:
+      "Add labels by name, creating unknown names (triage). At most 100 on an issue.",
+  },
+  {
+    aspect: "issues",
+    method: "PUT",
+    path: "/issues/:number/labels",
+    accepts: write,
+    subrequests: 1,
+    summary: "Replace the issue's labels (triage).",
+  },
+  {
+    aspect: "issues",
+    method: "DELETE",
+    path: "/issues/:number/labels/:name",
+    accepts: write,
+    subrequests: 1,
+    summary: "Take a label off the issue (triage). 404 if it isn't on it.",
+  },
+  {
+    aspect: "issues",
+    method: "POST",
+    path: "/issues/:number/assignees",
+    accepts: write,
+    subrequests: 1,
+    summary: "Add assignees by account id (triage). At most 10.",
+  },
+  {
+    aspect: "issues",
+    method: "DELETE",
+    path: "/issues/:number/assignees",
+    accepts: write,
+    subrequests: 1,
+    summary: "Remove assignees by account id (triage).",
+  },
+  {
+    aspect: "issues",
+    method: "GET",
+    path: "/issues/:number/comments",
+    accepts: read,
+    subrequests: 1,
+    summary: "A page of the issue's comments, oldest first.",
+  },
+  {
+    aspect: "issues",
+    method: "POST",
+    path: "/issues/:number/comments",
+    accepts: write,
+    subrequests: 1,
+    summary:
+      "Comment (issues:write; pulls:write for a pull request). A locked conversation takes comments from write access up. 201 with CommentVal.",
+  },
+  {
+    aspect: "issues",
+    method: "GET",
+    path: "/issues/:number/timeline",
+    accepts: read,
+    subrequests: 1,
+    summary:
+      "A page of the timeline: comments and events, in time order. Reviews are listed by id, the pulls aspect's to read.",
+  },
+  {
+    aspect: "issues",
+    method: "GET",
+    path: "/issues/comments/:commentId",
+    accepts: read,
+    subrequests: 1,
+    summary: "A comment by id.",
+  },
+  {
+    aspect: "issues",
+    method: "PATCH",
+    path: "/issues/comments/:commentId",
+    accepts: write,
+    subrequests: 1,
+    summary:
+      "Edit a comment (its author or triage). The prior body is kept, restorable for the window.",
+  },
+  {
+    aspect: "issues",
+    method: "DELETE",
+    path: "/issues/comments/:commentId",
+    accepts: write,
+    subrequests: 1,
+    summary:
+      "Delete a comment (its author or triage): hidden at once, restorable for the window, purged after. 204.",
+  },
+  {
+    aspect: "issues",
+    method: "GET",
+    path: "/issues/:number/reactions",
+    accepts: read,
+    subrequests: 1,
+    summary: "A page of the issue's reactions, each with its account.",
+  },
+  {
+    aspect: "issues",
+    method: "POST",
+    path: "/issues/:number/reactions",
+    accepts: write,
+    subrequests: 1,
+    summary:
+      "React to an issue: 201 when new, 200 when the caller already had it.",
+  },
+  {
+    aspect: "issues",
+    method: "DELETE",
+    path: "/issues/:number/reactions/:content",
+    accepts: write,
+    subrequests: 1,
+    summary: "Remove the caller's own reaction. 204.",
+  },
+  {
+    aspect: "issues",
+    method: "GET",
+    path: "/issues/comments/:commentId/reactions",
+    accepts: read,
+    subrequests: 1,
+    summary: "A page of a comment's reactions.",
+  },
+  {
+    aspect: "issues",
+    method: "POST",
+    path: "/issues/comments/:commentId/reactions",
+    accepts: write,
+    subrequests: 1,
+    summary: "React to a comment: 201 when new, 200 when already there.",
+  },
+  {
+    aspect: "issues",
+    method: "DELETE",
+    path: "/issues/comments/:commentId/reactions/:content",
+    accepts: write,
+    subrequests: 1,
+    summary: "Remove the caller's own reaction to a comment. 204.",
+  },
+  {
+    aspect: "issues",
+    method: "GET",
+    path: "/labels",
+    accepts: read,
+    subrequests: 1,
+    summary: "A page of the repository's labels, by name.",
+  },
+  {
+    aspect: "issues",
+    method: "PUT",
+    path: "/labels/:name",
+    accepts: write,
+    subrequests: 1,
+    summary:
+      "Create a label, or edit one (rename with `newName`, color, description) (triage). An edit keeps the prior label.",
+  },
+  {
+    aspect: "issues",
+    method: "DELETE",
+    path: "/labels/:name",
+    accepts: write,
+    subrequests: 1,
+    summary:
+      "Delete a label (triage): hidden on every issue at once, restorable on all of them for the window. 204.",
+  },
+  {
+    aspect: "issues",
+    method: "GET",
+    path: "/milestones",
+    accepts: read,
+    subrequests: 1,
+    summary:
+      "A page of milestones with their open and closed counts: state, cursor, limit.",
+  },
+  {
+    aspect: "issues",
+    method: "POST",
+    path: "/milestones",
+    accepts: write,
+    subrequests: 1,
+    summary: "Create a milestone (triage). 201.",
+  },
+  {
+    aspect: "issues",
+    method: "PATCH",
+    path: "/milestones/:number",
+    accepts: write,
+    subrequests: 1,
+    summary:
+      "Edit, close or reopen a milestone (triage). The prior one is kept.",
+  },
+  {
+    aspect: "issues",
+    method: "DELETE",
+    path: "/milestones/:number",
+    accepts: write,
+    subrequests: 1,
+    summary:
+      "Delete a milestone (triage): hidden at once, restorable for the window. 204.",
+  },
+  {
+    aspect: "issues",
+    method: "GET",
+    path: "/issues/versions",
+    accepts: [principal],
+    subrequests: 1,
+    summary:
+      "A thing's prior versions, newest first (`thing`, e.g. issue/12/body or comment/40; `before`, `limit`): the ⋯ menu's history. Shown to whoever may read the thing.",
+  },
+  {
+    aspect: "issues",
+    method: "POST",
+    path: "/issues/versions/restore",
+    accepts: [principal],
+    subrequests: 1,
+    summary:
+      "Restore `{thingId, version}` as the current value, under the same rules as the change it undoes. The restore is a new version; history is never rewritten.",
+  },
+];
+
+export { ISSUES_ROUTES };

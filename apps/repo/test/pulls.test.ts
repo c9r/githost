@@ -16,7 +16,7 @@ import {
   thrown,
   withAct,
   withCollab,
-} from "./fixtures/collab.ts";
+} from "./fixtures/collab-world.ts";
 
 const owner = acting(OWNER, "admin");
 const agent = acting(AGENT, "write", OWNER);
