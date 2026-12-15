@@ -10,9 +10,19 @@
 // pass after its session ends; its parts' keys, and those of parts dropped past MAX_BYTES, are
 // deleted from R2 after GONE_GRACE_MS by the transcript/retention message (one batched delete).
 //
-// Not ported: merging small parts (the gateway's alarm folded them, ≤ 9 R2 calls a merge), so a
-// transcript holds one object per append, MAX_PARTS at most; and a goal repository's `transcripts:`
-// config (its keepDays): every transcript is kept TRANSCRIPT_DAYS.
+// Merging (the gateway's, on the actor queue): an append that leaves MERGE_AT small parts at a
+// transcript's end marks it due, and queues the one transcript/merge message. A merge folds the
+// run's first MERGE_PARTS parts into one object: their bytes read from R2 (≤ MERGE_PARTS gets), the
+// merged object put (1), then, in one transaction, their rows become its row and their keys go to
+// the gone list, deleted after GONE_GRACE_MS. A reader sees the same bytes at the same offsets
+// before, during and after: the old objects outlive any read that found them. An append during a
+// merge lands after its parts, and the swap touches only the parts it read. A large part (SMALL or
+// more) is never merged: the run begins past it. One merge a message; the next is queued if any
+// transcript is still due. So a transcript holds about bytes / SMALL parts however long its
+// session runs (2,064 at the very most: see MAX_PARTS), and an append past MAX_PARTS is refused.
+//
+// Not ported: a goal repository's `transcripts:` config (its keepDays): every transcript is kept
+// TRANSCRIPT_DAYS.
 import { HttpError } from "@githost/lib/http-error";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
@@ -128,13 +138,9 @@ function checkTranscript(
 ): Session.TranscriptCheck {
   const row = runnersSession(access, session);
   if (row === undefined) return { refused: "no-session" };
-  return checkAt(
-    row,
-    transcriptOf(access.context, session),
-    body.start,
-    body.length,
-    now,
-  );
+  const t = transcriptOf(access.context, session);
+  armIfFull(access.context, t);
+  return checkAt(row, t, body.start, body.length, now);
 }
 
 /**
@@ -154,13 +160,9 @@ async function appendTranscript(
   const row = runnersSession(access, session);
   if (row === undefined) return { refused: "no-session" };
   const length = bytes.byteLength;
-  const first = checkAt(
-    row,
-    transcriptOf(context, session),
-    start,
-    length,
-    now,
-  );
+  const before = transcriptOf(context, session);
+  armIfFull(context, before);
+  const first = checkAt(row, before, start, length, now);
   if (!("ok" in first)) return first;
   const ref = { accountId: context.entity.accountId, session };
   const objectKey = Transcript.partKey(ref, start, crypto.randomUUID());
@@ -197,6 +199,7 @@ async function appendTranscript(
     );
     if (dropped > 0) scheduleAfterChange(context);
     const t = transcriptOf(context, session);
+    if (length > 0) noteRun(context, t);
     return { bytes: t.bytes, final: t.finalAt !== null };
   });
 }
@@ -276,7 +279,8 @@ function scheduleAfterChange(context: Account.Context, notBefore = 0): void {
 
 /**
  * The transcript/retention message: stale (not the mark's generation) does nothing. Otherwise the
- * mark is cleared first; transcripts due go (their parts' keys to the gone list), and one batch of
+ * mark is cleared first; transcripts due go, MOVE_PER_PASS of their parts' keys to the gone list at
+ * most (a transcript with more is still due, so the next pass is due at once), and one batch of
  * keys past their grace is deleted from R2 (1), then off the list; then the next pass is scheduled.
  */
 async function retain(
@@ -290,17 +294,21 @@ async function retain(
     const mark = TranscriptSql.selectRetention(sql, accountId);
     if (mark?.generation !== generation) return undefined;
     TranscriptSql.deleteRetention(sql, accountId);
+    let movable = Transcript.MOVE_PER_PASS;
     for (const session of TranscriptSql.selectDue(
       sql,
       accountId,
       now,
       Transcript.EXPIRE_PER_PASS,
-    ))
-      TranscriptSql.dropTranscript(
+    )) {
+      if (movable <= 0) break;
+      movable -= TranscriptSql.dropTranscript(
         sql,
         { accountId, session },
         now + Transcript.GONE_GRACE_MS,
+        movable,
       );
+    }
     return TranscriptSql.selectGoneDue(
       sql,
       accountId,
@@ -325,9 +333,196 @@ async function retain(
   });
 }
 
+// ---- Merging
+
+/** Queue the one transcript/merge message, unless its mark says it's queued. */
+function scheduleMerge(context: Account.Context): void {
+  const { sql } = context;
+  if (TranscriptSql.markMerge(sql, context.entity.accountId, Date.now()))
+    QueueSql.enqueue(
+      sql,
+      { type: "transcript/merge" },
+      { priority: Queue.PRIORITY_BACKGROUND },
+    );
+}
+
+/**
+ * After an append: a run of MERGE_AT small parts at the transcript's end makes it due, and queues
+ * the merge. Call it in the append's transaction.
+ */
+function noteRun(context: Account.Context, t: Transcript.Val): void {
+  const run = TranscriptSql.selectRun(
+    context.sql,
+    t,
+    t.runFrom,
+    Transcript.MERGE_AT,
+  );
+  if (run.length < Transcript.MERGE_AT) return;
+  TranscriptSql.setMergeDue(context.sql, t, true);
+  scheduleMerge(context);
+}
+
+/**
+ * A transcript at MAX_PARTS takes no part until merging frees some: its merge is queued again (if
+ * its message was dropped, no append would), so the refusal is for a while, not for good.
+ */
+function armIfFull(context: Account.Context, t: Transcript.Val): void {
+  if (t.parts < Transcript.MAX_PARTS) return;
+  context.storage.transactionSync(() => {
+    noteRun(context, t);
+  });
+}
+
+/**
+ * The bytes of a merge's parts, in order, from R2 (one get each), or the first part missing there
+ * (or short).
+ */
+async function readParts(
+  context: Account.Context,
+  parts: readonly Transcript.Part[],
+): Promise<
+  { readonly bytes: Uint8Array } | { readonly missing: Transcript.Part }
+> {
+  const bodies = await Promise.all(
+    parts.map(async (p) => {
+      const object = await context.env.transcripts.get(p.objectKey);
+      return object === null ? null : await object.arrayBuffer();
+    }),
+  );
+  const length = parts.reduce((n, p) => n + p.length, 0);
+  const whole = new Uint8Array(length);
+  let at = 0;
+  for (const [i, p] of parts.entries()) {
+    const body = bodies[i];
+    if (body === null || body === undefined || body.byteLength < p.length)
+      return { missing: p };
+    whole.set(new Uint8Array(body, 0, p.length), at);
+    at += p.length;
+  }
+  return { bytes: whole };
+}
+
+/**
+ * The plan for the next merge, or undefined when there's none. A due transcript's run (from
+ * runFrom) of MERGE_AT parts or more: its first small parts, MERGE_PARTS at most and up to a large
+ * part, are merged when there are two or more, and the run then begins past that large part. Fewer
+ * than two before a large part: the run begins past it now, and the next is looked at (MERGE_AT
+ * at most, each a read of MERGE_AT rows; past that it stays due, for the next message). A run under
+ * MERGE_AT is due no longer. Call it in a transaction.
+ */
+function planMerge(context: Account.Context): Transcript.MergePlan | undefined {
+  const { sql } = context;
+  const accountId = context.entity.accountId;
+  const session = TranscriptSql.selectMergeDue(sql, accountId);
+  if (session === undefined) return undefined;
+  const ref = { accountId, session };
+  for (let step = 0; step < Transcript.MERGE_AT; step++) {
+    const t = TranscriptSql.select(sql, ref);
+    const run =
+      t === undefined
+        ? []
+        : TranscriptSql.selectRun(sql, ref, t.runFrom, Transcript.MERGE_AT);
+    if (run.length < Transcript.MERGE_AT) {
+      TranscriptSql.setMergeDue(sql, ref, false);
+      return undefined;
+    }
+    const cut = run.findIndex((p) => p.length >= Transcript.SMALL);
+    const parts = run.slice(
+      0,
+      cut === -1
+        ? Transcript.MERGE_PARTS
+        : Math.min(cut, Transcript.MERGE_PARTS),
+    );
+    const large =
+      cut !== -1 && cut <= Transcript.MERGE_PARTS ? run[cut] : undefined;
+    const settle = large === undefined ? null : large.start + large.length;
+    const first = parts[0];
+    const last = parts.at(-1);
+    if (parts.length < 2 || first === undefined || last === undefined) {
+      // Nothing to merge before a large part: what's before it is settled.
+      if (settle === null) {
+        TranscriptSql.setMergeDue(sql, ref, false);
+        return undefined;
+      }
+      TranscriptSql.settleRun(sql, ref, settle);
+      continue;
+    }
+    return {
+      ref,
+      parts,
+      merged: {
+        start: first.start,
+        length: last.start + last.length - first.start,
+        objectKey: Transcript.partKey(ref, first.start, crypto.randomUUID()),
+      },
+      settle,
+    };
+  }
+  // Still due (MERGE_AT large parts settled this time): the next message goes on from here.
+  return undefined;
+}
+
+/**
+ * The transcript/merge message: one merge, MERGE_COST R2 calls at most. Its mark clears first. The
+ * merged key goes on the gone list before its put, so a merge that dies before its swap leaves
+ * nothing behind; the swap takes it off. A part missing from R2 settles the run past it (logged).
+ * Then the next merge is queued if any transcript is still due.
+ */
+async function mergeParts(context: Account.Context): Promise<void> {
+  const { sql } = context;
+  const accountId = context.entity.accountId;
+  const plan = context.storage.transactionSync(() => {
+    TranscriptSql.clearMerge(sql, accountId);
+    const next = planMerge(context);
+    if (next === undefined) {
+      if (TranscriptSql.selectMergeDue(sql, accountId) !== undefined)
+        scheduleMerge(context);
+      return undefined;
+    }
+    TranscriptSql.markGone(
+      sql,
+      accountId,
+      next.merged.objectKey,
+      Date.now() + Transcript.GONE_GRACE_MS,
+    );
+    scheduleAfterChange(context);
+    return next;
+  });
+  if (plan === undefined) return;
+  const read = await readParts(context, plan.parts);
+  if ("bytes" in read)
+    await context.env.transcripts.put(plan.merged.objectKey, read.bytes, {
+      httpMetadata: { contentType: "application/x-ndjson" },
+    });
+  else
+    console.error(
+      "transcript/merge: " +
+        read.missing.objectKey +
+        " is missing from R2; the run is settled past it",
+    );
+  context.storage.transactionSync(() => {
+    if ("bytes" in read)
+      TranscriptSql.swapMerged(
+        sql,
+        plan,
+        Date.now() + Transcript.GONE_GRACE_MS,
+      );
+    else
+      TranscriptSql.settleRun(
+        sql,
+        plan.ref,
+        read.missing.start + read.missing.length,
+      );
+    scheduleAfterChange(context);
+    if (TranscriptSql.selectMergeDue(sql, accountId) !== undefined)
+      scheduleMerge(context);
+  });
+}
+
 export {
   appendTranscript,
   checkTranscript,
+  mergeParts,
   parseCheckBody,
   readTranscript,
   retain,
