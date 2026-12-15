@@ -1414,6 +1414,42 @@ describe("lists", () => {
     });
   });
 
+  it("shows a repository's teams to its maintainers and admins, and to no one below", async () => {
+    const o = tenantName("org");
+    const team = await ok(o, "POST", "/reach/teams", as("person"), {
+      slug: "core",
+      name: "Core",
+    });
+    const teamId = String(Reflect.get(Object(team), "teamId"));
+    const repo = String(REPOS.orgRepo);
+    await ok(
+      o,
+      "PUT",
+      "/reach/teams/" + teamId + "/grants/" + repo,
+      as("person"),
+      {
+        role: "write",
+      },
+    );
+    const teams = "/reach/repos/" + repo + "/teams";
+    const status = async (who: Account): Promise<number> => {
+      const r = await call(o, "GET", teams, as(who));
+      await r.text();
+      return r.status;
+    };
+    // The member reads it by the base role, then writes: neither manages its people.
+    expect(await status("member")).toBe(403);
+    const access = "/reach/access/" + repo + "/" + String(A.member);
+    await ok(o, "PUT", access, as("person"), { role: "write" });
+    expect(await status("member")).toBe(403);
+    await ok(o, "PUT", access, as("person"), { role: "maintain" });
+    expect(await ok(o, "GET", teams, as("member"))).toMatchObject({
+      teams: [{ slug: "core", name: "Core", role: "write" }],
+    });
+    expect(await status("person")).toBe(200);
+    expect(await status("stranger")).toBe(404);
+  });
+
   it("filters members by role in the read", async () => {
     const o = tenantName("org");
     expect(
