@@ -1510,12 +1510,14 @@ function fakeOrgPeople(s: Sent): Answer | undefined {
     };
   if (s.method === "POST" && s.path === "/reach/teams/which") {
     const slugs = field(s.body, "slugs");
+    const ids = field(s.body, "ids");
     return {
       status: 200,
       body: {
         teams:
-          Array.isArray(slugs) && slugs.includes("core")
-            ? [{ slug: "core", teamId: 7 }]
+          (Array.isArray(slugs) && slugs.includes("core")) ||
+          (Array.isArray(ids) && ids.includes(7))
+            ? [{ slug: "core", teamId: 7, name: "Core" }]
             : [],
       },
     };

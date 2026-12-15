@@ -2,6 +2,7 @@
 // Repo's own values (apps/repo's Pulls.Val, ReviewVal, ReviewCommentVal, ReviewThreadVal). Our
 // additions are extra fields only. The Facts interfaces name exactly the fields read here.
 import { nodeId } from "./ids.ts";
+import { teamShape, type Team } from "./orgs.ts";
 import {
   labelShape,
   milestoneShape,
@@ -54,6 +55,8 @@ export interface PullFacts {
     readonly accounts: readonly number[];
   };
   readonly requestedReviewers: readonly number[];
+  /** The owning org's team ids asked to review (absent: none). */
+  readonly requestedTeams?: readonly number[] | undefined;
   readonly autoMerge: {
     readonly enabledBy: ActorFacts;
     readonly method: MergeMethod;
@@ -102,6 +105,16 @@ export interface PullShaping extends Shaping {
    * that was deleted (the head's `goneAt` set) and that the directory no longer names.
    */
   readonly forks: (repoId: number) => ForkNaming | undefined;
+  /**
+   * The requested teams the reader may see, by the org's team id, and the org they're of; absent
+   * (or a team it doesn't name) leaves the team out, as GitHub leaves out one the reader can't see.
+   */
+  readonly teams?:
+    | {
+        readonly org: { readonly id: number; readonly login: string };
+        readonly named: (teamId: number) => Team | undefined;
+      }
+    | undefined;
 }
 
 /** Pulls.ReviewVal. */
@@ -258,7 +271,12 @@ export function pullShape(s: PullShaping, p: PullFacts) {
     assignee: assignees[0] ?? null,
     assignees,
     requested_reviewers: p.requestedReviewers.map((id) => person(s, id)),
-    requested_teams: [],
+    requested_teams: (p.requestedTeams ?? []).flatMap((id) => {
+      const t = s.teams?.named(id);
+      return t === undefined || s.teams === undefined
+        ? []
+        : [teamShape(s.origin, s.teams.org, t)];
+    }),
     head: headShape(s, p),
     base: {
       label: short(p.base.ref),
