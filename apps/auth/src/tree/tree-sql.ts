@@ -4,16 +4,18 @@ import type { SqlStorage } from "@cloudflare/workers-types";
 import type { Migration } from "@githost/lib/migrate";
 import migration0001 from "../../migrations/tree/0001-initial.sql";
 import migration0002 from "../../migrations/tree/0002-retire.sql";
+import migration0003 from "../../migrations/tree/0003-revoked-by-admin.sql";
 
 /** The tree aspect's migrations, spread into the Domain's list. Append only. */
 const treeMigrations: readonly Migration[] = [
   { aspect: "tree", version: 1, name: "initial", sql: migration0001 },
   { aspect: "tree", version: 2, name: "retire", sql: migration0002 },
+  { aspect: "tree", version: 3, name: "revoked-by-admin", sql: migration0003 },
 ];
 
 const STATE_COLUMNS =
   "listedDirty, markAt, cascadeAt, after, gen, reached, queued, attempt, " +
-  "retirePhase, retireAfter, reposCursor, moved, handed";
+  "retirePhase, retireAfter, reposCursor, moved, handed, revokedByAdmin";
 
 /** Where a retirement's hand-back stands. */
 type RetirePhase = "children" | "repos";
@@ -33,6 +35,7 @@ type StateRow = {
   reposCursor: string | null;
   moved: number;
   handed: number;
+  revokedByAdmin: number;
 };
 
 /** What a revocation still owes, here. */
@@ -55,6 +58,8 @@ interface TreeState {
   readonly reposCursor: string | null;
   readonly moved: number;
   readonly handed: number;
+  /** A site administrator revoked this account (or a cascade from one): only one restores it. */
+  readonly revokedByAdmin: boolean;
 }
 
 function fromRow(row: StateRow): TreeState {
@@ -72,6 +77,7 @@ function fromRow(row: StateRow): TreeState {
     reposCursor: row.reposCursor,
     moved: row.moved,
     handed: row.handed,
+    revokedByAdmin: row.revokedByAdmin === 1,
   };
 }
 
@@ -104,6 +110,16 @@ function clearListed(sql: SqlStorage, at: number): void {
     .exec(
       "UPDATE TreeState SET listedDirty = 0 WHERE id = 1 AND markAt = ? RETURNING id",
       at,
+    )
+    .toArray();
+}
+
+/** Revoked by a site administrator's rank, or not (a restore clears it). */
+function setRevokedByAdmin(sql: SqlStorage, admin: boolean): void {
+  sql
+    .exec(
+      "UPDATE TreeState SET revokedByAdmin = ? WHERE id = 1 RETURNING id",
+      admin ? 1 : 0,
     )
     .toArray();
 }
@@ -299,6 +315,7 @@ export {
   rewindRetire,
   selectState,
   setQueued,
+  setRevokedByAdmin,
   startCascade,
   startRetire,
 };

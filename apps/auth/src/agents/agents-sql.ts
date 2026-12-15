@@ -7,6 +7,7 @@ import migration0003 from "../../migrations/agents/0003-tree.sql";
 import migration0004 from "../../migrations/agents/0004-revoked.sql";
 import migration0005 from "../../migrations/agents/0005-by-creator.sql";
 import migration0006 from "../../migrations/agents/0006-member-left.sql";
+import migration0007 from "../../migrations/agents/0007-retired-name.sql";
 import * as Agents from "./agents.ts";
 
 /** The agents aspect's migrations, spread into the Domain's list. Append only. */
@@ -17,6 +18,7 @@ const agentsMigrations: readonly Migration[] = [
   { aspect: "agents", version: 4, name: "revoked", sql: migration0004 },
   { aspect: "agents", version: 5, name: "by-creator", sql: migration0005 },
   { aspect: "agents", version: 6, name: "member-left", sql: migration0006 },
+  { aspect: "agents", version: 7, name: "retired-name", sql: migration0007 },
 ];
 
 const OWNED_COLUMNS =
@@ -68,6 +70,18 @@ function selectLiveByName(sql: SqlStorage, name: string): Owned | undefined {
     )
     .toArray()[0];
   return row === undefined ? undefined : fromOwnedRow(row);
+}
+
+/** Whether a retired agent of this owner had `name` (never taken again). */
+function retiredNameHeld(sql: SqlStorage, name: string): boolean {
+  return (
+    sql
+      .exec<{ accountId: number }>(
+        "SELECT accountId FROM OwnedAgent WHERE nameLc = ? AND retiredAt IS NOT NULL LIMIT 1",
+        name.toLowerCase(),
+      )
+      .toArray().length > 0
+  );
 }
 
 /** One of the owner's agents by id, made or under way, live or revoked; undefined when none. */
@@ -410,6 +424,7 @@ function ownedIdsAfter(
 }
 
 export {
+  retiredNameHeld,
   agentsMigrations as migrations,
   putMemberLeft,
   selectMemberLeft,

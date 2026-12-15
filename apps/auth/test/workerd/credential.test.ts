@@ -310,8 +310,65 @@ describe("a fine-grained token", () => {
         FULL_TOKEN,
       ),
     ).toBe(403);
+    // Their full one makes a fine-grained token, never a full one: that's the account's own.
     expect(
       await asToken("person", "admin", "full", "POST", "/tokens", FULL_TOKEN),
+    ).toBe(403);
+    expect(
+      await asToken("person", "admin", "full", "POST", "/tokens", {
+        ...FULL_TOKEN,
+        full: false,
+      }),
     ).toBe(201);
+  });
+
+  it("lists no tokens and changes no profile; a full one does", async () => {
+    await makeWorld(ACCOUNT_FIXTURES.theAccountItselfSeesEverything);
+    const profile = { bio: "Builds things" };
+    expect(
+      await asToken("person", "person", "fine-grained", "GET", "/tokens"),
+    ).toBe(403);
+    expect(
+      await asToken("person", "person", "fine-grained", "PATCH", "/", profile),
+    ).toBe(403);
+    expect(await asToken("person", "person", "full", "GET", "/tokens")).toBe(
+      200,
+    );
+    expect(
+      await asToken("person", "person", "full", "PATCH", "/", profile),
+    ).toBe(200);
+  });
+
+  it("keeps a token to main's limits: known permissions, 100 repositories, 20 refs and 64 relative paths, in bytes", async () => {
+    await makeWorld(ACCOUNT_FIXTURES.theAccountItselfSeesEverything);
+    const mint = async (change: Record<string, unknown>): Promise<number> => {
+      const response = await stubOf("person").fetch("https://auth/tokens", {
+        method: "POST",
+        headers: {
+          Authorization: "Bearer " + (await principalSeal("person", "full")),
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ ...FULL_TOKEN, full: false, ...change }),
+      });
+      await response.body?.cancel();
+      return response.status;
+    };
+    const ids = (n: number): number[] =>
+      Array.from({ length: n }, (_, i) => i + 1);
+    expect(await mint({ permissions: { contents: "write" } })).toBe(201);
+    expect(await mint({ permissions: { everything: "write" } })).toBe(422);
+    expect(await mint({ repositories: ids(100) })).toBe(201);
+    expect(await mint({ repositories: ids(101) })).toBe(422);
+    expect(await mint({ refs: Array(20).fill("main") })).toBe(201);
+    expect(await mint({ refs: Array(21).fill("main") })).toBe(422);
+    expect(await mint({ refs: ["é".repeat(129)] })).toBe(422);
+    expect(await mint({ refs: ["ma\nin"] })).toBe(422);
+    expect(await mint({ paths: ["docs/", "AGENTS.md"] })).toBe(201);
+    for (const path of ["/docs", "docs/*", "a/../b", "a//b", "\uD800"])
+      expect(await mint({ paths: [path] })).toBe(422);
+    expect(await mint({ paths: [] })).toBe(422);
+    expect(await mint({ paths: Array(65).fill("docs/") })).toBe(422);
+    expect(await mint({ name: "n".repeat(200) })).toBe(201);
+    expect(await mint({ name: "n".repeat(201) })).toBe(422);
   });
 });

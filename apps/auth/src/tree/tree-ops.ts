@@ -85,21 +85,25 @@ function actingFor(
  * Who may revoke this account: an agent's person owner, an owner of its organization (its Tenant,
  * 1), or a site administrator (asked of their own Account, 1), each asked only when nothing nearer
  * settles it; or, in a cascade, auth acting for the
- * agent's creator. Never a session's principal: a revoke outlasts it.
+ * agent's creator. Never a session's principal: a revoke outlasts it. True when it's a site
+ * administrator's rank: admitted as one, or a cascade from an account one revoked ("cascade-admin").
  */
-async function requireRevoker(access: Account.ContextAccess): Promise<void> {
+async function requireRevoker(access: Account.ContextAccess): Promise<boolean> {
   const { entity, sql } = access.context;
-  const parent = actingFor(access, "cascade");
+  const owner = actingFor(access, "cascade");
+  const admin = actingFor(access, "cascade-admin");
+  const parent = owner ?? admin;
   if (parent !== undefined) {
     const tree = AgentsSql.selectTree(sql, entity.accountId);
-    if (entity.type === "Bot" && tree?.creatorId === parent) return;
+    if (entity.type === "Bot" && tree?.creatorId === parent)
+      return admin !== undefined;
     throw forbidden("A cascade revokes only the agents its account made");
   }
   AccountOps.requireNotSession(access);
   AccountOps.requireFullCredential(access);
-  if (AccountOps.isPersonOwner(access)) return;
-  if (await AccountOps.isOrgOwner(access)) return;
-  if (await AccountOps.isSiteAdmin(access)) return;
+  if (AccountOps.isPersonOwner(access)) return false;
+  if (await AccountOps.isOrgOwner(access)) return false;
+  if (await AccountOps.isSiteAdmin(access)) return true;
   throw forbidden(
     "Only an agent's owner or a site administrator revokes an account",
   );
@@ -125,12 +129,14 @@ async function revoke(
   access: Account.ContextAccess,
   now: number,
 ): Promise<Agents.Revoked> {
-  await requireRevoker(access);
+  const admin = await requireRevoker(access);
   const { context } = access;
   const already = context.entity.revokedAt;
   const revokedAt = already ?? now;
   const bumped = context.storage.transactionSync(() => {
     let bumped = false;
+    // An administrator's revoke outranks an owner's, before or after it; an owner's never lowers it.
+    if (admin) TreeSql.setRevokedByAdmin(context.sql, true);
     if (already === null) {
       AccountOps.endAccountIn(context, { revokedAt }, now);
       // An agent's seals from before are refused at repo from here (grant-stale).
@@ -151,11 +157,21 @@ async function revoke(
  * Tenant, 1) or a site administrator (their own Account, 1), each asked only when nothing nearer
  * settles it. Not its chain: a restore undoes a revocation and hands back a new full token, so a
  * creator could otherwise undo its owner's revocation and hold the agent again. Never a session's
- * principal, nor a fine-grained token, which a full token outranks.
+ * principal, nor a fine-grained token, which a full token outranks. A site administrator's
+ * revocation only a site administrator undoes (403 outranked), as main.
  */
 async function requireRestorer(access: Account.ContextAccess): Promise<void> {
   AccountOps.requireNotSession(access);
   AccountOps.requireFullCredential(access);
+  if (TreeSql.selectState(access.context.sql).revokedByAdmin) {
+    if (await AccountOps.isSiteAdmin(access)) return;
+    throw new HttpError({
+      status: 403,
+      type: "outranked",
+      message:
+        "A site administrator revoked this agent: only a site administrator restores it",
+    });
+  }
   if (AccountOps.isPersonOwner(access)) return;
   if (await AccountOps.isOrgOwner(access)) return;
   if (await AccountOps.isSiteAdmin(access)) return;
@@ -198,6 +214,7 @@ async function restore(
       accountId: agent.accountId,
       revokedAt: null,
     });
+    TreeSql.setRevokedByAdmin(context.sql, false);
     TreeSql.markListed(context.sql, now);
     queueStep(context, now);
     return AgentsOps.bumpGrantVersion(context, now);
@@ -451,7 +468,10 @@ async function revokeChild(
   try {
     const token = await signService({
       keys: context.env.SERVICE_KEYS,
-      purpose: "cascade",
+      // The rank goes down the tree: a descendant of an administrator's revoke is one too.
+      purpose: TreeSql.selectState(context.sql).revokedByAdmin
+        ? "cascade-admin"
+        : "cascade",
       aud: ["auth"],
       acting: { for: context.entity.accountId },
       rid,

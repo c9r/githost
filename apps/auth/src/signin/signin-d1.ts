@@ -461,7 +461,10 @@ function invitesQuery(): Query<InviteRow[]> {
   };
 }
 
-/** Invite an email; inviting it again keeps the first invitation. */
+/**
+ * Invite an email; inviting it again keeps the first invitation. A new one only while the list
+ * holds fewer than MAX_INVITES: past that, no row (the caller's 409).
+ */
 function insertInviteQuery(
   email: string,
   invitedBy: number,
@@ -471,10 +474,17 @@ function insertInviteQuery(
     sql:
       "INSERT INTO invites (" +
       INVITE_COLUMNS +
-      ") VALUES (?, ?, ?, NULL, NULL) " +
+      ") SELECT ?, ?, ?, NULL, NULL WHERE (SELECT count(*) FROM invites) < ? " +
+      "OR EXISTS (SELECT 1 FROM invites WHERE email = ?) " +
       "ON CONFLICT (email) DO UPDATE SET email = excluded.email RETURNING " +
       INVITE_COLUMNS,
-    params: [email.toLowerCase(), invitedBy, at],
+    params: [
+      email.toLowerCase(),
+      invitedBy,
+      at,
+      MAX_INVITES,
+      email.toLowerCase(),
+    ],
   };
 }
 

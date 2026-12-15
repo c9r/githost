@@ -231,10 +231,10 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     aspect: "connector",
     method: "POST",
     path: "/connector/codes",
-    accepts: [principal, service(["auth"], "consent")],
+    accepts: [service(["auth"], "consent")],
     subrequests: 0,
     summary:
-      "A signed-in person approves a client: a one-use code bound to the client, its redirect and its PKCE challenge.",
+      "A signed-in person approves a client, through auth's consent page: a one-use code bound to the client, its redirect and its PKCE challenge.",
   },
   {
     aspect: "connector",
@@ -249,7 +249,7 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     aspect: "connector",
     method: "GET",
     path: "/connector/grants",
-    accepts: [principal, service(["auth"], "connections")],
+    accepts: [service(["auth"], "connections")],
     subrequests: 0,
     summary: "The clients this person has authorized.",
   },
@@ -257,7 +257,7 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     aspect: "connector",
     method: "DELETE",
     path: "/connector/grants/:id",
-    accepts: [principal, service(["auth"], "connections")],
+    accepts: [service(["auth"], "connections")],
     subrequests: 0,
     summary: "Revoke a grant and every token it issued.",
   },
@@ -269,6 +269,7 @@ const ACCOUNT_ROUTES: readonly Route[] = [
       principal,
       service(FRONTS, "agents"),
       service(["auth"], "cascade"),
+      service(["auth"], "cascade-admin"),
     ],
     subrequests: 3,
     summary:
@@ -379,9 +380,9 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     method: "POST",
     path: "/agents",
     accepts: [principal, service(FRONTS, "agents")],
-    subrequests: 6,
+    subrequests: 7,
     summary:
-      "Create an owned agent: a person's own, or an organization's by one of its owners (its Tenant says, 1), who is its creator. Its POST /, its name in the directory's display index (D1), its first token, the child record at a creator who isn't the owner; and D1's takeIdBlock once per 1,024 agents.",
+      "Create an owned agent: a person's own, or an organization's by one of its owners (its Tenant says, 1), who is its creator, under a name none of the org's teams has (its Tenant says, 1) and no retired agent had. Its POST /, its name in the directory's display index (D1), its first token, the child record at a creator who isn't the owner; and D1's takeIdBlock once per 1,024 agents.",
   },
   {
     aspect: "agents",

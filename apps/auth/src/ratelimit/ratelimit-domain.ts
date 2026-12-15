@@ -131,11 +131,16 @@ async function getRate(access: Account.ContextAccess): Promise<Response> {
   );
 }
 
-/** PUT /rate: a site administrator sets any cap; an agent's person owner core and graphql. */
+/**
+ * PUT /rate: a site administrator sets any cap; an agent's person owner core and graphql, on a full
+ * credential (isSiteAdmin already refuses a fine-grained token).
+ */
 async function putRate(
   access: Account.ContextAccess,
   request: Request,
 ): Promise<Response> {
+  AccountOps.requireNotSession(access);
+  AccountOps.requireFullCredential(access);
   const admin = await AccountOps.isSiteAdmin(access);
   if (!admin && !AccountOps.isPersonOwner(access))
     throw new HttpError({
