@@ -528,6 +528,7 @@ const NS: Record<string, number> = {
   CredentialLimiter: 1,
   GitLimiter: 2,
   GitStartLimiter: 3,
+  RawLimiter: 4,
 };
 for (const w of WORKERS) {
   const r = prod[w.role];
