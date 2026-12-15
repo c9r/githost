@@ -35,33 +35,29 @@ interface Route {
 
 /** What a Worker's invocations are held to. */
 interface Table {
-  /** Its routes, every Domain's and its service scope's; empty when it has no table. */
-  readonly routes: readonly Route[];
+  /** Its routes, a list for each Domain and one for its service scope; empty when it has no table. */
+  readonly routes: readonly (readonly Route[])[];
   /** An alarm's bound, when its Domains declare one. */
   readonly alarm?: number | undefined;
 }
 
 /** Each Worker's table, from its own src/routes.ts. */
 const TABLES: Readonly<Record<Role, Table>> = {
-  web: { routes: Web.WEB_ROUTES },
-  api: { routes: Api.API_ROUTES },
-  mcp: { routes: [...Mcp.MCP_ROUTES, ...Mcp.SESSION_ROUTES] },
+  web: { routes: [Web.WEB_ROUTES] },
+  api: { routes: [Api.API_ROUTES] },
+  mcp: { routes: [Mcp.MCP_ROUTES, Mcp.SESSION_ROUTES] },
   auth: {
     routes: [
-      ...Auth.ACCOUNT_ROUTES,
-      ...Auth.PUBLIC_ROUTES,
-      ...Auth.SERVICE_ROUTES,
+      Auth.ACCOUNT_ROUTES,
+      [...Auth.PUBLIC_ROUTES, ...Auth.SERVICE_ROUTES],
     ],
   },
-  git: { routes: Git.ROUTES },
+  git: { routes: [Git.ROUTES] },
   repo: {
-    routes: [
-      ...Object.values(Repo.OBJECT_ROUTES).flat(),
-      ...Repo.SERVICE_ROUTES,
-    ],
+    routes: [...Object.values(Repo.OBJECT_ROUTES), Repo.SERVICE_ROUTES],
     alarm: Math.max(...Object.values(Repo.ALARM_BUDGETS)),
   },
-  engine: { routes: Engine.ENGINE_ROUTES },
+  engine: { routes: [Engine.ENGINE_ROUTES] },
   hooks: { routes: [] },
 };
 
@@ -154,14 +150,23 @@ function pathPattern(path: string): RegExp {
 const roleOf = (worker: string): Role | undefined =>
   WORKERS.find((w) => worker === "githost-" + w.role)?.role;
 
+/** How many of a route's segments are literal. */
+const literals = (path: string): number =>
+  path.split("/").filter((s) => s !== "" && !/^[:*]/.test(s)).length;
+
 /**
- * The routes of `table` an invocation's method and path match: the exact ones when any match, so a
- * catch-all (web's pages, `/*`) holds only what no other route takes.
+ * The routes of `table` an invocation's method and path match: in each list the one with the most
+ * literal segments, as the Workers' own matchers choose (so `/signin/out` isn't held to
+ * `/signin/:provider`'s bound), and a catch-all (web's pages, `/*`) only where no other route is.
  */
 function matching(table: Table, method: string, path: string): Route[] {
-  const all = table.routes.filter(
-    (r) => r.method === method && pathPattern(r.path).test(path),
-  );
+  const all = table.routes.flatMap((list) => {
+    const taken = list.filter(
+      (r) => r.method === method && pathPattern(r.path).test(path),
+    );
+    const most = Math.max(...taken.map((r) => literals(r.path)));
+    return taken.filter((r) => literals(r.path) === most);
+  });
   const exact = all.filter((r) => !r.path.endsWith("*"));
   return exact.length > 0 ? exact : all;
 }
@@ -235,7 +240,7 @@ export async function countSubrequests(base: string): Promise<Count> {
   }
   const unreached: string[] = [];
   for (const [role, table] of Object.entries(TABLES))
-    for (const r of table.routes)
+    for (const r of table.routes.flat())
       if (!reached.has(r)) unreached.push(`${role} ${r.method} ${r.path}`);
   return { invocations, over, waived, unrouted, unreached };
 }
