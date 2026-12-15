@@ -100,15 +100,22 @@ const newIssue = `${repoPath(name)}/issues/new?${new URLSearchParams({ kind: "fi
     <h1 class="sr-only">{project !== "" ? `${p.projectName}: ${viewName}` : `Every project: ${viewName}`}</h1>
     <div class="pj-where">
       <ProjectPicker current={project} name={p.projectName} projects={p.projects} more={p.projectsMore} href={p.scopeHref} all={`${repoPath(name)}#projects`} start={startId} />
-      {/* One project's status line beside the picker; on every project there's no single one (the
-          picker's rows carry each project's). */}
-      {project !== "" && (
-        <p class="pj-line small">
-          {p.line !== null && <span class="pj-status">{p.line}</span>}
-          <a href={recordPath(name, project)}>Status and plan</a>
-        </p>
-      )}
     </div>
+    {/* What the project is (its issues folder's README), then how it's going now (its status
+        line), right under its name and above the views: they're about the project, not this
+        view's results, whose count stays with them (design-head). Every project has no single
+        line; the picker's rows carry each project's. */}
+    {p.description !== null && (
+      <section class="pj-about" aria-label="About this project">
+        {p.about !== null ? <article class="markdown" set:html={nested(p.about.html)} /> : <p class="small muted"><a href={blobPath(name, p.description.branch !== null ? shortRef(p.description.branch) : p.base, p.description.path)}>{p.description.path}</a> says what this project is for.</p>}
+      </section>
+    )}
+    {project !== "" && (
+      <p class="pj-line small">
+        {p.line !== null && <span class="pj-status">{p.line}</span>}
+        <a href={recordPath(name, project)}>Status and plan</a>
+      </p>
+    )}
     <ViewTabs repo={name} base={p.base} views={p.views} action={p.action} discard={p.views.href(p.views.current)} />
     <div class="pj-bar">
       {board !== null && (
@@ -263,11 +270,6 @@ const newIssue = `${repoPath(name)}/issues/new?${new URLSearchParams({ kind: "fi
           </p>
           {p.canColumns && a.view === "board" && a.lanes === "none" && <BoardAddColumn action={p.action} before={board.closed !== null ? titleOf(board.closed) : null} open={p.columnForm?.op === "add" ? p.columnForm : undefined} />}
         </div>
-        {p.description !== null && a.view === "board" && (
-          <section class="pj-about" aria-label="About this board">
-            {p.about !== null ? <article class="markdown" set:html={nested(p.about.html)} /> : <p class="small muted"><a href={blobPath(name, p.description.branch !== null ? shortRef(p.description.branch) : p.base, p.description.path)}>{p.description.path}</a> says what this board is for.</p>}
-          </section>
-        )}
         {totalAll === 0 ? (
           <Blankslate icon="issue-opened" title="No issues yet" level={2}>
             An issue is a Markdown file in a project's issue folder, with <code>{board.column}:</code> in its front matter. <a href={treePath(name, p.base, project)}>Browse {project !== "" ? project : "the files"}</a>
