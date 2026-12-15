@@ -68,6 +68,23 @@ function arm(sql: SqlStorage, due: number, now: number): void {
   );
 }
 
+/**
+ * A read finds the index owing a rebuild (record migration 7 forgot its tip, so rows written before
+ * it get their parents) with nothing armed to do it, as in a repository no one has pushed to since:
+ * arm the pass. A local mark that dedupes itself; nothing when the index is empty or a pass is due.
+ */
+function armOwed(sql: SqlStorage): void {
+  if (
+    RecordSql.metaGet(sql, "issues_from") !== undefined ||
+    RecordSql.metaGet(sql, "issues_cursor") !== undefined ||
+    RecordSql.selectSummary(sql) === undefined ||
+    sql.exec("SELECT 1 FROM record_files LIMIT 1").toArray().length === 0
+  )
+    return;
+  const now = Date.now();
+  arm(sql, now, now);
+}
+
 /** The branch tips a pass reads: at most MAX_TIPS, the merge queue's refs left out. */
 function currentTips(sql: SqlStorage): Tips {
   return sql
@@ -1383,6 +1400,7 @@ function summary(
   viewer: Record_.Viewer,
 ): Record_.Summary {
   const { sql } = access.context;
+  armOwed(sql);
   const row = RecordSql.selectSummary(sql);
   const stored: Record_.Stored | null =
     row === undefined || row.githost === 0
@@ -1453,6 +1471,7 @@ function projects(
   after: string | null,
 ): Record_.ProjectList {
   const { sql } = access.context;
+  armOwed(sql);
   if (under !== "" && RecordSql.selectProject(sql, under) === undefined)
     throw new HttpError({
       status: 404,
@@ -1503,6 +1522,7 @@ function conversation(
   role: Role,
 ): Record_.Conversation {
   const { sql } = access.context;
+  armOwed(sql);
   const r = RecordSql.selectListed(sql, path);
   if (r === undefined)
     throw new HttpError({
@@ -1572,7 +1592,8 @@ function familyOf(
     r.path,
     stateKey,
     dueKey,
-    Record_.SUBTREE_ROWS + 1,
+    // One more than the cap, and one for the root, which a cycle can bring back and is left out.
+    Record_.SUBTREE_ROWS + 2,
   );
   const walked = subtree.slice(0, Record_.SUBTREE_ROWS);
   const counts: Record<string, number> = {};
