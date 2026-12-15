@@ -14,6 +14,7 @@ import type { TenantDomain } from "../src/tenant/tenant-domain.ts";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { IssuerName, Principal } from "@githost/lib/claims";
 import { blockOf } from "@githost/directory/read";
+import * as QueueOps from "@githost/lib/queue-ops";
 import { addAccount, applyDirectory } from "./directory.ts";
 import * as DirectoryCursor from "../src/tenant/directory/directory-cursor.ts";
 import * as DirectorySql from "../src/tenant/directory/directory-sql.ts";
@@ -5962,5 +5963,42 @@ describe("search facts", () => {
           .one().n,
     );
     expect(left).toBe(0);
+  });
+
+  it("runs a restarted backfill at the next wake, with no change to start it", async () => {
+    await settle();
+    const entry = () =>
+      env.facts
+        .prepare("SELECT entry FROM repo_facts WHERE id = ?")
+        .bind(REPOS.personRepo)
+        .first<{ entry: string | null }>();
+    expect((await entry())?.entry).not.toBeNull();
+    // A row from before the stores kept entries, and the migration that restarts the backfill
+    // (tenant-facts 0002), on a Tenant that then hears of nothing.
+    await env.facts
+      .prepare("UPDATE repo_facts SET entry = NULL WHERE id = ? RETURNING id")
+      .bind(REPOS.personRepo)
+      .all();
+    const queued = await runInDurableObject(
+      env.TenantDomain.getByName(t()),
+      async (instance: TenantDomain, state: DurableObjectState) => {
+        state.storage.sql
+          .exec("UPDATE facts_state SET backfill_after = 0 RETURNING id")
+          .toArray();
+        // A fresh instance's wake, and the alarm a fetch or an alarm arms after it.
+        instance.context = undefined;
+        const context = instance.initContext();
+        if (context !== undefined)
+          await QueueOps.scheduleNextAlarm(context, Date.now());
+        return state.storage.sql
+          .exec<{ queued: number }>("SELECT queued FROM facts_state")
+          .one().queued;
+      },
+    );
+    expect(queued).toBe(1);
+    await settle();
+    expect(JSON.parse((await entry())?.entry ?? "null")).toMatchObject({
+      ownerId: A.person,
+    });
   });
 });

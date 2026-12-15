@@ -69,6 +69,17 @@ function queueWrite(sql: SqlStorage, at: number): void {
 }
 
 /**
+ * At a wake: a Tenant that has written, with a backfill pending and no write queued (a migration
+ * restarts one, as tenant-facts 0002 does), gets its write now, so its rows fill without waiting
+ * for its next change. A fetch or an alarm arms the alarm after.
+ */
+function resume(context: Tenant.Context, now: number): void {
+  const state = FactsSql.selectState(context.sql);
+  if (state.store !== null && state.backfillAfter !== null)
+    queueWrite(context.sql, now);
+}
+
+/**
  * Ingest applied `type` at `seq` of repository `repoId`'s stream (epoch `epoch`): mark it when
  * search shows the change. In ingest's transaction.
  */
@@ -198,4 +209,4 @@ async function write(context: Tenant.Context): Promise<void> {
   });
 }
 
-export { FACTS_PAGE, changed, ownerChanged, versionOf, write };
+export { FACTS_PAGE, changed, ownerChanged, resume, versionOf, write };
