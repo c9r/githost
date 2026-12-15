@@ -107,7 +107,7 @@ async function repository(
           cut: null,
           merged: null,
         },
-        null,
+        PacksSql.UNCOUNTED,
         1,
       );
       context.sql.exec(
@@ -385,7 +385,7 @@ describe("the Repo's maintenance holds the object only for its transactions", ()
             cut: null,
             merged: null,
           },
-          null,
+          PacksSql.UNCOUNTED,
           2,
         );
         c.sql.exec(

@@ -2823,7 +2823,12 @@ describe("pushed reactions", () => {
           ref: MAIN,
           old: A,
           new: B,
-          pusher: { name: null, kind: "user", accountId: OWNER_ID, ownerId: null },
+          pusher: {
+            name: null,
+            kind: "user",
+            accountId: OWNER_ID,
+            ownerId: null,
+          },
           attempt: 1,
         },
         { priority: 0, scheduled: 0 },
