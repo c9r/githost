@@ -44,26 +44,24 @@ class World {
 
   /** A new object over what's kept, as after a deploy. */
   restart(): Life.ContainerLife {
-    const container = (): Life.Ports["container"] => {
-      const world = this;
-      return {
-        get running() {
-          return world.running;
-        },
-        signal: (n) => {
-          this.signals.push(n);
-        },
-        destroy: () => {
-          this.destroyed++;
-          this.exit();
-          return Promise.resolve();
-        },
-        monitor: () => this.#exit.promise,
-        setInactivityTimeout: () => Promise.resolve(),
-      };
-    };
     this.life = new Life.ContainerLife({
-      container: container(),
+      container: Object.defineProperty(
+        {
+          running: false,
+          signal: (n: number) => {
+            this.signals.push(n);
+          },
+          destroy: () => {
+            this.destroyed++;
+            this.exit();
+            return Promise.resolve();
+          },
+          monitor: () => this.#exit.promise,
+          setInactivityTimeout: () => Promise.resolve(),
+        },
+        "running",
+        { get: () => this.running },
+      ),
       start: () => {
         if (this.refusal !== null)
           return Promise.reject(new Error(this.refusal));
@@ -158,8 +156,7 @@ void describe("an agent's container", () => {
     assert.match(JSON.stringify(first), /"retry".*no instance/);
     w.refusal = null;
     const second = await w.life.boot(OF);
-    assert.equal(second.kind, "up");
-    assert.match(String(second.kind === "up" && second.failed), /no instance/);
+    assert.match(JSON.stringify(second), /"up".*no instance/);
   });
 
   void it("tells githost when it exits, and the next boot starts another", async () => {

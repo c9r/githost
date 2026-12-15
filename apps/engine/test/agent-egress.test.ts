@@ -208,11 +208,12 @@ void describe("ContainerEgress", () => {
       const r = await call(method, path, SENT);
       assert.deepEqual(r, { status: 200, body: "answer" }, path);
       const last = asked.at(-1);
-      assert.deepEqual([last?.method, last?.path], [method, path]);
+      assert.ok(last !== undefined);
+      assert.deepEqual([last.method, last.path], [method, path]);
       assert.deepEqual(await claimOn(last), CLAIM);
-      assert.equal(last?.headers["x-githost-owner"], String(MINE.ownerId));
-      assert.equal(last?.headers.cookie, undefined);
-      assert.equal(last?.headers["x-api-key"], undefined);
+      assert.equal(last.headers["x-githost-owner"], String(MINE.ownerId));
+      assert.equal(last.headers.cookie, undefined);
+      assert.equal(last.headers["x-api-key"], undefined);
     }
   });
 
@@ -243,13 +244,14 @@ void describe("ContainerEgress", () => {
     assert.equal(asked.length, 1);
     assert.deepEqual(await claimOn(asked[0]), CLAIM);
     const sent = claude.at(-1);
-    assert.equal(sent?.path, "/v1/messages?beta=true");
-    assert.equal(sent?.headers["x-api-key"], KEY);
-    assert.equal(sent?.headers.authorization, undefined);
-    assert.equal(sent?.headers.cookie, undefined);
-    assert.equal(sent?.headers["x-githost-owner"], undefined);
-    assert.equal(sent?.headers["anthropic-version"], "2023-06-01");
-    assert.equal(sent?.body, "{}");
+    assert.ok(sent !== undefined);
+    assert.equal(sent.path, "/v1/messages?beta=true");
+    assert.equal(sent.headers["x-api-key"], KEY);
+    assert.equal(sent.headers.authorization, undefined);
+    assert.equal(sent.headers.cookie, undefined);
+    assert.equal(sent.headers["x-githost-owner"], undefined);
+    assert.equal(sent.headers["anthropic-version"], "2023-06-01");
+    assert.equal(sent.body, "{}");
     await call("POST", "/claude/v1/messages", SENT);
     assert.equal(asked.length, 2);
   });

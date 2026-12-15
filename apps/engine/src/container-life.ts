@@ -230,7 +230,9 @@ class ContainerLife {
       if (this.#booting !== null) await ports.alarmAt(ports.now() + CHECK_MS);
       return;
     }
-    if (!ports.container.running) {
+    // Read afresh each time: it can end while this awaits.
+    const running = (): boolean => ports.container.running;
+    if (!running()) {
       await this.#tellEnd(record);
       return;
     }
@@ -244,7 +246,7 @@ class ContainerLife {
     const stopping = ask ? 0 : now.stopping === null ? null : now.stopping + 1;
     ports.write({ ...now, idle, stopping });
     await ports.alarmAt(ports.now() + CHECK_MS);
-    if (!ports.container.running) return;
+    if (!running()) return;
     if (ask) {
       console.log(
         JSON.stringify({
