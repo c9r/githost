@@ -14,7 +14,7 @@ import FileTree from "../../../../../components/FileTree.astro";
 import Layout from "../../../../../layouts/Layout.astro";
 import * as PullsClient from "@githost/repo/pulls-client";
 import type { CheckAnnotation } from "../../../../../lib/api";
-import { abilities } from "../../../../../lib/collab";
+import { abilities, ownersOf } from "../../../../../lib/collab";
 import { after, failure, issueAction, pullAction } from "../../../../../lib/collab-forms";
 import { cursorAt, cursorLinks, withCursor } from "../../../../../lib/cursor-trail";
 import { plural, pullFilesPath, pullPath, repoParam } from "../../../../../lib/format";
@@ -90,6 +90,8 @@ const notes = gap<{ annotations: CheckAnnotation[]; total_count: number; dropped
 const notesOf = (path: string) => notes?.annotations.filter((a) => a.path === path) ?? [];
 const notesMore = notes ? notes.total_count - notes.annotations.length + notes.dropped : 0;
 // Your pending review's comments sit on their lines with everyone's, labeled (only you get them).
+// Whom each agent here acts for, so its comments read "builder-1 for ada", as on the conversation.
+const owners = ownersOf(undefined, [pull.user, ...comments.map((c) => c.user)]);
 const ts = threads([...comments, ...(pending?.comments ?? [])], pull.head.sha);
 const draft = pending === null ? null : { id: pending.review.id, comments: pending.comments.length };
 const open = Astro.url.searchParams.get("line");
@@ -111,7 +113,7 @@ const total = data.files.total;
         <section class="files" aria-labelledby="files-h">
           <h2 id="files-h" class="sr-only">Changed files</h2>
           {files.map((f, i) => (
-            <FileDiff change={lineChange} file={f} index={i} threads={ts.filter((t) => t.path === f.filename)} here={here} can={can} head={pull.head.sha} author={pull.user.login} open={openFile === String(i) ? openAt.join(":") : null} annotations={notesOf(f.filename)} pending={draft?.id ?? null} />
+            <FileDiff change={lineChange} file={f} index={i} threads={ts.filter((t) => t.path === f.filename)} here={here} can={can} head={pull.head.sha} author={pull.user.login} open={openFile === String(i) ? openAt.join(":") : null} annotations={notesOf(f.filename)} pending={draft?.id ?? null} owners={owners} />
           ))}
           <ReviewForm pull={pull} can={can} me={me?.name} pending={draft} />
         </section>
