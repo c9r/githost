@@ -4,6 +4,7 @@
 import {
   anonLimiter,
   credentialLimiter,
+  gitLimiter,
   NONE,
   VERIFY_VARS,
   type ResourcesOf,
@@ -13,7 +14,7 @@ import { maxSubrequests } from "./src/routes.ts";
 
 export const resources: ResourcesOf = (mode) => ({
   ...NONE,
-  ratelimits: [anonLimiter(mode), credentialLimiter(mode)],
+  ratelimits: [anonLimiter(mode), credentialLimiter(mode), gitLimiter(mode)],
   secrets: ["SERVICE_KEYS"],
   // Its route table's largest bound (src/routes.ts).
   subrequests: maxSubrequests(),
