@@ -7,9 +7,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ICONS } from "../components/icons";
 import { lookOf } from "../components/states";
-import type { EventPage } from "../lib/api";
-import { SHOWN_TYPES } from "../lib/api";
-import { budgetOf, pageOf, sessionOf, shownState } from "../lib/sessions";
+import type { SessionTick, TranscriptChunk } from "../lib/account/sessions";
 import { type Act, anchor, into, parse, type Row } from "../lib/transcript";
 import { sessionActs } from "../lib/acts";
 
@@ -20,7 +18,7 @@ interface Props {
   /** The session's id, and its page's path (what its pushes name as their Agent-Session). */
   session: string;
   page: string;
-  /** `/api/v3/users/<agent>/sessions/<id>/transcript`. */
+  /** The tail's read, `/-/read/transcript?agent=…&session=…` (pages/-/read/transcript.ts). */
   api: string;
   /** When the session started (the time column counts from it) and ended. */
   start: number;
@@ -29,14 +27,17 @@ interface Props {
   /** The first page, rendered on the server. */
   text: string;
   next: number | null;
+  /** The byte the first page reaches: where the tail asks next once `next` is null. */
   bytes: number;
   complete: boolean;
   acts: ActRow[];
-  /** Turns the runner has reported for it: with none of its transcript here, that's said plainly. */
-  turns: number;
+  /** It used Claude: with none of its transcript here, that's said plainly. */
+  reported: boolean;
 }
 
 const POLL_MS = 3000;
+/** Failed polls in a row after which the tail pauses (each waits twice the last, up to 16×). */
+const PAUSE_AFTER = 6;
 const STATE_EVERY = 4;
 /** Most of a tool's answer shown; the rest is counted. */
 const RESULT_CHARS = 4000;
@@ -219,6 +220,10 @@ export default function Transcript(p: Props) {
   const [complete, setComplete] = useState(p.complete);
   const [hydrated, setHydrated] = useState(false);
   const [away, setAway] = useState(false);
+  /** Why the tail stopped before the session did: failing polls, signed out, or the session gone. */
+  const [paused, setPaused] = useState<
+    "failing" | "signed-out" | "gone" | null
+  >(null);
   const rest = useRef(first.current.rest);
   const line = useRef(first.current.next);
   const next = useRef<number | null>(p.next);
@@ -273,20 +278,34 @@ export default function Transcript(p: Props) {
       // A tool's answer fills its row in place: a new array so the rows render again.
       setRows((prev) => [...prev, ...got.rows]);
     };
+    // Polls in a row that failed; one poll makes several requests and fails once.
+    let failures = 0;
+    let failed = false;
+    /** A refusal no retry changes stops the tail at once, and says why. */
+    const refused = (res: Response): boolean => {
+      if (res.status !== 401 && res.status !== 404) return false;
+      stop = true;
+      setPaused(res.status === 401 ? "signed-out" : "gone");
+      return true;
+    };
     const read = async (offset: number) => {
-      const res = await fetch(`${p.api}?offset=${offset}`, {
+      const res = await fetch(`${p.api}&from=${offset}`, {
         credentials: "same-origin",
-        headers: { accept: "application/x-ndjson" },
+        headers: { accept: "application/json" },
       });
-      if (!res.ok) return false;
-      const pg = pageOf(await res.text(), res.headers, offset);
+      if (!res.ok) {
+        if (!refused(res)) failed = true;
+        return false;
+      }
+      const pg = (await res.json()) as TranscriptChunk;
       if (pg.text !== "") add(pg.text);
-      bytes.current = pg.bytes;
+      bytes.current = pg.end;
       next.current = pg.next;
-      if (pg.complete && pg.next === null) setComplete(true);
+      if (pg.final && pg.next === null) setComplete(true);
       return pg;
     };
     const poll = async () => {
+      failed = false;
       try {
         // Catch up a page at a time, then ask from the end for what's new.
         while (!stop && next.current !== null)
@@ -295,46 +314,20 @@ export default function Transcript(p: Props) {
         if (!stop && live) {
           await read(bytes.current);
           if (tick++ % STATE_EVERY === 0) {
-            const sr = await fetch(
-              `/api/v3/users/${encodeURIComponent(p.agent)}/sessions`,
-              {
-                credentials: "same-origin",
-                headers: { accept: "application/json" },
-              },
-            );
-            if (sr.ok) {
-              const all = (await sr.json()) as {
-                session: string | null;
-                sessions: Record<string, unknown>[];
-                budget?: unknown;
-              };
-              const me = all.sessions.find((x) => x.id === p.session);
-              if (me !== undefined) {
-                // As the page reads it (shownState): out of budget, the agent's, on its live session.
-                const st = shownState(
-                  sessionOf(me),
-                  all.session === p.session ? budgetOf(all.budget) : null,
-                );
-                setState(st);
-                ended = st === "ended";
-              }
-            }
+            // The session's state and the agent's latest acts (pages/-/read/session.ts).
             const q = new URLSearchParams({
-              last: "30",
-              limit: "30",
-              types: SHOWN_TYPES,
+              agent: p.agent,
+              session: p.session,
             });
-            const ar = await fetch(
-              `/api/agents/${encodeURIComponent(p.agent)}/activity?${q}`,
-              {
-                credentials: "same-origin",
-                headers: { accept: "application/json" },
-              },
-            );
-            if (ar.ok) {
-              const page = (await ar.json()) as EventPage;
-              const ev = page.events;
-              const now = sessionActs(ev, {
+            const sr = await fetch(`/-/read/session?${q}`, {
+              credentials: "same-origin",
+              headers: { accept: "application/json" },
+            });
+            if (sr.ok) {
+              const got = (await sr.json()) as SessionTick;
+              setState(got.state);
+              ended = got.state === "ended";
+              const now = sessionActs([...got.events], {
                 id: p.session,
                 start: p.start,
                 end: null,
@@ -345,7 +338,7 @@ export default function Transcript(p: Props) {
                 const fresh = now.filter((a) => !have.has(a.key));
                 return fresh.length === 0 ? prev : [...prev, ...fresh];
               });
-            }
+            } else if (!refused(sr)) failed = true;
           }
         }
         if (ended && next.current === null) {
@@ -354,9 +347,20 @@ export default function Transcript(p: Props) {
           stop = true;
         }
       } catch {
-        // Offline for a moment: try again on the next tick.
+        // Offline for a moment: try again, a little later each time.
+        failed = true;
       }
-      if (!stop) timer = setTimeout(() => void poll(), POLL_MS);
+      failures = failed ? failures + 1 : 0;
+      if (failures >= PAUSE_AFTER) {
+        // Said, not retried forever: a reload follows it again.
+        stop = true;
+        setPaused("failing");
+      }
+      if (!stop)
+        timer = setTimeout(
+          () => void poll(),
+          POLL_MS * 2 ** Math.min(failures, 4),
+        );
     };
     timer = setTimeout(() => void poll(), next.current !== null ? 0 : POLL_MS);
     return () => {
@@ -400,9 +404,15 @@ export default function Transcript(p: Props) {
           ? "The session has ended. Its transcript is complete."
           : "The session has ended."
         : "Transcript complete."
-      : hydrated
-        ? (STATE_WORDS[state] ?? STATE_WORDS.running)
-        : "Still going. Reload for more of its transcript.";
+      : paused === "signed-out"
+        ? "Paused: you're signed out. Sign in again to follow it."
+        : paused === "gone"
+          ? "Paused: this session can't be read any more."
+          : paused === "failing"
+            ? "Paused: the transcript couldn't be reached. Reload to follow it again."
+            : hydrated
+              ? (STATE_WORDS[state] ?? STATE_WORDS.running)
+              : "Still going. Reload for more of its transcript.";
   let last = -1;
   return (
     <div className="tx" ref={root}>
@@ -418,8 +428,8 @@ export default function Transcript(p: Props) {
       </p>
       {rows.length === 0 ? (
         <p className="tx-empty">
-          {p.turns > 0
-            ? `${p.turns} ${p.turns === 1 ? "turn" : "turns"} reported, no transcript received.`
+          {p.reported
+            ? "It worked, and no transcript was received."
             : live
               ? "Nothing in the transcript yet: the runner sends it at each turn's end."
               : "This session left no transcript."}

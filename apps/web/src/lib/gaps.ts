@@ -260,6 +260,14 @@ export const GAPS = {
     closes:
       "plat-actors (markDeleted takes the deleter; deletedRepos returns it)",
   },
+  "agent-repos": {
+    missing:
+      "an agent's repositories with its role in each, across the Tenants it's granted on",
+    meanwhile:
+      "/agents doesn't say which repositories an agent writes or reads, and an agent's page has no Repositories list",
+    closes: "plat-git (agent-repos)",
+  },
+
   "watch-purge": {
     missing:
       "ending a watch whose repository was deleted: its Repo answers 404, and nothing drops the Inbox's copy when the repository is purged",

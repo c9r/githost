@@ -20,6 +20,7 @@ interface Env {
   readonly AGENTS: string;
   readonly VERIFIED_AGENT: string;
   readonly TOKENS: string;
+  readonly SESSIONS: string;
 }
 
 const json = (body: string): Response =>
@@ -51,6 +52,8 @@ export class AccountDomain {
     if (tokens !== undefined) return tokens;
     const agents = await agentRoutes(this, request.method, path, request);
     if (agents !== undefined) return agents;
+    const sessions = sessionRoutes(this, request.method, path);
+    if (sessions !== undefined) return sessions;
     const plan = planRoutes(this, request.method, path);
     if (plan !== undefined) return plan;
     if (request.method === "GET" && path === "/")
@@ -449,3 +452,55 @@ export default {
     return new Response("not in the mock", { status: 404 });
   },
 };
+
+/** An agent's sessions, transcripts and budget (SESSIONS, by its Account): builder-1's and scout's. */
+function sessionRoutes(
+  at: AccountDomain,
+  method: string,
+  path: string,
+): Response | undefined {
+  const fixture = record(record(JSON.parse(at.env.SESSIONS))[at.name]);
+  if (Object.keys(fixture).length === 0) return undefined;
+  const byId = record(fixture.byId);
+  const notFound = () => refused(404, "no-session", "Not Found");
+  if (method === "GET" && path.startsWith("/session/")) {
+    const one = byId[decodeURIComponent(path.slice("/session/".length))];
+    return one === undefined ? notFound() : json(JSON.stringify(one));
+  }
+  if (method === "GET" && path.startsWith("/transcripts/")) {
+    const id = decodeURIComponent(path.slice("/transcripts/".length));
+    if (byId[id] === undefined) return notFound();
+    // s3's first page is cut mid-line, as auth cuts a page at a character.
+    if (id === "s3")
+      return json(
+        JSON.stringify({
+          from: 0,
+          text: '{"type":"summary","summary":"Read the issue."}\n{"type":',
+          next: 55,
+          final: false,
+        }),
+      );
+    return json(
+      JSON.stringify({ from: 0, text: "", next: null, final: id === "s1" }),
+    );
+  }
+  if (method === "GET" && path === "/budget")
+    return json(JSON.stringify(fixture.budget));
+  // Its tree: made by its owner, whose chain it is (ada's builder-1; the org's scout by ada).
+  if (method === "GET" && path === "/tree") {
+    const accountId = Number(at.name.slice(1));
+    const ownerId = accountId === 2 ** 40 + 2 ? 1 : 101;
+    return json(
+      JSON.stringify({
+        accountId,
+        creatorId: 101,
+        chain: [101],
+        ownerId,
+        retiredAt: null,
+        cascade: null,
+        stopped: null,
+      }),
+    );
+  }
+  return undefined;
+}

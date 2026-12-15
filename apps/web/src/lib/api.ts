@@ -618,11 +618,14 @@ export interface ReviewPage {
 export interface Principal {
   name: string;
   kind: Kind;
-  createdAt: number;
+  /** When it joined; null when that isn't known (another owner's agent): the row leaves it out. */
+  createdAt: number | null;
   /** Repositories shared with the viewer; absent from a site administrator's list (open one for theirs). */
   repos?: { name: string; role: Role }[];
   /** `repos` was cut: more are shared than it lists. */
   reposMore?: boolean;
+  /** What it may do on every repository here (an org's member by the base role; an owner, all). */
+  every?: "reader" | "writer" | "admin" | undefined;
   /** On a site administrator's list: how many repositories it reaches; absent until its home has counted. */
   reposCount?: number | undefined;
   revoked?: boolean;

@@ -54,6 +54,7 @@ const CEILING: readonly string[] = [
   "commit-push-ref",
   "watch-purge",
   "deleted-by",
+  "agent-repos",
 ];
 
 const SRC = join(import.meta.dirname, "..", "src");
