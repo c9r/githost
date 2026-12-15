@@ -11,7 +11,6 @@ import { HttpError } from "@githost/lib/http-error";
 import { RESTORE_WINDOW_MS } from "@githost/lib/versions";
 import * as RepoClient from "@githost/repo/repo-client";
 import type { Services } from "../services/request";
-import { gap } from "../gaps";
 
 /** Deleted repositories a page lists. */
 export const DELETED_PAGE = 50;
@@ -25,7 +24,7 @@ export interface DeletedRow {
   readonly id: number;
   readonly name: string;
   readonly deletedAt: number;
-  /** Who deleted it, by login; null until the Directory says (gap deleted-by). */
+  /** Who deleted it, by login; null with no deleter (a retirement, or before it was kept). */
   readonly deletedBy: string | null;
   /** When it's purged, and can't be restored any more. */
   readonly until: number;
@@ -55,7 +54,7 @@ export async function deletedOf(
       id: r.id,
       name: r.name,
       deletedAt: r.deletedAt,
-      deletedBy: gap("deleted-by", null),
+      deletedBy: r.deletedByLogin,
       until: r.deletedAt + RESTORE_WINDOW_MS,
     })),
     next: page.next === undefined ? null : keyOf(page.next),
