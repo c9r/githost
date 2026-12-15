@@ -66,8 +66,7 @@ rows shaped as `GET /api/repos`'s, with `role` `admin`, `updatedAt` the last pus
 rel="next"` when the page is full. One D1 query.
 
 ### `GET /api/admin/export/accounts?after=<login>&limit=500` (admin)
-The same list, from the Registry Durable Object rather than its D1 read copy, for the accounts
-backup: a backup must not miss an account the copy lags behind. One call a page.
+The same list, read from the D1 primary, for the accounts backup. One query a page.
 
 ### `GET /api/admin/accounts/:login` (admin)
 One account's profile, for the accounts backup: `{"login", "id", "type", "name", "bio", "owner",
@@ -100,10 +99,11 @@ branch's directories, kept for `POST …/files`): which commit it describes, and
 progress. A repository has one from its first server-side commit.
 
 ### `POST /api/admin/pitr` (admin)
-`{"object": "repo"|"account"|"registry", "name"?, "at"?: ISO 8601 | "bookmark"?}` → `{"object",
+`{"object": "repo"|"account", "name", "at"?: ISO 8601 | "bookmark"?}` → `{"object",
 "name", "bookmark", "undo"}`, plus `"packs"` and `"missing_packs"` for a repository. Point-in-time
 recovery of one Durable Object to a moment in the last 30 days, or to a bookmark (an earlier
-answer's `undo` reverses it). `422` when Cloudflare refuses the moment; in local development
+answer's `undo` reverses it). `"registry"` is a `400`: the directory is D1, which
+`wrangler d1 time-travel restore` recovers. `422` when Cloudflare refuses the moment; in local development
 always, since workerd keeps no history. [On a bad day](../selfhost/backup.md#on-a-bad-day).
 
 ### `POST /api/users` (admin)

@@ -338,10 +338,6 @@ async function main(): Promise<void> {
         );
         const big = await git(g, "push", "-q", "origin", "main");
         expect(big.code === 0, `the 8 MB push: ${big.out}`);
-        expect(
-          [...packs()].some((f) => !before.has(f)),
-          `the poll's control: the engine's cache gained no pack after the push (${before.size} before)`,
-        );
         const tip = (await git(g, "rev-parse", "HEAD")).out.trim();
         const url = grow.url.replace("://", `://${a.name}:${a.token}@`);
         const clones = await Promise.all(
@@ -357,6 +353,13 @@ async function main(): Promise<void> {
             c.code === 0 && c.head === tip,
             `a shallow clone: ${c.out} ${c.head}`,
           );
+        // The control, after the clones: the engine adopts a pushed pack into its cache when a
+        // later request names it (ensure_packs), and the clones are such requests. Right after
+        // the push, it waits on whatever the gateway's alarm asks the engine next, a race.
+        expect(
+          [...packs()].some((f) => !before.has(f)),
+          `the poll's control: the engine's cache gained no pack after the push and the clones (${before.size} before)`,
+        );
         expect(polls > 10, `the engine's disk was polled ${polls} times`);
         expect(
           temporaries.size === 0,

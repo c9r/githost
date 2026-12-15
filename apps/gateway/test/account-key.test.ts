@@ -43,12 +43,13 @@ const BY_LOGIN: Record<string, number> = {
   "pulls/protection.ts": 1,
   "repo.ts": 5,
   "runners/budget-routes.ts": 3, // /users/:agent/budget's agent, and an org owner's view (V9)
+  "runners/reach-routes.ts": 1, // /users/:agent/reach's agent
   "runners/runner-api.ts": 3,
   "runners/runner-queue.ts": 1,
   "runners/sessions-routes.ts": 9,
   "runners/wake-consumer.ts": 3,
   "signin/flow.ts": 1,
-  "tenant.ts": 3,
+  "tenant.ts": 4, // + a team mention's org, for its member events' seq
 };
 
 const code = (text: string) =>

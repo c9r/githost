@@ -7,7 +7,7 @@
 //   apps/web/src/assets/brand/lockup{,-on-dark}.svg     the header's and the front page's lockup, inlined
 //   apps/web/public/brand/lockup{,-on-dark}.svg         the same, served (the README's header)
 //   apps/web/public/favicon.svg                         the free G, day and night inside, by prefers-color-scheme
-//   apps/web/public/favicon.ico                         16, 32 and 48, the day drawing on a transparent ground
+//   apps/web/public/favicon.ico                         16, 32 and 48, the night tile (as the app icon), for both tab bars
 //   apps/web/public/app-icon-{day,night}.svg            the critter on its tile, hanging from its stem
 //   apps/web/public/icon-{day,night}-{180,192,512}.png  full bleed: iOS and the manifest round or mask them
 //   apps/web/public/icon-maskable-512.png               the night ground, the critter inside the 80% safe zone
@@ -164,17 +164,17 @@ try {
   }
   write(
     "apps/web/public/favicon.ico",
-    await ico(page, faviconSvg, [16, 32, 48]),
+    await ico(page, gCritter("night", 512, { ground: "tile" }), [16, 32, 48]),
   );
 } finally {
   await browser.close();
 }
 console.error(`brand: ${written.length} files\n  ${written.join("\n  ")}`);
 
-/** The .ico: each size drawn from the SVG in a canvas (the light scheme, so the day drawing), each a whole PNG
- * inside the .ico, as every current browser reads it. A raster can't follow the color scheme as the SVG does, so
- * it carries the day drawing: its blue and orange hold their shape on a dark tab bar, where the night drawing's
- * light cyan would vanish on a light one. */
+/** The .ico: each size drawn from the SVG in a canvas, each a whole PNG inside the .ico, as every current browser
+ * reads it. Only browsers that ignore favicon.svg use it, and a raster can't follow the color scheme as the SVG does,
+ * so it carries the one drawing that reads on light and dark tab bars alike: the night tile, the app icon's own, in
+ * its thin drawing (drawn at 512 and scaled; never the thickened small drawing). The day drawing faded on dark bars. */
 async function ico(page: Page, svg: string, sizes: number[]): Promise<Buffer> {
   const pngs: Buffer[] = [];
   for (const size of sizes) {

@@ -7,8 +7,9 @@ import type {
   RateLimit,
   WorkerLoader,
 } from "@cloudflare/workers-types";
-import type { Registry } from "./registry";
 import type { Repo } from "./repo";
+
+export { CURRENT_EPOCH } from "./epoch";
 import type { Account } from "./accounts/account";
 import type { Inbox } from "./events/inbox";
 import type { Tenant } from "./tenant";
@@ -18,7 +19,6 @@ import type { Runner } from "./ci/runner";
 import type { RunnerQueue } from "./runners/runner-queue";
 
 export interface Env {
-  REGISTRY: DurableObjectNamespace<Registry>;
   REPO: DurableObjectNamespace<Repo>;
   ACCOUNT: DurableObjectNamespace<Account>;
   packs: R2Bucket;
@@ -28,25 +28,23 @@ export interface Env {
   INBOX: DurableObjectNamespace<Inbox>;
   /** One per registered runner, by `idFromName(runner id)`: its jobs and sessions (src/runners). */
   RUNNER_QUEUE: DurableObjectNamespace<RunnerQueue>;
-  /** The global read copy (program reads.md; src/mirror.ts): the Registry's directory. */
+  /** The directory (program projects/platform/notebooks/registry-design.md; src/directory/): accounts, repositories, sign-in. */
   accounts: D1Database;
   /** Queues (MODEL.md §5, src/events/queue.ts). Repo DOs produce to EVENTS; the router to the rest. */
-  EVENTS?: Queue<QueueBody>;
-  INDEX_QUEUE?: Queue<QueueBody>;
-  CI_QUEUE?: Queue<QueueBody>;
-  COLLAB_QUEUE?: Queue<QueueBody>;
+  EVENTS: Queue<QueueBody>;
+  INDEX_QUEUE: Queue<QueueBody>;
+  CI_QUEUE: Queue<QueueBody>;
+  COLLAB_QUEUE: Queue<QueueBody>;
   /** register.ts's `pushed` reactions (pushhooks/consumer.ts). */
-  PUSHED_QUEUE?: Queue<QueueBody>;
-  NOTIFY_QUEUE?: Queue<NotifyMessage>;
-  NotifyDeliverQueue?: Queue<unknown>;
+  PUSHED_QUEUE: Queue<QueueBody>;
+  NOTIFY_QUEUE: Queue<NotifyMessage>;
+  NotifyDeliverQueue: Queue<unknown>;
   /** An agent has a delivery waiting and isn't taking (events/wake.ts); the runner consumes it. */
-  WakeQueue?: Queue<unknown>;
-  HOOKS_QUEUE?: Queue<QueueBody>;
-  HookDeliveriesQueue?: Queue<unknown>;
+  WakeQueue: Queue<unknown>;
+  HOOKS_QUEUE: Queue<QueueBody>;
+  HookDeliveriesQueue: Queue<unknown>;
   /** Webhook retry delays in seconds, comma-separated (default 60,300,1800,7200,21600). */
   HOOK_BACKOFF?: string;
-  /** `allow`: webhooks may deliver to loopback and private addresses (hooks/target.ts). Off by default. */
-  WEBHOOK_PRIVATE_TARGETS?: string;
   /** `allow`: the image proxy may fetch from loopback and private addresses (imageproxy.ts; tests' fixture servers). Off by default. */
   IMAGE_PROXY_PRIVATE_TARGETS?: string;
   /** `1`: the connector's client documents and redirects may be loopback http (tests only; oauth/oauth.ts). Off by default. */
@@ -111,6 +109,11 @@ export interface Env {
    * Unset: no plans, no limits, no metering; githost as self-hosters know it.
    */
   PLANS?: string;
+  /**
+   * Sign-up (src/signin, docs/selfhost/signin.md): "open" lets anyone with a verified email join
+   * once the instance is claimed, until an administrator sets a policy. Unset: invite only.
+   */
+  SIGNIN_JOIN?: string;
   /** The engine container's idle time in ms before it sleeps (src/container.ts; default 120000, 2 minutes). */
   ENGINE_IDLE_MS?: string;
   /** The engine classes' object limits, "<basic>,<standard-1>[,…]" (engine-size.ts); tests make them tiny. */
@@ -152,10 +155,6 @@ export interface Env {
   STRIPE_PORTAL_CONFIGURATION?: string;
   /** Tests only: where the Stripe API is (stripe-mock); default https://api.stripe.com. */
   STRIPE_API_BASE?: string;
-}
-
-export function registry(env: Env) {
-  return env.REGISTRY.get(env.REGISTRY.idFromName("registry"));
 }
 
 /** A repository's Durable Object, by `owner/name` (any case). */
