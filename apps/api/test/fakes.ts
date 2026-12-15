@@ -2907,6 +2907,7 @@ function fakePulls(s: Sent): Answer | undefined {
     base: "refs/heads/main",
     position: 1,
     state: "QUEUED",
+    checks: null,
     enqueuer: person,
     jump: false,
     enqueuedAt: 0,
