@@ -598,6 +598,40 @@ describe("merge queue: building and landing", () => {
     expect(out.events).not.toContain("refs.pushed");
   });
 
+  it("clears the Tenant's entry when a pull leaves the queue without merging, and leaves the one behind queued", async () => {
+    const out = await withCollab((access) => {
+      world(access);
+      protect(access, config);
+      const a = open(access, "a", G1);
+      const b = open(access, "b", G2);
+      const calls: FakeCalls = { groups: [], lands: [], refs: [] };
+      const path = fakePath(
+        [],
+        { ok: true, acting: owner.acting, bypass: false },
+        calls,
+      );
+      MergeQueueOps.enqueue(access, path, owner, a, {}, T0);
+      MergeQueueOps.enqueue(access, path, owner, b, {}, T0);
+      const queued = [lastSent(access, a).queue, lastSent(access, b).queue];
+      MergeQueueOps.remove(
+        access,
+        path,
+        a,
+        { by: owner.acting, code: "MANUAL", detail: null },
+        T0 + 1,
+      );
+      return {
+        queued: queued.map((q) => q !== null),
+        left: lastSent(access, a),
+        behind: lastSent(access, b).queue,
+      };
+    });
+    expect(out.queued).toEqual([true, true]);
+    expect(out.left.queue).toBeNull();
+    expect(out.left.state).toBe("open");
+    expect(out.behind).not.toBeNull();
+  });
+
   it("re-judges the enqueuer at landing: a refusal removes it with BRANCH_PROTECTIONS and turns auto-merge off", async () => {
     const out = await withCollab(async (access) => {
       world(access);

@@ -19,9 +19,10 @@ import {
 } from "@githost/github-shapes/pulls";
 import type { Team } from "@githost/github-shapes/orgs";
 import type { Account } from "@githost/github-shapes/users";
-import { mergePull as merge } from "@githost/repo/merge-client";
+import { mergePull as merge, readMergeBox } from "@githost/repo/merge-client";
 import { branchTip } from "@githost/repo/refs-client";
 import { enqueue, readQueue } from "@githost/repo/merge-queue-client";
+import type * as Merge from "@githost/repo/merge";
 import type * as MergeQueue from "@githost/repo/merge-queue";
 import {
   commitPulls,
@@ -64,7 +65,7 @@ export const BOUNDS = {
   createPull: 7,
   openStoredPull: 4,
   listPulls: 6,
-  getPull: 5,
+  getPull: 6,
   editPull: 5,
   requestReviewers: 6,
   mergePull: 2,
@@ -318,6 +319,7 @@ function pullOf(
   d: DirectoryRepo,
   seen: PullsSeen,
   p: Pulls.Stored | Pulls.Listed | Pulls.Val,
+  gate: Merge.Gate | null = null,
 ) {
   const val: Pulls.Val =
     "autoMerge" in p
@@ -340,6 +342,7 @@ function pullOf(
       },
     },
     val,
+    gate,
   );
 }
 
@@ -485,7 +488,10 @@ export async function listCommitPulls(
   return items.map((p) => pullOf(deps, d, seen, p));
 }
 
-/** `GET /repos/:owner/:repo/pulls/:number`. 4 calls. */
+/**
+ * `GET /repos/:owner/:repo/pulls/:number`, with what blocks its merge for this caller (ours:
+ * merge_blockers) and GitHub's mergeable_state, from the merge gate. 5 calls.
+ */
 export async function getPull(
   deps: Deps,
   owner: string,
@@ -493,9 +499,12 @@ export async function getPull(
   number: number,
 ) {
   const d = await repoNamed(deps, owner, name);
-  const p = await getStored(deps.collab, d.id, number);
+  const [p, box] = await Promise.all([
+    getStored(deps.collab, d.id, number),
+    readMergeBox(deps.collab, d.id, number),
+  ]);
   const seen = await seenOf(deps, d, [p]);
-  return pullOf(deps, d, seen, p);
+  return pullOf(deps, d, seen, p, box.gate);
 }
 
 /**

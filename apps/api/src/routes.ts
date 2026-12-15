@@ -2072,9 +2072,9 @@ const REST_ROUTES: readonly Route[] = [
     method: "GET",
     path: "/api/v3/repos/:owner/:repo/pulls/:number",
     accepts: [raw, anonymous],
-    subrequests: CALLER_CALLS + 5,
+    subrequests: CALLER_CALLS + 6,
     summary:
-      "A pull request with its auto-merge and place in the queue: rest getPull (≤5).",
+      "A pull request with its auto-merge and place in the queue, GitHub's mergeable_state, and what blocks its merge for the caller (merge_blockers): rest getPull (≤6).",
   },
   {
     aspect: "rest",
@@ -2134,9 +2134,9 @@ const REST_ROUTES: readonly Route[] = [
     method: "GET",
     path: "/api/v3/repos/:owner/:repo/pulls/:number/requested_reviewers",
     accepts: [raw, anonymous],
-    subrequests: CALLER_CALLS + 5,
+    subrequests: CALLER_CALLS + 6,
     summary:
-      "{users, teams}: who the pull request asks to review, from rest getPull (≤5).",
+      "{users, teams}: who the pull request asks to review, from rest getPull (≤6).",
   },
   {
     aspect: "rest",

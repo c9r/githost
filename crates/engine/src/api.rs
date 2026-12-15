@@ -927,7 +927,7 @@ pub(crate) fn mergeability(cfg: &Cfg, repo: &str, g: gix::Repository, o: &Value,
 /// GitHub's diff_hunk and position for each comment on the diff base..head (null: line not in the
 /// diff). With `mergeBase: true`, the diff starts at merge-base(base, head) instead, as a pull
 /// request's diff does.
-fn hunks(g: &gix::Repository, o: &Value) -> Res<Out> {
+pub(crate) fn hunks(g: &gix::Repository, o: &Value) -> Res<Out> {
     use super::review::{Side, hunk};
     let head = oid(o, "head")?;
     let mut base = if o.get("base").is_some_and(|b| !b.is_null()) { Some(oid(o, "base")?) } else { None };

@@ -867,26 +867,43 @@ function runnerState(
   return report.length > 0 ? "reported" : "pending";
 }
 
+/** What reported a failing context: a check run (a job's has its run), else a status; and its URL. */
+type FailingReport = {
+  readonly checkId: number | null;
+  readonly runId: number | null;
+  readonly url: string | null;
+};
+
 /**
- * Where a failing `context` at `head` says to look: its failing check run's details_url or its
- * failing status's target_url, null without one. Two primary-key probes and their rows.
+ * What reports `context` failing at `head`: its failing check run, then its failing status. Two
+ * primary-key probes and their rows.
  */
+function failingReports(
+  sql: SqlStorage,
+  head: Repo.Oid,
+  context: string,
+): FailingReport[] {
+  return sql
+    .exec<FailingReport>(
+      "SELECT c.check_id AS checkId, c.run_id AS runId, c.details_url AS url FROM ci_check_latest l JOIN ci_checks c ON c.check_id = l.check_id " +
+        "WHERE l.head_oid = ?1 AND l.name = ?2 AND l.rank = 0 " +
+        "UNION ALL SELECT NULL AS checkId, NULL AS runId, s.target_url AS url FROM ci_status_latest l JOIN ci_statuses s ON s.status_id = l.status_id " +
+        "WHERE l.oid = ?1 AND l.context = ?2 AND l.rank = 0",
+      head,
+      context,
+    )
+    .toArray();
+}
+
+/** Where a failing `context` at `head` says to look (failingReports): the first URL, or null. */
 function failingLink(
   sql: SqlStorage,
   head: Repo.Oid,
   context: string,
 ): string | null {
-  const row = sql
-    .exec<{ url: string | null }>(
-      "SELECT c.details_url AS url FROM ci_check_latest l JOIN ci_checks c ON c.check_id = l.check_id " +
-        "WHERE l.head_oid = ?1 AND l.name = ?2 AND l.rank = 0 " +
-        "UNION ALL SELECT s.target_url AS url FROM ci_status_latest l JOIN ci_statuses s ON s.status_id = l.status_id " +
-        "WHERE l.oid = ?1 AND l.context = ?2 AND l.rank = 0",
-      head,
-      context,
-    )
-    .toArray()
-    .find((r) => r.url !== null && r.url !== "");
+  const row = failingReports(sql, head, context).find(
+    (r) => r.url !== null && r.url !== "",
+  );
   return row?.url ?? null;
 }
 
@@ -1279,6 +1296,7 @@ function countSuiteChecks(sql: SqlStorage, suiteId: number): number {
 export {
   countSuiteChecks,
   failingLink,
+  failingReports,
   selectCommitSuites,
   selectSuiteChecks,
   MAX_SUITE_CHECKS_PAGE,

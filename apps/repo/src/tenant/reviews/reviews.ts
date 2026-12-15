@@ -36,6 +36,11 @@ interface ReviewPull {
    * null without one. [] in entries from before.
    */
   readonly failingUrls: readonly (string | null)[];
+  /**
+   * Every check run and status at the head, rolled up (required or not): failing over pending over
+   * passing; null when none reported, and in entries from before.
+   */
+  readonly checks: "failing" | "pending" | "passing" | null;
 }
 
 /** The most reviewers' verdicts one entry carries. */

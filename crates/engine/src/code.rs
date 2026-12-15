@@ -135,6 +135,8 @@ pub fn handle(cfg: &Cfg, action: &str, body: &[u8], max_objects: Option<u64>) ->
             // sends here, as every other code action (EngineDomain's /code).
             "tags" => Out::Json(200, super::tags::tags(&g, o)?),
             "dirs" => super::mirror::dirs(&g, o)?,
+            // A new line comment's diff hunk, stored with it (Repo's pulls aspect).
+            "hunks" => api::hunks(&g, o)?,
             // Repo's own writes (commits, a fork's sync) judged by the repository's push hooks.
             "push-hooks" => api::push_hooks(&g, o)?,
             "mergeability" => api::mergeability(cfg, repo, g, o, max_objects)?,
@@ -1430,7 +1432,6 @@ mod tests {
     const NOT_HERE: &[(&str, &str)] = &[
         ("search", "its own route, /repos/:r/search/:op (main.rs)"),
         ("suggest", "writes a commit: the same as merge"),
-        ("hunks", "no caller in the new system yet: the gateway's /repos/:r/ only"),
         ("tree-delta", "the mirror's, served by api::handle only"),
     ];
 
