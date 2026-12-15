@@ -733,7 +733,7 @@ describe("each tool", () => {
     expect(w.repoCalls()).toHaveLength(1);
   });
 
-  it("notifications reads the caller's own Inbox, 50 a page, filtered by reason", async () => {
+  it("notifications reads the caller's own Inbox, 50 a page, filtered by reason, on by cursor", async () => {
     const w = fakeWorld({ inbox: answerFor });
     const r = await callTool(w, w.accounts.person.token, "notifications", {
       reason: "watch",
@@ -744,13 +744,19 @@ describe("each tool", () => {
     ]);
     expect(at(r.body, "result", "structuredContent")).toEqual({
       threads: [{ threadId: 1, reason: "watch" }],
-      next: true,
+      next: "n",
     });
+    // `next` reads on, a smaller page if asked.
+    await callTool(w, w.accounts.person.token, "notifications", {
+      cursor: "n",
+      limit: 10,
+    });
+    expect(w.repoCalls().at(-1)?.path).toBe("/threads?cursor=n&limit=10");
     const later = await callTool(w, w.accounts.person.token, "notifications", {
       page: 2,
     });
     expect(at(later.body, "result", "isError")).toBe(true);
-    expect(w.repoCalls()).toHaveLength(1);
+    expect(w.repoCalls()).toHaveLength(2);
   });
 
   it("read_notification marks one thread read, and refuses an id that isn't one", async () => {
@@ -1284,7 +1290,7 @@ describe("the supervisor tools", () => {
         .map((c) => c.path),
     ).toEqual([
       "/session/list?limit=1",
-      "/transcripts/" + SCOUT_SESSION.id + "?from=0",
+      "/transcripts/" + SCOUT_SESSION.id + "?from=0&limit=40000",
     ]);
   });
 
