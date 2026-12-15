@@ -3061,6 +3061,42 @@ const PRINCIPAL_ROUTES: readonly Route[] = [
   {
     aspect: "principals",
     method: "POST",
+    path: "/api/v3/users/:agent/adopt",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 4,
+    summary:
+      "Adopt an agent: the caller becomes its creator, heading its chain: its owner by login (1), the agent at its owner (1), auth's PUT /creator at its Account (1), which decides who may, the creator's and chain's names (1).",
+  },
+  {
+    aspect: "principals",
+    method: "GET",
+    path: "/api/v3/users/:agent/budget",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "The agent's budget with a page of its ledger, Link-paged by `before`: the agent by login (1), auth's GET /budget (1), which decides who may read, the ledger's people (1).",
+  },
+  {
+    aspect: "principals",
+    method: "POST",
+    path: "/api/v3/users/:agent/budget",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "{amount_usd}: fund the agent: the agent by login (1), auth's POST /budget/fund (1), which decides who may (an agent out of the budget it spends from; never the agent itself).",
+  },
+  {
+    aspect: "principals",
+    method: "POST",
+    path: "/api/v3/users/:login/messages",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "{text}: a message to someone under the same root, 1 to 16,384 bytes, never to yourself (422): the recipient by login (1), the Inbox's POST /messages at the recipient on the caller's seal (1), which decides who may. 201.",
+  },
+  {
+    aspect: "principals",
+    method: "POST",
     path: "/api/v3/admin/users",
     accepts: [raw],
     subrequests: CALLER_CALLS + 1,

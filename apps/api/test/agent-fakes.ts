@@ -1,0 +1,58 @@
+// An agent's budget and adoption at its Account, and a message at an Inbox, as the fakes answer
+// them (src/rest/sessions-ops.ts budgetRoute, principals-ops.ts postAdopt, messages-ops.ts).
+import type { Answer, Sent } from "./fakes.ts";
+
+const BUDGET_STATE = {
+  budget: 5_000_000,
+  spent: 1_000_000,
+  allotted: 500_000,
+  unpriced: [],
+  exhaustedAt: null,
+};
+
+/** auth's budget and creator routes at an agent's Account. */
+function agentAccount(s: Sent): Answer | undefined {
+  const path = s.path.split("?")[0];
+  if (path === "/budget" && s.method === "GET")
+    return {
+      status: 200,
+      body: {
+        state: BUDGET_STATE,
+        ledger: [
+          {
+            id: "fund:9",
+            at: 1_700_000_000_000,
+            kind: "fund",
+            amount: 5_000_000,
+            by: 101,
+            other: null,
+            session: null,
+            uncached: 0,
+            cached: 0,
+            output: 0,
+            budget: 5_000_000,
+            spent: 0,
+            allotted: 0,
+          },
+        ],
+        next: 9,
+      },
+    };
+  if (path === "/budget/fund")
+    return { status: 200, body: { state: BUDGET_STATE, resumed: true } };
+  if (path === "/creator")
+    return {
+      status: 200,
+      body: { accountId: 2 ** 40 + 77, creatorId: 101, chain: [101] },
+    };
+  return undefined;
+}
+
+/** The Inbox's POST /messages. */
+function messageInbox(s: Sent): Answer | undefined {
+  if (s.path === "/messages" && s.method === "POST")
+    return { status: 201, body: { messageId: "m-1" } };
+  return undefined;
+}
+
+export { agentAccount, messageInbox };

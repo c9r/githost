@@ -21,10 +21,11 @@ import {
   restoreAgent,
   retireAgent,
   revokeAccount,
+  setCreator,
 } from "@githost/auth/agents-client";
 import { createToken } from "@githost/auth/credential-client";
 import { registerAccount } from "@githost/auth/service-client";
-import { accountByLogin, reads } from "@githost/directory/read";
+import { accountByLogin, namedByIds, reads } from "@githost/directory/read";
 import { simpleUser } from "@githost/github-shapes/users";
 import { HttpError } from "@githost/lib/http-error";
 import { serviceClaim } from "../claims/service-claims.ts";
@@ -300,11 +301,48 @@ async function postRetire(
   );
 }
 
+/**
+ * @route POST /api/v3/users/:agent/adopt
+ * Adopt an agent (docs/api/accounts.md): the caller becomes its creator, heading its chain: auth's
+ * PUT /creator at its Account on the caller's seal, which decides who may (its person owner or an
+ * owner of the org that owns it, on a full credential) and refuses a retired one (409). Again,
+ * nothing changes. 200 the agent, with `creator` and `chain` by login.
+ */
+async function postAdopt(
+  call: RestCall,
+  owner: string,
+  name: string,
+): Promise<Response> {
+  const caller = await signedIn(call);
+  const directory = reads(call.env.directory);
+  const o = await accountByLogin(directory, owner);
+  if (o === undefined) throw notFound();
+  const access = { AccountDomain: call.env.AccountDomain, token: caller.seal };
+  const key = await resolveAgent(access, { accountId: o.id }, name);
+  const adopted = await setCreator(
+    access,
+    { accountId: key.accountId },
+    { creatorId: caller.principal?.id ?? 0 },
+  );
+  const named = await namedByIds(directory, [
+    adopted.creatorId,
+    ...adopted.chain,
+  ]);
+  const login = (id: number): string | null =>
+    named.agents.get(id)?.login ?? named.accounts.get(id)?.login ?? null;
+  return json({
+    ...agentAnswer(call, key, undefined),
+    creator: login(adopted.creatorId),
+    chain: adopted.chain.map(login),
+  });
+}
+
 export {
   postAdminOrganization,
   postAdminUser,
   postAgent,
   postAgentState,
+  postAdopt,
   postImpersonationToken,
   postRetire,
 };
