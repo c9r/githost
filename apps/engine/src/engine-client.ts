@@ -191,10 +191,16 @@ const isOutside = (v: unknown): v is PathsOutside =>
 const isHooks = (v: unknown): v is HookChanges =>
   isRecord(v) && (v.refs === undefined || Array.isArray(v.refs));
 
-/** The native engine's receive JSON (main.rs ReceiveRes) as the contract's ReceiveAnswer. */
-function received(
+/**
+ * The native engine's receive JSON (main.rs ReceiveRes) as the contract's ReceiveAnswer. Fails
+ * closed where it's silent (main's git.ts; rev-engine's E-61/62): no `duplicates` is counted as
+ * some, so no cut is kept on its word; no `used` is every pack the call listed (`listed`), so the
+ * stale check holds the push to all of them rather than to none.
+ */
+export function received(
   v: unknown,
   forgotten: string[],
+  listed: readonly string[],
 ): { kind: "received" } & ReceiveResult {
   if (
     !isRecord(v) ||
@@ -209,9 +215,9 @@ function received(
     stored: v.stored === true,
     objects: count(v.objects),
     bytes: count(v.bytes),
-    duplicates: count(v.duplicates),
+    duplicates: v.duplicates === undefined ? 1 : count(v.duplicates),
     tips: v.tips,
-    used: optional(v.used, isStrings) ?? [],
+    used: optional(v.used, isStrings) ?? [...listed],
     commits: optional(v.commits, isStrings) ?? [],
     carried_by: optional(v.carried_by, isIndexes),
     cut: optional(v.cut, isCut),
@@ -294,7 +300,7 @@ export const engineDomain: Pick<
       };
     }
     if (!res.ok) throw await fromHttpErrorResponse(res);
-    return received(await res.json(), forgottenOf(res));
+    return received(await res.json(), forgottenOf(res), head.scope.keys);
   },
 
   async uploadPack(access, head: UploadPackHead, request) {
@@ -421,7 +427,11 @@ export const engineDomain: Pick<
     const res = await post(domain(access, req), "/import", JSON.stringify(req));
     if (!res.ok) throw await fromHttpErrorResponse(res);
     const v: unknown = await res.json();
-    const { kind: _received, ...r } = received(v, forgottenOf(res));
+    const { kind: _received, ...r } = received(
+      v,
+      forgottenOf(res),
+      req.scope.keys,
+    );
     const refs = isRecord(v)
       ? (optional(v.refs, listOf(isImportedRef)) ?? [])
       : [];
