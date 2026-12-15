@@ -21,6 +21,7 @@ import { can } from "../repo/can.ts";
 import type * as Repo from "../repo/repo.ts";
 import { matchRoute, requireAccepted } from "../route-guard.ts";
 import * as MergeOps from "../merge/merge-ops.ts";
+import * as NotifyTeams from "../notify/notify-teams.ts";
 import * as PullsOps from "./pulls-ops.ts";
 import * as PullsParse from "./pulls-parse.ts";
 import { PULLS_ROUTES } from "./pulls-routes.ts";
@@ -68,8 +69,12 @@ async function routePulls(
       );
     }
     case "POST /pulls": {
-      const open = PullsParse.parsePullOpen(await readBody(request));
+      const parsed = PullsParse.parsePullOpen(await readBody(request));
       const acting = await writer(access, "pulls:write");
+      const open = {
+        ...parsed,
+        teamMentions: await NotifyTeams.expand(access.context, parsed.teams),
+      };
       // The pull and its compute in one transaction: a compute is never lost to a failure between.
       const pull = tx(() => {
         const p = PullsOps.openPull(access, acting, open, now);

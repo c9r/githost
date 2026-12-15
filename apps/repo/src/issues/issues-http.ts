@@ -20,6 +20,7 @@ import type * as Repo from "../repo/repo.ts";
 import { matchRoute, requireAccepted } from "../route-guard.ts";
 import type * as Issues from "./issues.ts";
 import * as MergeOps from "../merge/merge-ops.ts";
+import * as NotifyTeams from "../notify/notify-teams.ts";
 import * as IssuesOps from "./issues-ops.ts";
 import * as Parse from "./issues-parse.ts";
 import { ISSUES_ROUTES } from "./issues-routes.ts";
@@ -151,7 +152,11 @@ async function routeIssues(
     case "POST /issues": {
       const open = Parse.parseIssueOpen(await readBody(request));
       const acting = await writer(access, "issues:write");
-      return json(IssuesOps.openIssue(access, acting, open, now), 201);
+      const teamMentions = await NotifyTeams.expand(access.context, open.teams);
+      return json(
+        IssuesOps.openIssue(access, acting, { ...open, teamMentions }, now),
+        201,
+      );
     }
     case "GET /issues/:number(\\d+)": {
       await can(access, issueAction("issues:read", "pulls:read"));
@@ -281,11 +286,14 @@ async function routeIssues(
       );
     }
     case "POST /issues/:number(\\d+)/comments": {
-      const { body, mentions } = Parse.parseText(await readBody(request));
+      const { body, mentions, teams } = Parse.parseText(
+        await readBody(request),
+      );
       const acting = await writer(
         access,
         issueAction("issues:write", "pulls:write"),
       );
+      const teamMentions = await NotifyTeams.expand(access.context, teams);
       const n = number();
       // A pull's comment is a turn: stamped strictly after its latest (PullsOps.turnAt). No await
       // between the stamp, the write and the refresh, so nothing interleaves.
@@ -294,7 +302,7 @@ async function routeIssues(
       const posted = IssuesOps.commentOn(
         access,
         acting,
-        { number: n, body, mentions },
+        { number: n, body, mentions, teamMentions },
         at,
       );
       // A reply can hand the turn back: the pull's stored waiting-on follows it.

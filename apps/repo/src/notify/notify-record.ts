@@ -50,6 +50,7 @@ function record(
     authorId: row.authorId,
     assignees: IssuesSql.selectAssignees(sql, number),
     mentions: event.mentions ?? [],
+    teamMentions: event.teamMentions ?? [],
     named: namedOf(event),
   });
   const isPull = row.isPull !== 0;
