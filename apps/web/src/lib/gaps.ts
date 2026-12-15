@@ -49,6 +49,13 @@ export const GAPS = {
       "results in the merged reads' order with Newest and Older, no count, and a hint and start text that name only names, without qualifiers",
     closes: "plat-fetch (@githost/rest searchRepositories over /reads/search)",
   },
+  "uploading-assets": {
+    missing:
+      "a release's assets still uploading, shown to whoever may write it (repo answers them; the page leaves them out)",
+    meanwhile:
+      "a release lists only its uploaded assets, so an upload in progress or stuck isn't seen on the page",
+    closes: "plat-actors (the release pages: an uploading row for writers)",
+  },
   "cross-repo-titles": {
     missing:
       "an issue or pull request in another repository that mentions this one: its name and title, and whether the viewer may read it",
