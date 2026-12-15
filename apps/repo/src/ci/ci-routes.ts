@@ -97,6 +97,24 @@ const CI_ROUTES: readonly Route[] = [
   {
     aspect: "ci",
     method: "POST",
+    path: "/ci/dispatches/:id/runs/:runId(\\d+)/concurrency",
+    accepts: runner,
+    subrequests: 0,
+    summary:
+      "The runner asks again about a run of this dispatch its registration left pending in its `concurrency:` group (that dispatch's claims only): {state: running | pending | cancelled}; cancelled when it was replaced or cancelled, which ended it already.",
+  },
+  {
+    aspect: "ci",
+    method: "POST",
+    path: "/ci/dispatches/:id/jobs/:jobId(\\d+)/concurrency",
+    accepts: runner,
+    subrequests: 0,
+    summary:
+      "A job of this dispatch takes its place in its `concurrency:` group before it starts, {group, cancelInProgress?} (a group of at most 400 characters), or asks again with {}: {state: running | pending | cancelled}. A pending one there is replaced, ended cancelled; cancel-in-progress marks the running one, whose next report hears cancel; a job in its own run's group is cancelled at once.",
+  },
+  {
+    aspect: "ci",
+    method: "POST",
     path: "/ci/dispatches/:id/jobs/:jobId(\\d+)",
     accepts: runner,
     subrequests: 1,

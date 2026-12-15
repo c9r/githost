@@ -507,6 +507,11 @@ interface CiRerun {
   readonly dispatchId: string;
 }
 
+/** Where a run or job stands in its `concurrency:` group: go, ask again later, or stop (ended already). */
+interface CiConcurrencyAnswer {
+  readonly state: "running" | "pending" | "cancelled";
+}
+
 /** POST /ci/workflows/dispatches' body: the workflow (id, file name or path), the ref, the inputs. */
 interface CiWorkflowDispatchAsk {
   readonly workflow: string;
@@ -523,6 +528,7 @@ interface CiWorkflowDispatched {
 }
 
 export type {
+  CiConcurrencyAnswer as ConcurrencyAnswer,
   CiWorkflowDispatchAsk as WorkflowDispatchAsk,
   CiWorkflowDispatched as WorkflowDispatched,
   CiCheckCount as CheckCount,
