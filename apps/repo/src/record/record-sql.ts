@@ -4,12 +4,14 @@ import type * as Acts from "../acts/acts.ts";
 import type { SqlStorage, SqlStorageValue } from "@cloudflare/workers-types";
 import type { Migration } from "@githost/lib/migrate";
 import migration0001 from "../../migrations/record/0001-record.sql";
-import migration0002 from "../../migrations/record/0002-noted.sql";
+import migration0002 from "../../migrations/record/0002-board.sql";
+import migration0003 from "../../migrations/record/0003-noted.sql";
 import * as Record_ from "./record.ts";
 
 const migrations: readonly Migration[] = [
   { aspect: "record", version: 1, name: "record", sql: migration0001 },
-  { aspect: "record", version: 2, name: "noted", sql: migration0002 },
+  { aspect: "record", version: 2, name: "board", sql: migration0002 },
+  { aspect: "record", version: 3, name: "noted", sql: migration0003 },
 ];
 
 /** A file's row as stored; the two tables (live and a rebuild's staging) share it. */
@@ -205,7 +207,11 @@ type FileInput = FileRow;
 
 function putFile(sql: SqlStorage, table: Table, f: FileInput): void {
   sql.exec(
-    `INSERT OR REPLACE INTO ${table} (${FILE_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    "INSERT OR REPLACE INTO " +
+      table +
+      " (" +
+      FILE_COLUMNS +
+      ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     f.path,
     f.project,
     f.kind,
@@ -247,7 +253,7 @@ function selectFileRow(
 ): FileRow | undefined {
   return sql
     .exec<FileRow & Record<string, SqlStorageValue>>(
-      `SELECT ${FILE_COLUMNS} FROM ${table} WHERE path = ?`,
+      "SELECT " + FILE_COLUMNS + " FROM " + table + " WHERE path = ?",
       path,
     )
     .toArray()[0];
@@ -261,15 +267,30 @@ function clearNext(sql: SqlStorage): void {
 function swapNext(sql: SqlStorage): void {
   sql.exec("DELETE FROM record_files");
   sql.exec(
-    `INSERT INTO record_files (${FILE_COLUMNS}) SELECT ${FILE_COLUMNS} FROM record_files_next`,
+    "INSERT INTO record_files (" +
+      FILE_COLUMNS +
+      ") SELECT " +
+      FILE_COLUMNS +
+      " FROM record_files_next",
   );
   sql.exec("DELETE FROM record_files_next");
 }
 
+/**
+ * The index's files gone (issues turned off, or no default branch). Their history stays: it can't be
+ * read again from git, and the state may be passing (a config typo, a branch pushed again). A
+ * finished rebuild prunes what no file holds any more (pruneHistory).
+ */
 function clearFiles(sql: SqlStorage): void {
   sql.exec("DELETE FROM record_files");
   sql.exec("DELETE FROM record_files_next");
-  sql.exec("DELETE FROM record_history");
+}
+
+/** History for subjects no live file is: after a finished rebuild, when the index is whole again. */
+function pruneHistory(sql: SqlStorage): void {
+  sql.exec(
+    "DELETE FROM record_history WHERE subject NOT IN (SELECT path FROM record_files)",
+  );
 }
 
 /** A file row with its number (an issue's) and id (a comment's). */
@@ -279,9 +300,11 @@ type ListedRow = FileRow & {
 };
 
 const LISTED =
-  `SELECT ${FILE_COLUMNS.split(", ")
+  "SELECT " +
+  FILE_COLUMNS.split(", ")
     .map((c) => "f." + c)
-    .join(", ")}, n.number AS number, c.id AS comment_id FROM record_files f ` +
+    .join(", ") +
+  ", n.number AS number, c.id AS comment_id FROM record_files f " +
   "LEFT JOIN issue_numbers n ON n.kind = 'file' AND n.path = f.path " +
   "LEFT JOIN record_comment_ids c ON c.path = f.path";
 
@@ -315,17 +338,12 @@ function selectFiles(sql: SqlStorage, q: Record_.FilesQuery): ListedRow[] {
 }
 
 /** Issue files not in `closed` (the schema's closed state), most recently changed first, at most `limit`. */
-function selectOpenIssues(
-  sql: SqlStorage,
-  closed: string | null,
-  limit: number,
-): ListedRow[] {
+/** The `limit` issue files changed last (record_files_changed), newest first. */
+function selectRecentIssues(sql: SqlStorage, limit: number): ListedRow[] {
   return sql
     .exec<ListedRow & Record<string, SqlStorageValue>>(
       LISTED +
-        " WHERE f.kind = 'issue' AND (? IS NULL OR f.state IS NULL OR f.state <> ?) ORDER BY f.changed_at DESC NULLS LAST, f.path LIMIT ?",
-      closed,
-      closed,
+        " WHERE f.kind = 'issue' ORDER BY f.changed_at DESC, f.path LIMIT ?",
       limit,
     )
     .toArray();
@@ -478,10 +496,11 @@ export {
   clearNext,
   swapNext,
   clearFiles,
+  pruneHistory,
   selectListed,
   selectFiles,
   selectComments,
-  selectOpenIssues,
+  selectRecentIssues,
   commentId,
   noteWas,
   selectNotedWas,
