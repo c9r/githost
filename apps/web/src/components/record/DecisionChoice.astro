@@ -41,6 +41,9 @@ const { option, detail, recommended = false, chosen = false, open = true, compac
   /* Compact: a line each, the answer then what it means, so many options fit in view. */
   .dc-choice.compact { grid-template-columns: minmax(6rem, max-content) minmax(0, 1fr); min-height: 40px; padding-block: var(--space-2); font-size: var(--text-base); }
   .dc-choice.compact .dc-choice-d { grid-column: auto; }
+  @media (max-width: 47.99rem) {
+    .dc-choice.compact { grid-template-columns: minmax(0, 1fr); row-gap: 2px; }
+  }
   .dc-choice.chosen { margin: 0; border: 1px solid var(--border-default); border-radius: var(--radius-control, 6px); }
   .dc-choice.chosen .dc-choice-t { font-weight: var(--fw-semibold); }
 </style>
