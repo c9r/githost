@@ -6,6 +6,16 @@
 // imports nothing but the runtime.
 
 const H = 3600_000;
+const NO_REACTIONS = {
+  "+1": 0,
+  "-1": 0,
+  laugh: 0,
+  confused: 0,
+  heart: 0,
+  hooray: 0,
+  rocket: 0,
+  eyes: 0,
+};
 const now = Date.UTC(2026, 11, 9, 12, 0, 0);
 const oid = (n: number): string => n.toString(16).padStart(2, "0").repeat(20);
 const sig = (name: string, at: number) => ({
@@ -184,6 +194,15 @@ function code(action: string, p: Record<string, unknown>): Response {
   const ref = typeof p.ref === "string" ? p.ref : "refs/heads/main";
   const path = typeof p.path === "string" ? p.path : "";
   switch (action) {
+    // Markdown bodies: each doc as one escaped paragraph, so a page shows rendered HTML.
+    case "markdown":
+      return answered({
+        html: (Array.isArray(p.docs) ? p.docs : []).map((d) =>
+          String(d) === ""
+            ? ""
+            : `<p>${String(d).replace(/&/g, "&amp;").replace(/</g, "&lt;")}</p>`,
+        ),
+      });
     case "log":
       return answered(commits);
     case "history":
@@ -373,7 +392,7 @@ const issue = (
   assignees: o.assignees ?? [],
   milestone: null,
   comments: o.comments ?? 0,
-  reactions: { total: 0, counts: {} },
+  reactions: { total: 0, counts: NO_REACTIONS },
   createdAt: (o.at ?? now) - 24 * H,
   updatedAt: o.at ?? now,
   closedAt: o.closedAt ?? null,
@@ -617,6 +636,83 @@ export class RepoDomain {
           : [],
       });
     }
+    // An issue's page read: issue 5 with one comment and a label event; a pull's number says isPull.
+    const paged = /^\/issues\/(\d+)\/page$/.exec(url.pathname)?.[1];
+    if (paged !== undefined) {
+      const it =
+        issues.find((i) => i.number === Number(paged)) ??
+        pulls.find((p) => p.number === Number(paged))?.issue;
+      if (it === undefined)
+        return json({ type: "not-found", message: "Not Found" }, 404);
+      const yes = { allowed: true, reason: null, hint: null };
+      const items = [
+        {
+          kind: "event",
+          event: {
+            eventId: 1,
+            issue: it.number,
+            actor: { accountId: ADA, ownerId: null },
+            at: now - 3 * H,
+            data: { event: "labeled", label: { name: "bug", color: "d73a4a" } },
+            source: null,
+          },
+        },
+        {
+          kind: "comment",
+          comment: {
+            repoId: 7,
+            commentId: 51,
+            issue: it.number,
+            author: { accountId: BUILDER, ownerId: ADA },
+            body: "On it: an empty file is zero rows, not an error.",
+            version: "1",
+            authorRelation: "MEMBER",
+            reactions: { total: 0, counts: NO_REACTIONS },
+            createdAt: now - 2 * H,
+            updatedAt: null,
+          },
+        },
+      ];
+      return json({
+        issue: it,
+        viewer: {
+          account: ADA,
+          role: "admin",
+          can: {
+            comment: yes,
+            edit: yes,
+            close: yes,
+            triage: yes,
+            lock: yes,
+            react: yes,
+          },
+          reactions: [],
+        },
+        timeline: {
+          total: items.length,
+          head: items,
+          middle: null,
+          tailFrom: items.length,
+          tail: [],
+        },
+        labels: { items: [BUG, DOCS], total: 2 },
+        milestones: { items: milestones, total: 1 },
+      });
+    }
+    // A comment posted: 201 with the comment's id.
+    if (
+      request.method === "POST" &&
+      /^\/issues\/\d+\/comments$/.test(url.pathname)
+    )
+      return json(
+        {
+          repoId: 7,
+          commentId: 52,
+          body: "",
+          reactions: { total: 0, counts: NO_REACTIONS },
+        },
+        201,
+      );
     if (url.pathname === "/issues") {
       // Filtered by label and assignee as repo filters them; the rest of the query is ignored here.
       const lbl = url.searchParams.get("labels");

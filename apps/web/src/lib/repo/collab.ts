@@ -14,11 +14,24 @@ import {
   namedByIds,
   type Named,
 } from "@githost/directory/read";
+import { bodiesHtml, candidates } from "@githost/rest/bodies";
 import type * as Issues from "@githost/repo/issues";
-import type { CollabAccess } from "@githost/repo/issues-client";
+import * as IssuesClient from "@githost/repo/issues-client";
 import type * as Pulls from "@githost/repo/pulls";
 import type * as Repo from "@githost/repo/repo";
-import type { Label, Milestone, Pull, User, WaitingOn } from "../collab";
+import type {
+  Ability,
+  Issue,
+  IssueEvent,
+  Label,
+  Milestone,
+  Pull,
+  Reactions,
+  User,
+  Viewer,
+  WaitingOn,
+} from "../collab";
+import type { Commented, TimelineEntry, TimelineWindow } from "../timeline";
 import type { Subject } from "../conversations-model";
 import { gap } from "../gaps";
 import type { Services } from "../services/request";
@@ -30,7 +43,7 @@ import type { Services } from "../services/request";
 export async function onRepo<T>(
   s: Services,
   what: string,
-  call: (access: CollabAccess) => Promise<T>,
+  call: (access: IssuesClient.CollabAccess) => Promise<T>,
 ): Promise<T> {
   const e = await s.env();
   return s.withSeal((on) => {
@@ -228,4 +241,305 @@ export async function accountIds(
     ...accounts.map((a): [string, number] => [a.asked, a.id]),
     ...agents.map((g): [string, number] => [g.asked, g.id]),
   ]);
+}
+
+/**
+ * The page's Markdown bodies as HTML, in order (rest's bodiesHtml): at most 3 subrequests, the
+ * repository's link facts, the directory's account kinds and one /code render. undefined for a
+ * body past what one render answers, which the page shows as text.
+ */
+export async function bodies(
+  s: Services,
+  repo: { readonly repoId: number; readonly full: string },
+  texts: readonly (string | null | undefined)[],
+): Promise<(string | undefined)[]> {
+  const [code, directory] = await Promise.all([s.code(), s.directory()]);
+  const named = texts.some(
+    (t) =>
+      t !== null &&
+      t !== undefined &&
+      candidates(t, repo.full).logins.length > 0,
+  );
+  if (named) s.budget.spend("directory account kinds");
+  return bodiesHtml(
+    {
+      directory,
+      linkFacts: (numbers) =>
+        onRepo(s, "repo link facts", (a) =>
+          IssuesClient.linkFacts(a, repo.repoId, numbers),
+        ),
+      markdown: (params) => code.markdown(repo.full, params),
+    },
+    { full: repo.full },
+    texts,
+  );
+}
+
+// The conversation: an issue (or a pull request's issue part), its timeline window, its comments
+// and events, and what the viewer may do, as lib/collab.ts and lib/timeline.ts draw them.
+
+/** Each timeline item's people, for the page's one directory batch. */
+export function timelineIds(w: Issues.TimelineWindow): number[] {
+  return windowItems(w).flatMap((t): number[] => {
+    if (t.kind === "comment") return [t.comment.author.accountId];
+    const e = t.event;
+    const d = e.data;
+    return [
+      ...(e.actor === null ? [] : [e.actor.accountId]),
+      ...("assignee" in d ? [d.assignee] : []),
+      ...("reviewer" in d && d.reviewer !== null ? [d.reviewer] : []),
+      ...("handedFrom" in d ? [d.handedFrom.accountId] : []),
+    ];
+  });
+}
+
+/** The repositories another repository's cross-references name, for one directory read. */
+export function sourceRepoIds(
+  w: Issues.TimelineWindow,
+  here: number,
+): number[] {
+  return windowItems(w).flatMap((t) =>
+    t.kind === "event" &&
+    t.event.source !== null &&
+    t.event.source.repoId !== here
+      ? [t.event.source.repoId]
+      : [],
+  );
+}
+
+const windowItems = (w: Issues.TimelineWindow): Issues.TimelineItem[] => [
+  ...w.head,
+  ...(w.middle?.items ?? []),
+  ...w.tail,
+];
+
+export function reactionsOf(r: Issues.ReactionCounts): Reactions {
+  return {
+    total_count: r.total,
+    "+1": r.counts["+1"],
+    "-1": r.counts["-1"],
+    laugh: r.counts.laugh,
+    confused: r.counts.confused,
+    heart: r.counts.heart,
+    hooray: r.counts.hooray,
+    rocket: r.counts.rocket,
+    eyes: r.counts.eyes,
+  };
+}
+
+export function commentOf(
+  c: Issues.CommentVal,
+  who: People,
+  html: string | undefined,
+): Commented {
+  const user = who(c.author.accountId);
+  return {
+    id: c.commentId,
+    body: c.body,
+    ...(html === undefined ? {} : { body_html: html }),
+    user,
+    actor: user,
+    created_at: iso(c.createdAt),
+    updated_at: iso(c.updatedAt ?? c.createdAt),
+    reactions: reactionsOf(c.reactions),
+    event: "commented",
+  };
+}
+
+/** Where the page names the repositories, for cross-references: this one, and others by id. */
+export interface Places {
+  readonly origin: string;
+  readonly here: { readonly repoId: number; readonly full: string };
+  readonly others: ReadonlyMap<number, string>;
+}
+
+function sourceOf(
+  src: Issues.Source,
+  places: Places,
+): IssueEvent["source"] | undefined {
+  const full =
+    src.repoId === places.here.repoId
+      ? places.here.full
+      : places.others.get(src.repoId);
+  if (full === undefined) return undefined;
+  const pull = src.isPull === true;
+  const path = `/${full}/${pull ? "pull" : "issues"}/${src.number}`;
+  return {
+    type: "issue",
+    issue: {
+      number: src.number,
+      // Another repository's title isn't read with the event: its reference says where.
+      title: src.title ?? `${full}#${src.number}`,
+      html_url: places.origin + path,
+      repository: { full_name: full },
+      ...(pull
+        ? { pull_request: { url: path, merged_at: isoOrNull(src.mergedAt) } }
+        : {}),
+      ...(src.state === null ? {} : { state: src.state }),
+    },
+  };
+}
+
+/** An event as EventRow draws it; undefined for one the gateway never listed (decisions). */
+export function eventOf(
+  e: Issues.EventVal,
+  who: People,
+  places: Places,
+): IssueEvent | undefined {
+  const d = e.data;
+  const base = {
+    id: e.eventId,
+    actor: e.actor === null ? null : who(e.actor.accountId),
+    event: d.event,
+    created_at: iso(e.at),
+    commit_id: null,
+  };
+  const from = (h: { readonly accountId: number } | undefined) =>
+    h === undefined ? {} : { handed_from: who(h.accountId) };
+  switch (d.event) {
+    case "decision":
+    case "reviewed":
+      return undefined;
+    case "closed":
+      return {
+        ...base,
+        commit_id: d.commitOid,
+        state_reason: d.stateReason,
+        ...(d.pull === null
+          ? {}
+          : {
+              pull_request: {
+                number: d.pull,
+                url: `/${places.here.full}/pull/${d.pull}`,
+              },
+            }),
+      };
+    case "labeled":
+    case "unlabeled":
+      return { ...base, label: { name: d.label.name, color: d.label.color } };
+    case "assigned":
+    case "unassigned":
+      return { ...base, assignee: who(d.assignee), ...from(d.handedFrom) };
+    case "milestoned":
+    case "demilestoned":
+      return { ...base, milestone: d.milestone };
+    case "renamed":
+      return { ...base, rename: { from: d.from, to: d.to } };
+    case "referenced":
+    case "merged":
+      return { ...base, commit_id: d.commitOid };
+    case "cross-referenced": {
+      const source = e.source === null ? undefined : sourceOf(e.source, places);
+      return source === undefined ? base : { ...base, source };
+    }
+    case "head_ref_force_pushed":
+      return { ...base, commit_id: d.after };
+    case "review_requested":
+    case "review_request_removed":
+      return {
+        ...base,
+        ...(d.reviewer === null ? {} : { requested_reviewer: who(d.reviewer) }),
+        ...from(d.handedFrom),
+      };
+    case "auto_merge_disabled":
+      return { ...base, reason: d.reason, ...from(d.handedFrom) };
+    case "auto_merge_enabled":
+    case "auto_merge_refused":
+      return { ...base, reason: d.reason };
+    case "removed_from_merge_queue":
+      return { ...base, reason: d.code, detail: d.detail };
+    default:
+      return base;
+  }
+}
+
+/**
+ * The timeline window as lib/timeline.ts reads it. The gateway never listed decision events, so
+ * they're left out of what's drawn (the window's total still counts them).
+ */
+export function windowOf(
+  w: Issues.TimelineWindow,
+  who: People,
+  places: Places,
+  html: ReadonlyMap<number, string | undefined>,
+  reviewed: (reviewId: number) => TimelineEntry | undefined = () => undefined,
+): TimelineWindow {
+  const entries = (items: readonly Issues.TimelineItem[]): TimelineEntry[] =>
+    items.flatMap((t): TimelineEntry[] => {
+      if (t.kind === "comment")
+        return [commentOf(t.comment, who, html.get(t.comment.commentId))];
+      if (t.event.data.event === "reviewed") {
+        const r = reviewed(t.event.data.reviewId);
+        return r === undefined ? [] : [r];
+      }
+      const e = eventOf(t.event, who, places);
+      return e === undefined ? [] : [e];
+    });
+  const whole = w.middle === null && w.tail.length === 0;
+  return {
+    head: entries(w.head),
+    slice: entries(w.middle?.items ?? []),
+    tail: entries(w.tail),
+    total: w.total,
+    at: whole
+      ? null
+      : {
+          slice: w.middle?.from ?? null,
+          sliceEnd: (w.middle?.from ?? 0) + (w.middle?.items.length ?? 0),
+          tail: w.tailFrom,
+          headEnd: w.head.length,
+        },
+  };
+}
+
+/** What the viewer may do, as abilities() reads it (lib/collab.ts Viewer). */
+export function viewerOf(v: Issues.Viewer): Viewer {
+  const map: [Ability, Issues.ViewerAction][] = [
+    ["can_comment", "comment"],
+    ["can_edit", "edit"],
+    ["can_close", "close"],
+    ["can_label", "triage"],
+  ];
+  const reasons: NonNullable<Viewer["reasons"]> = {};
+  const out: Viewer = { reasons };
+  for (const [k, a] of map) {
+    const c = v.can[a];
+    out[k] = c.allowed;
+    if (!c.allowed)
+      reasons[k] = {
+        reason: c.reason ?? "",
+        ...(c.hint === null ? {} : { hint: c.hint }),
+      };
+  }
+  return out;
+}
+
+/** An issue as the issue page draws it (lib/collab.ts Issue). */
+export function issueOf(
+  i: Issues.Val,
+  who: People,
+  viewer: Issues.Viewer,
+  html: string | undefined,
+): Issue {
+  return {
+    number: i.number,
+    state: i.state,
+    state_reason: i.stateReason === "duplicate" ? "not_planned" : i.stateReason,
+    title: i.title,
+    body: i.body,
+    ...(html === undefined ? {} : { body_html: html }),
+    user: who(i.author.accountId),
+    labels: i.labels.map(labelOf),
+    assignees: i.assignees.map(who),
+    milestone: i.milestone === null ? null : milestoneOf(i.milestone),
+    locked: i.locked,
+    comments: i.comments,
+    ...(i.isPull ? { pull_request: { merged_at: isoOrNull(i.mergedAt) } } : {}),
+    closed_at: isoOrNull(i.closedAt),
+    created_at: iso(i.createdAt),
+    updated_at: iso(i.updatedAt),
+    closed_by: i.closedBy === null ? null : who(i.closedBy.accountId),
+    reactions: reactionsOf(i.reactions),
+    viewer: viewerOf(viewer),
+  };
 }
