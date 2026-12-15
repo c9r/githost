@@ -32,6 +32,10 @@ import * as RateLimitDomain from "../ratelimit/ratelimit-domain.ts";
 import * as RateLimitSql from "../ratelimit/ratelimit-sql.ts";
 import * as RunnerDomain from "../runner/runner-domain.ts";
 import * as RunnerSql from "../runner/runner-sql.ts";
+import * as SessionDomain from "../session/session-domain.ts";
+import * as SessionOps from "../session/session-ops.ts";
+import * as SessionSql from "../session/session-sql.ts";
+import * as BudgetOps from "../budget/budget-ops.ts";
 import * as StreamOps from "../stream/stream-ops.ts";
 import * as StreamSql from "../stream/stream-sql.ts";
 import * as UsageDomain from "../usage/usage-domain.ts";
@@ -52,6 +56,7 @@ const MIGRATIONS: readonly Migration[] = [
   ...AgentsSql.migrations,
   ...LedgerSql.migrations,
   ...RunnerSql.migrations,
+  ...SessionSql.migrations,
 ];
 
 const notFound = (): HttpError =>
@@ -228,6 +233,32 @@ class AccountDomain extends DurableObject<Env> {
         return await RunnerDomain.postVerify(access);
       case "POST /runners/pick":
         return await RunnerDomain.postPick(access, request);
+      case "POST /session":
+        return await SessionDomain.postSession(access, request);
+      case "DELETE /session":
+        return await SessionDomain.deleteSession(access);
+      case "PUT /session/goal":
+        return await SessionDomain.putGoal(access, request);
+      case "PUT /session/role":
+        return await SessionDomain.putRole(access, request);
+      case "POST /session/wake":
+        return await SessionDomain.postWake(access);
+      case "POST /session/undo":
+        return await SessionDomain.postUndo(access, request);
+      case "GET /session":
+        return SessionDomain.getSession(access);
+      case "GET /session/list":
+        return SessionDomain.getList(access, url);
+      case "GET /session/token":
+        return await SessionDomain.getToken(access, url);
+      case "POST /session/moved":
+        return await SessionDomain.postMoved(access, request);
+      case "POST /session/wake-check":
+        return await SessionDomain.postWakeCheck(access, request);
+      case "POST /session/heard":
+        return await SessionDomain.postHeard(access, request);
+      case "PUT /session/listed":
+        return await SessionDomain.putListed(access, request);
       case "POST /session/usage":
         return await UsageDomain.postUsage(access, request);
       case "GET /budget":
@@ -247,8 +278,6 @@ class AccountDomain extends DurableObject<Env> {
           ),
         );
       case "GET /whoami":
-        // An agent's session and budget come with their aspects' port.
-        if (context.entity.type === "Bot") throw notPorted(route);
         return this.whoAmI(access);
       default:
         throw notPorted(route);
@@ -340,10 +369,12 @@ class AccountDomain extends DurableObject<Env> {
   /** The caller's own account, session and budget: itself only. */
   async whoAmI(access: Account.ContextAccess): Promise<Response> {
     AccountOps.requireSelf(access);
+    const { context } = access;
     const answer: Account.WhoAmI = {
-      account: access.context.entity,
-      session: null,
-      budget: null,
+      account: context.entity,
+      session: SessionOps.currentSession(context),
+      budget:
+        context.entity.type === "Bot" ? BudgetOps.stateOf(context) : null,
     };
     return AccountOps.json(answer);
   }

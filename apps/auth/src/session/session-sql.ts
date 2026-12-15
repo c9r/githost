@@ -1,0 +1,596 @@
+// The session aspect's DO SQL (migrations/session/0001-initial.sql). At an agent's own object: its
+// sessions, their guides and its SessionState row; at an owner's: SessionListed, each agent's compact
+// state as told. Ported from the gateway's src/runners/sessions-sql.ts, keyed by account ids. Every
+// statement reads by a key or an index; the list is a page, and retention lets go PRUNE_SESSIONS
+// sessions a start.
+import type { SqlStorage } from "@cloudflare/workers-types";
+import type * as Inbound from "@githost/lib/inbound";
+import type { Migration } from "@githost/lib/migrate";
+import migration0001 from "../../migrations/session/0001-initial.sql";
+import * as Session from "./session.ts";
+
+/** The session aspect's migrations, spread into the Domain's list. Append only. */
+const sessionMigrations: readonly Migration[] = [
+  { aspect: "session", version: 1, name: "initial", sql: migration0001 },
+];
+
+const COLUMNS =
+  "accountId, id, runner, runnerOwnerId, harness, state, since, startedAt, startedBy, goal, " +
+  "message, renews, resumes, resumed, freshWhy, nativeId, workdir, endedAt, endedWhy, unheardAt, " +
+  "goalSetAt, goalSetBy, goalVersion, endedBy, kept, lastMoveSeq";
+
+/** A session row with its guide's columns: the one SELECT every read shares. */
+const SELECT =
+  "SELECT " +
+  COLUMNS.split(", ")
+    .map((c) => "s." + c)
+    .join(", ") +
+  ", g.role AS gRole, g.program AS gProgram, g.commitId AS gCommit, g.files AS gFiles, " +
+  "g.cut AS gCut, g.text AS gText, g.setAt AS gSetAt, g.setBy AS gSetBy " +
+  "FROM Session s LEFT JOIN SessionGuide g ON g.accountId = s.accountId AND g.session = s.id ";
+
+const STATE_COLUMNS =
+  "accountId, state, since, session, heardAt, prunedBefore, listedGeneration, listedDirty";
+
+const LIVE = "('starting', 'running', 'asleep')";
+
+function selectSession(
+  sql: SqlStorage,
+  ref: Session.Ref,
+): Session.Val | undefined {
+  const row = sql
+    .exec<Session.Row>(
+      SELECT + "WHERE s.accountId = ? AND s.id = ?",
+      ref.accountId,
+      ref.id,
+    )
+    .toArray()[0];
+  return row === undefined ? undefined : Session.fromRow(row);
+}
+
+/** The agent's live session (starting, running or asleep): at most one. */
+function selectLive(
+  sql: SqlStorage,
+  accountId: number,
+): Session.Val | undefined {
+  const row = sql
+    .exec<Session.Row>(
+      SELECT + "WHERE s.accountId = ? AND s.state IN " + LIVE + " LIMIT 1",
+      accountId,
+    )
+    .toArray()[0];
+  return row === undefined ? undefined : Session.fromRow(row);
+}
+
+/** The agent's newest session not ended (a renew's new one over the one it stops), if any. */
+function selectOpen(
+  sql: SqlStorage,
+  accountId: number,
+): Session.Val | undefined {
+  const row = sql
+    .exec<Session.Row>(
+      SELECT +
+        "WHERE s.accountId = ? AND s.state <> 'ended' ORDER BY s.startedAt DESC, s.id DESC LIMIT 1",
+      accountId,
+    )
+    .toArray()[0];
+  return row === undefined ? undefined : Session.fromRow(row);
+}
+
+/** When the agent's last session ended, of those kept; null when none has. */
+function selectLastEnded(sql: SqlStorage, accountId: number): number | null {
+  return sql
+    .exec<{ endedAt: number | null }>(
+      "SELECT max(endedAt) AS endedAt FROM Session WHERE accountId = ?",
+      accountId,
+    )
+    .one().endedAt;
+}
+
+/** A page of the agent's sessions, newest first, started before `before` when given. */
+function listSessions(
+  sql: SqlStorage,
+  accountId: number,
+  before: number | null,
+  limit: number,
+): Session.Val[] {
+  return sql
+    .exec<Session.Row>(
+      SELECT +
+        "WHERE s.accountId = ? AND s.startedAt < ? ORDER BY s.startedAt DESC, s.id DESC LIMIT ?",
+      accountId,
+      before ?? Number.MAX_SAFE_INTEGER,
+      limit,
+    )
+    .toArray()
+    .map(Session.fromRow);
+}
+
+/** Record a session, starting, as `def` says; its goal set at its start by its starter. */
+function insertSession(
+  sql: SqlStorage,
+  def: Session.Def,
+  now: number,
+): Session.Val {
+  sql
+    .exec(
+      "INSERT INTO Session (" +
+        COLUMNS +
+        ") VALUES (?, ?, ?, ?, ?, 'starting', ?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, NULL, NULL, " +
+        "NULL, NULL, ?, ?, 0, NULL, NULL, 0) RETURNING id",
+      def.accountId,
+      def.id,
+      def.runner,
+      def.runnerOwnerId,
+      Session.HARNESS,
+      now,
+      now,
+      def.startedBy,
+      def.goal === null ? null : JSON.stringify(def.goal),
+      def.message,
+      def.renews,
+      def.resumes,
+      now,
+      def.startedBy,
+    )
+    .toArray();
+  const session = selectSession(sql, def);
+  if (session === undefined) throw new Error("session: the row just written");
+  return session;
+}
+
+/** What a move may carry beside its state. */
+interface SessionMove {
+  /** Ending: why. */
+  readonly why?: string | null | undefined;
+  readonly nativeId?: string | null | undefined;
+  readonly workdir?: string | null | undefined;
+  /** Moving to stopping: who asked (its endedBy). */
+  readonly by?: number | undefined;
+  /** Ending: what its runner kept of its work. */
+  readonly kept?: readonly Inbound.KeptWork[] | null | undefined;
+}
+
+/**
+ * Move a session. Ended is final, and stopping goes only to ended (a late start's answer notes its
+ * native id and workdir). The session after, or undefined when nothing changed. Ending lets its
+ * guide's text go; which role, program and commit stay.
+ */
+function moveSession(
+  sql: SqlStorage,
+  ref: Session.Ref,
+  state: Session.State,
+  now: number,
+  move: SessionMove,
+): Session.Val | undefined {
+  const before = selectSession(sql, ref);
+  if (before === undefined || before.state === "ended") return undefined;
+  const to =
+    before.state === "stopping" && state !== "ended" ? "stopping" : state;
+  const nativeId = move.nativeId ?? null;
+  const workdir = move.workdir ?? null;
+  if (
+    to === before.state &&
+    (nativeId === null || nativeId === before.nativeId) &&
+    (workdir === null || workdir === before.workdir)
+  )
+    return undefined;
+  const kept =
+    move.kept !== undefined && move.kept !== null && move.kept.length > 0
+      ? JSON.stringify(move.kept)
+      : null;
+  sql
+    .exec(
+      "UPDATE Session SET unheardAt = CASE WHEN state = ? THEN unheardAt ELSE NULL END, " +
+        "state = ?, since = CASE WHEN state = ? THEN since ELSE ? END, " +
+        "nativeId = coalesce(?, nativeId), workdir = coalesce(?, workdir), " +
+        "endedAt = CASE WHEN ? = 'ended' THEN ? ELSE endedAt END, " +
+        "endedWhy = CASE WHEN ? = 'ended' THEN ? ELSE endedWhy END, " +
+        "endedBy = coalesce(endedBy, ?), kept = coalesce(?, kept) " +
+        "WHERE accountId = ? AND id = ? RETURNING id",
+      to,
+      to,
+      to,
+      now,
+      nativeId,
+      workdir,
+      to,
+      now,
+      to,
+      move.why ?? null,
+      move.by ?? null,
+      kept,
+      ref.accountId,
+      ref.id,
+    )
+    .toArray();
+  if (to === "ended")
+    sql
+      .exec(
+        "UPDATE SessionGuide SET text = '' WHERE accountId = ? AND session = ? RETURNING session",
+        ref.accountId,
+        ref.id,
+      )
+      .toArray();
+  return selectSession(sql, ref);
+}
+
+/** A resuming session's runner answered: it resumed (`why` "resumed"), or started fresh and why. */
+function setResumed(sql: SqlStorage, ref: Session.Ref, why: string): void {
+  const fresh = why.startsWith("fresh: ") ? why.slice(7) : why;
+  sql
+    .exec(
+      "UPDATE Session SET resumed = ?, freshWhy = ? WHERE accountId = ? AND id = ? " +
+        "AND resumes IS NOT NULL AND resumed IS NULL RETURNING id",
+      why === "resumed" ? 1 : 0,
+      why === "resumed" ? null : fresh,
+      ref.accountId,
+      ref.id,
+    )
+    .toArray();
+}
+
+/** Note the outbox seq of a move told: true when it's past the last one (the move is new). */
+function advanceMoveSeq(
+  sql: SqlStorage,
+  ref: Session.Ref,
+  seq: number,
+): boolean {
+  return (
+    sql
+      .exec(
+        "UPDATE Session SET lastMoveSeq = ? WHERE accountId = ? AND id = ? AND lastMoveSeq < ? " +
+          "RETURNING id",
+        seq,
+        ref.accountId,
+        ref.id,
+        seq,
+      )
+      .toArray().length > 0
+  );
+}
+
+/** What a goal set anew carries. */
+interface SessionGoalSet {
+  readonly goal: Session.Goal | null;
+  readonly message: string | null;
+  readonly by: number;
+  readonly now: number;
+}
+
+/** A live session's goal and first words, set anew: the session after, or undefined if not live. */
+function setGoal(
+  sql: SqlStorage,
+  ref: Session.Ref,
+  set: SessionGoalSet,
+): Session.Val | undefined {
+  const done = sql
+    .exec(
+      "UPDATE Session SET goal = ?, message = ?, goalSetAt = ?, goalSetBy = ?, " +
+        "goalVersion = goalVersion + 1 WHERE accountId = ? AND id = ? AND state IN " +
+        LIVE +
+        " RETURNING id",
+      set.goal === null ? null : JSON.stringify(set.goal),
+      set.message,
+      set.now,
+      set.by,
+      ref.accountId,
+      ref.id,
+    )
+    .toArray();
+  return done.length === 0 ? undefined : selectSession(sql, ref);
+}
+
+/** A running session nothing takes deliveries for: true when newly so. */
+function markUnheard(sql: SqlStorage, ref: Session.Ref, now: number): boolean {
+  return (
+    sql
+      .exec(
+        "UPDATE Session SET unheardAt = ? WHERE accountId = ? AND id = ? AND state = 'running' " +
+          "AND unheardAt IS NULL RETURNING id",
+        now,
+        ref.accountId,
+        ref.id,
+      )
+      .toArray().length > 0
+  );
+}
+
+/** Its deliveries are taken again: no longer unheard. True when it was. */
+function markHeard(sql: SqlStorage, ref: Session.Ref): boolean {
+  return (
+    sql
+      .exec(
+        "UPDATE Session SET unheardAt = NULL WHERE accountId = ? AND id = ? AND unheardAt IS NOT NULL " +
+          "RETURNING id",
+        ref.accountId,
+        ref.id,
+      )
+      .toArray().length > 0
+  );
+}
+
+/** Put a renewed session back as it was (its renew undone): only from stopping. */
+function revertSession(
+  sql: SqlStorage,
+  ref: Session.Ref,
+  state: Session.State,
+  since: number,
+): void {
+  sql
+    .exec(
+      "UPDATE Session SET state = ?, since = ?, endedBy = NULL WHERE accountId = ? AND id = ? " +
+        "AND state = 'stopping' RETURNING id",
+      state,
+      since,
+      ref.accountId,
+      ref.id,
+    )
+    .toArray();
+}
+
+/** What a role set carries: the guide, and who set it when. */
+interface SessionGuideSet {
+  readonly role: string;
+  readonly program: string;
+  readonly commit: string;
+  readonly files: readonly string[];
+  readonly cut: boolean;
+  readonly text: string;
+  readonly by: number;
+  readonly now: number;
+}
+
+/**
+ * Record (or set anew) a session's role and guide. Set anew, its setAt is later than the last one's
+ * even within the same millisecond (MAX(now, last + 1)): what the plugin says the role by.
+ */
+function upsertGuide(
+  sql: SqlStorage,
+  ref: Session.Ref,
+  set: SessionGuideSet,
+): void {
+  sql
+    .exec(
+      "INSERT INTO SessionGuide (accountId, session, role, program, commitId, files, cut, text, " +
+        "setAt, setBy) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (accountId, session) DO " +
+        "UPDATE SET role = excluded.role, program = excluded.program, commitId = excluded.commitId, " +
+        "files = excluded.files, cut = excluded.cut, text = excluded.text, " +
+        "setAt = MAX(excluded.setAt, SessionGuide.setAt + 1), setBy = excluded.setBy RETURNING setAt",
+      ref.accountId,
+      ref.id,
+      set.role,
+      set.program,
+      set.commit,
+      JSON.stringify(set.files),
+      set.cut ? 1 : 0,
+      set.text,
+      set.now,
+      set.by,
+    )
+    .toArray();
+}
+
+/** A session's role cleared: it runs with no guide. */
+function clearGuide(sql: SqlStorage, ref: Session.Ref): void {
+  sql
+    .exec(
+      "DELETE FROM SessionGuide WHERE accountId = ? AND session = ? RETURNING session",
+      ref.accountId,
+      ref.id,
+    )
+    .toArray();
+}
+
+/** What retention let go: the sessions' ids, and the newest start among them. */
+interface SessionPruned {
+  readonly ids: readonly string[];
+  readonly before: number | null;
+}
+
+/**
+ * Keep the newest KEEP_SESSIONS: up to PRUNE_SESSIONS ended ones past them go (with their guides),
+ * and the state row says from when (prunedBefore). The caller lets their usage go too.
+ */
+function pruneSessions(sql: SqlStorage, accountId: number): SessionPruned {
+  const gone = sql
+    .exec<{ id: string; startedAt: number }>(
+      "DELETE FROM Session WHERE accountId = ? AND id IN (SELECT id FROM Session WHERE accountId = ? " +
+        "AND state = 'ended' ORDER BY startedAt DESC, id DESC LIMIT ? OFFSET ?) RETURNING id, startedAt",
+      accountId,
+      accountId,
+      Session.PRUNE_SESSIONS,
+      Session.KEEP_SESSIONS,
+    )
+    .toArray();
+  if (gone.length === 0) return { ids: [], before: null };
+  const ids = gone.map((g) => g.id);
+  sql
+    .exec(
+      "DELETE FROM SessionGuide WHERE accountId = ? AND session IN (SELECT value FROM json_each(?)) " +
+        "RETURNING session",
+      accountId,
+      JSON.stringify(ids),
+    )
+    .toArray();
+  const before = Math.max(...gone.map((g) => g.startedAt));
+  sql
+    .exec(
+      "UPDATE SessionState SET prunedBefore = MAX(coalesce(prunedBefore, 0), ?) WHERE accountId = ? " +
+        "RETURNING accountId",
+      before,
+      accountId,
+    )
+    .toArray();
+  return { ids, before };
+}
+
+/** The agent's SessionState row, made on first use: no session, nothing heard, nothing told. */
+function ensureState(sql: SqlStorage, accountId: number): Session.StateRow {
+  sql
+    .exec(
+      "INSERT INTO SessionState (" +
+        STATE_COLUMNS +
+        ") VALUES (?, 'none', NULL, NULL, 0, NULL, 0, 0) ON CONFLICT (accountId) DO NOTHING " +
+        "RETURNING accountId",
+      accountId,
+    )
+    .toArray();
+  return sql
+    .exec<Session.StateRow>(
+      "SELECT " + STATE_COLUMNS + " FROM SessionState WHERE accountId = ?",
+      accountId,
+    )
+    .one();
+}
+
+/** The agent's SessionState row, if it has one. */
+function selectState(
+  sql: SqlStorage,
+  accountId: number,
+): Session.StateRow | undefined {
+  return sql
+    .exec<Session.StateRow>(
+      "SELECT " + STATE_COLUMNS + " FROM SessionState WHERE accountId = ?",
+      accountId,
+    )
+    .toArray()[0];
+}
+
+/** Keep the agent's compact state. */
+function writeCompact(
+  sql: SqlStorage,
+  accountId: number,
+  compact: Session.Compact,
+): void {
+  ensureState(sql, accountId);
+  sql
+    .exec(
+      "UPDATE SessionState SET state = ?, since = ?, session = ? WHERE accountId = ? RETURNING accountId",
+      compact.state,
+      compact.since,
+      compact.session,
+      accountId,
+    )
+    .toArray();
+}
+
+/** The latest take notify reported, on the Inbox's clock: only ever later. */
+function noteHeard(sql: SqlStorage, accountId: number, at: number): void {
+  ensureState(sql, accountId);
+  sql
+    .exec(
+      "UPDATE SessionState SET heardAt = MAX(heardAt, ?) WHERE accountId = ? RETURNING accountId",
+      at,
+      accountId,
+    )
+    .toArray();
+}
+
+/**
+ * A change the owner should hear: the generation goes up, and the mark is set. True when the mark
+ * was unset, so the caller enqueues the one session/listed message.
+ */
+function markListed(sql: SqlStorage, accountId: number): boolean {
+  const was = ensureState(sql, accountId);
+  sql
+    .exec(
+      "UPDATE SessionState SET listedGeneration = listedGeneration + 1, listedDirty = 1 " +
+        "WHERE accountId = ? RETURNING accountId",
+      accountId,
+    )
+    .toArray();
+  return was.listedDirty === 0;
+}
+
+/** The session/listed message runs: its mark clears first. The row as it stands. */
+function clearListed(
+  sql: SqlStorage,
+  accountId: number,
+): Session.StateRow | undefined {
+  return sql
+    .exec<Session.StateRow>(
+      "UPDATE SessionState SET listedDirty = 0 WHERE accountId = ? RETURNING " +
+        STATE_COLUMNS,
+      accountId,
+    )
+    .toArray()[0];
+}
+
+/**
+ * At an owner: an agent's compact state as its object told it, unless a newer generation is
+ * already here. True when it was written.
+ */
+function upsertListed(
+  sql: SqlStorage,
+  accountId: number,
+  body: Session.ListedBody,
+): boolean {
+  return (
+    sql
+      .exec(
+        "INSERT INTO SessionListed (accountId, agentId, generation, state, since, session) " +
+          "VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (accountId, agentId) DO UPDATE SET " +
+          "generation = excluded.generation, state = excluded.state, since = excluded.since, " +
+          "session = excluded.session WHERE excluded.generation > SessionListed.generation " +
+          "RETURNING agentId",
+        accountId,
+        body.agentId,
+        body.generation,
+        body.compact.state,
+        body.compact.since,
+        body.compact.session,
+      )
+      .toArray().length > 0
+  );
+}
+
+/** At an owner: an agent's compact state as told, if it was. */
+function selectListed(
+  sql: SqlStorage,
+  accountId: number,
+  agentId: number,
+): Session.Compact | undefined {
+  const row = sql
+    .exec<Session.CompactRow>(
+      "SELECT state, since, session FROM SessionListed WHERE accountId = ? AND agentId = ?",
+      accountId,
+      agentId,
+    )
+    .toArray()[0];
+  return row === undefined ? undefined : Session.compactOfRow(row);
+}
+
+export type {
+  SessionGoalSet as GoalSet,
+  SessionGuideSet as GuideSet,
+  SessionMove as Move,
+  SessionPruned as Pruned,
+};
+export {
+  sessionMigrations as migrations,
+  advanceMoveSeq,
+  clearGuide,
+  clearListed,
+  ensureState,
+  insertSession as insert,
+  listSessions as list,
+  markHeard,
+  markListed,
+  markUnheard,
+  moveSession as move,
+  noteHeard,
+  pruneSessions as prune,
+  revertSession as revert,
+  selectLastEnded,
+  selectListed,
+  selectLive,
+  selectOpen,
+  selectSession as select,
+  selectState,
+  setGoal,
+  setResumed,
+  upsertGuide,
+  upsertListed,
+  writeCompact,
+};

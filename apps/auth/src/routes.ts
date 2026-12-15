@@ -271,7 +271,11 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     aspect: "agents",
     method: "GET",
     path: "/tree",
-    accepts: [principal, service(FRONTS, "tree")],
+    accepts: [
+      principal,
+      service(FRONTS, "tree"),
+      service(["auth"], "inbox/wake"),
+    ],
     subrequests: 1,
     summary:
       "The agent's place in its tree, by id: its creator, its chain, retirement, a cascade under way, a stop. Its grant and the roles its chain narrowed only to the near (itself, its chain, its person owner, a site administrator, which is 1).",
@@ -385,43 +389,45 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     method: "POST",
     path: "/session",
     accepts: [principal, service(FRONTS, "session")],
-    subrequests: 2,
+    subrequests: 3,
     summary:
-      "Start the agent's session (mayRun: an administrator, its person owner or its chain): the owner's /runners/pick, then RunnerQueue's enqueue.",
+      "Start the agent's session (mayRun: its person owner or its chain, or an administrator, whose own Account says so, 1): the owner's /runners/pick when no runner is named and none is resumed or renewed, then RunnerQueue's enqueue. A refused enqueue is undone here.",
   },
   {
     aspect: "session",
     method: "DELETE",
     path: "/session",
     accepts: [principal, service(FRONTS, "session")],
-    subrequests: 2,
+    subrequests: 3,
     summary:
-      "Stop it: RunnerQueue's stop job. Its grant version reaches its home Tenant (1) first, so the stop bites on the agent's next request.",
+      "Stop it (mayRun, an administrator's check 1): RunnerQueue's stop job. Its grant version reaches its home Tenant (1) first, so the stop bites on the agent's next request.",
   },
   {
     aspect: "session",
     method: "PUT",
     path: "/session/goal",
     accepts: [principal, service(FRONTS, "session")],
-    subrequests: 1,
-    summary: "Set or clear its goal, with a message: RunnerQueue's wake.",
+    subrequests: 2,
+    summary:
+      "Set or clear its goal, with a message (mayRun, an administrator's check 1): an asleep session gets RunnerQueue's wake.",
   },
   {
     aspect: "session",
     method: "PUT",
     path: "/session/role",
     accepts: [principal, service(FRONTS, "session")],
-    subrequests: 1,
-    summary: "Set or clear its guide: RunnerQueue's wake.",
+    subrequests: 2,
+    summary:
+      "Set or clear its role (mayRun, an administrator's check 1): an asleep session gets RunnerQueue's wake.",
   },
   {
     aspect: "session",
     method: "POST",
     path: "/session/wake",
     accepts: [principal, service(FRONTS, "session")],
-    subrequests: 1,
+    subrequests: 2,
     summary:
-      "Wake the agent's asleep session now (mayRun): RunnerQueue's wake. Renew is POST /session with `fresh`.",
+      "Wake the agent's asleep session now (mayRun, an administrator's check 1): RunnerQueue's wake. Renew is POST /session with `fresh`.",
   },
   {
     aspect: "session",
@@ -437,7 +443,8 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     path: "/session",
     accepts: [principal, service(FRONTS, "session")],
     subrequests: 0,
-    summary: "The agent's current session: mayRun, or the agent itself.",
+    summary:
+      "The agent's current session: the agent itself, its person owner or its chain (an administrator would cost a call, and reads make none).",
   },
   {
     aspect: "session",
@@ -445,7 +452,8 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     path: "/session/list",
     accepts: [principal, service(FRONTS, "session")],
     subrequests: 0,
-    summary: "A page of the agent's sessions, newest first.",
+    summary:
+      "A page of the agent's sessions, newest first: who may read GET /session.",
   },
   {
     aspect: "session",
@@ -471,7 +479,7 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     accepts: [service(["auth"], "inbox/wake")],
     subrequests: 6,
     summary:
-      "The wake consumer asks whether these authors may wake the agent, and where its session runs.",
+      "The wake consumer asks whether these authors may wake the agent, and where its session runs; or which author's chain it must ask for first (GET /tree there), and asks again with it.",
   },
   {
     aspect: "session",
@@ -480,6 +488,15 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     accepts: [service(["auth"], "inbox/wake")],
     subrequests: 0,
     summary: "The agent took its inbox (a took message).",
+  },
+  {
+    aspect: "session",
+    method: "PUT",
+    path: "/session/listed",
+    accepts: [service(["auth"], "session")],
+    subrequests: 0,
+    summary:
+      "At the owner: an agent's compact state, from the agent's own queue (session/listed), with the runner its live session is on (RunnerPlacement, which pick counts). An older generation changes nothing.",
   },
   {
     aspect: "usage",
