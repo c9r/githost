@@ -504,8 +504,9 @@ async function tenantUsers(
 }
 
 /**
- * `GET /views/repos` (the agent, its person, or an org's owner), at the agent's home: its
- * repositories, the home's with the role it acts with and the rest as granted (`effective` false).
+ * `GET /views/repos`, at the home: an agent's repositories (the agent, its chain, the Tenant's
+ * owners) or the Tenant's person's (anyone signed in, filtered to what they see), the home's with
+ * the role it acts with and the rest as granted (`effective` false).
  */
 async function tenantAgentRepos(
   access: Tenant.DomainAccess,

@@ -715,12 +715,48 @@ function activity(
 const AGENT_REPOS_WINDOW = 1_000;
 
 /**
- * `GET /views/repos`: an agent's repositories, at its home, by id: the home's own it ranks on, with
- * the role it acts with (the cap of the chain its home keeps applied), and its grants elsewhere, with the role as
- * granted (`effective` false: the cap there isn't known here). For the agent itself, its chain, or
- * the Tenant's owners (requireAgentReader); 404 for anyone else, and for an account that isn't an
- * agent of this Tenant's. One window of AGENT_REPOS_WINDOW of the home's repositories a page, so a
- * page may be short, even empty, with `next` to follow. No calls.
+ * Who reads an account's repositories here, and how much: an agent's (requireAgentReader: its
+ * chain caps the roles, every one shows), or the person whose Tenant this is. A person's are for
+ * anyone signed in: the person and their agents see every one, here and elsewhere; anyone else
+ * sees only the ones here they can see themselves (`seen`, with their chain), and none elsewhere,
+ * whose visibility and the viewer's rank there the home doesn't know. 404 for anyone else's.
+ */
+function reposReader(
+  access: Tenant.ContextAccess,
+  accountId: number,
+): {
+  readonly chain: readonly number[];
+  readonly seen: ReachSql.RankSql | null;
+  readonly elsewhere: boolean;
+} {
+  const tenant = access.context.entity;
+  if (tenant.kind !== "User" || accountId !== tenant.tenantId)
+    return {
+      chain: requireAgentReader(access, accountId),
+      seen: null,
+      elsewhere: true,
+    };
+  const viewer = TenantAuth.principalOf(access);
+  if (TenantAuth.isInside(access, viewer))
+    return { chain: [], seen: null, elsewhere: true };
+  return {
+    chain: [],
+    seen: ReachSql.lowestRank([viewer.id, ...viewer.chain], {
+      public: true,
+      direct: true,
+    }),
+    elsewhere: false,
+  };
+}
+
+/**
+ * `GET /views/repos`: an agent's or the Tenant's person's repositories, at the home, by id: the
+ * home's own it ranks on by its own standing, with the role it acts with (an agent's capped by the
+ * chain the home keeps), and its direct grants at other Tenants, with the role as granted
+ * (`effective` false: the cap there isn't known here). Repositories it reaches through an org's
+ * membership aren't here: they're on the org's page (listing them would read every org). Readers
+ * and what they see: reposReader. One window of AGENT_REPOS_WINDOW of the home's repositories a
+ * page, so a page may be short, even empty, with `next` to follow. No calls.
  */
 function agentRepos(
   access: Tenant.ContextAccess,
@@ -729,7 +765,7 @@ function agentRepos(
   const context = access.context;
   const { sql } = context;
   const tenantId = context.entity.tenantId;
-  const chain = requireAgentReader(access, q.accountId);
+  const reader = reposReader(access, q.accountId);
   const after = q.after === null || q.after === "" ? 0 : Number(q.after);
   if (!Number.isSafeInteger(after) || after < 0)
     contract("after is not one this list gave");
@@ -737,7 +773,8 @@ function agentRepos(
   const home: Views.AgentRepo[] = ReachSql.rankedRepos(
     sql,
     q.accountId,
-    chain,
+    reader.chain,
+    reader.seen,
     after,
     through,
     q.limit + 1,
@@ -747,13 +784,11 @@ function agentRepos(
       ? []
       : [{ repoId: r.repoId, tenantId, role, effective: true }];
   });
-  const elsewhere: Views.AgentRepo[] = ViewsSql.selectGrants(
-    sql,
-    q.accountId,
-    after,
-    through,
-    q.limit + 1,
-  ).map((g) => ({ ...g, effective: false }));
+  const elsewhere: Views.AgentRepo[] = reader.elsewhere
+    ? ViewsSql.selectGrants(sql, q.accountId, after, through, q.limit + 1).map(
+        (g) => ({ ...g, effective: false }),
+      )
+    : [];
   const merged = [...home, ...elsewhere].sort((a, b) => a.repoId - b.repoId);
   const page = merged.slice(0, q.limit);
   const last = page.at(-1);
