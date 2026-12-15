@@ -132,6 +132,7 @@ async function repository(
         }),
         unlist: async () => {},
         teamIds: async () => [],
+        expandTeams: async () => [],
       },
       // A push arms the record pass (record/compute), which runs in the same drain: it's told
       // there's nothing to read, so the drain goes on to the push's own messages.
@@ -162,6 +163,7 @@ async function repository(
         markDeleted: async () => {},
         release: async () => {},
         move: async () => {},
+        rename: () => Promise.resolve("renamed" as const),
         codeOwners: async () => ({ owner: null, ids: new Map() }),
         logins: async () => new Map(),
       },

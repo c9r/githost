@@ -7,13 +7,11 @@ import { resources as git } from "../apps/git/resources.ts";
 import { resources as hooks } from "../apps/hooks/resources.ts";
 import { resources as mcp } from "../apps/mcp/resources.ts";
 import { resources as repo } from "../apps/repo/resources.ts";
-import { resources as router } from "../apps/router/resources.ts";
 import { resources as web } from "../apps/web/resources.ts";
 import type { ResourcesOf } from "./resources.ts";
 import type { Role } from "./workers.ts";
 
 export const RESOURCES: Readonly<Record<Role, ResourcesOf>> = {
-  router,
   web,
   api,
   mcp,

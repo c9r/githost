@@ -19,9 +19,31 @@ const CASES: Readonly<Record<keyof typeof F, Case>> = {
     f: F.webReadsAMembersRepositories,
     call: (a) => ReadsClient.repos(a, { cursor: null, limit: 30 }),
   },
+  webAsksWhoCanBeAssigned: {
+    f: F.webAsksWhoCanBeAssigned,
+    call: (a) =>
+      ReadsClient.assignable(a, {
+        owner: "kiosk-co",
+        name: "ledger",
+        q: "",
+        limit: 30,
+      }),
+  },
+  webSearchesAMembersRepositories: {
+    f: F.webSearchesAMembersRepositories,
+    call: (a) => ReadsClient.search(a, { q: "edg", cursor: null, limit: 30 }),
+  },
   aCursorOutsideTheWindow: {
     f: F.aCursorOutsideTheWindow,
-    call: (a) => ReadsClient.events(a, { cursor: "c0", limit: 30, wait: 25 }),
+    call: (a) =>
+      ReadsClient.events(a, {
+        cursor: "c0",
+        limit: 30,
+        after: null,
+        wait: 0,
+        repoId: null,
+        actorId: null,
+      }),
   },
   theRootAsksItsChildForPages: {
     f: F.theRootAsksItsChildForPages,

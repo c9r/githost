@@ -278,15 +278,6 @@ interface CredentialVerifyBody {
 }
 
 /**
- * POST /verify at the Account: a front's body and the Worker that asked. auth's service scope sets
- * `via` from the front's opened service claim, never from the front's JSON; absent, it names none. A connector token verifies only via mcp: who may verify it is what limits it to mcp, so its
- * seal carries the aud mcp asks for, as any other does. Every other credential ignores `via`.
- */
-interface CredentialAccountVerifyBody extends CredentialVerifyBody {
-  readonly via?: Routes.Issuer;
-}
-
-/**
  * POST /service/credentials/verify, a front's one call for who is asking (git has no Account
  * binding; the others use it too). The caller's service claim (purpose `verify`) is the bearer, and
  * the raw credential rides in the body: a token, a session cookie's token, or an OAuth bearer. auth
@@ -294,6 +285,16 @@ interface CredentialAccountVerifyBody extends CredentialVerifyBody {
  */
 interface CredentialServiceVerifyBody extends CredentialVerifyBody {
   readonly credential: string;
+}
+
+/**
+ * POST /verify/front at the Account: auth's service scope verifying for a front. Its own service
+ * claim is the bearer, so no other Worker can call it, and `via` is the front's iss, read from the
+ * front's opened claim. A connector token verifies only via mcp: who may verify it is what limits
+ * it to mcp, so its seal carries the aud mcp asks for, as any other does.
+ */
+interface CredentialFrontVerifyBody extends CredentialServiceVerifyBody {
+  readonly via: Routes.Issuer;
 }
 
 /** Who a credential is: identity only, never authority (no site-admin; that's asked per call). */
@@ -393,7 +394,7 @@ export type {
   CredentialSessionTokenMinted as SessionTokenMinted,
   TokenView as View,
   CredentialVerifyBody as VerifyBody,
-  CredentialAccountVerifyBody as AccountVerifyBody,
+  CredentialFrontVerifyBody as FrontVerifyBody,
   CredentialServiceVerifyBody as ServiceVerifyBody,
   CredentialPrincipal as Principal,
   CredentialViewer as Viewer,

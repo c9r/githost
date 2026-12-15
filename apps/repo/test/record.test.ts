@@ -12,6 +12,7 @@ import type {
   CodeRecordIssues,
   Granted,
 } from "@githost/engine/contract";
+import { applyAspectMigrations } from "@githost/lib/migrate";
 import { describe, expect, it } from "vitest";
 import * as RecordBoard from "../src/record/record-board.ts";
 import * as RecordOps from "../src/record/record-ops.ts";
@@ -1550,5 +1551,26 @@ describe("record: the board's and similar issues' reads stay bounded (plat-actor
       true,
     );
     expect(plans.recent.filter((d) => d.includes("TEMP B-TREE"))).toEqual([]);
+  });
+
+  it("gives the board's index to an object that applied the board's migration before it had one", async () => {
+    const out = await withCollab((access) => {
+      const { storage } = access.context;
+      const { sql } = storage;
+      sql.exec("DROP INDEX record_files_kind_path");
+      sql.exec(
+        "DELETE FROM _migrations WHERE aspect = 'record' AND version = 5",
+      );
+      const applied = applyAspectMigrations(storage, RecordSql.migrations);
+      return {
+        applied: applied.map((m) => m.version),
+        index: sql
+          .exec<{ name: string }>(
+            "SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'record_files_kind_path'",
+          )
+          .toArray().length,
+      };
+    });
+    expect(out).toEqual({ applied: [5], index: 1 });
   });
 });

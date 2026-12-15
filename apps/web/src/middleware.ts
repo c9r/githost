@@ -153,6 +153,9 @@ export const onRequest = defineMiddleware(async (ctx, next) => {
   // The docs' header, a server island (components/docs/DocsHeader.astro): signed in, who and the
   // unread count, as on any page; signed out, the reader's header, not a redirect.
   const readerHeader = path === "/_server-islands/DocsHeader";
+  // A repository's downloads (raw files, archives): bytes only, so the answer never sets, refreshes
+  // or drops a cookie, whatever the session did (plat-d1).
+  const download = /^\/[^/]+\/[^/]+\/(?:raw$|archive\/)/.test(path);
   const isPublic =
     docs ||
     changelog ||
@@ -167,6 +170,7 @@ export const onRequest = defineMiddleware(async (ctx, next) => {
   // call), or charged to the address when it doesn't verify (lib/services/identity.ts). Of the
   // public pages, only ASKS_WHO's ask.
   let seal: string | null = null;
+  let viewerId: number | null = null;
   if (session !== null && (!isPublic || ASKS_WHO.has(path))) {
     const env = await boundEnv();
     const id = await identify(
@@ -185,9 +189,10 @@ export const onRequest = defineMiddleware(async (ctx, next) => {
       return status("/429");
     }
     if (id.kind === "anonymous") {
-      if (id.dropCookie) deleteSessionCookie(ctx.cookies, https);
+      if (id.dropCookie && !download) deleteSessionCookie(ctx.cookies, https);
     } else {
       seal = id.seal;
+      viewerId = id.viewer.accountId;
       ctx.locals.me = {
         name: id.viewer.name,
         kind: id.viewer.kind,
@@ -204,16 +209,38 @@ export const onRequest = defineMiddleware(async (ctx, next) => {
       );
     }
   }
-  ctx.locals.services = services(
-    boundEnv,
+  ctx.locals.services = services({
+    env: boundEnv,
     seal,
+    viewerId,
     rid,
     budget,
-    { key: addressKey(ip), over },
-    bookmarks.header(),
-  );
-  // A page still written against the gateway's API isn't served yet (lib/pending-pages.ts).
-  if (pendingPage(ctx.routePattern)) {
+    address: { key: addressKey(ip), over },
+    bookmark: bookmarks.header(),
+    // A fresh seal for the same cookie, when a grant refusal asks for one (lib/grant.ts).
+    reverify: async () => {
+      if (session === null) return null;
+      const env = await boundEnv();
+      const again = await identify(
+        { cookie: session, ip, method: ctx.request.method, rid },
+        {
+          AccountDomain: env.AccountDomain,
+          AnonLimiter: env.AnonLimiter,
+          spend: () => undefined,
+          now: Date.now(),
+          over,
+        },
+      );
+      return again.kind === "viewer" ? again.seal : null;
+    },
+  });
+  // A page still written against the gateway's API isn't served yet (lib/pending-pages.ts). A
+  // stranger at / gets the front page (below), which is its own route.
+  const strangerAtRoot =
+    ctx.locals.me === null &&
+    path === "/" &&
+    (ctx.request.method === "GET" || ctx.request.method === "HEAD");
+  if (!strangerAtRoot && pendingPage(ctx.routePattern)) {
     const res = await status("/404");
     // Which page isn't ported yet, for whoever is looking (and ui.test.ts, which skips it).
     res.headers.set("x-githost-pending", ctx.routePattern);
@@ -271,10 +298,7 @@ export const onRequest = defineMiddleware(async (ctx, next) => {
     ctx.locals.services.signInInfo().catch(() => undefined);
   }
   // Signed out at /: the instance's public front page (pages/-/front.astro, under "-", which no login can be), served at / itself.
-  const front =
-    ctx.locals.me === null &&
-    path === "/" &&
-    (ctx.request.method === "GET" || ctx.request.method === "HEAD");
+  const front = strangerAtRoot;
   // Signed out, /search?repo=…: the header's scope, which only redirects to that repository's own
   // search (no call), where the repository's read applies. Unscoped search stays behind sign-in.
   const scopedSearch =
@@ -320,7 +344,7 @@ export const onRequest = defineMiddleware(async (ctx, next) => {
   // Prerendered pages (the docs, the changelog) are built in Node, hold no rendered Markdown of
   // anyone's, and have no bindings to sign with.
   const res = ctx.isPrerendered ? rendered : await signImages(rendered);
-  const set = bookmarks.cookie(ctx.url.protocol === "https:");
+  const set = download ? null : bookmarks.cookie(ctx.url.protocol === "https:");
   if (set !== null) res.headers.append("set-cookie", set);
   res.headers.set("x-githost-web-subrequests", String(budget.used));
   res.headers.set("x-content-type-options", "nosniff");

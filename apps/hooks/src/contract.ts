@@ -27,8 +27,8 @@ export interface PushedRequest extends HooksBundle {
   readonly input: SandboxPushedInput;
 }
 
-/** Why a call didn't run: hooks off on this instance, the wall clock, or the Loader or runtime failing. */
-export type NotRun = "off" | "timeout" | "threw";
+/** Why a call didn't run: the wall clock, or the Loader or runtime failing. */
+export type NotRun = "timeout" | "threw";
 
 /** What a route answers, always 200 with one of these: a call that didn't run says why. */
 export type HooksAnswer =
@@ -58,9 +58,3 @@ export const HOOKS_WALL_MS = 5_000;
 
 /** Each hook isolate's limits: CPU only, and no subrequests (it has no network anyway). */
 export const HOOK_LIMITS = { cpuMs: 50, subRequests: 0 };
-
-/**
- * Why hooks didn't run on an instance that turned them off (its `hooks` flag leaves the Worker
- * Loader unbound): registered hooks are skipped and recorded, a new register.ts is refused.
- */
-export const HOOKS_OFF = "hooks are off on this instance";

@@ -245,7 +245,7 @@ async function sessionPerson(
     const verified = await CredentialClient.verifyCredential(
       { AccountDomain: access.env.AccountDomain, token },
       { accountId: parsed.accountId },
-      { aud: ["auth"], rid: access.rid, meter: null, via: "auth" },
+      { aud: ["auth"], rid: access.rid, meter: null },
     );
     return verified.kind === "s" && verified.principal.type === "User"
       ? verified.principal
