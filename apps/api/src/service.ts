@@ -48,6 +48,7 @@ import * as ReposOps from "./rest/repos-ops.ts";
 import * as RunnersOps from "./rest/runners-ops.ts";
 import * as MessagesOps from "./rest/messages-ops.ts";
 import * as SessionsOps from "./rest/sessions-ops.ts";
+import * as StatusesOps from "./rest/statuses-ops.ts";
 import * as TokensOps from "./rest/tokens-ops.ts";
 import * as RestOps from "./rest/rest-ops.ts";
 import {
@@ -313,6 +314,7 @@ function segmentsOf(path: string): string[] | undefined {
 /** What an account's path may name past its login (`/users/<login>/<what>/…`). */
 const UNDER_USER = new Set([
   "sessions",
+  "statuses",
   "tokens",
   "retire",
   "repository_invitations",
@@ -439,6 +441,16 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
     (act === "revoke" || act === "restore" || act === "token")
   )
     return await post(() => PrincipalsOps.postAgentState(call, b, c, act));
+  if (
+    s.length === 4 &&
+    a === "agents" &&
+    b !== undefined &&
+    c !== undefined &&
+    act === "grant"
+  )
+    return routing.request.method === "PUT"
+      ? await PrincipalsOps.putAgentGrant(call, b, c)
+      : await get(() => PrincipalsOps.getAgentGrant(call, b, c));
   if (s.length === 2 && a === "users" && b !== undefined)
     return await get(() => RestOps.getUser(call, b));
   // An agent's reach, its `owner/name` one segment (%2F) or two.
@@ -471,6 +483,12 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
     const { login, what, rest } = under;
     if (what === "sessions" && login.includes("/") && rest.length <= 3)
       return await SessionsOps.sessionsRoute(call, login, rest);
+    if (what === "statuses" && rest.length === 0)
+      return await get(() => StatusesOps.getStatuses(call, login));
+    if (what === "statuses" && rest.length === 1 && rest[0] === "agents")
+      return await get(() => StatusesOps.getAgentsStatuses(call, login));
+    if (what === "statuses" && rest.length === 1 && rest[0] === "latest")
+      return await get(() => StatusesOps.getLatestStatuses(call, login));
     if (what === "tokens" && rest.length <= 1)
       return await TokensOps.tokensRoute(
         call,
@@ -535,6 +553,8 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
     s[3] === "usage"
   )
     return await SessionsOps.ownUsage(call, c);
+  if (s.length === 2 && a === "user" && b === "statuses")
+    return await post(() => StatusesOps.postStatus(call));
   if (s.length === 2 && a === "user" && b === "repos") {
     if (routing.request.method === "POST")
       return await ReposOps.postUserRepo(call);
@@ -675,7 +695,9 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
       const e = s[4];
       const f = s[5];
       if (s.length === 4)
-        return await get(() => RestOps.getOrgTeam(call, b, d));
+        return method === "DELETE"
+          ? await OrgV3Ops.deleteTeam(call, b, d)
+          : await get(() => RestOps.getOrgTeam(call, b, d));
       if (s.length === 5 && e === "members")
         return await get(() => RestOps.getOrgTeamMembers(call, b, d));
       if (s.length === 5 && e === "repos")
@@ -2055,7 +2077,23 @@ async function routeApiService(routing: ApiRouting): Promise<Response> {
 }
 
 /** One request to api's host, `env` its bindings: what the entrypoint runs, and what tests call. */
+/**
+ * One request, answered. The API shares the instance's own origin with people's sessions
+ * (config/workers.ts `apex`), so no answer may be read as a type it doesn't name.
+ */
 async function handleApiRequest(
+  request: Request,
+  env: Bindings,
+  after: (work: Promise<void>) => void,
+): Promise<Response> {
+  const answer = await answerApiRequest(request, env, after);
+  // A copy: a response passed on from another Worker has headers that can't be set.
+  const out = new Response(answer.body, answer);
+  out.headers.set("X-Content-Type-Options", "nosniff");
+  return out;
+}
+
+async function answerApiRequest(
   request: Request,
   env: Bindings,
   after: (work: Promise<void>) => void,

@@ -44,6 +44,7 @@ import * as FeedSql from "./feed/feed-sql.ts";
 import * as IngestOps from "./ingest/ingest-ops.ts";
 import * as FeedOps from "./feed/feed-ops.ts";
 import * as IngestSql from "./ingest/ingest-sql.ts";
+import * as ReachAskersOps from "./reach/reach-askers-ops.ts";
 import * as ReachOps from "./reach/reach-ops.ts";
 import * as ReachSql from "./reach/reach-sql.ts";
 import {
@@ -51,7 +52,8 @@ import {
   isRole,
   type AgentGrant,
   type BulkAccessBody,
-  type InvitationCreate,
+  type GrantPut,
+  type InvitationAsk,
   type InvitationsAnswer,
   type MemberRole,
   type MembersAnswer,
@@ -69,6 +71,9 @@ import { normalizePattern, validPattern } from "../repo/patterns.ts";
 import * as ReviewsNarrow from "./reviews/reviews-narrow.ts";
 import * as ReviewsOps from "./reviews/reviews-ops.ts";
 import * as ReviewsSql from "./reviews/reviews-sql.ts";
+import * as StatusOps from "./status/status-ops.ts";
+import * as StatusSql from "./status/status-sql.ts";
+import * as Status from "./status/status.ts";
 import * as TenantAuth from "./tenant-auth.ts";
 import {
   contract,
@@ -112,6 +117,7 @@ const MIGRATIONS: readonly Migration[] = [
   ...RetentionSql.migrations,
   ...ViewsSql.migrations,
   ...FactsSql.migrations,
+  ...StatusSql.migrations,
 ];
 
 /** One page of a principal's list: 100, as every Tenant page. */
@@ -249,6 +255,20 @@ function refsOf(v: unknown): readonly string[] | null {
     : contract("refs must be a non-empty list of ref patterns, or null");
 }
 
+/** A limit a change may leave out, to stay as it is: undefined when it does. */
+function ifGiven<T>(v: unknown, read: (v: unknown) => T): T | undefined {
+  return v === undefined ? undefined : read(v);
+}
+
+/** A restored grant's limits, each said: one left out could only be lost. */
+function bothLimits(body: Json): Pick<GrantPut, "refs" | "paths"> {
+  if (body.refs === undefined || body.paths === undefined)
+    return contract(
+      "refs and paths must each be a list, or null for every one",
+    );
+  return { refs: refsOf(body.refs), paths: pathsOf(body.paths) };
+}
+
 /** A grant's or invitation's folders and files: normalized, or null for every path. */
 function pathsOf(v: unknown): readonly string[] | null {
   if (v === undefined || v === null) return null;
@@ -285,7 +305,7 @@ function roleOf(v: unknown): Role {
   return isRole(v) ? v : contract("role must be a repository role");
 }
 
-function invitationOf(body: Json): InvitationCreate {
+function invitationOf(body: Json): InvitationAsk {
   if (!isInt(body.inviteeId)) return contract("inviteeId must be an id");
   if (body.kind === "org") {
     if (!isMemberRole(body.role))
@@ -306,8 +326,8 @@ function invitationOf(body: Json): InvitationCreate {
       repoId: body.repoId,
       inviteeId: body.inviteeId,
       role: roleOf(body.role),
-      refs: refsOf(body.refs),
-      paths: pathsOf(body.paths),
+      refs: ifGiven(body.refs, refsOf),
+      paths: ifGiven(body.paths, pathsOf),
     };
   }
   return contract("kind must be org or repo");
@@ -518,14 +538,26 @@ class TenantDomain extends DurableObject<Env> {
         return json(IngestOps.deliver(context, await readObject(request)));
       case "directory":
         return this.directory(access, key, url, params, request);
-      case "reach":
-        return this.reach(access, key, url, params, request);
+      case "reach": {
+        const { epoch } = context.entity;
+        const answer = await this.reach(access, key, url, params, request);
+        // A change here holds on the next read of the repositories told, before this answers; the
+        // queue tells any more of them (reach-askers-ops.ts).
+        if (request.method !== "GET" && context.entity.epoch !== epoch)
+          await ReachAskersOps.tell(
+            context,
+            params["repoId"] === undefined ? null : param(params, "repoId"),
+          );
+        return answer;
+      }
       case "usage":
         return this.usage(access, key, request);
       case "feed":
         return this.feed(access, key, url);
       case "views":
         return this.views(access, key, params, request);
+      case "status":
+        return this.status(access, key, url, params, request);
       case "reviews":
         return json(
           ReviewsOps.list(
@@ -803,7 +835,7 @@ class TenantDomain extends DurableObject<Env> {
         const body = await readObject(request);
         if (!isMemberRole(body.role))
           return contract("role must be owner or member");
-        const put = ReachOps.putMember(
+        const put = await ReachOps.putMember(
           access,
           param(params, "accountId"),
           body.role,
@@ -817,7 +849,7 @@ class TenantDomain extends DurableObject<Env> {
         const body = await readObject(request);
         if (!isMemberRole(body.role))
           return contract("role must be owner or member");
-        const put = ReachOps.restoreMember(
+        const put = await ReachOps.restoreMember(
           context,
           param(params, "accountId"),
           body.role,
@@ -1061,17 +1093,17 @@ class TenantDomain extends DurableObject<Env> {
       }
       case "PUT /reach/access/:repoId/:accountId": {
         const body = await readObject(request);
-        await ReachOps.putAccess(
+        const grant: GrantPut = await ReachOps.putAccess(
           access,
           param(params, "repoId"),
           param(params, "accountId"),
           {
             role: roleOf(body.role),
-            refs: refsOf(body.refs),
-            paths: pathsOf(body.paths),
+            refs: ifGiven(body.refs, refsOf),
+            paths: ifGiven(body.paths, pathsOf),
           },
         );
-        return noContent();
+        return json(grant);
       }
       case "PUT /reach/restore/base": {
         const body = await readObject(request);
@@ -1088,8 +1120,7 @@ class TenantDomain extends DurableObject<Env> {
           param(params, "accountId"),
           {
             role: roleOf(body.role),
-            refs: refsOf(body.refs),
-            paths: pathsOf(body.paths),
+            ...bothLimits(body),
           },
         );
         return noContent();
@@ -1239,6 +1270,60 @@ class TenantDomain extends DurableObject<Env> {
       }
       default:
         return notYet();
+    }
+  }
+
+  /** What the agents homed here say they're on. */
+  async status(
+    access: Tenant.ContextAccess,
+    key: string,
+    url: URL,
+    params: Readonly<Record<string, string>>,
+    request: Request,
+  ): Promise<Response> {
+    const idParam = (name: string): number | null =>
+      url.searchParams.has(name) ? requiredIntParam(url, name) : null;
+    switch (key) {
+      case "POST /statuses": {
+        const def = StatusOps.parseBody(await readObject(request));
+        return json(StatusOps.say(access, def, Date.now()), 201);
+      }
+      case "GET /statuses": {
+        const agentId = idParam("accountId");
+        const creatorId = idParam("creatorId");
+        if (agentId !== null && creatorId !== null)
+          return contract("accountId or creatorId, not both");
+        const of: Status.Of =
+          agentId !== null
+            ? { kind: "agent", accountId: agentId }
+            : creatorId !== null
+              ? { kind: "creator", accountId: creatorId }
+              : { kind: "all" };
+        return json(
+          StatusOps.list(access, {
+            of,
+            before: idParam("before"),
+            limit: limitParam(url, Status.MAX_PAGE),
+          }),
+        );
+      }
+      case "GET /statuses/:id":
+        return json(StatusOps.get(access, param(params, "id")));
+      case "GET /statuses/latest":
+        return json(
+          StatusOps.latest(
+            access,
+            {
+              creatorId: idParam("creatorId"),
+              repoId: idParam("repoId"),
+              after: idParam("after"),
+              limit: limitParam(url, Status.MAX_PAGE),
+            },
+            Date.now(),
+          ),
+        );
+      default:
+        return notFound();
     }
   }
 

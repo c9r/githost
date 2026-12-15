@@ -18,7 +18,7 @@ import {
 } from "@githost/repo/tenant";
 import { parsePaths } from "@githost/repo/paths";
 import { normalizePattern, validPattern } from "@githost/repo/patterns";
-import { invalid, oneOf, type Body } from "./body.ts";
+import { invalid, oneOf, onlyFields, type Body } from "./body.ts";
 import type { Deps } from "./deps.ts";
 import { cloneUrl, namesOf, notFound, signedIn, writeNames } from "./names.ts";
 import { cursorOf, keyOf, limitOf, type Page, type PageQuery } from "./page.ts";
@@ -31,6 +31,12 @@ export const BOUNDS = {
 } as const;
 
 export type { Body } from "./body.ts";
+
+/** GitHub's repository invitation, and ours: the limits its grant will have. */
+export type InvitedCollaborator = ReturnType<typeof invitationShape> & {
+  readonly ref_patterns: readonly string[] | null;
+  readonly paths: readonly string[] | null;
+};
 
 /** GitHub's `permission` names, as the Tenant's roles. */
 const ROLES = {
@@ -45,32 +51,41 @@ const ROLES = {
 
 const PERMISSIONS = Object.keys(ROLES) as (keyof typeof ROLES)[];
 
-/** `ref_patterns`, as main took them: a non-empty list of ref patterns, normalized; null for every ref. */
-function refPatternsOf(b: Body): readonly string[] | null {
-  const v = b.ref_patterns;
-  if (v === undefined || v === null) return null;
+/** What a PUT takes; anything else is refused, so no limit is dropped without a word. */
+const PUT_FIELDS = ["permission", "refs", "ref_patterns", "paths"] as const;
+
+/**
+ * `refs`, as a token's and an agent's grant name it, or `ref_patterns`, as this list answers it: a
+ * non-empty list of ref patterns, normalized; null for every ref; undefined, left out, to keep the
+ * limit there is.
+ */
+function refPatternsOf(b: Body): readonly string[] | null | undefined {
+  if (b.refs !== undefined && b.ref_patterns !== undefined)
+    throw invalid("refs and ref_patterns are the same limit: send one");
+  const field = b.refs !== undefined ? "refs" : "ref_patterns";
+  const v = b[field];
+  if (v === undefined || v === null) return v;
   if (Array.isArray(v) && v.length > 0 && v.every(validPattern))
     return v.map(normalizePattern);
-  throw invalid(
-    "ref_patterns must be a non-empty list of ref patterns, or null",
-  );
+  throw invalid(field + " must be a non-empty list of ref patterns, or null");
 }
 
-/** `paths`: the folders and files writes are limited to; null for every path. */
-function pathsOf(b: Body): readonly string[] | null {
+/** `paths`: the folders and files writes are limited to; null for every path; undefined to keep them. */
+function pathsOf(b: Body): readonly string[] | null | undefined {
   const v = b.paths;
-  if (v === undefined || v === null) return null;
+  if (v === undefined || v === null) return v;
   const paths = parsePaths(v, "paths");
   if (typeof paths === "string") throw invalid(paths);
   return paths;
 }
 
 /**
- * `PUT /repos/:owner/:repo/collaborators/:username {permission?, ref_patterns?, paths?}` (push by
- * default; ours: `ref_patterns` and `paths`, the refs and the folders and files their writes are
- * limited to, which an invitation carries until it's accepted): undefined (204) when the grant is
- * changed at once (an agent, an org member, or a person who already holds one, a demotion
- * included); for a person new to the repository, an invitation, answered as GitHub's repository
+ * `PUT /repos/:owner/:repo/collaborators/:username {permission?, refs?, paths?}` (push by
+ * default; ours: `refs`, or `ref_patterns`, and `paths`, the refs and the folders and files their writes are
+ * limited to, which an invitation carries until it's accepted; one left out stays as it is, so a
+ * GitHub client changing `permission` alone lifts no limit, and null lifts it): `granted` when the
+ * grant is changed at once (an agent, an org member, or a person who already holds one, a demotion
+ * included), with the limits in force; for a person new to the repository, an invitation, answered as GitHub's repository
  * invitation. Calls: the repository and the login in one directory batch (1), the Tenant's grant
  * (1), and for an invitation the Tenant's invitation (1) and the inviter's name (1).
  */
@@ -80,8 +95,12 @@ export async function putCollaborator(
   name: string,
   username: string,
   b: Body,
-) {
+): Promise<
+  | { readonly granted: Reach.GrantPut }
+  | { readonly invited: InvitedCollaborator }
+> {
   const viewer = signedIn(deps);
+  onlyFields(b, PUT_FIELDS);
   const role = ROLES[oneOf(b, "permission", PERMISSIONS) ?? "push"];
   const refs = refPatternsOf(b);
   const paths = pathsOf(b);
@@ -107,12 +126,12 @@ export async function putCollaborator(
   // a demotion takes effect now (as main applied it), not when an invitation is accepted. Only a
   // person new to the repository is invited: the Tenant answers that 422 `invite-them`.
   try {
-    await putAccess(deps.tenant, tenant, d.id, inviteeId, {
+    const granted = await putAccess(deps.tenant, tenant, d.id, inviteeId, {
       role,
       refs,
       paths,
     });
-    return undefined;
+    return { granted };
   } catch (error) {
     if (!(error instanceof HttpError) || error.type !== "invite-them")
       throw error;
@@ -128,7 +147,7 @@ export async function putCollaborator(
   const names = await namesOf(deps, [], [viewer.accountId, inviteeId]);
   const person = (id: number): Account =>
     names.accounts.get(id) ?? { id, login: "ghost", type: "User" };
-  return invitationShape(
+  const shape = invitationShape(
     {
       origin: deps.origin,
       repo: { repoId: d.id, name: d.name },
@@ -140,6 +159,13 @@ export async function putCollaborator(
     },
     { ...invitation, tenantId: d.ownerId },
   );
+  return {
+    invited: {
+      ...shape,
+      ref_patterns: invitation.refs,
+      paths: invitation.paths,
+    },
+  };
 }
 
 /** GitHub's `affiliation` of `GET /repos/:owner/:repo/collaborators`. */

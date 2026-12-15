@@ -889,6 +889,7 @@ function fakeAccount(s: Sent): Answer {
       status: 201,
       body: {
         agent: agentKey("owner", 0, String(field(s.body, "name"))),
+        chain: [101],
         token,
       },
     };
@@ -967,7 +968,7 @@ function fakeAccount(s: Sent): Answer {
         status: 409,
         body: {
           type: "grant-set",
-          message: "This agent's grant is set; its creator makes a new agent",
+          message: "This agent's grant is set; its owner changes it",
         },
       };
     return { status: 200, body: { version: 1, grant: field(s.body, "grant") } };
@@ -1094,6 +1095,20 @@ function fakeCode(s: Sent): Answer | undefined {
           mode: "100644",
           size: 8,
           content: btoa("# Kiosk\n"),
+          ref: "refs/heads/main",
+          commit: "c".repeat(40),
+        },
+      },
+    };
+  if (action === "readme")
+    return {
+      status: 200,
+      body: {
+        ok: true,
+        value: {
+          html: "<h1>Kiosk</h1>",
+          truncated: false,
+          path: "README.md",
           ref: "refs/heads/main",
           commit: "c".repeat(40),
         },
@@ -1665,6 +1680,8 @@ function fakeOrgPeople(s: Sent): Answer | undefined {
     };
   if (s.method === "GET" && s.path.startsWith("/reach/teams/7/members"))
     return { status: 200, body: { accountIds: [101], next: null } };
+  if (s.method === "DELETE" && s.path === "/reach/teams/7")
+    return { status: 204, body: null };
   // A team's grant on the org's repository pin (501): B-13.
   if (s.method === "PUT" && s.path === "/reach/teams/7/grants/501")
     return { status: 204, body: null };
@@ -1710,6 +1727,28 @@ async function fakeTenant(
           })),
       },
     };
+  // What agents said they were on (statuses-ops.ts): mona/scout's one status.
+  if (s.path.startsWith("/statuses")) {
+    const said = {
+      id: 4,
+      at: Date.UTC(2026, 11, 3),
+      agentId: 2 ** 40 + 1025,
+      session: null,
+      text: "Moving the carriers",
+      issue: { repoId: 501, repo: "acceptance/pin", number: 7 },
+      assuming: ["One server runs it; I haven't checked."],
+    };
+    if (s.method === "POST") return { status: 201, body: said };
+    return {
+      status: 200,
+      body: s.path.startsWith("/statuses/latest")
+        ? {
+            agents: [{ agentId: said.agentId, status: said, actedAt: null }],
+            next: null,
+          }
+        : { statuses: [said], next: 4 },
+    };
+  }
   // A grant and an invitation on the caller's seal, as the owner's Tenant makes them: a person
   // who holds no grant yet is invited instead (422 invite-them), as the Tenant answers.
   // A team's grant by slug: core has the repository (write); any other team is the Tenant's 404.
@@ -1788,7 +1827,15 @@ async function fakeTenant(
               "A person gains access to a repository by accepting an invitation: invite them",
           },
         }
-      : { status: 204, body: null };
+      : {
+          status: 200,
+          // One already granted holds a limit on refs, which a change leaving it out keeps.
+          body: {
+            refs: granted.includes(id) ? ["refs/heads/bot/**"] : null,
+            paths: null,
+            ...(s.body as object),
+          },
+        };
   }
   if (s.method === "DELETE" && grant !== null)
     return { status: 204, body: null };
@@ -2829,7 +2876,13 @@ function fakePulls(s: Sent): Answer | undefined {
   if (/^\/pulls\/\d+$/.test(path))
     return {
       status: 200,
-      body: { ...pull, autoMerge: null, queue: null, queueRequired: false },
+      body: {
+        ...pull,
+        autoMerge: null,
+        queue: null,
+        queueEntry: null,
+        queueRequired: false,
+      },
     };
   // The merge box: an unprotected base, nothing in the way.
   if (s.method === "GET" && /^\/pulls\/\d+\/merge$/.test(path))
@@ -2930,6 +2983,7 @@ function fakePulls(s: Sent): Answer | undefined {
     base: "refs/heads/main",
     position: 1,
     state: "QUEUED",
+    checks: null,
     enqueuer: person,
     jump: false,
     enqueuedAt: 0,

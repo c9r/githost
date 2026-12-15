@@ -114,6 +114,11 @@ export function shots(s: Seed): Shot[] {
       path: "/acceptance/orbit",
     },
     {
+      id: "standing",
+      title: "Where the work stands, for someone who comes back (orbit)",
+      path: "/acceptance/orbit/standing",
+    },
+    {
       id: "decision",
       title: "A decision asking the viewer: the options as buttons (orbit)",
       path: "/acceptance/orbit/decisions/projects/geocoding/decisions/reverse-radius.md",

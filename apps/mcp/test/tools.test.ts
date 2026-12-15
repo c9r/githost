@@ -36,6 +36,12 @@ import { OBJECT_ROUTES, SERVICE_ROUTES } from "../../repo/src/routes.ts";
 const VALID_ARGS: Readonly<Record<string, Readonly<Record<string, unknown>>>> =
   {
     repos: { limit: 30 },
+    status: {
+      text: "Moving the carriers",
+      issue: "mona/kiosk#7",
+      assuming: ["One server runs it; I haven't checked."],
+    },
+    statuses: { agent: "mona/scout" },
     record: { repo: "mona/kiosk" },
     project: { repo: "mona/kiosk", path: "web" },
     notifications: { reason: "watch", all: true },
@@ -849,7 +855,31 @@ function repoAnswer(s: Sent): Answer {
 }
 
 /** Answers a Domain gives each tool's call, as its client decodes them. */
+/** What an agent said, as its home Tenant keeps it. */
+const SAID = {
+  id: 4,
+  at: Date.UTC(2026, 11, 3),
+  agentId: SCOUT,
+  session: null,
+  text: "Moving the carriers",
+  issue: { repoId: 501, repo: "mona/kiosk", number: 7 },
+  assuming: ["One server runs it; I haven't checked."],
+};
+
+function tenantAnswer(s: Sent): Answer {
+  return s.method === "POST"
+    ? { status: 201, body: SAID }
+    : { status: 200, body: { statuses: [SAID], next: 4 } };
+}
+
 function answerFor(s: Sent): Answer {
+  if (s.path === "/reads/readable")
+    return {
+      status: 200,
+      body: {
+        found: [{ asked: "mona/kiosk", repo: { repoId: 501, name: "kiosk" } }],
+      },
+    };
   const code = /^\/code\/(\w+)$/.exec(s.path)?.[1];
   if (code !== undefined && at(s.body, "params", "path") === "app/PLAN.md")
     return {
@@ -1060,6 +1090,12 @@ function codeAnswer(action: string): Answer {
   }
 }
 
+/** Whose token a tool runs with here: only an agent says what it's on. */
+function callerOf(t: (typeof ALL_TOOLS)[number]) {
+  if (CONNECTOR_TOOLS.includes(t)) return "connector";
+  return t.name === "status" ? "agent" : "person";
+}
+
 describe("the tool table", () => {
   it("gives every tool a purpose and a bound of 1 to MAX_TOOL_BOUND, and a unique name", () => {
     for (const t of ALL_TOOLS) {
@@ -1081,11 +1117,10 @@ describe("the tool table", () => {
         inbox: answerFor,
         reads: answerFor,
         repo: repoAnswer,
+        tenant: tenantAnswer,
         account: accountAnswer,
       });
-      const token = CONNECTOR_TOOLS.includes(t)
-        ? w.accounts.connector.token
-        : w.accounts.person.token;
+      const { token } = w.accounts[callerOf(t)];
       const r = await callTool(w, token, t.name, VALID_ARGS[t.name] ?? {});
       expect(at(r.body, "result", "isError"), t.name).toBeUndefined();
       const calls = w.repoCalls();
@@ -1093,7 +1128,10 @@ describe("the tool table", () => {
       expect(calls.length, t.name).toBeLessThanOrEqual(t.bound);
       for (const c of calls.filter((x) => x.to !== "directory")) {
         const claim = await claimAt(c, c.to === "account" ? "auth" : "repo");
-        expect([claim.iss, claim.on.id], t.name).toEqual(["mcp", PERSON.id]);
+        expect([claim.iss, claim.on.id], t.name).toEqual([
+          "mcp",
+          t.name === "status" ? SCOUT : PERSON.id,
+        ]);
         expect([t.purpose, ...(t.otherPurposes ?? [])], t.name).toContain(
           claim.purpose,
         );
@@ -1105,6 +1143,7 @@ describe("the tool table", () => {
     const tables: Readonly<Record<string, (typeof OBJECT_ROUTES)[string]>> = {
       repo: OBJECT_ROUTES["RepoDomain"] ?? [],
       inbox: OBJECT_ROUTES["InboxDomain"] ?? [],
+      tenant: OBJECT_ROUTES["TenantDomain"] ?? [],
       reads: SERVICE_ROUTES,
     };
     const refused: string[] = [];
@@ -1114,11 +1153,10 @@ describe("the tool table", () => {
         inbox: answerFor,
         reads: answerFor,
         repo: repoAnswer,
+        tenant: tenantAnswer,
         account: accountAnswer,
       });
-      const token = CONNECTOR_TOOLS.includes(t)
-        ? w.accounts.connector.token
-        : w.accounts.person.token;
+      const { token } = w.accounts[callerOf(t)];
       await callTool(w, token, t.name, VALID_ARGS[t.name] ?? {});
       for (const c of w.repoCalls()) {
         const table = tables[c.to];
@@ -1200,6 +1238,113 @@ describe("each tool", () => {
     });
     expect(at(bad.body, "result", "isError")).toBe(true);
     expect(w.repoCalls()).toHaveLength(1);
+  });
+
+  it("status says it at the agent's home, its issue's repository as the agent reads it", async () => {
+    const w = fakeWorld({ reads: answerFor, tenant: tenantAnswer });
+    const agent = w.accounts.agent.token;
+    const r = await callTool(w, agent, "status", {
+      text: "Moving the carriers",
+      issue: "mona/kiosk#7",
+      assuming: ["One server runs it; I haven't checked."],
+    });
+    expect(at(r.body, "result", "structuredContent")).toEqual({
+      id: 4,
+      at: "2026-12-03T00:00:00.000Z",
+    });
+    expect(
+      w.repoCalls().map((s) => [s.name, s.method, s.path, s.body]),
+    ).toEqual([
+      [
+        "",
+        "POST",
+        "/reads/readable",
+        { names: [{ owner: "mona", name: "kiosk" }] },
+      ],
+      [
+        "t101",
+        "POST",
+        "/statuses",
+        {
+          text: "Moving the carriers",
+          issue: { repoId: 501, repo: "mona/kiosk", number: 7 },
+          assuming: ["One server runs it; I haven't checked."],
+        },
+      ],
+    ]);
+    // The sentence is enough: one call.
+    await callTool(w, agent, "status", { text: "On it" });
+    expect(w.repoCalls()).toHaveLength(3);
+    expect(w.repoCalls().at(-1)?.body).toEqual({
+      text: "On it",
+      issue: null,
+      assuming: [],
+    });
+  });
+
+  it("status refuses, with how to say it, an issue off its form, one in a repository unseen, and a person", async () => {
+    const w = fakeWorld({
+      reads: () => ({ status: 200, body: { found: [] } }),
+      tenant: tenantAnswer,
+    });
+    const refusal = async (who: "agent" | "person", issue: string) => {
+      const r = await callTool(w, w.accounts[who].token, "status", {
+        text: "On it",
+        issue,
+      });
+      expect(at(r.body, "result", "isError")).toBe(true);
+      return at(r.body, "result", "structuredContent", "error");
+    };
+    expect(await refusal("agent", "#7")).toBe(
+      "issue is written owner/name#12, or owner/name:issues/x.md for an issue file",
+    );
+    expect(await refusal("agent", "mona/secret:issues/x.md")).toBe(
+      "no repository mona/secret you can see",
+    );
+    expect(await refusal("person", "mona/kiosk#7")).toBe(
+      "only an agent says what it's on",
+    );
+    expect(w.repoCalls().filter((s) => s.to === "tenant")).toEqual([]);
+  });
+
+  it("statuses reads the caller's own agents', one agent's, or those under an account", async () => {
+    const w = fakeWorld({ tenant: tenantAnswer });
+    const { agent, person } = w.accounts;
+    const r = await callTool(w, person.token, "statuses", {
+      agent: "mona/scout",
+      before: 9,
+    });
+    expect(at(r.body, "result", "structuredContent")).toEqual({
+      statuses: [
+        {
+          id: 4,
+          at: "2026-12-03T00:00:00.000Z",
+          agent: "mona/scout",
+          text: "Moving the carriers",
+          issue: "mona/kiosk#7",
+          assuming: ["One server runs it; I haven't checked."],
+          session: null,
+        },
+      ],
+      next: 4,
+    });
+    await callTool(w, agent.token, "statuses", {});
+    await callTool(w, person.token, "statuses", {});
+    await callTool(w, person.token, "statuses", { under: "mona/scout" });
+    await callTool(w, person.token, "statuses", { under: "mona" });
+    const id = String(SCOUT);
+    expect(
+      w
+        .repoCalls()
+        .filter((s) => s.to === "tenant")
+        .map((s) => [s.name, s.path]),
+    ).toEqual([
+      ["t101", "/statuses?accountId=" + id + "&before=9&limit=30"],
+      ["t101", "/statuses?creatorId=" + id + "&limit=30"],
+      ["t101", "/statuses?limit=30"],
+      ["t101", "/statuses?creatorId=" + id + "&limit=30"],
+      ["t101", "/statuses?limit=30"],
+    ]);
   });
 
   it("notifications reads the caller's own Inbox, 50 a page, filtered by reason, on by cursor", async () => {
@@ -2030,6 +2175,188 @@ describe("the supervisor tools", () => {
     });
     expect(at(badGoal.body, "result", "isError")).toBe(true);
     expect(w.repoCalls().filter((c) => c.path === "/session/goal")).toEqual([]);
+  });
+
+  /** What auth and repo answer as an agent makes `worker`: `created` is auth's answer. */
+  const making = (
+    created: Answer = {
+      status: 201,
+      body: {
+        agent: {
+          accountId: 2 ** 40 + 9,
+          ownerId: 101,
+          name: "worker",
+          login: "mona/worker",
+          revoked: false,
+        },
+        chain: [SCOUT, 101],
+        token: { token: "gha_first" },
+      },
+    },
+    started?: Answer,
+  ) =>
+    fakeWorld({
+      reads: (s) => ({
+        status: 200,
+        body: {
+          found:
+            at(s.body, "names", 0, "name") === "kiosk"
+              ? [{ asked: "mona/kiosk", repo: { repoId: 501 } }]
+              : [],
+        },
+      }),
+      account: (s) =>
+        s.path === "/agents" && s.method === "POST"
+          ? created
+          : s.path === "/session" && started !== undefined
+            ? started
+            : accountAnswer(s),
+    });
+  const GRANT = {
+    permissions: { contents: "read", issues: "write" },
+    repositories: ["mona/kiosk"],
+    budget_usd: 4,
+  };
+
+  it("start_agent with a grant makes the agent at its maker's owner, then starts it, in its bound", async () => {
+    const w = making();
+    const r = await callTool(w, w.accounts.agent.token, "start_agent", {
+      agent: "worker",
+      name: "The worker",
+      grant: GRANT,
+      message: "go",
+    });
+    expect(at(r.body, "result", "structuredContent")).toMatchObject({
+      agent: "mona/worker",
+      made: true,
+      state: "running",
+    });
+    // Its first token isn't the maker's to see: the session has its own.
+    expect(JSON.stringify(r.body)).not.toContain("gha_first");
+    const calls = w.repoCalls();
+    expect(calls.map((c) => [c.to, c.name, c.method, c.path])).toEqual([
+      ["reads", "", "POST", "/reads/readable"],
+      ["account", "a101", "POST", "/agents"],
+      ["account", "a" + String(2 ** 40 + 9), "POST", "/session"],
+    ]);
+    expect(calls[1]?.body).toEqual({
+      name: "worker",
+      displayName: "The worker",
+      budget: 4_000_000,
+      grant: {
+        scopes: GRANT.permissions,
+        repos: [501],
+        refs: null,
+        paths: null,
+        expiresAt: null,
+      },
+    });
+    expect(
+      await Promise.all(
+        calls.map(
+          async (c) =>
+            (await claimAt(c, c.to === "reads" ? "repo" : "auth")).purpose,
+        ),
+      ),
+    ).toEqual(["reads", "agents", "session"]);
+  });
+
+  it("start_agent passes on why an agent wasn't made, names the repository, and starts nothing", async () => {
+    const refusals: [string, string][] = [
+      [
+        "the grant exceeds this agent's own: repos: 501",
+        "repositories: mona/kiosk",
+      ],
+      ["mona/worker already exists", "leave out `grant`"],
+    ];
+    for (const [said, told] of refusals) {
+      const w = making({
+        status: 422,
+        body: { type: "invalid", message: said },
+      });
+      const r = await callTool(w, w.accounts.agent.token, "start_agent", {
+        agent: "worker",
+        grant: GRANT,
+      });
+      expect(at(r.body, "result", "isError")).toBe(true);
+      expect(JSON.stringify(r.body)).toContain(told);
+      expect(w.repoCalls().some((c) => c.path === "/session")).toBe(false);
+    }
+  });
+
+  it("start_agent says so when the agent was made but didn't start", async () => {
+    const w = making(undefined, {
+      status: 409,
+      body: { type: "no-runner", message: "There's no runner" },
+    });
+    const r = await callTool(w, w.accounts.agent.token, "start_agent", {
+      agent: "worker",
+      grant: GRANT,
+    });
+    expect(at(r.body, "result", "isError")).toBe(true);
+    expect(at(r.body, "result", "structuredContent")).toEqual({
+      agent: "mona/worker",
+      made: true,
+      status: 409,
+      error: "There's no runner",
+    });
+  });
+
+  it("start_agent makes no call for a grant that isn't one, or a name under another owner", async () => {
+    const w = making();
+    const token = w.accounts.person.token;
+    for (const args of [
+      { agent: "worker", grant: { permissions: {} } },
+      { agent: "worker", grant: { ...GRANT, budget_usd: 0 } },
+      { agent: "worker", grant: { ...GRANT, role: "admin" } },
+      { agent: "hubot/worker", grant: GRANT },
+      { agent: "worker", name: "The worker" },
+    ]) {
+      const r = await callTool(w, token, "start_agent", args);
+      expect(at(r.body, "result", "isError"), JSON.stringify(args)).toBe(true);
+    }
+    expect(w.repoCalls()).toEqual([]);
+  });
+
+  it("an agent funds its report out of its own headroom, and hears what's left when it's short", async () => {
+    const allot = (answer: unknown) =>
+      fakeWorld({
+        account: (s) =>
+          s.path.startsWith("/budget/children/")
+            ? { status: 200, body: answer }
+            : accountAnswer(s),
+      });
+    const w = allot({
+      allotted: true,
+      state: FIVE_DOLLARS,
+      child: {
+        state: { ...FIVE_DOLLARS, budget: 7_000_000 },
+        resumed: true,
+      },
+    });
+    const r = await callTool(w, w.accounts.agent.token, "fund", {
+      agent: "mona/scout",
+      amount_usd: 2,
+    });
+    expect(at(r.body, "result", "structuredContent")).toMatchObject({
+      agent: "mona/scout",
+      budget_usd: 7,
+      resumed: true,
+    });
+    const call = w.repoCalls().find((c) => c.to === "account");
+    expect([call?.name, call?.method, call?.path, call?.body]).toEqual([
+      "a" + String(SCOUT),
+      "PUT",
+      "/budget/children/" + String(SCOUT),
+      { amount: 2_000_000 },
+    ]);
+    const short = allot({ allotted: false, short: 1_500_000 });
+    const no = await callTool(short, short.accounts.agent.token, "fund", {
+      agent: "mona/scout",
+      amount_usd: 2,
+    });
+    expect(at(no.body, "result", "isError")).toBe(true);
+    expect(JSON.stringify(no.body)).toContain("$1.50");
   });
 
   it("retire_agent retires the report at its own Account, and names nobody it can't find", async () => {

@@ -630,7 +630,7 @@ const REST_ROUTES: readonly Route[] = [
     accepts: [raw],
     subrequests: CALLER_CALLS + 2,
     summary:
-      "{role: member|admin} (owners): the membership, `pending` while it's an invitation to accept, `active` for a role changed: org-v3 putMembership (≤2: the org and the user or agent in one directory batch, the Tenant's PUT /reach/members/:id).",
+      "{role: member|admin} (owners): the membership, `pending` while it's an invitation to accept, `active` for a role changed or an agent of the org's or the caller's, which joins at once as a member: org-v3 putMembership (≤2: the org and the user or agent in one directory batch, the Tenant's PUT /reach/members/:id).",
   },
   {
     aspect: "rest",
@@ -658,6 +658,15 @@ const REST_ROUTES: readonly Route[] = [
     subrequests: CALLER_CALLS + 2,
     summary:
       "{name} (owners): 201 the team, its slug from the name; a taken name 422 already_exists: org-v3 postTeam (≤2: the org from the directory, the Tenant's POST /reach/teams).",
+  },
+  {
+    aspect: "rest",
+    method: "DELETE",
+    path: "/api/v3/orgs/:org/teams/:team_slug",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "204 (owners): the team, its members' places and its grants go: org-v3 deleteTeam (≤3: the org from the directory, the Tenant's teamsWhich, its DELETE /reach/teams/:id).",
   },
   {
     aspect: "rest",
@@ -2072,9 +2081,9 @@ const REST_ROUTES: readonly Route[] = [
     method: "GET",
     path: "/api/v3/repos/:owner/:repo/pulls/:number",
     accepts: [raw, anonymous],
-    subrequests: CALLER_CALLS + 5,
+    subrequests: CALLER_CALLS + 6,
     summary:
-      "A pull request with its auto-merge and place in the queue: rest getPull (≤5).",
+      "A pull request with its auto-merge and place in the queue, GitHub's mergeable_state, and what blocks its merge for the caller (merge_blockers): rest getPull (≤6).",
   },
   {
     aspect: "rest",
@@ -2134,9 +2143,9 @@ const REST_ROUTES: readonly Route[] = [
     method: "GET",
     path: "/api/v3/repos/:owner/:repo/pulls/:number/requested_reviewers",
     accepts: [raw, anonymous],
-    subrequests: CALLER_CALLS + 5,
+    subrequests: CALLER_CALLS + 6,
     summary:
-      "{users, teams}: who the pull request asks to review, from rest getPull (≤5).",
+      "{users, teams}: who the pull request asks to review, from rest getPull (≤6).",
   },
   {
     aspect: "rest",
@@ -3419,6 +3428,42 @@ const PRINCIPAL_ROUTES: readonly Route[] = [
   },
   {
     aspect: "principals",
+    method: "POST",
+    path: "/api/v3/user/statuses",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "{text, issue?, assuming?}: an agent says what it's on. The issue's repository as the agent reads it (1, only with an issue), then its home Tenant's POST /statuses (1). 201. 403 for a person, 422 for a repository it can't read.",
+  },
+  {
+    aspect: "principals",
+    method: "GET",
+    path: "/api/v3/users/:agent/statuses",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "What an agent said it was on, newest first, Link-paged by `before`: the login (1), its home Tenant's GET /statuses (1), the names (1). The Tenant decides who reads: the agent, its chain, its owner or its organization's owners; others 404.",
+  },
+  {
+    aspect: "principals",
+    method: "GET",
+    path: "/api/v3/users/:login/statuses/agents",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "What the agents under an account said, newest first, Link-paged by `before`: an agent's, those it made; a person's or an organization's, every agent it owns. The login (1), the home Tenant's GET /statuses (1), the names (1).",
+  },
+  {
+    aspect: "principals",
+    method: "GET",
+    path: "/api/v3/users/:login/statuses/latest",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "The same agents by id, each with the newest thing it said or null, Link-paged by `after`: the login (1), the home Tenant's GET /statuses/latest (1), the names (1).",
+  },
+  {
+    aspect: "principals",
     method: "GET",
     path: "/api/v3/users/:agent/sessions",
     accepts: [raw],
@@ -3532,7 +3577,7 @@ const PRINCIPAL_ROUTES: readonly Route[] = [
     accepts: [raw],
     subrequests: CALLER_CALLS + 2,
     summary:
-      "The agents one of the caller's tokens made or issued a token for, revoked or not, by id (?after=&limit=, ≤100 a page): auth's GET /tokens/:id/agents (1), which takes a full credential, and their names (1). 200 {agents: [{login, id, at}], next}.",
+      "The agents one of the caller's tokens made, issued a token for or changed the grant of, revoked or not, by id (?after=&limit=, ≤100 a page): auth's GET /tokens/:id/agents (1), which takes a full credential, and their names (1). 200 {agents: [{login, id, at}], next}.",
   },
   {
     aspect: "principals",
@@ -3638,18 +3683,18 @@ const PRINCIPAL_ROUTES: readonly Route[] = [
     method: "POST",
     path: "/api/v3/user/agents",
     accepts: [raw],
-    subrequests: CALLER_CALLS + 2,
+    subrequests: CALLER_CALLS + 3,
     summary:
-      "{name, display_name?, grant?}: an agent of the caller's, its token answered once: the grant's repositories as the caller reads them (1), the caller's Account POST /agents (1). Any other field is 422. 201.",
+      "{name, display_name?, grant?}: an agent of the caller's, or, asked by an agent, one of its owner's that it makes (grant required, within its own; its budget_usd out of its own): the grant's repositories as the caller reads them (1), the owner's Account POST /agents (1), the chain's names (1). Its token is answered once. Any other field is 422. 201.",
   },
   {
     aspect: "principals",
     method: "POST",
     path: "/api/v3/orgs/:org/agents",
     accepts: [raw],
-    subrequests: CALLER_CALLS + 3,
+    subrequests: CALLER_CALLS + 4,
     summary:
-      "{name, display_name?, grant?}: an agent of the organization's, by an owner's full credential or their token with agents: write for it (then grant is required, inside the token): the org by login (1), the grant's repositories as the caller reads them (1), its Account POST /agents on the caller's seal (1). 201.",
+      "{name, display_name?, grant?}: an agent of the organization's, by an owner's full credential or their token with agents: write for it (then grant is required, inside the token): the org by login (1), the grant's repositories as the caller reads them (1), its Account POST /agents on the caller's seal (1), the chain's names (1). 403 for an agent, which makes its own on /user/agents. Any other field is 422. 201.",
   },
   {
     aspect: "rest",
@@ -3686,6 +3731,24 @@ const PRINCIPAL_ROUTES: readonly Route[] = [
     subrequests: CALLER_CALLS + 3,
     summary:
       "One new token, answered once, in place of every one the agent had; the agents it made, its roles and grant stay. Its owner's full credential, or their token with agents: write for the org: the owner (1), the agent (1), its POST /tokens/replace (1). 201; 409 for a revoked or retired agent.",
+  },
+  {
+    aspect: "principals",
+    method: "GET",
+    path: "/api/v3/agents/:owner/:name/grant",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 4,
+    summary:
+      "What an agent may do at most, and its version: the owner by login (1), the agent on its owner (1), its GET /grant (1), which decides who sees it (itself, its owner or an owner of its organization, its chain, an administrator), and its repositories as the caller reads them (1), the rest counted in unlisted_repositories.",
+  },
+  {
+    aspect: "principals",
+    method: "PUT",
+    path: "/api/v3/agents/:owner/:name/grant",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 4,
+    summary:
+      "{version, grant: {permissions, repositories, refs?, paths?, expires_at?} | null}: set it, wider or narrower: its owner's full credential, or their token with agents: write for the org: the owner (1), the agent (1), the repositories as the caller reads them (1), its PUT /grant (1). 409 once the version has changed, or for a retired agent.",
   },
 ];
 

@@ -21,6 +21,7 @@ import type * as Inbox from "../src/inbox/inbox.ts";
 import * as NotifyRecord from "../src/notify/notify-record.ts";
 import * as ProvenanceSql from "../src/provenance/provenance-sql.ts";
 import * as RecordBoard from "../src/record/record-board.ts";
+import * as RecordConfig from "../src/record/record-config.ts";
 import * as RecordCounts from "../src/record/record-counts.ts";
 import * as AnswersOps from "../src/answers/answers-ops.ts";
 import * as RecordOps from "../src/record/record-ops.ts";
@@ -4211,5 +4212,36 @@ describe("record: quiet reordering, for watches (the gateway's changed_keys)", (
       read: ["issues/x.md", "issues/z.md"],
       older: ["issues/x.md", "issues/z.md"],
     });
+  });
+});
+
+describe("how sessions' transcripts are kept (GET /record/transcripts)", () => {
+  const days = (keys: Record<string, unknown>): number | null =>
+    RecordConfig.transcriptDaysOf({ keys, warnings: [] });
+
+  const warned = (keys: Record<string, unknown>): number =>
+    RecordConfig.settingWarnings({ keys, warnings: [] }).length;
+
+  it("off is none, whatever the days; days are whole and at most ten years, as the parse's strings; else the default, said when it's a mistake", () => {
+    for (const off of ["off", "Off", "false"])
+      expect(days({ transcripts: off, transcripts_days: "30" })).toBe(0);
+    expect(days({ transcripts_days: "30" })).toBe(30);
+    expect(days({ transcripts_days: "99999" })).toBe(3650);
+    for (const keys of [{}, { transcripts: "keep" }]) {
+      expect(days(keys)).toBeNull();
+      expect(warned(keys)).toBe(0);
+    }
+    for (const keys of [
+      { transcripts: "none" },
+      { transcripts: ["off"] },
+      { transcripts_days: "0" },
+      { transcripts_days: "-1" },
+      { transcripts_days: "1.5" },
+      { transcripts_days: "7d" },
+    ]) {
+      expect(days(keys), JSON.stringify(keys)).toBeNull();
+      expect(warned(keys), JSON.stringify(keys)).toBe(1);
+    }
+    expect(RecordConfig.transcriptDaysOf({ error: "line 1" })).toBeNull();
   });
 });

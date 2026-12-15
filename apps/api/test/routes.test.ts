@@ -66,6 +66,17 @@ function boundOf(method: string, path: string): number {
   return route.subrequests;
 }
 
+/** A status as REST answers it (fakes.ts's Tenant keeps it). */
+const SAID = {
+  id: 4,
+  at: "2026-12-03T00:00:00.000Z",
+  agent: "mona/scout",
+  session: null,
+  text: "Moving the carriers",
+  issue: { repository_id: 501, repo: "acceptance/pin", number: 7 },
+  assuming: ["One server runs it; I haven't checked."],
+};
+
 /** A runner's credential, which runnerWorld's Account verifies as runner rn-1 of account 9. */
 const RUNNER_CREDENTIAL = Credential.mint("n", 9);
 
@@ -1226,6 +1237,7 @@ const PRINCIPAL_CALLS: readonly (readonly [string, string, unknown])[] = [
 
 /** Each REST route, and a path that reaches it. */
 const REST_PATHS: readonly (readonly [string, string])[] = [
+  ["/api/v3/agents/:owner/:name/grant", "/api/v3/agents/acceptance/w/grant"],
   ["/api/v3/user", "/api/v3/user"],
   ["/api/v3/user/plan", "/api/v3/user/plan"],
   ["/api/v3/users/:username", "/api/v3/users/mona"],
@@ -1382,6 +1394,13 @@ const ORG_V3: readonly (readonly [string, string, string, unknown, number])[] =
       "/api/v3/orgs/acceptance/teams",
       { name: "Docs" },
       OrgV3.BOUNDS.postTeam,
+    ],
+    [
+      "DELETE",
+      "/api/v3/orgs/:org/teams/:team_slug",
+      "/api/v3/orgs/acceptance/teams/core",
+      undefined,
+      OrgV3.BOUNDS.deleteTeam,
     ],
     [
       "PUT",
@@ -1937,6 +1956,24 @@ const CASES: readonly Case[] = [
         auth: "Bearer " + w.accounts.admin.token,
         body: { login: "octo", owners: ["mona"], baseRole: "admin" },
       });
+      return w;
+    },
+  },
+  {
+    method: "PUT",
+    route: "/api/v3/agents/:owner/:name/grant",
+    name: "an owner's, naming a repository",
+    exact: false,
+    async run() {
+      const w = fakeWorld();
+      const r = await call(w, "PUT", "/api/v3/agents/acceptance/w/grant", {
+        auth: "Bearer " + w.accounts.person.token,
+        body: {
+          version: 3,
+          grant: { permissions: {}, repositories: ["acceptance/pin"] },
+        },
+      });
+      expect(r.status).toBe(200);
       return w;
     },
   },
@@ -2788,6 +2825,67 @@ const CASES: readonly Case[] = [
         },
       );
       expect(r.status, JSON.stringify(r.body)).toBeLessThan(300);
+      return w;
+    },
+  })),
+  // What agents say they're on (statuses-ops.ts).
+  {
+    method: "POST",
+    route: "/api/v3/user/statuses",
+    name: "an agent says what it's on",
+    // One under: the caller's worst (a cached seal that no longer opens) isn't this cold one.
+    exact: false,
+    async run() {
+      const w = fakeWorld();
+      const r = await call(w, "POST", "/api/v3/user/statuses", {
+        auth: "Bearer " + w.accounts.agent.token,
+        body: {
+          text: "Moving the carriers",
+          issue: "acceptance/pin#7",
+          assuming: ["One server runs it; I haven't checked."],
+        },
+      });
+      expect(r.status, JSON.stringify(r.body)).toBe(201);
+      expect(r.body).toEqual(SAID);
+      expect(
+        w.sent.find((s) => s.to === "tenant" && s.path === "/statuses")?.body,
+      ).toEqual({
+        text: "Moving the carriers",
+        issue: { repoId: 501, repo: "acceptance/pin", number: 7 },
+        assuming: ["One server runs it; I haven't checked."],
+      });
+      return w;
+    },
+  },
+  ...(
+    [
+      ["/api/v3/users/:agent/statuses", "/api/v3/users/mona/scout/statuses"],
+      [
+        "/api/v3/users/:login/statuses/agents",
+        "/api/v3/users/mona/statuses/agents",
+      ],
+      [
+        "/api/v3/users/:login/statuses/latest",
+        "/api/v3/users/mona/statuses/latest",
+      ],
+    ] as const
+  ).map(([route, path]): Case => ({
+    method: "GET",
+    route,
+    name: "what agents said they were on",
+    // One under, as above.
+    exact: false,
+    async run() {
+      const w = fakeWorld();
+      const r = await call(w, "GET", path, {
+        auth: "Bearer " + w.accounts.person.token,
+      });
+      expect(r.status, JSON.stringify(r.body)).toBe(200);
+      expect(r.body).toEqual(
+        path.endsWith("latest")
+          ? [{ agent: "mona/scout", status: SAID }]
+          : [SAID],
+      );
       return w;
     },
   })),

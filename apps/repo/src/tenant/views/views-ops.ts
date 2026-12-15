@@ -335,21 +335,25 @@ function invited(
   scheduleDelivery(context, home, now, 0);
 }
 
-/** An invitation here is gone (accepted, declined, revoked, its repository with it): tell the home. */
+/**
+ * An invitation here is gone (accepted, declined, revoked, its repository with it): tell the home.
+ * The home it goes to, or null when there's none to tell.
+ */
 function uninvited(
   context: Tenant.Context,
   inviteeId: number,
   inviteId: number,
   now: number,
-): void {
+): number | null {
   const home = homeOf(context, inviteeId);
-  if (home === null || home === context.entity.tenantId) return;
+  if (home === null || home === context.entity.tenantId) return null;
   ViewsSql.append(context.sql, home, {
     kind: "uninvited",
     accountId: inviteeId,
     inviteId,
   });
   scheduleDelivery(context, home, now, 0);
+  return home;
 }
 
 /**
@@ -853,6 +857,7 @@ export {
   receive,
   received,
   repoGone,
+  requireAgentReader,
   sources,
   standingChanged,
   uninvited,

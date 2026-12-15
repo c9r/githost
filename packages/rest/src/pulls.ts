@@ -8,9 +8,10 @@ import {
   repoByName,
   type DirectoryRepo,
 } from "@githost/directory/read";
-import { actor, type Shaping } from "@githost/github-shapes/people";
+import type { Shaping } from "@githost/github-shapes/people";
 import {
   pullShape,
+  queueEntryShape,
   reviewCommentShape,
   reviewShape,
   threadShape,
@@ -18,9 +19,10 @@ import {
 } from "@githost/github-shapes/pulls";
 import type { Team } from "@githost/github-shapes/orgs";
 import type { Account } from "@githost/github-shapes/users";
-import { mergePull as merge } from "@githost/repo/merge-client";
+import { mergePull as merge, readMergeBox } from "@githost/repo/merge-client";
 import { branchTip } from "@githost/repo/refs-client";
 import { enqueue, readQueue } from "@githost/repo/merge-queue-client";
+import type * as Merge from "@githost/repo/merge";
 import type * as MergeQueue from "@githost/repo/merge-queue";
 import {
   commitPulls,
@@ -63,7 +65,7 @@ export const BOUNDS = {
   createPull: 7,
   openStoredPull: 4,
   listPulls: 6,
-  getPull: 5,
+  getPull: 6,
   editPull: 5,
   requestReviewers: 6,
   mergePull: 2,
@@ -128,9 +130,16 @@ function headOf(
 }
 
 /** The ids a pull's shape names: its author, assignees, reviewers, and who merged or closed it. */
-function accountIdsOf(p: Pulls.Stored): number[] {
+function accountIdsOf(p: Pulls.Stored | Pulls.Val): number[] {
   const i = p.issue;
-  const actors = [i.author, i.closedBy, p.merged?.by ?? null].flatMap((a) =>
+  const actors = [
+    i.author,
+    i.closedBy,
+    p.merged?.by ?? null,
+    ...("autoMerge" in p
+      ? [p.autoMerge?.enabledBy ?? null, p.queueEntry?.enqueuer ?? null]
+      : []),
+  ].flatMap((a) =>
     a === null
       ? []
       : a.ownerId === null
@@ -301,12 +310,16 @@ async function seenOf(
   return { names, private: (repoId) => !open.has(repoId), teams };
 }
 
-/** A pull's shape on its repository's names: a list row or a stored pull reads as one with none. */
+/**
+ * A pull's shape on its repository's names. A list's row says where it stands in its base's queue,
+ * not its group; a stored pull reads as one with none.
+ */
 function pullOf(
   deps: Deps,
   d: DirectoryRepo,
   seen: PullsSeen,
-  p: Pulls.Stored | Pulls.Val,
+  p: Pulls.Stored | Pulls.Listed | Pulls.Val,
+  gate: Merge.Gate | null = null,
 ) {
   const val: Pulls.Val =
     "autoMerge" in p
@@ -314,7 +327,7 @@ function pullOf(
       : {
           ...p,
           autoMerge: null,
-          queue: null,
+          queue: "queue" in p ? p.queue : null,
           queueEntry: null,
           queueRequired: false,
         };
@@ -329,6 +342,7 @@ function pullOf(
       },
     },
     val,
+    gate,
   );
 }
 
@@ -474,7 +488,10 @@ export async function listCommitPulls(
   return items.map((p) => pullOf(deps, d, seen, p));
 }
 
-/** `GET /repos/:owner/:repo/pulls/:number`. 4 calls. */
+/**
+ * `GET /repos/:owner/:repo/pulls/:number`, with what blocks its merge for this caller (ours:
+ * merge_blockers) and GitHub's mergeable_state, from the merge gate. 5 calls.
+ */
 export async function getPull(
   deps: Deps,
   owner: string,
@@ -482,9 +499,12 @@ export async function getPull(
   number: number,
 ) {
   const d = await repoNamed(deps, owner, name);
-  const p = await getStored(deps.collab, d.id, number);
+  const [p, box] = await Promise.all([
+    getStored(deps.collab, d.id, number),
+    readMergeBox(deps.collab, d.id, number),
+  ]);
   const seen = await seenOf(deps, d, [p]);
-  return pullOf(deps, d, seen, p);
+  return pullOf(deps, d, seen, p, box.gate);
 }
 
 /**
@@ -952,29 +972,6 @@ export async function isMerged(
   return p.merged !== null;
 }
 
-/** A queue entry as our merge queue answers it (GitHub's MergeQueueEntry, in REST). */
-function entryShape(s: Shaping, e: MergeQueue.EntryVal) {
-  return {
-    pull_number: e.number,
-    position: e.position,
-    state: e.state,
-    enqueuer: actor(s, e.enqueuer),
-    jump: e.jump,
-    enqueued_at: new Date(e.enqueuedAt).toISOString(),
-    base_ref: e.base.replace(/^refs\/heads\//, ""),
-    head_sha: e.head,
-    // The group: what will land, on its temporary branch, and what it was built on.
-    merge_group:
-      e.group === null
-        ? null
-        : {
-            head_sha: e.group.head,
-            head_ref: e.group.ref,
-            base_sha: e.group.base,
-          },
-  };
-}
-
 /**
  * `PUT /repos/:owner/:repo/pulls/:number/queue {expected_head_oid?, jump?}`: the pull into its
  * base's merge queue. Ours: GitHub's merge queue is GraphQL's enqueuePullRequest. 3 calls.
@@ -993,7 +990,7 @@ export async function enqueuePull(
   const d = await repoNamed(deps, owner, name);
   const e = await enqueue(deps.collab, d.id, number, ask);
   const names = await namesOf(deps, [], actorIds(e.enqueuer));
-  return entryShape(shapingOf(deps, d, names), e);
+  return queueEntryShape(shapingOf(deps, d, names), e);
 }
 
 /** `GET /repos/:owner/:repo/merge-queue?branch=`: a base's queue and its configuration. 3 calls. */
@@ -1015,6 +1012,6 @@ export async function mergeQueue(
   return {
     branch: q.base.replace(/^refs\/heads\//, ""),
     configuration: q.configuration,
-    entries: q.entries.map((e) => entryShape(s, e)),
+    entries: q.entries.map((e) => queueEntryShape(s, e)),
   };
 }

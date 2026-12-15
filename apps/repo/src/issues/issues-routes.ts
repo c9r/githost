@@ -153,7 +153,7 @@ const ISSUES_ROUTES: readonly Route[] = [
     method: "POST",
     path: "/issues/:number(\\d+)/assignees",
     accepts: write,
-    subrequests: 17,
+    subrequests: 15,
     summary: "Add assignees by account id (triage). At most 10.",
   },
   {
@@ -161,7 +161,7 @@ const ISSUES_ROUTES: readonly Route[] = [
     method: "DELETE",
     path: "/issues/:number(\\d+)/assignees",
     accepts: write,
-    subrequests: 17,
+    subrequests: 16,
     summary: "Remove assignees by account id (triage).",
   },
   {

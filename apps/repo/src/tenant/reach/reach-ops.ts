@@ -22,12 +22,12 @@ import { inside as covers } from "../../repo/paths.ts";
 import * as DirectorySql from "../directory/directory-sql.ts";
 import * as TenantClient from "../tenant-client.ts";
 import * as TenantAuth from "../tenant-auth.ts";
-import * as TenantSql from "../tenant-sql.ts";
 import type * as Tenant from "../tenant.ts";
 import * as ViewsOps from "../views/views-ops.ts";
 import { storedGrant } from "./reach-grant.ts";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
+import * as ReachAskersOps from "./reach-askers-ops.ts";
 import * as ReachLoginsOps from "./reach-logins-ops.ts";
 import * as ReachSql from "./reach-sql.ts";
 import {
@@ -42,9 +42,11 @@ import {
   ROLES,
   type BulkAccessBody,
   type GrantAnswer,
+  type GrantChange,
   type GrantPut,
   type GrantScope,
   type Invitation,
+  type InvitationAsk,
   type InvitationCreate,
   type InvitationsAnswer,
   type InvitationListed,
@@ -92,9 +94,11 @@ function loginOf(context: Tenant.Context, accountId: number): string {
 }
 
 /**
- * `GET /reach/role`: the lowest role over the principal and each link of its chain, each link's
- * direct-grant narrowing where its other sources give less than write, the principal's teams, and
- * an agent's grant version (read at its home when that isn't this Tenant: one call).
+ * `GET /reach/role`: no role where a repository is only public, since its own row says whether it
+ * still is (repo/can.ts adds that floor; this Tenant hears of a change later). Else the lowest role
+ * over the principal and each link of its chain, each link's direct-grant narrowing where its other
+ * sources give less than write, the principal's teams, and an agent's grant version (read at its home
+ * when that isn't this Tenant: one call).
  */
 async function role(
   context: Tenant.Context,
@@ -109,15 +113,12 @@ async function role(
   const sql = context.sql;
   const accounts = [q.accountId, ...q.chain];
   let lowest = 5;
-  let inside = true;
   const refs: GrantScope[] = [];
   const paths: GrantScope[] = [];
   let hooks = false;
   for (const id of accounts) {
-    inside &&=
-      ReachSql.rankOn(sql, q.repoId, id, { public: false, direct: true }) > 0;
     const rank = ReachSql.rankOn(sql, q.repoId, id, {
-      public: true,
+      public: false,
       direct: true,
     });
     lowest = Math.min(lowest, rank);
@@ -140,14 +141,18 @@ async function role(
     if (p !== null)
       paths.push({ accountId: id, login: loginOf(context, id), patterns: p });
   }
+  const { epoch } = context.entity;
+  // Before the await below, with the rows just read: a change during it is one to tell.
+  // No role is noted too: the repository may hold that while it's public.
+  ReachAskersOps.asked(context, q.repoId, Date.now());
   const home =
     q.homeId === null
       ? null
       : await TenantAuth.homeGrant(context, q.accountId, q.homeId);
   return {
     role: ReachSql.roleAt(lowest),
-    inside,
-    epoch: context.entity.epoch,
+    inside: lowest > 0,
+    epoch,
     refs,
     paths,
     hooks,
@@ -350,10 +355,7 @@ function grantWhole(
   }
   // Their logins, for the people list's order.
   ReachLoginsOps.joined(context, now);
-  context.entity = {
-    ...context.entity,
-    epoch: TenantSql.bumpEpoch(context.sql),
-  };
+  ReachAskersOps.changed(context);
 }
 
 /**
@@ -451,26 +453,105 @@ function requireOrg(context: Tenant.Context): void {
     refuse(404, "not-found", "Only an organization has members");
 }
 
+const NOT_A_MEMBER =
+  "Only a person or an agent can be an organization's member";
+
+/**
+ * An agent made a member, at once, as main did for one the organization or the inviter owns: its
+ * owner is the one asking, so there's no one to invite. It holds what a member holds (the base role,
+ * and its teams'), capped as ever by its chain and its own grant. Never an owner: an organization
+ * comes back to a person, and an agent that could remove its people or be its last owner wouldn't.
+ * Another account's agent is refused: its owner isn't here to agree.
+ */
+async function putAgentMember(
+  access: Tenant.ContextAccess,
+  caller: Principal,
+  accountId: number,
+  memberRole: MemberRole,
+  now: number,
+): Promise<{ readonly member: Member; readonly home: number | null }> {
+  const { context } = access;
+  requireMemberRole(memberRole);
+  const home = await agentHomeToLearn(context, accountId);
+  // Asked again after the read: an owner removed meanwhile adds no one.
+  TenantAuth.requireOwner(access, "write");
+  const owner = agentOwner(context, accountId, home);
+  if (owner === null) return refuse(404, "not-found", "No such user or agent");
+  if (owner !== context.entity.tenantId && owner !== caller.id)
+    refuse(
+      422,
+      "not-yours",
+      "An organization takes its own agents and yours as members, not another person's",
+    );
+  return writeAgentMember(context, accountId, home, now);
+}
+
+/** 422 for an agent as an owner: only a person owns an organization. */
+function requireMemberRole(memberRole: MemberRole): void {
+  if (memberRole !== "member")
+    refuse(
+      422,
+      "not-a-user",
+      "Only a person can own an organization: add the agent as a member",
+    );
+}
+
+/** Who owns an agent: this Tenant's row, the home recorded for it, or the one just learned. */
+function agentOwner(
+  context: Tenant.Context,
+  accountId: number,
+  home: number | null,
+): number | null {
+  return (
+    DirectorySql.selectAccount(context.sql, accountId)?.ownerId ??
+    ReachSql.selectAgentHome(context.sql, accountId) ??
+    home
+  );
+}
+
+/** An agent's member row written, and its home told, in one transaction; a member already is as it was. */
+function writeAgentMember(
+  context: Tenant.Context,
+  accountId: number,
+  learned: number | null,
+  now: number,
+): { readonly member: Member; readonly home: number | null } {
+  return context.storage.transactionSync(() => {
+    const member: Member = { accountId, role: "member", state: "active" };
+    if (ReachSql.selectMember(context.sql, accountId) !== undefined)
+      return { member, home: null };
+    if (learned !== null)
+      ReachSql.putAgentHome(context.sql, accountId, learned);
+    ReachSql.putMember(context.sql, accountId, "member");
+    ReachAskersOps.changed(context);
+    ReachLoginsOps.joined(context, now);
+    return { member, home: ViewsOps.standingChanged(context, accountId, now) };
+  });
+}
+
 /**
  * `PUT /reach/members/:accountId`: a member's role, or an invitation for an account that isn't
- * one (pending until it accepts). Refuses the last owner's demotion, and an account known here
- * that isn't a person. With the member, the home a role change goes to (null: none), which the
+ * one (pending until it accepts); an agent the organization or the caller owns joins at once
+ * (putAgentMember). Refuses the last owner's demotion, and an account known here that is neither a
+ * person nor an agent. With the member, the home a role change goes to (null: none), which the
  * route delivers to before it answers.
  */
-function putMember(
+async function putMember(
   access: Tenant.ContextAccess,
   accountId: number,
   memberRole: MemberRole,
   now: number,
-): { readonly member: Member; readonly home: number | null } {
+): Promise<{ readonly member: Member; readonly home: number | null }> {
   const context = access.context;
   requireOrg(context);
   const p = TenantAuth.requireOwner(access, "write");
-  // An account this Tenant holds is known by kind (the org's own agents live here). Any other is
-  // invited, and only a person's seal can accept, so every member is a person either way.
+  if (isAgentId(accountId))
+    return await putAgentMember(access, p, accountId, memberRole, now);
+  // An account this Tenant holds is known by kind. Any other is invited, and only a person's seal can
+  // accept, so whoever joins this way is a person.
   const known = DirectorySql.selectAccount(context.sql, accountId);
-  if (isAgentId(accountId) || (known !== undefined && known.kind !== "User"))
-    refuse(422, "not-a-user", "Only a person can be an organization's member");
+  if (known !== undefined && known.kind !== "User")
+    refuse(422, "not-a-user", NOT_A_MEMBER);
   return context.storage.transactionSync(() => {
     const current = ReachSql.selectMember(context.sql, accountId);
     if (current === undefined) {
@@ -505,10 +586,7 @@ function putMember(
     const row = ReachSql.putMember(context.sql, accountId, memberRole);
     let home: number | null = null;
     if (current.role !== memberRole) {
-      context.entity = {
-        ...context.entity,
-        epoch: TenantSql.bumpEpoch(context.sql),
-      };
+      ReachAskersOps.changed(context);
       home = ViewsOps.standingChanged(context, accountId, now);
     }
     const member: Member = {
@@ -527,20 +605,37 @@ function putMember(
 /**
  * `PUT /reach/members/:accountId/restore` (S(api, admin), a site administrator's restore from a
  * backup): the member written with its role as it was, with no invitation (main's restored add).
- * An open invitation to the org for them goes. Only a person is a member, as putMember has it, and
+ * An open invitation to the org for them goes. An agent comes back as a member once its owner has, and
  * the last owner isn't demoted. The home a change goes to (null: none), which the route delivers to
  * before it answers.
  */
-function restoreMember(
+async function restoreMember(
   context: Tenant.Context,
   accountId: number,
   memberRole: MemberRole,
   now: number,
-): { readonly member: Member; readonly home: number | null } {
+): Promise<{ readonly member: Member; readonly home: number | null }> {
   requireOrg(context);
+  if (isAgentId(accountId)) {
+    requireMemberRole(memberRole);
+    const learned = await agentHomeToLearn(context, accountId);
+    const owner = agentOwner(context, accountId, learned);
+    // As removeMember keeps it: a person's agent is a member only while they are.
+    if (
+      owner === null ||
+      (owner !== context.entity.tenantId &&
+        ReachSql.selectMember(context.sql, owner) === undefined)
+    )
+      refuse(
+        422,
+        "not-a-member",
+        "The agent's owner isn't a member here: restore them first",
+      );
+    return writeAgentMember(context, accountId, learned, now);
+  }
   const known = DirectorySql.selectAccount(context.sql, accountId);
-  if (isAgentId(accountId) || (known !== undefined && known.kind !== "User"))
-    refuse(422, "not-a-user", "Only a person can be an organization's member");
+  if (known !== undefined && known.kind !== "User")
+    refuse(422, "not-a-user", NOT_A_MEMBER);
   return context.storage.transactionSync(() => {
     const current = ReachSql.selectMember(context.sql, accountId);
     if (
@@ -555,10 +650,7 @@ function restoreMember(
     const row = ReachSql.putMember(context.sql, accountId, memberRole);
     let home: number | null = null;
     if (current?.role !== memberRole) {
-      context.entity = {
-        ...context.entity,
-        epoch: TenantSql.bumpEpoch(context.sql),
-      };
+      ReachAskersOps.changed(context);
       home = ViewsOps.standingChanged(context, accountId, now);
       if (current === undefined) ReachLoginsOps.joined(context, now);
     }
@@ -588,16 +680,19 @@ function removeMember(
     if (current.role === "owner" && ReachSql.countOwners(context.sql) <= 1)
       refuse(409, "last-owner", "An organization needs an owner");
     ReachSql.removeMember(context.sql, accountId);
+    // Their agents joined as theirs, so they leave with them. Their home is this person's, which the
+    // route delivers to before it answers.
+    for (const agentId of ReachSql.memberAgentsOf(context.sql, accountId)) {
+      ReachSql.removeMember(context.sql, agentId);
+      ViewsOps.standingChanged(context, agentId, now);
+    }
     // auth hears it: the tokens this person made for the organization's agents end (A2b).
     QueueSql.enqueue(
       context.sql,
       { type: "reach/member-left", memberId: accountId, at: now },
       { priority: Queue.PRIORITY_BACKGROUND, scheduled: now },
     );
-    context.entity = {
-      ...context.entity,
-      epoch: TenantSql.bumpEpoch(context.sql),
-    };
+    ReachAskersOps.changed(context);
     return ViewsOps.standingChanged(context, accountId, now);
   });
 }
@@ -608,10 +703,7 @@ function putBase(access: Tenant.ContextAccess, base: Role | null): void {
   TenantAuth.requireOwner(access, "write");
   context.storage.transactionSync(() => {
     ReachSql.putBase(context.sql, base);
-    context.entity = {
-      ...context.entity,
-      epoch: TenantSql.bumpEpoch(context.sql),
-    };
+    ReachAskersOps.changed(context);
   });
 }
 
@@ -624,10 +716,7 @@ function restoreBase(context: Tenant.Context, base: Role | null): void {
   requireOrg(context);
   context.storage.transactionSync(() => {
     ReachSql.putBase(context.sql, base);
-    context.entity = {
-      ...context.entity,
-      epoch: TenantSql.bumpEpoch(context.sql),
-    };
+    ReachAskersOps.changed(context);
   });
 }
 
@@ -703,10 +792,7 @@ function removeTeam(access: Tenant.ContextAccess, teamId: number): void {
   TenantAuth.requireOwner(access, "write");
   context.storage.transactionSync(() => {
     if (ReachSql.removeTeam(context.sql, teamId) !== undefined)
-      context.entity = {
-        ...context.entity,
-        epoch: TenantSql.bumpEpoch(context.sql),
-      };
+      ReachAskersOps.changed(context);
   });
 }
 
@@ -727,10 +813,7 @@ function putTeamMember(
         "not-a-member",
         "A team member must be the organization's member",
       );
-    context.entity = {
-      ...context.entity,
-      epoch: TenantSql.bumpEpoch(context.sql),
-    };
+    ReachAskersOps.changed(context);
   });
 }
 
@@ -749,10 +832,7 @@ function removeTeamMember(
   TenantAuth.requireOwner(access, "write");
   context.storage.transactionSync(() => {
     if (ReachSql.removeTeamMember(context.sql, teamId, accountId))
-      context.entity = {
-        ...context.entity,
-        epoch: TenantSql.bumpEpoch(context.sql),
-      };
+      ReachAskersOps.changed(context);
   });
 }
 
@@ -780,10 +860,7 @@ function putTeamGrant(
     if (ReachSql.selectTeam(context.sql, teamId) === undefined)
       refuse(404, "not-found", "No such team");
     ReachSql.putTeamGrant(context.sql, repoId, teamId, grantRole);
-    context.entity = {
-      ...context.entity,
-      epoch: TenantSql.bumpEpoch(context.sql),
-    };
+    ReachAskersOps.changed(context);
   });
 }
 
@@ -826,10 +903,7 @@ function removeTeamGrant(
   TenantAuth.requireOwner(access, "write");
   context.storage.transactionSync(() => {
     if (ReachSql.removeTeamGrant(context.sql, repoId, teamId))
-      context.entity = {
-        ...context.entity,
-        epoch: TenantSql.bumpEpoch(context.sql),
-      };
+      ReachAskersOps.changed(context);
   });
 }
 
@@ -843,24 +917,24 @@ function removeTeamGrant(
  * directly only when its owner is the caller or the repository's owner (main's rule, threat review
  * H6): anyone else's agent is invited, and its owner answers for it, so nobody's agent is put to
  * work in a repository its owner didn't agree to. A token that manages this organization's agents
- * gives roles by requireAgentsRole instead of a repository admin's authority.
+ * gives roles by requireAgentsRole instead of a repository admin's authority. A limit the change
+ * leaves out stays as it is. Answers the grant in force.
  */
 async function putAccess(
   access: Tenant.ContextAccess,
   repoId: number,
   accountId: number,
-  grant: {
-    readonly role: Role;
-    readonly refs: readonly string[] | null;
-    readonly paths: readonly string[] | null;
-  },
-): Promise<void> {
+  change: GrantChange,
+): Promise<GrantPut> {
   const context = access.context;
   const { sql } = context;
-  requireRepo(context, repoId);
-  const agentsOrg = TenantAuth.principalOf(access).token?.agentsOrg ?? null;
-  if (agentsOrg === null) TenantAuth.requireRepoAdmin(access, repoId);
-  else requireAgentsRole(access, repoId, accountId, grant.role);
+  const requireGiver = (): void => {
+    requireRepo(context, repoId);
+    const agentsOrg = TenantAuth.principalOf(access).token?.agentsOrg ?? null;
+    if (agentsOrg === null) TenantAuth.requireRepoAdmin(access, repoId);
+    else requireAgentsRole(access, repoId, accountId, change.role);
+  };
+  requireGiver();
   if (
     !isAgentId(accountId) &&
     ReachSql.selectAccess(sql, repoId, accountId) === undefined &&
@@ -875,11 +949,10 @@ async function putAccess(
       "A person gains access to a repository by accepting an invitation: invite them",
     );
   const home = await agentHomeToLearn(context, accountId);
+  // After the await: the repository and the caller's standing are read again, with the write.
+  requireGiver();
   if (isAgentId(accountId)) {
-    const owner =
-      DirectorySql.selectAccount(sql, accountId)?.ownerId ??
-      ReachSql.selectAgentHome(sql, accountId) ??
-      home;
+    const owner = agentOwner(context, accountId, home);
     const caller = TenantAuth.principalOf(access);
     if (
       owner === null ||
@@ -892,7 +965,7 @@ async function putAccess(
         "Another owner's agent gains access by its owner accepting an invitation: invite it",
       );
   }
-  writeAccess(context, repoId, accountId, grant, home);
+  return writeAccess(context, repoId, accountId, change, home);
 }
 
 /**
@@ -967,27 +1040,48 @@ async function restoreAccess(
   writeAccess(context, repoId, accountId, grant, home);
 }
 
-/** A direct grant written, and its grantee's home told, in one transaction. */
+/**
+ * A direct grant written, a limit `change` leaves out kept as it stands, and its grantee's home
+ * told, in one transaction. It replaces an invitation they have waiting here, whose limits count as
+ * standing: accepting that one later would undo this. Answers the grant.
+ */
 function writeAccess(
   context: Tenant.Context,
   repoId: number,
   accountId: number,
-  grant: GrantPut,
+  change: GrantChange,
   home: number | null,
-): void {
+): GrantPut {
   const { sql } = context;
   const now = Date.now();
-  context.storage.transactionSync(() => {
+  return context.storage.transactionSync(() => {
+    const grant = withLimits(
+      change,
+      ReachSql.limitsInForce(sql, repoId, accountId, now),
+    );
     if (home !== null) ReachSql.putAgentHome(sql, accountId, home);
+    const invite = ReachSql.removeRepoInvitationOf(sql, repoId, accountId);
+    if (invite !== undefined)
+      ViewsOps.uninvited(context, accountId, invite, now);
     ReachSql.putAccess(sql, repoId, accountId, grant);
-    context.entity = {
-      ...context.entity,
-      epoch: TenantSql.bumpEpoch(context.sql),
-    };
+    ReachAskersOps.changed(context);
     ViewsOps.standingChanged(context, accountId, now);
     ViewsOps.grantChanged(context, repoId, accountId, grant.role, now);
     ReachLoginsOps.joined(context, now);
+    return grant;
   });
+}
+
+/** `asked` with each limit it leaves out as it stands; null lifts one. */
+function withLimits<T extends Pick<GrantChange, "refs" | "paths">>(
+  asked: T,
+  inForce: Pick<GrantPut, "refs" | "paths">,
+): T & Pick<GrantPut, "refs" | "paths"> {
+  return {
+    ...asked,
+    refs: asked.refs === undefined ? inForce.refs : asked.refs,
+    paths: asked.paths === undefined ? inForce.paths : asked.paths,
+  };
 }
 
 /**
@@ -1012,7 +1106,8 @@ async function agentHomeToLearn(
 }
 
 /**
- * `DELETE /reach/access/:repoId/:accountId`: a direct grant withdrawn. The grantee's home the
+ * `DELETE /reach/access/:repoId/:accountId`: a direct grant withdrawn, and an invitation they have
+ * waiting here, as on GitHub, so they can't accept their way back in. The grantee's home the
  * change goes to (null: none), which the route delivers to before it answers, so the home stops
  * listing the repository at once (main's hideRemoved).
  */
@@ -1024,13 +1119,19 @@ function removeAccess(
   const context = access.context;
   TenantAuth.requireRepoAdmin(access, repoId);
   return context.storage.transactionSync((): number | null => {
-    if (ReachSql.removeAccess(context.sql, repoId, accountId) === undefined)
-      return null;
-    context.entity = {
-      ...context.entity,
-      epoch: TenantSql.bumpEpoch(context.sql),
-    };
     const now = Date.now();
+    const invite = ReachSql.removeRepoInvitationOf(
+      context.sql,
+      repoId,
+      accountId,
+    );
+    const told =
+      invite === undefined
+        ? null
+        : ViewsOps.uninvited(context, accountId, invite, now);
+    if (ReachSql.removeAccess(context.sql, repoId, accountId) === undefined)
+      return told;
+    ReachAskersOps.changed(context);
     ViewsOps.grantChanged(context, repoId, accountId, null, now);
     return ViewsOps.standingChanged(context, accountId, now);
   });
@@ -1503,25 +1604,35 @@ function toInvitation(r: ReachSql.InvitationRow): Invitation {
  */
 async function invite(
   access: Tenant.ContextAccess,
-  i: InvitationCreate,
+  ask: InvitationAsk,
   now: number,
 ): Promise<Invitation> {
   const context = access.context;
   const inviter = (): Principal =>
-    i.kind === "org"
+    ask.kind === "org"
       ? (requireOrg(context), TenantAuth.requireOwner(access, "write"))
-      : (requireRepo(context, i.repoId ?? 0),
-        TenantAuth.requireRepoAdmin(access, i.repoId ?? 0));
+      : (requireRepo(context, ask.repoId ?? 0),
+        TenantAuth.requireRepoAdmin(access, ask.repoId ?? 0));
   inviter();
   // Only a person's seal accepts an org invitation: an agent's could never be accepted.
-  if (i.kind === "org" && isAgentId(i.inviteeId))
-    refuse(422, "not-a-user", "Only a person can be an organization's member");
-  const home = await agentHomeToLearn(context, i.inviteeId);
+  if (ask.kind === "org" && isAgentId(ask.inviteeId))
+    refuse(
+      422,
+      "not-a-user",
+      "An agent isn't invited to an organization: an owner adds it as a member",
+    );
+  const home = await agentHomeToLearn(context, ask.inviteeId);
   return context.storage.transactionSync(() => {
     // After the await: the inviter's standing is read again, with the write.
     const p = inviter();
-    if (home !== null) ReachSql.putAgentHome(context.sql, i.inviteeId, home);
-    underDailyLimit(context.sql, i.repoId ?? 0, now);
+    if (home !== null) ReachSql.putAgentHome(context.sql, ask.inviteeId, home);
+    underDailyLimit(context.sql, ask.repoId ?? 0, now);
+    const i: InvitationCreate = withLimits(
+      ask,
+      ask.repoId === null
+        ? { refs: null, paths: null }
+        : ReachSql.limitsInForce(context.sql, ask.repoId, ask.inviteeId, now),
+    );
     const made = toInvitation(
       written(
         ReachSql.putInvitation(
@@ -1683,9 +1794,9 @@ async function removeInvitation(
 type AgentOwner = { readonly ownerId: number; readonly org: boolean };
 
 /**
- * The owners of `ids` (agents, at most MAX_LOOKUP), from the directory in one read: this Tenant's
- * own rows don't record a retirement (account/retired applies as a no-op here), and a retired
- * agent has no one to answer for it. An agent's home is noted while it's at hand, so an accepted
+ * The owners of `ids` (agents, at most MAX_LOOKUP), from the directory in one read: an agent
+ * can be another Tenant's, whose retirement isn't recorded here, and a retired agent has no one to
+ * answer for it. An agent's home is noted while it's at hand, so an accepted
  * grant reaches its views.
  */
 async function agentOwners(
@@ -1830,7 +1941,7 @@ async function accept(
       return refuse(
         422,
         "not-a-user",
-        "Only a person can be an organization's member",
+        "Only a person accepts an invitation to an organization",
       );
     if (row.expiresAt <= now) {
       ReachSql.removeInvitation(context.sql, inviteId);
@@ -1838,10 +1949,7 @@ async function accept(
     }
     ReachSql.removeInvitation(context.sql, inviteId);
     ViewsOps.uninvited(context, row.inviteeId, inviteId, now);
-    context.entity = {
-      ...context.entity,
-      epoch: TenantSql.bumpEpoch(context.sql),
-    };
+    ReachAskersOps.changed(context);
     if (row.kind === "org") {
       const memberRole: MemberRole = row.role === "owner" ? "owner" : "member";
       const m = ReachSql.putMember(context.sql, p.id, memberRole);

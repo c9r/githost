@@ -66,13 +66,16 @@ interface AccountPlanEvent extends StreamEventBase {
   readonly limits: Usage.Limits;
 }
 
-/** An agent's credentials revoked. Applied as a no-op for now, never refused. */
+/** An agent's credentials revoked. Applied as a no-op (a restore gives back what it held), never refused. */
 interface AccountRevokedEvent extends StreamEventBase {
   readonly type: "account/revoked";
   readonly accountId: number;
 }
 
-/** An agent retired (retire's hand-back follows). Applied as a no-op for now, never refused. */
+/**
+ * An agent retired (retire's hand-back follows). Its home's members, teams and lists of agents at work
+ * lose it; never refused.
+ */
 interface AccountRetiredEvent extends StreamEventBase {
   readonly type: "account/retired";
   readonly accountId: number;

@@ -2613,6 +2613,8 @@ try {
       const r = await b.get("/acceptance/atlas/settings/branches/main");
       expect(r.status === 200, `rule page: status ${r.status}`);
       for (const t of [
+        "How a change lands",
+        "A pull request with 1 approval",
         "Required checks",
         "githost runs it",
         "Add a required check",
@@ -7273,7 +7275,8 @@ try {
         expires: "7",
       });
       expect(
-        shown(again.html) === "" && again.html.includes("identity provider"),
+        shown(again.html) === "" &&
+          again.html.includes("You signed in with a token"),
         "a session a token opened made a full-access token, or doesn't say why not",
       );
       const crossed = await fetch(BASE + page, {
@@ -7475,6 +7478,75 @@ try {
           !logins.includes(`"${org}/unlimited"`),
         `its agents: ${logins}`,
       );
+
+      // The same on Settings → Tokens, as its owner does it: read back before it's made, never
+      // ending, and once it's revoked, the agents it made listed to revoke.
+      const me = browser(session);
+      const page = "/settings/tokens";
+      const form = {
+        action: "create",
+        access: "fine-grained",
+        name: "enroll-page",
+        expires: "never",
+        repositories: "selected",
+        repos: `${org}/plans`,
+        org,
+        ...Object.fromEntries(
+          Object.entries(limits.permissions).map(([k, v]) => [`perm-${k}`, v]),
+        ),
+      };
+      const check = await me.post(page, form);
+      expect(
+        check.html.includes('id="check-h"') && !check.html.includes("ghp_"),
+        `not read back first: ${check.status}`,
+      );
+      let v = await audit(`${page} (check)`, check.html);
+      expect(v.length === 0, v.join("\n    "));
+      const shown = await me.post(page, { ...form, checked: "1" });
+      const byPage =
+        /id="new-token"[^>]*value="([^"]+)"/.exec(shown.html)?.[1] ?? "";
+      expect(byPage.startsWith("ghp_"), `no token: ${shown.status}`);
+      const paged = await as(byPage, "POST", agents, {
+        name: "paged",
+        grant: limits,
+      });
+      is("made with the page's token", paged, 201);
+      const row = (await me.get(page)).html.split(">enroll-page<")[1] ?? "";
+      const pageId = /confirm=revoke&amp;id=([^"&]+)/.exec(row)?.[1] ?? "";
+      const asks = `${page}?confirm=revoke&id=${pageId}`;
+      const confirm = await me.get(asks);
+      expect(
+        /It made 1 agent/.test(confirm.html) &&
+          confirm.html.includes("/docs/using/access#if-a-token-leaks"),
+        "revoking it doesn't say what it made, or what to look at",
+      );
+      v = await audit(asks, confirm.html);
+      expect(v.length === 0, v.join("\n    "));
+      const ended = await me.post(page, {
+        action: "revoke",
+        id: pageId,
+        agents: "choose",
+      });
+      const list = await me.get(ended.location ?? "");
+      const agentId = /name="agent" value="(\d+)"/.exec(list.html)?.[1] ?? "";
+      expect(
+        list.html.includes(`${org}/paged`) && agentId !== "",
+        `its agents aren't listed: ${ended.status} ${ended.location ?? ""}`,
+      );
+      v = await audit(ended.location ?? "", list.html);
+      expect(v.length === 0, v.join("\n    "));
+      const pagedToken = String(paged.body["token"]);
+      is("left working", await as(pagedToken, "GET", "/api/v3/user"), 200);
+      const cut = await me.post(page, {
+        action: "revoke-agents",
+        id: pageId,
+        agent: agentId,
+      });
+      expect(
+        (cut.location ?? "").includes("done=1+agent"),
+        `revoking it: ${cut.status} ${cut.location ?? ""}`,
+      );
+      is("then revoked", await as(pagedToken, "GET", "/api/v3/user"), 401);
     },
   );
 

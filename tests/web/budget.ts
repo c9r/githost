@@ -60,6 +60,7 @@ export const CEILINGS: Record<string, number> = {
   // card's blob read and the commit, and redirects before the README; Start a project adds POST
   // /projects. Filters, swimlanes and the list are drawn from the same board read.
   "[owner]/[repo]/projects/index.astro": 9,
+  "[owner]/[repo]/standing.astro": 12, // repo (2), its board, record, open pulls and the agents' statuses, the first card's history, which other repositories may be named, people (lib/standing/read.ts), plus the shell's fixed calls
   "[owner]/[repo]/projects/[...path].astro": 11, // a project's board (9, above), or its overview: repo, its record summary (one Repo DO read), the status rendered, the read marker, the watches, its plan rendered, its board, plus the shell's fixed calls
   "[owner]/[repo]/issues/[...path].astro": 7, // an issue file (…/issues/<path>.md): repo, its conversation, who has worked here (whose agent a bare assignee is), the file rendered (a comment, close or reopen: the entry and the state, then a redirect), plus the shell's fixed calls
   "[owner]/[repo]/decisions/[...path].astro": 10,
@@ -132,7 +133,7 @@ export const CEILINGS: Record<string, number> = {
   "settings/plan.astro": 3, // where Billing was: a 301, past the shell's fixed calls
   "settings/billing.astro": 3, // GET /api/v3/user/plan (plans), plus the shell's fixed calls; without plans a 404 at 2
   "settings/profile.astro": 3,
-  "settings/tokens.astro": 4,
+  "settings/tokens.astro": 12, // a form revoking the agents a token made: a call each, at most 10 (AGENTS_PICKED), plus the shell's; making a token: your organizations (2), the repositories named, the token, the list (2), plus the shell's
   // The enabled providers, and a token sign-in's one call.
   // The public front page: one instance read. Signed out it's served at / (counted there); signed in,
   // /-/front adds the shell's 2.

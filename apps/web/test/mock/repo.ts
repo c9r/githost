@@ -2046,10 +2046,12 @@ const EARLIER = 60;
  * atlas's ref log, newest first, timed from the clock so a push stays recent: ada's new branch
  * topic/000 an hour ago, with no pull request (Compare & pull request offers it); builder-1's force
  * push to agents/builder-1/csv, the head of #3, whose replaced tip is kept, and #3's own ref; then
- * main's merge, the tag and main; and before them EARLIER of ada's pushes to main, days old.
+ * main's merge, the tag and main; and before them EARLIER of ada's pushes to main, days old. Timed
+ * once, at the first read: an update keeps its time, and a kept tip's name holds it to the second.
  */
+let logAt: number | undefined;
 function atlasLog() {
-  const t = Date.now();
+  const t = (logAt ??= Date.now());
   const zero = "0".repeat(40);
   const s = EARLIER;
   return [
@@ -4066,14 +4068,24 @@ const TENANTS: Record<
     if (method === "GET" && url.pathname === "/reach/teams/1/members")
       return json({ accountIds: [101, 102], next: null });
     // An owner's changes, as the Tenant answers them; nothing is kept. A PUT on someone who
-    // isn't a member (anyone but ada, grace and scout) invites them.
+    // isn't a member (anyone but ada, grace and scout) invites them; an agent joins at once.
     const put = /^\/reach\/members\/(\d+)$/.exec(url.pathname)?.[1];
     if (method === "PUT" && put !== undefined) {
       const known = members.find((m) => m.accountId === Number(put));
+      const agent = Number(put) >= 2 ** 40;
+      if (agent && Reflect.get(Object(body), "role") === "owner")
+        return json(
+          {
+            type: "not-a-user",
+            message:
+              "Only a person can own an organization: add the agent as a member",
+          },
+          422,
+        );
       return json({
         accountId: Number(put),
         role: "member",
-        state: known?.state === "active" ? "active" : "pending",
+        state: agent || known?.state === "active" ? "active" : "pending",
       });
     }
     if (method === "POST" && url.pathname === "/reach/teams")

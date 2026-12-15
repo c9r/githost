@@ -135,6 +135,8 @@ pub fn handle(cfg: &Cfg, action: &str, body: &[u8], max_objects: Option<u64>) ->
             // sends here, as every other code action (EngineDomain's /code).
             "tags" => Out::Json(200, super::tags::tags(&g, o)?),
             "dirs" => super::mirror::dirs(&g, o)?,
+            // A new line comment's diff hunk, stored with it (Repo's pulls aspect).
+            "hunks" => api::hunks(&g, o)?,
             // Repo's own writes (commits, a fork's sync) judged by the repository's push hooks.
             "push-hooks" => api::push_hooks(&g, o)?,
             "mergeability" => api::mergeability(cfg, repo, g, o, max_objects)?,
@@ -658,6 +660,31 @@ pub(crate) fn merge_base_capped(g: &gix::Repository, base: ObjectId, head: Objec
         Some(v) => Err(v),
         None => Ok(mb),
     }
+}
+
+/// The commits `head` has and `base` lacks, walking at most compare's caps and counting to
+/// MAX_COUNT. None past either: not known, rather than a number that's too small.
+pub(crate) fn commits_ahead(g: &gix::Repository, base: ObjectId, head: ObjectId) -> Res<Option<usize>> {
+    commits_ahead_capped(g, base, head, COMPARE_TIME, COMPARE_COMMITS)
+}
+
+fn commits_ahead_capped(g: &gix::Repository, base: ObjectId, head: ObjectId, time: std::time::Duration, max_commits: usize) -> Res<Option<usize>> {
+    if base == head {
+        return Ok(Some(0));
+    }
+    let caps = Caps::new(g, time, max_commits);
+    let walk = (|| -> Res<Option<usize>> {
+        let mut n = 0;
+        for info in gix::traverse::commit::Simple::new([head], &caps).hide([base])? {
+            info?;
+            if n >= MAX_COUNT {
+                return Ok(None);
+            }
+            n += 1;
+        }
+        Ok(Some(n))
+    })();
+    if caps.timeout("counting commits", "").is_some() { Ok(None) } else { walk }
 }
 
 fn compare_capped(cfg: &Cfg, g: &gix::Repository, o: &Value, time: std::time::Duration, max_commits: usize) -> Res<Out> {
@@ -1405,7 +1432,6 @@ mod tests {
     const NOT_HERE: &[(&str, &str)] = &[
         ("search", "its own route, /repos/:r/search/:op (main.rs)"),
         ("suggest", "writes a commit: the same as merge"),
-        ("hunks", "no caller in the new system yet: the gateway's /repos/:r/ only"),
         ("tree-delta", "the mirror's, served by api::handle only"),
     ];
 
@@ -1858,6 +1884,13 @@ mod tests {
         assert_eq!((status, v["cap"].as_str()), (422, Some("commits")), "{v}");
         assert!(v["error"].as_str().unwrap().starts_with(&format!("Timeout: finding the merge base of {main} and {side} took too long")), "{v}");
         assert_eq!(merge_base_capped(&g, main, side, std::time::Duration::ZERO, 1000).unwrap_err()["cap"], "time");
+        // A pull's commits: what its head has and its base lacks, or not known past a cap.
+        let ahead = compare_capped(&cfg, &g, &json!({"base": main.to_string(), "head": side.to_string(), "files": false}), long, 1000).unwrap();
+        let ahead = json(ahead).1["aheadBy"].as_u64().unwrap() as usize;
+        assert!(ahead > 0);
+        assert_eq!(commits_ahead_capped(&g, main, side, long, 1000).unwrap(), Some(ahead));
+        assert_eq!(commits_ahead_capped(&g, main, main, long, 1000).unwrap(), Some(0));
+        assert_eq!(commits_ahead_capped(&g, main, side, std::time::Duration::ZERO, 1000).unwrap(), None);
     }
 
     #[test]

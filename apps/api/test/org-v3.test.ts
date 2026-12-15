@@ -150,6 +150,18 @@ describe("an organization's settings and people at GitHub's paths", () => {
     ).toBe(404);
   });
 
+  it("deletes a team by slug, 404 for one that isn't", async () => {
+    const r = await asPerson("DELETE", ORG + "/teams/core");
+    expect(r.status).toBe(204);
+    expect(domainCalls(r.w).at(-1)).toEqual([
+      "tenant",
+      "DELETE",
+      "/reach/teams/7",
+      null,
+    ]);
+    expect((await asPerson("DELETE", ORG + "/teams/nope")).status).toBe(404);
+  });
+
   it("lists a team's repositories with the team's role, Link-paged by id", async () => {
     const r = await asPerson("GET", ORG + "/teams/core/repos");
     expect(r.status).toBe(200);

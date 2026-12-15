@@ -1,0 +1,356 @@
+// How the work stands against what was put first: the board's ranked cards in one order, each with
+// the agents whose newest status names it, and everyone else beside them. Everything here is either
+// in the issue files or in an agent's own words, and where neither says, the page says so: an agent
+// that named no card, or said nothing, is never counted as being somewhere else.
+//
+// Pure, so the counting is tested without a server (test/standing.test.ts). ./read.ts does the reads.
+
+import {
+  firstDifference,
+  firstsOf,
+  inRankOrder,
+  rankNumber,
+} from "../board-order.ts";
+
+/** The issue a status names, in whichever repository: an issue file by its path, or an issue by number. */
+export type NamedIssue = { readonly repoId: number; readonly repo: string } & (
+  | { readonly path: string }
+  | { readonly number: number }
+);
+
+/** A status, as an agent left it. It never changes, so a belief is addressed by `id` and its place. */
+export interface Status {
+  readonly id: string;
+  readonly at: number;
+  readonly text: string;
+  readonly issue: NamedIssue | null;
+  readonly assuming: readonly string[];
+}
+
+/** An agent as the statuses' reader answers: its newest status, and when it last acted in this repository. */
+export interface AgentNow {
+  readonly agentId: number;
+  /** Whose agent it is: the account its statuses sit with. */
+  readonly ownerId: number;
+  readonly status: Status | null;
+  readonly actedAt: number | null;
+}
+
+/** What standing reads of a card. */
+export interface BoardCard {
+  readonly path: string;
+  /** The project whose issue folder holds it; "" the root's. */
+  readonly project: string;
+  readonly number: number | null;
+  readonly title: string;
+  readonly column: string | null;
+  readonly rank: string | null;
+  readonly assignees: readonly string[];
+  readonly parent: { readonly path: string } | null;
+}
+
+/** An agent on a card: `said` is the status that names it. */
+export interface OnCard {
+  readonly agentId: number;
+  readonly said: Status;
+}
+
+export interface Row<C extends BoardCard> {
+  readonly card: C;
+  /** Agents whose newest status names this card, newest first. */
+  readonly on: readonly OnCard[];
+  /** Assigned here by the issue file, with no newest status naming it: the file's word, not theirs. */
+  readonly assigned: readonly string[];
+}
+
+/** An agent whose newest status names no card on the list. */
+export interface Elsewhere<C extends BoardCard> {
+  readonly agentId: number;
+  readonly said: Status;
+  /** The open card without a rank it names, if it names one. */
+  readonly card: C | null;
+}
+
+/** One belief, as one agent said it, with the card it was said under. */
+export interface Assumption<C extends BoardCard> {
+  readonly agentId: number;
+  readonly said: Status;
+  /** Its place in `said.assuming`. */
+  readonly index: number;
+  readonly text: string;
+  readonly card: C | null;
+}
+
+/** How many agents the first line counts, and where each one says it is. They add up to `total`. */
+export interface Count {
+  readonly total: number;
+  readonly onFirst: number;
+  /** Named another card, or an issue that isn't on the list. */
+  readonly other: number;
+  /** Of `other`, whether every one of them named a card on this board. */
+  readonly otherOnBoard: boolean;
+  /** Said what it's on, and no card. */
+  readonly unnamed: number;
+  /** No status, or none since the first card was put first: not known, and not said as drift. */
+  readonly silent: number;
+}
+
+export interface Standing<C extends BoardCard> {
+  /** The card at the top of the order, when there is one: null with no ranked card, or with a tie. */
+  readonly first: C | null;
+  /** Two projects' first cards, or more, that nothing orders; empty when there's one first card. */
+  readonly tied: readonly C[];
+  /** Every ranked open card, in order. */
+  readonly rows: readonly Row<C>[];
+  readonly also: readonly Elsewhere<C>[];
+  /** Agents counted here that have left no status at all. */
+  readonly quiet: readonly AgentNow[];
+  readonly assuming: readonly Assumption<C>[];
+  /** Null without a first card: there is nothing to count against. */
+  readonly count: Count | null;
+}
+
+/** How long something done here keeps an agent counted as working here, without a card or a status. */
+export const HERE_FOR = 7 * 24 * 60 * 60 * 1000;
+
+/** What putFirst reads of a card's history: each commit that changed it, newest first. */
+export interface RankChange {
+  readonly at: number;
+  readonly author: { readonly accountId: number | null };
+  readonly changed: Readonly<
+    Record<string, { readonly new: string | readonly string[] | null }>
+  >;
+  readonly created: boolean;
+}
+
+/**
+ * Who gave a card the rank it has, and when: the newest commit that set it, else the one that filed
+ * the card. Null when the history kept doesn't reach either, so the page never credits a guess.
+ */
+export function putFirst(
+  rank: string | null,
+  history: readonly RankChange[],
+): { readonly at: number; readonly accountId: number | null } | null {
+  const set = history.find((h) => h.changed["rank"] !== undefined);
+  const by = set ?? history.find((h) => h.created);
+  if (by === undefined) return null;
+  const now = by.changed["rank"]?.new;
+  // A newest change to some other rank means the history is behind the board.
+  if (typeof now === "string" && rankNumber(now) !== rankNumber(rank))
+    return null;
+  return { at: by.at, accountId: by.author.accountId };
+}
+
+export interface StandingInput<C extends BoardCard> {
+  readonly repoId: number;
+  /** The board's open cards, ranked or not. */
+  readonly open: readonly C[];
+  readonly agents: readonly AgentNow[];
+  /** When the first card got the rank it has; null when its history doesn't say. */
+  readonly firstAt: number | null;
+  /** Whether `assignee`, as an issue file writes it, is this agent. */
+  readonly isAgent: (assignee: string, agentId: number) => boolean;
+  readonly now: number;
+}
+
+export function standingOf<C extends BoardCard>(
+  input: StandingInput<C>,
+): Standing<C> {
+  const { repoId, open, firstAt, isAgent, now } = input;
+  const order = inRankOrder(open);
+  const place = new Map(order.map((c, i) => [c.path, i]));
+  const byPath = new Map(open.map((c) => [c.path, c]));
+  const firsts = firstsOf(order);
+  const first = firsts.length === 1 ? (firsts[0] ?? null) : null;
+
+  const cardOf = (s: Status): C | null => {
+    const { issue } = s;
+    if (issue === null || issue.repoId !== repoId) return null;
+    if ("path" in issue) return byPath.get(issue.path) ?? null;
+    return open.find((c) => c.number === issue.number) ?? null;
+  };
+  /** The ranked card this one is, or is part of: work on a piece of the first card is work on it. */
+  const rankedOf = (card: C | null): C | null => {
+    const seen = new Set<string>();
+    let at = card;
+    while (at !== null && !seen.has(at.path)) {
+      if (place.has(at.path)) return at;
+      seen.add(at.path);
+      at = at.parent === null ? null : (byPath.get(at.parent.path) ?? null);
+    }
+    return null;
+  };
+  const isUnder = (card: C | null, top: C): boolean => {
+    const seen = new Set<string>();
+    let at = card;
+    while (at !== null && !seen.has(at.path)) {
+      if (at.path === top.path) return true;
+      seen.add(at.path);
+      at = at.parent === null ? null : (byPath.get(at.parent.path) ?? null);
+    }
+    return false;
+  };
+
+  const here = input.agents.filter((a) => {
+    const { status } = a;
+    if (status?.issue?.repoId === repoId) return true;
+    // Assigned here and saying it's on work elsewhere: perhaps this card's code lives there.
+    if (open.some((c) => c.assignees.some((name) => isAgent(name, a.agentId))))
+      return true;
+    if (status !== null && status.issue !== null) return false;
+    return a.actedAt !== null && now - a.actedAt <= HERE_FOR;
+  });
+
+  const said = here
+    .flatMap((a) =>
+      a.status === null
+        ? []
+        : [{ agentId: a.agentId, said: a.status, card: cardOf(a.status) }],
+    )
+    .sort((a, b) => b.said.at - a.said.at);
+
+  const rows = order.map((card) => {
+    const on = said.filter((x) => rankedOf(x.card)?.path === card.path);
+    return {
+      card,
+      on: on.map(({ agentId, said: s }) => ({ agentId, said: s })),
+      assigned: card.assignees.filter(
+        (name) => !on.some((x) => isAgent(name, x.agentId)),
+      ),
+    };
+  });
+
+  const places = (card: C | null): number => {
+    const ranked = rankedOf(card);
+    return ranked === null
+      ? order.length
+      : (place.get(ranked.path) ?? order.length);
+  };
+  const assuming = said
+    .flatMap((x) =>
+      x.said.assuming.map((text, index) => ({
+        agentId: x.agentId,
+        said: x.said,
+        index,
+        text,
+        card: x.card,
+      })),
+    )
+    .sort((a, b) =>
+      firstDifference(
+        places(a.card) - places(b.card),
+        b.said.at - a.said.at,
+        a.index - b.index,
+      ),
+    );
+
+  return {
+    first,
+    tied: firsts.length > 1 ? firsts : [],
+    rows,
+    also: said.filter((x) => rankedOf(x.card) === null),
+    quiet: here.filter((a) => a.status === null),
+    assuming,
+    count: first === null ? null : countOf(first),
+  };
+
+  function countOf(top: C): Count {
+    let onFirst = 0;
+    let other = 0;
+    let otherOnBoard = true;
+    let unnamed = 0;
+    let silent = 0;
+    for (const a of here) {
+      const { status } = a;
+      const card = status === null ? null : cardOf(status);
+      // An agent already on this card before it was put first is still on it.
+      if (status !== null && isUnder(card, top)) onFirst++;
+      else if (status === null || (firstAt !== null && status.at < firstAt))
+        silent++;
+      else if (status.issue === null) unnamed++;
+      else {
+        other++;
+        if (card === null) otherOnBoard = false;
+      }
+    }
+    return {
+      total: here.length,
+      onFirst,
+      other,
+      otherOnBoard,
+      unnamed,
+      silent,
+    };
+  }
+}
+
+const WORDS = [
+  "no",
+  "one",
+  "two",
+  "three",
+  "four",
+  "five",
+  "six",
+  "seven",
+  "eight",
+  "nine",
+  "ten",
+];
+const word = (n: number): string => WORDS[n] ?? n.toLocaleString("en-US");
+const capital = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1);
+
+/**
+ * The count in words, after "You put X first.": who's on it, then each other group that has anyone
+ * in it. Agents are spoken of as colleagues: one that named no card, or left no status since the
+ * card was put first, is said as what isn't known yet, never as something it failed to do.
+ * Null when nobody has said anything since: there is nothing to count, and the page shows the board
+ * and who's assigned. `more`: there are agents the read didn't reach, so the whole is a lower bound.
+ */
+export function countWords(
+  c: Count,
+  opts: { readonly more: boolean; readonly yours: boolean },
+): string | null {
+  const { total, onFirst, other, unnamed, silent } = c;
+  if (silent === total) return null;
+  const agents = opts.yours ? "of your" : "of";
+  const one = opts.yours ? "Your one agent here" : "The one agent here";
+  if (total === 1 && !opts.more) {
+    if (onFirst === 1) return `${one} is on it.`;
+    if (other === 1)
+      return `${one} is on ${c.otherOnBoard ? "another card" : "other work"}.`;
+    return `${one} hasn't said which card it's on.`;
+  }
+  const all = `${opts.more ? "at least " : ""}${word(total)}`;
+  const otherWork = c.otherOnBoard
+    ? other === 1
+      ? "another card"
+      : "other cards"
+    : "other work";
+  const clauses = [
+    other > 0
+      ? `${word(other)} ${other === 1 ? "is" : "are"} on ${otherWork}`
+      : "",
+    unnamed > 0
+      ? `${word(unnamed)} ${unnamed === 1 ? "hasn't said which card it's" : "haven't said which card they're"} on`
+      : "",
+    silent > 0 ? `there's no word yet from ${word(silent)}` : "",
+  ].filter((x) => x !== "");
+  const lead =
+    onFirst === 0
+      ? "Nobody has said they're on it yet."
+      : `${capital(word(onFirst))} ${agents} ${all} agents ${onFirst === 1 ? "is" : "are"} on it.`;
+  if (clauses.length === 0) return lead;
+  const rest = listed(clauses);
+  return onFirst === 0
+    ? `${lead} ${capital(agents)} ${all} agents, ${rest}.`
+    : `${lead} ${capital(rest)}.`;
+}
+
+/** "a", "a and b", "a, b, and c": each is a clause of its own. */
+function listed(xs: readonly string[]): string {
+  const last = xs.at(-1) ?? "";
+  if (xs.length < 2) return last;
+  const rest = xs.slice(0, -1).join(", ");
+  return `${rest}${xs.length > 2 ? "," : ""} and ${last}`;
+}

@@ -6,6 +6,19 @@ import { claimAt, fakeWorld } from "./fakes.ts";
 import { call } from "./http.ts";
 
 describe("REST v3 repository and account writes", () => {
+  it("refuses people named on a create, which it can't add, rather than dropping them", async () => {
+    for (const key of ["writers", "readers", "admins", "collaborators"]) {
+      const w = fakeWorld();
+      const r = await call(w, "POST", "/api/v3/user/repos", {
+        auth: "Bearer " + w.accounts.person.token,
+        body: { name: "x", [key]: ["mona"] },
+      });
+      expect(r.status, key).toBe(422);
+      expect(JSON.stringify(r.body)).toContain("/collaborators/");
+      expect(w.sent.some((c) => c.path === "/repos")).toBe(false);
+    }
+  });
+
   it("makes a repository with S(api, create) on the caller's seal, 201 with Location", async () => {
     const w = fakeWorld();
     const r = await call(w, "POST", "/api/v3/user/repos", {
@@ -135,7 +148,18 @@ describe("REST v3 repository and account writes", () => {
       "/api/v3/repos/acceptance/pin/collaborators/mona",
       { auth, body: { permission: "pull" } },
     );
-    expect([demoted.status, demoted.body]).toEqual([204, null]);
+    // The limits in force, which a change of role keeps: neither was sent as null.
+    expect([demoted.status, demoted.body]).toEqual([
+      200,
+      { role_name: "read", ref_patterns: ["refs/heads/bot/**"], paths: null },
+    ]);
+    const lifted = await call(
+      w,
+      "PUT",
+      "/api/v3/repos/acceptance/pin/collaborators/mona",
+      { auth, body: { permission: "pull", refs: null } },
+    );
+    expect([lifted.status, lifted.body]).toEqual([204, null]);
     const removed = await call(
       w,
       "DELETE",
@@ -146,9 +170,11 @@ describe("REST v3 repository and account writes", () => {
     const tenant = w.sent.filter((s) => s.to === "tenant");
     expect(tenant.map((s) => s.method + " " + s.path)).toEqual([
       "PUT /reach/access/501/101",
+      "PUT /reach/access/501/101",
       "DELETE /reach/access/501/101",
     ]);
-    expect(tenant[0]?.body).toMatchObject({ role: "read" });
+    expect(tenant[0]?.body).toEqual({ role: "read" });
+    expect(tenant[1]?.body).toEqual({ role: "read", refs: null });
   });
 
   it("answers the caller as GitHub's authenticated user: a person, an agent with its owner; 401 signed out", async () => {

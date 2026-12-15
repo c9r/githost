@@ -1,0 +1,221 @@
+// The status aspect's ops. An agent speaks for itself, at its home; githost adds who, when and, when
+// the credential is a session's own, which session.
+//
+// Who reads: an agent's words may be about a private repository, and unlike an event a status isn't
+// tied to one, so nothing later can check it against what the reader reads. So it's for those who
+// answer for the agent: itself, its chain, and the Tenant's owners (as its activity is). Two
+// narrowings activity doesn't need, since a front re-checks each event: a person in the chain of an
+// organization's agent must still be a member, and a person's token narrowed to some repositories
+// reads none.
+//
+// Nothing here makes a call or awaits.
+import { HttpError } from "@githost/lib/http-error";
+import * as DirectorySql from "../directory/directory-sql.ts";
+import * as ReachSql from "../reach/reach-sql.ts";
+import * as RetentionOps from "../retention/retention-ops.ts";
+import * as TenantAuth from "../tenant-auth.ts";
+import type * as Tenant from "../tenant.ts";
+import { isInt, isObject, isStr, isStrs, type Json } from "../tenant-parse.ts";
+import * as ViewsOps from "../views/views-ops.ts";
+import * as ViewsSql from "../views/views-sql.ts";
+import * as Status from "./status.ts";
+import * as StatusSql from "./status-sql.ts";
+
+const invalid = (message: string): HttpError =>
+  new HttpError({ status: 422, type: "invalid", message });
+
+const notFound = (): HttpError =>
+  new HttpError({
+    status: 404,
+    type: "not-found",
+    message: "No such agent here",
+  });
+
+/** One line of what was written: runs of white space are one space. */
+const line = (text: string): string => text.replace(/\s+/g, " ").trim();
+
+function parseIssueBody(value: unknown): Status.Issue | null {
+  if (value === null) return null;
+  if (isObject(value) && isStr(value.repo) && isInt(value.repoId)) {
+    const { repoId, repo, number, path } = value;
+    const written =
+      isInt(number) && path === undefined
+        ? repo + "#" + String(number)
+        : isStr(path) && number === undefined
+          ? repo + ":" + path
+          : "";
+    const issue = Status.parseIssue(written);
+    if (issue !== undefined) return { ...issue, repoId };
+  }
+  throw invalid(
+    'issue: {"repoId", "repo": "owner/name", "number"} or {"repoId", "repo", "path"}',
+  );
+}
+
+/** `POST /statuses`'s body: 422 saying what's too long, so the agent can say it shorter. */
+function parseBody(body: Json): Status.Def {
+  if (!isStr(body.text) || line(body.text) === "")
+    throw invalid("text: a sentence saying what you're on");
+  const text = line(body.text);
+  if (text.length > Status.MAX_TEXT)
+    throw invalid(
+      "text: at most " +
+        String(Status.MAX_TEXT) +
+        " characters; this is " +
+        String(text.length),
+    );
+  if (!isStrs(body.assuming)) throw invalid("assuming: a list of sentences");
+  const assuming = body.assuming.map(line).filter((a) => a !== "");
+  if (assuming.length > Status.MAX_ASSUMING)
+    throw invalid(
+      "assuming: at most " +
+        String(Status.MAX_ASSUMING) +
+        ", the ones that would change the work most",
+    );
+  const long = assuming.find((a) => a.length > Status.MAX_BELIEF);
+  if (long !== undefined)
+    throw invalid(
+      "assuming: at most " +
+        String(Status.MAX_BELIEF) +
+        " characters each, one belief each; one is " +
+        String(long.length),
+    );
+  return { text, issue: parseIssueBody(body.issue), assuming };
+}
+
+/** `POST /statuses`: the agent acting says what it's on, at its own home. */
+function say(
+  access: Tenant.ContextAccess,
+  def: Status.Def,
+  now: number,
+): Status.Val {
+  const p = TenantAuth.principalOf(access);
+  if (p.kind !== "agent")
+    throw new HttpError({
+      status: 403,
+      type: "not-an-agent",
+      message: "Only an agent says what it's on",
+    });
+  // An expired grant is 401 here, as everywhere the agent acts.
+  TenantAuth.reposWithin(access, p);
+  const { sql, entity } = access.context;
+  if (p.owner !== entity.tenantId) throw notFound();
+  return StatusSql.insert(sql, {
+    ...def,
+    at: now,
+    agentId: p.id,
+    creatorId: DirectorySql.selectChain(sql, p.id)?.[0] ?? null,
+    session: p.session,
+  });
+}
+
+/**
+ * Whether the caller is the Tenant's owner; 403 for a token narrowed to some repositories, a
+ * person's or an agent's. The token is what's judged, not an agent's grant: one whose grant is
+ * narrow still reads its own statuses and its agents'.
+ */
+function readsAll(access: Tenant.ContextAccess): boolean {
+  const p = TenantAuth.principalOf(access);
+  // An expired grant is 401 here, as everywhere the agent acts.
+  TenantAuth.reposWithin(access, p);
+  if (p.token !== null && p.token.repos !== "all")
+    throw new HttpError({
+      status: 403,
+      type: "forbidden",
+      message:
+        "A status can be about any repository: this takes a token for every repository",
+    });
+  return TenantAuth.isOwner(access, p);
+}
+
+/** A person who isn't in the organization any more reads nothing of its agents', whoever made them. */
+function requireStillIn(access: Tenant.ContextAccess): void {
+  const { sql, entity } = access.context;
+  const p = TenantAuth.principalOf(access);
+  if (
+    p.kind !== "agent" &&
+    entity.kind === "Organization" &&
+    ReachSql.selectMember(sql, p.id) === undefined
+  )
+    throw notFound();
+}
+
+/** The agent itself, its chain, or the Tenant's owners: 404 for anyone else. */
+function requireAgent(access: Tenant.ContextAccess, agentId: number): void {
+  if (!readsAll(access)) requireStillIn(access);
+  ViewsOps.requireAgentReader(access, agentId);
+}
+
+/**
+ * The agents `creatorId` made: for the creator, whoever reads the creator when it's an agent here
+ * (its chain is in theirs), or the Tenant's owners. 404 for anyone else.
+ */
+function requireCreator(access: Tenant.ContextAccess, creatorId: number): void {
+  if (readsAll(access)) return;
+  requireStillIn(access);
+  const p = TenantAuth.principalOf(access);
+  // A person in their own right (the check above says they're still in), not an agent: an agent
+  // must be one homed here, which requireAgentReader says.
+  if (p.kind !== "agent" && p.id === creatorId) return;
+  ViewsOps.requireAgentReader(access, creatorId);
+}
+
+/** Every agent's here: the Tenant's owners. */
+function requireAll(access: Tenant.ContextAccess): void {
+  if (!readsAll(access)) throw notFound();
+}
+
+/** `GET /statuses/:id`: one, for whoever reads its agent's; 404 alike for none and anyone else. */
+function get(access: Tenant.ContextAccess, id: number): Status.Val {
+  const status = StatusSql.select(access.context.sql, id);
+  if (status === undefined) throw notFound();
+  requireAgent(access, status.agentId);
+  return status;
+}
+
+/** `GET /statuses`: newest first. */
+function list(access: Tenant.ContextAccess, q: Status.ListQuery): Status.List {
+  if (q.of.kind === "agent") requireAgent(access, q.of.accountId);
+  else if (q.of.kind === "creator") requireCreator(access, q.of.accountId);
+  else requireAll(access);
+  const rows = StatusSql.list(access.context.sql, q.of, q.before, q.limit + 1);
+  const statuses = rows.slice(0, q.limit);
+  return {
+    statuses,
+    next: rows.length > q.limit ? (statuses.at(-1)?.id ?? null) : null,
+  };
+}
+
+/** `GET /statuses/latest`: a page of agents, each with the newest thing it said, or null. */
+function latest(
+  access: Tenant.ContextAccess,
+  q: Status.LatestQuery,
+  now: number,
+): Status.LatestPage {
+  if (q.creatorId === null) requireAll(access);
+  else requireCreator(access, q.creatorId);
+  const { sql, entity } = access.context;
+  const ids = DirectorySql.selectAgentIds(
+    sql,
+    entity.tenantId,
+    q.creatorId,
+    q.after ?? 0,
+    q.limit + 1,
+  );
+  const page = ids.slice(0, q.limit);
+  const said = StatusSql.selectLatest(sql, page);
+  const acted =
+    q.repoId === null
+      ? new Map<number, number>()
+      : ViewsSql.selectActedIn(sql, page, q.repoId, now - RetentionOps.KEEP_MS);
+  return {
+    agents: page.map((agentId) => ({
+      agentId,
+      status: said.get(agentId) ?? null,
+      actedAt: acted.get(agentId) ?? null,
+    })),
+    next: ids.length > q.limit ? (page.at(-1) ?? null) : null,
+  };
+}
+
+export { get, latest, list, parseBody, say };

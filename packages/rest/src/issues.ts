@@ -758,6 +758,12 @@ function eventShape(s: Shaping, number: number, e: Issues.EventVal) {
     ...(d.event === "renamed" ? { rename: { from: d.from, to: d.to } } : {}),
     ...(d.event === "locked" ? { lock_reason: d.lockReason } : {}),
     ...(d.event === "closed" ? { state_reason: d.stateReason } : {}),
+    // Ours: why it left the merge queue (GitHub's reason, in GraphQL only), and why a push hook
+    // refused its auto-merge.
+    ...(d.event === "removed_from_merge_queue"
+      ? { reason: d.code, detail: d.detail }
+      : {}),
+    ...(d.event === "auto_merge_refused" ? { reason: d.reason } : {}),
   };
 }
 

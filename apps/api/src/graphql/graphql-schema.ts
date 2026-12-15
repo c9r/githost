@@ -372,7 +372,7 @@ type Commit implements Node {
   statusCheckRollup: StatusCheckRollup
 }
 type PullRequestCommit implements Node { id: ID!, commit: Commit!, url: URI! }
-type PullRequestCommitConnection { nodes: [PullRequestCommit], totalCount: Int!, pageInfo: PageInfo! }
+type PullRequestCommitConnection { nodes: [PullRequestCommit], totalCount: Int, pageInfo: PageInfo! }
 
 type PullRequest implements Node {
   id: ID!
@@ -416,9 +416,9 @@ type PullRequest implements Node {
   isMergeQueueEnabled: Boolean!
   mergeQueue: MergeQueue
   mergeQueueEntry: MergeQueueEntry
-  additions: Int!
-  deletions: Int!
-  changedFiles: Int!
+  additions: Int
+  deletions: Int
+  changedFiles: Int
   autoMergeRequest: AutoMergeRequest
   reviewDecision: PullRequestReviewDecision
   commits(first: Int, after: String, last: Int, before: String): PullRequestCommitConnection!

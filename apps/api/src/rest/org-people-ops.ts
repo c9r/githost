@@ -22,7 +22,12 @@
 // team's slug to its id (Tenant teamsWhich, 1, where a slug is named); the Tenant's read or write
 // (1); the page's names (directory, 1, for a list of people). ROUTE_CALLS has each route's.
 import { checkSiteAdmin } from "@githost/auth/service-client";
-import { accountsByLoginsQuery, primary, reads } from "@githost/directory/read";
+import {
+  accountsByLoginsQuery,
+  agentsByLoginsQuery,
+  primary,
+  reads,
+} from "@githost/directory/read";
 import { HttpError } from "@githost/lib/http-error";
 import type { Principal } from "@githost/lib/claims";
 import { namesOf } from "@githost/rest/names";
@@ -122,10 +127,18 @@ async function orgAnd(
   if (org === "" || org.length > MAX_NAME)
     return fail(404, "no such organization");
   const asked = logins.filter((l) => l !== "" && l.length <= MAX_NAME);
-  const [rows] = await primary(reads(call.env.directory), [
-    accountsByLoginsQuery([org, ...asked]),
+  const [rows, agents] = await primary(reads(call.env.directory), [
+    accountsByLoginsQuery([org, ...asked.filter((l) => !l.includes("/"))]),
+    agentsByLoginsQuery(asked),
   ] as const);
   const named = new Map<string, Named>();
+  for (const g of agents)
+    named.set(g.asked, {
+      id: g.id,
+      login: g.owner + "/" + g.name,
+      type: "Bot",
+      retired: false,
+    });
   for (const r of rows)
     named.set(r.asked, {
       id: r.id,
@@ -466,7 +479,7 @@ async function putRestoredMember(
     [login],
   );
   const person = o.named.get(login.toLowerCase());
-  if (person === undefined || person.type !== "User" || person.retired)
+  if (person === undefined || person.type === "Organization" || person.retired)
     return fail(404, "no such user or agent");
   await TenantClient.restoreMember(
     await adminTenant(call, req, caller.principal.id),

@@ -1,0 +1,202 @@
+// A repository's standing, for someone who comes back to it: its board's open cards in the order
+// people put them, what each agent says it's on and is assuming (./agents.ts), and what's ready for
+// the viewer. ./standing.ts puts them together; this reads and names them.
+//
+// Bounds, in subrequests, after the repository's own two (lib/repo/page.ts): the board, the record
+// summary, the open pull requests and the agents' statuses together (4); the first card's
+// history (1), for who put it first; which other repositories a status names the viewer may read
+// (1, only when one does); and everyone named (1). At most 7, whatever the repository holds.
+
+import { HttpError } from "@githost/lib/http-error";
+import type * as Record_ from "@githost/repo/record";
+import * as RecordClient from "@githost/repo/record-client";
+import * as ReadsClient from "@githost/repo/reads";
+import type { User } from "../collab";
+import { firstsOf, inRankOrder, type Account } from "../board-order";
+import type { Decision } from "../record";
+import { decisionOf } from "../repo/decision";
+import { onRepo, peopleAndNames } from "../repo/collab";
+import { recordPeople } from "../repo/record-summary";
+import type { FoundRepo } from "../repo/page";
+import { readReviews, reviewIds, type Listed } from "../reviews/read";
+import type { Services } from "../services/request";
+import { agentsNow } from "./agents";
+import { countWords, putFirst, standingOf, type Standing } from "./standing";
+
+/** The open pull requests read to find those ready for the viewer. */
+const PULLS_READ = 30;
+
+/** A pull request ready for the viewer's review. */
+export interface ReadyPull {
+  readonly number: number;
+  readonly title: string;
+  readonly author: User;
+  readonly updatedAt: number;
+  /** What its author's newest status says it's assuming: merging this may settle it. */
+  readonly assuming: readonly string[];
+}
+
+export interface StandingPage extends Standing<Record_.Card> {
+  /** Who gave the first card its place and when; null where its history doesn't say. */
+  readonly putBy: { readonly at: number; readonly who: User | null } | null;
+  /** Whether that was the viewer. */
+  readonly putByViewer: boolean;
+  /** The count in words; null when there's nothing to count. */
+  readonly words: string | null;
+  /** Open cards nobody has given a place. */
+  readonly unranked: number;
+  /** The board, just after a push, is still being read. */
+  readonly pending: boolean;
+  readonly decisions: readonly Decision[];
+  readonly pulls: readonly ReadyPull[];
+  readonly who: (id: number) => User;
+  readonly named: (name: string) => Account | undefined;
+  /** Whether the viewer may read the repository a status names. */
+}
+
+const none =
+  <T>(empty: T) =>
+  (e: unknown): T => {
+    if (e instanceof HttpError && e.status === 404) return empty;
+    throw e;
+  };
+
+/** Whether a card's own schema, or the page's, says it's closed. */
+function openCards(board: Record_.Board | null): Record_.Card[] {
+  const schema = board?.schema ?? null;
+  if (board === null || schema === null) return [];
+  return board.columns
+    .flatMap((c) => c.cards)
+    .filter((c) =>
+      c.schema === null
+        ? c.column === null || c.column !== schema.closed
+        : c.state === null || c.state !== c.schema.states.at(-1),
+    );
+}
+
+/** Ready for this viewer's review: theirs to review, nothing in the way, and no verdict on it yet. */
+function isReady(e: Listed, viewer: number | null): boolean {
+  const { pull } = e;
+  return (
+    pull !== null &&
+    viewer !== null &&
+    e.authorId !== viewer &&
+    (e.role === "write" || e.role === "maintain" || e.role === "admin") &&
+    !pull.draft &&
+    pull.mergeable !== "conflicting" &&
+    pull.failingRequired.length === 0 &&
+    pull.waitingOn.kind !== "author" &&
+    (pull.myVerdict === null || !pull.myVerdict.current)
+  );
+}
+
+export async function readStanding(
+  s: Services,
+  found: FoundRepo,
+  owner: string,
+): Promise<StandingPage> {
+  const { repoId } = found;
+  const [board, summary, reviews, said] = await Promise.all([
+    onRepo(s, "repo board", (a) =>
+      RecordClient.readBoard(a, repoId, { project: "" }),
+    ).catch(none<Record_.Board | null>(null)),
+    onRepo(s, "repo record", (a) =>
+      RecordClient.readRecord(a, repoId, ""),
+    ).catch(none<Record_.Summary | null>(null)),
+    readReviews(s, {
+      filter: "all",
+      state: "open",
+      kind: "pull",
+      repoId,
+      q: null,
+      cursor: null,
+      limit: PULLS_READ,
+      sort: "waiting",
+    }),
+    agentsNow(s, repoId),
+  ]);
+  const open = openCards(board);
+  const firsts = firstsOf(inRankOrder(open));
+  const top = firsts.length === 1 ? firsts[0] : undefined;
+  const beyond = [
+    ...new Set(
+      said.agents.flatMap((a) => {
+        const id = a.status?.issue?.repoId;
+        return id === undefined || id === repoId ? [] : [id];
+      }),
+    ),
+  ];
+  const [history, readable] = await Promise.all([
+    top === undefined
+      ? null
+      : onRepo(s, "repo record file", (a) =>
+          RecordClient.readRecordFile(a, repoId, top.path),
+        ).then((c) => c.history, none(null)),
+    beyond.length === 0
+      ? null
+      : s.withSeal(async (on) => {
+          s.budget.spend("repo reads readable");
+          const { reads } = await s.rest(on);
+          return ReadsClient.readable(reads, { names: [], ids: beyond });
+        }),
+  ]);
+  const put =
+    top === undefined || history === null ? null : putFirst(top.rank, history);
+  const pulls = reviews.reviews.filter((e) => isReady(e, s.viewerId));
+  const asked = summary?.decisions?.forYou ?? [];
+  const { who, named } = await peopleAndNames(
+    s,
+    [
+      ...said.agents.map((a) => a.agentId),
+      ...(put?.accountId == null ? [] : [put.accountId]),
+      ...reviewIds(pulls),
+      // Who has worked here: a file names an agent bare ("scout"), and whose it is comes from them.
+      ...(summary === null ? [] : recordPeople(summary)),
+    ],
+    open.flatMap((c) => [...c.assignees]),
+    owner,
+  );
+  const standing = standingOf({
+    repoId,
+    open,
+    agents: said.agents,
+    firstAt: put?.at ?? null,
+    isAgent: (name, id) =>
+      named(name)?.login.toLowerCase() === who(id).login.toLowerCase(),
+    now: Date.now(),
+  });
+  const reads = new Set(readable?.found.map((f) => f.repo.repoId) ?? []);
+  return {
+    ...standing,
+    putBy:
+      put === null
+        ? null
+        : {
+            at: put.at,
+            who: put.accountId === null ? null : who(put.accountId),
+          },
+    putByViewer:
+      put !== null && put.accountId !== null && put.accountId === s.viewerId,
+    words:
+      standing.count === null
+        ? null
+        : countWords(standing.count, {
+            more: said.more,
+            yours: said.agents.every((a) => a.ownerId === s.viewerId),
+          }),
+    unranked: open.length - standing.rows.length,
+    pending: board?.pending ?? false,
+    decisions: asked.map((d) => decisionOf(d, d.decision, who)),
+    pulls: pulls.map((e) => ({
+      number: e.number,
+      title: e.title,
+      author: who(e.authorId),
+      updatedAt: e.updatedAt,
+      assuming:
+        said.agents.find((a) => a.agentId === e.authorId)?.status?.assuming ??
+        [],
+    })),
+    who,
+    named,
+  };
+}
