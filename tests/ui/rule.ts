@@ -1333,24 +1333,24 @@ export function seatRule({ tolerance = 3 } = {}): Inset[] {
   return out;
 }
 
-// The trailing edge (the owner's catch, 2026-12-14): where a head row (a column's, a sheet's, a
-// section's) sits over its content, the head's last control or count ends on the content's right
-// edge, as insetRule holds its first words to the left one. A control hidden in the row holds no
-// room: a reserved, undrawn slot leaves the visible one short of the edge, which is what this sees.
+// The trailing edge (the owner's catch, 2026-12-14): a head row over its content (a column's, a
+// sheet's, a section's) ends where it starts. Its last control or count stands as far in from the
+// content's right edge as its first words (or lead mark) stand from the left: on a sheet's inset
+// both sides for a head above a sheet or inside one, on --head-inset both sides for a board
+// column. A control hidden in the row holds no room: a reserved, undrawn slot leaves the visible
+// one further in on the right than the title is on the left, which is what this sees.
 //
-// A head row: a flex or grid row that holds a heading, whose last visible control or count is
-// pushed past the row's middle (one beside the title, "Doing 3", isn't trailing anything). Its
-// content: the next thing that shows, in the same column (both edges within 2px). The content's
-// right edge is its objects': a box with an edge on both sides, a lift, or a filled rounded box (a
-// card, a sheet, a field, a button) ends where its border box does; a band (a list row ruled off,
-// a bare wrapper) is looked through to what's in it; words count only where they reach the end of
-// their block (right-aligned meta), never ragged prose. With no object or reaching words, no edge.
+// A head row: a flex or grid row holding a heading, whose last visible control or count is pushed
+// away from what's before it (more than 24px; one beside the title, "Doing 3", trails nothing). A row: one heading, at most
+// 80px tall, no box of its own. Its content: the next thing that shows, in the same column (both
+// edges within 2px of the row's).
 export function trailRule({ tolerance = 1.5 } = {}): Inset[] {
   if (document.querySelector("main > .page") === null) return [];
   const out: Inset[] = [];
   const CONTROLS =
     "button, a.btn, .btn, input:not([type='hidden']), select, textarea, [role='button']";
   const COUNTS = ".count, .counter, .Counter";
+  const LEADS = "svg, img, .avatar, .mark, .dot, input, select, button, .btn";
   const shows = (e: Element): boolean => {
     const q = e.getBoundingClientRect();
     return q.width > 1 && q.height > 1 && e.checkVisibility({ visibilityProperty: true });
@@ -1363,44 +1363,24 @@ export function trailRule({ tolerance = 1.5 } = {}): Inset[] {
     }
     return parts.join(" > ");
   };
-  const clear = (c: string): boolean => c === "rgba(0, 0, 0, 0)" || c === "transparent";
-  const object = (e: Element): boolean => {
-    if (e.matches(CONTROLS)) return true;
-    const s = getComputedStyle(e);
-    if (parseFloat(s.borderLeftWidth) > 0 && parseFloat(s.borderRightWidth) > 0) return true;
-    if (s.boxShadow !== "none") return true;
-    const parent = e.parentElement;
-    return (
-      !clear(s.backgroundColor) &&
-      parseFloat(s.borderTopRightRadius) > 0 &&
-      (parent === null || getComputedStyle(parent).backgroundColor !== s.backgroundColor)
-    );
-  };
-  // The right edge of what's in `e`: its objects', and words that reach their block's end.
-  const edge = (e: Element, depth: number): number | undefined => {
-    if (!shows(e)) return undefined;
-    if (object(e)) return e.getBoundingClientRect().right;
-    if (depth > 8) return undefined;
-    let best: number | undefined;
-    const s = getComputedStyle(e);
-    const contentRight = e.getBoundingClientRect().right - parseFloat(s.paddingRight) - parseFloat(s.borderRightWidth);
-    for (const n of e.childNodes) {
-      let r: number | undefined;
-      if (n instanceof Element) {
-        if (n.closest(".sr-only") !== null) continue;
-        r = edge(n, depth + 1);
-      } else if (n.nodeType === Node.TEXT_NODE && (n.nodeValue ?? "").trim() !== "") {
-        const range = document.createRange();
-        range.selectNodeContents(n);
-        const rects = [...range.getClientRects()].filter((x) => x.width > 0);
-        const right = Math.max(...rects.map((x) => x.right));
-        if (rects.length > 0 && right >= contentRight - 1) r = right;
-      }
-      if (r !== undefined && (best === undefined || r > best)) best = r;
+  // Where the row's content starts: its leftmost words or lead box that show.
+  const start = (h: Element): number | undefined => {
+    let left: number | undefined;
+    const w = document.createTreeWalker(h, NodeFilter.SHOW_TEXT);
+    for (let t = w.nextNode(); t !== null; t = w.nextNode()) {
+      if ((t.nodeValue ?? "").trim() === "" || t.parentElement === null || t.parentElement.closest(".sr-only") !== null) continue;
+      if (!shows(t.parentElement)) continue;
+      const r = document.createRange();
+      r.selectNodeContents(t);
+      for (const q of r.getClientRects()) if (q.width > 0 && (left === undefined || q.left < left)) left = q.left;
     }
-    return best;
+    for (const b of h.querySelectorAll(LEADS)) {
+      if (!shows(b)) continue;
+      const q = b.getBoundingClientRect();
+      if (left === undefined || q.left < left) left = q.left;
+    }
+    return left;
   };
-  // The next thing that shows after the head, through box-less wrappers.
   const next = (h: Element): Element | undefined => {
     let n = h.nextElementSibling;
     while (n !== null) {
@@ -1417,13 +1397,20 @@ export function trailRule({ tolerance = 1.5 } = {}): Inset[] {
     return (
       (s.display.endsWith("flex") || s.display.endsWith("grid")) &&
       !s.flexDirection.startsWith("column") &&
-      (e.matches("h1, h2, h3, h4, h5, h6") || e.querySelector(":scope > :is(h1, h2, h3, h4, h5, h6), :scope > * > :is(h1, h2, h3, h4, h5, h6)") !== null) &&
-      e.closest("dialog, [popover], .menu-panel, .file *, .job-log") === null &&
-      shows(e)
+      (e.matches("h1, h2, h3, h4, h5, h6") ||
+        e.querySelector(":scope > :is(h1, h2, h3, h4, h5, h6), :scope > * > :is(h1, h2, h3, h4, h5, h6)") !== null) &&
+      e.closest("dialog, [popover], .menu-panel, .job-log") === null &&
+      shows(e) &&
+      // A row, not a block that holds rows: one heading, a line or two tall, and no box of its
+      // own (a sheet with an edge on both sides or a lift is content, not a head over it).
+      (e.matches("h1, h2, h3, h4, h5, h6") ? 1 : e.querySelectorAll("h1, h2, h3, h4, h5, h6").length) === 1 &&
+      e.getBoundingClientRect().height <= 80 &&
+      !(parseFloat(s.borderLeftWidth) > 0 && parseFloat(s.borderRightWidth) > 0) &&
+      s.boxShadow === "none"
     );
   });
   for (const h of heads) {
-    // An inner row of a head that's checked as a whole (a title row inside a page header).
+    // An inner row of a head checked as a whole (a title row inside a page header).
     if (heads.some((o) => o !== h && o.contains(h) && next(o) !== undefined)) continue;
     const box = h.getBoundingClientRect();
     const items = [...h.querySelectorAll(`${CONTROLS}, ${COUNTS}`)].filter(
@@ -1432,18 +1419,36 @@ export function trailRule({ tolerance = 1.5 } = {}): Inset[] {
     if (items.length === 0) continue;
     const last = items.reduce((a, b) => (b.getBoundingClientRect().right > a.getBoundingClientRect().right ? b : a));
     const lr = last.getBoundingClientRect();
-    if (lr.left < box.left + box.width / 2) continue;
+    // Trailing: pushed away from what's before it on its line (more than a gap's room), not set
+    // beside the title as a count is ("Doing 3"), however far right a long title carries it.
+    let before: number | undefined;
+    const w = document.createTreeWalker(h, NodeFilter.SHOW_TEXT);
+    for (let t = w.nextNode(); t !== null; t = w.nextNode()) {
+      if ((t.nodeValue ?? "").trim() === "" || last.contains(t) || t.parentElement === null || !shows(t.parentElement)) continue;
+      const r = document.createRange();
+      r.selectNodeContents(t);
+      for (const q of r.getClientRects())
+        if (q.width > 0 && q.right <= lr.left + 0.5 && q.bottom > lr.top && q.top < lr.bottom && (before === undefined || q.right > before)) before = q.right;
+    }
+    for (const b of h.querySelectorAll(`${LEADS}, ${COUNTS}`)) {
+      if (b === last || last.contains(b) || b.contains(last) || !shows(b)) continue;
+      const q = b.getBoundingClientRect();
+      if (q.right <= lr.left + 0.5 && q.bottom > lr.top && q.top < lr.bottom && (before === undefined || q.right > before)) before = q.right;
+    }
+    if (before === undefined || lr.left - before < 24) continue;
     const c = next(h);
     if (c === undefined) continue;
     const cb = c.getBoundingClientRect();
     if (Math.abs(cb.left - box.left) > 2 || Math.abs(cb.right - box.right) > 2) continue;
-    const right = edge(c, 0);
-    if (right === undefined) continue;
-    const offset = Math.round((lr.right - right) * 100) / 100;
+    const from = start(h);
+    if (from === undefined || from >= lr.left) continue;
+    const lead = from - cb.left;
+    const trail = cb.right - lr.right;
+    const offset = Math.round((lead - trail) * 100) / 100;
     if (Math.abs(offset) > tolerance)
       out.push({
         selector: `${describe(last)} in ${describe(h)} over ${describe(c)}`,
-        text: `"${(last.textContent ?? "").trim().slice(0, 24) || last.getAttribute("aria-label") || last.tagName.toLowerCase()}" ends ${offset < 0 ? "short of" : "past"} the content's edge`,
+        text: `"${(last.textContent ?? "").trim().slice(0, 24) || (last.getAttribute("aria-label") ?? last.tagName.toLowerCase())}" ends ${Math.round(trail * 100) / 100}px in from the right, the head starts ${Math.round(lead * 100) / 100}px in from the left`,
         offset,
       });
   }
