@@ -289,6 +289,7 @@ export type CodeAction =
   | "compare"
   | "archive"
   | "highlight"
+  | "markdown"
   | "readme"
   | "branches"
   | "record"
@@ -577,6 +578,37 @@ export interface CodeActions {
       html: string;
       /** The source is over 512 KiB. */
       truncated: boolean;
+    };
+  };
+  /**
+   * Markdown bodies to sanitized HTML, a page's in one call (crates/engine/src/markdown.rs
+   * render_with; code.rs markdown_docs): issue and pull request bodies, comments, reviews, release
+   * notes. Each doc is rendered as a README is (CommonMark and GitHub's extensions), with the
+   * conversation's references linked: `#n` from `refs.issues`, `@login` from `refs.accounts`, and
+   * commit id prefixes from `shas`, which the engine resolves against the repository's packs.
+   * The front composes it (@githost/rest): Repo linkFacts gives the issue numbers, the directory
+   * batch the accounts, then this one call. The Repo DO adds `refs.full` (the repository's
+   * `owner/name`, which references link under) and the grant; a doc names nothing else.
+   * Bounds: at most 512 docs (the rest are not answered, so `html` is shorter), each cut at
+   * 128 KiB; at most 100 `shas`. An empty doc answers "".
+   */
+  markdown: {
+    params: {
+      docs: string[];
+      /** Commit id prefixes (7 to 40 hex digits) the caller found in the docs. */
+      shas?: string[];
+      refs?: {
+        /** Issue numbers there that exist: true for a pull request. */
+        issues: Record<string, boolean>;
+        /** Logins that exist, lowercased: their account type (`User`, `Bot`, `Organization`). */
+        accounts: Record<string, string>;
+      };
+    };
+    answer: {
+      /** One per doc, in order, up to 512. */
+      html: string[];
+      /** Each prefix asked → its full commit id, or null when it names no commit there. */
+      commits?: Record<string, string | null>;
     };
   };
   /**
