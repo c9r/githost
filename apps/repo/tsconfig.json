@@ -5,10 +5,11 @@
     "module": "es2022",
     "moduleResolution": "bundler",
     "lib": ["es2024"],
-    "types": [],
+    "types": ["@githost/lib/runtime"],
     "allowImportingTsExtensions": true,
     "noEmit": true
   },
-  // The runtime's globals and modules, as the gateway declares them, until @githost/lib carries them.
-  "include": ["src", "../gateway/src/runtime.d.ts", "../gateway/src/runtime-modules.d.ts"]
+  // The runtime's globals are lib's (runtime.d.ts); its built-in modules (cloudflare:workers) are
+  // the gateway's declaration until lib-3 carries them.
+  "include": ["src", "../gateway/src/runtime-modules.d.ts"]
 }

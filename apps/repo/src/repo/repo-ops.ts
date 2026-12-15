@@ -9,8 +9,8 @@
 // - await tenant.reserve (transfer): the same; the transaction re-checks owner and generation.
 import * as EventsSql from "../events/events-sql.ts";
 import { HttpError } from "../lib/http-error.ts";
-import * as Queue from "../lib/queue.ts";
-import * as QueueSql from "../lib/queue-sql.ts";
+import * as Queue from "@githost/lib/queue";
+import * as QueueSql from "@githost/lib/queue-sql";
 import { can } from "./can.ts";
 import type * as Repo from "./repo.ts";
 import * as RepoSql from "./repo-sql.ts";

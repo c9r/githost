@@ -8,7 +8,12 @@
 // A route a principal calls may be acting for an agent, so its bound counts one read of the agent's
 // grant version at its home Tenant (`GET /reach/grants/:accountId`, system-design.md's claims; 401
 // grant-stale on an older seal). A Tenant that is the agent's home reads its own row instead.
-import { principal, runner, service, type Route } from "../route-types.ts";
+import {
+  principal,
+  runner,
+  service,
+  type Route,
+} from "@githost/lib/route-table";
 
 const RUNNER_QUEUE_ROUTES: readonly Route[] = [
   {

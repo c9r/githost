@@ -28,10 +28,10 @@ import {
 } from "../lib/claims.ts";
 import { HttpError } from "../lib/http-error.ts";
 import { toHttpErrorResponse } from "../lib/http-error-response.ts";
-import { applyAspectMigrations, type Migration } from "../lib/migrate.ts";
-import * as QueueOps from "../lib/queue-ops.ts";
-import * as QueueSql from "../lib/queue-sql.ts";
-import { isPathEnd, nextPathSegment, type Routing } from "../lib/routing.ts";
+import { applyAspectMigrations, type Migration } from "@githost/lib/migrate";
+import * as QueueOps from "@githost/lib/queue-ops";
+import * as QueueSql from "@githost/lib/queue-sql";
+import { isPathEnd, nextPathSegment, type Routing } from "@githost/lib/routing";
 import { portsFromEnv } from "./ports.ts";
 import * as RepoActor from "./repo-actor.ts";
 import * as Messages from "./repo-messages.ts";

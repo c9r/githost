@@ -11,8 +11,8 @@
 // Interleaving
 // - await sendMoves: requests run meanwhile and may add moves and queue the next send. After it,
 //   only the rows read before the await are deleted (through their last seq).
-import * as Queue from "../../lib/queue.ts";
-import * as QueueSql from "../../lib/queue-sql.ts";
+import * as Queue from "@githost/lib/queue";
+import * as QueueSql from "@githost/lib/queue-sql";
 import type * as RunnerQueue from "../runner-queue.ts";
 import type * as Ctx from "../runner-queue-context.ts";
 import * as OutboxSql from "./outbox-sql.ts";

@@ -3,7 +3,7 @@
 // Tenant it reads, and each Tenant ranks for the principal it verified. Bounds are
 // org-views-design.md's, with Cache API calls counted.
 
-import { FRONTS, service, type Route } from "../route-types.ts";
+import { FRONTS, service, type Route } from "@githost/lib/route-table";
 
 const READS_ROUTES: readonly Route[] = [
   {
