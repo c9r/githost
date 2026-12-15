@@ -1886,8 +1886,11 @@ void describe("server rendering", () => {
     assert.match(closed, /href="\/acceptance\/atlas\/issues\/4"/);
     assert.match(closed, /Skip a BOM/);
     assert.doesNotMatch(closed, /Quote-aware fields/);
-    // Filtered, the list is the database's issues alone.
+    // Filtered, issue files join by the same filters repo matches: none carries the label, all
+    // are unassigned, and Ada opened them.
     assert.doesNotMatch(await get("?label=bug"), /Quote-aware fields/);
+    assert.match(await get("?assignee=none"), /Quote-aware fields/);
+    assert.match(await get("?author=ada"), /Quote-aware fields/);
     const byAgent = await get("?assignee=ada%2Fbuilder-1");
     assert.match(byAgent, /href="\/acceptance\/atlas\/issues\/5"/);
     // More people than one directory lookup takes: one batch names them all, the unknown by id.

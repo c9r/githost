@@ -2500,11 +2500,22 @@ export class RepoDomain {
           edited: false,
         };
       });
-      const closed = all.filter((f) => f.state === "done");
-      const open = all.filter((f) => f.state !== "done");
+      // The filters as repo matches them: no card carries a label or an assignee, and Ada (101)
+      // opened them all.
+      const label = url.searchParams.get("label");
+      const assignee = url.searchParams.get("assignee");
+      const author = url.searchParams.get("author");
+      const kept = all.filter(
+        (f) =>
+          label === null &&
+          (assignee === null || assignee === "none") &&
+          (author === null || author === String(f.added.author.accountId)),
+      );
+      const closed = kept.filter((f) => f.state === "done");
+      const open = kept.filter((f) => f.state !== "done");
       return json({
         items: [
-          ...(is === "closed" ? closed : is === "open" ? open : all),
+          ...(is === "closed" ? closed : is === "open" ? open : kept),
         ].sort((a, b) => a.path.localeCompare(b.path)),
         next: null,
         counts: { open: open.length, closed: closed.length },
