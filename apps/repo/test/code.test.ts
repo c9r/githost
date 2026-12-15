@@ -832,6 +832,195 @@ describe("RepoService /code", () => {
     expect(await kept()).toBe(2);
   });
 
+  it("reads a pull's own files, commits and text from its sides, under GitHub's caps", async () => {
+    const OLD = "4".repeat(40);
+    const calls = await repository(
+      3111,
+      "pulls",
+      "public",
+      REFS,
+      (action, params) => {
+        const per = typeof params.perPage === "number" ? params.perPage : 0;
+        if (action === "diff")
+          return {
+            ok: true,
+            value: {
+              mergeBase: OLD,
+              files: Array.from({ length: per }, (_, i) => ({
+                path: "f" + String(i),
+              })),
+              totalFiles: 3005,
+            },
+          };
+        return {
+          ok: true,
+          value: {
+            base: OLD,
+            head: DEV,
+            mergeBase: OLD,
+            status: "ahead",
+            aheadBy: 260,
+            behindBy: 0,
+            countsCapped: false,
+            totalCommits: 260,
+            page: params.page,
+            perPage: per,
+            commits: Array.from({ length: per }, () => engineCommit(DEV)),
+            files: null,
+            filesTruncated: false,
+            totalFiles: null,
+          },
+        };
+      },
+    );
+    // #1 open, its base recorded at OLD (main has moved on to MAIN); #2 closed at OLD.
+    await runInDurableObject(
+      stub(3111),
+      (_: RepoDomain, state: DurableObjectState) => {
+        const sql = state.storage.sql;
+        for (const [n, open] of [
+          [1, true],
+          [2, false],
+        ] as const) {
+          sql.exec(
+            "INSERT INTO issue_numbers (number, kind, at) VALUES (?, 'pull', 1)",
+            n,
+          );
+          sql.exec(
+            "INSERT INTO issues (number, is_pull, title, author_id, author_relation, state, created_at, updated_at) VALUES (?, 1, 't', 11, 'owner', ?, 1, 1)",
+            n,
+            open ? "open" : "closed",
+          );
+          sql.exec(
+            "INSERT INTO pulls (number, head_ref, head_oid, head_repo_id, base_ref, base_oid, act) VALUES (?, 'dev', ?, 3111, 'main', ?, 0)",
+            n,
+            DEV,
+            OLD,
+          );
+        }
+      },
+    );
+    const repo = { owner: "acme", name: "pulls" };
+    const a = access(owner, serviceEngine([]));
+    const files = (pull: number, params: CodeActions["diff"]["params"]) =>
+      codeClient.read(a, { repo, action: "diff", pull, params });
+    const first = await files(1, {});
+    expect(first).toMatchObject({
+      ok: true,
+      value: { totalFiles: 3005, truncated: true },
+    });
+    // Page 100 of 30 ends at 3000; page 101 is past it: the sums alone, no files.
+    const last = await files(1, { page: 100 });
+    const past = await files(1, { page: 101 });
+    await files(2, {});
+    const commits = await codeClient.read(a, {
+      repo,
+      action: "compare",
+      pull: 1,
+      params: { page: 9 },
+    });
+    const missing = await files(9, {});
+    expect(
+      [last, past].map((r) => ("ok" in r && r.ok ? r.value.files.length : -1)),
+    ).toEqual([30, 0]);
+    // Page 9 of 30 holds commits 241 to 270: only the first ten are within 250.
+    expect(commits).toMatchObject({
+      ok: true,
+      value: { totalCommits: 260, truncated: true, headRef: "refs/heads/dev" },
+    });
+    expect(
+      "ok" in commits && commits.ok ? commits.value.commits.length : -1,
+    ).toBe(10);
+    expect(missing).toMatchObject({ ok: false, status: 404 });
+    const sides = { head: DEV, stats: false, hl: false };
+    expect(calls.map((c) => [c.action, c.params])).toEqual([
+      // Open: the base branch's tip now, not the one recorded.
+      ["diff", { ...sides, base: MAIN, page: 1, perPage: 30 }],
+      ["diff", { ...sides, base: MAIN, page: 100, perPage: 30 }],
+      ["diff", { ...sides, base: MAIN, page: 1, perPage: 0 }],
+      // Closed: the base it was compared against when it closed.
+      ["diff", { ...sides, base: OLD, page: 1, perPage: 30 }],
+      [
+        "compare",
+        {
+          base: MAIN,
+          head: DEV,
+          page: 9,
+          perPage: 30,
+          files: false,
+          hl: false,
+        },
+      ],
+    ]);
+    // The text: planned here with the caps fixed, streamed by RepoService; past them, the engine's
+    // counts passed on whole.
+    const streamed: CodeRequest[] = [];
+    const text = access(owner, {
+      ...serviceEngine([]),
+      domain: {
+        ...serviceEngine([]).domain,
+        code: (_, req): Promise<CodeResult> => {
+          streamed.push(req);
+          return Promise.resolve(
+            req.params.format === "patch"
+              ? {
+                  kind: "json",
+                  status: 406,
+                  value: {
+                    error: "too_large",
+                    files: 301,
+                    maxFiles: 300,
+                    maxBytes: 3 << 20,
+                  },
+                }
+              : {
+                  kind: "stream",
+                  status: 200,
+                  type: "application/octet-stream",
+                  body: new Response("diff --git a/x b/x\n").body,
+                  oid: DEV,
+                  size: null,
+                  ref: null,
+                },
+          );
+        },
+      },
+    });
+    const diff = await codeClient.stream(text, {
+      repo,
+      action: "rawdiff",
+      pull: 1,
+      params: { format: "diff" },
+    });
+    const patch = await codeClient.stream(text, {
+      repo,
+      action: "rawdiff",
+      pull: 1,
+      params: { format: "patch" },
+    });
+    expect(
+      "ok" in diff && diff.ok && diff.body !== null
+        ? await textOf(diff.body)
+        : null,
+    ).toBe("diff --git a/x b/x\n");
+    expect(patch).toEqual({
+      ok: false,
+      status: 406,
+      value: {
+        error: "too_large",
+        files: 301,
+        maxFiles: 300,
+        maxBytes: 3 << 20,
+      },
+    });
+    expect(streamed.map((c) => [c.action, c.params])).toEqual(
+      (["diff", "patch"] as const).map((format) => [
+        "rawdiff",
+        { base: MAIN, head: DEV, format, maxFiles: 300, maxBytes: 3 << 20 },
+      ]),
+    );
+  });
+
   it("plans an archive under the gateway's name, and answers its size alone for head", async () => {
     await repository(3109, "arch", "public", REFS, () => {
       throw new Error("an archive's bytes skip the Domain's engine");
