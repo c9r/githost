@@ -1,0 +1,193 @@
+// The push hooks' tables (migrations/pushhooks): the registration a push judges by, its runs, and
+// the day's registrations. Synchronous, called inside RepoDomain's transactions. Main's gateway
+// pushhooks/store.ts, for the tables that judging uses; `pushed` reactions' come with them.
+import * as ActsSql from "../acts/acts-sql.ts";
+import * as Acts from "../acts/acts.ts";
+import type { SqlStorage } from "@cloudflare/workers-types";
+import type { Migration } from "@githost/lib/migrate";
+import type { Registration, Run } from "@githost/hooks/types";
+import migration0001 from "../../migrations/pushhooks/0001-pushhooks.sql";
+import {
+  REGISTERING_PER_DAY,
+  RUNS_MAX,
+  RUNS_PER_PUSH,
+  type Registering,
+  type RegistrationWrite,
+  type RunRow,
+} from "./pushhooks.ts";
+
+const pushhooksMigrations: readonly Migration[] = [
+  { aspect: "pushhooks", version: 1, name: "pushhooks", sql: migration0001 },
+];
+
+const DAY_MS = 86_400_000;
+/** A page of runs, at most (and one more says there are more). */
+const RUNS_PAGE_MAX = 100;
+
+type RegistrationRow = {
+  readonly tree: string;
+  readonly bundle: string | null;
+  readonly code: string | null;
+  readonly hooks: string;
+  readonly builtins: string;
+};
+
+/** The stored registration and its code, or null. */
+function selectRegistration(
+  sql: SqlStorage,
+): { readonly registration: Registration; readonly code: string | null } | null {
+  const row = sql
+    .exec<RegistrationRow>(
+      "SELECT tree, bundle, code, hooks, builtins FROM push_hook_registration WHERE id = 1",
+    )
+    .toArray()[0];
+  if (row === undefined) return null;
+  return {
+    registration: {
+      tree: row.tree,
+      bundle: row.bundle,
+      // Written only by writeRegistration from a checked Registration.
+      hooks: JSON.parse(row.hooks) as Registration["hooks"],
+      builtins: JSON.parse(row.builtins) as Registration["builtins"],
+    },
+    code: row.code,
+  };
+}
+
+/** Write (or, for `.githost/` removed, delete) the registration, in the update's transaction. */
+function writeRegistration(
+  sql: SqlStorage,
+  w: RegistrationWrite,
+  landing: Landing,
+  now: number,
+): void {
+  if (w.registration === null) {
+    sql.exec("DELETE FROM push_hook_registration");
+    return;
+  }
+  const r = w.registration;
+  const { act, ...moved } = landing;
+  sql.exec(
+    `INSERT INTO push_hook_registration (id, tree, bundle, code, hooks, builtins, agent, at)
+     VALUES (1, ?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT (id) DO UPDATE SET tree = excluded.tree, bundle = excluded.bundle,
+       code = CASE WHEN excluded.code IS NULL AND excluded.bundle = push_hook_registration.bundle
+         THEN push_hook_registration.code ELSE excluded.code END, hooks = excluded.hooks,
+       builtins = excluded.builtins, agent = excluded.agent, at = excluded.at`,
+    r.tree,
+    r.bundle,
+    w.code,
+    JSON.stringify(r.hooks),
+    JSON.stringify(r.builtins),
+    act.login ?? "anonymous",
+    now,
+  );
+}
+
+/** Record `runs` (at most RUNS_PER_PUSH), and drop what falls past RUNS_MAX. */
+function insertRuns(
+  sql: SqlStorage,
+  agent: string,
+  runs: readonly Run[],
+  now: number,
+): void {
+  if (runs.length === 0) return;
+  for (const r of runs.slice(0, RUNS_PER_PUSH))
+    sql.exec(
+      `INSERT INTO push_hook_runs (agent, ref, old, new, hook, event, outcome, message, ms, bundle, at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      agent,
+      r.ref,
+      r.old,
+      r.new,
+      r.hook,
+      r.event,
+      r.outcome,
+      r.message,
+      r.ms,
+      r.bundle,
+      now,
+    );
+  sql.exec(
+    "DELETE FROM push_hook_runs WHERE seq <= (SELECT max(seq) FROM push_hook_runs) - ?",
+    RUNS_MAX,
+  );
+}
+
+type RunDbRow = {
+  readonly seq: number;
+  readonly agent: string;
+  readonly ref: string;
+  readonly old: string;
+  readonly new: string;
+  readonly hook: string;
+  readonly event: string;
+  readonly outcome: string;
+  readonly message: string | null;
+  readonly ms: number;
+  readonly bundle: string | null;
+  readonly at: number;
+};
+
+/**
+ * The newest runs, newest first: at most `limit` + 1 (the one more says there are more), older
+ * than run `before` when given.
+ */
+function selectRuns(
+  sql: SqlStorage,
+  limit: number,
+  before: number | null,
+): RunRow[] {
+  return sql
+    .exec<RunDbRow>(
+      `SELECT seq, agent, ref, old, new, hook, event, outcome, message, ms, bundle, at
+       FROM push_hook_runs WHERE seq < ? ORDER BY seq DESC LIMIT ?`,
+      before ?? Number.MAX_SAFE_INTEGER,
+      Math.max(1, Math.min(RUNS_PAGE_MAX, limit)) + 1,
+    )
+    .toArray()
+    .map((r) => ({
+      ...r,
+      // Written only by insertRuns from typed runs.
+      event: r.event as Run["event"],
+      outcome: r.outcome as Run["outcome"],
+    }));
+}
+
+function dayOf(now: number): number {
+  return Math.floor(now / DAY_MS);
+}
+
+/** Registrations today, the limit, and when the count starts again. */
+function selectRegistering(sql: SqlStorage, now: number): Registering {
+  const day = dayOf(now);
+  const count =
+    sql
+      .exec<{
+        count: number;
+      }>("SELECT count FROM push_hook_registering WHERE day = ?", day)
+      .toArray()[0]?.count ?? 0;
+  return { count, limit: REGISTERING_PER_DAY, resets: (day + 1) * DAY_MS };
+}
+
+/** Count one registration today, in the caller's transaction; keeps a week. */
+function countRegistering(sql: SqlStorage, now: number): void {
+  const day = dayOf(now);
+  sql.exec(
+    `INSERT INTO push_hook_registering (day, count) VALUES (?, 1)
+     ON CONFLICT (day) DO UPDATE SET count = count + 1`,
+    day,
+  );
+  sql.exec("DELETE FROM push_hook_registering WHERE day < ?", day - 7);
+}
+
+export {
+  countRegistering,
+  insertRuns,
+  pushhooksMigrations as migrations,
+  RUNS_PAGE_MAX,
+  selectRegistering,
+  selectRegistration,
+  selectRuns,
+  writeRegistration,
+};

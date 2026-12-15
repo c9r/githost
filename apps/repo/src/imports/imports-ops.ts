@@ -400,6 +400,8 @@ async function commit(
     hooksRule: hooksRuled(paths, allowed),
     admin: role === "admin",
     outcome: req.outcome,
+    // An import brings history into a repository before it has hooks: nothing judges it.
+    hooks: null,
     session: null,
     // An import's refs/for refs are refused at its start (G-89): nothing proposes.
     propose: { title: null, description: null, topic: null },

@@ -20,6 +20,7 @@ import type {
   Refused,
 } from "../packs/packs.ts";
 import type { PathScope } from "../repo/path-gate.ts";
+import type * as PushHooks from "../pushhooks/pushhooks.ts";
 
 /** A fetch, a clone or an upload-pack advertisement. */
 const GIT_FETCH: Accept = { iss: ["git"], purpose: "fetch" };
@@ -66,6 +67,8 @@ interface ReceiveStart {
   readonly atomic: boolean;
   /** The client's Content-Length, or null for a chunked body: what's reserved, and the window. */
   readonly declared: number | null;
+  /** The push's last `-o githost.hooks=`, null without one: start refuses any but an admin's skip. */
+  readonly hooksOption: string | null;
 }
 
 /**
@@ -90,6 +93,8 @@ type ReceiveStarted =
         readonly hooksRule: readonly string[];
         /** The writer is an admin: past a rule that doesn't enforce admins, it may force-push. */
         readonly admin: boolean;
+        /** What RepoService judges the push's updates by (pushhooks.ts). */
+        readonly hooks: PushHooks.Start;
       };
     };
 
@@ -153,6 +158,8 @@ interface ReceiveCommit {
   /** The writer is an admin (start's `admin`). */
   readonly admin: boolean;
   readonly outcome: ReceiveOutcome;
+  /** The push hooks' verdict, RepoService's; null: nothing judged (an import, or no answer). */
+  readonly hooks: PushHooks.Verdict | null;
   /** The push's `-o session=`, validated and normalized by RepoService; null without one. */
   readonly session: string | null;
   /** The push's `-o title=`, `-o description=` and `-o topic=`, for its refs/for refs. */

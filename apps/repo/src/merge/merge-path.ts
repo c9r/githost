@@ -11,11 +11,13 @@
 //    the one door), the pack, the settle, and the pull merged (PullsOps.recordMerged).
 // A base with no branch is the gate's blocker ("no base branch"), so the engine always merges.
 //
-// Subrequests, a fixed bound: can() 1, compute ≤3, the paths' dry run ≤1, the Tenant's reserve 1, the
-// directory's logins 1, the engine's merge 1. ≤8.
+// 6. Push hooks (A-473, main's judgeWrite): the merged tip is judged as a push of it by the merger,
+//    from the change lists the engine's merge answered with; a refusal is 422 `hooks` and its pack
+//    goes with the receive. The transaction records the runs (pushhooks-write.ts commitWrite).
 //
-// Not here yet, plainly: push hooks (Repo has no hook registration yet; git-receive.ts skips them the
-// same way).
+// Subrequests, a fixed bound: can() 1, compute ≤3, the paths' dry run ≤1, the Tenant's reserve 1, the
+// directory's logins 1, the engine's merge 1, the hooks leaf ≤2 (and the engine's push-hooks ≤1 when
+// the merge's answer carried none). ≤11.
 import * as DecisionsOps from "../decisions/decisions-ops.ts";
 import type { CodeActions } from "@githost/engine/contract";
 import { HttpError } from "@githost/lib/http-error";
@@ -41,6 +43,12 @@ import { REQUEST_GRANT_MS } from "../repo/mint.ts";
 import type * as Repo from "../repo/repo.ts";
 import * as IssuesSql from "../issues/issues-sql.ts";
 import { computeNow } from "./merge-compute.ts";
+import type { HookChanges } from "@githost/engine/contract";
+import type * as PushHooks from "../pushhooks/pushhooks.ts";
+import * as PushHooksJudge from "../pushhooks/pushhooks-judge.ts";
+import * as PushHooksOps from "../pushhooks/pushhooks-ops.ts";
+import * as PushHooksSql from "../pushhooks/pushhooks-sql.ts";
+import * as PushHooksWrite from "../pushhooks/pushhooks-write.ts";
 import * as MergeOps from "./merge-ops.ts";
 import type * as Merge from "./merge.ts";
 import { MAX_CONFLICT_PATHS } from "./merge.ts";
@@ -84,6 +92,8 @@ interface Made {
   readonly login: string | null;
   /** A rebase's commits as [original, new], in order; empty for any other method. */
   readonly rewritten: readonly (readonly [Repo.Oid, Repo.Oid])[];
+  /** The push hooks' inputs the engine answered with the merge; null: none (judged on its own). */
+  readonly hooks: (HookChanges & { readonly error?: string | undefined }) | null;
 }
 
 function refused(
@@ -328,7 +338,31 @@ async function mergePull(
   });
 
   const made = await engineMerge(access, as, number, req, pre, key, borrowed);
-  return apply(access, as, number, req, pre, id, made);
+  if ("ok" in made || made.oid === pre.tip)
+    return apply(access, as, number, req, pre, id, made, null);
+  const judged = await PushHooksWrite.judgeWrite(access, {
+    ref: fullRef(pre.baseRef),
+    old: pre.tip,
+    new: made.oid,
+    admin: as.acting.role === "admin",
+    hooksGranted: as.paths.hooksGranted,
+    // A merge reads its paths against the merger's grants and the hooks rule (pathsRefusal).
+    adminOnly: null,
+    pack: made.pack === null ? null : key,
+    given: made.hooks,
+  });
+  if ("refused" in judged)
+    return apply(
+      access,
+      as,
+      number,
+      req,
+      pre,
+      id,
+      refused(422, "hooks", judged.refused),
+      null,
+    );
+  return apply(access, as, number, req, pre, id, made, judged.verdict);
 }
 
 /** The engine's merge of the head into the base tip, its pack written under `key`. */
@@ -349,6 +383,12 @@ async function engineMerge(
   const mergerLogin = logins.get(merger) ?? "githost";
   const committer = identityOf(mergerLogin, merger, host);
   const authorLogin = logins.get(author);
+  const baseRef = fullRef(pre.baseRef);
+  const headRef = "refs/heads/" + context.entity.defaultBranch;
+  const headTip = RefsSql.select(context.sql, headRef)?.oid;
+  const spec = PushHooksJudge.specOf(
+    PushHooksSql.selectRegistration(context.sql)?.registration ?? null,
+  );
   const r = await context.ports.engine.code<CodeActions["merge"]["answer"]>(
     // A fork's head: the grant borrows its packs (forks/lend), and `carry` puts what the head
     // has and the base lacks into the merge's pack, so the base holds every object it now
@@ -371,6 +411,14 @@ async function engineMerge(
         : { author: identityOf(authorLogin, author, host) }),
       // The host's clock (the ref log's and events'), not the engine machine's.
       now: Math.floor(Date.now() / 1000),
+      // The push hooks' change lists for the base moving to the merge, in the same call.
+      hooks: {
+        ref: baseRef,
+        ...(spec === null
+          ? {}
+          : { spec: encodeURIComponent(JSON.stringify(spec)) }),
+        head: headTip === undefined ? [headRef] : [headRef, headTip],
+      },
     },
   );
   if (!r.ok)
@@ -391,6 +439,7 @@ async function engineMerge(
           : { objects: out.pack.objects, bytes: out.pack.bytes },
       login: logins.get(merger) ?? null,
       rewritten: [],
+      hooks: out.hooks ?? null,
     };
   if (out.conflicts.length > 0 && out.pack === undefined)
     return refused(405, "not-mergeable", "Pull Request is not mergeable", {
@@ -408,6 +457,7 @@ async function engineMerge(
     method: out.method,
     login: logins.get(merger) ?? null,
     rewritten: out.method === "rebase" ? out.rewritten : [],
+    hooks: out.hooks ?? null,
     pack:
       out.pack === undefined || out.pack.objects === 0
         ? null
@@ -428,6 +478,7 @@ function apply(
   pre: Prepared,
   id: string,
   made: Made | Merge.Refused,
+  hooks: PushHooks.Verdict | null,
 ): Merge.Done | Merge.Refused {
   const { context } = access;
   const { sql } = context;
@@ -466,14 +517,27 @@ function apply(
         "decision withdrawn",
       );
     const write: Refs.Write = {
-      by: as.acting.actor,
-      kind: as.acting.actor.ownerId === null ? "user" : "agent",
+      // Named as they are at merge time, in the ref log and the acceptance log.
+      act: {
+        ...as.acting.act,
+        login: made.login ?? as.acting.act.login,
+      },
       reason: "merge",
       session: null,
       chain: [],
       // The merger's login at merge time, so the ref log (and the acceptance log) names them.
       login: made.login,
     };
+    // Judged by a registration another write has replaced since: go again.
+    if (hooks !== null && !PushHooksOps.judgedByCurrent(sql, hooks))
+      return end(
+        refused(
+          409,
+          "conflict",
+          "the repository's push hooks changed meanwhile; try the merge again",
+        ),
+        "hooks changed",
+      );
     if (made.oid !== tip) {
       const [result] = RefsOps.apply(
         access,
@@ -494,6 +558,7 @@ function apply(
           refused(409, "conflict", result?.reason ?? BASE_MOVED),
           "ref refused",
         );
+      PushHooksWrite.commitWrite(access, hooks, true, now);
       // Provenance: the commits this merge made are the merger's (pushed_by). A rebase's each carry
       // their original's session and name it as origin; a merge or squash makes the one, the tip.
       if (made.method === "rebase")

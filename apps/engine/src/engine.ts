@@ -1097,6 +1097,12 @@ export interface CodeActions {
       email: string;
       author?: { name: string; email: string };
       now?: number;
+      /**
+       * Push hooks (api.rs merge_hooks): the answer's `hooks` is push-hooks' for `ref` moving to
+       * the merge's tip, from the objects it just wrote. `spec`: the matchers, percent-encoded
+       * JSON; `head`: the default branch and its tip. Never on a dry run.
+       */
+      hooks?: { ref: string; spec?: string; head?: string[] } | undefined;
     };
     answer: {
       method: "up-to-date" | "fast-forward" | "merge" | "squash" | "rebase";
@@ -1112,6 +1118,8 @@ export interface CodeActions {
        * applied has no pair). Empty otherwise: a merge or squash writes the one commit, `oid`.
        */
       rewritten: readonly (readonly [string, string])[];
+      /** Push hooks' inputs for the merge, when `hooks` asked; `error`: the engine couldn't read them. */
+      hooks?: (HookChanges & { error?: string | undefined }) | undefined;
     };
   };
 }
