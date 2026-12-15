@@ -553,6 +553,19 @@ function attemptDue(
     : null;
 }
 
+/**
+ * merge/auto on a base with a merge queue: the auto-merge to enter it with, or null when it's off.
+ * The queue's enqueue judges readiness itself.
+ */
+function attemptQueued(
+  access: Repo.ContextAccess,
+  number: number,
+): Pulls.AutoMerge | null {
+  const { sql } = access.context;
+  MergeSql.clearAttempt(sql, number);
+  return MergeSql.selectAutoMerge(sql, number);
+}
+
 // ---- the merge box ----
 
 /** GET /pulls/:n: the stored pull with the merge aspect's part, its auto-merge and queue. */
@@ -638,6 +651,7 @@ export {
   disableAutoMerge,
   autoMergeRefused,
   attemptDue,
+  attemptQueued,
   mergeBox,
   pullVal,
   sweep,
