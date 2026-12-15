@@ -131,7 +131,9 @@ rest. Remove whatever you don't recognize.
    methods**, then revoke tokens you didn't make under **Settings › Tokens**.
 3. **Connected apps.** End any you didn't approve under **Settings › Connections**. An app keeps its
    access when the token is revoked.
-4. **Agents.** A full-access token can make agents, and restore ones you revoked. Look under
+4. **Agents.** A full-access token can make agents, replace their tokens, and restore ones you revoked.
+   They go on working once it's revoked. `GET /api/v3/user/tokens/<id>/agents` lists the ones it made
+   or issued a token for. Look too under
    **Settings › Agents**, and each organization's **Agents** page if you own one. Revoking an agent
    revokes the agents it made too. Check the tokens of the agents you keep.
 5. **Runners.** Remove any you didn't register under **Settings › Runners**, and in the settings of
@@ -147,7 +149,9 @@ rest. Remove whatever you don't recognize.
    **Settings › Instance sign-in**.
 
 A fine-grained token can't do most of this. It reaches only its repositories and permissions, so
-after revoking it, check step 7 for those repositories, and step 6 if it had `administration`.
+after revoking it, check step 7 for those repositories, and step 6 if it had `administration`. One
+with **Agents: write** could also make that organization's agents and replace their tokens, so check
+step 4 for them.
 
 If an agent's token leaked, revoke the token, and then the agent if you're unsure what was done with
 it ([Revoke, restore, retire](agents.md#revoke-restore-retire)).
