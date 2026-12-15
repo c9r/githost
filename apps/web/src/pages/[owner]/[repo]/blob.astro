@@ -2,10 +2,11 @@
 import Document from "../../../components/Document.astro";
 import FileHead from "../../../components/FileHead.astro";
 import LatestCommit from "../../../components/LatestCommit.astro";
+import Outline from "../../../components/Outline.astro";
 import Layout from "../../../layouts/Layout.astro";
 import RefBar from "../../../components/RefBar.astro";
 import { blobPath, branchesPath, bytes, commitsPath, rawPath, refName, treePath, repoParam } from "../../../lib/format";
-import { frontMatter, splitTitle } from "../../../lib/doc";
+import { frontMatter, outline, splitTitle } from "../../../lib/doc";
 import { load } from "../../../lib/page";
 import WatchButton from "../../../components/WatchButton.astro";
 import type { Watch } from "../../../lib/api";
@@ -45,6 +46,9 @@ const preview = rendered?.markup === "markdown" ? rendered : null;
 // A document that opens with its own h1 has that as the page's title (Document.astro); the file
 // head then names the file without a second h1.
 const titled = preview !== null && splitTitle(preview.html).title !== null;
+// A document with two or more headings under its title has an outline beside it.
+const heads = preview !== null ? outline(preview.html) : [];
+const outlineId = heads.length >= 2 ? "file-outline" : undefined;
 const latest = hist?.commits[0] ?? null;
 // Highlighting is an extra: if it fails, the file still shows plain. A Markdown file that asked
 // for its preview doesn't highlight either (if rendering failed, its code shows plain), so the
@@ -64,9 +68,10 @@ const image = /\.(png|jpe?g|gif|webp|avif|svg|ico)$/i.test(path);
     <RefBar repo={name} current={current} ref={shown} branches={refs.filter((r) => r.name.startsWith("refs/heads/")).map((r) => refName(r.name))} tags={refs.filter((r) => r.name.startsWith("refs/tags/")).map((r) => refName(r.name))} defaultBranch={repo.defaultBranch} href={(r) => blobPath(name, r, path)} all={branchesPath(name)} path={path} title={!titled}>
       {canWatch && <WatchButton repo={name} glob={fileGlob(path)} ref={on} base={base} watching={findWatch(watches, fileGlob(path), on, base) !== undefined} what={path} />}
     </RefBar>
+    <div class="with-outline"><div class="outline-grid">
     <section class="file" aria-label={`Contents of ${path}`}>
       {latest && <LatestCommit repo={name} commit={latest} history={commitsPath(name, { ref: ref || null, path })} />}
-      <FileHead repo={name} ref={ref} path={path} view={preview ? "preview" : "code"} markdown={markdown} history={latest === null} meta={[lines ? `${lines.length} lines` : null, hl?.language, bytes(blob.size)].filter(Boolean).join(" · ")} />
+      <FileHead repo={name} ref={ref} path={path} view={preview ? "preview" : "code"} markdown={markdown} history={latest === null} meta={[lines ? `${lines.length} lines` : null, hl?.language, bytes(blob.size)].filter(Boolean).join(" · ")} outline={outlineId} />
       {preview ? (
         <Document html={preview.html} facts={frontMatter(blob.encoding === "utf-8" ? blob.content : null)} truncated={preview.truncated ? `${blobPath(name, ref, path)}&plain=1` : null} />
       ) : (
@@ -84,6 +89,8 @@ const image = /\.(png|jpe?g|gif|webp|avif|svg|ico)$/i.test(path);
         </>
       )}
     </section>
+    {outlineId !== undefined && <Outline id={outlineId} heads={heads} />}
+    </div></div>
   </div>
 </Layout>
 <style>

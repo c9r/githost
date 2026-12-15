@@ -1872,3 +1872,132 @@ a.set-name:hover {
   border-end-start-radius: calc(var(--radius-container) - 1px);
   border-end-end-radius: calc(var(--radius-container) - 1px);
 }
+
+/* ---- Outline (Outline.astro, OutlineButton.astro): a document's "On this page". A panel of its
+   own, apart from the document: its edge, its ground, its type at the reading size. */
+.outline {
+  width: min(20rem, calc(100vw - 2 * var(--space-3)));
+  font-size: var(--text-sm);
+  line-height: var(--lh-tight);
+}
+.outline-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-2) 0 var(--space-3);
+}
+.outline-head h2 {
+  margin: 0;
+  font-size: var(--text-sm);
+  font-weight: var(--fw-semibold);
+}
+.outline .outline-filter {
+  display: block;
+  width: calc(100% - 2 * var(--space-3));
+  min-height: var(--control-sm);
+  margin: var(--space-2) var(--space-3) 0;
+}
+.outline-list,
+.outline-list ol {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.outline-list {
+  padding: var(--space-2) var(--space-2) var(--space-3);
+}
+/* Each level in by a step; a 24px target at the least (WCAG 2.5.8). */
+.outline-list ol {
+  padding-left: var(--space-4);
+}
+.outline-list a {
+  display: block;
+  padding: var(--space-1) var(--space-2);
+  min-height: 1.5rem;
+  border-radius: var(--radius-control);
+  color: var(--fg-default);
+  text-decoration: none;
+  overflow-wrap: break-word; /* an endpoint path breaks after its separators (<wbr>, OutlineList) */
+}
+.outline-list ol a {
+  color: var(--fg-muted);
+}
+.outline-list a:hover {
+  background: var(--bg-hover);
+  color: var(--fg-default);
+}
+.outline-list a[aria-current] {
+  background: var(--bg-selected);
+  color: var(--fg-default);
+  font-weight: var(--fw-medium);
+}
+/* An endpoint or a name the heading set as code reads as code: mono, a size down, no chip. */
+.outline-list code {
+  font-family: var(--font-mono);
+  font-size: 0.92em;
+  background: none;
+  padding: 0;
+}
+/* Filtering: a heading over a match stays, muted, to say where the match is. */
+.outline-list li[data-context] > a {
+  color: var(--fg-subtle, var(--fg-muted));
+}
+.outline-none:not(.sr-only) {
+  margin: 0;
+  padding: 0 var(--space-3) var(--space-3);
+}
+.outline-btn-icon {
+  width: var(--control-sm);
+  padding-inline: 0;
+  justify-content: center;
+}
+.outline-btn[aria-expanded="true"] {
+  background: var(--bg-selected);
+}
+
+/* Where it stands: `.with-outline` is the room the document has. With 58rem or more, the panel sits
+   beside the document (16rem; the document takes the rest), sticky below the top edge, scrolling
+   on its own when it's longer than the screen; its button shows and hides it (Outline's script,
+   which reads --outline-side). With less, the panel is a popover from its button (.pop-panel). */
+.with-outline {
+  container: outline / inline-size;
+}
+/* Beside a file, it sticks on the same top line as the file's sticky bar (FileHead). */
+.with-outline:has([data-file-bar]) {
+  --outline-top: 0px;
+}
+@container outline (min-width: 58rem) {
+  .outline-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 16rem;
+    gap: var(--gap-section);
+    align-items: start;
+  }
+  .with-outline[data-outline-closed] .outline-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .outline-grid > .outline.pop-panel[popover] {
+    --outline-side: 1;
+    display: block;
+    position: sticky;
+    top: var(--outline-top, var(--space-3));
+    inset-inline: auto;
+    width: auto;
+    max-block-size: calc(100dvh - var(--outline-top, var(--space-3)) - var(--space-3));
+    margin: 0;
+    overflow-y: auto;
+    background: var(--bg-canvas);
+    box-shadow: none;
+  }
+  .with-outline[data-outline-closed] .outline-grid > .outline.pop-panel[popover] {
+    display: none;
+  }
+  /* Beside the document its button is only for hiding and showing it: without the script, which
+     does that, the panel just stands there. */
+  .with-outline .outline-btn:not([data-live]),
+  .with-outline .outline-btn-narrow,
+  .outline-grid > .outline:not([data-live]) .outline-x {
+    display: none;
+  }
+}
