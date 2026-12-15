@@ -64,8 +64,14 @@ if (Astro.request.method === "POST" && canDelete) {
       await deleteRepository(services, found.repoId);
       return Astro.redirect(`${reposPath()}?${new URLSearchParams({ done: `${fullName} is deleted. Its name stays held for 90 days.` })}`, 303);
     } catch (e) {
-      if (!(e instanceof HttpError) || e.status >= 500) throw e;
-      return Astro.redirect(`${here}?${new URLSearchParams({ failed: `That didn't work: ${e.message}.` })}#danger`, 303);
+      if (!(e instanceof HttpError) || (e.status >= 500 && e.status !== 503)) throw e;
+      const why =
+        e.status === 503
+          ? "It couldn't be deleted just now, and nothing was removed: it's all still here. Try again in a minute."
+          : e.status === 422
+            ? "Acceptance repositories can't be deleted."
+            : `That didn't work: ${e.message}.`;
+      return Astro.redirect(`${here}?${new URLSearchParams({ failed: why })}#danger`, 303);
     }
   }
 }

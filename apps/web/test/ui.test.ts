@@ -1877,6 +1877,89 @@ void describe("server rendering", () => {
     );
   });
 
+  void test("a repository's Access settings read and change its owner's Tenant: grants, invitations, teams", async () => {
+    const cookie = `githost_session=${SESSION}`;
+    const get = async (path: string) =>
+      (await fetch(`${base}${path}`, { headers: { cookie } })).text();
+    const post = (form: Record<string, string>) =>
+      fetch(`${base}/acceptance/atlas/settings/access`, {
+        method: "POST",
+        body: new URLSearchParams(form),
+        headers: {
+          cookie,
+          origin: base,
+          "content-type": "application/x-www-form-urlencoded",
+        },
+        redirect: "manual",
+      });
+    const where = (r: Response) =>
+      decodeURIComponent(
+        (r.headers.get("location") ?? "").replaceAll("+", " "),
+      );
+    const page = await get("/acceptance/atlas/settings/access");
+    // scout's direct grant, limited to feature branches; builder-1's and hopper's invitations;
+    // the core team; the org's other team offered.
+    assert.match(page, /acceptance\/scout/);
+    assert.match(page, /limited to <span[^>]*>branches under feature\/</);
+    assert.doesNotMatch(page, /grace<\/a>/);
+    assert.match(page, /2 waiting to accept/);
+    assert.match(page, /hopper/);
+    assert.match(page, /set-name"[^>]*>Core<\/span> <span[^>]*>team/);
+    assert.match(page, /<option value="reviewers"[^>]*>Reviewers/);
+    assert.doesNotMatch(page, /<option value="core"/);
+    // An agent is granted at once; a person is invited, and their limits wait on Change.
+    assert.match(
+      where(
+        await post({
+          action: "add",
+          login: "ada/builder-1",
+          permission: "push",
+          patterns: "",
+        }),
+      ),
+      /done=ada\/builder-1 can now reach the repository as Write\./,
+    );
+    assert.match(
+      where(
+        await post({
+          action: "add",
+          login: "hopper",
+          permission: "push",
+          patterns: "refs/heads/hopper/*",
+        }),
+      ),
+      /done=hopper is invited as Write\. They can reach the repository once they accept\. Limit their pushes with Change… once they have\./,
+    );
+    assert.match(
+      where(await post({ action: "remove", login: "acceptance/scout" })),
+      /done=acceptance\/scout no longer has direct access\./,
+    );
+    assert.match(
+      where(await post({ action: "cancel-invite", id: "11", login: "hopper" })),
+      /done=hopper's invitation is canceled\./,
+    );
+    assert.match(
+      where(
+        await post({
+          action: "add-team",
+          team: "reviewers",
+          permission: "pull",
+        }),
+      ),
+      /done=The reviewers team now has Read\./,
+    );
+    assert.match(
+      where(await post({ action: "remove-team", team: "core" })),
+      /done=The core team no longer has access\./,
+    );
+    // A maintainer-less, non-admin view: empty-repo's Tenant refuses its names.
+    const hidden = await get("/acceptance/empty-repo/settings/access");
+    assert.match(
+      hidden,
+      /For now, only the repository.{1,6}s administrators see who has been given access/,
+    );
+  });
+
   void test("a repository's invitation page answers the viewer's agents' invitations on its owner's Tenant", async () => {
     const cookie = `githost_session=${SESSION}`;
     const page = await (
