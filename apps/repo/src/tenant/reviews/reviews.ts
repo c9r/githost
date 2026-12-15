@@ -31,6 +31,11 @@ interface ReviewPull {
    * most 10): why it waits on its author, named on a list's row. [] in entries from before.
    */
   readonly failingRequired: readonly string[];
+  /**
+   * Where each of failingRequired says to look (its check run's or status's URL), by position;
+   * null without one. [] in entries from before.
+   */
+  readonly failingUrls: readonly (string | null)[];
 }
 
 /** The most reviewers' verdicts one entry carries. */
@@ -38,6 +43,9 @@ const MAX_VERDICTS = 30;
 
 /** The most failing required checks one entry names (pulls-checks.ts keeps to it). */
 const MAX_FAILING_REQUIRED = 10;
+
+/** The longest failing check's URL an entry carries; a longer one is left out (null). */
+const MAX_FAILING_URL = 2000;
 
 /** A reviewer's latest verdict on a pull request. */
 interface ReviewVerdict {
@@ -258,6 +266,7 @@ export type {
 export {
   MAX_COUNT,
   MAX_FAILING_REQUIRED,
+  MAX_FAILING_URL,
   MAX_LABELS,
   MAX_NARROW_LABELS,
   MAX_VERDICTS,

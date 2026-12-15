@@ -235,6 +235,20 @@ const entryState = (state: "queued" | "building" | "landing" | "failed") =>
       ? "LOCKED"
       : "QUEUED";
 
+/**
+ * The pull's review state as docs/api/pulls.md has it: merged and closed first, then the reviews'
+ * outcome (changes requested reads "rejected"), otherwise open.
+ */
+function reviewStateOf(
+  p: PullFacts,
+): "open" | "approved" | "rejected" | "merged" | "closed" {
+  if (p.merged !== null) return "merged";
+  if (p.issue.state === "closed") return "closed";
+  if (p.reviewState === "approved") return "approved";
+  if (p.reviewState === "changes_requested") return "rejected";
+  return "open";
+}
+
 export function pullShape(s: PullShaping, p: PullFacts) {
   const i = p.issue;
   const api = repoApiUrl(s.origin, s.repo);
@@ -311,7 +325,7 @@ export function pullShape(s: PullShaping, p: PullFacts) {
     changed_files: null,
     // Ours: the reviews' outcome so far, the ref git fetches the head from, how it merged, and
     // whose move it is.
-    review_state: p.reviewState,
+    review_state: reviewStateOf(p),
     source: `refs/pull/${p.number}/head`,
     merge_method: p.merged?.method ?? null,
     waiting_on: {

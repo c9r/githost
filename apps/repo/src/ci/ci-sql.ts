@@ -826,6 +826,29 @@ function runnerState(
 }
 
 /**
+ * Where a failing `context` at `head` says to look: its failing check run's details_url or its
+ * failing status's target_url, null without one. Two primary-key probes and their rows.
+ */
+function failingLink(
+  sql: SqlStorage,
+  head: Repo.Oid,
+  context: string,
+): string | null {
+  const row = sql
+    .exec<{ url: string | null }>(
+      "SELECT c.details_url AS url FROM ci_check_latest l JOIN ci_checks c ON c.check_id = l.check_id " +
+        "WHERE l.head_oid = ?1 AND l.name = ?2 AND l.rank = 0 " +
+        "UNION ALL SELECT s.target_url AS url FROM ci_status_latest l JOIN ci_statuses s ON s.status_id = l.status_id " +
+        "WHERE l.oid = ?1 AND l.context = ?2 AND l.rank = 0",
+      head,
+      context,
+    )
+    .toArray()
+    .find((r) => r.url !== null && r.url !== "");
+  return row?.url ?? null;
+}
+
+/**
  * The states the merge gate reads at `head`: each of `required` (as main's gate read it: passing
  * when its check run or its status passes, else pending while either runs or neither reported,
  * else failing; a context in `runner` reads runnerState), then up to MAX_FAILING other failing
@@ -1213,6 +1236,7 @@ function countSuiteChecks(sql: SqlStorage, suiteId: number): number {
 
 export {
   countSuiteChecks,
+  failingLink,
   selectCommitSuites,
   selectSuiteChecks,
   MAX_SUITE_CHECKS_PAGE,

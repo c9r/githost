@@ -9,7 +9,10 @@ import type * as Protection from "../protection/protection.ts";
 import { mostSpecific } from "../repo/patterns.ts";
 import type * as Repo from "../repo/repo.ts";
 import type * as Pulls from "./pulls.ts";
-import { MAX_FAILING_REQUIRED } from "../tenant/reviews/reviews.ts";
+import {
+  MAX_FAILING_REQUIRED,
+  MAX_FAILING_URL,
+} from "../tenant/reviews/reviews.ts";
 
 /** Where a pull stands: its base branch and its head commit. */
 interface PullAt {
@@ -41,6 +44,22 @@ function failingRequired(sql: SqlStorage, pull: PullAt): string[] {
     .filter((c) => c.state === "failure" && required.has(c.context))
     .map((c) => c.context)
     .slice(0, MAX_FAILING_REQUIRED);
+}
+
+/**
+ * Where each of `names` (failingRequired's, at the pull's head) says to look, in the same order:
+ * a URL of at most MAX_FAILING_URL characters, else null. One lookup per name, at most
+ * MAX_FAILING_REQUIRED.
+ */
+function failingRequiredUrls(
+  sql: SqlStorage,
+  head: Repo.Oid,
+  names: readonly string[],
+): (string | null)[] {
+  return names.map((name) => {
+    const url = CiSql.failingLink(sql, head, name);
+    return url !== null && url.length <= MAX_FAILING_URL ? url : null;
+  });
 }
 
 /** The most failing checks a list row names, required ones first (the row says "and N more"). */
@@ -91,4 +110,10 @@ function listedChecks(
 }
 
 export type { PullAt };
-export { MAX_ROW_FAILING, failingRequired, listedChecks, requiredContexts };
+export {
+  MAX_ROW_FAILING,
+  failingRequired,
+  failingRequiredUrls,
+  listedChecks,
+  requiredContexts,
+};

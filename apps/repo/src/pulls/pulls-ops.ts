@@ -250,7 +250,9 @@ function turnAt(
 
 /**
  * Store the pull's waiting-on, if it changed; whether it did. Called by every op that can change
- * it.
+ * it, mostly after it recorded its event, whose Tenant entry was translated then, with the old
+ * waiting-on: so a change sends the entry again, as it stands now (a comment that hands the turn
+ * to the author moves the review out of the front page's Open questions).
  */
 function refreshWaiting(access: Repo.ContextAccess, number: number): boolean {
   const row = mustPullRow(access, number);
@@ -260,6 +262,7 @@ function refreshWaiting(access: Repo.ContextAccess, number: number): boolean {
   });
   if (JSON.stringify(next) === row.waitingOn) return false;
   PullsSql.update(access.context.sql, { number, waitingOn: next });
+  ReplicationOps.recordReview(access.context, number, Date.now());
   return true;
 }
 
@@ -281,8 +284,9 @@ function checksChanged(
     head,
     WAITING_AT_HEAD,
   ))
-    // No pull event records this change, so its Tenant entry is sent here (a review list's row).
-    if (refreshWaiting(access, n))
+    // No pull event records this change, so its Tenant entry is sent here: the failing required
+    // checks it names may change without whose move it is (refreshWaiting sends it when that moves).
+    if (!refreshWaiting(access, n))
       ReplicationOps.recordReview(access.context, n, now);
 }
 
@@ -723,18 +727,29 @@ function moveHead(
   });
 }
 
-/** The engine's facts for a head: stored only while that's still the head. */
+/**
+ * The engine's facts for a head: stored only while that's still the head. No pull event records
+ * them, so when they change what the Tenant's review lists show (mergeability, the size, whose
+ * move it is: a conflict waits on the author), its entry is sent here, as checksChanged sends one.
+ */
 function recordFacts(
   access: Repo.ContextAccess,
   number: number,
   facts: Pulls.Facts,
+  now: number,
 ): boolean {
   const { context } = access;
   return context.storage.transactionSync(() => {
     const row = mustPullRow(access, number);
     if (row.headOid !== facts.head) return false;
+    const shown =
+      row.mergeable !== facts.mergeable ||
+      row.additions !== facts.additions ||
+      row.deletions !== facts.deletions ||
+      row.changedFiles !== facts.changedFiles;
     PullsSql.update(context.sql, { number, facts });
-    refreshWaiting(access, number);
+    if (!refreshWaiting(access, number) && shown)
+      ReplicationOps.recordReview(context, number, now);
     return true;
   });
 }
@@ -2426,11 +2441,17 @@ function pullAllowances(
   const write = IssuesOps.atLeast(acting, "write");
   return {
     review,
+    // A verdict (approve or request changes) is pulls:review's, which asks write (actions.ts).
     approve: !review.allowed
       ? review
       : own
         ? refused("You can't approve your own pull request.", null)
-        : ALLOWED,
+        : !write
+          ? refused(
+              "Only people with write access to the base branch can approve or request changes.",
+              null,
+            )
+          : ALLOWED,
     dismiss: write
       ? ALLOWED
       : refused("Dismissing a review needs write access.", null),

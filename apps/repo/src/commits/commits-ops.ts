@@ -203,24 +203,43 @@ function identityOf(
 }
 
 /**
+ * Where a commit lands other than a branch: a proposal's head (a refs/for pull request's), which no
+ * ref holds. `ref` names it in messages; `head` reads its tip in the commit's transaction; `land`
+ * moves it there to `commit`, as another refs/for push would (git-propose.ts). Neither push hooks
+ * nor path grants judge it: they're a branch's, and a refs/for push skips them too.
+ */
+interface Onto {
+  readonly ref: string;
+  readonly head: (sql: SqlStorage) => Repo.Oid | null;
+  readonly land: (commit: Repo.Oid, at: number) => void;
+}
+
+/**
  * Make `req` into one commit on its branch as the caller `answer` names (can()'s contents:write on
- * the branch). 201's body, or an HttpError: 422 the request, 404 no such branch, 409 a stale tip or
- * base (the message names the files), 403 path grants or the payer's plan.
+ * the branch), or with `onto` on a proposal's head instead (req.branch then names only its base).
+ * 201's body, or an HttpError: 422 the request, 404 no such branch, 409 a stale tip or base (the
+ * message names the files), 403 path grants or the payer's plan.
  */
 async function commitFiles(
   access: Repo.ContextAccess,
   answer: CanAnswer,
   req: Commits.Request,
+  onto: Onto | null = null,
 ): Promise<Commits.Committed> {
   const { context } = access;
   const { sql } = context;
-  const ref = checkRequest(req);
-  const paths = answer.paths.check(
-    ref,
-    req.edits.map((e) => e.path),
-    true,
-  );
-  if (!paths.ok) fail(403, "forbidden", paths.reason);
+  const branchRef = checkRequest(req);
+  const ref = onto === null ? branchRef : onto.ref;
+  const tipNow = (): Repo.Oid | null =>
+    onto === null ? (RefsSql.select(sql, ref)?.oid ?? null) : onto.head(sql);
+  if (onto === null) {
+    const paths = answer.paths.check(
+      ref,
+      req.edits.map((e) => e.path),
+      true,
+    );
+    if (!paths.ok) fail(403, "forbidden", paths.reason);
+  }
   const id = answer.subject.accountId;
   if (id === null)
     fail(403, "forbidden", "a commit needs an account to make it");
@@ -243,7 +262,7 @@ async function commitFiles(
   let receive: PacksSql.Receive | undefined;
   try {
     for (let attempt = 0; attempt < TRIES; attempt++) {
-      const tip = RefsSql.select(sql, ref)?.oid ?? null;
+      const tip = tipNow();
       const parent = parentAt(sql, req, ref, tip);
       const dirs: Record<string, Row[]> = {};
       if (parent !== null) {
@@ -325,27 +344,58 @@ async function commitFiles(
       );
       // Judged as a push of this commit would be: the caller's role and .githost/ grant, the
       // paths whole (path grants were checked above, so adminOnly is null).
-      const judged = await PushHooksWrite.judgeWrite(access, {
-        ref,
-        old: tip ?? ZERO_OID,
-        new: out.commit,
-        admin: answer.role === "admin",
-        hooksGranted: answer.paths.hooksGranted,
-        adminOnly: null,
-        paths: req.edits.map((e) => e.path),
-        pack: key,
-      });
-      if ("refused" in judged) fail(422, "hooks", judged.refused);
+      const judged =
+        onto !== null
+          ? null
+          : await PushHooksWrite.judgeWrite(access, {
+              ref,
+              old: tip ?? ZERO_OID,
+              new: out.commit,
+              admin: answer.role === "admin",
+              hooksGranted: answer.paths.hooksGranted,
+              adminOnly: null,
+              paths: req.edits.map((e) => e.path),
+              pack: key,
+            });
+      if (judged !== null && "refused" in judged)
+        fail(422, "hooks", judged.refused);
       const live = receive;
       const done = context.storage.transactionSync((): TryEnd => {
         const at = Date.now();
-        if ((RefsSql.select(sql, ref)?.oid ?? null) !== tip) {
+        if (tipNow() !== tip) {
           // Lost the race to a push: this pack goes; the next try holds its own key.
           PacksSql.insertGarbage(sql, key, "branch moved", at);
           return { end: "moved" };
         }
         const taken = PacksSql.takeReceive(sql, live.id);
         if (taken === undefined) return { end: "expired" };
+        if (onto !== null) {
+          PacksSql.insert(
+            sql,
+            {
+              key,
+              objects: out.objects,
+              bytes: out.pack_bytes,
+              duplicates: 0,
+              agent: login,
+              cut: null,
+              merged: null,
+            },
+            null,
+            at,
+          );
+          PacksActor.enqueueSettle(context, taken, out.pack_bytes);
+          onto.land(out.commit, at);
+          return {
+            end: "committed",
+            committed: {
+              commit: out.commit,
+              tree: out.tree,
+              old: tip,
+              blobs: Object.fromEntries(out.blobs),
+            },
+          };
+        }
         const [result] = RefsOps.apply(
           access,
           [
@@ -396,7 +446,8 @@ async function commitFiles(
           at,
         );
         PacksActor.enqueueSettle(context, taken, out.pack_bytes);
-        PushHooksWrite.commitWrite(access, judged.verdict, true, at);
+        if (judged !== null)
+          PushHooksWrite.commitWrite(access, judged.verdict, true, at);
         // As a push records it (git-receive): the one recorder, which feeds the payer's Tenant (the
         // push feed) and notify, not only the repository's own log. RefsOps.apply set pushed_at.
         RecordEvent.event(
@@ -499,4 +550,5 @@ function release(
   });
 }
 
+export type { Onto };
 export { MAX_DIR_ROWS, commitFiles, dirsOn };

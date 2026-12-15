@@ -14,7 +14,9 @@ import { HttpError } from "@githost/lib/http-error";
 import { codeGrant } from "../code/code-ops.ts";
 import * as CommitsOps from "../commits/commits-ops.ts";
 import type * as Commits from "../commits/commits.ts";
+import * as GitPropose from "../git/git-propose.ts";
 import * as IssuesSql from "../issues/issues-sql.ts";
+import { actingOf } from "../repo/acting.ts";
 import * as RefsSql from "../refs/refs-sql.ts";
 import type { Answer as CanAnswer } from "../repo/can.ts";
 import type * as Repo from "../repo/repo.ts";
@@ -145,14 +147,14 @@ async function applySuggestions(
       "validation",
       "the head branch is in another repository: apply the suggestion there and push",
     );
-  if (pull.topic !== null)
-    fail(
-      422,
-      "validation",
-      "this pull request has no head branch to commit to",
-    );
+  // A proposal (refs/for) has no head branch: the commit becomes its next revision, as the author's
+  // next push to refs/for would (git-propose.ts).
+  const proposal = pull.topic !== null;
   const head = pull.headOid;
-  if (RefsSql.select(sql, "refs/heads/" + pull.headRef)?.oid !== head)
+  if (
+    !proposal &&
+    RefsSql.select(sql, "refs/heads/" + pull.headRef)?.oid !== head
+  )
     fail(409, "conflict", "the head branch has moved: review it and try again");
   const comments = ids.map((id) => {
     const c = PullsSql.selectReviewComment(sql, entity.repoId, id);
@@ -277,14 +279,38 @@ async function applySuggestions(
       : ids.length === 1
         ? "Apply suggestion from code review"
         : "Apply suggestions from code review";
-  const committed = await CommitsOps.commitFiles(access, answer, {
-    branch: pull.headRef,
-    expect: head,
-    message:
-      trailers.length === 0 ? subject : subject + "\n\n" + trailers.join("\n"),
-    edits,
-  });
-  // RefsOps.apply moved the pull with its head (pushedHead), in the commit's own transaction.
+  const onto: CommitsOps.Onto | null = proposal
+    ? {
+        ref: "refs/pull/" + String(number) + "/head",
+        head: (s) => PullsSql.selectRow(s, number)?.headOid ?? null,
+        land: (commit, at) => {
+          GitPropose.moveProposal(
+            access,
+            actingOf(access, answer),
+            // Its edits are checked against the applier's paths as it's made (commitFiles).
+            { number, head: commit, pastPaths: false },
+            at,
+          );
+        },
+      }
+    : null;
+  const committed = await CommitsOps.commitFiles(
+    access,
+    answer,
+    {
+      // A proposal's commit names its base only to check the request; it lands on the pull.
+      branch: proposal ? pull.baseRef : pull.headRef,
+      expect: head,
+      message:
+        trailers.length === 0
+          ? subject
+          : subject + "\n\n" + trailers.join("\n"),
+      edits,
+    },
+    onto,
+  );
+  // RefsOps.apply moved the pull with its head (pushedHead), or the proposal moved itself, in the
+  // commit's own transaction.
   return {
     sha: committed.commit,
     applied: ids,

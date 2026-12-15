@@ -20,7 +20,13 @@ import * as Parse from "../issues/issues-parse.ts";
 import * as IssuesSql from "../issues/issues-sql.ts";
 import type * as Issues from "../issues/issues.ts";
 import { actingOf, readerOf } from "../repo/acting.ts";
-import { allows, callerOf, can, sameCaller } from "../repo/can.ts";
+import {
+  allows,
+  type Answer as CanAnswer,
+  callerOf,
+  can,
+  sameCaller,
+} from "../repo/can.ts";
 import type * as Repo from "../repo/repo.ts";
 import { matchRoute, requireAccepted } from "../route-guard.ts";
 import * as DecisionsOps from "../decisions/decisions-ops.ts";
@@ -450,20 +456,14 @@ async function routePulls(
       const pull =
         PullsSql.selectRow(sql, number()) ??
         notFound("pull request " + String(number()) + " not found");
-      // A proposal (refs/for) has no branch to commit to: its author pushes the change instead.
-      if (pull.topic !== null)
-        throw new HttpError({
-          status: 422,
-          type: "validation",
-          message:
-            "this pull request has no head branch: apply the suggestion locally and push to refs/for/" +
-            pull.baseRef +
-            " again",
-        });
-      // Whoever may push to the head branch may apply suggestions to it.
-      const answer = await can(access, "contents:write", {
-        ref: "refs/heads/" + pull.headRef,
-      });
+      // Who may: whoever may push to the head branch; for a proposal (refs/for), which has none,
+      // its author or whoever may review into its base (main's applySuggestions).
+      const answer =
+        pull.topic === null
+          ? await can(access, "contents:write", {
+              ref: "refs/heads/" + pull.headRef,
+            })
+          : await proposalApplier(access, pull);
       return json(
         await PullsSuggest.applySuggestions(access, answer, number(), {
           ids: asked,
@@ -720,6 +720,21 @@ async function routePulls(
         message: route.method + " " + route.path + " has no handler",
       });
   }
+}
+
+/**
+ * Who may apply suggestions to a proposal: its author (as they'd push it again), or whoever may
+ * review into its base; anyone else is refused as can() refuses pulls:review there.
+ */
+async function proposalApplier(
+  access: Repo.ContextAccess,
+  pull: PullsSql.PullRow,
+): Promise<CanAnswer> {
+  const author = IssuesSql.selectRow(access.context.sql, pull.number)?.authorId;
+  const read = await can(access, "pulls:read");
+  return read.subject.accountId !== null && read.subject.accountId === author
+    ? read
+    : can(access, "pulls:review", { ref: "refs/heads/" + pull.baseRef });
 }
 
 export { routePulls };

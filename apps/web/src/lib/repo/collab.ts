@@ -688,10 +688,12 @@ export function viewerOf(v: Issues.Viewer): Viewer {
   for (const [k, a] of map) {
     const c = v.can[a];
     out[k] = c.allowed;
+    // Labels, assignees and milestone: the Repo's triage refusal is about every triage action
+    // (its hint, "ask a maintainer", would win in abilities()); the role rule names what's withheld.
     if (!c.allowed)
       reasons[k] = {
         reason: c.reason ?? "",
-        ...(c.hint === null ? {} : { hint: c.hint }),
+        ...(c.hint === null || k === "can_label" ? {} : { hint: c.hint }),
       };
   }
   return out;
@@ -835,11 +837,15 @@ export function pullCommitOf(c: {
   };
 }
 
-/** A pull's viewer as abilities() reads it: the issue part's, and whether they may review. */
+/**
+ * A pull's viewer as abilities() reads it: the issue part's, and whether they may give a verdict
+ * (the Repo's `approve`: pulls:review's write, never on their own pull request). Commenting is the
+ * issue part's can_comment.
+ */
 export function pullViewerOf(v: Pulls.Viewer, p: Pulls.Stored): Viewer {
   const out = viewerOf(v);
   const reasons = out.reasons ?? {};
-  const review = v.pull.review;
+  const review = v.pull.approve;
   out.can_review = review.allowed;
   if (!review.allowed)
     reasons.can_review = {
@@ -1030,7 +1036,17 @@ export function withMergeBox(
   const viewer = pull.viewer ?? {};
   const reasons = viewer.reasons ?? {};
   const mine = g.blockers.find((b) => b.scope === "you") ?? g.blockers[0];
-  if (!box.canMerge && mine !== undefined)
+  // Write comes first, as main's: a reader is told that, not what blocks the merge for writers.
+  if (
+    !box.canMerge &&
+    !q.mayMerge &&
+    pull.state === "open" &&
+    pull.merged !== true
+  )
+    reasons.can_merge = {
+      reason: `Only people with write access to ${pull.base.ref} can merge.`,
+    };
+  else if (!box.canMerge && mine !== undefined)
     reasons.can_merge = { reason: mine.reason, hint: mine.hint };
   const open = pull.state === "open" && pull.merged !== true;
   const conflict = conflicted !== undefined;

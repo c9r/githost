@@ -78,10 +78,23 @@ function pullOf(
     deletions: p.deletions,
     changedFiles: p.changedFiles,
     ...verdictsOf(sql, number),
-    failingRequired: PullsChecks.failingRequired(sql, {
-      baseRef: p.base.ref,
-      headOid: p.head.oid,
-    }),
+    ...failingOf(sql, p.base.ref, p.head.oid),
+  };
+}
+
+/** The head's failing required checks, and where each says to look. */
+function failingOf(
+  sql: SqlStorage,
+  baseRef: string,
+  headOid: string,
+): Pick<Reviews.Pull, "failingRequired" | "failingUrls"> {
+  const failingRequired = PullsChecks.failingRequired(sql, {
+    baseRef,
+    headOid,
+  });
+  return {
+    failingRequired,
+    failingUrls: PullsChecks.failingRequiredUrls(sql, headOid, failingRequired),
   };
 }
 

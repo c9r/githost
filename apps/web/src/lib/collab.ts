@@ -1067,12 +1067,12 @@ function roleRules(
     : author || writer
       ? yes
       : no(
-          "Only the author and people with write access can close or reopen this.",
+          "Only the author and people with triage access can close or reopen this.",
         );
   const label = writer
     ? yes
     : no(
-        "Only people with write access can set labels, assignees and the milestone.",
+        "Only people with triage access can set labels, assignees and the milestone.",
       );
   let review: Can = yes;
   if (pull === null) review = no("Not a pull request.");
