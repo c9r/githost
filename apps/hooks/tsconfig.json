@@ -5,10 +5,9 @@
     "module": "es2022",
     "moduleResolution": "bundler",
     "lib": ["es2024"],
-    "types": [],
+    "types": ["@githost/lib/runtime"],
     "noEmit": true,
     "allowImportingTsExtensions": true
   },
-  // The runtime's globals and modules, as the gateway declares them, until @githost/lib carries them.
-  "include": ["src", "../gateway/src/runtime.d.ts", "../gateway/src/runtime-modules.d.ts"]
+  "include": ["src"]
 }

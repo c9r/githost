@@ -2,19 +2,15 @@
 // what acceptance:serve makes at each start, and what `pnpm selfhost` can make once per instance.
 // Node's own crypto, synchronous, so a caller needs no await to fill a map.
 import { generateKeyPairSync, randomBytes } from "node:crypto";
+import { ISSUER_NAMES, type IssuerName } from "../packages/lib/src/claims.ts";
 import { vapidKeysSync } from "../scripts/vapid-keys.ts";
 import type { Role } from "./workers.ts";
 
-/** The Workers that sign service claims: each holds its own SERVICE_KEYS (design/secrets.md). */
-export const ISSUERS: readonly Role[] = [
-  "auth",
-  "repo",
-  "api",
-  "mcp",
-  "web",
-  "git",
-  "engine",
-];
+/**
+ * The Workers that sign service claims, each holding its own SERVICE_KEYS: lib's list, which the
+ * verifier checks `iss` against, so the keys made and the keys verified are one list.
+ */
+export const ISSUERS: readonly IssuerName[] = ISSUER_NAMES;
 
 export interface PublicJwk {
   readonly kty: "OKP";
@@ -84,7 +80,9 @@ export function makeKeys(): KeySet {
     shared: {
       AUTH_SEAL_KEYS: symmetricRing(),
       IMAGE_PROXY_KEYS: symmetricRing(),
-      DATA_KEYS: symmetricRing(),
+      // c1, c2…: the kids CI_SECRETS_KEYS stored envelopes name, which a migrating instance copies
+      // in verbatim, so every instance's data ring counts one way (design/secrets.md, "Formats").
+      DATA_KEYS: symmetricRing("c1"),
       VAPID_KEYS: JSON.stringify(vapid),
       VAPID_PUBLIC_KEY: vapid.publicKey,
     },

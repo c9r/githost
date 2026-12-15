@@ -471,6 +471,10 @@ importers:
         version: 4.173.1(@types/node@24.19.5)(vitest@5.1.2(@opentelemetry/api@1.9.1)(@types/node@24.19.5)(jsdom@31.3.0(@noble/hashes@2.5.0))(vite@8.4.2(@types/node@24.19.5)(esbuild@0.28.2)(yaml@2.9.1)))
 
   apps/hooks:
+    dependencies:
+      '@githost/lib':
+        specifier: workspace:*
+        version: link:../../packages/lib
     devDependencies:
       '@cloudflare/build-output-utils':
         specifier: 'catalog:'
@@ -535,6 +539,10 @@ importers:
         version: 4.173.1(@types/node@24.19.5)(vitest@5.1.2(@opentelemetry/api@1.9.1)(@types/node@24.19.5)(jsdom@31.3.0(@noble/hashes@2.5.0))(vite@8.4.2(@types/node@24.19.5)(esbuild@0.28.2)(yaml@2.9.1)))
 
   apps/router:
+    dependencies:
+      '@githost/lib':
+        specifier: workspace:*
+        version: link:../../packages/lib
     devDependencies:
       '@cloudflare/workers-types':
         specifier: 'catalog:'
