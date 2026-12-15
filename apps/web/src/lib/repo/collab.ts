@@ -636,6 +636,13 @@ export function queueIds(entries: readonly MergeQueue.EntryVal[]): number[] {
   ]);
 }
 
+/** A pull's own entry in its base's merge queue (GET /pulls/:n's queueEntry), as its pages draw it. */
+export function pullQueueEntry(p: Pulls.Val, who: People): QueueEntry | null {
+  return p.queueEntry === null
+    ? null
+    : queueEntryOf(p.queueEntry, p.base.ref, who);
+}
+
 /** A pull request as its pages' header reads it: GET /pulls/:n (1), then its people (1). */
 export async function readPull(
   s: Services,
@@ -645,13 +652,15 @@ export async function readPull(
   const stored = await onRepo(s, "repo pull", (a) =>
     PullsClient.get(a, repoId, number),
   );
-  const who = await people(s, pullIds(stored));
-  // Who queued it and its group aren't on GET /pulls/:n (pull-queue).
+  const who = await people(s, [
+    ...pullIds(stored),
+    ...(stored.queueEntry === null ? [] : queueIds([stored.queueEntry])),
+  ]);
   return {
     stored,
     pull: {
       ...pullOf(stored, who),
-      merge_queue_entry: gap("pull-queue", null),
+      merge_queue_entry: pullQueueEntry(stored, who),
     },
     who,
   };
