@@ -617,6 +617,15 @@ async function routePulls(
     if (method === "POST") return await RestOps.postPull(call, owner, name);
     return notAllowed();
   }
+  // The repository's line comments come before /pulls/:number, as GitHub's paths read.
+  if (n === "comments") {
+    if (s.length === 2)
+      return await only("GET", () =>
+        PullsOps.listRepoComments(call, owner, name),
+      );
+    if (s.length === 3 && c !== undefined)
+      return await only("GET", () => PullsOps.getComment(call, owner, name, c));
+  }
   if (n === undefined) return notFound();
   if (s.length === 2) {
     if (method === "GET") return await PullsOps.getPull(call, owner, name, n);
@@ -624,8 +633,27 @@ async function routePulls(
       return await PullsOps.patchPull(call, owner, name, n);
     return notAllowed();
   }
-  if (s.length === 3 && c === "merge")
-    return await only("PUT", () => PullsOps.putMerge(call, owner, name, n));
+  if (s.length === 3 && c === "merge") {
+    if (method === "GET") return await PullsOps.getMerged(call, owner, name, n);
+    if (method === "PUT") return await PullsOps.putMerge(call, owner, name, n);
+    return notAllowed();
+  }
+  if (s.length === 3 && c === "requested_reviewers")
+    return await only("GET", () =>
+      PullsOps.getRequestedReviewers(call, owner, name, n),
+    );
+  if (s.length === 4 && c === "reviews" && id !== undefined)
+    return await only("GET", () =>
+      PullsOps.getReview(call, owner, name, n, id),
+    );
+  if (s.length === 5 && c === "reviews" && id !== undefined && e === "comments")
+    return await only("GET", () =>
+      PullsOps.listReviewComments(call, owner, name, n, id),
+    );
+  if (s.length === 4 && c === "threads" && id !== undefined)
+    return await only("GET", () =>
+      PullsOps.getThread(call, owner, name, n, id),
+    );
   if (s.length === 3 && c === "files")
     return await only("GET", () => PullsOps.listFiles(call, owner, name, n));
   if (s.length === 3 && c === "commits")
