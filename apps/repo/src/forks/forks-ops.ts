@@ -9,8 +9,15 @@ import type { SqlStorage } from "@cloudflare/workers-types";
 import { HttpError } from "@githost/lib/http-error";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
+import type { CodeActions } from "@githost/engine/contract";
+import { codeGrant } from "../code/code-ops.ts";
 import * as RecordEvent from "../events/record.ts";
+import * as RefsOps from "../refs/refs-ops.ts";
 import * as PacksSql from "../packs/packs-sql.ts";
+import * as MergeQueueOps from "../merge-queue/merge-queue-ops.ts";
+import * as MergeQueuePath from "../merge-queue/merge-queue-path.ts";
+import { MAX_TRACKING } from "../pulls/pulls-ops.ts";
+import * as PullsSql from "../pulls/pulls-sql.ts";
 import type * as Refs from "../refs/refs.ts";
 import { ZERO_OID } from "../refs/refs.ts";
 import * as RefsSql from "../refs/refs-sql.ts";
@@ -172,6 +179,187 @@ function refsPage(
   return refsAfter(context.sql, after);
 }
 
+/**
+ * POST /forks/lend, in a pull's head: its live keys for base `base`, which says it's in network
+ * `networkId`. The call is repo's own (S(repo, "fork")), so the claim is taken; the check is that
+ * this repository is in the same network. 403 otherwise.
+ */
+function lend(
+  context: Repo.Context,
+  base: number,
+  networkId: number,
+  track: string | null,
+  ref: string | null,
+): Forks.Lent {
+  if (
+    base === context.entity.repoId ||
+    ForksSql.selectNetwork(context.sql) !== networkId
+  )
+    throw new HttpError({
+      status: 403,
+      type: "forbidden",
+      message: "not in that fork network",
+    });
+  // A pull opening from `track`: this repository's pushes to it tell the base (synchronize).
+  if (track !== null)
+    context.storage.transactionSync(() =>
+      ForksSql.trackOutgoing(context.sql, track, base),
+    );
+  const packs = lent(context.sql);
+  const keys = packs.map((p) => p.key);
+  if (ref === null) return { keys };
+  return {
+    keys,
+    tip: RefsSql.select(context.sql, HEADS + ref)?.oid ?? null,
+    packs,
+  };
+}
+
+/**
+ * POST /forks/merge-upstream, in a fork: bring `branch` up to its parent's (GitHub's sync fork). The
+ * caller may write the branch (can(), 1). The parent lends its keys and the branch's tip (1); keys
+ * this fork doesn't list yet are borrowed through the ledger (1) and listed for good, since the
+ * branch will reference their objects. The engine says how the tips relate (mergeability, 1). A
+ * branch that already has the parent's moves nothing; one behind it fast-forwards, recorded as a
+ * merge by the caller. One that diverged is a 409: a merge commit here isn't built yet.
+ */
+async function mergeUpstream(
+  access: Repo.ContextAccess,
+  branch: string,
+  now: number,
+): Promise<Forks.MergedUpstream> {
+  const ref = HEADS + branch;
+  const answer = await can(access, "contents:write", { ref });
+  const { context } = access;
+  const parentId = context.entity.parentId;
+  const networkId = ForksSql.selectNetwork(context.sql);
+  if (parentId === null || networkId === undefined)
+    return invalid("repository", "this repository isn't a fork");
+  const ours = RefsSql.select(context.sql, ref)?.oid;
+  if (ours === undefined)
+    throw new HttpError({
+      status: 404,
+      type: "not-found",
+      message: "no branch " + branch + " here",
+    });
+  const upstream = await context.ports.forks.upstream(
+    parentId,
+    context.entity.repoId,
+    networkId,
+    branch,
+  );
+  if (upstream === "refused")
+    return invalid("repository", "the parent isn't in this fork's network");
+  const theirs = upstream.tip ?? null;
+  if (theirs === null)
+    return invalid("branch", "the parent has no branch " + branch);
+  const done = (mergeType: Forks.MergedUpstream["mergeType"]) => ({
+    mergeType,
+    branch,
+    parentId,
+  });
+  if (theirs === ours) return done("none");
+  const listed = new Set(PacksSql.select(context.sql).map((p) => p.key));
+  const fresh = (upstream.packs ?? []).filter((p) => !listed.has(p.key));
+  if (fresh.length > 0) {
+    await context.ports.forks.borrow(
+      networkId,
+      context.entity.repoId,
+      fresh.map((p) => p.key),
+    );
+    context.storage.transactionSync(() => addPacks(context.sql, fresh, now));
+  }
+  const relation = await context.ports.engine.code<
+    CodeActions["mergeability"]["answer"]
+  >(await codeGrant(context, null), "mergeability", {
+    ours,
+    theirs,
+    methods: ["merge"],
+  });
+  if (!relation.ok)
+    throw new HttpError({
+      status: relation.status === 422 ? 422 : 503,
+      type: relation.status === 422 ? "validation" : "unavailable",
+      message: relation.message,
+    });
+  const state = relation.value.merge?.state;
+  if (state === "up-to-date") return done("none");
+  if (state !== "fast-forward")
+    throw new HttpError({
+      status: 409,
+      type: "conflict",
+      message:
+        "the branch has diverged from its parent's: merging it here isn't supported yet",
+    });
+  const moved = context.storage.transactionSync(() =>
+    RefsOps.apply(
+      access,
+      [{ name: ref, old: ours, new: theirs, forced: false }],
+      {
+        by: answer.subject.accountId === null
+          ? null
+          : { accountId: answer.subject.accountId, ownerId: answer.subject.ownerId },
+        kind: answer.subject.ownerId === null ? "user" : "agent",
+        reason: "merge",
+        session: null,
+        chain: answer.subject.chain,
+        login: answer.subject.login,
+      },
+      now,
+      true,
+    ),
+  );
+  if (moved[0]?.ok !== true)
+    throw new HttpError({
+      status: 409,
+      type: "conflict",
+      message: "the branch moved meanwhile: try again",
+    });
+  return done("fast-forward");
+}
+
+/**
+ * The head's keys a read of pull `number` borrows, for its grant: none when its head is here, else
+ * the head's loan (1 subrequest). 422 when the head isn't in this repository's network any longer.
+ */
+async function borrowedFor(
+  context: Repo.Context,
+  number: number | null,
+): Promise<readonly string[]> {
+  if (number === null) return [];
+  const pull = PullsSql.selectRow(context.sql, number);
+  if (pull === undefined || pull.headRepoId === context.entity.repoId)
+    return [];
+  return headKeys(context, pull.headRepoId, null);
+}
+
+/**
+ * Head repository `headRepoId`'s live keys, lent to this one; 422 outside this network. `track`: the
+ * branch a pull is opening from, which the head records for its pushes to tell this repository.
+ */
+async function headKeys(
+  context: Repo.Context,
+  headRepoId: number,
+  track: string | null,
+): Promise<readonly string[]> {
+  const networkId = ForksSql.selectNetwork(context.sql);
+  const keys =
+    networkId === undefined
+      ? "refused"
+      : await context.ports.forks.lend(
+          headRepoId,
+          context.entity.repoId,
+          networkId,
+          track,
+        );
+  if (keys === "refused")
+    return invalid(
+      "head",
+      "the head repository isn't in this repository's fork network",
+    );
+  return keys;
+}
+
 /** Packs not listed yet: the fork's borrowed rows (no cut; a repack plans only its own). */
 function addPacks(
   sql: SqlStorage,
@@ -314,5 +502,145 @@ async function listForks(
   );
 }
 
-export type { ForksCopyRefsMessage as CopyRefsMessage };
-export { copyRefsStep, initFork, listForks, refsPage, snapshot };
+/** How many bases one synchronize step tells (forks.md): the rest go to the next step. */
+const SYNC_STEP = 3;
+
+interface ForksSyncOutgoingMessage {
+  readonly type: "forks/sync-outgoing";
+  readonly ref: string;
+  readonly before: Repo.Oid;
+  readonly after: Repo.Oid;
+  readonly forced: boolean;
+  readonly by: Repo.Actor | null;
+  /** The last base told: the step resumes after it. */
+  readonly cursor: number;
+}
+
+/**
+ * A ref write moved branch `ref` here (RefsOps.apply, in its transaction): when bases have pulls
+ * from it, one forks/sync-outgoing tells them. Synchronous, no subrequest. A deleted branch moves no
+ * pull's head, as for a branch in the base itself.
+ */
+function headPushed(
+  sql: SqlStorage,
+  ref: string,
+  push: {
+    readonly before: Repo.Oid;
+    readonly after: Repo.Oid;
+    readonly forced: boolean;
+  },
+  by: Repo.Actor | null,
+): void {
+  if (push.after === ZERO_OID || !ForksSql.hasOutgoing(sql, ref)) return;
+  const message: ForksSyncOutgoingMessage = {
+    type: "forks/sync-outgoing",
+    ref,
+    ...push,
+    by,
+    cursor: 0,
+  };
+  QueueSql.enqueue(sql, message, { priority: Queue.PRIORITY_BACKGROUND });
+}
+
+/**
+ * forks/sync-outgoing: tell ≤ SYNC_STEP bases that `ref` moved (one call each), and queue the rest.
+ * A base that answers no open pull (or is gone) is forgotten. A failed call throws, and the queue
+ * retries the step: a base told twice finds its pulls already at the head and moves nothing.
+ */
+async function syncOutgoingStep(
+  context: Repo.Context,
+  message: ForksSyncOutgoingMessage,
+): Promise<void> {
+  const bases = ForksSql.selectOutgoing(
+    context.sql,
+    message.ref,
+    message.cursor,
+    SYNC_STEP + 1,
+  );
+  const now = bases.slice(0, SYNC_STEP);
+  const done: number[] = [];
+  const act = ActsSql.tell(
+    context.sql,
+    ActsSql.select(context.sql, message.act),
+  );
+  for (const base of now) {
+    const answer = await context.ports.forks.synchronized(base, {
+      head: context.entity.repoId,
+      ref: message.ref,
+      before: message.before,
+      after: message.after,
+      forced: message.forced,
+      by: message.by,
+    });
+    if (answer === "gone" || answer.open === 0) done.push(base);
+  }
+  context.storage.transactionSync(() => {
+    for (const base of done)
+      ForksSql.dropOutgoing(context.sql, message.ref, base);
+    const last = now.at(-1);
+    if (bases.length > SYNC_STEP && last !== undefined)
+      QueueSql.enqueue(
+        context.sql,
+        { ...message, cursor: last },
+        { priority: Queue.PRIORITY_BACKGROUND },
+      );
+  });
+}
+
+/**
+ * POST /forks/synchronized, in a base: head repository `body.head`'s branch moved. Each open pull
+ * it heads here follows it (MergeQueueOps.pushedHead, as a push here does), as whoever pushed.
+ * No subrequest; the outdate and the compute are queued.
+ */
+function synchronized(
+  access: Repo.ContextAccess,
+  body: Forks.Synchronized,
+  now: number,
+): Forks.SynchronizedAnswer {
+  const { context } = access;
+  return context.storage.transactionSync(() => {
+    const open = PullsSql.selectOpenPullsWithHead(
+      context.sql,
+      body.head,
+      body.ref,
+      MAX_TRACKING,
+    ).length;
+    const { act, ...push } = body;
+    if (open > 0)
+      MergeQueueOps.pushedHead(
+        access,
+        MergeQueuePath.domainPath,
+        body.by === null
+          ? null
+          : { actor: body.by, role: null, relation: "contributor", chain: [] },
+        {
+          branch: body.ref,
+          before: body.before,
+          after: body.after,
+          forced: body.forced,
+        },
+        now,
+        body.head,
+      );
+    return { open };
+  });
+}
+
+export type {
+  ForksCopyRefsMessage as CopyRefsMessage,
+  ForksSyncOutgoingMessage as SyncOutgoingMessage,
+};
+export {
+  mergeUpstream,
+  borrowedFor,
+  copyRefsStep,
+  headPushed,
+  synchronized,
+  syncOutgoingStep,
+  headKeys,
+  initFork,
+  lend,
+  listForks,
+  refsPage,
+  snapshot,
+};

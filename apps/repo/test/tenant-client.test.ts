@@ -174,6 +174,25 @@ const CASES: Readonly<Record<keyof typeof F, Case>> = {
     f: F.theMergeReadsAHomesSources,
     call: (a) => TenantClient.viewSources(a, person),
   },
+  aPersonListsTheirAgentsRepositories: {
+    f: F.aPersonListsTheirAgentsRepositories,
+    call: (a) =>
+      TenantClient.agentRepos(a, person, {
+        accountId: ACCOUNTS.agent,
+        chain: [ACCOUNTS.person],
+        after: null,
+        limit: 100,
+      }),
+  },
+  aPersonReadsTheirAgentsActivity: {
+    f: F.aPersonReadsTheirAgentsActivity,
+    call: (a) =>
+      TenantClient.agentActivity(a, person, {
+        accountId: ACCOUNTS.agent,
+        cursor: null,
+        limit: 100,
+      }),
+  },
   theMergeSignsASourceItDoesntHold: {
     f: F.theMergeSignsASourceItDoesntHold,
     call: (a) =>

@@ -15,6 +15,7 @@ import migration0004 from "../../../migrations/reach/0004-counts.sql";
 import migration0005 from "../../../migrations/reach/0005-member-logins.sql";
 import migration0006 from "../../../migrations/reach/0006-people-logins.sql";
 import migration0007 from "../../../migrations/reach/0007-invitation-limits.sql";
+import migration0008 from "../../../migrations/reach/0008-agent-homes.sql";
 import type { Migration } from "@githost/lib/migrate";
 import type * as Reach from "./reach.ts";
 
@@ -31,6 +32,7 @@ const reachMigrations: readonly Migration[] = [
     name: "invitation-limits",
     sql: migration0007,
   },
+  { aspect: "reach", version: 8, name: "agent-homes", sql: migration0008 },
 ];
 
 const RANKED: readonly Reach.Role[] = [
@@ -726,6 +728,99 @@ function removeAccess(
     .toArray()[0];
 }
 
+/** Where a window of `size` repositories by id after `after` ends: its last id, or null when fewer remain. */
+function repoWindowEnd(
+  sql: SqlStorage,
+  after: number,
+  size: number,
+): number | null {
+  return (
+    sql
+      .exec<{ readonly repoId: number }>(
+        "SELECT repo_id AS repoId FROM repos WHERE repo_id > ? ORDER BY repo_id LIMIT 1 OFFSET ?",
+        after,
+        size - 1,
+      )
+      .toArray()[0]?.repoId ?? null
+  );
+}
+
+/**
+ * The repositories in (after, through] an account holds a role on by its own standing (a public one
+ * isn't its), by id, at most `limit`, each with the role it acts with: the lowest over it and each
+ * link of its chain, as GET /reach/role ranks them.
+ */
+function rankedRepos(
+  sql: SqlStorage,
+  accountId: number,
+  chain: readonly number[],
+  after: number,
+  through: number | null,
+  limit: number,
+): { readonly repoId: number; readonly rank: number }[] {
+  const own = lowestRank([accountId], { public: false, direct: true });
+  const acts = lowestRank([accountId, ...chain], {
+    public: true,
+    direct: true,
+  });
+  return sql
+    .exec<{ readonly repoId: number; readonly rank: number }>(
+      "SELECT repoId, rank FROM (SELECT r.repo_id AS repoId, " +
+        acts.sql +
+        " AS rank, " +
+        own.sql +
+        " AS own FROM repos r WHERE r.repo_id > ?" +
+        (through === null ? "" : " AND r.repo_id <= ?") +
+        ") WHERE own > 0 ORDER BY repoId LIMIT ?",
+      ...acts.args,
+      ...own.args,
+      after,
+      ...(through === null ? [] : [through]),
+      limit,
+    )
+    .toArray();
+}
+
+/** The home of an agent this Tenant holds no account row for, as recorded when it was granted. */
+function selectAgentHome(sql: SqlStorage, accountId: number): number | null {
+  return (
+    sql
+      .exec<{ readonly homeId: number }>(
+        "SELECT home_id AS homeId FROM agent_homes WHERE account_id = ?",
+        accountId,
+      )
+      .toArray()[0]?.homeId ?? null
+  );
+}
+
+function putAgentHome(
+  sql: SqlStorage,
+  accountId: number,
+  homeId: number,
+): void {
+  sql
+    .exec(
+      "INSERT INTO agent_homes (account_id, home_id) VALUES (?, ?) " +
+        "ON CONFLICT (account_id) DO UPDATE SET home_id = excluded.home_id RETURNING account_id",
+      accountId,
+      homeId,
+    )
+    .toArray();
+}
+
+/** A repository's direct grantees and their roles, for telling their homes it's gone. */
+function repoGrants(
+  sql: SqlStorage,
+  repoId: number,
+): { readonly accountId: number; readonly role: Reach.Role }[] {
+  return sql
+    .exec<{ readonly accountId: number; readonly role: Reach.Role }>(
+      "SELECT account_id AS accountId, role FROM access WHERE repo_id = ?",
+      repoId,
+    )
+    .toArray();
+}
+
 /** Whether the account holds any direct grant here. */
 function hasAccess(sql: SqlStorage, accountId: number): boolean {
   return (
@@ -1165,6 +1260,11 @@ export type {
 };
 export {
   reachMigrations as migrations,
+  selectAgentHome,
+  repoWindowEnd,
+  rankedRepos,
+  putAgentHome,
+  repoGrants,
   rankOf,
   roleAt,
   reachRank as rank,

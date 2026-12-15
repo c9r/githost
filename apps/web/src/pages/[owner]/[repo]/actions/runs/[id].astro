@@ -3,7 +3,7 @@
 // the jobs it `needs`), and for writers re-run / re-run failed / cancel, or approve a fork's run
 // that waits for them. Earlier attempts with ?attempt=<n>. On repo's CI client (lib/ci/read.ts): the repository (2), the run and a page of
 // its jobs (2), the people they name (1). A writer's re-run, cancel or approval is one more call.
-// Its logs as one download aren't served yet (ci-log-download).
+// Its logs as one ZIP aren't served yet (ci-log-download); each job's page links its raw log.
 import Button from "../../../../../components/Button.astro";
 import Flash from "../../../../../components/Flash.astro";
 import Icon from "../../../../../components/Icon.astro";
@@ -104,7 +104,7 @@ const apiUrl = `${Astro.url.origin}${ciApiPath(name)}/actions/runs/${run.id}`;
     <div class="stack">
       {note && <Flash variant={note.kind === "ok" ? "success" : "danger"} title={note.kind === "ok" ? "Done." : "Not done."} focus>{note.text}</Flash>}
       <div class="run-head"><PageHeader title={`${run.name} #${run.run_number}`}>
-        <StateLabel kind="run" slot="status" state={st} label={waiting ? "not yet approved" : ciWord(st)} />
+        <StateLabel kind="run" slot="status" state={waiting ? "waiting" : st} label={waiting ? "not yet approved" : ciWord(st)} />
         <Fragment slot="actions">
           {writer && !attempt && (
             <div class="row run-actions">
@@ -125,7 +125,7 @@ const apiUrl = `${Astro.url.origin}${ciApiPath(name)}/actions/runs/${run.id}`;
       </PageHeader></div>
       {waiting && (
         <Flash variant="attention" title="This run is from a fork and hasn't started.">
-          It comes from a pull request from a fork by <Who name={run.actor.login} kind={run.actor.type === "Bot" ? "Bot" : "User"} />, who can't write to this repository, so its workflows start once someone who can approves them.
+          It comes from a pull request from a fork by <Who name={run.actor.login} kind={run.actor.type === "Bot" ? "Bot" : "User"} />, who can't write to this repository, so its workflows start once someone who can write to it approves them.
           {writer ? " Read the pull request's changes first: approved, they run with no secrets and a read-only token, but they run." : " Someone with write access approves it."}
           {" "}Agents: <code class="api-call">POST {ciApiPath(name)}/actions/runs/{run.id}/approve</code>.
         </Flash>
@@ -133,7 +133,7 @@ const apiUrl = `${Astro.url.origin}${ciApiPath(name)}/actions/runs/${run.id}`;
       {attempt && <Flash variant="attention" title="Earlier attempt">This is attempt {attempt} of {run.run_attempt}. <a href={here}>See the latest attempt</a>.</Flash>}
       <dl class="summary sum panel">
         <div><dt>Triggered by</dt><dd><Who name={run.triggering_actor.login} kind={run.triggering_actor.type === "Bot" ? "Bot" : "User"} /><span class="muted">on {run.event.replace(/_/g, " ")}</span></dd></div>
-        {runTook === DIDNT_START ? <div><dt>Started</dt><dd>Canceled · {runTook}</dd></div> : <>
+        {waiting ? <div><dt>Queued</dt><dd><Time at={Date.parse(run.created_at)} /></dd></div> : runTook === DIDNT_START ? <div><dt>Started</dt><dd>Canceled · {runTook}</dd></div> : <>
           {started && <div><dt>Started</dt><dd><Time at={started} /></dd></div>}
           {/* A live run's time is as of this page: Reload beside it, not a loose line under the card. */}
           <div><dt>{live ? "Running for" : "Took"}</dt><dd class="num">{runTook || "not started"}{live && <a class="link" href={here}>Reload</a>}</dd></div>
@@ -156,7 +156,7 @@ const apiUrl = `${Astro.url.origin}${ciApiPath(name)}/actions/runs/${run.id}`;
     </div>
     <section aria-labelledby="jobs-h" class="stack">
       <h2 id="jobs-h">Jobs</h2>
-      {jobs.length === 0 ? <p class="empty">No jobs yet: the runner is reading the workflow.</p> : (
+      {waiting ? <p class="empty">No jobs until it's approved.</p> : jobs.length === 0 ? <p class="empty">No jobs yet: the runner is reading the workflow.</p> : (
         <ol class="stages">
           {stages.map((group, i) => (
             <li class="stage">

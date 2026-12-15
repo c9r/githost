@@ -20,7 +20,8 @@ import type { CodeActions } from "@githost/engine/contract";
 import { HttpError } from "@githost/lib/http-error";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
-import { codeGrant } from "../code/code-ops.ts";
+import { grantWith } from "../code/code-ops.ts";
+import * as ForksOps from "../forks/forks-ops.ts";
 import { storageKey } from "../git/git-fetch.ts";
 import type * as Issues from "../issues/issues.ts";
 import * as JobsOps from "../packs/jobs-ops.ts";
@@ -63,6 +64,9 @@ interface Prepared {
   readonly tip: Repo.Oid | null;
   readonly title: string;
   readonly author: Repo.Actor;
+  readonly number: number;
+  /** The head is a fork's: the merge borrows its packs and its pack carries the head's objects. */
+  readonly fork: boolean;
 }
 
 /** What the engine (or a fast-forward) made: the base's new tip, and the pack to record. */
@@ -120,6 +124,8 @@ function prepare(
     tip: RefsSql.select(sql, fullRef(pull.baseRef))?.oid ?? null,
     title: issue.title,
     author: { accountId: issue.authorId, ownerId: issue.authorOwnerId },
+    number,
+    fork: pull.headRepoId !== entity.repoId,
   };
 }
 
@@ -146,6 +152,7 @@ async function pathsRefusal(
   access: Repo.ContextAccess,
   as: MergeAs,
   pre: Prepared,
+  borrowed: readonly string[],
 ): Promise<Merge.Refused | null> {
   const ref = fullRef(pre.baseRef);
   if (!as.paths.needed(ref)) return null;
@@ -154,7 +161,7 @@ async function pathsRefusal(
   if (pre.tip !== null) {
     const r = await access.context.ports.engine.code<
       CodeActions["mergeability"]["answer"]
-    >(await codeGrant(access.context, null), "mergeability", {
+    >(await grantWith(access.context, null, "code", borrowed), "mergeability", {
       ours: pre.tip,
       theirs: pre.head,
       methods: [],
@@ -235,6 +242,10 @@ async function mergePull(
   const { context } = access;
   let pre = prepare(access, as, number, req);
   if ("ok" in pre) return pre;
+  // A fork's head lends its packs once for every call this merge makes (forks/lend, 1).
+  const borrowed = pre.fork
+    ? await ForksOps.borrowedFor(context, number)
+    : [];
   // The gate reads mergeability for this head and tip; when it's stale, compute it now.
   const first = MergeOps.gate(
     access,
@@ -242,7 +253,7 @@ async function mergePull(
     number,
   );
   if (!first.checked && pre.tip !== null) {
-    await computeNow(access, number);
+    await computeNow(access, number, borrowed);
     pre = prepare(access, as, number, req);
     if ("ok" in pre) return pre;
   }
@@ -251,7 +262,7 @@ async function mergePull(
   // The gate blocks a missing base; this keeps the engine's `ours` a commit if that ever changes.
   if (pre.tip === null)
     return refused(405, "not-mergeable", "the base branch doesn't exist");
-  const paths = await pathsRefusal(access, as, pre);
+  const paths = await pathsRefusal(access, as, pre, borrowed);
   if (paths !== null) return paths;
 
   const repo = context.entity;
@@ -287,7 +298,7 @@ async function mergePull(
     );
   });
 
-  const made = await engineMerge(access, as, number, req, pre, key);
+  const made = await engineMerge(access, as, number, req, pre, key, borrowed);
   return apply(access, as, number, req, pre, id, made);
 }
 
@@ -299,6 +310,7 @@ async function engineMerge(
   req: Merge.Request,
   pre: Prepared,
   key: string,
+  borrowed: readonly string[],
 ): Promise<Made | Merge.Refused> {
   const { context } = access;
   const merger = as.acting.actor.accountId;
@@ -309,9 +321,13 @@ async function engineMerge(
   const committer = identityOf(mergerLogin, merger, host);
   const authorLogin = logins.get(author);
   const r = await context.ports.engine.code<CodeActions["merge"]["answer"]>(
-    await codeGrant(context, merger, "push"),
+    // A fork's head: the grant borrows its packs (forks/lend), and `carry` puts what the head
+    // has and the base lacks into the merge's pack, so the base holds every object it now
+    // references (forks.md, "Merge"; past the class's object limit, a 422 before any write).
+    await grantWith(context, merger, "push", borrowed),
     "merge",
     {
+      ...(pre.fork ? { carry: true } : {}),
       key,
       ours: pre.tip ?? ZERO_OID, // never null: mergePull refused it
       theirs: pre.head,
@@ -339,7 +355,11 @@ async function engineMerge(
     return {
       oid: out.oid,
       method: "fast-forward",
-      pack: null,
+      // A carrying fast-forward stores the head's objects too.
+      pack:
+        out.pack === undefined || out.pack.objects === 0
+          ? null
+          : { objects: out.pack.objects, bytes: out.pack.bytes },
       login: logins.get(merger) ?? null,
       rewritten: [],
     };

@@ -62,6 +62,39 @@ interface ForkInit {
   readonly packs: readonly ForkPack[];
 }
 
+/** POST /forks/lend's answer: the head's live pack keys, for one call's grant at the base. */
+interface ForkLent {
+  readonly keys: readonly string[];
+  /** When the loan named a branch (`ref`): its tip here, or null when there's no such branch. */
+  readonly tip?: Repo.Oid | null | undefined;
+  /** When the loan named a branch: the packs whole, which a fork lists for good (merge-upstream). */
+  readonly packs?: readonly ForkPack[] | undefined;
+}
+
+/** POST /forks/merge-upstream's answer: what moved the fork's branch to its parent's. */
+interface ForkMergedUpstream {
+  /** "none": the branch already has the parent's. "fast-forward": it moved to the parent's tip. */
+  readonly mergeType: "none" | "fast-forward";
+  readonly branch: string;
+  readonly parentId: number;
+}
+
+/** POST /forks/synchronized's body, from a head repository whose branch moved, to a base. */
+interface ForkSynchronized {
+  readonly head: number;
+  readonly ref: string;
+  readonly before: Repo.Oid;
+  readonly after: Repo.Oid;
+  readonly forced: boolean;
+  /** Who pushed, as the head's ref write recorded them; null for no one. */
+  readonly by: Repo.Actor | null;
+}
+
+/** Its answer: how many of the base's open pulls the branch heads (0: the head forgets the base). */
+interface ForkSynchronizedAnswer {
+  readonly open: number;
+}
+
 /** One of a repository's direct forks, as its list answers. */
 interface ForkVal {
   readonly repoId: number;
@@ -99,12 +132,16 @@ export type {
   ForkCreateBody as CreateBody,
   ForkCreated as Created,
   ForkInit as Init,
+  ForkLent as Lent,
+  ForkMergedUpstream as MergedUpstream,
   ForkList as List,
   ForkPack as Pack,
   ForkRef as Ref,
   ForkRefsPage as RefsPage,
   ForkSnapshot as Snapshot,
   ForkSnapshotRequest as SnapshotRequest,
+  ForkSynchronized as Synchronized,
+  ForkSynchronizedAnswer as SynchronizedAnswer,
   ForkVal as Val,
 };
 export { MAX_FORKS_PAGE, MAX_LENT_PACKS, MAX_REFS_PAGE };

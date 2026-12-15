@@ -18,6 +18,11 @@ describe("the forks clients", () => {
       }),
     ),
   );
+  it(F.theOwnerSyncsARepositoryThatIsNoFork.name, () =>
+    replay(F.theOwnerSyncsARepositoryThatIsNoFork, (RepoDomain: Namespace, token) =>
+      ForksClient.mergeUpstream({ RepoDomain, token }, REPOS.personRepo, "main"),
+    ),
+  );
   it(S.aPersonForksARepository.name, () =>
     replay(S.aPersonForksARepository, (ns: Namespace, token) =>
       ForksClient.createFork(

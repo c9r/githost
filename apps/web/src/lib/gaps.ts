@@ -156,11 +156,11 @@ export const GAPS = {
   },
   "ci-log-download": {
     missing:
-      'a job\'s whole log, and a run\'s logs as a ZIP, as one download (main\'s "View the raw log" and "Download all logs (ZIP)")',
+      'a run\'s logs as one ZIP (main\'s "Download all logs (ZIP)")',
     meanwhile:
-      "a job's page shows its stored log (its first 4 MB) and its size, without a raw link; a run's page has no ZIP link",
+      "a run's page has no ZIP link; each job's page links its raw log",
     closes:
-      "plat-actors (a streamed log download through api, its bytes never held by a Worker)",
+      "plat-actors (an engine-side job that assembles a run's logs as one ZIP, streamed through api)",
   },
   "ci-run-actor": {
     missing: "runs filtered by who started them",
@@ -301,6 +301,13 @@ export const GAPS = {
       "Watching lists a deleted repository's watches with no Unwatch, and they stay after the purge",
     closes:
       "collab-watches-port (watch-delete on purge, or the Inbox ending its own copy)",
+  },
+  "issue-comment-total": {
+    missing:
+      "how many comments an issue file has, past the first page repo's record reads",
+    meanwhile:
+      'an issue file with more comments than one page shows no comment count, and says "More in its folder"',
+    closes: "collab-port (commentsTotal on record-client's Conversation)",
   },
 } as const satisfies Record<
   string,

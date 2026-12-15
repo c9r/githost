@@ -4,14 +4,18 @@ import type * as Queue from "@githost/lib/queue";
 import type * as Repo from "../repo/repo.ts";
 import * as ForksOps from "./forks-ops.ts";
 
-type ForksMessage = ForksOps.CopyRefsMessage;
+type ForksMessage = ForksOps.CopyRefsMessage | ForksOps.SyncOutgoingMessage;
 
 async function receiveForksMessage(
   access: Queue.ReceiveAccess<Repo.Context>,
   message: ForksMessage,
 ): Promise<void> {
-  // One message type: forks/copy-refs.
-  return ForksOps.copyRefsStep(access.context, message, Date.now());
+  switch (message.type) {
+    case "forks/copy-refs":
+      return ForksOps.copyRefsStep(access.context, message, Date.now());
+    case "forks/sync-outgoing":
+      return ForksOps.syncOutgoingStep(access.context, message);
+  }
 }
 
 const forksPolicies: Queue.Policies<ForksMessage> = {
@@ -19,6 +23,11 @@ const forksPolicies: Queue.Policies<ForksMessage> = {
     kind: "must-not-be-lost",
     why: "A fork whose copy stops has only some of its parent's branches and tags, and nothing would finish it. One page from the parent, and the ledger's borrow when the page met a newer pack.",
     cost: 2,
+  },
+  "forks/sync-outgoing": {
+    kind: "must-not-be-lost",
+    why: "A fork's push to a branch that heads pulls elsewhere: lost, those pulls keep the old head (their diff, checks and mergeability) until the branch moves again. One call to each of ≤ 3 bases; the rest go to the next step.",
+    cost: 3,
   },
 };
 

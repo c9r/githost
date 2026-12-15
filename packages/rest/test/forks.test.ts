@@ -1,0 +1,154 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import { HttpError } from "@githost/lib/http-error";
+import {
+  BOUNDS,
+  createFork,
+  listForks,
+  type ForkCreate,
+} from "../src/forks.ts";
+import { cursorOf } from "../src/page.ts";
+import {
+  BLANK,
+  MONA,
+  ORG,
+  WEB,
+  mona,
+  stranger,
+  within,
+  world,
+} from "./fakes.ts";
+
+const status = (n: number) => (e: unknown) =>
+  e instanceof HttpError && e.status === n;
+
+/** A create that records what it was asked and answers `repoId` (a row the directory has). */
+function creating(repoId: number) {
+  const asked: Parameters<ForkCreate>[0][] = [];
+  const create: ForkCreate = (body) => {
+    asked.push(body);
+    return Promise.resolve({ repoId });
+  };
+  return { asked, create };
+}
+
+void describe("forks", () => {
+  void it("forks into the caller's own account under the parent's name, answering the new repository", async () => {
+    const { deps, counts } = world(mona);
+    const { asked, create } = creating(BLANK);
+    const fork = await createFork(deps, create, "hubber", "web", {});
+    assert.deepEqual(asked, [
+      {
+        parent: { id: WEB },
+        owner: { id: MONA },
+        name: "web",
+        defaultBranchOnly: false,
+      },
+    ]);
+    assert.equal(fork.repository.full_name, "hubber/blank");
+    // The parent's row, the new row and its Repo; the create is the front's, not counted here.
+    within(counts, BOUNDS.createFork, 3);
+  });
+
+  void it("forks into an org, under a name asked, its default branch only", async () => {
+    const { deps, counts } = world(mona);
+    const { asked, create } = creating(BLANK);
+    await createFork(deps, create, "hubber", "web", {
+      organization: "octo-org",
+      name: "web-fork",
+      default_branch_only: true,
+    });
+    assert.deepEqual(asked, [
+      {
+        parent: { id: WEB },
+        owner: { id: ORG },
+        name: "web-fork",
+        defaultBranchOnly: true,
+      },
+    ]);
+    within(counts, BOUNDS.createFork, 4);
+  });
+
+  void it("names a fork in the parent's own owner after the caller, where the parent's name is taken", async () => {
+    const { deps, counts } = world(mona);
+    const { asked, create } = creating(BLANK);
+    await createFork(deps, create, "mona", "kiosk", {});
+    assert.equal(asked.at(0)?.name, "kiosk-mona");
+    within(counts, BOUNDS.createFork, 4);
+  });
+
+  void it("refuses a stranger to the call, an empty name, an unknown parent or org, creating nothing", async () => {
+    const { asked, create } = creating(BLANK);
+    await assert.rejects(
+      createFork(world().deps, create, "hubber", "web", {}),
+      status(401),
+    );
+    await assert.rejects(
+      createFork(world(mona).deps, create, "hubber", "web", { name: "" }),
+      status(422),
+    );
+    await assert.rejects(
+      createFork(world(mona).deps, create, "hubber", "nothing", {}),
+      status(404),
+    );
+    await assert.rejects(
+      createFork(world(mona).deps, create, "hubber", "web", {
+        organization: "hubot",
+      }),
+      status(404),
+    );
+    assert.deepEqual(asked, []);
+  });
+
+  void it("lists the forks newest first as minimal repositories, an owner gone named ghost, with a next page", async () => {
+    const { deps, counts, collabCalls } = world(stranger);
+    const page = await listForks(deps, "hubber", "web", undefined, {
+      limit: 2,
+    });
+    assert.deepEqual(
+      [collabCalls.at(0)?.path, collabCalls.at(0)?.search],
+      ["/forks", "?per_page=2"],
+    );
+    assert.deepEqual(
+      page.items.map((f) => [
+        f.id,
+        f.full_name,
+        f.private,
+        f.fork,
+        f.created_at,
+      ]),
+      [
+        [4001, "mona/web", false, true, "2026-12-15T08:00:00Z"],
+        [4002, "ghost/web", true, true, "2026-12-14T08:00:00Z"],
+      ],
+    );
+    assert.equal(page.next, cursorOf("forks", "1797235200000.4002"));
+    within(counts, BOUNDS.listForks, 3);
+  });
+
+  void it("pages on with repo's own cursor, and refuses another sort or another list's cursor", async () => {
+    const { deps, collabCalls } = world(stranger);
+    const page = await listForks(deps, "hubber", "web", "newest", {
+      cursor: cursorOf("forks", "1797235200000.4002"),
+    });
+    assert.equal(
+      collabCalls.at(0)?.search,
+      "?per_page=30&cursor=1797235200000.4002",
+    );
+    assert.deepEqual(page, { items: [], next: null });
+    await assert.rejects(
+      listForks(deps, "hubber", "web", "stargazers", {}),
+      status(422),
+    );
+    await assert.rejects(
+      listForks(deps, "hubber", "web", undefined, {
+        cursor: cursorOf("id", 3),
+      }),
+      status(422),
+    );
+    await assert.rejects(
+      listForks(deps, "hubber", "nothing", undefined, {}),
+      status(404),
+    );
+  });
+});

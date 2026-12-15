@@ -53,6 +53,7 @@ async function routeCode(
     context: access.context,
     forId: subjectOf(access).accountId,
     repo: body.repo,
+    pull: body.pull ?? null,
   };
   return json(
     isStreamAction(action)

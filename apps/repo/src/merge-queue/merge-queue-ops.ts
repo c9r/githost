@@ -84,9 +84,15 @@ const API_STATE: Readonly<
   locked: "LOCKED",
 };
 
-function valOf(e: MergeQueue.Entry, position: number): MergeQueue.EntryVal {
+function valOf(
+  e: MergeQueue.Entry,
+  position: number,
+  headline: { readonly title: string; readonly author: Repo.Actor } | undefined,
+): MergeQueue.EntryVal {
   return {
     number: e.number,
+    title: headline?.title ?? null,
+    author: headline?.author ?? null,
     base: e.base,
     position,
     state: API_STATE[e.state],
@@ -113,7 +119,11 @@ function entryVal(
     MergeQueueSql.selectBase(sql, e.base).findIndex(
       (x) => x.number === number,
     ) + 1;
-  return valOf(e, position);
+  return valOf(
+    e,
+    position,
+    IssuesSql.selectHeadlines(sql, [number]).get(number),
+  );
 }
 
 /** A queue entry's state as a pull shows it. */
@@ -162,11 +172,16 @@ function readQueue(
 ): MergeQueue.QueueVal {
   const { sql } = access.context;
   const q = queueOf(sql, base);
+  const entries = MergeQueueSql.selectBase(sql, base);
+  const headlines = IssuesSql.selectHeadlines(
+    sql,
+    entries.map((e) => e.number),
+  );
   return {
     base,
     configuration:
       q === null ? null : { ...q.config, requiredChecks: q.contexts },
-    entries: MergeQueueSql.selectBase(sql, base).map((e, i) => valOf(e, i + 1)),
+    entries: entries.map((e, i) => valOf(e, i + 1, headlines.get(e.number))),
   };
 }
 
@@ -1015,7 +1030,8 @@ function headMoved(
  * A ref write moved branch `branch` (RefsOps.apply, in its transaction): each open pull headed there
  * follows it (headMoved), at most PullsOps.MAX_TRACKING, the most a branch may head. The comments
  * the push outdates wait for the engine's paths, one pulls/outdate message for them all. A deleted
- * branch moves no head: its pulls keep their last one. Synchronous, no subrequest.
+ * branch moves no head: its pulls keep their last one. Synchronous, no subrequest. `headRepoId`: a
+ * fork's, when its push reached here through forks/synchronized.
  */
 function pushedHead(
   access: Repo.ContextAccess,
@@ -1023,12 +1039,13 @@ function pushedHead(
   by: Issues.Acting | null,
   push: MergeQueue.HeadPush,
   now: number,
+  headRepoId: number = access.context.entity.repoId,
 ): void {
   const { sql } = access.context;
   const moved: number[] = [];
   for (const number of PullsSql.selectOpenPullsWithHead(
     sql,
-    access.context.entity.repoId,
+    headRepoId,
     push.branch,
     PullsOps.MAX_TRACKING,
   )) {

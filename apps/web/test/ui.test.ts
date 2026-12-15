@@ -175,6 +175,9 @@ const PAGES: readonly (readonly [
     `/acceptance/atlas/commit/${"a1".repeat(20)}`,
     "parse: split on commas outside quotes",
   ],
+  // A history pushed in one go (test/mock/repo.ts legacy): it reads old, by each commit's date.
+  ["/acceptance/legacy/commits", "Commits"],
+  [`/acceptance/legacy/commit/${"c3".repeat(20)}`, "Moon phases for November"],
   // A folder is the repository's page, as its front page is: its name is the h1.
   ["/acceptance/atlas/tree?ref=refs/heads/main", "atlas"],
   ["/acceptance/atlas/tree?ref=refs/heads/main&path=src", "atlas"],
@@ -200,6 +203,8 @@ const PAGES: readonly (readonly [
   ["/acceptance/atlas/queue/main", "Merge queue for main"],
   ["/acceptance/atlas/decisions/decisions/release.md", "Ship 0.2 this week?"],
   ["/acceptance/atlas/decisions/decisions/nope.md", "Page not found"],
+  ["/acceptance/atlas/issues/issues/csv/quoting.md", "Quote-aware fields"],
+  ["/acceptance/atlas/issues/issues/csv/nope.md", "Page not found"],
   ["/acceptance/atlas/issues/5", "Empty input crashes parse()"],
   ["/acceptance/empty-repo/issues", "Issues"],
   ["/acceptance/nope", "Page not found"],
@@ -693,6 +698,58 @@ void describe("server rendering", () => {
     );
   });
 
+  void test("a history pushed in one go reads old: legacy's pages date each commit by its own committer date", async () => {
+    const get = async (path: string) =>
+      (
+        await fetch(`${base}${path}`, {
+          headers: { cookie: `githost_session=${SESSION}` },
+        })
+      ).text();
+    const pushed = "2026-12-08T10:00:00.000Z";
+    const history = await get("/acceptance/legacy/commits");
+    for (const day of [
+      "Nov 24, 2026",
+      "Nov 10, 2026",
+      "Oct 27, 2026",
+      "Oct 13, 2026",
+      "Oct 6, 2026",
+    ])
+      assert.match(history, new RegExp(`Commits on ${day}`));
+    assert.ok(
+      !history.includes(`datetime="${pushed}"`),
+      "no row dated by the push",
+    );
+    const file = await get(
+      "/acceptance/legacy/blob?ref=refs%2Fheads%2Fmain&path=tides.md",
+    );
+    assert.ok(
+      file.includes('datetime="2026-11-10T16:45:00.000Z"'),
+      "the file's last change, by its commit",
+    );
+    assert.ok(!file.includes(`datetime="${pushed}"`));
+    const blame = await get(
+      "/acceptance/legacy/blame?ref=refs%2Fheads%2Fmain&path=tides.md",
+    );
+    assert.ok(blame.includes('datetime="2026-10-06T09:00:00.000Z"'));
+    const moons = await get(`/acceptance/legacy/commit/${"c3".repeat(20)}`);
+    assert.match(
+      moons,
+      /Authored by[\s\S]*?datetime="2026-10-20T14:00:00.000Z"[\s\S]*?committed[\s\S]*?datetime="2026-10-27T08:15:00.000Z"/,
+    );
+    assert.match(moons, new RegExp(`Pushed by[\\s\\S]*?datetime="${pushed}"`));
+    assert.ok(
+      moons.includes("moons.md") && !moons.includes("No file changes"),
+      "its diff",
+    );
+    // Past a month the day reads as the site writes it, never ISO; blame leads with the author.
+    assert.ok(!history.includes(">2026-1"), "no raw ISO day in history");
+    assert.match(blame, /Written by[\s\S]*?Rhea Moon/);
+    assert.match(
+      blame,
+      /Rhea Moon[\s\S]*?<time[^>]*>[^<]*<\/time>[\s\S]*?pushed by builder-1/,
+    );
+  });
+
   void test("the inbox groups threads by repository, with messages apart, in a fixed number of calls", async () => {
     const res = await fetch(`${base}/notifications?view=all`, {
       headers: { cookie: `githost_session=${SESSION}` },
@@ -987,6 +1044,12 @@ void describe("server rendering", () => {
     const held = await (await get("/acceptance/atlas/actions/runs/13")).text();
     assert.match(held, /not yet approved/);
     assert.match(held, /Approve and run/);
+    // It waits on someone, so it reads as attention; it hasn't started, so no Took, and no jobs.
+    assert.match(held, /label-attention[^"]*"[^>]*>[\s\S]{0,400}not yet approved/);
+    assert.match(held, /someone who can write to it approves them/);
+    assert.match(held, /<dt[^>]*>Queued<\/dt>/);
+    assert.doesNotMatch(held, /<dt[^>]*>Took<\/dt>/);
+    assert.match(held, /No jobs until it's approved\./);
     assert.doesNotMatch(held, /Re-run all jobs/);
     const approve = await post(13, "approve");
     assert.match(approve.headers.get("location") ?? "", /done=Approved/);
@@ -1000,6 +1063,43 @@ void describe("server rendering", () => {
     assert.match(job, /Run tests/);
     assert.match(job, /parse::quoted_newline \.\.\. FAILED/);
     assert.match(job, /Process completed with exit code 101/);
+    // The whole log is a link, streamed by web with the viewer's seal; a stranger is refused it.
+    assert.match(
+      job,
+      /href="\/acceptance\/atlas\/actions\/jobs\/22\/logs"[^>]*>View the raw log</,
+    );
+    const raw = await get("/acceptance/atlas/actions/jobs/22/logs");
+    assert.equal(raw.status, 200);
+    assert.equal(raw.headers.get("content-type"), "text/plain; charset=utf-8");
+    assert.equal(raw.headers.get("x-content-type-options"), "nosniff");
+    assert.equal(raw.headers.get("cache-control"), "private, no-store");
+    const rawText = await raw.text();
+    // Its length passes through (a client that takes gzip gets it compressed, without one).
+    const whole = await fetch(`${base}/acceptance/atlas/actions/jobs/22/logs`, {
+      headers: {
+        cookie: `githost_session=${SESSION}`,
+        "accept-encoding": "identity",
+      },
+    });
+    assert.equal(
+      whole.headers.get("content-length"),
+      String(new TextEncoder().encode(rawText).length),
+    );
+    assert.match(rawText, /parse::quoted_newline \.\.\. FAILED/);
+    const stranger = await fetch(
+      `${base}/acceptance/atlas/actions/jobs/22/logs`,
+      { redirect: "manual" },
+    );
+    assert.equal(stranger.status, 404);
+    assert.equal(await stranger.text(), "404: Not Found\n");
+    assert.equal(
+      (await get("/acceptance/atlas/actions/jobs/21/logs")).status,
+      404,
+    );
+    assert.equal(
+      (await get("/acceptance/atlas/actions/jobs/x1/logs")).status,
+      404,
+    );
     const long = await (await get("/acceptance/atlas/actions/jobs/21")).text();
     // One range per response, cut after its last whole line; Show more of the log opens the next.
     assert.match(long, /Compiling part 1</);
@@ -1328,6 +1428,98 @@ void describe("server rendering", () => {
     assert.match(page, /Pull request #2/);
     assert.match(page, /queued by/);
     assert.equal((await get("docs")).status, 404);
+  });
+
+  void test("an issue file is repo's record conversation, and its forms commit against the blob the page showed", async () => {
+    const at = `${base}/acceptance/atlas/issues/issues/csv/quoting.md`;
+    const page = await (
+      await fetch(at, { headers: { cookie: `githost_session=${SESSION}` } })
+    ).text();
+    assert.match(page, /Part of\s*<a[^>]*>CSV 1\.0<\/a>/);
+    assert.match(page, /Backslash escapes/);
+    assert.match(page, /1 of 2 done/);
+    assert.match(page, /Started on the field splitter\./);
+    assert.match(page, new RegExp(`name="base" value="${"c1".repeat(20)}"`));
+    // Repo's history is oldest first; two commits in one second read in the order they were made.
+    assert.match(
+      page.replace(/<[^>]+>/g, " ").replace(/\s+/g, " "),
+      /moved this from Todo to Doing \S+ \S+ ago .{0,40}added the parser label/,
+    );
+    const send = (fields: Record<string, string>) =>
+      fetch(at, {
+        method: "POST",
+        body: new URLSearchParams(fields),
+        headers: {
+          origin: base,
+          "content-type": "application/x-www-form-urlencoded",
+          cookie: `githost_session=${SESSION}`,
+        },
+        redirect: "manual",
+      });
+    const post = (fields: Record<string, string>) =>
+      send(fields).then((r) =>
+        decodeURIComponent(r.headers.get("location") ?? "").replace(/\+/g, " "),
+      );
+    assert.match(await post({ markdown: "Looks right." }), /done=Commented\./);
+    assert.match(
+      await post({ markdown: "Done.", action: "close", base: "c1".repeat(20) }),
+      /done=Closed\./,
+    );
+    assert.match(
+      await post({ action: "reopen", base: "c1".repeat(20) }),
+      /done=Reopened\./,
+    );
+    // A close from a page with no blob is refused, and one from a page read before a change is
+    // too: before its comment is written, with the page drawn again and the words kept.
+    for (const fields of [
+      { action: "close", markdown: "Shipping it." },
+      { action: "close", markdown: "Shipping it.", base: "ab".repeat(20) },
+    ]) {
+      const r = await send(fields);
+      assert.equal(r.status, 409);
+      const again = await r.text();
+      assert.match(
+        again,
+        /This issue changed since you opened it\. Reload, and your words are below\./,
+      );
+      assert.match(
+        again,
+        /<textarea[^>]*name="markdown"[^>]*>Shipping it\.<\/textarea>/,
+      );
+    }
+    // An edit from a stale page too, and only an entry in this issue's folder.
+    assert.equal(
+      (
+        await send({
+          action: "edit-comment",
+          entry: "issues/csv/quoting/1.md",
+          markdown: "x",
+          base: "ab".repeat(20),
+        })
+      ).status,
+      409,
+    );
+    assert.match(
+      await post({
+        action: "delete-comment",
+        entry: "issues/csv/other/1.md",
+        base: "c2".repeat(20),
+      }),
+      /failed=That comment isn(?:'|’)t on this issue\./,
+    );
+    assert.match(
+      await post({
+        action: "edit-comment",
+        entry: "issues/csv/quoting/1.md",
+        markdown: "Started on the splitter.",
+        base: "c2".repeat(20),
+      }),
+      /done=Comment updated\./,
+    );
+    assert.match(
+      await post({ action: "promote", item: "Doubled quotes" }),
+      /done=Made an issue: Doubled quotes/,
+    );
   });
 
   void test("a decision is repo's record file, decidable by an administrator when it asks no one", async () => {

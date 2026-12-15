@@ -3,6 +3,7 @@
 // transaction re-reads the kept tip and the ref and moves it with RefsSql.apply. What the restore
 // replaces is kept in turn, so a restore is undone the same way. It records refs.pushed as a push
 // does, so the feed, notify, webhooks and CI see the branch come back.
+import * as ForksOps from "../forks/forks-ops.ts";
 import * as IssuesClosing from "../issues/issues-closing.ts";
 import { HttpError } from "@githost/lib/http-error";
 import * as RecordEvent from "../events/record.ts";
@@ -94,6 +95,13 @@ function applyRefs(
         branch,
         c.new === ZERO_OID ? null : c.new,
         now,
+      );
+      // Bases with pulls from this branch (a fork's) are told (forks/sync-outgoing, armed here).
+      ForksOps.headPushed(
+        access.context.sql,
+        branch,
+        { before: c.old, after: c.new, forced: c.forced !== false },
+        by?.actor ?? null,
       );
       if (c.new !== ZERO_OID)
         MergeQueueOps.pushedHead(

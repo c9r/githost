@@ -53,16 +53,16 @@ Those branches belong to the merge queue. Add your pull request to the queue ins
 ### `stale info (fetch first)`
 Someone else moved the ref after you last fetched it. `git fetch`, rebase or merge, and push again.
 
-### `too many refs/for refs: <n>, at most 20 per push; push them in batches`
-One push opens or updates at most 20 pull requests. Split it.
+### `this host accepts at most 20 refs/for refs in one push`
+One push opens or updates at most 20 pull requests, and one with more is refused whole.
 
-### `too many ref updates: over 5000 in one push (githost's limit, docs/using/repositories.md); push fewer refs at a time`
-A push updates at most 5,000 refs. Push branches or tags in batches.
+### `this host accepts at most 5000 ref updates in one push`
+A push updates at most 5,000 refs, and one with more is refused whole.
 [Large pushes](repositories.md#large-pushes)
 
-### `push refused: the request body exceeds 100 MB, the most one HTTP request may carry.`
-One push is one HTTP request, of at most 100 MB. Push the history in steps, oldest first, or
-import a bundle. [Large pushes](repositories.md#large-pushes)
+### `push refused: this host doesn't accept a push request over 100 MB.`
+One push is one HTTP request, of at most 100 MB, and this one was larger. Behind Cloudflare, git
+shows only `error: RPC failed; HTTP 413`. [Large pushes](repositories.md#large-pushes)
 
 ### `session: session URL has a secret-looking parameter (token, key, signature, password…); every reader of the repository sees session URLs`
 The URL in `git push -o session=…` looks like it carries a secret, and everyone who can read the
