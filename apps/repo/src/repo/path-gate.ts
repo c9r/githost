@@ -61,6 +61,27 @@ function pathsAllowed(
 }
 
 /**
+ * The hooks rule on the default branch, for a writer who may not change the hooks: a change to
+ * `.githost/register.ts` is refused, and so is a change whose paths couldn't be read whole
+ * (`complete` false), since it may hold one.
+ */
+function hooksAllowed(
+  changed: readonly string[],
+  complete: boolean,
+): PathAnswer {
+  if (complete && !changed.includes(HOOKS_PATH)) return { ok: true };
+  return {
+    ok: false,
+    status: 403,
+    reason: changed.includes(HOOKS_PATH)
+      ? `only a repository admin, or a grant naming .githost/, can change the hooks (${HOOKS_PATH})`
+      : `this change touches .githost/ and is larger than githost checks at once; only a repository admin, or a grant naming .githost/, can land it`,
+    path: HOOKS_PATH,
+    source: "the repository's hooks",
+  };
+}
+
+/**
  * A caller's path check for a write. `limited`: its write is path-limited. `needed(ref)`: whether this
  * write must read its paths at all (a path grant, or the hooks rule on the default branch for a
  * non-admin). `check`: the paths against the scopes, and on the default branch, `.githost/register.ts`
@@ -102,17 +123,11 @@ function pathGate(
         !grantsHooks &&
         changed.includes(HOOKS_PATH)
       )
-        return {
-          ok: false,
-          status: 403,
-          reason: `only a repository admin, or a grant naming .githost/, can change the hooks (${HOOKS_PATH})`,
-          path: HOOKS_PATH,
-          source: "the repository's hooks",
-        };
+        return hooksAllowed(changed, true);
       return { ok: true };
     },
   };
 }
 
 export type { PathScope, PathRefusal, PathAnswer, PathGate };
-export { HOOKS_PATH, pathsAllowed, pathGate };
+export { HOOKS_PATH, hooksAllowed, pathsAllowed, pathGate };

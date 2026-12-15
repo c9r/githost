@@ -94,6 +94,8 @@ interface Tenant {
   overLimit: boolean;
   role: Role | null;
   paths: readonly string[];
+  /** The caller's own grant names `.githost/` (the Tenant's `hooks`). */
+  hooks: boolean;
 }
 
 let next = 950;
@@ -111,6 +113,7 @@ async function repository(
     overLimit: false,
     role: "write",
     paths: [],
+    hooks: false,
   };
   const stub = domain(repoId);
   await runInDurableObject(stub, (instance: RepoDomain) => {
@@ -135,7 +138,7 @@ async function repository(
                     patterns: tenant.paths,
                   },
                 ],
-          hooks: false,
+          hooks: tenant.hooks,
           grantVersion: null,
           grant: null,
           teams: [],
@@ -593,6 +596,33 @@ describe("RepoService POST /git/receive", () => {
         unpack: "ok",
         refs: [
           { ref: "refs/heads/a..b", error: "funny refname" },
+          { ref: "refs/heads/ok", ok: true },
+        ],
+      },
+    });
+  });
+
+  it("refuses a push to refs/archive/*, which the server keeps, even the owner's", async () => {
+    const r = await repository("private");
+    const { engine } = fakeEngine((h) => stored(h));
+    expect(
+      await push(
+        await pushClaim(OWNER),
+        r.name,
+        [
+          { ref: "refs/archive/main/1", old: ZERO_OID, new: A },
+          { ref: "refs/heads/ok", old: ZERO_OID, new: A },
+        ],
+        engine,
+      ),
+    ).toEqual({
+      report: {
+        unpack: "ok",
+        refs: [
+          {
+            ref: "refs/archive/main/1",
+            error: "refs/archive/* is kept by the server",
+          },
           { ref: "refs/heads/ok", ok: true },
         ],
       },
@@ -1604,6 +1634,40 @@ describe("RepoService POST /git/receive", () => {
     expect(JSON.stringify(got)).not.toContain('"ok":true');
   });
 
+  it("refuses a writer's change to .githost/register.ts on the default branch, unless an admin's or a grant's names .githost/", async () => {
+    const hooksPush = (h: EngineReceiveHead) =>
+      stored(h, {
+        paths: [{ ref: "refs/heads/main", paths: [".githost/register.ts"] }],
+        hooks: { githost: { ref: "refs/heads/main", outside: false } },
+      });
+    const main = [{ ref: "refs/heads/main", old: ZERO_OID, new: A }];
+    const refusedFor = async (set: (t: Tenant) => void) => {
+      const r = await repository("private");
+      set(r.tenant);
+      const { engine } = fakeEngine(hooksPush);
+      const got = JSON.stringify(
+        await push(await pushClaim(OTHER), r.name, main, engine),
+      );
+      const ref = await sql(r.repoId, (s) =>
+        RefsSql.select(s, "refs/heads/main"),
+      );
+      return { got, moved: ref?.oid === A };
+    };
+    const writer = await refusedFor(() => undefined);
+    expect(writer.got).toContain(
+      "only a repository admin, or a grant naming .githost/, can change the hooks",
+    );
+    expect(writer.moved).toBe(false);
+    for (const set of [
+      (t: Tenant) => (t.role = "admin"),
+      (t: Tenant) => (t.hooks = true),
+    ]) {
+      const ok = await refusedFor(set);
+      expect(ok.got).toContain('"ok":true');
+      expect(ok.moved).toBe(true);
+    }
+  });
+
   it("releases a receive no commit took when it expires, and a late commit is told its window passed", async () => {
     const r = await repository("private");
     const { engine } = fakeEngine((h) => stored(h));
@@ -1660,6 +1724,8 @@ describe("updateRefusal", () => {
       ["refs/heads/main", { ref: "refs/heads/main", forced, merges }],
     ]),
     outside: new Map(),
+    githost: null,
+    changed: new Map(),
   });
   const update = { ref: "refs/heads/main", old: A, new: B };
 
@@ -1668,10 +1734,19 @@ describe("updateRefusal", () => {
     expect(updateRefusal(update, facts(true, false), [rule], [])).toContain(
       "force pushes are not allowed",
     );
-    // A caller can() lets bypass the rule may force-push, as can()'s own check allows.
+    // An admin may force-push past a rule that doesn't enforce admins, as on GitHub; not where it does.
     expect(
       updateRefusal(update, facts(true, false), [rule], [], true),
     ).toBeNull();
+    expect(
+      updateRefusal(
+        update,
+        facts(true, false),
+        [{ ...rule, enforceAdmins: true }],
+        [],
+        true,
+      ),
+    ).toContain("force pushes are not allowed");
     expect(updateRefusal(update, facts(false, true), [rule], [])).toContain(
       "merge commits are not allowed",
     );
@@ -1686,6 +1761,40 @@ describe("updateRefusal", () => {
         [],
       ),
     ).toContain("more updates than this host checks in one push");
+  });
+
+  it("holds the hooks rule where it applies, on a push that changes .githost/, failing closed", () => {
+    const changing = (
+      paths: string[] | null,
+      truncated = false,
+      githost: string | null = "refs/heads/main",
+    ) => ({
+      ...facts(false, false),
+      githost,
+      changed: new Map([
+        [
+          "refs/heads/main",
+          paths === null
+            ? null
+            : { paths, reverted: [], oids: null, truncated },
+        ],
+      ]),
+    });
+    const refuse = (f: ReturnType<typeof changing>, ruled = true) =>
+      updateRefusal(update, f, [], [], false, ruled);
+    expect(refuse(changing([".githost/register.ts", "README.md"]))).toContain(
+      "only a repository admin, or a grant naming .githost/, can change the hooks",
+    );
+    // Not ruled here (an admin, a grant naming .githost/, or another branch): it lands.
+    expect(refuse(changing([".githost/register.ts"]), false)).toBeNull();
+    // .githost/ changes, but not the hooks: it lands.
+    expect(refuse(changing([".githost/config"]))).toBeNull();
+    // The paths couldn't be read whole: it fails closed, only when .githost/ changes.
+    expect(refuse(changing(null))).toContain("larger than githost checks");
+    expect(refuse(changing(["README.md"], true))).toContain(
+      "larger than githost checks",
+    );
+    expect(refuse(changing(null, false, null))).toBeNull();
   });
 });
 

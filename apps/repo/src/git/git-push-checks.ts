@@ -8,28 +8,34 @@ import type {
   TipInfo,
 } from "@githost/engine/contract";
 import type * as Protection from "../protection/protection.ts";
-import { pathsAllowed, type PathScope } from "../repo/path-gate.ts";
+import {
+  hooksAllowed,
+  pathsAllowed,
+  type PathScope,
+} from "../repo/path-gate.ts";
 import { mostSpecific, normalizePattern } from "../repo/patterns.ts";
 import { ZERO_OID } from "../refs/refs.ts";
 import type { Command } from "../packs/packs.ts";
+import type * as Refs from "../refs/refs.ts";
 
 /**
- * Why `c` may not move its protected ref, or null. Creations and deletions are can()'s. `bypass`:
- * can() let this caller bypass the rule, which covers force pushes as can()'s own `force` check
- * does (plat-actors); linear history holds for everyone.
+ * Why `c` may not move its protected ref, or null. Creations and deletions are can()'s. `admin`:
+ * the writer is an admin, who may force-push past a rule that doesn't enforce admins, as on GitHub
+ * and as can()'s own `force` check allows; a pull request bypass doesn't cover force pushes, and
+ * linear history holds for everyone.
  */
 function protectedPush(
   c: Command,
   rule: Protection.Summary,
   check: ProtectCheck | undefined,
-  bypass = false,
+  admin = false,
 ): string | null {
   if (c.old === ZERO_OID || c.new === ZERO_OID) return null;
   // The engine checks every update within one budget per push; past it, a protected ref is
   // refused rather than moved unchecked.
   if (check === undefined)
     return "protected: more updates than this host checks in one push";
-  if (check.forced && !rule.forcePushes && !bypass)
+  if (check.forced && !rule.forcePushes && !(admin && !rule.enforceAdmins))
     return "protected: force pushes are not allowed (allow_force_pushes)";
   // Fails closed: anything but a definite "no merges" refuses.
   if (rule.linearHistory && check.merges !== false)
@@ -64,31 +70,43 @@ interface PushFacts {
   readonly tips: ReadonlyMap<string, TipInfo>;
   readonly protect: ReadonlyMap<string, ProtectCheck>;
   readonly outside: ReadonlyMap<string, PathsOutside>;
+  /** The default branch, when the push changes its `.githost/`; else null. */
+  readonly githost: string | null;
+  /** Per pushed branch, what it changes (null: unknown). */
+  readonly changed: ReadonlyMap<string, Refs.Changed | null>;
 }
 
 /**
  * Why `c` may not apply, given the engine's answer, or null: a branch must point to a commit, a
  * protected ref's force and merge rules hold, and a path-limited writer's branch stays in its
- * scopes. `rules`: the repository's protection rules, most specific wins. `bypass`: can()'s answer
- * for this ref.
+ * scopes. `rules`: the repository's protection rules, most specific wins. `admin`: the writer is
+ * an admin (protectedPush). `hooksRule`: the writer may not change the hooks here (git-receive.ts hooksRuled),
+ * so a push that changes `.githost/` on it may not change `.githost/register.ts`, and fails closed
+ * when its paths couldn't be read whole (main's pushhooks judge(), from the engine's same answer).
  */
 function updateRefusal(
   c: Command,
   facts: PushFacts,
   rules: readonly Protection.Summary[],
   scopes: readonly PathScope[],
-  bypass = false,
+  admin = false,
+  hooksRule = false,
 ): string | null {
   const branch = c.ref.startsWith("refs/heads/");
   if (branch && c.new !== ZERO_OID && facts.tips.get(c.new)?.kind !== "commit")
     return "branch must point to a commit";
   const rule = mostSpecific(normalizePattern(c.ref), rules);
   if (rule !== null) {
-    const refused = protectedPush(c, rule, facts.protect.get(c.ref), bypass);
+    const refused = protectedPush(c, rule, facts.protect.get(c.ref), admin);
     if (refused !== null) return refused;
   }
   if (scopes.length > 0 && branch && c.new !== ZERO_OID)
     return pathRefusal(scopes, facts.outside.get(c.ref));
+  if (hooksRule && c.new !== ZERO_OID && facts.githost === c.ref) {
+    const ch = facts.changed.get(c.ref) ?? null;
+    const r = hooksAllowed(ch?.paths ?? [], ch !== null && !ch.truncated);
+    if (!r.ok) return r.reason;
+  }
   return null;
 }
 

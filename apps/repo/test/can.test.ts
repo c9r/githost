@@ -444,6 +444,29 @@ describe("can: branch protection", () => {
         rules: [named],
       }),
     ).toEqual({ ok: true, role: "write", bypass: "refs/heads/main" });
+    // A force push past the rule is the admin's alone, as on GitHub: the named bypass covers pull
+    // requests only (rev-git's G-git-41).
+    const force = { ...push("main"), force: true };
+    expect(
+      await decide({
+        claims: person(PERSON),
+        action: "contents:write",
+        params: force,
+        reach: writer,
+        patterns: ["main"],
+        rules: [named],
+      }),
+    ).toMatchObject({ ok: false, status: 403 });
+    expect(
+      await decide({
+        claims: person(PERSON),
+        action: "contents:write",
+        params: force,
+        reach: admin,
+        patterns: ["main"],
+        rules: [loose],
+      }),
+    ).toEqual({ ok: true, role: "admin", bypass: "refs/heads/main" });
   });
 
   it("lets a member of an allowed team through, and no other team", async () => {
