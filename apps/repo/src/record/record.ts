@@ -190,6 +190,31 @@ interface ProjectPage extends Project {
 }
 
 /**
+ * GET /record/projects (?under=&after=): the projects at and below `under` (the root: every one,
+ * itself first), in path order after `after`, at most PROJECTS_PAGE; `next` the cursor past them.
+ */
+interface ProjectList {
+  readonly projects: readonly ProjectPage[];
+  readonly next: string | null;
+  /** The pass stopped at its cap of projects (record.rs MAX_PROJECTS): some folders aren't listed. */
+  readonly truncated: boolean;
+  /** No pass has been stored yet. */
+  readonly pending: boolean;
+}
+
+/** POST /record/projects: a project to make, `name` under `parent` ("" the root). */
+interface NewProject {
+  readonly name: string;
+  readonly parent: string;
+}
+
+/** A project made: its status file's path and the commit that added it. */
+interface ProjectMade {
+  readonly path: string;
+  readonly commit: string;
+}
+
+/**
  * Who reads a page: a repository admin (`owner`) sees its for-you lines and the decisions `for:`
  * leaves to nobody; `accountId` and `login` (owner/name for an agent) find what's theirs. Anonymous:
  * null both.
@@ -372,12 +397,6 @@ interface Similar {
   readonly items: readonly RecordFile[];
 }
 
-/** POST /record/projects: a project below `parent` ("" the root). */
-interface NewProject {
-  readonly parent: string;
-  readonly name: string;
-}
-
 /** POST /record/issues: an issue file in `project`'s issue folder. */
 interface NewIssue {
   readonly project: string;
@@ -454,11 +473,16 @@ const PAGE_PROJECTS = 100;
 const PAGE_ACTIVITY = 30;
 const PAGE_COMMENTS = 100;
 const PAGE_FILES = 100;
+/** Projects one GET /record/projects lists (the gateway's PROJECTS_PAGE). */
+const PROJECTS_PAGE = 100;
 /** Open decisions a page lists, decided ones, and the viewer's assigned issues (the gateway's). */
 const DECISIONS_OPEN = 20;
 const DECISIONS_DECIDED = 10;
 const ASSIGNED = 20;
-/** An issue's `state:` that closes it, while issue schemas aren't ported (the gateway's default). */
+/**
+ * An issue's `state:` that closes it: the gateway's default, until repo-record ports issue schemas
+ * (collab-port, plat-actors), whose `state.closed` a project may set otherwise.
+ */
 const CLOSED_STATE = "done";
 /** History kept per issue file. */
 const HISTORY_KEEP = 50;
@@ -484,6 +508,9 @@ export type {
   Stored,
   Summary,
   ProjectPage,
+  ProjectList,
+  NewProject,
+  ProjectMade,
   Viewer,
   FileKind,
   RecordFile as File,
@@ -500,7 +527,6 @@ export type {
   Column,
   Board,
   Similar,
-  NewProject,
   NewIssue,
   NewComment,
   IssueEdit,
@@ -520,6 +546,7 @@ export {
   PAGE_ACTIVITY,
   PAGE_COMMENTS,
   PAGE_FILES,
+  PROJECTS_PAGE,
   DECISIONS_OPEN,
   DECISIONS_DECIDED,
   ASSIGNED,

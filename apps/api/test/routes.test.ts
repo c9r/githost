@@ -48,7 +48,7 @@ const pullsRoute = (path: string): boolean =>
 
 /** A write of the accounts and repositories area: its key is `METHOD path`. */
 const accountRoute = (key: string): boolean =>
-  /^(POST \/api\/v3\/(user|orgs\/:org)\/repos|PATCH \/api\/v3\/user|\w+ \/api\/v3\/users\/:username\/site_admin|PUT \/api\/v3\/repos\/:owner\/:repo\/collaborators\/:username|\w+ \/api\/v3\/user\/repository_invitations(\/:invitation_id)?|GET \/api\/v3\/repos\/:owner\/:repo\/activity|\w+ \/api\/v3\/repos\/:owner\/:repo\/archived-refs(\/restore)?|POST \/api\/v3\/repos\/:owner\/:repo\/provenance\/sessions)$/.test(
+  /^(POST \/api\/v3\/(user|orgs\/:org)\/repos|PATCH \/api\/v3\/user|\w+ \/api\/v3\/users\/:username\/site_admin|PUT \/api\/v3\/repos\/:owner\/:repo\/collaborators\/:username|\w+ \/api\/v3\/user\/repository_invitations(\/:invitation_id)?|GET \/api\/v3\/repos\/:owner\/:repo\/activity|\w+ \/api\/v3\/repos\/:owner\/:repo\/archived-refs(\/restore)?|POST \/api\/v3\/repos\/:owner\/:repo\/provenance\/sessions|POST \/api\/repos\/:owner\/:repo\/projects)$/.test(
     key,
   );
 
@@ -306,6 +306,36 @@ const REST_PATHS: readonly (readonly [string, string])[] = [
 
 const CASES: readonly Case[] = [
   {
+    method: "POST",
+    route: "/api/repos/:owner/:repo/projects",
+    name: "a signed-in caller makes a project",
+    exact: false,
+    async run() {
+      const w = fakeWorld();
+      await call(w, "POST", "/api/repos/acceptance/pin/projects", {
+        auth: "Bearer " + w.accounts.person.token,
+        body: { name: "Web header" },
+      });
+      return w;
+    },
+  },
+  ...[
+    "/api/repos/acceptance/pin/projects",
+    "/api/repos/acceptance/pin/projects?path=",
+  ].map((path): Case => ({
+    method: "GET",
+    route: "/api/repos/:owner/:repo/projects",
+    name: "a signed-in caller's projects: " + path,
+    exact: false,
+    async run() {
+      const w = fakeWorld();
+      await call(w, "GET", path, {
+        auth: "Bearer " + w.accounts.person.token,
+      });
+      return w;
+    },
+  })),
+  {
     method: "GET",
     route: "/api/repos/:owner/:repo/record",
     name: "a signed-in caller's record page, its authors named",
@@ -516,6 +546,7 @@ describe("each route's subrequest bound", () => {
       "/api/v3/repos/:owner/:repo": 3 + Repos.BOUNDS.getRepo,
       "/api/v3/repositories/:id": 3 + Repos.BOUNDS.getRepoById,
       "/api/repos/:owner/:repo/record": 3 + RecordRest.BOUNDS.getRecord,
+      "/api/repos/:owner/:repo/projects": 3 + RecordRest.BOUNDS.getProjects,
     });
     const P = "/api/v3/repos/:owner/:repo";
     expect(
@@ -583,6 +614,8 @@ describe("each route's subrequest bound", () => {
         3 + Archived.BOUNDS.restoreArchived,
       "POST /api/v3/repos/:owner/:repo/provenance/sessions":
         3 + ProvenanceRest.BOUNDS.attachSessions,
+      "POST /api/repos/:owner/:repo/projects":
+        3 + RecordRest.BOUNDS.createProject,
     });
     expect(
       Object.fromEntries(
@@ -624,6 +657,9 @@ describe("each route's subrequest bound", () => {
       "POST /api/admin/signin/links": 4,
       "DELETE /api/admin/signin/links/:login": 4,
       "GET /api/repos/:owner/:repo/record": 3 + RecordRest.BOUNDS.getRecord,
+      "GET /api/repos/:owner/:repo/projects": 3 + RecordRest.BOUNDS.getProjects,
+      "POST /api/repos/:owner/:repo/projects":
+        3 + RecordRest.BOUNDS.createProject,
     });
     expect(apiMaxSubrequests()).toBe(3 + Users.BOUNDS.getUser);
   });

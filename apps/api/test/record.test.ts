@@ -42,4 +42,34 @@ describe("the record page", () => {
     });
     expect(post.status).toBe(405);
   });
+
+  it("lists projects, or reads one project's page without the root's branches", async () => {
+    const w = fakeWorld();
+    const auth = "Bearer " + w.accounts.person.token;
+    const list = await call(w, "GET", PIN + "/projects?under=/&after=a", {
+      auth,
+    });
+    expect(list.status).toBe(200);
+    expect(list.body).toMatchObject({
+      projects: [
+        { path: "", below: 1, last: { author: { name: "Mona" } } },
+        { path: "web", status_line: "Shipping the header.", below: 0 },
+      ],
+      next: "web",
+      truncated: false,
+      pending: false,
+    });
+    const page = await call(w, "GET", PIN + "/projects?path=/web/", { auth });
+    expect(page.status).toBe(200);
+    expect(page.body).toMatchObject({
+      pending: false,
+      page: ORIGIN + "/acceptance/pin/record?project=web",
+    });
+    expect((page.body as Record<string, unknown>)["branches"]).toBeUndefined();
+    expect(
+      w.sent
+        .filter((s) => s.to === "repo" && s.path.startsWith("/record"))
+        .map((s) => s.path),
+    ).toEqual(["/record/projects?after=a", "/record?project=web"]);
+  });
 });
