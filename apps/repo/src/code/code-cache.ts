@@ -14,7 +14,8 @@
 //   next push), and never one past MAX_VALUE: those ask the engine each time.
 // - A KV failure is a miss, never the read's failure: the cache only saves the engine its work.
 //
-// Subrequests: one get; on a miss, the engine's call and one put.
+// Subrequests: one get; on a miss, the engine's call and one put. A blob's bytes (≤ MAX_VALUE) are
+// kept the same way by RepoService, under `blob/`, after the Repo DO's plan has decided the read.
 import type * as Engine from "../repo/engine-port.ts";
 
 /** What the cache needs of KV: a JSON get and a put with an expiry (a KVNamespace is one). */
@@ -108,5 +109,89 @@ async function cachedRead<T>(
   return answer;
 }
 
-export type { CacheScope, CodeCacheKv };
-export { CODE_CACHE_VERSION, MAX_VALUE, TTL_S, cachedRead, keyOf };
+// ---- blob bytes (RepoService, after the Repo DO's plan) ----
+
+/** What the blob cache needs of KV: bytes with their headers' facts (a KVNamespace is one). */
+interface BlobCacheKv {
+  getWithMetadata(
+    key: string,
+    type: "arrayBuffer",
+  ): Promise<{ value: ArrayBuffer | null; metadata: unknown }>;
+  put(
+    key: string,
+    value: ArrayBuffer,
+    options: { expirationTtl: number; metadata: BlobFacts },
+  ): Promise<void>;
+}
+
+/** What a blob's answer says beside its bytes: its status, type and oid. */
+interface BlobFacts {
+  readonly status: number;
+  readonly type: string;
+  readonly oid: string;
+}
+
+/** A blob read's key: as a JSON read's, under `blob/`. */
+async function blobKeyOf(
+  scope: CacheScope,
+  params: Engine.Params,
+): Promise<string> {
+  return "blob" + (await keyOf(scope, "blob", params)).slice("code".length);
+}
+
+function factsOf(v: unknown): BlobFacts | undefined {
+  return typeof v === "object" &&
+    v !== null &&
+    "status" in v &&
+    typeof v.status === "number" &&
+    "type" in v &&
+    typeof v.type === "string" &&
+    "oid" in v &&
+    typeof v.oid === "string"
+    ? { status: v.status, type: v.type, oid: v.oid }
+    : undefined;
+}
+
+/** A kept blob, or null (a miss, or KV failing: either way the engine is asked). */
+async function getBlob(
+  kv: BlobCacheKv,
+  key: string,
+): Promise<{ readonly bytes: ArrayBuffer; readonly facts: BlobFacts } | null> {
+  try {
+    const { value, metadata } = await kv.getWithMetadata(key, "arrayBuffer");
+    const facts = factsOf(metadata);
+    return value === null || facts === undefined
+      ? null
+      : { bytes: value, facts };
+  } catch (error) {
+    console.error("blob cache: get failed, asking the engine", error);
+    return null;
+  }
+}
+
+/** Keep a blob's bytes (at most MAX_VALUE); a KV failure only costs the next read the engine. */
+async function putBlob(
+  kv: BlobCacheKv,
+  key: string,
+  bytes: ArrayBuffer,
+  facts: BlobFacts,
+): Promise<void> {
+  if (bytes.byteLength > MAX_VALUE) return;
+  try {
+    await kv.put(key, bytes, { expirationTtl: TTL_S, metadata: facts });
+  } catch (error) {
+    console.error("blob cache: put failed", error);
+  }
+}
+
+export type { BlobCacheKv, BlobFacts, CacheScope, CodeCacheKv };
+export {
+  CODE_CACHE_VERSION,
+  MAX_VALUE,
+  TTL_S,
+  blobKeyOf,
+  cachedRead,
+  getBlob,
+  keyOf,
+  putBlob,
+};
