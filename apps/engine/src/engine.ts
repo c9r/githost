@@ -956,6 +956,18 @@ export interface CodeActions {
     answer: CodeBranches;
   };
   /**
+   * A page of code search over HEAD's branch, from the repository's index (search.rs): the Repo DO
+   * reads its manifest and EngineDomain searches its segments. `q` is the engine's query (words,
+   * "phrases", /regex/, path:, language:, extension:, NOT, OR); one the engine can't read is a 422.
+   * Only the first 1,000 results are served. The index may lag the branch: `indexed` is the commit it
+   * reads (null before the first build, when nothing matches), and `behind` says a build was wanted,
+   * which `incomplete_results` reports too.
+   */
+  search: {
+    params: { q: string; page?: number; per_page?: number };
+    answer: SearchCodeResult & { indexed: string | null; behind: boolean };
+  };
+  /**
    * A dry run of each merge method of `theirs` into `ours` (oids), writing nothing; with `owners`
    * the code owners of the change (CODEOWNERS at `ours`), with `paths: N` the change's paths, with
    * `size` its sums. 422 when the merge base is too far (compare's answer). With `carry` (a
@@ -1101,7 +1113,71 @@ export type Job =
       rootsKey: string;
       key: string;
       extra: string;
+    }
+  /**
+   * Build the code search index of `target` (search.rs index): from `base` and its `segments`
+   * when given, adding what changed since, else whole. New segments go to R2 under `prefix`
+   * (`search/<repo>/<id>`), at most SEARCH_MAX_SEGMENTS in all, merged geometrically, so a query
+   * reads a bounded number. One build per repository at a time: another answers "indexing".
+   */
+  | {
+      kind: "index";
+      target: string;
+      base: string | null;
+      segments: SearchSegment[];
+      prefix: string;
     };
+
+/** A code search index segment in R2 (search.rs SegRef): `search/<repo>/<name>.seg`. */
+export interface SearchSegment {
+  key: string;
+  docs: number;
+  bytes: number;
+}
+/** The most segments an index holds (search.rs merges geometrically past it). */
+export const SEARCH_MAX_SEGMENTS = 8;
+/** An index build's answer: the manifest after it, and the segments it superseded. */
+export interface IndexResult {
+  /** The commit indexed. */
+  indexed: string;
+  segments: SearchSegment[];
+  /** Segment keys no longer in the manifest: garbage once the new one is swapped in. */
+  drop: string[];
+  stats: Record<string, unknown>;
+}
+
+/**
+ * POST /search/query: a code search over this repository's index (search_query.rs), under a `code`
+ * grant. `segments` are the manifest's keys (≤ SEARCH_MAX_SEGMENTS, each under `search/<repo>/`),
+ * `commit` the one they index. `q` is the query text past repo's qualifiers, as GitHub reads it.
+ */
+export interface SearchCodeRequest extends Granted {
+  commit: string;
+  segments: string[];
+  q: string;
+  page: number;
+  per_page: number;
+}
+/** The engine's answer (the gateway's search/api.ts EngineQueryResult); a query it can't read is a 422. */
+export interface SearchCodeResult {
+  total_count: number;
+  incomplete_results: boolean;
+  /** Files in what was searched indexed by path only (over 1 MiB, binary or minified). */
+  path_only?: number | undefined;
+  items: SearchCodeItem[];
+}
+export interface SearchCodeItem {
+  repo: string;
+  path: string;
+  sha: string;
+  language: string | null;
+  score: number;
+  matches: { line: number; text: string; ranges: [number, number][] }[];
+  /** Every matching line, of which `matches` shows the first 5. */
+  match_lines?: number | undefined;
+  /** False when the file is indexed by path only: its content can't match. */
+  content_indexed?: boolean | undefined;
+}
 
 /** What each job answers, in its report (today's engine JSON). */
 export interface RepackResult {
@@ -1205,7 +1281,10 @@ export interface ConcatRequest extends Granted {
   objects: number;
 }
 
-/** POST /packs/delete: collection, of keys under the grant's write prefix only. ≤ 1,000. */
+/**
+ * POST /packs/delete: collection, of keys under the grant's write prefix only. ≤ 1,000: packs
+ * (`<repo>/<name>.pack`), a job's roots, and code search's segments (`search/<repo>/<name>.seg`).
+ */
 export interface DeleteRequest extends Granted {
   keys: string[];
 }
@@ -1256,6 +1335,11 @@ export interface LogRange {
 /** POST /packs/list: one page of the orphan sweep under the grant's write prefix. */
 export interface ListRequest extends Granted {
   cursor: string | null;
+  /**
+   * What it lists under the grant's write prefix: its packs (absent), or its code search segments,
+   * whose keys come back whole (`search/<repo>/<name>.seg`, as delete takes them).
+   */
+  area?: "search" | undefined;
 }
 export interface ListPage {
   objects: { key: string; uploaded: number; size: number }[];
@@ -1278,6 +1362,7 @@ export interface PackJobReport {
     | { ok: true; kind: "repack"; value: RepackResult }
     | { ok: true; kind: "scan"; value: ScanResult }
     | { ok: true; kind: "rewrite"; value: RewriteResult }
+    | { ok: true; kind: "index"; value: IndexResult }
     | { ok: false; error: string };
 }
 
@@ -1333,6 +1418,11 @@ export interface EngineDomainClient {
   ): Promise<UploadPackResult & Forgotten>;
   /** POST /code/:action. */
   code(access: DomainAccess, req: CodeRequest): Promise<CodeResult>;
+  /** A code search; an HttpError 422 when the engine can't read the query. */
+  searchCode(
+    access: DomainAccess,
+    req: SearchCodeRequest,
+  ): Promise<SearchCodeResult>;
   /** POST /jobs: 202 once accepted; the result comes as a PackJobReport. */
   startJob(access: DomainAccess, req: JobRequest): Promise<JobAccepted>;
   /** POST /adopt. */

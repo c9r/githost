@@ -24,7 +24,9 @@ import {
   engineProxyKey,
   mintEgress,
 } from "./egress-auth.ts";
+import { SEARCH_MAX_SEGMENTS } from "./engine.ts";
 import type {
+  IndexResult,
   Job,
   JobAccepted,
   PackJobReport,
@@ -33,6 +35,7 @@ import type {
   RepackResult,
   RewriteResult,
   ScanResult,
+  SearchSegment,
   UploadPackHead,
 } from "./engine.ts";
 import {
@@ -149,6 +152,23 @@ const JOB_ID = /^[A-Za-z0-9-]{1,64}$/;
 const strings = (v: unknown): v is string[] =>
   Array.isArray(v) && v.every((s) => typeof s === "string");
 const OID = /^[0-9a-f]{40}$/;
+/** A code search segment's R2 key (search.rs key_name), and an index build's prefix for its new one. */
+const SEGMENT_KEY = /^search\/[^/]+\/[A-Za-z0-9-]+\.seg$/;
+const SEGMENT_PREFIX = /^search\/[^/]+\/[A-Za-z0-9-]+$/;
+const count = (n: unknown): n is number =>
+  typeof n === "number" && Number.isSafeInteger(n) && n >= 0;
+/** A manifest's segment of `repo`'s index. */
+const isSegment = (x: unknown, repo: string): x is SearchSegment => {
+  if (typeof x !== "object" || x === null) return false;
+  const key: unknown = Reflect.get(x, "key");
+  return (
+    typeof key === "string" &&
+    SEGMENT_KEY.test(key) &&
+    key.startsWith(`search/${repo}/`) &&
+    count(Reflect.get(x, "docs")) &&
+    count(Reflect.get(x, "bytes"))
+  );
+};
 
 /**
  * The job, checked against the grant: a repack merges only live packs (its scope's keys); a
@@ -204,8 +224,31 @@ function jobOf(raw: unknown, v: Verified): Job {
       if (extra === key) return bad("A rewrite's extra key isn't its key");
       return { kind, pack, rootsKey: rootsKey(), key, extra };
     }
+    case "index": {
+      const target = get("target");
+      const base = get("base");
+      const prefix = get("prefix");
+      const segments = get("segments");
+      if (typeof target !== "string" || !OID.test(target))
+        return bad("An index builds a commit");
+      if (base !== null && (typeof base !== "string" || !OID.test(base)))
+        return bad("An index's base is a commit, or null");
+      if (
+        typeof prefix !== "string" ||
+        !SEGMENT_PREFIX.test(prefix) ||
+        !prefix.startsWith(`search/${v.claim.repo}/`)
+      )
+        return bad("An index's prefix is under search/<repo>/");
+      if (
+        !Array.isArray(segments) ||
+        segments.length > 2 * SEARCH_MAX_SEGMENTS ||
+        !segments.every((x: unknown) => isSegment(x, v.claim.repo))
+      )
+        return bad("An index's segments are this repository's");
+      return { kind, target, base, segments, prefix };
+    }
     default:
-      return bad("kind must be repack, scan or rewrite");
+      return bad("kind must be repack, scan, rewrite or index");
   }
 }
 
@@ -263,6 +306,8 @@ function jobResult(kind: Job["kind"], value: unknown): PackJobReport["result"] {
       return { ok: true, kind, value: value as ScanResult };
     case "rewrite":
       return { ok: true, kind, value: value as RewriteResult };
+    case "index":
+      return { ok: true, kind, value: value as IndexResult };
   }
 }
 
@@ -282,6 +327,7 @@ const PURPOSES: Readonly<Record<string, readonly Purpose[]>> = {
   warm: ["fetch", "push", "code"],
   import: ["push"],
   jobs: ["job"],
+  search: ["code"],
 };
 
 export class EngineDomain extends DurableObject<EngineEnv> {
@@ -384,6 +430,10 @@ export class EngineDomain extends DurableObject<EngineEnv> {
         return this.code(action, await req.json(), keys);
       case "jobs":
         return this.startJob(await req.json(), keys);
+      case "search":
+        if (action !== "query")
+          throw new HttpError({ status: 404, message: "Not found" });
+        return this.searchQuery(await req.json(), keys);
       case "import":
         return this.importPack(await req.json(), keys);
       case "warm": {
@@ -484,6 +534,67 @@ export class EngineDomain extends DurableObject<EngineEnv> {
       `/engine/code/${encodeURIComponent(action)}`,
       headers,
       payload,
+    );
+  }
+
+  /**
+   * POST /search/query: a code search over this repository's own index, under a code grant. The
+   * segments must be this repository's (`search/<repo>/`), at most twice SEARCH_MAX_SEGMENTS (a
+   * manifest mid-merge), so a query reads a bounded number. The Container reads them through its
+   * egress; 1 Container call.
+   */
+  private async searchQuery(
+    body: unknown,
+    keys: IssuerKeys,
+  ): Promise<Response> {
+    const v = await this.verified(body, keys, "search");
+    const get = (k: string): unknown =>
+      typeof body === "object" && body !== null
+        ? Reflect.get(body, k)
+        : undefined;
+    const commit = get("commit");
+    const segments = get("segments");
+    const q = get("q");
+    const page = get("page");
+    const perPage = get("per_page");
+    const repo = v.claim.repo;
+    if (
+      typeof commit !== "string" ||
+      !OID.test(commit) ||
+      !strings(segments) ||
+      segments.length > 2 * SEARCH_MAX_SEGMENTS ||
+      !segments.every(
+        (k) => SEGMENT_KEY.test(k) && k.startsWith(`search/${repo}/`),
+      ) ||
+      typeof q !== "string" ||
+      typeof page !== "number" ||
+      !Number.isSafeInteger(page) ||
+      page < 1 ||
+      typeof perPage !== "number" ||
+      !Number.isSafeInteger(perPage) ||
+      perPage < 1 ||
+      perPage > 100
+    )
+      throw new HttpError({
+        status: 400,
+        message: "Not a search of this repository",
+      });
+    const egress = await this.egressFor(v, false);
+    const headers = new Headers({
+      "content-type": "application/json",
+      "x-githost-egress": egress.token,
+    });
+    return this.forward(
+      v,
+      "/search/query",
+      headers,
+      JSON.stringify({
+        repos: [{ repo, commit, segments }],
+        q,
+        page,
+        per_page: perPage,
+        egress_grants: Object.fromEntries(egress.grants),
+      }),
     );
   }
 
@@ -591,18 +702,28 @@ export class EngineDomain extends DurableObject<EngineEnv> {
     const native =
       job.kind === "repack"
         ? { body: { merge: job.merge, key: job.key, packs: v.scope.keys } }
-        : job.kind === "scan"
-          ? { body: { packs: v.scope.keys }, rootsKey: job.rootsKey }
-          : {
+        : job.kind === "index"
+          ? {
               body: {
                 packs: v.scope.keys,
-                pack: job.pack,
-                key: job.key,
-                extra: job.extra,
-                wait: true,
+                target: job.target,
+                base: job.base,
+                segments: job.segments,
+                prefix: job.prefix,
               },
-              rootsKey: job.rootsKey,
-            };
+            }
+          : job.kind === "scan"
+            ? { body: { packs: v.scope.keys }, rootsKey: job.rootsKey }
+            : {
+                body: {
+                  packs: v.scope.keys,
+                  pack: job.pack,
+                  key: job.key,
+                  extra: job.extra,
+                  wait: true,
+                },
+                rootsKey: job.rootsKey,
+              };
     this.ctx.waitUntil(this.runJob(v, jobId, job.kind, headers, native));
     // The forget list is retired when the job runs, after this answer: nothing is confirmed yet.
     return Response.json(
@@ -625,7 +746,9 @@ export class EngineDomain extends DurableObject<EngineEnv> {
         native.rootsKey === undefined
           ? JSON.stringify(native.body)
           : await withRoots(this.env.packs, native.body, native.rootsKey);
-      const res = await this.forward(v, `/${kind}`, headers, body);
+      // The index build is the engine's search route (search.rs), the others its own.
+      const path = kind === "index" ? "/search/index" : `/${kind}`;
+      const res = await this.forward(v, path, headers, body);
       const value: unknown = await res.json();
       result = res.ok
         ? jobResult(kind, value)

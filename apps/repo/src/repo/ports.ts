@@ -309,10 +309,14 @@ async function collectAccess(
 
 function enginePort(env: Env): Engine.Port {
   return {
-    async listPacks(repo, cursor) {
+    async listPacks(repo, cursor, area) {
       return engineService.list(
         { EngineService: env.EngineService },
-        { ...(await collectAccess(env, repo)), cursor },
+        {
+          ...(await collectAccess(env, repo)),
+          cursor,
+          ...(area === undefined ? {} : { area }),
+        },
       );
     },
     async deletePacks(repo, keys) {
@@ -338,6 +342,9 @@ function enginePort(env: Env): Engine.Port {
     },
     async startJob(req) {
       return engineDomain.startJob({ EngineDomain: env.EngineDomain }, req);
+    },
+    async searchCode(req) {
+      return engineDomain.searchCode({ EngineDomain: env.EngineDomain }, req);
     },
     async logRange(granted, key, from, length) {
       return engineService.logRange(

@@ -1325,10 +1325,31 @@ void describe("server rendering", () => {
         headers: { cookie: `githost_session=${SESSION}` },
       })
     ).text();
+    assert.match(page, /Searching commits isn(?:'|&#39;)t available yet/);
+  });
+
+  void test("a repository's Code search shows its index's matches, and says why a query can't be read", async () => {
+    const page = await (
+      await fetch(`${base}/acceptance/atlas/search?q=parse`, {
+        headers: { cookie: `githost_session=${SESSION}` },
+      })
+    ).text();
+    // The match, its line, and a link to the file at the commit the index read.
     assert.match(
       page,
-      /Searching code and commits isn(?:'|&#39;)t available yet/,
+      /class="sr-path" href="\/acceptance\/atlas\/blob\?ref=(?:a1){20}&amp;path=src%2Fcsv\.ts"/,
     );
+    assert.match(page, /<mark[^>]*>parse<\/mark>Csv/);
+    assert.doesNotMatch(page, /isn(?:'|&#39;)t available yet/);
+    const bad = await (
+      await fetch(
+        `${base}/acceptance/atlas/search?q=${encodeURIComponent("((")}`,
+        {
+          headers: { cookie: `githost_session=${SESSION}` },
+        },
+      )
+    ).text();
+    assert.match(bad, /unbalanced parenthesis/);
   });
 
   void test("signed out, / is the front page, in the instance's name", async () => {

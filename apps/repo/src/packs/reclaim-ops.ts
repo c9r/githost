@@ -42,6 +42,7 @@ import {
   type SwapMessage,
 } from "./jobs.ts";
 import * as PacksSql from "./packs-sql.ts";
+import * as SearchOps from "../search/search-ops.ts";
 import { REPACK_MAX_BYTES, objectsOf, reclaimPick } from "./plan.ts";
 
 /** A scan runs at most this often after a deletion or a forced update (the gateway's). */
@@ -273,6 +274,8 @@ async function reclaim(context: Repo.Context): Promise<void> {
       );
       PacksSql.endJob(sql, def.jobId, "refused", "not started: " + message);
       markReclaim(sql, at + RECLAIM_RETRY_MS);
+      // A build that found this job running goes now.
+      SearchOps.afterJob(sql, at);
     });
   }
 }

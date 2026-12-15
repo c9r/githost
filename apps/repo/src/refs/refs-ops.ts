@@ -14,6 +14,7 @@ import { recordedSession } from "../provenance/session.ts";
 import * as ReplicationOps from "../replication/replication-ops.ts";
 import { pusherOf } from "../repo/acting.ts";
 import * as RepoSql from "../repo/repo-sql.ts";
+import * as SearchOps from "../search/search-ops.ts";
 import { can, decidingClaims } from "../repo/can.ts";
 import type * as Repo from "../repo/repo.ts";
 import type * as Refs from "./refs.ts";
@@ -61,6 +62,13 @@ function applyRefs(
     )
   )
     RecordOps.refsMoved(access, now);
+  // HEAD's branch moved: code search's index follows it (SearchOps.noteTip, a build a little later).
+  const head = RefsSql.selectHead(
+    access.context.sql,
+    access.context.entity.defaultBranch,
+  );
+  if (results.some((r) => r.ok && r.name === head))
+    SearchOps.noteTip(access.context.sql, now);
   const defaultRef = HEADS + access.context.entity.defaultBranch;
   // And the open pulls it heads follow it (MergeQueueOps.pushedHead): a new revision each, as the
   // ref's author. Each branch heads at most PullsOps.MAX_TRACKING open pulls.

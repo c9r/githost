@@ -21,6 +21,7 @@ import { routeCi } from "../ci/ci-http.ts";
 import { routeProtection } from "../protection/protection-http.ts";
 import { routeReleases } from "../releases/releases-http.ts";
 import * as ReleasesSql from "../releases/releases-sql.ts";
+import * as SearchSql from "../search/search-sql.ts";
 import { routeWatches } from "../watches/watches-http.ts";
 import { routeForks } from "../forks/forks-http.ts";
 import * as ForksSql from "../forks/forks-sql.ts";
@@ -103,6 +104,7 @@ const MIGRATIONS: readonly Migration[] = [
   ...OverlapSql.migrations,
   ...ForksSql.migrations,
   ...ImportsSql.migrations,
+  ...SearchSql.migrations,
 ];
 
 /** A contributing aspect's routes: the rest of the path after its segment. */

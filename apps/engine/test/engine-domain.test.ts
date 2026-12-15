@@ -696,6 +696,97 @@ void describe("engine clients", () => {
     await bucket.delete(`packs/${rootsKey}`);
   });
 
+  void it("builds a code index as a job, searches it under a code grant, and collects its segments", async () => {
+    const scope: GrantScope = {
+      read: [REPO],
+      keys: [packKey, second],
+      forget: [],
+    };
+    const job = await grant("job", scope, REPO);
+    const reports = await mf.getKVNamespace("REPORTS", "jobs-sink");
+    let got: string | null = null;
+    const started = await client("startJob", {
+      grant: job,
+      scope,
+      objects: 0,
+      bytes: 0,
+      job_id: "index-1",
+      job: {
+        kind: "index",
+        target: tip2,
+        base: null,
+        segments: [],
+        prefix: `search/${REPO}/1700000000004-idx`,
+      },
+    });
+    assert.equal(started.status, 200, await started.clone().text());
+    for (let i = 0; i < 200 && got === null; i++) {
+      got = await reports.get("index-1", "text");
+      if (got === null) await new Promise((r) => setTimeout(r, 50));
+    }
+    assert.ok(got !== null, "no report for index-1");
+    const reported = record(JSON.parse(got));
+    assert.equal(reported.kind, "index");
+    const ir = record(reported.result);
+    assert.equal(ir.ok, true, JSON.stringify(ir));
+    const value = record(ir.value);
+    assert.equal(value.indexed, tip2);
+    assert.ok(Array.isArray(value.segments) && value.segments.length === 1);
+    const segment = String(record(value.segments[0]).key);
+    assert.match(segment, new RegExp(`^search/${REPO}/[A-Za-z0-9-]+\\.seg$`));
+    const bucket = await mf.getR2Bucket("packs", "githost-engine");
+    assert.ok((await bucket.head(segment)) !== null);
+
+    // The query, under a code grant, over this repository's own segments.
+    const code = await grant("code", { read: [REPO], keys: [], forget: [] });
+    const query = (q: string, segments = [segment]) =>
+      client("searchCode", {
+        grant: code,
+        scope: { read: [REPO], keys: [], forget: [] },
+        commit: tip2,
+        segments,
+        q,
+        page: 1,
+        per_page: 10,
+      });
+    const found = await query("more");
+    assert.equal(found.status, 200, await found.clone().text());
+    const page = record(await found.json());
+    assert.equal(page.total_count, 1);
+    assert.ok(Array.isArray(page.items));
+    assert.equal(record(page.items[0]).path, "NOTES.md");
+    // Another repository's segments are refused.
+    const elsewhere = await query("more", ["search/r999/1-x.seg"]);
+    assert.ok(elsewhere.status >= 400 && elsewhere.status < 500);
+
+    // Collection: listed whole under the job grant, and deleted.
+    const listed = await client("list", {
+      grant: job,
+      scope,
+      cursor: null,
+      area: "search",
+    });
+    assert.equal(listed.status, 200, await listed.clone().text());
+    const keys = (record(await listed.json()).objects as unknown[]).map((o) =>
+      String(record(o).key),
+    );
+    assert.deepEqual(keys, [segment]);
+    const deleted = await client("deleteKeys", {
+      grant: job,
+      scope,
+      keys: [segment],
+    });
+    assert.equal(deleted.status, 200, await deleted.clone().text());
+    assert.equal(await bucket.head(segment), null);
+    // Not another repository's.
+    const outside = await client("deleteKeys", {
+      grant: job,
+      scope,
+      keys: ["search/r999/1-x.seg"],
+    });
+    assert.equal(outside.status, 403);
+  });
+
   void it("lists and deletes the repository's packs under a job grant only", async () => {
     const scope: GrantScope = { read: [REPO], keys: [], forget: [] };
     const job = await grant("job", scope, REPO);

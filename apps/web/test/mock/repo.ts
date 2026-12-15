@@ -238,6 +238,35 @@ function code(action: string, p: Record<string, unknown>): Response {
       });
     case "log":
       return answered(commits);
+    // Code search over the default branch's index: one match for "parse", none for anything else;
+    // "((" is a query the engine can't read.
+    case "search":
+      if (p.q === "((") return failed(422, "unbalanced parenthesis");
+      return answered({
+        total_count: p.q === "parse" ? 1 : 0,
+        incomplete_results: false,
+        indexed: oid(0xa1),
+        behind: false,
+        items:
+          p.q === "parse"
+            ? [
+                {
+                  repo: "r1",
+                  path: "src/csv.ts",
+                  sha: oid(0xb7),
+                  language: "TypeScript",
+                  score: 1,
+                  matches: [
+                    {
+                      line: 12,
+                      text: "export function parseCsv() {",
+                      ranges: [[16, 21]],
+                    },
+                  ],
+                },
+              ]
+            : [],
+      });
     // A pull request's commits, oldest first: the stand-in's two newest, whatever the range.
     case "compare":
       return answered({
