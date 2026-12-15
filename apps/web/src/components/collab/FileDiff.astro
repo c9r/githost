@@ -7,7 +7,8 @@ import type { ComponentProps } from "astro/types";
  *
  * @example <FileDiff file={f} index={0} threads={byFile.get(f.filename)} here={url} can={can} head={pull.head.sha} />
  */
-import type { Abilities, PullFile } from "../../lib/collab";
+import type { Abilities } from "../../lib/collab";
+import type { BudgetedFile } from "../../lib/diff-budget";
 import { parsePatch, tokenLookup, type Tokens } from "../../lib/diff";
 import Hl from "../Hl.astro";
 import type { Thread } from "../../lib/threads";
@@ -16,7 +17,8 @@ import ReviewThread from "./ReviewThread.astro";
 import CheckAnnotationNote from "../CheckAnnotation.astro";
 import type { CheckAnnotation } from "../../lib/api";
 interface Props {
-  file: PullFile;
+  /** The file, its patch left out (`held`) when the page's inline budget doesn't draw it. */
+  file: BudgetedFile;
   index: number;
   threads: Thread[];
   /** This page's URL without `line`, for the comment links. */
@@ -34,8 +36,10 @@ interface Props {
   change?: ComponentProps<typeof ReviewThread>["change"];
   /** Whom each agent acts for, so a thread names "builder-1 for ada" (ReviewThread's `owners`). */
   owners?: ComponentProps<typeof ReviewThread>["owners"];
+  /** The page drawing this file's patch whatever its size: "Load diff" on a held file. */
+  load?: string | undefined;
 }
-const { file: f, index, threads, here, can, head, author, open, annotations = [], pending = null, change, owners } = Astro.props;
+const { file: f, index, threads, here, can, head, author, open, annotations = [], pending = null, change, owners, load } = Astro.props;
 const lines = f.patch ? parsePatch(f.patch) : [];
 // Highlighting (the Files tab asks for hl=1): per line, plain text when absent or not matching.
 const tok = tokenLookup(lines, f.hl);
@@ -68,7 +72,9 @@ const blocks = (() => { const t = f.additions + f.deletions; if (!t) return Arra
     </div>
   )}
   <div class="body" {...(f.patch ? { tabindex: "0", role: "region", "aria-label": `Diff of ${f.filename}, scrollable` } : {})}>
-    {!f.patch ? <p class="panel-pad muted">{f.changes === 0 ? "No content changes." : "Binary file, or a diff too large to show."}</p> : (
+    {f.held !== undefined ? (
+      <p class="panel-pad muted">{f.held === "large" ? "A large diff isn't drawn with the page." : "This page has drawn as much diff as it draws at once."}{load !== undefined && <> <a href={load}>Load diff</a></>}</p>
+    ) : !f.patch ? <p class="panel-pad muted">{f.changes === 0 ? "No content changes." : "Binary file, or a diff too large to show."}</p> : (
       <table class:list={["code", f.hl && "hl", f.status === "added" && "only-new"]}>
         <caption class="sr-only">Changes to {f.filename}</caption>
         <thead class="sr-only"><tr><th scope="col">Old line</th><th scope="col">New line</th><th scope="col">Change</th><th scope="col">Content</th></tr></thead>

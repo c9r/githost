@@ -4,6 +4,7 @@ import * as InboxClient from "@githost/repo/inbox";
 import { formText } from "../../../lib/form";
 import { repoParam } from "../../../lib/format";
 import { gap } from "../../../lib/gaps";
+import { onInbox } from "../../../lib/inbox/read";
 import { readRepo } from "../../../lib/repo/read";
 import { backPath, findWatch, watchId } from "../../../lib/watch";
 
@@ -47,15 +48,10 @@ export const POST: APIRoute = async ({ params, request, locals, redirect }) => {
     const repo = await readRepo(s, name);
     if (repo.moved)
       return to("The repository has moved: watch it from its new page.");
-    const e = await s.env();
     const inbox = <T>(
       what: string,
       call: (access: InboxClient.DomainAccess) => Promise<T>,
-    ) =>
-      s.withSeal((seal) => {
-        s.budget.spend(what);
-        return call({ InboxDomain: e.InboxDomain, token: seal ?? undefined });
-      });
+    ) => onInbox(s, what, call);
     const put = (id: string, paths: readonly string[], at: string | null) =>
       inbox("inbox watch", (a) =>
         InboxClient.putWatch(a, { accountId }, id, {

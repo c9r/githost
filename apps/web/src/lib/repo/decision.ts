@@ -100,7 +100,7 @@ export function decisionPageOf(
     for: forWhom,
     decided,
     reported: first(f.front["reported"]) === "true",
-    updated: iso(at === null ? Date.now() : at.at),
+    updated: at === null ? null : iso(at.at),
     decided_by:
       decided !== null && by !== null
         ? {

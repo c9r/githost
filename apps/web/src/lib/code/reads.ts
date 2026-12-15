@@ -40,13 +40,17 @@ import {
   type BlobOut,
 } from "./shape.ts";
 
+/** How many of a pull request's commits its Commits tab lists, as GitHub does. */
+export const PULL_COMMITS_LISTED = 250;
+/** A pull request's commits a page of its Commits tab lists (compare's perPage). */
+export const PULL_COMMITS_PAGE = 100;
+/** A pull request's changed files a page of its Files changed tab holds (diff's perPage). */
+export const PULL_FILES_PAGE = 50;
+
 /**
  * repo answered `grant-stale`: the claim's principal changed since auth sealed it. The caller gets
  * a fresh seal from auth and calls once more; a second one is a refusal (architect's check 3).
  */
-
-/** How many of a pull request's commits its Commits tab lists, as GitHub does. */
-export const PULL_COMMITS_LISTED = 250;
 export class GrantStale extends Error {}
 
 /** What the code reads call besides /code: each one call, injected so tests fake them without casts. */
@@ -358,11 +362,12 @@ export function codeReads(d: CodeReadDeps) {
         }),
       ),
     /**
-     * A pull request's commits, oldest first: compare's from its base to its head (by commit, so a
-     * merged one still lists what it brought), 100 a page, each with the account its author's email
-     * names (the directory, one batch). 2 subrequests.
+     * A pull request's commits, oldest first: compare's from `base` (the base branch's name for an
+     * open pull, so the merge base moves with it; the stored base commit for a closed one) to its
+     * head, PULL_COMMITS_PAGE a page, each with the account its author's email names (the
+     * directory, one batch). Past the first PULL_COMMITS_LISTED none are listed (GitHub's limit),
+     * so the last page is cut there. 2 subrequests.
      */
-    /** A pull request's commits past the first 250 aren't listed (GitHub's limit). */
     pullCommits: async (
       r: string,
       q: { base: string; head: string; page: number },
@@ -375,40 +380,54 @@ export function codeReads(d: CodeReadDeps) {
           base: q.base,
           head: q.head,
           page: q.page,
-          perPage: 100,
+          perPage: PULL_COMMITS_PAGE,
           // Commits only: no file is diffed for a list that shows none.
           files: false,
         }),
       );
-      const person = await d.joins.people(
-        out.commits.map((c) => c.author.email),
+      const listed = Math.min(out.totalCommits, PULL_COMMITS_LISTED);
+      const shown = out.commits.slice(
+        0,
+        Math.max(0, listed - (out.page - 1) * PULL_COMMITS_PAGE),
       );
+      const person = await d.joins.people(shown.map((c) => c.author.email));
       return {
-        // Every commit it brings, and how many of them are listed: the first 250, as GitHub's.
+        // Every commit it brings, and how many of them are listed.
         total: out.totalCommits,
-        listed: Math.min(out.totalCommits, PULL_COMMITS_LISTED),
+        listed,
         page: out.page,
-        commits: out.commits.map((c) => ({
+        commits: shown.map((c) => ({
           ...c,
           account: person(c.author.email),
         })),
       };
     },
     /**
-     * A pull request's changed files from the merge base of its base and head, with highlighting
-     * tokens: compare's, which builds them all (at most 300) on its first page. One subrequest.
+     * A page of a pull request's changed files, PULL_FILES_PAGE at a time, from the merge base of
+     * `base` (the base branch's name for an open pull; the stored base commit for a closed one) and
+     * its head, with highlighting tokens: diff's. `last` is the last page. One subrequest.
      */
-    pullFiles: async (r: string, q: { base: string; head: string }) => {
+    pullFiles: async (
+      r: string,
+      q: { base: string; head: string; page: number },
+    ) => {
       const out = await json(
         d,
         r,
-        "compare",
-        given({ base: q.base, head: q.head, page: 1, perPage: 1, hl: true }),
+        "diff",
+        given({
+          base: q.base,
+          head: q.head,
+          page: q.page,
+          perPage: PULL_FILES_PAGE,
+          hl: true,
+        }),
       );
       return {
-        files: out.files ?? [],
-        total: out.totalFiles ?? out.files?.length ?? 0,
-        truncated: out.filesTruncated,
+        files: out.files,
+        total: out.totalFiles,
+        page: q.page,
+        last: Math.max(1, Math.ceil(out.totalFiles / PULL_FILES_PAGE)),
       };
     },
     /** Blame, each commit with the account its author's email names (the directory, one batch). */
