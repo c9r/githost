@@ -1,10 +1,12 @@
 ---
 // An organization's settings, for its owners (the Settings tab shows only to them; anyone else
 // gets a 404, as GitHub hides it): the base role every member gets on every org repository;
-// people (add a person or agent as member or owner, change a role, remove through Confirm); teams
-// (create, delete through Confirm, and with `?team=<slug>` one team's members to add or remove,
-// and a repository to grant it). Every change goes through lib/orgs.ts; the API's refusals become
-// Flashes. Subrequests stay fixed: the org, its members, its teams, and one team's members.
+// people (add a person or agent as member or owner, which invites anyone not yet a member; change
+// a role; remove through Confirm) and pending invitations; teams (create, delete through Confirm,
+// and with `?team=<slug>` one team's members to add or remove, and a repository to grant it).
+// Every change is the org's Tenant's, on the viewer's seal (lib/account/org-settings.ts); its
+// refusals become Flashes. Each list pages by key on its own (`m`, `t`, `tm` prefixes).
+// Subrequests stay fixed: the org, its owners, its members, invitations, teams, and one team's.
 import Button from "../../../components/Button.astro";
 import Confirm from "../../../components/Confirm.astro";
 import InvitedRow from "../../../components/InvitedRow.astro";
@@ -12,118 +14,120 @@ import Flash from "../../../components/Flash.astro";
 import Icon from "../../../components/Icon.astro";
 import IdentityMark from "../../../components/IdentityMark.astro";
 import Label from "../../../components/Label.astro";
-import PlanUsage, { type PlanJson } from "../../../components/PlanUsage.astro";
-import BillingBox from "../../../components/BillingBox.astro";
-import { billingRedirect, checkoutNote, isBillingAction } from "../../../lib/billing";
 import ProfileLayout from "../../../layouts/ProfileLayout.astro";
-import { PERMISSIONS } from "../../../lib/access";
-import { ApiError, type BillingView } from "../../../lib/api";
+import { HttpError } from "@githost/lib/http-error";
+import { PERMISSIONS, type Permission } from "../../../lib/access";
 import { accountPath, orgSettingsPath, plural, runnersPath } from "../../../lib/format";
 import { orgTabs } from "../../../lib/nav";
 import { flash } from "../../../lib/page";
+import type { BaseRole } from "../../../lib/orgs";
+import { orgMembers, orgTeams, readOrg } from "../../../lib/account/orgs";
 import {
-  createTeam, deleteTeam, grantTeamRepo, loadOrg, loadOrgMembers, loadOrgTeams, loadTeamMembers, removeMember, removeTeamMember,
-  setBaseRole, setMembership, setTeamMember, type BaseRole,
-} from "../../../lib/orgs";
+  addTeamMember, cancelInvite, createTeam, deleteTeam, grantTeamRepo, orgInvites, ownerCount, removeMember, removeTeamMember,
+  setBase, setMember, teamIdOf, teamMembers as loadTeamMembers,
+} from "../../../lib/account/org-settings";
 import Count from "../../../components/Count.astro";
 import Pagination from "../../../components/Pagination.astro";
-import { pageParam, withParam } from "../../../lib/paging";
+import { atLeast, exactly, keyAt, keyLinks, keyQuery } from "../../../lib/paging";
 
-const org = Astro.params.org!;
-const { api } = Astro.locals;
-const o = await loadOrg(api, org);
-if (!o || o.viewerRole !== "owner") return Astro.rewrite("/404");
+const { services } = Astro.locals;
+const o = await readOrg(services, Astro.params.org!, { base: true });
+if (o === null || o.viewerRole !== "owner") return Astro.rewrite("/404");
 const here = orgSettingsPath(o.login);
 const q = Astro.url.searchParams;
 const team = q.get("team");
 // Each list pages on its own (docs/contributing/ui.md "Long lists"); where you are in each is kept
 // through confirms and posts.
-const pageOf = (k: string) => pageParam(Astro.url, k);
-const keep: Record<string, string> = Object.fromEntries(["members_page", "teams_page", "team_page"].filter((k) => pageOf(k) > 1).map((k) => [k, String(pageOf(k))]));
-const back = (extra: Record<string, string>) => orgSettingsPath(o.login, { ...keep, ...(team ? { team } : {}), ...extra });
+const atMembers = keyAt(Astro.url, undefined, "m");
+const atTeams = keyAt(Astro.url, undefined, "t");
+const atTeam = keyAt(Astro.url, undefined, "tm");
+const keep: Record<string, string> = { ...keyQuery(atMembers, "m"), ...keyQuery(atTeams, "t"), ...keyQuery(atTeam, "tm") };
+const back = (extra: Record<string, string>) => orgSettingsPath(o.login, { ...keep, ...(team !== null ? { team } : {}), ...extra });
+const BASES: readonly BaseRole[] = ["none", "read", "write", "admin"];
 
 if (Astro.request.method === "POST") {
   const form = await Astro.request.formData();
   const action = String(form.get("action") ?? "");
   const login = String(form.get("login") ?? "").trim();
   const slug = String(form.get("team") ?? "");
-  const t = slug || team || "";
+  const t = slug !== "" ? slug : (team ?? "");
   const go = (done: string, q: Record<string, string> = {}) => Astro.redirect(`${orgSettingsPath(o.login, { ...q, done })}`, 303);
   try {
-    // Billing (Me.billing): off to Stripe Checkout or the customer portal for the org.
-    if (Astro.locals.me?.billing && isBillingAction(action)) return Astro.redirect(await billingRedirect(api, o.login, action, form), 303);
     switch (action) {
       case "base": {
-        const role = String(form.get("role") ?? "none") as BaseRole;
-        await setBaseRole(api, o.login, role);
+        const asked = String(form.get("role") ?? "none");
+        const role = BASES.find((b) => b === asked) ?? "none";
+        await setBase(services, o, role);
         return go(role === "none" ? "Members now get no access by default." : `Members now get ${role} on every repository.`);
       }
       case "member": {
         const role = form.get("role") === "owner" ? "owner" : "member";
-        if (!login) return Astro.redirect(back({ failed: "Name the user or agent to add." }), 303);
-        const how = await setMembership(api, o.login, login, role);
+        if (login === "") return Astro.redirect(back({ failed: "Name the user or agent to add." }), 303);
+        const how = await setMember(services, o, login, role);
         if (how === "invited") return go(`${login} is invited to be ${role === "owner" ? "an owner" : "a member"} of ${o.login}. They join once they accept.`);
         return go(`${login} is ${role === "owner" ? "an owner" : "a member"} of ${o.login}.`);
       }
       case "cancel-invite":
-        await api.v3send("DELETE", `/orgs/${encodeURIComponent(o.login)}/invitations/${Number(form.get("id"))}`);
+        await cancelInvite(services, o, Number(form.get("id")));
         return go(`${login}'s invitation is canceled.`);
       case "remove-member":
-        await removeMember(api, o.login, login);
+        await removeMember(services, o, login);
         return go(`${login} is no longer a member, and has left its teams.`);
       case "team": {
         const name = String(form.get("name") ?? "").trim();
-        if (!name) return Astro.redirect(back({ failed: "Give the team a name." }), 303);
-        const made = await createTeam(api, o.login, name);
+        if (name === "") return Astro.redirect(back({ failed: "Give the team a name." }), 303);
+        const made = await createTeam(services, o, name);
         return go(`Team ${name} created. Add its members here.`, { team: made });
       }
       case "delete-team":
-        await deleteTeam(api, o.login, t);
+        await deleteTeam(services, o, t);
         return go(`Team ${t} deleted. Its members keep their other access.`);
       case "team-member":
-        if (!login) return Astro.redirect(back({ failed: "Name the member to add." }), 303);
-        await setTeamMember(api, o.login, t, login);
+        if (login === "") return Astro.redirect(back({ failed: "Name the member to add." }), 303);
+        await addTeamMember(services, o, t, login);
         return go(`${login} joined ${t}.`, { team: t });
       case "remove-team-member":
-        await removeTeamMember(api, o.login, t, login);
+        await removeTeamMember(services, o, t, login);
         return go(`${login} left ${t}.`, { team: t });
       case "team-repo": {
         const repo = String(form.get("repo") ?? "").trim().replace(new RegExp(`^${o.login}/`, "i"), "");
-        const permission = String(form.get("permission") ?? "push");
-        if (!repo) return Astro.redirect(back({ failed: "Name the repository." }), 303);
-        await grantTeamRepo(api, o.login, t, repo, permission);
+        const asked = String(form.get("permission") ?? "push");
+        const permission: Permission = PERMISSIONS.find((p) => p.key === asked)?.key ?? "push";
+        if (repo === "") return Astro.redirect(back({ failed: "Name the repository." }), 303);
+        await grantTeamRepo(services, o, t, repo, permission);
         return go(`${t} now has ${PERMISSIONS.find((p) => p.key === permission)?.label ?? permission} on ${o.login}/${repo}.`, { team: t });
       }
     }
   } catch (e) {
-    // 502: Stripe refused or was unreachable (the gateway says which); worth saying, not a crash.
-    if (!(e instanceof ApiError) || (e.status >= 500 && e.status !== 502)) throw e;
+    if (!(e instanceof HttpError) || e.status >= 500) throw e;
     return Astro.redirect(back({ failed: `That didn't work: ${e.message}.` }), 303);
   }
 }
 
-// Plans: the org's plan, only on a host that has plans (Me.plans), so other hosts make no
-// call; its billing likewise only where the host has billing (Me.billing).
-/** A pending invitation (H6): GitHub's org invitation, plus our expires_at. */
-interface Invite { id: number; login: string | null; role: string; inviter: { login: string } | null; created_at: string; expires_at?: string }
-const [memberList, teamList, teamMemberList, plan, billing, invites] = await Promise.all([
-  loadOrgMembers(api, o.login, pageOf("members_page"), 50),
-  loadOrgTeams(api, o.login, pageOf("teams_page"), 50),
-  team ? loadTeamMembers(api, o.login, team, pageOf("team_page"), 50) : Promise.resolve(null),
-  Astro.locals.me?.plans ? api.v3<PlanJson>(`/orgs/${encodeURIComponent(o.login)}/plan`).catch(() => null) : Promise.resolve(null),
-  Astro.locals.me?.billing ? api.billing.view(o.login).catch((): BillingView | null => null) : Promise.resolve(null),
-  api.v3<Invite[]>(`/orgs/${encodeURIComponent(o.login)}/invitations`).catch((): Invite[] => []),
+const num = (k: string | null) => (k === null ? 0 : Number(k));
+const teamId = team !== null ? await teamIdOf(services, o, team) : null;
+const [memberList, teamList, teamMemberList, invites, owners] = await Promise.all([
+  orgMembers(services, o, num(atMembers.after)),
+  orgTeams(services, o, num(atTeams.after)),
+  teamId !== null ? loadTeamMembers(services, o, teamId, num(atTeam.after)) : Promise.resolve(null),
+  orgInvites(services, o),
+  ownerCount(services, o),
 ]);
+const membersLinks = keyLinks(Astro.url, atMembers, memberList.next === null ? null : String(memberList.next), "m");
+const teamsLinks = keyLinks(Astro.url, atTeams, teamList.next === null ? null : String(teamList.next), "t");
+const teamLinks = teamMemberList === null ? null : keyLinks(Astro.url, atTeam, teamMemberList.next === null ? null : String(teamMemberList.next), "tm");
+// A team's members aren't counted by the Tenant: exact on the last page, a lower bound before it.
+const teamCount = teamMemberList === null ? null : teamMemberList.next === null && atTeam.after === null ? exactly(teamMemberList.items.length) : atLeast(teamMemberList.items.length + 1);
 const canceling = q.get("confirm") === "cancel-invite" ? invites.find((i) => String(i.id) === q.get("id")) : undefined;
-const members = memberList?.items ?? [];
-const teams = teamList?.items ?? [];
+const members = memberList.items;
+const teams = teamList.items;
 const teamMembers = teamMemberList?.items ?? null;
-// The team asked for may be on another page of teams: its own members say it exists.
-const current = team ? (teams.find((t) => t.slug === team) ?? (teamMemberList !== null ? { slug: team, name: team, description: null, members: null, repos: null } : undefined)) : undefined;
-const removing = q.get("confirm") === "remove-member" ? members?.find((m) => m.login === q.get("login")) : undefined;
+// The team asked for may be on another page of teams: its id says it exists.
+const current = team !== null ? (teams.find((t) => t.slug === team) ?? (teamId !== null ? { slug: team, name: team, description: null, members: null, repos: null } : undefined)) : undefined;
+const removing = q.get("confirm") === "remove-member" ? members.find((m) => m.login === q.get("login")) : undefined;
 const deleting = q.get("confirm") === "delete-team" ? current : undefined;
 const removingFromTeam = q.get("confirm") === "remove-team-member" ? teamMembers?.find((m) => m.login === q.get("login")) : undefined;
-const note = flash(Astro.url) ?? checkoutNote(Astro.url);
+const note = flash(Astro.url);
 const tabs = orgTabs(o.login, o.viewerRole).map((t) => ({ label: t.label, href: t.href, icon: t.icon, current: t.key === "settings" }));
 const BASE: { key: BaseRole; label: string }[] = [
   { key: "none", label: "No access: only what teams and grants give" },
@@ -131,16 +135,12 @@ const BASE: { key: BaseRole; label: string }[] = [
   { key: "write", label: "Write: every member can push" },
   { key: "admin", label: "Admin: every member administers every repository" },
 ];
-// From the owners themselves (a second read, whole), not from this page of members.
-const soleOwner = memberList?.owners?.exact === true && memberList.owners.n === 1;
-const pageHref = (k: string) => (n: number) => withParam(Astro.url, k, n);
+const soleOwner = owners === 1;
 ---
 <ProfileLayout login={o.login} name={o.name} kind="Organization" title={`Settings · ${o.login}`} tabs={tabs}>
   <div class="stack-lg">
     {note && <Flash variant={note.kind === "ok" ? "success" : note.kind === "bad" ? "danger" : "default"} title={note.kind === "ok" ? "Done." : note.kind === "bad" ? "Not done." : "Canceled."} focus>{note.text}</Flash>}
 
-    {plan && <PlanUsage plan={plan} level={2} id="plan" />}
-    {billing && <BillingBox billing={billing} action={here} level={2} org />}
 
     <section class="set-sec" aria-labelledby="base-h">
       <h2 id="base-h">Base role</h2>
@@ -171,7 +171,7 @@ const pageHref = (k: string) => (n: number) => withParam(Astro.url, k, n);
     <section aria-labelledby="people-h" class="set-sec">
       <div class="set-head">
         <h2 id="people-h">Members</h2>
-        <p class="set-count">{memberList ? <Count n={memberList.total} one="member" /> : plural(0, "member")}</p>
+        <p class="set-count"><Count n={exactly(memberList.total)} one="member" /></p>
       </div>
       <div class="set-sheet">
         {members?.length ? (
@@ -215,7 +215,7 @@ const pageHref = (k: string) => (n: number) => withParam(Astro.url, k, n);
             <h3 class="set-sub-h" id="invited-h">Invited <span class="set-count">{invites.length} waiting to accept</span></h3>
             <ul class="set-rows inv-rows" aria-labelledby="invited-h">
               {invites.map((i) => (
-                <InvitedRow login={i.login ?? null} owner={i.role === "admin"} inviter={i.inviter?.login} created={Date.parse(i.created_at)} expires={i.expires_at ? Date.parse(i.expires_at) : null} cancelHref={`${orgSettingsPath(o.login, { confirm: "cancel-invite", id: String(i.id) })}#cancel-invite`} confirming={canceling === i} action={here} id={i.id} join />
+                <InvitedRow login={i.login} owner={i.owner} inviter={i.inviter} created={i.createdAt} expires={i.expiresAt} cancelHref={`${orgSettingsPath(o.login, { confirm: "cancel-invite", id: String(i.id) })}#cancel-invite`} confirming={canceling === i} action={here} id={i.id} join />
               ))}
             </ul>
           </>
@@ -232,13 +232,13 @@ const pageHref = (k: string) => (n: number) => withParam(Astro.url, k, n);
           <Button type="submit" name="action" value="member">Add</Button>
         </form>
       </div>
-      {memberList && <Pagination label="Member pages" page={memberList.page} last={memberList.last} next={memberList.next} href={pageHref("members_page")} />}
+      <Pagination label="Member pages" previous={membersLinks.previous} following={membersLinks.next} />
     </section>
 
     <section aria-labelledby="teams-h" class="set-sec">
       <div class="set-head">
         <h2 id="teams-h">Teams</h2>
-        <p class="set-count">{teamList ? <Count n={teamList.total} one="team" /> : plural(0, "team")}</p>
+        <p class="set-count"><Count n={exactly(teamList.total)} one="team" /></p>
       </div>
       <div class="set-sheet">
         {teams?.length ? (
@@ -266,14 +266,14 @@ const pageHref = (k: string) => (n: number) => withParam(Astro.url, k, n);
           <Button type="submit" name="action" value="team">Create team</Button>
         </form>
       </div>
-      {teamList && <Pagination label="Team pages" page={teamList.page} last={teamList.last} next={teamList.next} href={pageHref("teams_page")} />}
+      <Pagination label="Team pages" previous={teamsLinks.previous} following={teamsLinks.next} />
     </section>
 
     {current && (
       <section id="team" aria-labelledby="team-h" class="set-sec">
         <div class="set-head">
           <h2 id="team-h">Team {current.name}</h2>
-          <p class="set-count">{teamMemberList ? <Count n={teamMemberList.total} one="member" /> : plural(0, "member")}</p>
+          <p class="set-count">{teamCount !== null ? <Count n={teamCount} one="member" /> : plural(0, "member")}</p>
         </div>
         <div class="set-sheet">
           {teamMembers?.length ? (
@@ -317,7 +317,7 @@ const pageHref = (k: string) => (n: number) => withParam(Astro.url, k, n);
             <Button type="submit" name="action" value="team-repo">Grant</Button>
           </form>
         </div>
-        {teamMemberList && <Pagination label={`Pages of ${current.name}'s members`} page={teamMemberList.page} last={teamMemberList.last} next={teamMemberList.next} href={pageHref("team_page")} />}
+        {teamLinks !== null && <Pagination label={`Pages of ${current.name}'s members`} previous={teamLinks.previous} following={teamLinks.next} />}
         <div class="set-sheet danger">
           <div class="set-row">
             <div class="set-row-main">

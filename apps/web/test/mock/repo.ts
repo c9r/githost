@@ -859,9 +859,68 @@ const TENANTS: Record<
     }
     if (method === "GET" && url.pathname === "/reach/members") {
       const after = Number(url.searchParams.get("after") ?? "0");
-      const page = members.filter((m) => m.accountId > after);
-      return json({ members: page, next: null, total: 3 });
+      const role = url.searchParams.get("role");
+      const page = members.filter(
+        (m) => m.accountId > after && (role === null || m.role === role),
+      );
+      return json({
+        members: page,
+        next: null,
+        total: role === "owner" ? 1 : 3,
+      });
     }
+    // hopper's invitation to join, from ada.
+    if (method === "GET" && url.pathname === "/reach/invitations")
+      return json({
+        invitations: [
+          {
+            inviteId: 7,
+            kind: "org",
+            repoId: null,
+            inviteeId: 103,
+            role: "member",
+            invitedBy: 101,
+            createdAt: now - 2 * H,
+            expiresAt: now + 7 * 24 * H,
+          },
+        ],
+      });
+    if (method === "POST" && url.pathname === "/reach/teams/which") {
+      const slugs: unknown[] =
+        typeof body === "object" &&
+        body !== null &&
+        "slugs" in body &&
+        Array.isArray(body.slugs)
+          ? body.slugs
+          : [];
+      const known = [
+        { slug: "core", teamId: 1 },
+        { slug: "reviewers", teamId: 2 },
+      ];
+      return json({ teams: known.filter((t) => slugs.includes(t.slug)) });
+    }
+    if (method === "GET" && url.pathname === "/reach/teams/1/members")
+      return json({ accountIds: [101, 102], next: null });
+    // An owner's changes, as the Tenant answers them; nothing is kept. A PUT on someone who
+    // isn't a member (anyone but ada, grace and scout) invites them.
+    const put = /^\/reach\/members\/(\d+)$/.exec(url.pathname)?.[1];
+    if (method === "PUT" && put !== undefined) {
+      const known = members.find((m) => m.accountId === Number(put));
+      return json({
+        accountId: Number(put),
+        role: "member",
+        state: known?.state === "active" ? "active" : "pending",
+      });
+    }
+    if (method === "POST" && url.pathname === "/reach/teams")
+      return json({ teamId: 3, slug: "triage", name: "Triage", members: 0 });
+    if (
+      (method === "PUT" || method === "DELETE") &&
+      /^\/reach\/(base|members\/\d+|invitations\/\d+|teams\/\d+(\/(members|grants)\/\d+)?)$/.test(
+        url.pathname,
+      )
+    )
+      return new Response(null, { status: 204 });
     if (method === "GET" && url.pathname === "/reach/teams")
       return json({
         teams: [
@@ -897,7 +956,9 @@ export class TenantDomain {
     if (request.headers.get("authorization") === null)
       return json({ type: "not-found", message: "Not Found" }, 404);
     const body: unknown =
-      request.method === "POST" ? await request.json() : null;
+      request.method === "POST" || request.method === "PUT"
+        ? await request.json().catch(() => null)
+        : null;
     const answer = TENANTS[this.name]?.(
       request.method,
       new URL(request.url),

@@ -114,6 +114,8 @@ const PAGES: readonly (readonly [path: string, heading: string])[] = [
   ["/orgs/acceptance/settings/runners", "Acceptance"],
   ["/orgs/acceptance/agents", "Acceptance"],
   ["/settings/watching", "Watching"],
+  ["/orgs/acceptance/settings", "Acceptance"],
+  ["/orgs/acceptance/settings?team=core", "Acceptance"],
   ["/settings/tokens", "Tokens"],
   ["/settings/tokens?new=1", "Tokens"],
   ["/settings/tokens?for=ada/builder-1", "Tokens for ada/builder-1"],
@@ -1018,6 +1020,91 @@ void describe("server rendering", () => {
     assert.match(
       revoked.headers.get("location") ?? "",
       /done=The\+token\+is\+revoked/,
+    );
+  });
+
+  void test("an org's settings read and change its Tenant: base role, members, invitations, teams", async () => {
+    const cookie = `githost_session=${SESSION}`;
+    const post = (form: Record<string, string>, q = "") =>
+      fetch(`${base}/orgs/acceptance/settings${q}`, {
+        method: "POST",
+        body: new URLSearchParams(form),
+        headers: {
+          cookie,
+          origin: base,
+          "content-type": "application/x-www-form-urlencoded",
+        },
+        redirect: "manual",
+      });
+    const done = async (r: Response, re: RegExp) => {
+      assert.equal(r.status, 303);
+      assert.match(
+        decodeURIComponent(
+          (r.headers.get("location") ?? "").replaceAll("+", " "),
+        ),
+        re,
+      );
+    };
+    const page = await (
+      await fetch(`${base}/orgs/acceptance/settings?team=core`, {
+        headers: { cookie },
+      })
+    ).text();
+    // The base role the Tenant has, its members, hopper's invitation, its teams and core's members.
+    assert.match(page, /<option value="read" selected/);
+    assert.match(page, /acceptance\/scout/);
+    assert.match(page, /hopper/);
+    assert.match(page, /Reviewers/);
+    assert.match(page, /Team Core/);
+    // ada is the only owner: she isn't offered a way to step down.
+    assert.match(page, /The only owner/);
+    await done(
+      await post({ action: "base", role: "write" }),
+      /Members now get write/,
+    );
+    await done(
+      await post({ action: "member", login: "grace", role: "owner" }),
+      /grace is an owner/,
+    );
+    await done(
+      await post({ action: "member", login: "hopper", role: "member" }),
+      /hopper is invited/,
+    );
+    await done(
+      await post({ action: "remove-member", login: "grace" }),
+      /grace is no longer a member/,
+    );
+    await done(
+      await post({ action: "cancel-invite", id: "7", login: "hopper" }),
+      /invitation is canceled/,
+    );
+    await done(
+      await post({ action: "team", name: "Triage" }),
+      /Team Triage created/,
+    );
+    await done(
+      await post({ action: "team-member", login: "grace" }, "?team=core"),
+      /grace joined core/,
+    );
+    await done(
+      await post(
+        { action: "team-repo", repo: "atlas", permission: "push" },
+        "?team=core",
+      ),
+      /core now has Write on acceptance\/atlas/,
+    );
+    await done(
+      await post({ action: "delete-team", team: "core" }),
+      /Team core deleted/,
+    );
+    // Someone the directory doesn't know, and a team the org doesn't have, are refused in words.
+    await done(
+      await post({ action: "member", login: "nobody", role: "member" }),
+      /there's no user or agent nobody/,
+    );
+    await done(
+      await post({ action: "delete-team", team: "nope" }),
+      /there's no team nope/,
     );
   });
 
