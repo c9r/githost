@@ -965,7 +965,20 @@ async function concurrencyPhase(S: State, tmp: string) {
     "concurrency: log matches the final state, per-ref order intact",
     async () => {
       const log = await getLog(repo.name);
-      expectEq(log.length, 1 + ROUNDS + n, "log length");
+      if (log.length !== 1 + ROUNDS + n) {
+        // Name the entries that differ, so a lost or extra update can be traced to its push.
+        const want = [
+          [agent(0).name, "refs/heads/main", Z, baseSha],
+          ...expectedRace,
+          ...lanes,
+        ].map((e) => JSON.stringify(e));
+        const got = normLog(log).map((e) => JSON.stringify(e));
+        const missing = want.filter((e) => !got.includes(e));
+        const extra = got.filter((e) => !want.includes(e));
+        throw new Error(
+          `log length: expected ${1 + ROUNDS + n}, got ${log.length}; missing ${missing.join(" ") || "none"}; unexpected ${extra.join(" ") || "none"}`,
+        );
+      }
       expectJson(
         normLog(log.filter((e) => e.ref === "refs/heads/main")),
         [[agent(0).name, "refs/heads/main", Z, baseSha]],
