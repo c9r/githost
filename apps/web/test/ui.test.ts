@@ -597,6 +597,17 @@ void describe("server rendering", () => {
     assert.match(again, /value="write" checked/);
     const reserved = await (await create("settings")).text();
     assert.match(reserved, /is reserved/);
+    // The base role asked for is refused once the org is made: success, its page says what's left.
+    const leftRead = await create("lab", { base: "admin" });
+    assert.equal(leftRead.status, 303);
+    assert.equal(leftRead.headers.get("location"), "/lab?made=base-read");
+    const notice = await (
+      await fetch(`${base}/acceptance?made=base-read`, { headers: { cookie } })
+    ).text();
+    assert.match(
+      notice,
+      /is made\.[\s\S]*?Its base role is still Read; change it in <a href="\/orgs\/acceptance\/settings">settings<\/a>/,
+    );
   });
 
   void test("signed out, a repository the API refuses is not found; other pages redirect to sign-in", async (t) => {
