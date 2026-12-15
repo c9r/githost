@@ -14,6 +14,7 @@ import { ACCOUNT_ROUTES } from "../../src/routes.ts";
 import * as SessionSql from "../../src/session/session-sql.ts";
 import * as Session from "../../src/session/session.ts";
 import * as Transcript from "../../src/transcript/transcript.ts";
+import * as TranscriptDomain from "../../src/transcript/transcript-domain.ts";
 import * as TranscriptOps from "../../src/transcript/transcript-ops.ts";
 import * as TranscriptSql from "../../src/transcript/transcript-sql.ts";
 import { SESSION_FIXTURES } from "../fixtures/session.ts";
@@ -194,6 +195,93 @@ describe("appending", () => {
       );
     });
     expect(await append(0, LINE1)).toEqual({ refused: "closed" });
+  });
+});
+
+/** A stream of `total` bytes in `chunk`-byte pulls, none ahead of its reader, counting the bytes pulled. */
+function streamOf(
+  total: number,
+  chunk: number,
+): { stream: ReadableStream<Uint8Array>; pulled: () => number } {
+  let pulled = 0;
+  const stream = new ReadableStream<Uint8Array>(
+    {
+      pull(controller) {
+        if (pulled >= total) {
+          controller.close();
+          return;
+        }
+        const n = Math.min(chunk, total - pulled);
+        pulled += n;
+        controller.enqueue(new Uint8Array(n).fill(0x61));
+      },
+    },
+    { highWaterMark: 0 },
+  );
+  return { stream, pulled: () => pulled };
+}
+
+describe("an append's body", () => {
+  const CHUNK = 64 << 10;
+
+  it("without a Content-Length is read only to MAX_PIECE, and past it refused", async () => {
+    const over = streamOf(Transcript.MAX_PIECE * 4, CHUNK);
+    const request = new Request("https://auth/transcripts/s1?start=0", {
+      method: "POST",
+      body: over.stream,
+    });
+    expect(request.headers.get("Content-Length")).toBeNull();
+    await expect(
+      TranscriptDomain.readCapped(request, Transcript.MAX_PIECE),
+    ).rejects.toMatchObject({ status: 413, type: "too-big" });
+    expect(over.pulled()).toBeLessThanOrEqual(Transcript.MAX_PIECE + 2 * CHUNK);
+    // Within it, the whole body.
+    const under = streamOf(3 * CHUNK + 5, CHUNK);
+    const bytes = await TranscriptDomain.readCapped(
+      new Request("https://auth/", { method: "POST", body: under.stream }),
+      Transcript.MAX_PIECE,
+    );
+    expect(bytes.byteLength).toBe(3 * CHUNK + 5);
+  });
+
+  it("with a Content-Length past MAX_PIECE is refused before anything is read", async () => {
+    const body = streamOf(16, 16);
+    const request = new Request("https://auth/", {
+      method: "POST",
+      headers: { "Content-Length": String(Transcript.MAX_PIECE + 1) },
+      body: body.stream,
+    });
+    await expect(
+      TranscriptDomain.readCapped(request, Transcript.MAX_PIECE),
+    ).rejects.toMatchObject({ status: 413, type: "too-big" });
+    expect(body.pulled()).toBe(0);
+  });
+
+  it("through the route: a stream past MAX_PIECE is refused and records nothing; one within it lands", async () => {
+    await world();
+    const post = async (
+      stream: ReadableStream<Uint8Array>,
+    ): Promise<Response> =>
+      await env.AccountDomain.getByName(
+        Account.objectName({ accountId: AGENT }),
+      ).fetch("https://auth/transcripts/s1?start=0", {
+        method: "POST",
+        headers: { Authorization: "Bearer " + (await r1()) },
+        body: stream,
+      });
+    const refused = await post(
+      streamOf(Transcript.MAX_PIECE + CHUNK, CHUNK).stream,
+    );
+    expect(refused.status).toBe(413);
+    expect(await refused.json()).toMatchObject({ type: "too-big" });
+    expect(
+      await inAgent((c) =>
+        TranscriptSql.select(c.sql, { accountId: AGENT, session: "s1" }),
+      ),
+    ).toBeUndefined();
+    const landed = await post(streamOf(100, 40).stream);
+    expect(landed.status).toBe(200);
+    expect(await landed.json()).toEqual({ bytes: 100, final: false });
   });
 });
 
