@@ -8,19 +8,48 @@ import { toHttpErrorResponse } from "@githost/lib/http-error-response";
 import type { Env } from "./cloudflare.ts";
 import * as CredentialService from "./credential/credential-service.ts";
 import { matchRoute, readCaller, requireAccepted } from "./route-guard.ts";
+import * as SignInService from "./signin/signin-service.ts";
 import { SERVICE_ROUTES } from "./routes.ts";
 
 async function route(request: Request, env: Env): Promise<Response> {
   const url = new URL(request.url);
-  const { route } = matchRoute(SERVICE_ROUTES, request.method, url.pathname);
+  const { route, params } = matchRoute(
+    SERVICE_ROUTES,
+    request.method,
+    url.pathname,
+  );
   const keys = await importIssuerKeys(
     env.PRINCIPAL_PUBLIC_KEYS,
     env.SERVICE_PUBLIC_KEYS,
   );
-  requireAccepted(route, await readCaller(request, route, keys));
+  const caller = await readCaller(request, route, keys);
+  requireAccepted(route, caller);
+  const rid = request.headers.get("X-Request-Id") ?? crypto.randomUUID();
+  const signin: SignInService.SignInAccess = { env, caller, rid };
+  const param = (name: string): string => params[name] ?? "";
   switch (route.method + " " + route.path) {
     case "POST /service/credentials/verify":
       return await CredentialService.postServiceVerify(env, request);
+    case "GET /service/signin/info":
+      return await SignInService.getInfo(signin);
+    case "GET /service/signin/settings":
+      return await SignInService.getSettings(signin);
+    case "PUT /service/signin/settings":
+      return await SignInService.putSettings(signin, request);
+    case "PUT /service/signin/instance":
+      return await SignInService.putInstance(signin, request);
+    case "POST /service/signin/invites":
+      return await SignInService.postInvite(signin, request);
+    case "DELETE /service/signin/invites/:email":
+      return await SignInService.deleteInvite(signin, param("email"));
+    case "GET /service/signin/identities":
+      return await SignInService.getIdentities(signin);
+    case "DELETE /service/signin/identities/:provider/:subject":
+      return await SignInService.deleteIdentity(
+        signin,
+        param("provider"),
+        param("subject"),
+      );
     default:
       throw new HttpError({
         status: 501,
