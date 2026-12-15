@@ -269,6 +269,24 @@ function code(action: string, p: Record<string, unknown>): Response {
             totalFiles: files.length,
           });
     }
+    // Each entry's last commit: in src, all of them; at the root the walk stops at its bound before
+    // build.sh, which repo leaves out (complete false) rather than naming a wrong commit.
+    case "treeCommits": {
+      const entries = tree(path);
+      if (entries === null) return failed(404, "directory not found");
+      const last = commits[0]!;
+      const reached =
+        path === "" ? entries.filter((e) => e.name !== "build.sh") : entries;
+      return answered({
+        ref,
+        commit: oid(0xa0),
+        entries: Object.fromEntries(reached.map((e) => [e.name, last.oid])),
+        commits: { [last.oid]: last },
+        complete: path !== "",
+        scanned: path === "" ? 5000 : 3,
+        before: path === "" ? last.committer.at - 86_400_000 : null,
+      });
+    }
     case "tree": {
       const entries = tree(path);
       return entries === null
@@ -1166,7 +1184,7 @@ export default {
         ),
       });
     }
-    const action = /^\/code\/([a-z]+)$/.exec(url.pathname)?.[1];
+    const action = /^\/code\/([A-Za-z]+)$/.exec(url.pathname)?.[1];
     if (request.method !== "POST" || action === undefined)
       return json({ message: "Not Found" }, 404);
     const body = (await request.json()) as {
@@ -3065,6 +3083,14 @@ export class RepoDomain {
       return json({
         items,
         next: all.length > limit ? (items.at(-1)?.name ?? null) : null,
+      });
+    }
+    // Its totals (refs-client counts), read only when a page of branches or tags is capped.
+    if (url.pathname === "/refs/counts") {
+      const all = [...refs, ...topics];
+      return json({
+        branches: all.filter((r) => r.name.startsWith("refs/heads/")).length,
+        tags: all.filter((r) => r.name.startsWith("refs/tags/")).length,
       });
     }
     return json({ type: "not-found", message: "Not Found" }, 404);

@@ -751,8 +751,10 @@ export interface CodeActions {
   };
   /**
    * Each entry's last commit in a folder: one bounded walk (code.rs tree_commits), at most 1,000
-   * names (`names` picks them; absent, all). Past the walk's bound `complete` is false, the names it
-   * didn't reach are absent from `entries`, and each of them last changed before `before` (ms).
+   * names (`names` picks them; absent, the folder's first 1,000). Past the walk's bound `complete`
+   * is false, the names it didn't reach are absent from `entries`, and each of them last changed at
+   * or before `before` (ms), the newest commit left unread. A folder past 1,000 names is also
+   * `complete` false, with `before` null when the walk finished: those names weren't asked about.
    * 404 "directory not found".
    */
   treeCommits: {
@@ -764,6 +766,8 @@ export interface CodeActions {
       entries: Record<string, string>;
       commits: Record<string, CodeCommit>;
       complete: boolean;
+      /** How many commits the walk read: past its bound, the rows it didn't reach are older. */
+      scanned: number;
       before: number | null;
     };
   };

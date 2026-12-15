@@ -4,8 +4,8 @@
  * then "Up" (below the root), then folders first and files, each a row of one height whatever it
  * holds: its name, the headline of the last commit that changed it (linked; dropped on a phone),
  * and how long ago. Without those (the read failed) a file's size stands at the right instead.
- * Where the read stopped at its cap, the rows it didn't reach are blank, and a line under the
- * list says they're older. The repository's front page and every folder under it show this.
+ * Where the read stopped at its bound, a row it didn't reach says "older" in its date column,
+ * linking to its history. The repository's front page and every folder under it show this.
  *
  * @example <FileList repo={name} ref="main" path="src" entries={tree.entries} latest={latest} />
  */
@@ -30,8 +30,10 @@ const lastOf = (name: string): Commit | null => {
   return oid === undefined ? null : (commits?.commits[oid] ?? null);
 };
 const headline = (c: Commit) => c.message.split("\n", 1)[0] ?? "";
-// Rows the walk didn't reach: blank, and said once under the list.
-const older = commits !== null && !commits.complete && commits.before !== null && entries.some((e) => lastOf(e.name) === null) ? commits.before : null;
+// A row the walk didn't reach has no commit rather than a wrong one: a quiet "older" in its date
+// column, linking to the entry's history, and its hover says how far the walk went (design-head).
+const unreached = commits !== null && !commits.complete;
+const olderTitle = commits?.scanned !== undefined ? `Last changed before the newest ${commits.scanned.toLocaleString("en")} commits on this branch` : "Last changed before the commits read here";
 const sorted = [...entries].sort((a, b) => (a.type === b.type ? a.name.localeCompare(b.name) : a.type === "tree" ? -1 : 1));
 const parent = path.split("/").slice(0, -1).join("/");
 const short = repo.slice(repo.indexOf("/") + 1);
@@ -61,7 +63,7 @@ const where = path === "" ? refName(ref) : `${path} at ${refName(ref)}`;
           </span>
           {commits === null ? (
             <span class="box-row-side size">{e.type === "blob" ? bytes(e.size) : ""}</span>
-          ) : ((c) => c === null ? <><span class="last-msg"></span><span class="last-at"></span></> : (
+          ) : ((c) => c === null ? <><span class="last-msg"></span><span class="last-at">{unreached && <a class="older" href={commitsPath(repo, { ref, path: e.path })} title={olderTitle}>older</a>}</span></> : (
             <>
               <span class="last-msg"><a href={commitPath(repo, c.oid)} title={headline(c)}>{headline(c)}</a></span>
               <span class="last-at"><Time at={c.committer.at} /></span>
@@ -71,7 +73,6 @@ const where = path === "" ? refName(ref) : `${path} at ${refName(ref)}`;
       );
     })}
   </ul>
-  {older !== null && <p class="files-older small muted">Rows without a commit last changed before <Time at={older} format="long" />.</p>}
 </section>
 <style>
   /* Every row is one line, centered: icon, name, size. The name and the size share the line's
@@ -87,7 +88,7 @@ const where = path === "" ? refName(ref) : `${path} at ${refName(ref)}`;
   .last-msg a:is(:hover, :focus-visible) { color: var(--fg-accent); text-decoration: underline; }
   .last-at { color: var(--fg-muted); font-size: var(--text-meta); white-space: nowrap; text-align: right; min-width: 4.5rem; }
   .last-at:empty::before { content: "\200b"; } /* a row the walk didn't reach keeps its height */
-  .files-older { margin: 0; padding: var(--space-2) var(--card-pad); border-top: 1px solid var(--border-muted); }
+  .last-at .older { color: var(--fg-subtle); }
   @media (max-width: 47.99rem) {
     .files:has(.last-at) .box-row { grid-template-columns: 16px minmax(0, 1fr) auto; }
     .last-msg { display: none; }
