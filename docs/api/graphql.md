@@ -53,12 +53,20 @@ So `comments(first: N)` and `comments(last: N)` (N ≤ 100) and the head commit'
 
 `PullRequest.mergedBy` is GitHub's, answered from the pull request (no extra call).
 
+**On the split system** (`apps/api`), also: `Repository.labels` (by name) and `milestones`, a page
+each in one call, with `totalCount` from one more call only when the page isn't the whole list;
+`assignedActors` on issues and pull requests; and `updateIssue`, `updateIssueComment`,
+`deleteIssueComment`, `addLabelsToLabelable`, `removeLabelsFromLabelable` (a read and one write,
+however many labels) and `replaceActorsForAssignable` (logins, an agent's as `owner/name`, in one
+directory read). `Labelable` and `Assignable` are unions here (GitHub's are interfaces): select their
+fields with `... on Issue` or `... on PullRequest`.
+
 **Not served here:**
 - `search`, Projects (always empty `projectItems`), sub-issues, issue types and dependencies (empty or null);
 - reactions' users (counts only);
 - `commits` beyond the head commit (use `GET …/pulls/{n}/commits`);
 - creating repositories for an organization (use `POST /orgs/{org}/repos`), template repositories;
-- `assigneeIds` and `projectIds` on `createIssue`, review comments by diff position (use `threads`);
+- `projectIds` on `createIssue` (and, on main's gateway, `assigneeIds`), review comments by diff position (use `threads`);
 - `isRequired` for a pull request other than the one the commit was reached from;
 - check runs and statuses past a head commit's first 100 each;
 GitHub's REST API covers `gh run …`.

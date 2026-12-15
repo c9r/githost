@@ -77,6 +77,12 @@ const pendingReason = (key: string): string =>
   RUN_PENDING ? "" : (PENDING.get(key) ?? "");
 const SERVE = process.argv.includes("--serve");
 const SYSTEM = process.argv.includes("--system");
+// The system serves these and main's gateway doesn't: they run with --system.
+if (!SYSTEM)
+  PENDING.set(
+    "issue:meta",
+    "labels, assignees and milestones through GraphQL, and comment edits: the system serves them, main's gateway doesn't (--system runs them)",
+  );
 
 // Fetch (or find) the pinned gh before starting anything: it's the only step that may need the network.
 let GH: string;
@@ -461,8 +467,43 @@ async function serve() {
 
 if (SERVE) await serve();
 const R = `gh${Date.now().toString(36)}`;
-const mkAgent = (name: string) =>
-  admin<Agent>("POST", "/acceptance/agents", { name: `${name}-${R}` });
+async function mkAgent(name: string): Promise<Agent> {
+  const made: unknown = await admin("POST", "/acceptance/agents", {
+    name: `${name}-${R}`,
+  });
+  // GraphQL's viewer, which main's gateway and the system both answer.
+  const r = await fetch(BASE + "/api/graphql", {
+    method: "POST",
+    headers: {
+      authorization: `Bearer ${made !== null && typeof made === "object" && "token" in made ? String(made.token) : ""}`,
+      "content-type": "application/json",
+    },
+    body: JSON.stringify({ query: "{ viewer { login } }" }),
+  });
+  const answer: unknown = JSON.parse(await r.text());
+  const data: unknown =
+    answer !== null && typeof answer === "object" && "data" in answer
+      ? answer.data
+      : null;
+  const user: unknown =
+    data !== null && typeof data === "object" && "viewer" in data
+      ? data.viewer
+      : null;
+  if (
+    made === null ||
+    typeof made !== "object" ||
+    !("name" in made) ||
+    typeof made.name !== "string" ||
+    !("token" in made) ||
+    typeof made.token !== "string" ||
+    user === null ||
+    typeof user !== "object" ||
+    !("login" in user) ||
+    typeof user.login !== "string"
+  )
+    throw new Error(`no agent ${name}: ${JSON.stringify([made, user])}`);
+  return { name: made.name, token: made.token, login: user.login };
+}
 subst = [[R, "{R}"]];
 let pendings = 0;
 /** check(), unless `key` is pending: then it's reported as PENDING and not run. */
