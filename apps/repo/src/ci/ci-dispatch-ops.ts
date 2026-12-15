@@ -234,6 +234,14 @@ async function ownFiles(
   };
 }
 
+/**
+ * Whether the dispatch's code isn't the repository's own yet (a fork's): its runs get no secrets,
+ * and read-only tokens.
+ */
+function untrusted(body: Pick<Dispatch.Body, "pr"> | undefined): boolean {
+  return body?.pr?.fork === true;
+}
+
 /** A fork's job permissions: whatever the workflow asks, read at most (as GitHub's). */
 function readOnly(
   perms: Dispatch.RegisterJob["perms"],
@@ -1118,7 +1126,7 @@ function registerInTransaction(
     );
   if (hold && d.body.pr !== undefined)
     return holdRun(access, ref, reg.workflowPath, run, d.body.pr, now);
-  const fork = d.body.pr?.fork === true;
+  const readonly = untrusted(d.body);
   CiJobsOps.recordRequested(context, run, now);
   const jobs = reg.jobs.map((j) => {
     const job = CiSql.insertCheck(
@@ -1143,7 +1151,7 @@ function registerInTransaction(
           attempt: 1,
           key: j.key,
           needs: j.needs,
-          perms: fork ? readOnly(j.perms) : j.perms,
+          perms: readonly ? readOnly(j.perms) : j.perms,
         },
       },
       now,
@@ -1210,7 +1218,7 @@ function registerRerun(
     ),
   );
   const attempt = run.attempt + 1;
-  const fork = CiDispatchSql.select(sql, ref)?.body.pr?.fork === true;
+  const readonly = untrusted(CiDispatchSql.select(sql, ref)?.body);
   CiRunsSql.startAttempt(sql, run.runId, attempt, actor, now);
   const next: Ci.RunVal = {
     ...run,
@@ -1247,7 +1255,7 @@ function registerRerun(
           attempt,
           key: j.key,
           needs: j.needs,
-          perms: fork ? readOnly(j.perms) : j.perms,
+          perms: readonly ? readOnly(j.perms) : j.perms,
         },
       },
       now,
@@ -1324,7 +1332,8 @@ function holdRun(
         summary:
           "Pull request #" +
           String(pr.number) +
-          " comes from a fork, and its author can't write to this repository, so its workflows run once someone with write access approves them: Approve on this run or the pull request, or POST /repos/{owner}/{repo}/actions/runs/" +
+          " comes from a fork, and its author can't write to this repository" +
+          ", so its workflows run once someone with write access approves them: Approve on this run or the pull request, or POST /repos/{owner}/{repo}/actions/runs/" +
           String(run.runId) +
           "/approve.",
         text: null,
@@ -1392,6 +1401,7 @@ export {
   APPROVAL_JOB,
   awaitsApproval,
   forkAuthorOf,
+  untrusted,
   DISPATCH_BATCH,
   DISPATCH_HORIZON_MS,
   MAX_IN_FLIGHT,

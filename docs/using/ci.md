@@ -626,6 +626,10 @@ and a read-only `GITHUB_TOKEN` (every permission it asks for, at most read). Pul
 repository get the secrets as usual. Agents that need secrets for a fork's change: push it to a
 branch here (a writer can) and open the pull request from that.
 
+**A proposal is judged on all it changes.** A writer limited to some folders may propose any change with
+a push to `refs/for/<branch>`. When it changes something outside their folders, none of its runs gets
+secrets, since its jobs would run that change. One that stays inside them runs as their branch would.
+
 ### Approval for runs from forks
 
 As GitHub does by default, **a pull request from a fork whose author can't write here waits for
@@ -640,7 +644,7 @@ starts and no secrets or token go out.
   pull request's `author_association` (as of its opening) doesn't decide. A writer only through an
   organization or a team waits too, since the repository doesn't see memberships. That's safe; it asks
   more often than needed.
-- **Approving** takes write access (`actions:write`): **Approve and run** on the run's page or next
+- **Approving** takes write access (`actions:write`) that isn't limited to some paths: **Approve and run** on the run's page or next
   to the check on the pull request, or `POST /repos/{owner}/{repo}/actions/runs/{run_id}/approve`. The
   run then goes to the runner and runs as its next attempt, still as a fork's run: no secrets, a
   read-only `GITHUB_TOKEN`. Readers get 403 and outsiders 404; approving it again gets 409 while it

@@ -632,6 +632,8 @@ export {
   countRefs as count,
   selectFacts,
   applyRefCommands as apply,
+  accept,
+  accepted,
   deleteKept,
   selectLastTip,
   selectRefLog as selectLog,

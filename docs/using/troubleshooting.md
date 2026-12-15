@@ -255,9 +255,15 @@ error as `<path>:<line>: <message>`, such as
 Third-party actions don't run. Replace the step with `run:` commands that do the same.
 [Steps](ci.md#steps)
 
-### `This run is from a fork and hasn't started`
-A pull request from a fork whose author can't write here waits until someone with write access
-chooses **Approve and run**. [Secrets and forks](ci.md#secrets-and-forks)
+### `This run needs approval and hasn't started`
+A pull request from a fork whose author can't write here waits until someone who can write to the
+whole repository chooses **Approve and run**. [Secrets and forks](ci.md#secrets-and-forks)
+
+### `… so it runs without the repository's secrets and with a read-only token`
+The run's workflow file isn't the default branch's, and whoever pushed the commit may not change
+workflows: a fine-grained token without `workflows: write`, or a writer limited to other folders. Merge
+the workflow into the default branch, or have someone who may change workflows push the commit.
+[Secrets](ci.md#secrets)
 
 ### `Not started: CI minutes used up`
 On an instance with plans, the account used its CI minutes for the month. New runs start again on
