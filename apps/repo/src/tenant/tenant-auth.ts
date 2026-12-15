@@ -52,6 +52,31 @@ function isPrincipal(access: Tenant.ContextAccess): boolean {
   );
 }
 
+/**
+ * api's S(api, admin): a site administrator, whom api has asked auth about, acting on an org's
+ * people and teams as an owner would (main counted a site administrator as every org's owner).
+ * Only the routes that list it in their table take it.
+ */
+function isSiteAdmin(access: Tenant.ContextAccess): boolean {
+  const o = access.opened;
+  return (
+    o !== undefined &&
+    o.iss === "api" &&
+    o.claims.kind === "service" &&
+    o.claims.purpose === "admin"
+  );
+}
+
+/** A change only an owner makes: an owner's own (requireOwner's write), or a site administrator's. */
+function requireOwnerOrAdmin(access: Tenant.ContextAccess): void {
+  if (!isSiteAdmin(access)) requireOwner(access, "write");
+}
+
+/** A read of the org's people and teams: anyone inside it (requireInside), or a site administrator. */
+function requireInsideOrAdmin(access: Tenant.ContextAccess): void {
+  if (!isSiteAdmin(access)) requireInside(access);
+}
+
 /** The person whose Tenant this is, or an owner of the org whose Tenant it is. */
 function isOwner(access: Tenant.ContextAccess, p: ClaimsPrincipal): boolean {
   const t = access.context.entity;
@@ -352,13 +377,16 @@ export {
   refusalWithin,
   isOwner,
   isPrincipal,
+  isSiteAdmin,
   notFound,
   principalOf,
   readerOf,
   requireFullCredential,
   requireInside,
+  requireInsideOrAdmin,
   requireOwnCredential,
   requireOwner,
+  requireOwnerOrAdmin,
   requireRepoAdmin,
   requireRepoMaintainer,
 };

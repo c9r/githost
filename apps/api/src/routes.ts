@@ -114,6 +114,15 @@ const ADMIN_ROUTES: readonly Route[] = [
   },
   {
     aspect: "admin",
+    method: "PUT",
+    path: "/api/admin/orgs/:org/members/:login",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "{role: member|owner}: an org's member restored from a backup, with no invitation. After the caller and auth's site-admin (1): the org and the person from the directory's primary (1), the Tenant's PUT /reach/members/:id/restore (1, which tells the member's home). 200 {login, role, restore: true}; 400 for a role; 404 for no such organization or user.",
+  },
+  {
+    aspect: "admin",
     method: "POST",
     path: "/api/admin/repos/:repo/kept/expire",
     accepts: [raw],
@@ -1652,6 +1661,54 @@ const REST_ROUTES: readonly Route[] = [
     subrequests: CALLER_CALLS + 3,
     summary:
       "?path=<path>: that project's page (the record page without the root's branches; path= the root's); else ?under=<path>&after=<path>: the projects at and below `under`, ≤100 in path order, `next` the cursor: rest getProjects (≤3). 404 for an unknown project.",
+  },
+  // An organization's people and teams at main's paths (rest/org-people-ops.ts, scripts/backup.ts's
+  // accounts half). Each: the org and any login named from the directory (1), the caller's
+  // standing from the Tenant (1), auth's site-admin for someone outside (1), then its own.
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/orgs/:org/members",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 5,
+    summary:
+      "?after=<login>&limit=≤100: the org's members, [{login, role}] by id, for its members and site administrators (404 otherwise): the Tenant's page (1) and its names (1).",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/orgs/:org/teams",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 5,
+    summary:
+      "?after=<slug>&limit=≤100: the org's teams, [{slug, name, members}] by id, for its members and site administrators (404 otherwise): `after`'s team (1), the Tenant's page (1).",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/orgs/:org/teams/:slug/members",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 6,
+    summary:
+      "?after=<login>&limit=≤100: a team's members, [{login}], for the org's members and site administrators (404 otherwise; no such team 404): the team by slug (1), the Tenant's page (1), its names (1).",
+  },
+  {
+    aspect: "rest",
+    method: "POST",
+    path: "/api/orgs/:org/teams",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 4,
+    summary:
+      "{name, slug?}: a team (its owners and site administrators; a member 403, anyone else 404): 400 for a name or slug, 409 for a slug taken by a team or one of its agents. The Tenant's POST /reach/teams (1). 201 {slug, name}.",
+  },
+  {
+    aspect: "rest",
+    method: "PUT",
+    path: "/api/orgs/:org/teams/:slug/members/:login",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 5,
+    summary:
+      "A team member (the org's owners and site administrators; a member 403, anyone else 404): the team by slug (1, 404 for none), the Tenant's PUT (1); 422 for someone not the org's member. {slug, login}.",
   },
   {
     aspect: "rest",
