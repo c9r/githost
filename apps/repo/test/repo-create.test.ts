@@ -66,6 +66,7 @@ function fakeTenant(): FakeTenant {
         refused: [],
       }),
       unlist: async () => {},
+      teamIds: async () => [],
     },
   };
   return t;
