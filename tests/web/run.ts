@@ -4332,7 +4332,8 @@ try {
       );
       const r = await wb.post(page, { name: "Field notes", parent: "" });
       expect(
-        r.status === 303 && (r.location ?? "").includes("made=field-notes"),
+        r.status === 303 &&
+          (r.location ?? "").includes("made=field-notes%2FSTATUS.md"),
         `start: ${r.status} ${r.location}`,
       );
       const after = await wb.get(
@@ -4340,7 +4341,8 @@ try {
       );
       expect(
         after.html.includes("Started Field notes:") &&
-          after.html.includes("field-notes/STATUS.md"),
+          after.html.includes("field-notes/STATUS.md") &&
+          !after.html.includes("STATUS.md/STATUS.md"),
         "the page doesn't say the project was started",
       );
       const v = await audit(page, after.html);

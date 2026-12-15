@@ -1769,7 +1769,7 @@ export function api(
         commit: string | null;
         similar: SimilarIssue[];
       }>("POST", `${repo(r)}/conversations`, undefined, body),
-    /** Make a project: `<parent>/<slug of name>/STATUS.md` in one commit as the caller on the default branch (docs/api/projects.md). */
+    /** Make a project: `<parent>/<slug of name>/STATUS.md` in one commit as the caller on the default branch (docs/api/projects.md); `path` is that status file's. */
     newProject: (r: string, body: { name: string; parent?: string }) =>
       call<{ path: string; commit: string }>(
         "POST",
