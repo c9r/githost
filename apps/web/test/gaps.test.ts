@@ -2,9 +2,10 @@
 // names an entry, every entry is used, and the entries stay within CEILING, which a change may
 // shorten but never lengthen.
 import assert from "node:assert/strict";
-import { readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
+import * as Parity from "../../../tests/parity/parity.ts";
 import { GAPS } from "../src/lib/gaps.ts";
 
 /** The gaps when the table began (2026-12-14). Remove an id here when its gap closes. */
@@ -28,6 +29,10 @@ const CEILING: readonly string[] = [
   // platform-lead asked for it back, narrowed to the agents' counts (2026-12-15), owner plat-git.
   "admin-principals",
   // plat-web's, for the Overview and /tree (2026-12-15); asked of platform-lead.
+  // The parity record's, one per area (platform-lead, 2026-12-15: a switch condition).
+  "parity-authority",
+  "parity-git",
+  "parity-engine",
 ];
 
 const SRC = join(import.meta.dirname, "..", "src");
@@ -41,7 +46,10 @@ function sources(dir: string): string[] {
 }
 
 function used(): Set<string> {
-  const ids = new Set<string>();
+  // An incomplete parity area uses its gap: the record is its source (tests/parity/parity.ts).
+  const ids = new Set<string>(
+    Parity.AREAS.filter((a) => !Parity.complete(a)).map(Parity.gapOf),
+  );
   for (const f of sources(SRC)) {
     if (f.endsWith(join("lib", "gaps.ts"))) continue;
     for (const m of readFileSync(f, "utf8").matchAll(
@@ -67,4 +75,41 @@ void test("the gaps table is the gaps the source uses", () => {
 void test("the gaps table only shrinks", () => {
   const past = Object.keys(GAPS).filter((g) => !CEILING.includes(g));
   assert.deepEqual(past, []);
+});
+
+const ROOT = join(import.meta.dirname, "..", "..", "..");
+const LOCATION = /^([\w@./[\]-]+):(\d+)$/;
+
+void test("the parity record's rows are well formed and point at this tree", () => {
+  const problems: string[] = [];
+  const ids = new Set<string>();
+  for (const area of Parity.AREAS)
+    for (const r of area.rows) {
+      const at = area.id + " " + r.id + ": ";
+      if (ids.has(r.id)) problems.push(at + "id repeated");
+      ids.add(r.id);
+      if (!LOCATION.test(r.main)) problems.push(at + "main isn't path:line");
+      if (r.check.trim() === "") problems.push(at + "no check");
+      if (r.owner.trim() === "") problems.push(at + "no owner");
+      if (r.status !== "same" && r.how.trim() === "")
+        problems.push(at + r.status + " without how");
+      const located = r.status === "same" || r.status === "different";
+      if (located !== (r.system !== null))
+        problems.push(at + "system is set exactly when the row is same or different");
+      if (r.system === null) continue;
+      const m = LOCATION.exec(r.system);
+      if (m === null) {
+        problems.push(at + "system isn't path:line");
+        continue;
+      }
+      const file = join(ROOT, m[1]!);
+      if (!existsSync(file)) {
+        problems.push(at + "no file " + m[1]!);
+        continue;
+      }
+      const lines = readFileSync(file, "utf8").split("\n").length;
+      if (Number(m[2]) < 1 || Number(m[2]) > lines)
+        problems.push(at + "line " + m[2]! + " past " + m[1]! + "'s end");
+    }
+  assert.deepEqual(problems, []);
 });
