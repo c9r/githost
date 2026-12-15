@@ -264,7 +264,7 @@ export type ConversationEntry = {
   edited: string | null;
   /** The Markdown as HTML, sanitized with references linked; absent when it wasn't rendered (show the text). */
   body_html?: string | undefined;
-  /** The agents its commenter reached now (woke or interrupted), when the server records it (lib/reach.ts ReachMark). */
+  /** The agents its author asked to look now, as collab judged it at submit (lib/reach.ts ReachMark). */
   reach?: ReachMark[] | undefined;
 };
 /** GET /api/repos/:repo/conversations/file:<path>: an issue file, its entries, its parent and children. */

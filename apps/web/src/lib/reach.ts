@@ -227,9 +227,19 @@ export function reachChoices(form: FormData): Record<string, Choice> {
   return out;
 }
 
-/** The mark a sent comment carries, in its verb: what its commenter chose and what happened. A plain
- *  send has none. Proposed wire shape on a comment: `reach: [{ "agent": "builder-7", "act": "woke" }]`. */
+/** The mark a sent comment carries: what its author did, as collab judged it at submit, never what
+ *  happened to the agent afterwards (its page and session say that). A plain send has none. On a
+ *  comment: `reach: [{ "agent": "builder-7", "act": "now" }]` (design-head, 2026-12-14). */
 export interface ReachMark {
   agent: string;
-  act: "woke" | "interrupted";
+  act: "now";
+}
+
+/** The mark's words after the verb: " and asked builder-7 to look now", " and asked builder-7 and
+ *  scout to look now". The same whether the agent was working or asleep: the ask is the same. */
+export function markWords(
+  agents: string[],
+): { lead: string; names: string[]; tail: string } | null {
+  if (agents.length === 0) return null;
+  return { lead: " and asked ", names: agents, tail: " to look now" };
 }
