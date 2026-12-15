@@ -39,6 +39,7 @@ import * as IssuesSql from "../issues/issues-sql.ts";
 import { computeNow } from "./merge-compute.ts";
 import * as MergeOps from "./merge-ops.ts";
 import type * as Merge from "./merge.ts";
+import { MAX_CONFLICT_PATHS } from "./merge.ts";
 
 /** Changed paths a path check reads at most; past them, a path-limited merger fails closed. */
 const PATHS_CHECKED = 10_000;
@@ -332,7 +333,8 @@ async function engineMerge(
     return { oid: out.oid, method: "fast-forward", pack: null };
   if (out.conflicts.length > 0 && out.pack === undefined)
     return refused(405, "not-mergeable", "Pull Request is not mergeable", {
-      conflicts: out.conflicts,
+      conflicts: out.conflicts.slice(0, MAX_CONFLICT_PATHS),
+      conflictCount: out.conflicts.length,
     });
   if (out.method !== req.method)
     return refused(

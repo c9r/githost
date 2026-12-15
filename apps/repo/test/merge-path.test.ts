@@ -9,6 +9,9 @@ import type {
 } from "@githost/engine/contract";
 import { describe, expect, it } from "vitest";
 import * as MergeActor from "../src/merge/merge-actor.ts";
+import { computeNow } from "../src/merge/merge-compute.ts";
+import * as MergeSql from "../src/merge/merge-sql.ts";
+import { MAX_CONFLICT_PATHS } from "../src/merge/merge.ts";
 import * as MergeOps from "../src/merge/merge-ops.ts";
 import * as MergePath from "../src/merge/merge-path.ts";
 import type * as Merge from "../src/merge/merge.ts";
@@ -379,6 +382,51 @@ describe("MergePath", () => {
     expect(out.packs).toEqual([]);
     expect(out.garbage).toEqual(["base moved"]);
     expect(out.settles).toEqual([0]);
+  });
+
+  it("keeps the first MAX_CONFLICT_PATHS conflicting paths of a check, and counts them all", async () => {
+    const many = Array.from(
+      { length: MAX_CONFLICT_PATHS + 50 },
+      (_, i) => "src/f" + String(i).padStart(4, "0") + ".ts",
+    );
+    const out = await withCollab(async (base) => {
+      const w = world(
+        base,
+        () => ({ ok: false, status: 503, message: "no merge here" }),
+        {
+          merge: { state: "conflict", conflicts: many },
+          squash: { state: "conflict", conflicts: many.slice(0, 3) },
+          rebase: { state: "clean", conflicts: [] },
+        },
+      );
+      const n = openPull(w.access);
+      await computeNow(w.access, n);
+      const stored = MergeSql.selectCheck(w.access.context.sql, n);
+      // A check stored before the count: its list is the count.
+      w.access.context.sql.exec(
+        "UPDATE merge_checks SET methods = ? WHERE number = ?",
+        JSON.stringify({
+          merge: { state: "conflict", reason: null, conflicts: ["a", "b"] },
+          squash: { state: "clean", reason: null, conflicts: [] },
+          rebase: { state: "clean", reason: null, conflicts: [] },
+        }),
+        n,
+      );
+      const old = MergeSql.selectCheck(w.access.context.sql, n);
+      return { stored, old };
+    });
+    expect(out.stored?.methods.merge.conflicts).toEqual(
+      many.slice(0, MAX_CONFLICT_PATHS),
+    );
+    expect(out.stored?.methods.merge.conflictCount).toBe(
+      MAX_CONFLICT_PATHS + 50,
+    );
+    expect(out.stored?.methods.squash).toMatchObject({ conflictCount: 3 });
+    expect(out.stored?.methods.rebase).toMatchObject({ conflictCount: 0 });
+    expect(out.old?.methods.merge).toMatchObject({
+      conflicts: ["a", "b"],
+      conflictCount: 2,
+    });
   });
 
   it("a conflict is a 405 with its paths, and ends the receive", async () => {
