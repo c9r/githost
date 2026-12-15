@@ -2918,9 +2918,18 @@ const TENANTS: Record<
       const page = members.filter(
         (m) => m.accountId > after && (role === null || m.role === role),
       );
+      // By login when web asks sort=login, as the Tenant's logins index orders them (scout's login
+      // is acceptance/scout): one page, so no cursor.
+      if (url.searchParams.get("sort") === "login")
+        page.sort(
+          (x, y) =>
+            (x.accountId === SCOUT ? 0 : x.accountId) -
+            (y.accountId === SCOUT ? 0 : y.accountId),
+        );
       return json({
         members: page,
         next: null,
+        cursor: null,
         total: role === "owner" ? 1 : 3,
       });
     }
