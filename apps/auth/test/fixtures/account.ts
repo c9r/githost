@@ -26,6 +26,7 @@ const personPublic: Account.PublicView = {
   retiredAt: null,
   ownerId: null,
   revokedAt: null,
+  siteAdmin: false,
 };
 
 const agentVal: Account.Val = {

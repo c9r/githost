@@ -75,6 +75,8 @@ interface AccountPublicView {
   readonly ownerId: number | null;
   /** When the account was revoked (an agent stopped by its owner); null while it isn't. */
   readonly revokedAt: number | null;
+  /** A site administrator: shown to anyone, as GitHub's `site_admin` is. A display copy, never authority. */
+  readonly siteAdmin: boolean;
 }
 
 /**

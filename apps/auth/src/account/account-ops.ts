@@ -147,6 +147,7 @@ function publicView(entity: Account.Val): Account.PublicView {
     createdAt: entity.createdAt,
     revokedAt: entity.revokedAt,
     retiredAt: entity.retiredAt,
+    siteAdmin: entity.siteAdmin,
   };
 }
 
