@@ -59,6 +59,8 @@ async function readReviews(
         query({
           filter: q.filter,
           state: q.state,
+          kind: q.kind,
+          repoId: q.repoId,
           cursor: q.cursor,
           limit: q.limit,
         }),
@@ -81,6 +83,8 @@ async function readEvents(
           limit: q.limit,
           after: q.after,
           wait: q.wait === 0 ? null : q.wait,
+          repoId: q.repoId,
+          actorId: q.actorId,
         }),
     )
   ).json<Reads.EventsAnswer>();

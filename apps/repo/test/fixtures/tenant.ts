@@ -217,6 +217,52 @@ const TENANT_FIXTURES = {
     },
     match: ["roles"],
   } satisfies Fixture<Reach.RolesBody, Reach.RolesAnswer>,
+  apiReachSeesWhatItsViewerMay: {
+    name: "api's reach read, for a reader, sees only the reader's own role",
+    method: "POST",
+    route: "/reach/roles",
+    path: "/reach/roles",
+    object: tenant("org"),
+    caller: {
+      kind: "service",
+      iss: "api",
+      purpose: "reach",
+      for: null,
+      on: "member",
+    },
+    body: {
+      repos: [REPOS.orgRepo],
+      accounts: [ACCOUNTS.member, ACCOUNTS.org, ACCOUNTS.stranger],
+    },
+    status: 200,
+    answer: {
+      roles: [
+        { repoId: REPOS.orgRepo, accountId: ACCOUNTS.member, role: "read" },
+      ],
+    },
+    match: ["roles"],
+  } satisfies Fixture<Reach.RolesBody, Reach.RolesAnswer>,
+  apiReachLearnsNothingForAStranger: {
+    name: "api's reach read, for someone who can't read the repository, learns no one's role",
+    method: "POST",
+    route: "/reach/roles",
+    path: "/reach/roles",
+    object: tenant("org"),
+    caller: {
+      kind: "service",
+      iss: "api",
+      purpose: "reach",
+      for: null,
+      on: "stranger",
+    },
+    body: {
+      repos: [REPOS.orgRepo],
+      accounts: [ACCOUNTS.stranger, ACCOUNTS.member],
+    },
+    status: 200,
+    answer: { roles: [] },
+    match: ["roles"],
+  } satisfies Fixture<Reach.RolesBody, Reach.RolesAnswer>,
   acceptanceGrantsWritersAndReaders: {
     name: "acceptance grants a repository's writers and readers at once",
     method: "POST",
@@ -312,7 +358,17 @@ const TENANT_FIXTURES = {
     caller: { kind: "seal", as: "person" },
     body: null,
     status: 200,
-    answer: { agents: [{ agentId: ACCOUNTS.agent, events: 0, lastAt: null }] },
+    answer: {
+      agents: [
+        {
+          agentId: ACCOUNTS.agent,
+          events: 0,
+          lastAt: null,
+          lastPushAt: null,
+          repos: 0,
+        },
+      ],
+    },
     match: ["agents"],
   } satisfies Fixture<null, Feed.AgentsAnswer>,
   aMemberReadsOpenReviews: {
@@ -380,6 +436,51 @@ const TENANT_FIXTURES = {
       teams: [],
     },
     match: ["role"],
+  } satisfies Fixture<null, Reach.RoleAnswer>,
+  authWakeAsksItsAgentsRole: {
+    name: "auth's wake check asks its agent's own role",
+    method: "GET",
+    route: "/reach/role",
+    path:
+      "/reach/role?repoId=" +
+      String(REPOS.orgRepo) +
+      "&accountId=" +
+      String(ACCOUNTS.member) +
+      "&chain=",
+    object: tenant("org"),
+    caller: { kind: "service", iss: "auth", purpose: "wake", for: "member" },
+    body: null,
+    status: 200,
+    answer: {
+      role: "read",
+      epoch: 1,
+      refs: [],
+      paths: [],
+      grantVersion: null,
+      grant: null,
+      teams: [],
+    },
+    match: ["role"],
+  } satisfies Fixture<null, Reach.RoleAnswer>,
+  authWakeIsRefusedAnothersRole: {
+    name: "auth's wake check for one agent may not ask another's role",
+    method: "GET",
+    route: "/reach/role",
+    path:
+      "/reach/role?repoId=" +
+      String(REPOS.orgRepo) +
+      "&accountId=" +
+      String(ACCOUNTS.member) +
+      "&chain=",
+    object: tenant("org"),
+    caller: { kind: "service", iss: "auth", purpose: "wake", for: "stranger" },
+    body: null,
+    status: 403,
+    answer: {
+      type: "forbidden",
+      message: "auth's wake check asks only its agent's own role",
+    },
+    match: ["type"],
   } satisfies Fixture<null, Reach.RoleAnswer>,
   aStrangerReachesNothingPrivate: {
     name: "a stranger reaches nothing private",

@@ -252,7 +252,7 @@ const noticeTitle = noticesCut ? `At least: on this page of ${PER_PAGE} notifica
                         <input type="hidden" name="action" value="read" />
                         <input type="hidden" name="id" value={t.id} />
                         <input type="hidden" name="title" value={`${from}'s message`} />
-                        <Button type="submit" size="sm" variant="invisible" icon="eye" aria-label={`Mark ${from}'s message “${t.subject.title}” read`}>Mark as read</Button>
+                        <Button type="submit" size="sm" variant="invisible" icon="eye" aria-label={`Mark as read: ${from}'s message “${t.subject.title}”`}>Mark as read</Button>
                       </form>
                     )}
                     <form method="post" action={here()}>
@@ -293,7 +293,7 @@ const noticeTitle = noticesCut ? `At least: on this page of ${PER_PAGE} notifica
                       <input type="hidden" name="action" value="read" />
                       <input type="hidden" name="id" value={t.id} />
                       <input type="hidden" name="title" value="the account notice" />
-                      <Button type="submit" size="sm" variant="invisible" icon="eye" aria-label="Mark the account notice read">Mark as read</Button>
+                      <Button type="submit" size="sm" variant="invisible" icon="eye" aria-label="Mark as read: the account notice">Mark as read</Button>
                     </form>
                   )}
                   <form method="post" action={here()}>
@@ -342,7 +342,7 @@ const noticeTitle = noticesCut ? `At least: on this page of ${PER_PAGE} notifica
                           <input type="hidden" name="action" value="read" />
                           <input type="hidden" name="id" value={t.id} />
                           <input type="hidden" name="title" value={t.subject.title} />
-                          <Button type="submit" size="sm" variant="invisible" icon="eye" aria-label={`Mark “${t.subject.title}” read`}>Mark as read</Button>
+                          <Button type="submit" size="sm" variant="invisible" icon="eye" aria-label={`Mark as read: “${t.subject.title}”`}>Mark as read</Button>
                         </form>
                       )}
                       <form method="post" action={here()}>

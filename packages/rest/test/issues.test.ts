@@ -112,9 +112,6 @@ void describe("issues", () => {
     const m = await createMilestone(deps, "mona", "kiosk", {
       title: "v0.2",
     });
-    assert.deepEqual(
-      [m.number, m.title, m.creator.login],
-      [1, "v0.2", "mona"],
-    );
+    assert.deepEqual([m.number, m.title, m.creator.login], [1, "v0.2", "mona"]);
   });
 });

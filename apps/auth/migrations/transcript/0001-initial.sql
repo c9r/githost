@@ -1,5 +1,5 @@
 -- The transcript aspect of the Account Domain (src/transcript/). Ported from the gateway's
--- transcripts/0001 to 0003 (src/runners/transcripts-sql.ts), keyed by account ids.
+-- transcripts/0001 to 0003 and 0002-merge (src/runners/transcripts-sql.ts), keyed by account ids.
 --
 -- At an agent's own object: each session's transcript, as its runner appends it by offset. The
 -- bytes are in R2, an object per append; here, how much there is, what's still kept and whether
@@ -17,8 +17,16 @@ CREATE TABLE Transcript (
   finalAt INTEGER,
   -- Days it's kept after its session ends; null for TRANSCRIPT_DAYS.
   keepDays INTEGER,
+  -- Where the parts still to be merged begin (the run; src/transcript/transcript-ops.ts
+  -- mergeParts): before it, every part is settled, SMALL or more, or a small one a large part cut
+  -- off. Merging moves it on.
+  runFrom INTEGER NOT NULL DEFAULT 0,
+  -- The run reached MERGE_AT parts at an append; the transcript/merge message clears it when the
+  -- run is below that again.
+  mergeDue INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY (accountId, session)
 ) WITHOUT ROWID;
+CREATE INDEX TranscriptMergeDue ON Transcript (accountId, mergeDue);
 
 CREATE TABLE TranscriptPart (
   accountId INTEGER NOT NULL,
@@ -46,4 +54,11 @@ CREATE TABLE TranscriptRetention (
   accountId INTEGER PRIMARY KEY,
   dueAt INTEGER NOT NULL,
   generation INTEGER NOT NULL
+);
+
+-- The merge's wake mark: a row while the one transcript/merge message is queued. The message
+-- deletes it first, so an append that finds a run due after a dropped message queues another.
+CREATE TABLE TranscriptMerge (
+  accountId INTEGER PRIMARY KEY,
+  markedAt INTEGER NOT NULL
 );

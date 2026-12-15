@@ -4,12 +4,16 @@
 import type { SqlStorage } from "@cloudflare/workers-types";
 import type { Migration } from "@githost/lib/migrate";
 import migration0001 from "../../migrations/ci/0001-checks.sql";
+import migration0002 from "../../migrations/ci/0002-runs.sql";
+import migration0003 from "../../migrations/ci/0003-dispatches.sql";
 import type * as Merge from "../merge/merge.ts";
 import type * as Repo from "../repo/repo.ts";
 import type * as Ci from "./ci.ts";
 
 const ciMigrations: readonly Migration[] = [
   { aspect: "ci", version: 1, name: "checks", sql: migration0001 },
+  { aspect: "ci", version: 2, name: "runs", sql: migration0002 },
+  { aspect: "ci", version: 3, name: "dispatches", sql: migration0003 },
 ];
 
 /** The most failing contexts besides the required ones that one read reports (GitHub's checks box). */
@@ -69,6 +73,8 @@ type CheckRow = {
   readonly version: number;
   readonly createdAt: number;
   readonly updatedAt: number;
+  readonly workflowName: string | null;
+  readonly runEvent: string | null;
 };
 
 const CHECK_COLUMNS =
@@ -79,7 +85,11 @@ const CHECK_COLUMNS =
   "c.creator_owner_id AS creatorOwnerId, c.details_url AS detailsUrl, c.external_id AS externalId, " +
   "c.output_title AS outputTitle, c.output_summary AS outputSummary, c.output_text AS outputText, " +
   "c.annotations AS annotations, c.annotations_dropped AS annotationsDropped, c.version AS version, " +
-  "c.created_at AS createdAt, c.updated_at AS updatedAt";
+  "c.created_at AS createdAt, c.updated_at AS updatedAt, w.name AS workflowName, r.event AS runEvent";
+
+/** A job's run and workflow, for its workflowName and runEvent (null for an app's check run). */
+const CHECK_RUN_JOIN =
+  " LEFT JOIN ci_runs r ON r.run_id = c.run_id LEFT JOIN ci_workflows w ON w.workflow_id = r.workflow_id";
 
 const strings = (json: string | null): string[] => {
   const v: unknown = json === null ? [] : JSON.parse(json);
@@ -124,8 +134,8 @@ function fromCheckRow(repoId: number, r: CheckRow): Ci.CheckVal {
     },
     log: "none",
     logExpiresAt: null,
-    workflowName: null,
-    runEvent: null,
+    workflowName: r.workflowName,
+    runEvent: r.runEvent,
     summaryBytes: null,
     createdAt: r.createdAt,
     updatedAt: r.updatedAt,
@@ -196,6 +206,17 @@ interface CheckInsert {
   readonly startedAt: number | null;
   readonly completedAt: number | null;
   readonly output: Ci.CheckOutput | null;
+  /** A workflow job's place in its run (kind `job`), or undefined for an app's check run. */
+  readonly job?: JobPlace | undefined;
+}
+
+/** Where a job sits: its run's suite, the attempt it belongs to, its key and what it needs. */
+interface JobPlace {
+  readonly runId: number;
+  readonly suiteId: number;
+  readonly attempt: number;
+  readonly key: string;
+  readonly needs: readonly string[];
 }
 
 function insertCheck(
@@ -204,14 +225,19 @@ function insertCheck(
   c: CheckInsert,
   now: number,
 ): Ci.CheckVal {
-  const suiteId = suiteFor(sql, c.headOid, c.headBranch, c.creator, now);
+  const suiteId =
+    c.job?.suiteId ?? suiteFor(sql, c.headOid, c.headBranch, c.creator, now);
   const { checkId } = sql
     .exec<{ checkId: number }>(
-      "INSERT INTO ci_checks (kind, suite_id, head_oid, head_branch, name, status, conclusion, started_at, " +
-        "completed_at, creator_id, creator_owner_id, details_url, external_id, output_title, output_summary, " +
-        "output_text, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) " +
-        "RETURNING check_id AS checkId",
+      "INSERT INTO ci_checks (kind, run_id, attempt, job_key, needs, suite_id, head_oid, head_branch, name, " +
+        "status, conclusion, started_at, completed_at, creator_id, creator_owner_id, details_url, external_id, " +
+        "output_title, output_summary, output_text, created_at, updated_at) " +
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING check_id AS checkId",
       c.kind,
+      c.job?.runId ?? null,
+      c.job?.attempt ?? null,
+      c.job?.key ?? null,
+      c.job === undefined ? null : JSON.stringify(c.job.needs),
       suiteId,
       c.headOid,
       c.headBranch,
@@ -255,7 +281,11 @@ function selectCheck(
 ): Ci.CheckVal | undefined {
   const row = sql
     .exec<CheckRow>(
-      `SELECT ${CHECK_COLUMNS} FROM ci_checks c WHERE c.check_id = ?`,
+      "SELECT " +
+        CHECK_COLUMNS +
+        " FROM ci_checks c" +
+        CHECK_RUN_JOIN +
+        " WHERE c.check_id = ?",
       checkId,
     )
     .toArray()[0];
@@ -320,8 +350,11 @@ function selectChecksAt(
 ): Ci.CheckVal[] {
   return sql
     .exec<CheckRow>(
-      `SELECT ${CHECK_COLUMNS} FROM ci_check_latest l JOIN ci_checks c ON c.check_id = l.check_id ` +
-        "WHERE l.head_oid = ? AND l.name > ? ORDER BY l.name LIMIT ?",
+      "SELECT " +
+        CHECK_COLUMNS +
+        " FROM ci_check_latest l JOIN ci_checks c ON c.check_id = l.check_id" +
+        CHECK_RUN_JOIN +
+        " WHERE l.head_oid = ? AND l.name > ? ORDER BY l.name LIMIT ?",
       head,
       after,
       limit,
@@ -347,8 +380,9 @@ function selectChecksByState(
     .exec<CheckRow>(
       "SELECT " +
         CHECK_COLUMNS +
-        " FROM ci_check_latest l JOIN ci_checks c ON c.check_id = l.check_id " +
-        "WHERE l.head_oid = ?1 AND (l.rank > ?2 OR (l.rank = ?2 AND l.name > ?3)) " +
+        " FROM ci_check_latest l JOIN ci_checks c ON c.check_id = l.check_id" +
+        CHECK_RUN_JOIN +
+        " WHERE l.head_oid = ?1 AND (l.rank > ?2 OR (l.rank = ?2 AND l.name > ?3)) " +
         "ORDER BY l.rank, l.name LIMIT ?4",
       head,
       rank,
@@ -473,8 +507,10 @@ function selectStatusesAt(
 ): Ci.StatusVal[] {
   return sql
     .exec<StatusRow>(
-      `SELECT ${STATUS_COLUMNS} FROM ci_status_latest l JOIN ci_statuses s ON s.status_id = l.status_id ` +
-        "WHERE l.oid = ? AND l.context > ? ORDER BY l.context LIMIT ?",
+      "SELECT " +
+        STATUS_COLUMNS +
+        " FROM ci_status_latest l JOIN ci_statuses s ON s.status_id = l.status_id" +
+        " WHERE l.oid = ? AND l.context > ? ORDER BY l.context LIMIT ?",
       oid,
       after,
       limit,
@@ -495,8 +531,10 @@ function combinedStatus(
 ): Ci.CombinedStatus {
   const rows = sql
     .exec<StatusRow>(
-      `SELECT ${STATUS_COLUMNS} FROM ci_status_latest l JOIN ci_statuses s ON s.status_id = l.status_id ` +
-        "WHERE l.oid = ? ORDER BY l.rank, l.context LIMIT ?",
+      "SELECT " +
+        STATUS_COLUMNS +
+        " FROM ci_status_latest l JOIN ci_statuses s ON s.status_id = l.status_id" +
+        " WHERE l.oid = ? ORDER BY l.rank, l.context LIMIT ?",
       oid,
       MAX_COMBINED,
     )
@@ -559,8 +597,11 @@ function checkStates(
   return out;
 }
 
-export type { CheckInsert, CheckUpdate, StatusInsert, CheckRow };
+export type { CheckInsert, CheckUpdate, StatusInsert, CheckRow, JobPlace };
 export {
+  CHECK_COLUMNS,
+  CHECK_RUN_JOIN,
+  fromCheckRow,
   ciMigrations as migrations,
   MAX_FAILING,
   checkRank,

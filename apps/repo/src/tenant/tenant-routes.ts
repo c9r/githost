@@ -102,7 +102,12 @@ const TENANT_ROUTES: readonly Route[] = [
     aspect: "reach",
     method: "GET",
     path: "/reach/role",
-    accepts: [service(["repo"], "authorize")],
+    accepts: [
+      service(["repo"], "authorize"),
+      // auth's wake check, for an agent: only its own role (reach-ops.ts requireOwnRole), over its
+      // chain and grant, where a teammate writes.
+      service(["auth"], "wake"),
+    ],
     subrequests: 1,
     summary:
       "{role, epoch} for ?repoId=&accountId=&chain= (≤8 ids): the lowest role over the principal and each link, with an agent's grant and its version (one read at its home Tenant, &homeId=, when that isn't this one). 400 chain-too-long; 403 no-grant for an agent whose home holds none.",
@@ -177,10 +182,15 @@ const TENANT_ROUTES: readonly Route[] = [
     aspect: "reach",
     method: "POST",
     path: "/reach/roles",
-    accepts: [service(["repo"], "authorize")],
+    accepts: [
+      service(["repo"], "authorize"),
+      // api's reach read, bounded by its viewer (reach-ops.ts rolesSeen): their own role on a
+      // repository they read, anyone's on one they write.
+      service(["api"], "reach"),
+    ],
     subrequests: 0,
     summary:
-      "{repos ≤20, accounts ≤64} to each pair's role by the one rule, pairs without one left out: an Inbox settle turn's who's-asking and readability in one call. 422 too-many-pairs, never truncated.",
+      "{repos ≤20, accounts ≤64} to each pair's role by the one rule, pairs without one left out: an Inbox settle turn's who's-asking and readability in one call, api's reach read (only what its viewer may see). 422 too-many-pairs, never truncated.",
   },
   {
     aspect: "reach",
@@ -327,7 +337,7 @@ const TENANT_ROUTES: readonly Route[] = [
     accepts: [principal],
     subrequests: 1,
     summary:
-      "The Tenant's open invitations (an org owner or a repository admin sees theirs).",
+      "The Tenant's open invitations: an org owner sees all, a repository admin the repository's, an invitee their own and a person their agents'.",
   },
   {
     aspect: "reach",
@@ -471,15 +481,6 @@ const TENANT_ROUTES: readonly Route[] = [
     accepts: [principal],
     subrequests: 1,
     summary: "Hide an item, at the reader's own home only.",
-  },
-  {
-    aspect: "views",
-    method: "GET",
-    path: "/views/invitations",
-    accepts: [principal],
-    subrequests: 1,
-    summary:
-      "The invitations the home's principal has received, from its pushed view.",
   },
   {
     aspect: "views",
