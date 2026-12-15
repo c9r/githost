@@ -601,13 +601,15 @@ export function transcriptsConfig(sql: SqlStorage): {
     .toArray()[0];
   const p = storedConfig(row?.config ?? null);
   if ("error" in p) return { keep: true, days: null };
+  // The engine's parse gives every value as a string (config.rs), so the days are read from one.
   const days = p.keys["transcripts_days"];
+  const n =
+    typeof days === "string" && /^\d{1,9}$/.test(days.trim())
+      ? Number(days.trim())
+      : NaN;
   return {
     keep: p.keys["transcripts"] !== "off",
-    days:
-      typeof days === "number" && Number.isInteger(days) && days > 0
-        ? Math.min(days, 3650)
-        : null,
+    days: Number.isInteger(n) && n > 0 ? Math.min(n, 3650) : null,
   };
 }
 
