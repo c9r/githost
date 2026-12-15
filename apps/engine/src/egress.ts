@@ -2,7 +2,9 @@
 // program design/repo-packs.md, "EngineEgress"). EngineDomain registers it for each start with the
 // repository in its props, so the egress knows which repository it serves without trusting the
 // Container. Each request makes one R2 call and carries at most PART bytes; the Container drives
-// multipart loops.
+// multipart loops. A multipart upload's start, completion and abort also tell the repository's
+// EngineDomain, which owns the upload until it ends and aborts it past its deadline (uploads.ts):
+// those requests make two calls.
 //   GET    /internal/imports/<repo>/<id>                 an uploaded import (one get)
 //   GET    /internal/packs/<key>                         the whole pack, streamed (one get)
 //   PUT    /internal/packs/<key>                         a pack of at most PART bytes (one put)
@@ -63,9 +65,26 @@ const notFound = (): Response => new Response("not found\n", { status: 404 });
 const json = (v: unknown, status = 200): Response =>
   Response.json(v, { status });
 
-/** What the egress needs: the bucket, the secrets its tokens derive from, and the start's repository. */
+/** The EngineDomain that owns a repository's multipart uploads (uploads.ts). */
+export interface UploadOwner {
+  /** Started: abort at `until` unless it ends first. */
+  own(
+    repo: string,
+    key: string,
+    uploadId: string,
+    until: number,
+  ): Promise<void>;
+  /** Completed or aborted. */
+  ended(repo: string, uploadId: string): Promise<void>;
+}
+
+/**
+ * What the egress needs: the bucket, the secrets its tokens derive from, the start's repository,
+ * and the uploads' owner.
+ */
 export interface EgressContext {
   packs: R2Bucket;
+  uploads: UploadOwner;
   secrets: EngineSecrets;
   /** The repository this Container start serves (the entrypoint's props); undefined: any. */
   repo: string | undefined;
@@ -164,6 +183,8 @@ export async function egress(
   }
   if (isUpload && uploadId === undefined && req.method === "POST") {
     const up = await c.packs.createMultipartUpload(packKey(key));
+    // Owned until it ends, at most as long as the token that can finish it.
+    await c.uploads.own(scope.w, packKey(key), up.uploadId, scope.exp);
     return json({ uploadId: up.uploadId }, 201);
   }
   if (uploadId !== undefined) {
@@ -178,10 +199,12 @@ export async function egress(
     if (part === "complete" && req.method === "POST") {
       const parts = await req.json<R2UploadedPart[]>();
       await up.complete(parts);
+      await c.uploads.ended(scope.w, uploadId);
       return new Response(null, { status: 201 });
     }
     if (part === undefined && req.method === "DELETE") {
       await up.abort();
+      await c.uploads.ended(scope.w, uploadId);
       return new Response(null, { status: 204 });
     }
   }

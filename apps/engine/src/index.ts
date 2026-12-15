@@ -34,6 +34,12 @@ export class EngineEgress extends WorkerEntrypoint<EngineEnv, EgressProps> {
       packs: this.env.packs,
       secrets: engineSecrets(this.env.SERVICE_KEYS),
       repo: this.ctx.props.repo,
+      uploads: {
+        own: (repo, key, uploadId, until) =>
+          this.env.EngineDomain.getByName(repo).ownUpload(key, uploadId, until),
+        ended: (repo, uploadId) =>
+          this.env.EngineDomain.getByName(repo).uploadEnded(uploadId),
+      },
       now: Date.now(),
     });
   }
