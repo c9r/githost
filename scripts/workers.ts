@@ -17,7 +17,14 @@ import {
   type BuildOutputWorker,
   readBuildOutput,
 } from "@cloudflare/build-output-utils";
-import { Log, LogLevel, Miniflare, type WorkerOptions } from "miniflare";
+import {
+  Log,
+  LogLevel,
+  Miniflare,
+  type Request as MiniflareRequest,
+  type Response as MiniflareResponse,
+  type WorkerOptions,
+} from "miniflare";
 
 /** A Worker's module, as Miniflare takes it. */
 type Module = NonNullable<
@@ -67,6 +74,7 @@ function exported(name: string, e: Export) {
 function workerOptions(
   w: BuildOutputWorker,
   text: Record<string, string>,
+  outbound?: Outbound,
 ): WorkerOptions {
   const { manifest, assets, env, exports, ...config } = w.config;
   if (manifest === undefined || w.bundleDir === undefined)
@@ -111,14 +119,24 @@ function workerOptions(
           }
         : {}),
     },
+    ...(outbound !== undefined
+      ? { dev: { outboundService: { type: "fetcher", handler: outbound } } }
+      : {}),
   };
 }
+
+/** Where a Worker's own fetches go, in place of the network (a test run's routing; serve.ts). */
+export type Outbound = (
+  request: MiniflareRequest,
+) => Promise<MiniflareResponse>;
 
 export interface Project {
   /** The app's directory: its Build Output is <dir>/.cloudflare/output/v1. */
   dir: string;
   /** Values for text bindings, set over the Build Output's own (serve's vars and local secrets). */
   text: Record<string, string>;
+  /** The Worker's fetches, routed here before the network. Absent: the network, as in production. */
+  outbound?: Outbound | undefined;
 }
 
 /**
@@ -140,7 +158,11 @@ export async function startWorkers({
   const options = await Promise.all(
     workers.map(async (w) =>
       "dir" in w
-        ? workerOptions((await readBuildOutput(w.dir)).workers.default, w.text)
+        ? workerOptions(
+            (await readBuildOutput(w.dir)).workers.default,
+            w.text,
+            w.outbound,
+          )
         : w,
     ),
   );

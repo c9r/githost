@@ -570,7 +570,8 @@ async function serve() {
       // Notifications without settling: these tests read them right after acting (slots: apps/gateway/test/slots.test.ts).
       GITHOST_NOTIFY_SETTLE: "0",
       GITHOST_AUDIT: "1",
-      WEBHOOK_PRIVATE_TARGETS: "allow",
+      // Webhook receivers at r<port>.receiver.test (scripts/serve.ts testReceivers).
+      GITHOST_TEST_RECEIVERS: "1",
       // The connector's tests serve their client document and redirect on loopback (tests/api/oauth.ts).
       OAUTH_CIMD_ALLOW_LOOPBACK: "1",
       CI_MAX_INFLIGHT_DISPATCHES: "0",
@@ -1452,7 +1453,8 @@ async function main() {
         });
         await new Promise<void>((r) => srv.listen(0, "127.0.0.1", r));
         try {
-          const url = `http://127.0.0.1:${(srv.address() as AddressInfo).port}/hook`;
+          // Reached through scripts/serve.ts testReceivers: delivery refuses loopback.
+          const url = `http://r${(srv.address() as AddressInfo).port}.receiver.test/hook`;
           const H = `/api/v3/repos/acceptance/${R}/hooks`;
           eq(
             (await call("GET", H, { auth: bearer(rita) })).status,

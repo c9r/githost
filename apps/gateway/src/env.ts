@@ -45,8 +45,6 @@ export interface Env {
   HookDeliveriesQueue?: Queue<unknown>;
   /** Webhook retry delays in seconds, comma-separated (default 60,300,1800,7200,21600). */
   HOOK_BACKOFF?: string;
-  /** `allow`: webhooks may deliver to loopback and private addresses (hooks/target.ts). Off by default. */
-  WEBHOOK_PRIVATE_TARGETS?: string;
   /** `allow`: the image proxy may fetch from loopback and private addresses (imageproxy.ts; tests' fixture servers). Off by default. */
   IMAGE_PROXY_PRIVATE_TARGETS?: string;
   /** `1`: the connector's client documents and redirects may be loopback http (tests only; oauth/oauth.ts). Off by default. */

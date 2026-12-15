@@ -156,7 +156,7 @@ export async function deliverOne(
     // refused below
   }
   const refused =
-    target !== undefined ? hookTargetRefusal(target, env) : "is not a URL";
+    target !== undefined ? hookTargetRefusal(target) : "is not a URL";
   try {
     if (refused !== null) statusText = `refused: the URL ${refused}`;
     else {
