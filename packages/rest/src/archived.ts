@@ -10,6 +10,7 @@ import {
   deleteRef,
   listDeleted,
   listKept,
+  removeKept,
   restoreKept,
 } from "@githost/repo/refs-client";
 import type * as Refs from "@githost/repo/refs";
@@ -28,6 +29,7 @@ import {
 /** Each function's subrequests at most: directory queries and Domain calls together. */
 export const BOUNDS = {
   archivedRefs: 3,
+  removeArchived: 2,
   restoreArchived: 2,
   deleteGitRef: 2,
 } as const;
@@ -154,6 +156,34 @@ export async function restoreArchived(
     name: archive,
   });
   return { ref: done.ref, sha: done.oid };
+}
+
+/**
+ * `DELETE /repos/:owner/:repo/archived-refs?archive=` (one kept tip) or `?all=1` (every one): removed
+ * for good, by an administrator of the repository. `{removed}`. Which is said, never assumed: a
+ * removal can't be undone. Calls: directory repoByName (1), the Repo's DELETE /refs/kept (1).
+ */
+export async function removeArchived(
+  deps: Deps,
+  owner: string,
+  name: string,
+  which: { readonly archive: string | undefined; readonly all: boolean },
+) {
+  const { archive, all } = which;
+  if ((archive !== undefined) === all)
+    throw invalid(
+      "name one kept tip with ?archive=refs/archive/…, or every one with ?all=1",
+    );
+  const kept = archive === undefined ? undefined : keptSeq(archive);
+  if (archive !== undefined && kept === undefined) throw notFound();
+  const d = await repoNamed(deps, owner, name);
+  return await removeKept(
+    deps.collab,
+    d.id,
+    archive === undefined || kept === undefined
+      ? "all"
+      : { seq: kept.seq, name: archive },
+  );
 }
 
 /**

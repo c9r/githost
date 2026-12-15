@@ -388,6 +388,23 @@ async function getArchivedRefs(
   return pageResponse(deps.origin, call.url, page);
 }
 
+/** @route DELETE /api/v3/repos/:owner/:repo/archived-refs */
+async function deleteArchivedRefs(
+  call: RestCall,
+  owner: string,
+  name: string,
+): Promise<Response> {
+  const deps = await writer(call);
+  const p = call.url.searchParams;
+  return json(
+    await Archived.removeArchived(deps, owner, name, {
+      archive: p.get("archive") ?? undefined,
+      all: p.get("all") === "1",
+    }),
+    202,
+  );
+}
+
 /** @route POST /api/v3/repos/:owner/:repo/archived-refs/restore */
 async function postRestoreArchived(
   call: RestCall,
@@ -425,6 +442,7 @@ export {
   getActivity,
   getEvents,
   getFeed,
+  deleteArchivedRefs,
   getArchivedRefs,
   getCollaborators,
   getForks,

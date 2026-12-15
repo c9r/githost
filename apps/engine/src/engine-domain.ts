@@ -1465,6 +1465,7 @@ export class EngineDomain extends DurableObject<EngineEnv> {
           return fetcher;
         },
       },
+      internet: false,
       options: async () => {
         const image = c.images.engine;
         // The largest class when the size is unknown.
@@ -1474,7 +1475,6 @@ export class EngineDomain extends DurableObject<EngineEnv> {
         return {
           ...(image !== undefined ? { image } : {}),
           instance: cls.instance,
-          enableInternet: false,
           // Keys derived from the engine's own ring, never the ring: the Container parses anyone's
           // packs (egress-auth.ts). Its calls out carry each call's egress token instead.
           env: {
