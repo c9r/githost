@@ -599,21 +599,55 @@ function selectUnsettled(sql: SqlStorage, frozen: number): boolean {
   );
 }
 
-/** The roots the running rewrite was given (pack_job_roots). */
-function selectJobRoots(sql: SqlStorage): Set<string> {
-  return new Set(
-    sql
-      .exec<{ oid: string }>("SELECT oid FROM pack_job_roots")
-      .toArray()
-      .map((r) => r.oid),
+/** An object id, in SQL: 40 lowercase hex digits (a branch name in a root column isn't one). */
+const IS_OID = "length(oid) = 40 AND oid NOT GLOB '*[^0-9a-f]*'";
+
+/**
+ * The roots a job starts with, into pack_job_roots, replacing the last job's: each of `queries` (a
+ * SELECT of `oid`, from the aspect that owns it) inside one INSERT, so no list of them is held here
+ * however many there are. → how many, without repeats.
+ */
+function fillJobRoots(sql: SqlStorage, queries: readonly string[]): number {
+  sql.exec("DELETE FROM pack_job_roots");
+  for (const q of queries)
+    sql.exec(
+      `INSERT OR IGNORE INTO pack_job_roots (oid) SELECT oid FROM (${q}) WHERE ${IS_OID}`,
+    );
+  const [row] = sql
+    .exec<{ n: number }>("SELECT COUNT(*) AS n FROM pack_job_roots")
+    .toArray();
+  return row?.n ?? 0;
+}
+
+/**
+ * Whether a root now isn't among those the running job was given (a push, a new pull head since):
+ * one probe of pack_job_roots' key per root, in SQL, stopping at the first.
+ */
+function selectRootMoved(sql: SqlStorage, queries: readonly string[]): boolean {
+  return queries.some(
+    (q) =>
+      sql
+        .exec(
+          `SELECT 1 FROM (${q}) r WHERE ${IS_OID} AND NOT EXISTS (SELECT 1 FROM pack_job_roots j WHERE j.oid = r.oid) LIMIT 1`,
+        )
+        .toArray().length > 0,
   );
 }
 
-/** Record the roots a rewrite starts with, replacing the last job's. */
-function setJobRoots(sql: SqlStorage, roots: readonly string[]): void {
-  sql.exec("DELETE FROM pack_job_roots");
-  for (const oid of roots)
-    sql.exec("INSERT OR IGNORE INTO pack_job_roots (oid) VALUES (?)", oid);
+/** A page of the job's roots after `after`, in order: what its roots object is written from. */
+function selectRootsPage(
+  sql: SqlStorage,
+  after: string,
+  limit: number,
+): string[] {
+  return sql
+    .exec<{ oid: string }>(
+      "SELECT oid FROM pack_job_roots WHERE oid > ? ORDER BY oid LIMIT ?",
+      after,
+      limit,
+    )
+    .toArray()
+    .map((r) => r.oid);
 }
 
 /**
@@ -782,8 +816,9 @@ export {
   selectLive,
   replaceLive,
   selectUnsettled,
-  selectJobRoots,
-  setJobRoots,
+  fillJobRoots,
+  selectRootMoved,
+  selectRootsPage,
   replaceInPlace,
   addForget,
   selectCollect,

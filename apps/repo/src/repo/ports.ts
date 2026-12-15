@@ -325,6 +325,13 @@ function enginePort(env: Env): Engine.Port {
         pack,
       );
     },
+    async putRoots(granted, key, roots, bytes) {
+      await engineService.putStream(
+        { EngineService: env.EngineService },
+        { ...granted, key, bytes },
+        roots,
+      );
+    },
     async startJob(req) {
       return engineDomain.startJob({ EngineDomain: env.EngineDomain }, req);
     },
