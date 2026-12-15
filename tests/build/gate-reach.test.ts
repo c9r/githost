@@ -8,7 +8,7 @@ const sorted = (s: Iterable<string>): string[] => [...s].sort();
 void test("a stylesheet reaches the web UI's suites, not git, the API or cargo", () => {
   const r = reached(["apps/web/src/styles/global.css"]);
   assert.deepEqual(sorted(r), ["signin", "ui", "unit", "web"]);
-  for (const s of ["api", "battery", "cargo", "upgrade", "gh"] as const)
+  for (const s of ["api", "battery", "cargo", "backup", "gh"] as const)
     assert.equal(r.has(s), false, s);
 });
 
