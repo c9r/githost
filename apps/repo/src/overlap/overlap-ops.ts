@@ -640,6 +640,82 @@ function sweep(access: Repo.ContextAccess, now: number): number | null {
   });
 }
 
+// --- the push's own lines ---
+
+/** Lines a push's report carries at most, and characters each. */
+const PUSH_LINES = 5;
+const LINE_CHARS = 200;
+
+const cut = (s: string): string =>
+  s.length <= LINE_CHARS ? s : s.slice(0, LINE_CHARS - 1) + "…";
+
+/**
+ * What a push tells its pusher at once (git-receive's report, band 2): for its updated branches,
+ * the other open work already changing the paths it changed, one line per other ref, then where
+ * to read them all. Not their own other branches, nor one line of work. ≤ PUSH_LINES lines of
+ * ≤ LINE_CHARS; local SQL only, bounded by LOOKUP_ROWS rows per updated ref (≤ PUSH_LINES of them).
+ */
+function pushLines(
+  context: Context,
+  commands: readonly Refs.Command[],
+  actor: Repo.Actor | null,
+): string[] {
+  const { sql, entity } = context;
+  const lines: string[] = [];
+  let more = 0;
+  const pointers: string[] = [];
+  for (const c of commands.slice(0, PUSH_LINES)) {
+    if (c.new === ZERO_OID || !indexed(context, c.name)) continue;
+    const changed = c.changed ?? null;
+    if (changed === null) continue;
+    const reverted = new Set(changed.reverted);
+    const paths = changed.paths
+      .filter((p) => !reverted.has(p))
+      .slice(0, LOOKUP_ROWS);
+    if (paths.length === 0) continue;
+    const sameLine = lineOf(context, c.name);
+    const byRef = new Map<string, OverlapSql.PathRow[]>();
+    for (const r of OverlapSql.selectOthersOn(sql, c.name, paths, LOOKUP_ROWS))
+      byRef.set(r.ref, [...(byRef.get(r.ref) ?? []), r]);
+    let any = false;
+    for (const [other, rows] of byRef) {
+      if (sameLine(other) || !live(context, other)) continue;
+      if (actor !== null && rows.every((r) => r.agentId === actor.accountId))
+        continue;
+      any = true;
+      if (lines.length >= PUSH_LINES - 1) {
+        more += 1;
+        continue;
+      }
+      const names = [...new Set(rows.map((r) => r.path))].toSorted();
+      lines.push(
+        cut(
+          "overlap: " +
+            (names[0] ?? "") +
+            (names.length > 1
+              ? " and " + String(names.length - 1) + " more"
+              : "") +
+            " also changing on " +
+            whereOf(other, prOf(context, other)),
+        ),
+      );
+    }
+    if (any) pointers.push(overlapsUrl(entity.repoId, c.name));
+  }
+  const first = pointers[0];
+  if (first !== undefined)
+    lines.push(
+      cut(
+        "overlap: " +
+          (more > 0 ? "and " + String(more) + " more; " : "") +
+          "see GET " +
+          first +
+          " (overlaps MCP tool, the pull request page)",
+      ),
+    );
+  return lines;
+}
+
 // --- reads ---
 
 /** Rows with their pull requests, newest push first (one indexed read per distinct ref, ≤ API_ROWS). */
@@ -734,6 +810,7 @@ function forPull(access: Repo.ContextAccess, number: number): Overlap.Groups {
 }
 
 export {
+  pushLines,
   indexed,
   refMoved,
   foldStep,

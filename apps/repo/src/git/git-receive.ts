@@ -25,6 +25,7 @@ import type {
 } from "@githost/engine/contract";
 import { requireService } from "@githost/lib/claims";
 import { HttpError } from "@githost/lib/http-error";
+import * as OverlapOps from "../overlap/overlap-ops.ts";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
 import * as RecordEvent from "../events/record.ts";
@@ -364,6 +365,8 @@ function commitReceive(access: Repo.ContextAccess, req: ReceiveCommit): Report {
         PacksSql.insertGarbage(sql, receive.packKey, "no ref applied", now);
       PacksActor.enqueueSettle(context, receive, 0);
     }
+    // Other work on the paths this push changed, for the pusher now (local SQL, ≤ 5 lines).
+    const messages = OverlapOps.pushLines(context, applied, actor);
     return {
       unpack: "ok",
       refs: [
@@ -373,6 +376,7 @@ function commitReceive(access: Repo.ContextAccess, req: ReceiveCommit): Report {
           r.ok ? { ref: r.name, ok: true } : { ref: r.name, error: r.reason },
         ),
       ],
+      ...(messages.length === 0 ? {} : { messages }),
     };
   });
 }
