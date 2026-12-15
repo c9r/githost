@@ -78,7 +78,8 @@ export async function seedDirectory(mf: Miniflare): Promise<void> {
       .bind(Date.now() - 2 * 86_400_000, Date.now() - 86_400_000),
     // ada's agent builder-1, who opens pull requests in the repo stand-in's collab answers.
     db.prepare(
-      "INSERT OR IGNORE INTO agents (id, owner_id, name, name_lc) VALUES (1099511627777, 101, 'builder-1', 'builder-1'), (1099511627779, 101, 'old-bot', 'old-bot')",
+      // old-bot is revoked, as auth's mock lists it: the directory's copy says so too.
+      "INSERT OR IGNORE INTO agents (id, owner_id, name, name_lc, revoked, created_at) VALUES (1099511627777, 101, 'builder-1', 'builder-1', 0, 1767225600000), (1099511627779, 101, 'old-bot', 'old-bot', 1, NULL)",
     ),
   ]);
 }

@@ -317,7 +317,6 @@ export async function peopleIndex(
   };
 }
 
-/** The owner's own agents, as their rows show them: revoked last, each "for <owner>". */
 /**
  * How many repositories each of the owner's agents on the page reaches, from the owner's Tenant
  * (GET /feed/agents: its owners and members); empty where it refuses the viewer. One call.
@@ -338,6 +337,7 @@ async function agentCounts(
   return new Map((stats?.agents ?? []).map((x) => [x.agentId, x.repos]));
 }
 
+/** The owner's own agents, as their rows show them: revoked last, each "for <owner>". */
 function ownAgentRows(
   agents: Agents.Page | null,
   owner: AgentsOwner,
@@ -371,8 +371,8 @@ export const agentKey = (k: string): boolean =>
 
 /**
  * A site administrator's own /agents: every agent in the directory by owner/name after
- * `agentsAfter` (an agentKey), retired ones left out (whether a token is revoked is auth's, so
- * no row says); and every person by login after
+ * `agentsAfter` (an agentKey), retired ones left out, a revoked one marked (the directory's copy
+ * of its owner's list); and every person by login after
  * `usersAfter`'s, each with how many repositories they own (the directory's count), the
  * administrators marked. A repository count of an agent is its home's, not the directory's, so its
  * row has none: its page lists them. Bounds: the directory 1.
@@ -404,7 +404,10 @@ async function everyoneIndex(
         return {
           name: login,
           kind: "agent",
-          createdAt: null,
+          createdAt: a.created_at,
+          ...(a.revoked === 1 ? { revoked: true } : {}),
+          // How many repositories it reaches is its home's, not the directory's.
+          reposCount: gap("admin-principals", undefined),
         };
       }),
       next:
