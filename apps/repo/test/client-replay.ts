@@ -76,7 +76,8 @@ async function replay(
   }
   expect(sent).toEqual([
     {
-      name: f.object?.name,
+      // A service-scope call addresses no object: its test takes the binding as getByName("").
+      name: f.object?.name ?? "",
       method: f.method,
       path: f.path,
       authorization: "Bearer " + SEAL,

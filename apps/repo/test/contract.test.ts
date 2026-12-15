@@ -7,6 +7,7 @@ import type { Accepts, Route } from "../src/route-types.ts";
 import * as Routes from "../src/routes.ts";
 import type { Caller, Fixture } from "./fixtures/fixture.ts";
 import { INBOX_FIXTURES } from "./fixtures/inbox.ts";
+import { READS_FIXTURES } from "./fixtures/reads.ts";
 import { RUNNER_QUEUE_FIXTURES } from "./fixtures/runner-queue.ts";
 import { TENANT_FIXTURES } from "./fixtures/tenant.ts";
 
@@ -18,6 +19,11 @@ const OBJECT_FIXTURES: Readonly<
   InboxDomain: Object.values(INBOX_FIXTURES),
   RunnerQueueDomain: Object.values(RUNNER_QUEUE_FIXTURES),
 };
+
+/** The service scope's fixtures (no object). */
+const SERVICE_FIXTURES: readonly Fixture<unknown, unknown>[] = [
+  ...Object.values(READS_FIXTURES),
+];
 
 function pattern(route: string): RegExp {
   return new RegExp("^" + route.replace(/:[a-zA-Z]+/g, "[^/]+") + "(\\?.*)?$");
@@ -56,6 +62,18 @@ describe("the route tables", () => {
     );
   }
 
+  it("the service scope names each method and path once, each bounded", () => {
+    const keys = Routes.SERVICE_ROUTES.map((r) => r.method + " " + r.path);
+    expect(new Set(keys).size).toBe(keys.length);
+    for (const r of Routes.SERVICE_ROUTES) {
+      expect(
+        Number.isInteger(r.subrequests) && r.subrequests >= 0,
+        r.path,
+      ).toBe(true);
+      expect(r.accepts.length, r.path).toBeGreaterThan(0);
+    }
+  });
+
   it("keeps every invocation within the production subrequest limit", () => {
     expect(Routes.maxSubrequests()).toBeLessThanOrEqual(
       Routes.SUBREQUEST_CEILING,
@@ -63,25 +81,34 @@ describe("the route tables", () => {
   });
 });
 
+function checkFixture(
+  f: Fixture<unknown, unknown>,
+  table: readonly Route[],
+  cls: string | null,
+): void {
+  expect(f.object?.class ?? null).toBe(cls);
+  const route = table.find((r) => r.method === f.method && r.path === f.route);
+  expect(route, f.method + " " + f.route).toBeDefined();
+  expect(f.path).toMatch(pattern(f.route));
+  expect(
+    route?.accepts.some((a) => accepts(a, f.caller)),
+    "the route accepts this caller",
+  ).toBe(true);
+  for (const field of f.match) {
+    expect(f.answer, field).toHaveProperty(field);
+  }
+}
+
 describe("the fixtures", () => {
   for (const [cls, fixtures] of Object.entries(OBJECT_FIXTURES)) {
     const table: readonly Route[] = Routes.OBJECT_ROUTES[cls] ?? [];
     for (const f of fixtures) {
-      it(cls + ": " + f.name, () => {
-        expect(f.object?.class).toBe(cls);
-        const route = table.find(
-          (r) => r.method === f.method && r.path === f.route,
-        );
-        expect(route, f.method + " " + f.route).toBeDefined();
-        expect(f.path).toMatch(pattern(f.route));
-        expect(
-          route?.accepts.some((a) => accepts(a, f.caller)),
-          "the route accepts this caller",
-        ).toBe(true);
-        for (const field of f.match) {
-          expect(f.answer, field).toHaveProperty(field);
-        }
-      });
+      it(cls + ": " + f.name, () => checkFixture(f, table, cls));
     }
+  }
+  for (const f of SERVICE_FIXTURES) {
+    it("service scope: " + f.name, () =>
+      checkFixture(f, Routes.SERVICE_ROUTES, null),
+    );
   }
 });

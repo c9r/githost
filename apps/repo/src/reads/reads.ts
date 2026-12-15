@@ -1,0 +1,125 @@
+// The merged reads (program design/tenant.md, "Service scope"; notebooks/org-views-design.md): a
+// reader's repositories, reviews, events and search, as their home Tenant answers them merged with
+// the org Tenants membership reaches. They run in repo's service scope, not in a Domain: the root
+// reads the home and, with two or more sources, one `sources` child on the same Worker, which reads
+// ≤ 4 sources or splits into ≤ 4 grandchildren. The cursor is compound (one position per source)
+// and opaque to the reader; one outside the window answers 410 `cursor-gone`.
+
+import type { DomainStub } from "../lib/domain-fetch.ts";
+import type * as Directory from "../tenant/directory/directory.ts";
+import type * as Feed from "../tenant/feed/feed.ts";
+import type * as Reviews from "../tenant/reviews/reviews.ts";
+
+/** What a front needs to call the merged reads: repo's service binding, and its service claims `on` the reader's seal. */
+interface ReadsAccess {
+  /** The `RepoService` binding, as far as the client uses it. */
+  readonly RepoService: DomainStub;
+  readonly token: string | undefined;
+}
+
+/** Most sources one `sources` child reads itself; past it, it splits into this many grandchildren. */
+const MAX_CHILD_SOURCES = 4;
+
+/** Longest an events read waits for something new (s), probing now and then every PROBE_EVERY_S. */
+const MAX_WAIT_S = 25;
+const PROBE_EVERY_S = 8;
+
+interface ReposQuery {
+  readonly cursor: string | null;
+  /** 1–100. */
+  readonly limit: number;
+}
+
+interface ReposAnswer {
+  readonly repos: readonly Directory.RepoEntry[];
+  readonly cursor: string | null;
+}
+
+interface ReviewsQuery {
+  readonly filter: Reviews.Query["filter"];
+  readonly state: Reviews.Query["state"];
+  readonly cursor: string | null;
+  readonly limit: number;
+}
+
+interface ReviewsAnswer {
+  readonly reviews: readonly Reviews.Entry[];
+  readonly cursor: string | null;
+}
+
+interface EventsQuery {
+  readonly cursor: string | null;
+  readonly limit: number;
+  /** Seconds to wait for a new event when there's none past the cursor (0 to MAX_WAIT_S). */
+  readonly wait: number;
+}
+
+/** An event in the merge, with the Tenant whose feed it's from (the merge orders by at, tenant, seq). */
+interface MergedEvent extends Feed.Item {
+  readonly tenantId: number;
+}
+
+interface EventsAnswer {
+  readonly events: readonly MergedEvent[];
+  /** Never null: the next read starts here, and waits if nothing's new. */
+  readonly cursor: string;
+}
+
+interface SearchQuery {
+  readonly q: string;
+  readonly cursor: string | null;
+  readonly limit: number;
+}
+
+interface SearchAnswer {
+  readonly repos: readonly Directory.RepoEntry[];
+  readonly cursor: string | null;
+}
+
+/** One source as the root hands it to a child: the org's Tenant and the (sig, epoch) the home holds for the reader. */
+interface SourceRef {
+  readonly tenantId: number;
+  readonly sig: string | null;
+  readonly epoch: number;
+  /** This source's position in the compound cursor. */
+  readonly cursor: string | null;
+}
+
+/**
+ * `POST /reads/sources`: the root's child (repo `sources`, through ctx.exports). `page` reads one
+ * page from each source (head cache, page cache by (tenant, sig, kind, head), else the source's
+ * `feed/pull`); `probe` reads each source's head and pulls only from those that moved.
+ */
+interface SourcesBody {
+  readonly mode: "page" | "probe";
+  readonly kind: Feed.PullKind;
+  readonly limit: number;
+  /** ≤ 16; past MAX_CHILD_SOURCES the child splits. */
+  readonly sources: readonly SourceRef[];
+}
+
+/** Each source's page, and its (sig, epoch) where it was ranked live, for the root to write home. */
+interface SourcesAnswer {
+  readonly pages: readonly {
+    readonly tenantId: number;
+    readonly page: Feed.PullAnswer | null;
+    readonly ranked: { readonly sig: string; readonly epoch: number } | null;
+  }[];
+}
+
+export type {
+  ReadsAccess as Access,
+  ReposQuery,
+  ReposAnswer,
+  ReviewsQuery,
+  ReviewsAnswer,
+  EventsQuery,
+  MergedEvent,
+  EventsAnswer,
+  SearchQuery,
+  SearchAnswer,
+  SourceRef,
+  SourcesBody,
+  SourcesAnswer,
+};
+export { MAX_CHILD_SOURCES, MAX_WAIT_S, PROBE_EVERY_S };
