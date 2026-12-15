@@ -1434,7 +1434,7 @@ void describe("server rendering", () => {
     assert.equal(res.status, 200);
     assert.match(
       page,
-      /<h1 id="hero-title"/,
+      /<p class="hero-sub"[^>]*>See what every agent is doing/,
     );
     // Joining is closed (no provider), so the front offers sign-in only.
     assert.doesNotMatch(page, /Get started/);
