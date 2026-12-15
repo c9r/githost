@@ -16,21 +16,43 @@ const contract = (message: string): never => {
   throw new HttpError({ status: 400, type: "contract", message });
 };
 
-/** A cursor: `<updatedAt>.<repoId>.<number>` of the last row scanned. */
-function keysetOf(cursor: string): ReviewsSql.ReviewKeyset {
-  const [u, r, n] = cursor.split(".").map(Number);
+/** The waiting order's cursors start with this; the update order's are the bare keyset. */
+const WAITING = "waiting.";
+
+/**
+ * A cursor: `<updatedAt>.<repoId>.<number>` of the last row scanned, or in the waiting order
+ * `waiting.<waitingSince>.<repoId>.<number>`; one from the other order is refused.
+ */
+function keysetOf(
+  cursor: string,
+  order: ReviewsSql.ReviewOrder,
+): ReviewsSql.ReviewKeyset {
+  const waiting = cursor.startsWith(WAITING);
+  if (waiting !== (order === "waiting"))
+    return contract("cursor is not one this list gave");
+  const [k, r, n] = (waiting ? cursor.slice(WAITING.length) : cursor)
+    .split(".")
+    .map(Number);
   if (
-    u === undefined ||
+    k === undefined ||
     r === undefined ||
     n === undefined ||
-    ![u, r, n].every(Number.isSafeInteger)
+    ![k, r, n].every(Number.isSafeInteger)
   )
     return contract("cursor is not one this list gave");
-  return { updatedAt: u, repoId: r, number: n };
+  return { key: k, repoId: r, number: n };
 }
 
-const cursorOf = (k: ReviewsSql.ReviewKeyset): string =>
-  String(k.updatedAt) + "." + String(k.repoId) + "." + String(k.number);
+const cursorOf = (
+  k: ReviewsSql.ReviewKeyset,
+  order: ReviewsSql.ReviewOrder,
+): string =>
+  (order === "waiting" ? WAITING : "") +
+  String(k.key) +
+  "." +
+  String(k.repoId) +
+  "." +
+  String(k.number);
 
 /** A stored pull's state, as this aspect wrote it (null for an issue, or one that doesn't parse). */
 function pullOf(stored: string | null): Reviews.Pull | null {
@@ -82,11 +104,10 @@ function parsePull(v: unknown): Reviews.Pull | null {
     !isCount(changedFiles)
   )
     return null;
-  // An entry written before verdicts were carried has none.
+  // An entry from before verdicts were carried has none, at revision 0.
+  const revision: unknown = Reflect.get(v, "revision") ?? 0;
   const verdicts: unknown = Reflect.get(v, "verdicts") ?? [];
-  const verdictsMore: unknown = Reflect.get(v, "verdictsMore") ?? false;
-  if (!Array.isArray(verdicts) || typeof verdictsMore !== "boolean")
-    return null;
+  if (!isCount(revision) || !Array.isArray(verdicts)) return null;
   return {
     baseRef,
     draft,
@@ -99,11 +120,11 @@ function parsePull(v: unknown): Reviews.Pull | null {
     additions,
     deletions,
     changedFiles,
+    revision,
     verdicts: verdicts
       .slice(0, Reviews.MAX_VERDICTS)
       .map(verdictOf)
       .filter((x): x is Reviews.Verdict => x !== null),
-    verdictsMore,
   };
 }
 
@@ -112,30 +133,30 @@ function verdictOf(v: unknown): Reviews.Verdict | null {
   if (typeof v !== "object" || v === null) return null;
   const accountId: unknown = Reflect.get(v, "accountId");
   const state: unknown = Reflect.get(v, "state");
-  const current: unknown = Reflect.get(v, "current");
+  const revision: unknown = Reflect.get(v, "revision");
   return typeof accountId === "number" &&
     Number.isSafeInteger(accountId) &&
     (state === "approved" ||
       state === "changes_requested" ||
       state === "dismissed") &&
-    typeof current === "boolean"
-    ? { accountId, state, current }
+    isCount(revision)
+    ? { accountId, state, revision }
     : null;
 }
 
-/** A pull as `self` lists it: their own verdict, not everyone's. */
+/** A pull as its reader lists it: their own verdict (the row's, joined from review_verdicts). */
 function listedPull(
   pull: Reviews.Pull | null,
-  self: number | null,
+  r: ReviewsSql.ReviewRow,
 ): Reviews.ListedPull | null {
   if (pull === null) return null;
-  const { verdicts, ...rest } = pull;
-  const mine =
-    self === null ? undefined : verdicts.find((v) => v.accountId === self);
+  const { verdicts: _carried, ...rest } = pull;
   return {
     ...rest,
     myVerdict:
-      mine === undefined ? null : { state: mine.state, current: mine.current },
+      r.myState === null || r.myRevision === null
+        ? null
+        : { state: r.myState, current: r.myRevision === pull.revision },
   };
 }
 
@@ -156,11 +177,9 @@ function entryOf(
       : [],
     updatedAt: r.updatedAt,
     comments: r.comments,
-    pull: listedPull(
-      pullOf(r.pull),
-      reader.kind === "account" ? (reader.accounts[0] ?? null) : null,
-    ),
+    pull: listedPull(pullOf(r.pull), r),
     role: reader.kind === "account" ? ReachSql.roleAt(r.rank) : null,
+    waitingSince: r.kind === "pull" ? r.waitingSince : null,
   };
 }
 
@@ -178,32 +197,44 @@ function list(
   if (q.filter !== "all" && self === null) return { reviews: [], cursor: null };
   const rank = DirectoryOps.readerRank(reader);
   const granted = DirectoryOps.readerGrants(reader, now);
-  let after = q.cursor === null ? null : keysetOf(q.cursor);
+  const order = q.sort ?? "updated";
+  const waiting = order === "waiting";
+  let after = q.cursor === null ? null : keysetOf(q.cursor, order);
   const match = q.q === null ? null : ReviewsSql.matchOf(q.q);
   const out: Reviews.Listed[] = [];
   let scanned = 0;
   while (out.length < q.limit && scanned < MAX_SCAN) {
+    // Waiting is a pull request's, and only while it's open.
     const rows = ReviewsSql.reviewsPage(context.sql, {
-      state: q.state,
+      state: waiting ? "open" : q.state,
       repoId: q.repoId,
-      kind: q.kind,
+      kind: waiting ? "pull" : q.kind,
       authorId: q.filter === "authored" ? self : null,
       involvedId: q.filter === "involved" ? self : null,
+      self,
       match,
       after,
+      order,
       rank,
       limit: STEP,
     });
     for (const r of rows) {
       scanned++;
-      after = { updatedAt: r.updatedAt, repoId: r.repoId, number: r.number };
+      after = {
+        key: waiting ? r.waitingSince : r.updatedAt,
+        repoId: r.repoId,
+        number: r.number,
+      };
       if (DirectoryOps.readerSees(r, granted)) out.push(entryOf(reader, r));
       if (out.length === q.limit) break;
     }
     if (rows.length < STEP && out.length < q.limit)
       return { reviews: out, cursor: null };
   }
-  return { reviews: out, cursor: after === null ? null : cursorOf(after) };
+  return {
+    reviews: out,
+    cursor: after === null ? null : cursorOf(after, order),
+  };
 }
 
 export { list, parsePull };

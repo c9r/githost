@@ -4,7 +4,13 @@
 //
 // Subrequests: the caller (CALLER_CALLS), then rest getRecord's or getProjects' own (3 each).
 import * as Record_ from "@githost/rest/record";
-import { READ_METER, depsOf, type RestCall } from "./rest-ops.ts";
+import {
+  READ_METER,
+  WRITE_METER,
+  bodyOf,
+  depsOf,
+  type RestCall,
+} from "./rest-ops.ts";
 import { json } from "./rest-http.ts";
 
 /** @route GET /api/repos/:owner/:repo/record */
@@ -45,4 +51,17 @@ async function getProjects(
   );
 }
 
-export { getProjects, getRecord };
+/** @route POST /api/repos/:owner/:repo/projects */
+async function postProject(
+  call: RestCall,
+  owner: string,
+  name: string,
+): Promise<Response> {
+  const deps = await depsOf(call, WRITE_METER);
+  return json(
+    await Record_.createProject(deps, owner, name, await bodyOf(call.request)),
+    201,
+  );
+}
+
+export { getProjects, getRecord, postProject };

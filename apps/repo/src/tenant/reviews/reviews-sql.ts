@@ -4,6 +4,8 @@ import migration0001 from "../../../migrations/reviews/0001-reviews.sql";
 import migration0002 from "../../../migrations/reviews/0002-details.sql";
 import migration0003 from "../../../migrations/reviews/0003-search.sql";
 import migration0004 from "../../../migrations/reviews/0004-text.sql";
+import migration0005 from "../../../migrations/reviews/0005-verdicts.sql";
+import migration0006 from "../../../migrations/reviews/0006-waiting.sql";
 import type { Migration } from "@githost/lib/migrate";
 import type * as ReachSql from "../reach/reach-sql.ts";
 import type * as Reviews from "./reviews.ts";
@@ -13,20 +15,32 @@ const reviewsMigrations: readonly Migration[] = [
   { aspect: "reviews", version: 2, name: "details", sql: migration0002 },
   { aspect: "reviews", version: 3, name: "search", sql: migration0003 },
   { aspect: "reviews", version: 4, name: "text", sql: migration0004 },
+  { aspect: "reviews", version: 5, name: "verdicts", sql: migration0005 },
+  { aspect: "reviews", version: 6, name: "waiting", sql: migration0006 },
 ];
 
 /**
  * Write an entry unless a newer one is already here (deliveries may arrive late), and index its
  * title and `text` (its body and comments) for search.
  */
-function upsertReview(sql: SqlStorage, e: Reviews.Entry, text: string): void {
+function upsertReview(
+  sql: SqlStorage,
+  e: Reviews.Entry,
+  text: string,
+  at: number,
+): void {
+  // A pull's wait restarts at `at` (the event's time) when whom it waits on changes.
+  const waiting = e.pull === null ? null : JSON.stringify(e.pull.waitingOn);
   const row = sql
     .exec<{ readonly rowid: number }>(
-      "INSERT INTO reviews (repo_id, number, kind, state, title, author_id, involved, updated_at, comments, pull) " +
-        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (repo_id, number) DO UPDATE SET " +
+      "INSERT INTO reviews (repo_id, number, kind, state, title, author_id, involved, updated_at, comments, pull, " +
+        "waiting_key, waiting_since) " +
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (repo_id, number) DO UPDATE SET " +
         "kind = excluded.kind, state = excluded.state, title = excluded.title, " +
         "author_id = excluded.author_id, involved = excluded.involved, updated_at = excluded.updated_at, " +
-        "comments = excluded.comments, pull = excluded.pull " +
+        "comments = excluded.comments, pull = excluded.pull, waiting_key = excluded.waiting_key, " +
+        "waiting_since = CASE WHEN reviews.waiting_key IS excluded.waiting_key THEN reviews.waiting_since " +
+        "ELSE excluded.waiting_since END " +
         "WHERE excluded.updated_at >= reviews.updated_at RETURNING rowid",
       e.repoId,
       e.number,
@@ -37,7 +51,9 @@ function upsertReview(sql: SqlStorage, e: Reviews.Entry, text: string): void {
       JSON.stringify(e.involved),
       e.updatedAt,
       e.comments,
-      e.pull === null ? null : JSON.stringify(e.pull),
+      e.pull === null ? null : JSON.stringify({ ...e.pull, verdicts: [] }),
+      waiting,
+      at,
     )
     .toArray()[0]?.rowid;
   // The index entry follows the row it indexes (an older delivery wrote nothing).
@@ -49,9 +65,25 @@ function upsertReview(sql: SqlStorage, e: Reviews.Entry, text: string): void {
     e.title,
     text,
   );
+  // The verdicts that changed most recently; the rest are held from earlier entries.
+  for (const v of e.pull?.verdicts ?? [])
+    sql.exec(
+      "INSERT INTO review_verdicts (repo_id, number, account_id, state, revision) VALUES (?, ?, ?, ?, ?) " +
+        "ON CONFLICT (repo_id, number, account_id) DO UPDATE SET state = excluded.state, revision = excluded.revision",
+      e.repoId,
+      e.number,
+      v.accountId,
+      v.state,
+      v.revision,
+    );
 }
 
 function removeReview(sql: SqlStorage, repoId: number, number: number): void {
+  sql.exec(
+    "DELETE FROM review_verdicts WHERE repo_id = ? AND number = ?",
+    repoId,
+    number,
+  );
   // The index entry first: its subquery reads the row about to go.
   sql.exec(
     "DELETE FROM reviews_fts WHERE rowid IN (SELECT rowid FROM reviews WHERE repo_id = ? AND number = ?)",
@@ -68,6 +100,7 @@ function removeReview(sql: SqlStorage, repoId: number, number: number): void {
 }
 
 function removeRepoReviews(sql: SqlStorage, repoId: number): void {
+  sql.exec("DELETE FROM review_verdicts WHERE repo_id = ?", repoId);
   sql.exec(
     "DELETE FROM reviews_fts WHERE rowid IN (SELECT rowid FROM reviews WHERE repo_id = ?)",
     repoId,
@@ -90,14 +123,25 @@ type ReviewRow = {
   readonly comments: number;
   readonly pull: string | null;
   readonly rank: number;
+  /** Since when a pull has waited on whom it waits on (0 for an issue). */
+  readonly waitingSince: number;
+  /** The reader's own verdict on it (review_verdicts), null for none. */
+  readonly myState: Reviews.Verdict["state"] | null;
+  readonly myRevision: number | null;
 };
 
-/** Where a page resumes: below the last row's (updatedAt, repoId, number). */
+/**
+ * Where a page resumes: past the last row's (key, repoId, number), its key the order's
+ * (updatedAt newest first, or waitingSince oldest first).
+ */
 interface ReviewKeyset {
-  readonly updatedAt: number;
+  readonly key: number;
   readonly repoId: number;
   readonly number: number;
 }
+
+/** A review list's order: newest update first, or the longest waiting first. */
+type ReviewOrder = "updated" | "waiting";
 
 /** A page of reviews, newest update first, filtered in SQL, each with the reader's rank. */
 function reviewsPage(
@@ -108,9 +152,12 @@ function reviewsPage(
     readonly kind: Reviews.Entry["kind"] | null;
     readonly authorId: number | null;
     readonly involvedId: number | null;
+    /** The reader, whose own verdict each row carries; null: none. */
+    readonly self: number | null;
     /** Words every title must hold (matchOf's), or null: no search. */
     readonly match: string | null;
     readonly after: ReviewKeyset | null;
+    readonly order: ReviewOrder;
     readonly rank: ReachSql.RankSql;
     readonly limit: number;
   },
@@ -139,19 +186,29 @@ function reviewsPage(
     where.push("EXISTS (SELECT 1 FROM json_each(v.involved) WHERE value = ?)");
     args.push(q.involvedId);
   }
+  const waiting = q.order === "waiting";
   if (q.after !== null) {
-    where.push("(v.updated_at, v.repo_id, v.number) < (?, ?, ?)");
-    args.push(q.after.updatedAt, q.after.repoId, q.after.number);
+    where.push(
+      waiting
+        ? "(v.waiting_since, v.repo_id, v.number) > (?, ?, ?)"
+        : "(v.updated_at, v.repo_id, v.number) < (?, ?, ?)",
+    );
+    args.push(q.after.key, q.after.repoId, q.after.number);
   }
   return sql
     .exec<ReviewRow>(
       "SELECT v.repo_id AS repoId, v.number, v.kind, v.state, v.title, v.author_id AS authorId, " +
         "v.involved, v.updated_at AS updatedAt, v.comments, v.pull, COALESCE((SELECT " +
         q.rank.sql +
-        " FROM repos AS r WHERE r.repo_id = v.repo_id), 0) AS rank FROM reviews AS v" +
+        " FROM repos AS r WHERE r.repo_id = v.repo_id), 0) AS rank, " +
+        "v.waiting_since AS waitingSince, mv.state AS myState, mv.revision AS myRevision FROM reviews AS v " +
+        "LEFT JOIN review_verdicts AS mv ON mv.repo_id = v.repo_id AND mv.number = v.number AND mv.account_id = ?" +
         (where.length === 0 ? "" : " WHERE " + where.join(" AND ")) +
-        " ORDER BY v.updated_at DESC, v.repo_id DESC, v.number DESC LIMIT ?",
+        (waiting
+          ? " ORDER BY v.waiting_since, v.repo_id, v.number LIMIT ?"
+          : " ORDER BY v.updated_at DESC, v.repo_id DESC, v.number DESC LIMIT ?"),
       ...q.rank.args,
+      q.self ?? 0,
       ...args,
       q.limit,
     )
@@ -184,6 +241,13 @@ function pruneClosed(sql: SqlStorage, cutoff: number, limit: number): number {
     cutoff,
     limit,
   );
+  sql.exec(
+    "DELETE FROM review_verdicts WHERE (repo_id, number) IN (SELECT repo_id, number FROM reviews WHERE rowid IN (" +
+      chosen +
+      "))",
+    cutoff,
+    limit,
+  );
   return sql
     .exec(
       "DELETE FROM reviews WHERE rowid IN (" + chosen + ") RETURNING number",
@@ -202,7 +266,7 @@ function anyClosed(sql: SqlStorage): boolean {
   );
 }
 
-export type { ReviewKeyset, ReviewRow };
+export type { ReviewKeyset, ReviewOrder, ReviewRow };
 export {
   reviewsMigrations as migrations,
   anyClosed,
