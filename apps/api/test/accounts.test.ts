@@ -92,4 +92,41 @@ describe("REST v3 repository and account writes", () => {
       [],
     );
   });
+
+  it("lists kept tips by name and restores one by it, on the caller's seal", async () => {
+    const w = fakeWorld();
+    const auth = "Bearer " + w.accounts.person.token;
+    const list = await call(
+      w,
+      "GET",
+      "/api/v3/repos/acceptance/pin/archived-refs?ref=refs/heads/topic",
+      { auth },
+    );
+    expect(list.status).toBe(200);
+    expect(list.body).toMatchObject([
+      {
+        name: "refs/archive/heads/topic/19700101T000000Z-41",
+        reason: "force_push",
+      },
+    ]);
+    const back = await call(
+      w,
+      "POST",
+      "/api/v3/repos/acceptance/pin/archived-refs/restore",
+      {
+        auth,
+        body: { archive: "refs/archive/heads/topic/19700101T000000Z-41" },
+      },
+    );
+    expect([back.status, back.body]).toEqual([
+      200,
+      { ref: "refs/heads/topic", sha: "c".repeat(40) },
+    ]);
+    expect(
+      w.sent.filter((s) => s.to === "repo").map((s) => s.method + " " + s.path),
+    ).toEqual([
+      "GET /refs/kept?ref=refs%2Fheads%2Ftopic&limit=30",
+      "POST /refs/kept/41/restore",
+    ]);
+  });
 });
