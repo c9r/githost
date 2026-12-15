@@ -16,6 +16,17 @@
     "./plan": "./src/plan/plan.ts",
     "./service": "./src/service/service.ts",
     "./inbound": "./src/inbound/inbound.ts",
+    "./client": "./src/client.ts",
+    "./account-client": "./src/account/account-client.ts",
+    "./credential-client": "./src/credential/credential-client.ts",
+    "./connector-client": "./src/connector/connector-client.ts",
+    "./ratelimit-client": "./src/ratelimit/ratelimit-client.ts",
+    "./agents-client": "./src/agents/agents-client.ts",
+    "./runner-client": "./src/runner/runner-client.ts",
+    "./session-client": "./src/session/session-client.ts",
+    "./budget-client": "./src/budget/budget-client.ts",
+    "./plan-client": "./src/plan/plan-client.ts",
+    "./service-client": "./src/service/service-client.ts",
     "./fixtures/*": "./test/fixtures/*.ts"
   },
   "scripts": {
