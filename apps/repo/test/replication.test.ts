@@ -38,6 +38,7 @@ import { acting, AGENT, OWNER, PERSON, T0 } from "./fixtures/collab-world.ts";
 import { repo } from "./fixtures/repo-values.ts";
 import { noEngine } from "./fixtures/engine-fake.ts";
 import { NO_RUNNER } from "./fixtures/runner-fake.ts";
+import { NO_BEACON } from "./fixtures/beacon-fake.ts";
 
 /** One delivery either port was sent: whose (a Tenant or an Inbox), and the batch. */
 interface Sent {
@@ -92,6 +93,7 @@ async function withRepo<T>(
         entity: repo,
         activeStream: undefined,
         ports: {
+          beacon: NO_BEACON,
           forks: unusedForks,
           runner: NO_RUNNER,
           tenant: {

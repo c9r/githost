@@ -37,6 +37,7 @@ import * as DecisionsSql from "../src/decisions/decisions-sql.ts";
 import { TEST_KEYS } from "./keys.ts";
 import { testSeal } from "./seal.ts";
 import { noEngine } from "./fixtures/engine-fake.ts";
+import { NO_BEACON } from "./fixtures/beacon-fake.ts";
 
 const A = "a".repeat(40);
 const B = "b".repeat(40);
@@ -94,6 +95,7 @@ async function world(): Promise<World> {
   };
   await runInDurableObject(stub, (instance: RepoDomain) => {
     instance.ports = {
+      beacon: NO_BEACON,
       forks: unusedForks,
       tenant: {
         role: (_t, q) =>
