@@ -222,8 +222,16 @@ session or a full-access token. A full-access token is made only by its person, 
   (or the owners of the org that owns it, or an administrator).
 
 A token never exceeds its account: what it may do is the account's role **and** the token's
-permissions, repositories, refs and paths. A repository the token isn't granted answers 404; a
-missing permission answers 403 with a hint naming it.
+permissions, repositories, refs and paths. A private repository the token isn't granted answers
+404; a missing permission answers 403 with a hint naming it.
+
+**A token never sees less than a visitor with none.** On a public repository the token isn't
+granted, or where it lacks the permission, it reads exactly what a signed-out visitor reads, over
+REST, GraphQL, MCP and git: not as its account, even when the account administers the repository.
+Every write there answers 403. The same holds for an agent's grant ([Accounts](accounts.md)) and a
+CI job's token. The caller's own lists (`/user/repos`, its feed) still hold only the repositories
+it's granted; a page a visitor can open (an owner's repositories) shows it what the visitor sees,
+and what it's granted.
 
 ## Path grants
 

@@ -822,6 +822,77 @@ describe("forks", () => {
     ).toBe(201);
   });
 
+  it("a token that leaves a public parent out lists its forks as a visitor does, and records no fork there", async () => {
+    const PARENT = 4421;
+    await addAccount(env.directory, { id: PARENT, login: "openly" });
+    const claim = await createClaim(user(PARENT, "openly"));
+    const made = await service("/repos", claim, {
+      owner: { id: PARENT },
+      name: "open",
+      visibility: "public",
+    });
+    const parentId = (made.body as { repoId: number }).repoId;
+    const insert = (repoId: number, visibility: "public" | "private") =>
+      runInDurableObject(domain(parentId), (_i, state: DurableObjectState) => {
+        ForksSql.insertFork(state.storage.sql, {
+          repoId,
+          ownerId: PARENT,
+          name: "fork-" + String(repoId),
+          visibility,
+          createdAt: repoId,
+        });
+      });
+    await insert(990_001, "public");
+    await insert(990_002, "private");
+    const listed = async (p: Principal | null): Promise<number[]> => {
+      const res = await domain(parentId).fetch("https://repo/forks", {
+        headers:
+          p === null
+            ? {}
+            : {
+                Authorization:
+                  "Bearer " +
+                  (await testSeal({
+                    iss: "auth",
+                    key: TEST_KEYS.authPrivate,
+                    sub: p,
+                  })),
+              },
+      });
+      expect(res.status).toBe(200);
+      return (await res.json<Forks.List>()).forks.map((f) => f.repoId);
+    };
+    const narrow: Principal = {
+      ...user(PARENT, "openly"),
+      token: {
+        id: "t-elsewhere",
+        scopes: { contents: "read" },
+        repos: [1],
+        refs: null,
+        paths: null,
+      },
+    };
+    expect(await listed(user(PARENT, "openly"))).toEqual([990_002, 990_001]);
+    expect(await listed(null)).toEqual([990_001]);
+    expect(await listed(narrow)).toEqual([990_001]);
+    const snapshot = await domain(parentId).fetch(
+      "https://repo/forks/snapshot",
+      {
+        method: "POST",
+        headers: {
+          Authorization: "Bearer " + (await createClaim(narrow)),
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          fork: { repoId: 990_003, ownerId: PARENT, name: "third" },
+          defaultBranchOnly: false,
+        } satisfies Forks.SnapshotRequest),
+      },
+    );
+    expect(snapshot.status, await snapshot.text()).toBe(403);
+    expect(await listed(user(PARENT, "openly"))).toEqual([990_002, 990_001]);
+  });
+
   it("syncs a private fork by carrying what the parent's branch reaches, listing none of the parent's packs (G-fork-23)", async () => {
     const SYNCER = 4411;
     await addAccount(env.directory, { id: SYNCER, login: "syncer" });

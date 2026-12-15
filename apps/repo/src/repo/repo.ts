@@ -133,6 +133,11 @@ interface RepoView {
    * who holds roles is shown to those inside.
    */
   readonly inside: boolean;
+  /**
+   * Set when the caller's token or grant doesn't include this public repository: it's read as a
+   * visitor's, and nothing may be done here as the caller.
+   */
+  readonly visitor?: true;
   /** The default branch has `.githost/config` as the record's last pass read it (the Record tab). */
   readonly record: boolean;
   /**

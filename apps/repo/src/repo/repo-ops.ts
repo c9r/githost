@@ -137,6 +137,7 @@ async function viewRepo(access: Repo.ContextAccess): Promise<Repo.View> {
     protectedRefs: ProtectionSql.list(sql).map((r) => r.pattern),
     openPulls: IssuesSql.countOpenPulls(sql),
     inside: answer.inside,
+    ...(answer.visitor === true ? { visitor: true } : {}),
     record: RecordSql.hasRecord(sql),
     usage,
   };

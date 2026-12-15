@@ -96,7 +96,14 @@ async function snapshot(
   req: Forks.SnapshotRequest,
   now: number,
 ): Promise<Forks.Snapshot> {
-  await can(access, "contents:read");
+  const answer = await can(access, "contents:read");
+  // A fork is recorded here, as its maker's: not a visitor's to do.
+  if (answer.visitor === true)
+    throw new HttpError({
+      status: 403,
+      type: "forbidden",
+      message: "this credential doesn't include the repository to fork",
+    });
   const { context } = access;
   if (req.fork.repoId === context.entity.repoId)
     return invalid("parent", "a repository can't fork itself");
@@ -461,7 +468,7 @@ async function listForks(
   cursor: string | null,
   perPage: number,
 ): Promise<Forks.List> {
-  await allows(access, "contents:read");
+  const viewer = await allows(access, "contents:read");
   let before: ForksSql.Cursor | null = null;
   if (cursor !== null) {
     const parsed = ForksSql.parseCursor(cursor);
@@ -475,7 +482,7 @@ async function listForks(
   }
   return ForksSql.selectForks(
     access.context.sql,
-    subjectOf(access).accountId,
+    viewer.accountId,
     before,
     Math.min(Math.max(perPage, 1), Forks.MAX_FORKS_PAGE),
   );
