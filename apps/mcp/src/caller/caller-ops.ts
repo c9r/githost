@@ -1,5 +1,6 @@
 // Authenticating a request, once (program design/mcp.md; system-design.md "Claims on a call"):
-// - a bearer with a cached seal is charged to its own bucket and opened from the cache;
+// - a bearer with a cached seal is charged to its own bucket, opened from the cache, and charged to
+//   its account's rate at auth (POST /rate/charge), as verify charges a miss;
 // - any other is charged to its address's verify bucket first (shed.ts chargeVerify: anonymous
 //   requests don't drain it, so agents behind one NAT or CI box still verify), then verified at auth's
 //   `POST /service/credentials/verify` with S(mcp, verify), and its seal cached until 10 s before
@@ -26,7 +27,8 @@ import {
 } from "@githost/lib/claims";
 import { statusOf } from "@githost/lib/domain-fetch";
 import { HttpError } from "@githost/lib/http-error";
-import type { Meter } from "@githost/lib/ratelimit";
+import type { Meter, State as RateState } from "@githost/lib/ratelimit";
+import { chargeRate } from "@githost/auth/ratelimit-client";
 import { serviceClaim } from "../claims/service-claims.ts";
 import type { Bindings } from "../cloudflare.ts";
 import {
@@ -132,6 +134,34 @@ async function verify(
 }
 
 /**
+ * Charge a request served on a cached seal to its account (auth's POST /rate/charge with S(mcp,
+ * rate) on the seal, one subrequest, in place of verify's). Null when nothing is metered.
+ */
+async function charge(
+  env: Bindings,
+  seal: string,
+  accountId: number,
+  req: CallerRequest,
+): Promise<RateState | null> {
+  if (req.meter === null) return null;
+  const token = await serviceClaim(
+    env.SERVICE_KEYS,
+    {
+      callee: "auth",
+      purpose: "rate",
+      acting: { kind: "on", seal },
+      rid: req.rid,
+    },
+    req.now,
+  );
+  return await chargeRate(
+    { AccountDomain: env.AccountDomain, token },
+    { accountId },
+    req.meter,
+  );
+}
+
+/**
  * Who presents `credential`: from the seal cache, charged to the credential's bucket; or, charged
  * to the address first, from auth. Each await is a limiter, auth or crypto: none touches state but
  * the per-isolate caches, which hold only what any request could put there.
@@ -147,11 +177,16 @@ async function authenticate(
     if (!(await chargeCredential(env.CredentialLimiter, sealKey)))
       return { kind: "limited", retryAfter: CREDENTIAL_PERIOD_S };
     const principal = await principalOf(env, cached, req.now);
-    if (principal !== undefined)
+    if (principal !== undefined) {
+      // Charged as verify charged the first: main charged every request, however warm the cache.
+      const rate = await charge(env, cached, principal.id, req);
+      if (rate !== null && rate.refused !== null)
+        return { kind: "limited", retryAfter: Math.max(1, rate.retryAfter) };
       return {
         kind: "caller",
         caller: { sealKey, seal: cached, principal },
       };
+    }
     // A cached seal that no longer opens (a key rotated away): verify afresh, as a miss.
     await forget(sealCache, credential);
   }

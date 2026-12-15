@@ -248,6 +248,22 @@ const CREDENTIAL_CASES: Readonly<Record<keyof typeof CredentialF, Case>> = {
 };
 
 const RATELIMIT_CASES: Readonly<Record<keyof typeof RatelimitF, Case>> = {
+  aFrontChargesARequestOnASealItHolds: {
+    f: RatelimitF.aFrontChargesARequestOnASealItHolds,
+    call: (sent) =>
+      CALLS["POST /rate/charge"](
+        RatelimitF.aFrontChargesARequestOnASealItHolds,
+        sent,
+      ),
+  },
+  aChargeOnAnotherAccountSSealIsRefused: {
+    f: RatelimitF.aChargeOnAnotherAccountSSealIsRefused,
+    call: (sent) =>
+      CALLS["POST /rate/charge"](
+        RatelimitF.aChargeOnAnotherAccountSSealIsRefused,
+        sent,
+      ),
+  },
   aFrontChargesAConditionalRequestThatAnswered200: {
     f: RatelimitF.aFrontChargesAConditionalRequestThatAnswered200,
     call: (sent) =>

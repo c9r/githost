@@ -64,7 +64,7 @@ The administrator token sees the defaults, never decreasing. Anonymous callers g
 
 **Cost in subrequests.** The counting is part of a call each request makes anyway:
 
-- for a user or agent, the Account DO's `verify()`;
+- for a user or agent, the Account DO's `verify()`, or, when the API already holds that credential's verified seal (for up to a minute), the Account's `POST /rate/charge` in its place;
 - for a job token, the Repo DO's `policy()`;
 - for an anonymous caller, the binding: 1 call where there were none;
 - for a signed-out page, the binding, in place of the signed-in shell's two calls.

@@ -13,7 +13,8 @@ import {
 
 /**
  * An authenticated caller's fixed calls before its route's own: the limiter (two when a cached seal
- * no longer opens: its credential's bucket, then its address's) and auth's verify on a cache miss.
+ * no longer opens: its credential's bucket, then its address's), then auth's verify on a cache miss,
+ * which charges the account's rate, or auth's POST /rate/charge on a hit (never both).
  */
 const CALLER_CALLS = 2 + 1;
 
@@ -75,6 +76,15 @@ const ADMIN_ROUTES: readonly Route[] = [
  * limiter call instead of the caller's three; signing S(api, reads) is local.
  */
 const REST_ROUTES: readonly Route[] = [
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/rate_limit",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS,
+    summary:
+      "The caller's buckets, in GitHub's shape: free, and answered even when nothing remains (its charge is auth's, costing 0). An anonymous caller's are its address's limit.",
+  },
   {
     aspect: "rest",
     method: "GET",

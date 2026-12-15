@@ -46,7 +46,7 @@ describe("POST /api/admin/signin/links", () => {
     expect(w.sent[1]?.body).toEqual({ login: "hubot", hours: 24 });
   });
 
-  it("a second request with the same credential uses the cached seal: no verify, its own bucket", async () => {
+  it("a second request with the same credential uses the cached seal: no verify, its own bucket, the account charged", async () => {
     const w = fakeWorld();
     const auth = "Bearer " + w.accounts.admin.token;
     await call(w, "POST", LINKS, { auth, body: { login: "hubot" } });
@@ -54,6 +54,7 @@ describe("POST /api/admin/signin/links", () => {
     const r = await call(w, "POST", LINKS, { auth, body: { login: "hubot" } });
     expect(r.status).toBe(201);
     expect(w.sent.slice(before).map((s) => s.path)).toEqual([
+      "/rate/charge",
       "/service/signin/links",
     ]);
     expect(w.credentials.keys).toHaveLength(1);
