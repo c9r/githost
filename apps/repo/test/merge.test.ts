@@ -1,0 +1,412 @@
+// The merge aspect: the gate as a pure function, code owners' resolution, and over real DO SQL the
+// compute (coalesced, the engine's answer recorded, a throw recording nothing) and auto-merge.
+import * as Acts from "../src/acts/acts.ts";
+import { actOf } from "./fixtures/acts.ts";
+import { describe, expect, it } from "vitest";
+import type { CodeOwners } from "@githost/engine/contract";
+import * as MergeActor from "../src/merge/merge-actor.ts";
+import { evaluate } from "../src/merge/merge-gate.ts";
+import * as MergeOps from "../src/merge/merge-ops.ts";
+import * as MergeOwners from "../src/merge/merge-owners.ts";
+import * as MergeSql from "../src/merge/merge-sql.ts";
+import type * as Merge from "../src/merge/merge.ts";
+import * as PullsOps from "../src/pulls/pulls-ops.ts";
+import * as PullsSql from "../src/pulls/pulls-sql.ts";
+import * as Protection from "../src/protection/protection.ts";
+import type * as Repo from "../src/repo/repo.ts";
+import {
+  AGENT,
+  OTHER,
+  OWNER,
+  T0,
+  acting,
+  eventTypes,
+  queued,
+  thrown,
+  onBranches,
+  withCollab,
+} from "./fixtures/collab-world.ts";
+import {
+  engineAnswering,
+  noEngine,
+  type EngineCall,
+} from "./fixtures/engine-fake.ts";
+
+const A = "a".repeat(40);
+const B = "b".repeat(40);
+
+const clean: Merge.MethodState = {
+  state: "clean",
+  reason: null,
+  conflicts: [],
+};
+const methods: Merge.Methods = { merge: clean, squash: clean, rebase: clean };
+
+const base = {
+  number: 2,
+  protection: null,
+  pull: {
+    author: AGENT,
+    baseRef: "main",
+    head: B,
+    revision: 1,
+    draft: false,
+  },
+  tip: A,
+  verdicts: [],
+  pusher: AGENT,
+  checks: [],
+  unresolvedThreads: 0,
+  check: { head: B, tip: A, methods, owners: null, at: T0 },
+  who: { acting: null, bypass: false },
+} satisfies Parameters<typeof evaluate>[0];
+
+const approved = (authorId: number, authorOwnerId: number | null = null) => ({
+  authorId,
+  authorOwnerId,
+  state: "APPROVED",
+  revision: 1,
+  teams: [] as number[],
+});
+
+const protectedBy = (rule: Protection.Rule) => ({
+  pattern: "refs/heads/main",
+  rule,
+});
+
+describe("merge: the gate", () => {
+  it("passes an unprotected, mergeable pull and waits while mergeability is unknown", () => {
+    expect(evaluate(base).mergeableState).toBe("clean");
+    const unknown = evaluate({ ...base, check: undefined });
+    expect(unknown.mergeableState).toBe("unknown");
+    expect(unknown.checked).toBe(false);
+  });
+
+  it("counts neither the author's approval nor its agent's", () => {
+    const g = evaluate({
+      ...base,
+      protection: protectedBy(Protection.MIGRATED),
+      pull: { ...base.pull, author: OWNER },
+      verdicts: [approved(OWNER), approved(AGENT, OWNER)],
+      who: { acting: acting(OWNER, "admin"), bypass: false },
+    });
+    expect(g.approvals).toEqual([]);
+    expect(g.blockers.map((b) => [b.rule, b.reason, b.scope])).toEqual([
+      ["required_pull_request_reviews", "approval required", "pull"],
+    ]);
+    expect(g.mergeableState).toBe("blocked");
+  });
+
+  it("is clean with another's approval of the current head, and stale approvals don't count", () => {
+    const rule = protectedBy(Protection.MIGRATED);
+    expect(
+      evaluate({ ...base, protection: rule, verdicts: [approved(OTHER)] })
+        .mergeableState,
+    ).toBe("clean");
+    const stale = evaluate({
+      ...base,
+      protection: rule,
+      pull: { ...base.pull, revision: 2 },
+      verdicts: [approved(OTHER)],
+    });
+    expect(stale.approvals).toEqual([]);
+  });
+
+  it("holds code owners as pending until resolved, then meets a set by an owner's or a team's approval", () => {
+    const rule = protectedBy({
+      ...Protection.MIGRATED,
+      reviews: {
+        count: 1,
+        dismissStale: true,
+        lastPush: false,
+        codeOwners: true,
+      },
+    });
+    const pending = evaluate({
+      ...base,
+      protection: rule,
+      verdicts: [approved(OTHER)],
+    });
+    expect(pending.blockers.map((b) => b.reason)).toEqual([
+      "code owners pending",
+    ]);
+    const owners: Merge.Owners = {
+      file: ".github/CODEOWNERS",
+      sets: [
+        {
+          pattern: "/src/",
+          accounts: [],
+          teams: [7],
+          unresolved: [],
+          paths: 3,
+        },
+      ],
+      truncated: false,
+      error: null,
+    };
+    const check = { ...base.check, owners };
+    const unmet = evaluate({
+      ...base,
+      protection: rule,
+      check,
+      verdicts: [approved(OTHER)],
+    });
+    expect(unmet.blockers.map((b) => b.reason)).toEqual([
+      "code owner review required",
+    ]);
+    const met = evaluate({
+      ...base,
+      protection: rule,
+      check,
+      verdicts: [{ ...approved(OTHER), teams: [7] }],
+    });
+    expect(met.blockers).toEqual([]);
+  });
+
+  it("lets a listed bypasser skip the reviews but never a conflict", () => {
+    const conflict: Merge.MethodState = {
+      state: "conflict",
+      reason: null,
+      conflicts: ["a.txt"],
+    };
+    const g = evaluate({
+      ...base,
+      protection: protectedBy(Protection.MIGRATED),
+      check: { ...base.check, methods: { ...methods, merge: conflict } },
+      who: { acting: acting(OTHER, "write"), bypass: true },
+    });
+    expect(g.bypassed.map((b) => b.rule)).toEqual([
+      "required_pull_request_reviews",
+    ]);
+    expect(g.blockers.map((b) => b.rule)).toEqual(["conflict"]);
+    expect(g.mergeableState).toBe("dirty");
+  });
+});
+
+describe("merge: code owners' resolution", () => {
+  const owners = (names: string[]): CodeOwners => ({
+    file: ".github/CODEOWNERS",
+    sets: [{ pattern: "*", owners: names, paths: 2 }],
+    paths: 2,
+    truncated: false,
+  });
+
+  it("looks up names without @, leaves emails, and asks the org's teams for what isn't an agent", () => {
+    const o = owners(["@Ada", "@acme/web", "@acme/bot", "ops@acme.example"]);
+    const names = MergeOwners.namesToResolve(o);
+    expect(names).toEqual(["ada", "acme/web", "acme/bot"]);
+    const found = {
+      owner: { login: "Acme", organization: true },
+      ids: new Map([
+        ["ada", 11],
+        ["acme/bot", 12],
+      ]),
+    };
+    expect(MergeOwners.teamSlugs(names ?? [], found)).toEqual(["web"]);
+    const resolved = MergeOwners.resolveOwners(o, found, [
+      { slug: "web", teamId: 7 },
+    ]);
+    expect(resolved.sets).toEqual([
+      {
+        pattern: "*",
+        accounts: [11, 12],
+        teams: [7],
+        unresolved: ["ops@acme.example"],
+        paths: 2,
+      },
+    ]);
+  });
+
+  it("never asks a person's repository for teams, and refuses more than 100 names", () => {
+    const found = {
+      owner: { login: "ada", organization: false },
+      ids: new Map<string, number>(),
+    };
+    expect(MergeOwners.teamSlugs(["ada/web"], found)).toEqual([]);
+    const many = owners(
+      Array.from({ length: 101 }, (_, i) => "@p" + String(i)),
+    );
+    expect(MergeOwners.namesToResolve(many)).toBeNull();
+    expect(MergeOwners.unresolvable(many).error).toMatch(/can't be resolved/);
+  });
+});
+
+/** The pull every ops test merges: 2 (issue 1 first), head B onto main at A. */
+function openPull(access: Repo.ContextAccess): number {
+  access.context.sql.exec(
+    "INSERT INTO refs (name, oid) VALUES ('refs/heads/main', ?)",
+    A,
+  );
+  return PullsOps.openPull(
+    access,
+    acting(AGENT, "write", OWNER),
+    {
+      create: {
+        title: "Wrap the header",
+        head: { ref: "feature", oid: B, repoId: 1001 },
+        base: { ref: "main", oid: A, repoId: 1001 },
+      },
+      mentions: [],
+    },
+    T0,
+  ).number;
+}
+
+function withEngine(
+  access: Repo.ContextAccess,
+  engine: Repo.Context["ports"]["engine"],
+  settings: Partial<Repo.Settings> = {},
+): Repo.ContextAccess {
+  const { context } = access;
+  return {
+    ...access,
+    context: {
+      ...context,
+      ports: { ...context.ports, engine },
+      entity: {
+        ...context.entity,
+        settings: { ...context.entity.settings, ...settings },
+      },
+    },
+  };
+}
+
+const receive = (access: Repo.ContextAccess, number: number) =>
+  MergeActor.receive(
+    { context: access.context },
+    { type: "merge/compute", number },
+  );
+
+describe("merge: mergeability", () => {
+  it("queues one compute per pull however many causes, and records the engine's answer", async () => {
+    const calls: EngineCall[] = [];
+    const out = await withCollab(async (plain) => {
+      const access = withEngine(
+        plain,
+        engineAnswering(
+          {
+            ok: true,
+            value: {
+              merge: { state: "clean", conflicts: [] },
+              squash: { state: "clean", conflicts: [] },
+              rebase: { state: "conflict", conflicts: ["a.txt"] },
+              size: { files: 2, additions: 5, deletions: 1 },
+            },
+          },
+          calls,
+        ),
+      );
+      const n = openPull(access);
+      MergeOps.requestCompute(access, n, T0);
+      MergeOps.requestCompute(access, n, T0);
+      const computes = queued(access).filter((m) => m.type === "merge/compute");
+      await receive(access, n);
+      const pull = PullsSql.selectRow(access.context.sql, n);
+      return {
+        computes: computes.length,
+        check: MergeSql.selectCheck(access.context.sql, n),
+        facts: [pull?.mergeable, pull?.rebaseable, pull?.changedFiles],
+      };
+    });
+    expect(out.computes).toBe(1);
+    expect(calls).toEqual([
+      {
+        action: "mergeability",
+        params: { ours: A, theirs: B, owners: false, size: true },
+        purpose: "code",
+      },
+    ]);
+    expect(out.check?.methods.rebase.state).toBe("conflict");
+    expect(out.facts).toEqual(["clean", 0, 2]);
+  });
+
+  it("records nothing when the engine throws, and a refusal as unavailable", async () => {
+    const out = await withCollab(async (plain) => {
+      const n = openPull(plain);
+      const thrownAway = await receive(withEngine(plain, noEngine), n).then(
+        () => "resolved",
+        () => "rejected",
+      );
+      const before = MergeSql.selectCheck(plain.context.sql, n);
+      await receive(
+        withEngine(
+          plain,
+          engineAnswering(
+            { ok: false, status: 422, message: "the merge base is too far" },
+            [],
+          ),
+        ),
+        n,
+      );
+      return {
+        thrownAway,
+        before,
+        after: MergeSql.selectCheck(plain.context.sql, n)?.methods.merge,
+        mergeable: PullsSql.selectRow(plain.context.sql, n)?.mergeable,
+      };
+    });
+    expect(out.thrownAway).toBe("rejected");
+    expect(out.before).toBeUndefined();
+    expect(out.after).toEqual({
+      state: "unavailable",
+      reason: "the merge base is too far",
+      conflicts: [],
+    });
+    expect(out.mergeable).toBe("unknown");
+  });
+});
+
+describe("merge: auto-merge", () => {
+  it("is refused where the repository doesn't allow it, and is turned on and off where it does", async () => {
+    const out = await withCollab((plain) => {
+      const n = openPull(plain);
+      const owner = acting(OWNER, "admin");
+      const off = thrown(() =>
+        MergeOps.enableAutoMerge(plain, owner, n, { method: "squash" }, T0),
+      ).status;
+      const access = withEngine(plain, noEngine, { allowAutoMerge: true });
+      const reader = thrown(() =>
+        MergeOps.enableAutoMerge(
+          access,
+          acting(OTHER, "read"),
+          n,
+          { method: "squash" },
+          T0,
+        ),
+      ).status;
+      const on = MergeOps.enableAutoMerge(
+        access,
+        owner,
+        n,
+        { method: "squash" },
+        T0,
+      );
+      const attempts = queued(access).filter((m) => m.type === "merge/auto");
+      const box = MergeOps.mergeBox(
+        access,
+        { acting: owner, bypass: false },
+        n,
+      );
+      MergeOps.disableAutoMerge(access, owner, n, null, T0 + 1);
+      return {
+        off,
+        reader,
+        on,
+        attempts: attempts.length,
+        boxAuto: box.autoMerge?.method,
+        after: MergeSql.selectAutoMerge(access.context.sql, n),
+        types: eventTypes(access).filter((t) => t.startsWith("merge.")),
+      };
+    });
+    expect(out.off).toBe(422);
+    expect(out.reader).toBe(403);
+    expect(out.on.method).toBe("squash");
+    expect(out.attempts).toBe(1);
+    expect(out.boxAuto).toBe("squash");
+    expect(out.after).toBeNull();
+    expect(out.types).toEqual([
+      "merge.auto_merge_enabled",
+      "merge.auto_merge_disabled",
+    ]);
+  });
+});

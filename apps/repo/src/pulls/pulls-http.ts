@@ -74,7 +74,9 @@ async function routePulls(
     }
     case "GET /pulls/:number(\\d+)": {
       await can(access, "pulls:read");
-      return json(PullsOps.mustPull(access, number()));
+      return json(
+        MergeOps.pullVal(access, PullsOps.mustPull(access, number())),
+      );
     }
     case "GET /pulls/:number(\\d+)/page": {
       const answer = await can(access, "pulls:read");
@@ -94,14 +96,16 @@ async function routePulls(
         await readBody(request),
       );
       const acting = await writer(access, "pulls:write");
-      return json(
-        PullsOps.editPull(
-          access,
-          acting,
-          { number: number(), patch, mentions },
-          now,
-        ),
+      const edited = PullsOps.editPull(
+        access,
+        acting,
+        { number: number(), patch, mentions },
+        now,
       );
+      // Closing a pull turns its auto-merge off (a no-op when off).
+      if (patch.state === "closed")
+        MergeOps.disableAutoMerge(access, null, edited.number, "closed", now);
+      return json(edited);
     }
     case "POST /pulls/:number(\\d+)/requested_reviewers":
     case "DELETE /pulls/:number(\\d+)/requested_reviewers": {
