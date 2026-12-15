@@ -1,0 +1,14 @@
+{
+  "now": 1800000000000,
+  "description": "The same job, nested at repo, for a repository other than the one repo resolved (9)",
+  "self": "repo",
+  "headers": {
+    "Authorization": "Bearer v2.eyJhdWQiOlsicmVwbyJdLCJleHAiOjE4MDAwMDAwNjAwMDAsImlzcyI6ImdpdCIsImtpZCI6ImsxIiwicmlkIjoiZml4dHVyZS0xIiwic3ViIjp7ImtpbmQiOiJzZXJ2aWNlIiwib24iOiJ2Mi5leUpoZFdRaU9sc2laMmwwSWl3aVlYQnBJaXdpY21Wd2J5SmRMQ0psZUhBaU9qRTRNREF3TURNMk1EQXdNREFzSW1semN5STZJbkpsY0c4aUxDSnJhV1FpT2lKck1TSXNJbkpwWkNJNkltWnBlSFIxY21VdE1TSXNJbk4xWWlJNmV5SmhkSFJsYlhCMElqb3hMQ0pxYjJJaU9qUXNJbXRwYm1RaU9pSnFiMklpTENKd1pYSnRjeUk2ZXlKamIyNTBaVzUwY3lJNkluSmxZV1FpTENKcGMzTjFaWE1pT2lKM2NtbDBaU0o5TENKeVpYQnZTV1FpT2pjc0luSjFiaUk2TTMwc0luWWlPako5LnhGWjdjOHhXa2pqeEs4YXFwSGk5TWVsbWllcC1DN0J1UGFoUXB4eV9QLUl0dzJLUXFIYmRyNjhJR2daTVl5Zm81aFkyMjJLakR0SHpsV3F1M0NwbkFRIiwicHVycG9zZSI6ImZldGNoIn0sInYiOjJ9.GzvacnerCKepuORM3DAInxWwAtvurnCkxYKL2idVnRxfWNo7RJWitrioavuaoXWq9TCXXrKcPm64Zw67GfH9Dw"
+  },
+  "jobRepo": 9,
+  "expect": {
+    "outcome": "refused",
+    "status": 403,
+    "type": "job-repo"
+  }
+}

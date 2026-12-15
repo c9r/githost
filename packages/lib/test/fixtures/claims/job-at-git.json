@@ -1,0 +1,24 @@
+{
+  "now": 1800000000000,
+  "description": "A runner's GITHUB_TOKEN at git: repo's job claims, addressed to git, api and repo, opened by the front itself",
+  "self": "git",
+  "headers": {
+    "Authorization": "Bearer v2.eyJhdWQiOlsiZ2l0IiwiYXBpIiwicmVwbyJdLCJleHAiOjE4MDAwMDM2MDAwMDAsImlzcyI6InJlcG8iLCJraWQiOiJrMSIsInJpZCI6ImZpeHR1cmUtMSIsInN1YiI6eyJhdHRlbXB0IjoxLCJqb2IiOjQsImtpbmQiOiJqb2IiLCJwZXJtcyI6eyJjb250ZW50cyI6InJlYWQiLCJpc3N1ZXMiOiJ3cml0ZSJ9LCJyZXBvSWQiOjcsInJ1biI6M30sInYiOjJ9.xFZ7c8xWkjjxK8aqpHi9Melmiep-C7BuPahQpxy_P-Itw2KQqHbdr68IGgZMYyfo5hY222KjDtHzlWqu3CpnAQ"
+  },
+  "jobRepo": 7,
+  "expect": {
+    "outcome": "opened",
+    "iss": "repo",
+    "claims": {
+      "kind": "job",
+      "repoId": 7,
+      "run": 3,
+      "job": 4,
+      "attempt": 1,
+      "perms": {
+        "contents": "read",
+        "issues": "write"
+      }
+    }
+  }
+}

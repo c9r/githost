@@ -9,11 +9,9 @@ import {
   isNamed,
   statusOf,
 } from "../src/domain-fetch.ts";
-import {
-  fromHttpErrorResponse,
-  HttpError,
-  toHttpErrorResponse,
-} from "../src/http-error.ts";
+import { fetchDomainStream } from "../src/domain-fetch-stream.ts";
+import { fromHttpErrorResponse, HttpError } from "../src/http-error.ts";
+import { toHttpErrorResponse } from "../src/http-error-response.ts";
 import { isPathEnd, nextPathSegment } from "../src/routing.ts";
 
 void describe("nextPathSegment", () => {
@@ -63,6 +61,18 @@ void describe("HttpError's round trip", () => {
     assert.equal(plain.type, undefined);
   });
 
+  void it("a body that isn't an HttpError's is the status alone", async () => {
+    for (const body of ["<html>Bad gateway</html>", "", '{"error":"x"}']) {
+      const back = await fromHttpErrorResponse(
+        new Response(body, { status: 502, statusText: "Bad Gateway" }),
+      );
+      assert.deepEqual(
+        { status: back.status, type: back.type, message: back.message },
+        { status: 502, type: undefined, message: "Status 502" },
+      );
+    }
+  });
+
   void it("only HttpError is honored: anything else, even an Error carrying a status, is a bare 500", async () => {
     const res = toHttpErrorResponse(
       Object.assign(new Error("secret detail"), { status: 404 }),
@@ -88,6 +98,34 @@ void describe("fetchDomain", () => {
     const over = { fetch: () => Promise.reject(overrun) };
     await assert.rejects(
       fetchDomain(over, "https://account.local/x", { method: "GET" }),
+      (e) => e === overrun,
+    );
+  });
+
+  void it("fetchDomainStream maps a failed call the same way", async () => {
+    const down = {
+      fetch: () => Promise.reject(new Error("Network connection lost.")),
+    };
+    await assert.rejects(
+      fetchDomainStream(down, "https://repo.local/git/fetch", {
+        method: "POST",
+      }),
+      (e) =>
+        e instanceof HttpError &&
+        e.status === 503 &&
+        e.type === "unavailable" &&
+        e.message ===
+          "POST https://repo.local/git/fetch: Network connection lost.",
+    );
+    const overrun = Object.assign(new Error("over"), {
+      name: "SubrequestBudgetExceeded",
+    });
+    await assert.rejects(
+      fetchDomainStream(
+        { fetch: () => Promise.reject(overrun) },
+        "https://repo.local/git/fetch",
+        { method: "POST" },
+      ),
       (e) => e === overrun,
     );
   });

@@ -1,0 +1,13 @@
+{
+  "now": 1800000000000,
+  "description": "A job token addressed to repo alone, presented at git",
+  "self": "git",
+  "headers": {
+    "Authorization": "Bearer v2.eyJhdWQiOlsicmVwbyJdLCJleHAiOjE4MDAwMDM2MDAwMDAsImlzcyI6InJlcG8iLCJraWQiOiJrMSIsInJpZCI6ImZpeHR1cmUtMSIsInN1YiI6eyJhdHRlbXB0IjoxLCJqb2IiOjQsImtpbmQiOiJqb2IiLCJwZXJtcyI6eyJjb250ZW50cyI6InJlYWQiLCJpc3N1ZXMiOiJ3cml0ZSJ9LCJyZXBvSWQiOjcsInJ1biI6M30sInYiOjJ9.2TsFnkmYPGJNpdWqECWrxnHShWX1j64f_-HMjXLeJ2VGUwYBz-27cYyazLmkCzDRiJu_qWenRKqeY5O1bP1CCA"
+  },
+  "expect": {
+    "outcome": "refused",
+    "status": 401,
+    "type": "claims-audience"
+  }
+}
