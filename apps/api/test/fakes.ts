@@ -1099,6 +1099,20 @@ function fakeCode(s: Sent): Answer | undefined {
         },
       },
     };
+  if (action === "readme")
+    return {
+      status: 200,
+      body: {
+        ok: true,
+        value: {
+          html: "<h1>Kiosk</h1>",
+          truncated: false,
+          path: "README.md",
+          ref: "refs/heads/main",
+          commit: "c".repeat(40),
+        },
+      },
+    };
   if (action === "archive")
     return {
       status: 200,
