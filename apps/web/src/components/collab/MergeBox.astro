@@ -19,6 +19,8 @@ import Icon from "../Icon.astro";
 import Oid from "../Oid.astro";
 import Time from "../Time.astro";
 import Who from "../Who.astro";
+import type { Answered } from "../../lib/standing/answered";
+import type { Answer } from "../../lib/standing/answers";
 import type { Assumed } from "../../lib/standing/assumed";
 import AssumedBlock from "../standing/Assumed.astro";
 interface Props {
@@ -44,10 +46,12 @@ interface Props {
   canDraft?: boolean;
   /** What its author was assuming (lib/standing/assumed.ts), said right above the merge, in full. */
   assumed?: readonly Assumed[];
+  /** What someone said to one of them. */
+  answerTo?: ((mark: Answered) => Answer) | undefined;
   /** Where the viewer can tell the author otherwise: the page's comment box. */
   correctAt?: string | undefined;
 }
-const { repo, pull, reviews, can, canComment = false, checks = [], statuses = [], counts = false, overlaps = [], overlapsMore = false, required = [], canDraft = false, assumed = [], correctAt } = Astro.props;
+const { repo, pull, reviews, can, canComment = false, checks = [], statuses = [], counts = false, overlaps = [], overlapsMore = false, required = [], canDraft = false, assumed = [], answerTo, correctAt } = Astro.props;
 // On a merge queue base, "behind" doesn't apply: the queue builds each pull request on the base as it is.
 const blockers = (pull.merge_blockers ?? []).filter((b) => b.scope === "pull" && !(pull.merge_queue_required && b.rule === "strict"));
 const reviewBlock = blockers.filter((b) => b.rule === "required_pull_request_reviews");
@@ -164,7 +168,7 @@ const reviewHead = q === null && !can.ok && !pull.draft && !conflict && !failing
   <section class="merge-box merged" aria-labelledby="merge-h">
     <h2 id="merge-h" class="mb-title"><Icon name="git-merge" /> Merged</h2>
     <p class="mb-merged"><Who name={pull.merged_by?.login ?? "someone"} kind={kindOf(pull.merged_by)} showKind /> merged this into <span class="ref"><span class="ref-t">{pull.base.ref}</span></span>{pull.merge_commit_sha && <> as <span class="ink-links merge-oid"><Oid oid={pull.merge_commit_sha} href={commitPath(repo, pull.merge_commit_sha)} /></span></>}.</p>
-    {assumed.length > 0 && <AssumedBlock author={pull.user} assumed={assumed} merged />}
+    {assumed.length > 0 && <AssumedBlock author={pull.user} assumed={assumed} answerTo={answerTo} merged />}
   </section>
 ) : pull.state === "closed" ? (
   <section class="merge-box closed" aria-labelledby="merge-h">
@@ -273,7 +277,7 @@ const reviewHead = q === null && !can.ok && !pull.draft && !conflict && !failing
       )}
       {Astro.slots.has("checks") && <li class="mb-checkrow"><slot name="checks" /></li>}
     </ul>
-    {assumed.length > 0 && <AssumedBlock author={pull.user} assumed={assumed} correctAt={correctAt} />}
+    {assumed.length > 0 && <AssumedBlock author={pull.user} assumed={assumed} answerTo={answerTo} correctAt={correctAt} />}
     {qa ? (
       entry || waiting ? (
         <div class="mb-form mb-queue ink-links">

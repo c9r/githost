@@ -6,11 +6,12 @@
  *
  * Reading it changes nothing: no marker moves, so a glance on a phone hides nothing later.
  *
- * Subrequests, at most 11: the repository (2), then lib/standing/read.ts (9).
+ * Subrequests, at most 12: the repository (2), then lib/standing/read.ts (10).
  */
 import Blankslate from "../../../components/Blankslate.astro";
 import Time from "../../../components/Time.astro";
 import Who from "../../../components/Who.astro";
+import Answer from "../../../components/standing/Answer.astro";
 import Belief from "../../../components/standing/Belief.astro";
 import Said from "../../../components/standing/Said.astro";
 import Layout from "../../../layouts/Layout.astro";
@@ -27,7 +28,7 @@ const found = await repoPage(Astro, name);
 if (found instanceof Response) return found;
 const data = await load(Astro, () => readStanding(Astro.locals.services, found, name.split("/")[0] ?? ""));
 if (data instanceof Response) return data;
-const { first, tied, rows, also, quiet, revoked, assuming, assumingYours, words, putBy, putByViewer, unranked, decisions, pulls, who, named, mayRead } = data;
+const { first, tied, rows, also, quiet, revoked, assuming, assumingYours, words, putBy, putByViewer, unranked, decisions, pulls, who, named, mayRead, answerTo } = data;
 
 /** Cards always listed; past them, only the ones an agent is on. */
 const LISTED = 5;
@@ -108,6 +109,7 @@ const linkOf = (i: NamedIssue | null, title: string | undefined) => {
           {assuming.slice(0, OPEN).map((a) => (
             <li class="st-card" id={`said-${a.agentId}-${a.said.id}-${a.index}`}>
               <Said agent={who(a.agentId)} text={a.text} at={a.said.at} assumed>
+                {a.answered !== null && <Answer answer={answerTo(a.agentId, a.answered)} />}
                 {a.card !== null && <p class="meta-line ink-links">For <a href={issueFilePath(name, a.card.path)}>{a.card.title}</a></p>}
               </Said>
             </li>
@@ -118,7 +120,7 @@ const linkOf = (i: NamedIssue | null, title: string | undefined) => {
             <summary>{assuming.length - OPEN} more, from {names(assuming.slice(OPEN).map((a) => a.agentId))}</summary>
             <ul class="sheet">
               {assuming.slice(OPEN).map((a) => (
-                <li class="st-card" id={`said-${a.agentId}-${a.said.id}-${a.index}`}><Said agent={who(a.agentId)} text={a.text} at={a.said.at} assumed /></li>
+                <li class="st-card" id={`said-${a.agentId}-${a.said.id}-${a.index}`}><Said agent={who(a.agentId)} text={a.text} at={a.said.at} assumed>{a.answered !== null && <Answer answer={answerTo(a.agentId, a.answered)} />}</Said></li>
               ))}
             </ul>
           </details>
@@ -140,7 +142,8 @@ const linkOf = (i: NamedIssue | null, title: string | undefined) => {
             <li class="st-card">
               <a class="item-title" href={pullPath(name, p.number)}>{p.title}</a>
               <p class="meta-line"><Who name={p.author.login} kind={p.author.type} size={16} forWhom={p.author.agent_owner?.login} /> · <Time at={p.updatedAt} /> · ready to review</p>
-              {p.assuming.length > 0 && <p class="st-rests">{agentShown(p.author.login, p.author.agent_owner?.login)} is assuming: {p.assuming.map((t, i) => <>{i > 0 && " "}<Belief text={t} /></>)}</p>}
+              {p.assuming.length > 0 && <p class="st-rests">{agentShown(p.author.login, p.author.agent_owner?.login)} is assuming: {p.assuming.map((a, i) => <>{i > 0 && " "}<Belief text={a.text} /></>)}</p>}
+              {p.assuming.map((a) => a.answered !== null && <Answer answer={answerTo(p.authorId, a.answered)} />)}
             </li>
           ))}
         </ul>

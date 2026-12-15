@@ -5,6 +5,7 @@
 //
 // Pure, so the counting is tested without a server (test/standing.test.ts). ./read.ts does the reads.
 
+import { answerTo, type Answered } from "./answered.ts";
 import {
   firstDifference,
   firstsOf,
@@ -25,6 +26,8 @@ export interface Status {
   readonly text: string;
   readonly issue: NamedIssue | null;
   readonly assuming: readonly string[];
+  /** Which of those someone answered; an agent's next words on the issue leave them behind. */
+  readonly answered: readonly Answered[];
 }
 
 /** An agent as the statuses' reader answers: its newest status, and when it last acted in this repository. */
@@ -96,6 +99,8 @@ export interface Assumption<C extends BoardCard> {
   readonly index: number;
   readonly text: string;
   readonly card: C | null;
+  /** What someone said to it; null while nobody has. */
+  readonly answered: Answered | null;
 }
 
 /** How many agents the first line counts, and where each one says it is. They add up to `total`. */
@@ -262,10 +267,13 @@ export function standingOf<C extends BoardCard>(
             index,
             text,
             card: cardOf(from),
+            answered: answerTo(from.answered, index) ?? null,
           }));
     })
     .sort((a, b) =>
       firstDifference(
+        // What the viewer's words can still change comes first.
+        Number(a.answered !== null) - Number(b.answered !== null),
         places(a.card) - places(b.card),
         b.said.at - a.said.at,
         a.index - b.index,

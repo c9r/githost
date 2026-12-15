@@ -5,7 +5,8 @@
 //
 // Bounds, in subrequests, beside people-index.ts's: the newest words, the decisions asked and the
 // pull requests open (3), the people and the repositories they name (2), and what the agents past the
-// index's first page may touch (1, only when there are any). At most 6.
+// index's first page may touch (1, only when there are any), and the words of the newest answers (3, only when
+// there are any). At most 9.
 import * as Tenant from "@githost/repo/tenant";
 import type { Principal } from "../api";
 import { issuePath, pullPath, repoPath } from "../format";
@@ -16,6 +17,8 @@ import { peopleAndNames } from "../repo/collab";
 import { readReviews, reviewIds } from "../reviews/read";
 import type { Services } from "../services/request";
 import { onTenant } from "../standing/agents";
+import { answerTo, type Answered } from "../standing/answered";
+import { readAnswers, type Answer, type Marked } from "../standing/answers";
 import { isReady } from "../standing/read";
 import { assumedIn } from "../standing/standing";
 import type { AgentsOwner } from "./agents";
@@ -24,14 +27,18 @@ import { agentStats, INDEX_PAGE, type PeopleIndex } from "./people-index";
 
 /** The open pull requests read to find those ready for the viewer. */
 const PULLS_READ = 30;
+/** The repositories asked for an answer's words: those with the newest. Past them a row says who answered. */
+const ANSWERED_IN = 3;
 
 /** The newest thing an agent said, and the issue it named where the viewer may read it. */
 export interface Words {
   readonly text: string;
   readonly at: number;
   readonly issue: { readonly href: string; readonly text: string } | null;
-  /** What it's assuming, in the order it said. */
+  /** What it's assuming: what nobody has answered first, each in the order it said. */
   readonly assuming: readonly string[];
+  /** What someone said to the one the row shows; null while nobody has. */
+  readonly answer: Answer | null;
   /** When it said so, where that was before its newest words, which leave it out; else null. */
   readonly assumedAt: number | null;
   /** Where the work it's on stands, which shows every assumption; null where the issue isn't linked. */
@@ -117,6 +124,9 @@ export async function agentsAtWork(
         ...spoken.map((a) => a.agentId),
         ...reviewIds(pulls),
         ...cards.flatMap(({ card }) => card.askedBy?.accountId ?? []),
+        ...spoken.flatMap((a) =>
+          (assumedIn(a)?.answered ?? []).flatMap((x) => x.byId ?? []),
+        ),
       ],
       [],
       "",
@@ -126,6 +136,9 @@ export async function agentsAtWork(
         ...cards.map(({ entry }) => entry.repoId),
         ...pulls.map((e) => e.repoId),
         ...spoken.flatMap((a) => a.status?.issue?.repoId ?? []),
+        ...spoken.flatMap((a) =>
+          (assumedIn(a)?.answered ?? []).map((x) => x.repoId),
+        ),
       ]),
     ]),
     // Past the index's page by name: what those may touch. None for an owner of one page or less.
@@ -175,16 +188,38 @@ export async function agentsAtWork(
     }),
   ]);
 
+  const shown = new Map(
+    spoken.map((a) => [a.agentId, guessesOf(assumedIn(a))] as const),
+  );
+  // Only the guess each row shows, and the words of the few answered last.
+  const marked = (agentId: number, mark: Answered): Marked => ({
+    agent: who(agentId).login,
+    mark,
+  });
+  const answerBy = await readAnswers(
+    s,
+    [...shown].flatMap(([id, [top]]) =>
+      top?.answered == null ? [] : [marked(id, top.answered)],
+    ),
+    { repo: (id) => repos.get(id), who, viewerId: s.viewerId },
+    ANSWERED_IN,
+  );
+
   const saidBy = new Map<string, Words>();
   for (const a of spoken) {
     const { agentId, status } = a;
     const from = assumedIn(a);
+    const guesses = shown.get(agentId) ?? [];
     if (status !== null && status.removed === null)
       saidBy.set(who(agentId).login, {
         text: status.text,
         at: status.at,
         issue: issueLink(status.issue, repos),
-        assuming: from?.assuming ?? [],
+        assuming: guesses.map((g) => g.text),
+        answer:
+          guesses[0]?.answered == null
+            ? null
+            : answerBy(marked(agentId, guesses[0].answered)),
         assumedAt: from === null || from === status ? null : from.at,
         standing: standingOf(status.issue, repos),
       });
@@ -240,6 +275,23 @@ export async function agentsAtWork(
       (reviews.omitted ?? 0) > 0 ||
       asked.total > asked.decisions.length,
   };
+}
+
+interface Guess {
+  readonly text: string;
+  readonly answered: Answered | null;
+}
+
+/** A status's guesses, those nobody has answered first: the row shows one, and leads to the rest. */
+function guessesOf(
+  from: Pick<Tenant.Status.Val, "assuming" | "answered"> | null,
+): readonly Guess[] {
+  return (from?.assuming ?? [])
+    .map((text, i) => ({
+      text,
+      answered: answerTo(from?.answered ?? [], i) ?? null,
+    }))
+    .sort((a, b) => Number(a.answered !== null) - Number(b.answered !== null));
 }
 
 function standingOf(

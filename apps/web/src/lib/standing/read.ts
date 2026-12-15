@@ -5,7 +5,7 @@
 // Bounds, in subrequests, after the repository's own two (lib/repo/page.ts): the board, the record
 // summary, the open pull requests and the agents' statuses together (5, or 6 when the repository isn't the viewer's own); the first card's
 // history (1), for who put it first; which other repositories a status names the viewer may read
-// (1, only when one does); and everyone named (1). At most 9, whatever the repository holds.
+// (1, only when one does); and everyone named (1). And what someone said to them here (1, only when someone has). At most 10, whatever the repository holds.
 
 import { HttpError } from "@githost/lib/http-error";
 import type * as Record_ from "@githost/repo/record";
@@ -21,7 +21,9 @@ import type { FoundRepo } from "../repo/page";
 import { readReviews, reviewIds, type Listed } from "../reviews/read";
 import type { Services } from "../services/request";
 import { agentsNow } from "./agents";
-import { assumedFor } from "./assumed";
+import type { Answered } from "./answered";
+import { readAnswers, type Answer, type Marked } from "./answers";
+import { assumedFor, type Assumed } from "./assumed";
 import {
   assumedIn,
   countWords,
@@ -38,10 +40,11 @@ export interface ReadyPull {
   readonly number: number;
   readonly title: string;
   readonly author: User;
+  readonly authorId: number;
   readonly updatedAt: number;
   /** What its author was assuming, as ./assumed.ts ties it to this pull request. Read from its newest
    *  status alone, so it can leave one out (the pull request's own page reads them all). */
-  readonly assuming: readonly string[];
+  readonly assuming: readonly Assumed[];
 }
 
 export interface StandingPage extends Standing<Record_.Card> {
@@ -55,6 +58,8 @@ export interface StandingPage extends Standing<Record_.Card> {
   readonly unranked: number;
   /** Whether every agent whose beliefs are listed is the viewer's own. */
   readonly assumingYours: boolean;
+  /** What someone said to one of an agent's guesses. */
+  readonly answerTo: (agentId: number, mark: Answered) => Answer;
   /** The board, just after a push, is still being read. */
   readonly pending: boolean;
   readonly decisions: readonly Decision[];
@@ -131,10 +136,12 @@ export async function readStanding(
   const top = firsts.length === 1 ? firsts[0] : undefined;
   const beyond = [
     ...new Set(
-      said.agents.flatMap((a) => {
-        const id = a.status?.issue?.repoId;
-        return id === undefined || id === repoId ? [] : [id];
-      }),
+      said.agents.flatMap((a) =>
+        [
+          a.status?.issue?.repoId,
+          ...(assumedIn(a)?.answered ?? []).map((x) => x.repoId),
+        ].flatMap((id) => (id == null || id === repoId ? [] : [id])),
+      ),
     ),
   ];
   const [history, readable] = await Promise.all([
@@ -148,7 +155,10 @@ export async function readStanding(
       : s.withSeal(async (on) => {
           s.budget.spend("repo reads readable");
           const { reads } = await s.rest(on);
-          return ReadsClient.readable(reads, { names: [], ids: beyond });
+          return ReadsClient.readable(reads, {
+            names: [],
+            ids: beyond.slice(0, ReadsClient.MAX_READABLE),
+          });
         }),
   ]);
   const put =
@@ -160,6 +170,9 @@ export async function readStanding(
     [
       ...said.agents.map((a) => a.agentId),
       ...(put?.accountId == null ? [] : [put.accountId]),
+      ...said.agents.flatMap((a) =>
+        (assumedIn(a)?.answered ?? []).flatMap((x) => x.byId ?? []),
+      ),
       ...reviewIds(pulls),
       // Who has worked here: a file names an agent bare ("scout"), and whose it is comes from them.
       ...(summary === null ? [] : recordPeople(summary)),
@@ -177,7 +190,29 @@ export async function readStanding(
     isRevoked: revoked,
     now: Date.now(),
   });
-  const reads = new Set(readable?.found.map((f) => f.repo.repoId) ?? []);
+  const reads = new Map(
+    (readable?.found ?? []).map((f) => [
+      f.repo.repoId,
+      `${f.repo.ownerLogin}/${f.repo.name}`,
+    ]),
+  );
+  // Every guess the page shows with a mark: this repository's answers come with their words.
+  const marked = (agentId: number, mark: Answered): Marked => ({
+    agent: who(agentId).login,
+    mark,
+  });
+  const answerBy = await readAnswers(
+    s,
+    said.agents.flatMap((a) =>
+      (assumedIn(a)?.answered ?? []).map((m) => marked(a.agentId, m)),
+    ),
+    {
+      repo: (id) => (id === repoId ? full : reads.get(id)),
+      who,
+      viewerId: s.viewerId,
+    },
+    1,
+  );
   return {
     ...standing,
     putBy:
@@ -201,6 +236,7 @@ export async function readStanding(
         (x) => x.agentId === a.agentId && x.ownerId === s.viewerId,
       ),
     ),
+    answerTo: (agentId, mark) => answerBy(marked(agentId, mark)),
     unranked: open.length - standing.rows.length,
     pending: board?.pending ?? false,
     decisions: asked.map((d) => decisionOf(d, d.decision, who)),
@@ -208,6 +244,7 @@ export async function readStanding(
       number: e.number,
       title: e.title,
       author: who(e.authorId),
+      authorId: e.authorId,
       updatedAt: e.updatedAt,
       assuming: assumedFor(
         said.agents.flatMap((a) =>
@@ -222,7 +259,7 @@ export async function readStanding(
           text: e.title,
           openedAt: e.createdAt,
         },
-      ).map((a) => a.text),
+      ),
     })),
     who,
     named,

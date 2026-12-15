@@ -164,7 +164,7 @@ export async function readHome(s: Services): Promise<Home> {
   };
 }
 
-/** Of `ids` (at most MAX_READABLE), the repositories the viewer reads now, each by its `owner/name`: one readable read, none for none. */
+/** Of `ids` (the first MAX_READABLE), the repositories the viewer reads now, each by its `owner/name`: one readable read, none for none. */
 export async function readableRepos(
   s: Services,
   ids: readonly number[],
@@ -173,7 +173,10 @@ export async function readableRepos(
   const found = await s.withSeal(async (on) => {
     s.budget.spend("repo reads readable");
     const { reads } = await s.rest(on);
-    return ReadsClient.readable(reads, { names: [], ids });
+    return ReadsClient.readable(reads, {
+      names: [],
+      ids: ids.slice(0, ReadsClient.MAX_READABLE),
+    });
   });
   return new Map(
     found.found.map((f) => [

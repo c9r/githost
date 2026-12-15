@@ -14,6 +14,7 @@ import IdentityMark from "./IdentityMark.astro";
 import Label from "./Label.astro";
 import StateLabel from "./StateLabel.astro";
 import Time from "./Time.astro";
+import AnswerLine from "./standing/Answer.astro";
 import Belief from "./standing/Belief.astro";
 interface Props {
   row: WorkRow;
@@ -49,6 +50,7 @@ const capital = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
     {said !== null && belief !== undefined && (
       <p class="agent-belief">Assuming{said.assumedAt !== null && <>, <Time at={said.assumedAt} /></>}: <Belief text={belief} />{more.length > 0 && <> <span>{said.standing === null ? `and ${more.length} more` : <a href={said.standing}>and {more.length} more</a>}</span></>}</p>
     )}
+    {said !== null && said.answer !== null && <AnswerLine answer={said.answer} />}
     {first !== undefined && (
       <div class="agent-open">
         <span>{OPEN_WORDS[first.kind]}</span>
