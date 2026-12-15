@@ -3,9 +3,12 @@
 // and git, once per request. A credential earns a bucket of its own only once it verifies. A
 // request whose credential hasn't verified (no cached seal: a new token, a fresh random one each
 // time, or none) is charged to its address on the AnonLimiter, before auth is asked, so random
-// credentials never escape shedding and never cost auth a verify once the address is over. Only a
-// credential with a cached seal is charged to its own key on the CredentialLimiter. Both ceilings
-// are far above any rate GitHub's limits allow; the exact limits are counted behind them.
+// credentials never escape shedding and never cost auth a verify once the address is over. A
+// credential is charged to the address's verify key, apart from anonymous requests: git probes
+// anonymously before every credentialed command, and those probes mustn't spend the bucket that
+// lets the address's credentials be checked. Only a credential with a cached seal is charged to its
+// own key on the CredentialLimiter. Both ceilings are far above any rate GitHub's limits allow; the
+// exact limits are counted behind them.
 import { addressKey } from "./client-ip.ts";
 
 /** A rate-limit binding, as the shed calls it. */
@@ -35,6 +38,18 @@ export async function chargeAddress(
   ip: string | null,
 ): Promise<boolean> {
   return await charge(limiter, addressKey(ip));
+}
+
+/**
+ * Charge the address for checking a credential that hasn't verified: its own key, which anonymous
+ * requests don't drain, so many agents behind one address (a CI box, a NAT) can still verify while
+ * their git probes are shed.
+ */
+export async function chargeVerify(
+  limiter: Limiter,
+  ip: string | null,
+): Promise<boolean> {
+  return await charge(limiter, "verify:" + addressKey(ip));
 }
 
 /** Charge a verified credential's own bucket, keyed by its seal-cache key (its sha256). */
