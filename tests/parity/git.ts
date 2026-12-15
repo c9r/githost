@@ -2004,7 +2004,7 @@ const RELEASES: readonly Row[] = [
     kind: "validation",
     main: "apps/gateway/src/releases/routes.ts:121",
     check: "JSON body must be an object, else 400.",
-    system: "apps/api/src/rest/rest-ops.ts:253",
+    system: "apps/api/src/rest/rest-ops.ts:259",
     anchor: "return pageResponse(deps.origin, call.url, page);",
     status: "same",
     how: "[G-release-29] ",
@@ -2159,7 +2159,7 @@ const CI: readonly Row[] = [
     kind: "size",
     main: "apps/gateway/src/ci/api.ts:201",
     check: "CI REST body capped at 1 MiB.",
-    system: "apps/api/src/rest/rest-ops.ts:319",
+    system: "apps/api/src/rest/rest-ops.ts:325",
     anchor: "if (text === undefined) throw bodyTooLarge();",
     status: "same",
     how: "",
@@ -3335,9 +3335,11 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/auth/credentials.ts:138",
     check:
       'Malformed Authorization header (another scheme, bad base64, blank bearer) -> "invalid" -> 401 Bad credentials.',
-    system: null,
-    status: "missing",
-    how: "[G-rest-2] Weaker: a malformed Authorization header (another scheme, bad base64, blank bearer) makes the request anonymous (bearerOf returns undefined), so `Authorization: Basic !!!` on a public repository answers 200 where main refused it with 401.",
+    system: "apps/api/src/rest/rest-ops.ts:119",
+    anchor:
+      "if (malformedAuthorization(authorization)) throw badCredentials();",
+    status: "different",
+    how: "[G-rest-2] As strong: a header that's there but presents no token api reads (another scheme, a blank bearer, Basic that isn't base64 `login:token` or has no password) is 401 Bad credentials, never a stranger. Different: api reads Bearer, GitHub's `token` scheme and HTTP Basic's password as the token, as GitHub does (`curl -u login:token` keeps working), but doesn't hold Basic's login to the token's as main did (main also took `x-access-token`); the token alone says who is asking, so a mismatched login grants nothing it wouldn't.",
     owner: "plat-fetch",
   },
   {
@@ -3357,7 +3359,7 @@ const REST: readonly Row[] = [
     kind: "authorization",
     main: "apps/gateway/src/api/v3.ts:707",
     check: 'Bad or unverifiable credential -> 401 "Bad credentials".',
-    system: "apps/api/src/rest/rest-ops.ts:97",
+    system: "apps/api/src/rest/rest-ops.ts:109",
     anchor:
       "* The caller, once: a stranger charged to its address, or a credential authenticated (the seal",
     status: "same",
@@ -3897,7 +3899,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/index.ts:615",
     check:
       "Request body over 100 MB (Content-Length) -> 413 before routing, in every mode.",
-    system: "apps/api/src/rest/rest-ops.ts:319",
+    system: "apps/api/src/rest/rest-ops.ts:325",
     anchor: "if (text === undefined) throw bodyTooLarge();",
     status: "different",
     how: "[G-rest-50] Stricter: every REST JSON body api reads (bodyOf) is read as it streams and refused 413 past 1 MiB (rest-http.ts MAX_BODY_BYTES), a declared Content-Length unread; main's general cap was 100 MB. Asset uploads and job logs stream apart under their own bounds, and the edge's zone Maximum Upload Size still caps everything in production.",
@@ -3909,7 +3911,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/api/v3.ts:172",
     check:
       "JSON body must be an object, else 400; on /api/v3 an empty body means {}.",
-    system: "apps/api/src/rest/rest-ops.ts:254",
+    system: "apps/api/src/rest/rest-ops.ts:259",
     anchor: "return pageResponse(deps.origin, call.url, page);",
     status: "different",
     how: '[G-rest-51] Stricter: an empty body gets 400 "Problems parsing JSON" where main /api/v3 took {} (e.g. PUT collaborators/u with no body); the object check is the same.',
@@ -4306,9 +4308,10 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/api/v3-repos.ts:664",
     check:
       "PUT collaborator: ref_patterns non-empty list, each <= 256 UTF-8 BYTES, no whitespace/backslash/NUL.",
-    system: null,
-    status: "missing",
-    how: '[G-rest-86] Weaker: patterns are bounded at 256 UTF-16 units, not UTF-8 bytes, so {"ref_patterns":["é"×256]} (512 bytes) is accepted where main refused it; main\'s byte bound keeps a grant\'s patterns within the claims seal (MAX_SEAL_BYTES).',
+    system: "apps/repo/src/repo/patterns.ts:20",
+    anchor: "utf8Length(p) <= MAX_PATTERN &&",
+    status: "same",
+    how: "",
     owner: "plat-fetch",
   },
   {
@@ -4317,9 +4320,10 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/auth/paths.ts:36",
     check:
       "PUT collaborator: paths 1..64 entries, each <= 400 UTF-8 bytes, no leading /, wildcards, control chars incl. DEL, lone surrogates, empty/./.. segments.",
-    system: null,
-    status: "missing",
-    how: '[G-rest-87] Weaker: paths are bounded at 400 UTF-16 units, not bytes, and DEL (0x7f) and lone surrogates aren\'t refused, so {"paths":["a\\u007f/"]}, {"paths":["\\uD800"]} or 400 CJK characters (1,200 bytes) are accepted where main answered 422; same seal-size concern.',
+    system: "apps/repo/src/repo/paths.ts:37",
+    anchor: "if (e.length === 0 || utf8Length(e) > MAX_PATH)",
+    status: "same",
+    how: "",
     owner: "plat-fetch",
   },
   {
@@ -4388,9 +4392,10 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/repo/access.ts:500",
     check:
       "Invitations: at most 50 new invitations per repository per 24h, and an invitee (and an agent's owner) holds at most 100 pending.",
-    system: null,
-    status: "missing",
-    how: "[G-rest-93] Weaker: only MAX_INVITATIONS 1,000 outstanding per inviting Tenant; no 50-per-repository daily rate and no 100-pending cap per invitee, so one account can keep 1,000 invitations open to victims and N accounts can push N×1,000 into one victim's list; main refused past either (422).",
+    system: "apps/repo/src/tenant/views/views-sql.ts:259",
+    anchor: "if (held >= MAX_HELD_INVITATIONS) return;",
+    status: "different",
+    how: "[G-rest-93] As strong for the invitee: a repository (or the org) makes at most 50 invitations a day (reach-ops.ts INVITATIONS_PER_DAY, 422 invitation-limit), and the invitee's home keeps at most 100 waiting for one account (views-sql.ts MAX_HELD_INVITATIONS), so no number of inviters piles more onto one person's list. Different: the 100 is held where the invitee's list lives, so an inviter past it gets 201 and the invitation simply isn't listed until some are answered or lapse, where main refused the inviter 422; asking the invitee's home at each invitation would cost a call per invitation for an answer only an abuser sees.",
     owner: "plat-fetch",
   },
   {

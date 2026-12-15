@@ -11,6 +11,42 @@ import { REPO_VIEW, fakeWorld } from "./fakes.ts";
 import { ORIGIN, call } from "./http.ts";
 
 describe("GET /api/v3/repos/:owner/:repo", () => {
+  it("refuses an Authorization header it can't read 401, never as a stranger; reads GitHub's `token` scheme and Basic's password", async () => {
+    const w = fakeWorld();
+    for (const header of [
+      "Basic !!!",
+      "Basic " + btoa("mona"),
+      "Basic " + btoa("mona:"),
+      "Bearer",
+      "Bearer ",
+      "Digest x",
+      "",
+    ]) {
+      const r = await call(w, "GET", "/api/v3/repos/acceptance/pin", {
+        headers: { authorization: header },
+      });
+      expect([header, r.status]).toEqual([header, 401]);
+      expect(r.body).toMatchObject({ message: "Bad credentials" });
+    }
+    expect(w.sent.filter((s) => s.to === "repo")).toEqual([]);
+    const token = await call(w, "GET", "/api/v3/repos/acceptance/pin", {
+      headers: { authorization: "token " + w.accounts.person.token },
+    });
+    expect(token.status).toBe(200);
+    // HTTP Basic with the token as its password, as `curl -u login:token` sends it.
+    const basic = await call(w, "GET", "/api/v3/repos/acceptance/pin", {
+      headers: {
+        authorization: "Basic " + btoa("anyone:" + w.accounts.person.token),
+      },
+    });
+    expect(basic.status).toBe(200);
+    expect(
+      w.sent
+        .filter((s) => s.to === "repo")
+        .map((s) => s.authorization !== null),
+    ).toEqual([true, true]);
+  });
+
   it("answers a stranger, charged to its address, with the repository and its ETag", async () => {
     const w = fakeWorld();
     const r = await call(w, "GET", "/api/v3/repos/acceptance/pin");
