@@ -44,6 +44,7 @@ import * as FeedSql from "./feed/feed-sql.ts";
 import * as IngestOps from "./ingest/ingest-ops.ts";
 import * as FeedOps from "./feed/feed-ops.ts";
 import * as IngestSql from "./ingest/ingest-sql.ts";
+import * as ReachAskersOps from "./reach/reach-askers-ops.ts";
 import * as ReachOps from "./reach/reach-ops.ts";
 import * as ReachSql from "./reach/reach-sql.ts";
 import {
@@ -533,8 +534,18 @@ class TenantDomain extends DurableObject<Env> {
         return json(IngestOps.deliver(context, await readObject(request)));
       case "directory":
         return this.directory(access, key, url, params, request);
-      case "reach":
-        return this.reach(access, key, url, params, request);
+      case "reach": {
+        const { epoch } = context.entity;
+        const answer = await this.reach(access, key, url, params, request);
+        // A change here holds on the next read of the repositories told, before this answers; the
+        // queue tells any more of them (reach-askers-ops.ts).
+        if (request.method !== "GET" && context.entity.epoch !== epoch)
+          await ReachAskersOps.tell(
+            context,
+            params["repoId"] === undefined ? null : param(params, "repoId"),
+          );
+        return answer;
+      }
       case "usage":
         return this.usage(access, key, request);
       case "feed":
