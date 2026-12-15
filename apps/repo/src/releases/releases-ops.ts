@@ -239,7 +239,7 @@ function settleTag(
   );
 }
 
-/** `GET /releases`: newest first by id; drafts only to a caller who may write. */
+/** `GET /releases`: newest first by id; drafts and uploading assets only to a caller who may write. */
 async function listReleases(
   access: Repo.ContextAccess,
   q: { readonly before: number | undefined; readonly limit: number },
@@ -277,13 +277,16 @@ async function releasesOfTags(
   };
 }
 
-/** `GET /releases/:id`, `/releases/tags/:tag`, `/releases/latest`: a draft only to a writer. */
+/**
+ * `GET /releases/:id`, `/releases/tags/:tag`, `/releases/latest`: a draft, and an asset still
+ * uploading, only to a writer.
+ */
 async function getRelease(
   access: Repo.ContextAccess,
   which: Releases.Which,
 ): Promise<Releases.Val> {
   const write = await readerMayWrite(access);
-  const release = ReleasesSql.select(access.context.sql, which);
+  const release = ReleasesSql.select(access.context.sql, which, write);
   if (release === undefined || (release.draft && !write))
     return notFound("Release");
   return release;
@@ -444,7 +447,7 @@ async function deleteRelease(
   });
 }
 
-/** `GET /releases/:id/assets`: its uploaded assets, at most LISTED_ASSETS. */
+/** `GET /releases/:id/assets`: its assets, at most LISTED_ASSETS (uploading ones only to a writer). */
 async function listAssets(
   access: Repo.ContextAccess,
   releaseId: number,

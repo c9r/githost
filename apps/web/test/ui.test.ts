@@ -1564,6 +1564,19 @@ void describe("server rendering", () => {
     assert.match(asset.headers.get("content-disposition") ?? "", /attachment/);
     assert.equal(await asset.text(), "atlas bytes");
     assert.equal((await get("/releases/download/v0.1/other.zip")).status, 404);
+
+    // An asset still uploading (repo answers it only to a writer): listed as uploading, with no
+    // download link, and not downloadable.
+    const draftPage = await get("/releases/tag/v0.2");
+    assert.equal(draftPage.status, 200);
+    const d = await draftPage.text();
+    assert.match(d, />atlas-0\.2\.tar\.gz<\/span>/);
+    assert.match(d, /Uploading · 2(\.0)? KB|Uploading · 2,048/);
+    assert.doesNotMatch(d, /download\/v0\.2\/atlas-0\.2\.tar\.gz/);
+    assert.equal(
+      (await get("/releases/download/v0.2/atlas-0.2.tar.gz")).status,
+      404,
+    );
   });
 
   void test("the Overview of an empty repository is the way to a first push", async () => {
