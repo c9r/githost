@@ -89,13 +89,15 @@ export async function tokensOf(
     s.budget.spend("auth tokens");
     return CredentialClient.listTokens(await accountAccess(s, on), owner);
   });
-  const ids = [
+  const all = [
     ...new Set(
       list.tokens.flatMap((t) =>
         t.repositories === "all" ? [] : t.repositories,
       ),
     ),
-  ].slice(0, TOKEN_REPOS_NAMED);
+  ];
+  const ids = all.slice(0, TOKEN_REPOS_NAMED);
+  const asked = new Set(ids);
   // The directory names a hundred repositories a query; up to TOKEN_REPOS_NAMED go in one batch.
   const chunks: number[][] = [];
   for (let i = 0; i < ids.length; i += MAX_LOOKUP)
@@ -106,16 +108,21 @@ export async function tokensOf(
     const rows = await batch(await s.directory(), chunks.map(reposByIdsQuery));
     for (const r of rows.flat()) repos.set(r.id, `${r.owner}/${r.name}`);
   }
-  // A repository the directory doesn't name is deleted (only its owner's deleted list shows those),
-  // or past what one read names.
-  const named = (id: number): string | null => repos.get(id) ?? null;
+  // A repository the directory was asked for and doesn't name is deleted (only its owner's deleted
+  // list shows those): null. One past what one read names is only counted: undefined.
+  const named = (id: number): string | null | undefined =>
+    asked.has(id) ? (repos.get(id) ?? null) : undefined;
   return {
     tokens: list.tokens.map((t) => row(t, named)),
     cut: list.more,
   };
 }
 
-function row(t: Credential.View, named: (id: number) => string | null): Token {
+function row(
+  t: Credential.View,
+  named: (id: number) => string | null | undefined,
+): Token {
+  const ids = t.repositories === "all" ? [] : t.repositories;
   return {
     id: t.tokenId,
     name: t.name,
@@ -124,14 +131,12 @@ function row(t: Credential.View, named: (id: number) => string | null): Token {
     repositories:
       t.repositories === "all"
         ? "all"
-        : t.repositories.flatMap((id) => {
+        : ids.flatMap((id) => {
             const n = named(id);
-            return n === null ? [] : [n];
+            return n === null || n === undefined ? [] : [n];
           }),
-    unnamed:
-      t.repositories === "all"
-        ? 0
-        : t.repositories.filter((id) => named(id) === null).length,
+    deleted: ids.filter((id) => named(id) === null).length,
+    unread: ids.filter((id) => named(id) === undefined).length,
     refs: t.refs === null ? null : [...t.refs],
     expiresAt: t.expiresAt,
     lastUsedAt: t.lastUsedAt,
