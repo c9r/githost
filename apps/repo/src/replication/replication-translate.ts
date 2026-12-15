@@ -6,6 +6,7 @@ import * as PullsSql from "../pulls/pulls-sql.ts";
 import type * as Events from "../events/events.ts";
 import type * as Repo from "../repo/repo.ts";
 import { SEARCH_TEXT } from "../tenant/ingest/ingest.ts";
+import { MAX_VERDICTS } from "../tenant/reviews/reviews.ts";
 import type * as Reviews from "../tenant/reviews/reviews.ts";
 import { MAX_FEED_PAYLOAD, type Outgoing } from "./replication.ts";
 import type { SqlStorage } from "@cloudflare/workers-types";
@@ -52,6 +53,31 @@ function pullOf(
     additions: p.additions,
     deletions: p.deletions,
     changedFiles: p.changedFiles,
+    ...verdictsOf(sql, number),
+  };
+}
+
+/**
+ * A pull's revision and the verdicts that changed most recently, as the Tenant's entry carries
+ * them: the Tenant keeps each by reviewer, so one that changed earlier is already there.
+ */
+function verdictsOf(
+  sql: SqlStorage,
+  number: number,
+): Pick<Reviews.Pull, "revision" | "verdicts"> {
+  const rows = PullsSql.selectLatestVerdicts(sql, number, MAX_VERDICTS);
+  return {
+    revision: PullsSql.selectRevision(sql, number),
+    verdicts: rows.map((r) => ({
+      accountId: r.authorId,
+      state:
+        r.state === "APPROVED"
+          ? "approved"
+          : r.state === "CHANGES_REQUESTED"
+            ? "changes_requested"
+            : "dismissed",
+      revision: r.revision,
+    })),
   };
 }
 
