@@ -24,8 +24,11 @@ const REASONS: Record<string, { title: string; body: string }> = {
     body: "This instance lets people join with email addresses at certain domains. Sign in with an account that has a verified address at one of them, or ask an administrator.",
   },
   email_unverified: {
-    title: "Your provider didn't confirm an email address",
-    body: `${as ? `The account ${as} has` : "That account has"} no email address the provider has verified, and this instance decides who may join by verified address. Verify an address with the provider, or sign in with another account.`,
+    title: `${via === "this provider" ? "Your provider" : via} didn't confirm an email address`,
+    body:
+      via === "GitHub"
+        ? `${as ? `The GitHub account ${as} has` : "That GitHub account has"} no verified email address, and this instance only lets people join with one. On GitHub, open Settings → Emails, add an address or resend the verification email, and click the link GitHub sends. Then come back and sign in with GitHub again.`
+        : `${as ? `The account ${as} has` : "That account has"} no email address ${via} has verified, and this instance only lets people join with one. Verify an address with ${via}, then sign in again, or sign in with another account.`,
   },
   email_in_use: {
     title: `${as ? as : "That email address"} already has an account here`,
