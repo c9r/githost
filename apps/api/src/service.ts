@@ -26,6 +26,7 @@ import { importsRoute } from "./rest/imports-ops.ts";
 import * as WebhooksOps from "./rest/webhooks-ops.ts";
 import * as ReleasesOps from "./rest/releases-ops.ts";
 import * as ReachOps from "./rest/reach-ops.ts";
+import * as OrgPeopleOps from "./rest/org-people-ops.ts";
 import * as CollaboratorOps from "./rest/collaborator-ops.ts";
 import * as ReposOps from "./rest/repos-ops.ts";
 import * as RestOps from "./rest/rest-ops.ts";
@@ -181,6 +182,17 @@ async function routeAdmin(routing: ApiRouting): Promise<Response> {
   )
     return routing.request.method === "POST"
       ? await AdminRepos.postKeptExpire(call, repo)
+      : notAllowed();
+  const [, org, members, member] = s;
+  if (
+    s.length === 4 &&
+    area === "orgs" &&
+    org !== undefined &&
+    members === "members" &&
+    member !== undefined
+  )
+    return routing.request.method === "PUT"
+      ? await OrgPeopleOps.putRestoredMember(call, org, member)
       : notAllowed();
   // The repository as one segment (`owner%2Fname`, as backup.ts sends it).
   const [, full, grants, login] = s;
@@ -742,6 +754,43 @@ async function routeRepos(routing: ApiRouting): Promise<Response> {
 }
 
 /**
+ * @route /api/orgs
+ * An organization's people and teams at main's paths (scripts/backup.ts's accounts half).
+ */
+async function routeOrgs(routing: ApiRouting): Promise<Response> {
+  const s = segmentsOf(routing.path);
+  if (s === undefined) return notFound();
+  const call: RestOps.RestCall = {
+    env: routing.env,
+    request: routing.request,
+    url: routing.url,
+  };
+  const method = routing.request.method;
+  const [org, area, slug, members, login] = s;
+  if (org === undefined || area === undefined) return notFound();
+  if (s.length === 2 && area === "members")
+    return method === "GET"
+      ? await OrgPeopleOps.getMembers(call, org)
+      : notAllowed();
+  if (s.length === 2 && area === "teams") {
+    if (method === "GET") return await OrgPeopleOps.getTeams(call, org);
+    if (method === "POST") return await OrgPeopleOps.postTeam(call, org);
+    return notAllowed();
+  }
+  if (area !== "teams" || slug === undefined || members !== "members")
+    return notFound();
+  if (s.length === 4)
+    return method === "GET"
+      ? await OrgPeopleOps.getTeamMembers(call, org, slug)
+      : notAllowed();
+  if (s.length === 5 && login !== undefined)
+    return method === "PUT"
+      ? await OrgPeopleOps.putTeamMember(call, org, slug, login)
+      : notAllowed();
+  return notFound();
+}
+
+/**
  * @route /api/runner
  */
 async function routeRunner(routing: ApiRouting): Promise<Response> {
@@ -784,6 +833,7 @@ async function routeApi(routing: ApiRouting): Promise<Response> {
     }
   }
   if (v3 === "runner") return await routeRunner({ ...routing, path: rest });
+  if (v3 === "orgs") return await routeOrgs({ ...routing, path: rest });
   if (v3 === "repos") return await routeRepos({ ...routing, path: rest });
   if (v3 === "graphql" && isPathEnd(rest))
     return await postGraphql({

@@ -513,29 +513,34 @@ export async function exportAccounts(c: Client, file: string): Promise<number> {
       }
       if (a.type === "Organization") {
         const org = `/api/orgs/${encodeURIComponent(a.login)}`;
-        a.members = [];
-        for (let after = ""; ;) {
-          const ms = await c.json<Member[]>(
-            "GET",
-            `${org}/members?limit=500&after=${encodeURIComponent(after)}`,
-          );
-          a.members.push(...ms);
-          const last = ms.at(-1);
-          if (ms.length < 500 || last === undefined) break;
-          after = last.login;
-        }
+        // Every page, `after` the last row's key, until one comes back empty: a page can be
+        // shorter than asked (100 at most) with more to come.
+        const all = async <T>(path: string, key: (t: T) => string) => {
+          const rows: T[] = [];
+          for (let after = ""; ;) {
+            const page = await c.json<T[]>(
+              "GET",
+              `${path}?limit=100&after=${encodeURIComponent(after)}`,
+            );
+            const last = page.at(-1);
+            if (last === undefined) return rows;
+            rows.push(...page);
+            after = key(last);
+          }
+        };
+        a.members = await all<Member>(`${org}/members`, (m) => m.login);
         a.teams = [];
-        for (const t of await c.json<{ slug: string; name: string }[]>(
-          "GET",
+        for (const t of await all<{ slug: string; name: string }>(
           `${org}/teams`,
+          (t) => t.slug,
         ))
           a.teams.push({
             slug: t.slug,
             name: t.name,
             members: (
-              await c.json<{ login: string }[]>(
-                "GET",
+              await all<{ login: string }>(
                 `${org}/teams/${encodeURIComponent(t.slug)}/members`,
+                (m) => m.login,
               )
             ).map((m) => m.login),
           });
