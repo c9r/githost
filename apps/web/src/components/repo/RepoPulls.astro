@@ -26,7 +26,7 @@ const more = openPulls.items.length > SHOWN || openPulls.next !== null;
       {shown.map((p) => (
         <li class="box-row pr">
           <span class="pr-title"><a href={pullPath(name, p.number)}>{p.title}</a>{(p.review_state === "approved" || p.review_state === "rejected") && <> <Badge value={p.review_state} label={p.review_state === "rejected" ? "changes requested" : undefined} /></>}</span>
-          <span class="small muted">#{p.number} · <Who name={p.user.login} kind={kindOf(p.user)} link={false} size={16} /> into <span class="ref"><span class="ref-t">{p.base.ref}</span></span> · updated <Time at={ms(p.updated_at)} /></span>
+          <span class="small muted">#{p.number} · <Who name={p.user.login} kind={kindOf(p.user)} link={false} size={16} saidFor={p.user.agent_owner?.login} /> into <span class="ref"><span class="ref-t">{p.base.ref}</span></span> · updated <Time at={ms(p.updated_at)} /></span>
         </li>
       ))}
     </ul>
