@@ -3,8 +3,8 @@
 // subrequests, by construction (serve.ts):
 //   1 the AnonLimiter, for a credential not yet verified (or none);
 //   1 auth's verify, when the seal isn't cached;
-//   1 RepoService (refs, the fetch, or the push);
-//   on grant-stale, once: 1 verify and 1 RepoService again.
+//   1 RepoService (refs, the fetch, or the push), and at most 2 more (serve.ts's MAX_REPO_CALLS):
+//   after grant-pending's wait, or grant-stale's one more verify (1).
 // Nothing in a request multiplies them: not refs, packs, history or pushes.
 import {
   anonymous,
@@ -14,7 +14,7 @@ import {
   type Route,
 } from "@githost/lib/route-table";
 
-const SUBREQUESTS = 5;
+const SUBREQUESTS = 6;
 
 /** `/<name>.git/…` is the acceptance org's; `/<owner>/<name>.git/…` anyone's. `.git` is optional. */
 const ROUTES: readonly Route[] = [

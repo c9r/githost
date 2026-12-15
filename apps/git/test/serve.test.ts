@@ -35,6 +35,11 @@ const NO_FETCHER: Fetcher = {
 };
 const OK_REFS: RefsResult = refsReceiveV0.response;
 const STALE: Refused = { refused: "grant-stale", message: "grant changed" };
+const PENDING: Refused = {
+  refused: "grant-pending",
+  message: "the grant is on its way",
+  retryAfter: 2,
+};
 
 function basic(user: string, pass: string): string {
   return `Basic ${btoa(`${user}:${pass}`)}`;
@@ -68,6 +73,7 @@ function world(o: {
     refs: [] as RefsRequest[],
     fetch: [] as FetchHead[],
     receive: [] as ReceiveHead[],
+    waits: [] as number[],
   };
   const seals = new Map<string, string>();
   const packs: PacksClient = {
@@ -121,6 +127,9 @@ function world(o: {
     },
     async dropSeal(c) {
       seals.delete(c);
+    },
+    async wait(ms) {
+      asked.waits.push(ms);
     },
   };
   return { deps, asked };
@@ -286,8 +295,33 @@ describe("grant-stale: one retry with a fresh seal, never more", () => {
     expect(asked.refs).toHaveLength(2);
   });
 
-  it("the worst case, uncached and stale twice, is the route table's bound, within the ceiling", async () => {
-    const { deps, asked } = world({ refs: () => STALE });
+  it("grant-pending waits out Retry-After and asks again with the same seal, without verifying", async () => {
+    const { deps, asked } = world({
+      refs: (_c, n) => (n === 1 ? PENDING : OK_REFS),
+    });
+    const res = await serveGit(req(), deps, "r");
+    expect(res.status).toBe(200);
+    expect(asked.waits).toEqual([2000]);
+    expect(asked.verify).toEqual(["gha_agent"]);
+    expect(asked.claims).toEqual(["fetch:seal-1", "fetch:seal-1"]);
+  });
+
+  it("grant-pending that doesn't clear is the client's 503 with Retry-After, after the bound", async () => {
+    const { deps, asked } = world({
+      refs: () => ({ ...PENDING, retryAfter: 30 }),
+    });
+    const res = await serveGit(req(), deps, "r");
+    expect(res.status).toBe(503);
+    expect(res.headers.get("retry-after")).toBe("30");
+    expect(asked.refs).toHaveLength(3);
+    // Capped: git waits 2 s at most, whatever repo asks.
+    expect(asked.waits).toEqual([2000, 2000]);
+  });
+
+  it("the worst case, uncached, stale then pending, is the route table's bound, within the ceiling", async () => {
+    const { deps, asked } = world({
+      refs: (_c, n) => (n === 1 ? STALE : PENDING),
+    });
     await serveGit(req(), deps, "r");
     const made =
       asked.ip +

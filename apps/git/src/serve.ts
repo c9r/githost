@@ -28,6 +28,12 @@ import type { Fetcher } from "@cloudflare/workers-types";
 /** The acceptance interface's repositories (`/<name>.git`) belong to this org (charter, "Acceptance"). */
 const ACCEPTANCE_OWNER = "acceptance";
 
+/** RepoService calls per request at most: the first, then grant-pending's waits and grant-stale's one retry. */
+export const MAX_REPO_CALLS = 3;
+
+/** The longest git waits on one grant-pending, in seconds, whatever Retry-After says. */
+const MAX_PENDING_WAIT_S = 2;
+
 /** The largest upload-pack request git reads whole: wants and haves, never a pack. */
 export const MAX_UPLOAD_REQUEST = 16 * 1024 * 1024;
 
@@ -59,6 +65,8 @@ export interface GitDeps {
   cachedSeal(credential: string): Promise<string | undefined>;
   cacheSeal(credential: string, seal: string, exp: number): Promise<void>;
   dropSeal(credential: string): Promise<void>;
+  /** Wait `ms` (grant-pending's Retry-After). */
+  wait(ms: number): Promise<void>;
 }
 
 /** Who the request is from, once git knows. */
@@ -147,6 +155,15 @@ function refusedResponse(r: Refused, caller: Caller): Response {
     case "grant-stale":
       // Only after the one retry: the agent's grant changed again, or it was stopped.
       return challenge();
+    case "grant-pending":
+      // The owner's change is still reaching the repository: the client may try again shortly.
+      return new Response(`${r.message}\n`, {
+        status: 503,
+        headers: {
+          "retry-after": String(r.retryAfter ?? MAX_PENDING_WAIT_S),
+          ...NO_CACHE,
+        },
+      });
   }
 }
 
@@ -186,27 +203,37 @@ export async function serveGit(
     .split(":")
     .includes("version=2");
   const purpose = service === "receive-pack" ? "push" : "fetch";
-  /** Make the call; on grant-stale, once, with a fresh seal. */
+  /**
+   * Make the call, at most MAX_REPO_CALLS times: on grant-pending, the same call again after
+   * Retry-After (capped), with the seal it had; on grant-stale, once, with a fresh seal from auth.
+   */
   const withRetry = async <T>(
     call: (claim: string) => Promise<T | Refused>,
     isRefused: (v: T | Refused) => v is Refused,
     retryable: () => boolean,
   ): Promise<T | Refused> => {
-    const first = await call(await deps.claim(purpose, seal(caller), rid));
-    if (
-      !isRefused(first) ||
-      first.refused !== "grant-stale" ||
-      caller.kind !== "credential" ||
-      !retryable()
-    )
-      return first;
-    await deps.dropSeal(caller.credential);
-    const again = await deps.verify(caller.credential, rid);
-    if (!("seal" in again))
-      return { refused: "auth", message: "credential refused" };
-    await deps.cacheSeal(caller.credential, again.seal, again.exp);
-    caller.seal = again.seal;
-    return call(await deps.claim(purpose, again.seal, rid));
+    let answer = await call(await deps.claim(purpose, seal(caller), rid));
+    let reverified = false;
+    for (let calls = 1; calls < MAX_REPO_CALLS; calls++) {
+      if (!isRefused(answer) || caller.kind !== "credential" || !retryable())
+        return answer;
+      if (answer.refused === "grant-pending") {
+        await deps.wait(
+          Math.min(answer.retryAfter ?? MAX_PENDING_WAIT_S, MAX_PENDING_WAIT_S) *
+            1000,
+        );
+      } else if (answer.refused === "grant-stale" && !reverified) {
+        reverified = true;
+        await deps.dropSeal(caller.credential);
+        const again = await deps.verify(caller.credential, rid);
+        if (!("seal" in again))
+          return { refused: "auth", message: "credential refused" };
+        await deps.cacheSeal(caller.credential, again.seal, again.exp);
+        caller.seal = again.seal;
+      } else return answer;
+      answer = await call(await deps.claim(purpose, seal(caller), rid));
+    }
+    return answer;
   };
 
   if (route.rest === "info/refs") {
