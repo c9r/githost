@@ -18,7 +18,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
-import type { Page } from "playwright-core";
+import type { Locator, Page } from "playwright-core";
 import { servePort } from "../port.ts";
 import { startMockIdp } from "./mock-idp.ts";
 
@@ -1275,10 +1275,75 @@ async function ownerPath(
     });
     const at = () => page.url().replace(BASE, "");
     const settle = () => page.waitForLoadState("load").catch(() => {});
+    // Every top-level request and answer since the last press, timed: a sign-in is a chain of
+    // redirects (here, the IdP, the callback), and a stall names its hop rather than "Timeout".
+    const hops: string[] = [];
+    let t0 = Date.now();
+    let moved = Date.now();
+    const short = (u: string) =>
+      (u.startsWith(idp.base)
+        ? "idp" + u.slice(idp.base.length)
+        : u.replace(BASE, "")
+      ).split("?")[0];
+    const hop = (s: string) => {
+      moved = Date.now();
+      hops.push(`+${((moved - t0) / 1000).toFixed(1)}s ${s}`);
+    };
+    page.on("request", (r) => {
+      if (r.isNavigationRequest() && r.frame() === page.mainFrame())
+        hop(`${r.method()} ${short(r.url())}`);
+    });
+    page.on("response", (r) => {
+      const q = r.request();
+      if (q.isNavigationRequest() && q.frame() === page.mainFrame())
+        hop(`${r.status()} ${short(r.url())}`);
+    });
+    page.on("requestfailed", (r) => {
+      if (r.isNavigationRequest() && r.frame() === page.mainFrame())
+        hop(`failed ${short(r.url())}: ${r.failure()?.errorText ?? "?"}`);
+    });
+    // Press a button and follow where it leads until the URL is what's wanted. Under load each hop
+    // may be slow, so the wait is on progress: it fails when nothing has moved for STALL (or past
+    // CAP overall), listing the hops, and separately when the button never appeared.
+    const STALL = 45_000;
+    const CAP = 180_000;
+    const press = async (
+      button: Locator,
+      want: (u: URL) => boolean,
+      what: string,
+    ) => {
+      await button.waitFor({ state: "visible", timeout: 30_000 }).catch(() => {
+        throw new Error(`${what}: no such button at ${at()}`);
+      });
+      hops.length = 0;
+      t0 = moved = Date.now();
+      await button
+        .click({ noWaitAfter: true, timeout: 30_000 })
+        .catch((e: Error) => {
+          throw new Error(
+            `${what}: the click didn't happen at ${at()}: ${e.message.split("\n")[0]}`,
+          );
+        });
+      for (;;) {
+        try {
+          await page.waitForURL(want, { timeout: 5_000, waitUntil: "commit" });
+          return;
+        } catch {
+          const now = Date.now();
+          if (now - moved > STALL || now - t0 > CAP)
+            throw new Error(
+              `${what}: ${now - moved > STALL ? `nothing moved for ${STALL / 1000} s` : `not there after ${CAP / 1000} s`}, at ${at()}; hops: ${hops.join(", ") || "none"}`,
+            );
+        }
+      }
+    };
     idp.remember("github", who);
     await page.goto(`${BASE}/signin`);
-    await page.getByRole("button", { name: "Continue with GitHub" }).click();
-    await page.waitForURL(/\/signin\/refused/, { timeout: 15_000 });
+    await press(
+      page.getByRole("button", { name: "Continue with GitHub" }),
+      (u) => u.pathname === "/signin/refused",
+      "Continue with GitHub, to the refusal",
+    );
     await page.getByText("Already have an account here?").waitFor();
     // Back: through GitHub's redirect again, with this flow's cookie spent.
     await page.goBack().catch(() => {});
@@ -1289,10 +1354,11 @@ async function ownerPath(
       await page.goto(`${BASE}/signin`);
     await page.getByLabel("Name").fill(who);
     await page.getByLabel("Token").fill(token);
-    await page.getByRole("button", { name: "Sign in", exact: true }).click();
-    await page.waitForURL((u) => !u.pathname.startsWith("/signin"), {
-      timeout: 15_000,
-    });
+    await press(
+      page.getByRole("button", { name: "Sign in", exact: true }),
+      (u) => !u.pathname.startsWith("/signin"),
+      "the token sign-in",
+    );
     expect(
       !at().startsWith("/signin/refused"),
       `after the token sign-in: ${at()}`,
@@ -1317,17 +1383,26 @@ async function ownerPath(
     }
     // Connecting GitHub is Settings → Sign-in methods, on purpose.
     await page.goto(`${BASE}/signin`);
-    await page.getByRole("link", { name: "Sign-in methods" }).click();
-    await page.waitForURL(/\/settings\/sign-in$/, { timeout: 15_000 });
-    await page.getByRole("button", { name: "Link GitHub" }).click();
-    await page.waitForURL(/\/settings\/sign-in\?linked=github/, {
-      timeout: 15_000,
-    });
+    await press(
+      page.getByRole("link", { name: "Sign-in methods" }),
+      (u) => u.pathname === "/settings/sign-in",
+      "Settings → Sign-in methods",
+    );
+    await press(
+      page.getByRole("button", { name: "Link GitHub" }),
+      (u) =>
+        u.pathname === "/settings/sign-in" &&
+        u.searchParams.get("linked") === "github",
+      "Link GitHub",
+    );
     // Signed out, GitHub alone signs them in now.
     await ctx.clearCookies();
     await page.goto(`${BASE}/signin`);
-    await page.getByRole("button", { name: "Continue with GitHub" }).click();
-    await page.waitForURL((u) => u.pathname === "/", { timeout: 15_000 });
+    await press(
+      page.getByRole("button", { name: "Continue with GitHub" }),
+      (u) => u.pathname === "/",
+      "Continue with GitHub, signed out and connected",
+    );
     await ctx.close();
   } catch (e) {
     throw new Error(
