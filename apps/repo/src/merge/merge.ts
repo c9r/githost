@@ -7,6 +7,12 @@ import type * as Issues from "../issues/issues.ts";
 import type * as Pulls from "../pulls/pulls.ts";
 import type * as Repo from "../repo/repo.ts";
 
+/**
+ * Conflicting paths a check keeps per method, the first by name; `conflictCount` says how many
+ * there were. The engine lists them all, so this cap bounds the stored row and every read of it.
+ */
+const MAX_CONFLICT_PATHS = 100;
+
 /** How one method would merge, as the engine's `mergeability` dry run answers. */
 interface MethodState {
   /** "unavailable": rebase only, past the engine's rebase limit (merge and squash still answer). */
@@ -17,8 +23,10 @@ interface MethodState {
     | "conflict"
     | "unavailable";
   readonly reason: string | null;
-  /** The first conflicting paths. */
+  /** The first conflicting paths, by name: at most MAX_CONFLICT_PATHS. */
   readonly conflicts: readonly string[];
+  /** How many paths conflict: more than `conflicts` holds past MAX_CONFLICT_PATHS. */
+  readonly conflictCount: number;
 }
 
 interface Methods {
@@ -180,7 +188,10 @@ interface MergeRefused {
     | "unavailable";
   readonly message: string;
   readonly blockers?: readonly Blocker[] | undefined;
+  /** The first conflicting paths, at most MAX_CONFLICT_PATHS. */
   readonly conflicts?: readonly string[] | undefined;
+  /** How many paths conflict. */
+  readonly conflictCount?: number | undefined;
 }
 
 /**
@@ -211,3 +222,4 @@ export type {
   AutoMergeEnable,
   MergeBox,
 };
+export { MAX_CONFLICT_PATHS };

@@ -19,6 +19,8 @@
     "test:web": "node tests/web/run.ts --serve",
     "test:serve": "node tests/serve/run.ts",
     "demo:seed": "node scripts/seed-demo.ts",
+    "demo:seed:system": "node scripts/seed-system.ts",
+    "demo:system": "node scripts/demo-system.ts",
     "code:seed": "node scripts/seed-code.ts",
     "ui:shots": "node scripts/ui-shots.ts --shoot",
     "docs:shots": "node scripts/docs-shots.ts",
