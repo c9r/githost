@@ -1,7 +1,7 @@
 // An issue search's query as repo's reviews read takes it (lib/search/read.ts searchIssues): no
 // imports, so its unit test runs without the Workers runtime.
 
-/** An issue search as repo answers it: words in titles, and the qualifiers it maps onto filters. */
+/** An issue search as repo answers it: words in titles, bodies and comments, and the qualifiers it maps onto filters. */
 export interface IssueQuery {
   /** The words, without qualifiers; null for none. */
   readonly words: string | null;

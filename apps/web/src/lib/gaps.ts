@@ -81,10 +81,10 @@ export const GAPS = {
   },
   "issue-search-body": {
     missing:
-      "issue and pull request search over bodies and comments, its label:, assignee:, mentions: and review-requested: qualifiers, a total, and each result's labels",
+      "issue and pull request search's label:, assignee:, mentions: and review-requested: qualifiers, a total, and each result's labels (words in bodies and comments came with body-search-2)",
     meanwhile:
-      "words match titles only, other qualifiers are ignored and the page says so, results have no count and no labels",
-    closes: "plat-git (body and comment search in the reviews read)",
+      "those qualifiers are ignored and the page says so; results have no count and no labels",
+    closes: "plat-git (qualifiers, a total and labels in the reviews read)",
   },
   "code-search": {
     missing: "code and commit search in one repository",

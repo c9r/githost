@@ -722,8 +722,14 @@ void describe("server rendering", () => {
     assert.equal(res.status, 200);
     const page = await res.text();
     assert.match(page, /opened[\s\S]{0,300}?Stream large files/);
-    assert.match(page, /approved[\s\S]{0,300}?href="\/acceptance\/atlas\/pull\/3"/);
-    assert.match(page, /commented on[\s\S]{0,300}?href="\/acceptance\/atlas\/issues\/5"/);
+    assert.match(
+      page,
+      /approved[\s\S]{0,300}?href="\/acceptance\/atlas\/pull\/3"/,
+    );
+    assert.match(
+      page,
+      /commented on[\s\S]{0,300}?href="\/acceptance\/atlas\/issues\/5"/,
+    );
     assert.match(page, />ada\/builder-1<[\s\S]{0,400}?for[\s\S]{0,300}?>ada</);
     assert.match(page, /stream/);
     // A label isn't something Activity says.
