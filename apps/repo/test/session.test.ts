@@ -35,12 +35,18 @@ describe("session URLs: the shared vectors", () => {
 describe("recordedSession", () => {
   it("keeps a named session, falls back to the agent's own session page, and is null otherwise", () => {
     const named = "https://claude.ai/code/session_01AbCdEf";
-    expect(recordedSession("https://githost.test", named, "acme/scout", "s1")).toBe(named);
-    expect(recordedSession("https://githost.test", null, "acme/scout", "s1")).toMatch(
-      /^https:\/\/githost\.test\/agents\/.+\/sessions\/s1$/,
-    );
-    expect(recordedSession("https://githost.test", null, "acme", null)).toBeNull();
-    expect(recordedSession("https://githost.test", null, null, "s1")).toBeNull();
+    expect(
+      recordedSession("https://githost.test", named, "acme/scout", "s1"),
+    ).toBe(named);
+    expect(
+      recordedSession("https://githost.test", null, "acme/scout", "s1"),
+    ).toMatch(/^https:\/\/githost\.test\/agents\/.+\/sessions\/s1$/);
+    expect(
+      recordedSession("https://githost.test", null, "acme", null),
+    ).toBeNull();
+    expect(
+      recordedSession("https://githost.test", null, null, "s1"),
+    ).toBeNull();
     expect(recordedSession("", null, "acme/scout", "s1")).toBeNull();
   });
 });
