@@ -1,4 +1,4 @@
-// The Account Domain against its contract fixtures, in workerd: each fixture whose route is ported
+// The Account Domain and the service scope against their contract fixtures, in workerd: each fixture whose route is ported
 // runs in a fresh world (replay.ts) and answers its status, with the fields it names exactly as the
 // fixture has them. A route joins PORTED with its aspect's body; a fixture that waits on another
 // aspect says why in WAITING.
@@ -8,7 +8,7 @@ import { CREDENTIAL_FIXTURES } from "../fixtures/credential.ts";
 import { RATELIMIT_FIXTURES } from "../fixtures/ratelimit.ts";
 import { makeWorld, matched, send, type AnyFixture } from "./replay.ts";
 
-/** The Account routes with bodies. */
+/** The routes with bodies: the Account's, and the service scope's. */
 const PORTED = new Set([
   "POST /",
   "GET /",
@@ -26,6 +26,7 @@ const PORTED = new Set([
   "POST /tokens",
   "DELETE /tokens/:tokenId",
   "POST /tokens/:tokenId/rotate",
+  "POST /service/credentials/verify",
 ]);
 
 /** A fixture waiting on another aspect's port, by name, with why. */

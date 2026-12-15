@@ -1,11 +1,18 @@
 // The credential aspect beyond its fixtures (fixtures.test.ts): what verify's seal says where it's
 // opened, and what rotating a token ends.
 import { getAuthClaims, importIssuerKeys } from "@githost/lib/claims";
-import { env } from "cloudflare:test";
+import { SELF, env } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { ACCOUNT_FIXTURES } from "../fixtures/account.ts";
 import { ACCOUNTS } from "../fixtures/fixture.ts";
-import { makeWorld, principalSeal, rawToken, stubOf } from "./replay.ts";
+import * as Credential from "../../src/credential/credential.ts";
+import {
+  makeWorld,
+  principalSeal,
+  rawToken,
+  serviceSeal,
+  stubOf,
+} from "./replay.ts";
 
 /** POST /verify with `credential` as the bearer, for `aud`. */
 async function verify(
@@ -119,5 +126,41 @@ describe("rotating a token", () => {
     expect((await verify(old, ["repo"])).status).toBe(401);
     expect((await verify(session, ["auth"])).status).toBe(401);
     expect((await verify(fresh, ["repo"])).status).toBe(200);
+  });
+});
+
+describe("verify through the service scope", () => {
+  async function serviceVerify(credential: string, purpose: string) {
+    return await SELF.fetch("https://auth/service/credentials/verify", {
+      method: "POST",
+      headers: {
+        Authorization:
+          "Bearer " + (await serviceSeal("git", purpose, { anonymous: true })),
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        credential,
+        aud: ["repo"],
+        rid: "test",
+        meter: null,
+      }),
+    });
+  }
+
+  it("refuses a token whose tail names an account never made as it refuses any other", async () => {
+    await makeWorld(ACCOUNT_FIXTURES.theAccountItselfSeesEverything);
+    const response = await serviceVerify(
+      Credential.mint("p", 987654),
+      "verify",
+    );
+    expect(response.status).toBe(401);
+    expect(await response.json<unknown>()).toEqual(Credential.BAD_CREDENTIALS);
+  });
+
+  it("takes a front's verify claim and no other purpose", async () => {
+    await makeWorld(ACCOUNT_FIXTURES.theAccountItselfSeesEverything);
+    const token = await rawToken("person", "personal", "person");
+    expect((await serviceVerify(token, "verify")).status).toBe(200);
+    expect((await serviceVerify(token, "sign-in")).status).toBe(403);
   });
 });

@@ -7,7 +7,7 @@
 // (201) or shows it was never made (404); and `admin` exists as a site administrator.
 import type { Principal } from "@githost/lib/claims";
 import { importSigningKey, signClaims } from "@githost/lib/claims-sign";
-import { env, runInDurableObject } from "cloudflare:test";
+import { SELF, env, runInDurableObject } from "cloudflare:test";
 import { inject } from "vitest";
 import * as Account from "../../src/account/account.ts";
 import { AccountDomain } from "../../src/account/account-domain.ts";
@@ -294,6 +294,40 @@ async function resetWorld(): Promise<void> {
 }
 
 /** Make the world a fixture runs in, from nothing. */
+const TOKENS: readonly FixtureToken[] = [
+  "personal",
+  "session",
+  "fine-grained",
+  "revoked",
+  "tail-swapped",
+  "runner",
+];
+
+function isToken(value: string): value is FixtureToken {
+  return TOKENS.some((t) => t === value);
+}
+
+function isAccount(value: string): value is FixtureAccount {
+  return Object.hasOwn(ACCOUNTS, value);
+}
+
+/**
+ * The credential a fixture's body carries (fixture.ts `credential`): whose, and which kind; null
+ * when its body carries none.
+ */
+function bodyCredential(
+  f: AnyFixture,
+): { readonly as: FixtureAccount; readonly token: FixtureToken } | null {
+  const body: unknown = f.body;
+  if (typeof body !== "object" || body === null) return null;
+  const text: unknown = Reflect.get(body, "credential");
+  if (typeof text !== "string") return null;
+  const [, as, token] = /^fixture-credential:([^:]+):(.+)$/.exec(text) ?? [];
+  if (as === undefined || token === undefined) return null;
+  if (!isAccount(as) || !isToken(token)) throw new Error(f.name + ": " + text);
+  return { as, token };
+}
+
 async function makeWorld(f: AnyFixture): Promise<void> {
   await resetWorld();
   const made = await construct("admin");
@@ -314,6 +348,8 @@ async function makeWorld(f: AnyFixture): Promise<void> {
     accounts.add(f.caller.as);
   if (f.caller.kind === "service" && f.caller.for !== null)
     accounts.add(f.caller.for);
+  const carried = bodyCredential(f);
+  if (carried !== null) accounts.add(carried.as);
   if (f.account !== null && unmade) accounts.delete(f.account);
   accounts.delete("admin");
   for (const account of accounts) {
@@ -331,20 +367,34 @@ async function makeWorld(f: AnyFixture): Promise<void> {
     });
 }
 
-/** Send a fixture's request to the Account it calls; the response's status and JSON body. */
+/**
+ * Send a fixture's request: to the Account it calls, or through the Worker for a service route. A
+ * credential its body carries is minted and stored first, and sent in the placeholder's place.
+ */
 async function send(
   f: AnyFixture,
 ): Promise<{ readonly status: number; readonly body: unknown }> {
-  if (f.account === null) throw new Error(f.name + ": a service route");
   const authorization = await authorizationOf(f.caller, f.account);
-  const response = await stubOf(f.account).fetch("https://auth" + f.path, {
+  const carried = bodyCredential(f);
+  const body =
+    carried === null
+      ? f.body
+      : {
+          ...(typeof f.body === "object" ? f.body : {}),
+          credential: await rawToken(carried.as, carried.token, null),
+        };
+  const init = {
     method: f.method,
     headers: {
       ...(authorization === undefined ? {} : { Authorization: authorization }),
-      ...(f.body === null ? {} : { "Content-Type": "application/json" }),
+      ...(body === null ? {} : { "Content-Type": "application/json" }),
     },
-    ...(f.body === null ? {} : { body: JSON.stringify(f.body) }),
-  });
+    ...(body === null ? {} : { body: JSON.stringify(body) }),
+  };
+  const response =
+    f.account === null
+      ? await SELF.fetch("https://auth" + f.path, init)
+      : await stubOf(f.account).fetch("https://auth" + f.path, init);
   const text = await response.text();
   return {
     status: response.status,
@@ -394,5 +444,6 @@ export {
   rawToken,
   resetWorld,
   send,
+  serviceSeal,
   stubOf,
 };
