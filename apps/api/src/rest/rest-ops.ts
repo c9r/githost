@@ -18,7 +18,7 @@ import type { MemberRoleFilter } from "@githost/rest/orgs";
 import * as Repos from "@githost/rest/repos";
 import * as Users from "@githost/rest/users";
 import { authenticate } from "../caller/caller-ops.ts";
-import { bearerOf } from "../caller/caller.ts";
+import { bearerOf, malformedAuthorization } from "../caller/caller.ts";
 import { chargeAddress } from "@githost/lib/shed";
 import { serviceClaim } from "../claims/service-claims.ts";
 import type { Bindings } from "../cloudflare.ts";
@@ -96,6 +96,15 @@ interface RestCaller {
   readonly now: number;
 }
 
+/** GitHub's 401 for a credential refused or one that can't be read. */
+function badCredentials(): HttpError {
+  return new HttpError({
+    status: 401,
+    type: "bad_credentials",
+    message: "Bad credentials",
+  });
+}
+
 /**
  * The caller, once: a stranger charged to its address, or a credential authenticated (the seal
  * cache, auth's verify on a miss) and charged by `meter`. 401 for a refused credential, 429 when
@@ -106,19 +115,16 @@ async function callerOf(call: RestCall, meter: Meter): Promise<RestCaller> {
   const ip = request.headers.get("cf-connecting-ip");
   const rid = request.headers.get("cf-ray") ?? crypto.randomUUID();
   const now = Date.now();
-  const credential = bearerOf(request.headers.get("authorization"));
+  const authorization = request.headers.get("authorization");
+  if (malformedAuthorization(authorization)) throw badCredentials();
+  const credential = bearerOf(authorization);
   if (credential === undefined) {
     const ok = await chargeAddress(env.AnonLimiter, ip);
     enforceRate(request, { kind: "anonymous" }, anonymousRate(ok, now));
     return { seal: undefined, principal: undefined, rid, now };
   }
   const who = await authenticate(env, credential, { ip, rid, meter, now });
-  if (who.kind === "refused")
-    throw new HttpError({
-      status: 401,
-      type: "bad_credentials",
-      message: "Bad credentials",
-    });
+  if (who.kind === "refused") throw badCredentials();
   if (who.kind === "limited") throw limited(who.retryAfter);
   if (who.kind === "over")
     refuseRate(request, { kind: "account", id: who.principal?.id }, who.rate);
@@ -311,12 +317,15 @@ async function getRepo(
 }
 
 /**
- * The request's JSON object body: 413 past MAX_BODY_BYTES (read as it streams, never held whole),
- * 400 for anything but an object.
+ * The request's JSON object body: 413 past `max` (MAX_BODY_BYTES unless a route takes more; read
+ * as it streams, never held whole), 400 for anything but an object.
  */
-async function bodyOf(request: Request): Promise<Record<string, unknown>> {
-  const text = await boundedText(request, MAX_BODY_BYTES);
-  if (text === undefined) throw bodyTooLarge();
+async function bodyOf(
+  request: Request,
+  max: number = MAX_BODY_BYTES,
+): Promise<Record<string, unknown>> {
+  const text = await boundedText(request, max);
+  if (text === undefined) throw bodyTooLarge(max);
   let value: unknown;
   try {
     value = JSON.parse(text);

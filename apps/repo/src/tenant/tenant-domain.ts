@@ -88,6 +88,7 @@ import * as TenantSql from "./tenant-sql.ts";
 import * as Tenant from "./tenant.ts";
 import * as UsageOps from "./usage/usage-ops.ts";
 import * as UsageSql from "./usage/usage-sql.ts";
+import * as FactsSql from "./facts/facts-sql.ts";
 import * as ViewsOps from "./views/views-ops.ts";
 import * as ViewsSql from "./views/views-sql.ts";
 import type * as Views from "./views/views.ts";
@@ -105,6 +106,7 @@ const MIGRATIONS: readonly Migration[] = [
   ...UsageSql.migrations,
   ...RetentionSql.migrations,
   ...ViewsSql.migrations,
+  ...FactsSql.migrations,
 ];
 
 /** One page of a principal's list: 100, as every Tenant page. */
@@ -798,12 +800,13 @@ class TenantDomain extends DurableObject<Env> {
         const body = await readObject(request);
         if (!isIds(body.repos) || !isIds(body.accounts))
           return contract("repos and accounts must be lists of ids");
-        for (const flag of ["assignable", "people"] as const)
+        for (const flag of ["assignable", "people", "granted"] as const)
           if (body[flag] !== undefined && typeof body[flag] !== "boolean")
             return contract(flag + " must be a boolean");
         const answer = ReachOps.roles(context, body.repos, body.accounts, {
           assignable: body.assignable === true,
           people: body.people === true,
+          granted: body.granted === true,
         });
         // A front's reach read sees only what its viewer may (repo's authorize sees all).
         if (access.opened?.iss !== "api") return json(answer);

@@ -410,9 +410,9 @@ function modelRank(
   const account = (id: number): ModelAccount | undefined =>
     m.accounts.find((a) => a.id === id);
   const ranks: number[] = [0];
-  // Owner: the owner; the person whose agent owns it; an agent of the owner.
+  // Owner: the owner; the person whose agent owns it. An owner's agent gets nothing from ownership
+  // (main's rule; rev-authority's A-339): only what it's granted.
   const owner = account(repo.ownerId);
-  const self = account(accountId);
   if (repo.ownerId === accountId) ranks.push(5);
   if (
     owner?.kind === "Bot" &&
@@ -420,7 +420,6 @@ function modelRank(
     account(accountId)?.kind === "User"
   )
     ranks.push(5);
-  if (self?.kind === "Bot" && self.ownerId === repo.ownerId) ranks.push(5);
   // Member: only on an organization's repository.
   if (owner?.kind === "Organization") {
     const role = m.members.get(accountId);
@@ -589,7 +588,7 @@ describe("the one rule", () => {
     expect(mismatches).toEqual([]);
   });
 
-  it("gives an owner's agents admin on its repositories, a person's and an org's alike", async () => {
+  it("gives an owner's agents no role from ownership, only the floor or what they're granted, a person's and an org's alike", async () => {
     await buildWorld();
     const role = async (
       object: string,
@@ -611,7 +610,55 @@ describe("the one rule", () => {
           String(homeId),
         repoSvc("authorize"),
       );
-    // person's agent, alone and acting for person, on person's repository.
+    // person's agent on person's public repository, ungranted: the public floor, alone and acting
+    // for person.
+    expect(
+      await role(tenantName("person"), REPOS.personRepo, A.agent, [], A.person),
+    ).toMatchObject({
+      role: "read",
+      grantVersion: 3,
+    });
+    expect(
+      await role(
+        tenantName("person"),
+        REPOS.personRepo,
+        A.agent,
+        [A.person],
+        A.person,
+      ),
+    ).toMatchObject({ role: "read" });
+    // org's agent on org's private repository, ungranted: nothing, alone and with a member in its
+    // chain.
+    expect(
+      await role(tenantName("org"), REPOS.orgRepo, A.orgAgent, [], A.org),
+    ).toMatchObject({
+      role: null,
+      grantVersion: 0,
+    });
+    expect(
+      await role(
+        tenantName("org"),
+        REPOS.orgRepo,
+        A.orgAgent,
+        [A.member],
+        A.org,
+      ),
+    ).toMatchObject({ role: null });
+    // Granted admin by its owner, each agent holds exactly that grant.
+    await ok(
+      tenantName("person"),
+      "PUT",
+      "/reach/access/" + String(REPOS.personRepo) + "/" + String(A.agent),
+      as("person"),
+      { role: "admin", refs: null, paths: null },
+    );
+    await ok(
+      tenantName("org"),
+      "PUT",
+      "/reach/access/" + String(REPOS.orgRepo) + "/" + String(A.orgAgent),
+      as("person"),
+      { role: "admin", refs: null, paths: null },
+    );
     expect(
       await role(tenantName("person"), REPOS.personRepo, A.agent, [], A.person),
     ).toMatchObject({
@@ -627,14 +674,13 @@ describe("the one rule", () => {
         A.person,
       ),
     ).toMatchObject({ role: "admin" });
-    // org's agent on org's private repository, alone and with an org member in its chain (capped
-    // at the member's base read).
     expect(
       await role(tenantName("org"), REPOS.orgRepo, A.orgAgent, [], A.org),
     ).toMatchObject({
       role: "admin",
       grantVersion: 0,
     });
+    // With an org member in its chain, it's capped at the member's base read.
     expect(
       await role(
         tenantName("org"),
@@ -1463,7 +1509,9 @@ describe("lists", () => {
     expect(names(first)).toEqual(["alpha", "kiosk"]);
     const sealed = first.next ?? "";
     expect(sealed).toMatch(/^s1\./);
-    expect(sealed).not.toMatch(/secret|1[01]\d{3}/);
+    // No name or id in the clear: what follows "s1." is ciphertext, where an unanchored id pattern
+    // would match by chance about one run in 2,000.
+    expect(sealed).not.toMatch(/secret|\.1[01]\d{3}\./);
     const rest = await list(
       as("stranger"),
       "limit=100&cursor=" + encodeURIComponent(sealed),
@@ -1485,10 +1533,14 @@ describe("lists", () => {
       expect(res.status).toBe(400);
       await res.text();
     }
+    // One character changed, always: the swap reads the character it replaces (reading the last
+    // one instead left the cursor unchanged about one run in 64).
+    const at = sealed.length - 2;
     const changed =
-      sealed.slice(0, -2) +
-      (sealed.endsWith("A") ? "B" : "A") +
-      sealed.slice(-1);
+      sealed.slice(0, at) +
+      (sealed.charAt(at) === "A" ? "B" : "A") +
+      sealed.slice(at + 1);
+    expect(changed).not.toBe(sealed);
     const res = await call(
       tenantName("person"),
       "GET",
@@ -1540,6 +1592,14 @@ describe("lists", () => {
   });
 
   it("bounds an agent by each link of its chain, by its grant, and by an expired grant to nothing", async () => {
+    // Agents hold their owner's repositories by explicit grants (A-339).
+    await ok(
+      tenantName("person"),
+      "PUT",
+      "/reach/access/601/" + String(A.agent),
+      as("person"),
+      { role: "admin", refs: null, paths: null },
+    );
     const chained = await listSealed(
       { ...principal("agent"), chain: [A.stranger] },
       "limit=100",
@@ -2318,6 +2378,14 @@ describe("roles for an Inbox's settle", () => {
   beforeEach(buildWorld);
 
   it("answers only the assignable pairs when asked: no organization, a reader from outside not, a writer so", async () => {
+    // Agents hold their owner's repositories by explicit grants (A-339).
+    await ok(
+      tenantName("org"),
+      "PUT",
+      "/reach/access/" + String(REPOS.orgRepo) + "/" + String(A.orgAgent),
+      as("person"),
+      { role: "admin", refs: null, paths: null },
+    );
     const o = tenantName("org");
     const assignable = (): Promise<unknown> =>
       ok(o, "POST", "/reach/roles", repoSvc("authorize"), {
@@ -2394,6 +2462,14 @@ describe("roles for an Inbox's settle", () => {
   });
 
   it("answers each pair's role in one call, leaves out the rest, and refuses past its bound", async () => {
+    // Agents hold their owner's repositories by explicit grants (A-339).
+    await ok(
+      tenantName("org"),
+      "PUT",
+      "/reach/access/" + String(REPOS.orgRepo) + "/" + String(A.orgAgent),
+      as("person"),
+      { role: "admin", refs: null, paths: null },
+    );
     const o = tenantName("org");
     expect(
       await ok(o, "POST", "/reach/roles", repoSvc("authorize"), {
@@ -2455,6 +2531,14 @@ describe("roles for api's reach read", () => {
   }
 
   it("bounds an agent viewer by its chain: a reader in it sees only its own role, as read", async () => {
+    // Agents hold their owner's repositories by explicit grants (A-339).
+    await ok(
+      tenantName("org"),
+      "PUT",
+      "/reach/access/" + String(REPOS.orgRepo) + "/" + String(A.orgAgent),
+      as("person"),
+      { role: "admin", refs: null, paths: null },
+    );
     expect(await seen(principal("orgAgent"))).toEqual({
       roles: [
         { repoId: REPOS.orgRepo, accountId: A.orgAgent, role: "admin" },
@@ -3011,6 +3095,14 @@ describe("sources: what a home reads, told by each Tenant in order", () => {
   });
 
   it("tells another owner's agent's home of its grants, read from the directory, and lists them as granted", async () => {
+    // Agents hold their owner's repositories by explicit grants (A-339).
+    await ok(
+      tenantName("person"),
+      "PUT",
+      "/reach/access/" + String(REPOS.personRepo) + "/" + String(A.agent),
+      as("person"),
+      { role: "admin", refs: null, paths: null },
+    );
     // person's agent, which org's Tenant holds no row for: its owner from the directory's id blocks.
     await env.directory
       .prepare("INSERT OR REPLACE INTO id_blocks (b, owner_id) VALUES (?, ?)")
@@ -4312,7 +4404,15 @@ describe("the feed and reviews, as a reader sees them", () => {
       refs: null,
       paths: null,
     });
-    // The org's agent ranks admin by the owner rule, but one a member made is capped by them.
+    // Agents hold their owner's repositories by explicit grants (A-339).
+    await ok(
+      t,
+      "PUT",
+      "/reach/access/" + String(REPOS.orgRepo) + "/" + String(A.orgAgent),
+      as("person"),
+      { role: "admin", refs: null, paths: null },
+    );
+    // The org's agent ranks admin by its grant, but one a member made is capped by them.
     expect(await invite({ ...principal("orgAgent"), chain: [A.member] })).toBe(
       403,
     );
@@ -5379,8 +5479,11 @@ describe("the fed-views pull, and the reader's signature", () => {
       sig: Feed.NO_SIG,
       rows: 1,
     });
-    // The org's own agent: the owner term reads the account itself.
-    expect((await pulled(as("orgAgent"), "kind=repos")).sig).toBe(Feed.NO_SIG);
+    // The org's own agent with no grant: ownership gives it nothing (A-339), so its page is what
+    // any non-member's is, and shared.
+    expect((await pulled(as("orgAgent"), "kind=repos")).sig).not.toBe(
+      Feed.NO_SIG,
+    );
     // The reader's own reviews.
     expect(
       (await pulled(as("member"), "kind=reviews&filter=involved")).sig,
@@ -5726,5 +5829,138 @@ describe("repository facts, and the updated and pushed orders", () => {
       ]),
     ).toEqual({ acked: 3, refused: [] });
     expect((await page("sort=pushed")).ids).toEqual([]);
+  });
+});
+
+describe("search facts", () => {
+  beforeEach(buildWorld);
+  const t = (): string => tenantName("person");
+  // The write waits COALESCE_MS for more changes; here it's due at once.
+  const settle = async (): Promise<void> => {
+    const stub = env.TenantDomain.getByName(t());
+    for (let i = 0; i < 6; i++) {
+      await runInDurableObject(stub, (_i: unknown, state: DurableObjectState) =>
+        state.storage.sql
+          .exec(
+            "UPDATE actor_queue SET scheduled = 0 WHERE type = 'facts/write' RETURNING messageId",
+          )
+          .toArray(),
+      );
+      if (!(await runDurableObjectAlarm(stub))) return;
+    }
+  };
+  const row = () =>
+    env.facts
+      .prepare(
+        "SELECT id, tenant, name, full_name AS fullName, public, description, state_v AS stateV FROM repo_facts WHERE id = ?",
+      )
+      .bind(REPOS.personRepo)
+      .first();
+  const stream = { kind: "repo" as const, id: REPOS.personRepo };
+  const facts = (seq: number, description: string) => ({
+    type: "repo/facts" as const,
+    seq,
+    at: 0,
+    repoId: REPOS.personRepo,
+    description,
+    defaultBranch: "main",
+    parentId: null,
+    updatedAt: 1,
+    pushedAt: null,
+    lastPush: null,
+    refs: 1,
+    openPulls: 0,
+  });
+
+  it("writes a Tenant's public repositories to its fact store, and follows them", async () => {
+    // The backfill's first write records the store and sends the repository ingest saw.
+    await settle();
+    expect(await row()).toMatchObject({
+      id: REPOS.personRepo,
+      tenant: A.person,
+      fullName: "mona/kiosk",
+      public: 1,
+    });
+    await deliver(t(), stream, [facts(2, "A kiosk")]);
+    await settle();
+    expect(await row()).toMatchObject({ description: "A kiosk", stateV: 2 });
+    // Ranked on D1's own FTS5: the row's token counts are its index's, and fts_stats sums them.
+    expect(
+      await env.facts
+        .prepare(
+          "SELECT f.name_tokens AS n, f.description_tokens AS d FROM repos_fts " +
+            "JOIN repo_facts f ON f.id = repos_fts.rowid WHERE repos_fts MATCH 'kiosk' AND f.id = ?",
+        )
+        .bind(REPOS.personRepo)
+        .first(),
+    ).toEqual({ n: 1, d: 2 });
+    const sums = () =>
+      env.facts
+        .prepare(
+          "SELECT (SELECT docs FROM fts_stats) - count(*) AS docs, " +
+            "(SELECT name_tokens FROM fts_stats) - coalesce(sum(name_tokens), 0) AS names, " +
+            "(SELECT description_tokens FROM fts_stats) - coalesce(sum(description_tokens), 0) AS descriptions " +
+            "FROM repo_facts WHERE public = 1",
+        )
+        .first();
+    expect(await sums()).toEqual({ docs: 0, names: 0, descriptions: 0 });
+    // The owner renamed: no repository version moves, and its rows are written afresh.
+    await deliver(t(), { kind: "account", id: A.person }, [
+      {
+        type: "account/renamed",
+        seq: 3,
+        at: 0,
+        accountId: A.person,
+        login: "octo",
+      },
+    ]);
+    await settle();
+    expect(await row()).toMatchObject({ fullName: "octo/kiosk", stateV: 2 });
+    expect(await sums()).toEqual({ docs: 0, names: 0, descriptions: 0 });
+    // Made private: the row stays as the mark, with nothing search shows.
+    await deliver(t(), stream, [
+      {
+        type: "repo/visibility",
+        seq: 3,
+        at: 0,
+        repoId: REPOS.personRepo,
+        visibility: "private",
+      },
+    ]);
+    await settle();
+    expect(await row()).toMatchObject({
+      public: 0,
+      description: null,
+      name: "",
+      fullName: "/",
+    });
+    // Renamed while private: the shared store never learns the name.
+    await deliver(t(), stream, [
+      {
+        type: "repo/renamed",
+        seq: 4,
+        at: 0,
+        repoId: REPOS.personRepo,
+        name: "secret-plans",
+      },
+    ]);
+    await settle();
+    expect(await row()).toMatchObject({ name: "", fullName: "/", stateV: 4 });
+    expect(await sums()).toEqual({ docs: 0, names: 0, descriptions: 0 });
+    // Removed from this Tenant: its row goes.
+    await deliver(t(), stream, [
+      { type: "repo/removed", seq: 5, at: 0, repoId: REPOS.personRepo },
+    ]);
+    await settle();
+    expect(await row()).toBeNull();
+    // Nothing left to write.
+    const left = await runInDurableObject(
+      env.TenantDomain.getByName(t()),
+      (_i: unknown, state: DurableObjectState) =>
+        state.storage.sql
+          .exec<{ n: number }>("SELECT count(*) AS n FROM facts_out")
+          .one().n,
+    );
+    expect(left).toBe(0);
   });
 });

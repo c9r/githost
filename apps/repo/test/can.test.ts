@@ -227,6 +227,7 @@ async function decideCounted(
           move: async () => "moved" as const,
           ended: async () => new Set<number>(),
           takenNames: async () => new Set<string>(),
+          ids: async () => new Map<string, number>(),
           rename: () => Promise.resolve("renamed" as const),
         },
       };
@@ -729,6 +730,7 @@ describe("can: path grants", () => {
             move: async () => "moved" as const,
             ended: async () => new Set<number>(),
             takenNames: async () => new Set<string>(),
+            ids: async () => new Map<string, number>(),
             rename: () => Promise.resolve("renamed" as const),
           },
         });

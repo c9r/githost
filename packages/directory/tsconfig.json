@@ -10,5 +10,5 @@
     "noEmit": true
   },
   // The directory's queries take a D1Like, so they need no Workers types; Node's are for node:test.
-  "include": ["src", "test"]
+  "include": ["src", "test", "scripts"]
 }

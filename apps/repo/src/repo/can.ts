@@ -78,6 +78,11 @@ interface CanAnswer {
   readonly bypass: string | null;
   /** The caller's path limits, for the write's changed paths. */
   readonly paths: PathGate;
+  /**
+   * The caller could push here: the write role, and contents:write on its token, job token and
+   * agent grant (each it has). What a text's reach "now" asks of its writer (main's contents:write).
+   */
+  readonly pushes: boolean;
 }
 
 type CanPerms = Readonly<Record<string, "read" | "write" | "none">>;
@@ -243,15 +248,10 @@ async function factsOf(
     subject,
     read ? base.grantVersion : undefined,
   );
-  // An owner's agent holds admin from its owner; with a chain (V2) the Tenant's answer is already the
-  // lowest over the agent and every link, and caps it.
-  const role: Role | null = owned
-    ? subject.chain.length === 0
-      ? "admin"
-      : reach.role
-    : rank(reach.role) > rank(floor)
-      ? reach.role
-      : floor;
+  // An owner's agent holds no role from ownership, as on main: the Tenant's answer, what it was
+  // granted (rev-authority's A-339), or the visibility's floor.
+  const role: Role | null =
+    rank(reach.role) > rank(floor) ? reach.role : floor;
   return {
     ...base,
     role,
@@ -884,11 +884,18 @@ async function canAs(
       ? checkRef(access, f, role, rule, normalizePattern(params.ref), params)
       : null;
   const defaultRef = `refs/heads/${repo.defaultBranch}`;
+  const push = ACTIONS["contents:write"];
+  const pushes =
+    rank(role) >= rank(push.min) &&
+    [f.token?.scopes ?? null, f.jobPerms, f.grant?.scopes ?? null].every(
+      (have) => have === null || missingPermission(push, have) === null,
+    );
   return {
     role,
     inside: insideOf(f, repo),
     subject,
     bypass,
+    pushes,
     paths: pathGate(
       pathScopes(f),
       role,

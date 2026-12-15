@@ -18,12 +18,15 @@ import * as CiOps from "./rest/ci-ops.ts";
 import * as IssuesOps from "./rest/issues-ops.ts";
 import * as PullsOps from "./rest/pulls-ops.ts";
 import * as CodeOps from "./rest/code-ops.ts";
+import * as ContentsOps from "./rest/contents-ops.ts";
 import * as ProvenanceOps from "./rest/provenance-ops.ts";
 import * as RecordOps from "./rest/record-ops.ts";
+import { exportRoute, restoreRoute } from "./rest/export-ops.ts";
 import { importsRoute } from "./rest/imports-ops.ts";
 import * as WebhooksOps from "./rest/webhooks-ops.ts";
 import * as ReleasesOps from "./rest/releases-ops.ts";
 import * as ReachOps from "./rest/reach-ops.ts";
+import * as CollaboratorOps from "./rest/collaborator-ops.ts";
 import * as ReposOps from "./rest/repos-ops.ts";
 import * as RestOps from "./rest/rest-ops.ts";
 import {
@@ -312,8 +315,12 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
     return await get(() => RestOps.getRateLimit(call));
   if (s.length === 2 && a === "repositories" && b !== undefined)
     return await get(() => RestOps.getRepoById(call, b));
-  if (s.length === 3 && a === "repos" && b !== undefined && c !== undefined)
+  if (s.length === 3 && a === "repos" && b !== undefined && c !== undefined) {
+    const method = routing.request.method;
+    if (method === "PATCH") return await ReposOps.patchRepo(call, b, c);
+    if (method === "DELETE") return await ReposOps.deleteRepo(call, b, c);
     return await get(() => RestOps.getRepo(call, b, c));
+  }
   if (a === "repos" && b !== undefined && c !== undefined) {
     const tail = s.slice(3);
     if (tail[0] === "pulls" || tail[0] === "merge-queue")
@@ -337,6 +344,18 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
     }
     if (tail.length === 1 && tail[0] === "activity")
       return await get(() => ReposOps.getActivity(call, b, c));
+    if (tail.length === 1 && tail[0] === "files")
+      return routing.request.method === "POST"
+        ? await ContentsOps.postFiles(call, b, c)
+        : notAllowed();
+    // A file's path holds slashes: the rest of the path is the file's.
+    if (tail.length >= 2 && tail[0] === "contents") {
+      const path = tail.slice(1).join("/");
+      const m = routing.request.method;
+      if (m === "PUT") return await ContentsOps.putContents(call, b, c, path);
+      if (m === "DELETE")
+        return await ContentsOps.deleteContents(call, b, c, path);
+    }
     if (tail.length === 2 && tail[0] === "provenance" && tail[1] === "sessions")
       return routing.request.method === "POST"
         ? await ProvenanceOps.postSessions(call, b, c)
@@ -363,6 +382,17 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
       return await post(() => ReposOps.postRestoreArchived(call, b, c));
     if (tail.length === 1 && tail[0] === "collaborators")
       return await get(() => ReposOps.getCollaborators(call, b, c));
+    // A collaborator's permission: …/collaborators/:username/permission, an agent's `owner/name`
+    // in one segment or two. A GET ending in `permission` is always this read.
+    if (
+      routing.request.method === "GET" &&
+      (tail.length === 3 || tail.length === 4) &&
+      tail[0] === "collaborators" &&
+      tail.at(-1) === "permission"
+    ) {
+      const who = tail.slice(1, -1).join("/");
+      return await CollaboratorOps.getCollaboratorPermission(call, b, c, who);
+    }
     // An agent's `owner/name` is one segment (%2F) or two, as GitHub's clients send it either way.
     if (
       (tail.length === 2 || tail.length === 3) &&
@@ -374,6 +404,8 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
         return await ReposOps.putCollaborator(call, b, c, who);
       if (routing.request.method === "DELETE")
         return await ReposOps.deleteCollaborator(call, b, c, who);
+      if (routing.request.method === "GET")
+        return await CollaboratorOps.getCollaborator(call, b, c, who);
       return notAllowed();
     }
     if (
@@ -437,6 +469,15 @@ async function routeCi(
   ): Promise<Response> => (method === m ? await answer() : notAllowed());
   if (s.length === 1 && a === "check-runs")
     return await only("POST", () => CiOps.postCheckRun(call, owner, name));
+  if (
+    s.length === 3 &&
+    a === "check-runs" &&
+    b !== undefined &&
+    c === "annotations"
+  )
+    return await only("GET", () =>
+      CiOps.getCheckRunAnnotations(call, owner, name, b),
+    );
   if (s.length === 2 && a === "statuses" && b !== undefined)
     return await only("POST", () => CiOps.postStatus(call, owner, name, b));
   if (
@@ -639,6 +680,17 @@ async function routeRepos(routing: ApiRouting): Promise<Response> {
     );
   if (owner !== undefined && name !== undefined && area === "imports")
     return await importsRoute(call, owner, name, s.slice(3));
+  // Export and restore: /api/repos/:owner%2Fname/export/…, as backup.ts names a repository, or the
+  // owner form.
+  const full = owner?.split("/") ?? [];
+  if (full.length === 2 && name === "export")
+    return await exportRoute(call, full[0] ?? "", full[1] ?? "", s.slice(2));
+  if (owner !== undefined && name !== undefined && area === "export")
+    return await exportRoute(call, owner, name, s.slice(3));
+  if (full.length === 2 && name === "restore")
+    return await restoreRoute(call, full[0] ?? "", full[1] ?? "", s.slice(2));
+  if (owner !== undefined && name !== undefined && area === "restore")
+    return await restoreRoute(call, owner, name, s.slice(3));
   if (
     s.length === 3 &&
     owner !== undefined &&

@@ -8,7 +8,8 @@ import {
   reposByIds,
   type DirectoryRepo,
 } from "@githost/directory/read";
-import type { View as RepoView } from "@githost/repo/repo";
+import type { Edit as RepoEdit, View as RepoView } from "@githost/repo/repo";
+import * as RepoClient from "@githost/repo/repo-client";
 import { flag, invalid, oneOf, text, type Body } from "./body.ts";
 import { repoShape } from "@githost/github-shapes/repos";
 import type { Deps } from "./deps.ts";
@@ -20,6 +21,8 @@ export const BOUNDS = {
   getRepoById: 2,
   createUserRepo: 3,
   createOrgRepo: 4,
+  editRepo: 4,
+  deleteRepo: 2,
 } as const;
 
 /** The repository, and the version api derives its ETag from. */
@@ -186,4 +189,94 @@ async function createUnder(
   );
   if (d === undefined) throw notFound();
   return found(deps, d, await deps.repo.get({ repoId: d.id }));
+}
+
+/** The fields `PATCH /repos/:owner/:repo` takes; any other is refused, as main refused it. */
+const EDITABLE = [
+  "name",
+  "description",
+  "homepage",
+  "private",
+  "visibility",
+  "default_branch",
+] as const;
+
+/** A description: at most 350 characters, as main held it; null or "" clears it. */
+const MAX_DESCRIPTION = 350;
+
+/** GitHub's PATCH body as the Repo's edit: 422 for a field githost doesn't take, or a bad value. */
+function editOf(b: Body): RepoEdit {
+  const unknown = Object.keys(b).filter(
+    (k) => !(EDITABLE as readonly string[]).includes(k),
+  );
+  if (unknown.length > 0)
+    throw invalid("unsupported fields: " + unknown.join(", "));
+  const description = b.description === null ? null : text(b, "description");
+  if (
+    description !== null &&
+    description !== undefined &&
+    description.length > MAX_DESCRIPTION
+  )
+    throw invalid(
+      "description must be a string of at most " +
+        String(MAX_DESCRIPTION) +
+        " characters",
+    );
+  const homepage = b.homepage === null ? null : text(b, "homepage");
+  const priv = flag(b, "private");
+  const visibility =
+    oneOf(b, "visibility", ["public", "private"] as const) ??
+    (priv === undefined ? undefined : priv ? "private" : "public");
+  const name = text(b, "name");
+  if (name === "") throw invalid("name can't be empty");
+  const defaultBranch = text(b, "default_branch");
+  if (defaultBranch === "" || defaultBranch?.startsWith("refs/") === true)
+    throw invalid("default_branch must be a branch name");
+  return {
+    ...(name === undefined ? {} : { name }),
+    ...(description === undefined
+      ? {}
+      : { description: description === "" ? null : description }),
+    ...(homepage === undefined
+      ? {}
+      : { homepage: homepage === "" ? null : homepage }),
+    ...(visibility === undefined ? {} : { visibility }),
+    ...(defaultBranch === undefined ? {} : { defaultBranch }),
+  };
+}
+
+/**
+ * `PATCH /repos/:owner/:repo {name?, description?, homepage?, private?, visibility?,
+ * default_branch?}`: the Repo edits it on the caller's seal, holding members:admin, an existing
+ * default branch, a fork's visibility and the acceptance org's privacy; the repository answered as
+ * GitHub's. Calls: directory repoByName (1), the Repo's PATCH / (2), its GET / (1).
+ */
+export async function editRepo(
+  deps: Deps,
+  owner: string,
+  name: string,
+  b: Body,
+): Promise<RepoFound> {
+  signedIn(deps);
+  const edit = editOf(b);
+  const d = await repoByName(deps.directory, owner, name);
+  if (d === undefined) throw notFound();
+  const after = await RepoClient.edit(deps.collab, d.id, edit);
+  const view = await deps.repo.get({ repoId: d.id });
+  return found(deps, { ...d, name: after.name, redirected: false }, view);
+}
+
+/**
+ * `DELETE /repos/:owner/:repo`: the Repo deletes it on the caller's seal (members:admin), restorable
+ * for 90 days. Calls: directory repoByName (1), the Repo's DELETE / (1).
+ */
+export async function deleteRepo(
+  deps: Deps,
+  owner: string,
+  name: string,
+): Promise<void> {
+  signedIn(deps);
+  const d = await repoByName(deps.directory, owner, name);
+  if (d === undefined) throw notFound();
+  await RepoClient.remove(deps.collab, d.id);
 }

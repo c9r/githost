@@ -7,6 +7,7 @@
 import {
   DEAD,
   NONE,
+  STREAM_CPU_MS,
   consumer,
   VERIFY_VARS,
   type QueueProducer,
@@ -95,6 +96,8 @@ export const resources: ResourcesOf = (mode) => {
     ],
     // Its worst route, consumer batch or alarm (src/routes.ts).
     subrequests: maxSubrequests(),
+    // RepoService's /git/fetch pipes a streamed fetch's pack from EngineService to git.
+    cpuMs: STREAM_CPU_MS,
     // VAPID_SUBJECT: the operator's contact (`mailto:` or `https:`) that Web Push names; "" is
     // unset, and nothing is pushed.
     vars: {

@@ -83,14 +83,19 @@ void describe("collaborators", () => {
       { ref_patterns: ["has space"] },
       { paths: ["docs/*"] },
       { paths: "docs/" },
+      // Bounds in UTF-8 bytes, as a claims seal counts them: 256 "é" are 512 bytes.
+      { ref_patterns: ["é".repeat(256)] },
+      { paths: ["文".repeat(134)] },
+      { paths: ["a\u007f/"] },
+      { paths: ["\uD800"] },
     ])
       await assert.rejects(
         putCollaborator(deps, "mona", "kiosk", "stranger", b),
         status(422),
       );
     const limited = await putCollaborator(deps, "mona", "kiosk", "stranger", {
-      ref_patterns: ["docs/*"],
-      paths: ["docs/"],
+      ref_patterns: ["docs/*", "é".repeat(128)],
+      paths: ["docs/", "文".repeat(133)],
     });
     assert.equal(limited?.permissions, "write");
   });

@@ -6,6 +6,7 @@ import type { Job } from "@githost/engine/contract";
 import type { Migration } from "@githost/lib/migrate";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
+import * as ExportSql from "../export/export-sql.ts";
 import migration0001 from "../../migrations/packs/0001-packs.sql";
 import migration0002 from "../../migrations/packs/0002-pack-jobs.sql";
 import migration0003 from "../../migrations/packs/0003-receive-seal.sql";
@@ -197,7 +198,7 @@ function insertGarbage(
 
 /**
  * Up to `limit` garbage keys stored at or before `before`, oldest first, none of them listed again
- * (a key re-listed stays in R2).
+ * (a key re-listed stays in R2) or pinned by an open export (export-sql.ts).
  */
 function selectCollectable(
   sql: SqlStorage,
@@ -206,7 +207,9 @@ function selectCollectable(
 ): string[] {
   return sql
     .exec<{ key: string }>(
-      "SELECT g.key FROM pack_garbage g WHERE g.at <= ? AND NOT EXISTS (SELECT 1 FROM packs p WHERE p.key = g.key) ORDER BY g.at LIMIT ?",
+      "SELECT g.key FROM pack_garbage g WHERE g.at <= ? AND NOT EXISTS (SELECT 1 FROM packs p WHERE p.key = g.key) AND " +
+        ExportSql.PINNED +
+        " ORDER BY g.at LIMIT ?",
       before,
       limit,
     )
@@ -235,10 +238,15 @@ function selectRepacked(sql: SqlStorage, keys: readonly string[]): Set<string> {
   );
 }
 
-/** When the oldest garbage left was recorded, or undefined when there's none. */
+/**
+ * When the oldest garbage left was recorded, or undefined when there's none. An open export's
+ * pinned packs aren't counted: its end arms collect again (ExportOps).
+ */
 function selectGarbageOldest(sql: SqlStorage): number | undefined {
   const [row] = sql
-    .exec<{ at: number | null }>("SELECT MIN(at) AS at FROM pack_garbage")
+    .exec<{ at: number | null }>(
+      "SELECT MIN(g.at) AS at FROM pack_garbage g WHERE " + ExportSql.PINNED,
+    )
     .toArray();
   return row?.at ?? undefined;
 }
@@ -862,6 +870,50 @@ function setWork(sql: SqlStorage, name: string, at: number): void {
   );
 }
 
+/** The cursor the wake mark `name` keeps (a listing's place), or null when it keeps none. */
+function selectWorkCursor(sql: SqlStorage, name: string): string | null {
+  const [row] = sql
+    .exec<{ cursor: string | null }>(
+      "SELECT cursor FROM pack_work WHERE name = ?",
+      name,
+    )
+    .toArray();
+  return row?.cursor ?? null;
+}
+
+/** Keep `cursor` beside the wake mark `name` (null forgets it), its due time as it is. */
+function setWorkCursor(
+  sql: SqlStorage,
+  name: string,
+  cursor: string | null,
+): void {
+  sql.exec(
+    "INSERT INTO pack_work (name, due_at, cursor) VALUES (?, NULL, ?) ON CONFLICT (name) DO UPDATE SET cursor = excluded.cursor",
+    name,
+    cursor,
+  );
+}
+
+/**
+ * Of `keys`, those a row names: a listed pack, garbage, a receive's pack, or the output of a job
+ * not yet ended. One query, whatever the number of keys.
+ */
+function selectNamed(sql: SqlStorage, keys: readonly string[]): Set<string> {
+  if (keys.length === 0) return new Set();
+  return new Set(
+    sql
+      .exec<{ key: string }>(
+        `SELECT value AS key FROM json_each(?) WHERE value IN (SELECT key FROM packs)
+           OR value IN (SELECT key FROM pack_garbage)
+           OR value IN (SELECT pack_key FROM receives)
+           OR value IN (SELECT output_key FROM pack_jobs WHERE state IN ('running', 'reported') AND output_key IS NOT NULL)`,
+        JSON.stringify(keys),
+      )
+      .toArray()
+      .map((r) => r.key),
+  );
+}
+
 /** When the wake mark `name` is due, or undefined while it's unset. */
 function selectWork(sql: SqlStorage, name: string): number | undefined {
   const [row] = sql
@@ -921,8 +973,11 @@ export {
   endJob,
   markWork,
   clearWork,
+  selectNamed,
   selectWork,
+  selectWorkCursor,
   setWork,
+  setWorkCursor,
   selectLive,
   replaceLive,
   selectUnsettled,

@@ -7,10 +7,46 @@ import {
   pageResponse,
 } from "../src/rest/rest-http.ts";
 import { forStranger } from "../src/rest/strangers.ts";
-import { REPO_VIEW, fakeWorld } from "./fakes.ts";
+import { REPO_VIEW, SCOUT_ID, fakeWorld, field } from "./fakes.ts";
 import { ORIGIN, call } from "./http.ts";
 
 describe("GET /api/v3/repos/:owner/:repo", () => {
+  it("refuses an Authorization header it can't read 401, never as a stranger; reads GitHub's `token` scheme and Basic's password", async () => {
+    const w = fakeWorld();
+    for (const header of [
+      "Basic !!!",
+      "Basic " + btoa("mona"),
+      "Basic " + btoa("mona:"),
+      "Bearer",
+      "Bearer ",
+      "Digest x",
+      "",
+    ]) {
+      const r = await call(w, "GET", "/api/v3/repos/acceptance/pin", {
+        headers: { authorization: header },
+      });
+      expect([header, r.status]).toEqual([header, 401]);
+      expect(r.body).toMatchObject({ message: "Bad credentials" });
+    }
+    expect(w.sent.filter((s) => s.to === "repo")).toEqual([]);
+    const token = await call(w, "GET", "/api/v3/repos/acceptance/pin", {
+      headers: { authorization: "token " + w.accounts.person.token },
+    });
+    expect(token.status).toBe(200);
+    // HTTP Basic with the token as its password, as `curl -u login:token` sends it.
+    const basic = await call(w, "GET", "/api/v3/repos/acceptance/pin", {
+      headers: {
+        authorization: "Basic " + btoa("anyone:" + w.accounts.person.token),
+      },
+    });
+    expect(basic.status).toBe(200);
+    expect(
+      w.sent
+        .filter((s) => s.to === "repo")
+        .map((s) => s.authorization !== null),
+    ).toEqual([true, true]);
+  });
+
   it("answers a stranger, charged to its address, with the repository and its ETag", async () => {
     const w = fakeWorld();
     const r = await call(w, "GET", "/api/v3/repos/acceptance/pin");
@@ -54,6 +90,27 @@ describe("GET /api/v3/repos/:owner/:repo", () => {
     expect(w.credentials.keys.length + w.anon.keys.length).toBeGreaterThan(0);
   });
 
+  it("reads GitHub's `token` scheme (gh's) and Basic's password as a bearer", async () => {
+    const w = fakeWorld();
+    const token = await call(w, "GET", "/api/v3/repos/acceptance/pin", {
+      auth: "token " + w.accounts.person.token,
+    });
+    expect(token.status).toBe(200);
+    const [repo] = w.sent.filter((s) => s.to === "repo");
+    expect(repo?.authorization).toMatch(/^Bearer \S+$/);
+    const refused = await call(w, "GET", "/api/v3/repos/acceptance/pin", {
+      auth: "token ghp_nobody",
+    });
+    expect(refused.status).toBe(401);
+    const basic = await call(w, "GET", "/api/v3/repos/acceptance/pin", {
+      auth: "Basic " + btoa("person:" + w.accounts.person.token),
+    });
+    expect(basic.status).toBe(200);
+    expect(w.sent.filter((s) => s.to === "repo").at(-1)?.authorization).toMatch(
+      /^Bearer \S+$/,
+    );
+  });
+
   it("refuses a bad credential 401, before any Domain", async () => {
     const w = fakeWorld();
     const r = await call(w, "GET", "/api/v3/repos/acceptance/pin", {
@@ -69,11 +126,19 @@ describe("GET /api/v3/repos/:owner/:repo", () => {
     expect(r.status).toBe(404);
   });
 
-  it("is GET only, and nothing else under /api/v3 answers", async () => {
+  it("takes GET, PATCH and DELETE, and nothing else under /api/v3 answers", async () => {
     const w = fakeWorld();
+    expect((await call(w, "PUT", "/api/v3/repos/acceptance/pin")).status).toBe(
+      405,
+    );
+    const auth = "Bearer " + w.accounts.person.token;
     expect(
-      (await call(w, "DELETE", "/api/v3/repos/acceptance/pin")).status,
-    ).toBe(405);
+      (await call(w, "DELETE", "/api/v3/repos/acceptance/pin", { auth }))
+        .status,
+    ).toBe(204);
+    expect(
+      (await call(w, "PATCH", "/api/v3/repos/acceptance/pin")).status,
+    ).toBe(401);
     expect((await call(w, "GET", "/api/v3/nothing/here")).status).toBe(404);
   });
 });
@@ -398,5 +463,59 @@ describe("what a stranger reads", () => {
       event: { id: 4 },
       n: [1, "x", null, true],
     });
+  });
+});
+
+describe("a collaborator's role", () => {
+  const PIN = "/api/v3/repos/acceptance/pin/collaborators/";
+  it("answers 204 or 404 and GitHub's permission, an agent's lowest over its chain, on granted roles only", async () => {
+    const w = fakeWorld({
+      reach: {
+        session: null,
+        exhausted: false,
+        roles: { 101: "admin", [SCOUT_ID]: "admin", 102: "read" },
+      },
+    });
+    const auth = "Bearer " + w.accounts.admin.token;
+    // scout holds admin, its owner (its chain) admin: admin; a reader is read; hubot holds none.
+    expect((await call(w, "GET", PIN + "mona%2Fscout", { auth })).status).toBe(
+      204,
+    );
+    const p = await call(w, "GET", PIN + "mona/scout/permission", { auth });
+    expect(p.status).toBe(200);
+    expect(p.body).toMatchObject({
+      permission: "admin",
+      role_name: "admin",
+      user: { login: "mona/scout", role_name: "admin" },
+    });
+    expect(
+      w.sent
+        .filter((s) => s.path === "/reach/roles")
+        .every((s) => field(s.body, "granted") === true),
+    ).toBe(true);
+    expect((await call(w, "GET", PIN + "nobody-at-all", { auth })).status).toBe(
+      404,
+    );
+  });
+
+  it("caps an agent by its chain, refuses a reader asking about another 403 and a stranger 401", async () => {
+    const w = fakeWorld({
+      reach: {
+        session: null,
+        exhausted: false,
+        roles: { 101: "read", [SCOUT_ID]: "admin", 102: "admin" },
+      },
+    });
+    const admin = "Bearer " + w.accounts.person.token;
+    const p = await call(w, "GET", PIN + "mona/scout/permission", {
+      auth: admin,
+    });
+    expect(p.body).toMatchObject({ permission: "read", role_name: "read" });
+    const reader = "Bearer " + w.accounts.admin.token;
+    expect(
+      (await call(w, "GET", PIN + "mona/scout/permission", { auth: reader }))
+        .status,
+    ).toBe(403);
+    expect((await call(w, "GET", PIN + "mona/scout")).status).toBe(401);
   });
 });

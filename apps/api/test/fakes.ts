@@ -176,6 +176,7 @@ function actsAnonymously(opened: OpenedClaims): boolean {
 const ACCEPTANCE: Accept = { iss: ["api"], purpose: "acceptance" };
 const CREATE: Accept = { iss: ["api"], purpose: "create" };
 const IMPORTS: Accept = { iss: ["api"], purpose: "imports" };
+const EXPORT: Accept = { iss: ["api"], purpose: "export" };
 
 // ---- the accounts ----
 
@@ -705,6 +706,34 @@ async function fakeRepoService(s: Sent): Promise<Answer> {
         body: { results: [{ ref: "refs/heads/main", error: "x" }] },
       };
   }
+  // Export, on S(api, export) on the caller's seal: a start, a manifest, a page, objects, an end.
+  if (s.path.startsWith("/export/")) {
+    const exporting = await claimsOr(s, "repo", EXPORT);
+    if (isAnswer(exporting)) return exporting;
+    const id = "00000000-0000-4000-8000-000000000002";
+    if (s.method === "POST") return { status: 201, body: { id, format: 2 } };
+    if (s.method === "DELETE") return { status: 200, body: {} };
+    if (s.path.includes("/tables/"))
+      return {
+        status: 200,
+        body: { columns: ["name"], rows: [["main"]], next: null },
+      };
+    if (/\/objects(\?|$)/.test(s.path))
+      return { status: 200, body: { objects: [], cursor: null } };
+    if (/\/object(\?|$)/.test(s.path))
+      return { status: 200, body: null, text: "PACK" };
+    return { status: 200, body: { id, format: 2 } };
+  }
+  // Restore, on S(api, export) on the caller's seal: each answer as RepoService's.
+  if (s.path.startsWith("/restore/")) {
+    const restoring = await claimsOr(s, "repo", EXPORT);
+    if (isAnswer(restoring)) return restoring;
+    if (s.method === "DELETE") return { status: 204, body: null };
+    return {
+      status: 200,
+      body: { id: "00000000-0000-4000-8000-000000000003" },
+    };
+  }
   // A fork, on S(api, create) on the caller's seal: the new repository (the fake's pin).
   if (s.method === "POST" && s.path === "/forks") {
     const creating = await claimsOr(s, "repo", CREATE);
@@ -956,6 +985,14 @@ async function fakeRepo(
   if (pitr !== undefined) return pitr;
   if (s.method === "GET" && s.path === "/")
     return hidden ? NOT_FOUND : { status: 200, body: REPO_VIEW };
+  // The repository edited (the row as edited) or deleted, as the Repo answers them.
+  if (s.method === "PATCH" && s.path === "/")
+    return {
+      status: 200,
+      body: { ...REPO_VIEW.repo, ...(s.body as Record<string, unknown>) },
+    };
+  if (s.method === "DELETE" && s.path === "/")
+    return { status: 204, body: null };
   if (s.method === "GET" && s.path === "/issues/7")
     return { status: 200, body: { number: 7, title: "Write the plan" } };
   if (
@@ -1067,6 +1104,35 @@ async function fakeRepo(
       status: 200,
       body: { ref: field(s.body, "ref"), oid: "c".repeat(40) },
     };
+  // A commit (commits-http.ts): a path named gone.md isn't there; changed.md changed since its base.
+  if (s.method === "POST" && s.path === "/commits") {
+    const edits = field(s.body, "edits");
+    const paths = Array.isArray(edits)
+      ? edits.map((e: unknown) => String(field(e, "path")))
+      : [];
+    if (paths.includes("gone.md"))
+      return {
+        status: 409,
+        body: { type: "gone", message: "no file there now: gone.md" },
+      };
+    if (paths.includes("changed.md"))
+      return {
+        status: 409,
+        body: {
+          type: "changed",
+          message: "changed since you read it: changed.md",
+        },
+      };
+    return {
+      status: 201,
+      body: {
+        commit: "c".repeat(40),
+        tree: "d".repeat(40),
+        old: "a".repeat(40),
+        blobs: Object.fromEntries(paths.map((p) => [p, "b".repeat(40)])),
+      },
+    };
+  }
   const issues = fakeIssues(s);
   if (issues !== undefined) return issues;
   return await fakeLog(s, log);
@@ -1186,6 +1252,40 @@ function fakeCi(s: Sent): Answer | undefined {
         updatedAt: 0,
       },
     };
+  // A check run's annotations: check run 3 has one, past which it's the last page.
+  if (s.method === "GET" && s.path.startsWith("/ci/checks/3/annotations"))
+    return {
+      status: 200,
+      body: {
+        items: s.path.includes("cursor=")
+          ? []
+          : [
+              {
+                repoId: 501,
+                checkId: 3,
+                annotationId: 9,
+                path: "src/a b.ts",
+                startLine: 4,
+                endLine: 4,
+                startColumn: 2,
+                endColumn: 7,
+                level: "warning",
+                title: "Unused",
+                message: "x is never read",
+                rawDetails: null,
+              },
+            ],
+        next: s.path.includes("limit=1") ? "9" : null,
+        headOid: "e".repeat(40),
+        total: 1,
+        dropped: 0,
+      },
+    };
+  if (s.method === "GET" && /^\/ci\/checks\/\d+\/annotations/.test(s.path))
+    return {
+      status: 404,
+      body: { type: "not-found", message: "check run 4 not found" },
+    };
   if (s.method === "POST" && s.path.startsWith("/ci/statuses/"))
     return {
       status: 201,
@@ -1212,7 +1312,7 @@ function fakeCi(s: Sent): Answer | undefined {
       },
     };
   if (s.path.startsWith("/protection/")) {
-    if (s.method === "DELETE") return { status: 204, body: null };
+    if (s.method === "DELETE") return { status: 200, body: {} };
     return {
       status: 200,
       body: {

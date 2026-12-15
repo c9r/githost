@@ -8,28 +8,6 @@
 // A page whose gaps are all closed goes to design-head for review.
 
 export const GAPS = {
-  "commit-checks": {
-    missing:
-      "a pull request head's check runs, statuses and required checks; each listed pull's and queue entry's checks; a head's check annotations",
-    meanwhile:
-      "no checks in a pull request's merge box or Files changed, and no failing checks on the pull list's rows or the merge queue's entries (the commit page and commit list show theirs, lib/ci/read.ts)",
-    closes:
-      "web: the pull page's check runs and combined status (two calls, the people in its one naming batch); repo: a pull list's checks in its page read, the queue entry's group checks, and annotations",
-  },
-  watches: {
-    missing: "the viewer's watches in one repository",
-    meanwhile:
-      "Watch shows as not watching on a file page even where the viewer already watches",
-    closes:
-      "web-collab: read the repository's own list (repo's watches-client listWatches, one call) on the file page",
-  },
-  "issue-files": {
-    missing:
-      "the record's issue files in a filtered Issues list (by label, assignee or opener)",
-    meanwhile:
-      "a filtered Issues list shows only the database's issues (unfiltered, the first page lists issue files too)",
-    closes: "collab-port (the filtered list through repo's view query)",
-  },
   "code-search": {
     missing: "commit search in one repository (code search is served)",
     meanwhile:

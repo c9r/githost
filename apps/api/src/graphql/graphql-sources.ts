@@ -52,6 +52,16 @@ const SOURCE_LIST: readonly GraphqlSource[] = [
     2,
     "repo's merged readable by id on the caller's seal, the directory's names",
   ),
+  S(
+    "labelList",
+    2,
+    "Repo GET /labels (a page by name), and its picker GET /labels?q= for the total when the page alone doesn't give it",
+  ),
+  S(
+    "milestoneList",
+    2,
+    "Repo GET /milestones (a page), and its picker GET /milestones?q= for the total when the page alone doesn't give it",
+  ),
   // Mutations.
   S(
     "createRepository",
@@ -63,6 +73,21 @@ const SOURCE_LIST: readonly GraphqlSource[] = [
   S("closeIssue", 2, "Repo PATCH /issues/:n, names"),
   S("reopenIssue", 2, "Repo PATCH /issues/:n, names"),
   S("closePullRequest", 2, "Repo PATCH /pulls/:n, names"),
+  S("updateIssue", 2, "Repo PATCH /issues/:n, names"),
+  S("updateIssueComment", 2, "Repo PATCH /issues/comments/:id, names"),
+  S("deleteIssueComment", 1, "Repo DELETE /issues/comments/:id"),
+  S("addLabelsToLabelable", 2, "Repo POST /issues/:n/labels, names"),
+  // Read, then replace: one PATCH whatever the number of labels removed.
+  S(
+    "removeLabelsFromLabelable",
+    4,
+    "Repo GET /issues/:n and its names, then PATCH /issues/:n (the labels left) and its names",
+  ),
+  S(
+    "replaceActorsForAssignable",
+    3,
+    "the directory's accounts actorLogins name, Repo PATCH /issues/:n, names",
+  ),
   // A fork's head included: its row and tip (rest openStoredPull's BOUNDS).
   S(
     "createPullRequest",
@@ -115,7 +140,7 @@ const fields = (
     .map((n) => [type + "." + n, value]);
 
 const SHARED =
-  "databaseId title body state closed closedAt createdAt updatedAt author authorAssociation locked milestone assignees labels reactionGroups viewerDidAuthor";
+  "databaseId title body state closed closedAt createdAt updatedAt author authorAssociation locked milestone assignees assignedActors labels reactionGroups viewerDidAuthor";
 
 /** The level a field needs from its object (absent: free with the object). */
 const NEEDS: ReadonlyMap<string, string> = new Map([
@@ -157,6 +182,10 @@ const PROVIDES: ReadonlyMap<string, readonly string[]> = new Map([
   ["CreateIssuePayload.issue", ["issue"]],
   ["CloseIssuePayload.issue", ["issue"]],
   ["ReopenIssuePayload.issue", ["issue"]],
+  ["UpdateIssuePayload.issue", ["issue"]],
+  ["AddLabelsToLabelablePayload.labelable", ["issue"]],
+  ["RemoveLabelsFromLabelablePayload.labelable", ["issue"]],
+  ["ReplaceActorsForAssignablePayload.assignable", ["issue"]],
   ["ClosePullRequestPayload.pullRequest", ["issue", "pullBase"]],
   ["MergeQueueEntry.pullRequest", []],
 ]);
@@ -169,6 +198,8 @@ const CALLS: ReadonlyMap<string, string> = new Map([
   ["Repository.pullRequest", "pull"],
   ["Repository.issues", "issueList"],
   ["Repository.pullRequests", "pullList"],
+  ["Repository.labels", "labelList"],
+  ["Repository.milestones", "milestoneList"],
   ["Issue.comments", "comments"],
   ["PullRequest.comments", "comments"],
   ["Commit.statusCheckRollup", "checks"],
@@ -178,6 +209,12 @@ const CALLS: ReadonlyMap<string, string> = new Map([
   ["Mutation.closeIssue", "closeIssue"],
   ["Mutation.reopenIssue", "reopenIssue"],
   ["Mutation.closePullRequest", "closePullRequest"],
+  ["Mutation.updateIssue", "updateIssue"],
+  ["Mutation.updateIssueComment", "updateIssueComment"],
+  ["Mutation.deleteIssueComment", "deleteIssueComment"],
+  ["Mutation.addLabelsToLabelable", "addLabelsToLabelable"],
+  ["Mutation.removeLabelsFromLabelable", "removeLabelsFromLabelable"],
+  ["Mutation.replaceActorsForAssignable", "replaceActorsForAssignable"],
   ["Mutation.createPullRequest", "createPullRequest"],
   ["Mutation.addPullRequestReview", "addPullRequestReview"],
   ["Mutation.mergePullRequest", "mergePullRequest"],

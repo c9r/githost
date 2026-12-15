@@ -30,6 +30,12 @@ type Mutation {
   disablePullRequestAutoMerge(input: DisablePullRequestAutoMergeInput!): DisablePullRequestAutoMergePayload
   enqueuePullRequest(input: EnqueuePullRequestInput!): EnqueuePullRequestPayload
   dequeuePullRequest(input: DequeuePullRequestInput!): DequeuePullRequestPayload
+  updateIssue(input: UpdateIssueInput!): UpdateIssuePayload
+  updateIssueComment(input: UpdateIssueCommentInput!): UpdateIssueCommentPayload
+  deleteIssueComment(input: DeleteIssueCommentInput!): DeleteIssueCommentPayload
+  addLabelsToLabelable(input: AddLabelsToLabelableInput!): AddLabelsToLabelablePayload
+  removeLabelsFromLabelable(input: RemoveLabelsFromLabelableInput!): RemoveLabelsFromLabelablePayload
+  replaceActorsForAssignable(input: ReplaceActorsForAssignableInput!): ReplaceActorsForAssignablePayload
 }
 
 interface Node { id: ID! }
@@ -134,6 +140,8 @@ type Repository implements Node {
   issueOrPullRequest(number: Int!): IssueOrPullRequest
   issues(first: Int, after: String, last: Int, before: String, orderBy: IssueOrder, states: [IssueState!], labels: [String!], filterBy: IssueFilters): IssueConnection!
   pullRequests(first: Int, after: String, last: Int, before: String, orderBy: IssueOrder, states: [PullRequestState!], labels: [String!], headRefName: String, baseRefName: String): PullRequestConnection!
+  labels(first: Int, after: String, last: Int, before: String, orderBy: LabelOrder): LabelConnection
+  milestones(first: Int, after: String, last: Int, before: String, states: [MilestoneState!]): MilestoneConnection
 }
 
 union IssueOrPullRequest = Issue | PullRequest
@@ -173,6 +181,8 @@ type Label implements Node {
   color: String!
 }
 type LabelConnection { nodes: [Label], totalCount: Int!, pageInfo: PageInfo! }
+enum LabelOrderField { NAME CREATED_AT }
+input LabelOrder { field: LabelOrderField!, direction: OrderDirection! }
 
 type Milestone implements Node {
   id: ID!
@@ -185,6 +195,10 @@ type Milestone implements Node {
 }
 
 type UserConnection { nodes: [User], totalCount: Int!, pageInfo: PageInfo! }
+enum MilestoneState { OPEN CLOSED }
+type MilestoneConnection { nodes: [Milestone], totalCount: Int!, pageInfo: PageInfo! }
+union Assignee = User | Bot | Organization
+type AssigneeConnection { nodes: [Assignee], totalCount: Int!, pageInfo: PageInfo! }
 
 type IssueType implements Node { id: ID!, name: String!, description: String, color: String! }
 type SubIssuesSummary { total: Int!, completed: Int!, percentCompleted: Int! }
@@ -237,6 +251,7 @@ type Issue implements Node {
   repository: Repository!
   milestone: Milestone
   assignees(first: Int, after: String, last: Int, before: String): UserConnection!
+  assignedActors(first: Int, after: String, last: Int, before: String): AssigneeConnection!
   labels(first: Int, after: String, last: Int, before: String): LabelConnection
   comments(first: Int, after: String, last: Int, before: String): IssueCommentConnection!
   reactionGroups: [ReactionGroup!]
@@ -375,6 +390,7 @@ type PullRequest implements Node {
   repository: Repository!
   milestone: Milestone
   assignees(first: Int, after: String, last: Int, before: String): UserConnection!
+  assignedActors(first: Int, after: String, last: Int, before: String): AssigneeConnection!
   labels(first: Int, after: String, last: Int, before: String): LabelConnection
   comments(first: Int, after: String, last: Int, before: String): IssueCommentConnection!
   reactionGroups: [ReactionGroup!]
@@ -443,6 +459,31 @@ input CloseIssueInput { issueId: ID!, stateReason: IssueClosedStateReason, dupli
 type CloseIssuePayload { clientMutationId: String, issue: Issue }
 input ReopenIssueInput { issueId: ID!, clientMutationId: String }
 type ReopenIssuePayload { clientMutationId: String, issue: Issue }
+input UpdateIssueInput {
+  id: ID!
+  title: String
+  body: String
+  assigneeIds: [ID!]
+  milestoneId: ID
+  labelIds: [ID!]
+  state: IssueState
+  projectIds: [ID!]
+  issueTypeId: ID
+  clientMutationId: String
+}
+type UpdateIssuePayload { clientMutationId: String, issue: Issue }
+input UpdateIssueCommentInput { id: ID!, body: String!, clientMutationId: String }
+type UpdateIssueCommentPayload { clientMutationId: String, issueComment: IssueComment }
+input DeleteIssueCommentInput { id: ID!, clientMutationId: String }
+type DeleteIssueCommentPayload { clientMutationId: String }
+union Labelable = Issue | PullRequest
+union Assignable = Issue | PullRequest
+input AddLabelsToLabelableInput { labelableId: ID!, labelIds: [ID!]!, clientMutationId: String }
+type AddLabelsToLabelablePayload { clientMutationId: String, labelable: Labelable }
+input RemoveLabelsFromLabelableInput { labelableId: ID!, labelIds: [ID!]!, clientMutationId: String }
+type RemoveLabelsFromLabelablePayload { clientMutationId: String, labelable: Labelable }
+input ReplaceActorsForAssignableInput { assignableId: ID!, actorIds: [ID!], actorLogins: [String!], clientMutationId: String }
+type ReplaceActorsForAssignablePayload { clientMutationId: String, assignable: Assignable }
 
 input ClosePullRequestInput { pullRequestId: ID!, clientMutationId: String }
 type ClosePullRequestPayload { clientMutationId: String, pullRequest: PullRequest }

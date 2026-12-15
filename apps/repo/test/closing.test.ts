@@ -622,3 +622,73 @@ describe("closes #n", () => {
     expect(out.state).toBe("closed");
   });
 });
+
+describe("closes #n for issue files", () => {
+  it("queues the issue files a commit names as record/close jobs of twenty, as the pusher, leaving the database's own to close here", async () => {
+    const out = await withCollab(async (plain) => {
+      const one = issue(plain, "One");
+      // Twenty-five numbers held by issue files (the record aspect numbers them in the same sequence).
+      const files = Array.from({ length: 25 }, (_, i) =>
+        plain.context.sql
+          .exec<{ number: number }>(
+            "INSERT INTO issue_numbers (kind, path, at) VALUES ('file', ?, ?) RETURNING number",
+            "issues/file-" + String(i) + ".md",
+            T0,
+          )
+          .one(),
+      ).map((r) => r.number);
+      const access = withLog(
+        plain,
+        [
+          commitOf(
+            C,
+            "Fixes #" +
+              String(one) +
+              "\n\n" +
+              files.map((n) => "closes #" + String(n)).join(", "),
+          ),
+        ],
+        [],
+      );
+      move(access, PERSON, "refs/heads/main", ZERO, A);
+      move(access, PERSON, "refs/heads/main", A, C);
+      await drain(access);
+      return {
+        files,
+        state: IssuesSql.selectRow(access.context.sql, one)?.state,
+        jobs: access.context.sql
+          .exec<{ payload: string }>(
+            "SELECT payload FROM actor_queue WHERE type = 'record/close' ORDER BY messageId",
+          )
+          .toArray()
+          .map((r) => JSON.parse(r.payload) as { readonly act: number })
+          .map(({ act, ...job }) => {
+            const { accountId, chain } = ActsSql.select(
+              access.context.sql,
+              act,
+            );
+            return { ...job, by: { accountId, chain } };
+          }),
+      };
+    });
+    expect(out.state).toBe("closed");
+    expect(out.jobs).toEqual([
+      {
+        type: "record/close",
+        numbers: out.files.slice(0, 20),
+        pull: null,
+        commit: C,
+        by: { accountId: PERSON, ownerId: null },
+        tries: 0,
+      },
+      {
+        type: "record/close",
+        numbers: out.files.slice(20),
+        pull: null,
+        commit: C,
+        by: { accountId: PERSON, ownerId: null },
+        tries: 0,
+      },
+    ]);
+  });
+});

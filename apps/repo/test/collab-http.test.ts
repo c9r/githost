@@ -185,6 +185,7 @@ function fakes(
           return new Set(ids.filter((id) => ended.has(id)));
         },
         takenNames: async () => new Set<string>(),
+        ids: async () => new Map<string, number>(),
         rename: () => Promise.resolve("renamed" as const),
       },
     },
@@ -542,6 +543,41 @@ describe("pulls over HTTP", () => {
     ).toBe(200);
   });
 
+  it("dismisses a review only inside the caller's ref scope on the pull's base, as main did", async () => {
+    const f = fakes(
+      new Map([
+        [MEMBER, "write"],
+        [OTHER, "write"],
+      ]),
+      new Map(),
+      new Map([[MEMBER, ["refs/heads/agent/*"]]]),
+    );
+    const { stub, repoId } = await repo("public", f);
+    const opened = await call(stub, OWNER, "POST", "/pulls", {
+      title: "Wrap the header",
+      head: { ref: "wrap", oid: B, repoId },
+      base: { ref: "main", oid: A, repoId },
+    });
+    const reviews =
+      "/pulls/" +
+      String((opened.body as Pulls.Stored).issue.number) +
+      "/reviews";
+    const given = await call(stub, OTHER, "POST", reviews, {
+      event: "REQUEST_CHANGES",
+      body: "Not yet.",
+    });
+    expect(given.status).toBe(201);
+    const id = String((given.body as { reviewId: number }).reviewId);
+    const dismiss = (who: number) =>
+      call(stub, who, "PUT", reviews + "/" + id + "/dismissals", {
+        message: "Addressed.",
+      });
+    const scoped = await dismiss(MEMBER);
+    expect(scoped.status).toBe(403);
+    expect(JSON.stringify(scoped.body)).toContain("ref scope");
+    expect((await dismiss(OWNER)).status).toBe(200);
+  });
+
   it("holds a verdict to the reviewer's refs on the pull's base, as main did; a comment needs none", async () => {
     const f = fakes(
       new Map([[MEMBER, "write"]]),
@@ -788,6 +824,78 @@ describe("an API client's reads over HTTP", () => {
   });
 });
 
+describe("reach over HTTP", () => {
+  it("keeps a text's reach 'now' only from someone who could push: a token without contents:write sends", async () => {
+    const f = fakes(new Map([[MEMBER, "write"]]));
+    const { stub, repoId } = await repo("public", f);
+    const opened = await call(stub, OWNER, "POST", "/pulls", {
+      title: "Wrap the header",
+      head: { ref: "wrap", oid: B, repoId },
+      base: { ref: "main", oid: A, repoId },
+    });
+    const n = String((opened.body as Pulls.Stored).issue.number);
+    const withToken = async (
+      scopes: Readonly<Record<string, "read" | "write">>,
+      path: string,
+      body: unknown,
+    ): Promise<unknown> => {
+      const seal = await testSeal({
+        iss: "auth",
+        key: TEST_KEYS.authPrivate,
+        sub: {
+          ...user(OWNER),
+          token: { id: "t1", scopes, repos: "all", refs: null, paths: null },
+        },
+      });
+      const res = await stub.fetch("https://repo" + path, {
+        method: "POST",
+        headers: {
+          Authorization: "Bearer " + seal,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify(body),
+      });
+      expect(res.status).toBe(201);
+      const out: unknown = await res.json();
+      return typeof out === "object" && out !== null && "reach" in out
+        ? out.reach
+        : undefined;
+    };
+    const told = {
+      body: "@m look",
+      mentions: [MEMBER],
+      reach: { [MEMBER]: "now" },
+    };
+    const now = [{ accountId: MEMBER, act: "now" }];
+    expect({
+      comment: await withToken(
+        { pull_requests: "write" },
+        `/issues/${n}/comments`,
+        told,
+      ),
+      pushing: await withToken(
+        { pull_requests: "write", contents: "write" },
+        `/issues/${n}/comments`,
+        told,
+      ),
+      review: await withToken(
+        { pull_requests: "write" },
+        `/pulls/${n}/reviews`,
+        { event: "COMMENT", ...told },
+      ),
+      person: (
+        (await call(stub, OWNER, "POST", `/issues/${n}/comments`, told))
+          .body as { reach?: unknown }
+      ).reach,
+    }).toEqual({
+      comment: undefined,
+      pushing: now,
+      review: undefined,
+      person: now,
+    });
+  });
+});
+
 describe("merge over HTTP", () => {
   it("turns auto-merge off for its enabler, the pull's author, or someone who may merge: no one else", async () => {
     const { stub, repoId } = await repo(
@@ -886,6 +994,22 @@ describe("triage and branch reads over HTTP", () => {
       labels: { items: [{ name: "bug" }], total: 1 },
       milestones: { items: [], total: 0 },
       picked: { labels: ["bug", "header"], milestone: 1, assignees: [] },
+    });
+    // A picker's q is cut to 100 characters, as the gateway's was: a longer one still finds the
+    // label its first 100 name.
+    const long = "b".repeat(100);
+    await call(stub, OWNER, "POST", "/issues", {
+      title: "Long",
+      labels: [long],
+    });
+    const cut = await call(
+      stub,
+      null,
+      "GET",
+      "/issues/" + n + "/lists?q=" + long + "zzz",
+    );
+    expect(cut.body).toMatchObject({
+      labels: { items: [{ name: long }], total: 1 },
     });
     const picked = await call(stub, null, "GET", "/milestones?q=spr");
     expect(picked.body).toMatchObject({

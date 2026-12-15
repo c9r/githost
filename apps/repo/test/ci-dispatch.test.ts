@@ -79,6 +79,7 @@ const unusedDirectory: Repo.Ports["directory"] = {
   logins: unused,
   ended: unused,
   takenNames: unused,
+  ids: unused,
 };
 
 let next = 1;
@@ -1115,6 +1116,7 @@ const ownerAnswer: CanAnswer = {
     kind: "user",
     chain: [],
   },
+  pushes: true,
   bypass: null,
   paths: pathGate([], "admin", () => false, false),
 };

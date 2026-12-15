@@ -250,6 +250,9 @@ describe("record: keeping the index", () => {
           project: "",
           state: null,
           is: null,
+          label: null,
+          assignee: null,
+          author: null,
           after: "",
           limit: 30,
         }),
@@ -393,6 +396,9 @@ describe("record: keeping the index", () => {
         project: "",
         state: null,
         is: null,
+        label: null,
+        assignee: null,
+        author: null,
         after: "",
         limit: 30,
       }).items.length;
@@ -404,6 +410,9 @@ describe("record: keeping the index", () => {
           project: "",
           state: null,
           is: null,
+          label: null,
+          assignee: null,
+          author: null,
           after: "",
           limit: 30,
         }).items.map((f) => f.path),
@@ -494,6 +503,9 @@ describe("record: reading it", () => {
           project: "",
           state: "closed",
           is: null,
+          label: null,
+          assignee: null,
+          author: null,
           after: "",
           limit: 30,
         }).items.length,
@@ -1801,6 +1813,9 @@ describe("record: what a pass must not lose (plat-actors' review of /9)", () => 
           project: "",
           state: null,
           is: null,
+          label: null,
+          assignee: null,
+          author: null,
           after: "",
           limit: 30,
         }).items.map((f) => f.path),
@@ -2607,22 +2622,48 @@ describe("record: the summary a page reads", () => {
         "a/b/issues/kern.md",
         "a/b",
         "issue",
-        { assignees: ["octo"] },
+        { assignees: ["octo"], labels: ["Bug"] },
         T0 + 7,
       );
       const issueFiles = (
         project: string,
         is: "open" | "closed" | null,
+        filter: Partial<
+          Pick<Record_.FilesQuery, "label" | "assignee" | "author">
+        > = {},
       ): Record_.FilesPage =>
         RecordOps.files(access, {
           kind: "issue",
           project,
           state: null,
           is,
+          label: filter.label ?? null,
+          assignee: filter.assignee ?? null,
+          author: filter.author ?? null,
           after: "",
           limit: 10,
         });
+      // An issues list's filters: each page and its counts by the label, assignee and opener.
+      const filtered = (filter: Parameters<typeof issueFiles>[2]) => {
+        const page = issueFiles("", null, filter);
+        return {
+          paths: page.items.map((f) => f.path),
+          counts: page.counts,
+        };
+      };
+      const filters = {
+        mona: filtered({ assignee: "mona" }),
+        monaOpen: issueFiles("", "open", { assignee: "@Mona" }).items.map(
+          (f) => f.path,
+        ),
+        nobody: filtered({ assignee: "none" }),
+        anyone: filtered({ assignee: "*" }).paths.length,
+        bug: filtered({ label: "bug" }),
+        byMona: filtered({ author: 2 }).paths.length,
+        byOcto: filtered({ author: 1 }),
+      };
       return {
+        filters,
         openFiles: issueFiles("", "open"),
         closedFiles: issueFiles("", "closed"),
         underB: issueFiles("a/b", null),
@@ -2682,6 +2723,18 @@ describe("record: the summary a page reads", () => {
     expect(out.closedFiles.items.map((f) => f.path)).toEqual([
       "a/issues/shipped.md",
     ]);
+    expect(out.filters).toEqual({
+      mona: {
+        paths: ["a/issues/shipped.md", "a/issues/wrap.md"],
+        counts: { open: 1, closed: 1 },
+      },
+      monaOpen: ["a/issues/wrap.md"],
+      nobody: { paths: [], counts: { open: 0, closed: 0 } },
+      anyone: 3,
+      bug: { paths: ["a/b/issues/kern.md"], counts: { open: 1, closed: 0 } },
+      byMona: 3,
+      byOcto: { paths: [], counts: { open: 0, closed: 0 } },
+    });
     expect(out.openFiles.counts).toEqual({ open: 2, closed: 1 });
     expect(out.closedFiles.counts).toEqual({ open: 2, closed: 1 });
     expect(out.underB.counts).toEqual({ open: 1, closed: 0 });

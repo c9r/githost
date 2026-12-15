@@ -1,0 +1,179 @@
+// A collaborator's role on a repository, as GitHub reads it (main's api/v3-repos.ts isCollaborator
+// and collaboratorPermission): `GET /repos/:o/:r/collaborators/:username` (204 or 404) and
+// `.../permission`. The owner's Tenant says the roles (POST /reach/roles, S(repo, reach) on the
+// caller's seal), bounded by the viewer as GitHub's collaborator permission is: their own role on a
+// repository they read, anyone's on one they write. An agent's role is the lowest over it and its
+// chain, as the gateway's roleOfLogin judged it; its chain comes from its Account.
+//
+// Subrequests, fixed (routes.ts): the caller (CALLER_CALLS), the repository and the login (one
+// directory batch), an agent's chain from its Account (1, for an agent only), the Tenant's roles (1).
+import { getReach as accountReach } from "@githost/auth/session-client";
+import { isAgentId, repoAndLogins } from "@githost/directory/read";
+import { simpleUser } from "@githost/github-shapes/users";
+import { permissionsOf } from "@githost/github-shapes/permissions";
+import { HttpError } from "@githost/lib/http-error";
+import * as TenantClient from "@githost/repo/tenant";
+import { serviceClaim } from "../claims/service-claims.ts";
+import { depsOf, type RestCall } from "./rest-ops.ts";
+import { json } from "./rest-http.ts";
+
+/** Each route's subrequests past the caller's. */
+const BOUNDS = { getCollaborator: 3, getCollaboratorPermission: 3 } as const;
+
+type Role = TenantClient.Reach.Role;
+
+const notFound = (): HttpError =>
+  new HttpError({ status: 404, type: "not-found", message: "Not Found" });
+
+/** Roles from lowest to highest: GitHub's five. */
+const ROLES: readonly Role[] = ["read", "triage", "write", "maintain", "admin"];
+const rankOf = (role: Role | undefined): number =>
+  role === undefined ? -1 : ROLES.indexOf(role);
+
+/** GitHub's legacy `permission`: admin, write or read, or none. */
+function legacyPermission(role: Role | null): string {
+  if (role === null) return "none";
+  if (role === "admin") return "admin";
+  return rankOf(role) >= rankOf("write") ? "write" : "read";
+}
+
+interface Found {
+  readonly account: {
+    readonly id: number;
+    readonly login: string;
+    readonly type: "User" | "Organization" | "Bot";
+  };
+  /** Their role on the repository from a grant, a membership or a team; null for none. */
+  readonly role: Role | null;
+  /** The public origin answers' URLs start with. */
+  readonly origin: string;
+}
+
+/**
+ * `login`'s role on `owner/name`, as the viewer may know it: 401 for a stranger, 404 for a
+ * repository the viewer can't read or a login no one has, 403 for a reader asking about someone
+ * else (GitHub: push access is needed to see another's permission).
+ */
+async function roleOfLogin(
+  call: RestCall,
+  owner: string,
+  name: string,
+  login: string,
+): Promise<Found> {
+  const { env, request } = call;
+  const deps = await depsOf(call);
+  const seal = deps.auth.token;
+  if (deps.viewer === undefined || seal === undefined)
+    throw new HttpError({
+      status: 401,
+      type: "unauthenticated",
+      message: "Requires authentication",
+    });
+  const viewer = deps.viewer.accountId;
+  const rid = request.headers.get("cf-ray") ?? crypto.randomUUID();
+  const now = Date.now();
+  const found = await repoAndLogins(deps.directory, owner, name, [login]);
+  const repo = found.repo;
+  if (repo === undefined || isAgentId(repo.ownerId)) throw notFound();
+  const k = login.toLowerCase();
+  const person = found.accounts.get(k);
+  const agent = found.agents.get(k);
+  const account =
+    person !== undefined
+      ? { id: person.id, login: person.login, type: person.type }
+      : agent !== undefined
+        ? { id: agent.id, login: agent.login, type: "Bot" as const }
+        : undefined;
+  // An agent's role is capped by its chain's (the gateway's roleOfLogin).
+  const chain =
+    agent === undefined
+      ? []
+      : (
+          await accountReach(
+            {
+              AccountDomain: env.AccountDomain,
+              token: await serviceClaim(
+                env.SERVICE_KEYS,
+                {
+                  callee: "auth",
+                  purpose: "reach",
+                  acting: { kind: "on", seal },
+                  rid,
+                },
+                now,
+              ),
+            },
+            { accountId: agent.id },
+          )
+        ).chain.slice(0, TenantClient.Reach.MAX_ROLES_ACCOUNTS - 2);
+  const asked = account === undefined ? [] : [account.id, ...chain];
+  const { roles } = await TenantClient.roles(
+    {
+      TenantDomain: env.TenantDomain,
+      token: await serviceClaim(
+        env.SERVICE_KEYS,
+        { callee: "repo", purpose: "reach", acting: { kind: "on", seal }, rid },
+        now,
+      ),
+    },
+    { tenantId: repo.ownerId },
+    { repos: [repo.id], accounts: [viewer, ...asked], granted: true },
+  );
+  const roleOf = (id: number): number =>
+    rankOf(roles.find((r) => r.accountId === id)?.role);
+  // The viewer reads the repository by a grant, or by its openness: the granted-only read leaves
+  // the latter out, so a viewer with no granted role is asked again only through GET / below.
+  const viewerRank = roleOf(viewer);
+  if (viewerRank < 0) await deps.repo.get({ repoId: repo.id });
+  if (account === undefined) throw notFound();
+  if (account.id !== viewer && viewerRank < rankOf("write"))
+    throw new HttpError({
+      status: 403,
+      type: "forbidden",
+      message: "Must have push access to view collaborator permission.",
+    });
+  const rank = Math.min(...asked.map(roleOf));
+  return {
+    account,
+    role: rank < 0 ? null : (ROLES[rank] ?? null),
+    origin: deps.origin,
+  };
+}
+
+/** @route GET /api/v3/repos/:owner/:repo/collaborators/:username */
+async function getCollaborator(
+  call: RestCall,
+  owner: string,
+  name: string,
+  username: string,
+): Promise<Response> {
+  const { role } = await roleOfLogin(call, owner, name, username);
+  if (role === null) throw notFound();
+  return new Response(null, { status: 204 });
+}
+
+/** @route GET /api/v3/repos/:owner/:repo/collaborators/:username/permission */
+async function getCollaboratorPermission(
+  call: RestCall,
+  owner: string,
+  name: string,
+  username: string,
+): Promise<Response> {
+  const { account, role, origin } = await roleOfLogin(
+    call,
+    owner,
+    name,
+    username,
+  );
+  return json({
+    permission: legacyPermission(role),
+    role_name: role ?? "none",
+    user: {
+      ...simpleUser(origin, account),
+      permissions: permissionsOf(role),
+      role_name: role ?? "none",
+    },
+  });
+}
+
+export { BOUNDS, getCollaborator, getCollaboratorPermission };

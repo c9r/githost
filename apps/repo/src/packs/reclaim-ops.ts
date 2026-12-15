@@ -41,6 +41,7 @@ import {
   type ReclaimMessage,
   type SwapMessage,
 } from "./jobs.ts";
+import * as OrphansOps from "./orphans-ops.ts";
 import * as PacksSql from "./packs-sql.ts";
 import * as SearchOps from "../search/search-ops.ts";
 import { REPACK_MAX_BYTES, objectsOf, reclaimPick } from "./plan.ts";
@@ -257,6 +258,7 @@ async function reclaim(context: Repo.Context): Promise<void> {
       deadline: now + JOB_DEADLINE_MS,
     };
     PacksSql.insertJob(sql, def);
+    OrphansOps.noteWriter(sql, now);
     if (job.kind === "rewrite") {
       // Kept until the swap: a lost start or report starts the same job again, by key.
       PacksSql.setCollect(sql, {

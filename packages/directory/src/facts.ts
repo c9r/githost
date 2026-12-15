@@ -3,12 +3,14 @@
 // run. Set-based (json_each), so a batch's statements don't grow with its changes. The store is
 // derived: a lost write is redone by the next run, and a Tenant can rebuild its rows.
 //
-// Each repository's row moves forward only: its facts by state_v (the Repo's state version), its
-// visibility by vis_seq (its publicized/privatized event's seq), so a late or repeated write can't
-// move it back. A privatized repository keeps its row, with public = 0 and no description, branch
+// Each repository's row moves forward only: its facts by state_v, its visibility by vis_seq, so a
+// late or repeated write can't move it back. The Tenant's writer sends one version for both, its
+// Repo stream's epoch × 2³² + seq at the change, which is why one number orders facts and visibility
+// alike, across a transfer too. A privatized repository keeps its row, with public = 0 and no description, branch
 // or push time, as the mark that stops an older publicize; searches read public = 1 only.
 
 import { write, type Query, type Writer } from "./d1.ts";
+import { tokenCount } from "./tokens.ts";
 
 /** A repository's facts as its Tenant knows them, with the versions they're from. */
 export interface RepoFacts {
@@ -18,9 +20,9 @@ export interface RepoFacts {
   readonly owner: string;
   readonly name: string;
   readonly createdAt: number;
-  /** The Repo's state version these facts are from (1 and up). */
+  /** The version these facts are from (the writer sends its stream version, epoch × 2³² + seq). */
   readonly stateV: number;
-  /** The seq of its newest publicized or privatized event (0 before any). */
+  /** The version its visibility is from: the same stream version as stateV, from the writer. */
   readonly visSeq: number;
   readonly public: boolean;
   readonly description?: string | undefined;
@@ -72,7 +74,8 @@ function merge(xs: readonly RepoFacts[]): RepoFacts[] {
 }
 
 // json_each's entries: [id, tenant, owner_lc, name, full_name, created_at, state_v, vis_seq,
-// public, description, default_branch, pushed_at], read as c.value->>0 .. ->>11.
+// public, description, default_branch, pushed_at, name_tokens, description_tokens], read as
+// c.value->>0 .. ->>13. The token counts are the index's own (src/tokens.ts), for fts_stats.
 const row = (f: RepoFacts): unknown[] => [
   f.id,
   f.tenant,
@@ -86,6 +89,8 @@ const row = (f: RepoFacts): unknown[] => [
   f.description ?? null,
   f.defaultBranch ?? null,
   f.pushedAt ?? null,
+  tokenCount(f.name),
+  tokenCount(f.description),
 ];
 
 /**
@@ -108,6 +113,11 @@ function visibilityQuery(json: string): Query<{ id: number }[]> {
       " THEN c.value->>10 WHEN " +
       pub +
       " THEN repo_facts.default_branch END, " +
+      "description_tokens = CASE WHEN " +
+      fill +
+      " THEN c.value->>13 WHEN " +
+      pub +
+      " THEN repo_facts.description_tokens ELSE 0 END, " +
       "pushed_at = CASE WHEN " +
       pub +
       " THEN coalesce(c.value->>11, repo_facts.pushed_at) END " +
@@ -122,9 +132,10 @@ function stateQuery(json: string): Query<{ id: number }[]> {
   return {
     sql:
       "UPDATE repo_facts SET tenant = c.value->>1, owner_lc = c.value->>2, name = c.value->>3, " +
-      "full_name = c.value->>4, state_v = c.value->>6, " +
+      "full_name = c.value->>4, state_v = c.value->>6, name_tokens = c.value->>12, " +
       "description = CASE WHEN repo_facts.public = 1 THEN c.value->>9 END, " +
-      "default_branch = CASE WHEN repo_facts.public = 1 THEN c.value->>10 END " +
+      "default_branch = CASE WHEN repo_facts.public = 1 THEN c.value->>10 END, " +
+      "description_tokens = CASE WHEN repo_facts.public = 1 THEN c.value->>13 ELSE 0 END " +
       "FROM json_each(?) c WHERE repo_facts.id = c.value->>0 AND repo_facts.state_v < c.value->>6 " +
       "RETURNING repo_facts.id",
     params: [json],
@@ -148,9 +159,9 @@ function insertQuery(json: string): Query<{ id: number }[]> {
   return {
     sql:
       "INSERT INTO repo_facts (id, tenant, owner_lc, name, full_name, created_at, state_v, " +
-      "vis_seq, public, description, default_branch, pushed_at) " +
+      "vis_seq, public, description, default_branch, pushed_at, name_tokens, description_tokens) " +
       "SELECT c.value->>0, c.value->>1, c.value->>2, c.value->>3, c.value->>4, c.value->>5, " +
-      "c.value->>6, c.value->>7, 1, c.value->>9, c.value->>10, c.value->>11 " +
+      "c.value->>6, c.value->>7, 1, c.value->>9, c.value->>10, c.value->>11, c.value->>12, c.value->>13 " +
       "FROM json_each(?) c WHERE c.value->>8 = 1 ON CONFLICT (id) DO NOTHING RETURNING id",
     params: [json],
   };

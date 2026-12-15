@@ -23,9 +23,7 @@ import {
 } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
-  copyFileSync,
   existsSync,
-  lstatSync,
   mkdirSync,
   readdirSync,
   readFileSync,
@@ -46,6 +44,10 @@ import {
 import { buildView, VIEWS } from "../apps/gateway/src/mcp/views/build.ts";
 import { fileURLToPath } from "node:url";
 import { env } from "./env.ts";
+import { sourceHash } from "./source-hash.ts";
+import { stageWasm, wasmCache, WASM_FILES } from "./wasm.ts";
+
+export { sourceHash };
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -196,6 +198,12 @@ export function prebuild(): void {
     );
     return;
   }
+  // The wasm modules, staged where the Workers and their tests read them.
+  const wasm = lookup(wasmCache(opened.dir, log));
+  if (wasm !== null) {
+    stageWasm(wasm);
+    log("prebuild: wasm from the bin cache");
+  }
   const paths = lookup({
     dir: opened.dir,
     names: NATIVE,
@@ -261,47 +269,6 @@ async function cargoNative(
 }
 
 /**
- * The source hash a native binary must report (`<bin> --source-hash`): `src-<24 hex>` over the
- * files it is built from, computed exactly as crates/source-hash.rs computes it in the binary's
- * build.rs. Change both together.
- */
-export function sourceHash(name: string): string {
-  const crate = name.replace(/^githost-/, "");
-  const inputs = [
-    "Cargo.toml",
-    "Cargo.lock",
-    ".cargo",
-    "crates/source-hash.rs",
-    `crates/${crate}`,
-    "crates/wire",
-  ];
-  const files: string[] = [];
-  const walk = (rel: string): void => {
-    let st;
-    try {
-      st = lstatSync(join(root, rel));
-    } catch {
-      return;
-    }
-    if (st.isSymbolicLink()) return;
-    if (st.isDirectory()) {
-      for (const e of readdirSync(join(root, rel)))
-        if (e !== "target" && e !== ".DS_Store") walk(`${rel}/${e}`);
-    } else if (st.isFile()) files.push(rel);
-  };
-  for (const i of inputs) walk(i);
-  // Byte order, as Rust sorts Strings (paths here are ASCII; a plain sort would differ beyond it).
-  files.sort((a, b) => Buffer.compare(Buffer.from(a), Buffer.from(b)));
-  const h = createHash("sha256");
-  for (const f of files) {
-    const bytes = readFileSync(join(root, f));
-    h.update(`${f}\0${bytes.length}\0`);
-    h.update(bytes);
-  }
-  return `src-${h.digest("hex").slice(0, 24)}`;
-}
-
-/**
  * Why `bin` must not be started, or null: it was built from other sources than this checkout's (a
  * stale target directory, another branch, an edit since), or reports no source hash at all
  * ("unknown": built before the check existed, or not ours). Either way it would serve, and tests
@@ -323,46 +290,46 @@ export function staleBinary(name: string, bin: string): string | null {
     : `${name} built from other sources (${bin} is ${got}, this checkout is ${want}): rebuild (pnpm build)`;
 }
 
-/** apps/gateway/build/wire.wasm and commit.wasm, apps/git/build/wire.wasm, apps/engine/build/wire.wasm and apps/repo/build/commit.wasm. */
+/**
+ * apps/gateway/build/wire.wasm and commit.wasm, apps/git/build/wire.wasm and apps/repo/build/commit.wasm
+ * (scripts/wasm.ts stages them). From the bin cache when another
+ * checkout built them from these sources, else compiled once and published there, so a cleanup
+ * that removes the staged copies costs a copy, not a build.
+ */
 export async function buildWasm(): Promise<void> {
   const t0 = performance.now();
-  // githost-commit beside wire: the Repo DO's server-side commits (apps/gateway/src/commitwasm.ts).
-  await cargo("[wasm]", [
-    "--target",
-    "wasm32-unknown-unknown",
-    "--target-dir",
-    join(targetDir, "wasm"),
-    "-p",
-    "githost-wire",
-    "-p",
-    "githost-commit",
-  ]);
-  // wire.wasm goes to the git Worker too: its protocol (apps/git/src/wire/wire.ts); and to the
-  // engine Worker, whose EngineService concatenates stored packs (apps/engine/src/wire.ts).
-  const wasm: readonly (readonly [crate: string, file: string, app: string])[] =
-    [
-      ["githost_wire", "wire.wasm", "gateway"],
-      ["githost_wire", "wire.wasm", "git"],
-      ["githost_wire", "wire.wasm", "engine"],
-      ["githost_commit", "commit.wasm", "gateway"],
-      // And to repo, whose RepoDomain makes the commits now (apps/repo/src/commits/commit-wasm.ts).
-      ["githost_commit", "commit.wasm", "repo"],
-    ];
-  for (const [crate, file, app] of wasm) {
-    const built = join(
-      targetDir,
-      `wasm/wasm32-unknown-unknown/release/${crate}.wasm`,
+  const compile = async (): Promise<Record<string, string>> => {
+    // githost-commit beside wire: the Repo DO's server-side commits.
+    await cargo("[wasm]", [
+      "--target",
+      "wasm32-unknown-unknown",
+      "--target-dir",
+      join(targetDir, "wasm"),
+      "-p",
+      "githost-wire",
+      "-p",
+      "githost-commit",
+    ]);
+    return Object.fromEntries(
+      WASM_FILES.map((f) => [
+        f,
+        join(targetDir, "wasm/wasm32-unknown-unknown/release", f),
+      ]),
     );
-    const staged = join(root, `apps/${app}/build`, file);
-    mkdirSync(dirname(staged), { recursive: true });
-    // Copy only on change, so the staged file's mtime means something to whatever watches it.
-    if (
-      !existsSync(staged) ||
-      !readFileSync(staged).equals(readFileSync(built))
-    )
-      copyFileSync(built, staged);
+  };
+  const cache = binCacheDir();
+  const opened = cache.dir === undefined ? undefined : openCache(cache.dir);
+  if (opened === undefined || "why" in opened) {
+    stageWasm(await compile());
+    log(`wasm ${since(t0)}`);
+    return;
   }
-  log(`wasm ${since(t0)}`);
+  const { paths, built } = await cachedBuild(
+    { ...wasmCache(opened.dir, log), keep: cache.keep },
+    compile,
+  );
+  stageWasm(paths);
+  log(built ? `wasm ${since(t0)}` : `wasm from the bin cache (${since(t0)})`);
 }
 
 // What the web UI's build reads: its own sources and config, the gateway sources it imports

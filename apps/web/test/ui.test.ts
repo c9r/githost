@@ -1886,8 +1886,11 @@ void describe("server rendering", () => {
     assert.match(closed, /href="\/acceptance\/atlas\/issues\/4"/);
     assert.match(closed, /Skip a BOM/);
     assert.doesNotMatch(closed, /Quote-aware fields/);
-    // Filtered, the list is the database's issues alone.
+    // Filtered, issue files join by the same filters repo matches: none carries the label, all
+    // are unassigned, and Ada opened them.
     assert.doesNotMatch(await get("?label=bug"), /Quote-aware fields/);
+    assert.match(await get("?assignee=none"), /Quote-aware fields/);
+    assert.match(await get("?author=ada"), /Quote-aware fields/);
     const byAgent = await get("?assignee=ada%2Fbuilder-1");
     assert.match(byAgent, /href="\/acceptance\/atlas\/issues\/5"/);
     // More people than one directory lookup takes: one batch names them all, the unknown by id.
@@ -1980,6 +1983,9 @@ void describe("server rendering", () => {
     assert.match(page, /src\/parse\.ts/);
     assert.match(page, /Quotes inside quotes are doubled/);
     assert.match(page, /Commas inside quotes stay in their field/);
+    // The head's check-run annotation, under the line it's on, linking its check run.
+    assert.match(page, /fields is not defined/);
+    assert.match(page, /href="\/acceptance\/atlas\/runs\/30"[^>]*>lint</);
     const posted = await fetch(`${base}/acceptance/atlas/pull/3/files`, {
       method: "POST",
       body: new URLSearchParams({
@@ -2454,6 +2460,24 @@ void describe("server rendering", () => {
     const bare = await open({ assignees_text: "builder-1" });
     const said = await bare.text();
     assert.match(said, /Name an agent as owner\/name/);
+  });
+
+  void test("a file page's Watch says when the viewer already watches the file", async () => {
+    const get = (ref: string) =>
+      fetch(`${base}/acceptance/atlas/blob?ref=${ref}&path=README.md`, {
+        headers: { cookie: `githost_session=${SESSION}` },
+      });
+    // ada watches README.md on the default branch (repo's list for atlas): Watching, to unwatch.
+    const watched = await get("refs/heads/main");
+    const page = await watched.text();
+    assert.match(page, /name="action" value="unwatch"/);
+    assert.match(page, /aria-pressed="true"[\s\S]{0,800}?>Watching</);
+    // identify, the unread count, the repository (2), its refs (2), the file, its latest commit,
+    // its preview, and the viewer's watches here.
+    assert.equal(watched.headers.get("x-githost-web-subrequests"), "10");
+    // The same file on another branch, which that watch doesn't follow: Watch.
+    const other = await (await get("refs/heads/topic/000")).text();
+    assert.match(other, /name="action" value="watch"/);
   });
 
   void test("a ref picker past its first 100 branches says so, and links them all", async () => {

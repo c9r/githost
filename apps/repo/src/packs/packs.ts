@@ -237,7 +237,9 @@ export interface CodeReadRequest<
   params: CodeActions[A]["params"];
   /**
    * The pull request the read is for, on its page: when its head is a fork's, the read's grant
-   * borrows the head's packs (forks.md, fork reads). Absent for any other read.
+   * borrows the head's packs (forks.md, fork reads). With no base or head (diff, compare,
+   * rawdiff), the read is of the pull itself: its head against its base, as GitHub caps a pull's
+   * files (3000), commits (250) and text (300 files, 3 MiB). Absent for any other read.
    */
   pull?: number | undefined;
 }
@@ -251,7 +253,9 @@ export interface CodeStreamRequest<
   params: CodeStreams[A];
   /**
    * The pull request the read is for, on its page: when its head is a fork's, the read's grant
-   * borrows the head's packs (forks.md, fork reads). Absent for any other read.
+   * borrows the head's packs (forks.md, fork reads). With no base or head (diff, compare,
+   * rawdiff), the read is of the pull itself: its head against its base, as GitHub caps a pull's
+   * files (3000), commits (250) and text (300 files, 3 MiB). Absent for any other read.
    */
   pull?: number | undefined;
 }

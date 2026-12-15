@@ -21,9 +21,6 @@ import type { Area } from "./parity.ts";
 const UNPORTED =
   "the system has no such route (apps/api/src/service.ts routeApi answers 404)";
 
-const EXPORT_DESIGN =
-  " Waits on the export and restore design (program projects/platform); backup.ts needs it for `export` and `restore`.";
-
 export const area: Area = {
   id: "backup",
   reviewer: "plat-record",
@@ -38,10 +35,11 @@ export const area: Area = {
       main: "apps/gateway/src/api.ts:678",
       check:
         "A repository's export and restore (every route under /api/repos/:r/export and /restore) are for its admins only (members:admin).",
-      system: null,
-      status: "missing",
-      how: UNPORTED + "." + EXPORT_DESIGN,
-      owner: "plat-record",
+      system: "apps/repo/src/export/export-ops.ts:43",
+      anchor: 'await can(access, "members:admin");',
+      status: "same",
+      how: "Every export route goes through ExportOps' admin(): api's S(api, export) and can(members:admin). Someone without admin is told 404, as can() answers an admin route to anyone not in the repository (test/export.test.ts). The restore's routes take the same check (restore-ops.ts admin()).",
+      owner: "plat-d1",
     },
     {
       id: "B-2",
@@ -49,10 +47,11 @@ export const area: Area = {
       main: "apps/gateway/src/repo/export-routes.ts:121",
       check:
         "An export's routes name a live export (404, 'it may have expired: start another').",
-      system: null,
-      status: "missing",
-      how: UNPORTED + "." + EXPORT_DESIGN,
-      owner: "plat-record",
+      system: "apps/repo/src/export/export-ops.ts:36",
+      anchor: 'message: "no such export: it may have expired",',
+      status: "same",
+      how: "A route names the one open snapshot by id, or 404; the message states the limit and asks nothing of the client.",
+      owner: "plat-d1",
     },
     {
       id: "B-3",
@@ -60,10 +59,11 @@ export const area: Area = {
       main: "apps/gateway/src/repo/export-routes.ts:130",
       check:
         "An exported table's page starts `after` a whole row number (400); a table not in the export is 404, one gone since is 409.",
-      system: null,
-      status: "missing",
-      how: UNPORTED + "." + EXPORT_DESIGN,
-      owner: "plat-record",
+      system: "apps/repo/src/export/export-http.ts:35",
+      anchor: 'message: "after must be a row number",',
+      status: "same",
+      how: "`after` is a whole row number (400); a table not in the manifest is 404 (ExportOps.page), and an upgrade during the export is 409.",
+      owner: "plat-d1",
     },
     {
       id: "B-4",
@@ -71,10 +71,12 @@ export const area: Area = {
       main: "apps/gateway/src/repo/export-routes.ts:140",
       check:
         "An export's object list names one of the manifest's prefixes by index (400), a page of at most 1000.",
-      system: null,
-      status: "missing",
-      how: UNPORTED + "." + EXPORT_DESIGN,
-      owner: "plat-record",
+      system: "apps/repo/src/export/export-service.ts:94",
+      anchor:
+        'return invalid("prefix must name one of the export\'s prefixes by index");',
+      status: "same",
+      how: "RepoService lists one of the manifest's prefixes by index (400 otherwise), one R2 list of at most OBJECTS_PAGE (1000) a page.",
+      owner: "plat-d1",
     },
     {
       id: "B-5",
@@ -82,10 +84,12 @@ export const area: Area = {
       main: "apps/gateway/src/repo/export-routes.ts:41",
       check:
         "An object read or written by an export or restore is one of the manifest's packs or lies under one of its prefixes, with no `..` or `//` (400): no path reaches another repository's objects.",
-      system: null,
-      status: "missing",
-      how: UNPORTED + "." + EXPORT_DESIGN,
-      owner: "plat-record",
+      system: "apps/repo/src/export/export.ts:113",
+      anchor:
+        'if (path.includes("..") || path.includes("//")) return undefined;',
+      status: "same",
+      how: "objectKey: a listed pack or a path under a listed prefix, with no `..` or `//`, else 400; no path reaches another repository's objects (test/export.test.ts tries each). The restore's writes take the same check, with paths filled in with the target's key.",
+      owner: "plat-d1",
     },
     {
       id: "B-6",
@@ -93,10 +97,11 @@ export const area: Area = {
       main: "apps/gateway/src/repo/export-routes.ts:191",
       check:
         "A restore starts from a manifest body of at most 4 MiB that is a JSON object (400); its format and shape are checked before anything is staged.",
-      system: null,
-      status: "missing",
-      how: UNPORTED + "." + EXPORT_DESIGN,
-      owner: "plat-record",
+      system: "apps/repo/src/export/restore-ops.ts:69",
+      anchor: "const m = RestoreSql.restorable(body, EXPORT_FORMAT);",
+      status: "same",
+      how: "RepoService reads at most 4 MiB (413 past it); RestoreSql.restorable checks the format first, then the shape, 400 before anything is staged. An export from a newer githost is 409, as is a repository that isn't empty. An older export is carried forward as main's was: the commit rebuilds each aspect that owns an exported table at the export's migrations, puts the rows in, then applies the migrations the export predates over them (test/export.test.ts).",
+      owner: "plat-d1",
     },
     {
       id: "B-7",
@@ -104,10 +109,11 @@ export const area: Area = {
       main: "apps/gateway/src/repo/export-routes.ts:200",
       check:
         "A restored table's page is {columns: string[], rows: array[]} within twice the export's page size (400).",
-      system: null,
-      status: "missing",
-      how: UNPORTED + "." + EXPORT_DESIGN,
-      owner: "plat-record",
+      system: "apps/repo/src/export/restore-http.ts:64",
+      anchor: 'return invalid("body must be {columns, rows}");',
+      status: "same",
+      how: "RepoService reads at most 2 × PAGE_BYTES (413); the Domain checks {columns: string[], rows: array[]} (400) and stages each row with its account and repository ids rewritten for this instance (restore-remap.ts).",
+      owner: "plat-d1",
     },
     {
       id: "B-8",
@@ -115,10 +121,12 @@ export const area: Area = {
       main: "apps/gateway/src/repo/export-routes.ts:228",
       check:
         "A restored object sent whole is at most one part's size, with a content-length (413); larger ones go in parts.",
-      system: null,
-      status: "missing",
-      how: UNPORTED + "." + EXPORT_DESIGN,
-      owner: "plat-record",
+      system: "apps/repo/src/export/restore-service.ts:144",
+      anchor:
+        "`an object sent whole is at most ${String(PART)} bytes, with a Content-Length; send a larger one in parts`,",
+      status: "same",
+      how: "A whole object needs its Content-Length, at most PART (413), at a path the export lists (400, objectKey); it streams to R2 through a FixedLengthStream, and its size counts toward the commit's reservation.",
+      owner: "plat-d1",
     },
     {
       id: "B-9",
@@ -126,10 +134,12 @@ export const area: Area = {
       main: "apps/gateway/src/repo/export-routes.ts:253",
       check:
         "A restored object's parts are numbered 1 to 10000 (400), each at most one part's size with a content-length (413); an upload the repository doesn't own is 404.",
-      system: null,
-      status: "missing",
-      how: UNPORTED + "." + EXPORT_DESIGN,
-      owner: "plat-record",
+      system: "apps/repo/src/export/restore-service.ts:176",
+      anchor:
+        "return refuse(400, `part numbers run from 1 to ${String(MAX_PARTS)}`);",
+      status: "same",
+      how: "Parts are numbered 1..10000 (400), 1..PART bytes with a Content-Length (413). An upload is this restore's own (_r_uploads, by a handle the Domain made): any other is 404, as is one already completed.",
+      owner: "plat-d1",
     },
     {
       id: "B-10",
@@ -137,10 +147,11 @@ export const area: Area = {
       main: "apps/gateway/src/repo/export-routes.ts:268",
       check:
         "Completing a part upload names its parts as [{partNumber, etag}], none malformed (400).",
-      system: null,
-      status: "missing",
-      how: UNPORTED + "." + EXPORT_DESIGN,
-      owner: "plat-record",
+      system: "apps/repo/src/export/restore-http.ts:76",
+      anchor: 'invalid("body must be {parts: [{partNumber, etag}]}");',
+      status: "same",
+      how: "partsOf: a non-empty array of {partNumber: integer, etag: string}, none malformed (400); S3's quoted ETags unquoted. R2 refusing the parts is 400 too.",
+      owner: "plat-d1",
     },
     // ---- the repository a restore makes, and its team grants ----
     {
