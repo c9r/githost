@@ -28,6 +28,14 @@ type TenantAdmitted =
 interface TenantPort {
   /** `GET /reach/role`: the principal's role here, capped by every link of its chain. */
   role(tenantId: Repo.AccountId, q: Reach.RoleQuery): Promise<Reach.RoleAnswer>;
+  /**
+   * `GET /reach/grants/:accountId` at the agent's home: its grant and version. Rejects with 404
+   * `not-found` when the home holds none (the caller refuses the agent: closed).
+   */
+  grant(
+    homeId: Repo.AccountId,
+    accountId: Repo.AccountId,
+  ): Promise<Reach.GrantAnswer>;
   reserve(
     tenantId: Repo.AccountId,
     r: Usage.ReserveBody,
