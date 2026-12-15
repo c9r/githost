@@ -1347,6 +1347,26 @@ describe("job logs", () => {
       ).status,
     ).toBe(413);
     expect((await upload({ body: "x" })).status).toBe(401);
+    // A malformed escape in the dispatch's id names no route: 404, not a thrown URIError.
+    expect(
+      (
+        await handleRepoService(
+          new Request(
+            url.replace("/dispatches/" + r.id, "/dispatches/%E0%A4%A"),
+            {
+              method: "POST",
+              headers: {
+                authorization: "Bearer " + r.seal,
+                "content-length": "1",
+              },
+              body: "x",
+            },
+          ),
+          env,
+          { logPut },
+        )
+      ).status,
+    ).toBe(404);
     expect(puts).toHaveLength(1);
     // Another dispatch's claims: the Repo refuses the grant, and nothing reaches the engine.
     const other = await testSeal({
