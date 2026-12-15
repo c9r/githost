@@ -35,7 +35,7 @@ jobs:
     name: gate
     if: github.server_url != 'https://github.com'
     runs-on: githost
-    timeout-minutes: 60
+    timeout-minutes: 90
     env:
       CARGO_HOME: ${{ vars.CARGO_HOME }}
       RUSTUP_HOME: ${{ vars.RUSTUP_HOME }}
@@ -65,3 +65,13 @@ jobs:
           else
             node scripts/gate.ts --only tsc,unit
           fi
+      # The gateway–engine contract across one deploy (scripts/contract.ts, ARCHITECTURE.md "Across
+      # a deploy"): this landing's gateway with the engine githost.ai runs, and the reverse. What it
+      # runs is its newest deploy tag, deployed/githost.ai/<YYYYMMDD-HHMM>-<sha> (a deploy adds one,
+      # never moves one; the name sorts by time), else the newest release tag on this branch.
+      - name: Contract
+        if: github.event_name == 'merge_group'
+        run: |
+          other=$(git for-each-ref --sort=-refname --count=1 --format='%(refname)' 'refs/tags/deployed/githost.ai/')
+          [ -n "$other" ] || other=$(git describe --tags --abbrev=0 --match 'v*' HEAD)
+          node scripts/contract.ts --other "$other"
