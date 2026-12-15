@@ -1720,28 +1720,19 @@ function deletePendingReview(sql: SqlStorage, reviewId: number): void {
 
 // ---- sessions and forks ----
 
+/**
+ * The pull's newest sessions (at most ProvenanceSql.MAX_PULL_SESSIONS, which its writes also keep
+ * it to), oldest of them first. Bounded here too, so the read never grows with the pull's history.
+ */
 function selectSessions(sql: SqlStorage, number: number): Pulls.Session[] {
   return sql
     .exec<{ sessionId: string; agentId: number; attachedAt: number }>(
-      "SELECT session_id AS sessionId, agent_id AS agentId, attached_at AS attachedAt FROM pull_sessions " +
-        "WHERE number = ? ORDER BY attached_at, session_id",
+      "SELECT sessionId, agentId, attachedAt FROM (" +
+        "SELECT session_id AS sessionId, agent_id AS agentId, attached_at AS attachedAt FROM pull_sessions " +
+        "WHERE number = ? ORDER BY attached_at DESC, session_id DESC LIMIT ?) " +
+        "ORDER BY attachedAt, sessionId",
       number,
-    )
-    .toArray();
-}
-
-function insertSession(
-  sql: SqlStorage,
-  number: number,
-  session: Pulls.Session,
-): void {
-  sql
-    .exec(
-      "INSERT OR IGNORE INTO pull_sessions (number, session_id, agent_id, attached_at) VALUES (?, ?, ?, ?) RETURNING number",
-      number,
-      session.sessionId,
-      session.agentId,
-      session.attachedAt,
+      ProvenanceSql.MAX_PULL_SESSIONS,
     )
     .toArray();
 }
@@ -1921,7 +1912,6 @@ export {
   deletePendingComment,
   deletePendingReview,
   selectSessions,
-  insertSession,
   selectOutgoing,
   insertOutgoing,
   deleteOutgoing,

@@ -834,6 +834,29 @@ describe("pulls: a line comment on the head it was read at", () => {
   });
 });
 
+describe("pulls: a pull's sessions", () => {
+  it("reads only the newest sessions, oldest of them first, however many rows there are", async () => {
+    const out = await withCollab((access) => {
+      const n = open(access).number;
+      const { sql } = access.context;
+      for (let i = 0; i < 25; i++)
+        sql
+          .exec(
+            "INSERT INTO pull_sessions (number, session_id, agent_id, attached_at) VALUES (?, ?, ?, ?) RETURNING number",
+            n,
+            "s" + String(i).padStart(2, "0"),
+            AGENT,
+            T0 + i,
+          )
+          .toArray();
+      return PullsSql.selectSessions(sql, n).map((x) => x.sessionId);
+    });
+    expect(out).toHaveLength(20);
+    expect(out[0]).toBe("s05");
+    expect(out[19]).toBe("s24");
+  });
+});
+
 describe("pulls: every change can be undone", () => {
   it("restores a dismissed review, and a discarded pending review for its author only", async () => {
     const out = await withCollab((access) => {
