@@ -655,8 +655,29 @@ describe("pulls: threads and merging", () => {
         thread,
         merged,
         commit: PullsSql.selectCommitPulls(sql, C, 10),
+        feed: sql
+          .exec<{ payload: string }>(
+            "SELECT payload FROM repo_events WHERE type = 'pulls.merged'",
+          )
+          .toArray()
+          .map((r): unknown => JSON.parse(r.payload)),
+        timeline: sql
+          .exec<{ n: number }>(
+            "SELECT count(*) AS n FROM issue_events WHERE event = 'merged'",
+          )
+          .one().n,
       };
     });
+    // The feed says how and into what, with the base as a full ref; the timeline keeps the merge.
+    expect(out.feed).toEqual([
+      {
+        event: "merged",
+        commitOid: C,
+        method: "squash",
+        baseRef: "refs/heads/main",
+      },
+    ]);
+    expect(out.timeline).toBe(1);
     expect(out.refused).toBe(403);
     expect(out.thread?.comments.length).toBe(2);
     expect(out.thread?.resolved?.by.accountId).toBe(AGENT);
@@ -1189,7 +1210,21 @@ describe("pulls: reach on reviews and line comments", () => {
           )
           .toArray()
           .map((r) => (JSON.parse(r.payload) as { reach?: unknown }).reach);
+      const excerpts = (type: string) =>
+        sql
+          .exec<{ payload: string }>(
+            "SELECT payload FROM repo_events WHERE type = ? ORDER BY seq",
+            type,
+          )
+          .toArray()
+          .map(
+            (r) =>
+              (JSON.parse(r.payload) as { excerpt?: { truncated: boolean } })
+                .excerpt?.truncated,
+          );
       return {
+        commentExcerpts: excerpts("pulls.review_comment_created"),
+        reviewExcerpts: excerpts("pulls.review_submitted"),
         writer: byWriter.reach,
         reader: "reach" in byReader,
         review: review.reach,
@@ -1212,6 +1247,9 @@ describe("pulls: reach on reviews and line comments", () => {
       undefined,
     ]);
     expect(out.reviews).toEqual([{ "21": "now" }, { "22": "now" }]);
+    // Every review comment and review carries an excerpt for the feed, none of them cut here.
+    expect(out.commentExcerpts).toEqual([false, false, false]);
+    expect(out.reviewExcerpts).toEqual([false, false]);
   });
 
   it("reads mentions and reach off the wire, the first fifty mentions once each", () => {
