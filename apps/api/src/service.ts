@@ -218,7 +218,9 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
   if (a === "orgs" && b !== undefined) {
     if (s.length === 2) return await get(() => RestOps.getOrg(call, b));
     if (s.length === 3 && c === "repos")
-      return await get(() => RestOps.getOrgRepos(call, b));
+      return routing.request.method === "POST"
+        ? await ReposOps.postOrgRepo(call, b)
+        : await get(() => RestOps.getOrgRepos(call, b));
     if (s.length === 3 && c === "members")
       return await get(() => RestOps.getOrgMembers(call, b));
     if (s.length === 3 && c === "teams")

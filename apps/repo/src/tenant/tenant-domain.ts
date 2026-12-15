@@ -299,11 +299,14 @@ function reserveOf(body: Json): Usage.ReserveBody {
     return contract("reserve takes {repoId, bytes, use, repo?}");
   if (body.repo !== undefined && typeof body.repo !== "boolean")
     return contract("repo must be a boolean");
+  if (body.creator !== undefined && !isInt(body.creator))
+    return contract("creator must be an id");
   return {
     repoId: body.repoId,
     bytes: body.bytes,
     use: body.use,
     repo: body.repo,
+    creator: body.creator,
   };
 }
 
@@ -1065,6 +1068,15 @@ class TenantDomain extends DurableObject<Env> {
     switch (key) {
       case "POST /usage/reserve": {
         const body = reserveOf(await readObject(request));
+        if (
+          body.creator !== undefined &&
+          !ReachOps.mayCreate(access.context, body.creator)
+        )
+          throw new HttpError({
+            status: 403,
+            type: "forbidden",
+            message: "You can't create repositories under this account",
+          });
         return json(
           storage.transactionSync(() => {
             UsageOps.prune(sql, now);
