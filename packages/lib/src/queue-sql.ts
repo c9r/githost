@@ -77,6 +77,25 @@ function advanceQueueMessage<M extends Queue.Message>(
 }
 
 /**
+ * Queue `message` in place of every one like it still waiting (its type and payload, as enqueued), in
+ * the caller's transaction: for an aspect whose mark says when the next is due, where a plain enqueue
+ * for sooner would leave the one before it behind. One a receiver threw on stays: it's waiting out
+ * its backoff, and replacing it would skip that and forget its attempts.
+ */
+function replaceQueueMessage<M extends Queue.Message>(
+  sql: SqlStorage,
+  message: M,
+  params: Queue.EnqueueParams,
+): void {
+  sql.exec(
+    "DELETE FROM actor_queue WHERE type = ? AND payload = ? AND claimedAt IS NULL AND heldUntil IS NULL",
+    message.type,
+    JSON.stringify(message),
+  );
+  enqueueQueueMessage(sql, message, params);
+}
+
+/**
  * The head of the queue, claimed, its attempt counted as it's claimed (so a claim left by an
  * invocation that died counts too): the first unclaimed message due by `now` in order (priority, due
  * time, then enqueue order). Undefined when nothing is due, or when the head is held: a message whose
@@ -216,6 +235,7 @@ export {
   queueMigrations as migrations,
   advanceQueueMessage as advance,
   enqueueQueueMessage as enqueue,
+  replaceQueueMessage as replace,
   claimQueueMessage as claim,
   deleteQueueMessage as delete,
   releaseQueueMessage as release,
