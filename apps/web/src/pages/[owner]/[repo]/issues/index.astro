@@ -49,8 +49,9 @@ const PER = 50;
 
 // The repository (2); the logins the filters name, as ids (1, only when filtered by someone); a
 // page of issues with both states' counts, the labels and the milestones, each its first 100 or
-// those matching what was typed in its filter (`labels_q`, …) (3, in parallel); the people the
-// rows name (1). At most 7, whatever the repository's size.
+// those matching what was typed in its filter (`labels_q`, …) (3, in parallel, and 1 more for the
+// closed milestones when that filter is searched); the people the rows name (1). At most 8,
+// whatever the repository's size.
 const menuQ = menuQuery(Astro.url);
 const found = await repoPage(Astro, name);
 if (found instanceof Response) return found;
@@ -75,15 +76,21 @@ const data = await load(Astro, async () => {
         ? IssuesClient.pickLabels(a, found.repoId, menuQ.labels, 100)
         : IssuesClient.listLabels(a, found.repoId, { limit: 100 }).then((p) => ({ items: p.items, total: p.next === null ? p.items.length : undefined })),
     ),
-    // Milestones of either state, as the filter lists them; narrowed, those of the first 100 whose
-    // title holds what was typed (repo's search reads open ones only).
-    onRepo(s, "repo milestones", (a) =>
-      IssuesClient.listMilestones(a, found.repoId, "all", { limit: 100 }).then((p) => {
-        const q = menuQ.milestones.toLowerCase();
-        const items = q === "" ? p.items : p.items.filter((m) => m.title.toLowerCase().includes(q));
-        return { items, total: p.next === null ? items.length : undefined };
-      }),
-    ),
+    // Milestones of either state, as the filter lists them. Narrowed, repo searches all the open
+    // ones; it searches no closed ones yet, so those come from the first 100 closed, filtered here
+    // (closes: collab-port, a state on `/milestones?q=`).
+    menuQ.milestones === ""
+      ? onRepo(s, "repo milestones", (a) =>
+          IssuesClient.listMilestones(a, found.repoId, "all", { limit: 100 }).then((p) => ({ items: p.items, total: p.next === null ? p.items.length : undefined })),
+        )
+      : Promise.all([
+          onRepo(s, "repo milestones", (a) => IssuesClient.pickMilestones(a, found.repoId, menuQ.milestones, 100)),
+          onRepo(s, "repo closed milestones", (a) => IssuesClient.listMilestones(a, found.repoId, "closed", { limit: 100 })),
+        ]).then(([open, closed]) => {
+          const q = menuQ.milestones.toLowerCase();
+          const items = [...open.items, ...closed.items.filter((m) => m.title.toLowerCase().includes(q))];
+          return { items, total: open.total === open.items.length && closed.next === null ? items.length : undefined };
+        }),
   ]);
   const who = await named(s, list.items.flatMap(issueIds));
   return { list, labels, milestones, who };

@@ -604,9 +604,12 @@ void describe("server rendering", () => {
     const open = await get("");
     assert.match(open, /href="\/acceptance\/atlas\/issues\/5"/);
     assert.doesNotMatch(open, /href="\/acceptance\/atlas\/issues\/4"/);
-    // The label menu lists repo's labels, and the milestone menu its milestones.
+    // The label menu lists repo's labels, and the milestone menu its milestones of both states.
     assert.match(open, /v1\.0/);
+    assert.match(open, /v0\.9/);
     assert.match(open, /label=docs/);
+    // Searched, the milestone menu still finds a closed one.
+    assert.match(await get("?milestones_q=0.9"), /v0\.9/);
     const closed = await get("?state=closed");
     assert.match(closed, /href="\/acceptance\/atlas\/issues\/4"/);
     const byAgent = await get("?assignee=ada%2Fbuilder-1");

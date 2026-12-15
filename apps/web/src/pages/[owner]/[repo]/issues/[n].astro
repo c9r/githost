@@ -26,10 +26,9 @@ import { abilities, kindOf, ms, names, ownersOf, type IssueEvent } from "../../.
 import { after, failure, issueAction } from "../../../../lib/collab-forms";
 import { gap } from "../../../../lib/gaps";
 import type { User } from "../../../../lib/collab";
-import { bodies, issueIds, issueOf, labelOf, milestoneOf, onRepo, people as named, sourceRepoIds, timelineIds, windowOf } from "../../../../lib/repo/collab";
+import { bodies, issueIds, issueOf, labelOf, milestoneOf, onRepo, people as named, timelineIds, windowOf } from "../../../../lib/repo/collab";
 import { repoIssueWrites } from "../../../../lib/repo/collab-writes";
 import { repoPage } from "../../../../lib/repo/page";
-import { reposByIds } from "@githost/directory/read";
 import * as IssuesClient from "@githost/repo/issues-client";
 import { issuePath, newIssuePath, plural, pullPath, repoParam } from "../../../../lib/format";
 import { flash, load } from "../../../../lib/page";
@@ -62,8 +61,8 @@ const menuQ = menuQuery(Astro.url);
 const timelineFrom = intParam(Astro.url, TIMELINE_FROM);
 // The repository (2); the conversation in one read, with the first 100 labels and milestones
 // (…/issues/:n/page, 1); each menu narrowed by what was typed in its filter (…/issues/:n/lists, 1
-// each, only then); then, in parallel, the people it names (1), other repositories its
-// cross-references name (1, only then) and its bodies as HTML (at most 3). At most 10.
+// each, only then); then, in parallel, the people it names (1) and its bodies as HTML (at most 3).
+// At most 9.
 const data = await load(Astro, async () => {
   const page = await onRepo(s, "repo issue page", (a) => IssuesClient.page(a, found.repoId, num, timelineFrom === null ? {} : { timelineFrom }));
   if (page.issue.isPull) return null;
@@ -71,17 +70,9 @@ const data = await load(Astro, async () => {
   // One read answers both menus for one query: a second only when they're narrowed differently.
   const [byLabel, byOther] = await Promise.all([narrowed(menuQ.labels), menuQ.milestones === menuQ.labels ? null : narrowed(menuQ.milestones)]);
   const byMilestone = menuQ.milestones === menuQ.labels ? byLabel : byOther;
-  const others = [...new Set(sourceRepoIds(page.timeline, found.repoId))];
   const comments = [...page.timeline.head, ...(page.timeline.middle?.items ?? []), ...page.timeline.tail].flatMap((t) => (t.kind === "comment" ? [t.comment] : []));
-  const [who, repos, html] = await Promise.all([
+  const [who, html] = await Promise.all([
     named(s, [...issueIds(page.issue), ...timelineIds(page.timeline)]),
-    others.length === 0
-      ? new Map<number, string>()
-      : (async () => {
-          s.budget.spend("directory repos by id");
-          const m = await reposByIds(await s.directory(), others);
-          return new Map([...m.values()].map((r): [number, string] => [r.id, `${r.owner}/${r.name}`]));
-        })(),
     bodies(s, place, [page.issue.body, ...comments.map((c) => c.body)]),
   ]);
   return {
@@ -89,7 +80,6 @@ const data = await load(Astro, async () => {
     labels: byLabel?.labels ?? page.labels,
     milestones: byMilestone?.milestones ?? page.milestones,
     who,
-    repos,
     html: new Map(comments.map((c, i): [number, string | undefined] => [c.commentId, html[i + 1]])),
     issueHtml: html[0],
   };
@@ -97,7 +87,7 @@ const data = await load(Astro, async () => {
 if (data instanceof Response) return data;
 if (data === null) return Astro.redirect(pullPath(name, num), 301);
 const issue = issueOf(data.page.issue, data.who, data.page.viewer, data.issueHtml);
-const win = windowOf(data.page.timeline, data.who, { origin: Astro.url.origin, here: place, others: data.repos }, data.html);
+const win = windowOf(data.page.timeline, data.who, { origin: Astro.url.origin, here: place }, data.html);
 // The menus as the Sidebar reads them: one page each, with repo's totals.
 const menuList = <T,>(items: T[], total: number) => ({ items, page: 1, next: total > items.length ? 2 : null, last: 1, total });
 const labels = menuList(data.labels.items.map(labelOf), data.labels.total);
