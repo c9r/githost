@@ -11,8 +11,6 @@
 import { accountByLogin, agentsByLogins } from "@githost/directory/read";
 import { HttpError } from "@githost/lib/http-error";
 import * as InboxClient from "@githost/repo/inbox";
-import * as RepoClient from "@githost/repo/repo-client";
-import type * as Rest from "@githost/rest/deps";
 import * as Notifications from "@githost/rest/notifications";
 import { issuePath, pullPath, repoPath } from "../format";
 import { FEED_MARK } from "../page";
@@ -24,7 +22,7 @@ export type Thread = Notifications.NotificationThread;
 export const numberOf = (t: Thread): string | null =>
   /\/(?:pulls|issues)\/(\d+)$/.exec(t.subject.url)?.[1] ?? null;
 
-/** The UI names acceptance repositories by their bare name (lib/format.ts). */
+/** The UI names acceptance repositories by their bare name (lib/format.ts); goes when web drops them (plat-fetch's acceptance-urls). */
 const handleOf = (full: string): string =>
   full.startsWith("acceptance/") ? full.slice("acceptance/".length) : full;
 
@@ -46,20 +44,6 @@ export function pageOf(
 
 /** The most threads one read lists (GitHub's default page of notifications). */
 export const THREADS_LISTED = Notifications.NOTIFICATIONS_LIMIT;
-
-/** rest's deps with every object reached on `on`, the seal this attempt carries. */
-async function restOn(s: Services, on: string | null): Promise<Rest.Deps> {
-  const [deps, e] = await Promise.all([s.rest(), s.env()]);
-  const token = on ?? undefined;
-  const repo = { RepoDomain: e.RepoDomain, token };
-  return {
-    ...deps,
-    auth: { ...deps.auth, token },
-    tenant: { ...deps.tenant, token },
-    inbox: { ...deps.inbox, token },
-    repo: { get: (ref) => RepoClient.get(repo, ref.repoId) },
-  };
-}
 
 /** `owner/name` as the pages name a repository; a bare name is the acceptance org's. */
 function split(handle: string): { owner: string; name: string } {
@@ -102,7 +86,7 @@ export async function threads(
     limit: q.limit,
   };
   return s.withSeal(async (on) => {
-    const deps = await restOn(s, on);
+    const deps = await s.rest(on);
     if (q.repo === null) {
       s.budget.spend("inbox threads");
       s.budget.spend("directory names");
@@ -123,7 +107,7 @@ export function thread(s: Services, id: string): Promise<Thread> {
   return s.withSeal(async (on) => {
     s.budget.spend("inbox thread");
     s.budget.spend("directory names");
-    return Notifications.getThread(await restOn(s, on), n);
+    return Notifications.getThread(await s.rest(on), n);
   });
 }
 
@@ -132,7 +116,7 @@ export function markRead(s: Services, id: string): Promise<void> {
   const n = threadId(id);
   return s.withSeal(async (on) => {
     s.budget.spend("inbox thread read");
-    return Notifications.markThreadRead(await restOn(s, on), n);
+    return Notifications.markThreadRead(await s.rest(on), n);
   });
 }
 
@@ -141,7 +125,7 @@ export function markDone(s: Services, id: string): Promise<void> {
   const n = threadId(id);
   return s.withSeal(async (on) => {
     s.budget.spend("inbox thread done");
-    return Notifications.markThreadDone(await restOn(s, on), n);
+    return Notifications.markThreadDone(await s.rest(on), n);
   });
 }
 
@@ -151,14 +135,14 @@ export async function mute(s: Services, id: string): Promise<void> {
   await s.withSeal(async (on) => {
     s.budget.spend("inbox thread");
     s.budget.spend("inbox mute");
-    return Notifications.setThreadSubscription(await restOn(s, on), n, true);
+    return Notifications.setThreadSubscription(await s.rest(on), n, true);
   });
 }
 
 /** Mark everything read, or everything in one repository (`owner/name`). */
 export function markAllRead(s: Services, repo: string | null): Promise<void> {
   return s.withSeal(async (on) => {
-    const deps = await restOn(s, on);
+    const deps = await s.rest(on);
     if (repo === null) {
       s.budget.spend("inbox read all");
       return Notifications.markAllRead(deps, {});
@@ -215,7 +199,7 @@ export async function message(
  * moves back. 401 for a stranger, before any call.
  */
 export async function markFeedSeen(s: Services, at: number): Promise<void> {
-  const deps = await s.rest();
+  const deps = await s.rest(s.seal);
   if (deps.viewer === undefined)
     throw new HttpError({
       status: 401,
