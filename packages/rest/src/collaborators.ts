@@ -8,8 +8,10 @@ import { isAgentId, repoByName } from "@githost/directory/read";
 import { invitationShape } from "@githost/github-shapes/invitations";
 import { permissionsOf } from "@githost/github-shapes/permissions";
 import { simpleUser, type Account } from "@githost/github-shapes/users";
+import { HttpError } from "@githost/lib/http-error";
 import {
   createInvitation,
+  deleteAccess,
   people as tenantPeople,
   putAccess,
   type Reach,
@@ -23,7 +25,8 @@ import { cursorOf, keyOf, limitOf, type Page, type PageQuery } from "./page.ts";
 
 /** Each function's subrequests at most: directory queries and Domain calls together. */
 export const BOUNDS = {
-  putCollaborator: 3,
+  putCollaborator: 4,
+  deleteCollaborator: 2,
   listCollaborators: 3,
 } as const;
 
@@ -65,9 +68,11 @@ function pathsOf(b: Body): readonly string[] | null {
 /**
  * `PUT /repos/:owner/:repo/collaborators/:username {permission?, ref_patterns?, paths?}` (push by
  * default; ours: `ref_patterns` and `paths`, the refs and the folders and files their writes are
- * limited to, which an invitation carries until it's accepted): an invitation for a person,
- * answered as GitHub's repository invitation; undefined (204) for an agent, granted at once. Calls: the repository and the login in one directory batch (1), the Tenant (1), and for
- * an invitation the inviter's name (1).
+ * limited to, which an invitation carries until it's accepted): undefined (204) when the grant is
+ * changed at once (an agent, an org member, or a person who already holds one, a demotion
+ * included); for a person new to the repository, an invitation, answered as GitHub's repository
+ * invitation. Calls: the repository and the login in one directory batch (1), the Tenant's grant
+ * (1), and for an invitation the Tenant's invitation (1) and the inviter's name (1).
  */
 export async function putCollaborator(
   deps: Deps,
@@ -87,13 +92,19 @@ export async function putCollaborator(
     throw invalid("an agent's repositories take no collaborators yet");
   const tenant = { tenantId: d.ownerId };
   const inviteeId = found.ids.get(username.toLowerCase()) ?? 0;
-  if (isAgentId(inviteeId)) {
+  // A grant changed at once: an agent's, an org member's, or a person's who holds one already, so
+  // a demotion takes effect now (as main applied it), not when an invitation is accepted. Only a
+  // person new to the repository is invited: the Tenant answers that 422 `invite-them`.
+  try {
     await putAccess(deps.tenant, tenant, d.id, inviteeId, {
       role,
       refs,
       paths,
     });
     return undefined;
+  } catch (error) {
+    if (!(error instanceof HttpError) || error.type !== "invite-them")
+      throw error;
   }
   const invitation = await createInvitation(deps.tenant, tenant, {
     kind: "repo",
@@ -217,4 +228,28 @@ export async function listCollaborators(
     next: answer.next === null ? null : cursorOf("people", answer.next),
     trimmed: answer.trimmed,
   };
+}
+
+/**
+ * `DELETE /repos/:owner/:repo/collaborators/:username`: the direct grant withdrawn by the owner's
+ * Tenant on the caller's seal (a repository admin), at once. Calls: the repository and the login in
+ * one directory batch (1), the Tenant (1).
+ */
+export async function deleteCollaborator(
+  deps: Deps,
+  owner: string,
+  name: string,
+  username: string,
+): Promise<void> {
+  signedIn(deps);
+  const found = await writeNames(deps, owner, name, [username]);
+  const d = found.repo;
+  if (isAgentId(d.ownerId))
+    throw invalid("an agent's repositories take no collaborators yet");
+  await deleteAccess(
+    deps.tenant,
+    { tenantId: d.ownerId },
+    d.id,
+    found.ids.get(username.toLowerCase()) ?? 0,
+  );
 }

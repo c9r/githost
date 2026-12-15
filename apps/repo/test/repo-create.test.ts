@@ -323,10 +323,12 @@ describe("POST /repos", () => {
     await applyDirectory(env.directory);
     const tenant = fakeTenant();
     const claim = await acceptanceClaim();
-    expect(
-      (await create(claim, { owner: { id: 1 }, name: "no/slash" }, tenant))
-        .status,
-    ).toBe(422);
+    // As main: no slash, no leading dot (so not `.` or `..`), no `.git` suffix, which git URLs strip.
+    for (const name of ["no/slash", ".", "..", ".hidden", "foo.git", "Foo.GIT"])
+      expect(
+        (await create(claim, { owner: { id: 1 }, name }, tenant)).status,
+        name,
+      ).toBe(422);
     // GitHub's bound on a description: 350 characters, not bytes, then 422.
     expect(
       (

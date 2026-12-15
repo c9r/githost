@@ -214,6 +214,18 @@ async function putCollaborator(
     : json(invitation, 201);
 }
 
+/** @route DELETE /api/v3/repos/:owner/:repo/collaborators/:username */
+async function deleteCollaborator(
+  call: RestCall,
+  owner: string,
+  name: string,
+  username: string,
+): Promise<Response> {
+  const deps = await writer(call);
+  await Collaborators.deleteCollaborator(deps, owner, name, username);
+  return new Response(null, { status: 204 });
+}
+
 /** @route PATCH /api/v3/user */
 async function patchUser(call: RestCall): Promise<Response> {
   const deps = await writer(call);
@@ -330,6 +342,7 @@ export {
   postOrgRepo,
   postRestoreArchived,
   postUserRepo,
+  deleteCollaborator,
   putCollaborator,
   putSiteAdmin,
 };

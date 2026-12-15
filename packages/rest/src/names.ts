@@ -166,7 +166,10 @@ export function splitAgentLogin(
 
 /**
  * The repository and the account ids of `logins` (people, organizations, owned agents as
- * `owner/name`), in one directory batch. 404 for no repository; 422 for a login nobody has.
+ * `owner/name`), in one directory batch. 404 for no repository; 422 for a login nobody has, but
+ * only once the Repo has read the repository to the caller (1 call, on that path alone): the
+ * directory doesn't filter by visibility, so a stranger naming an unknown login must get the 404 a
+ * missing repository gets, not an answer that says a private one exists.
  */
 export async function writeNames(
   deps: Deps,
@@ -180,11 +183,17 @@ export async function writeNames(
   const found = await repoAndLogins(deps.directory, owner, name, logins);
   if (found.repo === undefined) throw notFound();
   const ids = new Map<string, number>();
+  const unknown: string[] = [];
   for (const l of logins) {
     const k = l.toLowerCase();
     const id = found.accounts.get(k)?.id ?? found.agents.get(k)?.id;
-    if (id === undefined) throw invalid("no such account: " + l);
-    ids.set(k, id);
+    if (id === undefined) unknown.push(l);
+    else ids.set(k, id);
+  }
+  const [first] = unknown;
+  if (first !== undefined) {
+    await deps.repo.get({ repoId: found.repo.id });
+    throw invalid("no such account: " + first);
   }
   return { repo: found.repo, ids };
 }

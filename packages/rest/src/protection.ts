@@ -85,6 +85,14 @@ function reviewsOf(b: Body): {
 } {
   const r = record(b, "required_pull_request_reviews");
   if (r === undefined) return { reviews: null, users: [], teams: [] };
+  // Who may dismiss reviews isn't kept (every writer may), so naming anyone is refused rather
+  // than answered 200 with the restriction gone, as main refused it.
+  const dismissal = record(r, "dismissal_restrictions");
+  if (
+    dismissal !== undefined &&
+    Object.values(dismissal).some((x) => Array.isArray(x) && x.length > 0)
+  )
+    throw invalid("dismissal_restrictions aren't supported");
   const allow = record(r, "bypass_pull_request_allowances");
   const apps = allow === undefined ? undefined : texts(allow, "apps");
   if (apps !== undefined && apps.length > 0)
