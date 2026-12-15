@@ -92,6 +92,13 @@ export const GAPS = {
       "results in the merged reads' order with Newest and Older, no count, and a hint without qualifiers",
     closes: "plat-fetch (@githost/rest searchRepositories over /reads/search)",
   },
+  "pull-checks": {
+    missing:
+      "each listed pull request's failing required checks, across repositories",
+    meanwhile:
+      "a pull request on Pull requests never reads as waiting on its author for a failing check",
+    closes: "plat-actors (checks on the merged reviews, or CI's commit states for a page of heads)",
+  },
 } as const satisfies Record<
   string,
   { missing: string; meanwhile: string; closes: string }
