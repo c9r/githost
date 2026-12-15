@@ -424,13 +424,16 @@ function pruneClosed(sql: SqlStorage, cutoff: number, limit: number): number {
     cutoff,
     limit,
   );
-  sql.exec(
-    "DELETE FROM review_verdicts WHERE (repo_id, number) IN (SELECT repo_id, number FROM reviews WHERE rowid IN (" +
-      chosen +
-      "))",
-    cutoff,
-    limit,
-  );
+  for (const table of ["review_verdicts", "review_people"])
+    sql.exec(
+      "DELETE FROM " +
+        table +
+        " WHERE (repo_id, number) IN (SELECT repo_id, number FROM reviews WHERE rowid IN (" +
+        chosen +
+        "))",
+      cutoff,
+      limit,
+    );
   return sql
     .exec(
       "DELETE FROM reviews WHERE rowid IN (" + chosen + ") RETURNING number",
