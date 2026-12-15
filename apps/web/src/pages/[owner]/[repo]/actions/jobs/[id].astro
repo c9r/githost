@@ -2,20 +2,25 @@
 // A job: its state, its run, and its log step by step. A finished job's whole log renders on
 // the server; a running job's first live page does, and the JobLog island tails the rest (without
 // JavaScript, reload for more). On repo's CI client (lib/ci/read.ts): the repository (2), the job,
-// then its run (2), and the people the run names (1); beside them its stored log, a 1 MiB range
-// at a time, at most LOG_RANGES_READ (4). A running job's log isn't tailed (ci-live): it's stored
-// when the job ends.
+// then its run (2), and the people the run names (1); beside them the first range of its stored log
+// (1 MiB, repo's), and the range `?log=<byte>` names (1), so every response draws at most two.
+// A longer log ends in "Show more of the log", a link to the next range (MoreRow: in place with
+// JavaScript, the page itself without). The ranges go from the start, not the tail: the steps are
+// found by their group lines, which a tail range would cut off. A running job's log isn't tailed
+// (ci-live): it's stored when the job ends.
 import Oid from "../../../../../components/Oid.astro";
 import PageHeader from "../../../../../components/PageHeader.astro";
 import Ref from "../../../../../components/Ref.astro";
 import StateLabel from "../../../../../components/StateLabel.astro";
 import Time from "../../../../../components/Time.astro";
-import JobLog from "../../../../../islands/JobLog";
+import JobLog, { Lines } from "../../../../../islands/JobLog";
+import MoreRow from "../../../../../components/MoreRow.astro";
+import { lines as logLines } from "../../../../../lib/joblog";
 import Layout from "../../../../../layouts/Layout.astro";
 import { bytes, ciApiPath, ciState, ciWord, commitPath, ms, runPath, settledSteps, took as tookOf, DIDNT_START, repoParam } from "../../../../../lib/format";
 import { load } from "../../../../../lib/page";
 import { gap } from "../../../../../lib/gaps";
-import { jobLogRead, jobPage, type JobLogRead } from "../../../../../lib/ci/read";
+import { jobLogRange, jobPage, type JobLogRange } from "../../../../../lib/ci/read";
 import { repoPage } from "../../../../../lib/repo/page";
 
 const name = repoParam(Astro.params);
@@ -24,14 +29,30 @@ const jobId = /^\d+$/.test(id) ? Number(id) : null;
 if (jobId === null) return Astro.rewrite("/404");
 const found = await repoPage(Astro, name);
 if (found instanceof Response) return found;
-const data = await load(Astro, () => Promise.all([jobPage(Astro.locals.services, found.repoId, jobId), jobLogRead(Astro.locals.services, found.repoId, jobId)]));
+// The range "Show more of the log" asked for (its first byte), and the line it starts at.
+const num = (v: string | null): number | null => (v !== null && /^\d{1,12}$/.test(v) ? Number(v) : null);
+const moreFrom = num(Astro.url.searchParams.get("log"));
+const moreLine = num(Astro.url.searchParams.get("log_line"));
+const s = Astro.locals.services;
+const data = await load(Astro, () => Promise.all([jobPage(s, found.repoId, jobId), jobLogRange(s, found.repoId, jobId), moreFrom !== null && moreFrom > 0 ? jobLogRange(s, found.repoId, jobId, moreFrom) : Promise.resolve(null)]));
 if (data instanceof Response) return data;
-const [{ job, run }, read] = data;
+const [{ job, run }, read, moreRead] = data;
 // A check that isn't a workflow job has no job page.
 if (run === null) return Astro.rewrite("/404");
 const jobTook = tookOf(job.started_at, job.completed_at, job.status === "completed", job.conclusion);
-const stored: Extract<JobLogRead, { state: "stored" }> | null = read.state === "stored" ? read : null;
+type Stored = Extract<JobLogRange, { state: "stored" }>;
+const stored: Stored | null = read.state === "stored" ? read : null;
 const log = { text: stored?.text ?? "", complete: true, next: 0 };
+// Past the first range: the one asked for, numbered on from the line its link named (from the
+// first range's end when it didn't), and the links to the next and to what lies between.
+const firstLines = stored !== null ? logLines(stored.text).lines.length : 0;
+const more: Stored | null = stored !== null && stored.next !== null && moreRead !== null && moreRead.state === "stored" && moreRead.from >= stored.next ? moreRead : null;
+const moreAt = more !== null && more.from === stored?.next ? firstLines + 1 : (moreLine ?? firstLines + 1);
+const moreShown = more !== null ? logLines(more.text, moreAt).lines : [];
+const moreHref = (from: number, line: number) => `${Astro.url.pathname}?log=${from}&log_line=${line}#log-chunk`;
+const after: Stored | null = more ?? stored;
+const nextRange = after !== null && after.next !== null ? { href: moreHref(after.next, (more !== null ? moreAt + moreShown.length : firstLines + 1)), left: bytes(after.size - after.next) } : null;
+const between = more !== null && stored !== null && stored.next !== null && more.from > stored.next ? moreHref(stored.next, firstLines + 1) : null;
 const st = ciState(job.status, job.conclusion);
 const started = ms(job.started_at);
 // A finished job is finished, even when its log isn't: githost ends a job whose runner went quiet
@@ -39,7 +60,7 @@ const started = ms(job.started_at);
 const done = job.status === "completed";
 // A running job's log isn't tailed yet: its steps show as they stand, reload for more.
 const live = !done && gap<boolean>("ci-live", false);
-const emptyNote = read.state === "expired" ? "Its log has expired." : read.state === "none" ? (done ? "No log was stored for this job." : "Its log is stored when the job ends.") : undefined;
+const emptyNote = read.state === "expired" ? "Its log has expired." : read.state !== "stored" ? (done ? "No log was stored for this job." : "Its log is stored when the job ends.") : undefined;
 const steps = settledSteps(job);
 ---
 <Layout title={`${job.name} · ${run.name} #${run.run_number} · ${name}`} repo={{ name, tab: "actions", detail: found.detail, openPulls: found.openPulls }}>
@@ -65,7 +86,18 @@ const steps = settledSteps(job);
           <JobLog client:load api={`${ciApiPath(name)}/actions/jobs/${job.id}`} job={{ id: job.id, status: job.status, conclusion: job.conclusion, steps, started_at: job.started_at, completed_at: job.completed_at }} text={log.text} complete={false} next={log.next} />
         </>
       ) : (
-        <JobLog api={`${ciApiPath(name)}/actions/jobs/${job.id}`} job={{ id: job.id, status: job.status, conclusion: job.conclusion, steps, started_at: job.started_at, completed_at: job.completed_at }} text={log.text} complete={true} next={log.next} endNote={stored !== null && !stored.complete ? `Showing the first ${bytes(stored.shown)} of its ${bytes(stored.size)} log.` : undefined} emptyNote={emptyNote} />
+        <JobLog api={`${ciApiPath(name)}/actions/jobs/${job.id}`} job={{ id: job.id, status: job.status, conclusion: job.conclusion, steps, started_at: job.started_at, completed_at: job.completed_at }} text={log.text} complete={true} next={log.next} endNote={stored !== null && stored.next !== null ? `Showing the first ${bytes(stored.next)} of its ${bytes(stored.size)} log.` : undefined} emptyNote={emptyNote} />
+      )}
+      {stored !== null && stored.next !== null && (
+        <div class="log-more job-log stack" data-more-list="log">
+          {between !== null && <MoreRow as="div" list="log" n={null} kind="earlier" label="Earlier parts of the log" action="Show" href={between} />}
+          {more !== null && (
+            <div class="log-chunk step-body" id="log-chunk" tabindex="-1" data-more-chunk role="region" aria-label={`Log from line ${moreAt}, scrollable`}>
+              <Lines lines={moreShown} />
+            </div>
+          )}
+          {nextRange !== null && <MoreRow as="div" list="log" n={null} label={`${nextRange.left} more of the log`} action="Show more of the log" href={nextRange.href} />}
+        </div>
       )}
     </section>
   </div>
@@ -152,4 +184,10 @@ const steps = settledSteps(job);
   .job-log table.log tr.group td:last-child { font-weight: var(--fw-semibold); }
   .job-log table.log tr.error td:last-child { color: var(--fg-danger); }
   .job-log table.log tr.warning td:last-child { color: var(--fg-attention); }
+  /* A later range of the log, below the steps: one sheet of numbered lines, as a step's. */
+  .log-more .log-chunk {
+    background: var(--bg-canvas);
+    border: 1px solid var(--border-default);
+    border-radius: var(--radius-container);
+  }
 </style>

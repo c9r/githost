@@ -1028,13 +1028,20 @@ function ciAnswer(url: URL): Response | undefined {
         next: null,
         size: CI_TEST_LOG.length,
       });
-    if (log[1] === "21")
+    // 21's log is 5 MiB of "Compiling part N" lines, served in 40-byte ranges cut mid-line.
+    if (log[1] === "21") {
+      const size = 5 * 1024 * 1024;
+      const all = Array.from(
+        { length: Math.ceil((from + 40) / 17) + 1 },
+        (_, i) => `Compiling part ${String(i)}\n`,
+      ).join("");
       return json({
-        text: `2026-12-14T12:00:0${String(from / 40)}Z Compiling part ${String(from / 40)}\n`,
+        text: all.slice(from, from + 40),
         from,
-        next: from + 40,
-        size: 5 * 1024 * 1024,
+        next: from + 40 < size ? from + 40 : null,
+        size,
       });
+    }
     return json({ type: "not-found", message: "no log yet" }, 404);
   }
   // Run control: 11 is finished (re-run, not cancel), 12 is queued (cancel, not re-run).

@@ -944,9 +944,32 @@ void describe("server rendering", () => {
     assert.match(job, /parse::quoted_newline \.\.\. FAILED/);
     assert.match(job, /Process completed with exit code 101/);
     const long = await (await get("/acceptance/atlas/actions/jobs/21")).text();
-    assert.match(long, /Compiling part 3/);
-    assert.doesNotMatch(long, /Compiling part 4/);
-    assert.match(long, /Showing the first 160 B of its 5(\.0)? MB log/);
+    // One range per response, cut after its last whole line; Show more of the log opens the next.
+    assert.match(long, /Compiling part 1</);
+    assert.doesNotMatch(long, /Compiling part 2/);
+    assert.match(long, /Showing the first 34 B of its 5(\.0)? MB log/);
+    assert.match(
+      long,
+      /href="[^"]*jobs\/21\?log=34&(amp;)?log_line=3#log-chunk"[^>]*>Show more of the log</,
+    );
+    const next = await (
+      await get("/acceptance/atlas/actions/jobs/21?log=34&log_line=3")
+    ).text();
+    assert.match(next, /Compiling part 0</);
+    assert.match(
+      next,
+      /id="log-chunk"[\s\S]*id="L3"[\s\S]*Compiling part 2<[\s\S]*Compiling part 3</,
+    );
+    assert.match(next, /log=68&(amp;)?log_line=5#log-chunk/);
+    assert.doesNotMatch(next, /Earlier parts of the log/);
+    const later = await (
+      await get("/acceptance/atlas/actions/jobs/21?log=68&log_line=5")
+    ).text();
+    assert.match(
+      later,
+      /Earlier parts of the log[\s\S]*log=34&(amp;)?log_line=3/,
+    );
+    assert.match(later, /id="L5"[\s\S]*Compiling part 4</);
     // A check run that isn't a job's: its commit.
     const check = await fetch(`${base}/acceptance/atlas/runs/30`, {
       redirect: "manual",
