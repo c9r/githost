@@ -2712,8 +2712,8 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/ci/api.ts:1136",
     check: "CI events feed actions:read.",
     system: null,
-    status: "missing",
-    how: "[G-ci-59] route not served; the check must come with it: the system has no CI events feed (events reach readers through the record's feed, which another aspect owns).",
+    status: "declined",
+    how: "[G-ci-59] Declined by plat-md (2026-12-15): GitHub has no CI events feed. Main's `GET actions/events` was its own stopgap (\"until platform's outbox carries them to /repos/:o/:r/events and webhooks\"). The system records runs.*, jobs.*, checks.completed and suites.completed in the Repo's own log (events/record.ts). No reader path serves them: the repository's events feed lists GitHub's event types only, and replication and notifications don't translate CI events. So nothing is exposed that actions:read would gate. Readers see runs and jobs through the actions routes, which check actions:read. GitHub's way to follow CI is webhooks (workflow_run, workflow_job, check_run), which are the webhooks rows' to carry.",
     owner: "plat-md",
   },
   {
