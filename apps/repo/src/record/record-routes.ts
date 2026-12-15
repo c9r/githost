@@ -45,9 +45,9 @@ const RECORD_ROUTES: readonly Route[] = [
     method: "GET",
     path: "/record/board",
     accepts: read,
-    subrequests: 1,
+    subrequests: 2,
     summary:
-      "A project's board (contents:read), ?project=<path> (the root: all), ?due=YYYY-MM-DD (only cards due by then): its schema's state values as columns, each with its count and first 50 cards by rank. 404 for no such project. Record.Board.",
+      "A project's board (contents:read), ?project=<path> (the root: all), ?due=YYYY-MM-DD (only cards due by then), ?q=<a view's query> (@githost/lib/view-query; `@me` the viewer's login, one directory read when the credential doesn't carry it): its schema's state values as columns, each with its count, sums and first 50 cards by rank, among the first 2,000 issue files. 404 for no such project. Record.Board.",
   },
   {
     aspect: "record",

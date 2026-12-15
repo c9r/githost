@@ -68,6 +68,8 @@ async function readBoard(
   filter: {
     readonly project?: string | undefined;
     readonly due?: string | undefined;
+    /** A view's written query (@githost/lib/view-query). */
+    readonly q?: string | undefined;
   } = {},
 ): Promise<Record_.Board> {
   return (
@@ -76,7 +78,11 @@ async function readBoard(
       repoId,
       "GET",
       "/record/board" +
-        query({ project: filter.project ?? null, due: filter.due ?? null }),
+        query({
+          project: filter.project ?? null,
+          due: filter.due ?? null,
+          q: filter.q ?? null,
+        }),
     )
   ).json<Record_.Board>();
 }
