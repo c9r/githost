@@ -64,7 +64,8 @@ export async function codeHomeData(
     ]),
   );
   if (data instanceof Response) return data;
-  const [refList, log, openPulls, tree, latestList, entryCommits, readme] = data;
+  const [refList, log, openPulls, tree, latestList, entryCommits, readme] =
+    data;
   return {
     repo,
     refs: refList,
