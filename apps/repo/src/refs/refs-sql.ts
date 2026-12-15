@@ -490,6 +490,24 @@ function expireKept(
   return { due, expired };
 }
 
+/**
+ * HEAD's branch: the default branch when it exists, else main, master, or the first branch by
+ * name (the gateway's headRef). Undefined when there are no branches.
+ */
+function selectHead(
+  sql: SqlStorage,
+  defaultBranch: string,
+): string | undefined {
+  for (const n of [
+    "refs/heads/" + defaultBranch,
+    "refs/heads/main",
+    "refs/heads/master",
+  ])
+    if (selectRef(sql, n) !== undefined) return n;
+  return selectRefs(sql, { prefix: "refs/heads/", after: "", limit: 1 })[0]
+    ?.name;
+}
+
 export type {
   RefFactsRow as FactsRow,
   RefRow as Row,
@@ -515,6 +533,7 @@ export {
   ROOTS,
   refsMigrations as migrations,
   selectRef as select,
+  selectHead,
   hasRefs,
   selectRefs as selectMany,
   targetsWithPrefix,

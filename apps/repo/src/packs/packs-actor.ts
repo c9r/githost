@@ -8,6 +8,7 @@
 //   undecided write. A failed call schedules its own retry, doubling from 2 s up to an hour.
 // - packs/repack and packs/swap: a Container job's start and end (jobs-ops.ts).
 // - packs/reclaim: reclaim's scan or rewrite, started as a Container job (reclaim-ops.ts).
+// - packs/index: code search's index build, started as a Container job (search/search-ops.ts).
 // - packs/collect: garbage packs deleted from R2 past their grace, a page at a time (collect-ops.ts).
 import * as ForksSql from "../forks/forks-sql.ts";
 import type { SqlStorage } from "@cloudflare/workers-types";
@@ -20,6 +21,7 @@ import * as JobsOps from "./jobs-ops.ts";
 import * as PacksSql from "./packs-sql.ts";
 import * as CollectOps from "./collect-ops.ts";
 import * as ReclaimOps from "./reclaim-ops.ts";
+import * as SearchOps from "../search/search-ops.ts";
 
 interface PacksReceiveExpireMessage {
   readonly type: "packs/receive-expire";
@@ -46,6 +48,7 @@ type PacksMessage =
   | PacksReceiveExpireMessage
   | PacksSettleMessage
   | CollectOps.CollectMessage
+  | Jobs.IndexMessage
   | Jobs.ReclaimMessage
   | Jobs.RepackMessage
   | Jobs.SwapMessage;
@@ -148,6 +151,8 @@ async function receivePacksMessage(
       return JobsOps.repack(access.context);
     case "packs/reclaim":
       return ReclaimOps.reclaim(access.context);
+    case "packs/index":
+      return SearchOps.index(access.context);
     case "packs/collect":
       return CollectOps.collect(access.context);
     case "packs/swap":
@@ -177,7 +182,8 @@ const PURGE_GRACE_MS = 15 * 60_000;
  * A repository in a fork network (forks.md) releases each page to the network's ledger first, and
  * deletes only what the ledger answers no one holds: a pack a fork still borrows stays, an orphan
  * the ledger deletes with its last borrow. Kept keys stay listed, so its listing pages on by cursor
- * (`purge-cursor`) and ends at the last page. 3 subrequests a step.
+ * (`purge-cursor`) and ends at the last page. 3 subrequests a step, and the step that finds its
+ * code search segments gone (`search-purged`) one more.
  */
 async function purgeStep(
   context: Repo.Context,
@@ -188,6 +194,18 @@ async function purgeStep(
   const after = purgedAt + PURGE_GRACE_MS;
   if (now < after) return after - now;
   const repo = storageKey(context.entity.repoId);
+  // Its code search segments first, a page a step (2 subrequests): no fork borrows them.
+  if (PacksSql.selectCount(context.sql, "search-purged") === 0) {
+    const segments = await context.ports.engine.listPacks(repo, null, "search");
+    if (segments.objects.length > 0) {
+      await context.ports.engine.deletePacks(
+        repo,
+        segments.objects.map((o) => o.key),
+      );
+      return 0;
+    }
+    PacksSql.setCount(context.sql, "search-purged", 1);
+  }
   const networkId = ForksSql.selectNetwork(context.sql);
   if (networkId !== undefined && PacksSql.selectOwnPurged(context.sql))
     return releaseBorrowedStep(context, networkId, repo);
@@ -286,6 +304,11 @@ const packsPolicies: Queue.Policies<PacksMessage> = {
   "packs/reclaim": {
     kind: "must-not-be-lost",
     why: "Reclaim's next step (a scan, or a rewrite of the pack it picked): how a pushed-away object leaves storage. Lost, its mark stays set and nothing sends it again until the next deletion or forced update. Its one call starts the Container job; a failed start is recorded and retried by itself, never thrown.",
+    cost: 1,
+  },
+  "packs/index": {
+    kind: "may-be-dropped",
+    why: "A code index build, marked by a push to HEAD's branch or a query that found the index behind: ordered against the pack jobs, one at a time. Lost, its mark stays set and the next job's end, push or query sends it again; only the index's freshness waits. Its one call starts the Container job; a failed start is recorded and marked again, never thrown.",
     cost: 1,
   },
   "packs/collect": {

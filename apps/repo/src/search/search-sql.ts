@@ -1,0 +1,87 @@
+// The search aspect's table (migrations/search): the code index's manifest, one row (code_index).
+// The index itself is R2 segments the engine builds (search.rs); this row says which commit they
+// index, and when a query last asked for a build (whether one is wanted is pack_work's `index`).
+import type { SqlStorage } from "@cloudflare/workers-types";
+import type { SearchSegment } from "@githost/engine/contract";
+import type { Migration } from "@githost/lib/migrate";
+import migration0001 from "../../migrations/search/0001-code.sql";
+
+const searchMigrations: readonly Migration[] = [
+  { aspect: "search", version: 1, name: "code", sql: migration0001 },
+];
+
+/** The code index: the default branch at `indexed`, as segments; null before the first build. */
+type Manifest = {
+  readonly indexed: string | null;
+  readonly segments: readonly SearchSegment[];
+  /** When a query last asked for a build. */
+  readonly askedAt: number | undefined;
+};
+
+type ManifestRow = {
+  indexed: string | null;
+  segments: string;
+  asked_at: number | null;
+};
+
+const isSegment = (v: unknown): v is SearchSegment =>
+  typeof v === "object" &&
+  v !== null &&
+  typeof Reflect.get(v, "key") === "string" &&
+  typeof Reflect.get(v, "docs") === "number" &&
+  typeof Reflect.get(v, "bytes") === "number";
+
+function parseSegments(text: string): SearchSegment[] {
+  const v: unknown = JSON.parse(text);
+  return Array.isArray(v) ? v.filter(isSegment) : [];
+}
+
+/** The manifest, or the empty one when nothing was ever indexed or asked. */
+function select(sql: SqlStorage): Manifest {
+  const [r] = sql
+    .exec<ManifestRow>(
+      "SELECT indexed, segments, asked_at FROM code_index WHERE id = 1",
+    )
+    .toArray();
+  return {
+    indexed: r?.indexed ?? null,
+    segments: r === undefined ? [] : parseSegments(r.segments),
+    askedAt: r?.asked_at ?? undefined,
+  };
+}
+
+/**
+ * Replace the manifest if it still indexes `expected` (null: nothing yet): compare-and-swap, so a
+ * build from a manifest that moved since is dropped. → whether it swapped. In the caller's
+ * transaction.
+ */
+function swap(
+  sql: SqlStorage,
+  expected: string | null,
+  next: { indexed: string; segments: readonly SearchSegment[]; stats: unknown },
+  now: number,
+): boolean {
+  if (select(sql).indexed !== expected) return false;
+  sql.exec(
+    `INSERT INTO code_index (id, indexed, segments, updated_at, stats) VALUES (1, ?, ?, ?, ?)
+     ON CONFLICT (id) DO UPDATE SET indexed = excluded.indexed, segments = excluded.segments,
+       updated_at = excluded.updated_at, stats = excluded.stats`,
+    next.indexed,
+    JSON.stringify(next.segments),
+    now,
+    JSON.stringify(next.stats ?? null),
+  );
+  return true;
+}
+
+/** A query asked for a build at `at`. */
+function setAsked(sql: SqlStorage, at: number): void {
+  sql.exec(
+    `INSERT INTO code_index (id, asked_at) VALUES (1, ?)
+     ON CONFLICT (id) DO UPDATE SET asked_at = excluded.asked_at`,
+    at,
+  );
+}
+
+export type { Manifest };
+export { searchMigrations as migrations, select, setAsked, swap };

@@ -37,10 +37,11 @@ export const GAPS = {
     closes: "collab-port (the record aspect's reads, collab-port/9-11)",
   },
   "code-search": {
-    missing: "code and commit search in one repository",
+    missing: "commit search in one repository (code search is served)",
     meanwhile:
-      "a repository's Code and Commits search show no results and say it isn't available yet",
-    closes: "plat-pack (a RepoDomain search route over the engine's index)",
+      "a repository's Commits search shows no results and says it isn't available yet",
+    closes:
+      "plat-pack (repo's commit index over the engine's log, beside code search)",
   },
   "search-ranking": {
     missing:

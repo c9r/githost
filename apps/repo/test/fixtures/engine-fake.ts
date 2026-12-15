@@ -29,6 +29,9 @@ const noEngine: Engine.Port = {
   startJob() {
     return unexpected("startJob");
   },
+  searchCode() {
+    return unexpected("searchCode");
+  },
   logRange() {
     return unexpected("logRange");
   },
@@ -45,9 +48,11 @@ function enginePacks(
 ): Engine.Port {
   return {
     ...noEngine,
-    listPacks(repo, cursor) {
-      calls.push("list");
-      const all = [...stored].filter((k) => k.startsWith(`${repo}/`)).sort();
+    listPacks(repo, cursor, area) {
+      calls.push(area === "search" ? "list search" : "list");
+      // Code search's segments are listed whole (`search/<repo>/…`), packs under `<repo>/`.
+      const under = area === "search" ? `search/${repo}/` : `${repo}/`;
+      const all = [...stored].filter((k) => k.startsWith(under)).sort();
       const from = cursor === null ? 0 : Number(cursor);
       const objects = all
         .slice(from, from + page)
@@ -60,7 +65,7 @@ function enginePacks(
     deletePacks(repo, keys) {
       calls.push("delete");
       for (const k of keys) {
-        if (!k.startsWith(`${repo}/`))
+        if (!k.startsWith(`${repo}/`) && !k.startsWith(`search/${repo}/`))
           return Promise.reject(new Error(`${k} isn't ${repo}'s`));
         stored.delete(k);
       }

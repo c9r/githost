@@ -33,6 +33,7 @@ const READ_ACTIONS = [
   "markdown",
   "branches",
   "tags",
+  "search",
 ] as const satisfies readonly (keyof CodeActions)[];
 type ReadAction = (typeof READ_ACTIONS)[number];
 
