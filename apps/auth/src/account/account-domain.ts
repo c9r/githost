@@ -26,6 +26,8 @@ import * as AgentsOps from "../agents/agents-ops.ts";
 import * as AgentsSql from "../agents/agents-sql.ts";
 import * as BudgetDomain from "../budget/budget-domain.ts";
 import * as LedgerSql from "../budget/ledger-sql.ts";
+import * as ConnectorDomain from "../connector/connector-domain.ts";
+import * as ConnectorSql from "../connector/connector-sql.ts";
 import * as CredentialDomain from "../credential/credential-domain.ts";
 import * as CredentialSql from "../credential/credential-sql.ts";
 import * as RateLimitDomain from "../ratelimit/ratelimit-domain.ts";
@@ -52,6 +54,7 @@ const MIGRATIONS: readonly Migration[] = [
   ...AgentsSql.migrations,
   ...LedgerSql.migrations,
   ...RunnerSql.migrations,
+  ...ConnectorSql.migrations,
 ];
 
 const notFound = (): HttpError =>
@@ -236,6 +239,14 @@ class AccountDomain extends DurableObject<Env> {
         return await BudgetDomain.putChild(access, params["id"] ?? "", request);
       case "POST /budget/fund":
         return await BudgetDomain.postFund(access, request);
+      case "POST /connector/codes":
+        return await ConnectorDomain.postCodes(access, request);
+      case "POST /connector/token":
+        return await ConnectorDomain.postToken(access, request);
+      case "GET /connector/grants":
+        return ConnectorDomain.getGrants(access);
+      case "DELETE /connector/grants/:id":
+        return ConnectorDomain.deleteGrant(access, params["id"] ?? "");
       case "GET /site-admin":
         return AccountOps.json({ siteAdmin: context.entity.siteAdmin });
       case "PUT /site-admin":

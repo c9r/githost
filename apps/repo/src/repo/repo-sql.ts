@@ -164,10 +164,11 @@ function updateRepoOwner(
   return after;
 }
 
-/** The tombstone: every route's gate reads `state` and answers not-found from here on. */
-function markRepoDeleting(sql: SqlStorage, now: number): void {
+/** The tombstone: every route's gate reads `state` and answers not-found from here on, but restore's and purge's. */
+function setRepoState(sql: SqlStorage, state: Repo.State, now: number): void {
   sql.exec(
-    "UPDATE repo SET state = 'deleting', version = version + 1, updated_at = ?",
+    "UPDATE repo SET state = ?, version = version + 1, updated_at = ?",
+    state,
     now,
   );
 }
@@ -176,44 +177,56 @@ function markRepoDeleting(sql: SqlStorage, now: number): void {
 interface RepoDeletion {
   readonly repoId: number;
   readonly startedAt: number;
+  /** The window's end: the purge runs then, unless an admin's runs first or a restore ends it. */
+  readonly restorableUntil: number;
   readonly byId: number | null;
   readonly lastSeq: number;
   readonly marked: boolean;
   readonly drained: boolean;
   readonly uncounted: boolean;
+  /** Set when the purge began: the parts after it run only then. */
+  readonly purgedAt: number | null;
+  readonly purgedBy: number | null;
+  readonly purgeDrained: boolean;
   readonly unlisted: boolean;
   readonly released: boolean;
   readonly failures: number;
   readonly lastError: string | null;
 }
 
-/** The parts of the delete saga, in order: each a flag on the job row. */
+/** The parts of the delete saga, in order: each a flag on the job row. The window's three, then the purge's. */
 type RepoDeletionPart =
   | "marked"
   | "drained"
   | "uncounted"
+  | "purge_drained"
   | "unlisted"
   | "released";
 
 type RepoDeletionRow = {
   readonly repoId: number;
   readonly startedAt: number;
+  readonly restorableUntil: number;
   readonly byId: number | null;
   readonly lastSeq: number;
   readonly marked: number;
   readonly drained: number;
   readonly uncounted: number;
+  readonly purgedAt: number | null;
+  readonly purgedBy: number | null;
+  readonly purgeDrained: number;
   readonly unlisted: number;
   readonly released: number;
   readonly failures: number;
   readonly lastError: string | null;
 };
 
-/** What starts a deletion: who asked, and the seq of its `deleted` event, the last the stream sends. */
+/** What starts a deletion: who asked, the seq of its `deleted` event, and when its window ends. */
 interface RepoDeletionDef {
   readonly repoId: number;
   readonly byId: number | null;
   readonly lastSeq: number;
+  readonly restorableUntil: number;
 }
 
 function insertRepoDeletion(
@@ -222,9 +235,10 @@ function insertRepoDeletion(
   now: number,
 ): void {
   sql.exec(
-    "INSERT INTO repo_deletion (repo_id, started_at, by_id, last_seq) VALUES (?, ?, ?, ?)",
+    "INSERT INTO repo_deletion (repo_id, started_at, restorable_until, by_id, last_seq) VALUES (?, ?, ?, ?, ?)",
     d.repoId,
     now,
+    d.restorableUntil,
     d.byId,
     d.lastSeq,
   );
@@ -233,8 +247,10 @@ function insertRepoDeletion(
 function selectRepoDeletion(sql: SqlStorage): RepoDeletion | undefined {
   const row = sql
     .exec<RepoDeletionRow>(
-      "SELECT repo_id AS repoId, started_at AS startedAt, by_id AS byId, last_seq AS lastSeq, marked, " +
-        "drained, uncounted, unlisted, released, failures, last_error AS lastError FROM repo_deletion LIMIT 1",
+      "SELECT repo_id AS repoId, started_at AS startedAt, restorable_until AS restorableUntil, by_id AS byId, " +
+        "last_seq AS lastSeq, marked, drained, uncounted, purged_at AS purgedAt, purged_by AS purgedBy, " +
+        "purge_drained AS purgeDrained, unlisted, released, failures, last_error AS lastError " +
+        "FROM repo_deletion LIMIT 1",
     )
     .toArray()[0];
   return row === undefined
@@ -244,6 +260,7 @@ function selectRepoDeletion(sql: SqlStorage): RepoDeletion | undefined {
         marked: row.marked !== 0,
         drained: row.drained !== 0,
         uncounted: row.uncounted !== 0,
+        purgeDrained: row.purgeDrained !== 0,
         unlisted: row.unlisted !== 0,
         released: row.released !== 0,
       };
@@ -252,7 +269,25 @@ function selectRepoDeletion(sql: SqlStorage): RepoDeletion | undefined {
 /** A part done: its flag set, in the transaction after its call answered. */
 function markRepoDeletionPart(sql: SqlStorage, part: RepoDeletionPart): void {
   // The column name comes from the closed union above, never from input.
-  sql.exec(`UPDATE repo_deletion SET ${part} = 1, last_error = NULL`);
+  sql.exec("UPDATE repo_deletion SET " + part + " = 1, last_error = NULL");
+}
+
+/** The purge begins (an admin's, or the window's end): its parts may run from here. */
+function startRepoPurge(
+  sql: SqlStorage,
+  byId: number | null,
+  now: number,
+): void {
+  sql.exec(
+    "UPDATE repo_deletion SET purged_at = ?, purged_by = ?, failures = 0, last_error = NULL WHERE purged_at IS NULL",
+    now,
+    byId,
+  );
+}
+
+/** A restore ends the deletion: the job row goes, and the scheduled purge finds nothing. */
+function deleteRepoDeletion(sql: SqlStorage): void {
+  sql.exec("DELETE FROM repo_deletion");
 }
 
 function failRepoDeletion(sql: SqlStorage, error: string): number {
@@ -264,12 +299,75 @@ function failRepoDeletion(sql: SqlStorage, error: string): number {
     .one().failures;
 }
 
+/** The restore saga's job row. */
+interface RepoRestore {
+  readonly reservationId: string;
+  readonly relisted: boolean;
+  readonly settled: boolean;
+  readonly failures: number;
+}
+
+type RepoRestoreRow = {
+  readonly reservationId: string;
+  readonly relisted: number;
+  readonly settled: number;
+  readonly failures: number;
+};
+
+function insertRepoRestore(
+  sql: SqlStorage,
+  reservationId: string,
+  now: number,
+): void {
+  sql.exec(
+    "INSERT INTO repo_restore (id, reservation_id, started_at) VALUES (1, ?, ?)",
+    reservationId,
+    now,
+  );
+}
+
+function selectRepoRestore(sql: SqlStorage): RepoRestore | undefined {
+  const row = sql
+    .exec<RepoRestoreRow>(
+      "SELECT reservation_id AS reservationId, relisted, settled, failures FROM repo_restore WHERE id = 1",
+    )
+    .toArray()[0];
+  return row === undefined
+    ? undefined
+    : { ...row, relisted: row.relisted !== 0, settled: row.settled !== 0 };
+}
+
+/** The restore saga's parts, in order. */
+type RepoRestorePart = "relisted" | "settled";
+
+function markRepoRestorePart(sql: SqlStorage, part: RepoRestorePart): void {
+  // The column name comes from the closed union above, never from input.
+  sql.exec(
+    "UPDATE repo_restore SET " + part + " = 1, last_error = NULL WHERE id = 1",
+  );
+}
+
+function failRepoRestore(sql: SqlStorage, error: string): number {
+  return sql
+    .exec<{ failures: number }>(
+      "UPDATE repo_restore SET failures = failures + 1, last_error = ? WHERE id = 1 RETURNING failures",
+      error,
+    )
+    .one().failures;
+}
+
+function deleteRepoRestore(sql: SqlStorage): void {
+  sql.exec("DELETE FROM repo_restore WHERE id = 1");
+}
+
 export type {
   RepoRow as Row,
   RepoInsert as Insert,
   RepoDeletion as Deletion,
   RepoDeletionDef as DeletionDef,
   RepoDeletionPart as DeletionPart,
+  RepoRestore as Restore,
+  RepoRestorePart as RestorePart,
 };
 export {
   repoMigrations as migrations,
@@ -280,9 +378,16 @@ export {
   insertRepo as insert,
   updateRepo as update,
   updateRepoOwner as updateOwner,
-  markRepoDeleting as markDeleting,
+  setRepoState as setState,
   insertRepoDeletion as insertDeletion,
   selectRepoDeletion as selectDeletion,
   markRepoDeletionPart as markDeletionPart,
+  startRepoPurge as startPurge,
+  deleteRepoDeletion as deleteDeletion,
   failRepoDeletion as failDeletion,
+  insertRepoRestore as insertRestore,
+  selectRepoRestore as selectRestore,
+  markRepoRestorePart as markRestorePart,
+  failRepoRestore as failRestore,
+  deleteRepoRestore as deleteRestore,
 };

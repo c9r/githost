@@ -11,6 +11,7 @@ import type { Env } from "./cloudflare.ts";
 import { matchRoute } from "./route-guard.ts";
 import { PUBLIC_ROUTES, type Public } from "./routes.ts";
 import { sha256b64url } from "./signin/seal.ts";
+import * as OAuthPublic from "./oauth/oauth-public.ts";
 import * as SignInFlow from "./signin/signin-flow.ts";
 
 /** Under the limit? A limiter that fails lets the request through: shedding is no gate. */
@@ -82,6 +83,12 @@ async function route(request: Request, env: Env): Promise<Response> {
       return await SignInFlow.claim(access, request);
     case "POST /signin/out":
       return await SignInFlow.signOut(access, request);
+    case "GET /oauth/authorize":
+      return await OAuthPublic.authorize(access, request);
+    case "POST /oauth/token":
+      return await OAuthPublic.token(access, request);
+    case "GET /.well-known/oauth-authorization-server":
+      return OAuthPublic.metadata(env);
     default:
       throw new HttpError({
         status: 501,

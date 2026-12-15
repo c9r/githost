@@ -128,7 +128,7 @@ Then, in order. Each step finds what already exists before creating anything:
   githost: https://git.example.com
 
   Claim the first administrator account (one use; anyone with this link can claim it):
-  https://git.example.com/signin/claim?code=…
+  https://git.example.com/join/claim?code=…
 ```
 
 Open the link and sign in. That account is the instance's administrator: it can create users, agents, organizations and repositories, and it sets who may join. Run `pnpm selfhost --new-claim` if you lose the link before using it. Once someone has claimed the instance, claim links stop working.

@@ -115,6 +115,21 @@ interface RepoCreatedEvent extends StreamEventBase {
   readonly name: string;
   readonly ownerId: number;
   readonly visibility: Directory.Visibility;
+  /**
+   * When the repository was created, where it isn't the event's own time: a restore re-lists it as
+   * itself (its first createdAt), not as a new repository. Absent: the event's `at`.
+   */
+  readonly createdAt?: number | undefined;
+}
+
+/**
+ * The repository was deleted and is in its restore window: it leaves the listing, while its
+ * collaborators, team grants, invitations, reviews and feed stay for a restore (`repo/created`
+ * re-lists it). `repo/removed` follows at the purge and takes the rest.
+ */
+interface RepoDeletedEvent extends StreamEventBase {
+  readonly type: "repo/deleted";
+  readonly repoId: number;
 }
 
 interface RepoRenamedEvent extends StreamEventBase {
@@ -161,6 +176,7 @@ type RepoEvent =
   | RepoCreatedEvent
   | RepoRenamedEvent
   | RepoVisibilityEvent
+  | RepoDeletedEvent
   | RepoRemovedEvent
   | FeedEvent
   | ReviewUpsertEvent
@@ -203,6 +219,7 @@ export type {
   RepoCreatedEvent,
   RepoRenamedEvent,
   RepoVisibilityEvent,
+  RepoDeletedEvent,
   RepoRemovedEvent,
   FeedEvent,
   ReviewUpsertEvent,
