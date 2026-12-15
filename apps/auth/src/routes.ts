@@ -162,7 +162,16 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     accepts: [principal, service(["auth"], "issue")],
     subrequests: 2,
     summary:
-      "Make a token, shown once: the account itself, its person owner, an owner of its organization (1), an administrator (the caller's Account says it is one, 1; GitHub Enterprise's impersonation token, for a person), or auth's own issue (an agent's first token). An organization holds none (422).",
+      "Make a fine-grained token, shown once: the account itself, its person owner, an owner of its organization (1), an administrator (the caller's Account says it is one, 1), or auth's own issue (an agent's first token, the one full token made here). An organization holds none (422).",
+  },
+  {
+    aspect: "credential",
+    method: "POST",
+    path: "/tokens/full",
+    accepts: [raw],
+    subrequests: 0,
+    summary:
+      "A person's full-access token, shown once, on their web session's own text: {name, expires}. 403 for any token, and for a session a token opened; it always ends (422 for never).",
   },
   {
     aspect: "credential",
@@ -180,7 +189,7 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     accepts: [principal],
     subrequests: 3,
     summary:
-      "Rotate a token (the account itself, its person owner, an owner of its organization, 1, or an administrator, 1): a new one in its place, shown once, and the old one and every session it opened end. An agent's: its grant version goes up and is delivered to its home Tenant (1); the new token is answered even if that delivery is queued, and the agent waits (grant-pending) until it lands.",
+      "Rotate a token, but a person's full-access one (403; the account itself, its person owner, an owner of its organization, 1, or an administrator, 1): a new one in its place, shown once, and the old one and every session it opened end. An agent's: its grant version goes up and is delivered to its home Tenant (1); the new token is answered even if that delivery is queued, and the agent waits (grant-pending) until it lands.",
   },
   {
     aspect: "ratelimit",

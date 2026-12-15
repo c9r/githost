@@ -3459,7 +3459,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/accounts/account.ts:1330",
     check:
       'Expired/revoked PAT refused, and a fine-grained token\'s expiry rechecked in can() -> 401 "token expired".',
-    system: "apps/auth/src/credential/credential-ops.ts:988",
+    system: "apps/auth/src/credential/credential-ops.ts:1059",
     anchor:
       "token.accountId === entity.accountId && Credential.isLive(token, now)",
     status: "same",

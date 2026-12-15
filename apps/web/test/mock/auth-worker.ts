@@ -361,6 +361,7 @@ export function mockAuth(signIn: Service.SignInInfo): WorkerOptions {
         ACCOUNT: { type: "text", value: JSON.stringify(account()) },
         RUNNER: { type: "text", value: JSON.stringify(runner()) },
         AGENTS: { type: "text", value: JSON.stringify(agents()) },
+        SESSION: { type: "text", value: SESSION },
         TOKENS: { type: "text", value: JSON.stringify(tokens()) },
         SESSIONS: { type: "text", value: JSON.stringify(sessions()) },
         OPENED: {

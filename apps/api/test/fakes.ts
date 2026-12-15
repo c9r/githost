@@ -886,6 +886,22 @@ function fakeAccount(s: Sent): Answer {
         createdAt: 0,
       },
     };
+  if (s.method === "POST" && s.path === "/tokens/full")
+    return {
+      status: 201,
+      body: {
+        token: "ghp_impersonated1",
+        view: {
+          accountId: 0,
+          tokenId: "t1",
+          kind: "p",
+          name: String(field(s.body, "name")),
+          full: true,
+          createdAt: 1_700_000_000_000,
+          expiresAt: 1_707_776_000_000,
+        },
+      },
+    };
   if (s.method === "POST" && s.path === "/tokens")
     return {
       status: 201,
