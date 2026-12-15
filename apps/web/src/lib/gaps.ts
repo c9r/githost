@@ -180,6 +180,14 @@ export const GAPS = {
     closes:
       "plat-git (a public repository's reviews, read through its own Tenant)",
   },
+  "feed-payloads": {
+    missing:
+      "in the feed's payloads: comment and review bodies, a merge's method and base, and why a ref moved",
+    meanwhile:
+      "Activity shows no excerpt under a comment or review, says a merge was a merge, and shows a merge's branch move as a push",
+    closes:
+      "collab-port (bodies, merge method and base on the events), plat-git (a reason on refs.pushed)",
+  },
   "org-description": {
     missing: "an organization's description",
     meanwhile: "an organization's page has no description under its name",

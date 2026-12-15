@@ -7,18 +7,28 @@ import PageHeader from "../components/PageHeader.astro";
 import Pagination from "../components/Pagination.astro";
 import ActivityFeed from "../islands/ActivityFeed.tsx";
 import Layout from "../layouts/Layout.astro";
+import { HttpError } from "@githost/lib/http-error";
 import type { Kind } from "../lib/api";
-import { allEvents, latest } from "../lib/feed";
+import { eventsPage, type EventsPage } from "../lib/events/read";
 import { ownersIn } from "../lib/feedrows";
 import { accountPath, orgPath, plural, repoPath } from "../lib/format";
 
-// The newest 50, live; `?before=<id>` the 50 before that event (one call either way), not live:
-// Older pages back through the feed's 90 days, Newest returns to the live page.
+// The newest 50, live; `?before=<cursor>` the page older than one (on the merged reads: 3 calls
+// either way, lib/events/read.ts), not live: Older pages back through the feed's 90 days, Newest
+// returns to the live page. A cursor the reads didn't give shows the newest page.
 const PER = 50;
-const before = Number(Astro.url.searchParams.get("before")) || 0;
-const page = before > 0 ? await Astro.locals.api.events({ last: PER, limit: PER, before: String(before) }) : await latest(allEvents(Astro.locals.api), PER);
-const oldest = page.events[0];
-const olderHref = page.events.length === PER && oldest !== undefined ? `/activity?before=${oldest.cursor}` : undefined;
+const asked = Astro.url.searchParams.get("before") ?? "";
+const read = (cursor: string | null) => eventsPage(Astro.locals.services, { cursor, after: null, wait: 0, limit: PER });
+let before = /^c1\.[A-Za-z0-9_-]+$/.test(asked) ? asked : null;
+let page: EventsPage;
+try {
+  page = await read(before);
+} catch (e) {
+  if (!(e instanceof HttpError && e.status === 400) || before === null) throw e;
+  before = null;
+  page = await read(null);
+}
+const olderHref = page.older !== null ? `/activity?before=${encodeURIComponent(page.older)}` : undefined;
 const owners = ownersIn(page.events);
 const who = new Map<string, { kind: Kind; n: number; at: number }>();
 const where = new Map<string, number>();
@@ -37,13 +47,13 @@ const repos = [...where].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
   <div class="act">
     <section aria-labelledby="feed-h" class="act-feed">
       <h2 id="feed-h" class="sr-only">Events</h2>
-      <ActivityFeed client:load live={before === 0} initial={page.events} cursor={page.cursor} />
-      <Pagination label="Activity pages" newest={before > 0 ? "/activity" : undefined} older={olderHref} />
+      <ActivityFeed client:load live={before === null} src="/-/read/events" initial={page.events} cursor={page.tail ?? ""} />
+      <Pagination label="Activity pages" newest={before !== null ? "/activity" : undefined} older={olderHref} />
     </section>
     {people.length > 0 && (
       <aside class="act-side" aria-labelledby="who-h">
         <h2 id="who-h" class="act-h">Users and agents</h2>
-        <p class="act-sub">{before > 0 ? `In these ${plural(page.events.length, "event")}` : `In the latest ${plural(page.events.length, "event")}`}</p>
+        <p class="act-sub">{before !== null ? `In these ${plural(page.events.length, "event")}` : `In the latest ${plural(page.events.length, "event")}`}</p>
         <ul class="act-who">
           {people.map(([name, w]) => (
             <li>
