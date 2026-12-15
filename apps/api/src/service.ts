@@ -290,6 +290,16 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
         : notAllowed();
     }
     if (
+      tail.length === 4 &&
+      tail[0] === "actions" &&
+      tail[1] === "jobs" &&
+      tail[2] !== undefined &&
+      tail[3] === "logs"
+    ) {
+      const jobId = tail[2];
+      return await get(() => CiOps.getJobLogs(call, b, c, jobId));
+    }
+    if (
       tail[0] === "check-runs" ||
       tail[0] === "statuses" ||
       tail[0] === "branches"
