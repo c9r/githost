@@ -24,11 +24,7 @@ import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 import type { Readable } from "node:stream";
 import { fileURLToPath } from "node:url";
-import {
-  fetch as miniflareFetch,
-  type Miniflare,
-  type WorkerOptions,
-} from "miniflare";
+import { fetch as miniflareFetch, type Miniflare } from "miniflare";
 import {
   all,
   buildGatewayAll,
@@ -38,8 +34,7 @@ import {
   staleBinary,
   stopBuilds,
 } from "./build.ts";
-import { type Outbound, startWorkers } from "./workers.ts";
-import { stripTypeScriptTypes } from "node:module";
+import { ghLocalWorker, type Outbound, startWorkers } from "./workers.ts";
 import { env } from "./env.ts";
 import { vapidKeysIn } from "./vapid-keys.ts";
 
@@ -491,31 +486,6 @@ function gatewayText(): Record<string, string> {
   ]);
 }
 
-/** gh's local hosts (scripts/gh-local.ts): the only requests Miniflare routes past the gateway. */
-function ghLocal(): WorkerOptions {
-  const source = readFileSync(join(root, "scripts/gh-local.ts"), "utf8");
-  return {
-    config: {
-      name: "githost-gh-local",
-      compatibilityDate: "2026-12-01",
-      triggers: [
-        { type: "fetch", pattern: "github.localhost/*" },
-        { type: "fetch", pattern: "api.github.localhost/*" },
-      ],
-      env: { GATEWAY: { type: "worker", worker: "githost-gateway" } },
-      manifest: {
-        mainModule: "gh-local.js",
-        modules: {
-          "gh-local.js": {
-            type: "esm",
-            contents: stripTypeScriptTypes(source),
-          },
-        },
-      },
-    },
-  };
-}
-
 /**
  * The directory's D1 schema, current before the gateway's port opens: a request sent the moment it
  * accepts (the battery's first) must find it, and the gateway's own sync (/internal/mirror/sync,
@@ -532,7 +502,7 @@ async function migrateDirectory(): Promise<void> {
     workers: [
       { dir: gatewayDir, text: gatewayText() },
       { dir: webDir, text: {} },
-      ghLocal(),
+      ghLocalWorker({ GATEWAY: "githost-gateway", API: undefined }),
     ],
     port: 0,
     persist: join(state, "wrangler", "v3"),
@@ -582,7 +552,7 @@ async function startGateway(): Promise<void> {
     workers: [
       { dir: gatewayDir, text: gatewayText(), outbound: testReceivers() },
       { dir: webDir, text: {} },
-      ghLocal(),
+      ghLocalWorker({ GATEWAY: "githost-gateway", API: undefined }),
     ],
     port: gatewayPort,
     persist: join(state, "wrangler", "v3"),
