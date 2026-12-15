@@ -112,6 +112,7 @@ async function principalSeal(
     login: def.login,
     owner: def.type === "Bot" ? def.ownerId : null,
     chain: [],
+    grantVersion: def.type === "Bot" ? 0 : null,
     token:
       token === "fine-grained"
         ? {

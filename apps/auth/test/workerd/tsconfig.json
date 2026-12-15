@@ -6,15 +6,14 @@
     "module": "es2022",
     "moduleResolution": "bundler",
     "lib": ["es2024", "esnext.disposable"],
-    "types": ["@cloudflare/vitest-plugin/types", "@githost/lib/vitest-globals"],
+    "types": [
+      "@cloudflare/vitest-plugin/types",
+      "@githost/lib/runtime",
+      "@githost/lib/runtime-modules",
+      "@githost/lib/vitest-globals"
+    ],
     "allowImportingTsExtensions": true,
     "noEmit": true
   },
-  "include": [
-    ".",
-    "../fixtures",
-    "../../src",
-    "../../../gateway/src/runtime.d.ts",
-    "../../../gateway/src/runtime-modules.d.ts"
-  ]
+  "include": [".", "../fixtures", "../../src"]
 }

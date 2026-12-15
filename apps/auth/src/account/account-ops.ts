@@ -63,18 +63,17 @@ function principalOf(access: Account.ContextAccess): Principal | undefined {
   const { caller } = access;
   if (caller.kind !== "claims") return undefined;
   const { claims } = caller.opened;
+  const named =
+    claims.kind === "service" && claims.acting.kind === "on"
+      ? claims.acting.claims
+      : claims;
+  // A runner or a job is a machine on a repository's behalf, never a principal here.
   if (
-    claims.kind === "user" ||
-    claims.kind === "agent" ||
-    claims.kind === "connector"
+    named.kind === "user" ||
+    named.kind === "agent" ||
+    named.kind === "connector"
   )
-    return claims;
-  if (
-    claims.kind === "service" &&
-    claims.acting.kind === "on" &&
-    claims.acting.claims.kind !== "runner"
-  )
-    return claims.acting.claims;
+    return named;
   return undefined;
 }
 
