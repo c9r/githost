@@ -26,7 +26,7 @@ const short = full.split("/").at(-1) ?? full;
 const KINDS: SearchKind[] = [
   { key: "code", label: "Code", icon: "code", noun: ["file", "files"], hint: 'Words match anywhere in a file on the default branch. Narrow with path:src/, language:rust, extension:ts, "an exact phrase", /a regex/, NOT and OR.', placeholder: "parseCsv path:src/" },
   { key: "commits", label: "Commits", icon: "git-commit", noun: ["commit", "commits"], hint: "Words match commit messages on the default branch. Narrow with author-email:a@b, author-date:>2026-01-01, merge:false, hash:1a2b3c.", placeholder: "fix author-date:>2026-01-01" },
-  { key: "issues", label: "Issues", icon: "issue-opened", noun: ["issue", "issues"], hint: gap("issue-search-body", "Words match titles, bodies and comments. Narrow with is:open, is:closed, author:@me."), placeholder: gap("issue-search-body", "is:open author:@me") },
+  { key: "issues", label: "Issues", icon: "issue-opened", noun: ["issue", "issues"], hint: gap("issue-search-body", "Words match titles, bodies and comments. Narrow with is:open, is:merged, author:, assignee:, comments: or updated:."), placeholder: gap("issue-search-body", "is:open author:@me") },
   { key: "pulls", label: "Pull requests", icon: "git-pull-request", noun: ["pull request", "pull requests"], hint: gap("issue-search-body", "Words match titles, bodies and comments. Narrow with is:open, is:merged, author:@me."), placeholder: gap("issue-search-body", "is:open author:@me") },
 ];
 const PER_PAGE = 20;
@@ -49,6 +49,7 @@ const MAX_QUERY = 256;
 const tabKind: "issue" | "pull" = type === "pulls" ? "pull" : "issue";
 const asIssues = { ...issueQuery(q, { filter: "all", kind: null, state: "all" }), kind: tabKind };
 let issues: SearchPage<SearchIssue> | null = null;
+let unknown: readonly string[] = [];
 let next: string | null = null;
 let error: string | null = null;
 // The merged reviews read the viewer's own sources, with a seal: a stranger, and a reader who
@@ -64,6 +65,7 @@ if (!isCode && reached && q !== "") {
     if (r instanceof Response) return r;
     issues = r.page;
     next = r.next;
+    unknown = r.unknown;
   }
 }
 const ignored = isCode ? [] : gap("issue-search-body", asIssues.ignored);
@@ -98,6 +100,11 @@ const K = KINDS.find((k) => k.key === type) ?? KINDS[0]!;
   >
     {isCode && <p slot="start" class="sr-start-links"><a href={repoPath(name)}>Browse the code</a> · <a href={commitsPath(name)}>Commit history</a></p>}
     {issuesOut && <p slot="start" class="sr-start-links">{type === "pulls" ? <a href={repoPullsPath(name)}>Pull requests</a> : <a href={repoIssuesPath(name)}>Issues</a>}</p>}
+    {unknown.length > 0 && (
+      <p slot="lines" class="sr-line" role="status">
+        Nothing matches {unknown.map((t, i) => <>{i > 0 && ", "}<span class="mono">{t}</span></>)}: {unknown.length === 1 ? "nothing here goes by that name." : "nothing here goes by those names."}
+      </p>
+    )}
     {ignored.length > 0 && (
       <p slot="lines" class="sr-line" role="status">
         Searched without {ignored.map((t, i) => <>{i > 0 && ", "}<span class="mono">{t}</span></>)}: {ignored.length === 1 ? "that qualifier isn't" : "those qualifiers aren't"} searched yet.

@@ -480,6 +480,9 @@ importers:
 
   apps/gateway:
     dependencies:
+      '@githost/lib':
+        specifier: workspace:*
+        version: link:../../packages/lib
       '@noble/hashes':
         specifier: 'catalog:'
         version: 2.5.0

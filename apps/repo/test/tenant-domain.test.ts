@@ -13,7 +13,7 @@ import type { TenantDomain } from "../src/tenant/tenant-domain.ts";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { IssuerName, Principal } from "@githost/lib/claims";
 import { blockOf } from "@githost/directory/read";
-import { addAccount } from "./directory.ts";
+import { addAccount, applyDirectory } from "./directory.ts";
 import * as DirectorySql from "../src/tenant/directory/directory-sql.ts";
 import * as Feed from "../src/tenant/feed/feed.ts";
 import type * as Ingest from "../src/tenant/ingest/ingest.ts";
@@ -2335,6 +2335,112 @@ describe("sources: what a home reads, told by each Tenant in order", () => {
     ).toBe(401);
   });
 
+  it("unsources an outside collaborator at their home when the repository they held is purged", async () => {
+    await grantByInvitation(org(), REPOS.orgRepo, "stranger", { role: "read" });
+    await drainOrg();
+    expect(await sources()).toMatchObject({
+      sources: [{ sourceId: A.org, role: null }],
+      total: 1,
+    });
+    // The repository is purged: its grant goes with it, and with that the stranger's only standing.
+    await deliver(org(), { kind: "repo", id: REPOS.orgRepo }, [
+      { type: "repo/removed", seq: 2, at: 0, repoId: REPOS.orgRepo },
+    ]);
+    await drainOrg();
+    expect(await sources()).toEqual({ sources: [], total: 0 });
+  });
+
+  it("tells another owner's agent's home of an invitation, its home read from the directory", async () => {
+    // person's agent, which org's Tenant holds no row for: its owner from the directory's id blocks.
+    await applyDirectory(env.directory);
+    await env.directory
+      .prepare("INSERT OR REPLACE INTO id_blocks (b, owner_id) VALUES (?, ?)")
+      .bind(blockOf(A.agent), A.person)
+      .run();
+    const made = await ok(org(), "POST", "/reach/invitations", as("person"), {
+      kind: "repo",
+      repoId: REPOS.orgRepo,
+      inviteeId: A.agent,
+      role: "write",
+      refs: null,
+      paths: null,
+    });
+    const inviteId = Number(Reflect.get(Object(made), "inviteId"));
+    await drainOrg();
+    expect(
+      await ok(tenantName("person"), "GET", "/views/invitations", as("agent")),
+    ).toMatchObject({
+      invitations: [
+        {
+          tenantId: A.org,
+          inviteId,
+          kind: "repo",
+          repoId: REPOS.orgRepo,
+          inviteeId: A.agent,
+          role: "write",
+        },
+      ],
+    });
+  });
+
+  it("lists a person's repositories at their home: every one to them and their agents, what a viewer can see to anyone else", async () => {
+    const at = tenantName("person");
+    // A private repository of the person's, and a direct grant at org's (told to their home).
+    await deliver(at, { kind: "repo", id: 509 }, [
+      {
+        type: "repo/created",
+        seq: 1,
+        at: 0,
+        repoId: 509,
+        name: "diary",
+        ownerId: A.person,
+        visibility: "private",
+      },
+    ]);
+    await ok(
+      org(),
+      "PUT",
+      "/reach/access/" + String(REPOS.orgRepo) + "/" + String(A.person),
+      as("person"),
+      { role: "write" },
+    );
+    await drainOrg();
+    const repos = (who: Account): Promise<unknown> =>
+      ok(at, "GET", "/views/repos?accountId=" + String(A.person), as(who));
+    const kiosk = {
+      repoId: REPOS.personRepo,
+      tenantId: A.person,
+      role: "admin",
+      effective: true,
+    };
+    const whole = {
+      repos: [
+        kiosk,
+        {
+          repoId: REPOS.orgRepo,
+          tenantId: A.org,
+          role: "write",
+          effective: false,
+        },
+        { repoId: 509, tenantId: A.person, role: "admin", effective: true },
+      ],
+      next: null,
+    };
+    expect(await repos("person")).toEqual(whole);
+    expect(await repos("agent")).toEqual(whole);
+    // Anyone else: the home's they can see (the public one), and nothing elsewhere.
+    expect(await repos("stranger")).toEqual({ repos: [kiosk], next: null });
+    // Signed out, there's no viewer to filter for.
+    const anonymous = await call(
+      at,
+      "GET",
+      "/views/repos?accountId=" + String(A.person),
+      { kind: "anonymous" },
+    );
+    expect(anonymous.status).toBe(401);
+    await anonymous.text();
+  });
+
   it("tells another owner's agent's home of its grants, read from the directory, and lists them as granted", async () => {
     // person's agent, which org's Tenant holds no row for: its owner from the directory's id blocks.
     await env.directory
@@ -2954,6 +3060,78 @@ describe("the feed and reviews, as a reader sees them", () => {
         "person",
       ),
     ).toEqual([1]);
+  });
+
+  it("narrows reviews by a search's qualifiers, and counts what the reader sees on a first page", async () => {
+    const t = tenantName("org");
+    const pull = (draft: boolean): Reviews.Pull => ({
+      baseRef: "main",
+      draft,
+      reviewState: "none",
+      mergeable: "clean",
+      waitingOn: { kind: "reviewers", accounts: [] },
+      additions: 1,
+      deletions: 0,
+      changedFiles: 1,
+      revision: 1,
+      verdicts: [],
+    });
+    await deliver(t, orgStream, [
+      review(2, 1, { kind: "issue", comments: 4, involved: [A.member] }),
+      review(3, 2, { pull: pull(true), authorId: A.member, comments: 1 }),
+      review(4, 3, { pull: pull(false), state: "merged", comments: 9 }),
+      review(5, 4, { pull: pull(false), state: "closed" }),
+    ]);
+    const answer = async (q: string, who: Account = "member") => {
+      const v = await ok(t, "GET", "/reviews?state=all" + q, as(who));
+      const total: unknown =
+        typeof v === "object" && v !== null
+          ? Reflect.get(v, "total")
+          : undefined;
+      return { numbers: reviewsOf(v).reviews.map((r) => r.number), total };
+    };
+    const numbers = async (q: string) => (await answer(q)).numbers;
+    expect(await numbers("&authorId=" + String(A.member))).toEqual([2]);
+    expect(await numbers("&involvedId=" + String(A.member))).toEqual([1]);
+    expect(await numbers("&merged=true")).toEqual([3]);
+    expect(await numbers("&merged=false")).toEqual([4]);
+    expect(await numbers("&draft=true")).toEqual([2]);
+    expect(await numbers("&draft=false")).toEqual([4, 3]);
+    expect(await numbers("&comments=4..")).toEqual([3, 1]);
+    expect(await numbers("&comments=1..4")).toEqual([2, 1]);
+    expect(await numbers("&updated=.." + String(T0 + 3))).toEqual([2, 1]);
+    // Counted only when asked, and only on a first page; the stranger's count is what they see.
+    expect((await answer("")).total).toBeUndefined();
+    expect(await answer("&count=1&limit=1")).toEqual({
+      numbers: [4],
+      total: { count: 4, capped: false },
+    });
+    expect((await answer("&count=1&comments=..1")).total).toEqual({
+      count: 2,
+      capped: false,
+    });
+    expect((await answer("&count=1", "stranger")).total).toEqual({
+      count: 0,
+      capped: false,
+    });
+    const next = reviewsOf(
+      await ok(t, "GET", "/reviews?state=all&count=1&limit=1", as("member")),
+    ).cursor;
+    expect(
+      (await answer("&count=1&cursor=" + encodeURIComponent(String(next))))
+        .total,
+    ).toBeUndefined();
+    // A value that isn't one is the caller's contract broken.
+    for (const bad of [
+      "&authorId=x",
+      "&merged=yes",
+      "&comments=5..2",
+      "&updated=..",
+      "&count=2",
+    ])
+      expect(
+        (await call(t, "GET", "/reviews?state=all" + bad, as("member"))).status,
+      ).toBe(400);
   });
 
   it("lists only pull requests or only issues, with a pull's own state, the reader's verdict and role", async () => {

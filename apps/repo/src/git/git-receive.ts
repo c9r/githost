@@ -227,6 +227,14 @@ async function startReceive(
 
 function commitReceive(access: Repo.ContextAccess, req: ReceiveCommit): Report {
   requireService(opened(access), GIT_PUSH);
+  return applyReceive(access, req);
+}
+
+/**
+ * A receive's commit, its caller's claim already checked: git's push (commitReceive) or api's
+ * import (imports-ops.ts), which checks and stores its pack as a push does.
+ */
+function applyReceive(access: Repo.ContextAccess, req: ReceiveCommit): Report {
   const { context } = access;
   const { sql } = context;
   const subject = subjectOf(access);
@@ -424,4 +432,12 @@ function commitReceive(access: Repo.ContextAccess, req: ReceiveCommit): Report {
 /** The receive a commit is for (RepoService sets it): lets the commit present its start's claim. */
 const RECEIVE_HEADER = "x-githost-receive";
 
-export { commitReceive, RECEIVE_HEADER, startReceive };
+export {
+  applyReceive,
+  commitReceive,
+  RECEIVE_HEADER,
+  refCheck,
+  REVIEWS_NOT_YET,
+  roleOnce,
+  startReceive,
+};

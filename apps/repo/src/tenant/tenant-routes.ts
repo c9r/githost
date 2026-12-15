@@ -353,9 +353,9 @@ const TENANT_ROUTES: readonly Route[] = [
     method: "POST",
     path: "/reach/invitations",
     accepts: [principal],
-    subrequests: 1,
+    subrequests: 2,
     summary:
-      "Invite (an org owner, or a repository admin for a repository). An outbox item tells the invitee's home.",
+      "Invite (an org owner, or a repository admin for a repository). An outbox item tells the invitee's home; another owner's agent the Tenant doesn't know has its home read from the directory first (1).",
   },
   {
     aspect: "reach",
@@ -472,7 +472,7 @@ const TENANT_ROUTES: readonly Route[] = [
     accepts: [principal],
     subrequests: 1,
     summary:
-      "Pull requests and issues (?filter=&state=&repoId=&cursor=&limit=), newest update first.",
+      "Pull requests and issues (?filter=&state=&repoId=&cursor=&limit=), newest update first; a search's qualifiers narrow them (?authorId=&involvedId=&merged=&draft=&comments=a..b&updated=a..b), and ?count=1 counts a first page's matches (at most 1,000).",
   },
   // views
   {
@@ -508,7 +508,7 @@ const TENANT_ROUTES: readonly Route[] = [
     accepts: [principal],
     subrequests: 0,
     summary:
-      "An agent's repositories, at its home (?accountId=&after=&limit=): the home's with the role it acts with (capped by the chain the home keeps, from account/chain), and its grants elsewhere with the role as granted; for the agent, anyone in that chain, or the Tenant's owners.",
+      "An agent's or the Tenant's person's repositories, at the home (?accountId=&after=&limit=): the home's with the role it acts with (an agent's capped by the chain the home keeps), and its direct grants elsewhere with the role as granted. An agent's for the agent, anyone in that chain, or the Tenant's owners; a person's for anyone signed in, where anyone but the person and their agents sees only the home's they can see. Not what an org's membership reaches.",
   },
   {
     aspect: "views",

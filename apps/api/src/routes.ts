@@ -384,8 +384,7 @@ const REST_ROUTES: readonly Route[] = [
     path: "/api/v3/repos/:owner/:repo/releases/assets/:asset_id",
     accepts: [raw],
     subrequests: CALLER_CALLS + 4,
-    summary:
-      "{name?, label?} (contents:write): 4 calls (rest updateAsset).",
+    summary: "{name?, label?} (contents:write): 4 calls (rest updateAsset).",
   },
   {
     aspect: "rest",
@@ -611,6 +610,78 @@ const REST_ROUTES: readonly Route[] = [
     subrequests: CALLER_CALLS + 2,
     summary:
       "{commits (≤100 full SHAs), session}: attaches a session to commits whose push the Repo object recorded, all or nothing, once per commit; the caller must be each commit's pusher, its owner or a repository admin: rest attachSessions (≤2). 201 {session, via, commits}; 401 for anonymous; 403 or 422 naming the commits at fault.",
+  },
+  {
+    aspect: "rest",
+    method: "POST",
+    path: "/api/repos/:owner/:repo/imports",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 1,
+    summary:
+      "An import started: RepoService /imports on S(api, imports) (1). 201 {id, partSize, direct}; 401 anonymous; 403 no write.",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/repos/:owner/:repo/imports/:id/parts/:n",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 1,
+    summary:
+      "A part's presigned PUT straight to R2, when the host has R2's S3 credentials: RepoService (1). 404 without them.",
+  },
+  {
+    aspect: "rest",
+    method: "PUT",
+    path: "/api/repos/:owner/:repo/imports/:id/parts/:n",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 1,
+    summary:
+      "A part (≤ 64 MiB, its Content-Length required), streamed to RepoService and on to R2 (1). 411 without a length.",
+  },
+  {
+    aspect: "rest",
+    method: "POST",
+    path: "/api/repos/:owner/:repo/imports/:id/complete",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 1,
+    summary:
+      "{parts, updates?}: the import checked by the engine and applied like a push, all or nothing: RepoService (1). 200; 409 a refusal; 422 the engine rejected it.",
+  },
+  {
+    aspect: "rest",
+    method: "POST",
+    path: "/api/repos/:repo/imports",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 1,
+    summary:
+      "An import started: RepoService /imports on S(api, imports) (1). 201 {id, partSize, direct}; 401 anonymous; 403 no write. (an acceptance repository's flat name)",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/repos/:repo/imports/:id/parts/:n",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 1,
+    summary:
+      "A part's presigned PUT straight to R2, when the host has R2's S3 credentials: RepoService (1). 404 without them. (an acceptance repository's flat name)",
+  },
+  {
+    aspect: "rest",
+    method: "PUT",
+    path: "/api/repos/:repo/imports/:id/parts/:n",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 1,
+    summary:
+      "A part (≤ 64 MiB, its Content-Length required), streamed to RepoService and on to R2 (1). 411 without a length. (an acceptance repository's flat name)",
+  },
+  {
+    aspect: "rest",
+    method: "POST",
+    path: "/api/repos/:repo/imports/:id/complete",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 1,
+    summary:
+      "{parts, updates?}: the import checked by the engine and applied like a push, all or nothing: RepoService (1). 200; 409 a refusal; 422 the engine rejected it. (an acceptance repository's flat name)",
   },
   {
     aspect: "rest",

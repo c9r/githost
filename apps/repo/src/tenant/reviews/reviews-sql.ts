@@ -143,25 +143,24 @@ interface ReviewKeyset {
 /** A review list's order: newest update first, or the longest waiting first. */
 type ReviewOrder = "updated" | "waiting";
 
-/** A page of reviews, newest update first, filtered in SQL, each with the reader's rank. */
-function reviewsPage(
-  sql: SqlStorage,
-  q: {
-    readonly state: Reviews.Query["state"];
-    readonly repoId: number | null;
-    readonly kind: Reviews.Entry["kind"] | null;
-    readonly authorId: number | null;
-    readonly involvedId: number | null;
-    /** The reader, whose own verdict each row carries; null: none. */
-    readonly self: number | null;
-    /** Words every title must hold (matchOf's), or null: no search. */
-    readonly match: string | null;
-    readonly after: ReviewKeyset | null;
-    readonly order: ReviewOrder;
-    readonly rank: ReachSql.RankSql;
-    readonly limit: number;
-  },
-): ReviewRow[] {
+/** What a review list keeps: its filters, as reviewsWhere writes them. */
+interface ReviewFilters {
+  readonly state: Reviews.Query["state"];
+  readonly repoId: number | null;
+  readonly kind: Reviews.Entry["kind"] | null;
+  readonly authorId: number | null;
+  readonly involvedId: number | null;
+  /** Words every title must hold (matchOf's), or null: no search. */
+  readonly match: string | null;
+  /** A search's qualifiers. */
+  readonly narrow: Reviews.Narrow;
+}
+
+/** A list's filters as SQL conditions on `reviews AS v`, and their arguments in order. */
+function reviewsWhere(q: ReviewFilters): {
+  readonly where: string[];
+  readonly args: (number | string)[];
+} {
   const where: string[] = [];
   const args: (number | string)[] = [];
   if (q.match !== null) {
@@ -186,6 +185,57 @@ function reviewsPage(
     where.push("EXISTS (SELECT 1 FROM json_each(v.involved) WHERE value = ?)");
     args.push(q.involvedId);
   }
+  const n = q.narrow;
+  if (n.authorId !== undefined) {
+    where.push("v.author_id = ?");
+    args.push(n.authorId);
+  }
+  if (n.involvedId !== undefined) {
+    where.push("EXISTS (SELECT 1 FROM json_each(v.involved) WHERE value = ?)");
+    args.push(n.involvedId);
+  }
+  if (n.merged === true) where.push("v.state = 'merged'");
+  if (n.merged === false) where.push("v.kind = 'pull' AND v.state = 'closed'");
+  if (n.draft !== undefined)
+    where.push(
+      "v.kind = 'pull' AND json_extract(v.pull, '$.draft') = " +
+        (n.draft ? "1" : "0"),
+    );
+  rangeWhere(where, args, "v.comments", n.comments);
+  rangeWhere(where, args, "v.updated_at", n.updated);
+  return { where, args };
+}
+
+function rangeWhere(
+  where: string[],
+  args: (number | string)[],
+  column: string,
+  r: Reviews.Range | undefined,
+): void {
+  if (r === undefined) return;
+  if (r.min !== null) {
+    where.push(column + " >= ?");
+    args.push(r.min);
+  }
+  if (r.max !== null) {
+    where.push(column + " <= ?");
+    args.push(r.max);
+  }
+}
+
+/** A page of reviews, newest update first, filtered in SQL, each with the reader's rank. */
+function reviewsPage(
+  sql: SqlStorage,
+  q: ReviewFilters & {
+    /** The reader, whose own verdict each row carries; null: none. */
+    readonly self: number | null;
+    readonly after: ReviewKeyset | null;
+    readonly order: ReviewOrder;
+    readonly rank: ReachSql.RankSql;
+    readonly limit: number;
+  },
+): ReviewRow[] {
+  const { where, args } = reviewsWhere(q);
   const waiting = q.order === "waiting";
   if (q.after !== null) {
     where.push(
@@ -213,6 +263,42 @@ function reviewsPage(
       q.limit,
     )
     .toArray();
+}
+
+/**
+ * How many entries match the filters on repositories the reader sees (rank above 0, and among
+ * `granted` when an agent's grant limits them), counting at most `cap` + 1: past `cap` the count
+ * stops, and the caller says "at least". One indexed read, bounded by the cap.
+ */
+function reviewsCount(
+  sql: SqlStorage,
+  q: ReviewFilters & {
+    readonly rank: ReachSql.RankSql;
+    readonly granted: readonly number[] | null;
+    readonly cap: number;
+  },
+): number {
+  const { where, args } = reviewsWhere(q);
+  where.push(
+    "COALESCE((SELECT " +
+      q.rank.sql +
+      " FROM repos AS r WHERE r.repo_id = v.repo_id), 0) > 0",
+  );
+  // One bound argument however many: DO SQL takes at most 100 a statement.
+  if (q.granted !== null)
+    where.push("v.repo_id IN (SELECT value FROM json_each(?))");
+  const row = sql
+    .exec<{ readonly n: number }>(
+      "SELECT COUNT(*) AS n FROM (SELECT 1 FROM reviews AS v WHERE " +
+        where.join(" AND ") +
+        " LIMIT ?)",
+      ...args,
+      ...q.rank.args,
+      ...(q.granted === null ? [] : [JSON.stringify(q.granted)]),
+      q.cap + 1,
+    )
+    .toArray()[0];
+  return row?.n ?? 0;
 }
 
 /**
@@ -266,12 +352,13 @@ function anyClosed(sql: SqlStorage): boolean {
   );
 }
 
-export type { ReviewKeyset, ReviewOrder, ReviewRow };
+export type { ReviewFilters, ReviewKeyset, ReviewOrder, ReviewRow };
 export {
   reviewsMigrations as migrations,
   anyClosed,
   matchOf,
   pruneClosed,
+  reviewsCount,
   reviewsPage,
   upsertReview,
   removeReview,

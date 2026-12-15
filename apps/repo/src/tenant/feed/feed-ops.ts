@@ -311,6 +311,7 @@ async function pull(
           kind: q.reviewKind,
           q: q.q,
           sort: q.kind === "waiting" ? "waiting" : "updated",
+          narrow: q.narrow ?? undefined,
           cursor: q.cursor,
           limit: q.limit,
         },
@@ -320,6 +321,7 @@ async function pull(
       return {
         reviews: page.reviews,
         cursor: page.cursor,
+        ...(page.total === undefined ? {} : { total: page.total }),
         ...ranked,
         sig: filter === "all" ? ranked.sig : NO_SIG,
       };

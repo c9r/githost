@@ -82,7 +82,13 @@ export const resources: ResourcesOf = (mode) => {
         ),
       ),
     },
-    secrets: ["SERVICE_KEYS", "DATA_KEYS", "VAPID_KEYS"],
+    secrets: [
+      "SERVICE_KEYS",
+      "DATA_KEYS",
+      "VAPID_KEYS",
+      "R2_ACCESS_KEY_ID",
+      "R2_SECRET_ACCESS_KEY",
+    ],
     // Its worst route, consumer batch or alarm (src/routes.ts).
     subrequests: maxSubrequests(),
     // VAPID_SUBJECT: the operator's contact (`mailto:` or `https:`) that Web Push names; "" is
@@ -91,6 +97,9 @@ export const resources: ResourcesOf = (mode) => {
       ...VERIFY_VARS,
       PUBLIC_ORIGIN: LOCAL_ORIGIN,
       VAPID_SUBJECT: "",
+      // Imports' direct parts (src/imports): "" is unset, and parts come through RepoService.
+      R2_S3_ENDPOINT: "",
+      R2_BUCKET: "",
     },
   };
 };

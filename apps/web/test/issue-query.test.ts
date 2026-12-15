@@ -11,7 +11,13 @@ void test("words go to the titles; nothing typed searches nothing", () => {
     state: "all",
     kind: null,
     filter: "involved",
-    merged: false,
+    author: null,
+    assignee: null,
+    repo: null,
+    merged: undefined,
+    draft: undefined,
+    comments: undefined,
+    updated: undefined,
     ignored: [],
   });
   assert.equal(issueQuery("", involved).words, null);
@@ -26,7 +32,7 @@ void test("is:, author:@me and involves:@me narrow the read", () => {
   assert.equal(issueQuery("IS:Issue", involved).kind, "issue");
 });
 
-void test("is:merged asks closed pull requests and keeps only the merged", () => {
+void test("is:merged and is:unmerged ask closed pull requests, merged or not", () => {
   const q = issueQuery("is:merged", {
     filter: "all",
     kind: null,
@@ -35,12 +41,78 @@ void test("is:merged asks closed pull requests and keeps only the merged", () =>
   assert.equal(q.state, "closed");
   assert.equal(q.kind, "pull");
   assert.equal(q.merged, true);
-  assert.equal(issueQuery("is:closed", involved).merged, false);
+  assert.equal(issueQuery("is:unmerged", involved).merged, false);
+  assert.equal(issueQuery("is:closed", involved).merged, undefined);
+});
+
+void test("author:, assignee: and repo: name whom and where; draft: and is:draft narrow pull requests", () => {
+  const q = issueQuery(
+    "author:Grace assignee:@me repo:acme/kiosk is:draft",
+    involved,
+  );
+  assert.deepEqual(
+    [q.author, q.assignee, q.repo, q.draft, q.filter],
+    ["Grace", "@me", "acme/kiosk", true, "involved"],
+  );
+  assert.equal(issueQuery("author:acme/scout", involved).author, "acme/scout");
+  assert.equal(issueQuery("draft:false", involved).draft, false);
+});
+
+void test("comments: and updated: read GitHub's ranges; a bare date is its whole UTC day", () => {
+  const c = (v: string) => issueQuery("comments:" + v, involved).comments;
+  assert.deepEqual(c("5"), { min: 5, max: 5 });
+  assert.deepEqual(c(">5"), { min: 6, max: null });
+  assert.deepEqual(c(">=5"), { min: 5, max: null });
+  assert.deepEqual(c("<5"), { min: null, max: 4 });
+  assert.deepEqual(c("<=5"), { min: null, max: 5 });
+  assert.deepEqual(c("2..7"), { min: 2, max: 7 });
+  assert.deepEqual(c("*..7"), { min: null, max: 7 });
+  const day = Date.parse("2026-12-01T00:00:00Z");
+  const u = (v: string) => issueQuery("updated:" + v, involved).updated;
+  assert.deepEqual(u("2026-12-01"), { min: day, max: day + 86_400_000 - 1 });
+  assert.deepEqual(u(">2026-12-01"), { min: day + 86_400_000, max: null });
+  assert.deepEqual(u("<2026-12-01"), { min: null, max: day - 1 });
+  assert.deepEqual(u("2026-12-01..2026-12-02"), {
+    min: day,
+    max: day + 2 * 86_400_000 - 1,
+  });
+  assert.deepEqual(u("2026-12-01T12:00:00Z"), {
+    min: day + 43_200_000,
+    max: day + 43_200_000,
+  });
+});
+
+void test("a value that doesn't read is ignored, as typed, never guessed", () => {
+  const q = issueQuery(
+    "comments:lots comments:7..2 comments:<0 updated:yesterday updated:*..* draft:maybe repo:kiosk author:-x",
+    involved,
+  );
+  assert.deepEqual(q.ignored, [
+    "comments:lots",
+    "comments:7..2",
+    "comments:<0",
+    "updated:yesterday",
+    "updated:*..*",
+    "draft:maybe",
+    "repo:kiosk",
+    "author:-x",
+  ]);
+  assert.deepEqual(
+    [q.comments, q.updated, q.draft, q.repo, q.author],
+    [undefined, undefined, undefined, null, null],
+  );
 });
 
 void test("other qualifiers are searched without, as typed", () => {
-  const q = issueQuery("label:bug quoted author:grace", involved);
-  assert.deepEqual(q.ignored, ["label:bug", "author:grace"]);
+  const q = issueQuery(
+    "label:bug quoted involves:grace review-requested:grace",
+    involved,
+  );
+  assert.deepEqual(q.ignored, [
+    "label:bug",
+    "involves:grace",
+    "review-requested:grace",
+  ]);
   assert.equal(q.words, "quoted");
   assert.equal(q.filter, "involved");
 });

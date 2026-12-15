@@ -61,6 +61,7 @@ import * as RetentionSql from "./retention/retention-sql.ts";
 import * as ReachLoginsOps from "./reach/reach-logins-ops.ts";
 import { parsePaths } from "../repo/paths.ts";
 import { normalizePattern, validPattern } from "../repo/patterns.ts";
+import * as ReviewsNarrow from "./reviews/reviews-narrow.ts";
 import * as ReviewsOps from "./reviews/reviews-ops.ts";
 import * as ReviewsSql from "./reviews/reviews-sql.ts";
 import * as TenantAuth from "./tenant-auth.ts";
@@ -503,6 +504,7 @@ class TenantDomain extends DurableObject<Env> {
               kind: optionalKind(url, "kind"),
               q: optionalQuery(url),
               sort: oneOf(url, "sort", ["updated", "waiting"]),
+              narrow: ReviewsNarrow.narrowOf(url.searchParams),
               cursor: cursorParam(url),
               limit: limitParam(url, PAGE_LIMIT),
             },
@@ -965,7 +967,11 @@ class TenantDomain extends DurableObject<Env> {
         return json(answer);
       case "POST /reach/invitations":
         return json(
-          ReachOps.invite(access, invitationOf(await readObject(request)), now),
+          await ReachOps.invite(
+            access,
+            invitationOf(await readObject(request)),
+            now,
+          ),
           201,
         );
       case "DELETE /reach/invitations/:inviteId":
@@ -1094,6 +1100,7 @@ class TenantDomain extends DurableObject<Env> {
               repoId:
                 kind === "events" || reviews ? optionalId(url, "repoId") : null,
               actorId: kind === "events" ? optionalId(url, "actorId") : null,
+              narrow: reviews ? ReviewsNarrow.narrowOf(url.searchParams) : null,
             },
             Date.now(),
           ),

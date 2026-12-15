@@ -11,7 +11,7 @@ import { engineDomain, engineService } from "@githost/engine/client";
 interface EnginePort {
   readonly domain: Pick<
     EngineDomainClient,
-    "receivePack" | "uploadPack" | "code"
+    "receivePack" | "uploadPack" | "code" | "importPack"
   >;
   readonly service: Pick<EngineServiceClient, "concat">;
 }

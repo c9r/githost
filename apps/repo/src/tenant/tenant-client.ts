@@ -13,6 +13,7 @@ import type * as Directory from "./directory/directory.ts";
 import type * as Feed from "./feed/feed.ts";
 import type * as Ingest from "./ingest/ingest.ts";
 import type * as Reach from "./reach/reach.ts";
+import * as ReviewsNarrow from "./reviews/reviews-narrow.ts";
 import type * as Reviews from "./reviews/reviews.ts";
 import type * as Tenant from "./tenant.ts";
 import { objectName } from "./tenant.ts";
@@ -503,8 +504,9 @@ async function tenantUsers(
 }
 
 /**
- * `GET /views/repos` (the agent, its person, or an org's owner), at the agent's home: its
- * repositories, the home's with the role it acts with and the rest as granted (`effective` false).
+ * `GET /views/repos`, at the home: an agent's repositories (the agent, its chain, the Tenant's
+ * owners) or the Tenant's person's (anyone signed in, filtered to what they see), the home's with
+ * the role it acts with and the rest as granted (`effective` false).
  */
 async function tenantAgentRepos(
   access: Tenant.DomainAccess,
@@ -694,6 +696,7 @@ async function pullTenantFeed(
           reviewKind: q.reviewKind,
           repoId: q.repoId,
           actorId: q.actorId,
+          ...(q.narrow === null ? {} : ReviewsNarrow.narrowParams(q.narrow)),
         }),
     )
   ).json<Feed.PullAnswer>();
@@ -766,6 +769,9 @@ async function tenantReviews(
           kind: q.kind,
           q: q.q,
           sort: q.sort ?? null,
+          ...(q.narrow === undefined
+            ? {}
+            : ReviewsNarrow.narrowParams(q.narrow)),
           cursor: q.cursor,
           limit: q.limit,
         }),

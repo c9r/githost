@@ -65,6 +65,10 @@ const accountRoute = (key: string): boolean =>
 const ciRoute = (path: string): boolean =>
   /\/repos\/:owner\/:repo\/(check-runs|statuses|branches|actions)/.test(path);
 
+/** An import's route (src/rest/imports-ops.ts), in either name form. */
+const importsRoute = (path: string): boolean => /\/imports(\/|$)/.test(path);
+const IMPORT_ID = "00000000-0000-4000-8000-000000000001";
+
 /** A route of the releases area: releases and their assets. */
 const releasesRoute = (path: string): boolean =>
   /\/repos\/:owner\/:repo\/releases/.test(path);
@@ -381,6 +385,36 @@ const REST_PATHS: readonly (readonly [string, string])[] = [
 ];
 
 const CASES: readonly Case[] = [
+  ...(
+    [
+      ["/api/repos/:owner/:repo/imports", "/api/repos/acceptance/pin/imports"],
+      ["/api/repos/:repo/imports", "/api/repos/pin/imports"],
+    ] as const
+  ).flatMap(([route, base]): Case[] =>
+    (
+      [
+        ["POST", "", undefined, undefined],
+        ["GET", `/${IMPORT_ID}/parts/:n`, `/${IMPORT_ID}/parts/1`, undefined],
+        ["PUT", `/${IMPORT_ID}/parts/:n`, `/${IMPORT_ID}/parts/1`, "PACK"],
+        ["POST", `/${IMPORT_ID}/complete`, `/${IMPORT_ID}/complete`, "{}"],
+      ] as const
+    ).map(([method, suffix, path, raw]): Case => ({
+      method,
+      route: route + suffix.replace(IMPORT_ID, ":id"),
+      name: "a person's import call",
+      exact: false,
+      async run() {
+        const w = fakeWorld();
+        await call(w, method, base + (path ?? ""), {
+          auth: "Bearer " + w.accounts.person.token,
+          ...(raw === undefined
+            ? {}
+            : { raw, headers: { "content-length": String(raw.length) } }),
+        });
+        return w;
+      },
+    })),
+  ),
   {
     method: "POST",
     route: "/api/repos/:owner/:repo/projects",
@@ -632,6 +666,7 @@ describe("each route's subrequest bound", () => {
             !pullsRoute(r.path) &&
             !ciRoute(r.path) &&
             !releasesRoute(r.path) &&
+            !importsRoute(r.path) &&
             !accountRoute(r.method + " " + r.path),
         ).map((r) => [r.path, r.subrequests]),
       ),
@@ -795,6 +830,16 @@ describe("each route's subrequest bound", () => {
       "POST /api/repos/:owner/:repo/projects":
         3 + RecordRest.BOUNDS.createProject,
       "POST /api/runner/ci/dispatches/:id/jobs/:jobId/log": 1,
+      ...Object.fromEntries(
+        ["/api/repos/:owner/:repo/imports", "/api/repos/:repo/imports"].flatMap(
+          (p) => [
+            ["POST " + p, 3 + 1],
+            ["GET " + p + "/:id/parts/:n", 3 + 1],
+            ["PUT " + p + "/:id/parts/:n", 3 + 1],
+            ["POST " + p + "/:id/complete", 3 + 1],
+          ],
+        ),
+      ),
     });
     expect(apiMaxSubrequests()).toBe(3 + Users.BOUNDS.getUser);
   });
