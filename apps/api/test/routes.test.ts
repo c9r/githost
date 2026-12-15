@@ -1826,6 +1826,27 @@ const CASES: readonly Case[] = [
       return w;
     },
   },
+  ...(
+    [
+      ["GET", ""],
+      ["GET", "/docs"],
+      ["PUT", "/docs"],
+      ["DELETE", "/docs"],
+    ] as const
+  ).map(([method, id]) => ({
+    method,
+    route: "/api/v3/repos/:owner/:repo/watches" + (id === "" ? "" : "/:id"),
+    name: "the caller's watches in a repository: " + method + " watches" + id,
+    exact: false,
+    async run() {
+      const w = fakeWorld();
+      await call(w, method, PIN_ + "/watches" + id, {
+        auth: "Bearer " + w.accounts.person.token,
+        ...(method === "PUT" ? { body: { paths: ["docs/**"] } } : {}),
+      });
+      return w;
+    },
+  })),
   ...(["GET", "PUT", "DELETE"] as const).map((method) => ({
     method,
     route: "/api/v3/repos/:owner/:repo/subscription",
@@ -2360,6 +2381,8 @@ describe("each route's subrequest bound", () => {
       "/api/v3/repos/:owner/:repo/teams": 3 + Collaborator.BOUNDS.getRepoTeams,
       "/api/v3/repos/:owner/:repo/subscription":
         3 + Watches.BOUNDS.getRepoSubscription,
+      "/api/v3/repos/:owner/:repo/watches": 3 + Watches.BOUNDS.repoWatches,
+      "/api/v3/repos/:owner/:repo/watches/:id": 3 + Watches.BOUNDS.putRepoWatch,
       "/api/v3/repos/:owner/:repo/decisions":
         3 + DecisionsRest.BOUNDS.listDecisions,
       "/api/v3/repos/:owner/:repo/decisions/:id":
