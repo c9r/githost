@@ -1,0 +1,265 @@
+// The ci aspect's checks and statuses: what counts at a commit (the newest per name and context),
+// who may write, and what the merge gate reads (CiSql.checkStates).
+import { actOf } from "./fixtures/acts.ts";
+import { runInDurableObject } from "cloudflare:test";
+import { env } from "cloudflare:workers";
+import type {
+  DurableObjectState,
+  DurableObjectStub,
+} from "@cloudflare/workers-types";
+import { describe, expect, it } from "vitest";
+import type * as Ci from "../src/ci/ci.ts";
+import * as CiOps from "../src/ci/ci-ops.ts";
+import * as CiSql from "../src/ci/ci-sql.ts";
+import type * as Issues from "../src/issues/issues.ts";
+import type { RepoDomain } from "../src/repo/repo-domain.ts";
+import type * as Repo from "../src/repo/repo.ts";
+import { TEST_KEYS } from "./keys.ts";
+import { testSeal } from "./seal.ts";
+import { recorded } from "../src/repo/acting.ts";
+
+const HEAD = "a".repeat(40);
+const OTHER_HEAD = "b".repeat(40);
+
+async function fresh(name: string): Promise<DurableObjectStub<RepoDomain>> {
+  const stub = env.RepoDomain.getByName(name) as DurableObjectStub<RepoDomain>;
+  const seal = await testSeal({
+    iss: "repo",
+    key: TEST_KEYS.repoPrivate,
+    sub: { kind: "service", purpose: "construct", anonymous: true },
+  });
+  const made = await stub.fetch("https://repo/", {
+    method: "POST",
+    headers: { authorization: "Bearer " + seal },
+    body: JSON.stringify({
+      repoId: 1,
+      ownerId: 11,
+      tenantId: 11,
+      name,
+      visibility: "public",
+    }),
+  });
+  expect(made.status).toBe(201);
+  return stub;
+}
+
+/** A person signed in: 11 owns every repository `fresh` makes (admin, no Tenant call). */
+async function as(id: number): Promise<Record<string, string>> {
+  const seal = await testSeal({
+    iss: "auth",
+    key: TEST_KEYS.authPrivate,
+    sub: {
+      kind: "user",
+      id,
+      login: "u" + String(id),
+      owner: null,
+      chain: [],
+      token: null,
+      grantVersion: null,
+      session: null,
+    },
+  });
+  return { authorization: "Bearer " + seal };
+}
+
+const post = async (
+  stub: DurableObjectStub<RepoDomain>,
+  path: string,
+  body: unknown,
+  method = "POST",
+): Promise<Response> =>
+  stub.fetch("https://repo" + path, {
+    method,
+    headers: await as(11),
+    body: JSON.stringify(body),
+  });
+
+describe("ci checks and statuses", () => {
+  it("reports, updates and lists check runs: the newest per name counts", async () => {
+    const stub = await fresh("ci-checks");
+    const made = await post(stub, "/ci/checks", {
+      name: "build",
+      headOid: HEAD,
+      status: "in_progress",
+    });
+    expect(made.status).toBe(201);
+    const first = await made.json<Ci.CheckVal>();
+    expect(first).toMatchObject({
+      name: "build",
+      status: "in_progress",
+      conclusion: null,
+      creator: { accountId: 11, ownerId: null },
+    });
+    const done = await post(
+      stub,
+      "/ci/checks/" + String(first.checkId),
+      { conclusion: "failure", output: { title: "2 tests failed" } },
+      "PATCH",
+    );
+    expect(await done.json()).toMatchObject({
+      status: "completed",
+      conclusion: "failure",
+      output: { title: "2 tests failed" },
+      version: "2",
+    });
+    // A rerun: the newest at the name is what counts.
+    await post(stub, "/ci/checks", {
+      name: "build",
+      headOid: HEAD,
+      conclusion: "success",
+    });
+    await post(stub, "/ci/checks", {
+      name: "lint",
+      headOid: HEAD,
+      status: "queued",
+    });
+    const page = await (
+      await stub.fetch("https://repo/ci/commits/" + HEAD + "/checks")
+    ).json<Repo.Page<Ci.CheckVal>>();
+    expect(page.items.map((c) => [c.name, c.conclusion])).toEqual([
+      ["build", "success"],
+      ["lint", null],
+    ]);
+    // can() hides the repository's writes from a stranger; only its creator updates a check run.
+    const stranger = await stub.fetch(
+      "https://repo/ci/checks/" + String(first.checkId),
+      { method: "PATCH", headers: await as(22), body: "{}" },
+    );
+    expect(stranger.status).toBe(404);
+    await runInDurableObject(stub, (instance: RepoDomain) => {
+      const context = instance.context;
+      if (context === undefined) throw new Error("no context");
+      const otherWriter: Issues.Acting = recorded({
+        actor: { accountId: 33, ownerId: null },
+        role: "write",
+        relation: "collaborator",
+      });
+      expect(() =>
+        CiOps.updateCheck(
+          { context, claims: undefined, iss: undefined },
+          otherWriter,
+          first.checkId,
+          { conclusion: "success" },
+          Date.now(),
+        ),
+      ).toThrow(/creator/);
+    });
+    expect(
+      (
+        await post(
+          stub,
+          "/ci/checks/" + String(first.checkId),
+          { name: "other" },
+          "PATCH",
+        )
+      ).status,
+    ).toBe(422);
+    expect(
+      (await post(stub, "/ci/checks", { name: "x", headOid: "nope" })).status,
+    ).toBe(422);
+    expect(
+      (
+        await post(stub, "/ci/checks", {
+          name: "x",
+          headOid: HEAD,
+          status: "completed",
+        })
+      ).status,
+    ).toBe(422);
+  });
+
+  it("posts statuses and combines them: failure over pending over success", async () => {
+    const stub = await fresh("ci-statuses");
+    const combined = async (): Promise<Ci.CombinedStatus> =>
+      (
+        await stub.fetch("https://repo/ci/commits/" + HEAD + "/status")
+      ).json<Ci.CombinedStatus>();
+    expect((await combined()).state).toBe("pending");
+    await post(stub, "/ci/statuses/" + HEAD, {
+      state: "success",
+      context: "a",
+    });
+    expect((await combined()).state).toBe("success");
+    await post(stub, "/ci/statuses/" + HEAD, {
+      state: "pending",
+      context: "b",
+    });
+    expect((await combined()).state).toBe("pending");
+    await post(stub, "/ci/statuses/" + HEAD, { state: "error", context: "c" });
+    const c = await combined();
+    expect(c.state).toBe("failure");
+    expect(c.statuses.map((s) => s.context)).toEqual(["c", "b", "a"]);
+    // The newest per context counts.
+    await post(stub, "/ci/statuses/" + HEAD, {
+      state: "success",
+      context: "c",
+    });
+    await post(stub, "/ci/statuses/" + HEAD, {
+      state: "success",
+      context: "b",
+    });
+    expect((await combined()).state).toBe("success");
+    const listed = await (
+      await stub.fetch("https://repo/ci/commits/" + HEAD + "/statuses?limit=2")
+    ).json<Repo.Page<Ci.StatusVal>>();
+    expect(listed.items.map((s) => s.context)).toEqual(["a", "b"]);
+    expect(listed.next).toBe("b");
+    // Anonymous readers of a public repository read; they never write.
+    expect(
+      (
+        await stub.fetch("https://repo/ci/statuses/" + HEAD, {
+          method: "POST",
+          body: JSON.stringify({ state: "success" }),
+        })
+      ).status,
+    ).toBe(401);
+  });
+
+  it("answers the merge gate's states: each required context exactly, then the failing others", async () => {
+    const stub = await fresh("ci-gate");
+    await post(stub, "/ci/checks", {
+      name: "build",
+      headOid: HEAD,
+      conclusion: "success",
+    });
+    await post(stub, "/ci/statuses/" + HEAD, {
+      state: "failure",
+      context: "build",
+    });
+    await post(stub, "/ci/checks", {
+      name: "docs",
+      headOid: HEAD,
+      conclusion: "skipped",
+    });
+    await post(stub, "/ci/checks", {
+      name: "flaky",
+      headOid: HEAD,
+      conclusion: "timed_out",
+    });
+    await post(stub, "/ci/checks", {
+      name: "elsewhere",
+      headOid: OTHER_HEAD,
+      conclusion: "failure",
+    });
+    await runInDurableObject(
+      stub,
+      (_instance: RepoDomain, state: DurableObjectState) => {
+        const sql = state.storage.sql;
+        expect(
+          CiSql.checkStates(sql, HEAD, ["build", "docs", "deploy"]),
+        ).toEqual([
+          // The check passed, its status failed: the worse counts.
+          { context: "build", state: "failure" },
+          { context: "docs", state: "success" },
+          // Nothing reported: pending, never passing.
+          { context: "deploy", state: "pending" },
+          { context: "flaky", state: "failure" },
+        ]);
+        expect(CiSql.checkStates(sql, HEAD, [])).toEqual([
+          { context: "build", state: "failure" },
+          { context: "flaky", state: "failure" },
+        ]);
+      },
+    );
+  });
+});
