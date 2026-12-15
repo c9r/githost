@@ -152,10 +152,13 @@ const MAX_JOB_CLAIMS_MS = 24 * 3600_000;
  */
 const MAX_PACKS_CLAIMS_MS = 6 * 3600_000;
 /**
- * A dispatch's claims live for the dispatch: repo gives up on one 6 hours after it was sent (the
- * gateway's horizon), and the runner reads its workflows and registers its runs within that.
+ * A dispatch's claims live as long as its runs may: the runner reads its workflows, registers its
+ * runs, reports their jobs and uploads their logs under them until the last job ends, which a job's
+ * claims bound (MAX_JOB_CLAIMS_MS), as main's dispatch tokens did. Repo's 6-hour horizon is only
+ * for a dispatch no runner took. A superseded attempt's runner is refused by attempt, not by expiry
+ * (ci-dispatch-sql registeredRun).
  */
-const MAX_DISPATCH_CLAIMS_MS = 6 * 3600_000;
+const MAX_DISPATCH_CLAIMS_MS = MAX_JOB_CLAIMS_MS;
 /** Clock skew allowed between the isolate that signed a seal and the callee that opens it. */
 const CLAIMS_SKEW_MS = 5_000;
 
