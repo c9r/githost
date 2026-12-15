@@ -1,0 +1,109 @@
+// GitHub's repository JSON (docs/api/v3.md), from Repo's own value (apps/repo's Repo.Val) and the
+// names a front resolved for it. Our additions are extra fields only.
+import { nodeId } from "./ids.ts";
+import { permissionsOf, type Role } from "./permissions.ts";
+import { iso } from "./time.ts";
+import { simpleUser, type Account } from "./users.ts";
+
+/** The parts of Repo's value the repository shape reads (structurally Repo.Val's fields). */
+export interface RepoFacts {
+  readonly repoId: number;
+  readonly name: string;
+  readonly visibility: "public" | "private" | "internal";
+  readonly description: string | null;
+  readonly homepage: string | null;
+  /** A branch name (a `refs/heads/` prefix is taken off). */
+  readonly defaultBranch: string;
+  readonly parentId: number | null;
+  readonly settings: {
+    readonly hasIssues: boolean;
+    readonly hasProjects: boolean;
+    readonly hasWiki: boolean;
+    readonly archived: boolean;
+  };
+  readonly createdAt: number;
+  readonly updatedAt: number;
+  readonly pushedAt: number | null;
+}
+
+/** What a repository's shape needs besides Repo's value. */
+export interface RepoShaping {
+  readonly origin: string;
+  readonly owner: Account;
+  /** The caller's role (null: none, as for an anonymous reader of a public repository). */
+  readonly role: Role | null;
+  /** The clone URL git answers at. */
+  readonly cloneUrl: string;
+  /** Our addition: protected ref patterns, when the route shows them. */
+  readonly protectedRefs?: readonly string[] | undefined;
+}
+
+/** A repository's web page. */
+export const repoHtmlUrl = (
+  origin: string,
+  owner: string,
+  name: string,
+): string =>
+  origin + "/" + encodeURIComponent(owner) + "/" + encodeURIComponent(name);
+
+/** GitHub's full repository object. */
+export function repoShape(r: RepoFacts, s: RepoShaping) {
+  const full = s.owner.login + "/" + r.name;
+  const api = s.origin + "/api/v3/repos/" + full;
+  return {
+    id: r.repoId,
+    node_id: nodeId("Repository", {
+      id: r.repoId,
+      owner: s.owner.login,
+      name: r.name,
+    }),
+    name: r.name,
+    full_name: full,
+    private: r.visibility !== "public",
+    owner: simpleUser(s.origin, s.owner),
+    html_url: repoHtmlUrl(s.origin, s.owner.login, r.name),
+    description: r.description,
+    fork: r.parentId !== null,
+    url: api,
+    archive_url: api + "/{archive_format}{/ref}",
+    branches_url: api + "/branches{/branch}",
+    collaborators_url: api + "/collaborators{/collaborator}",
+    commits_url: api + "/commits{/sha}",
+    contents_url: api + "/contents/{+path}",
+    events_url: api + "/events",
+    hooks_url: api + "/hooks",
+    issues_url: api + "/issues{/number}",
+    pulls_url: api + "/pulls{/number}",
+    teams_url: api + "/teams",
+    git_url: s.cloneUrl,
+    ssh_url: null,
+    clone_url: s.cloneUrl,
+    svn_url: null,
+    homepage: r.homepage,
+    size: 0,
+    stargazers_count: 0,
+    watchers_count: 0,
+    forks_count: 0,
+    open_issues_count: 0,
+    language: null,
+    has_issues: r.settings.hasIssues,
+    has_projects: r.settings.hasProjects,
+    has_wiki: r.settings.hasWiki,
+    has_pages: false,
+    has_downloads: false,
+    archived: r.settings.archived,
+    disabled: false,
+    visibility: r.visibility,
+    topics: [],
+    default_branch: r.defaultBranch.replace(/^refs\/heads\//, ""),
+    created_at: iso(r.createdAt),
+    updated_at: iso(r.updatedAt),
+    pushed_at: iso(r.pushedAt),
+    permissions: permissionsOf(s.role),
+    // Ours.
+    role_name: s.role,
+    ...(s.protectedRefs === undefined
+      ? {}
+      : { protected_refs: s.protectedRefs }),
+  };
+}

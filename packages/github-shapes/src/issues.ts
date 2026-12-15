@@ -1,0 +1,217 @@
+// GitHub's issue, issue comment, label, milestone and reactions JSON (docs/api/v3.md), from Repo's
+// own values (apps/repo's Issues.Val, CommentVal, LabelVal, MilestoneVal). The Facts interfaces
+// name exactly the fields these shapes read, with Repo's names and types, so Repo's values pass.
+import { nodeId } from "./ids.ts";
+import {
+  actor,
+  person,
+  repoApiUrl,
+  repoPageUrl,
+  type ActorFacts,
+  type Shaping,
+} from "./people.ts";
+import { iso, textOrNull } from "./time.ts";
+
+/** GitHub's reaction contents, in its order. */
+export const REACTIONS = [
+  "+1",
+  "-1",
+  "laugh",
+  "confused",
+  "heart",
+  "hooray",
+  "rocket",
+  "eyes",
+] as const;
+export type Reaction = (typeof REACTIONS)[number];
+
+/** Issues.ReactionCounts. */
+export interface ReactionCountsFacts {
+  readonly total: number;
+  readonly counts: Readonly<Record<Reaction, number>>;
+}
+
+/** Issues.LabelVal. */
+export interface LabelFacts {
+  readonly labelId: number;
+  readonly name: string;
+  readonly color: string;
+  readonly description: string | null;
+  readonly isDefault: boolean;
+}
+
+/** Issues.MilestoneVal. */
+export interface MilestoneFacts {
+  readonly number: number;
+  readonly title: string;
+  readonly description: string | null;
+  readonly dueOn: number | null;
+  readonly state: "open" | "closed";
+  readonly creator: ActorFacts;
+  readonly openIssues: number;
+  readonly closedIssues: number;
+  readonly createdAt: number;
+  readonly updatedAt: number;
+  readonly closedAt: number | null;
+}
+
+/** Issues.Val: an issue, or a pull request's issue part. */
+export interface IssueFacts {
+  readonly number: number;
+  readonly title: string;
+  readonly body: string;
+  readonly author: ActorFacts;
+  readonly isPull: boolean;
+  readonly state: "open" | "closed";
+  readonly stateReason:
+    | "completed"
+    | "not_planned"
+    | "reopened"
+    | "duplicate"
+    | null;
+  readonly locked: boolean;
+  readonly labels: readonly LabelFacts[];
+  readonly assignees: readonly number[];
+  readonly milestone: MilestoneFacts | null;
+  readonly comments: number;
+  readonly reactions: ReactionCountsFacts;
+  readonly createdAt: number;
+  readonly updatedAt: number;
+  readonly closedAt: number | null;
+  readonly closedBy: ActorFacts | null;
+}
+
+/** Issues.CommentVal. */
+export interface CommentFacts {
+  readonly commentId: number;
+  readonly issue: number;
+  readonly author: ActorFacts;
+  readonly body: string;
+  readonly reactions: ReactionCountsFacts;
+  readonly createdAt: number;
+  readonly updatedAt: number | null;
+}
+
+/** GitHub's `reactions` rollup on an issue, a comment or a review comment (`url`: the subject's). */
+export function reactionsShape(url: string, r: ReactionCountsFacts) {
+  return {
+    url: `${url}/reactions`,
+    total_count: r.total,
+    "+1": r.counts["+1"],
+    "-1": r.counts["-1"],
+    laugh: r.counts.laugh,
+    confused: r.counts.confused,
+    heart: r.counts.heart,
+    hooray: r.counts.hooray,
+    rocket: r.counts.rocket,
+    eyes: r.counts.eyes,
+  };
+}
+
+export function labelShape(s: Shaping, l: LabelFacts) {
+  return {
+    id: l.labelId,
+    node_id: nodeId("Label", s.repo, l.name),
+    url: `${repoApiUrl(s.origin, s.repo)}/labels/${encodeURIComponent(l.name)}`,
+    name: l.name,
+    color: l.color,
+    default: l.isDefault,
+    description: l.description,
+  };
+}
+
+export function milestoneShape(s: Shaping, m: MilestoneFacts) {
+  const api = repoApiUrl(s.origin, s.repo);
+  return {
+    url: `${api}/milestones/${m.number}`,
+    html_url: `${repoPageUrl(s.origin, s.repo)}/milestone/${m.number}`,
+    labels_url: `${api}/milestones/${m.number}/labels`,
+    id: m.number,
+    node_id: nodeId("Milestone", s.repo, m.number),
+    number: m.number,
+    state: m.state,
+    title: m.title,
+    description: m.description,
+    creator: actor(s, m.creator),
+    open_issues: m.openIssues,
+    closed_issues: m.closedIssues,
+    created_at: iso(m.createdAt),
+    updated_at: iso(m.updatedAt),
+    closed_at: iso(m.closedAt),
+    due_on: iso(m.dueOn),
+  };
+}
+
+/**
+ * GitHub's issue. A pull request's issue part gets its `pull_request` block; `mergedAt` is the
+ * pull's merge time (Repo keeps it on the pull, not its issue part), null when not merged.
+ */
+export function issueShape(
+  s: Shaping,
+  i: IssueFacts,
+  mergedAt: number | null = null,
+) {
+  const api = repoApiUrl(s.origin, s.repo);
+  const page = repoPageUrl(s.origin, s.repo);
+  const url = `${api}/issues/${i.number}`;
+  const assignees = i.assignees.map((id) => person(s, id));
+  return {
+    id: i.number,
+    node_id: nodeId(i.isPull ? "PullRequest" : "Issue", s.repo, i.number),
+    url,
+    repository_url: api,
+    labels_url: `${url}/labels{/name}`,
+    comments_url: `${url}/comments`,
+    events_url: `${url}/events`,
+    html_url: `${page}/${i.isPull ? "pull" : "issues"}/${i.number}`,
+    number: i.number,
+    state: i.state,
+    state_reason: i.stateReason,
+    title: i.title,
+    // Repo keeps no body as ""; GitHub's JSON says null.
+    body: textOrNull(i.body),
+    user: actor(s, i.author),
+    labels: i.labels.map((l) => labelShape(s, l)),
+    assignee: assignees[0] ?? null,
+    assignees,
+    milestone: i.milestone === null ? null : milestoneShape(s, i.milestone),
+    locked: i.locked,
+    active_lock_reason: null,
+    comments: i.comments,
+    ...(i.isPull
+      ? {
+          pull_request: {
+            url: `${api}/pulls/${i.number}`,
+            html_url: `${page}/pull/${i.number}`,
+            diff_url: `${page}/pull/${i.number}.diff`,
+            patch_url: `${page}/pull/${i.number}.patch`,
+            merged_at: iso(mergedAt),
+          },
+        }
+      : {}),
+    closed_at: iso(i.closedAt),
+    created_at: iso(i.createdAt),
+    updated_at: iso(i.updatedAt),
+    closed_by: i.closedBy === null ? null : actor(s, i.closedBy),
+    author_association: "COLLABORATOR",
+    reactions: reactionsShape(url, i.reactions),
+  };
+}
+
+export function commentShape(s: Shaping, m: CommentFacts) {
+  const api = repoApiUrl(s.origin, s.repo);
+  const url = `${api}/issues/comments/${m.commentId}`;
+  return {
+    id: m.commentId,
+    node_id: nodeId("IssueComment", s.repo, m.commentId),
+    url,
+    html_url: `${repoPageUrl(s.origin, s.repo)}/issues/${m.issue}#issuecomment-${m.commentId}`,
+    issue_url: `${api}/issues/${m.issue}`,
+    body: m.body,
+    user: actor(s, m.author),
+    created_at: iso(m.createdAt),
+    updated_at: iso(m.updatedAt ?? m.createdAt),
+    author_association: "COLLABORATOR",
+    reactions: reactionsShape(url, m.reactions),
+  };
+}
