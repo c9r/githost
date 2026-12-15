@@ -309,6 +309,8 @@ async function answerOf(
       return commit(call, p);
     case "compare":
       return compare(call, p);
+    case "diff":
+      return diff(call, p);
     case "blame":
       return blame(call, p);
     case "highlight":
@@ -415,6 +417,26 @@ async function compare(call: CodeCall, p: Params): Answer<"compare"> {
     headRef: head.ref,
     commits: cmp.commits.map(joinCommit),
   };
+}
+
+/**
+ * A commit's or a pull request's changed files, a page of at most 100 (the gateway's Files changed
+ * and commit pages): from merge-base(base, head) with `base`, else from head's first parent.
+ */
+async function diff(call: CodeCall, p: Params): Answer<"diff"> {
+  const head = resolve(call.context, needString(p, "head"));
+  const baseName = optString(p, "base");
+  const base =
+    baseName === undefined ? undefined : resolve(call.context, baseName);
+  return await engine<CodeActions["diff"]["answer"]>(call, "diff", {
+    head: head.oid,
+    ...(base === undefined ? {} : { base: base.oid }),
+    page: intParam(p, "page", 1, 1_000_000),
+    // 0 is meaningful here: no files, only the sums (`stats`), as a commit page asks.
+    perPage: p.perPage === 0 ? 0 : intParam(p, "perPage", 100, 100),
+    stats: optBool(p, "stats"),
+    hl: optBool(p, "hl"),
+  });
 }
 
 async function blame(call: CodeCall, p: Params): Answer<"blame"> {
