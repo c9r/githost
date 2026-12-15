@@ -408,8 +408,12 @@ async function route(req: Request, env: Env): Promise<Response> {
   // The engine's and runner's door, on the public route only where they are native processes on
   // loopback (wrangler.jsonc, serve). With the EngineDomain Container binding (wrangler.production.jsonc)
   // it doesn't exist here at all: containers reach it through EngineEgress and RunnerEgress.
-  if (path.startsWith("/internal/") && env.EngineDomain === undefined)
-    return internal(req, env, url);
+  // With the binding, /internal/ is no route at all: it answers 404 here rather than falling
+  // through to the pages, which answered 200 for it (githost.ai's deploy check, 2026-12-15).
+  if (path.startsWith("/internal/"))
+    return env.EngineDomain === undefined
+      ? internal(req, env, url)
+      : new Response("not found\n", { status: 404 });
   // Signing in with GitHub, Google or OIDC: the redirects, callbacks and joining (signin/flow.ts).
   if (isSignInFlow(req.method, path, url.searchParams))
     return signInFlow(req, env, url);
