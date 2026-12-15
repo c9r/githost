@@ -58,6 +58,14 @@ interface DirectoryPort {
    * left out.
    */
   logins(ids: readonly number[]): Promise<ReadonlyMap<number, string>>;
+  /**
+   * Which of `names` (at most RETIRE_NAMES) any of `ownerIds` has a repository by, lowercased: a
+   * retire hand-back's free name. One read.
+   */
+  takenNames(
+    ownerIds: readonly number[],
+    names: readonly string[],
+  ): Promise<ReadonlySet<string>>;
 }
 
 export type { DirectoryPort as Port, DirectoryCodeOwners as CodeOwners };
