@@ -95,6 +95,8 @@ type ReceiveStarted =
  */
 type ReceiveOutcome =
   | { readonly kind: "too-large"; readonly error: string }
+  /** The engine call made no progress for ENGINE_STALL_MS and was abandoned (git-service.ts). */
+  | { readonly kind: "stalled"; readonly error: string }
   | {
       readonly kind: "received";
       readonly error: string | null;
