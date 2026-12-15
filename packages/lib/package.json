@@ -23,6 +23,7 @@
     "./ratelimit": "./src/ratelimit.ts",
     "./inbound": "./src/inbound.ts",
     "./versions": "./src/versions.ts",
+    "./view-query": "./src/view-query.ts",
     "./runtime": {
       "types": "./src/runtime.d.ts"
     },

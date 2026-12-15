@@ -830,6 +830,88 @@ describe("record: the board, similar issues, and decision files", () => {
     );
   });
 
+  it("filters by a view's query within the board's read, sums what matched, and says what it didn't apply", async () => {
+    const out = await withCollab(async (plain) => {
+      const cards = [
+        schemaFile,
+        card("issues/a.md", "Wrap the header", {
+          state: "todo",
+          rank: "2",
+          assignees: ["ines"],
+          labels: ["bug"],
+          priority: "high",
+          start: "2026-12-01",
+          due: "2026-12-20",
+        }),
+        card("issues/b.md", "Fix the footer", {
+          state: "todo",
+          rank: "1",
+          assignees: ["ines"],
+          labels: ["bug"],
+          priority: "low",
+        }),
+        card("issues/c.md", "Header contrast", {
+          state: "doing",
+          assignees: ["bob"],
+          labels: ["bug"],
+          priority: "high",
+          start: "2027-02-01",
+        }),
+        card("issues/d.md", "Blocked thing", {
+          state: "blocked",
+          assignees: ["ines"],
+          labels: ["bug"],
+        }),
+        card("issues/e.md", "Shipped", {
+          state: "done",
+          assignees: ["ines"],
+          labels: ["bug"],
+        }),
+      ];
+      const access = withEngine(
+        plain,
+        scripted([full(A, index(A, cards))], []),
+      );
+      push(access, ZERO, A, T0);
+      await RecordOps.compute(access, T0);
+      const now = Date.UTC(2026, 11, 15);
+      const view = (q: string) =>
+        RecordOps.board(access, "", null, now, { q, me: "ines" });
+      return {
+        mine: view("assignee:@me label:bug is:open"),
+        high: view("priority:high"),
+        december: view("during:2026-12"),
+        typo: view("prority:high due:<<x header"),
+        rank: view("rank:<2"),
+        ranked: view("has:rank"),
+      };
+    });
+    const paths = (b: Record_.Board) =>
+      b.columns.map((c) => [c.value, c.count, c.cards.map((x) => x.path)]);
+    // Ordered by rank; the unlisted state keeps its column; the closed one matches nothing open.
+    expect(paths(out.mine)).toEqual([
+      ["todo", 2, ["issues/b.md", "issues/a.md"]],
+      ["doing", 0, []],
+      ["blocked", 1, ["issues/d.md"]],
+      ["done", 0, []],
+    ]);
+    expect(out.mine.query).toMatchObject({ matched: 3, read: 5, errors: [] });
+    expect(out.high.columns.flatMap((c) => c.cards.map((x) => x.path))).toEqual(
+      ["issues/a.md", "issues/c.md"],
+    );
+    // A span that meets December; a card with neither date doesn't match.
+    expect(
+      out.december.columns.flatMap((c) => c.cards.map((x) => x.path)),
+    ).toEqual(["issues/a.md"]);
+    expect(out.typo.query?.errors.length).toBeGreaterThan(0);
+    expect(out.typo.query?.strange.map((x) => x.key)).toContain("prority");
+    // The schema's rank key is a field too: compared as a number, and there or not.
+    const all = (b: Record_.Board) =>
+      b.columns.flatMap((c) => c.cards.map((x) => x.path)).sort();
+    expect(all(out.rank)).toEqual(["issues/b.md"]);
+    expect(all(out.ranked)).toEqual(["issues/a.md", "issues/b.md"]);
+  });
+
   it("sums only plain decimals, never the board's own keys, lists or booleans, and the first five number fields", async () => {
     const fields: CodeRecordFile = {
       ...schemaFile,

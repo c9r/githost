@@ -181,12 +181,39 @@ async function openIssue(
     input.project,
     folder,
   );
+  const values = schema.state.values;
+  if (
+    input.state !== null &&
+    values.length > 0 &&
+    !values.includes(input.state)
+  )
+    fail(
+      422,
+      "validation",
+      `state is one of the board's columns: ${values.join(", ")}`,
+    );
+  const parentRow =
+    input.parent === null
+      ? undefined
+      : RecordSql.selectFileRow(context.sql, "record_files", input.parent);
+  if (input.parent !== null && parentRow?.kind !== "issue")
+    fail(422, "validation", `parent: no issue file at ${input.parent}`);
   const path = freePath(context, (n) =>
     RecordText.issuePath(dir, input.title, n),
   );
-  // The state under the schema's own key; a new issue takes its first value when none is given.
+  // The state under the schema's own key; a new issue takes its first value when none is given. The
+  // parent is a link from the new file: its name when they share a folder, else from the root.
   const text = RecordText.issueText(input.title, input.body, {
-    [schema.state.key]: input.state ?? schema.state.values[0],
+    [schema.state.key]: input.state ?? values[0],
+    ...(input.parent === null
+      ? {}
+      : {
+          [schema.parent]:
+            input.parent.slice(0, input.parent.lastIndexOf("/") + 1) ===
+            dir + "/"
+              ? input.parent.slice(dir.length + 1)
+              : "/" + input.parent,
+        }),
     assignees: [...input.assignees],
     labels: [...input.labels],
   });

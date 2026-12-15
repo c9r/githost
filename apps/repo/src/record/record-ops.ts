@@ -1222,6 +1222,8 @@ function board(
   project: string,
   due: string | null,
   now: number,
+  /** A view's query, and the viewer's login for `@me`. */
+  view: { readonly q: string; readonly me: string | undefined } | null = null,
 ): Record_.Board {
   const { sql } = access.context;
   if (project !== "" && RecordSql.selectProject(sql, project) === undefined)
@@ -1230,7 +1232,14 @@ function board(
       type: "not-found",
       message: `no project at ${project}`,
     });
-  return RecordBoard.readBoard(sql, project, due, issuesFolderOf(sql), now);
+  return RecordBoard.readBoard(
+    sql,
+    project,
+    due,
+    issuesFolderOf(sql),
+    now,
+    view,
+  );
 }
 
 /** GET /record/similar: open issue files with titles like `title` (closed by the root's schema). */

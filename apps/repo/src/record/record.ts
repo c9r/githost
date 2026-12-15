@@ -390,6 +390,8 @@ interface Board {
   readonly outsideMore: boolean;
   /** The project has more than BOARD_SCAN issues: the board reads the first BOARD_SCAN by path. */
   readonly truncated: boolean;
+  /** The view's query as applied (`?q=`); null without one. */
+  readonly query: BoardQuery | null;
 }
 
 /** GET /record/similar?title=: open issue files whose titles share words with it. */
@@ -402,7 +404,10 @@ interface NewIssue {
   readonly project: string;
   readonly title: string;
   readonly body: string;
+  /** One of the schema's states; null its first. */
   readonly state: string | null;
+  /** An issue file's path in this repository, written under the schema's parent key; null for none. */
+  readonly parent: string | null;
   readonly assignees: readonly string[];
   readonly labels: readonly string[];
 }
@@ -452,6 +457,26 @@ interface ColumnsWritten {
 
 /** Issues one column rename moves, at most: one commit, one engine read with the schema file. */
 const COLUMN_MOVES = 50;
+
+/** A board's query as applied: what didn't parse, keys no card has, and how many matched of how many read. */
+interface BoardQuery {
+  readonly text: string;
+  /** Malformed tokens, with their places in `text`: the rest of the query still applied. */
+  readonly errors: readonly {
+    readonly start: number;
+    readonly end: number;
+    readonly token: string;
+    readonly message: string;
+  }[];
+  /** Keys the query names that no card read has, each with a likely meant one. */
+  readonly strange: readonly {
+    readonly key: string;
+    readonly suggest: string | null;
+  }[];
+  /** Cards that matched, among the issue files read (at most BOARD_SCAN; `truncated` says when there were more). */
+  readonly matched: number;
+  readonly read: number;
+}
 
 /** A write's answer: the file, the commit, and an issue file's number (null for others). */
 interface Written {
@@ -532,6 +557,7 @@ export type {
   IssueEdit,
   Promotion,
   ColumnChange,
+  BoardQuery,
   ColumnsWritten,
   Written,
 };
