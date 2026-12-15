@@ -370,7 +370,10 @@ export const SECRET_ERROR = new HttpError({
   message: "Not Found",
 });
 const repoViews = new Map<number, RepoView>([
-  [WEB, { repo: repoFixture, permission: "write" }],
+  [
+    WEB,
+    { repo: repoFixture, permission: "write", empty: false, protectedRefs: [] },
+  ],
 ]);
 
 // The Inbox: Mona's, from repo's Inbox fixtures, and threads besides them for what the fixtures
