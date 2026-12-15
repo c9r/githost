@@ -51,6 +51,8 @@
     "./tenant": "./src/tenant/index.ts",
     "./watches": "./src/watches/watches.ts",
     "./watches-client": "./src/watches/watches-client.ts",
+    "./webhooks": "./src/webhooks/webhooks.ts",
+    "./webhooks-client": "./src/webhooks/webhooks-client.ts",
     "./fixtures/packs/*": "./test/fixtures/packs/*"
   },
   "scripts": {
@@ -60,6 +62,7 @@
   "dependencies": {
     "@githost/directory": "workspace:*",
     "@githost/engine": "workspace:*",
+    "@githost/github-shapes": "workspace:*",
     "@githost/lib": "workspace:*",
     "yaml": "catalog:"
   },

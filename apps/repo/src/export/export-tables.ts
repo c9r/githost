@@ -278,6 +278,15 @@ const NOT_EXPORTED: Readonly<Record<string, string>> = {
   watches_marks:
     "the watches aspect's marks: restore arms the sweep for the versions it restores",
 
+  // Webhooks (plat-webhooks, 2026-12-15): neither travels. A hook's secret is sealed under this
+  // instance's DATA_KEYS and bound to this repository's id, so it opens nowhere else; and a restore
+  // must not start sending the repository's events to outside URLs on its own. Hooks are set again
+  // on the target by its admins.
+  webhooks:
+    "hooks send events outside: a restore must not start them, and each secret is sealed to this instance and repository",
+  webhook_deliveries:
+    "the source's delivery log: what it sent, from it, past 30 days not kept anyway",
+
   // Record: a derived index of the Markdown record, rebuilt from git, and its feed.
   record_meta:
     "the record pass's bookkeeping: the first pass after the restore is a rebuild",

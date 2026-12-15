@@ -62,6 +62,8 @@ export default defineConfig({
         queueProducers: {
           MemberLeftQueue: "githost-member-left",
           UsageNoticeQueue: "githost-usage-notice",
+          // Webhook deliveries (webhooks-port.ts): webhooks.test.ts counts sends through a fake port.
+          HookDeliveriesQueue: "githost-hook-deliveries",
         },
         outboundService: (req: Request) => {
           throw new Error(`tests reach no network: ${req.method} ${req.url}`);

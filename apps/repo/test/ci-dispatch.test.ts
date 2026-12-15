@@ -41,6 +41,7 @@ import { testSeal } from "./seal.ts";
 import { noEngine } from "./fixtures/engine-fake.ts";
 import { NO_BEACON } from "./fixtures/beacon-fake.ts";
 import { NO_CROSS_REFS } from "./fixtures/cross-refs-fake.ts";
+import { NO_WEBHOOKS } from "./fixtures/webhooks-fake.ts";
 
 const A = "a".repeat(40);
 const B = "b".repeat(40);
@@ -105,6 +106,7 @@ async function world(): Promise<World> {
     instance.ports = {
       beacon: NO_BEACON,
       crossRefs: NO_CROSS_REFS,
+      webhooks: NO_WEBHOOKS,
       forks: unusedForks,
       tenant: {
         roles: () => Promise.reject(new Error("no roles batch here")),

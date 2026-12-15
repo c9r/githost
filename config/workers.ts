@@ -223,11 +223,7 @@ export const QUEUES: Readonly<
     unconsumed: PORT,
   },
   "githost-hooks": { consumer: "repo", producers: ["repo"], unconsumed: PORT },
-  "githost-hook-deliveries": {
-    consumer: "repo",
-    producers: ["repo"],
-    unconsumed: PORT,
-  },
+  "githost-hook-deliveries": { consumer: "repo", producers: ["repo"] },
   "githost-search": { consumer: "repo", producers: ["repo"], unconsumed: PORT },
   "githost-pack-jobs": { consumer: "repo", producers: ["engine"] },
   // A dead-letter queue: Cloudflare sends to it, no Worker does.

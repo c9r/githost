@@ -1,6 +1,7 @@
 // The Repo Domain's ports as the Worker wires them: the payer's Tenant through plat-git's
 // tenant-client, and the D1 directory through repo's write module (interim until plat-fetch's
 // directory/repos-d1 moves into this Worker; the Port interface stays as it is).
+import * as WebhooksPort from "../webhooks/webhooks-port.ts";
 import { storageKey } from "../git/git-fetch.ts";
 import type * as Forks from "../forks/forks.ts";
 import type * as ForksPort from "../forks/forks-port.ts";
@@ -755,6 +756,7 @@ function portsFromEnv(env: Env, exports?: unknown): Repo.Ports {
   return {
     beacon: beaconPort(exports),
     crossRefs: crossRefsPort(env),
+    webhooks: WebhooksPort.portFromEnv(env),
     forks: forksPort(env),
     tenant: tenantPort(env),
     runner: runnerPort(env),

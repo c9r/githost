@@ -26,7 +26,8 @@
     "./commits": "./src/commits.ts",
     "./contents": "./src/contents.ts",
     "./record": "./src/record.ts",
-    "./names": "./src/names.ts"
+    "./names": "./src/names.ts",
+    "./webhooks": "./src/webhooks.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",
