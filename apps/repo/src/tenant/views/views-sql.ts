@@ -10,6 +10,7 @@ import migration0004 from "../../../migrations/views/0004-received-grants.sql";
 import migration0005 from "../../../migrations/views/0005-actor-feed.sql";
 import migration0006 from "../../../migrations/views/0006-actor-kinds.sql";
 import migration0007 from "../../../migrations/views/0007-grants-public.sql";
+import migration0008 from "../../../migrations/views/0008-agent-reach.sql";
 import type * as Feed from "../feed/feed.ts";
 import type * as Reach from "../reach/reach.ts";
 import type * as Views from "./views.ts";
@@ -22,6 +23,7 @@ const viewsMigrations: readonly Migration[] = [
   { aspect: "views", version: 5, name: "actor-feed", sql: migration0005 },
   { aspect: "views", version: 6, name: "actor-kinds", sql: migration0006 },
   { aspect: "views", version: 7, name: "grants-public", sql: migration0007 },
+  { aspect: "views", version: 8, name: "agent-reach", sql: migration0008 },
 ];
 
 // ---- a home's sources ----

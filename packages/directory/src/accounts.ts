@@ -347,6 +347,33 @@ export async function markAgent(
   return rows.length > 0;
 }
 
+/** An owned agent's repository count, as its home counted it. */
+export interface AgentReach {
+  readonly id: number;
+  readonly repos: number;
+}
+
+/**
+ * Copy a home's counts of its own agents' repositories (`ownerId`'s agents only; any other id is
+ * left alone) into the display index: one statement for them all, one subrequest.
+ */
+export async function setAgentReach(
+  w: Writer,
+  ownerId: number,
+  counts: readonly AgentReach[],
+): Promise<void> {
+  if (counts.length === 0) return;
+  await write(w, [
+    statement<never[]>({
+      sql:
+        "UPDATE agents SET repos = (SELECT json_extract(c.value, '$.repos') FROM json_each(?) AS c " +
+        "WHERE json_extract(c.value, '$.id') = agents.id) " +
+        "WHERE owner_id = ? AND id IN (SELECT json_extract(value, '$.id') FROM json_each(?))",
+      params: [JSON.stringify(counts), ownerId, JSON.stringify(counts)],
+    }),
+  ]);
+}
+
 // ---- join keys (design/directory.md, "Join keys") ----
 
 /** A live account's id, type and join key (null once taken over, or never set), by login. */

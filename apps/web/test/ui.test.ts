@@ -3431,8 +3431,16 @@ void describe("server rendering", () => {
       ),
       /No token works/,
     );
-    // An agent's count is its home's, not the directory's: its row has none.
-    assert.doesNotMatch(agentsList, /In \d+ repositor/);
+    // How many repositories each reaches, as its home last counted (the directory's copy), as
+    // main's account_reach: none until counted.
+    assert.match(
+      agentsList,
+      /href="\/agents\/ada\/builder-1"[\s\S]{0,2500}?In 2 repositories/,
+    );
+    assert.doesNotMatch(
+      agentsList.slice(0, agentsList.indexOf('href="/agents/ada/builder-1"')),
+      /In \d+ repositor/,
+    );
     // A page at a time by owner/name; a key that isn't one reads from the start.
     const after = await getAs("/agents?aafter=acceptance/scout", SESSION);
     assert.doesNotMatch(after, /href="\/agents\/acceptance\/scout"/);

@@ -5164,6 +5164,38 @@ describe("the feed and reviews, as a reader sees them", () => {
         );
       },
     );
+    // The directory's copy for the site administrators' list: written from the home's queue once
+    // its grants change (views/agent-reach), its own agents only, here and elsewhere counted.
+    await addAccount(env.directory, { id: A.person, login: "mona" });
+    await env.directory
+      .prepare(
+        "INSERT OR REPLACE INTO agents (id, owner_id, name, name_lc, created_at) VALUES (?, ?, 'bot', 'bot', 1)",
+      )
+      .bind(A.agent, A.person)
+      .run();
+    await runInDurableObject(
+      env.TenantDomain.getByName(t),
+      async (instance: TenantDomain, state: DurableObjectState) => {
+        expect(
+          state.storage.sql
+            .exec(
+              "SELECT type FROM actor_queue WHERE type = 'views/agent-reach'",
+            )
+            .toArray().length,
+        ).toBe(1);
+        state.storage.sql.exec("UPDATE actor_queue SET scheduled = 0");
+        await instance.alarm();
+        expect(
+          state.storage.sql.exec("SELECT * FROM agent_reach_marks").toArray(),
+        ).toEqual([]);
+      },
+    );
+    expect(
+      await env.directory
+        .prepare("SELECT repos FROM agents WHERE id = ?")
+        .bind(A.agent)
+        .first("repos"),
+    ).toBe(2);
     // Counted, but not named: it isn't here.
     expect(await ok(t, "GET", "/feed/agents", as("person"))).toMatchObject({
       agents: [
