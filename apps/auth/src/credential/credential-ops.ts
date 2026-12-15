@@ -20,6 +20,7 @@ import * as Queue from "@githost/lib/queue";
 import type * as Rate from "@githost/lib/ratelimit";
 import type * as Account from "../account/account.ts";
 import * as AgentsOps from "../agents/agents-ops.ts";
+import * as AgentsSql from "../agents/agents-sql.ts";
 import * as AccountOps from "../account/account-ops.ts";
 import * as AccountSql from "../account/account-sql.ts";
 import * as RateLimitOps from "../ratelimit/ratelimit-ops.ts";
@@ -96,6 +97,7 @@ function principalOf(
   entity: Account.Val,
   token: Credential.Val,
   grantVersion: number | null,
+  chain: readonly number[],
 ): Principal {
   const limits = limitsOf(token);
   return {
@@ -103,8 +105,8 @@ function principalOf(
     id: entity.accountId,
     login: entity.login,
     owner: entity.ownerId,
-    // An agent's chain is the tree aspect's; until it lands, an agent names none beyond its owner.
-    chain: [],
+    // An agent's chain, creator first (its AgentTree row); a person names none.
+    chain,
     // An agent's grant version (its AgentGrant row's); null for a person.
     grantVersion,
     token:
@@ -175,6 +177,10 @@ async function verify(
   const entity = context.entity;
   // Before anything is charged: an agent whose grant has expired is refused, never sealed.
   const grantVersion = AgentsOps.sealGrantVersion(context, params.now);
+  const chain =
+    entity.type === "Bot"
+      ? (AgentsSql.selectTree(context.sql, entity.accountId)?.chain ?? [])
+      : [];
   if (
     token.lastUsedAt === null ||
     params.now - token.lastUsedAt > Credential.TOUCH_MS
@@ -211,7 +217,7 @@ async function verify(
   const seal = await signClaims(
     key,
     {
-      sub: principalOf(entity, token, grantVersion),
+      sub: principalOf(entity, token, grantVersion, chain),
       aud: params.aud,
       exp: params.now + CLAIMS_MS,
       rid: params.rid,

@@ -34,6 +34,7 @@ const PORTED = new Set([
   "POST /agents",
   "GET /agents",
   "GET /agents/:name",
+  "GET /tree",
   "GET /grant",
   "PUT /grant",
 ]);

@@ -226,6 +226,40 @@ function sealGrantVersion(
   return view.version;
 }
 
+/**
+ * GET /tree: the agent's place in its tree, by id. Its grant and narrowings go only to the near:
+ * itself, an account in its chain, its person owner, or a site administrator (asked of the caller's
+ * own Account, the route's one subrequest, and only when nothing nearer settles it).
+ */
+async function getTree(access: Account.ContextAccess): Promise<Agents.Tree> {
+  const { context } = access;
+  const { entity } = context;
+  if (entity.type !== "Bot") throw notAnAgent();
+  const tree = AgentsSql.selectTree(context.sql, entity.accountId);
+  if (tree === undefined) throw notAnAgent();
+  const far: Agents.Tree = {
+    accountId: entity.accountId,
+    creatorId: tree.creatorId,
+    chain: tree.chain,
+    retiredAt: entity.retiredAt,
+    // Cascades (retire, revoke) and stops come with their sagas.
+    cascade: null,
+    stopped: null,
+  };
+  const caller = AccountOps.principalOf(access);
+  const near =
+    AccountOps.isSelf(access) ||
+    AccountOps.isPersonOwner(access) ||
+    (caller !== undefined && tree.chain.includes(caller.id)) ||
+    (await AccountOps.isSiteAdmin(access));
+  if (!near) return far;
+  // After the await: read the grant as it stands now.
+  const grant = AgentsSql.selectGrant(context.sql, entity.accountId);
+  if (grant === undefined) throw notAnAgent();
+  // Narrowings are recorded by repo's walk; their feed comes with it.
+  return { ...far, grant, narrowed: [], narrowedMore: false };
+}
+
 // ---- At an owner's object (design/account.md, "Agents"): making an owned agent and listing them.
 // The name is held here, among the owner's live agents, before anything else; the id comes from the
 // owner's block (a new one from the directory once per BLOCK_SIZE agents); the agent is then
@@ -377,6 +411,9 @@ async function createAgent(
         name: held.displayName,
         ownerId: owner.accountId,
         grant: body.grant,
+        creatorId,
+        chain: [creatorId],
+        budgetId,
       },
     );
   } catch (error) {
@@ -456,6 +493,7 @@ export {
   resolveAgent,
   excessOf,
   getGrant,
+  getTree,
   parseGrant,
   parseGrantBody,
   sealGrantVersion,

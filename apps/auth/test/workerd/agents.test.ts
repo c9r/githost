@@ -2,13 +2,14 @@
 // (its row, its grant at version 0, a first token that verifies), that a held construction is
 // finished by a retry, and how the owner's list pages.
 import { AGENT_IDS } from "@githost/directory/read";
+import { getAuthClaims, importIssuerKeys } from "@githost/lib/claims";
 import { env, runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import * as Account from "../../src/account/account.ts";
 import * as AgentsSql from "../../src/agents/agents-sql.ts";
 import { AGENTS_FIXTURES } from "../fixtures/agents.ts";
 import { ACCOUNTS } from "../fixtures/fixture.ts";
-import { makeWorld, principalSeal, stubOf } from "./replay.ts";
+import { makeWorld, principalSeal, rawToken, stubOf } from "./replay.ts";
 
 async function asPerson(
   method: string,
@@ -133,5 +134,38 @@ describe("making an agent", () => {
       { key: { name: "scout" } },
     ]);
     expect(field(second.body, "next")).toBe(null);
+  });
+
+  it("seals the agent with its chain, and shows its tree's grant to a site administrator", async () => {
+    await makeWorld(AGENTS_FIXTURES.treeNear);
+    const token = await rawToken("agent", "personal", "agent");
+    const verified = await stubOf("agent").fetch("https://auth/verify", {
+      method: "POST",
+      headers: {
+        Authorization: "Bearer " + token,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ aud: ["repo"], rid: "test", meter: null }),
+    });
+    const seal = field(await verified.json<unknown>(), "seal");
+    if (typeof seal !== "string") throw new Error("no seal");
+    const keys = await importIssuerKeys(
+      env.PRINCIPAL_PUBLIC_KEYS,
+      env.SERVICE_PUBLIC_KEYS,
+    );
+    const opened = await getAuthClaims(
+      new Request("https://x/", {
+        headers: { Authorization: "Bearer " + seal },
+      }),
+      { keys, self: "repo" },
+    );
+    expect(opened?.claims).toMatchObject({ chain: [ACCOUNTS.person] });
+
+    const tree = await stubOf("agent").fetch("https://auth/tree", {
+      headers: {
+        Authorization: "Bearer " + (await principalSeal("admin", "session")),
+      },
+    });
+    expect(field(await tree.json<unknown>(), "grant", "version")).toBe(0);
   });
 });
