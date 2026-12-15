@@ -803,6 +803,56 @@ function listed<T>(
 }
 
 /** empty-repo's object: its view, and empty lists. */
+/**
+ * ada's own notes (10): the repository her settings change and delete. Its view, a PATCH answering
+ * the row as edited, a DELETE, and its one branch.
+ */
+function notesRepo(request: Request): Response {
+  if (request.headers.get("authorization") === null)
+    return json({ type: "not-found", message: "Not Found" }, 404);
+  const url = new URL(request.url);
+  const row = {
+    repoId: 10,
+    ownerId: 101,
+    tenantId: 101,
+    name: "notes",
+    description: "ada's notes.",
+    homepage: null,
+    visibility: "private",
+    defaultBranch: "main",
+    state: "live",
+    generation: 0,
+    parentId: null,
+    settings: {},
+    version: "1",
+    createdAt: now - 72 * H,
+    updatedAt: now - 72 * H,
+    pushedAt: now - 72 * H,
+  };
+  if (url.pathname === "/" && request.method === "GET")
+    return json({
+      repo: row,
+      permission: "admin",
+      empty: false,
+      protectedRefs: [],
+      openPulls: 0,
+    });
+  if (url.pathname === "/" && request.method === "PATCH") return json(row);
+  if (url.pathname === "/" && request.method === "DELETE")
+    return new Response(null, { status: 204 });
+  if (url.pathname === "/refs") {
+    const prefix = url.searchParams.get("prefix") ?? "";
+    const main = { name: "refs/heads/main", oid: "d".repeat(40), peeled: null };
+    return json({
+      items: main.name.startsWith(prefix) ? [main] : [],
+      next: null,
+    });
+  }
+  if (url.pathname === "/issues" || url.pathname === "/pulls")
+    return json({ items: [], next: null, counts: { open: 0, closed: 0 } });
+  return json({ type: "not-found", message: "Not Found" }, 404);
+}
+
 function emptyRepo(request: Request): Response {
   if (request.headers.get("authorization") === null)
     return json({ type: "not-found", message: "Not Found" }, 404);
@@ -1010,14 +1060,17 @@ export class RepoDomain {
    * hopper's private diary, which refuses the viewer as a stranger's private repository does. */
   readonly empty: boolean;
   readonly hidden: boolean;
+  readonly notes: boolean;
   constructor(ctx: { id: { name?: string | undefined } }) {
     this.empty = ctx.id.name === "r8";
     this.hidden = ctx.id.name === "r9";
+    this.notes = ctx.id.name === "r10";
   }
   fetch(request: Request): Response {
     if (this.hidden)
       return json({ type: "not-found", message: "Not Found" }, 404);
     if (this.empty) return emptyRepo(request);
+    if (this.notes) return notesRepo(request);
     if (request.headers.get("authorization") === null)
       return json({ type: "not-found", message: "Not Found" }, 404);
     const url = new URL(request.url);
@@ -1025,6 +1078,9 @@ export class RepoDomain {
       const ci = ciAnswer(url);
       if (ci !== undefined) return ci;
     }
+    // An edit of atlas answers its row; its view is GET's.
+    if (request.method === "PATCH" && url.pathname === "/")
+      return json({ repoId: 7, name: "atlas", state: "live" });
     if (url.pathname === "/")
       return json({
         repo: {

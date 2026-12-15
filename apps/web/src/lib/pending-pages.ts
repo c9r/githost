@@ -20,7 +20,6 @@ export const PENDING_PAGES: ReadonlySet<string> = new Set([
   "/[owner]/[repo]/queue/[...branch]",
   "/[owner]/[repo]/releases",
   "/[owner]/[repo]/releases/tag/[...tag]",
-  "/[owner]/[repo]/settings",
   "/[owner]/[repo]/settings/access",
   "/[owner]/[repo]/settings/branches",
   "/[owner]/[repo]/settings/branches/[...pattern]",
