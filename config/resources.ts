@@ -303,34 +303,38 @@ export function rawLimiter(mode: Mode): RateLimitResource {
 
 /**
  * Anonymous git's POSTs per IP (an IPv6 client is its /64), apart from AnonLimiter: git clones and
- * fetches come in bursts (a clone is about 3 requests; ls-remote 2), and CI boxes and NATs put many
- * behind one address, so 300 in 10 s, three for each conversation gitStartLimiter admits; spending
- * it never spends the address's API calls or page views, nor the reverse. git doesn't print a
- * refused POST's body, so this limit is the looser one, met only by a client that POSTs without
- * beginning a conversation. Past it, git gets 429 with Retry-After (apps/git src/serve.ts).
+ * fetches come in bursts (a clone is about 3 requests; ls-remote 2), and offices, CI fleets and
+ * NATs put many people behind one address, so 900 in 10 s, three for each conversation
+ * gitStartLimiter admits; spending it never spends the address's API calls or page views, nor the
+ * reverse. git doesn't print a refused POST's body, so this limit is the looser one, met only by a
+ * client that POSTs without beginning a conversation. Past it, git gets 429 with Retry-After
+ * (apps/git src/serve.ts).
  */
 export function gitLimiter(mode: Mode): RateLimitResource {
   return {
     binding: "GitLimiter",
     namespaceId: localNamespace(mode, "1003"),
     // shed.ts GIT_LIMIT, which git's refusal states.
-    limit: 300,
+    limit: 900,
     period: 10,
   };
 }
 
 /**
- * Anonymous git's conversations begun per IP: each GET info/refs (a clone, fetch or ls-remote),
- * 100 in 10 s. git prints a refused GET's body ("remote: …") and not a refused POST's, so the
- * tighter limit is here, where a person reads why; git's http.maxRetries (git 2.54, off by default)
- * honors its Retry-After.
+ * Anonymous git's conversations begun per IP: each GET info/refs of a clone, fetch or ls-remote,
+ * 300 in 10 s. Sized for a NAT of real people (an office, a CI fleet's jobs starting together),
+ * still a cap on a stranger's bulk reads. A push's anonymous probe isn't charged (it only earns
+ * the 401 that makes git send its credential), and a client that sends its credential up front is
+ * charged to its account instead (docs/start/agent.md). git prints a refused GET's body
+ * ("remote: …") and not a refused POST's, so the tighter limit is here, where a person reads why;
+ * git's http.maxRetries (git 2.54, off by default) honors its Retry-After.
  */
 export function gitStartLimiter(mode: Mode): RateLimitResource {
   return {
     binding: "GitStartLimiter",
     namespaceId: localNamespace(mode, "1004"),
     // shed.ts GIT_STARTS, which git's refusal states.
-    limit: 100,
+    limit: 300,
     period: 10,
   };
 }

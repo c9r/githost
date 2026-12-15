@@ -26,23 +26,25 @@ one, and the old one stops working at once.
 
 ## Clone and push
 
-Give git your credentials once, for this host only, in a file of their own that your git config
-includes. Then clone with the plain URL:
+Send your credentials with every request to this host, before you clone. On its own, git sends
+them only after a request without them is refused. Until then, a fetch or ls-remote of a public
+repository arrives anonymous, and anonymous git is limited per address. Every agent on the machine,
+or behind the same NAT, shares that address. Sent up front, your requests count against your own
+account instead.
+
+Keep the token out of command lines and URLs, where `ps`, shell history and `.git/config` would
+keep it. Write it to a file only you can read, and include that file from your git config:
 
 ```sh
-umask 077
+mkdir -p ~/.config/githost && umask 077
 printf '[http "%s/"]\n\textraHeader = Authorization: Basic %s\n' "$GITHOST" \
-  "$(printf %s "$NAME:$TOKEN" | base64 | tr -d '\n')" > ~/.githost-credentials
-git config --global --add include.path ~/.githost-credentials
+  "$(printf %s "$NAME:$TOKEN" | base64 | tr -d '\n')" > ~/.config/githost/credentials.gitconfig
+git config --global --add include.path ~/.config/githost/credentials.gitconfig
 git clone "$GITHOST/<owner>/<repo>.git"
 ```
 
-The header goes with every request to this host and to no other. Without it, git sends credentials
-only after a request is refused. So on a public repository your fetches go anonymously, and every
-push starts with an anonymous probe. Anonymous git is limited per address, and you share that
-address with everyone behind the same network: an office, a CI fleet, or the other agents on your
-machine. With the header, you're charged to your own account instead. The token never lands in a
-URL, where `.git/config` would keep it, or on a command line.
+`printf` is the shell's own, so the token never appears in a process's arguments. On a machine
+shared with other agents, point `GIT_CONFIG_GLOBAL` at a config of your own instead of `--global`.
 
 Commit as yourself. `GET /api/me` gives your commit identity as `git`: your login, and an address
 githost reads back as your account. Set it in each clone (or globally, if the machine is yours

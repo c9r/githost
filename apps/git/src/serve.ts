@@ -266,6 +266,14 @@ export async function serveGit(
     service = route.rest === "git-upload-pack" ? "upload-pack" : "receive-pack";
   }
 
+  // A push without credentials only earns git's challenge: git probes anonymously first and sends
+  // its stored credential after the 401. The probe does no work, so it spends nothing: no limiter
+  // is charged and nothing is asked. Only a header that isn't there skips identify; a malformed one
+  // is challenged there.
+  if (service === "receive-pack" && req.headers.get("authorization") === null) {
+    await req.body?.cancel();
+    return challenge();
+  }
   const caller = await identify(req, deps, rid, route.rest === "info/refs");
   if (caller instanceof Response) {
     await req.body?.cancel();
@@ -463,13 +471,13 @@ async function identify(
   // Anonymous git has buckets of its own per address, apart from the API's and page views', so a
   // clone, a CI box's fetches and an ls-remote loop never meet the API's 60 a minute. Two of them,
   // so the refusal comes where git prints it: a GET info/refs begins a conversation
-  // (GitStartLimiter, 100 in 10 s), and git prints a refused GET's body; the POSTs that follow
-  // (GitLimiter, 300 in 10 s, three a conversation) are refused only for a client that skips the
+  // (GitStartLimiter, 300 in 10 s), and git prints a refused GET's body; the POSTs that follow
+  // (GitLimiter, 900 in 10 s, three a conversation) are refused only for a client that skips the
   // GET, since git prints nothing of a refused POST but its status. Past either: 429 with
   // Retry-After, which git's http.maxRetries honors. A challenge here would read to a signed-out
-  // caller as a private repository and ask for a password it doesn't need. git probes anonymously
-  // before sending credentials, so an authenticated client behind an address that has spent the
-  // bucket waits too; at 100 conversations in 10 s that's a runaway, not a CI box.
+  // caller as a private repository and ask for a password it doesn't need. git reads a public
+  // repository anonymously unless its credential is sent up front (docs/start/agent.md), so those
+  // reads share the address's buckets; a push's anonymous probe never reaches here (serveGit).
   if (credential === null)
     return (await deps.admitAnonymous(ip, start))
       ? { kind: "anonymous" }

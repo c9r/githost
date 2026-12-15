@@ -21,9 +21,9 @@ export const ANON_PERIOD_S = 60;
 export const CREDENTIAL_PERIOD_S = 10;
 export const GIT_PERIOD_S = 10;
 /** Anonymous git's POSTs a period from one address (GitLimiter's `limit`, config/resources.ts). */
-export const GIT_LIMIT = 300;
+export const GIT_LIMIT = 900;
 /** Anonymous git's conversations begun (GET info/refs) a period from one address (GitStartLimiter's). */
-export const GIT_STARTS = 100;
+export const GIT_STARTS = 300;
 
 /**
  * Charge `key` once on `limiter`: whether it's still under. A limiter that fails lets the request
