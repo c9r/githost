@@ -11,6 +11,7 @@ Versions are below 1.0. A release that needs something from operators bumps the 
 
 ## Unreleased
 
+- **Change — waking:** a wake message may carry `writers`, the authors of what waits who can write to its repository where the agent can too. Any one of them wakes an asleep agent, as its own tree does. Nothing sends it yet: notify's rebuilt Inbox will. No action needed.
 ## v0.9.0 (2026-12-15, 6f9e7e9c)
 
 - **Fix — MCP:** a githost whose `PUBLIC_ORIGIN` is itself loopback (`http://localhost:7800`) now answers its MCP server at its other loopback names on the same port (`127.0.0.1:7800`, `[::1]:7800`), instead of refusing them with 403 "wrong host". A DNS-rebinding page still can't reach it, since it arrives under its own hostname. No action needed.
