@@ -236,3 +236,65 @@ void describe("ranking across fact stores", () => {
     );
   });
 });
+
+void describe("a tree node's cut", () => {
+  // In COMMON every document holds "cat", so its local IDF is floored and its local scores are all
+  // near zero; in RARE one long document does, so its local score is large. Globally the short
+  // COMMON documents score higher.
+  const COMMON = Array.from({ length: 10 }, (_, i) =>
+    repo(100 + i, "cat-" + String(i), "cat"),
+  );
+  const RARE = [
+    repo(
+      200,
+      "zoo",
+      "a long description of many animals of which one is a cat among birds fish dogs horses",
+    ),
+    ...Array.from({ length: 20 }, (_, i) =>
+      repo(300 + i, "other-" + String(i), "nothing here"),
+    ),
+  ];
+
+  void it("orders by the summed statistics before it cuts, not by each store's own", async () => {
+    const q = query("cat", { k: 1 });
+    const common = (await answerOf(COMMON, q)).answer;
+    const rare = (await answerOf(RARE, q)).answer;
+    const want = await ftsScores([...COMMON, ...RARE], query("cat"));
+    const best = [...want.entries()].sort(([i, x], [j, y]) =>
+      y === x ? i - j : y - x,
+    )[0]?.[0];
+    assert.ok(
+      best !== undefined && best < 200,
+      "a COMMON document is best globally",
+    );
+    assert.deepEqual(
+      combine(q, [rare, common]).candidates.map((c) => c.id),
+      [best],
+    );
+  });
+
+  void it("keeps an exact name through the leaf's cut and the node's", async () => {
+    const q = query("cat", { k: 1 });
+    const exact = repo(
+      400,
+      "cat",
+      "an exact name with a very long description that dilutes every term in it a great deal",
+    );
+    const leaf = (await answerOf([...COMMON, exact], q)).answer;
+    assert.deepEqual(
+      leaf.candidates.map((c) => c.id),
+      [400],
+    );
+    const rare = (await answerOf(RARE, q)).answer;
+    assert.deepEqual(
+      combine(q, [rare, leaf]).candidates.map((c) => c.id),
+      [400],
+    );
+  });
+
+  void it("says a walk stopped short only past its bound", async () => {
+    const q = query("cat");
+    const { answer } = await answerOf(COMMON, q);
+    assert.equal(answer.incomplete, false);
+  });
+});
