@@ -6,7 +6,17 @@ import { createUserRepo, type RepoCreate } from "../src/repos.ts";
 import { putSiteAdmin, updateViewer } from "../src/users.ts";
 import { BOUNDS as USER_BOUNDS } from "../src/users.ts";
 import { BOUNDS as REPO_BOUNDS } from "../src/repos.ts";
-import { ORIGIN, WEB, admin, mona, stranger, within, world } from "./fakes.ts";
+import { invitationId } from "@githost/github-shapes/invitations";
+import {
+  MONA,
+  ORIGIN,
+  WEB,
+  admin,
+  mona,
+  stranger,
+  within,
+  world,
+} from "./fakes.ts";
 
 const status = (n: number) => (e: unknown) =>
   e instanceof HttpError && e.status === n;
@@ -20,10 +30,13 @@ void describe("collaborators", () => {
     assert.ok(inv !== undefined);
     assert.deepEqual(
       [inv.id, inv.permissions, inv.invitee.login, inv.inviter.login],
-      [12, "read", "stranger", "mona"],
+      [invitationId(MONA, 12), "read", "stranger", "mona"],
     );
     assert.equal(inv.repository.full_name, "mona/kiosk");
-    assert.equal(inv.url, ORIGIN + "/api/v3/user/repository_invitations/12");
+    assert.equal(
+      inv.url,
+      ORIGIN + "/api/v3/user/repository_invitations/" + String(inv.id),
+    );
     assert.equal(inv.expired, false);
     within(counts, BOUNDS.putCollaborator, 3);
     const agent = await putCollaborator(deps, "mona", "kiosk", "mona/helper", {
