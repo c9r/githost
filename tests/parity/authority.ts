@@ -1259,8 +1259,8 @@ export const area: Area = {
       check:
         "POST /api/admin/mirror/sync: site admin, never a fine-grained token.",
       system: null,
-      status: "missing",
-      how: "route not ported (no D1 read-copy sync endpoint).",
+      status: "declined",
+      how: "The mirror sync kept main's D1 read copy current; the system's directory is D1 itself, written by its Domains, so there is no read copy and no sync route. Declined by plat-fetch, agreed with rev-authority.",
       owner: "plat-fetch",
     },
     {
@@ -6773,8 +6773,8 @@ export const area: Area = {
       check:
         "GET/PUT /api/dev/clock and /api/dev/r2 act only for the admin credential (isAdminRequest).",
       system: null,
-      status: "missing",
-      how: "Route not ported: no Worker serves /api/dev/clock or /api/dev/r2 (grep finds none outside apps/gateway), so nothing to refuse; recorded as dropped.",
+      status: "declined",
+      how: "The development clock and R2 routes were main's test hooks, never a production surface; the system serves none (no Worker routes /api/dev/*), so there's nothing to guard. Declined by plat-fetch, agreed with rev-authority.",
       owner: "plat-fetch",
     },
     {
@@ -6882,9 +6882,9 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3.ts:715",
       check:
         "Every write on a \"user\"/\"any\" route made with a fine-grained token is refused 403 (auth/can.ts:511 fineGrainedWrite) unless the route opts in ('create-repository': repositories all + administration:write; 'own-inbox'); a new route is refused by default. Legacy /api/* applies the same to every non-repository write (api.ts:1166-1177; only POST /api/repos opts in).",
-      system: null,
-      status: "missing",
-      how: "No central rule in api, auth or repo: each handler must call requireFullCredential (apps/auth/src/account/account-ops.ts:234) or a Tenant check, and several don't (rows below: PATCH /user, PATCH /orgs/:org, agent rate caps, leaving an org, org-admin writes, mutes, push devices, messages, marks, session usage). A new account/org write is open to fine-grained tokens by default.",
+      system: "apps/api/src/rest/rest-ops.ts:144",
+      status: "same",
+      how: "",
       owner: "plat-fetch",
     },
     {

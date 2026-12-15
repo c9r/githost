@@ -119,6 +119,7 @@ async function callerOf(call: RestCall, meter: Meter): Promise<RestCaller> {
   if (who.kind === "limited") throw limited(who.retryAfter);
   if (who.kind === "over")
     refuseRate(request, { kind: "account", id: who.principal?.id }, who.rate);
+  refuseFineGrainedWrite(request, call.url, who.caller.principal);
   if (who.caller.rate !== null)
     recordRate(
       request,
@@ -131,6 +132,45 @@ async function callerOf(call: RestCall, meter: Meter): Promise<RestCaller> {
     rid,
     now,
   };
+}
+
+/**
+ * A fine-grained token's account- or org-level write, decided here once for every route, as main's
+ * v3 router did (auth/can.ts fineGrainedWrite): its repositories and permissions describe
+ * repositories, so a write that isn't a repository's is refused 403 unless it opts in. Creating a
+ * repository does with every repository and administration: write (GitHub's rule; the Domain's
+ * creator.ts checks it again); the caller's own inbox does. A new route is refused by default.
+ */
+function refuseFineGrainedWrite(
+  request: Request,
+  url: URL,
+  principal: Principal,
+): void {
+  const token = principal.token;
+  if (token === null || request.method === "GET" || request.method === "HEAD")
+    return;
+  const path = url.pathname;
+  if (/^\/api\/v3\/(repos|repositories)\//.test(path)) return;
+  if (/^\/api\/v3\/notifications(\/|$)/.test(path)) return;
+  if (
+    request.method === "POST" &&
+    /^\/api\/v3\/(user|orgs\/[^/]+)\/repos\/?$/.test(path)
+  ) {
+    if (token.repos === "all" && token.scopes.administration === "write")
+      return;
+    throw new HttpError({
+      status: 403,
+      type: "forbidden",
+      message:
+        'fine-grained tokens can\'t create repositories without repositories "all" and administration: write; use a session or a full-access token',
+    });
+  }
+  throw new HttpError({
+    status: 403,
+    type: "forbidden",
+    message:
+      "fine-grained tokens can't change accounts or organizations; use a session or a full-access token",
+  });
 }
 
 /**
