@@ -547,6 +547,8 @@ async function fakeTenant(
             repoId: 501,
             inviteeId: 102,
             role: "read",
+            refs: null,
+            paths: null,
             invitedBy: 101,
             createdAt: 1_700_000_000_000,
             expiresAt: 1_700_000_000_000 + 7 * 86_400_000,
