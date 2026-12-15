@@ -79,6 +79,8 @@ export const PENDING_PAGES: ReadonlySet<string> = new Set([
   "/settings/watching",
   "/signin",
   "/signin/claim",
+  "/signin/link",
+  "/signin/refused",
   "/signin/username",
   "/signout",
 ]);
