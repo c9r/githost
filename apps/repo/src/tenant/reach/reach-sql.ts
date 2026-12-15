@@ -954,26 +954,23 @@ function selectAccess(
 
 /**
  * The limits someone's access to a repository stands at: a live invitation's, which a new one
- * replaces, when `invited` asks for it; else their direct grant's; else none.
+ * or a grant replaces; else their direct grant's; else none.
  */
 function limitsInForce(
   sql: SqlStorage,
   repoId: number,
   accountId: number,
-  invited: { readonly now: number } | null,
+  now: number,
 ): Pick<Reach.GrantPut, "refs" | "paths"> {
-  const pending =
-    invited === null
-      ? undefined
-      : sql
-          .exec<Pick<AccessRow, "refs" | "paths">>(
-            "SELECT refs, paths FROM invitations WHERE invitee_id = ? AND kind = 'repo' " +
-              "AND repo_id = ? AND expires_at > ?",
-            accountId,
-            repoId,
-            invited.now,
-          )
-          .toArray()[0];
+  const pending = sql
+    .exec<Pick<AccessRow, "refs" | "paths">>(
+      "SELECT refs, paths FROM invitations WHERE invitee_id = ? AND kind = 'repo' " +
+        "AND repo_id = ? AND expires_at > ?",
+      accountId,
+      repoId,
+      now,
+    )
+    .toArray()[0];
   const row = pending ?? selectAccess(sql, repoId, accountId);
   return {
     refs: patterns(row?.refs ?? null),
@@ -1437,6 +1434,22 @@ function removeOrgInvitationOf(
     .toArray()[0]?.inviteId;
 }
 
+/** Remove `inviteeId`'s invitation to a repository, if any, live or expired: its id. */
+function removeRepoInvitationOf(
+  sql: SqlStorage,
+  repoId: number,
+  inviteeId: number,
+): number | undefined {
+  return sql
+    .exec<{ readonly inviteId: number }>(
+      "DELETE FROM invitations WHERE invitee_id = ? AND kind = 'repo' AND repo_id = ? " +
+        "RETURNING invite_id AS inviteId",
+      inviteeId,
+      repoId,
+    )
+    .toArray()[0]?.inviteId;
+}
+
 /** Open invitations, oldest first (≤ 100), optionally one repository's. */
 /** Live invitations after `after` by id, at most `limit` (on `repoId` alone, when given). */
 function listInvitations(
@@ -1591,6 +1604,7 @@ export {
   selectInvitation,
   removeInvitation,
   removeOrgInvitationOf,
+  removeRepoInvitationOf,
   selectRepoInvitations,
   listInvitations,
   putGrant,

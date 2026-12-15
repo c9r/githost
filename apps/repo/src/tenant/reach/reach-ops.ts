@@ -830,6 +830,9 @@ async function putAccess(
       "A person gains access to a repository by accepting an invitation: invite them",
     );
   const home = await agentHomeToLearn(context, accountId);
+  // After the await: the repository and the caller's standing are read again, with the write.
+  requireRepo(context, repoId);
+  TenantAuth.requireRepoAdmin(access, repoId);
   if (isAgentId(accountId)) {
     const owner =
       DirectorySql.selectAccount(sql, accountId)?.ownerId ??
@@ -868,7 +871,8 @@ async function restoreAccess(
 
 /**
  * A direct grant written, a limit `change` leaves out kept as it stands, and its grantee's home
- * told, in one transaction. Answers the grant.
+ * told, in one transaction. It replaces an invitation they have waiting here, whose limits count as
+ * standing: accepting that one later would undo this. Answers the grant.
  */
 function writeAccess(
   context: Tenant.Context,
@@ -882,9 +886,12 @@ function writeAccess(
   return context.storage.transactionSync(() => {
     const grant = withLimits(
       change,
-      ReachSql.limitsInForce(sql, repoId, accountId, null),
+      ReachSql.limitsInForce(sql, repoId, accountId, now),
     );
     if (home !== null) ReachSql.putAgentHome(sql, accountId, home);
+    const invite = ReachSql.removeRepoInvitationOf(sql, repoId, accountId);
+    if (invite !== undefined)
+      ViewsOps.uninvited(context, accountId, invite, now);
     ReachSql.putAccess(sql, repoId, accountId, grant);
     context.entity = {
       ...context.entity,
@@ -931,7 +938,8 @@ async function agentHomeToLearn(
 }
 
 /**
- * `DELETE /reach/access/:repoId/:accountId`: a direct grant withdrawn. The grantee's home the
+ * `DELETE /reach/access/:repoId/:accountId`: a direct grant withdrawn, and an invitation they have
+ * waiting here, as on GitHub, so they can't accept their way back in. The grantee's home the
  * change goes to (null: none), which the route delivers to before it answers, so the home stops
  * listing the repository at once (main's hideRemoved).
  */
@@ -943,13 +951,22 @@ function removeAccess(
   const context = access.context;
   TenantAuth.requireRepoAdmin(access, repoId);
   return context.storage.transactionSync((): number | null => {
+    const now = Date.now();
+    const invite = ReachSql.removeRepoInvitationOf(
+      context.sql,
+      repoId,
+      accountId,
+    );
+    const told =
+      invite === undefined
+        ? null
+        : ViewsOps.uninvited(context, accountId, invite, now);
     if (ReachSql.removeAccess(context.sql, repoId, accountId) === undefined)
-      return null;
+      return told;
     context.entity = {
       ...context.entity,
       epoch: TenantSql.bumpEpoch(context.sql),
     };
-    const now = Date.now();
     ViewsOps.grantChanged(context, repoId, accountId, null, now);
     return ViewsOps.standingChanged(context, accountId, now);
   });
@@ -1397,9 +1414,7 @@ async function invite(
       ask,
       ask.repoId === null
         ? { refs: null, paths: null }
-        : ReachSql.limitsInForce(context.sql, ask.repoId, ask.inviteeId, {
-            now,
-          }),
+        : ReachSql.limitsInForce(context.sql, ask.repoId, ask.inviteeId, now),
     );
     const made = toInvitation(
       written(
