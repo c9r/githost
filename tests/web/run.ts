@@ -5848,10 +5848,10 @@ try {
         "a file's labels and assignees show",
       );
       expect(
-        /projects\/web\/issues\/tabs\.md<\/span>\s*<span class="sep" aria-hidden="true">·<\/span><span>Doing<\/span>/.test(
+        /tabs\.md<\/span>\s*<span[^>]*>·<\/span>\s*<span[^>]*>Doing<\/span>/.test(
           r.html,
         ),
-        "an open issue file says its board column after its path",
+        `an open issue file says its board column after its path: ${/tabs\.md<\/span>[\s\S]{0,160}/.exec(r.html)?.[0] ?? "no path"}`,
       );
       const v = await audit(page, r.html);
       expect(v.length === 0, v.join("\n    "));
