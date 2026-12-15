@@ -18,6 +18,18 @@ interface ClaimsToken {
   readonly paths: readonly string[] | null;
 }
 
+/**
+ * An agent's grant (system-design.md, claims): the ceiling its owner set, shaped like a token's
+ * limits. null on the principal means no grant. Interim until @githost/lib's lib-2 carries it.
+ */
+interface ClaimsGrant {
+  readonly scopes: Readonly<Record<string, "read" | "write">>;
+  readonly repos: readonly number[] | "all";
+  readonly refs: readonly string[] | null;
+  readonly paths: readonly string[] | null;
+  readonly expiresAt: number | null;
+}
+
 interface ClaimsPrincipal {
   readonly kind: "user" | "agent" | "connector";
   readonly id: number;
@@ -27,6 +39,9 @@ interface ClaimsPrincipal {
   /** An agent's chain of delegating agents, nearest first, at most 8. */
   readonly chain: readonly number[];
   readonly token: ClaimsToken | null;
+  readonly grant: ClaimsGrant | null;
+  /** An agent's grant version (every narrowing bumps it), grant or none; null for a person or a connector. */
+  readonly grantVersion: number | null;
   readonly siteAdmin: boolean;
 }
 
@@ -249,6 +264,7 @@ function requireService(
 export type {
   IssuerName,
   ClaimsToken,
+  ClaimsGrant,
   ClaimsPrincipal,
   ClaimsJob,
   ClaimsRunner,
