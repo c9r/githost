@@ -546,6 +546,8 @@ export const reviewRef = pulls.reviewRef;
 const PACK_GRACE_MS = 15 * 60_000;
 /** The reclaim scan runs at most this often, and only after a deletion or a forced update. */
 const RECLAIM_EVERY_MS = 24 * 3600_000;
+/** The pause before the swap's forget is tried a second time (reclaim). */
+const FORGET_RETRY_PAUSE_MS = 500;
 /** A rewrite refused because a root moved, or failed, is tried again after this. */
 const RECLAIM_RETRY_MS = 10 * 60_000;
 /**
@@ -3256,18 +3258,30 @@ export class Repo extends CountedDurableObject<Env> {
         else {
           // The engine serves every pack on its disk, and a read that raced the swap, still naming
           // the old pack, may have fetched it back from R2. Its copy goes, and the engine never
-          // fetches it again, before any request here reads the new list. blockConcurrencyWhile
-          // resets the object if its callback throws, so a failure is caught and left in
-          // reclaim_forget for the next turn.
+          // fetches it again, before any request here reads the new list. A transient failure is
+          // tried once more after FORGET_RETRY_PAUSE_MS, in the same block (≤ 2 engine calls); a
+          // second one is left in reclaim_forget for the next alarm turn, a minute on (the target
+          // closes even that window: the engine is told of pending forgets on every call,
+          // design/repo-packs.md). blockConcurrencyWhile resets the object if its callback
+          // throws, so failures are caught.
           const failed = await this.ctx.blockConcurrencyWhile(async () => {
-            try {
-              await this.forgetReplaced([pick], call);
-              return undefined;
-            } catch (e) {
-              return (e as Error).message;
+            let last: string | undefined;
+            for (let attempt = 0; attempt < 2; attempt++) {
+              if (attempt > 0)
+                await new Promise((r) => setTimeout(r, FORGET_RETRY_PAUSE_MS));
+              try {
+                await this.forgetReplaced([pick], call);
+                return undefined;
+              } catch (e) {
+                last = (e as Error).message;
+              }
             }
+            return last;
           });
-          if (failed !== undefined) console.error(`reclaim ${repo}: ${failed}`);
+          if (failed !== undefined) {
+            console.error(`reclaim ${repo}: ${failed}`);
+            await this.alarmBy(Date.now() + ALARM_RETRY_MS);
+          }
         }
         console.log(
           `reclaim ${repo}: ${pick} → ${out.objects > 0 ? key : "nothing"} (${out.bytes} bytes)${swapped ? "" : ", refused: a root moved"}`,
