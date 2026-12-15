@@ -39,12 +39,14 @@ interface ReposAnswer {
 interface ReviewsQuery {
   readonly filter: Reviews.Query["filter"];
   readonly state: Reviews.Query["state"];
+  /** Issues or pull requests only; null: both. */
+  readonly kind: Reviews.Query["kind"];
   readonly cursor: string | null;
   readonly limit: number;
 }
 
 interface ReviewsAnswer {
-  readonly reviews: readonly Reviews.Entry[];
+  readonly reviews: readonly Reviews.Listed[];
   readonly cursor: string | null;
 }
 
@@ -128,6 +130,8 @@ interface SourcesBody {
   readonly state: Reviews.Query["state"] | null;
   /** Search only (null otherwise): the words a repository's name contains. */
   readonly q: string | null;
+  /** Reviews only (null otherwise, and then both): issues or pull requests. */
+  readonly reviewKind: Reviews.Query["kind"];
   /** ≤ 16; past MAX_CHILD_SOURCES the child splits. */
   readonly sources: readonly SourceRef[];
 }

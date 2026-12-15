@@ -101,7 +101,7 @@ const REPOS: Order<Directory.RepoEntry> = {
 };
 
 /** Reviews by last update, newest first (each source's keyset: `<updatedAt>.<repoId>.<number>`). */
-const REVIEWS: Order<Reviews.Entry> = {
+const REVIEWS: Order<Reviews.Listed> = {
   desc: true,
   key: (r) => [r.updatedAt, r.repoId, r.number],
   at(cursor) {

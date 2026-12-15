@@ -59,6 +59,7 @@ async function readReviews(
         query({
           filter: q.filter,
           state: q.state,
+          kind: q.kind,
           cursor: q.cursor,
           limit: q.limit,
         }),

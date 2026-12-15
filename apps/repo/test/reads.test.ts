@@ -479,6 +479,7 @@ describe("the merged reads", () => {
       filter: null,
       state: null,
       q: null,
+      reviewKind: null,
       sources: ids.map((tenantId) => ({
         tenantId,
         sig: null,
