@@ -223,6 +223,11 @@ fn serve(st: &Arc<Mutex<State>>, repos: &Path, mut req: tiny_http::Request) {
         }
         ["api", "runner", "ci", "dispatches", _, "runs"] => {
             let mut v: Value = serde_json::from_slice(&body).unwrap();
+            // As githost's parseRegister: an optional field is absent or a value, never null.
+            if ["title", "concurrency"].iter().any(|k| v.get(*k).is_some_and(Value::is_null)) {
+                req.respond(tiny_http::Response::from_string("null field").with_status_code(400)).ok();
+                return;
+            }
             // The dispatch, not the registration, names the repository.
             v["repo"] = json!(repo);
             let mut s = st.lock().unwrap();
