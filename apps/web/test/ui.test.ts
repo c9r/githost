@@ -157,6 +157,9 @@ const PAGES: readonly (readonly [
   ["/agents/builder-1", "builder-1"],
   ["/agents/ada/builder-1/sessions/s2", "atlas#3"],
   ["/agents/ada/builder-1/sessions/s1", "Session"],
+  ["/agents/ada/builder-1/sessions/s3", "atlas#13"],
+  ["/agents/ada/builder-1/sessions/s4", "atlas#14"],
+  ["/agents/acceptance/scout/sessions/s5", "atlas#15"],
   ["/activity", "Activity"],
   ["/notifications", "Notifications"],
   ["/notifications?view=all", "Notifications"],
@@ -2200,6 +2203,15 @@ void describe("server rendering", () => {
       /Renewed as<\/dt><dd[^>]*><a href="\/agents\/ada\/builder-1\/sessions\/s2"/,
     );
     assert.equal((await get("/agents/ada/builder-1/sessions/s9")).status, 404);
+    // Waiting on someone reads as attention, never danger: asleep, unreachable, out of budget.
+    for (const [path, word] of [
+      ["/agents/ada/builder-1/sessions/s3", "Asleep"],
+      ["/agents/ada/builder-1/sessions/s4", "Unreachable"],
+      ["/agents/acceptance/scout/sessions/s5", "Waiting for budget"],
+    ] as const) {
+      const waiting = await (await get(path)).text();
+      assert.match(waiting, new RegExp(word));
+    }
     // The tail: a chunk of the transcript, and the session's state with the agent's acts.
     const chunk = (await (
       await get("/-/read/transcript?agent=ada/builder-1&session=s2&from=0")

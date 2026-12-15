@@ -219,7 +219,7 @@ export interface SessionPage {
  * (HttpError) for an agent or session the viewer can't see.
  *
  * Bounds, in subrequests: directory 1, the session 1, the two it follows 2 at most, its budget 1,
- * the transcript 1, names 1, runners 1, the agent's events 3: 11 at most.
+ * the transcript 1, names 1, runners 1, the agent's activity 4: 12 at most.
  */
 export async function sessionPage(
   s: Services,
@@ -315,7 +315,7 @@ export interface SessionTick {
 /**
  * Agent `login`'s session `id`'s state now, and the agent's latest acts (30).
  *
- * Bounds, in subrequests: directory 1, the session 1, its budget 1, the agent's events 3.
+ * Bounds, in subrequests: directory 1, the session 1, its budget 1, the agent's activity 4.
  */
 export async function sessionTick(
   s: Services,
@@ -367,14 +367,21 @@ export async function agentActivity(
   cursor: string | null,
   limit: number,
 ): Promise<AgentActivity> {
-  const answer = await s.withSeal(async (on) => {
-    s.budget.spend("tenant agent activity");
-    return Tenant.agentActivity(
-      { TenantDomain: (await s.env()).TenantDomain, token: on ?? undefined },
-      { tenantId: agent.ownerId },
-      { accountId: agent.id, cursor, limit },
-    );
-  });
+  // Its home shows it to the agent, its person and an org's owners; anyone else (404) sees none.
+  const answer = await s
+    .withSeal(async (on) => {
+      s.budget.spend("tenant agent activity");
+      return Tenant.agentActivity(
+        { TenantDomain: (await s.env()).TenantDomain, token: on ?? undefined },
+        { tenantId: agent.ownerId },
+        { accountId: agent.id, cursor, limit },
+      );
+    })
+    .catch((e: unknown): Tenant.Views.ActivityAnswer => {
+      if (e instanceof HttpError && e.status === 404)
+        return { events: [], cursor: null, retainedSince: Date.now() };
+      throw e;
+    });
   const asked: EventsAsk = { cursor, after: null, wait: 0, limit };
   const kept = shownEvents(
     { events: answer.events, cursor: answer.cursor, tail: null },

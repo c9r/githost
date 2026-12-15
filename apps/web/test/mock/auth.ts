@@ -452,14 +452,14 @@ export default {
   },
 };
 
-/** An agent's sessions, transcripts and budget: builder-1's (SESSIONS); any other agent has none. */
+/** An agent's sessions, transcripts and budget (SESSIONS, by its Account): builder-1's and scout's. */
 function sessionRoutes(
   at: AccountDomain,
   method: string,
   path: string,
 ): Response | undefined {
-  const fixture = record(JSON.parse(at.env.SESSIONS));
-  if (at.name !== fixture.account) return undefined;
+  const fixture = record(record(JSON.parse(at.env.SESSIONS))[at.name]);
+  if (Object.keys(fixture).length === 0) return undefined;
   const byId = record(fixture.byId);
   const notFound = () => refused(404, "no-session", "Not Found");
   if (method === "GET" && path.startsWith("/session/")) {
