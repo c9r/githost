@@ -577,7 +577,7 @@ function forksPort(env: Env): ForksPort.Port {
       if (!res.ok) throw await fromHttpErrorResponse(res);
       return await res.json<Forks.Lent>();
     },
-    async readers(headRepoId, readers) {
+    async readers(headRepoId, readers, branch) {
       const res = await env.RepoDomain.getByName(storageKey(headRepoId)).fetch(
         "https://repo/forks/readers",
         {
@@ -586,7 +586,7 @@ function forksPort(env: Env): ForksPort.Port {
             Authorization: "Bearer " + (await seal("fork")),
             "Content-Type": "application/json",
           },
-          body: JSON.stringify({ readers }),
+          body: JSON.stringify({ readers, branch }),
         },
       );
       if (res.status === 404) {
@@ -594,7 +594,7 @@ function forksPort(env: Env): ForksPort.Port {
         return "gone";
       }
       if (!res.ok) throw await fromHttpErrorResponse(res);
-      return (await res.json<Forks.ReadersAnswer>()).readers;
+      return await res.json<Forks.ReadersAnswer>();
     },
     async upstream(parentId, fork, networkId, branch, reader, caller) {
       const res = await env.RepoDomain.getByName(storageKey(parentId)).fetch(

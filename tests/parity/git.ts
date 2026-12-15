@@ -1350,9 +1350,9 @@ const FORKS: readonly Row[] = [
     main: "apps/gateway/src/forks/routes.ts:357",
     check: "`GET forks/network` is for site administrators only.",
     system: null,
-    status: "missing",
-    how: "[G-fork-14] Route not served (GET forks/network isn't ported); the check must come with it.",
-    owner: "plat-actors",
+    status: "declined",
+    how: "[G-fork-14] Declined (rev-git, by platform-lead's split, 2026-12-15): GET forks/network was main's own operator view (packs, garbage, ledger holders), not GitHub's API, which has no such route. Unserved, it answers 404 to everyone, stricter than main's site-admin check; operators lose that view, and the network's state stays readable to tests through the Repo and Network objects themselves.",
+    owner: "rev-git",
   },
   {
     id: "G-114",
@@ -1610,9 +1610,10 @@ const FORKS: readonly Row[] = [
     kind: "validation",
     main: "apps/gateway/src/pulls/forks.ts:131",
     check: "A sync is skipped if the fork's branch has moved again since.",
-    system: null,
-    status: "missing",
-    how: "[G-fork-35] Weaker: the follow step skips only when the head equals `after` (apps/repo/src/merge-queue/merge-queue-ops.ts), so a retried older step can move a pull back to an older head until the next push; main skipped a sync once the fork's branch had moved again. Low.",
+    system: "apps/repo/src/forks/forks-ops.ts:627",
+    anchor: "answer.tip !== m.after",
+    status: "same",
+    how: "[G-fork-35] Same since rev-git's fork-sync fix: the base's follow step asks the head's forks/readers, which answers the branch's tip in the same call, and skips when it has moved past `after`, as main's syncForkPulls did. No added subrequest.",
     owner: "plat-actors",
   },
   {
@@ -4672,9 +4673,10 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/code/files.ts:127",
     check:
       "pushCheck: contents:write on the target ref through can(), covering the token's and the agent grant's ref scopes, refs/for, lock and the PR requirement.",
-    system: null,
-    status: "missing",
-    how: "[G-rest-117] Route not served; the check must come with it: 404, fails closed.",
+    system: "apps/repo/src/commits/commits-http.ts:125",
+    anchor: 'can(access, "contents:write"',
+    status: "same",
+    how: "[G-rest-117] Same: api serves POST /files and PUT/DELETE contents/*path (apps/api/src/rest/contents-ops.ts) through the Repo's POST /commits, which asks can() for contents:write on refs/heads/<branch>: checkRef's refs/for, ref scopes (token and agent grant), lock and the pull-request requirement, as main's pushCheck did.",
     owner: "plat-actors",
   },
   {
@@ -4683,9 +4685,10 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/code/files.ts:135",
     check:
       "Path grants on the edited paths, and on the default branch `.githost/register.ts` writable only by an admin or a grant naming it.",
-    system: null,
-    status: "missing",
-    how: "[G-rest-118] Route not served; the check must come with it: 404, fails closed. The domain check matches MAIN.",
+    system: "apps/repo/src/commits/commits-ops.ts:208",
+    anchor: "answer.paths.check(",
+    status: "same",
+    how: "[G-rest-118] Same: commitFiles checks the edited paths, known whole, against the caller's path grants, and on the default branch refuses .githost/register.ts to a non-admin without a grant naming .githost/ (path-gate.ts pathGate), as main's pathsWritable did.",
     owner: "plat-actors",
   },
   {
@@ -4694,9 +4697,10 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/code/files.ts:144",
     check:
       "protectedPush on the commit: force or linear-history rule of the branch's protection.",
-    system: null,
-    status: "missing",
-    how: "[G-rest-119] Route not served; the check must come with it: 404.",
+    system: "apps/repo/src/commits/commits-ops.ts:333",
+    anchor: "forced: false,",
+    status: "same",
+    how: "[G-rest-119] Same by construction: commitFiles builds one single-parent commit on the tip it applies over (the transaction refuses a moved tip), so it is never forced and has no merges: main's protectedPush could refuse neither. Lock and the pull-request requirement are can()'s (G-392).",
     owner: "plat-actors",
   },
   {
