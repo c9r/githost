@@ -25,6 +25,15 @@ const GIT_SERVICE_ROUTES: readonly Route[] = [
     summary:
       "A fetch (framed FetchHead → NDJSON FetchLines, then the pack): the directory D1, RepoDomain /git/fetch's plan, then EngineService concat, or EngineDomain upload-pack and EngineService tmp.",
   },
+  {
+    aspect: "git",
+    method: "POST",
+    path: "/git/receive",
+    accepts: [service(["git"], "push")],
+    subrequests: 4,
+    summary:
+      "A push (framed ReceiveHead, then the pack → one ReceiveLine): the directory D1, RepoDomain /git/receive/start, EngineDomain receive-pack with the pack piped, RepoDomain /git/receive/commit. Push hooks add one when repo has a registration.",
+  },
 ];
 
 /** RepoDomain's `/git/*`: can()'s reach is the one call. */
@@ -46,6 +55,24 @@ const GIT_OBJECT_ROUTES: readonly Route[] = [
     subrequests: 1,
     summary:
       "A fetch's plan and its pack grant (FetchHead → FetchPlan): stored packs to stream, the engine's call, or a refusal. Read is required.",
+  },
+  {
+    aspect: "git",
+    method: "POST",
+    path: "/git/receive/start",
+    accepts: [service(["git"], "push")],
+    subrequests: 2,
+    summary:
+      "A push's start (ReceiveStart → ReceiveStarted): write and each ref authorized (the Tenant's role once), the bytes reserved, the receive opened with its expiry, and the push granted.",
+  },
+  {
+    aspect: "git",
+    method: "POST",
+    path: "/git/receive/commit",
+    accepts: [service(["git"], "push")],
+    subrequests: 0,
+    summary:
+      "A push's commit (ReceiveCommit → {report}): the engine's answer checked, the refs applied with their CAS, the pack recorded and the settle enqueued, in one transaction.",
   },
 ];
 

@@ -25,6 +25,8 @@ interface RefCommand {
    * fast-forward, keeps nothing.
    */
   readonly forced?: boolean | undefined;
+  /** This update's reason when it isn't the write's (a push's bypass of a pull request requirement). */
+  readonly reason?: Repo.RefReason | undefined;
 }
 
 /** A command's outcome, in git's report-status terms. */
