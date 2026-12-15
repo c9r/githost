@@ -54,14 +54,13 @@ function inboxPortsFromEnv(env: Env): Ctx.Ports {
           throw error;
         }
       },
-      async readable(repo, accountId) {
-        const ref: Tenant.Ref = { tenantId: repo.tenantId };
-        const answer = await TenantClient.role(
-          await tenantAccess(env, ref, accountId),
+      async roles(tenantId, body) {
+        const ref: Tenant.Ref = { tenantId };
+        return TenantClient.roles(
+          await tenantAccess(env, ref, null),
           ref,
-          { repoId: repo.repoId, accountId, chain: [], homeId: null },
+          body,
         );
-        return answer.role !== null;
       },
     },
   };

@@ -49,6 +49,8 @@ const REWAKE_MS = 60_000;
 const WAKE_TRIES = 6;
 /** The most authors a wake names. */
 const WAKE_AUTHORS = 100;
+/** The most writers a wake names (who's asking). */
+const WAKE_WRITERS = 20;
 /** The most waiting lines one judgment reads for their causes. */
 const CAUSE_ROWS = 200;
 /** The class a cause (settle, asleep, a listen) arms the judgment under. */
@@ -70,18 +72,26 @@ function armJudge(context: Ctx.Context, at: number): void {
 /** What waits unacked: who caused it (actors and changers, ≤ WAKE_AUTHORS) and its reasons. */
 function waiting(context: Ctx.Context): {
   readonly authors: number[];
+  readonly writers: number[];
   readonly reasons: string[];
 } {
   const rows = SlotsSql.waiting(context.sql, CAUSE_ROWS);
   const authors = new Set<number>();
+  const writers = new Set<number>();
   for (const r of rows) {
     const actor = stored(r.actor, actorOf);
     if (actor !== undefined) authors.add(actor.accountId);
+    if (
+      actor !== undefined &&
+      (r.role === "write" || r.role === "maintain" || r.role === "admin")
+    )
+      writers.add(actor.accountId);
     const by = parseText(r.by);
     if (isIdList(by)) for (const id of by) authors.add(id);
   }
   return {
     authors: [...authors].slice(0, WAKE_AUTHORS),
+    writers: [...writers].slice(0, WAKE_WRITERS),
     reasons: [...new Set(rows.map((r) => r.reason))].toSorted(),
   };
 }
@@ -148,6 +158,7 @@ function check(context: Ctx.Context, listening: boolean, at: number): Judgment {
       kind: "wake",
       agentId,
       authors: w.authors,
+      writers: w.writers,
       reasons: w.reasons,
       at,
     },

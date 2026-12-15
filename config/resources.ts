@@ -117,6 +117,11 @@ export interface CronResource {
   /** Cron syntax, in UTC (Cloudflare's cron triggers). */
   readonly schedule: string;
   readonly summary: string;
+  /**
+   * The most subrequests one run makes. A scheduled invocation counts against the same limit as a
+   * request, so check.ts holds it within the Worker's `subrequests`.
+   */
+  readonly subrequests: number;
 }
 
 export interface WorkerResources {

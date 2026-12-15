@@ -168,6 +168,19 @@ async function markInboxSubjectsRead(
   await callInbox(access, ref, "POST", "/subjects/read", body);
 }
 
+// chain
+
+/** `PUT /chain` (auth `chain`): the agent's upward chain; the chain held after (newest wins). */
+async function putInboxChain(
+  access: Inbox.DomainAccess,
+  ref: Inbox.Ref,
+  body: Inbox.Chain,
+): Promise<Inbox.Chain> {
+  return (
+    await callInbox(access, ref, "PUT", "/chain", body)
+  ).json<Inbox.Chain>();
+}
+
 // slots and wake
 
 /** `POST /deliveries/take` (the owner): what's ready now, leased; no wait. */
@@ -467,6 +480,7 @@ async function markInbox(
 
 export {
   takeInboxDeliveries as take,
+  putInboxChain as putChain,
   markInbox as mark,
   messageInbox as message,
   ackInboxDelivery as ack,

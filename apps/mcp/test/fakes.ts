@@ -5,11 +5,7 @@
 // committed test keys, so the claims mcp opens and nests are the ones production would carry.
 import { env } from "cloudflare:workers";
 import type { Verified } from "@githost/auth/credential";
-import type {
-  D1Like,
-  D1SessionLike,
-  D1StatementLike,
-} from "@githost/directory/d1";
+import type { D1Like } from "@githost/directory/read";
 import {
   getAuthClaims,
   importIssuerKeys,
@@ -286,6 +282,10 @@ async function fakeVerify(
   return { status: 200, body: verified };
 }
 
+/** The D1 session and statement shapes read.ts uses, from the one type fronts may import. */
+type D1SessionLike = ReturnType<D1Like["withSession"]>;
+type D1StatementLike = ReturnType<D1SessionLike["prepare"]>;
+
 /** The fake directory's people, owned agents and repositories. */
 const DIRECTORY = {
   accounts: [
@@ -293,7 +293,10 @@ const DIRECTORY = {
     { id: 102, login: "hubot", type: "User" },
   ],
   agents: [{ id: 2 ** 40 + 1, owner_id: 101, name: "scout" }],
-  repos: [{ id: 501, owner_id: 101, name: "kiosk" }],
+  repos: [
+    { id: 501, owner_id: 101, name: "kiosk" },
+    { id: 502, owner_id: 102, name: "kiosk" },
+  ],
 } as const;
 
 function accountRow(a: (typeof DIRECTORY.accounts)[number]) {

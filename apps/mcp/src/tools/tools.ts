@@ -8,6 +8,8 @@ import {
   ackDelivery,
   notifications,
   readNotification,
+  send,
+  takeDelivery,
   watches,
 } from "./inbox-tools.ts";
 import {
@@ -19,6 +21,12 @@ import {
   openIssue,
   updateIssue,
 } from "./issue-tools.ts";
+import {
+  openPullRequest,
+  pullRequest,
+  reviewPullRequest,
+  updatePullRequest,
+} from "./pull-tools.ts";
 import { repos } from "./repos-tool.ts";
 import type { Tool } from "./tool.ts";
 
@@ -32,10 +40,16 @@ const AGENT_TOOLS: readonly Tool[] = [
   editComment,
   deleteComment,
   repos,
+  pullRequest,
+  openPullRequest,
+  updatePullRequest,
+  reviewPullRequest,
   watches,
   notifications,
   readNotification,
+  takeDelivery,
   ackDelivery,
+  send,
 ];
 
 /** A supervisor's tools (the gateway's supervise.ts): none until auth's client for them lands. */

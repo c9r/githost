@@ -6,6 +6,7 @@ import { describe, expect, it } from "vitest";
 import { MAX_TOOL_BOUND } from "../src/routes.ts";
 import { AGENT_TOOLS, ALL_TOOLS, CONNECTOR_TOOLS } from "../src/tools/tools.ts";
 import type * as Issues from "@githost/repo/issues";
+import type * as Pulls from "@githost/repo/pulls";
 import {
   claimAt,
   DIRECTORY,
@@ -23,6 +24,8 @@ const VALID_ARGS: Readonly<Record<string, Readonly<Record<string, unknown>>>> =
     notifications: { reason: "watch", all: true },
     read_notification: { id: "7" },
     ack_delivery: { id: "d-1" },
+    take_delivery: {},
+    send: { to: ["hubot", "mona/scout"], text: "the build is green" },
     watches: {},
     issues: { repo: "mona/kiosk", assignee: "hubot", labels: ["bug"] },
     issue: { repo: "mona/kiosk", number: 7 },
@@ -31,6 +34,19 @@ const VALID_ARGS: Readonly<Record<string, Readonly<Record<string, unknown>>>> =
     comment: { repo: "mona/kiosk", number: 7, markdown: "on it" },
     edit_comment: { repo: "mona/kiosk", comment: 9, markdown: "done" },
     delete_comment: { repo: "mona/kiosk", comment: 9 },
+    pull_request: { repo: "mona/kiosk", number: 7 },
+    open_pull_request: {
+      repo: "mona/kiosk",
+      head: "hubot:fix",
+      base: "main",
+      title: "Fix",
+    },
+    update_pull_request: { repo: "mona/kiosk", number: 7, base: "next" },
+    review_pull_request: {
+      repo: "mona/kiosk",
+      number: 7,
+      event: "APPROVE",
+    },
   };
 
 const SCOUT = DIRECTORY.agents[0].id;
@@ -86,8 +102,69 @@ const COMMENT: Issues.CommentVal = {
   updatedAt: null,
 };
 
-/** The Repo's answers to the issue tools' calls. */
+const HEAD = "a".repeat(40);
+const BASE = "b".repeat(40);
+
+/** Pull request 7 of mona/kiosk: scout's branch `fix`, waiting on hubot's review. */
+const PULL: Pulls.Stored = {
+  repoId: 501,
+  number: 7,
+  head: { ref: "fix", oid: HEAD, repoId: 501, goneAt: null },
+  base: { ref: "main", oid: BASE, repoId: 501 },
+  draft: false,
+  version: "v1",
+  issue: { ...ISSUE, isPull: true, author: { accountId: SCOUT, ownerId: 101 } },
+  maintainerCanModify: true,
+  merged: null,
+  mergeable: "clean",
+  rebaseable: true,
+  reviewState: "none",
+  waitingOn: { kind: "reviewers", accounts: [102] },
+  requestedReviewers: [102],
+  requestedTeams: [],
+  authorRelation: "owner",
+  commits: 1,
+  additions: 3,
+  deletions: 1,
+  changedFiles: 1,
+  reviewComments: 0,
+  sessions: null,
+};
+
+/** The Repo's answers to the issue and pull tools' calls. */
 function repoAnswer(s: Sent): Answer {
+  if (s.path.startsWith("/refs?")) {
+    const prefix = new URLSearchParams(s.path.slice(6)).get("prefix") ?? "";
+    const known = ["refs/heads/fix", "refs/heads/main", "refs/heads/next"];
+    return {
+      status: 200,
+      body: {
+        items: known
+          .filter((n) => n.startsWith(prefix))
+          .slice(0, 1)
+          .map((name) => ({ name, oid: HEAD, peeled: null })),
+        next: null,
+      },
+    };
+  }
+  if (s.path === "/pulls" || s.path === "/pulls/7")
+    return { status: s.method === "POST" ? 201 : 200, body: PULL };
+  if (s.path === "/pulls/7/reviews")
+    return {
+      status: 200,
+      body: {
+        repoId: 501,
+        reviewId: 3,
+        pull: 7,
+        author: { accountId: 101, ownerId: null },
+        authorRelation: "owner",
+        state: "APPROVED",
+        body: "",
+        commitOid: HEAD,
+        submittedAt: Date.UTC(2026, 11, 3),
+        version: "v1",
+      },
+    };
   if (s.path.startsWith("/issues?"))
     return {
       status: 200,
@@ -152,6 +229,10 @@ function answerFor(s: Sent): Answer {
     };
   if (s.path.startsWith("/watches"))
     return { status: 200, body: { watches: [], next: null } };
+  if (s.path === "/deliveries/take")
+    return { status: 200, body: { deliveries: [] } };
+  if (s.path === "/messages")
+    return { status: 200, body: { messageId: "m-" + s.name } };
   return { status: 204, body: null };
 }
 
@@ -407,5 +488,147 @@ describe("the issue tools", () => {
     });
     expect(at(bad.body, "result", "isError")).toBe(true);
     expect(w.repoCalls().filter((s) => s.to === "repo")).toEqual([]);
+  });
+});
+
+describe("the pull request tools", () => {
+  it("pull_request reads the pull, names its people and marks its notification read", async () => {
+    const w = fakeWorld({ repo: repoAnswer });
+    const r = await callTool(w, w.accounts.person.token, "pull_request", {
+      repo: "mona/kiosk",
+      number: 7,
+    });
+    expect(w.repoCalls().map((s) => [s.to, s.method, s.path])).toEqual([
+      ["directory", "BATCH", "3"],
+      ["repo", "GET", "/pulls/7"],
+      ["directory", "BATCH", "2"],
+      ["inbox", "POST", "/subjects/read"],
+    ]);
+    const out = at(r.body, "result", "structuredContent");
+    expect(at(out, "author")).toBe("mona/scout");
+    expect(at(out, "waiting_on")).toEqual({
+      kind: "reviewers",
+      who: ["hubot"],
+    });
+    expect(at(out, "head")).toEqual({ ref: "fix", sha: HEAD, repo_id: 501 });
+    expect(at(out, "url")).toMatch(/\/mona\/kiosk\/pull\/7$/);
+  });
+
+  it("open_pull_request names this repository's branches, and reads a fork's head from the fork", async () => {
+    const here = fakeWorld({ repo: repoAnswer });
+    await callTool(here, here.accounts.agent.token, "open_pull_request", {
+      repo: "mona/kiosk",
+      head: "fix",
+      base: "main",
+      title: "Fix",
+    });
+    const sent = here.repoCalls().filter((s) => s.to === "repo");
+    expect(sent.map((s) => [s.name, s.method, s.path])).toEqual([
+      ["r501", "POST", "/pulls"],
+    ]);
+    expect(at(sent[0]?.body, "head")).toEqual({ ref: "fix", repoId: 501 });
+    expect(at(sent[0]?.body, "base")).toEqual({ ref: "main", repoId: 501 });
+
+    const fork = fakeWorld({ repo: repoAnswer });
+    await callTool(fork, fork.accounts.agent.token, "open_pull_request", {
+      repo: "mona/kiosk",
+      head: "hubot:fix",
+      base: "main",
+      title: "Fix",
+    });
+    const forkSent = fork.repoCalls().filter((s) => s.to === "repo");
+    expect(forkSent.map((s) => [s.name, s.path])).toEqual([
+      ["r502", "/refs?prefix=refs%2Fheads%2Ffix&limit=1"],
+      ["r501", "/pulls"],
+    ]);
+    expect(at(forkSent[1]?.body, "head")).toEqual({
+      ref: "fix",
+      oid: HEAD,
+      repoId: 502,
+    });
+
+    const none = fakeWorld({ repo: repoAnswer });
+    const r = await callTool(
+      none,
+      none.accounts.agent.token,
+      "open_pull_request",
+      {
+        repo: "mona/kiosk",
+        head: "hubot:gone",
+        base: "main",
+        title: "Fix",
+      },
+    );
+    expect(at(r.body, "result", "isError")).toBe(true);
+    expect(none.repoCalls().filter((s) => s.path === "/pulls")).toEqual([]);
+  });
+
+  it("update_pull_request sends a new base with its tip; review_pull_request needs a body to ask for changes", async () => {
+    const w = fakeWorld({ repo: repoAnswer });
+    await callTool(w, w.accounts.person.token, "update_pull_request", {
+      repo: "mona/kiosk",
+      number: 7,
+      base: "next",
+    });
+    const patch = w.repoCalls().find((s) => s.method === "PATCH");
+    expect(at(patch?.body, "base")).toEqual({
+      ref: "next",
+      oid: HEAD,
+      repoId: 501,
+    });
+    const r = await callTool(
+      w,
+      w.accounts.person.token,
+      "review_pull_request",
+      {
+        repo: "mona/kiosk",
+        number: 7,
+        event: "REQUEST_CHANGES",
+      },
+    );
+    expect(at(r.body, "result", "isError")).toBe(true);
+    expect(w.repoCalls().filter((s) => s.path === "/pulls/7/reviews")).toEqual(
+      [],
+    );
+  });
+});
+
+describe("send", () => {
+  it("resolves people and owned agents in one batch, messages each Inbox, and names who refused", async () => {
+    const w = fakeWorld({
+      inbox: (s) =>
+        s.name === "i102"
+          ? {
+              status: 403,
+              body: { type: "forbidden", message: "not under your root" },
+            }
+          : answerFor(s),
+    });
+    const r = await callTool(w, w.accounts.agent.token, "send", {
+      to: ["HUBOT", "mona/scout", "nobody"],
+      text: "the build is green",
+    });
+    expect(w.repoCalls().map((s) => [s.to, s.name, s.path])).toEqual([
+      ["directory", "", "2"],
+      ["inbox", "i102", "/messages"],
+      ["inbox", "i" + String(SCOUT), "/messages"],
+    ]);
+    expect(w.repoCalls()[2]?.body).toEqual({
+      text: "the build is green",
+      repoId: null,
+    });
+    expect(at(r.body, "result", "isError")).toBeUndefined();
+    expect(at(r.body, "result", "structuredContent")).toEqual({
+      sent: [{ to: "mona/scout", id: "m-i" + String(SCOUT) }],
+      refused: [
+        { to: "HUBOT", status: 403, error: "not under your root" },
+        { to: "nobody", status: 404, error: "no such account" },
+      ],
+    });
+    const many = await callTool(w, w.accounts.agent.token, "send", {
+      to: ["a", "b", "c", "d"],
+      text: "hi",
+    });
+    expect(at(many.body, "result", "isError")).toBe(true);
   });
 });
