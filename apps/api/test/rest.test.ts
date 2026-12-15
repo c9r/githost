@@ -619,6 +619,64 @@ describe("a repository's teams", () => {
   });
 });
 
+describe("a team's grant on an org repository", () => {
+  const AT = "/api/v3/orgs/acceptance/teams/";
+  it("checks, grants and withdraws it by slug through the org's Tenant", async () => {
+    const w = fakeWorld();
+    const auth = "Bearer " + w.accounts.person.token;
+    const has = await call(w, "GET", AT + "core/repos/acceptance/pin", {
+      auth,
+    });
+    expect(has.status).toBe(204);
+    const none = await call(w, "GET", AT + "docs/repos/acceptance/pin", {
+      auth,
+    });
+    expect(none.status).toBe(404);
+    const put = await call(w, "PUT", AT + "core/repos/acceptance/pin", {
+      auth,
+      body: { permission: "maintain" },
+    });
+    expect(put.status).toBe(204);
+    const sent = w.sent.find(
+      (s) => s.method === "PUT" && s.path.startsWith("/reach/team-slugs/"),
+    );
+    expect(sent?.path).toBe("/reach/team-slugs/core/grants/501");
+    expect(sent?.body).toEqual({ role: "maintain" });
+    // No permission: GitHub's push.
+    await call(w, "PUT", AT + "core/repos/acceptance/pin", { auth });
+    expect(w.sent.filter((s) => s.method === "PUT").at(-1)?.body).toEqual({
+      role: "write",
+    });
+    const custom = await call(w, "PUT", AT + "core/repos/acceptance/pin", {
+      auth,
+      body: { permission: "reviewer" },
+    });
+    expect(custom.status).toBe(422);
+    // Another org's path for this repository: not this org's.
+    const elsewhere = await call(
+      w,
+      "PUT",
+      "/api/v3/orgs/other/teams/core/repos/acceptance/pin",
+      {
+        auth,
+        body: {},
+      },
+    );
+    expect(elsewhere.status).toBe(422);
+    const gone = await call(w, "DELETE", AT + "core/repos/acceptance/pin", {
+      auth,
+    });
+    expect(gone.status).toBe(204);
+    expect(
+      (await call(w, "GET", AT + "core/repos/acceptance/pin")).status,
+    ).toBe(401);
+    expect(
+      (await call(w, "POST", AT + "core/repos/acceptance/pin", { auth }))
+        .status,
+    ).toBe(405);
+  });
+});
+
 describe("a repository's events", () => {
   it("answers the feed as GitHub's events, newest first, ending at 90 days", async () => {
     const w = fakeWorld();

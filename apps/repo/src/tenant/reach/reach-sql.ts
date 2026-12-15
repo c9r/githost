@@ -637,6 +637,21 @@ function putTeamGrant(
     .one();
 }
 
+/** A team's role on a repository; undefined when it has no grant there. */
+function selectTeamGrant(
+  sql: SqlStorage,
+  repoId: number,
+  teamId: number,
+): Reach.Role | undefined {
+  return sql
+    .exec<{ role: Reach.Role }>(
+      "SELECT role FROM team_grants WHERE repo_id = ? AND team_id = ?",
+      repoId,
+      teamId,
+    )
+    .toArray()[0]?.role;
+}
+
 function removeTeamGrant(
   sql: SqlStorage,
   repoId: number,
@@ -1465,6 +1480,7 @@ export {
   ownsHere,
   hasAccess,
   putTeamGrant,
+  selectTeamGrant,
   removeTeamGrant,
   repoTeams,
   putAccess,
