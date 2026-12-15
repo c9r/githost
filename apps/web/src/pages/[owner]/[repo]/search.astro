@@ -1,9 +1,10 @@
 ---
-// A repository's search: its code, commits, issues and pull requests. None is served on the target
-// clients yet (code and commits: the code-search gap, plat-pack's; issues and pull requests: the
-// issue-search gap, notify-lead's), so a query shows the empty sheet and says why. Inside the
-// repository's shell, under none of its tabs, as on GitHub. The header's field lands here when its
-// scope chip is on. Calls: the repository's (2).
+// A repository's search: its code, commits, issues and pull requests. Issues and pull requests are
+// repo's merged reviews of this repository (words in titles; the issue-search-body gap); code and
+// commits aren't served on the target clients yet (the code-search gap, plat-pack's), so a query
+// there shows the empty sheet and says why. Inside the repository's shell, under none of its tabs,
+// as on GitHub. The header's field lands here when its scope chip is on. Calls: the repository's
+// (2), and an issue search's (3: lib/search/read.ts searchIssues).
 import PageHeader from "../../../components/PageHeader.astro";
 import SearchView, { type SearchKind } from "../../../components/SearchView.astro";
 import Layout from "../../../layouts/Layout.astro";
@@ -11,8 +12,11 @@ import type { CodeSearch, SearchCommit, SearchIssue, SearchPage } from "../../..
 import { commitsPath, repoIssuesPath, repoParam, repoPath, repoPullsPath, repoSearchPath, searchPath } from "../../../lib/format";
 import { gap } from "../../../lib/gaps";
 import { repoPage } from "../../../lib/repo/page";
+import { issueQuery, searchIssues } from "../../../lib/search/read";
+import { load } from "../../../lib/page";
 
 const name = repoParam(Astro.params);
+const s = Astro.locals.services;
 const found = await repoPage(Astro, name);
 if (found instanceof Response) return found;
 const repo = found.detail;
@@ -22,8 +26,8 @@ const short = full.split("/").at(-1) ?? full;
 const KINDS: SearchKind[] = [
   { key: "code", label: "Code", icon: "code", noun: ["file", "files"], hint: 'Words match anywhere in a file on the default branch. Narrow with path:src/, language:rust, extension:ts, "an exact phrase", /a regex/, NOT and OR.', placeholder: "parseCsv path:src/" },
   { key: "commits", label: "Commits", icon: "git-commit", noun: ["commit", "commits"], hint: "Words match commit messages on the default branch. Narrow with author-email:a@b, author-date:>2026-01-01, merge:false, hash:1a2b3c.", placeholder: "fix author-date:>2026-01-01" },
-  { key: "issues", label: "Issues", icon: "issue-opened", noun: ["issue", "issues"], hint: "Words match titles, bodies and comments. Narrow with is:open, label:bug, author:builder-7, assignee:@me, mentions:rhea.", placeholder: "is:open label:bug" },
-  { key: "pulls", label: "Pull requests", icon: "git-pull-request", noun: ["pull request", "pull requests"], hint: "Words match titles, bodies and comments. Narrow with is:open, is:merged, draft:true, author:builder-7, review-requested:@me.", placeholder: "is:open review-requested:@me" },
+  { key: "issues", label: "Issues", icon: "issue-opened", noun: ["issue", "issues"], hint: gap("issue-search-body", "Words match titles. Narrow with is:open, is:closed, author:@me."), placeholder: gap("issue-search-body", "is:open author:@me") },
+  { key: "pulls", label: "Pull requests", icon: "git-pull-request", noun: ["pull request", "pull requests"], hint: gap("issue-search-body", "Words match titles. Narrow with is:open, is:merged, author:@me."), placeholder: gap("issue-search-body", "is:open author:@me") },
 ];
 const PER_PAGE = 20;
 const sp = Astro.url.searchParams;
@@ -36,10 +40,39 @@ const isCode = type === "code" || type === "commits";
 // No search is served here yet: no result sheet, and the page says why.
 const code: CodeSearch | null = gap("code-search", null);
 const commits: SearchPage<SearchCommit> | null = gap("code-search", null);
-const issues: SearchPage<SearchIssue> | null = gap("issue-search", null);
-const notYet = isCode
+// A cursor is one the merged reads gave (`c1.` and base64url); anything else reads as the first page.
+const asCursor = sp.get("cursor");
+const cursor = asCursor !== null && /^c1\.[A-Za-z0-9_-]+$/.test(asCursor) ? asCursor : null;
+/** The longest query repo searches. */
+const MAX_QUERY = 256;
+// The tab decides issues or pull requests, whatever the query's is:.
+const tabKind: "issue" | "pull" = type === "pulls" ? "pull" : "issue";
+const asIssues = { ...issueQuery(q, { filter: "all", kind: null, state: "all" }), kind: tabKind };
+let issues: SearchPage<SearchIssue> | null = null;
+let next: string | null = null;
+let error: string | null = null;
+// The merged reviews read the viewer's own sources, with a seal: a stranger, and a reader who
+// reaches this repository only because it's public (or as a read-only reader of a public one: the
+// repo-inside gap can't tell them apart), would get a false empty.
+const p = found.view.permission;
+const reached = gap("issue-search-reach", Astro.locals.me !== null && p !== null && !(found.view.repo.visibility === "public" && p === "read"));
+const issuesOut = !isCode && !reached;
+if (!isCode && reached && q !== "") {
+  if (q.length > MAX_QUERY) error = `A search can be at most ${MAX_QUERY} characters.`;
+  else {
+    const r = await load(Astro, () => searchIssues(s, asIssues, found.repoId, cursor));
+    if (r instanceof Response) return r;
+    issues = r.page;
+    next = r.next;
+  }
+}
+const ignored = isCode ? [] : gap("issue-search-body", asIssues.ignored);
+const pageAt = (c: string | null) => (c === null ? here() : `${here()}&${new URLSearchParams({ cursor: c })}`);
+const start = isCode
   ? gap("code-search", { title: "Searching code and commits isn't available yet", text: "Browse them meanwhile." })
-  : gap("issue-search", { title: `Searching ${type === "pulls" ? "pull requests" : "issues"} isn't available yet`, text: "Filter the list meanwhile." });
+  : issuesOut
+  ? gap("issue-search-reach", { title: `Searching ${type === "pulls" ? "pull requests" : "issues"} here isn't available yet`, text: "Filter the list meanwhile." })
+  : { title: `Search ${short}'s ${type === "pulls" ? "pull requests" : "issues"}`, text: "Type words above, or a qualifier alone." };
 const K = KINDS.find((k) => k.key === type) ?? KINDS[0]!;
 ---
 <Layout title={q ? `${q} · Search · ${name}` : `Search · ${name}`} repo={{ name, tab: null, detail: repo, openPulls: found.openPulls }}>
@@ -51,19 +84,25 @@ const K = KINDS.find((k) => k.key === type) ?? KINDS[0]!;
     action={repoSearchPath(name)}
     tabHref={(k) => here(k)}
     pageHref={() => here()}
+    cursor={{ newest: cursor !== null ? pageAt(null) : undefined, older: next !== null ? pageAt(next) : undefined }}
     pageNo={1}
     perPage={PER_PAGE}
     code={code}
     commits={commits}
     issues={issues}
+    error={error}
     within={name}
-    unavailable
+    unavailable={isCode || issuesOut}
     label={`Search ${K.label.toLowerCase()} in ${full}`}
-    start={notYet}
+    start={start}
   >
-    <p slot="start" class="sr-start-links">{isCode
-      ? <><a href={repoPath(name)}>Browse the code</a> · <a href={commitsPath(name)}>Commit history</a></>
-      : type === "pulls" ? <a href={repoPullsPath(name)}>Pull requests</a> : <a href={repoIssuesPath(name)}>Issues</a>}</p>
+    {isCode && <p slot="start" class="sr-start-links"><a href={repoPath(name)}>Browse the code</a> · <a href={commitsPath(name)}>Commit history</a></p>}
+    {issuesOut && <p slot="start" class="sr-start-links">{type === "pulls" ? <a href={repoPullsPath(name)}>Pull requests</a> : <a href={repoIssuesPath(name)}>Issues</a>}</p>}
+    {ignored.length > 0 && (
+      <p slot="lines" class="sr-line" role="status">
+        Searched without {ignored.map((t, i) => <>{i > 0 && ", "}<span class="mono">{t}</span></>)}: {ignored.length === 1 ? "that qualifier isn't" : "those qualifiers aren't"} searched yet.
+      </p>
+    )}
     <p slot="scope" class="sr-scope">In <strong>{full}</strong>. <a href={searchPath(q, "repositories")}>Search all of githost</a></p>
   </SearchView>
 </Layout>

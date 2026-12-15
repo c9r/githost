@@ -6,7 +6,8 @@
 // Bounds, in subrequests: readOrg 3 (the directory's login lookup, then the Account's profile
 // and the Tenant's members/which, together), 4 with the base role (the Tenant's GET /, for a
 // member); orgMembers 2 (the Tenant's members, the directory's names); orgTeams 1 (the Tenant's
-// teams); myOrgs 2 (the viewer's home Tenant's sources, the directory's names).
+// teams); myOrgs 2 (the viewer's home Tenant's sources, the directory's names); orgRepos 1 (the
+// Tenant's directory); readLogin as readOrg, the login's own lookup included.
 
 import * as AccountClient from "@githost/auth/account-client";
 import {
@@ -15,6 +16,7 @@ import {
   isAgentId,
   MAX_LOOKUP,
   namedByIds,
+  type AccountType,
 } from "@githost/directory/read";
 import * as Tenant from "@githost/repo/tenant";
 import type { Org, OrgMember, OrgTeam } from "../orgs";
@@ -81,6 +83,38 @@ export async function readOrg(
 ): Promise<OrgRead | null> {
   const org = await orgNamed(s, login);
   if (org === undefined) return null;
+  return readOrgOf(s, org, opts);
+}
+
+/**
+ * What `login` names, in one directory lookup: an org read as readOrg reads it, another account by
+ * its type, or nothing (undefined).
+ */
+export async function readLogin(
+  s: Services,
+  login: string,
+  opts: { readonly base: boolean },
+): Promise<
+  | { readonly org: OrgRead }
+  | {
+      readonly org: null;
+      readonly account: { login: string; type: AccountType };
+    }
+  | undefined
+> {
+  s.budget.spend("directory account by login");
+  const a = await accountByLogin(await s.directory(), login);
+  if (a === undefined) return undefined;
+  if (a.type !== "Organization")
+    return { org: null, account: { login: a.login, type: a.type } };
+  return { org: await readOrgOf(s, { id: a.id, login: a.login }, opts) };
+}
+
+async function readOrgOf(
+  s: Services,
+  org: OrgRef,
+  opts: { readonly base: boolean },
+): Promise<OrgRead> {
   const e = await s.env();
   const viewer = s.viewerId;
   const [profile, which] = await s.withSeal(async (on) => {
@@ -118,7 +152,8 @@ export async function readOrg(
     id: org.id,
     login: org.login,
     name: profile.name !== "" ? profile.name : null,
-    description: null,
+    // auth's Account has no description yet.
+    description: gap("org-description", null),
     createdAt: profile.createdAt,
     publicRepos: null,
     viewerRole,
@@ -231,4 +266,44 @@ export async function myOrgs(
       out.push({ org: a.login, role: x.role === "owner" ? "owner" : "member" });
   }
   return out.sort((a, b) => (a.org < b.org ? -1 : a.org > b.org ? 1 : 0));
+}
+
+/** How many repositories an org page lists. */
+export const ORG_REPOS_PAGE = 30;
+
+/** A page of repositories read by cursor: its items and the next page's cursor (null on the last). */
+export interface CursorPage<T> {
+  readonly items: readonly T[];
+  readonly next: string | null;
+}
+
+/**
+ * A page of the org's repositories the viewer reaches (its Tenant ranks them: members, the base
+ * role and outside grants all count), most recently pushed first.
+ */
+export async function orgRepos(
+  s: Services,
+  org: OrgRef,
+  cursor: string | null,
+): Promise<
+  CursorPage<Tenant.Directory.RepoEntry> & {
+    readonly count: Tenant.Directory.RepoCount | null;
+  }
+> {
+  const answer = await s.withSeal(async (on) => {
+    s.budget.spend("tenant directory repos");
+    return Tenant.listRepos(
+      await tenantAccess(s, on),
+      { tenantId: org.id },
+      {
+        // The org's own repositories only: its Tenant also holds its agents'.
+        ownerId: org.id,
+        sort: "pushed",
+        direction: "desc",
+        cursor,
+        limit: ORG_REPOS_PAGE,
+      },
+    );
+  });
+  return { items: answer.repos, next: answer.next, count: answer.count };
 }
