@@ -160,13 +160,14 @@ function progressAsOf(p: Payload): {
     : {};
 }
 
-/** A job or check as its event had it: one not finished then hasn't ended. */
+/** A job or check as its event had it: one not finished then hasn't ended, one queued hasn't started. */
 function checkAsOf(c: Ci.CheckVal, p: Payload): Ci.CheckVal {
   const was = progressAsOf(p);
   return {
     ...c,
     ...was,
     ...(was.conclusion === null ? { completedAt: null } : {}),
+    ...(was.status === "queued" ? { startedAt: null, steps: [] } : {}),
   };
 }
 

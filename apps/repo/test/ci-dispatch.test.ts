@@ -965,7 +965,7 @@ const eventTypes = (w: World) =>
   runInDurableObject(w.stub, (_i: RepoDomain, state: DurableObjectState) =>
     state.storage.sql
       .exec<{ type: string }>(
-        "SELECT type FROM repo_events WHERE type LIKE 'runs.%' OR type LIKE 'jobs.%' OR type LIKE 'suites.%' OR type = 'checks.completed' ORDER BY seq",
+        "SELECT type FROM repo_events WHERE type LIKE 'runs.%' OR type LIKE 'jobs.%' OR type LIKE 'suites.%' OR type LIKE 'checks.%' ORDER BY seq",
       )
       .toArray()
       .map((r) => r.type),
@@ -1148,6 +1148,11 @@ describe("a job's reports", () => {
       conclusion: "failure",
     });
     expect(await eventTypes(w)).toEqual([
+      "runs.requested",
+      "jobs.queued",
+      "checks.created",
+      "jobs.queued",
+      "checks.created",
       "jobs.in_progress",
       "runs.in_progress",
       "jobs.in_progress",
@@ -1861,8 +1866,17 @@ describe("run control", () => {
     expect(sent?.workflow).toBe(".github/workflows/ci.yml");
     expect(sent?.sha).toBe(A);
     expect(sent?.actor).toBe("acme");
+    const before = (await eventTypes(w)).length;
     const reg2 = await registerAs(w, asked.dispatchId, JOBS);
     expect(reg2).toMatchObject({ runId: reg.runId, attempt: 2 });
+    // The attempt is asked for, and its two jobs queued: lint, carried over, isn't.
+    expect((await eventTypes(w)).slice(before)).toEqual([
+      "runs.requested",
+      "jobs.queued",
+      "checks.created",
+      "jobs.queued",
+      "checks.created",
+    ]);
     const run2 = await runState(w, reg.runId);
     expect(run2).toMatchObject({
       attempt: 2,
@@ -2711,6 +2725,7 @@ describe("a fork's runs", () => {
       CiControlOps.approve(a, acting(person), reg.runId, Date.now()),
     );
     expect(approved).toMatchObject({ runId: reg.runId, attempt: 2 });
+    expect(await eventTypes(w)).toEqual(["runs.requested", "runs.approved"]);
     expect(await runState(w, reg.runId)).toMatchObject({
       approved: { by: person },
     });
@@ -3429,6 +3444,8 @@ describe("a dispatch's runs, queued before any runner takes it", () => {
       ".github/workflows/docs.yml",
       ".github/workflows/lint.yml",
     ]);
+    // Not announced yet: the runner may not start one of them (docs), which then goes unseen.
+    expect(await eventTypes(w)).toEqual([]);
     const runs = await allRuns(w);
     expect(runs).toHaveLength(3);
     for (const r of runs)
@@ -3549,6 +3566,16 @@ describe("a dispatch's runs, queued before any runner takes it", () => {
       expect(await placeholders(w)).toEqual([]);
       expect(await allRuns(w), how).toMatchObject([
         { status: "completed", conclusion: "failure" },
+      ]);
+      // No runner registered it, yet its webhooks tell the whole story.
+      expect(await eventTypes(w), how).toEqual([
+        "runs.requested",
+        "jobs.queued",
+        "checks.created",
+        "jobs.completed",
+        "checks.completed",
+        "runs.completed",
+        "suites.completed",
       ]);
     }
   });

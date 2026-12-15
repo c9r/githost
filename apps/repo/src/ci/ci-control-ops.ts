@@ -24,6 +24,7 @@ import type * as Ci from "./ci.ts";
 import * as CiDispatchOps from "./ci-dispatch-ops.ts";
 import type * as Dispatch from "./ci-dispatch.ts";
 import * as CiDispatchSql from "./ci-dispatch-sql.ts";
+import * as CiJobsOps from "./ci-jobs-ops.ts";
 import * as CiRunsSql from "./ci-runs-sql.ts";
 
 /** The conclusions a "re-run failed jobs" runs again, as GitHub's. */
@@ -304,6 +305,7 @@ function approve(
     );
     if (refused !== null) fail(403, "forbidden", refused);
     CiRunsSql.setApproved(sql, runId, acting.actor, now);
+    CiJobsOps.recordRun(context, "runs.approved", run, acting.actor, now);
     const dispatchId = queueRerun(
       sql,
       run,

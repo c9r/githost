@@ -623,8 +623,9 @@ starts and no secrets or token go out.
   more often than needed.
 - **Approving** takes write access (`actions:write`): **Approve and run** on the run's page or next
   to the check on the pull request, or `POST /repos/{owner}/{repo}/actions/runs/{run_id}/approve`. The
-  run then goes to the runner and runs in the same attempt, still as a fork's run: no secrets, a
-  read-only `GITHUB_TOKEN`. Readers get 403 and outsiders 404; approving twice gets 403.
+  run then goes to the runner and runs as its next attempt, still as a fork's run: no secrets, a
+  read-only `GITHUB_TOKEN`. Readers get 403 and outsiders 404; approving it again gets 409 while it
+  waits to start, and 403 after.
 - **What counts as a fork**: a pull request whose head is in another repository, as collab's
   `pull_request` events say (`pull_request.head.repo` with `fork: true`, or another `full_name`).
   `head.repo: null` (the fork has since been deleted) still counts as a fork. An event without
