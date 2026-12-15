@@ -8,6 +8,13 @@ import type * as Service from "@githost/auth/service";
 import type { Env } from "../../cloudflare";
 import type { Budget } from "../budget";
 import { serviceClaim } from "./claims";
+import { chargeAddress } from "./identity";
+
+/** The caller's address as the anonymous limit counts it, and this isolate's memory of those over. */
+export interface Address {
+  readonly key: string;
+  readonly over: Map<string, number>;
+}
 
 export interface Services {
   /** The Worker's bindings, loaded on first use: prerendering in Node (/docs) has none. */
@@ -21,6 +28,8 @@ export interface Services {
   claim(aud: "repo" | "auth", purpose: string): Promise<string>;
   /** What the sign-in pages and the header show: one call a request, shared. */
   signInInfo(): Promise<Service.SignInInfo>;
+  /** Charge the caller's address one refusal on the AnonLimiter: whether it's still under. */
+  chargeAddress(): Promise<boolean>;
 }
 
 export function services(
@@ -28,6 +37,7 @@ export function services(
   seal: string | null,
   rid: string,
   budget: Budget,
+  address: Address,
 ): Services {
   let info: Promise<Service.SignInInfo> | undefined;
   const claim = async (
@@ -58,6 +68,15 @@ export function services(
         });
       })();
       return info;
+    },
+    async chargeAddress() {
+      const e = await env();
+      return chargeAddress(address.key, {
+        AnonLimiter: e.AnonLimiter,
+        spend: (what) => budget.spend(what),
+        now: Date.now(),
+        over: address.over,
+      });
     },
   };
 }

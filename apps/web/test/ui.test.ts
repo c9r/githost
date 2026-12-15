@@ -94,7 +94,11 @@ function findChrome() {
 }
 
 const PAGES: readonly (readonly [path: string, heading: string])[] = [
-  ["/signin", "Sign in"],
+  // Signed in, as every page here is visited: the sign-in page says so instead.
+  ["/signin", "already signed in"],
+  ["/join?provider=github&login=grace&as=grace%40example.com", "Welcome to"],
+  ["/join/claim?code=not-the-code", "Claim this instance"],
+  ["/join/link?for=grace", "Sign in as grace"],
   ["/", "Home"],
   ["/repos", "Repositories"],
   ["/pulls", "Pull requests"],
@@ -171,6 +175,8 @@ function verified(): Credential.Verified {
 
 /** The test's session cookie: a session token for the fixture's account, which mock/auth.ts verifies. */
 const SESSION = mint("s", 101);
+/** ada's personal token: mock/auth.ts opens SESSION for it at POST /sessions. */
+const TOKEN = mint("p", 101);
 
 /** sign-in info with joining closed: no provider. */
 const SIGN_IN: Service.SignInInfo = {
@@ -194,6 +200,15 @@ function mockAuth(): WorkerOptions {
       env: {
         VERIFIED: { type: "text", value: JSON.stringify(verified()) },
         SIGN_IN: { type: "text", value: JSON.stringify(SIGN_IN) },
+        TOKEN: { type: "text", value: TOKEN },
+        OPENED: {
+          type: "text",
+          value: JSON.stringify({
+            session: SESSION,
+            expiresAt: Date.UTC(2030, 0, 1),
+            account: { id: 101, login: "ada", type: "User" },
+          }),
+        },
       },
       exports: { AccountDomain: { type: "durable-object", storage: "sqlite" } },
       manifest: {
@@ -401,8 +416,7 @@ void describe("server rendering", () => {
     }
   });
 
-  void test("a bad token is refused, a good one sets an HttpOnly session cookie", async (t) => {
-    if (await skipPending(t, "/signin")) return;
+  void test("a bad token is refused, a good one sets an HttpOnly session cookie", async () => {
     const form = (token: string) => new URLSearchParams({ name: "ada", token });
     const headers = {
       origin: base,
@@ -418,27 +432,25 @@ void describe("server rendering", () => {
     assert.match(await bad.text(), /don&#39;t match|don't match/);
     const ok = await fetch(`${base}/signin?next=/reviews`, {
       method: "POST",
-      body: form("secret"),
+      body: form(TOKEN),
       headers,
       redirect: "manual",
     });
     assert.equal(ok.status, 303);
     assert.equal(ok.headers.get("location"), "/reviews");
-    assert.match(
-      ok.headers.get("set-cookie") ?? "",
-      /githost_session=s-ada;.*HttpOnly/i,
-    );
+    const cookie = ok.headers.get("set-cookie") ?? "";
+    assert.ok(cookie.startsWith(`githost_session=${SESSION};`), cookie);
+    assert.match(cookie, /HttpOnly/i);
   });
 
-  void test("sign-in never redirects off-site", async (t) => {
-    if (await skipPending(t, "/signin")) return;
+  void test("sign-in never redirects off-site", async () => {
     const headers = {
       origin: base,
       "content-type": "application/x-www-form-urlencoded",
     };
     const res = await fetch(`${base}/signin?next=//evil.example/`, {
       method: "POST",
-      body: new URLSearchParams({ name: "ada", token: "secret" }),
+      body: new URLSearchParams({ name: "ada", token: TOKEN }),
       headers,
       redirect: "manual",
     });

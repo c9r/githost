@@ -319,6 +319,7 @@ export const TOP_LEVEL = [
   "agents",
   "changelog",
   "docs",
+  "join",
   "manifest.webmanifest",
   "notifications",
   "oauth",
@@ -332,7 +333,6 @@ export const TOP_LEVEL = [
   "seen",
   "settings",
   "signin",
-  "signout",
 ] as const;
 
 /** A profile's tabs (people and agents): Overview, Repositories, Activity. */

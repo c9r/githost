@@ -1,0 +1,78 @@
+// The api Worker's environment, named so it can't collide with another Worker's (backend-domain,
+// "Worker entrypoint files"). Its bindings are config/workers.ts's edges for api (auth with
+// AccountDomain, repo with its four Domains, web) and apps/api/resources.ts: the directory and facts
+// D1 read bindings, the two limiters, its secrets and vars. The binding check builds the config from
+// the same two sources.
+import type {
+  D1Database,
+  DurableObjectNamespace,
+  Fetcher,
+  RateLimit,
+} from "@cloudflare/workers-types";
+import type { D1Like } from "@githost/directory/read";
+import type { DomainStub } from "@githost/lib/domain-fetch";
+
+interface ApiEnv {
+  /** auth (api → auth): `/service/*` (verify, acceptance agents, sign-in links), and its Accounts. */
+  readonly AuthService: Fetcher;
+  readonly AccountDomain: DurableObjectNamespace;
+  /** repo (api → repo): its service scope (`POST /repos`) and its Domains. */
+  readonly RepoService: Fetcher;
+  readonly RepoDomain: DurableObjectNamespace;
+  readonly TenantDomain: DurableObjectNamespace;
+  readonly InboxDomain: DurableObjectNamespace;
+  readonly RunnerQueueDomain: DurableObjectNamespace;
+  /** web: the page cache's purge (not called by this piece). */
+  readonly WebService: Fetcher;
+  /** D1, read only: names and listings (repo writes them). */
+  readonly directory: D1Database;
+  readonly facts: D1Database;
+  /** Callers per IP address (an IPv6 one by its /64): every request whose credential hasn't verified. */
+  readonly AnonLimiter: RateLimit;
+  /** Each verified credential, by its hash. */
+  readonly CredentialLimiter: RateLimit;
+
+  /** api's own Ed25519 ring (secrets.md): the service claims it signs. */
+  readonly SERVICE_KEYS: string;
+  /** The acceptance interface's administrator token; unset or empty, the interface isn't served. */
+  readonly ACCEPTANCE_TOKEN: string;
+  /** The image proxy's MAC key, for what api renders (nothing yet). */
+  readonly IMAGE_PROXY_KEYS: string;
+  /** auth's principal public keys. */
+  readonly PRINCIPAL_PUBLIC_KEYS: string;
+  /** Every issuer's service public keys: `{ issuer: { kid: jwk } }`. */
+  readonly SERVICE_PUBLIC_KEYS: string;
+  /** The instance's public origin (the apex): where clone URLs point. */
+  readonly PUBLIC_ORIGIN: string;
+}
+
+/** A rate-limit binding, as far as the shed uses it. */
+interface ApiLimiter {
+  limit(options: {
+    readonly key: string;
+  }): Promise<{ readonly success: boolean }>;
+}
+
+/**
+ * What the service scope uses of the Env, typed structurally (lib.md: clients are typed
+ * structurally): the Worker's own bindings satisfy it, and so do the tests' fakes of auth and repo,
+ * which can't be a DurableObjectNamespace or a Fetcher.
+ */
+interface ApiBindings {
+  readonly AuthService: DomainStub;
+  readonly RepoService: DomainStub;
+  readonly RepoDomain: { getByName(name: string): DomainStub };
+  readonly TenantDomain: { getByName(name: string): DomainStub };
+  /** The directory's D1, read only (a D1Database satisfies D1Like). */
+  readonly directory: D1Like;
+  readonly AnonLimiter: ApiLimiter;
+  readonly CredentialLimiter: ApiLimiter;
+  readonly SERVICE_KEYS: string;
+  /** Optional in the type: an instance without the acceptance interface doesn't set it. */
+  readonly ACCEPTANCE_TOKEN?: string | undefined;
+  readonly PRINCIPAL_PUBLIC_KEYS: string;
+  readonly SERVICE_PUBLIC_KEYS: string;
+  readonly PUBLIC_ORIGIN: string;
+}
+
+export type { ApiEnv as Env, ApiBindings as Bindings, ApiLimiter as Limiter };
