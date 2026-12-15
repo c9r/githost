@@ -179,4 +179,41 @@ describe("record: the decision feed", () => {
     expect(out.queued).toBeGreaterThan(0);
     expect(out.second).toBe(1);
   });
+
+  it("keeps its marks when the directory fails, and tries again in a minute", async () => {
+    const out = await withCollab(async (plain) => {
+      const access = withDirectory(plain);
+      const failing: Repo.ContextAccess = {
+        ...access,
+        context: {
+          ...access.context,
+          ports: {
+            ...access.context.ports,
+            directory: {
+              ...access.context.ports.directory,
+              codeOwners: () => Promise.reject(new Error("directory down")),
+            },
+          },
+        },
+      };
+      decision(access, "a/d/width.md", { for: ["carol"] });
+      await feed(failing, ["a/d/width.md"]);
+      const { sql } = access.context;
+      return {
+        told: told(access),
+        pending: sql
+          .exec<{ path: string }>("SELECT path FROM record_feed_pending")
+          .toArray()
+          .map((r) => r.path),
+        due: sql
+          .exec<{ due: number }>(
+            "SELECT scheduled AS due FROM actor_queue WHERE payload LIKE '%record/feed%' ORDER BY scheduled DESC LIMIT 1",
+          )
+          .toArray()[0]?.due,
+      };
+    });
+    expect(out.told).toEqual([]);
+    expect(out.pending).toEqual(["a/d/width.md"]);
+    expect(out.due).toBe(T0 + 1 + 60_000);
+  });
 });

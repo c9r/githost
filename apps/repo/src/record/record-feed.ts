@@ -61,11 +61,17 @@ function listOf(v: unknown): string[] {
   return v.filter((x): x is string => typeof x === "string" && x.trim() !== "");
 }
 
+/** A stored front matter (JSON the record wrote), narrowed: strings and lists of strings only. */
 function frontOf(json: string): Record_.Front {
   const v: unknown = JSON.parse(json);
-  return typeof v === "object" && v !== null && !Array.isArray(v)
-    ? (v as Record_.Front)
-    : {};
+  const out: Record<string, string | string[]> = {};
+  if (typeof v === "object" && v !== null && !Array.isArray(v))
+    for (const [k, x] of Object.entries(v)) {
+      if (typeof x === "string") out[k] = x;
+      else if (Array.isArray(x))
+        out[k] = x.filter((i): i is string => typeof i === "string");
+    }
+  return out;
 }
 
 /** The names `for:` asks, `@` dropped, lowercased, once each, at most FOR_NAMES. */
@@ -125,14 +131,14 @@ function sameCard(a: string, b: string): boolean {
 }
 
 /** Queue the feed's step, unless one is queued and not stale. In the caller's transaction. */
-function arm(sql: Repo.Context["sql"], now: number): void {
+function arm(sql: Repo.Context["sql"], now: number, due = now): void {
   const armed = RecordSql.metaGet(sql, "feed_armed");
   if (armed !== undefined && Number(armed) > now - ARM_STALE_MS) return;
   RecordSql.metaSet(sql, "feed_armed", String(now));
   QueueSql.enqueue(
     sql,
     { type: "record/feed" },
-    { priority: Queue.PRIORITY_BACKGROUND },
+    { priority: Queue.PRIORITY_BACKGROUND, scheduled: due },
   );
 }
 
@@ -188,7 +194,16 @@ async function step(access: Repo.ContextAccess, now: number): Promise<void> {
     for (const n of more) names.add(n);
     page.push(path);
   }
-  const people = await RecordPeople.people(context, [], [...names]);
+  let people: RecordPeople.People;
+  try {
+    people = await RecordPeople.people(context, [], [...names]);
+  } catch (e) {
+    // The directory failed: the marks stay, and the step tries again in a minute rather than
+    // waiting for a pass that marks another decision (a quiet repository may have none).
+    console.error("record/feed: names unread, retrying", e);
+    context.storage.transactionSync(() => arm(sql, now, now + ARM_STALE_MS));
+    return;
+  }
   context.storage.transactionSync(() => {
     const repo = RepoSql.select(sql);
     if (repo === undefined) return;
