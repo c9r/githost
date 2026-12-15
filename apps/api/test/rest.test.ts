@@ -320,3 +320,48 @@ describe("what every /api/v3 answer carries", () => {
     expect(stranger.headers.get("x-ratelimit-limit")).toBe("60");
   });
 });
+
+describe("a fine-grained token's account and org writes", () => {
+  it("are refused 403 by default; creating a repository takes every repository and administration: write", async () => {
+    const w = fakeWorld();
+    const narrow = "Bearer " + w.accounts.narrow.token;
+    const wide = "Bearer " + w.accounts.wide.token;
+    const profile = await call(w, "PATCH", "/api/v3/user", {
+      auth: narrow,
+      body: { bio: "x" },
+    });
+    expect([profile.status, profile.body]).toMatchObject([
+      403,
+      { message: expect.any(String) as unknown },
+    ]);
+    expect(
+      (
+        await call(w, "PATCH", "/api/v3/user", {
+          auth: wide,
+          body: { bio: "x" },
+        })
+      ).status,
+    ).toBe(403);
+    const narrowCreate = await call(w, "POST", "/api/v3/user/repos", {
+      auth: narrow,
+      body: { name: "n" },
+    });
+    expect(narrowCreate.status).toBe(403);
+    const wideCreate = await call(w, "POST", "/api/v3/user/repos", {
+      auth: wide,
+      body: { name: "w" },
+    });
+    expect(wideCreate.status).toBe(201);
+    // A repository's own write is the Domain's to decide, not this rule's.
+    const issue = await call(w, "POST", "/api/v3/repos/acceptance/pin/issues", {
+      auth: narrow,
+      body: { title: "t" },
+    });
+    expect(issue.status).not.toBe(403);
+    // Nothing reached a Domain for the refused ones.
+    expect(
+      w.sent.filter((s) => s.to === "repo-service" && s.path === "/repos")
+        .length,
+    ).toBe(1);
+  });
+});

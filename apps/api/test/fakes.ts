@@ -223,7 +223,13 @@ interface FakeAccount {
   readonly kind: Verified["kind"];
 }
 
-type AccountName = "admin" | "person" | "agent" | "connector";
+type AccountName =
+  | "admin"
+  | "person"
+  | "agent"
+  | "connector"
+  | "narrow"
+  | "wide";
 
 /** Each world's accounts, with fresh tokens: the seal cache is per isolate, shared by tests. */
 function newAccounts(): Readonly<Record<AccountName, FakeAccount>> {
@@ -235,6 +241,36 @@ function newAccounts(): Readonly<Record<AccountName, FakeAccount>> {
       token: newToken("u", 101),
       principal: { ...ADMIN, kind: "connector" },
       kind: "u",
+    },
+    // hubot's fine-grained tokens: one repository and issues, and every repository with
+    // administration: write.
+    narrow: {
+      token: newToken("p", 102) + "n",
+      principal: {
+        ...PERSON,
+        token: {
+          id: "t-narrow",
+          scopes: { issues: "write" },
+          repos: [501],
+          refs: null,
+          paths: null,
+        },
+      },
+      kind: "p",
+    },
+    wide: {
+      token: newToken("p", 102) + "w",
+      principal: {
+        ...PERSON,
+        token: {
+          id: "t-wide",
+          scopes: { administration: "write", contents: "write" },
+          repos: "all",
+          refs: null,
+          paths: null,
+        },
+      },
+      kind: "p",
     },
   };
 }
