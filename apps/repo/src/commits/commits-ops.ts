@@ -236,6 +236,9 @@ async function commitFiles(
       const parent = parentAt(sql, req, ref, tip);
       const dirs: Record<string, Row[]> = {};
       if (parent !== null) {
+        // Contents are capped at MAX_BYTES, but the trees rewritten are not: up to 64 directories
+        // (the engine's MAX_DIRS), each as wide as the repository makes it. The engine's dirs
+        // answer is what bounds them, and with them the pack.
         const r = await context.ports.engine.code<
           CodeActions["dirs"]["answer"]
         >(await codeGrant(context, id), "dirs", {
