@@ -194,6 +194,8 @@ export const orgPath = (org: string) => `/${seg(org)}`;
 export const teamPath = (org: string, slug?: string) =>
   `/orgs/${seg(org)}/teams${slug !== undefined && slug !== "" ? `/${seg(slug)}` : ""}`;
 /** Create a repository: `/new`, optionally `?owner=<org>`. */
+/** Create an organization. */
+export const newOrgPath = () => "/organizations/new";
 export const newRepoPath = (owner?: string) =>
   `/new${owner !== undefined && owner !== "" ? `?${new URLSearchParams({ owner })}` : ""}`;
 /** The organizations the signed-in account belongs to (GitHub: /settings/organizations). */

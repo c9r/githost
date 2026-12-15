@@ -486,6 +486,20 @@ const handler = {
     if (p === "/me") return json(me);
     if (p === "/repos") return json(repos);
     if (p === "/agents") return json(principals);
+    // The organizations ada belongs to (GET /api/me/orgs).
+    if (p === "/me/orgs") return json([{ org: "acceptance", role: "owner" }]);
+    // Creating an organization, as POST /api/orgs answers: "taken" is taken, a reserved name is
+    // refused, any other is created with its creator as owner.
+    if (p === "/orgs" && req.method === "POST") {
+      const b = (await req.json()) as { login?: string; owners?: string[] };
+      if (b.login === "taken") return json({ error: "name taken" }, 409);
+      if (b.login === "settings")
+        return json({ error: 'invalid login: "settings" is reserved' }, 400);
+      return json(
+        { login: b.login, id: 900, type: "Organization", owners: b.owners },
+        201,
+      );
+    }
     if (p === "/pulls") {
       const state = q.get("state") ?? "";
       const states = state !== "" && state !== "all" ? state.split(",") : null;
