@@ -228,6 +228,7 @@ import type {
 } from "./pushhooks/types";
 import * as wt from "./watches/store";
 import { resolveDeepenNot } from "./fetch/deepen-not";
+import { mayGoPublic } from "./forks/visibility";
 import {
   type CutRow,
   mergedCut,
@@ -1689,8 +1690,17 @@ export class Repo extends CountedDurableObject<Env> {
     );
   }
 
-  setVisibility(v: "private" | "public", by: Actor): Promise<void> {
-    return this.accessChange(
+  /**
+   * Set the visibility. A fork of a private repository can't be made public (forks/visibility.ts):
+   * the check lives here so that no route can skip it (rev-git found the legacy PATCH without it).
+   */
+  async setVisibility(
+    v: "private" | "public",
+    by: Actor,
+  ): Promise<"ok" | "fork-of-private"> {
+    if (v === "public" && !(await mayGoPublic(this.env, this.forkInfo())))
+      return "fork-of-private";
+    await this.accessChange(
       by,
       () => {
         setVisibility(this.sql, v);
@@ -1708,6 +1718,7 @@ export class Repo extends CountedDurableObject<Env> {
         payload: { repository: { visibility: v, private: v === "private" } },
       }),
     );
+    return "ok";
   }
 
   /**

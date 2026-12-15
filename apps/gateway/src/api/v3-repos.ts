@@ -4,6 +4,7 @@
 // through the Repo DO with the caller as the actor, so its events (`member`, `repository`) feed
 // the index and webhooks. Subrequests per handler: at most 4 beyond authorize(), named on each.
 import { deleteRepo } from "../accounts/create";
+import { FORK_STAYS_PRIVATE, mayGoPublic } from "../forks/visibility";
 import { ACCEPTANCE_ORG, validAccountLogin } from "../accounts/names";
 import { rank, type Role } from "../auth/actions";
 import { parsePaths } from "../auth/paths";
@@ -15,7 +16,7 @@ import {
   roleOf,
   type Subject,
 } from "../auth/can";
-import { repoStub, tenantStub, accountStub, accountStubByLogin } from "../env";
+import { tenantStub, accountStub, accountStubByLogin } from "../env";
 import { ownValue } from "../own";
 import { feedRow, NOT_IN_FEED, type OutEvent } from "../events/feed";
 import { actorId, REPO_EVENTS_MAX } from "../events/emit";
@@ -213,22 +214,20 @@ async function patchRepo(c: V3Ctx): Promise<Response> {
           : ghFail(422, "private must be a boolean");
   if (vis === "public" && routeRepo(c).owner.toLowerCase() === ACCEPTANCE_ORG)
     ghFail(422, "acceptance repositories are always private");
-  // A fork of a private repository stays private, as on GitHub: making it public would publish
-  // the parent's history to everyone (hardening.md M1). Its parent is asked as it is now (1 call).
-  if (vis === "public" && vis !== c.policy!.visibility) {
-    const f = await c.repo.forkInfo();
-    if (f.parent !== null) {
-      const parent = await repoStub(c.env, f.parent).policy(null);
-      const same =
-        parent !== null && (f.parentId === null || parent.id === f.parentId);
-      if (!same || parent.visibility !== "public")
-        ghFail(422, "a fork of a private repository can't be made public", {
-          errors: [
-            { resource: "Repository", field: "visibility", code: "invalid" },
-          ],
-        });
-    }
-  }
+  // A fork of a private repository stays private (hardening.md M1; forks/visibility.ts). Repo's
+  // setVisibility holds the rule; asked here too, before anything else in the PATCH applies.
+  const forkPrivate = () =>
+    ghFail(422, FORK_STAYS_PRIVATE, {
+      errors: [
+        { resource: "Repository", field: "visibility", code: "invalid" },
+      ],
+    });
+  if (
+    vis === "public" &&
+    vis !== c.policy!.visibility &&
+    !(await mayGoPublic(c.env, await c.repo.forkInfo()))
+  )
+    forkPrivate();
   const description = descriptionOf(b.description);
   const db = b.default_branch;
   const branch =
@@ -260,8 +259,12 @@ async function patchRepo(c: V3Ctx): Promise<Response> {
         ],
       });
   }
-  if (vis !== null && vis !== c.policy!.visibility)
-    await c.repo.setVisibility(vis, actor(c));
+  if (
+    vis !== null &&
+    vis !== c.policy!.visibility &&
+    (await c.repo.setVisibility(vis, actor(c))) === "fork-of-private"
+  )
+    forkPrivate();
   return ghJson(await repoNow(c));
 }
 
