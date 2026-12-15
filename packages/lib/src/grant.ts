@@ -19,10 +19,20 @@ interface GrantLimits {
 /** The lists that narrow by entry; null in them is "every". */
 const NARROWED_LISTS: readonly ("refs" | "paths")[] = ["refs", "paths"];
 
+/** Whether `entry` lies in `held`: the same entry, or, for a path, one in a folder held ("src/"). */
+const liesIn = (
+  field: "refs" | "paths",
+  entry: string,
+  held: readonly string[],
+): boolean =>
+  held.includes(entry) ||
+  (field === "paths" &&
+    held.some((folder) => folder.endsWith("/") && entry.startsWith(folder)));
+
 /**
- * What `next` allows beyond `current`, each as `field: value`; empty when it fits. Lists are compared
- * by entry, so a pattern or folder inside another that isn't listed itself counts as beyond it:
- * refused where it might have fitted, never let through where it doesn't.
+ * What `next` allows beyond `current`, each as `field: value`; empty when it fits. A path fits inside a
+ * folder listed. Ref patterns are compared by entry, so one inside another that isn't listed itself
+ * counts as beyond it: refused where it might have fitted, never let through where it doesn't.
  */
 function excessOf(current: GrantLimits, next: GrantLimits): string[] {
   const excess: string[] = [];
@@ -45,7 +55,7 @@ function excessOf(current: GrantLimits, next: GrantLimits): string[] {
     if (given === null) excess.push(field + ": every");
     else
       for (const entry of given)
-        if (!held.includes(entry)) excess.push(field + ": " + entry);
+        if (!liesIn(field, entry, held)) excess.push(field + ": " + entry);
   }
   if (
     current.expiresAt !== null &&
@@ -56,4 +66,4 @@ function excessOf(current: GrantLimits, next: GrantLimits): string[] {
 }
 
 export type { GrantLimits as Limits };
-export { excessOf };
+export { excessOf, liesIn };

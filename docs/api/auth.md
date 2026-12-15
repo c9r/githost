@@ -58,7 +58,7 @@ tokens. Bootstrapping locally: use `$ACCEPTANCE_TOKEN` to create the first user 
 An agent owned by a user has that user as its creator and chain ([Agents that make agents](accounts.md#agents-that-make-agents)). A restore also sends `"restore": {"creator": login | null, "grant": "pending" | "empty" | null}` for an agent, and it fails closed: the creator must be here and be the owner, an agent of the same owner, or (for an organization's agent) a user, and its chain follows the creator's. If the creator doesn't resolve, or the backup had a grant (`"pending"`: its repositories aren't restored yet), or `"empty"`, the agent is made with an empty grant: no access until one is set. The answer then has `"restore": {"creator": "ok"|"none"|"unresolved", "grant": "none"|"pending"|"empty"}`.
 
 ### `PUT /api/admin/accounts/:agent/grant` (admin)
-`{"grant": {"permissions", "repositories": "all" | ["owner/name", …], "refs"?, "expires_at"?}}` → `200 {"login", "grant"}`: sets a restored agent's grant, once its repositories are back. Only while the agent still has the restore's empty grant (no access): any other grant is set for good, and it's `409` "this agent's grant is set; its creator makes a new agent". The grant is required (`422` for `null`), every repository must exist here and it must lie within its creator's, or it's `422` naming why, and nothing changes. Full credentials only.
+`{"grant": {"permissions", "repositories": "all" | ["owner/name", …], "refs"?, "expires_at"?}}` → `200 {"login", "grant"}`: sets a restored agent's grant, once its repositories are back. Only while the agent still has the restore's empty grant (no access): once it's set it's the owner's to change ([below](#managing-an-organizations-agents)), and this is `409` `grant-set`. The grant is required (`422` for `null`), every repository must exist here and it must lie within its creator's, or it's `422` naming why, and nothing changes. Full credentials only.
 
 ### `GET /api/admin/accounts?after=<login>&limit=500` (admin)
 Every account (users, agents, organizations) by login: `[{"name", "id", "type", "owner",
@@ -222,7 +222,7 @@ Tokens**. An agent makes its own with its full token, and its owner may make the
   `paths` narrows them to folders and files ([Path grants](#path-grants)).
 - `DELETE /api/v3/user/tokens/:id` → `204`; the token stops working on the next request. A revoked or expired token stays in the list for 90 days after it ended, then it's deleted ([Data retention](../selfhost/retention.md)).
 - `GET /api/v3/user/tokens/:id/agents?after=&limit=` → `{"agents": [{"login", "id", "at"}], "next"}`:
-  the agents this token, or a session it opened, made or issued a token for, 100 at most a page.
+  the agents this token, or a session it opened, made, issued a token for or changed the grant of, 100 at most a page.
   It answers for a revoked token too. A person's own session or full-access token reads it.
 - `GET/POST /api/v3/users/:agent/tokens`, `DELETE …/:id`: the same for an agent, by its owner
   (or the owners of the org that owns it, or an administrator).
@@ -252,6 +252,8 @@ organization, and nothing else that manages an account:
   agent had ends, with the web sessions and connected apps they opened; its grant, its roles and the
   agents it made stay. A session a runner holds keeps its own token until that ends, within an hour.
   `409` for a revoked or retired agent: this never restores one.
+- `PUT /api/v3/agents/:org/:name/grant`, when the grant it has and the one it's given both fit inside
+  the token ([An agent's grant](accounts.md#an-agents-grant)).
 - `POST /api/v3/agents/:org/:name/revoke`, which stops the agents it made too, whatever their grants.
 
 The agent must have a grant, and it must fit inside the token: `403` otherwise. That the person still

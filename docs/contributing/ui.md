@@ -912,7 +912,7 @@ Each page's ceiling (the shell's 2 included), measured at the worst case:
 | `settings/profile.astro`                        | 3       |
 | `settings/runners/[id].astro`                   | 3       |
 | `settings/runners/index.astro`                  | 4       |
-| `settings/tokens.astro`                         | 4       |
+| `settings/tokens.astro`                         | 12      |
 | `signin.astro`                                  | 1       |
 | `signout.astro`                                 | 3       |
 

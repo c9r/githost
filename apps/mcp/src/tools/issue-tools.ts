@@ -15,6 +15,7 @@ import * as InboxClient from "@githost/repo/inbox";
 import { NOBODY } from "@githost/repo/issues";
 import type * as Issues from "@githost/repo/issues";
 import * as IssuesClient from "@githost/repo/issues-client";
+import { mentionsAmong, reachAsked } from "@githost/rest/names";
 import {
   COLLAB_PURPOSE,
   EDIT,
@@ -482,7 +483,12 @@ const comment: Tool = {
   description:
     "Adds a comment as you to an issue or a pull request's conversation. @mentions notify who they name.",
   inputSchema: object(
-    { repo: S.repo, number: S.number, markdown: S.markdown },
+    {
+      repo: S.repo,
+      number: S.number,
+      markdown: S.markdown,
+      reach: S.reach,
+    },
     ["repo", "number", "markdown"],
   ),
   annotations: { title: "Comment on an issue", ...WRITE_ONCE },
@@ -496,6 +502,7 @@ const comment: Tool = {
     if (typeof number === "string") return badArguments(number);
     const body = str(a, "markdown");
     if (body === undefined) return badArguments("markdown is required");
+    const reach = reachAsked(a.reach);
     const full = r.owner + "/" + r.name;
     const names = await resolve(
       ctx,
@@ -508,7 +515,7 @@ const comment: Tool = {
     const made = await ctx.call("repo", (token) =>
       IssuesClient.commentOn(collab(ctx, token), repoId, number, {
         body,
-        mentions: mentionIds(names, body, full),
+        ...mentionsAmong(names, body, full, reach),
       }),
     );
     return toolResult(

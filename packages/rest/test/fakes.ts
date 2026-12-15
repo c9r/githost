@@ -1275,10 +1275,31 @@ function collabHandler(calls: CollabCall[]): Handler {
       };
     if (/^\/pulls\/\d+$/.test(url.pathname)) {
       if (method === "GET")
-        return { ...pull, autoMerge: null, queue: null, queueRequired: false };
+        return {
+          ...pull,
+          autoMerge: null,
+          queue: null,
+          queueEntry: null,
+          queueRequired: false,
+        };
       const patch = (body ?? {}) as Record<string, unknown>;
       return { ...pull, issue: { ...pull.issue, body: patch["body"] ?? "" } };
     }
+    // The merge box: main's rule wants an approval, so it's blocked for everyone.
+    if (method === "GET" && /^\/pulls\/\d+\/merge$/.test(url.pathname))
+      return {
+        gate: {
+          mergeableState: "blocked",
+          blockers: [
+            {
+              rule: "required_pull_request_reviews",
+              reason: "approval required",
+              hint: "someone with write access approves its head",
+              scope: "pull",
+            },
+          ],
+        },
+      };
     if (method === "PUT" && /^\/pulls\/\d+\/merge$/.test(url.pathname))
       return { ok: true, oid: "f".repeat(40), method: "rebase", merged: true };
     if (method === "POST" && /^\/pulls\/\d+\/reviews$/.test(url.pathname))
@@ -1334,6 +1355,7 @@ function collabHandler(calls: CollabCall[]): Handler {
         head: "b".repeat(40),
         ref: "gh-readonly-queue/main/pr-5",
       },
+      checks: null,
     };
     if (method === "PUT" && /^\/pulls\/\d+\/queue$/.test(url.pathname))
       return entry;

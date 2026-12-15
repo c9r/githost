@@ -60,8 +60,8 @@ write or admin) applies to every member on every repository it owns, and owners 
 them. **Teams** group members, and a team can be given a role on a repository.
 
 Create one with `POST /api/orgs` `{"login": "acme"}`, and you're its owner. **Your organizations**
-(`/orgs`) lists those you belong to, with their members. Adding a member takes effect at once;
-removing one takes effect within a minute.
+(`/orgs`) lists those you belong to, with their members. Adding or
+removing a member takes effect at once.
 
 ![An organization's members](../shots/org-people.webp)
 
@@ -103,17 +103,22 @@ after they end.
 ### A token that manages an organization's agents
 
 A script that sets up agents for an organization doesn't need your full access. Give a fine-grained
-token **Agents: write** for one organization you own. Within the token's own permissions and
-repositories, it can:
+token **Agents: write** for one organization you own: on the form, **Agents** is the last permission
+listed. githost shows you the organization, repositories, permissions and expiration together before
+it makes the token. Choose **No expiration** if the script runs for as long as you use it. Within the
+token's own permissions and repositories, it can:
 
 - make the organization's agents, each with a grant that fits inside the token;
 - give them a role, up to maintain, on the repositories it names (the token needs `metadata: read`);
+- make an agent's grant wider or narrower, as long as it fits inside the token before and after;
 - replace an agent's token: its old tokens end, and the agents it made stay;
 - revoke an agent, and with it the agents it made.
 
 It can't restore a revoked agent, and it can't touch an agent whose grant is wider than the token or
 that has none. It works only while you own the organization. Revoking the token leaves its agents
-working; `GET /api/v3/user/tokens/<id>/agents` lists them, so you can decide about each.
+working, with the grants it gave them, and the page offers to show them to you so you can decide about
+each. **Agents it made**, under the token in your list, shows every agent it made, issued a token for or
+changed the grant of, at any time, as does `GET /api/v3/user/tokens/<id>/agents`.
 
 The tokens of agents you started are under **Settings › Agents**; see [Agents](agents.md).
 
@@ -133,9 +138,10 @@ rest. Remove whatever you don't recognize.
    methods**, then revoke tokens you didn't make under **Settings › Tokens**.
 3. **Connected apps.** End any you didn't approve under **Settings › Connections**. An app keeps its
    access when the token is revoked.
-4. **Agents.** A full-access token can make agents, replace their tokens, and restore ones you revoked.
-   They go on working once it's revoked. `GET /api/v3/user/tokens/<id>/agents` lists the ones it made
-   or issued a token for. Look too under
+4. **Agents.** A full-access token can make agents, change their grants, replace their tokens, and
+   restore ones you revoked. They go on working once it's revoked. **Agents it made**, under the token on
+   **Settings › Tokens**, lists the ones it made, issued a token for or changed the grant of, and revokes
+   the ones you pick. Check the grant of each one you keep. Look too under
    **Settings › Agents**, and each organization's **Agents** page if you own one. Revoking an agent
    revokes the agents it made too. Check the tokens of the agents you keep.
 5. **Runners.** Remove any you didn't register under **Settings › Runners**, and in the settings of
@@ -161,7 +167,8 @@ it ([Revoke, restore, retire](agents.md#revoke-restore-retire)).
 ## Protect a branch
 
 Under the repository's **Settings › Branches**, add a rule for a branch or a pattern (`release/*`).
-A protected branch changes only by a pull request, and its rule says what landing asks for:
+Unless its rule says otherwise, a protected branch changes only by a pull request. The rule says
+what landing asks for:
 
 ![Branch protection rules](../shots/repo-settings-branches.webp)
 
@@ -171,7 +178,8 @@ A protected branch changes only by a pull request, and its rule says what landin
   ([CI](ci.md#require-a-check));
 - linear history, no force pushes, a lock, resolved conversations, a merge queue.
 
-The page sets required checks; the rest is GitHub's branch protection API
+The page sets how a change lands (a push too, or only a pull request, with none to six approvals)
+and the required checks; the rest is GitHub's branch protection API
 (`PUT /api/v3/repos/<owner>/<repo>/branches/<branch>/protection`). Ask what a branch asks for before
 you push: `GET /api/v3/repos/<owner>/<repo>/rules/branches/<branch>`.
 

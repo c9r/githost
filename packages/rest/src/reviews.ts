@@ -32,14 +32,14 @@ import { HttpError } from "@githost/lib/http-error";
 import type { Deps } from "./deps.ts";
 import { count, invalid, oneOf, onlyFields, text, type Body } from "./body.ts";
 import { reactionContent, reactionShape } from "./issues.ts";
-import { namesOf, notFound, repoAndMentions } from "./names.ts";
+import { namesOf, notFound, reachAsked, repoAndMentions } from "./names.ts";
 import { cursorOf, keyOf, limitOf, type Page, type PageQuery } from "./page.ts";
 import {
-  actorIds,
   getPull,
   lineCommentOf,
   replyOf,
   repoNamed,
+  saidIds,
   shapingOf,
   threadsOf,
 } from "./pulls.ts";
@@ -60,13 +60,13 @@ export const BOUNDS = {
   setResolution: 5,
   applySuggestions: 2,
   // The repository, the change, then the pull as getPull reads it.
-  setAutoMerge: 7,
+  setAutoMerge: 8,
   clearAutoMerge: 2,
 } as const;
 
 /** A review shaped on its author's name: 1 call. */
 async function reviewOf(deps: Deps, d: DirectoryRepo, v: Pulls.ReviewVal) {
-  const names = await namesOf(deps, [], actorIds(v.author));
+  const names = await namesOf(deps, [], saidIds(v));
   return reviewShape(shapingOf(deps, d, names), v);
 }
 
@@ -76,7 +76,7 @@ async function commentOf(
   d: DirectoryRepo,
   m: Pulls.ReviewCommentVal,
 ) {
-  const names = await namesOf(deps, [], actorIds(m.author));
+  const names = await namesOf(deps, [], saidIds(m));
   return reviewCommentShape(shapingOf(deps, d, names), m);
 }
 
@@ -105,9 +105,9 @@ async function ownPending(
 }
 
 /**
- * `POST /repos/:owner/:repo/pulls/:number/reviews/:id/events {event, body?}`: the caller's pending
+ * `POST /repos/:owner/:repo/pulls/:number/reviews/:id/events {event, body?, reach?}`: the caller's pending
  * review sent with its verdict, as GitHub's. Whom its body and its comments mention is resolved here,
- * since nothing was told before. 5 calls: the repository, the drafts, the names, the write, the author.
+ * since nothing was told before; `reach` is ours, one ask for all of it. 5 calls: the repository, the drafts, the names, the write, the author.
  */
 export async function submitReview(
   deps: Deps,
@@ -117,7 +117,7 @@ export async function submitReview(
   reviewId: number,
   b: Body,
 ) {
-  onlyFields(b, ["event", "body"]);
+  onlyFields(b, ["event", "body", "reach"]);
   const event = oneOf(b, "event", [
     "APPROVE",
     "REQUEST_CHANGES",
@@ -126,6 +126,7 @@ export async function submitReview(
   if (event === undefined)
     throw invalid("event is required: APPROVE, REQUEST_CHANGES or COMMENT");
   const body = text(b, "body");
+  const reach = reachAsked(b["reach"]);
   const d = await repoNamed(deps, owner, name);
   const draft = await ownPending(deps, d, number, reviewId);
   const said = [
@@ -133,13 +134,16 @@ export async function submitReview(
     ...draft.comments.map((c) => c.body),
   ];
   const { mentionsIn } = await repoAndMentions(deps, owner, name, said);
-  const mentions = [
-    ...new Set(said.flatMap((t) => mentionsIn(t).mentions ?? [])),
-  ];
+  const told = said.map((t) => mentionsIn(t, reach));
+  const mentions = [...new Set(told.flatMap((m) => m.mentions ?? []))];
+  const asked = Object.fromEntries(
+    told.flatMap((m) => Object.entries(m.reach ?? {})),
+  );
   const v = await submitPending(deps.collab, d.id, number, {
     event,
     ...(body === undefined ? {} : { body }),
     ...(mentions.length === 0 ? {} : { mentions }),
+    ...(Object.keys(asked).length === 0 ? {} : { reach: asked }),
   });
   return await reviewOf(deps, d, v);
 }
@@ -397,7 +401,7 @@ export async function applySuggestions(
 /**
  * `PUT /repos/:owner/:repo/pulls/:number/auto-merge {merge_method?, commit_title?, commit_message?}`
  * (ours; GitHub's is GraphQL's): the pull request, its `auto_merge` as it is now (null when it could
- * merge at once, and did). 7 calls: the repository, the change, and getPull's.
+ * merge at once, and did). 8 calls: the repository, the change, and getPull's.
  */
 export async function setAutoMerge(
   deps: Deps,

@@ -905,7 +905,11 @@ describe("can: a credential never sees less than a visitor with none", () => {
     perms: { contents: "write" },
     ...over,
   });
-  const admin: Partial<Reach.RoleAnswer> = { role: "admin", grantVersion: 1 };
+  const admin: Partial<Reach.RoleAnswer> = {
+    role: "admin",
+    inside: true,
+    grantVersion: 1,
+  };
   /** Every credential that leaves repository 1 out, the owner's own among them. */
   const outside: readonly (readonly [string, Claims])[] = [
     ["the owner's token", person(OWNER, token())],
@@ -1150,6 +1154,17 @@ describe("can(): the owner's Tenant's answer is held for a minute for reads, nev
     expect(r.outcome).toEqual(refused(404, "not-found"));
     // read (asks: no role), read (asks again), read (asks again).
     expect(r.role).toBe(3);
+  });
+
+  it("no role is held on a public repository, where everyone reads: its signed-in readers ask once", async () => {
+    const r = await decideCounted(
+      { claims: person(PERSON), action: "contents:read" },
+      "can",
+      "public",
+      ["contents:read", "pulls:read"],
+    );
+    expect(r.outcome).toEqual({ ok: true, role: "read", bypass: null });
+    expect(r.role).toBe(1);
   });
 
   it("an agent's reads are held too, while its seal names no newer grant than the answer", async () => {

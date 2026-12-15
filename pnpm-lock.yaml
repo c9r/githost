@@ -764,6 +764,10 @@ importers:
         version: 7.0.2
 
   packages/github-shapes:
+    dependencies:
+      '@githost/lib':
+        specifier: workspace:*
+        version: link:../lib
     devDependencies:
       '@types/node':
         specifier: 'catalog:'

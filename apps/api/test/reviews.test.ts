@@ -43,14 +43,20 @@ describe("REST v3 reviews", () => {
     ]);
   });
 
-  it("says why a review can't be sent: submitted 422, not there 404, no event 422, reach 422", async () => {
+  it("says why a review can't be sent: submitted 422, not there 404, no event 422, a field it doesn't know 422", async () => {
     const { ask, writes } = signedIn();
     const status = async (id: number, body: unknown) =>
       (await ask("POST", `/pulls/5/reviews/${String(id)}/events`, body)).status;
     expect(await status(3, { event: "COMMENT" })).toBe(422);
     expect(await status(9, { event: "COMMENT" })).toBe(404);
     expect(await status(4, {})).toBe(422);
-    expect(await status(4, { event: "COMMENT", reach: {} })).toBe(422);
+    expect(await status(4, { event: "COMMENT", comments: [] })).toBe(422);
+    // Starting one tells no one yet, so it can't be asked to reach anyone.
+    const started = await ask("POST", "/pulls/5/reviews", {
+      body: "b",
+      reach: { "mona/scout": "now" },
+    });
+    expect(started.status).toBe(422);
     expect(writes()).toEqual([]);
   });
 

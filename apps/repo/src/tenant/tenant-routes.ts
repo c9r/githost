@@ -9,12 +9,16 @@
 // A route a principal calls may be acting for an agent, so its bound counts one read of the agent's
 // grant version at its home Tenant (`GET /reach/grants/:accountId`, system-design.md's claims; 401
 // grant-stale on an older seal). A Tenant that is the agent's home reads its own row instead.
+//
+// A route that changes who may do what also tells up to TOLD_AT_ONCE repositories to forget the
+// role they hold (reach-askers-ops.ts), a call each.
 import {
   anonymous,
   principal,
   service,
   type Route,
 } from "@githost/lib/route-table";
+import { TOLD_AT_ONCE } from "./reach/reach-askers.ts";
 
 const TENANT_ROUTES: readonly Route[] = [
   // tenant
@@ -155,7 +159,7 @@ const TENANT_ROUTES: readonly Route[] = [
     method: "PUT",
     path: "/reach/members/:accountId",
     accepts: [principal],
-    subrequests: 2,
+    subrequests: 2 + TOLD_AT_ONCE,
     summary:
       "Change a member's role, or invite an account that isn't one (pending until it accepts; an org owner). A demotion clears the member's source at their home in the request (1). Refuses last-owner and not-a-user.",
   },
@@ -164,7 +168,7 @@ const TENANT_ROUTES: readonly Route[] = [
     method: "PUT",
     path: "/reach/members/:accountId/restore",
     accepts: [service(["api"], "admin")],
-    subrequests: 1,
+    subrequests: 1 + TOLD_AT_ONCE,
     summary:
       "A member restored from a backup (a site administrator, whom api has asked auth about): added with the role it had, with no invitation; an open invitation to the org for them goes. The member's home hears it in the request (1). Refuses last-owner and not-a-user.",
   },
@@ -173,7 +177,7 @@ const TENANT_ROUTES: readonly Route[] = [
     method: "DELETE",
     path: "/reach/members/:accountId",
     accepts: [principal],
-    subrequests: 2,
+    subrequests: 2 + TOLD_AT_ONCE,
     summary:
       "Remove a member (an org owner, or the member leaving), and their team memberships, in one transaction; their home's source is cleared in the request (1). Refuses last-owner.",
   },
@@ -182,7 +186,7 @@ const TENANT_ROUTES: readonly Route[] = [
     method: "PUT",
     path: "/reach/base",
     accepts: [principal],
-    subrequests: 1,
+    subrequests: 1 + TOLD_AT_ONCE,
     summary: "The org's base role (an org owner). Bumps the epoch.",
   },
   {
@@ -255,7 +259,7 @@ const TENANT_ROUTES: readonly Route[] = [
     method: "DELETE",
     path: "/reach/teams/:teamId",
     accepts: [principal],
-    subrequests: 1,
+    subrequests: 1 + TOLD_AT_ONCE,
     summary:
       "Delete a team with its members and grants, in one transaction (an org owner).",
   },
@@ -264,7 +268,7 @@ const TENANT_ROUTES: readonly Route[] = [
     method: "PUT",
     path: "/reach/teams/:teamId/members/:accountId",
     accepts: [principal, service(["api"], "admin")],
-    subrequests: 1,
+    subrequests: 1 + TOLD_AT_ONCE,
     summary:
       "Add a team member, who must be an org member (not-a-member): an org owner, or a site administrator through api.",
   },
@@ -273,7 +277,7 @@ const TENANT_ROUTES: readonly Route[] = [
     method: "DELETE",
     path: "/reach/teams/:teamId/members/:accountId",
     accepts: [principal],
-    subrequests: 2,
+    subrequests: 2 + TOLD_AT_ONCE,
     summary:
       "Remove a team member (an org owner); their home's source is cleared in the request (1).",
   },
@@ -299,7 +303,7 @@ const TENANT_ROUTES: readonly Route[] = [
     method: "PUT",
     path: "/reach/teams/:teamId/grants/:repoId",
     accepts: [principal, service(["api"], "admin")],
-    subrequests: 1,
+    subrequests: 1 + TOLD_AT_ONCE,
     summary:
       "Grant a team a role on a repository: an org owner, or a site administrator through api (a restore's team grants).",
   },
@@ -308,7 +312,7 @@ const TENANT_ROUTES: readonly Route[] = [
     method: "DELETE",
     path: "/reach/teams/:teamId/grants/:repoId",
     accepts: [principal],
-    subrequests: 1,
+    subrequests: 1 + TOLD_AT_ONCE,
     summary: "Withdraw a team's grant. Bumps the epoch.",
   },
   {
@@ -325,7 +329,7 @@ const TENANT_ROUTES: readonly Route[] = [
     method: "PUT",
     path: "/reach/team-slugs/:slug/grants/:repoId",
     accepts: [principal],
-    subrequests: 1,
+    subrequests: 1 + TOLD_AT_ONCE,
     summary:
       "{role}: as PUT /reach/teams/:teamId/grants/:repoId, the team by its slug (an org owner).",
   },
@@ -334,7 +338,7 @@ const TENANT_ROUTES: readonly Route[] = [
     method: "DELETE",
     path: "/reach/team-slugs/:slug/grants/:repoId",
     accepts: [principal],
-    subrequests: 1,
+    subrequests: 1 + TOLD_AT_ONCE,
     summary:
       "As DELETE /reach/teams/:teamId/grants/:repoId, the team by its slug (an org owner). 404 no such team.",
   },
@@ -361,7 +365,7 @@ const TENANT_ROUTES: readonly Route[] = [
     method: "POST",
     path: "/reach/access/:repoId",
     accepts: [service(["api"], "acceptance")],
-    subrequests: 0,
+    subrequests: TOLD_AT_ONCE,
     summary:
       "Direct grants in bulk (≤100) for accounts whose home is here, at once, in one transaction: acceptance's writers and readers. No invitations. Idempotent.",
   },
@@ -370,7 +374,7 @@ const TENANT_ROUTES: readonly Route[] = [
     method: "PUT",
     path: "/reach/access/:repoId/:accountId",
     accepts: [principal],
-    subrequests: 1,
+    subrequests: 1 + TOLD_AT_ONCE,
     summary:
       "A direct grant (a repository admin): an agent, an org member, or a change to a person's grant; a person new to it is invited instead (422). `refs` or `paths` left out stays as it is; null lifts it. It replaces an invitation they have waiting here, and starts from its limits. 200 {role, refs, paths}, the grant in force. The grant is an outbox item to the grantee's home; another owner's agent's home is read from the directory once (1). Or a token with agents: write for this organization, its person an owner: up to maintain, on a repository it names, for the organization's own agent whose grant fits inside it and who isn't an admin there.",
   },
@@ -379,7 +383,7 @@ const TENANT_ROUTES: readonly Route[] = [
     method: "PUT",
     path: "/reach/restore/base",
     accepts: [service(["api"], "admin")],
-    subrequests: 0,
+    subrequests: TOLD_AT_ONCE,
     summary:
       "An organization's base role restored from a backup, or set on one a site administrator made (a site administrator, whom api has asked auth about), with no owner asked. Bumps the epoch.",
   },
@@ -388,7 +392,7 @@ const TENANT_ROUTES: readonly Route[] = [
     method: "PUT",
     path: "/reach/restore/:repoId/:accountId",
     accepts: [service(["api"], "admin")],
-    subrequests: 1,
+    subrequests: 1 + TOLD_AT_ONCE,
     summary:
       "A direct grant restored from a backup (a site administrator, whom api has asked auth about): written as it was, with no invitation for a person new to the repository or another owner's agent. An agent's home is read from the directory once (1).",
   },
@@ -397,7 +401,7 @@ const TENANT_ROUTES: readonly Route[] = [
     method: "DELETE",
     path: "/reach/access/:repoId/:accountId",
     accepts: [principal],
-    subrequests: 2,
+    subrequests: 2 + TOLD_AT_ONCE,
     summary:
       "Withdraw a direct grant and an invitation waiting here; a non-member's home is told in the request (1), so it's gone at once.",
   },
@@ -460,7 +464,7 @@ const TENANT_ROUTES: readonly Route[] = [
     method: "POST",
     path: "/reach/invitations/:inviteId/accept",
     accepts: [principal],
-    subrequests: 3,
+    subrequests: 3 + TOLD_AT_ONCE,
     summary:
       "Accept as the invitee, or for an agent as whoever answers for it: its person, or an owner of its organization (a directory read when the Tenant doesn't hold the agent, 1; the owning org's Tenant asked, 1). The invitation goes and the membership or grant is the invitee's, written in one transaction.",
   },

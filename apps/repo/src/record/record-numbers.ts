@@ -488,19 +488,30 @@ async function change(
   let assignees: string[] | undefined;
   if (c.assignees !== undefined) {
     const { accounts, how } = c.assignees;
-    const logins = await ports.directory.logins([...new Set(accounts)]);
-    const named = accounts.flatMap((id) => logins.get(id) ?? []);
     const was = RecordOps.assigneesOf(front);
     const ids = new Set(accounts);
-    // A name written bare (`builder`) is the same assignee as its login (`owner/builder`).
-    const people =
-      how === "set" ? null : await RecordPeople.people(context, [], was);
-    const others = was.filter((n) => {
-      const id = people?.account(n) ?? null;
-      return id === null || !ids.has(id);
-    });
-    assignees =
-      how === "set" ? named : how === "add" ? [...others, ...named] : others;
+    if (how === "remove") {
+      // A name written bare (`builder`) is the same assignee as its login (`owner/builder`).
+      const people = await RecordPeople.people(context, [], was);
+      assignees = was.filter((n) => {
+        const id = people.account(n);
+        return id === null || !ids.has(id);
+      });
+    } else {
+      // The owner's login with theirs, in one read: an agent of the owner's may be there bare.
+      const { ownerId } = context.entity;
+      const logins = await ports.directory.logins([
+        ...new Set([...accounts, ownerId]),
+      ]);
+      const named = accounts.flatMap((id) => logins.get(id) ?? []);
+      const added = new Set(named.map((n) => n.toLowerCase()));
+      const owner = logins.get(ownerId)?.toLowerCase();
+      const others = was.filter((n) => {
+        const name = n.toLowerCase();
+        return !added.has(name) && !added.has(String(owner) + "/" + name);
+      });
+      assignees = how === "set" ? named : [...others, ...named];
+    }
   }
   const labels = c.labels?.(labelNames(front));
   if (state !== undefined || assignees !== undefined || labels !== undefined)

@@ -15,6 +15,48 @@ function fromDispatchRow(r: Dispatch.Row): Dispatch.Val {
   return { ...r, body: JSON.parse(r.body) as Dispatch.Body };
 }
 
+/** Where the merge queue keeps its groups' refs: a dispatch there runs for a group. */
+const QUEUE_REFS = "refs/heads/gh-readonly-queue/";
+
+function isGroupRef(ref: string): boolean {
+  return ref.startsWith(QUEUE_REFS);
+}
+
+/** The dispatches made for the group at `ref` that aren't over: one index range, the group's own. */
+function selectGroup(sql: SqlStorage, ref: string): Dispatch.Val[] {
+  return sql
+    .exec<Dispatch.Row>(
+      "SELECT " +
+        COLUMNS +
+        " FROM ci_dispatches WHERE group_ref = ? AND state IN ('pending', 'sent')",
+      ref,
+    )
+    .toArray()
+    .map(fromDispatchRow);
+}
+
+/**
+ * A group's dispatch ends before it started anything: pending, or sent with no run registered (the
+ * runner's registration then answers 404, and it starts nothing). Whether it ended.
+ */
+function cancelUnstarted(
+  sql: SqlStorage,
+  ref: Dispatch.Ref,
+  why: string,
+): boolean {
+  const ended =
+    sql.exec(
+      "UPDATE ci_dispatches SET state = 'cancelled', next_at = NULL, error = ? WHERE dispatch_id = ? AND " +
+        "(state = 'pending' OR (state = 'sent' AND NOT EXISTS " +
+        "(SELECT 1 FROM ci_registrations WHERE dispatch_id = ?)))",
+      why.slice(0, MAX_ERROR),
+      ref.dispatchId,
+      ref.dispatchId,
+    ).rowsWritten > 0;
+  if (ended) unwatch(sql, ref);
+  return ended;
+}
+
 /**
  * Insert a pending dispatch, due at `due`. An event recorded twice makes one: the second insert of
  * an `eventId` writes nothing, and the answer is false.
@@ -27,14 +69,15 @@ function insertDispatch(
 ): boolean {
   return (
     sql.exec(
-      "INSERT INTO ci_dispatches (dispatch_id, event_id, body, actor_id, actor_owner_id, rerun_of, state, tries, " +
-        "next_at, created_at) VALUES (?, ?, ?, ?, ?, ?, 'pending', 0, ?, ?) ON CONFLICT (event_id) DO NOTHING",
+      "INSERT INTO ci_dispatches (dispatch_id, event_id, body, actor_id, actor_owner_id, rerun_of, group_ref, " +
+        "state, tries, next_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', 0, ?, ?) ON CONFLICT (event_id) DO NOTHING",
       d.dispatchId,
       d.eventId,
       JSON.stringify(d.body),
       d.actorId,
       d.actorOwnerId,
       d.body.rerun?.runId ?? null,
+      isGroupRef(d.body.ref) ? d.body.ref : null,
       due,
       now,
     ).rowsWritten > 0
@@ -402,6 +445,9 @@ function disarm(sql: SqlStorage): void {
 }
 
 export {
+  cancelUnstarted,
+  isGroupRef,
+  selectGroup,
   DISPATCH_GRACE_MS,
   isLive,
   MAX_ERROR,

@@ -4,7 +4,7 @@
 // at another path, a file put back as it was) makes a pack that shares some. git refuses a pack that
 // holds an object twice ("appears twice in the pack"), so a wrong count here is a repository nobody
 // can clone.
-import { ok, strictEqual } from "node:assert/strict";
+import { deepStrictEqual, ok, strictEqual } from "node:assert/strict";
 import { execFile, spawn, type ChildProcess } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -202,5 +202,46 @@ void describe("commits without a push, cloned", () => {
     await git(work, "push", "origin", "HEAD:refs/heads/main");
     await put("a.txt", "the same content\n");
     await clonesWhole();
+  });
+
+  void it("counts a pull request's commits, files and lines, when it opens and after a push", async () => {
+    const work = await clonesWhole();
+    await git(work, "switch", "-c", "topic");
+    const change = async (path: string, text: string): Promise<void> => {
+      writeFileSync(join(work, path), text);
+      await git(work, "add", path);
+      await git(work, "commit", "-m", "change " + path);
+    };
+    await change("one.txt", "1\n2\n");
+    await change("two.txt", "1\n");
+    await git(work, "push", "origin", "topic");
+    const pulls = `/api/v3/repos/${REPO}/pulls`;
+    const opened = await call("POST", pulls, token, {
+      title: "Two files",
+      head: "topic",
+      base: "main",
+    });
+    const at = pulls + "/" + String(field(opened, "number"));
+    const sizeOf = (p: unknown): unknown[] =>
+      ["commits", "changed_files", "additions", "deletions"].map((k) =>
+        field(p, k),
+      );
+    /** The pull's size once head `sha` is counted; until then every read says null, never 0. */
+    const counted = async (sha: string): Promise<unknown[]> => {
+      for (let i = 0; i < 120; i++) {
+        const p = await call("GET", at, token);
+        const size = sizeOf(p);
+        if (field(p, "head", "sha") === sha && !size.includes(null))
+          return size;
+        await new Promise((r) => setTimeout(r, 500));
+      }
+      throw new Error("the pull request's size was never counted");
+    };
+    const head = async (): Promise<string> =>
+      (await git(work, "rev-parse", "HEAD")).trim();
+    deepStrictEqual(await counted(await head()), [2, 2, 3, 0]);
+    await change("one.txt", "1\n");
+    await git(work, "push", "origin", "topic");
+    deepStrictEqual(await counted(await head()), [3, 2, 2, 0]);
   });
 });

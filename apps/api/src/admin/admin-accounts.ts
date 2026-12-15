@@ -324,7 +324,7 @@ async function putAccountGrant(
       token: (await adminAccess(call.env, caller, req)).token,
     },
     { accountId: agent.id },
-    { grant },
+    { grant, version: null },
   );
   const set = view.grant ?? grant;
   return Response.json({
