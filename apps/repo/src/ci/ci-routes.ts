@@ -50,7 +50,7 @@ const CI_ROUTES: readonly Route[] = [
     accepts: read,
     subrequests: 1,
     summary:
-      "The newest check run per name at a commit, by name, paged by `after` (checks:read).",
+      "The newest check run per name at a commit (checks:read): by name, or with `order=state` failing first, then pending, then passing, each by name. Paged by `cursor` and `limit` (at most 100).",
   },
   {
     aspect: "ci",
@@ -68,7 +68,16 @@ const CI_ROUTES: readonly Route[] = [
     accepts: read,
     subrequests: 1,
     summary:
-      "The newest status per context at a commit, by context, paged by `after` (checks:read).",
+      "The newest status per context at a commit, by context, paged by `cursor` (checks:read).",
+  },
+  {
+    aspect: "ci",
+    method: "GET",
+    path: "/ci/states",
+    accepts: read,
+    subrequests: 1,
+    summary:
+      "Each commit's rolled-up state over its check runs and statuses (checks:read): `oids`, 1 to 100 comma-separated commit ids. Ci.CommitState[] in their order; state null where nothing reported.",
   },
   {
     aspect: "ci",
