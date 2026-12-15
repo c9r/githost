@@ -337,10 +337,15 @@ const segs = (path: string) =>
 /** An issue file's page, under Issues at the file's own path: /<owner>/<repo>/issues/<path>.md. */
 export const issueFilePath = (repo: string, path: string) =>
   `${repoPath(repo)}/issues/${segs(path)}`;
-/** A board, under Projects: every project's at /projects/board, a project's at /projects/<path>/board. */
+/** A project's own folder name is a page's word (`board`, `overview`): its pages take the word after it too. */
+const reserved = (project: string) => /(^|\/)(board|overview)$/.test(project);
+/**
+ * A board, the Projects tab's front: every project's at /projects, a project's at /projects/<path>
+ * (/projects/<path>/board when the folder itself is named board or overview).
+ */
 export const boardPath = (repo: string, project = "") =>
-  `${repoPath(repo)}/projects/${project !== "" ? `${segs(project)}/` : ""}board`;
-/** The Projects tab: every project, root first, with the board of all of them on top. */
+  project === "" ? `${repoPath(repo)}/projects` : `${repoPath(repo)}/projects/${segs(project)}${reserved(project) ? "/board" : ""}`;
+/** The Projects tab: every project's board. */
 export const projectsPath = (repo: string) => `${repoPath(repo)}/projects`;
 /** GET /api/repos/:repo/decisions/<path>. */
 export type DecisionPage = Decision & {
@@ -448,13 +453,18 @@ export function projectLine(p: RecordProject): string | null {
  * `overview`'s, is /projects/<its path>/overview. projectOf reads either back.
  */
 export const recordPath = (repo: string, project = ""): string =>
-  project === ""
-    ? repoPath(repo)
-    : `${repoPath(repo)}/projects/${segs(project)}${/(^|\/)(board|overview)$/.test(project) ? "/overview" : ""}`;
-/** The project a /projects/<path> page is for: recordPath's `/overview` taken off where it added one. */
-export const projectOf = (path: string): string => {
-  const bare = path.replace(/\/overview$/, "");
-  return bare !== path && /(^|\/)(board|overview)$/.test(bare) ? bare : path;
+  project === "" ? repoPath(repo) : `${repoPath(repo)}/projects/${segs(project)}/overview`;
+/**
+ * What a /projects/<path> page is: a project's overview (its path then `/overview`), or its board
+ * (its path, or its path then `/board`, the older address). `canonical` is false where the address
+ * is an older one boardPath no longer writes.
+ */
+export const projectRoute = (path: string): { page: "board" | "overview"; project: string; canonical: boolean } => {
+  const m = /^(?:(.*)\/)?(overview|board)$/.exec(path);
+  if (m === null) return { page: "board", project: path, canonical: true };
+  const project = m[1] ?? "";
+  if (m[2] === "overview") return { page: "overview", project, canonical: true };
+  return { page: "board", project, canonical: project !== "" && reserved(project) };
 };
 /**
  * What to call a plan or status file: its heading, unless that's only a generic word ("Plan",

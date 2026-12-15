@@ -50,14 +50,17 @@ export const CEILINGS: Record<string, number> = {
   "[owner]/[repo]/compare.astro": 9, // refs, repo, compare, the open pull request for this head and base (branches, writers), plus the shell's and page's fixed calls; a refused "Create pull request" post adds POST /pulls
   "[owner]/[repo]/index.astro": 12, // the Overview: repo (with its description), refs, the ref log (30), open pulls (100), the README, the status-and-projects summary, the status rendered, the read marker, the watches, plus the shell's fixed calls (was 10, when a root was one or the other)
   "[owner]/[repo]/record/[...path].astro": 3, // where the Record tab's pages were: a 301, past the shell's fixed calls
-  "[owner]/[repo]/projects/index.astro": 6, // the Projects tab: repo, the root's record summary, plus the shell's fixed calls; a refused "Start project" post adds POST /projects (a started one redirects)
-  "[owner]/[repo]/projects/[...path].astro": 11, // a project: repo, its record summary (one Repo DO read), the status rendered, the read marker, the watches, its plan rendered, its board, plus the shell's fixed calls
+  // The Projects page (lib/board-page.ts), every project's or one's: the shell's and the repository's
+  // fixed calls, the board, the projects for the picker, then the issue folder's README (or, with no
+  // board, the record, to tell a missing project from an unset board): 9. A move or a drop adds the
+  // card's blob read and the commit, and redirects before the README; Start a project adds POST
+  // /projects. Filters, swimlanes and the list are drawn from the same board read.
+  "[owner]/[repo]/projects/index.astro": 9,
+  "[owner]/[repo]/projects/[...path].astro": 11, // a project's board (9, above), or its overview: repo, its record summary (one Repo DO read), the status rendered, the read marker, the watches, its plan rendered, its board, plus the shell's fixed calls
   "[owner]/[repo]/issues/[...path].astro": 6, // an issue file (…/issues/<path>.md): repo, its conversation, the file rendered (a comment, close or reopen: the entry and the state, then a redirect), plus the shell's fixed calls
   "[owner]/[repo]/decisions/[...path].astro": 10,
-  // The shell's and the repository's fixed calls, the board, then the issue folder's README (or,
-  // with no board, the record, to tell a missing project from an unset board): 6. A Move adds the
-  // card's blob read and the /files commit, and redirects before the README; a refused one renders.
-  "[owner]/[repo]/projects/[...path]/board.astro": 8,
+  // The older board address: a 301, or the board (9, above) of a folder named board or overview.
+  "[owner]/[repo]/projects/[...path]/board.astro": 9,
   "[owner]/[repo]/board/[...path].astro": 3, // where the boards were: a 301, past the shell's fixed calls
   "[owner]/[repo]/issues/[n].astro": 6, // repo, …/issues/:n/page (issue, its timeline's window: head, Load more slice, tail), …/issues/:n/lists (menus), plus the shell's and page's fixed calls (was 10: one call per list)
   "[owner]/[repo]/issues/index.astro": 10,
