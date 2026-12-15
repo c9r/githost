@@ -144,7 +144,9 @@ export function gitDeps(env: GitEnv, packs: PacksClient): GitDeps {
           : { refused: "rate", retryAfter: retryAfter(rate) };
       } catch (e) {
         if (e instanceof HttpError && e.status === 401)
-          return { refused: "credential" };
+          return {
+            refused: e.type === "grant-stale" ? "grant-stale" : "credential",
+          };
         if (e instanceof HttpError && e.status === 429)
           return { refused: "rate", retryAfter: 60 };
         throw e;
