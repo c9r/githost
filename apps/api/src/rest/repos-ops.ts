@@ -351,8 +351,23 @@ async function postRestoreArchived(
   );
 }
 
+/**
+ * @route DELETE /api/v3/repos/:owner/:repo/git/refs/*
+ */
+async function deleteGitRef(
+  call: RestCall,
+  owner: string,
+  name: string,
+  ref: string,
+): Promise<Response> {
+  const deps = await writer(call);
+  await Archived.deleteGitRef(deps, owner, name, ref);
+  return new Response(null, { status: 204 });
+}
+
 export {
   answerInvitation,
+  deleteGitRef,
   getActivity,
   getArchivedRefs,
   getCollaborators,

@@ -350,6 +350,11 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
           : CodeOps.getProvenance(call, b, c, ref),
       );
     }
+    // GitHub's git refs: a delete (gh pr merge --delete-branch); the ref is the rest of the path.
+    if (tail.length >= 3 && tail[0] === "git" && tail[1] === "refs") {
+      if (routing.request.method !== "DELETE") return notAllowed();
+      return await ReposOps.deleteGitRef(call, b, c, tail.slice(2).join("/"));
+    }
     if (tail.length === 1 && tail[0] === "archived-refs")
       return await get(() => ReposOps.getArchivedRefs(call, b, c));
     if (

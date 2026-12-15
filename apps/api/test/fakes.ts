@@ -1097,6 +1097,19 @@ async function fakeRepo(
         next: null,
       },
     };
+  // DELETE /refs?ref=: refs/heads/topic exists; any other ref doesn't.
+  if (s.method === "DELETE" && path === "/refs") {
+    const ref = new URL("https://repo" + s.path).searchParams.get("ref");
+    return ref === "refs/heads/topic"
+      ? {
+          status: 200,
+          body: { ref, oid: "c".repeat(40), kept: 42 },
+        }
+      : {
+          status: 422,
+          body: { type: "validation", message: "Reference does not exist" },
+        };
+  }
   if (s.method === "POST" && /^\/refs\/kept\/\d+\/restore$/.test(path))
     return {
       status: 200,

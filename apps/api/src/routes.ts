@@ -283,6 +283,15 @@ const REST_ROUTES: readonly Route[] = [
   },
   {
     aspect: "rest",
+    method: "DELETE",
+    path: "/api/v3/repos/:owner/:repo/git/refs/:ref",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "GitHub's ref delete (`heads/<branch>`, as gh pr merge --delete-branch sends it): the Repo deletes it as a push of its deletion would be, on the caller's seal, and keeps its tip (archived-refs/restore undoes it): rest deleteGitRef (≤2). 204; 403 when protection forbids it; 422 \"Reference does not exist\", and for the default branch.",
+  },
+  {
+    aspect: "rest",
     method: "POST",
     path: "/api/v3/repos/:owner/:repo/archived-refs/restore",
     accepts: [raw],
