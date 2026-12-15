@@ -9,7 +9,7 @@ import { HttpError } from "@githost/lib/http-error";
 import { toHttpErrorResponse } from "@githost/lib/http-error-response";
 import { nextPathSegment, type Routing } from "@githost/lib/routing";
 import type { Env } from "./cloudflare.ts";
-import { routeCiService, type LogPut } from "./ci/ci-service.ts";
+import { routeCiService, type LogGet, type LogPut } from "./ci/ci-service.ts";
 import { routeCodeService } from "./code/code-service.ts";
 import { routeGitService } from "./git/git-service.ts";
 import { engineFromEnv, type EnginePort } from "./packs/engine-port.ts";
@@ -25,6 +25,8 @@ interface ServicePorts {
   readonly tenant: Tenant.Port;
   /** The engine's log put, for a job's log (ci-service.ts). */
   readonly logPut: LogPut;
+  /** The engine's whole-log get, for a job's log download (ci-service.ts). */
+  readonly logGet: LogGet;
   /** This Worker's own entrypoint, for the merged reads' child (ctx.exports.RepoService). */
   readonly self: DomainStub;
 }
@@ -36,7 +38,7 @@ async function routeService(
   const [segment, path] = nextPathSegment(routing.path);
   switch (segment) {
     case "ci":
-      return await routeCiService({ ...routing, path }, ports.logPut);
+      return await routeCiService({ ...routing, path }, ports);
     case "code":
       return await routeCodeService({ ...routing, path }, ports.engine);
     case "git":
@@ -71,6 +73,9 @@ async function handleRepoService(
     logPut:
       ports.logPut ??
       (async (access, req, log) => engineService.logPut(access, req, log)),
+    logGet:
+      ports.logGet ??
+      (async (access, req) => engineService.logGet(access, req)),
     self: ports.self ?? {
       fetch: async (input, init) =>
         handleRepoService(new Request(input, init), env, resolved),

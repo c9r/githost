@@ -13,6 +13,7 @@ import type { GrantScope, Purpose } from "../src/engine.ts";
 import { scopeDigest } from "../src/grants.ts";
 import {
   LOG_SIZE_HEADER,
+  logGetRoute,
   logRangeRoute,
   MAX_LOG_RANGE,
   type SizedStream,
@@ -53,11 +54,16 @@ function bucket(): { packs: R2Bucket; stored: Map<string, Uint8Array> } {
       stored.set(key, bytes);
       return { key, size: bytes.byteLength };
     },
-    get(key: string, o: { range: { offset: number; length: number } }) {
+    get(key: string, o?: { range: { offset: number; length: number } }) {
       if (key.endsWith("/500"))
         return Promise.reject(new Error("get: internal error (10001)"));
       const bytes = stored.get(key);
       if (bytes === undefined) return Promise.resolve(null);
+      if (o === undefined)
+        return Promise.resolve({
+          size: bytes.byteLength,
+          body: new Response(bytes).body,
+        });
       if (o.range.offset > bytes.byteLength)
         return Promise.reject(
           new Error("get: The requested range is not satisfiable (10039)"),
@@ -141,6 +147,10 @@ void describe("CI logs", () => {
       new Uint8Array(await range.arrayBuffer()),
       log.slice(7, 15),
     );
+    // The whole log, with its length, under the same read grant.
+    const whole = await logGetRoute({ grant: read, scope, key: KEY }, ctx);
+    assert.equal(whole.headers.get("content-length"), String(log.byteLength));
+    assert.deepEqual(new Uint8Array(await whole.arrayBuffer()), log);
     // Past the end is 416; a log never stored is 404.
     assert.equal(
       await statusOf(
@@ -240,6 +250,13 @@ void describe("CI logs", () => {
       ),
     );
     assert.equal(r2.stored.size, 0);
+    // Another job's log isn't the grant's to get.
+    assert.equal(
+      await statusOf(
+        logGetRoute({ grant: write, scope, key: `ci/${REPO}/logs/43` }, ctx),
+      ),
+      403,
+    );
     // A code grant reads no log.
     assert.equal(
       await statusOf(
