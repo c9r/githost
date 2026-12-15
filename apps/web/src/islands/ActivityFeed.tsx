@@ -461,6 +461,32 @@ function Row({ e, run, at, fresh, showWho, showRepo, owner }: RowProps) {
 const MAX = 200;
 /** Failed polls in a row before the feed pauses (with backoff, about five minutes of trying). */
 const MAX_FAILURES = 12;
+/**
+ * The least time between one answer and the next ask. Each ask is a page view on the viewer's
+ * `web` limit (2,000 an hour, docs/api/rate-limits.md), and a busy program answers a long poll at
+ * once, so asking again at once would spend the limit in minutes on one open page. At this gap an
+ * open, visible feed costs at most 360 an hour, and its events still arrive within ten seconds.
+ */
+const MIN_GAP_MS = 10_000;
+
+/** Wait `ms`, then until the page is visible: a feed in a background tab doesn't ask. */
+async function gap(ms: number, signal: AbortSignal): Promise<void> {
+  await new Promise<void>((r) => {
+    const t = setTimeout(r, ms);
+    signal.addEventListener("abort", () => (clearTimeout(t), r()), {
+      once: true,
+    });
+  });
+  while (document.hidden && !signal.aborted)
+    await new Promise<void>((r) => {
+      const go = () => {
+        document.removeEventListener("visibilitychange", go);
+        r();
+      };
+      document.addEventListener("visibilitychange", go);
+      signal.addEventListener("abort", go, { once: true });
+    });
+}
 // Event ids are per repository; the feed merges repositories.
 const key = (e: GitEvent) => `${e.repo}:${e.id}`;
 
@@ -564,6 +590,7 @@ export default function ActivityFeed({
               `${added.length} new ${added.length === 1 ? "event" : "events"}`,
             );
           }
+          await gap(MIN_GAP_MS, ctl.signal);
         } catch {
           if (stopped()) return;
           failures++;
