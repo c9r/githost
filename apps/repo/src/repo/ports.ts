@@ -105,6 +105,14 @@ function tenantPort(env: Env): Tenant.Port {
       const ref = { tenantId };
       return TenantClient.usage(await tenantAccess(env, ref, "usage"), ref);
     },
+    async chargeCi(tenantId, body) {
+      const ref = { tenantId };
+      await TenantClient.chargeCi(
+        await tenantAccess(env, ref, "usage"),
+        ref,
+        body,
+      );
+    },
     async settle(tenantId, s) {
       const ref = { tenantId };
       await TenantClient.settle(await tenantAccess(env, ref, "usage"), ref, s);

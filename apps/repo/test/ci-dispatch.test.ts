@@ -18,6 +18,7 @@ import type { LogGet, LogPut } from "../src/ci/ci-service.ts";
 import * as CiControlOps from "../src/ci/ci-control-ops.ts";
 import * as CiDispatchOps from "../src/ci/ci-dispatch-ops.ts";
 import * as CiDispatchSql from "../src/ci/ci-dispatch-sql.ts";
+import * as CiChargeOps from "../src/ci/ci-charge-ops.ts";
 import * as CiJobsOps from "../src/ci/ci-jobs-ops.ts";
 import type * as Issues from "../src/issues/issues.ts";
 import * as CiLogsOps from "../src/ci/ci-logs-ops.ts";
@@ -33,6 +34,7 @@ import type { RepoDomain } from "../src/repo/repo-domain.ts";
 import type * as Repo from "../src/repo/repo.ts";
 import type * as Tenant from "../src/repo/tenant-port.ts";
 import type * as Reach from "../src/tenant/reach/reach.ts";
+import type * as Usage from "../src/tenant/usage/usage.ts";
 import * as DecisionsSql from "../src/decisions/decisions-sql.ts";
 import { TEST_KEYS } from "./keys.ts";
 import { testSeal } from "./seal.ts";
@@ -50,6 +52,8 @@ interface World {
   readonly stub: DurableObjectStub<RepoDomain>;
   readonly sent: Dispatch.Wire[];
   readonly admits: number[];
+  /** The CI charges the payer's Tenant took. */
+  readonly charges: Usage.CiChargeBody[];
   readonly engineCalls: [string, unknown][];
   /** The engine's stored CI logs, by key, which its logRange reads as EngineService would. */
   readonly logs: Map<string, Uint8Array>;
@@ -87,6 +91,7 @@ async function world(): Promise<World> {
     stub,
     sent: [],
     admits: [],
+    charges: [],
     engineCalls: [],
     logs: new Map(),
     roles: new Map(),
@@ -116,6 +121,10 @@ async function world(): Promise<World> {
             : Promise.reject(new Error("no role reads here")),
         grant: () => Promise.reject(new Error("no grant reads here")),
         reserve: () => Promise.reject(new Error("no reserves here")),
+        chargeCi: (_t, body) => {
+          w.charges.push(body);
+          return Promise.resolve();
+        },
         admitCi: (_t, body) => {
           w.admits.push(body.repoId);
           return Promise.resolve(w.admit);
@@ -261,6 +270,23 @@ const step = (w: World, now = Date.now()) =>
       now,
     );
     await CiDispatchOps.sendDue(context, now);
+  });
+
+/** Send the queued ci/charge messages, as the alarm would, and answer what they carried. */
+const sendCharges = (w: World) =>
+  runInDurableObject(w.stub, async (instance: RepoDomain) => {
+    const context = instance.context;
+    if (context === undefined) throw new Error("not constructed");
+    const rows = context.sql
+      .exec<{ payload: string }>(
+        "DELETE FROM actor_queue WHERE type = 'ci/charge' RETURNING payload",
+      )
+      .toArray();
+    const messages = rows.map(
+      (r) => JSON.parse(r.payload) as CiChargeOps.ChargeMessage,
+    );
+    for (const m of messages) await CiChargeOps.sendCharge(context, m);
+    return messages;
   });
 
 /** The queued ci/dispatch messages' due times. */
@@ -919,12 +945,24 @@ describe("a job's reports", () => {
     });
     expect(job?.completedAt).not.toBeNull();
     expect(await runState(w, r.runId)).toMatchObject({ status: "in_progress" });
+    // Nothing is charged while the attempt runs.
+    expect(await sendCharges(w)).toEqual([]);
     // The last job completes without a conclusion: it failed, and so did the run.
     await report(w, r.id, r.test, { status: "completed" }, r.seal);
     expect(await runState(w, r.runId)).toMatchObject({
       status: "completed",
       conclusion: "failure",
     });
+    // The finished attempt charges its payer once: each job that ran, a minute at least.
+    const charged = await sendCharges(w);
+    expect(charged).toHaveLength(1);
+    expect(w.charges).toEqual([
+      {
+        chargeKey: CiChargeOps.chargeKey(w.repoId, r.runId, 1),
+        period: CiChargeOps.periodOf(Date.now()),
+        seconds: 120,
+      },
+    ]);
     // A finished job stays finished: a late report changes nothing.
     const late = await report(
       w,
