@@ -903,7 +903,12 @@ class TenantDomain extends DurableObject<Env> {
     const context = access.context;
     switch (key) {
       case "GET /feed/pull": {
-        const kind = oneOf(url, "kind", ["events", "repos", "reviews"]);
+        const kind = oneOf(url, "kind", [
+          "events",
+          "repos",
+          "reviews",
+          "search",
+        ]);
         const reviews = kind === "reviews";
         const filter = oneOf(url, "filter", ["all", "involved", "authored"]);
         const state = oneOf(url, "state", ["open", "closed", "all"]);
@@ -918,6 +923,7 @@ class TenantDomain extends DurableObject<Env> {
               filter: reviews ? filter : null,
               state: reviews ? state : null,
               after: kind === "events" ? optionalSeq(url, "after") : null,
+              q: kind === "search" ? (url.searchParams.get("q") ?? "") : null,
             },
             Date.now(),
           ),

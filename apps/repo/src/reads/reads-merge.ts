@@ -114,6 +114,17 @@ const REVIEWS: Order<Reviews.Entry> = {
     String(r.updatedAt) + "." + String(r.repoId) + "." + String(r.number),
 };
 
+/** Search matches by repo id (each source's keyset: `<repoId>`): ids are global, so every source agrees. */
+const SEARCH: Order<Directory.RepoEntry> = {
+  desc: false,
+  key: (r) => [r.repoId],
+  at(cursor) {
+    const id = Number(cursor);
+    return Number.isSafeInteger(id) ? [id] : gone();
+  },
+  after: (r) => String(r.repoId),
+};
+
 /** One source's page as the merge sees it. */
 interface SourcePage<T> {
   readonly tenantId: number;
@@ -317,6 +328,7 @@ export {
   END,
   REPOS,
   REVIEWS,
+  SEARCH,
   decodeCursor,
   encodeCursor,
   eventsCursor,

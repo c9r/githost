@@ -29,6 +29,10 @@ const CASES: Readonly<Record<keyof typeof F, Case>> = {
         limit: 30,
       }),
   },
+  webSearchesAMembersRepositories: {
+    f: F.webSearchesAMembersRepositories,
+    call: (a) => ReadsClient.search(a, { q: "edg", cursor: null, limit: 30 }),
+  },
   aCursorOutsideTheWindow: {
     f: F.aCursorOutsideTheWindow,
     call: (a) =>
