@@ -1,5 +1,5 @@
 {
-  // Scripts, tests and plugins/ (githost's Claude Code plugin): run by Node directly (type stripping), so erasable syntax only and .ts
+  // Scripts, tests, brand/ (the mark and its kit) and plugins/ (githost's Claude Code plugin): run by Node directly (type stripping), so erasable syntax only and .ts
   // import extensions. apps/* and tests/ui (the DOM lib, for its page.evaluate functions) keep their
   // own configs; `pnpm typecheck` runs this one, then theirs.
   "extends": "./tsconfig.base.json",
@@ -13,6 +13,6 @@
     "erasableSyntaxOnly": true,
     "allowImportingTsExtensions": true
   },
-  "include": ["scripts", "tests", "plugins"],
+  "include": ["scripts", "tests", "plugins", "brand"],
   "exclude": ["tests/ui"]
 }
