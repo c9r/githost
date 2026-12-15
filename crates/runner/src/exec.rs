@@ -82,8 +82,9 @@ pub fn give(root: &Path, uid: u32, gid: u32) -> io::Result<()> {
 }
 
 /// From here on this thread opens, writes and follows links to files as `uid`, and no more: what
-/// the kernel refuses that user, it refuses the runner. None is the runner itself again. A thread
-/// and the processes it starts begin as the one that started them; only root can change it.
+/// the kernel refuses that user, it refuses the runner. None is the runner itself again. Threads
+/// it starts begin as it is; a program it starts gets the rights of its own user, so `spawn` says
+/// which. Only root can change it.
 #[cfg(target_os = "linux")]
 pub fn act_as(uid: Option<u32>) -> io::Result<()> {
     let id = uid.unwrap_or(0);

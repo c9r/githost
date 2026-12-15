@@ -415,6 +415,11 @@ impl Scope {
     pub fn set(&mut self, name: &str, v: Value) {
         self.contexts.insert(name.to_ascii_lowercase(), v);
     }
+    /// The same scope with the contexts `names` lists and no others.
+    pub fn only(&self, names: &[&str]) -> Scope {
+        let contexts = self.contexts.iter().filter(|(k, _)| names.contains(&k.as_str())).map(|(k, v)| (k.clone(), v.clone())).collect();
+        Scope { contexts, ..self.clone() }
+    }
     pub fn get(&self, name: &str) -> Option<&Value> {
         self.contexts.get(&name.to_ascii_lowercase())
     }

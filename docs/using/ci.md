@@ -251,8 +251,10 @@ action always comes from github.com, never from a githost repository of the same
 - JavaScript actions run with Node 24, whichever `node` version they ask for, as on GitHub. Their
   post scripts run after the job's steps, last first. A `pre` script runs just before the action's
   main script, where GitHub runs it before the job's first step.
-- Composite actions run step by step, and may use others, up to 10 deep. They see their inputs and
-  not the repository's secrets: pass one as an input if it needs it.
+- Composite actions run step by step, and may use others, up to 10 deep.
+- An action can't read the repository's secrets, whatever its file says: pass one as an input or in
+  `env` if it needs it. It can read the job's `GITHUB_TOKEN`, as on GitHub, so `permissions:` is what
+  limits an action you don't know.
 - An action's own caching, such as `cache: npm` in `setup-node`, doesn't work yet: the action warns
   and goes on. An `actions/cache` step does.
 - Problem matchers, which turn a compiler's output into annotations, are ignored.
@@ -535,7 +537,9 @@ runner's fallback: it needs the runner to start as root, and refuses jobs otherw
 - **Each job is a user of its own.** The runner runs as root and starts each job's processes as a
   user of its own (20000 and up), with the job's directory handed to that user and closed to others.
   The runner itself touches that directory only with the same user's rights, so a link a job leaves
-  there leads nowhere the job couldn't go.
+  there leads nowhere the job couldn't go. A runner you host yourself that isn't root has no user to
+  give each job: it follows such a link with its own rights, so give it an account that can read
+  nothing you'd keep from a job.
 - **The runner's secret is this dispatch's own.** It is derived from `RUNNER_SECRET`, which no
   container holds, and the dispatch id, so even if read it would open no other dispatch's
   container. githost doesn't take it at all.

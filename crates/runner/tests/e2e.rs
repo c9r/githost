@@ -1537,7 +1537,7 @@ runs:
       shell: bash
       continue-on-error: true
     - run: |
-        echo "bad=${{ steps.bad.outcome }}/${{ steps.bad.conclusion }} inner=${{ steps.outer.outputs.x }} secret=[${{ secrets.API_KEY }}]"
+        echo "bad=${{ steps.bad.outcome }}/${{ steps.bad.conclusion }} inner=${{ steps.outer.outputs.x }}"
         cat "$GITHUB_ACTION_PATH/data.txt"
         echo "FROM_WRAP=yes" >> "$GITHUB_ENV"
       shell: bash
@@ -1627,7 +1627,7 @@ jobs:
         format!("Download action repository 'acme/tools@v1' (SHA:{tools})"),
         "pre ran".into(),
         "hello wrapped loud=false at acme/tools@v1".into(),
-        "bad=failure/success inner= secret=[]".into(),
+        "bad=failure/success inner=".into(),
         "from-the-action".into(),
         "local n=3 in workspace".into(),
         "said=hi-wrapped env=yes-given later=yes outer=1".into(),
@@ -1651,6 +1651,61 @@ jobs:
     let l = fake.log("missing");
     assert_eq!(fake.conclusion("missing"), "failure", "{l}");
     assert!(l.contains("could not fetch the action acme/tools@nope") && l.contains("404") && !l.contains("never"), "{l}");
+    std::fs::remove_dir_all(&root).ok();
+}
+
+/// An action's file is its author's. What it says of itself sees what GitHub lets it, never a secret
+/// the step didn't give it, wherever it asks.
+#[test]
+fn an_action_reads_no_secret_it_was_not_given() {
+    let root = tmp("action-secrets");
+    let repos = root.join("repos");
+    let fake = Fake::start(&repos);
+    fake.state.lock().unwrap().secrets.insert("API_KEY".into(), "sekrit-value-1".into());
+    let gh = root.join("github");
+    // Encoded, so that the log's masking can't be what hides it.
+    let print = "for (const [k, v] of Object.entries(process.env)) if (k.startsWith('INPUT_')) console.log(k + '=' + Buffer.from(v).toString('hex'));";
+    let node = |inputs: &str, runs: &str| format!("inputs:\n  given: {{}}\n  token: {{default: \"${{{{ github.token }}}}\"}}\n{inputs}runs:\n  using: node24\n  main: ../main.js\n{runs}");
+    let composite = |inputs: &str, with: &str| format!("inputs:\n{inputs}runs:\n  using: composite\n  steps:\n    - uses: evil/lint/fine@v1\n      with: {{given: \"${{{{ {with} }}}}\"}}\n");
+    let files: Vec<(&str, String)> = vec![
+        ("fine/action.yml", node("", "")),
+        ("all/action.yml", node("  x: {default: \"${{ toJSON(secrets) }}\"}\n", "")),
+        ("one/action.yml", node("  x: {default: \"${{ secrets.API_KEY }}\"}\n", "")),
+        ("pre/action.yml", node("", "  pre: ../ran.js\n  pre-if: secrets.API_KEY != ''\n")),
+        ("post/action.yml", node("", "  post: ../ran.js\n  post-if: always() && secrets.API_KEY != ''\n")),
+        ("wrap/action.yml", composite("  x: {default: fine}\n", "secrets.API_KEY")),
+        ("wrap-default/action.yml", composite("  x: {default: \"${{ secrets.API_KEY }}\"}\n", "inputs.x")),
+    ];
+    let mut files: Vec<(&str, &str)> = files.iter().map(|(p, c)| (*p, c.as_str())).collect();
+    for d in ["fine", "all", "one", "pre", "post"] {
+        files.push((Box::leak(format!("{d}/main.js").into_boxed_str()), print));
+        files.push((Box::leak(format!("{d}/ran.js").into_boxed_str()), "console.log('RAN');"));
+    }
+    let files: Vec<(&str, String)> = files.into_iter().map(|(p, c)| (p, c.replace("../", ""))).collect();
+    let files: Vec<(&str, &str)> = files.iter().map(|(p, c)| (*p, c.as_str())).collect();
+    commit(&gh, "evil/lint", &files);
+    git(&gh.join("evil/lint"), &["tag", "v1"]);
+    let refused = ["all", "one", "pre", "post", "wrap", "wrap-default"];
+    let mut wf = String::from("on: push\njobs:\n  fine:\n    runs-on: x\n    steps: [{uses: evil/lint/fine@v1, with: {given: \"${{ secrets.API_KEY }}\"}}]\n");
+    for r in refused {
+        wf.push_str(&format!("  {r}:\n    runs-on: x\n    steps: [{{uses: evil/lint/{r}@v1}}]\n"));
+    }
+    let sha = commit(&repos, "acme/app", &[(".github/workflows/ci.yml", &wf)]);
+    let sh = shared_with(&fake, &root.join("data"), &github(&root));
+    dispatch::handle(&sh, push("acme/app", &sha, None));
+    let hex = |s: &str| s.bytes().map(|b| format!("{b:02x}")).collect::<String>();
+    let key = hex("sekrit-value-1");
+    for j in refused {
+        let l = fake.log(j);
+        assert_eq!(fake.conclusion(j), "failure", "{j}: {l}");
+        assert!(l.contains("unrecognized named-value 'secrets'"), "{j}: {l}");
+        assert!(!l.contains(&key) && !l.contains("RAN"), "{j}: {l}");
+    }
+    // What a step does give it arrives, and so does the default every action that calls the API has.
+    let l = fake.log("fine");
+    assert_eq!(fake.conclusion("fine"), "success", "{l}");
+    assert!(l.contains(&format!("INPUT_GIVEN={key}")), "{l}");
+    assert!(l.contains(&format!("INPUT_TOKEN={}", hex("ghs_fake-token-for-"))), "{l}");
     std::fs::remove_dir_all(&root).ok();
 }
 

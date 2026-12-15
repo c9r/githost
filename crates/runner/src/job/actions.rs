@@ -19,6 +19,12 @@ const ACTION_FILE_MAX: u64 = 1 << 20;
 /// How long post steps may take when the job has already used all of its own time.
 const POST_GRACE: Duration = Duration::from_secs(300);
 
+/// What an action's own file may read, by where it says it: GitHub's lists (actions/runner,
+/// src/Runner.Worker/action_yaml.json). The file is its author's, not the workflow's, so it never
+/// sees `secrets`: an action has the ones a step gives it as inputs.
+const DEFAULT_CONTEXTS: &[&str] = &["github", "strategy", "matrix", "job", "runner"];
+const ACTION_CONTEXTS: &[&str] = &["github", "inputs", "strategy", "matrix", "steps", "job", "runner", "env"];
+
 /// The composite action whose steps are running: what its expressions and processes see.
 #[derive(Clone)]
 pub(super) struct Frame {
@@ -30,11 +36,10 @@ pub(super) struct Frame {
 }
 
 impl Frame {
-    /// The contexts an action's own steps see: its inputs, where it is, and none of the
-    /// repository's secrets (an action gets those it's given as inputs, as on GitHub).
+    /// The contexts an action's own steps see, its inputs and where it is among them.
     pub(super) fn apply(&self, s: &mut Scope) {
+        *s = s.only(ACTION_CONTEXTS);
         s.set("inputs", self.inputs.clone());
-        s.set("secrets", json!({}));
         if let Some(Value::Object(g)) = s.get("github").cloned() {
             let mut g = g;
             g.insert("action_path".into(), json!(self.dir.to_string_lossy()));
@@ -103,15 +108,15 @@ impl Runner<'_> {
         let dir = self.root.join("actions").join(n.to_string()).join(&r.repo).join(r.git_ref.replace('/', "-"));
         std::fs::create_dir_all(&dir).map_err(|e| format!("could not make a directory for {key}: {e}"))?;
         let archive = self.root.join("actions").join(format!("{n}.tar.gz"));
-        let file = std::fs::File::create(&archive).map_err(|e| format!("could not store {key}: {e}"))?;
         let url = format!("{}/{}/archive/{}.tar.gz", self.env.cfg.actions_url, r.repo, r.git_ref);
-        let out = std::process::Command::new("curl")
-            .args(["-fsSL", "--retry", "3", "--connect-timeout", "20", "--max-time", "300", &url])
-            .stdin(std::process::Stdio::null())
-            .stdout(file)
-            .stderr(std::process::Stdio::piped())
-            .output()
-            .map_err(|e| format!("could not run curl to fetch {key}: {e}"))?;
+        // As the job's user and with nothing of the runner's environment but how to reach the web.
+        // Not in the job's sandbox, which may have no network where an action may still be fetched.
+        let mut env = vec![("PATH".to_string(), self.env.cfg.path.clone())];
+        for k in ["HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "no_proxy", "SSL_CERT_FILE", "CURL_CA_BUNDLE"] {
+            env.extend(std::env::var(k).ok().map(|v| (k.to_string(), v)));
+        }
+        let argv = ["curl", "-fsSL", "--retry", "3", "--connect-timeout", "20", "--max-time", "300", "-o", &archive.to_string_lossy(), &url].map(String::from);
+        let out = exec::spawn(&argv, &self.root, &env, self.env.cfg.limits, self.uid).and_then(|c| c.wait_with_output()).map_err(|e| format!("could not run curl to fetch {key}: {e}"))?;
         if !out.status.success() {
             let why = String::from_utf8_lossy(&out.stderr).trim().to_string();
             let hint = if why.contains("404") { ". Actions come from github.com: is it published there, and is that branch, tag or commit right?" } else { "" };
@@ -156,7 +161,8 @@ impl Runner<'_> {
     pub(super) fn action(&mut self, uses: &str, number: usize, step: &Step, with: &Value, scope: &Scope, env_ctx: &Map<String, Value>, step_env: Vec<(String, String)>, deadline: Instant) -> Result<Proc, String> {
         self.line(&format!("##[group]Run {uses}"));
         let loaded = self.load(uses);
-        let given = loaded.as_ref().map_err(String::clone).and_then(|l| action::inputs_of(&l.action, with, &|d| expr::eval_string(d, scope).map_err(|e| e.to_string())));
+        let defaults = scope.only(DEFAULT_CONTEXTS);
+        let given = loaded.as_ref().map_err(String::clone).and_then(|l| action::inputs_of(&l.action, with, &|d| expr::eval_string(d, &defaults).map_err(|e| e.to_string())));
         if let (Ok(l), Some(w)) = (&loaded, with.as_object()) {
             if !w.is_empty() {
                 self.line("with:");
@@ -203,7 +209,7 @@ impl Runner<'_> {
         // before its main, and only when that runs.
         if let Some(pre) = &runs.pre {
             let cond = runs.pre_if.clone().unwrap_or_else(|| "always()".into());
-            if expr::parse_condition(&cond).and_then(|e| e.eval(scope)).map(|v| expr::truthy(&v)).map_err(|e| format!("pre-if: {e}"))? {
+            if expr::parse_condition(&cond).and_then(|e| e.eval(&scope.only(ACTION_CONTEXTS))).map(|v| expr::truthy(&v)).map_err(|e| format!("pre-if: {e}"))? {
                 match self.node(&script(pre)?, number, env_ctx, own.clone(), deadline)? {
                     Proc::Exited(0) => {}
                     other => return Ok(other),
@@ -321,9 +327,17 @@ impl Runner<'_> {
             let mut env_ctx = base_env.clone();
             env_ctx.extend(self.added_env.iter().map(|(k, v)| (k.clone(), json!(v))));
             let status = Status { failed: self.failed || timed_out, cancelled: self.cancelled(), blocked: false };
-            let scope = self.scope(&env_ctx, &self.needs.clone(), status);
+            let scope = self.scope(&env_ctx, &self.needs.clone(), status).only(ACTION_CONTEXTS);
             // Once a run is cancelled its container is about to go: nothing more starts.
-            let run_it = !self.cancelled() && expr::parse_condition(cond).and_then(|e| e.eval(&scope)).is_ok_and(|v| expr::truthy(&v));
+            let wanted = match expr::parse_condition(cond).and_then(|e| e.eval(&scope)) {
+                Ok(v) => expr::truthy(&v),
+                Err(e) => {
+                    self.line(&format!("##[error]Post {name}: post-if: {e}"));
+                    self.failed = true;
+                    false
+                }
+            };
+            let run_it = wanted && !self.cancelled();
             let number = self.steps.len() as u32 + 1;
             self.steps.push(StepStatus {
                 number,
