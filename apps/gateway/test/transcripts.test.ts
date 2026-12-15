@@ -487,7 +487,8 @@ describe("a program's .githost/config says how its sessions' transcripts are kep
   });
 
   it("transcripts_days sets how long; without a config, 90 days", async () => {
-    await config("tr-days/notes", { transcripts_days: 7 });
+    // As config.rs parses `transcripts_days: 7`: a string.
+    await config("tr-days/notes", { transcripts_days: "7" });
     const a = await startOn("tr-days", "tr-days/notes");
     expect(a.job.transcripts).toBeUndefined();
     const b = await startOn("tr-dflt", "tr-dflt/notes");
