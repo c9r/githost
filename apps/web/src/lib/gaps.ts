@@ -10,10 +10,11 @@
 export const GAPS = {
   "commit-checks": {
     missing:
-      "each commit's checks, rolled up, and a pull request head's check runs and required checks",
+      "a pull request head's check runs, statuses and required checks; each listed pull's and queue entry's checks; a head's check annotations",
     meanwhile:
-      "no check marks beside commits, and no checks in a pull request's merge box or Files changed",
-    closes: "plat-actors (CI's commit states)",
+      "no checks in a pull request's merge box or Files changed, and no failing checks on the pull list's rows or the merge queue's entries (the commit page and commit list show theirs, lib/ci/read.ts)",
+    closes:
+      "web: the pull page's check runs and combined status (two calls, the people in its one naming batch); repo: a pull list's checks in its page read, the queue entry's group checks, and annotations",
   },
   watches: {
     missing: "the viewer's watches in one repository",
@@ -47,14 +48,6 @@ export const GAPS = {
     meanwhile:
       "results in the merged reads' order with Newest and Older, no count, and a hint and start text that name only names, without qualifiers",
     closes: "plat-fetch (@githost/rest searchRepositories over /reads/search)",
-  },
-  "pull-checks": {
-    missing:
-      "each listed pull request's failing required checks, across repositories",
-    meanwhile:
-      "a pull request on Pull requests never reads as waiting on its author for a failing check",
-    closes:
-      "plat-actors (checks on the merged reviews, or CI's commit states for a page of heads)",
   },
   "cross-repo-titles": {
     missing:

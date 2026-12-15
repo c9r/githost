@@ -29,7 +29,6 @@ import {
   shownEvents,
   type EventsAsk,
 } from "../events/read";
-import { gap } from "../gaps";
 import { HOME_EVENTS, feedSince } from "./feed";
 import {
   cardOf,
@@ -157,7 +156,19 @@ function homeRow(r: ReviewRow): HomeRow | null {
       adds: pull.additions,
       dels: pull.deletions,
     },
-    checks: gap("pull-checks", null),
+    // The head's failing required checks, kept on the review entry by repo: they put it on its
+    // author. A head with none shows no state (the overall roll-up isn't on the entry).
+    checks:
+      pull.failingRequired.length === 0
+        ? null
+        : {
+            state: "failing",
+            failing: pull.failingRequired.map((name) => ({
+              name,
+              required: true,
+              url: null,
+            })),
+          },
     waitingOn: r.waitingOn,
     draft: pull.draft,
     updatedAt: entry.updatedAt,

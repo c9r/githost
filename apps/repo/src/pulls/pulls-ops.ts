@@ -25,7 +25,9 @@ import * as IssuesSql from "../issues/issues-sql.ts";
 import { HttpError } from "@githost/lib/http-error";
 import type * as Repo from "../repo/repo.ts";
 import * as Pulls from "./pulls.ts";
+import * as PullsChecks from "./pulls-checks.ts";
 import * as PullsSql from "./pulls-sql.ts";
+import * as ReplicationOps from "../replication/replication-ops.ts";
 import * as RefsSql from "../refs/refs-sql.ts";
 
 /** Open pulls one branch may head (one per base): a push to it moves each, all in that push. */
@@ -247,16 +249,42 @@ function turnAt(
   return Math.max(clock, latest + 1);
 }
 
-/** Store the pull's waiting-on, if it changed. Called by every op that can change it. */
-function refreshWaiting(
-  access: Repo.ContextAccess,
-  number: number,
-  facts: WaitingFacts = { requiredChecksFailing: false },
-): void {
-  const next = waitingOn(access, number, facts);
+/**
+ * Store the pull's waiting-on, if it changed; whether it did. Called by every op that can change
+ * it.
+ */
+function refreshWaiting(access: Repo.ContextAccess, number: number): boolean {
   const row = mustPullRow(access, number);
-  if (JSON.stringify(next) !== row.waitingOn)
-    PullsSql.update(access.context.sql, { number, waitingOn: next });
+  const next = waitingOn(access, number, {
+    requiredChecksFailing:
+      PullsChecks.failingRequired(access.context.sql, row).length > 0,
+  });
+  if (JSON.stringify(next) === row.waitingOn) return false;
+  PullsSql.update(access.context.sql, { number, waitingOn: next });
+  return true;
+}
+
+/** The most open pulls at one head whose waiting-on a check's change refreshes. */
+const WAITING_AT_HEAD = 100;
+
+/**
+ * A check or status changed at `head` (MergeOps.checksChanged, in the ci aspect's transaction):
+ * the open pulls there may now wait on their author for a failing required check, or no longer,
+ * and the Tenant's review lists hear it.
+ */
+function checksChanged(
+  access: Repo.ContextAccess,
+  head: Repo.Oid,
+  now: number,
+): void {
+  for (const n of PullsSql.selectOpenAtHead(
+    access.context.sql,
+    head,
+    WAITING_AT_HEAD,
+  ))
+    // No pull event records this change, so its Tenant entry is sent here (a review list's row).
+    if (refreshWaiting(access, n))
+      ReplicationOps.recordReview(access.context, n, now);
 }
 
 // ---- opening and editing ----
@@ -2351,6 +2379,7 @@ export {
   mustReviewComment,
   waitingOn,
   refreshWaiting,
+  checksChanged,
   openPull,
   editPull,
   moveHead,

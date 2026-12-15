@@ -107,7 +107,10 @@ function parsePull(v: unknown): Reviews.Pull | null {
   // An entry from before verdicts were carried has none, at revision 0.
   const revision: unknown = Reflect.get(v, "revision") ?? 0;
   const verdicts: unknown = Reflect.get(v, "verdicts") ?? [];
-  if (!isCount(revision) || !Array.isArray(verdicts)) return null;
+  // And one from before failing required checks were carried names none.
+  const failing: unknown = Reflect.get(v, "failingRequired") ?? [];
+  if (!isCount(revision) || !Array.isArray(verdicts) || !Array.isArray(failing))
+    return null;
   return {
     baseRef,
     draft,
@@ -125,6 +128,9 @@ function parsePull(v: unknown): Reviews.Pull | null {
       .slice(0, Reviews.MAX_VERDICTS)
       .map(verdictOf)
       .filter((x): x is Reviews.Verdict => x !== null),
+    failingRequired: failing
+      .filter((x): x is string => typeof x === "string")
+      .slice(0, Reviews.MAX_FAILING_REQUIRED),
   };
 }
 
