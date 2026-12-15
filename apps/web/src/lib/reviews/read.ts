@@ -42,6 +42,8 @@ export interface ReviewsAsk {
   readonly filter: "involved" | "authored" | "all";
   readonly state: "open" | "closed" | "all";
   readonly kind: "issue" | "pull" | null;
+  /** One repository's only; null: every repository the viewer reads. */
+  readonly repoId: number | null;
   readonly cursor: string | null;
   readonly limit: number;
 }
