@@ -114,11 +114,9 @@ const ADMIN: readonly Row[] = [
     kind: "authorization",
     main: "apps/gateway/src/api.ts:1695",
     check: "Restoring a collaborator's grant is for administrators only (403).",
-    system: null,
-    status: "missing",
-    how:
-      UNPORTED +
-      "; scripts/backup.ts restore still PUTs it, so a restored repository comes back without its collaborators.",
+    system: "apps/api/src/admin/admin-grants.ts:125",
+    status: "different",
+    how: "Stronger: a person on their own full credential (agents, connectors and tokens 403 first), whom auth's GET /service/site-admin says is one (403); and only api's S(api, admin) opens the Tenant's PUT /reach/restore. apps/api/test/admin.test.ts, apps/repo/test/tenant-domain.test.ts",
     owner: "plat-d1",
   },
   {
@@ -127,11 +125,9 @@ const ADMIN: readonly Row[] = [
     main: "apps/gateway/src/api.ts:240",
     check:
       "An admin repository route's name must parse (404), the caller is authorized for metadata:read with a write asked fresh (401 on bad credentials, 404 when it can't read).",
-    system: null,
-    status: "missing",
-    how:
-      UNPORTED +
-      " (repoCtx, used by every /api/admin/repos/:r route: grants, tree-mirror, reclaim, check, kept/expire).",
+    system: "apps/api/src/admin/admin-grants.ts:126",
+    status: "different",
+    how: "For the grants restore: the name must be owner/name (404) and name a ready repository on the directory's primary (404); the caller is a site administrator (E-9) rather than one authorized for metadata:read, which is stricter. The other /api/admin/repos/:r routes are E-13..E-20's. apps/api/test/admin.test.ts",
     owner: "plat-d1",
   },
   {
@@ -140,9 +136,9 @@ const ADMIN: readonly Row[] = [
     main: "apps/gateway/src/api.ts:1698",
     check:
       "A restored grant's role, ref patterns and paths are parsed and refused when malformed (400).",
-    system: null,
-    status: "missing",
-    how: UNPORTED + ".",
+    system: "apps/api/src/admin/admin-grants.ts:128",
+    status: "different",
+    how: "400 for a role outside the five (reader and writer still taken), refs not a list of ref patterns, or malformed paths, checked before any read; the Tenant parses them again (400). Stricter in one case: an empty refs list is refused, as the Tenant refuses it everywhere, where main stored it. apps/api/test/admin.test.ts",
     owner: "plat-d1",
   },
   {
@@ -151,9 +147,9 @@ const ADMIN: readonly Row[] = [
     main: "apps/gateway/src/api.ts:1703",
     check:
       "A restored grant's grantee must exist and not be an organization (404).",
-    system: null,
-    status: "missing",
-    how: UNPORTED + ".",
+    system: "apps/api/src/admin/admin-grants.ts:151",
+    status: "different",
+    how: "404 no such user or agent for none, an organization, or a retired person or agent, read on the directory's primary as main's accountsForWrite was; an agent is named owner/name. apps/api/test/admin.test.ts",
     owner: "plat-d1",
   },
   // ---- GET /api/admin/repos/:r/tree-mirror ----

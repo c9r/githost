@@ -518,6 +518,22 @@ const CASES: readonly Case[] = [
     }),
   ),
   {
+    method: "PUT",
+    route: "/api/admin/repos/:repo/grants/:login",
+    name: "a site administrator not yet verified restores an agent's grant",
+    exact: false,
+    async run() {
+      const w = fakeWorld();
+      await call(
+        w,
+        "PUT",
+        "/api/admin/repos/acceptance%2Fpin/grants/acceptance-agents%2Fw",
+        { auth: "Bearer " + w.accounts.admin.token, body: { role: "write" } },
+      );
+      return w;
+    },
+  },
+  {
     method: "POST",
     route: "/api/admin/signin/links",
     name: "a caller not yet verified",
@@ -828,7 +844,7 @@ describe("each route's subrequest bound", () => {
     });
   });
 
-  it("the bounds: agents 1, repos 4, log 2, sign-in links 4, the instance lists 5; api's limit is the most", () => {
+  it("the bounds: agents 1, repos 4, log 2, sign-in links 4, the instance lists 5, a restored grant 7; api's limit is the most", () => {
     expect(
       Object.fromEntries(
         API_ROUTES.filter((r) => !r.path.startsWith("/api/v3/")).map((r) => [
@@ -842,6 +858,7 @@ describe("each route's subrequest bound", () => {
       "GET /acceptance/repos/:name/log": 2,
       "GET /api/admin/repos": 5,
       "GET /api/admin/export/accounts": 5,
+      "PUT /api/admin/repos/:repo/grants/:login": 7,
       "POST /api/admin/signin/links": 4,
       "DELETE /api/admin/signin/links/:login": 4,
       "GET /api/repos/:owner/:repo/record": 3 + RecordRest.BOUNDS.getRecord,

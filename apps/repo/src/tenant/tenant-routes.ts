@@ -307,6 +307,15 @@ const TENANT_ROUTES: readonly Route[] = [
   },
   {
     aspect: "reach",
+    method: "PUT",
+    path: "/reach/restore/:repoId/:accountId",
+    accepts: [service(["api"], "admin")],
+    subrequests: 1,
+    summary:
+      "A direct grant restored from a backup (a site administrator, whom api has asked auth about): written as it was, with no invitation for a person new to the repository or another owner's agent. An agent's home is read from the directory once (1).",
+  },
+  {
+    aspect: "reach",
     method: "DELETE",
     path: "/reach/access/:repoId/:accountId",
     accepts: [principal],

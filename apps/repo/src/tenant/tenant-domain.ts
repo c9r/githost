@@ -797,7 +797,10 @@ class TenantDomain extends DurableObject<Env> {
         const body = await readObject(request);
         if (!isIds(body.repos) || !isIds(body.accounts))
           return contract("repos and accounts must be lists of ids");
-        if (body.assignable !== undefined && typeof body.assignable !== "boolean")
+        if (
+          body.assignable !== undefined &&
+          typeof body.assignable !== "boolean"
+        )
           return contract("assignable must be a boolean");
         const answer = ReachOps.roles(
           context,
@@ -923,6 +926,20 @@ class TenantDomain extends DurableObject<Env> {
         const body = await readObject(request);
         await ReachOps.putAccess(
           access,
+          param(params, "repoId"),
+          param(params, "accountId"),
+          {
+            role: roleOf(body.role),
+            refs: refsOf(body.refs),
+            paths: pathsOf(body.paths),
+          },
+        );
+        return noContent();
+      }
+      case "PUT /reach/restore/:repoId/:accountId": {
+        const body = await readObject(request);
+        await ReachOps.restoreAccess(
+          context,
           param(params, "repoId"),
           param(params, "accountId"),
           {

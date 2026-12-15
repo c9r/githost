@@ -2267,7 +2267,11 @@ describe("roles for an Inbox's settle", () => {
       role,
     });
     expect(await assignable()).toEqual({
-      roles: [at(A.person, "admin"), at(A.member, "read"), at(A.orgAgent, "admin")],
+      roles: [
+        at(A.person, "admin"),
+        at(A.member, "read"),
+        at(A.orgAgent, "admin"),
+      ],
     });
     // An outside collaborator who only reads isn't assigned work; given write, they are.
     const grant = (role: string) =>
@@ -2284,7 +2288,11 @@ describe("roles for an Inbox's settle", () => {
       );
     await grant("read");
     expect(await assignable()).toEqual({
-      roles: [at(A.person, "admin"), at(A.member, "read"), at(A.orgAgent, "admin")],
+      roles: [
+        at(A.person, "admin"),
+        at(A.member, "read"),
+        at(A.orgAgent, "admin"),
+      ],
     });
     await grant("write");
     expect(await assignable()).toEqual({
@@ -3056,6 +3064,62 @@ describe("acceptance's grants in bulk", () => {
     ).toBe(400);
     expect(
       (await call(t, "POST", path, auth("acceptance"), { grants: [] })).status,
+    ).toBe(401);
+  });
+});
+
+describe("a site administrator's grant restored from a backup", () => {
+  beforeEach(buildWorld);
+
+  const api: Caller = {
+    kind: "service",
+    iss: "api",
+    purpose: "admin",
+    for: "person",
+  };
+  const path =
+    "/reach/restore/" + String(REPOS.orgRepo) + "/" + String(A.stranger);
+
+  it("writes a person new to the repository as it was, with no invitation, and again changes nothing", async () => {
+    const t = tenantName("org");
+    const grant = { role: "write", refs: ["refs/heads/main"], paths: null };
+    await ok(t, "PUT", path, api, grant);
+    await ok(t, "PUT", path, api, grant);
+    expect(
+      await ok(t, "POST", "/reach/roles", repoSvc("authorize"), {
+        repos: [REPOS.orgRepo],
+        accounts: [A.stranger],
+      }),
+    ).toEqual({
+      roles: [{ repoId: REPOS.orgRepo, accountId: A.stranger, role: "write" }],
+    });
+  });
+
+  it("refuses a malformed grant, a repository not here, and any other caller", async () => {
+    const t = tenantName("org");
+    for (const bad of [
+      { role: "owner", refs: null, paths: null },
+      { role: "write", refs: [], paths: null },
+      { role: "write", refs: null, paths: ["../x"] },
+    ])
+      expect((await call(t, "PUT", path, api, bad)).status).toBe(400);
+    const grant = { role: "read", refs: null, paths: null };
+    expect(
+      (
+        await call(
+          t,
+          "PUT",
+          "/reach/restore/987654/" + String(A.stranger),
+          api,
+          grant,
+        )
+      ).status,
+    ).toBe(404);
+    // A repository admin's own seal is not an administrator's restore.
+    expect((await call(t, "PUT", path, as("person"), grant)).status).toBe(401);
+    expect(
+      (await call(t, "PUT", path, { ...api, purpose: "acceptance" }, grant))
+        .status,
     ).toBe(401);
   });
 });

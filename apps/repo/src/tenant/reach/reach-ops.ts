@@ -36,6 +36,7 @@ import {
   ROLES,
   type BulkAccessBody,
   type GrantAnswer,
+  type GrantPut,
   type GrantScope,
   type Invitation,
   type InvitationCreate,
@@ -683,6 +684,34 @@ async function putAccess(
         "Another owner's agent gains access by its owner accepting an invitation: invite it",
       );
   }
+  writeAccess(context, repoId, accountId, grant, home);
+}
+
+/**
+ * `PUT /reach/restore/:repoId/:accountId` (S(api, admin), a site administrator's restore from a
+ * backup): the grant written as it was, without the invitation a person new to the repository or
+ * another owner's agent would otherwise need. An agent's home is learned as putAccess learns it (1).
+ */
+async function restoreAccess(
+  context: Tenant.Context,
+  repoId: number,
+  accountId: number,
+  grant: GrantPut,
+): Promise<void> {
+  requireRepo(context, repoId);
+  const home = await agentHomeToLearn(context, accountId);
+  writeAccess(context, repoId, accountId, grant, home);
+}
+
+/** A direct grant written, and its grantee's home told, in one transaction. */
+function writeAccess(
+  context: Tenant.Context,
+  repoId: number,
+  accountId: number,
+  grant: GrantPut,
+  home: number | null,
+): void {
+  const { sql } = context;
   const now = Date.now();
   context.storage.transactionSync(() => {
     if (home !== null) ReachSql.putAgentHome(sql, accountId, home);
@@ -1498,6 +1527,7 @@ export {
   putTeamGrant,
   putTeamMember,
   removeAccess,
+  restoreAccess,
   mayCreate,
   removeInvitation,
   removeMember,

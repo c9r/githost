@@ -616,6 +616,9 @@ async function fakeTenant(
   // A grant and an invitation on the caller's seal, as the owner's Tenant makes them.
   if (s.method === "PUT" && s.path.startsWith("/reach/access/"))
     return { status: 204, body: null };
+  // A site administrator's restored grant (S(api, admin)).
+  if (s.method === "PUT" && s.path.startsWith("/reach/restore/"))
+    return { status: 204, body: null };
   if (s.method === "POST" && s.path === "/reach/invitations")
     return {
       status: 201,
