@@ -19,13 +19,9 @@
 
 import { peopleMentions } from "./store";
 
-export type Choice = "now" | "send";
+import type { Choices, ReachMark } from "./reach-types";
 
-/** The judged choices, by lowercased login. */
-export type Choices = Record<string, Choice>;
-
-/** What a comment's reads say it asked: only `now` (a send is a plain comment). */
-export type ReachMark = { agent: string; act: "now" };
+export type { Choice, Choices, ReachMark } from "./reach-types";
 
 /** Mentioned logins a comment may choose for (the comment form's rows are 5). */
 export const MAX_REACH = 5;
@@ -77,6 +73,16 @@ export function judgeReach(
   }
   return out;
 }
+
+/** A request's ask, before its texts are known (a review's summary and line comments): judged for
+ *  each text where it's written (judgeAsk). */
+export type ReachAsk = { asked: Choices; mayNow: boolean };
+
+/** judgeReach for an ask that may be absent: none asked is no choice. */
+export const judgeAsk = (text: string, ask: ReachAsk | undefined): Choices =>
+  ask === undefined || Object.keys(ask.asked).length === 0
+    ? {}
+    : judgeReach(text, ask.asked, ask.mayNow);
 
 /** Choices as stored (JSON text), or null when there are none. */
 export const storedReach = (c: Choices): string | null =>

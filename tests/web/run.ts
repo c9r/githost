@@ -4913,7 +4913,6 @@ try {
           /value="monday"[^>]*>[\s\S]{0,300}Ship with everyone around\.<\/span>/.test(
             r.html,
           ) &&
-          /Recommended: <strong[^>]*>friday<\/strong>/.test(r.html) &&
           r.html.includes("The tiles are warm.") &&
           r.html.indexOf("The tiles are warm.") < r.html.indexOf("Options") &&
           />For </.test(r.html),

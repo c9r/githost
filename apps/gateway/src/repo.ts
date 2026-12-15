@@ -84,7 +84,7 @@ import {
 } from "./accounts/ratelimit";
 import * as issues from "./issues/store";
 import { type Result, StoreError } from "./issues/store";
-import type { Choices } from "./issues/reach";
+import type { Choices, ReachAsk } from "./issues/reach";
 import * as pending from "./pulls/pending";
 import * as pulls from "./pulls/store";
 import * as threads from "./pulls/threads";
@@ -8169,6 +8169,8 @@ export type CollabOp =
       commitId: string | null;
       comments: pulls.LineComment[];
       teams?: string[];
+      /** How each agent it mentions hears it (issues/reach.ts), judged for each text. */
+      reach?: ReachAsk | undefined;
     }
   | { op: "editReview"; n: number; id: number; body: string }
   // Pending reviews (pulls/pending.ts): only their author ever reaches them.
@@ -8196,9 +8198,15 @@ export type CollabOp =
       event: pulls.ReviewEvent;
       body: string | null;
       teams?: string[];
+      reach?: ReachAsk | undefined;
     }
   | { op: "dismissReview"; n: number; id: number; message: string }
-  | { op: "lineComment"; n: number; comment: pulls.LineComment }
+  | {
+      op: "lineComment";
+      n: number;
+      comment: pulls.LineComment;
+      reach?: ReachAsk | undefined;
+    }
   | {
       op: "resolveThread";
       n: number;
@@ -8321,7 +8329,7 @@ function collabOp(
     case "dismissReview":
       return pulls.dismissReview(db, a, o.n, o.id, o.message, now);
     case "lineComment":
-      return pulls.addLineComment(db, a, o.n, o.comment, now);
+      return pulls.addLineComment(db, a, o.n, o.comment, now, o.reach);
     case "resolveThread":
       return threads.resolveThread(db, a, o.n, o.id, o.resolved, o.triage, now);
     case "enableAutoMerge":

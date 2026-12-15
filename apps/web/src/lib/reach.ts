@@ -22,7 +22,8 @@ export interface ReachGoal {
   repo: string;
   number?: number | undefined;
   path?: string | undefined;
-  title: string;
+  /** Null when the issue file has no title. */
+  title: string | null;
 }
 
 /** The read, as runner sends it (runner-lead, 2026-12-14). */
@@ -58,7 +59,18 @@ export const MAX_READS = 8;
 
 /** The read's URL for an agent, for a repository. */
 export const reachUrl = (login: string, repo: string): string =>
-  `/api/v3/users/${encodeURIComponent(login)}/reach?${new URLSearchParams({ repo })}`;
+  `/api/v3/users/${encodeURIComponent(login)}/reach?${new URLSearchParams({ repo: fullName(repo) })}`;
+
+/** The repository's full name, `owner/name`: the page's handle is the bare name for acceptance's. */
+const fullName = (repo: string): string => repoPath(repo).slice(1);
+
+/** Working: its live session runs, toward a goal here or none ("working"), or elsewhere. */
+export const isWorking = (state: ReachState): boolean =>
+  state === "working" || state === "elsewhere";
+
+/** The viewer gets the box: the role, and an agent a comment can reach now. */
+export const mayChoose = (r: Pick<ReachRead, "may_now" | "state">): boolean =>
+  r.may_now && (isWorking(r.state) || r.state === "asleep");
 
 /**
  * Mentions in a draft: `@login` in prose (not in fenced or inline code, not in a quote), and only once
@@ -89,7 +101,11 @@ export function mentions(draft: string): string[] {
 
 /** The goal is this page's own subject. A goal is never a pull request, so on one it never is. */
 export function goalIsHere(goal: ReachGoal, here: ReachHere | null): boolean {
-  if (here === null || here.kind === "pull" || goal.repo !== here.repo)
+  if (
+    here === null ||
+    here.kind === "pull" ||
+    fullName(goal.repo) !== fullName(here.repo)
+  )
     return false;
   return (
     (goal.number !== undefined && goal.number === here.number) ||
@@ -124,7 +140,7 @@ export function statePieces(
   r: ReachRead,
   here: ReachHere | null,
 ): Piece[] {
-  const choose = r.may_now && (r.state === "working" || r.state === "asleep");
+  const choose = mayChoose(r);
   const p: Piece[] = [];
   switch (r.state) {
     case "working":
@@ -133,12 +149,17 @@ export function statePieces(
       else if (goalIsHere(r.goal, here))
         p.push({ text: " is working on this issue." });
       else {
+        // Its title, then its reference; untitled, the reference or the file's name is the link.
+        const ref = goalRef(r.goal);
+        const file =
+          (r.goal.path ?? "").split("/").at(-1)?.replace(/\.md$/, "") ?? "";
+        const label = r.goal.title ?? ref ?? file;
         p.push(
           { text: " is working on " },
-          { text: r.goal.title, href: goalHref(r.goal) },
+          { text: label, href: goalHref(r.goal) },
         );
-        const ref = goalRef(r.goal);
-        if (ref !== null) p.push({ text: ` ${ref}`, cls: "reach-ref" });
+        if (ref !== null && r.goal.title !== null)
+          p.push({ text: ` ${ref}`, cls: "reach-ref" });
         p.push({ text: "." });
       }
       break;
@@ -170,30 +191,31 @@ export function statePieces(
         );
       break;
     case "elsewhere":
-      p.push({ text: " reads this when it next checks in." });
+      // Its goal is in a repository this page can't name: say where it is no further.
+      p.push({ text: " is working elsewhere." });
       break;
   }
-  if (!choose && (r.state === "working" || r.state === "asleep"))
+  if (!choose && (isWorking(r.state) || r.state === "asleep"))
     p.push({ text: ` ${sendWords(r.state)}` });
   return p;
 }
 
 /** When it reads the comment if it's only sent. */
 export const sendWords = (state: ReachState): string =>
-  state === "working"
+  isWorking(state)
     ? "It reads this at its next pause."
     : "It reads this when it next wakes.";
 
 /** The checkbox's words. */
 export const checkLabel = (state: ReachState): string =>
-  state === "working" ? "Interrupt it now" : "Wake it now";
+  isWorking(state) ? "Interrupt it now" : "Wake it now";
 
 /** What "now" does, said beside the box. A wake that spends someone else's budget says whose. */
 export function nowWords(
   r: Pick<ReachRead, "state" | "funder">,
   viewer: string,
 ): string {
-  if (r.state === "working") return "It reads this after the step it's on.";
+  if (isWorking(r.state)) return "It reads this after the step it's on.";
   return r.funder === viewer
     ? "It starts on its runner and reads this first."
     : `Waking it spends the budget ${r.funder} gave it.`;
@@ -207,7 +229,7 @@ export function buttonWords(
   const now = chosen.filter((x) => x.choice === "now");
   if (now.length === 0) return base;
   if (now.length === 1)
-    return `${base} and ${now[0]!.state === "working" ? "interrupt" : "wake"} ${now[0]!.login}`;
+    return `${base} and ${isWorking(now[0]!.state) ? "interrupt" : "wake"} ${now[0]!.login}`;
   return `${base} and reach ${now.length} agents now`;
 }
 

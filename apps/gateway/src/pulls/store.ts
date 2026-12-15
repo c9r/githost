@@ -38,6 +38,12 @@ import {
 import { type HeadChecks, headChecks, requiredFailing } from "./checks";
 import { autoMergeDue, disableAutoMerge, pusherMayMerge } from "./automerge";
 import {
+  type Choices,
+  judgeAsk,
+  type ReachAsk,
+  storedReach,
+} from "../issues/reach";
+import {
   dequeue,
   type Entry,
   entryOf,
@@ -1207,9 +1213,11 @@ export type VerdictRow = {
   byId: number | null;
   byOwner: string | null;
   byOwnerType: "User" | "Bot" | "Organization" | null;
+  /** Its reviewer's judged reach choices for the summary, JSON (issues/reach.ts); null for none. */
+  reach: string | null;
 };
 export const VERDICT_COLS =
-  "id, by, by_kind AS byKind, verdict, state, body, revision, commit_id AS commitId, at, delegated_by AS delegatedBy, by_id AS byId, by_owner AS byOwner, by_owner_type AS byOwnerType";
+  "id, by, by_kind AS byKind, verdict, state, body, revision, commit_id AS commitId, at, delegated_by AS delegatedBy, by_id AS byId, by_owner AS byOwner, by_owner_type AS byOwnerType, reach";
 
 export function verdicts(
   sql: SqlStorage,
@@ -1278,6 +1286,8 @@ export interface LineComment {
   diffHunk?: string | null;
   /** The id reserved for it while it was a pending review's (pulls/pending.ts). */
   id?: number | undefined;
+  /** How each agent it mentions hears it, judged (issues/reach.ts). */
+  reach?: Choices | undefined;
 }
 
 /**
@@ -1306,11 +1316,14 @@ export function submitReview(
      * decides whether it counts, as on GitHub.
      */
     at?: { commit: string; revision: number } | undefined;
+    /** How each agent the summary or a line comment mentions hears it: judged for each text. */
+    reach?: ReachAsk | undefined;
   },
   now: number,
 ): number {
   const r = mustPull(db.sql, n);
   const on = p.at ?? { commit: r.head, revision: r.revision };
+  const summaryReach = judgeAsk(p.body, p.reach);
   // A verdict on an earlier head doesn't move the pull request's state or answer a decision.
   const current = on.revision === r.revision;
   // The author rule, by the same check deciding through /decisions uses (repo/decisions.ts
@@ -1359,7 +1372,7 @@ export function submitReview(
       );
   }
   db.sql.exec(
-    "INSERT INTO verdicts (id, review, by, by_kind, verdict, body, revision, at, state, commit_id, teams) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    "INSERT INTO verdicts (id, review, by, by_kind, verdict, body, revision, at, state, commit_id, teams, reach) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     p.id ?? null,
     n,
     a.name,
@@ -1372,6 +1385,7 @@ export function submitReview(
     on.commit,
     // Every team: CODEOWNERS' team owners are matched against them (pulls/owners.ts).
     listJson(p.teams),
+    storedReach(summaryReach),
   );
   const id = db.sql
     .exec<{ id: number }>("SELECT last_insert_rowid() AS id")
@@ -1411,6 +1425,7 @@ export function submitReview(
       {
         ...c,
         commitId: p.keepCommits === true ? (c.commitId ?? r.head) : r.head,
+        reach: judgeAsk(c.body, p.reach),
       },
       id,
       now,
@@ -1440,6 +1455,7 @@ export function submitReview(
     {
       text: p.body,
       reason: "comment",
+      reach: summaryReach,
     },
   );
   autoMergeDue(db.sql, n, now);
@@ -1564,7 +1580,7 @@ export function lineComment(
     refuse(422, "commit_id is not a head of this pull request");
   db.sql.exec(
     `INSERT INTO comments (id, review, author, author_kind, author_id, author_owner, author_owner_type, body, path, line, revision, at, side, start_line, start_side, commit_id, original_commit_id,
-       original_line, original_start_line, in_reply_to, pull_review, diff_hunk) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       original_line, original_start_line, in_reply_to, pull_review, diff_hunk, reach) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     c.id ?? null,
     r.id,
     a.name,
@@ -1585,6 +1601,7 @@ export function lineComment(
     c.inReplyTo,
     review,
     diffHunk,
+    storedReach(c.reach ?? {}),
   );
   const id = db.sql
     .exec<{ id: number }>("SELECT last_insert_rowid() AS id")
@@ -1607,6 +1624,7 @@ export function lineComment(
       timeline: false,
       text: c.body,
       reason: "comment",
+      reach: c.reach,
     },
   );
   return id;
@@ -1677,10 +1695,19 @@ export function addLineComment(
   n: number,
   c: LineComment,
   now: number,
+  /** How each agent it mentions hears it (issues/reach.ts), judged here against its text. */
+  reach?: ReachAsk,
 ): number {
   const r = mustPull(db.sql, n);
   if (mustIssue(db.sql, n).locked === 1) refuse(403, "pull request is locked");
-  return lineComment(db, a, r, c, null, now);
+  return lineComment(
+    db,
+    a,
+    r,
+    { ...c, reach: judgeAsk(c.body, reach) },
+    null,
+    now,
+  );
 }
 
 export function reviewComments(

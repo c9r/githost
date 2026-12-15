@@ -120,9 +120,42 @@ void test("stopped and out of budget: Start it… and Fund it… only for its pe
     ),
     "ledger-bot is out of budget. It reads this once pat funds it.",
   );
+});
+
+void test("elsewhere is working, its goal unnamed: the same box, the same button", () => {
   assert.equal(
-    words("auditor", read({ state: "elsewhere", may_now: false }), null),
-    "auditor reads this when it next checks in.",
+    words("builder-7", read({ state: "elsewhere" }), file),
+    "builder-7 is working elsewhere.",
+  );
+  assert.equal(
+    words(
+      "builder-7",
+      read({ state: "elsewhere", may_now: false, default: "send" }),
+      file,
+    ),
+    "builder-7 is working elsewhere. It reads this at its next pause.",
+  );
+  assert.equal(
+    buttonWords("Comment", [
+      { login: "builder-7", state: "elsewhere", choice: "now" },
+    ]),
+    "Comment and interrupt builder-7",
+  );
+});
+
+void test("a goal in the same repository is 'this issue' whether named bare or in full", () => {
+  const g = {
+    repo: "acceptance/orbit",
+    path: "issues/reverse-ga.md",
+    title: "Reverse geocoding GA",
+  };
+  assert.equal(
+    goalIsHere(g, {
+      kind: "file",
+      repo: "orbit",
+      path: "issues/reverse-ga.md",
+    }),
+    true,
   );
 });
 
@@ -190,5 +223,25 @@ void test("the mark: what its author did, the same words for a working or an asl
   assert.equal(
     `${m.lead}${m.names.join(" and ")}${m.tail}`,
     " and asked builder-7 and scout to look now",
+  );
+});
+
+void test("an untitled goal: its reference, or its file's name, is the link", () => {
+  const untitled = {
+    repo: "acme/atlas",
+    path: "projects/geocoding/issues/duplicates.md",
+    title: null,
+  };
+  assert.equal(
+    words("builder-7", read({ goal: untitled }), pull),
+    "builder-7 is working on duplicates.",
+  );
+  assert.equal(
+    words(
+      "builder-7",
+      read({ goal: { repo: "acme/atlas", number: 6, title: null } }),
+      pull,
+    ),
+    "builder-7 is working on atlas#6.",
   );
 });
