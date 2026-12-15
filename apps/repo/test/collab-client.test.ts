@@ -4,6 +4,7 @@
 import { describe, it } from "vitest";
 import type { DomainStub } from "@githost/lib/domain-fetch";
 import * as IssuesClient from "../src/issues/issues-client.ts";
+import * as MergeClient from "../src/merge/merge-client.ts";
 import * as PullsClient from "../src/pulls/pulls-client.ts";
 import { replay } from "./client-replay.ts";
 import { COLLAB_FIXTURES as F } from "./fixtures/collab.ts";
@@ -72,6 +73,18 @@ const CASES: Readonly<Record<keyof typeof F, Case>> = {
   aCommitsPulls: {
     f: F.aCommitsPulls,
     call: (a) => PullsClient.commitPulls(a, R, HEAD),
+  },
+  anyoneReadsTheMergeBox: {
+    f: F.anyoneReadsTheMergeBox,
+    call: (a) => MergeClient.readMergeBox(a, R, 2),
+  },
+  autoMergeIsOffHere: {
+    f: F.autoMergeIsOffHere,
+    call: (a) => MergeClient.enableAutoMerge(a, R, 2, { method: "squash" }),
+  },
+  theOwnerTurnsOffAutoMerge: {
+    f: F.theOwnerTurnsOffAutoMerge,
+    call: (a) => MergeClient.disableAutoMerge(a, R, 2),
   },
 };
 
