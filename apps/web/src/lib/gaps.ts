@@ -55,13 +55,6 @@ export const GAPS = {
       "collab-port (revision on Pulls.ReviewVal; the synchronize event's payload)",
   },
 
-  "pull-queue": {
-    missing:
-      "a pull's place in its base's merge queue on the merged reviews' items (Tenant's reviews), for /pulls",
-    meanwhile:
-      "/pulls rows don't say a pull is queued; its repository's Pull requests, its own page and the queue page do",
-    closes: "plat-git (the queue place on Reviews' pull items)",
-  },
   "recent-pushes": {
     missing:
       "the repository's newest ref updates: GET /log serves them newest first, but refs-client has only logAfter",
