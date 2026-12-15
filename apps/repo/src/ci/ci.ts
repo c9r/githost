@@ -279,6 +279,17 @@ interface CiLogUpload {
   readonly maxBytes: number;
 }
 
+/**
+ * A stored log's download plan (GET /ci/jobs/:id/log/plan, for RepoService only): a `log` grant
+ * that reads only `key`, and the log's size. RepoService takes the bytes from the engine with it.
+ */
+interface CiLogDownload {
+  readonly grant: string;
+  readonly scope: GrantScope;
+  readonly key: string;
+  readonly size: number;
+}
+
 /** The runner's word that a job's log is stored, with the size the engine answered. */
 interface CiLogStored {
   readonly bytes: number;
@@ -333,4 +344,5 @@ export type {
   CiLogUpload as LogUpload,
   CiLogStored as LogStored,
   CiLogPage as LogPage,
+  CiLogDownload as LogDownload,
 };

@@ -25,6 +25,15 @@ const runner = [dispatch, service(["api"], "ci.runner")];
 const CI_SERVICE_ROUTES: readonly Route[] = [
   {
     aspect: "ci",
+    method: "GET",
+    path: "/ci/:repoId(\\d+)/jobs/:jobId(\\d+)/log",
+    accepts: read,
+    subrequests: 2,
+    summary:
+      "A job's whole stored log, streamed raw with its Content-Length (at most LOG_MAX_BYTES, never buffered): the Repo's plan (actions:read; 404 none, 410 expired), then the engine's get.",
+  },
+  {
+    aspect: "ci",
     method: "POST",
     path: "/ci/:repoId(\\d+)/dispatches/:id/jobs/:jobId(\\d+)/log",
     accepts: [dispatch],
@@ -239,6 +248,15 @@ const CI_ROUTES: readonly Route[] = [
     subrequests: 1,
     summary:
       "Re-run the latest attempt's failed, cancelled and timed-out jobs and the jobs that need them (actions:write); the rest keep their results. As /rerun; 422 when none failed.",
+  },
+  {
+    aspect: "ci",
+    method: "GET",
+    path: "/ci/jobs/:id(\\d+)/log/plan",
+    accepts: read,
+    subrequests: 1,
+    summary:
+      "A stored log's download plan, for RepoService's download (actions:read through allows()): {grant, scope, key, size}, a `log` grant that reads only the job's log. 404 while there's none, 410 once expired.",
   },
   {
     aspect: "ci",

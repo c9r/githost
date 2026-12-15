@@ -49,5 +49,36 @@ async function uploadJobLog(
   return await response.json<Ci.CheckVal>();
 }
 
-export type { CiServiceAccess };
-export { uploadJobLog };
+/** RepoService, and the caller's claims passed on (none: an anonymous read of a public repository). */
+interface CiServiceReadAccess {
+  readonly RepoService: DomainStreamStub;
+  readonly token: string | undefined;
+}
+
+/**
+ * `GET /ci/:repoId/jobs/:jobId/log`: a job's whole stored log, raw: its body (pipe it on, never
+ * buffer it) and its size, for a Content-Length. One subrequest (RepoService makes 2). 404 while
+ * the job has no log, 410 once it expired.
+ */
+async function downloadJobLog(
+  access: CiServiceReadAccess,
+  repoId: number,
+  jobId: number,
+): Promise<{
+  readonly body: ReadableStream<Uint8Array>;
+  readonly size: number;
+}> {
+  const response = await fetchDomainStream(
+    access.RepoService,
+    "https://repo/ci/" + String(repoId) + "/jobs/" + String(jobId) + "/log",
+    { method: "GET", headers: { ...formatAuthorization(access.token) } },
+  );
+  if (!response.ok) throw await fromHttpErrorResponse(response);
+  const size = Number(response.headers.get("content-length"));
+  if (response.body === null || !Number.isSafeInteger(size))
+    throw new Error("RepoService's log answered no body or length");
+  return { body: response.body, size };
+}
+
+export type { CiServiceAccess, CiServiceReadAccess };
+export { downloadJobLog, uploadJobLog };
