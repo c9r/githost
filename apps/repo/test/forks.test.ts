@@ -25,6 +25,7 @@ import { ZERO_OID } from "../src/refs/refs.ts";
 import * as RefsOps from "../src/refs/refs-ops.ts";
 import * as RefsSql from "../src/refs/refs-sql.ts";
 import * as PullsSql from "../src/pulls/pulls-sql.ts";
+import * as PushHooksSql from "../src/pushhooks/pushhooks-sql.ts";
 import { codeGrant } from "../src/code/code-ops.ts";
 import { portsFromEnv } from "../src/repo/ports.ts";
 import type { RepoDomain } from "../src/repo/repo-domain.ts";
@@ -335,6 +336,19 @@ describe("forks", () => {
         engine: {
           ...ports.engine,
           code: async <T>(_g: unknown, action: string, params: unknown) => {
+            // The push hooks' inputs for the sync, when a hook could match (G-124).
+            if (action === "push-hooks")
+              return {
+                ok: true as const,
+                value: {
+                  refs: [
+                    {
+                      ref: "refs/heads/main",
+                      changes: [{ path: "README.md", status: "M", m: [0] }],
+                    },
+                  ],
+                } as T,
+              };
             // The paths dry run a non-admin's sync asks first: what the change touches.
             if (action === "mergeability")
               return {
@@ -534,6 +548,92 @@ describe("forks", () => {
     const why = await hooked.json<{ message: string }>();
     expect(why.message).toContain(".githost/register.ts");
     changedPaths = ["README.md"];
+
+    // G-124: the push hooks judge the sync as a push of it by the caller. A refusal is a 422 with
+    // the hooks' lines and the branch stays; the run is kept.
+    let hookSays: { refuse: string; by: string } | null = {
+      refuse: "no syncs on Fridays",
+      by: "no-syncs",
+    };
+    await runInDurableObject(domain(forkId), (instance: RepoDomain) => {
+      const ports = instance.ports ?? instance.portsOf();
+      instance.ports = {
+        ...ports,
+        hooks: {
+          fetch: async () => ({
+            ok: true,
+            status: 200,
+            json: async () => ({
+              ran: true,
+              ms: 2,
+              result: [
+                {
+                  ref: "refs/heads/main",
+                  verdict: hookSays,
+                  runs: [
+                    {
+                      hook: "no-syncs",
+                      outcome: hookSays === null ? "pass" : "refuse",
+                      message: null,
+                      ms: 1,
+                    },
+                  ],
+                  logs: [],
+                },
+              ],
+            }),
+          }),
+        },
+      };
+      instance.context = undefined;
+      const context = instance.initContext();
+      if (context === undefined) throw new Error("no fork");
+      PushHooksSql.writeRegistration(
+        context.sql,
+        {
+          ref: "refs/heads/main",
+          registration: {
+            tree: oid(0xd1),
+            bundle: oid(0xe1),
+            hooks: [
+              {
+                module: "register.ts",
+                name: "no-syncs",
+                event: "push",
+                ref: null,
+                paths: ["**"],
+                content: false,
+                partial: false,
+                catches: false,
+              },
+            ],
+            builtins: { "keep-comments": null },
+          },
+          code: "export default 1;",
+        },
+        {
+          act: actOf(OWNER, null, { login: "octo" }),
+          ref: "refs/heads/main",
+          old: "0".repeat(40),
+          new: "a".repeat(40),
+          pull: null,
+        },
+        Date.now(),
+      );
+    });
+    const judged = await sync();
+    expect(judged.status).toBe(422);
+    expect(await judged.json<{ message: string }>()).toMatchObject({
+      message: expect.stringContaining("no syncs on Fridays"),
+    });
+    expect(
+      await runInDurableObject(
+        domain(forkId),
+        (_: RepoDomain, state: DurableObjectState) =>
+          RefsSql.select(state.storage.sql, "refs/heads/main")?.oid,
+      ),
+    ).toBe(mine);
+    hookSays = null;
 
     const diverged = await sync();
     expect(diverged.status).toBe(200);
@@ -768,6 +868,12 @@ describe("forks", () => {
           code: async <T>(_g: unknown, action: string, params: unknown) => {
             const { carry, theirs } = params as Record<string, unknown>;
             asked.push({ action, carry, theirs });
+            // A sync of the default branch: the push hooks ask what it changes, .githost/ or not.
+            if (action === "push-hooks")
+              return {
+                ok: true as const,
+                value: { refs: [{ ref: "refs/heads/main", changes: [] }] } as T,
+              };
             // The carrying fast-forward stores what the fork lacks in its own pack.
             return {
               ok: true as const,
@@ -797,7 +903,10 @@ describe("forks", () => {
       },
     );
     expect(synced.status).toBe(200);
-    expect(asked).toEqual([{ action: "merge", carry: true, theirs: ahead }]);
+    expect(asked).toEqual([
+      { action: "merge", carry: true, theirs: ahead },
+      { action: "push-hooks", carry: undefined, theirs: undefined },
+    ]);
     const after = await seen(forkId);
     // None of the parent's packs is listed: only the merge's own pack is new.
     expect(after.packs).not.toContain(later);
@@ -1284,7 +1393,7 @@ describe("forks", () => {
           before: pushed,
           after: feature,
           forced: true,
-          by: null,
+          act: Acts.NOBODY,
         },
         { priority: Queue.PRIORITY_BACKGROUND },
       );
