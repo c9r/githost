@@ -1,6 +1,6 @@
 ---
 // An organization's members (target URL `/orgs/<org>/people`): its Tenant's, to its members only,
-// by account id, each with their role (lib/account/orgs.ts).
+// in login order, each with their role (lib/account/orgs.ts).
 import Blankslate from "../../../components/Blankslate.astro";
 import IdentityMark from "../../../components/IdentityMark.astro";
 import { accountPath } from "../../../lib/format";
@@ -9,18 +9,18 @@ import { orgTabs } from "../../../lib/nav";
 import { orgMembers, readOrg } from "../../../lib/account/orgs";
 import Count from "../../../components/Count.astro";
 import Pagination from "../../../components/Pagination.astro";
-import { exactly, keyAt, keyLinks } from "../../../lib/paging";
+import { exactly, keyAt, keyLinks, loginKey } from "../../../lib/paging";
 
 const org = Astro.params.org!;
-const at = keyAt(Astro.url);
+const at = keyAt(Astro.url, loginKey);
 const { services } = Astro.locals;
 const o = await readOrg(services, org);
 if (o === null) return Astro.rewrite("/404");
 // No membership is public: an outsider reads none.
-const list = o.viewerRole !== null ? await orgMembers(services, o, at.after === null ? 0 : Number(at.after)) : null;
+const list = o.viewerRole !== null ? await orgMembers(services, o, at.after) : null;
 const members = list?.items ?? null;
 const total = list !== null ? exactly(list.total) : null;
-const links = keyLinks(Astro.url, at, list === null || list.next === null ? null : String(list.next));
+const links = keyLinks(Astro.url, at, list === null ? null : list.next);
 const tabs = orgTabs(o.login, o.viewerRole).map((t) => ({ label: t.label, href: t.href, icon: t.icon, current: t.key === "people", count: t.key === "people" ? total : null }));
 ---
 <ProfileLayout login={o.login} name={o.name} kind="Organization" title={`Members · ${o.login}`} tabs={tabs}>

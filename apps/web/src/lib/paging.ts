@@ -311,6 +311,9 @@ const TRAIL_MAX = 200;
 
 /** An id key: a positive whole number. */
 export const idKey = (k: string): boolean => /^[1-9]\d{0,14}$/.test(k);
+/** A login key: the Tenant's members-by-login cursor, `<accountId>:<lowercased login>`. */
+export const loginKey = (k: string): boolean =>
+  /^\d{1,15}:[a-z0-9._/-]{0,100}$/.test(k);
 /** A name key: an agent's name (letters, digits, `.`, `_`, `-`), never a comma. */
 export const nameKey = (k: string): boolean =>
   /^[A-Za-z0-9._-]{1,100}$/.test(k);
