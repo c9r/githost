@@ -131,6 +131,16 @@ interface RolesBody {
    * a collaborator, as GitHub's `GET /repos/:o/:r/collaborators/:username` asks.
    */
   readonly granted?: boolean | undefined;
+  /**
+   * The chains of agents among `accounts`, where the caller knows them: an agent another agent made
+   * acts with its maker's role, and its home may be elsewhere. This Tenant's own record of one wins.
+   */
+  readonly chains?:
+    | readonly {
+        readonly accountId: number;
+        readonly chain: readonly number[];
+      }[]
+    | undefined;
 }
 
 const MAX_ROLES_REPOS = 20;
@@ -271,9 +281,12 @@ interface Invitation extends InvitationCreate {
  * (one of the org's teams granted it, by slug), `direct` (a grant to the account).
  */
 interface Source {
-  readonly kind: "owner" | "org" | "team" | "direct";
+  /** `maker`: an agent another agent made, acting with that agent's role (docs/using/agents.md). */
+  readonly kind: "owner" | "org" | "team" | "direct" | "maker";
   /** The team's slug, for `team` only. */
   readonly team?: string;
+  /** The agent that made it, for `maker` only. */
+  readonly maker?: number;
   readonly role: Role;
 }
 
@@ -286,10 +299,10 @@ interface Person {
   readonly refs: readonly string[] | null;
   readonly paths: readonly string[] | null;
   /**
-   * For an agent: what its owner takes away (main's `limited_by`). An agent acts with at most its
-   * owner's role here (GET /reach/role's chain), so when the owner ranks below the agent's role,
-   * the owner and the owner's role (null: no role at all). Null when nothing is taken away, for a
-   * person, and on a trimmed page, which hides the org's roles and so the owner's.
+   * For an agent: what its owner, or an agent above it, takes away (main's `limited_by`). An agent
+   * acts with at most their roles here (GET /reach/role's chain), so when one ranks below the
+   * agent's role, who it is and their role (null: no role at all). Null when nothing is taken away,
+   * for a person, and on a trimmed page, which hides the org's roles and so the owner's.
    */
   readonly limitedBy: LimitedBy | null;
 }
@@ -317,6 +330,14 @@ interface AssignableAnswer {
 /** `GET /reach/people`: a page by login, case-insensitive. */
 interface PeopleAnswer {
   readonly people: readonly Person[];
+  /**
+   * For the repository's administrators, the agents of this page that would act with their maker's
+   * role here but are shut out (DELETE /reach/access), with who made each: PUT lets one back in.
+   */
+  readonly shutOut: readonly {
+    readonly accountId: number;
+    readonly maker: number;
+  }[];
   /** The cursor after this page; null at the end. A page may be short, or empty, with more to come. */
   readonly next: string | null;
   /**

@@ -48,6 +48,7 @@ import * as ReachOps from "./reach/reach-ops.ts";
 import * as ReachSql from "./reach/reach-sql.ts";
 import {
   MAX_CHAIN,
+  MAX_ROLES_ACCOUNTS,
   isRole,
   type AgentGrant,
   type BulkAccessBody,
@@ -258,6 +259,29 @@ function pathsOf(v: unknown): readonly string[] | null {
 
 function idsOf(body: Json): readonly number[] {
   return isIds(body.ids) ? body.ids : contract("ids must be a list of ids");
+}
+
+/** POST /reach/roles' `chains`, by account: each at most MAX_CHAIN links, for at most its accounts. */
+function chainsOf(v: unknown): ReadonlyMap<number, readonly number[]> {
+  const chains = new Map<number, readonly number[]>();
+  if (v === undefined) return chains;
+  if (!Array.isArray(v) || v.length > MAX_ROLES_ACCOUNTS)
+    return contract("chains must be a list, at most one for each account");
+  for (const c of v) {
+    if (
+      !isObject(c) ||
+      !isInt(c.accountId) ||
+      !isIds(c.chain) ||
+      c.chain.length > MAX_CHAIN
+    )
+      return contract(
+        "a chain names its accountId, and at most " +
+          String(MAX_CHAIN) +
+          " ids",
+      );
+    chains.set(c.accountId, c.chain);
+  }
+  return chains;
 }
 
 function teamOf(body: Json): { readonly slug: string; readonly name: string } {
@@ -842,6 +866,7 @@ class TenantDomain extends DurableObject<Env> {
           assignable: body.assignable === true,
           people: body.people === true,
           granted: body.granted === true,
+          chains: chainsOf(body.chains),
         });
         // A front's reach read sees only what its viewer may (repo's authorize sees all).
         if (access.opened?.iss !== "api") return json(answer);
