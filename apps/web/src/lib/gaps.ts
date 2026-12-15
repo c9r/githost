@@ -36,7 +36,7 @@ export const GAPS = {
   watches: {
     missing: "the viewer's watches in one repository",
     meanwhile:
-      "Watch shows as not watching even where the viewer already watches",
+      "Watch shows as not watching even where the viewer already watches, and Unwatch finds a watch only among the viewer's first 100",
     closes: "plat-git (watches filtered by repository)",
   },
   "tag-releases": {
@@ -129,6 +129,12 @@ export const GAPS = {
     meanwhile: "the merge box shows no overlap row",
     closes:
       "plat-actors (an index of open pulls' changed paths, kept as heads move, answered with a cap and a count)",
+  },
+  "queue-pulls": {
+    missing: "each queued pull request's title and author on its merge-queue entry",
+    meanwhile:
+      'a merge queue lists each entry as "Pull request #n", with no author',
+    closes: "collab-port (title and author on MergeQueue.EntryVal)",
   },
   "pending-comments": {
     missing: "one comment of a pending review, by id, to edit or delete",
