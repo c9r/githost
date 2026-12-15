@@ -1,0 +1,392 @@
+// The export aspect's tables (migrations/export) and its snapshot, ported from main's
+// apps/gateway/src/repo/export.ts. One snapshot is open at a time; a new one replaces it.
+//
+// The moment: in one transaction, each exported table's highest rowid is recorded and triggers are
+// installed, so from then on the first change to a row that existed (an update, a delete, or an
+// insert that a REPLACE or upsert turns into one) first saves the row as it was into
+// `_x_o_<table>`. A page is the live rows up to that rowid, each replaced by its saved copy if it
+// has one. Later inserts get higher rowids (SQLite gives max + 1, and AUTOINCREMENT never reuses),
+// so paging up to the moment leaves them out. Storage grows only by the rows changed meanwhile.
+//
+// A table WITHOUT ROWID has nothing to bound the moment by, so it's copied whole into
+// `_x_c_<table>` at the start; those are the small link tables (labels on issues, reviewers, …).
+import type { SqlStorage, SqlStorageValue } from "@cloudflare/workers-types";
+import { appliedMigrations, type Migration } from "@githost/lib/migrate";
+import migration0001 from "../../migrations/export/0001-exports.sql";
+import { EXPORTED, NOT_EXPORTED } from "./export-tables.ts";
+import {
+  PAGE_BYTES,
+  PAGE_ROWS,
+  PEOPLE,
+  SEQUENCES,
+  type Manifest,
+  type Page,
+  type Table,
+} from "./export.ts";
+
+const exportMigrations: readonly Migration[] = [
+  { aspect: "export", version: 1, name: "exports", sql: migration0001 },
+];
+
+/** A name quoted for SQL. */
+const q = (name: string): string => `"${name.replaceAll('"', '""')}"`;
+/** Where a rowid table's changed rows are saved as they were at the moment. */
+const saved = (t: string): string => `_x_o_${t}`;
+/** Where a table without rowids is copied at the moment. */
+const copied = (t: string): string => `_x_c_${t}`;
+
+interface UserTable {
+  readonly name: string;
+  readonly withoutRowid: boolean;
+}
+
+/** The Domain's own tables: not SQLite's, Cloudflare's, the migrations' or a snapshot's (`_…`). */
+function userTables(sql: SqlStorage): UserTable[] {
+  return sql
+    .exec<{ name: string; sql: string }>(
+      "SELECT name, sql FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\' AND name NOT LIKE '\\_%' ESCAPE '\\' ORDER BY name",
+    )
+    .toArray()
+    .map((t) => ({
+      name: t.name,
+      withoutRowid: /without\s+rowid/i.test(t.sql),
+    }));
+}
+
+/** The tables the Domain has that the classification names neither way (export-tables.ts). */
+function unclassified(sql: SqlStorage): string[] {
+  return userTables(sql)
+    .map((t) => t.name)
+    .filter((t) => !(t in EXPORTED) && !(t in NOT_EXPORTED));
+}
+
+function columnsOf(sql: SqlStorage, t: string): string[] {
+  return sql
+    .exec<{ name: string }>("SELECT name FROM pragma_table_info(?)", t)
+    .toArray()
+    .map((c) => c.name);
+}
+
+/** Drop the snapshot, if any: its triggers on the live tables, its saved rows, copies and pins. */
+function drop(sql: SqlStorage): void {
+  for (const t of sql
+    .exec<{ name: string }>(
+      "SELECT name FROM sqlite_master WHERE type = 'trigger' AND name LIKE '\\_x\\_%' ESCAPE '\\'",
+    )
+    .toArray())
+    sql.exec(`DROP TRIGGER ${q(t.name)}`);
+  for (const t of sql
+    .exec<{ name: string }>(
+      "SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE '\\_x\\_%' ESCAPE '\\'",
+    )
+    .toArray())
+    sql.exec(`DROP TABLE ${q(t.name)}`);
+  sql.exec("DELETE FROM exports");
+  sql.exec("DELETE FROM export_pins");
+  sql.exec("DELETE FROM export_people");
+}
+
+/**
+ * SQL matching the rows of `t` that a new row (NEW) would collide with on its primary key or a
+ * unique index: the rows a REPLACE deletes without firing delete triggers. "0" when none.
+ */
+function collisions(sql: SqlStorage, t: string): string {
+  const keys: (string | null)[][] = [];
+  const pk = sql
+    .exec<{ name: string }>(
+      "SELECT name FROM pragma_table_info(?) WHERE pk > 0 ORDER BY pk",
+      t,
+    )
+    .toArray()
+    .map((c) => c.name);
+  if (pk.length > 0) keys.push(pk);
+  for (const ix of sql
+    .exec<{ name: string }>(
+      "SELECT name FROM pragma_index_list(?) WHERE \"unique\" = 1 AND origin != 'pk'",
+      t,
+    )
+    .toArray())
+    // An index column's name is null where it indexes an expression: NEW can't be matched on it.
+    keys.push(
+      sql
+        .exec<{ name: string | null }>(
+          "SELECT name FROM pragma_index_info(?) ORDER BY seqno",
+          ix.name,
+        )
+        .toArray()
+        .map((c) => c.name),
+    );
+  const usable = keys.filter(
+    (k): k is string[] => k.length > 0 && k.every((c) => c !== null),
+  );
+  return usable.length > 0
+    ? usable
+        .map(
+          (k) =>
+            "(" + k.map((c) => `${q(c)} = NEW.${q(c)}`).join(" AND ") + ")",
+        )
+        .join(" OR ")
+    : "0";
+}
+
+/**
+ * Before any change to a row that existed at the moment (rowid <= top), save it once. "Once" is the
+ * save's own WHERE, never OR IGNORE: SQLite lets the outer statement's conflict policy override a
+ * trigger's, so under an upsert an OR IGNORE save failed the change on the saved table's unique
+ * _rowid_ (main's lesson: a one-row table's every upsert failed while an export was open).
+ */
+function installTriggers(sql: SqlStorage, t: string, top: number): void {
+  const save = (where: string): string =>
+    `INSERT INTO ${q(saved(t))} SELECT rowid, * FROM ${q(t)} WHERE rowid <= ${String(top)} AND (${where}) AND rowid NOT IN (SELECT _rowid_ FROM ${q(saved(t))});`;
+  const hit = collisions(sql, t);
+  sql.exec(
+    `CREATE TRIGGER ${q(`_x_u_${t}`)} BEFORE UPDATE ON ${q(t)} BEGIN ${save(`rowid = OLD.rowid OR ${hit}`)} END`,
+  );
+  sql.exec(
+    `CREATE TRIGGER ${q(`_x_d_${t}`)} BEFORE DELETE ON ${q(t)} WHEN OLD.rowid <= ${String(top)} BEGIN ${save("rowid = OLD.rowid")} END`,
+  );
+  if (hit !== "0")
+    sql.exec(
+      `CREATE TRIGGER ${q(`_x_i_${t}`)} BEFORE INSERT ON ${q(t)} BEGIN ${save(hit)} END`,
+    );
+}
+
+/** Where a snapshot's table stands: its moment's highest rowid, or "copied" for a whole copy. */
+type Top = number | "copied";
+
+/**
+ * Snapshot every exported table and say what's in it. The caller's transaction; replaces any
+ * snapshot open. Throws on a table the classification doesn't name, so none is exported or left
+ * out by accident (export-tables.test.ts holds the same).
+ */
+function snapshot(sql: SqlStorage): {
+  tables: Table[];
+  tops: Record<string, Top>;
+} {
+  drop(sql);
+  const missing = unclassified(sql);
+  if (missing.length > 0)
+    throw new Error("export: unclassified tables " + missing.join(", "));
+  const tables: Table[] = [];
+  const tops: Record<string, Top> = {};
+  for (const t of userTables(sql)) {
+    const ids = EXPORTED[t.name];
+    if (ids === undefined) continue;
+    let rows: number;
+    if (t.withoutRowid) {
+      sql.exec(
+        `CREATE TABLE ${q(copied(t.name))} AS SELECT * FROM ${q(t.name)}`,
+      );
+      tops[t.name] = "copied";
+      rows = sql
+        .exec<{ n: number }>(`SELECT COUNT(*) AS n FROM ${q(copied(t.name))}`)
+        .one().n;
+    } else {
+      const at = sql
+        .exec<{ top: number | null; n: number }>(
+          `SELECT max(rowid) AS top, COUNT(*) AS n FROM ${q(t.name)}`,
+        )
+        .one();
+      const top = at.top ?? 0;
+      tops[t.name] = top;
+      rows = at.n;
+      sql.exec(
+        `CREATE TABLE ${q(saved(t.name))} AS SELECT rowid AS _rowid_, * FROM ${q(t.name)} WHERE 0`,
+      );
+      sql.exec(
+        `CREATE UNIQUE INDEX ${q(`_x_ix_${t.name}`)} ON ${q(saved(t.name))} (_rowid_)`,
+      );
+      installTriggers(sql, t.name, top);
+    }
+    // Who the rows name, as they are now: the moment.
+    for (const [column, kind] of Object.entries(ids))
+      if (kind === "account")
+        sql.exec(
+          `INSERT OR IGNORE INTO export_people (account_id) SELECT DISTINCT ${q(column)} FROM ${q(t.name)} WHERE ${q(column)} IS NOT NULL`,
+        );
+    tables.push({ name: t.name, columns: columnsOf(sql, t.name), rows, ids });
+  }
+  // AUTOINCREMENT counters: a restored repository mustn't reuse an id the export had used.
+  sql.exec(
+    `CREATE TABLE ${q(copied(SEQUENCES))} AS SELECT name, seq FROM sqlite_sequence`,
+  );
+  tops[SEQUENCES] = "copied";
+  tables.push({
+    name: SEQUENCES,
+    columns: ["name", "seq"],
+    rows: sql
+      .exec<{ n: number }>(`SELECT COUNT(*) AS n FROM ${q(copied(SEQUENCES))}`)
+      .one().n,
+    ids: {},
+  });
+  // Who the rows name, first: a restore resolves them before it stages a row.
+  tables.unshift({
+    name: PEOPLE,
+    columns: ["id", "login"],
+    rows: sql
+      .exec<{ n: number }>("SELECT COUNT(*) AS n FROM export_people")
+      .one().n,
+    ids: { id: "account" },
+  });
+  return { tables, tops };
+}
+
+/** Record the snapshot's manifest and moment, and pin its packs (`r2` keys) against collection. */
+function insertExport(
+  sql: SqlStorage,
+  m: Manifest,
+  tops: Readonly<Record<string, Top>>,
+  until: number,
+): void {
+  sql.exec(
+    "INSERT INTO exports (export_id, manifest, tops, until) VALUES (?, ?, ?, ?)",
+    m.id,
+    JSON.stringify(m),
+    JSON.stringify(tops),
+    until,
+  );
+  for (const p of m.packs)
+    sql.exec("INSERT OR IGNORE INTO export_pins (key) VALUES (?)", p.r2);
+}
+
+interface OpenExport {
+  readonly manifest: Manifest;
+  readonly tops: Readonly<Record<string, Top>>;
+  readonly until: number;
+}
+
+/** The open snapshot, if `id` names it. */
+function selectExport(sql: SqlStorage, id: string): OpenExport | undefined {
+  const [row] = sql
+    .exec<{ manifest: string; tops: string; until: number }>(
+      "SELECT manifest, tops, until FROM exports WHERE export_id = ?",
+      id,
+    )
+    .toArray();
+  if (row === undefined) return undefined;
+  const manifest: unknown = JSON.parse(row.manifest);
+  const tops: unknown = JSON.parse(row.tops);
+  // Written by insertExport from these types: anything else is a broken row, and no export.
+  if (!isManifest(manifest) || !isTops(tops)) return undefined;
+  return { manifest, tops, until: row.until };
+}
+
+const isObject = (v: unknown): v is Record<string, unknown> =>
+  typeof v === "object" && v !== null && !Array.isArray(v);
+
+/** A manifest as insertExport wrote it: its id, format, tables and packs are what's read back. */
+function isManifest(v: unknown): v is Manifest {
+  return (
+    isObject(v) &&
+    typeof v.id === "string" &&
+    typeof v.format === "number" &&
+    Array.isArray(v.migrations) &&
+    Array.isArray(v.tables) &&
+    v.tables.every(
+      (t: unknown) =>
+        isObject(t) &&
+        typeof t.name === "string" &&
+        Array.isArray(t.columns) &&
+        isObject(t.ids),
+    ) &&
+    Array.isArray(v.packs) &&
+    Array.isArray(v.prefixes)
+  );
+}
+
+function isTops(v: unknown): v is Record<string, Top> {
+  return (
+    isObject(v) &&
+    Object.values(v).every((t) => typeof t === "number" || t === "copied")
+  );
+}
+
+/** Whether the migrations applied now are still those the snapshot was taken under. */
+function sameMigrations(sql: SqlStorage, m: Manifest): boolean {
+  return [...appliedMigrations(sql)].sort().join() === m.migrations.join();
+}
+
+/** A value as JSON: a blob as {"$base64"}. */
+function encode(v: SqlStorageValue | undefined): unknown {
+  if (v instanceof ArrayBuffer) {
+    const b = new Uint8Array(v);
+    let s = "";
+    for (let i = 0; i < b.length; i += 0x8000)
+      s += String.fromCharCode(...b.subarray(i, i + 0x8000));
+    return { $base64: btoa(s) };
+  }
+  return v ?? null;
+}
+
+/**
+ * The moment's rows of `t` after `after`: for a rowid table, the live rows up to the moment, each
+ * replaced by its saved copy if it changed since; for a copy, its own rows. At most PAGE_ROWS rows
+ * and PAGE_BYTES of JSON.
+ */
+function selectPage(sql: SqlStorage, t: Table, top: Top, after: number): Page {
+  const page =
+    top === "copied"
+      ? sql.exec<Record<string, SqlStorageValue>>(
+          `SELECT rowid AS _rowid_, * FROM ${q(copied(t.name))} WHERE rowid > ?1 ORDER BY rowid LIMIT ${String(PAGE_ROWS)}`,
+          after,
+        )
+      : sql.exec<Record<string, SqlStorageValue>>(
+          `SELECT * FROM (
+             SELECT rowid AS _rowid_, * FROM ${q(t.name)} WHERE rowid > ?1 AND rowid <= ?2 AND rowid NOT IN (SELECT _rowid_ FROM ${q(saved(t.name))} WHERE _rowid_ > ?1)
+             UNION ALL SELECT * FROM ${q(saved(t.name))} WHERE _rowid_ > ?1
+           ) ORDER BY _rowid_ LIMIT ${String(PAGE_ROWS)}`,
+          after,
+          top,
+        );
+  const rows: unknown[][] = [];
+  let bytes = 0;
+  let last = after;
+  let more = false;
+  let seen = 0;
+  for (const r of page) {
+    seen++;
+    const row = t.columns.map((c) => encode(r[c]));
+    const n = JSON.stringify(row).length;
+    if (rows.length > 0 && bytes + n > PAGE_BYTES) {
+      more = true;
+      break;
+    }
+    rows.push(row);
+    bytes += n;
+    const at = r._rowid_;
+    if (typeof at === "number") last = at;
+  }
+  // A full batch may have more after it: the next page says.
+  if (!more && seen === PAGE_ROWS) more = true;
+  return { columns: t.columns, rows, next: more ? last : null };
+}
+
+/** Up to `limit` of the account ids the snapshot's rows name, after `after`, in order. */
+function selectPeople(sql: SqlStorage, after: number, limit: number): number[] {
+  return sql
+    .exec<{ id: number }>(
+      "SELECT account_id AS id FROM export_people WHERE account_id > ? ORDER BY account_id LIMIT ?",
+      after,
+      limit,
+    )
+    .toArray()
+    .map((r) => r.id);
+}
+
+/** The packs the open snapshot pins: collection leaves them be until it ends. */
+const PINNED = "NOT EXISTS (SELECT 1 FROM export_pins x WHERE x.key = g.key)";
+
+export type { OpenExport, Top };
+export {
+  exportMigrations as migrations,
+  PINNED,
+  drop,
+  insertExport as insert,
+  sameMigrations,
+  selectExport as select,
+  selectPage,
+  selectPeople,
+  snapshot,
+  unclassified,
+  userTables,
+};

@@ -804,6 +804,114 @@ const REST_ROUTES: readonly Route[] = [
   {
     aspect: "rest",
     method: "POST",
+    path: "/api/repos/:owner/:repo/export",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 1,
+    summary:
+      "A snapshot of the repository started (its admins only): RepoService /export on S(api, export) (1), the directory and the Repo (2 there). 201 the manifest; 401 anonymous; 404 for anyone else.",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/repos/:owner/:repo/export/:id",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 1,
+    summary:
+      "The open snapshot's manifest: RepoService (1). 404 when it's gone.",
+  },
+  {
+    aspect: "rest",
+    method: "DELETE",
+    path: "/api/repos/:owner/:repo/export/:id",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 1,
+    summary:
+      "The snapshot ended, its pins and saved rows dropped: RepoService (1). 204.",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/repos/:owner/:repo/export/:id/tables/:table",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 1,
+    summary:
+      "A page of a table at the moment, after ?after= (a row number): RepoService (1), and for `people` one directory read there. 400 a bad after; 404 a table not in the export; 409 githost upgraded meanwhile.",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/repos/:owner/:repo/export/:id/objects",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 1,
+    summary:
+      "A page of at most 1000 objects under the manifest's ?prefix= (its index), from ?cursor=: RepoService (1), one R2 list there. 400 a prefix not the manifest's.",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/repos/:owner/:repo/export/:id/object",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 1,
+    summary:
+      "One object by ?path=, streamed: RepoService (1), one R2 get there. 400 a path outside the export's packs and prefixes.",
+  },
+  {
+    aspect: "rest",
+    method: "POST",
+    path: "/api/repos/:repo/export",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 1,
+    summary:
+      "A snapshot of the repository started (its admins only): RepoService /export on S(api, export) (1), the directory and the Repo (2 there). 201 the manifest; 401 anonymous; 404 for anyone else. (the repository as owner%2Fname, as backup.ts names it)",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/repos/:repo/export/:id",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 1,
+    summary:
+      "The open snapshot's manifest: RepoService (1). 404 when it's gone. (the repository as owner%2Fname, as backup.ts names it)",
+  },
+  {
+    aspect: "rest",
+    method: "DELETE",
+    path: "/api/repos/:repo/export/:id",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 1,
+    summary:
+      "The snapshot ended, its pins and saved rows dropped: RepoService (1). 204. (the repository as owner%2Fname, as backup.ts names it)",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/repos/:repo/export/:id/tables/:table",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 1,
+    summary:
+      "A page of a table at the moment, after ?after= (a row number): RepoService (1), and for `people` one directory read there. 400 a bad after; 404 a table not in the export; 409 githost upgraded meanwhile. (the repository as owner%2Fname, as backup.ts names it)",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/repos/:repo/export/:id/objects",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 1,
+    summary:
+      "A page of at most 1000 objects under the manifest's ?prefix= (its index), from ?cursor=: RepoService (1), one R2 list there. 400 a prefix not the manifest's. (the repository as owner%2Fname, as backup.ts names it)",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/repos/:repo/export/:id/object",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 1,
+    summary:
+      "One object by ?path=, streamed: RepoService (1), one R2 get there. 400 a path outside the export's packs and prefixes. (the repository as owner%2Fname, as backup.ts names it)",
+  },
+  {
+    aspect: "rest",
+    method: "POST",
     path: "/api/repos/:owner/:repo/projects",
     accepts: [raw],
     subrequests: CALLER_CALLS + 2,

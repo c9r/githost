@@ -1,0 +1,139 @@
+// The export aspect's types (design/export-restore.md, docs/selfhost/backup.md): one repository's
+// tables and objects, copied off this instance a page at a time. api's routes
+// (/api/repos/:r/export/…) call RepoService's /export with S(api, export) on the caller's seal;
+// RepoService asks this Domain for the manifest and the rows, and streams R2's objects itself.
+//
+// The snapshot is main's (apps/gateway/src/repo/export.ts): at the start, each exported table's
+// highest rowid is its moment, and triggers save a row's first change since into `_x_o_<table>`, so
+// a page is the live rows up to the moment with each changed one's saved copy in its place. Writes
+// never wait for an export. A table without rowids is copied whole at the start instead.
+import type { Accept } from "@githost/lib/claims";
+
+/** api's claim for an export, on the caller's seal. */
+const API_EXPORT: Accept = { iss: ["api"], purpose: "export" };
+
+/** The export format. Main's was 1; this instance reads and writes only 2 (export-restore.md). */
+const EXPORT_FORMAT = 2;
+/** Most bytes of rows one page carries. */
+const PAGE_BYTES = 4 << 20;
+/** Most rows one page reads, whatever their size. */
+const PAGE_ROWS = 5000;
+/** Most people one page of `people` names: their logins are one directory query. */
+const PEOPLE_PAGE = 500;
+/** Most objects one listing names (R2's list limit). */
+const OBJECTS_PAGE = 1000;
+/** An export not dropped by then is (export/expire), and its triggers, copies and pins with it. */
+const KEEP_MS = 86_400_000;
+
+/** The export's own table of who its rows name: each account id, with its login. */
+const PEOPLE = "people";
+/** SQLite's AUTOINCREMENT counters: a restore mustn't reuse an id the export used. */
+const SEQUENCES = "sqlite_sequence";
+
+/** What kind of id a column holds, for a restore's remap: another instance has its own. */
+type IdKind = "account" | "repo" | "network";
+
+/** An exported table: its columns, its rows at the moment, and which columns hold ids. */
+interface ExportTable {
+  readonly name: string;
+  readonly columns: readonly string[];
+  readonly rows: number;
+  readonly ids: Readonly<Record<string, IdKind>>;
+}
+
+/**
+ * A git pack: `key` is its R2 key under `packs/` with the repository's storage key as `{key}`, and
+ * `r2` is where it lies now (a fork's borrowed packs lie under its network's key).
+ */
+interface ExportPack {
+  readonly key: string;
+  readonly r2: string;
+  readonly bytes: number;
+  readonly objects: number;
+}
+
+/** An export's manifest: everything a restore checks before it stages a row. */
+interface ExportManifest {
+  readonly format: number;
+  readonly id: string;
+  /** The repository as exported. */
+  readonly repo: {
+    readonly full_name: string;
+    readonly visibility: string;
+    readonly default_branch: string;
+  };
+  readonly exported_at: string;
+  /** Every migration the exported state had applied, "aspect/version", sorted. */
+  readonly migrations: readonly string[];
+  readonly tables: readonly ExportTable[];
+  readonly packs: readonly ExportPack[];
+  /**
+   * The R2 prefixes the client lists for the other objects (CI logs, release assets), with
+   * `{key}` for the storage key and `{id}` for the repository's id.
+   */
+  readonly prefixes: readonly string[];
+  readonly not_exported: Readonly<Record<string, string>>;
+}
+
+/** A page of a table: `next` is the `after` of the next page, or null at the end. */
+interface ExportPage {
+  readonly columns: readonly string[];
+  readonly rows: readonly (readonly unknown[])[];
+  readonly next: number | null;
+}
+
+/** A page of objects under a prefix, in the manifest's placeholder form. */
+interface ObjectsPage {
+  readonly objects: readonly { readonly path: string; readonly size: number }[];
+  readonly cursor: string | null;
+}
+
+/** A path's placeholders filled in for repository `repoId`. */
+function fillPath(path: string, repoId: number): string {
+  return path
+    .replaceAll("{key}", "r" + String(repoId))
+    .replaceAll("{id}", String(repoId));
+}
+
+/**
+ * The R2 key a manifest path names for repository `repoId`, or undefined when the path isn't one
+ * the export holds: a listed pack, or under one of its prefixes, with no `..` or `//` (B-5). A pack
+ * resolves to where it lies now (`r2`) when `packs` are an export's, or to `repoId`'s own key.
+ */
+function objectKey(
+  m: Pick<ExportManifest, "packs" | "prefixes">,
+  path: string,
+  repoId: number,
+  where: "export" | "restore",
+): string | undefined {
+  if (path.includes("..") || path.includes("//")) return undefined;
+  const pack = m.packs.find((p) => "packs/" + p.key === path);
+  if (pack !== undefined)
+    return where === "export" ? "packs/" + pack.r2 : fillPath(path, repoId);
+  if (path.startsWith("packs/")) return undefined;
+  if (!m.prefixes.some((p) => path.startsWith(p) && path.length > p.length))
+    return undefined;
+  return fillPath(path, repoId);
+}
+
+export type {
+  ExportManifest as Manifest,
+  ExportPack as Pack,
+  ExportPage as Page,
+  ExportTable as Table,
+  IdKind,
+  ObjectsPage,
+};
+export {
+  API_EXPORT,
+  EXPORT_FORMAT,
+  KEEP_MS,
+  OBJECTS_PAGE,
+  PAGE_BYTES,
+  PAGE_ROWS,
+  PEOPLE,
+  PEOPLE_PAGE,
+  SEQUENCES,
+  fillPath,
+  objectKey,
+};

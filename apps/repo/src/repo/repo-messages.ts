@@ -21,6 +21,7 @@ import * as StoredActor from "../stored/stored-actor.ts";
 import * as WatchesActor from "../watches/watches-actor.ts";
 import * as OverlapActor from "../overlap/overlap-actor.ts";
 import * as ForksActor from "../forks/forks-actor.ts";
+import * as ExportActor from "../export/export-actor.ts";
 import * as ImportsActor from "../imports/imports-actor.ts";
 import type * as Forks from "../forks/forks.ts";
 import { MAX_LENT_PACKS, MAX_REFS_PAGE } from "../forks/forks.ts";
@@ -49,7 +50,8 @@ type RepoDomainMessage =
   | ProvenanceActor.Message
   | CiActor.Message
   | ForksActor.Message
-  | ImportsActor.Message;
+  | ImportsActor.Message
+  | ExportActor.Message;
 
 async function receiveRepoDomainMessage(
   access: Queue.ReceiveAccess<Repo.Context>,
@@ -103,6 +105,8 @@ async function receiveRepoDomainMessage(
       return ForksActor.receive(access, message as ForksActor.Message);
     case "imports":
       return ImportsActor.receive(access, message as ImportsActor.Message);
+    case "export":
+      return ExportActor.receive(access, message as ExportActor.Message);
     case "provenance":
       return ProvenanceActor.receive(
         access,
@@ -133,6 +137,7 @@ const repoDomainPolicies: Queue.Policies<RepoDomainMessage> = {
   ...CiActor.policies,
   ...ForksActor.policies,
   ...ImportsActor.policies,
+  ...ExportActor.policies,
 };
 
 const contract = (message: string): never => {
