@@ -234,7 +234,13 @@ export async function readHome(s: Services): Promise<Home> {
           },
         ];
       }),
-      total: decisions.total,
+      // Those this page leaves out (merges, asks, runs: decisions-feed) aren't counted as asked.
+      total:
+        decisions.total -
+        decisions.decisions.filter((d) => {
+          const card = cardOf(d);
+          return card !== null && card.kind !== "file";
+        }).length,
     },
     events: eventRows(kept, who, repo),
     seen,
