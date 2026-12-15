@@ -226,6 +226,8 @@ async function downloadAsset(
       "Content-Type": d.contentType,
       "Content-Length": String(object.size),
       "Content-Disposition": attachment(d.name),
+      // An uploaded HTML or SVG asset is never sniffed as active content, as on main.
+      "X-Content-Type-Options": "nosniff",
     },
   });
 }

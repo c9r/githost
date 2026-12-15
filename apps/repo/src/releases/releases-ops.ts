@@ -289,6 +289,42 @@ async function getRelease(
   return release;
 }
 
+/**
+ * A release's text bounds, as main's: tag and target 250 characters, name 1,000, body 125,000. A
+ * list page carries every release's body, so an unbounded one would make each page as large as
+ * its writers chose.
+ */
+const TEXT_BOUNDS = {
+  tag: 250,
+  target: 250,
+  name: 1000,
+  body: 125_000,
+} as const;
+
+/** 422 for a field past its bound. */
+function boundText(fields: Releases.Patch): void {
+  const over = (
+    key: keyof typeof TEXT_BOUNDS,
+    value: string | null | undefined,
+  ) => {
+    if (typeof value === "string" && value.length > TEXT_BOUNDS[key])
+      invalid(
+        (key === "tag"
+          ? "tag_name"
+          : key === "target"
+            ? "target_commitish"
+            : key) +
+          " is longer than " +
+          String(TEXT_BOUNDS[key]) +
+          " characters",
+      );
+  };
+  over("tag", fields.tag);
+  over("target", fields.target);
+  over("name", fields.name);
+  over("body", fields.body);
+}
+
 /** `POST /releases`: 422 for a bad tag or target, or a tag that already has a release. */
 async function createRelease(
   access: Repo.ContextAccess,
@@ -296,6 +332,7 @@ async function createRelease(
   now: number,
 ): Promise<Releases.Val> {
   const { context } = access;
+  boundText(create);
   if (!validTag(create.tag)) invalid("tag_name is not a valid tag name");
   const draft = create.draft ?? false;
   const checked = tagToCreate(context.sql, create.tag, draft);
@@ -332,6 +369,7 @@ async function updateRelease(
   now: number,
 ): Promise<Releases.Val> {
   const { context } = access;
+  boundText(patch);
   if (patch.tag !== undefined && !validTag(patch.tag))
     invalid("tag_name is not a valid tag name");
   const before =

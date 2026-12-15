@@ -520,6 +520,7 @@ describe("releases", () => {
     expect(down.headers.get("Content-Disposition")).toBe(
       "attachment; filename=\"app.tar.gz\"; filename*=UTF-8''app.tar.gz",
     );
+    expect(down.headers.get("X-Content-Type-Options")).toBe("nosniff");
     expect(await down.text()).toBe("hello, release");
     const read = await as(
       stub,
@@ -764,7 +765,8 @@ describe("releases", () => {
     expect(full.calls.filter((c) => c.startsWith("settle "))).toEqual([]);
     expect(
       (
-        (await as(fullStub, OWNER, "GET", "/releases/1/assets")).body as unknown[]
+        (await as(fullStub, OWNER, "GET", "/releases/1/assets"))
+          .body as unknown[]
       ).length,
     ).toBe(0);
   });
@@ -807,6 +809,41 @@ describe("releases", () => {
       (await as(stub, OWNER, "PATCH", "/releases/2", { tag: "v1" })).status,
     ).toBe(422);
     expect((await post({ tag: 3 })).status).toBe(400);
+  });
+
+  it("bounds a release's text as main did: name 1,000 characters, body 125,000, tag and target 250", async () => {
+    const f = fakes();
+    const stub = await repo(nextRepo++, f);
+    const post = (body: unknown): Promise<Answer> =>
+      as(stub, OWNER, "POST", "/releases", body);
+    for (const [body, field] of [
+      [{ tag: "v1", name: "n".repeat(1001) }, "name"],
+      [{ tag: "v1", body: "b".repeat(125_001) }, "body"],
+      [{ tag: "t".repeat(251) }, "tag_name"],
+      [{ tag: "v1", target: "m".repeat(251) }, "target_commitish"],
+    ] as const) {
+      const r = await post(body);
+      expect(r.status, field).toBe(422);
+      expect(String(Reflect.get(Object(r.body), "message"))).toMatch(
+        new RegExp("^" + field + " "),
+      );
+    }
+    expect(
+      (
+        await post({
+          tag: "v1",
+          name: "n".repeat(1000),
+          body: "b".repeat(125_000),
+        })
+      ).status,
+    ).toBe(201);
+    expect(
+      (
+        await as(stub, OWNER, "PATCH", "/releases/1", {
+          body: "b".repeat(125_001),
+        })
+      ).status,
+    ).toBe(422);
   });
 });
 
