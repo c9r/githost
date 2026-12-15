@@ -1456,8 +1456,7 @@ async function wakeCheck(
   }
   // The consumer queues this wake: the session says who it was for ("Woken by …"), the first
   // author trusted to wake it, or for an answer it asked for, whoever did the thing, or itself.
-  const by =
-    others.find((a) => trusted.has(a)) ?? others[0] ?? agent.accountId;
+  const by = others.find((a) => trusted.has(a)) ?? others[0] ?? agent.accountId;
   context.storage.transactionSync(() => {
     SessionSql.markWoken(context.sql, live, by, now);
   });

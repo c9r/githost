@@ -293,8 +293,8 @@ function lineShape(t: LineFacts, repo: string, s: DeliveryShaping) {
       done?.kind === "done"
         ? doneWords(done, by)
         : words === ""
-        ? t.reason.replace(/_/g, " ")
-        : words + (by.length === 0 ? "" : " by " + by.join(", ")),
+          ? t.reason.replace(/_/g, " ")
+          : words + (by.length === 0 ? "" : " by " + by.join(", ")),
     /** How its commenter asked to be heard: `now`, or `send`, at the agent's next pause. */
     ...(t.reach === null ? {} : { reach: t.reach }),
     ...(t.watch === null
@@ -405,7 +405,11 @@ export interface WatchFacts {
   readonly lastRangAt: number | null;
   /** Set on a watch that answers once: the thing (`run/41`), in place of paths. */
   readonly once?:
-    | { readonly thing: string; readonly why: string; readonly expiresAt: number }
+    | {
+        readonly thing: string;
+        readonly why: string;
+        readonly expiresAt: number;
+      }
     | undefined;
 }
 
@@ -435,7 +439,9 @@ const THING_FIELDS = {
 type ThingField = keyof typeof THING_FIELDS;
 
 /** The one thing a caller's fields name to wait on, undefined when they name none, or what's wrong. */
-export function thingOf(given: Readonly<Record<string, unknown>>):
+export function thingOf(
+  given: Readonly<Record<string, unknown>>,
+):
   | { readonly thing: `${(typeof THING_FIELDS)[ThingField]}/${string}` }
   | { readonly wrong: string }
   | undefined {
@@ -450,7 +456,9 @@ export function thingOf(given: Readonly<Record<string, unknown>>):
     (f) => given[f] !== undefined && given[f] !== null,
   );
   if (extra !== undefined)
-    return { wrong: extra + " doesn't go with " + field + ": make two watches" };
+    return {
+      wrong: extra + " doesn't go with " + field + ": make two watches",
+    };
   const v = given[field];
   if (field === "commit")
     return typeof v === "string" && /^[0-9a-f]{40}$/i.test(v)

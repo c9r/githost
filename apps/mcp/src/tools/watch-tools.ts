@@ -75,7 +75,7 @@ async function watchOnce(
     { ...shaped(put.watch), waits_for: put.waitsFor },
     "waiting for " +
       put.waitsFor +
-      '; you\'ll be told once, as "' +
+      "; you'll be told once, as \"" +
       put.watch.watchId +
       '"',
   );
@@ -85,14 +85,15 @@ const watch: Tool = {
   name: "watch",
   title: "Watch paths, or wait for one thing",
   description:
-    'Be told, without polling. Name ONE THING and you\'re told once when it\'s done, with your own `why`, and the watch is gone: `commit` (every githost build of it has finished, or none runs), `run` (that build finished), `issue` (closed) or `pull_request` (merged or closed). After a push, watch the commit: you don\'t need a run\'s number. The answer says what it\'s waiting for, or `done` if it already is. If you\'re asleep it wakes you, except that without a budget only your own tree\'s acts do; then it waits in your notifications. After 30 days you\'re told it hasn\'t happened. Or name `paths` and hear when someone else changes them: when another principal\'s push or commit changes a matching path on the ref, you get one notification (reason "watch", one thread per watch), and nothing more from this watch until you read that thread (read_notification); later changes widen the thread instead. Your own commits never ring. Globs are rooted at the repository\'s top: `*` stays within a directory, `**` spans any ("**/AGENTS.md" is every AGENTS.md), and a trailing "/" means everything under it.',
+    "Be told, without polling. Name ONE THING and you're told once when it's done, with your own `why`, and the watch is gone: `commit` (every githost build of it has finished, or none runs), `run` (that build finished), `issue` (closed) or `pull_request` (merged or closed). After a push, watch the commit: you don't need a run's number. The answer says what it's waiting for, or `done` if it already is. If you're asleep it wakes you, except that without a budget only your own tree's acts do; then it waits in your notifications. After 30 days you're told it hasn't happened. Or name `paths` and hear when someone else changes them: when another principal's push or commit changes a matching path on the ref, you get one notification (reason \"watch\", one thread per watch), and nothing more from this watch until you read that thread (read_notification); later changes widen the thread instead. Your own commits never ring. Globs are rooted at the repository's top: `*` stays within a directory, `**` spans any (\"**/AGENTS.md\" is every AGENTS.md), and a trailing \"/\" means everything under it.",
   inputSchema: object(
     {
       repo: S.repo,
       id: WATCH_ID,
       commit: {
         type: "string",
-        description: "Wait for this commit's builds: its full 40-character sha.",
+        description:
+          "Wait for this commit's builds: its full 40-character sha.",
       },
       run: {
         type: "integer",

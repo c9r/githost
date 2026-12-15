@@ -36,11 +36,23 @@ function waitsOn(once: {
   const rest = { why: once.why, expiresAt: once.expiresAt };
   switch (kind) {
     case "run":
-      return { words: `Build ${id} to finish`, path: `actions/runs/${id}`, ...rest };
+      return {
+        words: `Build ${id} to finish`,
+        path: `actions/runs/${id}`,
+        ...rest,
+      };
     case "commit":
-      return { words: `Builds of ${id.slice(0, 7)} to finish`, path: `commit/${id}`, ...rest };
+      return {
+        words: `Builds of ${id.slice(0, 7)} to finish`,
+        path: `commit/${id}`,
+        ...rest,
+      };
     case "pull":
-      return { words: `Pull request #${id} to merge or close`, path: `pull/${id}`, ...rest };
+      return {
+        words: `Pull request #${id} to merge or close`,
+        path: `pull/${id}`,
+        ...rest,
+      };
     default:
       return { words: `Issue #${id} to close`, path: `issues/${id}`, ...rest };
   }

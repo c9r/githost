@@ -33,7 +33,8 @@ const fail = (status: number, type: string, message: string): never => {
   throw new HttpError({ status, type, message });
 };
 
-const THING = /^(?:(run|issue|pull)\/([1-9]\d{0,14})|(commit)\/([0-9a-f]{40}))$/;
+const THING =
+  /^(?:(run|issue|pull)\/([1-9]\d{0,14})|(commit)\/([0-9a-f]{40}))$/;
 
 /** A thing's kind and id. Written by parseThing, so it reads. */
 function partsOf(thing: Watches.Thing): {
@@ -138,7 +139,9 @@ function commitStanding(access: Repo.ContextAccess, oid: Repo.Oid): Standing {
             what:
               count(all, "build") +
               " finished: " +
-              [...b.ended].map(([c, n]) => String(n) + " " + ended(c)).join(", "),
+              [...b.ended]
+                .map(([c, n]) => String(n) + " " + ended(c))
+                .join(", "),
             how: "started",
             by: b.by,
           },
@@ -189,7 +192,10 @@ function issueStanding(
   };
 }
 
-function standingOf(access: Repo.ContextAccess, thing: Watches.Thing): Standing {
+function standingOf(
+  access: Repo.ContextAccess,
+  thing: Watches.Thing,
+): Standing {
   const { kind, id } = partsOf(thing);
   switch (kind) {
     case "run":
@@ -222,7 +228,8 @@ function requireThing(access: Repo.ContextAccess, thing: Watches.Thing): void {
         " is an issue kept as a file, and githost can't tell you once when one closes yet; watch its path instead",
     );
   const row = IssuesSql.selectRow(sql, n);
-  if (row === undefined) fail(404, "not-found", "no issue or pull request #" + id);
+  if (row === undefined)
+    fail(404, "not-found", "no issue or pull request #" + id);
   else if ((row.isPull !== 0) !== (kind === "pull"))
     fail(
       422,
@@ -277,12 +284,13 @@ function putOnce(
   });
 }
 
-const queueExpire = (sql: Repo.Context["sql"], due: number): void =>
+const queueExpire = (sql: Repo.Context["sql"], due: number): void => {
   QueueSql.enqueue(
     sql,
     { type: "watches/expire" },
     { priority: Queue.PRIORITY_BACKGROUND, scheduled: due },
   );
+};
 
 /** The thing as a notification's subject. Its title is githost's words, or an issue's own title. */
 function subjectOf(
@@ -385,7 +393,8 @@ function doneStep(
       (partsOf(thing).kind === "run" ? { done: NEVER_RAN } : undefined);
     if (standing === undefined || !("done" in standing)) return;
     const page = WatchesSql.selectWaiting(context.sql, thing, TELL_PAGE + 1);
-    for (const w of page.slice(0, TELL_PAGE)) tell(access, w, standing.done, now);
+    for (const w of page.slice(0, TELL_PAGE))
+      tell(access, w, standing.done, now);
     if (page.length > TELL_PAGE)
       QueueSql.enqueue(
         context.sql,

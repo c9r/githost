@@ -2103,7 +2103,7 @@ describe("taking without the channel, and a narrowed token", () => {
       "PUT",
       "/mutes/repo/" + String(REPOS.personRepo),
       as("agent"),
-      {},
+      { label: "mona/kiosk", until: null },
     );
     const done = { what: "closed", how: "", askedAt: 0, why: "then merge #3" };
     await deliver(name, delivery(1, { event: "o1" }));

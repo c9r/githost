@@ -155,7 +155,11 @@ describe("a watch on one thing", () => {
       expect(told(access)).toMatchObject([
         {
           delivery: {
-            subject: { type: "CheckSuite", id: SHA, title: "Builds of aaaaaaa" },
+            subject: {
+              type: "CheckSuite",
+              id: SHA,
+              title: "Builds of aaaaaaa",
+            },
             actor: { accountId: OTHER },
           },
           done: { what: "no builds run for this commit", how: "pushed" },
