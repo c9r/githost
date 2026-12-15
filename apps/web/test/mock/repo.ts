@@ -716,6 +716,17 @@ export class RepoDomain {
     if (url.pathname === "/issues") {
       // Filtered by label and assignee as repo filters them; the rest of the query is ignored here.
       const lbl = url.searchParams.get("labels");
+      // A crowd: 60 issues naming 121 people, past the directory's 100 a lookup.
+      if (lbl === "crowd")
+        return listed(
+          Array.from({ length: 60 }, (_, i) =>
+            issue(100 + i, `Crowd ${i}`, 1000 + i, {
+              assignees: [2000 + i, ADA],
+            }),
+          ),
+          (i) => i.state,
+          url.searchParams.get("state"),
+        );
       const who = url.searchParams.get("assignee");
       const shown = issues.filter(
         (i) =>

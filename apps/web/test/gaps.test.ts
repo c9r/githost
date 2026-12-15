@@ -21,6 +21,7 @@ const CEILING: readonly string[] = [
   "recent-pushes",
   "issue-files",
   "assignable",
+  "cross-repo-titles",
 ];
 
 const SRC = join(import.meta.dirname, "..", "src");
