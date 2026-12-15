@@ -50,6 +50,8 @@ const VALID_ARGS: Readonly<Record<string, Readonly<Record<string, unknown>>>> =
       number: 7,
       event: "APPROVE",
     },
+    merge_pull_request: { repo: "mona/kiosk", number: 7, sha: "a".repeat(40) },
+    cancel_merge: { repo: "mona/kiosk", number: 7 },
   };
 
 const SCOUT = DIRECTORY.agents[0].id;
@@ -204,7 +206,73 @@ function accountAnswer(s: Sent): Answer {
 }
 
 /** The Repo's answers to the issue and pull tools' calls. */
+/** A head the fake Repo's gate refuses to merge. */
+const BLOCKED = "b".repeat(40);
+/** The base's tip after the fake Repo merges. */
+const MERGED = "c".repeat(40);
+
+/** The gate's one blocker, as the merge box says it. */
+const REVIEWS_BLOCKER = {
+  rule: "required_pull_request_reviews",
+  reason: "1 approving review is required",
+  hint: "Ask someone with write access to review it",
+  scope: "pull",
+};
+
 function repoAnswer(s: Sent): Answer {
+  if (s.path === "/pulls/7/merge" && s.method === "PUT")
+    return at(s.body, "sha") === BLOCKED
+      ? {
+          status: 405,
+          body: {
+            type: "not-mergeable",
+            message: "protected branch",
+            blockers: [REVIEWS_BLOCKER],
+          },
+        }
+      : {
+          status: 200,
+          body: { ok: true, oid: MERGED, method: "merge", merged: true },
+        };
+  if (s.path === "/pulls/7/merge")
+    return {
+      status: 200,
+      body: {
+        gate: { blockers: [REVIEWS_BLOCKER], mergeableState: "blocked" },
+        allowed: ["merge", "squash"],
+        autoMerge: null,
+        canMerge: false,
+      },
+    };
+  if (s.path === "/pulls/7/queue" && s.method === "PUT")
+    return {
+      status: 200,
+      body: {
+        number: 7,
+        base: "main",
+        position: 2,
+        state: "QUEUED",
+        enqueuer: { accountId: 101, ownerId: null },
+        jump: false,
+        enqueuedAt: Date.UTC(2026, 11, 3),
+        head: at(s.body, "expectedHead") ?? HEAD,
+      },
+    };
+  if (
+    (s.path === "/pulls/7/auto-merge" || s.path === "/pulls/7/queue") &&
+    s.method === "DELETE"
+  )
+    return { status: 204, body: null };
+  if (s.path === "/pulls/7/auto-merge" && s.method === "PUT")
+    return {
+      status: 200,
+      body: {
+        enabledBy: { accountId: 101, ownerId: null },
+        method: at(s.body, "method"),
+        commitTitle: at(s.body, "commitTitle") ?? null,
+        commitMessage: null,
+      },
+    };
   if (s.path.startsWith("/refs?")) {
     const prefix = new URLSearchParams(s.path.slice(6)).get("prefix") ?? "";
     const known = ["refs/heads/fix", "refs/heads/main", "refs/heads/next"];
@@ -663,6 +731,129 @@ describe("the pull request tools", () => {
     expect(w.repoCalls().filter((s) => s.path === "/pulls/7/reviews")).toEqual(
       [],
     );
+  });
+});
+
+describe("the merge tools", () => {
+  it("merge_pull_request merges now at the head given, arms auto-merge without one, and queues", async () => {
+    const w = fakeWorld({ repo: repoAnswer });
+    const merged = await callTool(
+      w,
+      w.accounts.person.token,
+      "merge_pull_request",
+      { repo: "mona/kiosk", number: 7, merge_method: "squash", sha: HEAD },
+    );
+    expect(at(merged.body, "result", "structuredContent")).toMatchObject({
+      merged: true,
+      sha: MERGED,
+    });
+    const put = w.repoCalls().find((c) => c.path === "/pulls/7/merge");
+    expect(put?.method).toBe("PUT");
+    expect(put?.body).toEqual({ method: "squash", sha: HEAD });
+
+    const armed = await callTool(
+      w,
+      w.accounts.person.token,
+      "merge_pull_request",
+      { repo: "mona/kiosk", number: 7, when: "auto", commit_title: "Fix" },
+    );
+    expect(at(armed.body, "result", "structuredContent", "auto_merge")).toEqual(
+      { method: "merge", commit_title: "Fix", commit_message: null },
+    );
+    const refused = await callTool(
+      w,
+      w.accounts.person.token,
+      "merge_pull_request",
+      { repo: "mona/kiosk", number: 7, when: "auto", sha: HEAD },
+    );
+    expect(at(refused.body, "result", "isError")).toBe(true);
+    const queued = await callTool(
+      w,
+      w.accounts.person.token,
+      "merge_pull_request",
+      { repo: "mona/kiosk", number: 7, when: "queue", sha: HEAD },
+    );
+    expect(at(queued.body, "result", "structuredContent", "queued")).toEqual({
+      base: "main",
+      position: 2,
+      state: "QUEUED",
+      head: HEAD,
+      enqueued_at: "2026-12-03T00:00:00.000Z",
+    });
+    expect(
+      w.repoCalls().find((c) => c.path === "/pulls/7/queue")?.body,
+    ).toEqual({ expectedHead: HEAD });
+    const methodQueued = await callTool(
+      w,
+      w.accounts.person.token,
+      "merge_pull_request",
+      { repo: "mona/kiosk", number: 7, when: "queue", merge_method: "squash" },
+    );
+    expect(at(methodQueued.body, "result", "isError")).toBe(true);
+    expect(
+      w.repoCalls().filter((c) => c.path === "/pulls/7/auto-merge"),
+    ).toHaveLength(1);
+  });
+
+  it("merge_pull_request says each blocker and its hint when the gate refuses, within its bound", async () => {
+    const w = fakeWorld({ repo: repoAnswer });
+    const r = await callTool(w, w.accounts.person.token, "merge_pull_request", {
+      repo: "mona/kiosk",
+      number: 7,
+      sha: BLOCKED,
+    });
+    expect(at(r.body, "result", "isError")).toBe(true);
+    expect(at(r.body, "result", "structuredContent")).toMatchObject({
+      mergeable_state: "blocked",
+      merge_blockers: [
+        {
+          rule: REVIEWS_BLOCKER.rule,
+          reason: REVIEWS_BLOCKER.reason,
+          hint: REVIEWS_BLOCKER.hint,
+        },
+      ],
+    });
+    const calls = w.repoCalls().filter((c) => c.to === "repo");
+    expect(calls.map((c) => c.method + " " + c.path)).toEqual([
+      "PUT /pulls/7/merge",
+      "GET /pulls/7/merge",
+    ]);
+    const tool = ALL_TOOLS.find((t) => t.name === "merge_pull_request");
+    expect(w.repoCalls().length).toBeLessThanOrEqual(tool?.bound ?? 0);
+  });
+
+  it("cancel_merge turns auto-merge off, or takes the pull out of the merge queue", async () => {
+    const w = fakeWorld({ repo: repoAnswer });
+    const off = await callTool(w, w.accounts.person.token, "cancel_merge", {
+      repo: "mona/kiosk",
+      number: 7,
+      from: "auto",
+    });
+    expect(at(off.body, "result", "isError")).toBeUndefined();
+    expect(
+      w
+        .repoCalls()
+        .filter((c) => c.path === "/pulls/7/auto-merge")
+        .map((c) => c.method),
+    ).toEqual(["DELETE"]);
+    const queue = await callTool(w, w.accounts.person.token, "cancel_merge", {
+      repo: "mona/kiosk",
+      number: 7,
+      from: "queue",
+    });
+    expect(at(queue.body, "result", "isError")).toBeUndefined();
+    expect(
+      w
+        .repoCalls()
+        .filter((c) => c.path === "/pulls/7/queue")
+        .map((c) => c.method),
+    ).toEqual(["DELETE"]);
+    const neither = await callTool(w, w.accounts.person.token, "cancel_merge", {
+      repo: "mona/kiosk",
+      number: 7,
+      from: "everything",
+    });
+    expect(at(neither.body, "result", "isError")).toBe(true);
   });
 });
 

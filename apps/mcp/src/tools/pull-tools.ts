@@ -3,9 +3,8 @@
 // (repo/pulls-client.ts) with S(mcp, collab) on the caller's seal. A pull's conversation is its
 // issue part: `issue` reads it and `comment` adds to it, with the pull's number.
 //
-// Not yet here, with what they wait on: pull_files and line comments on a review (the engine's
-// diffs, through plat-pack's code aspect), merge_pull_request and cancel_merge (the merge aspect's
-// routes, collab-port/3 and the merge path).
+// Merging is merge-tools.ts'. Not yet here, with what they wait on: pull_files and line comments on
+// a review (the engine's diffs, through plat-pack's code aspect).
 //
 // open_pull_request names its branches: POST /pulls reads this repository's tips itself, in its
 // transaction, so a head can't move between reading it and opening (collab-port/4). A fork's head

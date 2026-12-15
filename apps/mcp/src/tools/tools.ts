@@ -21,6 +21,7 @@ import {
   openIssue,
   updateIssue,
 } from "./issue-tools.ts";
+import { cancelMerge, mergePullRequest } from "./merge-tools.ts";
 import {
   openPullRequest,
   pullRequest,
@@ -45,6 +46,8 @@ const AGENT_TOOLS: readonly Tool[] = [
   openPullRequest,
   updatePullRequest,
   reviewPullRequest,
+  mergePullRequest,
+  cancelMerge,
   watches,
   notifications,
   readNotification,
