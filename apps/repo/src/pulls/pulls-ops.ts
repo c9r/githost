@@ -433,7 +433,7 @@ function insertOpened(
     maintainerCanModify: pull.maintainerCanModify,
     topic: pull.topic,
     act: acting.act,
-    countsAs: acting.countsAs ?? null,
+    countsAs: acting.countsAs,
     waitingOn: draft
       ? { kind: "author", accounts: [acting.actor.accountId] }
       : { kind: "reviewers", accounts: [] },
@@ -1227,7 +1227,7 @@ function settleReview(
     commitOid,
     teams,
     chain: acting.chain ?? [],
-    countsAs: acting.countsAs ?? null,
+    countsAs: acting.countsAs,
     delegatedBy,
     at: now,
     reach: IssuesReach.storedReach(reach),

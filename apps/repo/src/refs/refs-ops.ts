@@ -125,7 +125,7 @@ function applyRefs(
         access.context.sql,
         branch,
         { before: c.old, after: c.new, forced: c.forced !== false },
-        by?.actor ?? null,
+        by === null ? null : { by: by.actor, chain: write.chain },
       );
       if (c.new !== ZERO_OID)
         MergeQueueOps.pushedHead(

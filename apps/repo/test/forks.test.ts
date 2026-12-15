@@ -1442,6 +1442,7 @@ describe("forks", () => {
       ),
     ).toEqual([parentId]);
     const pushed = oid(0xbeef);
+    const lead = 2 ** 40 + 4303;
     await runInDurableObject(domain(forkId), (instance: RepoDomain) => {
       instance.context = undefined;
       const context = instance.initContext();
@@ -1457,13 +1458,11 @@ describe("forks", () => {
               forced: false,
             },
           ],
+          // An agent that the owner's agent `lead` made, with no role of its own in either.
           {
-            by: { accountId: 4303, ownerId: null },
-            kind: "user",
+            act: actOf(lead + 1, 4303, { chain: [lead, 4303] }),
             reason: "push",
             session: null,
-            chain: [],
-            countsAs: null,
           },
           Date.now(),
           false,
@@ -1526,7 +1525,41 @@ describe("forks", () => {
         instance.context = undefined;
         return PullsSql.selectRow(context.sql, number)?.headOid;
       });
+    // Whom its pusher counts as, the base's own Tenant says.
+    const tenantMade = await env.TenantDomain.getByName("t4303").fetch(
+      "https://tenant.local/",
+      {
+        method: "POST",
+        headers: {
+          authorization:
+            "Bearer " +
+            (await testSeal({
+              iss: "auth",
+              key: TEST_KEYS.authPrivate,
+              sub: { kind: "service", purpose: "construct", anonymous: true },
+            })),
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({
+          tenantId: 4303,
+          kind: "User",
+          firstOwner: null,
+        }),
+      },
+    );
+    expect(tenantMade.status).toBeLessThan(300);
     expect(await follow(null)).toBe(pushed);
+    // A required review there counts the push as its maker's, as it would one made to the base.
+    expect(
+      await runInDurableObject(
+        domain(parentId),
+        (_: RepoDomain, state: DurableObjectState) => {
+          const { sql } = state.storage;
+          const row = PullsSql.selectRow(sql, number);
+          return PullsSql.selectPusher(sql, number, row?.revision ?? 0);
+        },
+      ),
+    ).toMatchObject({ accountId: lead + 1, countsAs: { accountId: lead } });
 
     // The author can't read the head any longer (hardening M1): its next push moves nothing here.
     const later = oid(0xbeef2);
