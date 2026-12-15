@@ -1,6 +1,8 @@
 // The Repo shell: construction, the gate, can()'s two refusals, and the delete saga's request part.
 // Tenant and the directory are fakes on the Domain's ports, so each call they get is visible.
-import { env, runInDurableObject } from "cloudflare:test";
+import * as Acts from "../src/acts/acts.ts";
+import { runInDurableObject } from "cloudflare:test";
+import { env } from "cloudflare:workers";
 import type {
   DurableObjectState,
   DurableObjectStub,
