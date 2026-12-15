@@ -510,7 +510,11 @@ export async function deleteComment(
 const reactionId = (r: Issues.ReactionVal): number =>
   r.at * REACTIONS.length + REACTIONS.indexOf(r.content);
 
-function reactionShape(s: Shaping, r: Issues.ReactionVal) {
+/** The content a reaction's id names, or undefined for an id this host never gave. */
+export const reactionContent = (id: number): Reaction | undefined =>
+  REACTIONS[id % REACTIONS.length];
+
+export function reactionShape(s: Shaping, r: Issues.ReactionVal) {
   return {
     id: reactionId(r),
     node_id: btoa("REA_" + String(reactionId(r))),
@@ -567,7 +571,7 @@ export async function deleteReaction(
   subjectId: number,
   id: number,
 ): Promise<void> {
-  const content = REACTIONS[id % REACTIONS.length];
+  const content = reactionContent(id);
   if (content === undefined) throw notFound();
   const repo = await repoByName(deps.directory, owner, name);
   if (repo === undefined) throw notFound();

@@ -80,7 +80,7 @@ describe("REST v3 pulls", () => {
     const review = await get("/pulls/5/reviews/3");
     expect(review.status, JSON.stringify(review.body)).toBe(200);
     expect(review.body).toMatchObject({ id: 3, state: "APPROVED" });
-    expect((await get("/pulls/5/reviews/4")).status).toBe(404);
+    expect((await get("/pulls/5/reviews/9")).status).toBe(404);
     const ofReview = await get("/pulls/5/reviews/3/comments?per_page=1");
     expect(ofReview.body).toMatchObject([{ id: 7, pull_request_review_id: 3 }]);
     expect(ofReview.headers.get("link")).toContain('rel="next"');

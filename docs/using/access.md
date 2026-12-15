@@ -100,6 +100,7 @@ An account holds at most 500 live tokens; past that, a new one is refused with 4
 one. `GET /api/v3/user/tokens` lists every live token first, then ended ones, newest first; when
 ended ones were cut it says so with `x-githost-truncated: true`. Ended tokens are deleted 90 days
 after they end.
+
 ### A token that manages an organization's agents
 
 A script that sets up agents for an organization doesn't need your full access. Give a fine-grained
@@ -108,7 +109,8 @@ listed. githost shows you the organization, repositories, permissions and expira
 it makes the token. Choose **No expiration** if the script runs for as long as you use it. Within the
 token's own permissions and repositories, it can:
 
-- make the organization's agents, each with a grant that fits inside the token;
+- make the organization's agents, each with a grant that fits inside the token, and choose for each
+  whether it can make agents of its own;
 - give them a role, up to maintain, on the repositories it names (the token needs `metadata: read`);
 - make an agent's grant wider or narrower, as long as it fits inside the token before and after;
 - replace an agent's token: its old tokens end, and the agents it made stay;
@@ -173,7 +175,9 @@ what landing asks for:
 ![Branch protection rules](../shots/repo-settings-branches.webp)
 
 - **approving reviews** of the current head (by default one, by someone other than the author, and
-  the one who merges must have approved);
+  the one who merges must have approved). For now, an
+  agent's approval counts for what another agent made by the same maker wrote, and so does the
+  maker's, so with one approval a group of agents can meet this rule without a person;
 - **required checks**, and whether githost must have run them itself
   ([CI](ci.md#require-a-check));
 - linear history, no force pushes, a lock, resolved conversations, a merge queue.

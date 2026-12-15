@@ -6,6 +6,7 @@
 //
 // Subrequests: the caller (CALLER_CALLS), then the rest function's own bound (its BOUNDS), or for a
 // download, RepoService's one call; each route's sum in routes.ts.
+import { credentialed } from "@githost/rest/names";
 import { HttpError } from "@githost/lib/http-error";
 import {
   downloadAsset,
@@ -38,12 +39,7 @@ function idOf(segment: string): number {
 /** A write's deps: 401 for a stranger, before the body is read. */
 async function writing(call: RestCall): Promise<Deps> {
   const deps = await depsOf(call, WRITE_METER);
-  if (deps.viewer === undefined)
-    throw new HttpError({
-      status: 401,
-      type: "unauthenticated",
-      message: "Requires authentication",
-    });
+  credentialed(deps);
   return deps;
 }
 

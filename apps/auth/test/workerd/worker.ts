@@ -175,6 +175,39 @@ class FakeRepoDomainBase extends DurableObject<Env> {
         error: (await this.ctx.storage.get<string>("configError")) ?? null,
       });
     }
+    // A role's guide, as the program has it: the roles a test stored (`roles`, name to text); 422
+    // without one, 404 to anyone it hides from (`hidden`), or down (`down`), once. `askedOn` keeps
+    // the acting claims it was asked with.
+    if (request.method === "GET" && url.pathname === "/record/guide") {
+      if ((await this.ctx.storage.get<boolean>("down")) === true) {
+        await this.ctx.storage.delete("down");
+        return Response.json(
+          { type: "unavailable", message: "The repository is down" },
+          { status: 503 },
+        );
+      }
+      if ((await this.ctx.storage.get<boolean>("hidden")) === true)
+        return Response.json(
+          { type: "not-found", message: "Not found" },
+          { status: 404 },
+        );
+      const role = url.searchParams.get("role") ?? "";
+      const roles =
+        (await this.ctx.storage.get<Record<string, string>>("roles")) ?? {};
+      const text = roles[role];
+      if (text === undefined)
+        return Response.json(
+          { type: "no-role", message: `there's no roles/${role}.md on main` },
+          { status: 422 },
+        );
+      return Response.json({
+        role,
+        commit: "c".repeat(40),
+        files: [`roles/${role}.md`],
+        cut: false,
+        text,
+      });
+    }
     // A repository's transfer: the row, as Repo answers it (the fake keeps no row).
     if (request.method === "POST" && url.pathname === "/transfer")
       return Response.json(sent.body);

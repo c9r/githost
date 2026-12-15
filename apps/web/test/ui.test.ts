@@ -1421,6 +1421,54 @@ void describe("server rendering", () => {
       next,
       /Earlier parts of the log[\s\S]*href="\/acceptance\/atlas\/actions\/jobs\/21#log-h"/,
     );
+    // A failure is at a log's end: the page links it, whatever the log's length.
+    const end =
+      /href="([^"]*jobs\/21\?log=4194304&(?:amp;)?log_end=1)#log-chunk"[^>]*>Go to the end</.exec(
+        long,
+      );
+    assert.ok(end?.[1] !== undefined);
+    assert.doesNotMatch(job, /Go to the end/);
+    const last = await (await get(end[1].replaceAll("&amp;", "&"))).text();
+    assert.match(last, /<h2[^>]*>The end of the log</);
+    assert.match(last, /The last 1(\.0)? MB of a 5(\.0)? MB log/);
+    // It opens mid-line: the cut line goes, and the next is this part's first.
+    assert.match(last, /id="L1"[\s\S]*Compiling part \d{6}</);
+    // A job whose runner died keeps what it posted, and says why it stops there.
+    const dead = await (await get("/acceptance/atlas/actions/jobs/23")).text();
+    assert.match(dead, /pushing</);
+    assert.match(dead, /stopped mid</);
+    assert.match(dead, /The log ends early: the runner stopped reporting/);
+    assert.match(dead, />ends early</);
+    assert.doesNotMatch(dead, /No log was stored/);
+    // A running job's page has its first parts, and its island reads the rest here, by the session.
+    const running = await (
+      await get("/acceptance/atlas/actions/jobs/24")
+    ).text();
+    assert.match(running, /tick 4</);
+    assert.doesNotMatch(running, /tick 5</);
+    const livePath = "/acceptance/atlas/actions/jobs/24/live";
+    const tick = await get(`${livePath}?after=6`);
+    assert.equal(tick.status, 200);
+    assert.equal(tick.headers.get("cache-control"), "private, no-store");
+    // The session and the unread count, then the name, the job and its log.
+    assert.equal(tick.headers.get("x-githost-web-subrequests"), "5");
+    const body: unknown = await tick.json();
+    assert.partialDeepStrictEqual(body, {
+      job: { id: 24, status: "in_progress" },
+      text: "tick 5\ntick 6\ntick 7\n",
+      next: 9,
+      progress: "live",
+      behind: false,
+    });
+    assert.equal((await get(`${livePath}?after=x`)).status, 400);
+    assert.equal(
+      (await get("/acceptance/atlas/actions/jobs/99/live")).status,
+      404,
+    );
+    assert.equal(
+      (await fetch(base + livePath, { redirect: "manual" })).status,
+      404,
+    );
     // A range that isn't there goes back to the start.
     const past = await fetch(
       `${base}/acceptance/atlas/actions/jobs/22?log=9999&log_line=2`,
@@ -4137,6 +4185,31 @@ void describe("server rendering", () => {
       /label-attention[^>]*>no access<\/span> <a href="\/hopper"[^>]*>hopper<\/a> has none here/,
     );
     assert.doesNotMatch(page, /Limited to what/);
+    // An agent scout made acts with scout's role, and says so; another is shut out, to let back in.
+    assert.match(
+      page,
+      /Through <a href="[^"]*scout"[^>]*>acceptance\/scout<\/a>, which made it/,
+    );
+    assert.match(page, /aria-label="Shut out acceptance\/lookout"/);
+    assert.match(page, /aria-label="Let acceptance\/courier back in"/);
+    const shutting = await get(
+      "/acceptance/atlas/settings/access?confirm=remove&login=acceptance%2Flookout",
+    );
+    assert.match(shutting, /acceptance\/scout keeps its own/);
+    assert.match(
+      where(
+        await post({
+          action: "remove",
+          login: "acceptance/lookout",
+          maker: "acceptance/scout",
+        }),
+      ),
+      /done=acceptance\/lookout is shut out of this repository\./,
+    );
+    assert.match(
+      await get("/acceptance/atlas/settings/access?edit=acceptance%2Fcourier"),
+      /Let acceptance\/courier back in<\/h2>/,
+    );
     assert.doesNotMatch(page, /grace<\/a>/);
     assert.match(page, /2 waiting to accept/);
     assert.match(page, /hopper/);

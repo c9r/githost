@@ -5,7 +5,7 @@
 // threads until slots/settle fires it; an account notice is its own thread at once. Every write is
 // one transaction; nothing here awaits.
 import { reads } from "@githost/directory/d1";
-import { messageRoot } from "@githost/directory/read";
+import { messageEnds } from "@githost/directory/read";
 import { HttpError } from "@githost/lib/http-error";
 import {
   isInt,
@@ -18,6 +18,7 @@ import { agentPage } from "../../provenance/session.ts";
 import type * as Ctx from "../inbox-context.ts";
 import { isSubjectType } from "../inbox-json.ts";
 import type * as Inbox from "../inbox.ts";
+import * as ChainSql from "../chain/chain-sql.ts";
 import * as InvolvedSql from "../involved/involved-sql.ts";
 import * as MutesSql from "../mutes/mutes-sql.ts";
 import * as RetentionOps from "../retention/retention-ops.ts";
@@ -126,29 +127,60 @@ function messageOf(body: Readonly<Record<string, unknown>>): Inbox.MessageBody {
   return { text: body.text, repoId: body.repoId };
 }
 
+/** The person at the top of an agent's chain (its maker's maker, up to whoever made the first). */
+const topOf = (chain: readonly number[] | undefined): number | undefined =>
+  chain?.at(-1);
+
 /**
- * A message reaches only an account under the sender's own root (main's rootOf): a person and
- * their agents, an agent and its person and fellow agents, an org's agents and the people who made
- * them. The recipient is read from the directory (1): a person's root is itself, a live agent's its
- * owner; an organization, a revoked or retired agent, or anyone under another root is 404, so a
- * stranger can't reach another owner's agent's take channel.
+ * Who may message whom; anyone else is told there's no such account (404), so a stranger can't
+ * reach another owner's agent. The directory says where both ends stand (1):
+ * - one owner: a person and their agents, and one owner's agents among themselves;
+ * - an organization's agent and each of the organization's owners, both ways;
+ * - an organization's agent and whoever made it (the top of its chain), or that person's agents,
+ *   both ways, while they're a member: someone removed keeps nothing over the agents they made.
+ * The last two ask the organization's Tenant (1), and only when the directory doesn't settle it.
  */
 async function requireMessageable(
   context: Ctx.Context,
   sender: ClaimsPrincipal,
 ): Promise<void> {
-  const root = await messageRoot(
+  const ends = await messageEnds(
     reads(context.env.directory),
     context.entity.accountId,
+    sender.owner,
   );
-  const senderRoots = [sender.id, sender.owner, sender.chain.at(-1)];
-  if (root === undefined || !senderRoots.includes(root))
-    throw new HttpError({
-      status: 404,
-      type: "not-found",
-      message: "Not Found",
-    });
+  if (ends === undefined) return noOne();
+  const { root } = ends;
+  if (root === sender.id || root === sender.owner) return;
+  const org = ends.rootIsOrg
+    ? root
+    : ends.senderOwnerIsOrg
+      ? sender.owner
+      : null;
+  if (org === null) return noOne();
+  const senderTop = sender.kind === "agent" ? topOf(sender.chain) : sender.id;
+  const person = ends.rootIsOrg ? senderTop : root;
+  const top = ends.rootIsOrg
+    ? topOf(ChainSql.select(context.sql)?.chain)
+    : senderTop;
+  // The person themself at one end, rather than another agent of theirs.
+  const inPerson = ends.rootIsOrg
+    ? sender.kind === "user"
+    : root === context.entity.accountId;
+  if (person === undefined || (!inPerson && person !== top)) return noOne();
+  const standing = await context.ports.tenant.standing(org, person);
+  if (standing === "owner" && inPerson) return;
+  if (standing !== null && person === top) return;
+  return noOne();
 }
+
+const noOne = (): never => {
+  throw new HttpError({
+    status: 404,
+    type: "not-found",
+    message: "Not Found",
+  });
+};
 
 /**
  * A message from `sender` to this Inbox's owner: one slot of its own (subject Message, keyed by its

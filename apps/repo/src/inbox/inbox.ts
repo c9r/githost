@@ -203,16 +203,15 @@ type ReachChoice = "now" | "send";
 type Relation = "person" | "tree" | "teammate" | "reader";
 
 /**
- * An agent's upward chain, as its Account says it (`PUT /chain`, auth `chain`): its person, and the
- * agents above it, nearest first (at most MAX_CHAIN). The newest version wins.
+ * An agent's upward chain, as its own credential last said it: its owner, and who made it, up to the
+ * person it starts from, nearest first. `version` is the grant's it came with; an older one changes
+ * nothing.
  */
 interface Chain {
   readonly owner: number;
   readonly chain: readonly number[];
   readonly version: number;
 }
-
-const MAX_CHAIN = 16;
 
 interface Thread {
   readonly threadId: number;
@@ -638,7 +637,6 @@ export type {
 };
 export {
   DEVICES_FULL_MESSAGE,
-  MAX_CHAIN,
   MAX_DEVICES,
   PUSH_SERVICE_MESSAGE,
   inboxObjectName as objectName,

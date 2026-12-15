@@ -716,9 +716,10 @@ describe("Actions secrets and variables", () => {
       (await call(w, "DELETE", PIN + "/actions/secrets/TOKEN", { auth }))
         .status,
     ).toBe(204);
-    // Secrets are for a signed-in writer only; a stranger is refused before the Repo is asked.
+    // Secrets are a signed-in writer's, variables a collaborator's; a stranger is refused before the Repo is asked.
     const before = w.sent.length;
-    expect((await call(w, "GET", PIN + "/actions/secrets")).status).toBe(401);
+    for (const path of ["secrets", "variables", "variables/REGION"])
+      expect((await call(w, "GET", PIN + "/actions/" + path)).status).toBe(401);
     expect(w.sent.length).toBe(before);
 
     const vars = await call(w, "GET", PIN + "/actions/variables?per_page=1", {

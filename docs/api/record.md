@@ -13,7 +13,7 @@ subject, and each section moved with it (code comments that cite
 - GET /api/repos/:owner/:repo/projects[?under=<path>][&after=<path>]: [api/projects.md](projects.md#get-apireposownerrepoprojectsunderpathafterpath)
 - GET /api/repos/:owner/:repo/projects?path=<path>: [api/projects.md](projects.md#get-apireposownerrepoprojectspathpath)
 - POST /api/repos/:owner/:repo/projects: [api/projects.md](projects.md#post-apireposownerrepoprojects)
-- The old routes, until v0.9.0: [api/projects.md](projects.md#the-old-routes-until-v090)
+- GET /api/repos/:owner/:repo/record: [api/projects.md](projects.md#get-apireposownerreporecordprojectpathbrieftrue)
 - Issue schemas: GET /api/repos/:owner/:repo/issues/schema[?project=<path>]: [api/issues.md](issues.md#issue-schemas-get-apireposownerrepoissuesschemaprojectpath)
 - The board: [api/issues.md](issues.md#the-board)
 - Value counts: GET /api/repos/:owner/:repo/issues/counts[?project=<path>]: [api/issues.md](issues.md#value-counts-get-apireposownerrepoissuescountsprojectpath)

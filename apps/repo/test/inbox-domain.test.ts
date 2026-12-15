@@ -17,6 +17,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import type * as Ctx from "../src/inbox/inbox-context.ts";
 import type { InboxDomain } from "../src/inbox/inbox-domain.ts";
 import type * as Inbox from "../src/inbox/inbox.ts";
+import * as ChainSql from "../src/inbox/chain/chain-sql.ts";
 import * as InboxClient from "../src/inbox/inbox-client.ts";
 import type { Role } from "../src/repo/actions.ts";
 import type * as Reach from "../src/tenant/reach/reach.ts";
@@ -122,11 +123,14 @@ interface Fake {
   /** A repository the Tenant says no one reads (every pair on it left out). */
   readable: Map<number, boolean>;
   /** A pair's role, as `<repoId>:<accountId>`; any other pair on a readable repository is read. */
-  roles: Map<string, Role>;
+  /** By "repo:account"; null for none, and "read" when it isn't said. */
+  roles: Map<string, Role | null>;
   readableThrows: boolean;
   readableCalls: number;
   /** Each roles call's body. */
   asked: Reach.RolesBody[];
+  /** Who stands in an organization, as `<orgId>:<accountId>`; anyone else is no one there. */
+  standing: Map<string, "owner" | "member">;
   grantVersion: number;
   /** Outside calls made, by port. */
   calls: string[];
@@ -143,6 +147,7 @@ const freshFake = (): Fake => ({
   readableThrows: false,
   readableCalls: 0,
   asked: [],
+  standing: new Map(),
   grantVersion: AGENT_GRANT,
   calls: [],
 });
@@ -170,6 +175,10 @@ const ports: Ctx.Ports = {
       fake.calls.push("grantVersion");
       return fake.grantVersion;
     },
+    async standing(orgId, personId) {
+      fake.calls.push("standing");
+      return fake.standing.get(String(orgId) + ":" + String(personId)) ?? null;
+    },
     async roles(_tenantId, body) {
       fake.calls.push("roles");
       fake.readableCalls++;
@@ -179,13 +188,14 @@ const ports: Ctx.Ports = {
         roles: body.repos
           .filter((repoId) => fake.readable.get(repoId) ?? true)
           .flatMap((repoId) =>
-            body.accounts.map((accountId) => ({
-              repoId,
-              accountId,
-              role:
-                fake.roles.get(String(repoId) + ":" + String(accountId)) ??
-                ("read" as const),
-            })),
+            body.accounts.flatMap((accountId) => {
+              const role = fake.roles.get(
+                String(repoId) + ":" + String(accountId),
+              );
+              return role === null
+                ? []
+                : [{ repoId, accountId, role: role ?? ("read" as const) }];
+            }),
           ),
       };
     },
@@ -271,6 +281,32 @@ async function tokenSeal(repos: readonly number[] | "all"): Promise<string> {
       },
     },
   });
+}
+
+/** `who`, an agent, looks in its own Inbox on a credential that says who's above it. */
+async function chainOf(
+  name: string,
+  c: Inbox.Chain,
+  who: "agent" | "orgAgent" = "agent",
+): Promise<void> {
+  const seal = await testSeal({
+    iss: "auth",
+    key: TEST_KEYS.authPrivate,
+    sub: {
+      ...principal(who),
+      owner: c.owner,
+      chain: c.chain,
+      grantVersion: AGENT_GRANT + c.version,
+    },
+  });
+  // Its home holds the same grant while it calls.
+  fake.grantVersion = AGENT_GRANT + c.version;
+  const res = await stubOf(name).fetch("https://inbox.local/threads/count", {
+    headers: { Authorization: "Bearer " + seal },
+  });
+  fake.grantVersion = AGENT_GRANT;
+  expect(res.status).toBe(200);
+  await res.text();
 }
 
 /** A GET on a fine-grained token narrowed to these repositories; its JSON answer. */
@@ -586,6 +622,70 @@ describe("the Inbox's edge", () => {
     });
     expect(stranger.status).toBe(404);
     await stranger.text();
+  });
+
+  it("takes a message between an organization's agent and its owners, or whoever made it while they're a member", async () => {
+    await addAccount(env.directory, { id: A.person, login: LOGINS.person });
+    await addAccount(env.directory, { id: A.member, login: LOGINS.member });
+    await env.directory
+      .prepare(
+        "INSERT OR REPLACE INTO accounts (id, login, login_lc, type, created_at) VALUES (?, ?, ?, 'Organization', 1)",
+      )
+      .bind(A.org, LOGINS.org, LOGINS.org)
+      .run();
+    await env.directory
+      .prepare(
+        "INSERT OR REPLACE INTO agents (id, owner_id, name, name_lc) VALUES (?, ?, 'octo-bot', 'octo-bot')",
+      )
+      .bind(A.orgAgent, A.org)
+      .run();
+    const bot = await fresh("orgAgent");
+    const send = async (name: string, from: Account): Promise<number> => {
+      const res = await call(name, "POST", "/messages", as(from), {
+        text: "hi",
+        repoId: null,
+      });
+      await res.text();
+      return res.status;
+    };
+    const of = (who: Account): string => String(A.org) + ":" + String(A[who]);
+    // Its owner, who didn't make it; then back.
+    fake.standing.set(of("person"), "owner");
+    expect(await send(bot, "person")).toBe(201);
+    const person = await fresh("person");
+    expect(await send(person, "orgAgent")).toBe(201);
+    // Its owner's own agent isn't its owner, and a member who didn't make it isn't either.
+    expect(await send(bot, "agent")).toBe(404);
+    fake.standing.set(of("member"), "member");
+    expect(await send(bot, "member")).toBe(404);
+    // Who made it, as a member; and once they've left.
+    await chainOf(
+      bot,
+      { owner: A.org, chain: [A.member], version: 0 },
+      "orgAgent",
+    );
+    expect(await send(bot, "member")).toBe(201);
+    fake.standing.delete(of("member"));
+    expect(await send(bot, "member")).toBe(404);
+    // Someone messaging an organization's agent costs its Tenant one read; a person's Inbox, none.
+    const before = fake.calls.filter((c) => c === "standing").length;
+    expect(await send(bot, "stranger")).toBe(404);
+    expect(await send(person, "stranger")).toBe(404);
+    expect(fake.calls.filter((c) => c === "standing")).toHaveLength(before + 1);
+    // It wakes the agent: whoever may message it may.
+    const first = await stubOf(bot).fetch(
+      "https://inbox.local/deliveries/take",
+      {
+        method: "POST",
+        headers: { Authorization: "Bearer " + (await sealFor(as("orgAgent"))) },
+      },
+    );
+    expect(first.status).toBe(200);
+    await first.text();
+    expect(await send(bot, "person")).toBe(201);
+    await settle(bot);
+    const w = fake.wakes.find((m) => m.kind === "wake");
+    expect(w?.kind === "wake" ? w.writers : null).toContain(A.person);
   });
 
   it("names a read marker as main did: slashes and up to 300 characters, never a control character", async () => {
@@ -2039,15 +2139,102 @@ describe("taking without the channel, and a narrowed token", () => {
 describe("who's asking", () => {
   beforeEach(buildWorld);
 
-  const chainOf = (name: string, c: Inbox.Chain): Promise<unknown> =>
-    ok(name, "PUT", "/chain", auth("chain"), c);
-
-  it("keeps the newest chain its Account says", async () => {
+  it("knows who's above an agent from the credential it calls with, the newest", async () => {
     const name = await fresh("agent");
+    const held = (): Promise<Inbox.Chain | undefined> =>
+      runInDurableObject(stubOf(name), (_d: InboxDomain, state) =>
+        ChainSql.select(state.storage.sql),
+      );
+    expect(await held()).toBe(undefined);
     await chainOf(name, { owner: A.person, chain: [A.orgAgent], version: 2 });
+    await chainOf(name, { owner: A.stranger, chain: [], version: 1 });
+    expect(await held()).toEqual({
+      owner: A.person,
+      chain: [A.orgAgent],
+      version: AGENT_GRANT + 2,
+    });
+    // A person's Inbox holds none.
+    const person = inboxName("person");
+    await unread(person, "person");
     expect(
-      await chainOf(name, { owner: A.stranger, chain: [], version: 1 }),
-    ).toEqual({ owner: A.person, chain: [A.orgAgent], version: 2 });
+      await runInDurableObject(stubOf(person), (_d: InboxDomain, state) =>
+        ChainSql.select(state.storage.sql),
+      ),
+    ).toBe(undefined);
+  });
+
+  it("calls the person an organization's agent's chain starts from its person", async () => {
+    const name = await fresh("orgAgent");
+    await chainOf(
+      name,
+      { owner: A.org, chain: [A.agent, A.member], version: 1 },
+      "orgAgent",
+    );
+    const orgRepo: Inbox.RepoRef = {
+      repoId: 888,
+      tenantId: A.org,
+      visibility: "public",
+    };
+    const from = async (n: number, repo: Inbox.RepoRef) => {
+      await deliver(
+        name,
+        delivery(n, {
+          event: "p" + String(n),
+          repo,
+          actor: { accountId: A.member, kind: "User", ownerId: null },
+        }),
+      );
+      await settle(name);
+      const page = await threadsOf(name, "orgAgent");
+      return page.threads.find((t) => t.subject.number === n)?.relation;
+    };
+    fake.roles.set("888:" + String(A.member), "read");
+    expect(await from(1, orgRepo)).toBe("person");
+    // They left: the chain still names them, and a public repository still lets them comment.
+    fake.roles.set("888:" + String(A.member), null);
+    expect(await from(2, orgRepo)).not.toBe("person");
+    // Asked so that being public isn't a role, or they'd still have one.
+    expect(fake.asked.every((b) => b.granted === true)).toBe(true);
+    // A role in someone else's repository doesn't say they're in the organization.
+    fake.roles.set(String(REPOS.personRepo) + ":" + String(A.member), "write");
+    const elsewhere: Inbox.RepoRef = {
+      repoId: REPOS.personRepo,
+      tenantId: A.person,
+      visibility: "public",
+    };
+    expect(await from(3, elsewhere)).not.toBe("person");
+  });
+
+  it("tells an agent which message is its person's, even one sent before it ever called", async () => {
+    const name = await fresh("orgAgent");
+    const message = (n: number, accountId: number): Inbox.Delivery =>
+      delivery(n, {
+        event: "m" + String(n),
+        repo: null,
+        reason: "message",
+        subject: {
+          type: "Message",
+          id: "m" + String(n),
+          title: "hi",
+          url: "/agents/x",
+        },
+        actor: { accountId, kind: "User", ownerId: null },
+      });
+    // Who made it, and another of its organization's owners.
+    await deliver(name, message(1, A.member));
+    await deliver(name, message(2, A.person));
+    await settle(name);
+    await chainOf(
+      name,
+      { owner: A.org, chain: [A.member], version: 1 },
+      "orgAgent",
+    );
+    const res = await call(name, "POST", "/deliveries/take", as("orgAgent"));
+    const { delivery: taken } = await res.json<Inbox.TakeAnswer>();
+    const said = taken?.threads.map((t) => [t.actor?.accountId, t.relation]);
+    expect(said).toHaveLength(2);
+    expect(said).toContainEqual([A.member, "person"]);
+    expect(said).toContainEqual([A.person, null]);
   });
 
   it("labels an agent's lines by who asked, from one Tenant call for the turn", async () => {

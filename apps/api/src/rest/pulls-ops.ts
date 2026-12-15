@@ -5,6 +5,7 @@
 //
 // Subrequests: the caller (CALLER_CALLS), then the rest function's own bound (its BOUNDS), each
 // route's sum in routes.ts.
+import { credentialed } from "@githost/rest/names";
 import { HttpError } from "@githost/lib/http-error";
 import type { Deps } from "@githost/rest/deps";
 import * as Commits from "@githost/rest/commits";
@@ -35,12 +36,7 @@ async function writing(
   call: RestCall,
 ): Promise<{ readonly deps: Deps; readonly body: Pulls.Body }> {
   const deps = await depsOf(call, WRITE_METER);
-  if (deps.viewer === undefined)
-    throw new HttpError({
-      status: 401,
-      type: "unauthenticated",
-      message: "Requires authentication",
-    });
+  credentialed(deps);
   return { deps, body: await bodyOf(call.request) };
 }
 
@@ -439,10 +435,12 @@ export {
   listFiles,
   listPulls,
   listReviews,
+  numberOf,
   patchPull,
   postComment,
   postReply,
   postReview,
   putMerge,
   putQueue,
+  writing,
 };

@@ -13,7 +13,7 @@ import type { Routing } from "@githost/lib/routing";
 import type { Env } from "../cloudflare.ts";
 import * as PullsOps from "../pulls/pulls-ops.ts";
 import * as PullsSql from "../pulls/pulls-sql.ts";
-import { actingOf, readerOf } from "../repo/acting.ts";
+import { actingOf, actingWithJob, readerOf } from "../repo/acting.ts";
 import type { Action } from "../repo/actions.ts";
 import { allows, can } from "../repo/can.ts";
 import { MAX_PAGE } from "../repo/repo.ts";
@@ -76,6 +76,14 @@ async function writer(
   action: Action,
 ): Promise<Issues.Acting> {
   return actingOf(access, await can(access, action));
+}
+
+/** writer, for a write a CI job's token may make too (actingWithJob). */
+async function writerOrJob(
+  access: Repo.ContextAccess,
+  action: Action,
+): Promise<Issues.Acting> {
+  return actingWithJob(access, await can(access, action));
 }
 
 /**
@@ -373,7 +381,7 @@ async function routeIssues(
     }
     case "POST /issues": {
       const open = Parse.parseIssueOpen(await readBody(request));
-      const acting = await writer(access, "issues:write");
+      const acting = await writerOrJob(access, "issues:write");
       await mustAssign(access, "assignees", open.create.assignees);
       const teamMentions = await NotifyTeams.expand(
         access.context,
@@ -418,7 +426,7 @@ async function routeIssues(
       const { patch, mentions } = Parse.parseIssuePatch(
         await readBody(request),
       );
-      const acting = await writer(
+      const acting = await writerOrJob(
         access,
         issueAction("issues:write", "pulls:write"),
       );
@@ -478,7 +486,7 @@ async function routeIssues(
     }
     case "PUT /issues/:number(\\d+)/lock": {
       const lock = Parse.parseLock(await readBody(request));
-      const acting = await writer(
+      const acting = await writerOrJob(
         access,
         issueAction("issues:triage", "pulls:triage"),
       );
@@ -486,7 +494,7 @@ async function routeIssues(
       return noContent();
     }
     case "DELETE /issues/:number(\\d+)/lock": {
-      const acting = await writer(
+      const acting = await writerOrJob(
         access,
         issueAction("issues:triage", "pulls:triage"),
       );
@@ -496,7 +504,7 @@ async function routeIssues(
     case "POST /issues/:number(\\d+)/labels":
     case "PUT /issues/:number(\\d+)/labels": {
       const names = Parse.parseLabelNames(await readBody(request));
-      const acting = await writer(
+      const acting = await writerOrJob(
         access,
         issueAction("issues:triage", "pulls:triage"),
       );
@@ -514,7 +522,7 @@ async function routeIssues(
       );
     }
     case "DELETE /issues/:number(\\d+)/labels/:name": {
-      const acting = await writer(
+      const acting = await writerOrJob(
         access,
         issueAction("issues:triage", "pulls:triage"),
       );
@@ -532,7 +540,7 @@ async function routeIssues(
     case "POST /issues/:number(\\d+)/assignees":
     case "DELETE /issues/:number(\\d+)/assignees": {
       const accounts = Parse.parseAccounts(await readBody(request));
-      const acting = await writer(
+      const acting = await writerOrJob(
         access,
         issueAction("issues:triage", "pulls:triage"),
       );
@@ -574,7 +582,7 @@ async function routeIssues(
       const { body, mentions, reach, teams } = Parse.parseText(
         await readBody(request),
       );
-      const acting = await writer(
+      const acting = await writerOrJob(
         access,
         issueAction("issues:write", "pulls:write"),
       );
@@ -640,7 +648,7 @@ async function routeIssues(
     }
     case "PATCH /issues/comments/:commentId(\\d+)": {
       const { body, mentions } = Parse.parseText(await readBody(request));
-      const acting = await writer(access, "issues:write");
+      const acting = await writerOrJob(access, "issues:write");
       return json(
         IssuesOps.editComment(
           access,
@@ -651,7 +659,7 @@ async function routeIssues(
       );
     }
     case "DELETE /issues/comments/:commentId(\\d+)": {
-      const acting = await writer(access, "issues:write");
+      const acting = await writerOrJob(access, "issues:write");
       IssuesOps.deleteComment(access, acting, commentId(), now);
       return noContent();
     }
@@ -736,11 +744,11 @@ async function routeIssues(
         Parse.param(params, "name"),
         await readBody(request),
       );
-      const acting = await writer(access, "issues:triage");
+      const acting = await writerOrJob(access, "issues:triage");
       return json(IssuesOps.saveLabel(access, acting, save, now));
     }
     case "DELETE /labels/:name": {
-      const acting = await writer(access, "issues:triage");
+      const acting = await writerOrJob(access, "issues:triage");
       IssuesOps.deleteLabel(access, acting, Parse.param(params, "name"), now);
       return noContent();
     }
@@ -782,14 +790,14 @@ async function routeIssues(
         route.method === "POST" ? undefined : number(),
         await readBody(request),
       );
-      const acting = await writer(access, "issues:triage");
+      const acting = await writerOrJob(access, "issues:triage");
       return json(
         IssuesOps.saveMilestone(access, acting, save, now),
         route.method === "POST" ? 201 : 200,
       );
     }
     case "DELETE /milestones/:number(\\d+)": {
-      const acting = await writer(access, "issues:triage");
+      const acting = await writerOrJob(access, "issues:triage");
       IssuesOps.deleteMilestone(access, acting, number(), now);
       return noContent();
     }
@@ -827,6 +835,7 @@ export {
   readBody,
   openedOf,
   writer,
+  writerOrJob,
   mustAssign,
   mustReach,
   versionsOf,

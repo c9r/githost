@@ -202,7 +202,7 @@ async function main(system: System): Promise<void> {
   });
 
   await check("a token's refs hold, its owner unlimited", async () => {
-    const r = await send("POST", "/user/tokens", pia.token, {
+    const r = await send("POST", "/user/tokens", pia.session, {
       name: "one branch",
       permissions: { contents: "write", metadata: "read" },
       repositories: [repo],
@@ -235,7 +235,7 @@ async function main(system: System): Promise<void> {
       }
       const read = await send("GET", `/repos/${repo}`, bot.token);
       expect(read.status === 404, `it reads the repository: ${read.text}`);
-      const token = await send("POST", "/user/tokens", pia.token, {
+      const token = await send("POST", "/user/tokens", pia.session, {
         name: "typo",
         permissions: { contents: "write" },
         ref_patterns: ["bot/**"],

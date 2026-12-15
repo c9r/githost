@@ -7,6 +7,7 @@
 // credential (the Inbox's FULL_CREDENTIAL).
 //
 // Subrequests: the caller (CALLER_CALLS), then @githost/rest's watches functions (its BOUNDS, 3).
+import { signedIn } from "@githost/rest/names";
 import { HttpError } from "@githost/lib/http-error";
 import * as Overlaps from "@githost/rest/overlaps";
 import * as Watches from "@githost/rest/watches";
@@ -18,13 +19,6 @@ import {
   type RestCall,
 } from "./rest-ops.ts";
 import { json } from "./rest-http.ts";
-
-const unauthenticated = (): HttpError =>
-  new HttpError({
-    status: 401,
-    type: "unauthenticated",
-    message: "Requires authentication",
-  });
 
 /** `{ignored?}`: a boolean, false when absent (main's ignoredOf); 422 for anything else. */
 function ignoredOf(body: Readonly<Record<string, unknown>>): boolean {
@@ -45,7 +39,7 @@ async function getSubscription(
   name: string,
 ): Promise<Response> {
   const deps = await depsOf(call, READ_METER);
-  if (deps.viewer === undefined) throw unauthenticated();
+  signedIn(deps);
   return json(await Watches.getRepoSubscription(deps, owner, name));
 }
 
@@ -57,7 +51,7 @@ async function putSubscription(
 ): Promise<Response> {
   const body = await bodyOf(call.request);
   const deps = await depsOf(call, WRITE_METER);
-  if (deps.viewer === undefined) throw unauthenticated();
+  signedIn(deps);
   return json(
     await Watches.setRepoSubscription(deps, owner, name, ignoredOf(body)),
   );
@@ -70,7 +64,7 @@ async function deleteSubscription(
   name: string,
 ): Promise<Response> {
   const deps = await depsOf(call, WRITE_METER);
-  if (deps.viewer === undefined) throw unauthenticated();
+  signedIn(deps);
   await Watches.deleteRepoSubscription(deps, owner, name);
   return new Response(null, { status: 204 });
 }
@@ -120,24 +114,24 @@ async function watches(
   if (id === undefined) {
     if (method !== "GET") return json({ message: "Method Not Allowed" }, 405);
     const deps = await depsOf(call, READ_METER);
-    if (deps.viewer === undefined) throw unauthenticated();
+    signedIn(deps);
     return json(await Watches.repoWatches(deps, owner, name));
   }
   if (method === "GET") {
     const deps = await depsOf(call, READ_METER);
-    if (deps.viewer === undefined) throw unauthenticated();
+    signedIn(deps);
     return json(await Watches.readRepoWatch(deps, owner, name, id));
   }
   if (method === "PUT") {
     const deps = await depsOf(call, WRITE_METER);
-    if (deps.viewer === undefined) throw unauthenticated();
+    signedIn(deps);
     const def = watchDefOf(await bodyOf(call.request));
     const put = await Watches.putRepoWatch(deps, owner, name, id, def);
     return json(put.watch, put.created ? 201 : 200);
   }
   if (method === "DELETE") {
     const deps = await depsOf(call, WRITE_METER);
-    if (deps.viewer === undefined) throw unauthenticated();
+    signedIn(deps);
     await Watches.deleteRepoWatch(deps, owner, name, id);
     return new Response(null, { status: 204 });
   }

@@ -146,7 +146,8 @@ void describe("a credential on a public repository it leaves out", () => {
     });
     ok(up, "serve exited before ready:\n" + tail);
 
-    ({ token } = await claimFirstAdminSession(base, CODE, OWNER));
+    const admin = await claimFirstAdminSession(base, CODE, OWNER);
+    token = admin.token;
     for (const [name, isPrivate] of [
       ["open", false],
       ["listed", true],
@@ -170,7 +171,8 @@ void describe("a credential on a public repository it leaves out", () => {
       "the owner's token",
       String(
         field(
-          await made("/api/v3/user/tokens", token, {
+          // From their session: a token can't make another.
+          await made("/api/v3/user/tokens", admin.session, {
             name: "narrow",
             permissions,
             repositories: listed,
