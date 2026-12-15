@@ -231,10 +231,9 @@ export const GAPS = {
       "plat-git (a deeper events read, or counts since a time, on the merged reads)",
   },
   "feed-payloads": {
-    missing:
-      "in the feed's payloads: why a ref moved (a merge, a revert, a force-push)",
+    missing: "in the feed's payloads: why a ref moved (a revert, a force-push)",
     meanwhile:
-      "Activity shows every branch move but a pull request's own ref as a push, a merge's included",
+      "Activity shows a branch move as a push, unless it's a pull request's own ref or a merge read with it",
     closes: "plat-git (a reason on refs.pushed)",
   },
   "org-description": {

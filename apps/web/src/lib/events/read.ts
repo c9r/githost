@@ -5,7 +5,7 @@
 //
 // A comment's or review's opening words come as its payload's excerpt, a merge's method and base
 // as its own fields. Why a ref moved isn't carried (feed-payloads): a push reads as a push, a pull
-// request's own ref as its bookkeeping.
+// request's own ref as its bookkeeping, and a merge's move of its base as the merge's (eventRows).
 //
 // Bounds, in subrequests: eventsPage 3 (the merged reads' root, the people it names, the
 // repositories), 1 when the page is empty.
@@ -82,12 +82,30 @@ export function eventRows(
   who: People,
   repo: RepoNames,
 ): GitEvent[] {
-  return events.flatMap((e) => {
+  const rows = events.flatMap((e) => {
     const r = repo(e.repoId);
     if (r === undefined || e.actorId === null) return [];
     const shown = gitEvent(e, r, who, e.actorId);
     return shown === null ? [] : [shown];
   });
+  // A merge moves its base to the merge's commit: that push is the merge's (lib/feedrows.ts folds
+  // it into the merged row), when both are in the rows read together.
+  const merges = new Set(
+    rows.flatMap((e) =>
+      e.type === "pull_request" &&
+      e.merged === true &&
+      e.merge_commit_sha !== undefined
+        ? [`${e.repo}@${e.merge_commit_sha}`]
+        : [],
+    ),
+  );
+  return rows.map((e) =>
+    e.type === "ref.updated" &&
+    e.reason === "push" &&
+    merges.has(`${e.repo}@${e.new}`)
+      ? { ...e, reason: "merge" }
+      : e,
+  );
 }
 
 /** Merged events as the feed draws them, oldest first. */
@@ -125,7 +143,15 @@ function bodyOf(v: unknown): string | null {
   if (typeof v !== "object" || v === null || !("text" in v)) return null;
   const text = str(v.text);
   if (text === null || text === "") return null;
-  return "truncated" in v && v.truncated === true ? `${text}…` : text;
+  if (!("truncated" in v) || v.truncated !== true) return text;
+  // Cut mid-way: a code fence or emphasis left open is closed, so the quote's formatting (lib/
+  // feedrows.ts excerpt) ends where the cut did and the ellipsis still shows.
+  const fence = "```";
+  const fences = text.split(fence).length - 1;
+  const fenced = fences % 2 === 1 ? `${text}\n${fence}` : text;
+  const bold = fenced.split("**").length - 1;
+  const closed = bold % 2 === 1 ? `${fenced}**` : fenced;
+  return `${closed}…`;
 }
 
 /** A pull request's own ref, as the feed folds it into opening or revising the pull. */

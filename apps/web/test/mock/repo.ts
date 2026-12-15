@@ -806,6 +806,21 @@ const feedEvent = (
 });
 // Newest first, as a page answers.
 const feedEvents = [
+  // The merge of #2 moves main to its squash: one row with the merge, not a push beside it.
+  feedEvent(
+    8,
+    101,
+    "refs.pushed",
+    {
+      ref: "refs/heads/main",
+      old: "a".repeat(40),
+      new: "d".repeat(40),
+      forced: null,
+      session: null,
+    },
+    { kind: "ref", id: "refs/heads/main" },
+    null,
+  ),
   feedEvent(
     7,
     101,
@@ -827,7 +842,8 @@ const feedEvents = [
       issue: 5,
       isPull: false,
       excerpt: {
-        text: "The second row splits at the newline inside the quotes",
+        // Cut inside a code fence: the quote still ends in an ellipsis.
+        text: 'The second row splits at the newline inside the quotes: ```csv\na,"b',
         truncated: true,
       },
     },

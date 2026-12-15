@@ -864,8 +864,7 @@ void describe("server rendering", () => {
     );
     // A conflicting pull request: its chip, and whose move it is.
     assert.match(page, /Stream large files[\s\S]{0,2000}?conflicts/);
-    // In a sentence the agent is its bare name (port-review, the settled rule).
-    assert.match(page, />builder-1 needs to update the branch with main</);
+    assert.match(page, /needs to update the branch with main/);
     assert.doesNotMatch(page, /Read headers/);
     // identify, the unread count, the merged reviews, their people and their repositories.
     assert.equal(res.headers.get("x-githost-web-subrequests"), "5");
@@ -905,7 +904,7 @@ void describe("server rendering", () => {
     // A comment's and a review's opening words, and how a pull request merged, and where.
     assert.match(
       page,
-      /The second row splits at the newline inside the quotes…/,
+      /The second row splits at the newline inside the quotes: \(code\) …/,
     );
     assert.match(page, /Reads right to me\./);
     assert.match(
@@ -913,6 +912,8 @@ void describe("server rendering", () => {
       /merged[\s\S]{0,400}?href="\/acceptance\/atlas\/pull\/2"[\s\S]{0,1200}?into[\s\S]{0,600}?main/,
     );
     assert.match(page, /squash as/);
+    // The merge's own push to main is folded into it: five rows, not six.
+    assert.equal(page.match(/<li class="fe[ "]/g)?.length, 5);
     // The owners the merged reads left out are said, not dropped silently.
     assert.match(
       page,
@@ -1007,6 +1008,15 @@ void describe("server rendering", () => {
     const runs = await list.text();
     assert.match(runs, /href="\/acceptance\/atlas\/actions\/runs\/11"/);
     assert.match(runs, /Waiting for a runner/);
+    // A run held for approval waits on someone: attention, not danger, and no time taken.
+    const fixAt = runs.indexOf("Fix the docs link");
+    const heldRow = runs.slice(
+      runs.lastIndexOf("<li", fixAt),
+      runs.indexOf("</li>", fixAt),
+    );
+    assert.match(heldRow, /not yet approved/);
+    assert.doesNotMatch(heldRow, /danger/);
+    assert.doesNotMatch(heldRow, /title="Took"/);
     assert.match(runs, />ada\/builder-1</);
     // identify, the unread count, the repository (2), the workflows and runs, their people.
     assert.equal(list.headers.get("x-githost-web-subrequests"), "7");

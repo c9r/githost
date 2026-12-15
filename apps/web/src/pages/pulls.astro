@@ -11,7 +11,7 @@ import ListState from "../components/ListState.astro";
 import ListSheet from "../components/collab/ListSheet.astro";
 import PullRow from "../components/collab/PullRow.astro";
 import Layout from "../layouts/Layout.astro";
-import { agentShown, pullPath, pullsPath } from "../lib/format";
+import { pullPath, pullsPath } from "../lib/format";
 import { gap } from "../lib/gaps";
 import { load } from "../lib/page";
 import { waitOf } from "../lib/pull-row";
@@ -67,7 +67,7 @@ const caption = `${view === "all" ? "All" : view === "open" ? "Open" : "Closed"}
             revision={gap("pull-revision", 1)}
             review={open ? review : null}
             conflict={conflict}
-            wait={waitOf({ open, author: agentShown(author.name, author.forWhom), base, waitingOn, draft, conflict, queued: gap("pull-queue", null), failing: gap("pull-checks", []), me: me?.name, canReview })}
+            wait={waitOf({ open, author: author.name, base, waitingOn, draft, conflict, queued: gap("pull-queue", null), failing: gap("pull-checks", []), me: me?.name, canReview })}
             comments={r.comments}
           />
         );
