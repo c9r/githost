@@ -39,7 +39,8 @@
     "./search": "./src/search.ts",
     "./search-query": "./src/search-query.ts",
     "./push": "./src/push.ts",
-    "./agents": "./src/agents.ts"
+    "./agents": "./src/agents.ts",
+    "./plans": "./src/plans.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",

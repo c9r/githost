@@ -766,7 +766,18 @@ function fakeAdminAccount(s: Sent): Answer | undefined {
     return {
       status: 200,
       body: {
+        // mona's (101): an agent's usage is its payer's, so it answers as hers.
+        accountId: 101,
         plan: { name: "team", label: "Team", description: null, price: null },
+        period: "2026-12",
+        periodStart: Date.UTC(2026, 11, 1),
+        periodEnd: Date.UTC(2027, 0, 1),
+        ciMinutes: { used: 12, included: 3000, refusedAt: null },
+        storage: { bytes: 1024, included: null, refusedAt: null },
+        repositories: { included: null },
+        agents: { count: 1, included: 10 },
+        warnings: [],
+        engineMinutes: null,
         assignment: {
           plan: "team",
           source: "stripe",

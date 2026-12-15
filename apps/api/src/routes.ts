@@ -482,6 +482,15 @@ const REST_ROUTES: readonly Route[] = [
   {
     aspect: "rest",
     method: "GET",
+    path: "/api/v3/user/plan",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "The caller's plan and this month's usage, main's shape (an agent's: its payer's): auth's GET /plan/usage at the caller's Account, which decides and answers 404 with plans off (1), the payer's login (1): rest viewerPlan (≤2).",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
     path: "/api/v3/user/orgs",
     accepts: [raw, anonymous],
     subrequests: CALLER_CALLS + 2,

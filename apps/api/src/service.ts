@@ -506,6 +506,8 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
   }
   if (s.length === 2 && a === "user" && b === "orgs")
     return await get(() => RestOps.getViewerOrgs(call));
+  if (s.length === 2 && a === "user" && b === "plan")
+    return await get(() => RestOps.getViewerPlan(call));
   // The caller's own Inbox (rest/user-inbox-ops.ts): push devices, mutes, watches, read markers.
   if (
     a === "user" &&
