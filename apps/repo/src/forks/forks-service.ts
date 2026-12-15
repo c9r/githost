@@ -27,6 +27,7 @@ import {
 import type * as Tenant from "../repo/tenant-port.ts";
 import type * as Forks from "./forks.ts";
 import type * as ForksPort from "./forks-port.ts";
+import { requireCreateRepository } from "../repo/creator.ts";
 
 const CREATE = { iss: ["api", "mcp", "web"], purpose: "create" } as const;
 
@@ -102,6 +103,8 @@ async function postForks(
       type: "forbidden",
       message: "A repository is forked by a person or an agent",
     });
+  // A fork is a new repository: main's rule for fine-grained tokens holds (repo/creator.ts).
+  requireCreateRepository(acting.claims.token);
   const fork = parseFork(await readJson(request));
   if (!validName(fork.name))
     throw new HttpError({

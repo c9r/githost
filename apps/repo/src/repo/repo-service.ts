@@ -32,6 +32,7 @@ import { parseCreate } from "./repo-messages.ts";
 import { validName } from "./repo-ops.ts";
 import type * as Repo from "./repo.ts";
 import type * as Tenant from "./tenant-port.ts";
+import { requireCreateRepository } from "./creator.ts";
 
 /** A front creating for its caller, on the caller's seal: under the caller's own account. */
 const CREATE = { iss: ["api", "mcp", "web"], purpose: "create" } as const;
@@ -86,6 +87,7 @@ function creatorOf(
       type: "forbidden",
       message: "A repository is created by a person or an agent",
     });
+  requireCreateRepository(acting.claims.token);
   return acting.claims.id === ownerId ? undefined : acting.claims.id;
 }
 
