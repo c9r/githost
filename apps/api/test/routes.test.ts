@@ -85,6 +85,11 @@ const ISSUE_CALLS: readonly (readonly [string, string, string, unknown])[] = [
 const PRINCIPAL_CALLS: readonly (readonly [string, string, unknown])[] = [
   ["/api/v3/admin/users", "/api/v3/admin/users", { login: "octo" }],
   [
+    "/api/v3/admin/users/:username/authorizations",
+    "/api/v3/admin/users/mona/authorizations",
+    { scopes: ["repo"], note: "seed" },
+  ],
+  [
     "/api/v3/admin/organizations",
     "/api/v3/admin/organizations",
     { login: "acme" },
