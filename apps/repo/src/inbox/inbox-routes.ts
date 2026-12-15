@@ -3,7 +3,7 @@
 // Inbox's (the edge checks it). Request routes make no outside call but the device test: all
 // outside work runs on the queue, behind marks.
 
-import { principal, service, type Route } from "../route-types";
+import { principal, service, type Route } from "../route-types.ts";
 
 const INBOX_ROUTES: readonly Route[] = [
   {

@@ -2,7 +2,7 @@
 // Ed25519 key (SERVICE_KEYS, secrets.md: its current private JWK). Only Domain sender modules import this one (the
 // lint boundary). A seal is never stored: it's minted per call and lives 60 seconds.
 import type { JsonWebKey } from "@cloudflare/workers-types";
-import type { Claims } from "../lib/claims";
+import type { Claims } from "../lib/claims.ts";
 
 interface MintParams {
   readonly sub: Claims;
@@ -28,7 +28,9 @@ function signingKey(jwk: string): Promise<SigningKey> {
   const made = (async () => {
     const parsed: unknown = JSON.parse(jwk);
     const kid: unknown =
-      typeof parsed === "object" && parsed !== null ? Reflect.get(parsed, "kid") : undefined;
+      typeof parsed === "object" && parsed !== null
+        ? Reflect.get(parsed, "kid")
+        : undefined;
     if (typeof kid !== "string") throw new Error("SERVICE_KEYS has no kid");
     const key = await crypto.subtle.importKey(
       "jwk",
@@ -67,7 +69,11 @@ async function mintRepoSeal(jwk: string, p: MintParams): Promise<string> {
     ),
   );
   const signature = new Uint8Array(
-    await crypto.subtle.sign({ name: "Ed25519" }, key, new TextEncoder().encode("v2." + payload)),
+    await crypto.subtle.sign(
+      { name: "Ed25519" },
+      key,
+      new TextEncoder().encode("v2." + payload),
+    ),
   );
   return "v2." + payload + "." + b64url(signature);
 }

@@ -3,12 +3,12 @@
 // org's Tenants constructed, person owns org, member is its member, personRepo is public in
 // person's Tenant and orgRepo private in org's.
 
-import type * as Directory from "../../src/tenant/directory/directory";
-import type * as Ingest from "../../src/tenant/ingest/ingest";
-import type * as Reach from "../../src/tenant/reach/reach";
-import type * as Tenant from "../../src/tenant/tenant";
-import type * as Usage from "../../src/tenant/usage/usage";
-import { ACCOUNTS, REPOS, type Fixture } from "./fixture";
+import type * as Directory from "../../src/tenant/directory/directory.ts";
+import type * as Ingest from "../../src/tenant/ingest/ingest.ts";
+import type * as Reach from "../../src/tenant/reach/reach.ts";
+import type * as Tenant from "../../src/tenant/tenant.ts";
+import type * as Usage from "../../src/tenant/usage/usage.ts";
+import { ACCOUNTS, REPOS, type Fixture } from "./fixture.ts";
 
 const tenant = (as: keyof typeof ACCOUNTS) => ({
   class: "TenantDomain",

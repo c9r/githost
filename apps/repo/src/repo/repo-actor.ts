@@ -9,10 +9,10 @@
 //   answers not-found on the tombstone, so nothing writes. After: the job row is re-read before the
 //   next step.
 // - The wipe (deleteAll) is last, after every external resource is gone (backend-domain).
-import * as Queue from "../lib/queue";
-import * as QueueSql from "../lib/queue-sql";
-import type * as Repo from "./repo";
-import * as RepoSql from "./repo-sql";
+import * as Queue from "../lib/queue.ts";
+import * as QueueSql from "../lib/queue-sql.ts";
+import type * as Repo from "./repo.ts";
+import * as RepoSql from "./repo-sql.ts";
 
 interface RepoDeleteMessage {
   readonly type: "repo/delete";
@@ -93,7 +93,9 @@ async function receiveRepoDelete(context: Repo.Context): Promise<void> {
     if (!job.released) RepoSql.markDeletionPart(context.sql, "released");
   } catch (error) {
     const failures = RepoSql.failDeletion(context.sql, describe(error));
-    console.warn(`repo/delete r${String(job.repoId)}: ${describe(error)} (failure ${String(failures)})`);
+    console.warn(
+      `repo/delete r${String(job.repoId)}: ${describe(error)} (failure ${String(failures)})`,
+    );
     again(sagaBackoff(failures));
     return;
   }
@@ -172,7 +174,10 @@ async function receiveRepoTransfer(
       });
       mark("settled");
     }
-    context.sql.exec("DELETE FROM repo_transfer WHERE generation = ?", message.generation);
+    context.sql.exec(
+      "DELETE FROM repo_transfer WHERE generation = ?",
+      message.generation,
+    );
   } catch (error) {
     const failures = context.sql
       .exec<{ failures: number }>(

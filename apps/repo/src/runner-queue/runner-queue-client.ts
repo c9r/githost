@@ -4,11 +4,11 @@
 // setCapacity); repo's ci dispatch, Account's sessions and the wake consumer (enqueue); api's
 // runner routes, forwarding the runner's seal (take, ack, state, agent, report).
 
-import { pathSegment as seg } from "../client-url";
-import { fetchDomain, formatAuthorization } from "../lib/domain-fetch";
-import { fromHttpErrorResponse } from "../lib/http-error";
-import type * as RunnerQueue from "./runner-queue";
-import { objectName } from "./runner-queue";
+import { pathSegment as seg } from "../client-url.ts";
+import { fetchDomain, formatAuthorization } from "../lib/domain-fetch.ts";
+import { fromHttpErrorResponse } from "../lib/http-error.ts";
+import type * as RunnerQueue from "./runner-queue.ts";
+import { objectName } from "./runner-queue.ts";
 
 type Method = "GET" | "POST" | "PUT";
 

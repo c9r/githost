@@ -2,11 +2,11 @@
 // each one DO subrequest, but `GET /channel`, which api forwards as a WebSocket upgrade. The caller
 // passes the seal for the route (its purpose there, `aud: ["i<id>"]`), or the owner's.
 
-import { pathSegment as seg, queryString as query } from "../client-url";
-import { fetchDomain, formatAuthorization } from "../lib/domain-fetch";
-import { fromHttpErrorResponse } from "../lib/http-error";
-import type * as Inbox from "./inbox";
-import { objectName } from "./inbox";
+import { pathSegment as seg, queryString as query } from "../client-url.ts";
+import { fetchDomain, formatAuthorization } from "../lib/domain-fetch.ts";
+import { fromHttpErrorResponse } from "../lib/http-error.ts";
+import type * as Inbox from "./inbox.ts";
+import { objectName } from "./inbox.ts";
 
 type Method = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
 

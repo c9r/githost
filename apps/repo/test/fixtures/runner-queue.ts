@@ -3,8 +3,8 @@
 // its seal, through api). The world: runner "rn1" registered by person, capacity 2, with session
 // "s-1" running for person's agent and nothing queued.
 
-import type * as RunnerQueue from "../../src/runner-queue/runner-queue";
-import { ACCOUNTS, type Fixture } from "./fixture";
+import type * as RunnerQueue from "../../src/runner-queue/runner-queue.ts";
+import { ACCOUNTS, type Fixture } from "./fixture.ts";
 
 const queue = {
   class: "RunnerQueueDomain",

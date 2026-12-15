@@ -14,10 +14,10 @@ import type {
   DurableObjectStorage,
   SqlStorage,
 } from "@cloudflare/workers-types";
-import type { Env } from "../cloudflare";
-import type { Claims, IssuerName } from "../lib/claims";
-import type * as Directory from "./directory-port";
-import type * as Tenant from "./tenant-port";
+import type { Env } from "../cloudflare.ts";
+import type { Claims, IssuerName } from "../lib/claims.ts";
+import type * as Directory from "./directory-port.ts";
+import type * as Tenant from "./tenant-port.ts";
 
 /** An account's id (directory.accounts): a user, an organization or an agent. */
 type AccountId = number;
@@ -174,7 +174,12 @@ interface RepoError {
 
 interface RepoFieldError {
   readonly field: string;
-  readonly code: "missing" | "invalid" | "already_exists" | "too_long" | "unprocessable";
+  readonly code:
+    | "missing"
+    | "invalid"
+    | "already_exists"
+    | "too_long"
+    | "unprocessable";
   readonly message?: string | undefined;
 }
 

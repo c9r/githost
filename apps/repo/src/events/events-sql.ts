@@ -2,8 +2,8 @@
 // with `append`. Delivery (the ordered stream to the Tenant, and webhooks) reads from a cursor.
 import type { SqlStorage } from "@cloudflare/workers-types";
 import migration0001 from "../../migrations/events/0001-events.sql";
-import type { Migration } from "../lib/migrate";
-import type * as Events from "./events";
+import type { Migration } from "../lib/migrate.ts";
+import type * as Events from "./events.ts";
 
 const eventsMigrations: readonly Migration[] = [
   { aspect: "events", version: 1, name: "events", sql: migration0001 },
@@ -14,7 +14,7 @@ type EventRow = {
   readonly type: string;
   readonly actorId: number | null;
   readonly actorOwnerId: number | null;
-  readonly subjectKind: string;
+  readonly subjectKind: Events.SubjectKind;
   readonly subjectId: string;
   readonly payload: string;
   readonly mentions: string | null;
@@ -22,11 +22,7 @@ type EventRow = {
 };
 
 /** Append an event; its seq. Call inside the transaction of the write it records. */
-function appendEvent(
-  sql: SqlStorage,
-  event: Events.Def,
-  now: number,
-): number {
+function appendEvent(sql: SqlStorage, event: Events.Def, now: number): number {
   return sql
     .exec<{ seq: number }>(
       "INSERT INTO repo_events (type, actor_id, actor_owner_id, subject_kind, subject_id, payload, mentions, at) " +

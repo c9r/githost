@@ -1,7 +1,7 @@
 // The ci aspect's types: workflows, runs, jobs, check runs and suites, commit statuses, artifacts
 // and caches. Its tables are listed in design/repo.md. Repo's own shapes: GitHub's `*_url`,
 // `node_id` and REST fields are built from these by @githost/github-shapes.
-import type * as Repo from "../repo/repo";
+import type * as Repo from "../repo/repo.ts";
 
 type CiStatus =
   | "queued"
@@ -112,6 +112,10 @@ interface CheckVal extends CheckRef, Repo.Versioned {
   readonly runId: number | null;
   readonly attempt: number | null;
   readonly suiteId: number;
+  /** A job's key in its workflow (`jobs.<key>`), null for a check. */
+  readonly key: string | null;
+  /** The keys of the jobs this job waits on; [] for a check. */
+  readonly needs: readonly string[];
   readonly headOid: Repo.Oid;
   readonly headBranch: string | null;
   readonly name: string;
@@ -126,6 +130,8 @@ interface CheckVal extends CheckRef, Repo.Versioned {
   readonly output: CheckOutput;
   /** The job's log: whether it's stored, still live, or expired. */
   readonly log: "live" | "stored" | "expired" | "none";
+  /** When a stored log expires (the retention rule), else null. Its bytes are read under a grant. */
+  readonly logExpiresAt: Repo.Millis | null;
   readonly workflowName: string | null;
   readonly runEvent: string | null;
   readonly summaryBytes: number | null;

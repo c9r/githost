@@ -2,13 +2,13 @@
 // handle (a draft pull, a merged one, one whose fork was deleted, a run with jobs, a release with
 // assets, a delivery that was cut). @githost/github-shapes codes against these, and they're the
 // response half of the contract fixtures. Typed, so a change to a type fails here first.
-import type * as Ci from "../../src/ci/ci";
-import type * as Events from "../../src/events/events";
-import type * as Issues from "../../src/issues/issues";
-import type * as Pulls from "../../src/pulls/pulls";
-import type * as Releases from "../../src/releases/releases";
-import type * as Repo from "../../src/repo/repo";
-import type * as Webhooks from "../../src/webhooks/webhooks";
+import type * as Ci from "../../src/ci/ci.ts";
+import type * as Events from "../../src/events/events.ts";
+import type * as Issues from "../../src/issues/issues.ts";
+import type * as Pulls from "../../src/pulls/pulls.ts";
+import type * as Releases from "../../src/releases/releases.ts";
+import type * as Repo from "../../src/repo/repo.ts";
+import type * as Webhooks from "../../src/webhooks/webhooks.ts";
 
 const T0 = Date.UTC(2026, 11, 14, 12, 0, 0);
 const OWNER: Repo.Actor = { accountId: 11, ownerId: null };
@@ -47,9 +47,23 @@ const repo: Repo.Val = {
   pushedAt: T0 + 2000,
 };
 
-const fork: Repo.Val = { ...repo, repoId: 1002, ownerId: 22, tenantId: 22, parentId: 1001, version: "1" };
+const fork: Repo.Val = {
+  ...repo,
+  repoId: 1002,
+  ownerId: 22,
+  tenantId: 22,
+  parentId: 1001,
+  version: "1",
+};
 
-const bug: Issues.LabelVal = { repoId: 1001, labelId: 1, name: "bug", color: "d73a4a", description: "Something isn't working", isDefault: true };
+const bug: Issues.LabelVal = {
+  repoId: 1001,
+  labelId: 1,
+  name: "bug",
+  color: "d73a4a",
+  description: "Something isn't working",
+  isDefault: true,
+};
 
 const milestone: Issues.MilestoneVal = {
   repoId: 1001,
@@ -80,7 +94,19 @@ const issue: Issues.Val = {
   assignees: [11],
   milestone,
   comments: 1,
-  reactions: { total: 1, counts: { "+1": 1, "-1": 0, laugh: 0, confused: 0, heart: 0, hooray: 0, rocket: 0, eyes: 0 } },
+  reactions: {
+    total: 1,
+    counts: {
+      "+1": 1,
+      "-1": 0,
+      laugh: 0,
+      confused: 0,
+      heart: 0,
+      hooray: 0,
+      rocket: 0,
+      eyes: 0,
+    },
+  },
   createdAt: T0,
   updatedAt: T0 + 500,
   closedAt: null,
@@ -94,13 +120,29 @@ const comment: Issues.CommentVal = {
   issue: 1,
   author: AGENT,
   body: "Reproduced on 390 px.",
-  reactions: { total: 0, counts: { "+1": 0, "-1": 0, laugh: 0, confused: 0, heart: 0, hooray: 0, rocket: 0, eyes: 0 } },
+  reactions: {
+    total: 0,
+    counts: {
+      "+1": 0,
+      "-1": 0,
+      laugh: 0,
+      confused: 0,
+      heart: 0,
+      hooray: 0,
+      rocket: 0,
+      eyes: 0,
+    },
+  },
   createdAt: T0 + 100,
   updatedAt: null,
   version: "1",
 };
 
-const pullIssue = (number: number, state: Issues.State, author: Repo.Actor): Issues.Val => ({
+const pullIssue = (
+  number: number,
+  state: Issues.State,
+  author: Repo.Actor,
+): Issues.Val => ({
   ...issue,
   number,
   isPull: true,
@@ -202,29 +244,56 @@ const run: Ci.RunVal = {
   version: "9",
 };
 
-const job = (checkId: number, name: string, conclusion: Ci.Conclusion): Ci.CheckVal => ({
+const job = (
+  checkId: number,
+  name: string,
+  conclusion: Ci.Conclusion,
+): Ci.CheckVal => ({
   repoId: 1001,
   checkId,
   kind: "job",
   runId: 1,
   attempt: 1,
   suiteId: 1,
+  key: name,
+  needs: name === "test" ? ["lint"] : [],
   headOid: OID_B,
   headBranch: "wrap-header",
   name,
   status: "completed",
   conclusion,
   steps: [
-    { number: 1, name: "Set up job", status: "completed", conclusion: "success", startedAt: T0 + 1000, completedAt: T0 + 2000 },
-    { number: 2, name: "Run tests", status: "completed", conclusion, startedAt: T0 + 2000, completedAt: T0 + 50_000 },
+    {
+      number: 1,
+      name: "Set up job",
+      status: "completed",
+      conclusion: "success",
+      startedAt: T0 + 1000,
+      completedAt: T0 + 2000,
+    },
+    {
+      number: 2,
+      name: "Run tests",
+      status: "completed",
+      conclusion,
+      startedAt: T0 + 2000,
+      completedAt: T0 + 50_000,
+    },
   ],
   startedAt: T0 + 1000,
   completedAt: T0 + 50_000,
   creator: AGENT,
   detailsUrl: null,
   externalId: null,
-  output: { title: null, summary: null, text: null, annotations: conclusion === "failure" ? 2 : 0, annotationsDropped: 0 },
+  output: {
+    title: null,
+    summary: null,
+    text: null,
+    annotations: conclusion === "failure" ? 2 : 0,
+    annotationsDropped: 0,
+  },
   log: "stored",
+  logExpiresAt: T0 + 90 * 86_400_000,
   workflowName: "CI",
   runEvent: "pull_request",
   summaryBytes: null,
@@ -234,7 +303,10 @@ const job = (checkId: number, name: string, conclusion: Ci.Conclusion): Ci.Check
 });
 
 /** A run with its jobs: one passed, one failed. */
-const runJobs: readonly Ci.CheckVal[] = [job(1, "lint", "success"), job(2, "test", "failure")];
+const runJobs: readonly Ci.CheckVal[] = [
+  job(1, "lint", "success"),
+  job(2, "test", "failure"),
+];
 
 const status: Ci.StatusVal = {
   repoId: 1001,
@@ -300,7 +372,12 @@ const webhook: Webhooks.Val = {
   name: "web",
   active: true,
   events: ["push", "pull_request"],
-  config: { url: "https://hooks.example/githost", contentType: "json", insecureSsl: false, hasSecret: true },
+  config: {
+    url: "https://hooks.example/githost",
+    contentType: "json",
+    insecureSsl: false,
+    hasSecret: true,
+  },
   lastResponse: { code: 200, status: "active", message: "OK" },
   createdAt: T0,
   updatedAt: T0,
@@ -323,17 +400,25 @@ const delivery: Webhooks.DeliveryVal = {
   durationMs: 87,
   deliveredAt: T0 + 5000,
   attempt: 1,
-  request: { headers: { "X-GitHub-Event": "push" }, payload: "{\"ref\":\"refs/heads/main\"", cut: 2_000_000 },
-  response: { headers: { "content-type": "text/plain" }, payload: "ok", cut: null },
+  request: {
+    headers: { "X-GitHub-Event": "push" },
+    payload: '{"ref":"refs/heads/main"',
+    cut: 2_000_000,
+  },
+  response: {
+    headers: { "content-type": "text/plain" },
+    payload: "ok",
+    cut: null,
+  },
   redeliverable: false,
 };
 
 const event: Events.Val = {
   seq: 42,
-  type: "pulls.merged",
+  type: "refs.pushed",
   actor: OWNER,
-  subject: { kind: "pull", id: "3" },
-  payload: { number: 3, method: "squash", oid: OID_M },
+  subject: { kind: "ref", id: "refs/heads/main" },
+  payload: { ref: "refs/heads/main", old: OID_A, new: OID_M, forced: false },
   mentions: [44],
   at: T0 + 3000,
 };

@@ -3,12 +3,12 @@
 // numbers, and no invocation passes the production subrequest limit.
 
 import { describe, expect, it } from "vitest";
-import type { Accepts, Route } from "../src/route-types";
-import * as Routes from "../src/routes";
-import type { Caller, Fixture } from "./fixtures/fixture";
-import { INBOX_FIXTURES } from "./fixtures/inbox";
-import { RUNNER_QUEUE_FIXTURES } from "./fixtures/runner-queue";
-import { TENANT_FIXTURES } from "./fixtures/tenant";
+import type { Accepts, Route } from "../src/route-types.ts";
+import * as Routes from "../src/routes.ts";
+import type { Caller, Fixture } from "./fixtures/fixture.ts";
+import { INBOX_FIXTURES } from "./fixtures/inbox.ts";
+import { RUNNER_QUEUE_FIXTURES } from "./fixtures/runner-queue.ts";
+import { TENANT_FIXTURES } from "./fixtures/tenant.ts";
 
 /** Every Domain's fixtures, by the class they call. */
 const OBJECT_FIXTURES: Readonly<

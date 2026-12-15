@@ -7,13 +7,13 @@
 // - await can() (view, edit, remove, transfer): one Tenant call; requests and the alarm may run
 //   meanwhile. After: the transaction re-reads the row and refuses a deleting repository.
 // - await tenant.reserve (transfer): the same; the transaction re-checks owner and generation.
-import * as EventsSql from "../events/events-sql";
-import { HttpError } from "../lib/http-error";
-import * as Queue from "../lib/queue";
-import * as QueueSql from "../lib/queue-sql";
-import { can } from "./can";
-import type * as Repo from "./repo";
-import * as RepoSql from "./repo-sql";
+import * as EventsSql from "../events/events-sql.ts";
+import { HttpError } from "../lib/http-error.ts";
+import * as Queue from "../lib/queue.ts";
+import * as QueueSql from "../lib/queue-sql.ts";
+import { can } from "./can.ts";
+import type * as Repo from "./repo.ts";
+import * as RepoSql from "./repo-sql.ts";
 
 const NAME = /^[A-Za-z0-9._-]{1,100}$/;
 
@@ -22,7 +22,11 @@ const notFound = (): never => {
 };
 
 const invalid = (field: string, message: string): never => {
-  throw new HttpError({ status: 422, type: "validation", message: field + ": " + message });
+  throw new HttpError({
+    status: 422,
+    type: "validation",
+    message: field + ": " + message,
+  });
 };
 
 /** The row as this transaction sees it, live; not-found otherwise. */
@@ -48,7 +52,11 @@ function constructRepo(
   if (!NAME.test(def.name)) return invalid("name", "Invalid repository name");
   return context.storage.transactionSync(() => {
     if (RepoSql.select(context.sql) !== undefined)
-      throw new HttpError({ status: 409, type: "conflict", message: "Already constructed" });
+      throw new HttpError({
+        status: 409,
+        type: "conflict",
+        message: "Already constructed",
+      });
     const made = RepoSql.insert(context.sql, def, now);
     EventsSql.append(
       context.sql,
@@ -56,7 +64,11 @@ function constructRepo(
         type: "repo.created",
         actor: null,
         subject: { kind: "repo", id: String(def.repoId) },
-        payload: { name: def.name, visibility: def.visibility, parentId: def.parentId ?? null },
+        payload: {
+          name: def.name,
+          visibility: def.visibility,
+          parentId: def.parentId ?? null,
+        },
       },
       now,
     );
@@ -65,9 +77,7 @@ function constructRepo(
 }
 
 /** GET /: the repository and the caller's permission. */
-async function viewRepo(
-  access: Repo.ContextAccess,
-): Promise<Repo.View> {
+async function viewRepo(access: Repo.ContextAccess): Promise<Repo.View> {
   const answer = await can(access, "metadata:read");
   return { repo: access.context.entity, permission: answer.role };
 }
@@ -91,14 +101,18 @@ async function editRepo(
       context.sql,
       {
         type: "repo.edited",
-        actor: subject.accountId === null ? null : { accountId: subject.accountId, ownerId: subject.ownerId },
+        actor:
+          subject.accountId === null
+            ? null
+            : { accountId: subject.accountId, ownerId: subject.ownerId },
         subject: { kind: "repo", id: String(after.repoId) },
         payload: {
           name: after.name,
           visibility: after.visibility,
           defaultBranch: after.defaultBranch,
           renamedFrom: current.name !== after.name ? current.name : null,
-          visibilityFrom: current.visibility !== after.visibility ? current.visibility : null,
+          visibilityFrom:
+            current.visibility !== after.visibility ? current.visibility : null,
         },
       },
       now,
@@ -125,15 +139,26 @@ async function removeRepo(
       context.sql,
       {
         type: "repo.deleted",
-        actor: subject.accountId === null ? null : { accountId: subject.accountId, ownerId: subject.ownerId },
+        actor:
+          subject.accountId === null
+            ? null
+            : { accountId: subject.accountId, ownerId: subject.ownerId },
         subject: { kind: "repo", id: String(current.repoId) },
         payload: { name: current.name },
       },
       now,
     );
     RepoSql.markDeleting(context.sql, now);
-    RepoSql.insertDeletion(context.sql, { repoId: current.repoId, byId: subject.accountId, lastSeq }, now);
-    QueueSql.enqueue(context.sql, { type: "repo/delete" }, { priority: Queue.PRIORITY_BACKGROUND });
+    RepoSql.insertDeletion(
+      context.sql,
+      { repoId: current.repoId, byId: subject.accountId, lastSeq },
+      now,
+    );
+    QueueSql.enqueue(
+      context.sql,
+      { type: "repo/delete" },
+      { priority: Queue.PRIORITY_BACKGROUND },
+    );
     const after = RepoSql.select(context.sql);
     if (after !== undefined) context.entity = after;
   });
@@ -153,17 +178,27 @@ async function transferRepo(
   const { context } = access;
   const before = liveRow(context);
   // A stale or repeated transfer is a no-op, answered with the row as it stands.
-  if (before.ownerId !== t.from || t.generation <= before.generation) return before;
+  if (before.ownerId !== t.from || t.generation <= before.generation)
+    return before;
   let reservationId: string | null = null;
   if (t.toTenant !== before.tenantId) {
-    const held = await context.ports.tenant.reserve(t.toTenant, { repoId: before.repoId, bytes, repo: true });
+    const held = await context.ports.tenant.reserve(t.toTenant, {
+      repoId: before.repoId,
+      bytes,
+      repo: true,
+    });
     if (!held.ok)
-      throw new HttpError({ status: 403, type: "over-limit", message: held.message });
+      throw new HttpError({
+        status: 403,
+        type: "over-limit",
+        message: held.message,
+      });
     reservationId = held.reservationId;
   }
   return context.storage.transactionSync(() => {
     const current = liveRow(context);
-    if (current.ownerId !== t.from || t.generation <= current.generation) return current;
+    if (current.ownerId !== t.from || t.generation <= current.generation)
+      return current;
     const after = RepoSql.updateOwner(context.sql, t, now);
     EventsSql.append(
       context.sql,
@@ -171,7 +206,12 @@ async function transferRepo(
         type: "repo.transferred",
         actor: null,
         subject: { kind: "repo", id: String(after.repoId) },
-        payload: { from: t.from, to: t.to, reason: t.reason, generation: t.generation },
+        payload: {
+          from: t.from,
+          to: t.to,
+          reason: t.reason,
+          generation: t.generation,
+        },
       },
       now,
     );
@@ -188,7 +228,11 @@ async function transferRepo(
         bytes,
         now,
       );
-      QueueSql.enqueue(context.sql, { type: "repo/transfer", generation: t.generation }, { priority: Queue.PRIORITY_BACKGROUND });
+      QueueSql.enqueue(
+        context.sql,
+        { type: "repo/transfer", generation: t.generation },
+        { priority: Queue.PRIORITY_BACKGROUND },
+      );
     }
     context.entity = after;
     return after;

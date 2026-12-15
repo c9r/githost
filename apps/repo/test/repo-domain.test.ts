@@ -1,14 +1,17 @@
 // The Repo shell: construction, the gate, can()'s two refusals, and the delete saga's request part.
 // Tenant and the directory are fakes on the Domain's ports, so each call they get is visible.
 import { env, runInDurableObject } from "cloudflare:test";
-import type { DurableObjectStub } from "@cloudflare/workers-types";
+import type {
+  DurableObjectState,
+  DurableObjectStub,
+} from "@cloudflare/workers-types";
 import { describe, expect, it } from "vitest";
-import type { Claims } from "../src/lib/claims";
-import type { RepoDomain } from "../src/repo/repo-domain";
-import type * as Repo from "../src/repo/repo";
-import type * as Tenant from "../src/repo/tenant-port";
-import { TEST_KEYS } from "./keys";
-import { testSeal } from "./seal";
+import type { Claims } from "../src/lib/claims.ts";
+import type { RepoDomain } from "../src/repo/repo-domain.ts";
+import type * as Repo from "../src/repo/repo.ts";
+import type * as Tenant from "../src/repo/tenant-port.ts";
+import { TEST_KEYS } from "./keys.ts";
+import { testSeal } from "./seal.ts";
 
 const OWNER = 11;
 const OTHER = 22;
@@ -19,7 +22,9 @@ interface Fakes {
   readonly ports: Repo.Ports;
 }
 
-function fakes(roles: ReadonlyMap<number, Tenant.Role["role"]> = new Map()): Fakes {
+function fakes(
+  roles: ReadonlyMap<number, Tenant.Role["role"]> = new Map(),
+): Fakes {
   const calls: string[] = [];
   return {
     calls,
@@ -65,7 +70,11 @@ let next = 1000;
 async function repo(
   visibility: Repo.Visibility,
   f: Fakes,
-): Promise<{ stub: DurableObjectStub<RepoDomain>; name: string; repoId: number }> {
+): Promise<{
+  stub: DurableObjectStub<RepoDomain>;
+  name: string;
+  repoId: number;
+}> {
   const repoId = next++;
   const name = "r" + String(repoId);
   const stub = env.RepoDomain.getByName(name) as DurableObjectStub<RepoDomain>;
@@ -80,16 +89,33 @@ async function repo(
   });
   const made = await stub.fetch("https://repo/", {
     method: "POST",
-    headers: { Authorization: "Bearer " + seal, "Content-Type": "application/json" },
-    body: JSON.stringify({ repoId, ownerId: OWNER, tenantId: OWNER, name: "web", visibility }),
+    headers: {
+      Authorization: "Bearer " + seal,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      repoId,
+      ownerId: OWNER,
+      tenantId: OWNER,
+      name: "web",
+      visibility,
+    }),
   });
   expect(made.status).toBe(201);
   return { stub, name, repoId };
 }
 
-async function as(id: number | null, name: string): Promise<Record<string, string>> {
+async function as(
+  id: number | null,
+  name: string,
+): Promise<Record<string, string>> {
   if (id === null) return {};
-  const seal = await testSeal({ iss: "auth", key: TEST_KEYS.authPrivate, sub: user(id), aud: [name] });
+  const seal = await testSeal({
+    iss: "auth",
+    key: TEST_KEYS.authPrivate,
+    sub: user(id),
+    aud: [name],
+  });
   return { Authorization: "Bearer " + seal };
 }
 
@@ -102,9 +128,20 @@ describe("Repo shell", () => {
       headers: {
         Authorization:
           "Bearer " +
-          (await testSeal({ iss: "repo", key: TEST_KEYS.repoPrivate, sub: { kind: "service", purpose: "construct", for: null }, aud: [name] })),
+          (await testSeal({
+            iss: "repo",
+            key: TEST_KEYS.repoPrivate,
+            sub: { kind: "service", purpose: "construct", for: null },
+            aud: [name],
+          })),
       },
-      body: JSON.stringify({ repoId: 1, ownerId: 1, tenantId: 1, name: "x", visibility: "public" }),
+      body: JSON.stringify({
+        repoId: 1,
+        ownerId: 1,
+        tenantId: 1,
+        name: "x",
+        visibility: "public",
+      }),
     });
     expect(again.status).toBe(409);
     const fromApi = await stub.fetch("https://repo/", {
@@ -112,7 +149,12 @@ describe("Repo shell", () => {
       headers: {
         Authorization:
           "Bearer " +
-          (await testSeal({ iss: "api", key: TEST_KEYS.apiPrivate, sub: { kind: "service", purpose: "construct", for: null }, aud: [name] })),
+          (await testSeal({
+            iss: "api",
+            key: TEST_KEYS.apiPrivate,
+            sub: { kind: "service", purpose: "construct", for: null },
+            aud: [name],
+          })),
       },
       body: "{}",
     });
@@ -122,12 +164,16 @@ describe("Repo shell", () => {
   it("answers the owner with no Tenant call, and a stranger to a private repository not-found", async () => {
     const f = fakes();
     const { stub, name } = await repo("private", f);
-    const mine = await stub.fetch("https://repo/", { headers: await as(OWNER, name) });
+    const mine = await stub.fetch("https://repo/", {
+      headers: await as(OWNER, name),
+    });
     expect(mine.status).toBe(200);
-    const view = (await mine.json()) as Repo.View;
+    const view = await mine.json<Repo.View>();
     expect(view.permission).toBe("admin");
     expect(f.calls).toEqual([]);
-    const theirs = await stub.fetch("https://repo/", { headers: await as(OTHER, name) });
+    const theirs = await stub.fetch("https://repo/", {
+      headers: await as(OTHER, name),
+    });
     expect(theirs.status).toBe(404);
     expect(f.calls).toEqual([`role ${String(OTHER)}`]);
     const anonymous = await stub.fetch("https://repo/");
@@ -140,38 +186,58 @@ describe("Repo shell", () => {
     expect((await stub.fetch("https://repo/")).status).toBe(200);
     const edit = await stub.fetch("https://repo/", {
       method: "PATCH",
-      headers: { ...(await as(MEMBER, name)), "Content-Type": "application/json" },
+      headers: {
+        ...(await as(MEMBER, name)),
+        "Content-Type": "application/json",
+      },
       body: JSON.stringify({ description: "mine now" }),
     });
     expect(edit.status).toBe(403);
-    expect(((await edit.json()) as { type: string }).type).toBe("forbidden");
+    expect((await edit.json<Repo.Error>()).type).toBe("forbidden");
   });
 
   it("refuses a seal addressed to another repository", async () => {
     const f = fakes();
     const { stub } = await repo("private", f);
-    const wrong = await stub.fetch("https://repo/", { headers: await as(OWNER, "r1") });
+    const wrong = await stub.fetch("https://repo/", {
+      headers: await as(OWNER, "r1"),
+    });
     expect(wrong.status).toBe(401);
   });
 
   it("deletes: 204 at once, not-found after, and the saga waits for the stream's ack", async () => {
     const f = fakes();
     const { stub, name, repoId } = await repo("private", f);
-    const del = await stub.fetch("https://repo/", { method: "DELETE", headers: await as(OWNER, name) });
+    const del = await stub.fetch("https://repo/", {
+      method: "DELETE",
+      headers: await as(OWNER, name),
+    });
     expect(del.status).toBe(204);
-    expect((await stub.fetch("https://repo/", { headers: await as(OWNER, name) })).status).toBe(404);
+    expect(
+      (await stub.fetch("https://repo/", { headers: await as(OWNER, name) }))
+        .status,
+    ).toBe(404);
     // The saga marks the directory first, then waits: the Tenant hasn't acked the deleted event.
     await runInDurableObject(stub, async (instance: RepoDomain) => {
       await instance.alarm();
     });
     expect(f.calls).toEqual([`markDeleting ${String(repoId)}`]);
     // The stream acks through the deleted event: the rest runs, and the object is wiped.
-    await runInDurableObject(stub, async (instance: RepoDomain, state) => {
-      state.storage.sql.exec("INSERT INTO repo_event_cursor (stream, acked) VALUES ('tenant', 1000000)");
-      state.storage.sql.exec("UPDATE actor_queue SET scheduled = 0");
-      await instance.alarm();
-      expect(state.storage.sql.exec("SELECT name FROM sqlite_master WHERE name = 'repo'").toArray()).toEqual([]);
-    });
+    await runInDurableObject(
+      stub,
+      async (instance: RepoDomain, state: DurableObjectState) => {
+        state.storage.sql.exec(
+          "INSERT INTO repo_event_cursor (stream, acked) VALUES ('tenant', 1000000)",
+        );
+        state.storage.sql.exec("UPDATE actor_queue SET scheduled = 0");
+        await instance.alarm();
+        expect(
+          state.storage.sql
+            .exec("SELECT name FROM sqlite_master WHERE name = 'repo'")
+            .toArray(),
+        ).toEqual([]);
+      },
+    );
     expect(f.calls).toEqual([
       `markDeleting ${String(repoId)}`,
       `settle delete:${String(repoId)}`,

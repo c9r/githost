@@ -2,18 +2,18 @@
 // each one DO subrequest. The caller mints the seal for the route's purpose (tenant-routes.ts names
 // it) and passes it as `access.token`; a principal's route takes the principal's seal.
 
-import { pathSegment as seg, queryString as query } from "../client-url";
-import { fetchDomain, formatAuthorization } from "../lib/domain-fetch";
-import { fromHttpErrorResponse } from "../lib/http-error";
-import type * as Directory from "./directory/directory";
-import type * as Feed from "./feed/feed";
-import type * as Ingest from "./ingest/ingest";
-import type * as Reach from "./reach/reach";
-import type * as Reviews from "./reviews/reviews";
-import type * as Tenant from "./tenant";
-import { objectName } from "./tenant";
-import type * as Usage from "./usage/usage";
-import type * as Views from "./views/views";
+import { pathSegment as seg, queryString as query } from "../client-url.ts";
+import { fetchDomain, formatAuthorization } from "../lib/domain-fetch.ts";
+import { fromHttpErrorResponse } from "../lib/http-error.ts";
+import type * as Directory from "./directory/directory.ts";
+import type * as Feed from "./feed/feed.ts";
+import type * as Ingest from "./ingest/ingest.ts";
+import type * as Reach from "./reach/reach.ts";
+import type * as Reviews from "./reviews/reviews.ts";
+import type * as Tenant from "./tenant.ts";
+import { objectName } from "./tenant.ts";
+import type * as Usage from "./usage/usage.ts";
+import type * as Views from "./views/views.ts";
 
 type Method = "GET" | "POST" | "PUT" | "DELETE";
 
