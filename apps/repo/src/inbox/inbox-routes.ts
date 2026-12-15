@@ -69,15 +69,6 @@ const INBOX_ROUTES: readonly Route[] = [
       "A Repo's notifications for this principal, in seq order through its outbox (notify at ingest): applied in one transaction and acked, a resend acked again, a gap answered resendFrom.",
   },
   {
-    aspect: "chain",
-    method: "PUT",
-    path: "/chain",
-    accepts: [service(["auth"], "chain")],
-    subrequests: 0,
-    summary:
-      "An agent's upward chain, as its Account says it when it changes (who's asking): the newest version wins. Answers the chain held.",
-  },
-  {
     aspect: "decisions",
     method: "POST",
     path: "/feed",
@@ -147,9 +138,9 @@ const INBOX_ROUTES: readonly Route[] = [
     method: "POST",
     path: "/messages",
     accepts: [principal, service(FRONTS, "inbox")],
-    subrequests: 1,
+    subrequests: 2,
     summary:
-      "A message from the principal to this Inbox's owner, as a Message thread. Mutes apply.",
+      "A message from the principal to this Inbox's owner, as a Message thread. Mutes apply. The directory says where both stand, and an organization's Tenant who's in it when that settles it.",
   },
   {
     aspect: "channel",

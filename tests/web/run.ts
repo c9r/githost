@@ -1511,6 +1511,38 @@ try {
           JSON.stringify(left.structuredContent) === '{"delivery":null}',
           `still offered: ${JSON.stringify(left.structuredContent)}`,
         );
+        // An organization's agent hears the organization's owner, and may write back.
+        await api("POST", "/api/orgs", {
+          auth: `Bearer ${ada.token}`,
+          body: { login: "heard-org", owners: ["ada"] },
+        });
+        const bot = await api<{ login: string; token: string }>(
+          "POST",
+          "/api/v3/orgs/heard-org/agents",
+          { auth: `Bearer ${ada.token}`, body: { name: "porter" } },
+        );
+        const say = (to: string, token: string, text: string) =>
+          api("POST", `/api/v3/users/${to}/messages`, {
+            auth: `Bearer ${token}`,
+            body: { text },
+          });
+        await say(bot.login, ada.token, "Open the gates.");
+        await say("ada", bot.token, "They're open.");
+        const porter = await session(BASE, bot.token);
+        try {
+          const its = new Courier(port(porter.host));
+          for (let n = 0; n < 4 && porter.transcript.length === 0; n++)
+            await its.tick();
+          expect(
+            porter.transcript.length === 1 &&
+              porter.transcript[0]!.includes(
+                "Message from ada (your person):\n  > Open the gates.",
+              ),
+            `the organization's agent heard ${JSON.stringify(porter.transcript)}`,
+          );
+        } finally {
+          await porter.client.close();
+        }
         console.log(`INFO the session heard:\n${s.transcript.join("\n")}`);
       } finally {
         await s.client.close();
@@ -7502,6 +7534,74 @@ try {
         200,
       );
       is("widened, it opens one", await issue("widened"), 201);
+
+      // And git: the agent pushes with its token in a credential helper, which git empties when a
+      // server answers 401. A grant changed since its last push never costs it the token.
+      const wt = join(tmp, "enroll");
+      const held = join(tmp, "enroll-credentials");
+      const stored = new URL(BASE);
+      stored.username = "x-access-token";
+      stored.password = second;
+      writeFileSync(held, `${stored.href.replace(/\/$/, "")}\n`, {
+        mode: 0o600,
+      });
+      await git(tmp, "init", "-q", "-b", "main", wt);
+      // The empty helper first drops this machine's own.
+      await git(wt, "config", "credential.helper", "");
+      await git(
+        wt,
+        "config",
+        "--add",
+        "credential.helper",
+        `store --file="${held}"`,
+      );
+      await git(wt, "remote", "add", "origin", `${BASE}/${org}/plans.git`);
+      const push = async (title: string): Promise<string> => {
+        await git(wt, "commit", "-q", "--allow-empty", "-m", title);
+        let refused = "";
+        try {
+          await git(wt, "push", "-q", "origin", "main");
+        } catch (e) {
+          refused = String(e);
+        }
+        expect(
+          readFileSync(held, "utf8").includes(second),
+          `${title}: the helper lost the token: ${refused}`,
+        );
+        return refused;
+      };
+      const regrant = async (what: string, grant: unknown): Promise<void> => {
+        const now = await as(enroll, "GET", grantAt);
+        is(
+          what,
+          await as(enroll, "PUT", grantAt, {
+            version: now.body["version"],
+            grant,
+          }),
+          200,
+        );
+      };
+      const pushes = async (title: string): Promise<void> => {
+        const refused = await push(title);
+        expect(refused === "", `${title}: ${refused}`);
+        const tip = await as(second, "GET", `${plans}/commits/main`);
+        const head = await git(wt, "rev-parse", "HEAD");
+        expect(tip.body["sha"] === head, `${title}: main isn't at ${head}`);
+      };
+      await pushes("first push");
+      await regrant("a grant that still writes", {
+        ...reads,
+        permissions: { ...reads.permissions, contents: "write" },
+      });
+      await pushes("pushed after its grant changed");
+      await regrant("a grant that only reads", reads);
+      const refused = await push("pushed with a grant that only reads");
+      expect(
+        refused.includes("403"),
+        `with a grant that only reads: ${refused || "it pushed"}`,
+      );
+      await regrant("its grant again", limits);
+      await pushes("pushed once it writes again");
 
       // An agent with no grant is out of its reach, whoever made it.
       is(

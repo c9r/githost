@@ -397,6 +397,9 @@ interface PullViewer extends Issues.Viewer {
   readonly pull: Readonly<Record<PullViewerAction, Issues.Allowance>>;
 }
 
+/** A page of reviews or threads: oldest first, or newest first. */
+type PageOrder = "asc" | "desc";
+
 /** How many threads the pull page carries, each with at most this many comments. */
 const PAGE_THREADS = 30;
 const PAGE_THREAD_COMMENTS = 10;
@@ -479,6 +482,7 @@ export type {
   PullPatch as Patch,
   PullMerge as Merge,
   PullQuery as Query,
+  PageOrder,
   ReviewVerdict,
   ReviewState,
   ReviewRef,

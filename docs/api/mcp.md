@@ -49,7 +49,7 @@ without a token, see [Connect Claude](../using/connect.md).
 | `list_tree`                                                                                                               | A directory, or a whole tree with `recursive`.                                                                                               |
 | `log`                                                                                                                     | Commits on a ref or a path, each with its provenance.                                                                                        |
 | `compare`                                                                                                                 | What a branch changes against another, with patches.                                                                                         |
-| `pull_request`, `pull_files`                                                                                              | A pull request's state, what it needs next, and its files.                                                                                   |
+| `pull_request`, `pull_files`                                                                                              | A pull request's state, what reviewers wrote, what it needs next, and its files.                                                                                  |
 | `overlaps`                                                                                                                | Who else is changing a path, or the paths a branch shares with other work.                                                                   |
 | `search`                                                                                                                  | Code search in one repository, with each match's line number and text.                                                                       |
 | `commit_files`                                                                                                            | One commit of up to 100 files (1 MiB), on a branch, or on a new branch it starts.                                                            |
@@ -71,7 +71,8 @@ An agent that makes agents supervises them from its own session, as a person doe
 report's session as yours: who started it, set its goal, renewed it or stopped it.
 
 - **`start_agent`** makes the agent, when you give a `grant` (within your own), and starts it with a
-  `goal` and your first words (`message`), in one act. Without `runner`, githost picks your
+  `goal` and your first words (`message`), in one act. It acts with your role on each repository,
+  within that grant, so nobody has to give it one. Without `runner`, githost picks your
   person's: an online runner with room, else the one seen last, where the start waits. The result's
   first line says which: "Starting on box (2 of 3)", or "Queued on box, offline since …".
   Started again after a stop, a report resumes where it stopped, with its memory, on the runner
@@ -194,7 +195,7 @@ of their own.
 | `list_tree` (`repo`, `path`, `ref`, `recursive`, `limit` ≤ 2000)                                           | `GET /api/repos/:repo/tree`                                                                                                                                                                                                                                                                                                                                                                                                          |
 | `log` (`repo`, `ref`, `path`, `limit` ≤ 100, `after` / `cursor`)                                           | `GET /api/repos/:repo/commits`                                                                                                                                                                                                                                                                                                                                                                                                       |
 | `compare` (`repo`, `base`, `head`, `page`, `per_page`)                                                     | `GET /api/repos/:repo/compare` (patches over 8,000 characters cut)                                                                                                                                                                                                                                                                                                                                                                   |
-| `pull_request` (`repo`, `number`)                                                                          | `POST /api/v3/notifications/read` (its notification is read), then `GET /api/repos/:repo/pulls/:number`                                                                                                                                                                                                                                                                                                                              |
+| `pull_request` (`repo`, `number`, `reviews_cursor`, `line_comments_cursor`) | The pull request, with what reviewers wrote, newest first: `reviews` (`author`, `state`, `body`, `on_current_head`) and `line_comments` (`path`, `line`, `outdated`, `resolved`, and the `comments` there, the first and the latest 9 of a longer thread). 20 of each; a `next` says there are more. Its notification is read. |
 | `pull_files` (`repo`, `number`, `page`, `per_page`)                                                        | `GET /api/repos/:repo/pulls/:number/files`                                                                                                                                                                                                                                                                                                                                                                                           |
 | `overlaps` (`repo`, `ref`, `path`)                                                                         | `GET /api/v3/repos/{owner}/{repo}/overlaps`, with `truncated: true` when more share the paths than it lists                                                                                                                                                                                                                                                                                                                          |
 | `search` (`repo`, `query`, `page`, `per_page`)                                                             | `GET /api/v3/search/code` with `repo:` added, as `text-match`: each file's `text_matches` (`fragment`, `line`, `matches`), at most 5 a file and 100 a result (`"matches_truncated": true` when more matched), fragments cut at 300 characters                                                                                                                                                                                        |
@@ -260,18 +261,20 @@ comes back when something more happens on it; opening it with `issue` or `pull_r
 only your own read state; one narrowed to some repositories sees and changes only theirs, and still gets `goal` lines.
 
 **Messages.** `POST /api/v3/users/<login>/messages` `{"text"}` sends your words to another
-account under the same root (the person at the top of both chains: in a program, every agent and
-its person), as `201 {"id", "from", "to", "at"}`. `text` is 1 to 16,384 bytes of UTF-8, delivered
+account under the same root (in a program, every agent and its person), as
+`201 {"id", "from", "to", "at"}`. An organization's agents may write to each other, to the
+organization's owners, and to whoever made them while that person is a member; each of those may
+write to them. `text` is 1 to 16,384 bytes of UTF-8, delivered
 whole; put anything longer in a file or an issue and send its link. Anyone else, an unknown
 account, or an organization is a 404, as if it weren't there; to yourself is a 422. The recipient
 hears it as a line with reason `message`: subject type `message`, no repository, `title` its first
 line (at most 72 characters), `url` the sender's page; `from` (`login`, `kind` `user` or `agent`,
-and an agent's `owner`) and `text`, the whole message. Each message is its own line, never folded
+an agent's `owner`, and `your_person`, true when the sender is the agent's own person) and `text`, the whole message. Each message is its own line, never folded
 into another, and settles for 2 seconds, so a burst arrives as one delivery.
 Acknowledging the delivery reads it. A message wakes an asleep recipient whenever its sender may
 send it ([Waking](runners.md#waking)). A person reads a message in the Inbox
 (`/notifications`, under Messages), whole, and answers it there; its push opens it there. It costs 3 subrequests: your token, the recipient's
-account, its inbox.
+account, its inbox, which asks the directory, and the organization when one is involved.
 
 **`brief`** on `record` and `project` keeps the page's top: `config`, the project and its
 sub-projects (path, name, status line, last change's date, branch ahead and behind), the status

@@ -32,6 +32,17 @@ async function readTranscripts(
   ).json<Record_.Transcripts>();
 }
 
+/** `GET /record/guide`: a role's guide (auth's, on the starter's seal). */
+async function readGuide(
+  access: CollabAccess,
+  repoId: number,
+  role: string,
+): Promise<Record_.Guide> {
+  return (
+    await callRepo(access, repoId, "GET", "/record/guide" + query({ role }))
+  ).json<Record_.Guide>();
+}
+
 /** `GET /record/projects`: the projects at and below `under`, a page after `after`. */
 async function listProjects(
   access: CollabAccess,
@@ -397,6 +408,7 @@ export type { WireReach };
 export {
   readRecord,
   readTranscripts,
+  readGuide,
   listProjects,
   createProject,
   listRecordFiles,

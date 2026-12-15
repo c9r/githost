@@ -10,6 +10,7 @@ import type * as Repo from "../repo/repo.ts";
 import { matchRoute, requireAccepted } from "../route-guard.ts";
 import * as Record_ from "./record.ts";
 import * as RecordCounts from "./record-counts.ts";
+import * as RecordGuide from "./record-guide.ts";
 import * as RecordOps from "./record-ops.ts";
 import * as RecordViews from "./record-views.ts";
 import * as ViewsFile from "./record-views-file.ts";
@@ -354,6 +355,14 @@ async function routeRecord(
           accountId: reader.subject.accountId,
           login: reader.subject.login,
         }),
+      );
+    case "GET /record/guide":
+      return json(
+        await RecordGuide.guide(
+          access,
+          reader,
+          url.searchParams.get("role") ?? "",
+        ),
       );
     case "GET /record/files":
       return json(RecordOps.files(access, parseFiles(url)));

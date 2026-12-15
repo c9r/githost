@@ -1,0 +1,57 @@
+---
+/**
+ * Run a workflow by hand: a button whose panel asks which branch or tag, and what the workflow's
+ * `workflow_dispatch` inputs ask for, each as the field its type calls for. It posts to the page
+ * it's on (action=run); a refusal shows the panel again, with what was filled in.
+ *
+ * @example <RunWorkflow action={here} branch="main" inputs={inputs} />
+ */
+import type { DispatchInput } from "@githost/repo/ci-triggers";
+import Button from "./Button.astro";
+import Popover from "./Popover.astro";
+interface Props {
+  action: string;
+  /** The ref the field starts at. */
+  branch: string;
+  inputs: readonly DispatchInput[];
+  /** A refused post: why, and what was filled in. */
+  refused?: { error: string; ref: string; values: Readonly<Record<string, string>> } | undefined;
+}
+const { action, branch, inputs, refused } = Astro.props;
+const valueOf = (i: DispatchInput) => refused?.values[i.name] ?? i.default;
+---
+<Popover class="run-wf" buttonClass="btn btn-primary" align="end" open={refused !== undefined} panelClass="run-wf-panel">
+  <Fragment slot="button">Run workflow</Fragment>
+  <form method="post" action={action} class="stack">
+    <input type="hidden" name="action" value="run" />
+    {refused && <p class="run-wf-error" role="alert">{refused.error}</p>}
+    <div class="field">
+      <label for="rw-ref">Branch or tag</label>
+      <input id="rw-ref" name="ref" type="text" class="mono" required autocomplete="off" spellcheck="false" value={refused?.ref ?? branch} {...(refused ? { "data-focus-on-load": "" } : {})} />
+    </div>
+    {inputs.map((i, n) => {
+      const id = `rw-${n}`;
+      const name = `input:${i.name}`;
+      const value = valueOf(i);
+      const about = i.description ?? i.name;
+      return i.kind === "boolean" ? (
+        <label class="run-wf-check"><input type="checkbox" name={name} value="true" checked={value === "true"} /> {about}</label>
+      ) : (
+        <div class="field">
+          <label for={id}>{about}{!i.required && <span class="hint"> (optional)</span>}</label>
+          {i.kind === "choice" ? (
+            <select id={id} name={name} required={i.required}>{i.options.map((o) => <option value={o} selected={o === value}>{o}</option>)}</select>
+          ) : (
+            <input id={id} name={name} type={i.kind === "number" ? "number" : "text"} step={i.kind === "number" ? "any" : undefined} required={i.required} value={value} autocomplete="off" />
+          )}
+        </div>
+      );
+    })}
+    <Button type="submit" variant="primary">Run workflow</Button>
+  </form>
+</Popover>
+<style is:global>
+  .run-wf-panel { width: min(22rem, calc(100vw - 2 * var(--space-4))); max-height: min(36rem, 80vh); overflow-y: auto; padding: var(--space-4); }
+  .run-wf-panel .run-wf-error { margin: 0; color: var(--fg-danger); font-size: var(--text-sm); }
+  .run-wf-panel .run-wf-check { display: flex; align-items: baseline; gap: var(--space-2); font-size: var(--text-sm); }
+</style>

@@ -39,6 +39,7 @@ import type * as Repo from "../repo/repo.ts";
 import * as RecordBoard from "./record-board.ts";
 import {
   configOf,
+  rolesOf,
   settingWarnings,
   transcriptDaysOf,
 } from "./record-config.ts";
@@ -279,6 +280,7 @@ function shape(
     body: {
       config: configOf(parsed),
       transcriptDays: transcriptDaysOf(parsed),
+      roles: rolesOf(parsed),
       ref: raw.ref,
       builtFrom: raw.built_from,
       configError: "error" in parsed ? parsed.error : null,

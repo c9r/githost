@@ -118,7 +118,8 @@ const PULLS_ROUTES: readonly Route[] = [
     path: "/pulls/:number(\\d+)/reviews",
     accepts: read,
     subrequests: 1,
-    summary: "A page of submitted reviews, oldest first. Never a pending one.",
+    summary:
+      "A page of submitted reviews, oldest first, or newest first with ?order=desc. Never a pending one.",
   },
   {
     aspect: "pulls",
@@ -206,7 +207,8 @@ const PULLS_ROUTES: readonly Route[] = [
     path: "/pulls/:number(\\d+)/reviews/:reviewId(\\d+)/comments",
     accepts: read,
     subrequests: 1,
-    summary: "A page of a submitted review's live line comments, oldest first.",
+    summary:
+      "A page of a submitted review's live line comments, oldest first; the caller's own pending review's drafts, all of them.",
   },
   {
     aspect: "pulls",
@@ -214,7 +216,8 @@ const PULLS_ROUTES: readonly Route[] = [
     path: "/pulls/:number(\\d+)/reviews/:reviewId(\\d+)",
     accepts: write,
     subrequests: 1,
-    summary: "Edit a review's body (its author). The prior body is kept.",
+    summary:
+      "Edit a review's body (its author), a pending one's too. A submitted one's prior body is kept.",
   },
   {
     aspect: "pulls",
@@ -249,7 +252,7 @@ const PULLS_ROUTES: readonly Route[] = [
     accepts: read,
     subrequests: 1,
     summary:
-      "A page of the pull's threads, each with its live comments (at most 100), resolution and whether it's outdated.",
+      "A page of the pull's threads, each with its live comments (at most 100), resolution and whether it's outdated; oldest first, or newest first with ?order=desc.",
   },
   {
     aspect: "pulls",
@@ -275,7 +278,7 @@ const PULLS_ROUTES: readonly Route[] = [
     path: "/pulls/comments/:commentId(\\d+)",
     accepts: read,
     subrequests: 1,
-    summary: "One live review comment.",
+    summary: "One live review comment, or the caller's own draft.",
   },
   {
     aspect: "pulls",
@@ -284,7 +287,7 @@ const PULLS_ROUTES: readonly Route[] = [
     accepts: write,
     subrequests: 1,
     summary:
-      "Edit a review comment (its author or triage). The prior body is kept.",
+      "Edit a review comment (its author or triage). The prior body is kept. The caller's own draft too.",
   },
   {
     aspect: "pulls",
@@ -293,7 +296,7 @@ const PULLS_ROUTES: readonly Route[] = [
     accepts: write,
     subrequests: 1,
     summary:
-      "Delete a review comment (its author or triage): hidden at once, restorable for the window. 204.",
+      "Delete a review comment (its author or triage): hidden at once, restorable for the window; the caller's own draft is removed. 204.",
   },
   {
     aspect: "pulls",

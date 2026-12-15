@@ -2,13 +2,16 @@
 // The Actions tab: workflow runs, newest first, filtered by workflow, status, branch and actor.
 // Every filter is a URL. On repo's CI client (lib/ci/read.ts): the repository (2), the workflows
 // and a page of runs (2), and the people they name (1): 5 subrequests, 6 with an actor (its login
-// looked up). It reads as the pull
+// looked up). For someone who can write, one workflow's page has Run workflow: its file on the default
+// branch says whether it runs by hand and what it asks (1 more), and running it is one call. It reads as the pull
 // request and issue lists do (ListSheet, ListRow): the workflows down the left, as on GitHub; each
 // run is its state, its name and number, then what started it, where, on which commit and who;
 // what holds it (a waiting runner, an approval) where a list says whose move it is; how long it took
 // at the side.
 import Blankslate from "../../../../components/Blankslate.astro";
 import Button from "../../../../components/Button.astro";
+import Flash from "../../../../components/Flash.astro";
+import RunWorkflow from "../../../../components/RunWorkflow.astro";
 import Oid from "../../../../components/Oid.astro";
 import PageHeader from "../../../../components/PageHeader.astro";
 import Pagination from "../../../../components/Pagination.astro";
@@ -21,11 +24,12 @@ import ListState from "../../../../components/ListState.astro";
 import Time from "../../../../components/Time.astro";
 import Who from "../../../../components/Who.astro";
 import Layout from "../../../../layouts/Layout.astro";
-import { actionsPath, ciState, ciWord, runTitle, commitPath, ms, runPath, took as tookOf, DIDNT_START, repoParam } from "../../../../lib/format";
-import { load } from "../../../../lib/page";
+import { actionsPath, ciState, ciWord, runTitle, commitPath, ms, runPath, took as tookOf, DIDNT_START, repoParam, repoSettingsPath } from "../../../../lib/format";
+import { flash, load } from "../../../../lib/page";
+import { HttpError } from "@githost/lib/http-error";
 import { viewerCan } from "../../../../lib/can";
 import { withParam } from "../../../../lib/paging";
-import { runsPage, type RunsAsk } from "../../../../lib/ci/read";
+import { manualInputs, runWorkflow, runsPage, type RunsAsk } from "../../../../lib/ci/read";
 import { repoPage } from "../../../../lib/repo/page";
 
 const PER_PAGE = 25;
@@ -56,6 +60,30 @@ const none = workflows.length === 0 && runs.length === 0 && wfCursor === undefin
 const canWrite = viewerCan(repo, "contents:write");
 const at = (over: Partial<typeof filter> & { cursor?: string | undefined }) => actionsPath(name, { ...filter, cursor: undefined, ...over });
 const wf = data.workflow;
+const note = flash(Astro.url);
+const defaultBranch = found.view.empty ? null : found.view.repo.defaultBranch;
+const inputs = wf !== undefined && defaultBranch !== null && viewerCan(repo, "actions:write") ? await load(Astro, () => manualInputs(Astro.locals.services, name, defaultBranch, wf.path)) : null;
+if (inputs instanceof Response) return inputs;
+let refused: { error: string; ref: string; values: Record<string, string> } | undefined;
+if (Astro.request.method === "POST" && wf !== undefined && inputs !== null) {
+  const form = await Astro.request.formData();
+  const ref = String(form.get("ref") ?? "").trim();
+  const values: Record<string, string> = {};
+  for (const i of inputs) {
+    const v = String(form.get(`input:${i.name}`) ?? "");
+    // An unchecked box posts nothing: it's false. An empty number is left to the workflow's default.
+    if (i.kind === "boolean") values[i.name] = v === "true" ? "true" : "false";
+    else if (v !== "" || i.kind !== "number") values[i.name] = v;
+  }
+  try {
+    await runWorkflow(Astro.locals.services, found.repoId, { workflow: String(wf.id), ref, inputs: values });
+    return Astro.redirect(`${at({ workflow: String(wf.id) })}&${new URLSearchParams({ done: `${wf.name} will run on ${ref}. It's listed here once it's queued, in a few seconds.` })}`, 303);
+  } catch (e) {
+    if (!(e instanceof HttpError) || e.status >= 500) throw e;
+    refused = { error: e.message, ref, values };
+    Astro.response.status = e.status;
+  }
+}
 const statuses = [
   { v: "", label: "All" },
   { v: "in_progress", label: "In progress" },
@@ -88,9 +116,12 @@ const counted = data.total === null ? "Runs" : `${data.total.toLocaleString("en-
         ))}
       </ul>
       {(wfCursor !== undefined || data.wfNext !== null) && <Pagination label="Workflow pages" newest={wfCursor !== undefined ? withParam(Astro.url, "wf_cursor", null, "wf-h") : undefined} older={data.wfNext !== null ? withParam(Astro.url, "wf_cursor", data.wfNext, "wf-h") : undefined} />}
+      {viewerCan(repo, "secrets:write") && <p class="wf-more small"><a href={repoSettingsPath(name, "actions")}>Secrets and variables</a></p>}
     </nav>
     <div class="stack-lg">
+      {note && <Flash variant={note.kind === "ok" ? "success" : "danger"} title={note.kind === "ok" ? "Done." : "Not done."} focus>{note.text}</Flash>}
       <PageHeader title={title}>
+        {wf && inputs !== null && defaultBranch !== null && <RunWorkflow slot="actions" action={at({ workflow: String(wf.id) })} branch={defaultBranch} inputs={inputs} refused={refused} />}
         {wf && <Fragment slot="description"><span class="mono">{wf.path}</span></Fragment>}
       </PageHeader>
       <ListSheet caption={`${counted}${wf ? ` of ${wf.name}` : ""}, newest first`} empty={runs.length === 0}>
@@ -102,8 +133,8 @@ const counted = data.total === null ? "Runs" : `${data.total.toLocaleString("en-
           <label for="f-actor" class="sr-only">Actor</label><input id="f-actor" type="text" name="actor" value={filter.actor} class="input" placeholder="Actor" autocomplete="off" spellcheck="false" />
           <Button type="submit" size="sm" icon="filter">Filter</Button>{narrowed && <Button size="sm" variant="invisible" href={at({ branch: "", actor: "" })}>Clear</Button>}
         </form>
-        <Blankslate slot="empty" level={2} icon="play" title={filter.status || narrowed || filter.workflow ? "No runs match" : "No workflow runs yet"}>
-          {filter.status || narrowed || filter.workflow ? "Try another filter, or clear them." : <>Add a workflow under <code>.github/workflows/</code> and push: it runs on the push, and its jobs report here and as check runs on the commit.</>}
+        <Blankslate slot="empty" level={2} icon="play" title={filter.status || narrowed ? "No runs match" : "No workflow runs yet"}>
+          {filter.status || narrowed ? "Try another filter, or clear them." : wf ? (inputs !== null ? "Run it with the button above, or wait for the events in its file." : "It runs on the events in its file.") : <>Add a workflow under <code>.github/workflows/</code> and push: it runs on the push, and its jobs report here and as check runs on the commit.</>}
         </Blankslate>
         {runs.map((r) => {
           const st = ciState(r.status, r.conclusion);
@@ -144,6 +175,8 @@ const counted = data.total === null ? "Runs" : `${data.total.toLocaleString("en-
   .actions { display: grid; grid-template-columns: 15rem minmax(0, 1fr); gap: var(--space-6); align-items: start; }
   @media (max-width: 63.99rem) { .actions { grid-template-columns: minmax(0, 1fr); } }
   .wf-h { margin: 0 0 var(--space-2); padding: 0 var(--space-3); font-size: var(--text-sm); font-weight: var(--fw-medium); color: var(--fg-muted); }
+  .wf-more { margin: var(--space-3) 0 0; padding: 0 var(--space-3); }
+  .wf-more a { color: var(--fg-muted); }
   .wf-nav .nav-list a { min-height: 2.25rem; font-weight: var(--fw-normal); gap: var(--space-2); }
   .wf-nav .nav-list a[aria-current="page"] { font-weight: var(--fw-medium); }
   .wf-name { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
