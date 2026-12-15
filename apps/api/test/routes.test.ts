@@ -1,6 +1,7 @@
 // Each route's subrequest bound (routes.ts): its worst case, driven through the service against the
 // fakes, makes no more calls than the table says (resources.ts declares the table's most).
 import { describe, expect, it } from "vitest";
+import { agentAccount, messageInbox } from "./agent-fakes.ts";
 import * as Orgs from "@githost/rest/orgs";
 import * as Archived from "@githost/rest/archived";
 import * as Actions from "@githost/rest/actions";
@@ -2349,6 +2350,50 @@ const CASES: readonly Case[] = [
       return w;
     },
   },
+  // An agent's budget, its adoption, and a message (sessions-ops.ts, principals-ops.ts, messages-ops.ts).
+  ...(
+    [
+      [
+        "GET",
+        "/api/v3/users/:agent/budget",
+        "/api/v3/users/mona/scout/budget",
+        undefined,
+      ],
+      [
+        "POST",
+        "/api/v3/users/:agent/budget",
+        "/api/v3/users/mona/scout/budget",
+        { amount_usd: 1 },
+      ],
+      [
+        "POST",
+        "/api/v3/users/:agent/adopt",
+        "/api/v3/users/acceptance/w/adopt",
+        undefined,
+      ],
+      [
+        "POST",
+        "/api/v3/users/:login/messages",
+        "/api/v3/users/mona/messages",
+        { text: "hi" },
+      ],
+    ] as const
+  ).map(([method, route, path, body]): Case => ({
+    method,
+    route,
+    name: "a person's call on an agent or an account",
+    // One under: the caller's worst (a cached seal that no longer opens) isn't this cold one.
+    exact: false,
+    async run() {
+      const w = fakeWorld({ account: agentAccount, inbox: messageInbox });
+      const r = await call(w, method, path, {
+        auth: "Bearer " + w.accounts.person.token,
+        ...(body === undefined ? {} : { body }),
+      });
+      expect(r.status, JSON.stringify(r.body)).toBeLessThan(300);
+      return w;
+    },
+  })),
   ...PRINCIPAL_CALLS.map(([route, path, body]): Case => ({
     method: "POST",
     route,
