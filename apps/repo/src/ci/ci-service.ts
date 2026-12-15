@@ -43,11 +43,14 @@ function logPath(path: string): {
     log !== "log"
   )
     return notFound();
-  return {
-    repoId: Number(repo),
-    dispatchId: decodeURIComponent(dispatchId),
-    jobId: Number(job),
-  };
+  let id: string;
+  try {
+    id = decodeURIComponent(dispatchId);
+  } catch {
+    // A malformed escape names no dispatch.
+    return notFound();
+  }
+  return { repoId: Number(repo), dispatchId: id, jobId: Number(job) };
 }
 
 /** The request's bearer token: the dispatch's claims, which the Repo's route checks. */
