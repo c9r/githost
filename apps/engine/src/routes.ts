@@ -84,6 +84,24 @@ const SERVICE_ROUTES: readonly Route[] = [
     subrequests: 1,
     summary: "One R2 put of a framed pack of at most MAX_PUT bytes.",
   },
+  {
+    aspect: "logs",
+    method: "POST",
+    path: "/logs/put",
+    accepts: [packs],
+    subrequests: 1,
+    summary:
+      "One R2 put of a framed CI job log of at most MAX_LOG bytes, at the one key its log grant names.",
+  },
+  {
+    aspect: "logs",
+    method: "POST",
+    path: "/logs/range",
+    accepts: [packs],
+    subrequests: 1,
+    summary:
+      "One ranged R2 get of at most MAX_LOG_RANGE bytes of the log its log grant names.",
+  },
 ];
 
 const DOMAIN_ROUTES: readonly Route[] = [

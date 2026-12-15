@@ -231,17 +231,34 @@ interface Invitation extends InvitationCreate {
   readonly expiresAt: number;
 }
 
-/** How someone reaches a repository, for people pages. */
-type Via = "owner" | "org-owner" | "base" | "team" | "direct" | "agent-owner";
+/**
+ * One way someone holds a role on a repository, as its people page names it (main's, and the
+ * collaborators list's `sources`): `owner` (the repository's owner, or the person of an agent that
+ * owns it), `org` (a member of the owning org: its owners admin, the rest the base role), `team`
+ * (one of the org's teams granted it, by slug), `direct` (a grant to the account).
+ */
+interface Source {
+  readonly kind: "owner" | "org" | "team" | "direct";
+  /** The team's slug, for `team` only. */
+  readonly team?: string;
+  readonly role: Role;
+}
 
+/** Someone holding a role on a repository: the highest its sources give, and each source, highest first. */
 interface Person {
   readonly accountId: number;
   readonly role: Role;
-  readonly via: readonly Via[];
+  readonly sources: readonly Source[];
   /** A direct grant's narrowing, if it has one (null: every ref, every path). */
   readonly refs: readonly string[] | null;
   readonly paths: readonly string[] | null;
 }
+
+/**
+ * Whose roles a people page lists (GitHub's collaborators `affiliation`): `all`, `direct` (direct
+ * grants and the owner), or `outside` (direct grants to people outside the owning org).
+ */
+type Affiliation = "all" | "direct" | "outside";
 
 /** `GET /reach/assignable`: who an issue or pull request may be assigned to, by id. */
 interface AssignableAnswer {
@@ -251,9 +268,16 @@ interface AssignableAnswer {
   readonly more: boolean;
 }
 
+/** `GET /reach/people`: a page by login, case-insensitive. */
 interface PeopleAnswer {
   readonly people: readonly Person[];
-  readonly next: number | null;
+  /** The cursor after this page; null at the end. A page may be short, or empty, with more to come. */
+  readonly next: string | null;
+  /**
+   * The reader is outside the owning org and can't write: roles through the org and its teams
+   * aren't shown (only direct grants and the owner), as main's people page and GitHub's list do.
+   */
+  readonly trimmed: boolean;
 }
 
 /** The refusals reach's writes make, as HttpError `type`s. */
@@ -268,7 +292,7 @@ type Refusal =
   | "too-many-slugs"
   | "too-many-pairs";
 
-/** `GET /reach/members` and `GET /reach/people`: a page after an account id. */
+/** `GET /reach/members`: a page after an account id. */
 interface PageQuery {
   readonly after: number;
   /** 1–100. */
@@ -303,10 +327,22 @@ interface TeamsAnswer {
   readonly total: number;
 }
 
-interface PeopleQuery extends PageQuery {
+interface PeopleQuery {
   readonly repoId: number;
-  /** Only those reaching it this way (`direct`: outside collaborators and direct grants); null: all. */
-  readonly via: Via | null;
+  readonly affiliation: Affiliation;
+  /** The last page's `next`; null from the start. */
+  readonly after: string | null;
+  /** 1–100. */
+  readonly limit: number;
+}
+
+/**
+ * `GET /reach/invitations`'s filters: only an org's (`kind: "org"`) or repositories' (`"repo"`),
+ * and only one repository's; absent, every invitation the viewer may see.
+ */
+interface InvitationsQuery {
+  readonly kind?: "org" | "repo";
+  readonly repoId?: number;
 }
 
 interface InvitationsAnswer {
@@ -342,6 +378,7 @@ export type {
   MembersAnswer,
   TeamsAnswer,
   PeopleQuery,
+  InvitationsQuery,
   InvitationsAnswer,
   Role,
   MemberRole,
@@ -369,7 +406,8 @@ export type {
   InvitationKind,
   InvitationCreate,
   Invitation,
-  Via,
+  Source,
+  Affiliation,
   Person,
   PeopleAnswer,
   AssignableAnswer,

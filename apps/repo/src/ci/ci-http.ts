@@ -6,7 +6,7 @@ import type { Routing } from "@githost/lib/routing";
 import type { Env } from "../cloudflare.ts";
 import { json, openedOf, readBody, writer } from "../issues/issues-http.ts";
 import * as Parse from "../issues/issues-parse.ts";
-import { can } from "../repo/can.ts";
+import { allows, can } from "../repo/can.ts";
 import type * as Repo from "../repo/repo.ts";
 import { MAX_PAGE } from "../repo/repo.ts";
 import { matchRoute, requireAccepted } from "../route-guard.ts";
@@ -14,6 +14,7 @@ import type * as Ci from "./ci.ts";
 import * as CiControlOps from "./ci-control-ops.ts";
 import * as CiDispatchOps from "./ci-dispatch-ops.ts";
 import * as CiJobsOps from "./ci-jobs-ops.ts";
+import * as CiLogsOps from "./ci-logs-ops.ts";
 import * as CiOps from "./ci-ops.ts";
 import { CI_ROUTES } from "./ci-routes.ts";
 import * as CiRunsSql from "./ci-runs-sql.ts";
@@ -206,13 +207,49 @@ async function routeCi(
         ),
       );
     }
+    case "POST /ci/dispatches/:id/jobs/:jobId(\\d+)/log": {
+      const id = Parse.param(params, "id");
+      requireDispatchFor(openedOf(access), repoId, id);
+      return json(
+        await CiLogsOps.logUpload(
+          access,
+          { dispatchId: id },
+          Parse.numberParam(params, "jobId"),
+        ),
+      );
+    }
+    case "POST /ci/dispatches/:id/jobs/:jobId(\\d+)/log/stored": {
+      const id = Parse.param(params, "id");
+      requireDispatchFor(openedOf(access), repoId, id);
+      const stored = CiLogsOps.parseLogStored(await readBody(request));
+      return json(
+        CiLogsOps.logStored(
+          access,
+          { dispatchId: id },
+          Parse.numberParam(params, "jobId"),
+          stored,
+          now,
+        ),
+      );
+    }
+    case "GET /ci/jobs/:id(\\d+)/log": {
+      await allows(access, "actions:read");
+      return json(
+        await CiLogsOps.readLog(
+          access,
+          Parse.numberParam(params, "id"),
+          Parse.queryInt(url, "from") ?? 0,
+          now,
+        ),
+      );
+    }
     case "POST /ci/checks": {
       const write = parseCheckWrite(await readBody(request));
       const acting = await writer(access, "checks:write");
       return json(CiOps.createCheck(access, acting, write, now), 201);
     }
     case "GET /ci/checks/:id(\\d+)": {
-      await can(access, "checks:read");
+      await allows(access, "checks:read");
       const id = Parse.numberParam(params, "id");
       const found = CiSql.selectCheck(sql, repoId, id);
       if (found === undefined)
@@ -230,7 +267,7 @@ async function routeCi(
       return json(CiOps.updateCheck(access, acting, id, write, now));
     }
     case "GET /ci/commits/:oid/checks": {
-      await can(access, "checks:read");
+      await allows(access, "checks:read");
       const oid = CiOps.oidOf(Parse.param(params, "oid"), "sha");
       const limit = Parse.queryLimit(url, MAX_PAGE);
       const cursor = url.searchParams.get("cursor");
@@ -255,7 +292,7 @@ async function routeCi(
       return json(pageOf(items, limit, (c) => c.name));
     }
     case "GET /ci/states": {
-      await can(access, "checks:read");
+      await allows(access, "checks:read");
       return json(CiSql.commitStates(sql, parseOids(url)));
     }
     case "POST /ci/statuses/:oid": {
@@ -273,7 +310,7 @@ async function routeCi(
       );
     }
     case "GET /ci/commits/:oid/statuses": {
-      await can(access, "checks:read");
+      await allows(access, "checks:read");
       const oid = CiOps.oidOf(Parse.param(params, "oid"), "sha");
       const limit = Parse.queryLimit(url, MAX_PAGE);
       const items = CiSql.selectStatusesAt(
@@ -286,12 +323,12 @@ async function routeCi(
       return json(pageOf(items, limit, (s) => s.context));
     }
     case "GET /ci/commits/:oid/status": {
-      await can(access, "checks:read");
+      await allows(access, "checks:read");
       const oid = CiOps.oidOf(Parse.param(params, "oid"), "sha");
       return json(CiSql.combinedStatus(sql, repoId, oid));
     }
     case "GET /ci/workflows": {
-      await can(access, "actions:read");
+      await allows(access, "actions:read");
       const limit = Parse.queryLimit(url, MAX_PAGE);
       const items = CiRunsSql.selectWorkflows(
         sql,
@@ -302,7 +339,7 @@ async function routeCi(
       return json(pageOf(items, limit, (w) => String(w.workflowId)));
     }
     case "GET /ci/workflows/:id(\\d+)": {
-      await can(access, "actions:read");
+      await allows(access, "actions:read");
       const id = Parse.numberParam(params, "id");
       return json(
         CiRunsSql.selectWorkflow(sql, repoId, id) ?? notFoundAs("workflow", id),
@@ -310,7 +347,7 @@ async function routeCi(
     }
     case "GET /ci/workflows/:id(\\d+)/runs":
     case "GET /ci/runs": {
-      await can(access, "actions:read");
+      await allows(access, "actions:read");
       const workflowId =
         route.path === "/ci/runs" ? undefined : Parse.numberParam(params, "id");
       if (
@@ -329,7 +366,7 @@ async function routeCi(
       );
     }
     case "GET /ci/runs/:id(\\d+)": {
-      await can(access, "actions:read");
+      await allows(access, "actions:read");
       const id = Parse.numberParam(params, "id");
       return json(
         CiRunsSql.selectRun(sql, repoId, id) ?? notFoundAs("workflow run", id),
@@ -337,7 +374,7 @@ async function routeCi(
     }
     case "GET /ci/runs/:id(\\d+)/jobs":
     case "GET /ci/runs/:id(\\d+)/attempts/:attempt(\\d+)/jobs": {
-      await can(access, "actions:read");
+      await allows(access, "actions:read");
       const id = Parse.numberParam(params, "id");
       const run =
         CiRunsSql.selectRun(sql, repoId, id) ?? notFoundAs("workflow run", id);
@@ -358,7 +395,7 @@ async function routeCi(
       return json(pageOf(items, limit, (j) => String(j.checkId)));
     }
     case "GET /ci/jobs/:id(\\d+)": {
-      await can(access, "actions:read");
+      await allows(access, "actions:read");
       const id = Parse.numberParam(params, "id");
       return json(
         CiRunsSql.selectJob(sql, repoId, id) ?? notFoundAs("job", id),
@@ -385,13 +422,7 @@ async function routeCi(
         CiRunsSql.selectJob(sql, repoId, jobId)?.runId ??
         notFoundAs("job", jobId);
       return json(
-        CiControlOps.rerun(
-          access,
-          answer,
-          runId,
-          { kind: "job", jobId },
-          now,
-        ),
+        CiControlOps.rerun(access, answer, runId, { kind: "job", jobId }, now),
         201,
       );
     }

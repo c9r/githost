@@ -21,6 +21,7 @@
  * @example <ReviewForm pull={pull} can={can} me={me?.name} decision={held} />
  */
 import type { Abilities, Pull } from "../../lib/collab";
+import { sentenceName } from "../../lib/collab";
 import type { Decision } from "../../lib/api";
 import { short } from "../../lib/format";
 import Time from "../Time.astro";
@@ -99,7 +100,7 @@ const who = v?.delegate.asker?.login ?? [...(v?.delegate.suggested ?? []), ...(p
               <input type="radio" name="event" value="REQUEST_CHANGES" aria-keyshortcuts="R" required />
               <span class="rf-icon" aria-hidden="true"><Icon name="comment" /></span>
               <span class="rf-name">Request changes<kbd class="rf-key" aria-hidden="true">R</kbd></span>
-              <span class="rf-what">Changes for {pull.user.login} to make. Merging waits for the next push.</span>
+              <span class="rf-what">Changes for {sentenceName(pull.user)} to make. Merging waits for the next push.</span>
             </label>
           )}
           {delegate && !finishing && (
@@ -117,7 +118,7 @@ const who = v?.delegate.asker?.login ?? [...(v?.delegate.suggested ?? []), ...(p
           <textarea id={`${id}-body`} name="body" rows="3" placeholder={full ? "Say what to change, or why it's ready" : "What should they look at?"}></textarea>
         </div>
         <div class="rf-actions">
-          <p class="hint rf-after">{full ? `${pull.user.login} is notified in the conversation and its event feed.` : "They're notified."}</p>
+          <p class="hint rf-after">{full ? `${sentenceName(pull.user)} is notified in the conversation and its event feed.` : "They're notified."}</p>
           <button type="submit" class="btn btn-primary rf-send">{(full || finishing) && <span class="rf-l0">Send</span>}{finishing && <span class="rf-l rf-l-COMMENT">Send review</span>}{approve && <span class="rf-l rf-l-APPROVE">Approve</span>}{feedback && <span class="rf-l rf-l-REQUEST_CHANGES">Request changes</span>}<span class="rf-l rf-l-DELEGATE">Ask {who || "them"}</span></button>
         </div>
       </form>

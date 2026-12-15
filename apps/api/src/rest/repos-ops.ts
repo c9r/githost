@@ -94,6 +94,38 @@ async function postOrgRepo(call: RestCall, org: string): Promise<Response> {
   return json(made.repository, 201, { Location: made.repository.url });
 }
 
+/** `?affiliation=` of the collaborators list: all (absent), direct or outside; 422 otherwise. */
+function affiliationOf(url: URL): Collaborators.Affiliation | undefined {
+  const a = url.searchParams.get("affiliation");
+  if (a === null || a === "") return undefined;
+  if (a === "all" || a === "direct" || a === "outside") return a;
+  throw new HttpError({
+    status: 422,
+    type: "validation",
+    message: "affiliation must be outside, direct or all",
+  });
+}
+
+/**
+ * @route GET /api/v3/repos/:owner/:repo/collaborators
+ * Link-paged; `X-GitHub-Members: trimmed` when the reader is outside the owning org and the list
+ * leaves out roles through the org and its teams (`all` otherwise).
+ */
+async function getCollaborators(
+  call: RestCall,
+  owner: string,
+  name: string,
+): Promise<Response> {
+  const deps = await depsOf(call, READ_METER);
+  const page = await Collaborators.listCollaborators(deps, owner, name, {
+    ...pageQueryOf(call.url),
+    affiliation: affiliationOf(call.url),
+  });
+  const res = pageResponse(deps.origin, call.url, page);
+  res.headers.set("X-Githost-Members", page.trimmed ? "trimmed" : "all");
+  return res;
+}
+
 /** @route PUT /api/v3/repos/:owner/:repo/collaborators/:username */
 async function putCollaborator(
   call: RestCall,
@@ -223,6 +255,7 @@ export {
   answerInvitation,
   getActivity,
   getArchivedRefs,
+  getCollaborators,
   getReceivedInvitations,
   patchUser,
   postOrgRepo,

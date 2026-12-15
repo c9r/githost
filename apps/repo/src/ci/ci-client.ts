@@ -309,6 +309,67 @@ async function getJob(
   ).json<Ci.CheckVal>();
 }
 
+/** `POST /ci/dispatches/:id/jobs/:jobId/log`: the grant the runner uploads the job's log under. */
+async function logUpload(
+  access: CollabAccess,
+  repoId: number,
+  dispatchId: string,
+  jobId: number,
+): Promise<Ci.LogUpload> {
+  return (
+    await callRepo(
+      access,
+      repoId,
+      "POST",
+      "/ci/dispatches/" + seg(dispatchId) + "/jobs/" + String(jobId) + "/log",
+      {},
+    )
+  ).json<Ci.LogUpload>();
+}
+
+/** `POST /ci/dispatches/:id/jobs/:jobId/log/stored`: the job's log recorded as stored. */
+async function logStored(
+  access: CollabAccess,
+  repoId: number,
+  dispatchId: string,
+  jobId: number,
+  body: Ci.LogStored,
+): Promise<Ci.CheckVal> {
+  return (
+    await callRepo(
+      access,
+      repoId,
+      "POST",
+      "/ci/dispatches/" +
+        seg(dispatchId) +
+        "/jobs/" +
+        String(jobId) +
+        "/log/stored",
+      body,
+    )
+  ).json<Ci.CheckVal>();
+}
+
+/** `GET /ci/jobs/:id/log`: one range of a job's log, from byte `from`; follow `next` for the rest. */
+async function jobLog(
+  access: CollabAccess,
+  repoId: number,
+  jobId: number,
+  from = 0,
+): Promise<Ci.LogPage> {
+  return (
+    await callRepo(
+      access,
+      repoId,
+      "GET",
+      "/ci/jobs/" +
+        seg(jobId) +
+        "/log" +
+        query({ from: from === 0 ? null : from }),
+    )
+  ).json<Ci.LogPage>();
+}
+
 /** A run's jobs: one attempt's, or the latest's when `attempt` is absent. */
 interface JobListParams extends Repo.PageParams {
   readonly attempt?: number | undefined;
@@ -316,6 +377,9 @@ interface JobListParams extends Repo.PageParams {
 
 export type { CheckListParams, JobListParams, RerunWhich };
 export {
+  jobLog,
+  logStored,
+  logUpload,
   cancelRun,
   rerun,
   combinedStatus,

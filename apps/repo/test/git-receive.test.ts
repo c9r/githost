@@ -111,6 +111,7 @@ async function repository(
           grant: null,
           teams: [],
         }),
+        grant: () => Promise.reject(new Error("no grant reads here")),
         reserve: async () =>
           tenant.overLimit
             ? {

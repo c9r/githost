@@ -41,8 +41,10 @@ import { decisionPath } from "../record";
 import { onRepo, people, type People } from "../repo/collab";
 import {
   readReviews,
+  namedOf,
   repoNames,
   reviewIds,
+  type Named,
   type RepoNames,
   reviewRows,
   type ReviewRow,
@@ -319,7 +321,7 @@ function askedOf(
         : by.login !== null
           ? { login: by.login, name: by.login }
           : by.accountId !== null
-            ? { login: who(by.accountId).login, name: who(by.accountId).login }
+            ? askerOf(namedOf(who(by.accountId)))
             : { login: null, name: by.name ?? "" };
     const asked = new Date(entry.askedAt).toISOString();
     return [
@@ -341,4 +343,14 @@ function askedOf(
     ];
   });
   return { items, total: total - (held.length - items.length) };
+}
+
+/** An asker named by id: an agent with whom it acts for, so Who reads "builder-1 for ada". */
+function askerOf(n: Named): {
+  login: string;
+  name: string;
+  kind: Kind;
+  owner: string | undefined;
+} {
+  return { login: n.name, name: n.name, kind: n.kind, owner: n.forWhom };
 }
