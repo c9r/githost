@@ -1515,7 +1515,7 @@ const FORKS: readonly Row[] = [
     kind: "authorization",
     main: "apps/gateway/src/pulls/routes.ts:1161",
     check: "Opening a pull from a fork needs `pulls:write` on the base.",
-    system: "apps/repo/src/pulls/pulls-http.ts:217",
+    system: "apps/repo/src/pulls/pulls-http.ts:227",
     anchor: "const parsed = PullsParse.parsePullOpen(await readBody(request));",
     status: "same",
     how: "[G-fork-27] ",
@@ -2356,7 +2356,7 @@ const CI: readonly Row[] = [
     system: "crates/engine/src/logzip.rs:102",
     anchor: "pub(crate) fn entry_name(n: usize, name: &str) -> String {",
     status: "different",
-    how: "[G-ci-28] Served (ci-log-download). Entry names are numbered and stripped of / \ : * ? \" < > | as main's, so a job named ../../x can't escape. Main's 8-job cap is not kept: main built the ZIP in a Worker, where each job's log was a read held in memory; ours is built once per attempt in the engine Container, streamed, up to a run's own cap of 256 jobs (logs.ts MAX_ZIP_JOBS), so a run's ZIP holds all its jobs, as GitHub's does.",
+    how: "[G-ci-28] Served (ci-log-download). Entry names are numbered and stripped of slashes, backslashes, colons and * ? \" < > | as main's, so a job named ../../x can't escape. Main's 8-job cap is not kept: main built the ZIP in a Worker, where each job's log was a read held in memory; ours is built once per attempt in the engine Container, streamed, up to a run's own cap of 256 jobs (logs.ts MAX_ZIP_JOBS), so a run's ZIP holds all its jobs, as GitHub's does.",
     owner: "plat-md",
   },
   {

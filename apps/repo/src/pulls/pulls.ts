@@ -131,6 +131,24 @@ interface PullStored extends PullDef, Repo.Versioned {
 interface PullListed extends PullStored {
   /** Null when it isn't queued. */
   readonly queue: PullQueueEntry | null;
+  /** Its head's checks, as its row marks them; null to a caller without checks:read. */
+  readonly checks: PullListedChecks | null;
+}
+
+/**
+ * A listed pull's checks at its head: every check run and status rolled up (null when none
+ * reported; an error counts as failing), and the failing ones, required first, at most
+ * PullsChecks.MAX_ROW_FAILING.
+ */
+interface PullListedChecks {
+  readonly state: "success" | "failure" | "pending" | null;
+  readonly failing: readonly PullFailingCheck[];
+}
+
+/** A failing check a list row names: its context, and whether the base's rule requires it. */
+interface PullFailingCheck {
+  readonly context: string;
+  readonly required: boolean;
 }
 
 /** The whole pull: its stored part, and its auto-merge and queue entry (the merge aspect's). */
@@ -406,6 +424,8 @@ export type {
   PullDef as Def,
   PullStored as Stored,
   PullListed as Listed,
+  PullListedChecks as ListedChecks,
+  PullFailingCheck as FailingCheck,
   PullVal as Val,
   PullCreate as Create,
   PullPatch as Patch,

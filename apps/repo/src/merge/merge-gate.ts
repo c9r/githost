@@ -338,6 +338,16 @@ function evaluate(input: GateInput): Merge.Gate {
   const failing = input.checks
     .filter((c) => c.state === "failure" && !requiredSet.has(c.context))
     .map((c) => c.context);
+  // Each required context as the gate read it, in the rule's order: the merge box lists them.
+  const runnerSet = new Set(checks?.runner ?? []);
+  const requiredStates: Merge.RequiredCheck[] = [...requiredSet].map(
+    (context) => ({
+      context,
+      runner: runnerSet.has(context),
+      state:
+        input.checks.find((c) => c.context === context)?.state ?? "pending",
+    }),
+  );
 
   const onPull = blockers.filter((b) => b.scope === "pull");
   const mergeableState: Merge.MergeableState = pull.draft
@@ -366,6 +376,7 @@ function evaluate(input: GateInput): Merge.Gate {
     bypassed,
     blockers: remaining,
     failing,
+    requiredChecks: requiredStates,
     mergeableState,
     methods,
   };
