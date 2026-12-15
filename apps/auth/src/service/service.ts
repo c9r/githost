@@ -214,6 +214,27 @@ interface ServiceIdentity {
   readonly lastUsedAt: number | null;
 }
 
+/**
+ * POST /signin/accounts/:login/identities: a person's identity restored from a backup by a site
+ * administrator, as it was linked (scripts/backup.ts). Its times are milliseconds since 1970;
+ * absent, it's linked now and never used.
+ */
+interface ServiceIdentityRestoreBody {
+  readonly provider: ServiceProvider;
+  readonly issuer: string;
+  readonly subject: string;
+  readonly email: string | null;
+  readonly createdAt?: number | undefined;
+  readonly lastUsedAt?: number | undefined;
+}
+
+/** The identity restored: `linked` (201), or `already` the person's (200). */
+interface ServiceIdentityRestored {
+  readonly provider: ServiceProvider;
+  readonly subject: string;
+  readonly status: "linked" | "already";
+}
+
 /** GET /signin/identities: the signed-in person's linked identities. */
 interface ServiceIdentityList {
   readonly identities: readonly ServiceIdentity[];
@@ -294,6 +315,8 @@ export type {
   ServiceInvite as Invite,
   ServiceInviteBody as InviteBody,
   ServiceSignInLinkBody as SignInLinkBody,
+  ServiceIdentityRestoreBody as IdentityRestoreBody,
+  ServiceIdentityRestored as IdentityRestored,
   ServiceSignInLink as SignInLink,
   ServiceInstanceName as InstanceName,
   ServiceIdentity as Identity,

@@ -816,3 +816,119 @@ describe("the sign-in settings (B-14..B-16)", () => {
     expect(w.sent.at(-1)?.body).toEqual({ email: "new@example.com" });
   });
 });
+
+describe("an administrator's restored sign-in identity (POST /api/admin/accounts/:login/identities)", () => {
+  const PATH = "/api/admin/accounts/mona/identities";
+  const IDENTITY = {
+    provider: "github",
+    issuer: "https://github.com",
+    subject: "583231",
+    email: " Mona@Example.com ",
+    createdAt: 1_700_000_000_000,
+    lastUsedAt: 1_700_000_100_000,
+  };
+
+  it("checks the body, then asks auth to link it acting for the caller: 201 linked", async () => {
+    const w = fakeWorld();
+    const r = await call(w, "POST", PATH, {
+      auth: "Bearer " + w.accounts.admin.token,
+      body: IDENTITY,
+    });
+    expect([r.status, r.body]).toEqual([
+      201,
+      { provider: "github", subject: "583231", status: "linked" },
+    ]);
+    expect(w.sent.map((s) => [s.method, s.path])).toEqual([
+      ["POST", "/service/credentials/verify"],
+      ["POST", "/service/signin/accounts/mona/identities"],
+    ]);
+    const sent = w.sent[1];
+    if (sent === undefined) throw new Error("no call");
+    expect(sent.body).toEqual({ ...IDENTITY, email: "mona@example.com" });
+    expect(await claimAt(sent, "auth")).toEqual({
+      iss: "api",
+      purpose: "admin",
+      acting: "for",
+    });
+  });
+
+  it("answers 200 already for an identity that's theirs, 404 for no person, 409 for another's", async () => {
+    const w = fakeWorld();
+    const auth = "Bearer " + w.accounts.admin.token;
+    const again = await call(w, "POST", PATH, {
+      auth,
+      body: { ...IDENTITY, subject: "again" },
+    });
+    expect([again.status, field(again.body, "status")]).toEqual([
+      200,
+      "already",
+    ]);
+    const nobody = await call(
+      w,
+      "POST",
+      "/api/admin/accounts/nobody/identities",
+      { auth, body: IDENTITY },
+    );
+    expect(nobody.status).toBe(404);
+    const taken = await call(w, "POST", PATH, {
+      auth,
+      body: { ...IDENTITY, subject: "taken" },
+    });
+    expect(taken.status).toBe(409);
+  });
+
+  it("is for site administrators only: auth's 403 for a person, 403 on sight for an agent or a connector, 401 for none", async () => {
+    const w = fakeWorld();
+    const person = await call(w, "POST", PATH, {
+      auth: "Bearer " + w.accounts.person.token,
+      body: IDENTITY,
+    });
+    expect([person.status, person.body]).toEqual([
+      403,
+      { message: "Must be a site administrator" },
+    ]);
+    const before = w.sent.length;
+    for (const who of ["agent", "connector"] as const) {
+      const r = await call(w, "POST", PATH, {
+        auth: "Bearer " + w.accounts[who].token,
+        body: IDENTITY,
+      });
+      expect(r.status, who).toBe(403);
+    }
+    expect(
+      w.sent
+        .slice(before)
+        .every((s) => s.path === "/service/credentials/verify"),
+    ).toBe(true);
+    const none = await call(w, "POST", PATH, { body: IDENTITY });
+    expect(none.status).toBe(401);
+  });
+
+  it("answers 400 for a malformed identity without asking auth", async () => {
+    const w = fakeWorld();
+    const auth = "Bearer " + w.accounts.admin.token;
+    for (const body of [
+      [],
+      { ...IDENTITY, provider: "myspace" },
+      { ...IDENTITY, issuer: "" },
+      { ...IDENTITY, subject: "x".repeat(256) },
+      { ...IDENTITY, email: "nobody" },
+      { ...IDENTITY, createdAt: -1 },
+      { ...IDENTITY, lastUsedAt: 1.5 },
+    ]) {
+      const r = await call(w, "POST", PATH, { auth, body });
+      expect(r.status, JSON.stringify(body)).toBe(400);
+    }
+    expect(
+      w.sent.some((s) => s.path.startsWith("/service/signin/accounts")),
+    ).toBe(false);
+  });
+
+  it("answers 405 for another method", async () => {
+    const w = fakeWorld();
+    const r = await call(w, "GET", PATH, {
+      auth: "Bearer " + w.accounts.admin.token,
+    });
+    expect(r.status).toBe(405);
+  });
+});
