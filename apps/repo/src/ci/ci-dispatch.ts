@@ -17,6 +17,12 @@ interface DispatchPull {
   readonly title?: string | undefined;
 }
 
+/** A re-run: run `runId` again, all of its jobs, or `jobs` (their keys) and the jobs that need them. */
+interface DispatchRerun {
+  readonly runId: number;
+  readonly jobs?: readonly string[] | undefined;
+}
+
 /** A dispatch as the runner reads it: the gateway's wire `Dispatch`, field for field. */
 interface DispatchWire {
   readonly dispatchId: string;
@@ -33,9 +39,7 @@ interface DispatchWire {
     | { readonly [key: string]: string | number | boolean }
     | undefined;
   readonly workflow?: string | undefined;
-  readonly rerun?:
-    | { readonly runId: number; readonly jobs?: readonly string[] | undefined }
-    | undefined;
+  readonly rerun?: DispatchRerun | undefined;
   readonly vars?: { readonly [name: string]: string } | undefined;
   readonly headTitle?: string | undefined;
   readonly mergeGroup?:
@@ -124,6 +128,8 @@ interface RegisterBody {
 interface Registered {
   readonly runId: number;
   readonly runNumber: number;
+  /** The run's attempt these jobs are: 1, or a re-run's next (GITHUB_RUN_ATTEMPT). */
+  readonly attempt: number;
   readonly jobs: readonly { readonly key: string; readonly jobId: number }[];
 }
 
@@ -133,6 +139,7 @@ export type {
   Registered,
   DispatchWorkflows as Workflows,
   DispatchPull as Pull,
+  DispatchRerun as Rerun,
   DispatchWire as Wire,
   DispatchBody as Body,
   DispatchRef as Ref,

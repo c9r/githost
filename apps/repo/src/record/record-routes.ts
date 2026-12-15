@@ -67,9 +67,9 @@ const RECORD_ROUTES: readonly Route[] = [
     method: "GET",
     path: "/record/board",
     accepts: read,
-    subrequests: 1,
+    subrequests: 3,
     summary:
-      "A project's board (contents:read), ?project=<path> (the root: all), ?due=YYYY-MM-DD (only cards due by then): its schema's state values as columns, each with its count and first 50 cards by rank. 404 for no such project. Record.Board.",
+      "A project's board (contents:read), ?project=<path> (the root: all), ?due=YYYY-MM-DD (only cards due by then), ?q=<a view's query> (@githost/lib/view-query; `@me` the viewer's login, one directory read when the credential doesn't carry it): its schema's state values as columns, each with its count, sums and first 50 cards by rank, among the first 2,000 issue files. 404 for no such project. Record.Board. With ?layout=list, a roadmap's list instead: the dated cards by start, then due, then path, 200 a page (?after=<next>), and with ?include=undated the open cards with neither date after them; each card's parent, children and whether the viewer can move it (contents:write, one more permission check). Record.BoardList.",
   },
   {
     aspect: "record",
@@ -97,6 +97,24 @@ const RECORD_ROUTES: readonly Route[] = [
     subrequests: WRITE_SUBREQUESTS,
     summary:
       "Comment on an issue file (contents:write), {issue: <path>, body}: one commit writing <issue dir>/<slug>/<date>-<login>.md. 201 with Record.Written.",
+  },
+  {
+    aspect: "record",
+    method: "GET",
+    path: "/record/views",
+    accepts: read,
+    subrequests: 2,
+    summary:
+      "A project's saved views (contents:read), ?project=<path>: the nearest <issues>/views.yaml up the project tree, read whole (one engine read). {project, source, own, views, warnings}.",
+  },
+  {
+    aspect: "record",
+    method: "POST",
+    path: "/record/views",
+    accepts: write,
+    subrequests: WRITE_SUBREQUESTS,
+    summary:
+      "Change a project's saved views (contents:write), ?project=<path>, {op: save|add|rename|move|delete, …}: one commit to the project's own views.yaml (started from the views it inherits), against the blob read. A save whose view changed since `was` is a 409; others' changes to other views merge. 201 with {path, commit, slug}.",
   },
   {
     aspect: "record",
@@ -132,7 +150,7 @@ const RECORD_ROUTES: readonly Route[] = [
     accepts: write,
     subrequests: WRITE_SUBREQUESTS,
     summary:
-      "Edit an issue file (contents:write), {path, base: <blob read>, state?, assignees?, labels? (null removes), body?}: its front matter in place, every other line as it was. 409 when it changed since `base`. Record.Written.",
+      "Edit an issue or comment file (contents:write), {path, base: <blob read>, state?, assignees?, labels? (null removes), body?}: an issue's front matter in place (state under its schema's key), every other line as it was; a comment's body only (422 for anything else, or an empty body). 409 when it changed since `base`. Record.Written.",
   },
   {
     aspect: "record",

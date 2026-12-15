@@ -28,6 +28,15 @@ const A = "a".repeat(40);
 const B = "b".repeat(40);
 const C = "c".repeat(40);
 
+/** A pending comment's new text, naming no one. */
+function drafted(body: string): {
+  readonly body: string;
+  readonly mentions: readonly Repo.AccountId[];
+  readonly reach: ReadonlyMap<Repo.AccountId, "now" | "send">;
+} {
+  return { body, mentions: [], reach: new Map() };
+}
+
 function open(
   access: Repo.ContextAccess,
   head = "feature",
@@ -90,6 +99,46 @@ describe("pulls: opening", () => {
     expect(out.again).toBe(422);
     expect(out.same).toBe(422);
     expect(out.types).toEqual(["issues.opened", "pulls.opened"]);
+  });
+
+  it("counts open pulls as they open, close, reopen and merge, and never an issue", async () => {
+    const counts = await withCollab((access) => {
+      const { sql } = access.context;
+      const seen: number[] = [IssuesSql.countOpenPulls(sql)];
+      IssuesOps.openIssue(
+        access,
+        owner,
+        { create: { title: "An issue" }, mentions: [] },
+        T0,
+      );
+      const a = open(access, "one").number;
+      const b = open(access, "two").number;
+      seen.push(IssuesSql.countOpenPulls(sql));
+      const state = (number: number, to: "open" | "closed"): void => {
+        IssuesOps.editIssue(
+          access,
+          owner,
+          { number, patch: { state: to }, mentions: [] },
+          T0 + 1,
+        );
+        seen.push(IssuesSql.countOpenPulls(sql));
+      };
+      state(a, "closed");
+      state(a, "closed");
+      state(1, "closed");
+      state(a, "open");
+      PullsOps.recordMerged(access, owner, b, {
+        at: T0 + 2,
+        by: owner.actor,
+        oid: B,
+        method: "merge",
+      });
+      seen.push(IssuesSql.countOpenPulls(sql));
+      return seen;
+    });
+    // None; two pulls (the issue isn't one); a closes; closing it again moves nothing; the issue
+    // closing moves nothing; a reopens; b merges.
+    expect(counts).toEqual([0, 2, 1, 1, 1, 2, 1]);
   });
 
   it("makes a draft wait on its author, and ready for review hands it to reviewers", async () => {
@@ -368,6 +417,88 @@ describe("pulls: reviews", () => {
     expect(out.lines.map((c) => [c.path, c.line, c.reviewId])).toEqual([
       ["a.ts", 3, out.pending.reviewId],
     ]);
+  });
+});
+
+describe("pulls: a pending review's draft comments", () => {
+  it("edits and removes a draft by its id, the author's alone, and submits what's left", async () => {
+    const out = await withCollab((access) => {
+      const n = open(access).number;
+      PullsOps.submitReview(
+        access,
+        owner,
+        n,
+        {
+          comments: [
+            { path: "a.ts", line: 3, body: "Hmm." },
+            { path: "b.ts", line: 7, body: "Typo." },
+          ],
+        },
+        T0 + 1,
+      );
+      const ids = (
+        PullsOps.pendingReview(access, owner, n)?.comments ?? []
+      ).map((c) => c.commentId);
+      const [first = 0, second = 0] = ids;
+      const stranger = thrown(() =>
+        PullsOps.changePendingComment(
+          access,
+          reader,
+          n,
+          first,
+          drafted("Mine?"),
+          T0 + 2,
+        ),
+      ).status;
+      const missing = thrown(() =>
+        PullsOps.changePendingComment(
+          access,
+          owner,
+          n,
+          999_999,
+          drafted("x"),
+          T0 + 2,
+        ),
+      ).status;
+      PullsOps.changePendingComment(
+        access,
+        owner,
+        n,
+        first,
+        drafted("Hmm, why?"),
+        T0 + 2,
+      );
+      const mentioning = thrown(() =>
+        PullsOps.changePendingComment(
+          access,
+          owner,
+          n,
+          first,
+          { body: "@x look", mentions: [AGENT], reach: new Map() },
+          T0 + 2,
+        ),
+      ).status;
+      PullsOps.changePendingComment(access, owner, n, second, null, T0 + 3);
+      const left = PullsOps.pendingReview(access, owner, n)?.comments;
+      PullsOps.submitPending(access, owner, n, "COMMENT", "", T0 + 4);
+      const lines = PullsSql.selectReviewComments(
+        access.context.sql,
+        1001,
+        n,
+        0,
+        10,
+      ).items.map((c) => [c.commentId, c.path, c.body]);
+      return { ids, stranger, missing, mentioning, left, lines };
+    });
+    expect(out.ids).toHaveLength(2);
+    expect(out.stranger).toBe(404);
+    expect(out.missing).toBe(404);
+    // A draft's edit names no one, as adding a draft doesn't: mentions come at submit.
+    expect(out.mentioning).toBe(422);
+    expect(out.left?.map((c) => [c.commentId, c.path, c.body])).toEqual([
+      [out.ids[0], "a.ts", "Hmm, why?"],
+    ]);
+    expect(out.lines).toEqual([[out.ids[0], "a.ts", "Hmm, why?"]]);
   });
 });
 
