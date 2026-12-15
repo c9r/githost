@@ -142,7 +142,9 @@ type CollabEventType =
   | "merge.auto_merge_disabled"
   | "merge.auto_merge_refused"
   | "merge.auto_merge_restored"
-  | "merge.checked";
+  | "merge.checked"
+  | "merge_queue.added"
+  | "merge_queue.removed";
 
 type EventType = ShellEventType | CollabEventType;
 

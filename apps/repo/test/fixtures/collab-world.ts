@@ -17,6 +17,7 @@ import { HttpError } from "@githost/lib/http-error";
 import * as StoredSql from "../../src/stored/stored-sql.ts";
 import * as PullsSql from "../../src/pulls/pulls-sql.ts";
 import * as MergeSql from "../../src/merge/merge-sql.ts";
+import * as MergeQueueSql from "../../src/merge-queue/merge-queue-sql.ts";
 import * as ProtectionSql from "../../src/protection/protection-sql.ts";
 import * as RefsSql from "../../src/refs/refs-sql.ts";
 import * as ReplicationSql from "../../src/replication/replication-sql.ts";
@@ -104,6 +105,7 @@ async function withCollab<T>(
         ...RepoSql.migrations,
         ...ReplicationSql.migrations,
         ...MergeSql.migrations,
+        ...MergeQueueSql.migrations,
         ...ProtectionSql.migrations,
       ]);
       // The repository's row, as construction leaves it: replication reads it when collab records.
