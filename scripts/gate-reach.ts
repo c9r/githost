@@ -155,6 +155,8 @@ const RULES: readonly Rule[] = [
   { paths: ["tests/markdown/"], suites: ["web", "ui"] },
   { paths: ["tests/push/", "tests/images/"], suites: ["unit", "web"] },
   { paths: ["tests/vectors/"], suites: ["unit"] },
+  // The parity record: apps/web/test/gaps.test.ts holds it to GAPS.
+  { paths: ["tests/parity/"], suites: ["unit"] },
   {
     paths: [
       "tests/ui/",
