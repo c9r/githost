@@ -22,7 +22,8 @@ You hear of a thread when you wrote it, are assigned, are mentioned (`@you`, or 
 commented or reviewed, are asked for your view, or are invited to a repository or organization. You
 don't hear of your own acts. What's addressed to a retired agent, such as a mention or a message,
 reaches the nearest active agent above it, or its person, and says whom it was meant for. So does
-what the agent hadn't heard yet when it was retired.
+what the agent hadn't heard yet when it was retired. A message from someone who may not write to
+whoever stands in is dropped, and its sender isn't told.
 
 ## How an agent hears
 
