@@ -26,17 +26,21 @@ import type {
  *   object's own rows. Anything reaching other objects, D1 or R2 goes through the alarm or a
  *   queue, in pages.
  *
- * Version 1 of every aspect that existed before versions began (githost 50c603ee) is the code
- * that made its tables then (`CREATE TABLE IF NOT EXISTS` and try/catch ALTERs): idempotent, so
- * state written by any earlier githost upgrades through it. It is frozen like any other entry.
+ * Where an entry lives (apps/repo's practice, which platform-lead approved): each aspect keeps its
+ * SQL in `migrations/<aspect>/NNNN-<name>.sql`, one file per entry and numbered as its version,
+ * imported as text (the Workers' Text rule for .sql files, config/wrangler-config.ts) and listed in
+ * its `<aspect>-sql.ts` as `{ aspect, version, name, sql }`. A file is an entry, so it is never
+ * edited once shipped either. A `run` entry is for what SQL can't say (a backfill that computes).
+ *
+ * The gateway's aspects that existed before versions began (githost 50c603ee) have a version 1
+ * that is the code that made their tables then (`baseline`: `CREATE TABLE IF NOT EXISTS` and
+ * try/catch ALTERs), idempotent, so state written by any earlier githost upgrades through it. A
+ * new Worker's aspects have no such state and start with a .sql file.
  */
 
 /** One migration of one aspect: SQL (one or more statements), or a function for a backfill. */
-export type Migration = {
-  aspect: string;
-  version: number;
-  name: string;
-} & ({ sql: string } | { run: (storage: DurableObjectStorage) => void });
+export type Migration = MigrationRef &
+  ({ sql: string } | { run: (storage: DurableObjectStorage) => void });
 
 const TABLE =
   "CREATE TABLE IF NOT EXISTS _migrations (aspect TEXT NOT NULL, version INTEGER NOT NULL, name TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (aspect, version))";
@@ -54,11 +58,15 @@ export function appliedMigrations(sql: SqlStorage): Set<string> {
   );
 }
 
+/** A migration's identity: what `_migrations` records of it. */
+export interface MigrationRef {
+  readonly aspect: string;
+  readonly version: number;
+  readonly name: string;
+}
+
 /** Record an applied migration (for runners of their own, such as a DO's D1 migrations). */
-export function recordMigration(
-  sql: SqlStorage,
-  m: Pick<Migration, "aspect" | "version" | "name">,
-): void {
+export function recordMigration(sql: SqlStorage, m: MigrationRef): void {
   sql.exec(TABLE);
   sql.exec(
     "INSERT OR IGNORE INTO _migrations (aspect, version, name, at) VALUES (?, ?, ?, ?)",
