@@ -47,6 +47,42 @@ function recordCommits(
     );
 }
 
+/**
+ * A server rewrite (a rebase merge): each new commit is the merger's, carries its original's stored
+ * session (via "rebase") and names the original as `origin`. First record kept, as a push's. Bounded
+ * by the engine's rebase limit: the pairs are the commits one merge wrote.
+ */
+function recordRewrites(
+  sql: SqlStorage,
+  pairs: readonly (readonly [string, string])[],
+  write: Refs.Write,
+  seq: number,
+  at: number,
+): void {
+  const act = ActsSql.put(sql, write.act);
+  const by = Acts.actorOf(write.act);
+  const sessions = selectCommitPushes(
+    sql,
+    pairs.map(([old]) => old),
+  );
+  for (const [old, neu] of pairs) {
+    const session = sessions.get(old)?.session ?? null;
+    sql.exec(
+      "INSERT OR IGNORE INTO commit_pushes (oid, agent_id, login, seq, at, kind, owner_id, chain, session, session_via, origin) " +
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+      neu,
+      by?.accountId ?? null,
+      by?.ownerId ?? null,
+      act,
+      seq,
+      at,
+      session,
+      session === null ? null : "rebase",
+      old,
+    );
+  }
+}
+
 /** A commit's provenance row, as stored. */
 interface CommitPush {
   readonly oid: string;
@@ -158,4 +194,4 @@ function attachSessions(
 }
 
 export type { CommitPush, Via };
-export { attachSessions, recordCommits, selectCommitPushes };
+export { attachSessions, recordCommits, recordRewrites, selectCommitPushes };

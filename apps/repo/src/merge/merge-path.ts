@@ -14,8 +14,8 @@
 // Subrequests, a fixed bound: can() 1, compute ≤3, the paths' dry run ≤1, the Tenant's reserve 1, the
 // directory's logins 1, the engine's merge 1. ≤8.
 //
-// Not here yet, each plainly: push hooks (Repo has no hook registration yet; git-receive.ts skips them
-// the same way), and a rebase's rewritten commits for provenance.
+// Not here yet, plainly: push hooks (Repo has no hook registration yet; git-receive.ts skips them the
+// same way).
 import type { CodeActions } from "@githost/engine/contract";
 import { HttpError } from "@githost/lib/http-error";
 import * as Queue from "@githost/lib/queue";
@@ -71,6 +71,8 @@ interface Made {
   readonly pack: { readonly objects: number; readonly bytes: number } | null;
   /** The merger's login, as the directory named it (provenance's pushed_by); null when unknown. */
   readonly login: string | null;
+  /** A rebase's commits as [original, new], in order; empty for any other method. */
+  readonly rewritten: readonly (readonly [Repo.Oid, Repo.Oid])[];
 }
 
 function refused(
@@ -338,6 +340,7 @@ async function engineMerge(
       method: "fast-forward",
       pack: null,
       login: logins.get(merger) ?? null,
+      rewritten: [],
     };
   if (out.conflicts.length > 0 && out.pack === undefined)
     return refused(405, "not-mergeable", "Pull Request is not mergeable", {
@@ -353,6 +356,7 @@ async function engineMerge(
     oid: out.oid,
     method: out.method,
     login: logins.get(merger) ?? null,
+    rewritten: out.method === "rebase" ? out.rewritten : [],
     pack:
       out.pack === undefined || out.pack.objects === 0
         ? null
@@ -426,9 +430,17 @@ function apply(
           refused(409, "conflict", result?.reason ?? BASE_MOVED),
           "ref refused",
         );
-      // Provenance: the commit this merge made is the merger's (pushed_by). The engine names only
-      // the new tip, so a rebase's earlier rewritten commits go unrecorded until it lists them.
-      if (made.method !== "fast-forward")
+      // Provenance: the commits this merge made are the merger's (pushed_by). A rebase's each carry
+      // their original's session and name it as origin; a merge or squash makes the one, the tip.
+      if (made.method === "rebase")
+        ProvenanceSql.recordRewrites(
+          sql,
+          made.rewritten,
+          { ...write, login: made.login },
+          RefsSql.lastLogSeq(sql),
+          now,
+        );
+      else if (made.method !== "fast-forward")
         ProvenanceSql.recordCommits(
           sql,
           [made.oid],
