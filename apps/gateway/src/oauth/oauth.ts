@@ -23,6 +23,7 @@ import {
   accountStubByLogin,
 } from "../env";
 import { authenticate } from "../auth/authorize";
+import { withinAnonLimit } from "../auth/client";
 import { targetRefusal } from "../hooks/target";
 import { seal, unseal } from "../signin/seal";
 import { parseToken } from "../accounts/tokens";
@@ -84,11 +85,8 @@ async function withinLimit(
   what: string,
 ): Promise<boolean> {
   const ip = clientIp(req);
-  if (ip === null || env.AnonLimiter === undefined) return true;
-  return env.AnonLimiter.limit({ key: `oauth-${what}:${ip}` }).then(
-    (r) => r.success,
-    () => true,
-  );
+  if (ip === null) return true;
+  return withinAnonLimit(env, `oauth-${what}:${ip}`);
 }
 
 /** The client a metadata document describes, as githost uses it. */

@@ -101,8 +101,8 @@ export interface Env {
   JOB_TOKEN_KEYS?: string;
   /** The web UI Worker (apps/web). Optional so the gateway runs without it. */
   WebService?: Fetcher;
-  /** Rate limits: anonymous callers per IP (the Workers rate-limiting binding; accounts/ratelimit.ts). */
-  AnonLimiter?: RateLimit;
+  /** Rate limits: anonymous callers per IP (the Workers rate-limiting binding; accounts/ratelimit.ts). Required: without it, anonymous callers are refused (auth/client.ts withinAnonLimit). */
+  AnonLimiter: RateLimit;
   /**
    * Plans (src/plans, docs/selfhost/deploy.md "Plans and limits"): JSON plan definitions.
    * Unset: no plans, no limits, no metering; githost as self-hosters know it.
