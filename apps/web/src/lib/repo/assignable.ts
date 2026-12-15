@@ -6,6 +6,7 @@
 // Bounds, in subrequests: 1 (the merged reads' root; the directory and the Tenant are its own), or
 // 0 for a stranger.
 
+import { HttpError } from "@githost/lib/http-error";
 import * as ReadsClient from "@githost/repo/reads";
 import type { Assignable } from "@githost/directory/read";
 import type { User } from "../collab";
@@ -31,7 +32,11 @@ export function assigneeOf(a: Assignable): User {
   };
 }
 
-/** Who may be assigned in `fullName` (`owner/name`) whose login starts with `q`; none for a stranger. */
+/**
+ * Who may be assigned in `fullName` (`owner/name`) whose login starts with `q`; none for a stranger.
+ * A refusal (403, 404: the reads didn't find the repository for this viewer) is no one to offer,
+ * never the page's own not-found: the page has already read the repository.
+ */
 export async function assignable(
   s: Services,
   signedIn: boolean,
@@ -41,15 +46,21 @@ export async function assignable(
   const [owner, name] = fullName.split("/");
   if (!signedIn || owner === undefined || name === undefined)
     return { items: [], more: false };
-  const answer = await s.withSeal(async (on) => {
-    const { reads } = await s.rest(on);
-    s.budget.spend("repo reads assignable");
-    return ReadsClient.assignable(reads, {
-      owner,
-      name,
-      q,
-      limit: ASSIGNABLE_LISTED,
+  const answer = await s
+    .withSeal(async (on) => {
+      const { reads } = await s.rest(on);
+      s.budget.spend("repo reads assignable");
+      return ReadsClient.assignable(reads, {
+        owner,
+        name,
+        q,
+        limit: ASSIGNABLE_LISTED,
+      });
+    })
+    .catch((e: unknown) => {
+      if (e instanceof HttpError && (e.status === 403 || e.status === 404))
+        return { assignees: [], more: false };
+      throw e;
     });
-  });
   return { items: answer.assignees.map(assigneeOf), more: answer.more };
 }
