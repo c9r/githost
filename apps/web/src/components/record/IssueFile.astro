@@ -85,9 +85,12 @@ const here = issueFilePath(name, path);
 // Convert to issue, for a writer: each unticked checklist line in the text gets a form that makes it
 // a child issue (lib/checklist.ts pairs the lines as written with the rendered boxes).
 const hereAttr = here.replace(/&/g, "&amp;").replace(/"/g, "&quot;");
+// The issue file's blob as the page read it: a promote of a file changed since is refused (an oid is hex).
+const fileBase = baseOf(path);
+const promoteBase = fileBase === undefined ? "" : `<input type="hidden" name="base" value="${fileBase}">`;
 const shownBody =
   viewer.write && opening !== undefined && !opening.truncated
-    ? withConvert(docBody, uncheckedItems(opening.markdown), (_item, v) => `<form method="post" action="${hereAttr}" class="convert"><input type="hidden" name="action" value="promote"><input type="hidden" name="item" value="${v}"><button type="submit" class="btn btn-sm btn-invisible convert-b">Convert to issue</button></form>`)
+    ? withConvert(docBody, uncheckedItems(opening.markdown), (_item, v) => `<form method="post" action="${hereAttr}" class="convert"><input type="hidden" name="action" value="promote"><input type="hidden" name="item" value="${v}">${promoteBase}<button type="submit" class="btn btn-sm btn-invisible convert-b">Convert to issue</button></form>`)
     : docBody;
 // A long body's shape: its sections, linked, once it has three or more (a short one reads whole).
 // The shared Outline: first in the sidebar on a wide screen; on a narrower one, a popover from

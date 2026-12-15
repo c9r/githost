@@ -253,12 +253,13 @@ async function changeViews(
   ).json<Record_.ViewsWritten>();
 }
 
-/** `POST /record/promote`: a checklist item made a child issue; `title` defaults to the item. */
+/** `POST /record/promote`: a checklist item made a child issue; `base` the blob read; `title` defaults to the item. */
 async function promoteItem(
   access: CollabAccess,
   repoId: number,
   input: {
     readonly path: string;
+    readonly base: string;
     readonly item: string;
     readonly title?: string;
     readonly body?: string;

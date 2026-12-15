@@ -1043,7 +1043,10 @@ void describe("server rendering", () => {
     assert.match(held, /not yet approved/);
     assert.match(held, /Approve and run/);
     // It waits on someone, so it reads as attention; it hasn't started, so no Took, and no jobs.
-    assert.match(held, /label-attention[^"]*"[^>]*>[\s\S]{0,400}not yet approved/);
+    assert.match(
+      held,
+      /label-attention[^"]*"[^>]*>[\s\S]{0,400}not yet approved/,
+    );
     assert.match(held, /someone who can write to it approves them/);
     assert.match(held, /<dt[^>]*>Queued<\/dt>/);
     assert.doesNotMatch(held, /<dt[^>]*>Took<\/dt>/);
@@ -1515,8 +1518,17 @@ void describe("server rendering", () => {
       /done=Comment updated\./,
     );
     assert.match(
-      await post({ action: "promote", item: "Doubled quotes" }),
+      await post({
+        action: "promote",
+        item: "Doubled quotes",
+        base: "c1".repeat(20),
+      }),
       /done=Made an issue: Doubled quotes/,
+    );
+    // A promote from a page with no blob is refused: the issue may have changed since.
+    assert.equal(
+      (await send({ action: "promote", item: "Doubled quotes" })).status,
+      409,
     );
   });
 
