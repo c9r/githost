@@ -41,6 +41,7 @@ import * as CollaboratorOps from "./rest/collaborator-ops.ts";
 import * as ReposOps from "./rest/repos-ops.ts";
 import * as RunnersOps from "./rest/runners-ops.ts";
 import * as SessionsOps from "./rest/sessions-ops.ts";
+import * as TokensOps from "./rest/tokens-ops.ts";
 import * as RestOps from "./rest/rest-ops.ts";
 import {
   RateRefused,
@@ -302,6 +303,27 @@ function segmentsOf(path: string): string[] | undefined {
   return out;
 }
 
+/** What an account's path may name past its login (`/users/<login>/<what>/…`). */
+const UNDER_USER = new Set(["sessions", "tokens", "retire"]);
+
+/**
+ * `/users/<login>/<what>/…` (segments past `/api/v3`): the login, a person's or an agent's
+ * `owner/name` as one segment (%2F) or two, what it names and the segments after. A person's
+ * `<what>` wins when the second segment is one, so an agent's own name can't shadow it.
+ */
+function underUser(
+  s: readonly string[],
+):
+  | { readonly login: string; readonly what: string; readonly rest: string[] }
+  | undefined {
+  const [a, b, c, d] = s;
+  if (a !== "users" || b === undefined || c === undefined) return undefined;
+  if (UNDER_USER.has(c)) return { login: b, what: c, rest: s.slice(3) };
+  if (!b.includes("/") && d !== undefined && UNDER_USER.has(d))
+    return { login: b + "/" + c, what: d, rest: s.slice(4) };
+  return undefined;
+}
+
 /**
  * @route /api/v3
  */
@@ -395,17 +417,31 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
     (s.length === 3 || s.length === 4)
   )
     return await RunnersOps.runnersRoute(call, { kind: "org", login: b }, s[3]);
-  // An agent's sessions (sessions-ops.ts), its `owner/name` one segment (%2F) or two.
-  if (a === "users" && b !== undefined) {
-    const [agent, rest] =
-      b.includes("/") && c === "sessions"
-        ? [b, s.slice(3)]
-        : c !== undefined && s[3] === "sessions"
-          ? [b + "/" + c, s.slice(4)]
-          : [undefined, []];
-    if (agent !== undefined && rest.length <= 3)
-      return await SessionsOps.sessionsRoute(call, agent, rest);
+  // An account's sessions (sessions-ops.ts), tokens (tokens-ops.ts) and retirement, an agent's
+  // `owner/name` one segment (%2F) or two.
+  const under = underUser(s);
+  if (under !== undefined) {
+    const { login, what, rest } = under;
+    if (what === "sessions" && login.includes("/") && rest.length <= 3)
+      return await SessionsOps.sessionsRoute(call, login, rest);
+    if (what === "tokens" && rest.length <= 1)
+      return await TokensOps.tokensRoute(
+        call,
+        { kind: "login", login },
+        rest[0],
+      );
+    const slash = login.indexOf("/");
+    if (what === "retire" && rest.length === 0 && slash > 0)
+      return await post(() =>
+        PrincipalsOps.postRetire(
+          call,
+          login.slice(0, slash),
+          login.slice(slash + 1),
+        ),
+      );
   }
+  if (a === "user" && b === "tokens" && (s.length === 2 || s.length === 3))
+    return await TokensOps.tokensRoute(call, { kind: "self" }, c);
   if (
     s.length === 4 &&
     a === "user" &&
