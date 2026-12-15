@@ -7,7 +7,6 @@ import * as DecisionsClient from "@githost/repo/decisions-client";
 import * as MergeClient from "@githost/repo/merge-client";
 import * as MergeQueueClient from "@githost/repo/merge-queue-client";
 import * as PullsClient from "@githost/repo/pulls-client";
-import type * as Pulls from "@githost/repo/pulls";
 import type { LineComment, PullWrites } from "../collab-forms";
 import { gap } from "../gaps";
 import type { Services } from "../services/request";
@@ -37,7 +36,7 @@ const sha40 = (x: string | undefined): string | undefined =>
 
 // The head the form saw isn't sent with a line comment: repo's ReviewCommentCreate has no commit
 // yet, so it lands at the current head (line-comment-head); the gateway placed it at the form's.
-const lineOf = (c: LineComment): Pulls.ReviewCommentCreate => ({
+const lineOf = (c: LineComment): PullsClient.WireLineComment => ({
   body: c.body,
   path: c.path,
   line: c.line,
