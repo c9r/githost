@@ -4,7 +4,8 @@
 // repo's board and children read them. People are account ids, named in one directory batch
 // (issueFilePeople, then people()).
 
-import type * as Record_ from "@githost/repo/record";
+import * as Record_ from "@githost/repo/record";
+import type { Subject } from "../conversations-model";
 import type {
   ConversationEntry,
   ConversationWho,
@@ -155,6 +156,44 @@ function eventsOf(
     return [];
   });
 }
+
+/**
+ * An issue file as a row of the Issues list, beside the database's issues: closed when its
+ * `state:` is the record's closed state (repo's `is=closed`, Record_.CLOSED_STATE). The list read
+ * carries no comment count or schema, so it shows none and no due date; the file's page has both.
+ */
+export function fileRowOf(f: Record_.File, who: People): Subject {
+  const at = f.changed ?? f.added;
+  return {
+    id: `file:${f.path}`,
+    kind: "file",
+    diverged: f.diverged,
+    title: f.title,
+    state: f.state === Record_.CLOSED_STATE ? "closed" : "open",
+    column: f.state,
+    rank: null,
+    assignees: strings(f.front["assignees"]).map((a) => a.replace(/^@/, "")),
+    labels: strings(f.front["labels"]),
+    author: f.added === null ? null : whoOf(f.added.author, who),
+    created: f.added === null ? null : iso(f.added.at),
+    updated: at === null ? null : iso(at.at),
+    comments: 0,
+    due: null,
+    past_due: false,
+    path: f.path,
+    project: f.project,
+    branch: f.branch,
+    number: null,
+  };
+}
+
+/** The accounts a page of issue files names (who added them), for one directory batch. */
+export const fileRowPeople = (files: readonly Record_.File[]): number[] =>
+  files.flatMap((f) =>
+    f.added === null || f.added.author.accountId === null
+      ? []
+      : [f.added.author.accountId],
+  );
 
 /**
  * The page's conversation, or null when the file isn't an issue file. `html` holds the comments'

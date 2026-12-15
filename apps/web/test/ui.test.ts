@@ -1844,6 +1844,11 @@ void describe("server rendering", () => {
       ).text();
     const open = await get("");
     assert.match(open, /href="\/acceptance\/atlas\/issues\/5"/);
+    // atlas keeps a record: its open issue files join the issues, each linked to its file, and
+    // both states count them; the closed one is listed with the closed issues.
+    assert.match(open, /href="\/acceptance\/atlas\/issues\/issues\/csv\/quoting\.md"[^>]*>Quote-aware fields</);
+    assert.match(open, /Backslash escapes/);
+    assert.doesNotMatch(open, /Skip a BOM/);
     assert.doesNotMatch(open, /href="\/acceptance\/atlas\/issues\/4"/);
     // The label menu lists repo's labels, and the milestone menu its milestones of both states.
     assert.match(open, /v1\.0/);
@@ -1861,6 +1866,10 @@ void describe("server rendering", () => {
     assert.equal(await calls("?milestones_q=0.9"), await calls(""));
     const closed = await get("?state=closed");
     assert.match(closed, /href="\/acceptance\/atlas\/issues\/4"/);
+    assert.match(closed, /Skip a BOM/);
+    assert.doesNotMatch(closed, /Quote-aware fields/);
+    // Filtered, the list is the database's issues alone.
+    assert.doesNotMatch(await get("?label=bug"), /Quote-aware fields/);
     const byAgent = await get("?assignee=ada%2Fbuilder-1");
     assert.match(byAgent, /href="\/acceptance\/atlas\/issues\/5"/);
     // More people than one directory lookup takes: one batch names them all, the unknown by id.

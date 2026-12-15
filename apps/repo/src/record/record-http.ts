@@ -37,10 +37,18 @@ function parseFiles(url: URL): Record_.FilesQuery {
       message: "kind: issue or decision",
     });
   const state = q.get("state");
+  const is = q.get("is");
+  if (is !== null && is !== "" && is !== "open" && is !== "closed")
+    throw new HttpError({
+      status: 400,
+      type: "validation",
+      message: "is: open or closed",
+    });
   return {
     kind,
     project: projectParam(url),
     state: state === null || state === "" ? null : state,
+    is: is === "open" || is === "closed" ? is : null,
     after: q.get("after") ?? "",
     limit: Math.min(
       Record_.PAGE_FILES,

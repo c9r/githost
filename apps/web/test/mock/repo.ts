@@ -2117,7 +2117,8 @@ export class RepoDomain {
         protectedRefs: ["refs/heads/main"],
         openPulls: 2,
         inside: true,
-        record: false,
+        // atlas keeps a record: its issue files join the Issues list.
+        record: true,
         usage: null,
       });
     // #4's merge box: it conflicts in two of 102 paths kept and counted.
@@ -2433,6 +2434,44 @@ export class RepoDomain {
                 branch: null,
               },
         columnsEditable: writes,
+      });
+    }
+    // The board's cards as issue files, by path, split by the closed state ("done") and counted.
+    if (request.method === "GET" && url.pathname === "/record/files") {
+      const is = url.searchParams.get("is");
+      const all = [...BOARD_CARDS].map(([path, card], i) => {
+        const title = /title: (.*)/.exec(card.text)?.[1] ?? path;
+        const state = /state: (.*)/.exec(card.text)?.[1] ?? null;
+        return {
+          path,
+          oid: card.oid,
+          project: "csv",
+          kind: "issue",
+          number: null,
+          id: null,
+          issue: null,
+          title,
+          front: state === null ? { title } : { title, state },
+          state,
+          branch: null,
+          diverged: false,
+          added: {
+            sha: oid(0xa0 + i),
+            at: now - (10 + i) * H,
+            author: { accountId: 101, name: "Ada" },
+          },
+          changed: null,
+          edited: false,
+        };
+      });
+      const closed = all.filter((f) => f.state === "done");
+      const open = all.filter((f) => f.state !== "done");
+      return json({
+        items: [...(is === "closed" ? closed : is === "open" ? open : all)].sort(
+          (a, b) => a.path.localeCompare(b.path),
+        ),
+        next: null,
+        counts: { open: open.length, closed: closed.length },
       });
     }
     if (request.method === "GET" && url.pathname === "/record") {
