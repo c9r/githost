@@ -8,7 +8,7 @@ import PageHeader from "../../../components/PageHeader.astro";
 import SearchView, { type SearchKind } from "../../../components/SearchView.astro";
 import Layout from "../../../layouts/Layout.astro";
 import type { CodeSearch, SearchCommit, SearchIssue, SearchPage } from "../../../lib/api";
-import { repoParam, repoSearchPath, searchPath } from "../../../lib/format";
+import { commitsPath, repoIssuesPath, repoParam, repoPath, repoPullsPath, repoSearchPath, searchPath } from "../../../lib/format";
 import { gap } from "../../../lib/gaps";
 import { repoPage } from "../../../lib/repo/page";
 
@@ -38,8 +38,8 @@ const code: CodeSearch | null = gap("code-search", null);
 const commits: SearchPage<SearchCommit> | null = gap("code-search", null);
 const issues: SearchPage<SearchIssue> | null = gap("issue-search", null);
 const notYet = isCode
-  ? gap("code-search", { title: "Searching code and commits isn't available yet", text: "Browse the code, or the commit history, meanwhile." })
-  : gap("issue-search", { title: `Searching ${type === "pulls" ? "pull requests" : "issues"} isn't available yet`, text: `Filter the ${type === "pulls" ? "pull request" : "issue"} list meanwhile.` });
+  ? gap("code-search", { title: "Searching code and commits isn't available yet", text: "Browse them meanwhile." })
+  : gap("issue-search", { title: `Searching ${type === "pulls" ? "pull requests" : "issues"} isn't available yet`, text: "Filter the list meanwhile." });
 const K = KINDS.find((k) => k.key === type) ?? KINDS[0]!;
 ---
 <Layout title={q ? `${q} · Search · ${name}` : `Search · ${name}`} repo={{ name, tab: null, detail: repo, openPulls: found.openPulls }}>
@@ -61,6 +61,12 @@ const K = KINDS.find((k) => k.key === type) ?? KINDS[0]!;
     label={`Search ${K.label.toLowerCase()} in ${full}`}
     start={notYet}
   >
+    <p slot="start" class="sr-start-links">{isCode
+      ? <><a href={repoPath(name)}>Browse the code</a> · <a href={commitsPath(name)}>Commit history</a></>
+      : type === "pulls" ? <a href={repoPullsPath(name)}>Pull requests</a> : <a href={repoIssuesPath(name)}>Issues</a>}</p>
     <p slot="scope" class="sr-scope">In <strong>{full}</strong>. <a href={searchPath(q, "repositories")}>Search all of githost</a></p>
   </SearchView>
 </Layout>
+<style>
+  .sr-start-links { margin: var(--space-2) 0 0; font-size: var(--text-meta); }
+</style>
