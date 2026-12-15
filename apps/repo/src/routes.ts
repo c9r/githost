@@ -9,6 +9,10 @@ import { CI_ROUTES, CI_SERVICE_ROUTES } from "./ci/ci-routes.ts";
 import { CODE_OBJECT_ROUTES, CODE_SERVICE_ROUTES } from "./code/code-table.ts";
 import { COMMITS_ROUTES } from "./commits/commits-routes.ts";
 import { GIT_OBJECT_ROUTES, GIT_SERVICE_ROUTES } from "./git/git-table.ts";
+import {
+  IMPORTS_OBJECT_ROUTES,
+  IMPORTS_SERVICE_ROUTES,
+} from "./imports/imports-table.ts";
 import { ISSUES_ROUTES } from "./issues/issues-routes.ts";
 import { DECISIONS_ROUTES } from "./decisions/decisions-routes.ts";
 import { PROVENANCE_ROUTES } from "./provenance/provenance-routes.ts";
@@ -39,6 +43,7 @@ const OBJECT_ROUTES: Readonly<Record<string, readonly Route[]>> = {
     ...ISSUES_ROUTES,
     ...PULLS_ROUTES,
     ...GIT_OBJECT_ROUTES,
+    ...IMPORTS_OBJECT_ROUTES,
     ...CODE_OBJECT_ROUTES,
     ...MERGE_ROUTES,
     ...MERGE_QUEUE_ROUTES,
@@ -66,6 +71,7 @@ const SERVICE_ROUTES: readonly Route[] = [
   ...REPO_SERVICE_ROUTES,
   ...RELEASES_SERVICE_ROUTES,
   ...GIT_SERVICE_ROUTES,
+  ...IMPORTS_SERVICE_ROUTES,
   ...CODE_SERVICE_ROUTES,
   ...CI_SERVICE_ROUTES,
   ...FORKS_SERVICE_ROUTES,

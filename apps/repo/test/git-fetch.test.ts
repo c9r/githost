@@ -187,6 +187,7 @@ function fakeEngine(built: "stream" | "whole" = "stream"): {
   const engine: EnginePort = {
     domain: {
       receivePack: () => Promise.reject(new Error("not a fetch")),
+      importPack: () => Promise.reject(new Error("not a fetch")),
       code: () => Promise.reject(new Error("not a fetch")),
       uploadPack: async (_, head, request) => {
         calls.uploadPack.push({
