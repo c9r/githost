@@ -587,6 +587,57 @@ describe("forks", () => {
     expect(await borrows(parentId)).not.toContain(`${third}@${String(forkId)}`);
   });
 
+  it("a fine-grained token creates a repository or a fork only with every repository and administration: write, as main", async () => {
+    await applyDirectory(env.directory);
+    await addAccount(env.directory, { id: OWNER, login: "upstreamer" });
+    const full = await createClaim(user(OWNER, "upstreamer"));
+    const made = await service("/repos", full, {
+      owner: { id: OWNER },
+      name: "fg-parent",
+      visibility: "public",
+    });
+    expect(made.status).toBe(201);
+    const parentId = (made.body as { repoId: number }).repoId;
+    const withToken = (
+      repos: readonly number[] | "all",
+      scopes: Record<string, "read" | "write">,
+    ): Principal => ({
+      ...user(OWNER, "upstreamer"),
+      token: { id: "t1", scopes, repos, refs: null, paths: null },
+    });
+    const narrow = await createClaim(
+      withToken([parentId], { contents: "read" }),
+    );
+    const noAdmin = await createClaim(withToken("all", { contents: "write" }));
+    for (const claim of [narrow, noAdmin]) {
+      const repo = await service("/repos", claim, {
+        owner: { id: OWNER },
+        name: "fg-new",
+        visibility: "public",
+      });
+      expect(repo.status).toBe(403);
+      expect(JSON.stringify(repo.body)).toMatch(/administration: write/);
+      const fork = await service("/forks", claim, {
+        parent: { id: parentId },
+        owner: { id: OWNER },
+        name: "fg-fork",
+      });
+      expect(fork.status).toBe(403);
+    }
+    const allAdmin = await createClaim(
+      withToken("all", { administration: "write", contents: "read" }),
+    );
+    expect(
+      (
+        await service("/repos", allAdmin, {
+          owner: { id: OWNER },
+          name: "fg-made",
+          visibility: "public",
+        })
+      ).status,
+    ).toBe(201);
+  });
+
   it("makes a fork with its parent's visibility, which it keeps, and lends nothing to a wider audience", async () => {
     await addAccount(env.directory, { id: 4302, login: "quiet" });
     const who = user(4302, "quiet");
