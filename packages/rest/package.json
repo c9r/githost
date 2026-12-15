@@ -9,7 +9,8 @@
     "./orgs": "./src/orgs.ts",
     "./repos": "./src/repos.ts",
     "./notifications": "./src/notifications.ts",
-    "./watches": "./src/watches.ts"
+    "./watches": "./src/watches.ts",
+    "./bodies": "./src/bodies.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",
@@ -18,6 +19,7 @@
   "dependencies": {
     "@githost/auth": "workspace:*",
     "@githost/directory": "workspace:*",
+    "@githost/engine": "workspace:*",
     "@githost/github-shapes": "workspace:*",
     "@githost/lib": "workspace:*",
     "@githost/repo": "workspace:*"
