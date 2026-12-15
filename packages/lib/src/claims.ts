@@ -979,6 +979,18 @@ function parseService(
   return undefined;
 }
 
+/**
+ * A principal's claims as JSON carries them between objects (repo's fork loan, read as its caller),
+ * if they have a seal's principal shape: the same parser, so nothing passes that a seal's wouldn't.
+ */
+function parsePrincipalClaims(value: unknown): ClaimsPrincipal | undefined {
+  if (!isRecord(value)) return undefined;
+  const k = value.kind;
+  return k === "user" || k === "agent" || k === "connector"
+    ? parsePrincipal(value, k)
+    : undefined;
+}
+
 /** A signed payload's sub, if it has a kind's shape. */
 function parseSub(value: unknown): ClaimsSub | undefined {
   if (!isRecord(value)) return undefined;
@@ -1611,6 +1623,7 @@ export {
   GRANT_PENDING_RETRY_S,
   formatSeal,
   getAuthClaims,
+  parsePrincipalClaims,
   importIssuerKeys,
   isIssuerName,
   isSeal,
