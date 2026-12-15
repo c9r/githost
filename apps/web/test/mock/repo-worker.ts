@@ -69,6 +69,11 @@ export async function seedDirectory(mf: Miniflare): Promise<void> {
     db.prepare(
       "INSERT OR IGNORE INTO repos (id, owner_id, name, name_lc, created_at, state, at) VALUES (7, 1, 'atlas', 'atlas', 1, 'ready', 1), (8, 1, 'empty-repo', 'empty-repo', 1, 'ready', 1), (9, 103, 'diary', 'diary', 1, 'ready', 1), (10, 101, 'notes', 'notes', 1, 'ready', 1), (13, 1, 'legacy', 'legacy', 1, 'ready', 1), (14, 102, 'notes', 'notes', 1, 'ready', 1)",
     ),
+    // Old names that still redirect: atlas was acceptance/old-atlas, and hopper's private diary was
+    // hopper/secret-diary (which must not say so to anyone diary refuses).
+    db.prepare(
+      "INSERT OR IGNORE INTO repo_redirects (owner_id, name_lc, repo_id, at) VALUES (1, 'old-atlas', 7, 1), (103, 'secret-diary', 9, 1)",
+    ),
     // Deleted, in their restore window: ada's old-notes (11), two days ago, and the acceptance
     // org's retired (12), a day ago, whose delete is still settling.
     db

@@ -1400,6 +1400,29 @@ void describe("server rendering", () => {
     );
   });
 
+  void test("an old name redirects only someone who can read the repository", async () => {
+    const get = (path: string, signedIn: boolean) =>
+      fetch(`${base}${path}`, {
+        headers: signedIn ? { cookie: `githost_session=${SESSION}` } : {},
+        redirect: "manual",
+      });
+    // ada reads atlas: its old name sends her to the same page under the new one.
+    const moved = await get("/acceptance/old-atlas/tree?path=src", true);
+    assert.equal(moved.status, 301);
+    assert.equal(
+      moved.headers.get("location"),
+      "/acceptance/atlas/tree?path=src",
+    );
+    // hopper's diary refuses ada and anyone signed out: its old name is not found, as an unknown
+    // name is, and never says the new one.
+    for (const signedIn of [true, false]) {
+      const res = await get("/hopper/secret-diary/issues", signedIn);
+      assert.equal(res.status, 404, `signed in: ${String(signedIn)}`);
+      assert.equal(res.headers.get("location"), null);
+      assert.doesNotMatch(await res.text(), /hopper\/diary/);
+    }
+  });
+
   void test("the Overview of a repository with a README and no project: the README, About and its ref log", async () => {
     const res = await fetch(`${base}/acceptance/legacy`, {
       headers: { cookie: `githost_session=${SESSION}` },
