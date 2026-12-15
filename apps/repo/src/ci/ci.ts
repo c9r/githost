@@ -131,8 +131,10 @@ interface CheckVal extends CheckRef, Repo.Versioned {
   readonly detailsUrl: string | null;
   readonly externalId: string | null;
   readonly output: CheckOutput;
-  /** The job's log: whether it's stored, still live, or expired. */
+  /** The job's log: stored whole, live (parts uploaded while it runs, no whole log yet), expired, or none. */
   readonly log: "live" | "stored" | "expired" | "none";
+  /** How many live parts the runner uploaded (one past the highest seq): GET /ci/jobs/:id/log/live pages them. */
+  readonly logParts: number;
   /** When a stored log expires (the retention rule), else null. Its bytes are read under a grant. */
   readonly logExpiresAt: Repo.Millis | null;
   readonly workflowName: string | null;
@@ -398,6 +400,20 @@ interface CiLogStored {
 }
 
 /**
+ * A page of a running job's live log (GET /ci/jobs/:id/log/live?after=): parts [after, next) as one
+ * text, at most LIVE_PAGE of them. `complete`: the whole log is stored and every part was read, so
+ * the reader has it all. main's shape, in camelCase.
+ */
+interface CiLiveLog {
+  readonly jobId: number;
+  readonly status: CiStatus;
+  readonly complete: boolean;
+  readonly parts: number;
+  readonly next: number;
+  readonly text: string;
+}
+
+/**
  * A range of a job's log (GET /ci/jobs/:id/log?from=): its text from byte `from`, cut at a
  * character, and where the next range starts (null: this one reached the end). `size` is the
  * whole log's, in bytes.
@@ -536,6 +552,7 @@ export type {
   CiLogRetention as LogRetention,
   CiLogRetentionSet as LogRetentionSet,
   CiLogPage as LogPage,
+  CiLiveLog as LiveLog,
   CiLogDownload as LogDownload,
   CiRunLogs as RunLogs,
   CiRunLogsBuilt as RunLogsBuilt,

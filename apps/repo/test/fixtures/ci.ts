@@ -48,6 +48,7 @@ const build: Ci.CheckVal = {
   },
   log: "none",
   logExpiresAt: null,
+  logParts: 0,
   workflowName: null,
   runEvent: null,
   summaryBytes: null,

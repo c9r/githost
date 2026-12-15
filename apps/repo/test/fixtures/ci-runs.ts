@@ -87,6 +87,7 @@ const job = (checkId: number, key: string, needs: string[]): Ci.CheckVal => ({
   },
   log: "none",
   logExpiresAt: null,
+  logParts: 0,
   workflowName: "CI",
   runEvent: "pull_request",
   summaryBytes: null,

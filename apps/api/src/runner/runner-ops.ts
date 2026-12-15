@@ -4,13 +4,15 @@
 //
 //   POST /api/runner/ci/dispatches/:id/jobs/:jobId/log   (raw bytes, Content-Length required)
 //     → RepoService's log upload (1): the job, its log stored, sized by the engine's answer.
+//   POST /api/runner/ci/dispatches/:id/jobs/:jobId/log/parts/:seq   (a live part, at most 1 MiB)
+//     → RepoService's part upload (1), which counts it at the Repo and stores it through the engine. 204.
 import {
   importIssuerKeys,
   openClaims,
   requireDispatchFor,
 } from "@githost/lib/claims";
 import { HttpError } from "@githost/lib/http-error";
-import { uploadJobLog } from "@githost/repo/ci-service-client";
+import { uploadJobLog, uploadLogPart } from "@githost/repo/ci-service-client";
 import type { Bindings } from "../cloudflare.ts";
 
 /** A runner call: the request and api's bindings. */
@@ -79,6 +81,41 @@ async function postJobLog(
   });
 }
 
+/**
+ * POST …/dispatches/:id/jobs/:jobId/log/parts/:seq: live part `seq` of a running job's log,
+ * streamed on to RepoService. 411 without a length; RepoService refuses past a MiB (413).
+ */
+async function postLogPart(
+  call: RunnerCall,
+  dispatchId: string,
+  jobId: string,
+  seq: string,
+): Promise<Response> {
+  const { seal, repoId } = await dispatchOf(call, dispatchId);
+  if (!/^[1-9]\d{0,15}$/.test(jobId) || !/^(?:0|[1-9]\d{0,5})$/.test(seq))
+    throw new HttpError({
+      status: 404,
+      type: "not-found",
+      message: "No such job or part",
+    });
+  const length = call.request.headers.get("content-length");
+  if (length === null || !/^\d{1,16}$/.test(length))
+    throw new HttpError({
+      status: 411,
+      type: "length-required",
+      message: "A live log part is uploaded with its Content-Length",
+    });
+  await uploadLogPart(
+    { RepoService: call.env.RepoService, token: seal },
+    repoId,
+    dispatchId,
+    Number(jobId),
+    Number(seq),
+    { bytes: Number(length), body: streamOf(call.request.body) },
+  );
+  return new Response(null, { status: 204 });
+}
+
 /** A request's body as the upload streams it: an empty stream for none. */
 function streamOf(
   body: ReadableStream<Uint8Array> | null,
@@ -94,4 +131,4 @@ function streamOf(
 }
 
 export type { RunnerCall };
-export { postJobLog };
+export { postLogPart, postJobLog };

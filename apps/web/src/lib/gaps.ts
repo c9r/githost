@@ -23,10 +23,12 @@ export const GAPS = {
     closes: "plat-actors (the release pages: an uploading row for writers)",
   },
   "ci-live": {
-    missing: "a running job's log as it's written",
+    missing:
+      "a runner that uploads a running job's log in live parts (the server takes them: api's POST /api/runner/ci/dispatches/:id/jobs/:jobId/log/parts/:seq, and GET …/actions/jobs/:id/logs/live pages them)",
     meanwhile:
-      "a running job's page shows its steps as they stand; reload for more",
-    closes: "plat-actors (the live log tail on repo's CI client)",
+      "a running job's page shows its steps as they stand; reload for more. githost's runner (crates/runner) uploads the whole log when the job ends, so tailing the parts would show nothing until then",
+    closes:
+      "plat-md: the runner posts each part (≤1 MiB, every few seconds, at most 1000) before the whole log; then web's job page tails …/logs/live (JobLog already polls it) and jobOf reads logParts",
   },
   "admin-principals": {
     missing:

@@ -313,6 +313,7 @@ const job = (
   },
   log: "stored",
   logExpiresAt: T0 + 90 * 86_400_000,
+  logParts: 0,
   workflowName: "CI",
   runEvent: "pull_request",
   summaryBytes: null,

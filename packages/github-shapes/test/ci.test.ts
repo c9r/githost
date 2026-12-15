@@ -138,6 +138,7 @@ const job = (
     annotationsDropped: 0,
   },
   log: "stored",
+  logParts: 3,
   workflowName: "CI",
   runEvent: "pull_request",
   summaryBytes: null,
@@ -275,7 +276,12 @@ void describe("jobs", () => {
       started_at: "2026-12-14T12:00:02Z",
       completed_at: "2026-12-14T12:00:50Z",
     });
-    assert.equal(test.log.complete, true);
+    assert.deepEqual(test.log, {
+      complete: true,
+      parts: 3,
+      live_url: API + "/actions/jobs/2/logs/live",
+      expired_at: null,
+    });
     assert.equal(test.summary_url, null);
     assert.equal(test.runner_name, null);
   });
