@@ -150,6 +150,14 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
       : Promise.resolve(notAllowed());
   if (s.length === 2 && a === "admin" && b === "users")
     return await post(() => PrincipalsOps.postAdminUser(call));
+  if (
+    s.length === 4 &&
+    a === "admin" &&
+    b === "users" &&
+    c !== undefined &&
+    s[3] === "authorizations"
+  )
+    return await post(() => PrincipalsOps.postImpersonationToken(call, c));
   if (s.length === 2 && a === "admin" && b === "organizations")
     return await post(() => PrincipalsOps.postAdminOrganization(call));
   if (s.length === 2 && a === "user" && b === "agents")
