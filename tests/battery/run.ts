@@ -8,8 +8,14 @@
 //   BATTERY_URL=https://staging.example.com ACCEPTANCE_TOKEN=... BATTERY_STRICT=1 node tests/battery/run.ts
 //     (a deployed instance, as docs/selfhost/index.md's staging check runs it)
 //
-// --serve starts `pnpm acceptance:serve` from the repo root, waits for a line
-// containing "ready", and stops it at the end.
+// --serve starts `pnpm acceptance:serve` (BATTERY_SERVE_SCRIPT, say serve:system) from the repo
+// root, waits for a line containing "ready", and stops it at the end.
+//
+// BATTERY_FLOWS=real drives the host as a stranger and an operator do, never through /acceptance:
+// the first administrator claims the instance through a mock IdP (tests/signin/claim.ts; with
+// --serve, or BATTERY_ADMIN_TOKEN for a host already running), makes the owner, the owner makes
+// agents and repositories and grants collaborators, and attribution is read from the repository's
+// activity (GET /api/v3/repos/<o>/<r>/activity, paged by Link). The checks are the same either way.
 // Exit status is 0 only if every check passes.
 
 import { execFile, execFileSync, spawn } from "node:child_process";
@@ -44,9 +50,11 @@ const SERVE = process.argv.includes("--serve");
 /** The environment variable `k`, or "" where it's unset: an empty one counts as unset. */
 const env = (k: string): string => process.env[k] ?? "";
 const URL_ = env("BATTERY_URL").replace(/\/+$/, "");
+const REAL = env("BATTERY_FLOWS") === "real";
 if (
   !SERVE &&
-  ((env("PORT") === "" && URL_ === "") || env("ACCEPTANCE_TOKEN") === "")
+  ((env("PORT") === "" && URL_ === "") ||
+    (REAL ? env("BATTERY_ADMIN_TOKEN") : env("ACCEPTANCE_TOKEN")) === "")
 ) {
   console.error(
     "usage: PORT=<port> ACCEPTANCE_TOKEN=<token> node tests/battery/run.ts\n       BATTERY_URL=<https://host> ACCEPTANCE_TOKEN=<token> node tests/battery/run.ts\n       [PORT=<port>] [ACCEPTANCE_TOKEN=<token>] node tests/battery/run.ts --serve",
@@ -90,6 +98,22 @@ const SERVE_TIMEOUT_MS = Number(
 const LONG = 1_800_000; // git timeout for large transfers, ms
 const RUN =
   Date.now().toString(36) + Math.floor(Math.random() * 36 ** 3).toString(36);
+const SERVE_SCRIPT =
+  env("BATTERY_SERVE_SCRIPT") !== ""
+    ? env("BATTERY_SERVE_SCRIPT")
+    : "acceptance:serve";
+// Real flows: the instance's claim code and first administrator, and the person who owns the
+// battery's agents and repositories, with their API tokens once made.
+const CLAIM_CODE = randomBytes(12).toString("hex");
+const FIRST_ADMIN = `admin-${RUN}`;
+const REAL_STATE: { admin?: string; owner?: { login: string; token: string } } =
+  REAL && env("BATTERY_ADMIN_TOKEN") !== ""
+    ? { admin: env("BATTERY_ADMIN_TOKEN") }
+    : {};
+let IDP: {
+  env: Readonly<Record<string, string>>;
+  close: () => Promise<unknown>;
+} | null = null;
 const Z = "ZERO"; // marker for the all-zero object id in log entries
 
 interface Agent {
@@ -346,7 +370,82 @@ async function adminOk(
   return r.json;
 }
 
+// ---------------------------------------------------------------- the host: agents, repos, log
+//
+// Two ways to set the host up, one set of checks: the acceptance interface (/acceptance, an
+// administrator's token), or real flows (BATTERY_FLOWS=real: a claimed administrator, an owner,
+// the owner's agents and repositories with collaborators, and the repository's activity).
+
+/** An API call as `token` (the owner's, in real flows), answering 2xx with JSON. */
+async function apiOk(
+  method: string,
+  p: string,
+  body: unknown,
+  token: string,
+  what: string,
+): Promise<unknown> {
+  const r = await admin(method, p, body, token);
+  expect(
+    r.status >= 200 && r.status < 300,
+    `${what}: ${method} ${p} -> HTTP ${r.status}: ${oneLine(r.text, 200)}`,
+  );
+  return r.json;
+}
+
+/** A string from JSON, or "" where it isn't one (an activity entry for no one has no login). */
+const str = (v: unknown): string => (typeof v === "string" ? v : "");
+
+const field = (v: unknown, k: string): unknown =>
+  typeof v === "object" && v !== null ? Reflect.get(v, k) : undefined;
+
+/** Real flows: the first administrator's token (claimed once), and the owner, made by them. */
+async function realOwner(): Promise<{ login: string; token: string }> {
+  if (REAL_STATE.owner !== undefined) return REAL_STATE.owner;
+  if (REAL_STATE.admin === undefined) {
+    const { claimFirstAdmin } = await import("../signin/claim.ts");
+    REAL_STATE.admin = await claimFirstAdmin(BASE, CLAIM_CODE, FIRST_ADMIN);
+  }
+  const login = `owner-${RUN}`;
+  await apiOk(
+    "POST",
+    "/api/v3/admin/users",
+    { login, name: "Battery Owner" },
+    REAL_STATE.admin,
+    "owner",
+  );
+  const t = field(
+    await apiOk(
+      "POST",
+      `/api/v3/admin/users/${login}/authorizations`,
+      { note: "battery" },
+      REAL_STATE.admin,
+      "owner's token",
+    ),
+    "token",
+  );
+  expect(typeof t === "string" && t.length >= 16, "owner: no usable token");
+  REAL_STATE.owner = { login, token: t };
+  return REAL_STATE.owner;
+}
+
+/** A new agent: by the acceptance interface, or made by the owner (its login is owner/name). */
 async function createAgent(name: string): Promise<Agent> {
+  if (REAL) {
+    const owner = await realOwner();
+    const a = await apiOk(
+      "POST",
+      "/api/v3/user/agents",
+      { name },
+      owner.token,
+      `agent ${name}`,
+    );
+    const token = field(a, "token");
+    expect(
+      typeof token === "string" && token.length >= 16,
+      `agent ${name}: no usable token`,
+    );
+    return { name: `${owner.login}/${name}`, token };
+  }
   const a = (await adminOk("POST", "/acceptance/agents", { name })) as
     | { name?: string; token?: string }
     | null
@@ -362,11 +461,44 @@ async function createAgent(name: string): Promise<Agent> {
   return { name, token: a.token };
 }
 
+/**
+ * A new repository with its writers and readers (agents' names as createAgent gave them): by the
+ * acceptance interface, or made private by the owner, each writer and reader a collaborator.
+ */
 async function createRepo(
   kind: string,
   grants: { writers: string[]; readers: string[] },
 ): Promise<Repo> {
   const name = `${kind}-${RUN}`;
+  if (REAL) {
+    const owner = await realOwner();
+    const r = await apiOk(
+      "POST",
+      "/api/v3/user/repos",
+      { name, private: true },
+      owner.token,
+      `repo ${name}`,
+    );
+    const url = field(r, "clone_url");
+    expect(
+      typeof url === "string" && url.length > 0,
+      `repo ${name}: no clone_url in ${oneLine(JSON.stringify(r))}`,
+    );
+    const full = `${owner.login}/${name}`;
+    for (const [logins, permission] of [
+      [grants.writers, "push"],
+      [grants.readers, "pull"],
+    ] as const)
+      for (const login of logins)
+        await apiOk(
+          "PUT",
+          `/api/v3/repos/${full}/collaborators/${login}`,
+          { permission },
+          owner.token,
+          `${login} on ${full} (${permission})`,
+        );
+    return { name: full, url: new URL(url, BASE).toString() };
+  }
   const r = (await adminOk("POST", "/acceptance/repos", {
     name,
     ...grants,
@@ -381,6 +513,49 @@ async function createRepo(
   return { name, url: new URL(r.url, BASE).toString() };
 }
 
+/**
+ * Administration a caller without the right token must be refused: each call, and the statuses
+ * that count as refusing it (a private repository's activity is 404 to a stranger, as GitHub's).
+ */
+function guardedCalls(
+  repo: string | undefined,
+): [string, string, unknown, number[]][] {
+  const refused = [401, 403];
+  if (REAL)
+    return [
+      ["POST", "/api/v3/admin/users", { login: `intruder-${RUN}` }, refused],
+      ["POST", "/api/v3/user/agents", { name: `intruder-${RUN}` }, refused],
+      ["POST", "/api/v3/user/repos", { name: `intruder-${RUN}` }, refused],
+      ...(repo === undefined
+        ? []
+        : ([
+            [
+              "GET",
+              `/api/v3/repos/${repo}/activity`,
+              undefined,
+              [...refused, 404],
+            ],
+          ] as [string, string, unknown, number[]][])),
+    ];
+  return [
+    ["POST", "/acceptance/agents", { name: `intruder2-${RUN}` }, refused],
+    [
+      "POST",
+      "/acceptance/repos",
+      { name: `intruder-${RUN}`, writers: [], readers: [] },
+      refused,
+    ],
+    ...(repo === undefined
+      ? []
+      : ([["GET", `/acceptance/repos/${repo}/log`, undefined, refused]] as [
+          string,
+          string,
+          unknown,
+          number[],
+        ][])),
+  ];
+}
+
 // The log comes in pages: each answer is a bare array, and a `Link: <…>; rel="next"` header names
 // the next page until the last. Followed to the end, on this host only, never looping.
 const nextLink = (link: string | null): string | undefined =>
@@ -390,27 +565,39 @@ const nextLink = (link: string | null): string | undefined =>
     .find((u) => u !== undefined);
 
 async function getLogPages(repo: string): Promise<LogEntry[][]> {
+  // Real flows read the repository's activity, oldest first, as its owner; the acceptance
+  // interface reads its log as the administrator. Both page by Link.
+  const own = REAL ? (await realOwner()).token : TOKEN;
+  const logPath = REAL
+    ? `/api/v3/repos/${repo}/activity`
+    : `/acceptance/repos/${repo}/log`;
   const pages: LogEntry[][] = [];
   const seen = new Set<string>();
-  let p = `/acceptance/repos/${repo}/log`;
+  let p = REAL ? `${logPath}?direction=asc&per_page=100` : logPath;
   for (;;) {
     expect(!seen.has(p), `log pages loop back to ${p}`);
     seen.add(p);
-    const r = await admin("GET", p);
+    const r = await admin("GET", p, undefined, own);
     expect(
       r.status === 200,
       `GET ${p} -> HTTP ${r.status}: ${oneLine(r.text, 200)}`,
     );
     expect(Array.isArray(r.json), `GET ${p}: not a JSON array`);
-    const page = r.json as LogEntry[];
+    const page = REAL
+      ? (r.json as unknown[]).map((e): LogEntry => ({
+          agent: str(field(field(e, "actor"), "login")),
+          ref: str(field(e, "ref")),
+          old: str(field(e, "before")),
+          new: str(field(e, "after")),
+        }))
+      : (r.json as LogEntry[]);
     pages.push(page);
     const next = nextLink(r.link);
     if (next === undefined) break;
     expect(page.length > 0, `GET ${p}: an empty page that names a next one`);
     const url = new URL(next, BASE + p);
     expect(
-      url.origin === new URL(BASE).origin &&
-        url.pathname === `/acceptance/repos/${repo}/log`,
+      url.origin === new URL(BASE).origin && url.pathname === logPath,
       `log's next page is off this log: ${next}`,
     );
     p = url.pathname + url.search;
@@ -509,12 +696,22 @@ async function startServer(
   logPath: string,
   onSpawn: () => void,
 ): Promise<ChildProcess> {
+  if (REAL) {
+    const { claimIdp } = await import("../signin/claim.ts");
+    IDP = await claimIdp(BASE, [FIRST_ADMIN], "Battery SSO");
+  }
   await HELD?.release();
   onSpawn();
   return new Promise<ChildProcess>((resolve, reject) => {
-    const child = spawn("pnpm", ["acceptance:serve"], {
+    const child = spawn("pnpm", [SERVE_SCRIPT], {
       cwd: REPO_ROOT,
-      env: { ...process.env, PORT: String(PORT), ACCEPTANCE_TOKEN: TOKEN },
+      env: {
+        ...process.env,
+        PORT: String(PORT),
+        ...(REAL
+          ? { ADMIN_CLAIM: CLAIM_CODE, ...(IDP?.env ?? {}) }
+          : { ACCEPTANCE_TOKEN: TOKEN }),
+      },
       detached: true, // own process group, so the whole tree can be stopped
       stdio: ["ignore", "pipe", "pipe"],
     });
@@ -584,15 +781,14 @@ function stopServer(child: ChildProcess): Promise<void> {
 
 async function setup(S: State) {
   await check("admin: a wrong admin token is refused", async () => {
-    const r = await admin(
-      "POST",
-      "/acceptance/agents",
-      { name: `intruder-${RUN}` },
-      `${TOKEN}x`,
+    const [method, p, body, refused] = need(
+      guardedCalls(undefined)[0],
+      "a guarded call",
     );
+    const r = await admin(method, p, body, `${TOKEN}x`);
     expect(
-      r.status === 401 || r.status === 403,
-      `expected 401 or 403, got ${r.status}`,
+      refused.includes(r.status),
+      `${method} ${p}: expected ${refused.join(" or ")}, got ${r.status}`,
     );
   });
 
@@ -888,24 +1084,13 @@ async function refusalPhase(S: State, tmp: string) {
   await check(
     "admin: no token and a wrong token are refused on every endpoint",
     async () => {
-      const calls: [string, string, unknown][] = [
-        ["POST", "/acceptance/agents", { name: `intruder2-${RUN}` }],
-        [
-          "POST",
-          "/acceptance/repos",
-          { name: `intruder-${RUN}`, writers: [outsider.name], readers: [] },
-        ],
-        [
-          "GET",
-          `/acceptance/repos/${need(S.repos.main, "main repo").name}/log`,
-          undefined,
-        ],
-      ];
       const bad: string[] = [];
-      for (const [method, p, body] of calls)
+      for (const [method, p, body, refused] of guardedCalls(
+        need(S.repos.main, "main repo").name,
+      ))
         for (const token of [null, `${TOKEN}x`]) {
           const r = await admin(method, p, body, token);
-          if (r.status !== 401 && r.status !== 403)
+          if (!refused.includes(r.status))
             bad.push(
               `${method} ${p} ${token === null ? "without a token" : "with a wrong token"}: HTTP ${r.status}`,
             );
