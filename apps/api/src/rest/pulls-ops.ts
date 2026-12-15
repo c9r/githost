@@ -148,6 +148,107 @@ async function listReviews(
   return pageResponse(deps.origin, call.url, page);
 }
 
+/** @route GET /api/v3/repos/:owner/:repo/pulls/:number/reviews/:review_id */
+async function getReview(
+  call: RestCall,
+  owner: string,
+  name: string,
+  number: string,
+  id: string,
+): Promise<Response> {
+  const [n, reviewId] = [numberOf(number), numberOf(id)];
+  const deps = await depsOf(call, READ_METER);
+  return json(await Pulls.getReview(deps, owner, name, n, reviewId));
+}
+
+/** @route GET /api/v3/repos/:owner/:repo/pulls/:number/reviews/:review_id/comments */
+async function listReviewComments(
+  call: RestCall,
+  owner: string,
+  name: string,
+  number: string,
+  id: string,
+): Promise<Response> {
+  const [n, reviewId] = [numberOf(number), numberOf(id)];
+  const deps = await depsOf(call, READ_METER);
+  const page = await Pulls.listReviewCommentsOf(
+    deps,
+    owner,
+    name,
+    n,
+    reviewId,
+    pageQueryOf(call.url),
+  );
+  return pageResponse(deps.origin, call.url, page);
+}
+
+/** @route GET /api/v3/repos/:owner/:repo/pulls/comments */
+async function listRepoComments(
+  call: RestCall,
+  owner: string,
+  name: string,
+): Promise<Response> {
+  const deps = await depsOf(call, READ_METER);
+  const page = await Pulls.listRepoReviewComments(
+    deps,
+    owner,
+    name,
+    pageQueryOf(call.url),
+  );
+  return pageResponse(deps.origin, call.url, page);
+}
+
+/** @route GET /api/v3/repos/:owner/:repo/pulls/comments/:comment_id */
+async function getComment(
+  call: RestCall,
+  owner: string,
+  name: string,
+  id: string,
+): Promise<Response> {
+  const commentId = numberOf(id);
+  const deps = await depsOf(call, READ_METER);
+  return json(await Pulls.getReviewComment(deps, owner, name, commentId));
+}
+
+/** @route GET /api/v3/repos/:owner/:repo/pulls/:number/threads/:thread_id */
+async function getThread(
+  call: RestCall,
+  owner: string,
+  name: string,
+  number: string,
+  id: string,
+): Promise<Response> {
+  const [n, threadId] = [numberOf(number), numberOf(id)];
+  const deps = await depsOf(call, READ_METER);
+  return json(await Pulls.getThread(deps, owner, name, n, threadId));
+}
+
+/** @route GET /api/v3/repos/:owner/:repo/pulls/:number/merge: 204 merged, else 404, as GitHub. */
+async function getMerged(
+  call: RestCall,
+  owner: string,
+  name: string,
+  number: string,
+): Promise<Response> {
+  const n = numberOf(number);
+  const deps = await depsOf(call, READ_METER);
+  if (!(await Pulls.isMerged(deps, owner, name, n))) throw notFound();
+  return new Response(null, { status: 204 });
+}
+
+/** @route GET /api/v3/repos/:owner/:repo/pulls/:number/requested_reviewers */
+async function getRequestedReviewers(
+  call: RestCall,
+  owner: string,
+  name: string,
+  number: string,
+): Promise<Response> {
+  const n = numberOf(number);
+  const deps = await depsOf(call, READ_METER);
+  const p = await Pulls.getPull(deps, owner, name, n);
+  return json({ users: p.requested_reviewers, teams: p.requested_teams });
+}
+
 /**
  * GitHub's numbered page (`page`, `per_page`: default 30, at most 100), as a pull request's files
  * and commits page in the engine; 422 for one that isn't a whole number from 1.
@@ -291,8 +392,15 @@ async function getMergeQueue(
 }
 
 export {
+  getComment,
+  getMerged,
   getMergeQueue,
   getPull,
+  getRequestedReviewers,
+  getReview,
+  getThread,
+  listRepoComments,
+  listReviewComments,
   listComments,
   listCommits,
   listFiles,
