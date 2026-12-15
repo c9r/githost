@@ -394,4 +394,67 @@ describe("Repo: the rewrite job", () => {
       ).toEqual([`${key}/old.pack`]);
     });
   });
+  it("an expiry asked for while a scan is out isn't held to the daily scan: the next turn scans", async () => {
+    // The kept-tips test's stall: expireKept cleared reclaim_at while a scan was out, the scan set
+    // it again on finishing, and the expiry's rewrite waited RECLAIM_EVERY_MS.
+    const { stub, key } = await freshRepo();
+    await runInDurableObject(stub, async (inst: Repo, state) => {
+      const sql = state.storage.sql;
+      sql.exec(
+        "INSERT INTO packs (key, objects, bytes, duplicates, agent, at) VALUES (?, 3, 300, 0, 'a', ?)",
+        `${key}/one.pack`,
+        Date.now(),
+      );
+      sql.exec(
+        "INSERT INTO refs (name, oid) VALUES ('refs/heads/main', ?), ('refs/archive/heads/a/20261201T000000Z', ?)",
+        "a".repeat(40),
+        "b".repeat(40),
+      );
+      sql.exec(
+        "INSERT OR REPLACE INTO meta (k, v) VALUES ('reclaim_due', '1')",
+      );
+      const scans: string[][] = [];
+      patchEnv(inst, {
+        EngineDomain: {
+          idFromName: (name: string) => name,
+          get: () => ({
+            fetch: async (req: Request) => {
+              if (!req.url.endsWith("/scan"))
+                return new Response("not in this test", { status: 503 });
+              const { roots } = await req.json<{ roots: string[] }>();
+              scans.push(roots);
+              // An administrator expires the kept tips while the first scan is out.
+              if (scans.length === 1)
+                expect((await inst.expireKept(Date.now())).kept).toBe(1);
+              return Response.json({
+                packs: [
+                  {
+                    key: `${key}/one.pack`,
+                    bytes: 300,
+                    live: 300,
+                    unreachable: 0,
+                    duplicates: 0,
+                  },
+                ],
+              });
+            },
+          }),
+        },
+      });
+
+      await inst.alarm();
+      expect(scans.length, "the scan that was due").toBe(1);
+      expect(scans[0], "walked with the kept tip").toContain("b".repeat(40));
+
+      await inst.alarm();
+      expect(
+        sql
+          .exec("SELECT 1 FROM refs WHERE name LIKE 'refs/archive/%'")
+          .toArray().length,
+        "the kept tip expired",
+      ).toBe(0);
+      expect(scans.length, "scanned again at once, without it").toBe(2);
+      expect(scans[1]).not.toContain("b".repeat(40));
+    });
+  });
 });
