@@ -597,6 +597,13 @@ function removeTeamGrant(
 
 // ---- direct grants ----
 
+/**
+ * `PUT /reach/access/:repoId/:accountId`: a direct grant, written at once. A person gains access
+ * only by accepting, as on GitHub: a grant to a person who holds no direct grant here yet and isn't
+ * a member of the owning org is refused (422 `invite-them`), so it goes through an invitation.
+ * Changing a person's existing grant, granting an org member, and granting an agent (which accepts
+ * nothing, and acts with at most its chain's roles anyway) stay direct.
+ */
 function putAccess(
   access: Tenant.ContextAccess,
   repoId: number,
@@ -608,10 +615,24 @@ function putAccess(
   },
 ): void {
   const context = access.context;
+  const { sql } = context;
   requireRepo(context, repoId);
   TenantAuth.requireRepoAdmin(access, repoId);
+  if (
+    !isAgentId(accountId) &&
+    ReachSql.selectAccess(sql, repoId, accountId) === undefined &&
+    !(
+      ReachSql.repoOwner(sql, repoId)?.kind === "Organization" &&
+      ReachSql.selectMember(sql, accountId) !== undefined
+    )
+  )
+    refuse(
+      422,
+      "invite-them",
+      "A person gains access to a repository by accepting an invitation: invite them",
+    );
   context.storage.transactionSync(() => {
-    ReachSql.putAccess(context.sql, repoId, accountId, grant);
+    ReachSql.putAccess(sql, repoId, accountId, grant);
     context.entity = {
       ...context.entity,
       epoch: TenantSql.bumpEpoch(context.sql),
