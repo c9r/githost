@@ -217,8 +217,8 @@ const GIT: readonly Row[] = [
     check:
       "Account core rate limit (5,000/h per token) charged on every git request inside verify; refusals are 403 primary or 429 secondary with X-RateLimit-* headers.",
     system: null,
-    status: "missing",
-    how: "[G-git-17] Weaker: the 5,000/h core limit is charged only when verify runs, on a seal-cache miss (apps/git/src/deps.ts METER); cached-seal requests go only to CredentialLimiter at 50 per 10 s, so a token making 10,000 git requests an hour on a warm isolate is never refused (up to 18,000/h passes). Refusals are 429 with no X-RateLimit headers. rate-charge-1 (5ef6d91fa) charges every request on api and mcp, not git.",
+    status: "declined",
+    how: "[G-git-17] Declined by plat-d1 with plat-fetch (2026-12-15): GitHub does not count git over HTTPS against the REST core limit, and git has its own buckets, per credential (CredentialLimiter) and per address (GitLimiter, AnonLimiter). Charging core on git would let a CI clone loop starve a token's API calls. Main charged core on every git request; this departs from it on purpose.",
     owner: "plat-retire",
   },
   {
