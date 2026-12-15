@@ -25,6 +25,7 @@ import {
   type SwapMessage,
 } from "../packs/jobs.ts";
 import * as PacksSql from "../packs/packs-sql.ts";
+import * as OrphansOps from "../packs/orphans-ops.ts";
 import * as ReclaimOps from "../packs/reclaim-ops.ts";
 import { objectsOf } from "../packs/plan.ts";
 import * as RefsSql from "../refs/refs-sql.ts";
@@ -125,6 +126,8 @@ async function index(context: Repo.Context): Promise<void> {
       deadline: now + JOB_DEADLINE_MS,
     };
     PacksSql.insertJob(sql, job);
+    // Its segments are stored before its report names them (orphans-ops.ts).
+    OrphansOps.noteWriter(sql, now);
     QueueSql.enqueue<SwapMessage>(
       sql,
       { type: "packs/swap", jobId: job.jobId },
