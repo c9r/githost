@@ -1562,6 +1562,7 @@ function threads(
     after,
     limit,
     THREAD_COMMENTS,
+    Pulls.MAX_THREAD_BYTES,
   );
 }
 
@@ -2111,6 +2112,7 @@ function readPullPage(
       0,
       Pulls.PAGE_THREADS,
       Pulls.PAGE_THREAD_COMMENTS,
+      Pulls.MAX_THREAD_BYTES,
     ),
     pending: own ?? null,
     labels: page.labels,
