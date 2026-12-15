@@ -56,7 +56,10 @@ function parsed(text: string): unknown {
 }
 
 /** The raw bytes of a JWK's `x` or `d`. */
-function raw(jwk: unknown, part: "x" | "d"): Uint8Array<ArrayBuffer> | undefined {
+function raw(
+  jwk: unknown,
+  part: "x" | "d",
+): Uint8Array<ArrayBuffer> | undefined {
   if (!isRecord(jwk) || jwk.kty !== "OKP" || jwk.crv !== "X25519")
     return undefined;
   const text = jwk[part];
@@ -131,9 +134,11 @@ async function sealBox(
 ): Promise<string> {
   const to = recipientOf(publicKeys);
   if (to === undefined) throw new Error("sealed box: no public key to seal to");
-  const pair: unknown = await crypto.subtle.generateKey({ name: "X25519" }, true, [
-    "deriveBits",
-  ]);
+  const pair: unknown = await crypto.subtle.generateKey(
+    { name: "X25519" },
+    true,
+    ["deriveBits"],
+  );
   if (!isPair(pair)) throw new Error("sealed box: no key pair made");
   const ephemeral = raw(
     await crypto.subtle.exportKey("jwk", pair.publicKey),

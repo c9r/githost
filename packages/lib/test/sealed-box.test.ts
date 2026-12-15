@@ -33,7 +33,13 @@ void describe("a sealed box", () => {
     const body = parts[4] ?? "";
     parts[4] = (body.startsWith("A") ? "B" : "A") + body.slice(1);
     assert.equal(await openBox(PRIVATE, HERE, parts.join(".")), undefined);
-    for (const bad of ["", "b1", "b1.k1.a.b.c", box + ".x", "b2" + box.slice(2)])
+    for (const bad of [
+      "",
+      "b1",
+      "b1.k1.a.b.c",
+      box + ".x",
+      "b2" + box.slice(2),
+    ])
       assert.equal(await openBox(PRIVATE, HERE, bad), undefined, bad);
   });
 
