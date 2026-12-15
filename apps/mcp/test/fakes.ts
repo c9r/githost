@@ -483,6 +483,7 @@ interface FakeOptions {
   readonly inbox?: Responder | undefined;
   readonly reads?: Responder | undefined;
   readonly repo?: Responder | undefined;
+  readonly tenant?: Responder | undefined;
   readonly account?: Responder | undefined;
   readonly anonAllow?: number | undefined;
   readonly credentialAllow?: number | undefined;
@@ -518,6 +519,7 @@ function fakeWorld(options: FakeOptions = {}): FakeWorld {
     options.reads ??
     (() => ({ status: 200, body: { repos: [], cursor: null } }));
   const repo = options.repo ?? (() => NO_CONTENT);
+  const tenant = options.tenant ?? (() => NO_CONTENT);
   const account = options.account ?? (() => NO_CONTENT);
   const accounts = newAccounts();
   const known = Object.values(accounts);
@@ -536,6 +538,9 @@ function fakeWorld(options: FakeOptions = {}): FakeWorld {
       },
       RepoDomain: {
         getByName: (name: string) => fakeStub("repo", name, sent, repo),
+      },
+      TenantDomain: {
+        getByName: (name: string) => fakeStub("tenant", name, sent, tenant),
       },
       InboxDomain: {
         getByName: (name: string) => fakeStub("inbox", name, sent, inbox),
@@ -558,6 +563,7 @@ function fakeWorld(options: FakeOptions = {}): FakeWorld {
         (s) =>
           (s.to === "account" && !isCharge(s)) ||
           s.to === "repo" ||
+          s.to === "tenant" ||
           s.to === "inbox" ||
           s.to === "reads" ||
           s.to === "directory",

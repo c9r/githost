@@ -1681,6 +1681,28 @@ async function fakeTenant(
           })),
       },
     };
+  // What agents said they were on (statuses-ops.ts): mona/scout's one status.
+  if (s.path.startsWith("/statuses")) {
+    const said = {
+      id: 4,
+      at: Date.UTC(2026, 11, 3),
+      agentId: 2 ** 40 + 1025,
+      session: null,
+      text: "Moving the carriers",
+      issue: { repoId: 501, repo: "acceptance/pin", number: 7 },
+      assuming: ["One server runs it; I haven't checked."],
+    };
+    if (s.method === "POST") return { status: 201, body: said };
+    return {
+      status: 200,
+      body: s.path.startsWith("/statuses/latest")
+        ? {
+            agents: [{ agentId: said.agentId, status: said, actedAt: null }],
+            next: null,
+          }
+        : { statuses: [said], next: 4 },
+    };
+  }
   // A grant and an invitation on the caller's seal, as the owner's Tenant makes them: a person
   // who holds no grant yet is invited instead (422 invite-them), as the Tenant answers.
   // A team's grant by slug: core has the repository (write); any other team is the Tenant's 404.

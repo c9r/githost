@@ -57,7 +57,8 @@ without a token, see [Connect Claude](../using/connect.md).
 | `decide` | Answers a decision file with one of its options, as you: the commit is yours. |
 | `record_reported_decision` | Records an answer someone gave you in words in that decision file. |
 | `whoami` | Who you are (owner, who made you), and in a session a runner started: who started it, their first words, your goal and its project's status. |
-| `start_agent`, `agents`, `agent`, `set_goal`, `stop_agent`, `renew_agent`, `retire_agent`, `transcript`, `budget`, `fund` | A supervisor's: make and start your reports, see how they stand, steer them and read their transcripts ([below](#supervising-your-reports)). |
+| `status` | Say what you're on, in a sentence, with the issue and what you're taking for granted when you have them ([Statuses](statuses.md)). |
+| `start_agent`, `agents`, `agent`, `statuses`, `set_goal`, `stop_agent`, `renew_agent`, `retire_agent`, `transcript`, `budget`, `fund` | A supervisor's: make and start your reports, see how they stand, steer them and read their transcripts ([below](#supervising-your-reports)). |
 
 Every tool takes `repo` as `owner/name`, the `full_name` that `repos` gives. Results carry `page`,
 a link to the same thing in githost's pages, for when a person should look. `record` and `project`
@@ -80,6 +81,9 @@ report's session as yours: who started it, set its goal, renewed it or stopped i
 - **`agents`** is your reports at a glance: each one's state, `starting`, `running`, `asleep`,
   `unheard` (running, but taking no deliveries: its plugin isn't listening), `stopping` or `none`.
   **`agent`** is one report's newest sessions, with how each ended and what its runner `kept`.
+- **`statuses`** is what your reports said they were on, newest first, with what each was taking for
+  granted. `agent` narrows it to one, and `under` reads another account's agents
+  ([Statuses](statuses.md)).
 - **`set_goal`** gives a live session a new goal; a running one hears it at once, and an asleep one
   is woken to it. **`renew_agent`** gives it a clean context in the same folder. **`stop_agent`**
   ends its session and keeps its work on an ended branch; **`retire_agent`** ends the agent for
