@@ -169,13 +169,13 @@ lists, and anyone who can push the branch can put it back: [Kept tips](archived-
   the last pusher's own approval doesn't count with `require_last_push_approval`), no
   outstanding change requests, every review conversation resolved when
   `required_conversation_resolution` (any revision, outdated threads too), required checks passing at the head, the head containing the
-  base's tip when `strict`, the merger an approver when `require_merger_approval`, and no
+  base's tip when `strict`, and no
   `lock_branch`. `bypass_pull_request_allowances` users, and members of its teams, skip the
   review requirements (and may push directly);
   repository admins skip everything (except lock, draft and conflicts) when `enforce_admins` is
   off. A refused merge is `405` with `merge_blockers`. `GET …/pulls/:n` shows the same as
   `merge_blockers: [{rule, reason, hint, scope: "pull"|"you"}]` (scope `you`: only the caller is
-  blocked, e.g. the author) and `mergeable_state`: `draft`, `dirty` (conflicts), `blocked`,
+  blocked) and `mergeable_state`: `draft`, `dirty` (conflicts), `blocked`,
   `behind` (strict, head lacks the base tip), `unstable` (non-required checks failing),
   `clean` or `unknown`.
 - **Pushes** to a ref under a rule: refused if it requires pull requests, unless the pusher is
@@ -352,6 +352,18 @@ entry count, or null when a recursive listing was truncated (it stops walking at
 The 10,000 cap is a Worker memory bound: a recursive listing at 100,000 entries measured
 +62 MB of Worker memory. GitHub-shaped clients use v3 `git/trees`, which truncates at 100,000
 entries as GitHub does; past that, clone.
+
+### `GET /api/repos/:repo/tree/commits?ref=<ref|oid>&path=<dir>&name=<entry>…`
+Each entry's last commit, for a directory listing: `{"ref", "commit": oid, "entries": {name:
+oid}, "commits": {oid: commit}, "complete": bool, "before": ms|null}`. Each commit is shaped as
+in `/commits` (with `pushedBy` and `provenance`) and given once however many entries name it.
+`name` (repeatable) limits the answer to those entries, such as a page of a long listing;
+without it, the directory's first 1,000. An entry's last commit is the one `git log -1 --
+<path>/<name>` names: through a merge, history follows the parent whose entry the merge kept.
+One walk answers every entry, newest commit first, and reads at most 5,000 commits. When the
+walk stops there, `complete` is false and the entries it didn't reach are absent from `entries`.
+Each of those last changed before `before`, so the page can say "older than" that date instead
+of leaving a blank.
 
 ### `GET /api/repos/:repo/blob?ref=<ref|oid>&path=<file>`
 `{"path", "oid", "size", "binary": bool, "content": string|null, "encoding": "utf-8"|"base64"}`

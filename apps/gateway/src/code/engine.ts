@@ -41,6 +41,7 @@ const BY_COMMIT = new Set([
   "commits",
   "log",
   "history",
+  "tree-commits",
   "commit",
   "contents",
   "object",
