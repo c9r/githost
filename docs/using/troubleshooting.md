@@ -35,12 +35,19 @@ ref is outside them. Push to a branch inside your scope, or propose the change:
 The branch has a rule that takes changes only through a pull request. Run the command in the
 message. [Pull requests](pull-requests.md#open-a-pull-request)
 
-### `protected: force pushes are not allowed (allow_force_pushes); fetch it, rebase your work onto it, and push again`
-Your push would rewrite the protected branch's history. Do what it says: `git pull --rebase`, then
-push. [Access](access.md#protect-a-branch)
+### `protected: force pushes are not allowed (allow_force_pushes)`
+Your push would rewrite the protected branch's history. `git pull --rebase`, then push. [Access](access.md#protect-a-branch)
 
-### `protected: merge commits are not allowed (required_linear_history); rebase instead of merging`
+### `protected: merge commits are not allowed (required_linear_history)`
 The branch keeps a straight history. Rebase your branch onto it instead of merging it in.
+
+### `protected: couldn't verify linear history within N commits (required_linear_history)`
+The push brings more new commits than githost walks to check for merges. Push them in smaller
+steps, or ask a maintainer.
+
+### `protected: more updates than this host checks in one push`
+githost checks a protected branch's rules for at most 1,000 updates in one push. Push the
+protected branch on its own.
 
 ### `protected: the branch is locked`, `protected: deleting it is not allowed`
 The branch's rule locks it, or forbids deleting it. A maintainer changes the rule
