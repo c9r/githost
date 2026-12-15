@@ -243,6 +243,14 @@ interface Person {
   readonly paths: readonly string[] | null;
 }
 
+/** `GET /reach/assignable`: who an issue or pull request may be assigned to, by id. */
+interface AssignableAnswer {
+  /** By id; at most 500. */
+  readonly ids: readonly number[];
+  /** The scan stopped at its bound with candidates left. */
+  readonly more: boolean;
+}
+
 interface PeopleAnswer {
   readonly people: readonly Person[];
   readonly next: number | null;
@@ -352,6 +360,7 @@ export type {
   Via,
   Person,
   PeopleAnswer,
+  AssignableAnswer,
   Refusal,
 };
 export {

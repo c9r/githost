@@ -148,9 +148,27 @@ describe("notify at ingest: the rule", () => {
     authorId: PERSON,
     assignees: [OTHER],
     mentions: [],
+    teamMentions: [],
     told: [],
     named: AGENT,
   };
+
+  it("tells a mentioned team's members only where nothing else tells them, and never the actor", () => {
+    expect([
+      ...NotifyRecipients.recipients({
+        ...base,
+        type: "issues.comment_created",
+        named: null,
+        mentions: [AGENT],
+        teamMentions: [OWNER, PERSON, OTHER, AGENT, 77],
+      }),
+    ]).toEqual([
+      [PERSON, "comment"],
+      [OTHER, "assign"],
+      [AGENT, "mention"],
+      [77, "team_mention"],
+    ]);
+  });
 
   it("names a requested reviewer last, over any other reason", () => {
     expect([

@@ -12,7 +12,9 @@ import { ISSUES_ROUTES } from "./issues/issues-routes.ts";
 import { DECISIONS_ROUTES } from "./decisions/decisions-routes.ts";
 import { RECORD_ROUTES } from "./record/record-routes.ts";
 import { MERGE_ROUTES } from "./merge/merge-routes.ts";
+import { PACKS_CONSUMERS, PACKS_OBJECT_ROUTES } from "./packs/jobs-table.ts";
 import { MERGE_QUEUE_ROUTES } from "./merge-queue/merge-queue-routes.ts";
+import { PROTECTION_ROUTES } from "./protection/protection-routes.ts";
 import { PULLS_ROUTES } from "./pulls/pulls-routes.ts";
 import { READS_ROUTES } from "./reads/reads-routes.ts";
 import { REPO_ROUTES, REPO_SERVICE_ROUTES } from "./repo/repo-routes.ts";
@@ -33,6 +35,8 @@ const OBJECT_ROUTES: Readonly<Record<string, readonly Route[]>> = {
     ...DECISIONS_ROUTES,
     ...RECORD_ROUTES,
     ...CI_ROUTES,
+    ...PACKS_OBJECT_ROUTES,
+    ...PROTECTION_ROUTES,
     ...COMMITS_ROUTES,
   ],
   TenantDomain: TENANT_ROUTES,
@@ -49,7 +53,7 @@ const SERVICE_ROUTES: readonly Route[] = [
 ];
 
 /** The queues the Worker consumes. */
-const CONSUMERS: readonly Consumer[] = [];
+const CONSUMERS: readonly Consumer[] = [...PACKS_CONSUMERS];
 
 /** The production subrequest limit every invocation stays comfortably within (charter). */
 const SUBREQUEST_CEILING = 16;

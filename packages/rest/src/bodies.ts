@@ -89,6 +89,12 @@ const prose = (t: string): string =>
 export interface Candidates {
   readonly numbers: readonly number[];
   readonly logins: readonly string[];
+  /**
+   * The repository owner's teams the text may mention: `@<owner>/<slug>`'s slugs, lowercased, from
+   * the same slashed candidates (so within MAX_SLASHED). A write passes them to Repo as `teams`,
+   * which expands them through the org's Tenant; a slug that names no team, or an agent, is left out there.
+   */
+  readonly teams: readonly string[];
   readonly shas: readonly string[];
 }
 
@@ -126,7 +132,14 @@ export function candidates(text: string, full: string): Candidates {
   const shas = [...new Set([...t.matchAll(SHA)].map((m) => m[1] ?? ""))]
     .filter((s) => s !== "")
     .slice(0, MAX_SHAS);
-  return { numbers: [...numbers], logins, shas };
+  const prefix = owner.toLowerCase() + "/";
+  const teams =
+    owner === ""
+      ? []
+      : [...slashed]
+          .filter((l) => l.startsWith(prefix))
+          .map((l) => l.slice(prefix.length));
+  return { numbers: [...numbers], logins, teams, shas };
 }
 
 /**

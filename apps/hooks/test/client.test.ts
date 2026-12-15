@@ -35,9 +35,9 @@ void describe("the hooks client", () => {
   void it("says why a call didn't run as it was told", async () => {
     const off = {
       ran: false,
-      why: "off",
-      message: "hooks are off on this instance",
-      ms: 0,
+      why: "timeout",
+      message: "the hook ran past its wall clock",
+      ms: 5000,
     };
     deepStrictEqual(
       await judge(

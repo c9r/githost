@@ -1,0 +1,133 @@
+// Making people, organizations and agents over REST: each call on the caller's seal, and auth
+// deciding who may. What auth decides is tested in auth; here, what api sends and answers.
+import { describe, expect, it } from "vitest";
+import { MADE_ACCOUNT_ID, claimAt, fakeWorld } from "./fakes.ts";
+import { call } from "./http.ts";
+
+describe("POST /api/v3/admin/users and /admin/organizations", () => {
+  it("asks auth for the account with S(api, create) on the caller's seal", async () => {
+    const w = fakeWorld();
+    const r = await call(w, "POST", "/api/v3/admin/users", {
+      auth: "Bearer " + w.accounts.admin.token,
+      body: { login: "octo", name: "Octo" },
+    });
+    expect(r.status).toBe(201);
+    expect(r.body).toMatchObject({
+      id: MADE_ACCOUNT_ID,
+      login: "octo",
+      type: "User",
+    });
+    const made = w.sent.find((s) => s.path === "/service/accounts");
+    expect(made?.body).toEqual({ login: "octo", type: "User", name: "Octo" });
+    if (made === undefined) throw new Error("no create call");
+    expect(await claimAt(made, "auth")).toEqual({
+      iss: "api",
+      purpose: "create",
+      acting: "on",
+    });
+  });
+
+  it("makes an organization, and refuses naming a first owner other than the caller", async () => {
+    const w = fakeWorld();
+    const auth = "Bearer " + w.accounts.person.token;
+    const r = await call(w, "POST", "/api/v3/admin/organizations", {
+      auth,
+      body: { login: "acme", profile_name: "Acme" },
+    });
+    expect(r.status).toBe(201);
+    expect(r.body).toMatchObject({ login: "acme", type: "Organization" });
+    const other = await call(w, "POST", "/api/v3/admin/organizations", {
+      auth,
+      body: { login: "acme2", admin: "someone-else" },
+    });
+    expect(other.status).toBe(422);
+  });
+
+  it("refuses a stranger 401 and a missing login 422, asking auth nothing", async () => {
+    const w = fakeWorld();
+    expect(
+      (await call(w, "POST", "/api/v3/admin/users", { body: { login: "x" } }))
+        .status,
+    ).toBe(401);
+    expect(
+      (
+        await call(w, "POST", "/api/v3/admin/users", {
+          auth: "Bearer " + w.accounts.admin.token,
+          body: {},
+        })
+      ).status,
+    ).toBe(422);
+    expect(w.sent.filter((s) => s.path === "/service/accounts")).toEqual([]);
+  });
+});
+
+describe("agents", () => {
+  it("makes the caller's agent and answers its token once", async () => {
+    const w = fakeWorld();
+    const r = await call(w, "POST", "/api/v3/user/agents", {
+      auth: "Bearer " + w.accounts.person.token,
+      body: { name: "scout" },
+    });
+    expect(r.status).toBe(201);
+    expect(r.body).toMatchObject({
+      type: "Bot",
+      name: "scout",
+      token: "ghp_agentnew",
+    });
+    const made = w.sent.find((s) => s.to === "account" && s.path === "/agents");
+    expect(made?.authorization).toMatch(/^Bearer \S+$/);
+  });
+
+  it("makes an organization's agent at the organization, 404 for a login that isn't one", async () => {
+    const w = fakeWorld();
+    const auth = "Bearer " + w.accounts.person.token;
+    const r = await call(w, "POST", "/api/v3/orgs/acceptance/agents", {
+      auth,
+      body: { name: "builder" },
+    });
+    expect(r.status).toBe(201);
+    expect(
+      (
+        await call(w, "POST", "/api/v3/orgs/mona/agents", {
+          auth,
+          body: { name: "builder" },
+        })
+      ).status,
+    ).toBe(404);
+  });
+
+  it("revokes and restores an agent at its own object; a restore answers a new token", async () => {
+    const w = fakeWorld();
+    const auth = "Bearer " + w.accounts.person.token;
+    const revoked = await call(
+      w,
+      "POST",
+      "/api/v3/agents/acceptance/w/revoke",
+      {
+        auth,
+      },
+    );
+    expect([revoked.status, revoked.body]).toMatchObject([
+      200,
+      { revoked: true },
+    ]);
+    const restored = await call(
+      w,
+      "POST",
+      "/api/v3/agents/acceptance/w/restore",
+      { auth },
+    );
+    expect(restored.body).toMatchObject({
+      revoked: false,
+      token: "ghp_agentnew",
+    });
+    expect(
+      w.sent.filter((s) => s.to === "account").map((s) => [s.method, s.path]),
+    ).toEqual([
+      ["GET", "/agents/w"],
+      ["POST", "/revoke"],
+      ["GET", "/agents/w"],
+      ["POST", "/restore"],
+    ]);
+  });
+});
