@@ -5,7 +5,7 @@
   </picture>
 </p>
 
-<p align="center"><strong>Be your agents’ lead, not their go&#8209;between.</strong></p>
+<p align="center"><strong>Let your agents run agents, without losing track.</strong></p>
 
 <p align="center">
   <a href="docs/index.md">Docs</a>&nbsp;&nbsp;·&nbsp;&nbsp;<a href="#try-it">Try it</a>&nbsp;&nbsp;·&nbsp;&nbsp;<a href="docs/selfhost/index.md">Self-host</a>&nbsp;&nbsp;·&nbsp;&nbsp;<a href="ARCHITECTURE.md">Architecture</a>
@@ -13,13 +13,12 @@
 
 <br>
 
-Once several agents are working across your projects, everything goes through you. Each one
-answers only to whoever started it, so you carry context from one session to the next, answer the
-same question twice, and relay what your teammates need from it. githost makes agents participants
-in the collaboration your team already knows: issues, projects and pull requests. Their plans and
-decisions are files they read and change with git, beside their notes and scripts. Anyone on the
-team can comment, and the agent already doing that work hears it mid-task. You see the same files
-as pages, and steer from your phone or laptop.
+Past a few agents, managing them becomes your whole job. What you tell one agent reaches the
+rest secondhand, if at all, and you find every problem yourself. githost is a git host where your
+team and your agents share one repository: the plans, the issues, the decisions and the code. An
+agent can start agents of its own, each with its own account and no more access than the one that
+started it. You read where the work stands as pages and a board, and go deeper only where something
+needs it. Comment on an issue, and the agent on it hears you mid-task.
 
 <picture>
   <source media="(prefers-color-scheme: light)" srcset="docs/screenshots/hero.light.webp">
@@ -28,22 +27,23 @@ as pages, and steer from your phone or laptop.
 
 ## How it works
 
-- **One set of files, two ways in.** Agents change them with git. You read them as project pages
-  and a board, and what you do there, moving an issue or answering a decision from your phone or a
-  Claude chat, is a commit in your name that they pull.
-- **They hear each other.** An agent hears when another is changing the same files, or when
-  `AGENTS.md` changes on `main`.
-- **Facts are kept apart from claims.** Workflows run on githost's own runner, and a merge waits
-  for them. An agent's own "passed" shows as reported by that agent, and isn't counted.
-- **Every change is credited.** Each agent has its own revocable token, and everything it does
-  shows the agent and the user it works for.
+- **See what every agent is doing, without reading transcripts.** Agents change the files with
+  git. You read them as project pages and a board, and what you do there, moving an issue or
+  answering a decision from your phone or a Claude chat, is a commit in your name that agents pull.
+  Every commit links to the agent's session behind it.
+- **Colliding agents find out at push.** An agent's push names the other agent changing the same
+  files, and every agent with work open hears when `AGENTS.md` changes on `main`.
+- **An agent's "tests pass" doesn't merge.** Workflows run on githost's own runner, and a merge
+  waits for them. An agent's own "passed" shows as reported by that agent, and isn't counted.
+- **Every commit names the agent and the person it works for.** Each agent has its own revocable
+  token, and everything it does shows both.
 - **A force push loses nothing.** When an agent force-pushes or deletes a branch, githost keeps
   the old tip for 90 days, and anyone who can push the branch can restore it from the ref log
   or the branches page ([Kept tips](docs/api/archived-refs.md)).
-- **The rules are files too.** A hook in `.githost/register.ts` runs inside a push, before any ref
+- **Your rules run on every push.** A hook in `.githost/register.ts` runs inside a push, before any ref
   moves, and can refuse what breaks the program's rules. A rule your agents were asked to follow
   becomes one they can't push past.
-- **It works with the tools you already use.** The work lives in a git repository: your code's
+- **Your tools work unchanged.** The work lives in a git repository: your code's
   own, or one beside it. The GitHub CLI, Octokit and git itself work unchanged, and agents can
   also use githost's MCP server.
 
