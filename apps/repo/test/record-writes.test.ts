@@ -578,11 +578,27 @@ describe("record: writes", () => {
           owner(),
           {
             path: parent.path,
+            base: await blobOid(parentText),
             item: "Measure it",
             title: "Measure it",
             body: "",
           },
           T0 + 2_100,
+        ),
+      );
+      // A page read before the parent changed: refused, nothing written.
+      const stale = await refused(
+        RecordWrites.promote(
+          access,
+          owner(),
+          {
+            path: parent.path,
+            base: await blobOid("an older text"),
+            item: "Shrink the logo",
+            title: "Shrink the logo",
+            body: "",
+          },
+          T0 + 2_150,
         ),
       );
       fake.calls.length = 0;
@@ -591,6 +607,7 @@ describe("record: writes", () => {
         owner(),
         {
           path: parent.path,
+          base: await blobOid(parentText),
           item: "Shrink the logo",
           title: "Shrink the logo",
           body: "Half the height.",
@@ -601,6 +618,7 @@ describe("record: writes", () => {
         RecordSql.selectFileRow(access.context.sql, "record_files", path);
       return {
         missing,
+        stale,
         child,
         calls: [...fake.calls],
         tip: RefsSql.select(access.context.sql, "refs/heads/main")?.oid,
@@ -611,6 +629,7 @@ describe("record: writes", () => {
     });
     // A ticked item, or one in fenced code, isn't promoted.
     expect(out.missing).toBe(422);
+    expect(out.stale).toBe(409);
     expect(out.child.path).toBe("issues/shrink-the-logo.md");
     expect(out.child.number).toBeGreaterThan(0);
     expect(out.tip).toBe(out.child.commit);
