@@ -180,6 +180,11 @@ describe("pulls: reviews", () => {
         T0 + 2,
       );
       const approved = PullsSql.select(access.context.sql, 1001, n);
+      const verdictsBefore = PullsSql.selectLatestVerdicts(
+        access.context.sql,
+        n,
+        31,
+      );
       PullsOps.moveHead(
         access,
         agent,
@@ -201,8 +206,30 @@ describe("pulls: reviews", () => {
         n,
         review.reviewId,
       )?.state;
-      return { ownApproval, approved, moved, dismissed };
+      const verdictsAfter = PullsSql.selectLatestVerdicts(
+        access.context.sql,
+        n,
+        31,
+      );
+      return {
+        ownApproval,
+        approved,
+        moved,
+        dismissed,
+        verdictsBefore,
+        verdictsAfter,
+        revisionAfter: PullsSql.selectRevision(access.context.sql, n),
+      };
     });
+    // What the Tenant's review list carries: each reviewer's latest, at the revision it was given;
+    // the head's move makes the pull's revision 2, so the dismissal is plainly not current.
+    expect(out.verdictsBefore).toEqual([
+      { authorId: OWNER, state: "APPROVED", revision: 1 },
+    ]);
+    expect(out.verdictsAfter).toEqual([
+      { authorId: OWNER, state: "DISMISSED", revision: 1 },
+    ]);
+    expect(out.revisionAfter).toBe(2);
     expect(out.ownApproval).toBe(422);
     expect(out.approved?.reviewState).toBe("approved");
     expect(out.approved?.waitingOn).toEqual({
@@ -344,6 +371,106 @@ describe("pulls: reviews", () => {
 });
 
 describe("pulls: threads and merging", () => {
+  it("puts a reply where the comment it answers is, whatever it says (a missing pull is 404)", async () => {
+    const out = await withCollab((access) => {
+      const n = open(access).number;
+      const root = PullsOps.commentOnLine(
+        access,
+        owner,
+        n,
+        { path: "a.ts", line: 1, side: "LEFT", body: "Why?" },
+        T0 + 1,
+      );
+      const reply = PullsOps.commentOnLine(
+        access,
+        agent,
+        n,
+        { path: "", line: 9, body: "Because.", inReplyTo: root.commentId },
+        T0 + 2,
+      );
+      const elsewhere = thrown(() =>
+        PullsOps.commentOnLine(
+          access,
+          agent,
+          n + 1,
+          { path: "", line: 1, body: "?", inReplyTo: root.commentId },
+          T0 + 3,
+        ),
+      ).status;
+      return { reply, elsewhere };
+    });
+    expect([out.reply.path, out.reply.line, out.reply.side]).toEqual([
+      "a.ts",
+      1,
+      "LEFT",
+    ]);
+    expect(out.elsewhere).toBe(404);
+  });
+
+  it("reads a thread by its root, chained replies too, with `more` past the cap, and ends a page past its bytes", async () => {
+    const out = await withCollab((access) => {
+      const { sql } = access.context;
+      const n = open(access).number;
+      const big = "x".repeat(1000);
+      // Three threads; the first has a reply to a reply, and 4 comments in all.
+      const roots = [1, 2, 3].map((i) =>
+        PullsOps.commentOnLine(
+          access,
+          owner,
+          n,
+          { path: "a.ts", line: i, body: big },
+          T0 + i,
+        ),
+      );
+      const first = roots[0];
+      if (first === undefined) throw new Error("three roots");
+      let parent = first.commentId;
+      for (let i = 0; i < 3; i++)
+        parent = PullsOps.commentOnLine(
+          access,
+          agent,
+          n,
+          { path: "a.ts", line: 1, body: big, inReplyTo: parent },
+          T0 + 10 + i,
+        ).commentId;
+      const all = PullsSql.selectThreads(sql, 1001, n, 0, 10, 3, 1 << 20);
+      // 3500 bytes: the first thread (3 comments shown) fits, the second would pass it.
+      const tight = PullsSql.selectThreads(sql, 1001, n, 0, 10, 3, 3500);
+      const rest = PullsSql.selectThreads(
+        sql,
+        1001,
+        n,
+        Number(tight.next),
+        10,
+        3,
+        3500,
+      );
+      // One thread over the budget alone still comes: a page is never empty while threads remain.
+      const alone = PullsSql.selectThreads(sql, 1001, n, 0, 10, 3, 10);
+      return {
+        all,
+        tight,
+        rest,
+        alone,
+        root: PullsSql.selectThreadRoot(sql, parent),
+        first: first.commentId,
+      };
+    });
+    expect(out.all.items.map((t) => [t.comments.length, t.more])).toEqual([
+      [3, true],
+      [1, false],
+      [1, false],
+    ]);
+    expect(out.all.next).toBeNull();
+    expect(out.tight.items).toHaveLength(1);
+    expect(out.tight.next).toBe(String(out.first));
+    // The other two fit the budget together: the last page.
+    expect(out.rest.items).toHaveLength(2);
+    expect(out.rest.next).toBeNull();
+    expect(out.alone.items).toHaveLength(1);
+    expect(out.root).toBe(out.first);
+  });
+
   it("resolves a thread, outdates its line on a push, and closes the issue part on merge", async () => {
     const out = await withCollab((access) => {
       const { sql } = access.context;

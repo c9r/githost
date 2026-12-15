@@ -32,7 +32,7 @@ import { authorizeAs } from "../auth/authorize";
 import { changedPaths, type EngineMerge, mergePullNow } from "./merge";
 import { actorId, type QueueBody, type RepoEvent } from "../events/emit";
 import { MAX_FOREIGN_REFS } from "../issues/store";
-import type { Kind } from "../registry";
+import type { Kind } from "../directory/directory";
 import { type ForkPush, forkDeleted, forkPushOf, syncForkPulls } from "./forks";
 import type { Owners } from "./owners";
 import { REF_PATHS } from "../overlap/store";
@@ -134,14 +134,7 @@ type CheckStub = Pick<ReturnType<typeof repoStub>, "noteCheck">;
 async function forkSync(env: Env, e: RepoEvent, fork: ForkPush): Promise<void> {
   const rest = await syncForkPulls(env, fork);
   if (rest.length === 0) return;
-  const queue = env.COLLAB_QUEUE;
-  if (queue === undefined) {
-    console.error(
-      `fork sync ${fork.fork} ${fork.ref}: ${rest.length} pull requests left for the next push (no queue)`,
-    );
-    return;
-  }
-  await queue.send({
+  await env.COLLAB_QUEUE.send({
     ...e,
     type: FORK_SYNC,
     payload: { ...(e.payload as object), outgoing_pulls: rest },
@@ -161,9 +154,8 @@ async function handle(env: Env, b: QueueBody, last: boolean): Promise<void> {
     if (moved) await commitRefs(env, e, p);
     const fork = forkPushOf(e);
     // Both in one invocation would be 4 + 12 of BUDGET's 16: the re-sync goes on as its own envelope.
-    const queue = env.COLLAB_QUEUE;
-    if (fork !== undefined && moved && queue !== undefined)
-      await queue.send({ ...e, type: FORK_SYNC });
+    if (fork !== undefined && moved)
+      await env.COLLAB_QUEUE.send({ ...e, type: FORK_SYNC });
     else if (fork !== undefined) await forkSync(env, e, fork);
   } else if (e.type === COMMIT_REFS) {
     await commitRefs(env, e, e.payload as PushPayload);
@@ -232,9 +224,8 @@ async function commitRefs(
   const { page, more } = commitPage(log);
   const last = page.at(-1);
   // The next page.
-  const queue = env.COLLAB_QUEUE;
-  if (more && last !== undefined && queue !== undefined)
-    await queue.send({
+  if (more && last !== undefined)
+    await env.COLLAB_QUEUE.send({
       ...e,
       type: COMMIT_REFS,
       payload: { ...p, refs_after: last.oid },
@@ -279,9 +270,7 @@ async function commitRefs(
 
 /** Issue files to close (conversations/close.ts), as a CLOSE_FILES envelope: one queue send. */
 async function sendClose(env: Env, e: RepoEvent, job: CloseFiles) {
-  const queue = env.COLLAB_QUEUE;
-  if (queue === undefined) return;
-  await queue.send({ ...e, type: CLOSE_FILES, payload: job });
+  await env.COLLAB_QUEUE.send({ ...e, type: CLOSE_FILES, payload: job });
 }
 
 /**

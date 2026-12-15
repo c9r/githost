@@ -206,6 +206,32 @@ describe("signing in with GitHub", () => {
     );
   });
 
+  it("refuses someone new whose GitHub account has no verified email, when the instance asks for one", async () => {
+    await seed(
+      "INSERT INTO settings (key, value) VALUES ('join', '\"open\"'), ('verifiedEmail', 'true') " +
+        "ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+    );
+    const someone = newcomer();
+    const done = await signIn(
+      new Jar(),
+      fixtureCode(someone.id, someone.login, "-"),
+    );
+    expect(done.location).toBe(
+      "/join/refused?" +
+        new URLSearchParams({
+          reason: "email_unverified",
+          provider: "github",
+          as: someone.login,
+        }).toString(),
+    );
+    // Nothing was made: no identity for them.
+    const made = await env.signin
+      .prepare("SELECT account_id FROM identities WHERE subject = ?")
+      .bind(String(someone.id))
+      .first();
+    expect(made).toBeNull();
+  });
+
   it("sends someone invited to /join, makes their account, and signs them in", async () => {
     const someone = newcomer();
     await seed(

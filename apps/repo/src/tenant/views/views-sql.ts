@@ -4,11 +4,13 @@
 import type { SqlStorage } from "@cloudflare/workers-types";
 import type { Migration } from "@githost/lib/migrate";
 import migration0001 from "../../../migrations/views/0001-views.sql";
+import migration0002 from "../../../migrations/views/0002-received.sql";
 import type * as Reach from "../reach/reach.ts";
 import type * as Views from "./views.ts";
 
 const viewsMigrations: readonly Migration[] = [
   { aspect: "views", version: 1, name: "views", sql: migration0001 },
+  { aspect: "views", version: 2, name: "received", sql: migration0002 },
 ];
 
 // ---- a home's sources ----
@@ -21,6 +23,16 @@ type SourceRow = {
 };
 
 /** An account's sources, by id: at most `limit`. */
+/** How many sources an account has (its primary key's range). */
+function countSources(sql: SqlStorage, accountId: number): number {
+  return sql
+    .exec<{ readonly n: number }>(
+      "SELECT COUNT(*) AS n FROM sources WHERE account_id = ?",
+      accountId,
+    )
+    .one().n;
+}
+
 function selectSources(
   sql: SqlStorage,
   accountId: number,
@@ -205,17 +217,117 @@ function dropHome(sql: SqlStorage, home: number): void {
     .toArray();
 }
 
-export type { CursorRow, SourceRow };
+// ---- a home's received invitations ----
+
+/** The sender invited the account: it replaces any for the same target from the same sender. */
+function putReceived(
+  sql: SqlStorage,
+  accountId: number,
+  tenantId: number,
+  i: Reach.Invitation,
+): void {
+  sql
+    .exec(
+      "DELETE FROM received_invitations WHERE account_id = ? AND tenant_id = ? AND kind = ? " +
+        "AND COALESCE(repo_id, 0) = ? RETURNING invite_id",
+      accountId,
+      tenantId,
+      i.kind,
+      i.repoId ?? 0,
+    )
+    .toArray();
+  sql
+    .exec(
+      "INSERT INTO received_invitations (account_id, tenant_id, invite_id, kind, repo_id, role, " +
+        "invited_by, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) " +
+        "ON CONFLICT (account_id, tenant_id, invite_id) DO NOTHING RETURNING invite_id",
+      accountId,
+      tenantId,
+      i.inviteId,
+      i.kind,
+      i.repoId,
+      i.role,
+      i.invitedBy,
+      i.createdAt,
+      i.expiresAt,
+    )
+    .toArray();
+}
+
+function removeReceived(
+  sql: SqlStorage,
+  accountId: number,
+  tenantId: number,
+  inviteId: number,
+): void {
+  sql
+    .exec(
+      "DELETE FROM received_invitations WHERE account_id = ? AND tenant_id = ? AND invite_id = ? " +
+        "RETURNING invite_id",
+      accountId,
+      tenantId,
+      inviteId,
+    )
+    .toArray();
+}
+
+type ReceivedRow = {
+  readonly tenantId: number;
+  readonly inviteId: number;
+  readonly kind: Reach.Invitation["kind"];
+  readonly repoId: number | null;
+  readonly inviteeId: number;
+  readonly role: Reach.Invitation["role"];
+  readonly invitedBy: number;
+  readonly createdAt: number;
+  readonly expiresAt: number;
+};
+
+/**
+ * The account's unexpired received invitations, oldest first, after `after` (created_at, tenant,
+ * invite of the last one read; null from the start): at most `limit`.
+ */
+function selectReceived(
+  sql: SqlStorage,
+  accountId: number,
+  now: number,
+  after: readonly [number, number, number] | null,
+  limit: number,
+): ReceivedRow[] {
+  const args: number[] = [accountId, now];
+  let keyset = "";
+  if (after !== null) {
+    keyset = " AND (created_at, tenant_id, invite_id) > (?, ?, ?)";
+    args.push(...after);
+  }
+  return sql
+    .exec<ReceivedRow>(
+      "SELECT tenant_id AS tenantId, invite_id AS inviteId, kind, repo_id AS repoId, " +
+        "account_id AS inviteeId, role, invited_by AS invitedBy, created_at AS createdAt, " +
+        "expires_at AS expiresAt FROM received_invitations WHERE account_id = ? AND expires_at > ?" +
+        keyset +
+        " ORDER BY created_at, tenant_id, invite_id LIMIT ?",
+      ...args,
+      limit,
+    )
+    .toArray();
+}
+
+export type { CursorRow, ReceivedRow, SourceRow };
 export {
+  countSources,
   viewsMigrations as migrations,
   ackThrough,
   append,
   dropHome,
+  putReceived,
   putSource,
+  removeReceived,
   removeSource,
   selectApplied,
   selectCursor,
   selectPending,
+  selectReceived,
   selectSources,
   setApplied,
   setDue,

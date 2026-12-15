@@ -857,8 +857,7 @@ describe("webhooks", () => {
   });
 
   it("refuses webhook targets inside the operator's network, unless the operator allows them", async () => {
-    const no = {};
-    const ok = (u: string) => hookTargetRefusal(new URL(u), no);
+    const ok = (u: string) => hookTargetRefusal(new URL(u));
     for (const u of [
       "http://127.0.0.1/x",
       "http://127.1/x",
@@ -898,15 +897,9 @@ describe("webhooks", () => {
       "https://hooks.test:8443/a?b=c",
     ])
       expect(ok(u), u).toBeNull();
-    expect(hookTargetRefusal(new URL("ftp://hooks.example.com/"), no)).toMatch(
+    expect(hookTargetRefusal(new URL("ftp://hooks.example.com/"))).toMatch(
       /http/,
     );
-    // The operator's general setting: private targets allowed (an internal CI server).
-    expect(
-      hookTargetRefusal(new URL("http://10.1.2.3/x"), {
-        WEBHOOK_PRIVATE_TARGETS: "allow",
-      }),
-    ).toBeNull();
 
     expect(
       (await call("POST", "/api/repos", { name: "hooktargets", writers: [] }))
@@ -1007,24 +1000,7 @@ describe("webhooks", () => {
       status_code: 0,
       status: stringMatching(/^refused: the URL is not a public address/),
     });
-    // The operator allows private targets: delivered; an endless body is cut at the excerpt.
-    await deliveryConsumer(
-      fakeBatch("githost-hook-deliveries", [
-        fakeMessage(msg(inside.id, "31111111-2222-5333-8444-555555555555"), 1),
-      ]),
-      { ...e, WEBHOOK_PRIVATE_TARGETS: "allow" },
-      send,
-    );
-    expect(sent).toBe(1);
-    expect(pulled).toBeLessThan(8);
-    const full = (
-      await call<{ response: { payload: string } }>(
-        "GET",
-        `${D}/${(await call<{ id: number }[]>("GET", D)).json[0]?.id}`,
-      )
-    ).json;
-    expect(full.response.payload.length).toBe(4096);
-    // A connection error says only that it failed: not which port or host answered.
+    // A public target: delivered; an endless body is cut at the excerpt.
     const pub = (await stub.createHook("acceptance/inside", {
       name: "web",
       active: true,
@@ -1036,6 +1012,24 @@ describe("webhooks", () => {
         secret: null,
       },
     })) as { id: number };
+    await deliveryConsumer(
+      fakeBatch("githost-hook-deliveries", [
+        fakeMessage(msg(pub.id, "31111111-2222-5333-8444-555555555555"), 1),
+      ]),
+      e,
+      send,
+    );
+    expect(sent).toBe(1);
+    expect(pulled).toBeLessThan(8);
+    const PD = `/api/v3/repos/acceptance/inside/hooks/${pub.id}/deliveries`;
+    const full = (
+      await call<{ response: { payload: string } }>(
+        "GET",
+        `${PD}/${(await call<{ id: number }[]>("GET", PD)).json[0]?.id}`,
+      )
+    ).json;
+    expect(full.response.payload.length).toBe(4096);
+    // A connection error says only that it failed: not which port or host answered.
     mode = "throw";
     const m3 = fakeMessage(
       msg(pub.id, "41111111-2222-5333-8444-555555555555"),

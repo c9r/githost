@@ -23,6 +23,34 @@ async function readRecord(
   ).json<Record_.Summary>();
 }
 
+/** `GET /record/projects`: the projects at and below `under`, a page after `after`. */
+async function listProjects(
+  access: CollabAccess,
+  repoId: number,
+  under: string,
+  after: string | null,
+): Promise<Record_.ProjectList> {
+  return (
+    await callRepo(
+      access,
+      repoId,
+      "GET",
+      "/record/projects" + query({ under: under === "" ? null : under, after }),
+    )
+  ).json<Record_.ProjectList>();
+}
+
+/** `POST /record/projects`: a new project's status file, one commit by the caller. Refusals throw. */
+async function createProject(
+  access: CollabAccess,
+  repoId: number,
+  req: Record_.NewProject,
+): Promise<Record_.ProjectMade> {
+  return (
+    await callRepo(access, repoId, "POST", "/record/projects", req)
+  ).json<Record_.ProjectMade>();
+}
+
 /** `GET /record/files`. */
 async function listRecordFiles(
   access: CollabAccess,
@@ -102,17 +130,6 @@ async function similarIssues(
 
 /** A comment's reach as the wire carries it: account id to "now" or "send". */
 type WireReach = { readonly [accountId: string]: Issues.ReachChoice };
-
-/** `POST /record/projects`. */
-async function createProject(
-  access: CollabAccess,
-  repoId: number,
-  input: Record_.NewProject,
-): Promise<Record_.Written> {
-  return (
-    await callRepo(access, repoId, "POST", "/record/projects", input)
-  ).json<Record_.Written>();
-}
 
 /** `POST /record/issues`: state, parent, assignees and labels optional. */
 async function openIssueFile(
@@ -253,7 +270,11 @@ async function deleteCommentFile(
 
 export type { WireReach };
 export {
+  readRecord,
+  listProjects,
   createProject,
+  listRecordFiles,
+  readRecordFile,
   openIssueFile,
   commentOnFile,
   editIssueFile,
@@ -263,9 +284,6 @@ export {
   addBoardColumn,
   renameBoardColumn,
   deleteCommentFile,
-  readRecord,
-  listRecordFiles,
-  readRecordFile,
   readBoard,
   similarIssues,
 };

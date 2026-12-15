@@ -175,7 +175,7 @@ const empty = {
 }[view];
 const unreadIn = new Map<string, number>();
 for (const t of recent) if (t.unread) unreadIn.set(t.repository.full_name, (unreadIn.get(t.repository.full_name) ?? 0) + 1);
-const unreadAll = recent.filter((t) => t.unread).length;
+const unreadAll = recentAll.filter((t) => t.unread).length;
 // Counted from the newest 100 threads: when that read is full there may be older unread ones, so
 // the counts say "at least" ("3+"), never a wrong exact number.
 const bounded = recentAll.length >= RECENT;
@@ -242,7 +242,7 @@ const noticeTitle = noticesCut ? `At least: on this page of ${PER_PAGE} notifica
                     {more !== "" && <p class="nt-preview">{more}</p>}
                     <p class="meta">
                       <span>Message</span>
-                      {t.actor && <span class="nt-dot by">from&nbsp;<Who name={t.actor.login} kind={t.actor.type === "Bot" ? "Bot" : "User"} size={16} forWhom={t.actor.owner !== undefined && t.actor.owner.toLowerCase() !== Astro.locals.me?.name.toLowerCase() ? t.actor.owner : undefined} /></span>}
+                      {t.actor && <span class="nt-dot by">from&nbsp;<Who name={t.actor.login} kind={t.actor.type === "Bot" ? "Bot" : "User"} size={16} forWhom={t.actor.owner} /></span>}
                       <span class="nt-dot"><Time at={updatedAt(t)} /></span>
                     </p>
                   </div>
@@ -252,7 +252,7 @@ const noticeTitle = noticesCut ? `At least: on this page of ${PER_PAGE} notifica
                         <input type="hidden" name="action" value="read" />
                         <input type="hidden" name="id" value={t.id} />
                         <input type="hidden" name="title" value={`${from}'s message`} />
-                        <Button type="submit" size="sm" variant="invisible" icon="eye" aria-label={`Mark ${from}'s message “${t.subject.title}” read`}>Mark as read</Button>
+                        <Button type="submit" size="sm" variant="invisible" icon="eye" aria-label={`Mark as read: ${from}'s message “${t.subject.title}”`}>Mark as read</Button>
                       </form>
                     )}
                     <form method="post" action={here()}>
@@ -293,7 +293,7 @@ const noticeTitle = noticesCut ? `At least: on this page of ${PER_PAGE} notifica
                       <input type="hidden" name="action" value="read" />
                       <input type="hidden" name="id" value={t.id} />
                       <input type="hidden" name="title" value="the account notice" />
-                      <Button type="submit" size="sm" variant="invisible" icon="eye" aria-label="Mark the account notice read">Mark as read</Button>
+                      <Button type="submit" size="sm" variant="invisible" icon="eye" aria-label="Mark as read: the account notice">Mark as read</Button>
                     </form>
                   )}
                   <form method="post" action={here()}>
@@ -342,7 +342,7 @@ const noticeTitle = noticesCut ? `At least: on this page of ${PER_PAGE} notifica
                           <input type="hidden" name="action" value="read" />
                           <input type="hidden" name="id" value={t.id} />
                           <input type="hidden" name="title" value={t.subject.title} />
-                          <Button type="submit" size="sm" variant="invisible" icon="eye" aria-label={`Mark “${t.subject.title}” read`}>Mark as read</Button>
+                          <Button type="submit" size="sm" variant="invisible" icon="eye" aria-label={`Mark as read: “${t.subject.title}”`}>Mark as read</Button>
                         </form>
                       )}
                       <form method="post" action={here()}>

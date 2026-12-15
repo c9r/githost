@@ -135,7 +135,7 @@ const commit = (oid: string, email = "a@example.com"): CodeCommit => ({
   committer: sig(email),
   message: "m",
   pushedBy: null,
-  provenance: { pushed_by: null, chain: [], sessions: [] },
+  provenance: { pushed_by: null, chain: [], chain_ids: [], sessions: [] },
 });
 
 function reads(

@@ -520,7 +520,6 @@ dependencies = [
  "gix",
  "gix-archive",
  "gix-pack",
- "gix-parallel",
  "hmac",
  "libc",
  "math-core",

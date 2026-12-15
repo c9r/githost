@@ -11,6 +11,7 @@ import type { Env } from "./cloudflare.ts";
 import { matchRoute } from "./route-guard.ts";
 import { PUBLIC_ROUTES, type Public } from "./routes.ts";
 import { sha256b64url } from "./signin/seal.ts";
+import * as BillingService from "./billing/billing-service.ts";
 import * as OAuthPublic from "./oauth/oauth-public.ts";
 import * as SignInFlow from "./signin/signin-flow.ts";
 
@@ -62,7 +63,10 @@ async function route(request: Request, env: Env): Promise<Response> {
     url.pathname,
   );
   if (await shed(route, request, env))
-    return SignInFlow.redirect("/signin?error=busy");
+    // Stripe retries a refused delivery; a person is sent back to sign-in.
+    return route.path === "/billing/webhook"
+      ? new Response(null, { status: 429, headers: { "Retry-After": "60" } })
+      : SignInFlow.redirect("/signin?error=busy");
   const access: SignInFlow.FlowAccess = {
     env,
     rid: request.headers.get("X-Request-Id") ?? crypto.randomUUID(),
@@ -89,6 +93,8 @@ async function route(request: Request, env: Env): Promise<Response> {
       return await OAuthPublic.token(access, request);
     case "GET /.well-known/oauth-authorization-server":
       return OAuthPublic.metadata(env);
+    case "POST /billing/webhook":
+      return await BillingService.webhook(env, request, access.rid);
     default:
       throw new HttpError({
         status: 501,

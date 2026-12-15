@@ -49,6 +49,8 @@ export interface DryState {
   >;
   queues: string[];
   workers: Record<string, { secrets: string[]; deploys?: number }>;
+  /** Zones on another account: the login reaches none of them (tests set it). */
+  otherZones?: string[];
   /** R2 isn't enabled on the account: every R2 call fails as Cloudflare's does (10042). Tests set it. */
   r2Disabled?: boolean;
   /** Public DNS, for the preflight (scripts/selfhost/preflight.ts). A deploy adds its custom domain's record. */
@@ -165,6 +167,26 @@ export async function startDryApi({
     if (path === "/user")
       return { result: { id: "dry-run", email: "operator@example.com" } };
     if (path === "/accounts") return { result: [state.account], info: page(1) };
+    // Zones the login reaches: a dns.zones entry, or any two-label domain when there are none,
+    // unless it's one of otherZones (another account's, which this login can't see).
+    if (path === "/zones") {
+      const name = query.get("name") ?? "";
+      const zones = state.dns?.zones;
+      const ours =
+        !(state.otherZones ?? []).includes(name) &&
+        (zones !== undefined ? name in zones : name.split(".").length === 2);
+      const result = ours
+        ? [
+            {
+              id: queueId(`zone ${name}`),
+              name,
+              status: "active",
+              account: state.account,
+            },
+          ]
+        : [];
+      return { result, info: page(result.length) };
+    }
     if (path === "/memberships")
       return {
         result: [{ id: "m", status: "accepted", account: state.account }],

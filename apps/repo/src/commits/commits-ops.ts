@@ -58,6 +58,9 @@ type TryEnd =
   | { readonly end: "expired" }
   | { readonly end: "refused"; readonly reason: string };
 
+/** The entries, summed over every directory a commit rewrites, that one commit here may hold. */
+const MAX_DIR_ROWS = 20_000;
+
 function fail(status: number, type: string, message: string): never {
   throw new HttpError({ status, type, message });
 }
@@ -252,8 +255,23 @@ async function commitFiles(
             r.status === 404 ? "validation" : "unavailable",
             (req.from !== undefined ? "from: " : "engine: ") + r.message,
           );
+        let width = 0;
         for (const [d, rows] of Object.entries(r.value.dirs))
-          if (rows !== null) dirs[d] = rows;
+          if (rows !== null) {
+            width += rows.length;
+            dirs[d] = rows;
+          }
+        // The trees the commit rewrites, held and rebuilt here: refused past MAX_DIR_ROWS entries.
+        if (width > MAX_DIR_ROWS)
+          fail(
+            422,
+            "validation",
+            "the directories this commit changes hold " +
+              String(width) +
+              " entries, over " +
+              String(MAX_DIR_ROWS) +
+              ": commit with git instead",
+          );
       }
       const now = Date.now();
       const who = identityOf(login, id, context.env.PUBLIC_ORIGIN, now);
@@ -408,6 +426,8 @@ function hold(
     packKey: key,
     reservation,
     exp,
+    sealHash: null,
+    startedAt: now,
   };
   context.storage.transactionSync(() => {
     if (prior !== undefined) PacksSql.takeReceive(context.sql, prior.id);
@@ -448,4 +468,4 @@ function release(
   });
 }
 
-export { commitFiles, dirsOn };
+export { MAX_DIR_ROWS, commitFiles, dirsOn };

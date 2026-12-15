@@ -23,7 +23,7 @@ interface Props extends CodeHomeData {
   /** `?ref=`, if the page was asked for one. */
   asked: string | undefined;
 }
-const { name, asked, repo, refs, log, openPulls, tree, latestList, readme } = Astro.props;
+const { name, asked, repo, refs, log, openPulls, tree, latestList, entryCommits, readme } = Astro.props;
 const { me } = Astro.locals;
 const ref = asked ?? repo.defaultBranch ?? "";
 const latest = latestList?.[0] ?? null;
@@ -45,7 +45,7 @@ const pushes = viewerCan(repo, "contents:write") ? recentPushes(me?.name, log, r
           <RefBar repo={name} current={current} ref={ref} branches={branches.map((b) => refName(b.name))} tags={tags.map((t) => refName(t.name))} defaultBranch={repo.defaultBranch} href={(r) => `${Astro.url.pathname}?${new URLSearchParams({ ref: r })}`} all={branchesPath(name)}>
             <CloneMenu url={url} tarGz={archivePath(name, ref, "tar.gz")} zip={archivePath(name, ref, "zip")} />
           </RefBar>
-          <FileList repo={name} ref={ref} entries={tree.entries} latest={latest} />
+          <FileList repo={name} ref={ref} entries={tree.entries} latest={latest} commits={entryCommits} />
           {readme && <RepoReadme name={name} ref={ref} readme={readme} />}
         </>
       )}
