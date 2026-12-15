@@ -47,8 +47,10 @@ const owner = shownOwner(p?.on_behalf_of?.login);
 const pushedAt = c.pushedBy?.at ?? null;
 const committedApart = c.committer.at !== c.author.at || c.committer.name !== c.author.name || c.committer.email !== c.author.email;
 const committerOther = c.committer.name !== c.author.name || c.committer.email !== c.author.email;
-// The ref a push moved isn't on the commit's provenance yet: "pushed by ada on Dec 15", without "to main".
-const pushedTo: string | null = gap("commit-push-ref", null);
+// The ref that carried it in, short ("main", "v1.2"), where repo knows it; else no "to".
+const pushedRef = c.pushedBy?.ref ?? null;
+const pushedTo: string | null =
+  pushedRef === null ? null : pushedRef.replace(/^refs\/(heads|tags)\//, "");
 const sessionUrl = p?.sessions.at(-1)?.url ?? null;
 const linked = Astro.locals.me !== null;
 ---

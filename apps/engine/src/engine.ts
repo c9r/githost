@@ -397,7 +397,16 @@ export interface CodeCommit extends Omit<
   CodeEngineCommit,
   "tree" | "sessions"
 > {
-  pushedBy: { agent: string; at: number; seq: number } | null;
+  /**
+   * Who first pushed it, when, its ref log row, and the ref that carried it in (refs/heads/main),
+   * where that's known: absent or null otherwise.
+   */
+  pushedBy: {
+    agent: string;
+    at: number;
+    seq: number;
+    ref?: string | null | undefined;
+  } | null;
   provenance: CodeProvenance;
 }
 

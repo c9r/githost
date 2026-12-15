@@ -35,6 +35,7 @@ import * as PacksActor from "../packs/packs-actor.ts";
 import * as PacksSql from "../packs/packs-sql.ts";
 import * as Protection from "../protection/protection.ts";
 import * as ProtectionSql from "../protection/protection-sql.ts";
+import * as ProvenanceOps from "../provenance/provenance-ops.ts";
 import * as ProvenanceSql from "../provenance/provenance-sql.ts";
 import { recordedSession } from "../provenance/session.ts";
 import { can, decidingClaims, subjectOf } from "../repo/can.ts";
@@ -345,7 +346,8 @@ function applyReceive(access: Repo.ContextAccess, req: ReceiveCommit): Report {
     const results = RefsOps.apply(access, going, write, now, req.atomic);
     const applied = going.filter((_, i) => results[i]?.ok === true);
     // Provenance: the pack's commits are this push's (pushed_by), each first one kept, in the
-    // transaction that moved the refs naming them. A push that moved nothing attributes nothing.
+    // transaction that moved the refs naming them, with the ref that carried each (provenance-ops).
+    // A push that moved nothing attributes nothing.
     if (applied.length > 0)
       ProvenanceSql.recordCommits(
         sql,
@@ -353,6 +355,8 @@ function applyReceive(access: Repo.ContextAccess, req: ReceiveCommit): Report {
         write,
         RefsSql.lastLogSeq(sql),
         now,
+        "push",
+        ProvenanceOps.carriedRefs(applied, context.entity.defaultBranch),
       );
     // Each update goes through the one recorder, which feeds the payer's Tenant (the push feed) and
     // notify; RefsOps.apply set pushed_at and sent the repository's facts.

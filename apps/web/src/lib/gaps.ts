@@ -27,12 +27,6 @@ export const GAPS = {
     meanwhile: "no over-plan line in the header",
     closes: "plat-actors (plans on Repo.View for admins)",
   },
-  "commit-push-ref": {
-    missing: "the branch or tag a commit's push moved, on its provenance",
-    meanwhile:
-      'a commit\'s page says "Pushed by ada on Dec 15, verified", without "to main"',
-    closes: "plat-actors (the ref on each commit's push row in provenance)",
-  },
   "commit-checks": {
     missing:
       "each commit's checks, rolled up, and a pull request head's check runs and required checks",
