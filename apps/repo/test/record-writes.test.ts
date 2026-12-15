@@ -16,6 +16,7 @@ import type {
 import { HttpError } from "@githost/lib/http-error";
 import { describe, expect, it } from "vitest";
 import * as RecordOps from "../src/record/record-ops.ts";
+import * as RecordSchema from "../src/record/record-schema.ts";
 import * as RecordSql from "../src/record/record-sql.ts";
 import * as RecordText from "../src/record/record-text.ts";
 import * as RecordWrites from "../src/record/record-writes.ts";
@@ -472,6 +473,127 @@ describe("record: writes", () => {
     );
     // A new issue without a state takes the schema's first.
     expect(JSON.parse(out.unstated ?? "{}")).toEqual({ state: "todo" });
+  });
+
+  it("adds a board column to a new schema file, and renames one with its issues, in one commit each", async () => {
+    const fake: Fake = {
+      files: new Map([
+        ["STATUS.md", { text: "# Web\n", oid: await blobOid("# Web\n") }],
+      ]),
+      records: [first()],
+      calls: [],
+    };
+    const out = await withCollab(async (plain) => {
+      const access = withFake(plain, fake);
+      await started(access);
+      const open = async (title: string, state: string, at: number) => {
+        const w = await RecordWrites.openIssue(
+          access,
+          owner(),
+          { project: "", title, body: "", state, assignees: [], labels: [] },
+          at,
+        );
+        await keep(fake, w.path, RecordText.issueText(title, "", { state }));
+        return w.path;
+      };
+      const doing = [
+        await open("Wrap the header", "doing", T0 + 2_000),
+        await open("Shrink the logo", "doing", T0 + 2_100),
+      ];
+      const todo = await open("Write the docs", "todo", T0 + 2_200);
+      const taken = await refused(
+        RecordWrites.changeColumns(
+          access,
+          owner(),
+          "",
+          { add: "doing", before: null },
+          T0 + 2_300,
+        ),
+      );
+      const missing = await refused(
+        RecordWrites.changeColumns(
+          access,
+          owner(),
+          "",
+          { from: "review", to: "checking" },
+          T0 + 2_300,
+        ),
+      );
+      fake.calls.length = 0;
+      const added = await RecordWrites.changeColumns(
+        access,
+        owner(),
+        "",
+        { add: "review", before: null },
+        T0 + 2_400,
+      );
+      const renamed = await RecordWrites.changeColumns(
+        access,
+        owner(),
+        "",
+        { from: "doing", to: "active" },
+        T0 + 2_500,
+      );
+      const state = (path: string) =>
+        RecordOps.files(access, {
+          kind: "issue",
+          project: "",
+          state: null,
+          after: "",
+          limit: 30,
+        }).items.find((f) => f.path === path)?.state;
+      return {
+        taken,
+        missing,
+        added,
+        renamed,
+        calls: [...fake.calls],
+        states: [...doing, todo].map(state),
+      };
+    });
+    expect(out.taken).toBe(422);
+    expect(out.missing).toBe(404);
+    // Without a file of its own, the root's columns go to a new schema.yaml in its issue folder.
+    expect(out.added).toMatchObject({
+      project: "",
+      schema: "issues/schema.yaml",
+      columns: ["todo", "doing", "review", "done"],
+      moved: 0,
+    });
+    expect(out.renamed).toMatchObject({
+      columns: ["todo", "active", "done"],
+      moved: 2,
+    });
+    // One read and one commit each.
+    expect(out.calls).toEqual(["blobs", "dirs", "put", "blobs", "dirs", "put"]);
+    expect(out.states).toEqual(["active", "active", "todo"]);
+  });
+
+  it("writes a schema's columns in place: YAML keeps its comments, JSON is rewritten", () => {
+    const yaml =
+      "# Ours.\ntype: object\nproperties:\n  state:\n    # The board.\n    enum: [todo, done]\n";
+    expect(
+      RecordSchema.withStates("issues/schema.yaml", yaml, "state", [
+        "todo",
+        "review",
+        "done",
+      ]),
+    ).toBe(
+      "# Ours.\ntype: object\nproperties:\n  state:\n    # The board.\n    enum: [todo, review, done]\n",
+    );
+    expect(
+      JSON.parse(
+        RecordSchema.withStates(
+          "issues/schema.json",
+          '{"properties": {"state": {"enum": ["a"]}}}',
+          "state",
+          ["a", "b"],
+        ) ?? "null",
+      ),
+    ).toEqual({ properties: { state: { enum: ["a", "b"] } } });
+    expect(
+      RecordSchema.withStates("issues/schema.yaml", "a: [", "state", ["x"]),
+    ).toBeUndefined();
   });
 
   it("the pass after a write still tells: its diff compares against what the row was, then forgets it", async () => {
