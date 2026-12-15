@@ -168,14 +168,6 @@ export const GAPS = {
       "the Actions tab's runs, and a run's jobs past 100, have no count, and page by Newest and Older",
     closes: "plat-actors (run and job totals on GET /ci/runs and a run's jobs)",
   },
-  "ci-approve": {
-    missing:
-      "approving a run that waits for it (a fork's pull request, by someone who can't write)",
-    meanwhile:
-      "a waiting run's page has no Approve button, and a post to approve says it isn't available yet",
-    closes:
-      "plat-actors (run approval on repo's CI client, with the fork slice)",
-  },
   "ci-live": {
     missing: "a running job's log as it's written",
     meanwhile:

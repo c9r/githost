@@ -326,12 +326,13 @@ export async function jobLogRange(
 }
 
 /** What a writer asks of a run from its page. */
-export type RunControl = "rerun" | "rerun-failed" | "cancel";
+export type RunControl = "rerun" | "rerun-failed" | "cancel" | "approve";
 
 /**
- * Re-run a run (every job, or the failed ones and those that need them) or cancel it: one call.
- * A refusal comes back as repo's HttpError (409 while it runs or a re-run waits, 422 nothing to
- * re-run, 403 not a writer).
+ * Re-run a run (every job, or the failed ones and those that need them), cancel it, or approve a
+ * fork's run that waits for a writer: one call. A refusal comes back as repo's HttpError (409
+ * while it runs or a re-run waits, or a held run re-run rather than approved; 422 nothing to
+ * re-run; 403 not a writer, or the pull's own author approving).
  */
 export async function controlRun(
   s: Services,
@@ -342,6 +343,12 @@ export async function controlRun(
   if (control === "cancel") {
     await onRepo(s, "repo ci cancel", (a) =>
       CiClient.cancelRun(a, repoId, runId),
+    );
+    return;
+  }
+  if (control === "approve") {
+    await onRepo(s, "repo ci approve", (a) =>
+      CiClient.approveRun(a, repoId, runId),
     );
     return;
   }

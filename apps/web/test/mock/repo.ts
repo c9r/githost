@@ -924,6 +924,18 @@ const ciRuns = [
     startedAt: now - H,
   }),
   ciRun(11, {}),
+  // A fork's pull request by someone who can't write here: held for a writer's approval.
+  ciRun(13, {
+    title: "Fix the docs link",
+    event: "pull_request",
+    headBranch: "fix-docs",
+    actor: ciAda,
+    triggeringActor: ciAda,
+    conclusion: "action_required",
+    createdAt: now - 8 * H,
+    updatedAt: now - 8 * H,
+    startedAt: now - 8 * H,
+  }),
 ];
 const ciCheck = (
   checkId: number,
@@ -1046,15 +1058,31 @@ function ciAnswer(url: URL): Response | undefined {
     }
     return json({ type: "not-found", message: "no log yet" }, 404);
   }
-  // Run control: 11 is finished (re-run, not cancel), 12 is queued (cancel, not re-run).
-  const control = /^\/ci\/runs\/(\d+)\/(rerun|rerun-failed-jobs|cancel)$/.exec(
-    p,
-  );
+  // Run control: 11 is finished (re-run, not cancel), 12 is queued (cancel, not re-run), 13 waits
+  // for approval (approve; a re-run is refused).
+  const control =
+    /^\/ci\/runs\/(\d+)\/(rerun|rerun-failed-jobs|cancel|approve)$/.exec(p);
   if (control !== null) {
     const r = ciRuns.find((x) => x.runId === Number(control[1]));
     if (r === undefined)
       return json({ type: "not-found", message: "Not Found" }, 404);
     const finished = r.status === "completed";
+    const held = r.conclusion === "action_required";
+    if (control[2] === "approve")
+      return held
+        ? json(
+            { runId: r.runId, attempt: r.attempt + 1, dispatchId: "d3" },
+            201,
+          )
+        : json(
+            { type: "conflict", message: "the run isn't waiting for approval" },
+            409,
+          );
+    if (held && control[2] !== "cancel")
+      return json(
+        { type: "conflict", message: "the run waits for approval: approve it" },
+        409,
+      );
     if (control[2] === "cancel")
       return finished
         ? json({ type: "conflict", message: "the run has finished" }, 409)
