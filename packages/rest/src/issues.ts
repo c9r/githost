@@ -23,7 +23,7 @@ import * as IssuesClient from "@githost/repo/issues-client";
 import type * as Issues from "@githost/repo/issues";
 import type { Deps } from "./deps.ts";
 import { invalid, oneOf, text, texts, type Body } from "./body.ts";
-import { namesOf, notFound, writeNames } from "./names.ts";
+import { namesOf, notFound, repoAndMentions, writeNames } from "./names.ts";
 import { cursorOf, keyOf, limitOf, type Page, type PageQuery } from "./page.ts";
 
 /** Each function's subrequests at most: directory queries and Domain calls together. */
@@ -130,13 +130,21 @@ export async function createIssue(
   if (title === undefined || title.trim() === "")
     throw invalid("title is required");
   const assignees = assigneeLogins(b);
-  const { repo, ids } = await writeNames(deps, owner, name, assignees ?? []);
+  const body = text(b, "body");
+  const { repo, ids, mentionsIn } = await writeNames(
+    deps,
+    owner,
+    name,
+    assignees ?? [],
+    [body],
+  );
   const issue = await IssuesClient.open(collab(deps), repo.id, {
     title,
-    body: text(b, "body"),
+    body,
     labels: texts(b, "labels"),
     assignees: idsOf(assignees, ids),
     milestone: milestoneOf(b),
+    ...mentionsIn(body),
   });
   return issueShape(await shaping(deps, repo, issueIds(issue)), issue);
 }
@@ -169,10 +177,18 @@ export async function editIssue(
   b: Body,
 ) {
   const assignees = assigneeLogins(b);
-  const { repo, ids } = await writeNames(deps, owner, name, assignees ?? []);
+  const body = text(b, "body");
+  const { repo, ids, mentionsIn } = await writeNames(
+    deps,
+    owner,
+    name,
+    assignees ?? [],
+    [body],
+  );
   const issue = await IssuesClient.edit(collab(deps), repo.id, number, {
     title: text(b, "title"),
-    body: text(b, "body"),
+    body,
+    ...mentionsIn(body),
     state: oneOf(b, "state", STATES),
     stateReason:
       b["state_reason"] === null ? null : oneOf(b, "state_reason", REASONS),
@@ -193,10 +209,10 @@ export async function createComment(
 ) {
   const body = text(b, "body");
   if (body === undefined || body === "") throw invalid("body is required");
-  const repo = await repoByName(deps.directory, owner, name);
-  if (repo === undefined) throw notFound();
+  const { repo, mentionsIn } = await repoAndMentions(deps, owner, name, [body]);
   const comment = await IssuesClient.commentOn(collab(deps), repo.id, number, {
     body,
+    ...mentionsIn(body),
   });
   return commentShape(
     await shaping(deps, repo, actorIds(comment.author)),
@@ -461,10 +477,10 @@ export async function editComment(
 ) {
   const body = text(b, "body");
   if (body === undefined || body === "") throw invalid("body is required");
-  const repo = await repoByName(deps.directory, owner, name);
-  if (repo === undefined) throw notFound();
+  const { repo, mentionsIn } = await repoAndMentions(deps, owner, name, [body]);
   const c = await IssuesClient.editComment(collab(deps), repo.id, commentId, {
     body,
+    ...mentionsIn(body),
   });
   return commentShape(await shaping(deps, repo, actorIds(c.author)), c);
 }
