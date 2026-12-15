@@ -10,7 +10,7 @@
 //                       [--no-battery] [--no-large] [--bucket NAME] [--account ID]
 //
 // The checks (projects/selfhost first-deploy.md's table, the parts no browser is needed for):
-//   healthz; the packs bucket's R2 lifecycle rules (scripts/selfhost/lifecycle.ts), read with `cf`
+//   healthz; CI secrets kept (CI_SECRETS_KEYS set); the packs bucket's R2 lifecycle rules (scripts/selfhost/lifecycle.ts), read with `cf`
 //   through the operator's sign-in (the bucket and account are githost.config.jsonc's unless
 //   given); /internal/ closed; the battery (tests/battery/run.ts); a small push, then
 //   x-githost-subrequests on a clone's refs, a push's refs and a page; a shallow clone (wakes an
@@ -266,6 +266,36 @@ try {
     const r = await git(["-C", src, "push", "-q", small.url, "main"], { auth });
     if (r.code !== 0) throw new Error(r.text);
     return "pushed";
+  });
+  // CI secrets are kept sealed under CI_SECRETS_KEYS (apps/gateway/src/ci/at-rest.ts); an instance
+  // without it answers 503 here. One secret stored and read back, through the API `gh` uses.
+  await check("CI secrets kept (CI_SECRETS_KEYS set)", async () => {
+    // An acceptance repository's git path is `/<name>`; the API names it `acceptance/<name>`.
+    const apiRepo =
+      repoPath.split("/").length === 2 ? `/acceptance${repoPath}` : repoPath;
+    const api = `${base}/api/v3/repos${apiRepo}/actions/secrets`;
+    const headers = {
+      authorization: `Basic ${auth}`,
+      "content-type": "application/json",
+    };
+    const key = await fetch(`${api}/public-key`, { headers });
+    const keyText = await key.text();
+    if (key.status !== 200)
+      throw new Error(
+        `public-key answered ${key.status} ${keyText.slice(0, 200)}`,
+      );
+    const put = await fetch(`${api}/CHECK_SECRET`, {
+      method: "PUT",
+      headers,
+      body: JSON.stringify({ value: run }),
+    });
+    const putText = await put.text();
+    if (put.status !== 201 && put.status !== 204)
+      throw new Error(`PUT answered ${put.status} ${putText.slice(0, 200)}`);
+    const got = await fetch(`${api}/CHECK_SECRET`, { headers });
+    await got.arrayBuffer();
+    if (got.status !== 200) throw new Error(`GET answered ${got.status}`);
+    return "public key 200, a secret stored and listed";
   });
   await check("subrequests: clone refs, small", () =>
     subrequests(`${repoPath}.git/info/refs?service=git-upload-pack`, auth),
