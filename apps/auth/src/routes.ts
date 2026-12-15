@@ -782,6 +782,15 @@ const PUBLIC_ROUTES: readonly AuthPublic[] = [
  */
 const SERVICE_ROUTES: readonly AuthRoute[] = [
   {
+    aspect: "credential",
+    method: "POST",
+    path: "/service/credentials/verify",
+    accepts: [service(["web", "api", "mcp", "git"], "verify")],
+    subrequests: 1,
+    summary:
+      "A raw credential in the body to a principal seal for `aud`: the account its tail names verifies it.",
+  },
+  {
     aspect: "signin",
     method: "GET",
     path: "/service/signin/info",
