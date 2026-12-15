@@ -15,6 +15,12 @@ import * as ViewsFile from "./record-views-file.ts";
 import * as RecordWrites from "./record-writes.ts";
 import { RECORD_ROUTES } from "./record-routes.ts";
 
+/** An issue file's path as a body gives it, without a leading slash; null for none. */
+function issuePath(v: string | null | undefined): string | null {
+  const p = (v ?? "").replace(/^\/+/, "");
+  return p === "" ? null : p;
+}
+
 /** A project's path as the index keys it: no leading or trailing slash; "" the root. */
 function projectParam(url: URL): string {
   return (url.searchParams.get("project") ?? "").replace(/^\/+|\/+$/g, "");
@@ -282,6 +288,7 @@ async function routeWrite(
             title: Parse.str(b["title"], "title"),
             body: Parse.optStr(b["body"], "body") ?? "",
             state: Parse.nullableStr(b["state"], "state") ?? null,
+            parent: issuePath(Parse.nullableStr(b["parent"], "parent")),
             assignees: Parse.optStrs(b["assignees"], "assignees") ?? [],
             labels: Parse.optStrs(b["labels"], "labels") ?? [],
           },
