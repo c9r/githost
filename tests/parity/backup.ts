@@ -198,12 +198,11 @@ export const area: Area = {
       main: "apps/gateway/src/signin/api.ts:140",
       check:
         "GET and PUT /api/admin/signin (the join policy, domains and invites a backup carries) are for administrators only (403).",
-      system: null,
-      status: "missing",
-      how:
-        UNPORTED +
-        "; backup.ts's accounts export reads it first, and its restore writes it.",
-      owner: "plat-record",
+      system: "apps/api/src/admin/admin-signin.ts:60",
+      anchor: "getSignInSettings(",
+      status: "same",
+      how: "Both go to auth's /service/signin/settings on S(api, admin) acting for the caller, where requireSiteAdmin answers 403 for anyone not a site administrator (auth signin-service.ts); api refuses an agent, a connector or a fine-grained token before asking (admin-ops.ts adminCaller). Invites name their people by login, so a backup moves between instances (test/admin.test.ts).",
+      owner: "plat-d1",
     },
     {
       id: "B-15",
@@ -211,10 +210,11 @@ export const area: Area = {
       main: "apps/gateway/src/signin/api.ts:185",
       check:
         "POST /api/admin/signin/invites (administrators, behind B-14) restores an invite with its email checked, and a restore's invitedBy, createdAt, usedBy and usedAt.",
-      system: null,
-      status: "missing",
-      how: UNPORTED + ".",
-      owner: "plat-record",
+      system: "apps/api/src/admin/admin-signin.ts:154",
+      anchor: "restored: {",
+      status: "same",
+      how: "Given createdAt, the invite is a restored one: its invitedBy and usedBy logins resolved here in one directory batch (a login nobody has here becomes 0, the ghost), then auth keeps invitedBy, createdAt, usedBy and usedAt as given, with usedBy and usedAt both set or both null (auth signin-ops.ts parseInviteBody, test/workerd/signin.test.ts). The email is checked by auth, 422.",
+      owner: "plat-d1",
     },
     {
       id: "B-16",
@@ -222,10 +222,11 @@ export const area: Area = {
       main: "apps/gateway/src/signin/api.ts:131",
       check:
         "PUT /api/admin/instance (the instance's name) is for administrators only (403).",
-      system: null,
-      status: "missing",
-      how: UNPORTED + "; backup.ts's restore sets the name it exported.",
-      owner: "plat-record",
+      system: "apps/api/src/admin/admin-signin.ts:114",
+      anchor: "setInstanceName(",
+      status: "same",
+      how: "auth's PUT /service/signin/instance on S(api, admin) for the caller: 403 for anyone not a site administrator.",
+      owner: "plat-d1",
     },
     // ---- each account ----
     {
