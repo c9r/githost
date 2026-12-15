@@ -4,6 +4,9 @@
 //   tips kept at or before `before` (ISO 8601, at most now; now when absent) expire on repo's next
 //   pass, at once, and reclaim's scan is due then, so packs only they reached are released. It ends
 //   the restore window the kept tips promised, so administrators only.
+// - `GET /api/admin/repos/{r}/reclaim` → 200 reclaim's state (Packs.ReclaimState): what the
+//   repository stores against what it holds, and what reclaim does next or why it does nothing.
+//   For measurements and operators, administrators only (repo takes api's `reclaim-state` seal).
 // `{r}` is one segment, as the gateway's: `x` (the acceptance org's) or `owner/x` encoded.
 // Administrators only: a person on their own full credential whom auth says is one (siteAdmin);
 // repo takes api's `kept-expire` seal on that check's strength.
@@ -12,6 +15,7 @@
 import { reads, repoByName } from "@githost/directory/read";
 import { statusOf } from "@githost/lib/domain-fetch";
 import { HttpError } from "@githost/lib/http-error";
+import { reclaimState } from "@githost/repo/reclaim-client";
 import { expireKept } from "@githost/repo/refs-client";
 import { ACCEPTANCE_OWNER } from "../acceptance/acceptance.ts";
 import { serviceClaim } from "../claims/service-claims.ts";
@@ -48,6 +52,47 @@ async function beforeOf(request: Request, now: number): Promise<number> {
   return Math.min(at, now);
 }
 
+/** The repository `{r}` names (one segment: `x` for the acceptance org's, or `owner/x`), or 404. */
+async function repoNamed(
+  call: AdminCall,
+  repo: string,
+): Promise<{ id: number }> {
+  const slash = repo.indexOf("/");
+  const owner = slash < 0 ? ACCEPTANCE_OWNER : repo.slice(0, slash);
+  const name = slash < 0 ? repo : repo.slice(slash + 1);
+  if (owner === "" || name === "" || name.includes("/")) return notFound();
+  return (
+    (await repoByName(reads(call.env.directory), owner, name)) ?? notFound()
+  );
+}
+
+/** repo's access for the site administrator `who`, under api's seal for `purpose`. */
+async function adminAccess(
+  call: AdminCall,
+  who: Awaited<ReturnType<typeof siteAdmin>>,
+  purpose: "kept-expire" | "reclaim-state",
+): Promise<{ RepoDomain: AdminCall["env"]["RepoDomain"]; token: string }> {
+  return {
+    RepoDomain: call.env.RepoDomain,
+    token: await serviceClaim(
+      call.env.SERVICE_KEYS,
+      {
+        callee: "repo",
+        purpose,
+        acting: { kind: "for", id: who.caller.principal.id },
+        rid: who.req.rid,
+      },
+      who.req.now,
+    ),
+  };
+}
+
+/** A repository deleted (or purged) since the directory read: as not found. */
+function goneAsNotFound(error: unknown): never {
+  if (statusOf(error) === 404) return notFound();
+  throw error;
+}
+
 /**
  * @route POST /api/admin/repos/:repo/kept/expire
  */
@@ -57,36 +102,38 @@ async function postKeptExpire(
 ): Promise<Response> {
   const who = await siteAdmin(call);
   const before = await beforeOf(call.request, who.req.now);
-  const slash = repo.indexOf("/");
-  const owner = slash < 0 ? ACCEPTANCE_OWNER : repo.slice(0, slash);
-  const name = slash < 0 ? repo : repo.slice(slash + 1);
-  if (owner === "" || name === "" || name.includes("/")) return notFound();
-  const found = await repoByName(reads(call.env.directory), owner, name);
-  if (found === undefined) return notFound();
+  const found = await repoNamed(call, repo);
   try {
     const out = await expireKept(
-      {
-        RepoDomain: call.env.RepoDomain,
-        token: await serviceClaim(
-          call.env.SERVICE_KEYS,
-          {
-            callee: "repo",
-            purpose: "kept-expire",
-            acting: { kind: "for", id: who.caller.principal.id },
-            rid: who.req.rid,
-          },
-          who.req.now,
-        ),
-      },
+      await adminAccess(call, who, "kept-expire"),
       found.id,
       before,
     );
     return Response.json(out, { status: 202 });
   } catch (error) {
-    // Deleted (or purged) since the directory read: as not found.
-    if (statusOf(error) === 404) return notFound();
-    throw error;
+    return goneAsNotFound(error);
   }
 }
 
-export { postKeptExpire };
+/**
+ * @route GET /api/admin/repos/:repo/reclaim
+ */
+async function getReclaimState(
+  call: AdminCall,
+  repo: string,
+): Promise<Response> {
+  const who = await siteAdmin(call);
+  const found = await repoNamed(call, repo);
+  try {
+    return Response.json(
+      await reclaimState(
+        await adminAccess(call, who, "reclaim-state"),
+        found.id,
+      ),
+    );
+  } catch (error) {
+    return goneAsNotFound(error);
+  }
+}
+
+export { getReclaimState, postKeptExpire };

@@ -5,7 +5,10 @@ import { service, type Consumer, type Route } from "@githost/lib/route-table";
 /** The service claim repo's consumer sends a report under: repo's own, for this purpose only. */
 const PACK_JOBS = { iss: ["repo"], purpose: "pack-jobs" } as const;
 
-/** RepoDomain's `/packs/jobs/:job_id`. */
+/** An administrator's read of reclaim's state: api's, once auth has said they're a site administrator. */
+const RECLAIM_STATE = { iss: ["api"], purpose: "reclaim-state" } as const;
+
+/** RepoDomain's `/packs/jobs/:job_id` and `/packs/reclaim`. */
 const PACKS_OBJECT_ROUTES: readonly Route[] = [
   {
     aspect: "packs",
@@ -15,6 +18,15 @@ const PACKS_OBJECT_ROUTES: readonly Route[] = [
     subrequests: 0,
     summary:
       "A Container job's report (PackJobReport → {job_id, state}), from repo's githost-pack-jobs consumer: recorded on a running job, with packs/swap enqueued; a repeat or a late report answers the state it finds. 404 a job this repository never started.",
+  },
+  {
+    aspect: "packs",
+    method: "GET",
+    path: "/packs/reclaim",
+    accepts: [service(RECLAIM_STATE.iss, RECLAIM_STATE.purpose)],
+    subrequests: 0,
+    summary:
+      "Reclaim's state (Packs.ReclaimState): the first 200 listed packs with what the last scan found in each, the totals, when the next step is due, the job under way, and why reclaim does what it does next or nothing. An administrator's, through api's `reclaim-state` seal.",
   },
 ];
 
@@ -29,4 +41,4 @@ const PACKS_CONSUMERS: readonly Consumer[] = [
   },
 ];
 
-export { PACK_JOBS, PACKS_CONSUMERS, PACKS_OBJECT_ROUTES };
+export { PACK_JOBS, PACKS_CONSUMERS, PACKS_OBJECT_ROUTES, RECLAIM_STATE };

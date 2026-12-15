@@ -1,7 +1,9 @@
-// The pack aspect's routes in RepoDomain (ASPECT_ROUTES' `packs`): `POST /packs/jobs/:job_id`, a
-// Container job's report (engine.ts's PackJobReport), from repo's own githost-pack-jobs consumer
-// under repo's service claim. Idempotent on the job's state: a repeat or a late report answers the
-// state it finds. No subrequest.
+// The pack aspect's routes in RepoDomain (ASPECT_ROUTES' `packs`), no subrequest each:
+// - `POST /packs/jobs/:job_id`: a Container job's report (engine.ts's PackJobReport), from repo's
+//   own githost-pack-jobs consumer under repo's service claim. Idempotent on the job's state: a
+//   repeat or a late report answers the state it finds.
+// - `GET /packs/reclaim`: reclaim's state (Packs.ReclaimState), for an administrator through api's
+//   `reclaim-state` seal, made once auth has said they're a site administrator.
 import type { PackJobReport } from "@githost/engine/contract";
 import { requireService } from "@githost/lib/claims";
 import { HttpError } from "@githost/lib/http-error";
@@ -11,7 +13,9 @@ import { opened } from "../git/git.ts";
 import { storageKey } from "../git/git-fetch.ts";
 import type * as Repo from "../repo/repo.ts";
 import { PACK_JOBS } from "./jobs.ts";
+import { RECLAIM_STATE } from "./jobs-table.ts";
 import { parseResult, recordReport } from "./jobs-ops.ts";
+import * as ReclaimOps from "./reclaim-ops.ts";
 
 const KINDS = ["repack", "scan", "rewrite"] as const;
 
@@ -24,6 +28,17 @@ async function routePacks(
   routing: Routing<Env>,
 ): Promise<Response> {
   const [segment, rest] = nextPathSegment(routing.path);
+  if (segment === "reclaim" && isPathEnd(rest)) {
+    if (routing.request.method !== "GET")
+      throw new HttpError({
+        status: 405,
+        type: "method",
+        message: "Method not allowed",
+      });
+    requireService(opened(access), RECLAIM_STATE);
+    const { context } = access;
+    return Response.json(ReclaimOps.state(context.sql, context.entity.repoId));
+  }
   const [jobId, end] = nextPathSegment(rest);
   if (segment !== "jobs" || jobId === undefined || !isPathEnd(end))
     return notFound();

@@ -958,6 +958,70 @@ describe("reclaim", () => {
 });
 
 // The gateway's cases (repack.test.ts): the pick is the same function.
+describe("reclaim's state (GET /packs/reclaim)", () => {
+  it("answers an administrator, through api's reclaim-state seal alone, what reclaim does next and why", async () => {
+    const started: JobRequest[] = [];
+    const [p0, p1] = await repository(9231, 2, started);
+    if (p0 === undefined || p1 === undefined) throw new Error("two packs");
+    const read = async (purpose: string, method = "GET"): Promise<Response> =>
+      stub(9231).fetch("https://repo/packs/reclaim", {
+        method,
+        headers: {
+          authorization:
+            "Bearer " +
+            (await testSeal({
+              iss: "api",
+              key: TEST_KEYS.apiPrivate,
+              sub: { kind: "service", purpose, anonymous: true },
+            })),
+        },
+      });
+    expect((await read("kept-expire")).status, "only its own seal").toBe(403);
+    expect((await read("reclaim-state", "POST")).status).toBe(405);
+
+    // Never scanned: nothing to go on.
+    const before = await read("reclaim-state");
+    expect(before.status).toBe(200);
+    expect(await before.json()).toMatchObject({
+      packs: [
+        { key: p0, live: null, unreachable: null },
+        { key: p1, live: null, unreachable: null },
+      ],
+      packs_total: 2,
+      live_total: null,
+      scanned_at: null,
+      job: null,
+      collect: null,
+      error: null,
+      why: "nothing scanned",
+    });
+
+    // Scanned, with bytes nothing reaches in one pack: it's the next rewrite.
+    const at = Date.parse("2026-12-15T00:00:00Z");
+    await inRepo(9231, (c) => {
+      PacksSql.replaceLive(
+        c.sql,
+        [
+          { key: p0, bytes: 1000, live: 1000, unreachable: 0, duplicates: 0 },
+          { key: p1, bytes: 1000, live: 600, unreachable: 400, duplicates: 0 },
+        ],
+        at,
+      );
+      PacksSql.setScannedAt(c.sql, at);
+    });
+    const after = await read("reclaim-state");
+    expect(await after.json()).toMatchObject({
+      packs: [
+        { key: p0, live: 1000, unreachable: 0 },
+        { key: p1, live: 600, unreachable: 400 },
+      ],
+      live_total: 1600,
+      scanned_at: "2026-12-15T00:00:00.000Z",
+      why: `next rewrites ${p1}: it holds unreachable bytes`,
+    });
+  });
+});
+
 describe("reclaimPick (the rewrite's trigger)", () => {
   const GiB = 2 ** 30;
   const MiB = 2 ** 20;
