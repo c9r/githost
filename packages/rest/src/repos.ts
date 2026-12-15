@@ -106,13 +106,17 @@ export type RepoCreate = (body: {
   readonly name: string;
   readonly visibility: "public" | "private";
   readonly description: string | undefined;
+  readonly homepage?: string | undefined;
+  /** What GitHub's settings fields ask for, by the Repo's names; absent: the defaults. */
+  readonly settings?: RepoEdit["settings"];
 }) => Promise<{ readonly repoId: number }>;
 
 /**
- * `POST /user/repos {name, private?, visibility?, description?}`: a repository under the caller's
+ * `POST /user/repos {name, private?, visibility?, description?, homepage?, and GitHub's settings:
+ * has_issues?, allow_auto_merge?, delete_branch_on_merge?, …}`: a repository under the caller's
  * own account. repo's service makes it on the front's S(create) claim on the caller's seal
  * (`create`), and answers 422 for a name taken. GitHub's other
- * options (auto_init, templates, merge settings) aren't taken yet, so a body with them is refused.
+ * options (auto_init, templates, commit titles) aren't taken, so a body that asks for one is refused.
  * Calls: repo's POST /repos (1), the new row in the directory (1), the Repo's GET / (1).
  */
 export async function createUserRepo(
@@ -125,7 +129,7 @@ export async function createUserRepo(
 }
 
 /**
- * `POST /orgs/:org/repos {name, private?, visibility?, description?}`: a repository in the org. The
+ * `POST /orgs/:org/repos`, with POST /user/repos' body: a repository in the org. The
  * org's Tenant decides whether the caller may create there (an owner only, main's rule) as repo's
  * service reserves the slot, so a refusal is its 403 and no call of rest's.
  * Calls: directory accountByLogin (1), then as POST /user/repos (3).
@@ -170,19 +174,26 @@ async function createUnder(
 ): Promise<RepoFound> {
   const name = text(b, "name");
   if (name === undefined || name === "") throw invalid("name is required");
-  for (const k of [
-    "auto_init",
-    "gitignore_template",
-    "license_template",
-    "team_id",
-  ])
-    if (b[k] !== undefined) throw invalid(k + " isn't supported yet");
+  // A field asking for nothing (auto_init: false, as clients send their defaults) is no ask.
+  const unknown = Object.keys(b).filter(
+    (k) =>
+      !(CREATABLE as readonly string[]).includes(k) &&
+      b[k] !== false &&
+      b[k] !== null &&
+      b[k] !== "",
+  );
+  if (unknown.length > 0)
+    throw invalid("unsupported fields: " + unknown.join(", "));
+  const homepage = text(b, "homepage");
+  const settings = settingsOf(b);
   const visibility = visibilityOf(b);
   const created = await create({
     owner: { id: ownerId },
     name,
     visibility,
     description: text(b, "description"),
+    ...(homepage === undefined || homepage === "" ? {} : { homepage }),
+    ...(settings === undefined ? {} : { settings }),
   });
   const d = (await reposByIds(deps.directory, [created.repoId])).get(
     created.repoId,
@@ -215,6 +226,22 @@ const EDITABLE = [
   ...SETTING_FIELDS.map(([field]) => field),
 ] as const;
 
+/** The fields a create takes: an edit's, but for what a new repository can't have yet. */
+const CREATABLE = EDITABLE.filter(
+  (k) => k !== "default_branch" && k !== "archived",
+);
+
+/** GitHub's settings fields in `b`, by the Repo's names; undefined without any. */
+function settingsOf(b: Body): RepoEdit["settings"] {
+  const settings: Partial<Record<(typeof SETTING_FIELDS)[number][1], boolean>> =
+    {};
+  for (const [field, key] of SETTING_FIELDS) {
+    const v = flag(b, field);
+    if (v !== undefined) settings[key] = v;
+  }
+  return Object.keys(settings).length === 0 ? undefined : settings;
+}
+
 /** A description: at most 350 characters, as main held it; null or "" clears it. */
 const MAX_DESCRIPTION = 350;
 
@@ -246,14 +273,9 @@ function editOf(b: Body): RepoEdit {
   const defaultBranch = text(b, "default_branch");
   if (defaultBranch === "" || defaultBranch?.startsWith("refs/") === true)
     throw invalid("default_branch must be a branch name");
-  const settings: Partial<Record<(typeof SETTING_FIELDS)[number][1], boolean>> =
-    {};
-  for (const [field, key] of SETTING_FIELDS) {
-    const v = flag(b, field);
-    if (v !== undefined) settings[key] = v;
-  }
+  const settings = settingsOf(b);
   return {
-    ...(Object.keys(settings).length === 0 ? {} : { settings }),
+    ...(settings === undefined ? {} : { settings }),
     ...(name === undefined ? {} : { name }),
     ...(description === undefined
       ? {}

@@ -317,6 +317,8 @@ function parseDef(body: Record<string, unknown>): RepoSql.Insert {
     visibility,
     defaultBranch: optStr(body["defaultBranch"], "defaultBranch"),
     description: description(body["description"]),
+    homepage: nullableStr(body["homepage"], "homepage"),
+    settings: parseSettings(body["settings"]),
     parentId:
       body["parentId"] === undefined || body["parentId"] === null
         ? null
@@ -330,6 +332,8 @@ interface RepoCreate {
   readonly name: string;
   readonly visibility: Repo.Visibility;
   readonly description: string | null;
+  readonly homepage: string | null;
+  readonly settings: Partial<Repo.Settings> | undefined;
 }
 
 function parseCreate(body: unknown): RepoCreate {
@@ -344,6 +348,8 @@ function parseCreate(body: unknown): RepoCreate {
     name: str(body["name"], "name"),
     visibility,
     description: description(body["description"]) ?? null,
+    homepage: nullableStr(body["homepage"], "homepage") ?? null,
+    settings: parseSettings(body["settings"]),
   };
 }
 
@@ -359,32 +365,34 @@ const SETTINGS: readonly (keyof Repo.Settings)[] = [
   "deleteBranchOnMerge",
 ];
 
+/** A body's `settings`: the ones given, each a boolean; undefined without any. */
+function parseSettings(raw: unknown): Partial<Repo.Settings> | undefined {
+  if (raw === undefined) return undefined;
+  if (!isRecord(raw)) return contract("settings must be an object");
+  const settings: Partial<Record<keyof Repo.Settings, boolean>> = {};
+  for (const key of SETTINGS) {
+    const v = raw[key];
+    if (v === undefined) continue;
+    if (typeof v !== "boolean")
+      return contract(`settings.${key} must be a boolean`);
+    settings[key] = v;
+  }
+  return settings;
+}
+
 /** PATCH /'s body. Unknown fields are ignored (tolerant readers). */
 function parseEdit(body: unknown): Repo.Edit {
   if (!isRecord(body)) return contract("Body must be an object");
   const visibility = body["visibility"];
   if (visibility !== undefined && !isVisibility(visibility))
     return contract("visibility must be public, private or internal");
-  let settings: Partial<Record<keyof Repo.Settings, boolean>> | undefined;
-  const raw = body["settings"];
-  if (raw !== undefined) {
-    if (!isRecord(raw)) return contract("settings must be an object");
-    settings = {};
-    for (const key of SETTINGS) {
-      const v = raw[key];
-      if (v === undefined) continue;
-      if (typeof v !== "boolean")
-        return contract(`settings.${key} must be a boolean`);
-      settings[key] = v;
-    }
-  }
   return {
     name: optStr(body["name"], "name"),
     description: description(body["description"]),
     homepage: nullableStr(body["homepage"], "homepage"),
     defaultBranch: optStr(body["defaultBranch"], "defaultBranch"),
     visibility,
-    settings,
+    settings: parseSettings(body["settings"]),
   };
 }
 

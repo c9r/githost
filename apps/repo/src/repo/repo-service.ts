@@ -131,6 +131,8 @@ async function postRepos(
     name: create.name,
     visibility: create.visibility,
     description: create.description,
+    homepage: create.homepage,
+    settings: create.settings,
     reservationId,
     makers: making.makers,
   });
