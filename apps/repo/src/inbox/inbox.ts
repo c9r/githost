@@ -5,6 +5,7 @@
 // repository ids instead of logins. A front shows names by resolving the ids in one directory read.
 
 import type { DomainStub } from "@githost/lib/domain-fetch";
+import type { Role } from "../repo/actions.ts";
 
 /** The address of an Inbox: its principal's account id (a person or an agent). */
 interface InboxRef {
@@ -177,6 +178,25 @@ interface Delivery {
   readonly at: number;
 }
 
+/**
+ * Who's asking (design/inbox.md): the line's actor as the agent whose Inbox this is sees them. The
+ * agent's own person; an agent above it in its chain; someone who, like the agent, can write the
+ * repository; or anyone else who reads it.
+ */
+type Relation = "person" | "tree" | "teammate" | "reader";
+
+/**
+ * An agent's upward chain, as its Account says it (`PUT /chain`, auth `chain`): its person, and the
+ * agents above it, nearest first (at most MAX_CHAIN). The newest version wins.
+ */
+interface Chain {
+  readonly owner: number;
+  readonly chain: readonly number[];
+  readonly version: number;
+}
+
+const MAX_CHAIN = 16;
+
 interface Thread {
   readonly threadId: number;
   readonly repo: RepoRef | null;
@@ -186,6 +206,13 @@ interface Thread {
   readonly updatedAt: number;
   readonly lastReadAt: number | null;
   readonly actor: ActorRef | null;
+  /**
+   * The actor's relation to the agent, as the settle turn that rang the line read it. Null on a
+   * person's Inbox, and where the line has no actor.
+   */
+  readonly relation: Relation | null;
+  /** The actor's role on the repository at that turn; null with no repository, or none there. */
+  readonly role: Role | null;
   readonly retiredMentionId: number | null;
   readonly watch: WatchMatch | null;
   /** Null once read. */
@@ -422,6 +449,8 @@ type WakeMessage =
       readonly agentId: number;
       /** ≤ 100 ids. */
       readonly authors: readonly number[];
+      /** The authors who can write where they asked (≤ 20 ids): who's asking, for the consumer. */
+      readonly writers: readonly number[];
       readonly reasons: readonly string[];
       readonly at: number;
     }
@@ -504,6 +533,8 @@ export type {
   InboxVal as Val,
   RepoRef,
   ActorRef,
+  Chain,
+  Relation,
   SubjectType,
   Subject,
   Reason,
@@ -543,6 +574,7 @@ export type {
 };
 export {
   DEVICES_FULL_MESSAGE,
+  MAX_CHAIN,
   MAX_DEVICES,
   PUSH_SERVICE_MESSAGE,
   inboxObjectName as objectName,
