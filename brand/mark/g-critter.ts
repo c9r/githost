@@ -62,7 +62,7 @@ function freeBox(
   const sp = body(0.9),
     k = small ? 1.22 : 1.08,
     dy = small ? 50 : 55,
-    a = (-4 * Math.PI) / 180;
+    a = 0;
   let x0 = 1e9,
     y0 = 1e9,
     x1 = -1e9,
@@ -101,12 +101,26 @@ export function halfWidth(u: number) {
   return 1.3 + 6.4 * gauss(u, 0.43, 0.3) + 0.9 * smooth(0.7, 1, u);
 }
 
+/** How the G hangs: turned on its hanging point, its weight low, as any hanging thing settles. Upright, the G critter
+ * shared Google's G at a glance (a circle with a flat bar into the center); hung, it reads as a creature on its stem
+ * (the owner, lead and brand-lead, 2026-12-14; projects/brand/identity/creature/, g-apart move 1). The turn is in the
+ * body's own points, so the stem it hangs from stays level. */
+const HANG = -27;
+
 function body(sc: number) {
-  const pts = CURL.map(([x, y]) => [(x - 46.5) * sc, (y - 52.5) * sc] as Pt);
+  const a = (HANG * Math.PI) / 180;
+  const pts = CURL.map(([x, y]) => {
+    const X = (x - 46.5) * sc,
+      Y = (y - 52.5) * sc;
+    return [X * Math.cos(a) - Y * Math.sin(a), X * Math.sin(a) + Y * Math.cos(a)] as Pt;
+  });
   return spine(pts);
 }
 
 function outline(sp: ReturnType<typeof spine>) {
+  return "M" + ring(sp).map((p) => p.map(f).join(",")).join("L") + "Z";
+}
+function ring(sp: ReturnType<typeof spine>): Pt[] {
   const N = 160,
     L: Pt[] = [],
     R: Pt[] = [];
@@ -133,8 +147,7 @@ function outline(sp: ReturnType<typeof spine>) {
     }
     return out;
   };
-  const ring = [...L, ...cap(1, 1), ...[...R].reverse(), ...cap(0, -1)];
-  return "M" + ring.map((p) => p.map(f).join(",")).join("L") + "Z";
+  return [...L, ...cap(1, 1), ...[...R].reverse(), ...cap(0, -1)];
 }
 
 /** The G critter, on the app icon's tile by default. */
@@ -185,18 +198,32 @@ export function gCritter(mode: Mode, size: number, o: Opts = {}) {
     }).join("L");
 
   let s = "";
-  // it hangs from the colony's stem, which passes out of frame on either side; it hangs at the top of its arc
-  const hang = sp.at(0.2).p,
-    top = hang[1] - halfWidth(0.2);
+  // it hangs from the colony's stem, which passes out of frame on either side. A hanging thing settles with its mass
+  // straight below where it hangs, so the drop meets the upper edge above the body's center of mass (weighted by the
+  // glass's width along the spine); hung from the head's tip instead, the turn read as the stem pulling it askew.
+  let mw = 0,
+    mx = 0;
+  for (let i = 0; i <= 100; i++) {
+    const w = halfWidth(i / 100);
+    mw += w;
+    mx += sp.at(i / 100).p[0] * w;
+  }
+  const cx = mx / mw,
+    pts = ring(sp),
+    peak = pts.reduce((q, p) => (p[1] < q[1] ? p : q)),
+    edge = pts.filter((p) => Math.abs(p[0] - cx) < 1.2).reduce((q, p) => (p[1] < q[1] ? p : q));
+  const hang: Pt = [cx, peak[1]],
+    top = peak[1],
+    reach = edge[1]; // where the drop meets the glass
   const sc = day ? "#c9772f" : CREATURE.night.body;
   if (!small && !free)
-    s += `<path d="M${f(-80)},${f(top - 30 - 8)} Q${f(hang[0] - 22)},${f(top - 4)} ${f(hang[0])},${f(top - 3)} T${f(80)},${f(top - 34 + 8)}" fill="none" stroke="${sc}" stroke-opacity=".55" stroke-width="${sw(1.7)}" stroke-linecap="round"/><path d="M${f(hang[0])},${f(top - 3)} L${f(hang[0])},${f(top + 1)}" stroke="${sc}" stroke-opacity=".55" stroke-width="${sw(1.4)}"/>`;
+    s += `<path d="M${f(-80)},${f(top - 30 - 8)} Q${f(hang[0] - 22)},${f(top - 4)} ${f(hang[0])},${f(top - 3)} T${f(80)},${f(top - 34 + 8)}" fill="none" stroke="${sc}" stroke-opacity=".55" stroke-width="${sw(1.7)}" stroke-linecap="round"/><path d="M${f(hang[0])},${f(top - 3)} L${f(hang[0])},${f(reach + 1)}" stroke="${sc}" stroke-opacity=".55" stroke-width="${sw(1.4)}"/>`;
   if (stemFree) {
     // a short length of the stem, its ends fading, so the G still hangs from the colony beside the word
     const yT = top - 3,
       x0 = hang[0] - 26,
       x1 = hang[0] + 26;
-    s += `<defs><linearGradient id="${id}s" gradientUnits="userSpaceOnUse" x1="${f(x0)}" y1="0" x2="${f(x1)}" y2="0"><stop offset="0" stop-color="${sc}" stop-opacity="0"/><stop offset=".35" stop-color="${sc}" stop-opacity=".6"/><stop offset=".65" stop-color="${sc}" stop-opacity=".6"/><stop offset="1" stop-color="${sc}" stop-opacity="0"/></linearGradient></defs><path d="M${f(x0)},${f(yT - 4.5)} Q${f(hang[0])},${f(yT + 1.5)} ${f(x1)},${f(yT - 6)}" fill="none" stroke="url(#${id}s)" stroke-width="${sw(1.7)}" stroke-linecap="round"/><path d="M${f(hang[0])},${f(yT - 1)} L${f(hang[0])},${f(top + 1)}" stroke="${sc}" stroke-opacity=".55" stroke-width="${sw(1.4)}"/>`;
+    s += `<defs><linearGradient id="${id}s" gradientUnits="userSpaceOnUse" x1="${f(x0)}" y1="0" x2="${f(x1)}" y2="0"><stop offset="0" stop-color="${sc}" stop-opacity="0"/><stop offset=".35" stop-color="${sc}" stop-opacity=".6"/><stop offset=".65" stop-color="${sc}" stop-opacity=".6"/><stop offset="1" stop-color="${sc}" stop-opacity="0"/></linearGradient></defs><path d="M${f(x0)},${f(yT - 4.5)} Q${f(hang[0])},${f(yT + 1.5)} ${f(x1)},${f(yT - 6)}" fill="none" stroke="url(#${id}s)" stroke-width="${sw(1.7)}" stroke-linecap="round"/><path d="M${f(hang[0])},${f(yT - 1)} L${f(hang[0])},${f(reach + 1)}" stroke="${sc}" stroke-opacity=".55" stroke-width="${sw(1.4)}"/>`;
   }
   s += `<path d="${outline(sp)}" ${glass} stroke-linejoin="round"/>`;
   // the inner line, as the bell's: a line close inside the curved edge is how glass shows its thickness (without it the
@@ -206,9 +233,9 @@ export function gCritter(mode: Mode, size: number, o: Opts = {}) {
   // the highlight, on the outer shoulder where the light falls
   if (!small)
     s += `<path d="${side(0.13, 0.29, 0.6, 24)}" fill="none" stroke="${day ? "#1c5680" : "#fff"}" stroke-opacity="${day ? 0.35 : 0.7}" stroke-width="${sw(1.2)}" stroke-linecap="round"/>`;
-  // two lights in one body: a person's, warm, in the head, and an agent's, cool, low in the bowl
-  const h = sp.at(0.4).p,
-    a = sp.at(0.66).p;
+  // two lights in one body: a person's, warm, in the belly, and an agent's, cool, low in the bowl toward the bar
+  const h = sp.at(0.46).p,
+    a = sp.at(0.68).p;
   s += light(h[0] + 0.6, h[1] + 1.2, 5, warm);
   s += light(a[0], a[1] + 0.6, 3.2, cool);
 
@@ -232,14 +259,14 @@ export function gCritter(mode: Mode, size: number, o: Opts = {}) {
     o.label !== undefined && o.label !== ""
       ? `role="img" aria-label="${o.label}"`
       : `aria-hidden="true"`;
-  const inner = `<g transform="translate(50,${small ? 50 : 55}) rotate(-4) scale(${small ? 1.22 : 1.08})">${s}</g>`;
+  const inner = `<g transform="translate(50,${small ? 50 : 55}) scale(${small ? 1.22 : 1.08})">${s}</g>`;
   if (free) {
     const v = freeView(stemFree);
     const g = (k: string, c: string) =>
       `<radialGradient id="${id}${k}"><stop offset="0" stop-color="${c}" stop-opacity="${day ? 0.5 : 0.6}"/><stop offset=".45" stop-color="${c}" stop-opacity="${day ? 0.2 : 0.25}"/><stop offset="1" stop-color="${c}" stop-opacity="0"/></radialGradient>`;
     return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${v.map(f).join(" ")}" width="${f((size * v[2]) / v[3])}" height="${size}" overflow="visible" ${a11y}><defs>${g("w", warm)}${g("k", cool)}</defs>${inner}</svg>`;
   }
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" width="${size}" height="${size}"${o.bleed === true ? ' overflow="visible"' : ""} ${a11y}><defs><clipPath id="${id}c">${clip}</clipPath><filter id="${id}b" x="-80%" y="-80%" width="260%" height="260%"><feGaussianBlur stdDeviation="${small ? 2.2 : 3}"/></filter><radialGradient id="${id}r" cx="50%" cy="55%" r="60%"><stop offset="0" stop-color="${warm}" stop-opacity=".2"/><stop offset="1" stop-color="${warm}" stop-opacity="0"/></radialGradient></defs><g${o.bleed === true ? "" : ` clip-path="url(#${id}c)"`}>${fill}${glow}<g transform="translate(50,${small ? 50 : 55}) rotate(-4) scale(${small ? 1.22 : 1.08})">${s}</g></g>${day && ground === "tile" ? `<path d="${sq}" fill="none" stroke="${CREATURE.day.tileEdge}" stroke-width="${f(100 / size)}"/>` : ""}</svg>`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" width="${size}" height="${size}"${o.bleed === true ? ' overflow="visible"' : ""} ${a11y}><defs><clipPath id="${id}c">${clip}</clipPath><filter id="${id}b" x="-80%" y="-80%" width="260%" height="260%"><feGaussianBlur stdDeviation="${small ? 2.2 : 3}"/></filter><radialGradient id="${id}r" cx="50%" cy="55%" r="60%"><stop offset="0" stop-color="${warm}" stop-opacity=".2"/><stop offset="1" stop-color="${warm}" stop-opacity="0"/></radialGradient></defs><g${o.bleed === true ? "" : ` clip-path="url(#${id}c)"`}>${fill}${glow}<g transform="translate(50,${small ? 50 : 55}) scale(${small ? 1.22 : 1.08})">${s}</g></g>${day && ground === "tile" ? `<path d="${sq}" fill="none" stroke="${CREATURE.day.tileEdge}" stroke-width="${f(100 / size)}"/>` : ""}</svg>`;
 }
 
 /** The G's body as one solid shape, in white on transparent: the notification badge, which the system tints. */
@@ -251,5 +278,5 @@ export function gSilhouette(size: number) {
     side = Math.max(w, h);
   const cx = (x0 + x1) / 2,
     cy = (y0 + y1) / 2;
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${f(cx - side / 2)} ${f(cy - side / 2)} ${f(side)} ${f(side)}" width="${size}" height="${size}"><g transform="translate(50,55) rotate(-4) scale(1.08)"><path d="${outline(body(0.9))}" fill="#fff"/></g></svg>`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${f(cx - side / 2)} ${f(cy - side / 2)} ${f(side)} ${f(side)}" width="${size}" height="${size}"><g transform="translate(50,55) scale(1.08)"><path d="${outline(body(0.9))}" fill="#fff"/></g></svg>`;
 }
