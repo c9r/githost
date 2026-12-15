@@ -520,6 +520,40 @@ void describe("server rendering", () => {
     assert.doesNotMatch(byNoOne, /href="\/acceptance\/atlas\/issues\/5"/);
   });
 
+  void test("an issue reads repo's page: its body as HTML, comments and events named, and a comment posts", async () => {
+    const page = await (
+      await fetch(`${base}/acceptance/atlas/issues/5`, {
+        headers: { cookie: `githost_session=${SESSION}` },
+      })
+    ).text();
+    assert.match(
+      page,
+      /<p>On it: an empty file is zero rows, not an error\.<\/p>/,
+    );
+    assert.match(page, /ada\/builder-1/);
+    const pull = await fetch(`${base}/acceptance/atlas/issues/3`, {
+      headers: { cookie: `githost_session=${SESSION}` },
+      redirect: "manual",
+    });
+    assert.equal(pull.status, 301);
+    assert.equal(pull.headers.get("location"), "/acceptance/atlas/pull/3");
+    const posted = await fetch(`${base}/acceptance/atlas/issues/5`, {
+      method: "POST",
+      body: new URLSearchParams({ action: "comment", body: "Thanks @ada" }),
+      headers: {
+        origin: base,
+        "content-type": "application/x-www-form-urlencoded",
+        cookie: `githost_session=${SESSION}`,
+      },
+      redirect: "manual",
+    });
+    assert.equal(posted.status, 303);
+    assert.match(
+      posted.headers.get("location")!,
+      /done=Comment\+posted.*#issuecomment-52$/,
+    );
+  });
+
   void test("a ref picker past its first 100 branches says so, and links them all", async () => {
     const page = await (
       await fetch(
