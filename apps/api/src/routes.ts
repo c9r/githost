@@ -171,6 +171,78 @@ const REST_ROUTES: readonly Route[] = [
     summary:
       "{title, head, base, body?, draft?, maintainer_can_modify?}: a pull request from a branch of the repository, opened by the Repo object on the caller's seal: rest createPull (≤3). 201 with Location; 401 for anonymous; 422 invalid or a fork's head.",
   },
+  {
+    aspect: "rest",
+    method: "POST",
+    path: "/api/v3/repos/:owner/:repo/issues",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "{title, body?, assignees?, labels?, milestone?}: an issue, opened by the Repo object on the caller's seal, its assignees' logins (people and owner/name agents) read as ids: rest createIssue (≤3). 201 with Location; 401 for anonymous; 422 invalid or an unknown login.",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/repos/:owner/:repo/issues/:number",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "An issue as the caller sees it: rest getIssue (≤3). ETag and 304.",
+  },
+  {
+    aspect: "rest",
+    method: "PATCH",
+    path: "/api/v3/repos/:owner/:repo/issues/:number",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "{title?, body?, state?, state_reason?, assignees?, labels?, milestone?}: an issue edited on the caller's seal: rest editIssue (≤3). 401 for anonymous; 422 invalid.",
+  },
+  {
+    aspect: "rest",
+    method: "POST",
+    path: "/api/v3/repos/:owner/:repo/issues/:number/comments",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "{body}: a comment on an issue or pull request: rest createComment (≤3). 201 with Location; 401 for anonymous.",
+  },
+  {
+    aspect: "rest",
+    method: "POST",
+    path: "/api/v3/repos/:owner/:repo/issues/:number/reactions",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "{content}: the caller's reaction to an issue: rest createReaction (≤3). 201; 422 for content GitHub doesn't name.",
+  },
+  {
+    aspect: "rest",
+    method: "POST",
+    path: "/api/v3/repos/:owner/:repo/issues/comments/:comment_id/reactions",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "{content}: the caller's reaction to an issue comment: rest createReaction (≤3). 201; 422 for content GitHub doesn't name.",
+  },
+  {
+    aspect: "rest",
+    method: "POST",
+    path: "/api/v3/repos/:owner/:repo/labels",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "{name, color?, description?}: a label, saved by the Repo object on the caller's seal: rest createLabel (≤2). 201 with Location.",
+  },
+  {
+    aspect: "rest",
+    method: "POST",
+    path: "/api/v3/repos/:owner/:repo/milestones",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "{title, state?, description?, due_on?}: a milestone: rest createMilestone (≤3). 201 with Location.",
+  },
 ];
 
 /**
