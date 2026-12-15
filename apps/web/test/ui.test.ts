@@ -21,7 +21,7 @@ import type * as Service from "@githost/auth/service";
 import { makeKeys } from "../../../config/keys.ts";
 import { MOVED, docsHref, movedTo } from "../src/lib/docs/sections.ts";
 import { startWorkers } from "../../../scripts/workers.ts";
-import { SESSION, TOKEN, mockAuth } from "./mock/auth-worker.ts";
+import { AGENT_SESSION, SESSION, TOKEN, mockAuth } from "./mock/auth-worker.ts";
 import { mockRepo, seedDirectory } from "./mock/repo-worker.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -2035,23 +2035,41 @@ void describe("server rendering", () => {
         })
       ).text();
     const page = await get("/agents");
-    // ada's agents, the revoked one marked; grace, granted two repositories, under Users; ada's
-    // own agent isn't a user.
+    // ada's agents, the revoked one marked; acceptance's scout, granted one of her repositories,
+    // by its short name for its owner; grace, granted two, under Users, with no epoch join date.
     assert.match(page, /href="\/agents\/ada\/builder-1"/);
     assert.match(page, /ada\/old-bot[\s\S]*?revoked/);
+    assert.match(
+      page,
+      />scout<\/a>[\s\S]{0,200}?for <a href="\/acceptance"[^>]*>acceptance<\/a>/,
+    );
     assert.match(page, /Users[\s\S]*grace[\s\S]*In 2 repositories/);
+    assert.doesNotMatch(page, /1970/);
     assert.doesNotMatch(
       page.slice(page.indexOf('id="people-h"')),
       /ada\/builder-1</,
     );
-    // A short page with more to follow says so, not "No one else yet".
-    const short = await get("/agents?uafter=grace");
+    // A short page with more to follow says so, not "No one else yet"; a cursor the Tenant
+    // refuses reads from the start.
+    const short = await get("/agents?uafter=102.grace");
     assert.match(short, /None on this page\./);
     assert.doesNotMatch(short, /No one else yet/);
+    assert.match(await get("/agents?uafter=5.unknown"), /In 2 repositories/);
     // The org's: its agent scout; no person holds a direct grant there.
     const org = await get("/agents?org=acceptance");
     assert.match(org, /acceptance\/scout/);
     assert.match(org, /No one else yet/);
+    // An agent sees its person's, as main showed it.
+    const asAgent = await (
+      await fetch(`${base}/agents`, {
+        headers: { cookie: `githost_session=${AGENT_SESSION}` },
+      })
+    ).text();
+    assert.match(asAgent, /Users[\s\S]*grace[\s\S]*In 2 repositories/);
+    assert.match(asAgent, /href="\/agents\/ada\/old-bot"/);
+    // It has no orgs of its own: no switcher (ada's page has one).
+    assert.match(page, /Whose repositories/);
+    assert.doesNotMatch(asAgent, /Whose repositories/);
   });
 
   void test("Repositories lists the viewer's from repo's merged reads, with recent activity", async () => {

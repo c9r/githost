@@ -27,6 +27,8 @@ type WorkerOptions = Exclude<
 
 /** The session cookie the stand-in verifies, as ada (an administrator). */
 export const SESSION = mint("s", 101);
+/** A session as ada's agent builder-1 (its Account verifies it as the agent). */
+export const AGENT_SESSION = mint("s", 2 ** 40 + 1);
 /** ada's personal token: the stand-in opens SESSION for it at POST /sessions. */
 export const TOKEN = mint("p", 101);
 
@@ -270,6 +272,19 @@ export function mockAuth(signIn: Service.SignInInfo): WorkerOptions {
       compatibilityDate: "2026-12-01",
       env: {
         VERIFIED: { type: "text", value: JSON.stringify(verified()) },
+        VERIFIED_AGENT: {
+          type: "text",
+          value: JSON.stringify({
+            ...verified(),
+            principal: {
+              accountId: AGENT + 1,
+              login: "ada/builder-1",
+              type: "Bot",
+              ownerId: 101,
+            },
+            viewer: { siteAdmin: false },
+          }),
+        },
         SIGN_IN: { type: "text", value: JSON.stringify(signIn) },
         TOKEN: { type: "text", value: TOKEN },
         ACCOUNT: { type: "text", value: JSON.stringify(account()) },
