@@ -38,7 +38,7 @@ interface PullQuery {
    * page newest first; `cursor` is then unused.
    */
   readonly after: number | null;
-  /** Search only (null otherwise): the words a repository's name contains. */
+  /** Search: the words a repository's name contains; reviews: the words every title holds; null otherwise. */
   readonly q: string | null;
   /** Reviews only (null otherwise, and then both): issues or pull requests. */
   readonly reviewKind: Reviews.Entry["kind"] | null;
