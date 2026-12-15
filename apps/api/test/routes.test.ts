@@ -73,6 +73,9 @@ const ciRoute = (path: string): boolean =>
 
 /** An import's route (src/rest/imports-ops.ts), in either name form. */
 const importsRoute = (path: string): boolean => /\/imports(\/|$)/.test(path);
+/** An export's route (src/rest/export-ops.ts), in either name form. */
+const exportRoute = (path: string): boolean => /\/export(\/|$)/.test(path);
+const EXPORT_ID = "00000000-0000-4000-8000-000000000002";
 const IMPORT_ID = "00000000-0000-4000-8000-000000000001";
 
 /** A route of the releases area: releases and their assets. */
@@ -424,6 +427,42 @@ const REST_PATHS: readonly (readonly [string, string])[] = [
 const CASES: readonly Case[] = [
   ...(
     [
+      ["/api/repos/:owner/:repo/export", "/api/repos/acme/pin/export"],
+      ["/api/repos/:repo/export", "/api/repos/acme%2Fpin/export"],
+    ] as const
+  ).flatMap(([route, base]): Case[] =>
+    (
+      [
+        ["POST", ""],
+        ["GET", "/:id"],
+        ["DELETE", "/:id"],
+        ["GET", "/:id/tables/:table"],
+        ["GET", "/:id/objects"],
+        ["GET", "/:id/object"],
+      ] as const
+    ).map(([method, suffix]): Case => ({
+      method,
+      route: route + suffix,
+      name: "an admin's export call",
+      exact: false,
+      async run() {
+        const w = fakeWorld();
+        await call(
+          w,
+          method,
+          base +
+            suffix.replace(":id", EXPORT_ID).replace(":table", "refs") +
+            (suffix.endsWith("/object")
+              ? "?path=packs%2F%7Bkey%7D%2F1.pack"
+              : ""),
+          { auth: "Bearer " + w.accounts.person.token },
+        );
+        return w;
+      },
+    })),
+  ),
+  ...(
+    [
       ["/api/repos/:owner/:repo/imports", "/api/repos/acceptance/pin/imports"],
       ["/api/repos/:repo/imports", "/api/repos/pin/imports"],
     ] as const
@@ -734,7 +773,13 @@ const CASES: readonly Case[] = [
         body: {
           query:
             "query($id:ID!){ node(id:$id){ ...on PullRequest{ number title commits(last:1){ nodes{ commit{ statusCheckRollup{ state } } } } } } }",
-          variables: { id: nodeId("PullRequest", { id: 501, owner: "acceptance", name: "pin" }, 5) },
+          variables: {
+            id: nodeId(
+              "PullRequest",
+              { id: 501, owner: "acceptance", name: "pin" },
+              5,
+            ),
+          },
         },
       });
       return w;
@@ -780,6 +825,7 @@ describe("each route's subrequest bound", () => {
             !ciRoute(r.path) &&
             !releasesRoute(r.path) &&
             !importsRoute(r.path) &&
+            !exportRoute(r.path) &&
             !accountRoute(r.method + " " + r.path),
         ).map((r) => [r.path, r.subrequests]),
       ),
@@ -963,6 +1009,18 @@ describe("each route's subrequest bound", () => {
             ["GET " + p + "/:id/parts/:n", 3 + 1],
             ["PUT " + p + "/:id/parts/:n", 3 + 1],
             ["POST " + p + "/:id/complete", 3 + 1],
+          ],
+        ),
+      ),
+      ...Object.fromEntries(
+        ["/api/repos/:owner/:repo/export", "/api/repos/:repo/export"].flatMap(
+          (p) => [
+            ["POST " + p, 3 + 1],
+            ["GET " + p + "/:id", 3 + 1],
+            ["DELETE " + p + "/:id", 3 + 1],
+            ["GET " + p + "/:id/tables/:table", 3 + 1],
+            ["GET " + p + "/:id/objects", 3 + 1],
+            ["GET " + p + "/:id/object", 3 + 1],
           ],
         ),
       ),

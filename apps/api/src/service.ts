@@ -20,6 +20,7 @@ import * as PullsOps from "./rest/pulls-ops.ts";
 import * as CodeOps from "./rest/code-ops.ts";
 import * as ProvenanceOps from "./rest/provenance-ops.ts";
 import * as RecordOps from "./rest/record-ops.ts";
+import { exportRoute } from "./rest/export-ops.ts";
 import { importsRoute } from "./rest/imports-ops.ts";
 import * as ReleasesOps from "./rest/releases-ops.ts";
 import * as ReachOps from "./rest/reach-ops.ts";
@@ -630,6 +631,12 @@ async function routeRepos(routing: ApiRouting): Promise<Response> {
     );
   if (owner !== undefined && name !== undefined && area === "imports")
     return await importsRoute(call, owner, name, s.slice(3));
+  // Export: /api/repos/:owner%2Fname/export/…, as backup.ts names a repository, or the owner form.
+  const full = owner?.split("/") ?? [];
+  if (full.length === 2 && name === "export")
+    return await exportRoute(call, full[0] ?? "", full[1] ?? "", s.slice(2));
+  if (owner !== undefined && name !== undefined && area === "export")
+    return await exportRoute(call, owner, name, s.slice(3));
   if (
     s.length === 3 &&
     owner !== undefined &&

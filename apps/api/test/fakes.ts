@@ -176,6 +176,7 @@ function actsAnonymously(opened: OpenedClaims): boolean {
 const ACCEPTANCE: Accept = { iss: ["api"], purpose: "acceptance" };
 const CREATE: Accept = { iss: ["api"], purpose: "create" };
 const IMPORTS: Accept = { iss: ["api"], purpose: "imports" };
+const EXPORT: Accept = { iss: ["api"], purpose: "export" };
 
 // ---- the accounts ----
 
@@ -705,6 +706,24 @@ async function fakeRepoService(s: Sent): Promise<Answer> {
         body: { results: [{ ref: "refs/heads/main", error: "x" }] },
       };
   }
+  // Export, on S(api, export) on the caller's seal: a start, a manifest, a page, objects, an end.
+  if (s.path.startsWith("/export/")) {
+    const exporting = await claimsOr(s, "repo", EXPORT);
+    if (isAnswer(exporting)) return exporting;
+    const id = "00000000-0000-4000-8000-000000000002";
+    if (s.method === "POST") return { status: 201, body: { id, format: 2 } };
+    if (s.method === "DELETE") return { status: 200, body: {} };
+    if (s.path.includes("/tables/"))
+      return {
+        status: 200,
+        body: { columns: ["name"], rows: [["main"]], next: null },
+      };
+    if (/\/objects(\?|$)/.test(s.path))
+      return { status: 200, body: { objects: [], cursor: null } };
+    if (/\/object(\?|$)/.test(s.path))
+      return { status: 200, body: null, text: "PACK" };
+    return { status: 200, body: { id, format: 2 } };
+  }
   // A fork, on S(api, create) on the caller's seal: the new repository (the fake's pin).
   if (s.method === "POST" && s.path === "/forks") {
     const creating = await claimsOr(s, "repo", CREATE);
@@ -1140,7 +1159,7 @@ function fakeCi(s: Sent): Answer | undefined {
       },
     };
   if (s.path.startsWith("/protection/")) {
-    if (s.method === "DELETE") return { status: 204, body: null };
+    if (s.method === "DELETE") return { status: 200, body: {} };
     return {
       status: 200,
       body: {
