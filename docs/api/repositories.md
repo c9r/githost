@@ -95,13 +95,17 @@ A whole repository, out and back in bounded pieces. `pnpm backup` drives these, 
 - `POST …/restore/:id/commit` → `{rows}`. Replaces the repository's tables with the export's in one transaction.
 
 ### Imports: `/api/repos/:repo/imports` (writers)
-History too large for one push (a request carries at most 100 MB) arrives as an import: a git
-bundle (v2 or v3) or a pack, uploaded in parts, then checked and applied like a push. The ref
+A repository's history can arrive as an import: a git bundle (v2 or v3) or a pack of any size,
+uploaded in parts, then checked and applied like a push. The ref
 updates go through the same rules, compare-and-swap and ref log as a push, credited to the caller.
-[Large pushes](../using/repositories.md#large-pushes) shows it end to end with `curl`.
-- `POST …/imports` → `201 {id, partSize}`. `partSize` is 64 MiB.
-- `PUT …/imports/:id/parts/:n` with the bytes → `{partNumber, etag}`. `n` is 1 to 10,000; every
-  part but the last is exactly `partSize`.
+[Imports](../using/repositories.md#imports) shows it end to end with `curl`.
+- `POST …/imports` → `201 {id, partSize, direct}`. `partSize` is 64 MiB. `direct` is true when
+  parts can go straight to storage.
+- `GET …/imports/:id/parts/:n`, when `direct` → `{partNumber, method, url, expires}`: `PUT` the
+  part's bytes to `url`, with no credentials, before `expires` (an hour). The response's `ETag`
+  header is the part's `etag`. Without `direct`, `404`.
+- `PUT …/imports/:id/parts/:n` with the bytes → `{partNumber, etag}`, through githost. This
+  always works. `n` is 1 to 10,000; every part but the last is exactly `partSize`.
 - `POST …/imports/:id/complete` `{parts: [{partNumber, etag}], updates?: [{ref, old?, new}]}` →
   `{results: [{ref, old, new, error}]}`: `200` when every update applied, `409` when any was
   refused (each refusal says why: a pattern your grant doesn't cover, a protected branch, a stale
