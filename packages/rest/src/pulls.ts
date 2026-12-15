@@ -499,7 +499,11 @@ export async function getPull(
   name: string,
   number: number,
 ) {
-  const d = await repoNamed(deps, owner, name);
+  return await pullNow(deps, await repoNamed(deps, owner, name), number);
+}
+
+/** getPull's answer in a repository already looked up. One call fewer. */
+export async function pullNow(deps: Deps, d: DirectoryRepo, number: number) {
   const [p, box] = await Promise.all([
     getStored(deps.collab, d.id, number),
     readMergeBox(deps.collab, d.id, number),

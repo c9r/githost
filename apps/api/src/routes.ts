@@ -2313,9 +2313,9 @@ const REST_ROUTES: readonly Route[] = [
     method: "PUT",
     path: "/api/v3/repos/:owner/:repo/pulls/:number/auto-merge",
     accepts: [raw],
-    subrequests: CALLER_CALLS + 8,
+    subrequests: CALLER_CALLS + 7,
     summary:
-      "Ours: {merge_method?, commit_title?, commit_message?}: merged when nothing blocks it; 200 with the pull request: rest setAutoMerge (≤8).",
+      "Ours: {merge_method?, commit_title?, commit_message?}: merged when nothing blocks it; 200 with the pull request: rest setAutoMerge (≤7).",
   },
   {
     aspect: "rest",

@@ -35,7 +35,7 @@ import { reactionContent, reactionShape } from "./issues.ts";
 import { namesOf, notFound, reachAsked, repoAndMentions } from "./names.ts";
 import { cursorOf, keyOf, limitOf, type Page, type PageQuery } from "./page.ts";
 import {
-  getPull,
+  pullNow,
   lineCommentOf,
   replyOf,
   repoNamed,
@@ -59,8 +59,8 @@ export const BOUNDS = {
   listThreads: 3,
   setResolution: 5,
   applySuggestions: 2,
-  // The repository, the change, then the pull as getPull reads it.
-  setAutoMerge: 8,
+  // The repository, the change, then the pull as pullNow reads it.
+  setAutoMerge: 7,
   clearAutoMerge: 2,
 } as const;
 
@@ -401,7 +401,7 @@ export async function applySuggestions(
 /**
  * `PUT /repos/:owner/:repo/pulls/:number/auto-merge {merge_method?, commit_title?, commit_message?}`
  * (ours; GitHub's is GraphQL's): the pull request, its `auto_merge` as it is now (null when it could
- * merge at once, and did). 8 calls: the repository, the change, and getPull's.
+ * merge at once, and did). 7 calls: the repository, the change, and pullNow's.
  */
 export async function setAutoMerge(
   deps: Deps,
@@ -419,7 +419,7 @@ export async function setAutoMerge(
     commitTitle: text(b, "commit_title"),
     commitMessage: text(b, "commit_message"),
   });
-  return await getPull(deps, owner, name, number);
+  return await pullNow(deps, d, number);
 }
 
 /** `DELETE /repos/:owner/:repo/pulls/:number/auto-merge`. 2 calls. */
