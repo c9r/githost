@@ -171,14 +171,6 @@ export const GAPS = {
     closes:
       "plat-retire (a description on auth's Account profile, set by org owners)",
   },
-  "repo-row-facts": {
-    missing:
-      "a repository's last push (who and to which ref), its ref count and its open pull requests, on the directory's entry",
-    meanwhile:
-      "/repos rows say when a repository was last pushed, not who pushed or where, and no ref or pull request counts",
-    closes:
-      "plat-git (repo/facts into Directory.RepoEntry: lastPush, refs, openPulls)",
-  },
   "person-repos": {
     missing:
       "a person's direct grants at other Tenants, for a viewer other than the person: the home doesn't know whether that viewer reads those repositories",

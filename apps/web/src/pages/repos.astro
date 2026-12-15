@@ -1,9 +1,9 @@
 ---
 // Every repository the viewer can read, most recently updated first, a page at a time, and what
 // happened lately beside them. A row says what a person wants from a list of repositories: its name
-// and their access, and when it was last pushed (who pushed, where, and what's open for review wait
-// on repo's facts: gap repo-row-facts). On repo's merged reads (lib/account/repos.ts) and the
-// events feed (lib/events/read.ts), with the viewer's seal.
+// and their access, when it was last pushed, the latest push's ref and who made it, how many refs it
+// has and what's open for review, from repo's facts. On repo's merged reads (lib/account/repos.ts)
+// and the events feed (lib/events/read.ts), with the viewer's seal.
 import Blankslate from "../components/Blankslate.astro";
 import Button from "../components/Button.astro";
 import Count from "../components/Count.astro";
@@ -12,12 +12,13 @@ import Label from "../components/Label.astro";
 import PageHeader from "../components/PageHeader.astro";
 import Pagination from "../components/Pagination.astro";
 import Time from "../components/Time.astro";
+import Who from "../components/Who.astro";
 import ActivityFeed from "../islands/ActivityFeed.tsx";
 import Layout from "../layouts/Layout.astro";
 import { myRepos, readsKey } from "../lib/account/repos";
 import { leftOut } from "../lib/reviews/read";
 import { eventsPage, type EventsPage } from "../lib/events/read";
-import { activityPath, repoPath } from "../lib/format";
+import { activityPath, plural, refName, repoPath, repoPullsPath } from "../lib/format";
 import { atLeast, exactly, keyAt, keyLinks } from "../lib/paging";
 
 const { services } = Astro.locals;
@@ -51,9 +52,18 @@ const ROLE: Record<string, string> = { read: "read", triage: "triage", write: "w
                 <p class="rp-title"><a href={repoPath(r.name)}>{r.name}</a> {r.role !== null && <Label size="sm" title="Your role in this repository"><span class="sr-only">Your role: </span>{ROLE[r.role] ?? r.role}</Label>}</p>
                 <p class="rp-meta">
                   {r.pushedAt !== null ? <span>Pushed <Time at={r.pushedAt} /></span> : <span>Nothing pushed yet</span>}
-                  {r.defaultBranch !== null && r.pushedAt !== null && <span class="rp-dot">default <span class="ref" title={r.defaultBranch}><span class="ref-t">{r.defaultBranch.replace(/^refs\/heads\//, "")}</span></span></span>}
+                  {r.lastPush !== null && (
+                    <span class="rp-dot rp-lead">latest to <span class="ref" title={r.lastPush.ref}><span class="ref-t">{refName(r.lastPush.ref)}</span></span>{r.lastPush.by !== null && <> by <Who name={r.lastPush.by.name} kind={r.lastPush.by.kind} forWhom={r.lastPush.by.forWhom} size={16} /></>}</span>
+                  )}
+                  {r.defaultBranch !== null && r.pushedAt !== null && (r.lastPush === null || refName(r.defaultBranch) !== refName(r.lastPush.ref)) && <span class="rp-dot">default <span class="ref" title={r.defaultBranch}><span class="ref-t">{refName(r.defaultBranch)}</span></span></span>}
+                  {r.refs > 1 && <span class="rp-dot">{plural(r.refs, "ref")}</span>}
                 </p>
               </div>
+              <p class="rp-side">
+                {r.openPulls > 0
+                  ? <a class="rp-open" href={repoPullsPath(r.name)}><Icon name="git-pull-request" />{plural(r.openPulls, "open pull request")}</a>
+                  : <span class="rp-none">No open pull requests</span>}
+              </p>
             </li>
           ))}
         </ul>
