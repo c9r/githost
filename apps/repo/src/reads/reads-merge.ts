@@ -10,6 +10,7 @@ import { HttpError } from "@githost/lib/http-error";
 import type * as Directory from "../tenant/directory/directory.ts";
 import type * as Feed from "../tenant/feed/feed.ts";
 import type * as Reviews from "../tenant/reviews/reviews.ts";
+import type * as Reads from "./reads.ts";
 
 /** A source's position: its own cursor, null to start, or "end" once it has nothing more. */
 type Position = string | null;
@@ -164,8 +165,85 @@ function mergePages<T>(
       positions.set(p.tenantId, p.cursor ?? END);
     else if (last !== undefined)
       positions.set(p.tenantId, order.after(last.item));
+    // Nothing taken, and never read before: it starts here next time, not done.
+    else if (!positions.has(p.tenantId)) positions.set(p.tenantId, null);
   }
   return { items: taken.map((x) => x.item), positions };
+}
+
+/**
+ * Events, newest first. Each source pages its feed by seq, newest first, but an event's `at` is
+ * the time its stream gave it, not when the Tenant appended it, so `at` needn't fall as seq does.
+ * The merge orders by each source's running floor: an event's effective time is the least `at`
+ * of it and everything its source answered before it. That falls with seq by construction, so the
+ * keyset holds across sources (nothing skipped, nothing repeated), and an event that arrived late
+ * shows where its source delivered it, no later than the events after it. A position is
+ * `<seq>:<floor>`: the source's own cursor and its floor so far.
+ */
+function eventsCursor(position: Position): string | null {
+  if (position === null) return null;
+  const i = position.indexOf(":");
+  return i === -1 ? gone() : position.slice(0, i);
+}
+
+function floorOf(position: Position | undefined): number {
+  if (position === undefined || position === null)
+    return Number.POSITIVE_INFINITY;
+  const f = Number(position.slice(position.indexOf(":") + 1));
+  return Number.isSafeInteger(f) ? f : gone();
+}
+
+function mergeEvents(
+  pages: readonly SourcePage<Feed.Item>[],
+  before: Positions,
+  limit: number,
+): {
+  readonly items: Reads.MergedEvent[];
+  readonly positions: Map<number, Position>;
+} {
+  let frontier: Key | null = null;
+  const all: { key: Key; floor: number; event: Reads.MergedEvent }[] = [];
+  for (const p of pages) {
+    let floor = floorOf(before.get(p.tenantId));
+    for (const item of p.items) {
+      floor = Math.min(floor, item.at);
+      all.push({
+        key: [floor, p.tenantId, item.seq],
+        floor,
+        event: { ...item, tenantId: p.tenantId },
+      });
+    }
+    if (p.cursor !== null) {
+      const k: Key = [floor, p.tenantId, Number(p.cursor)];
+      if (frontier === null || compare(k, frontier, true) < 0) frontier = k;
+    }
+  }
+  all.sort((a, b) => compare(a.key, b.key, true));
+  const taken = all
+    .filter((x) => frontier === null || compare(x.key, frontier, true) <= 0)
+    .slice(0, limit);
+  const positions = new Map<number, Position>(before);
+  for (const p of pages) {
+    const mine = taken.filter((x) => x.event.tenantId === p.tenantId);
+    const last = mine.at(-1);
+    if (mine.length === p.items.length) {
+      const floor = last?.floor ?? floorOf(before.get(p.tenantId));
+      positions.set(
+        p.tenantId,
+        p.cursor === null
+          ? END
+          : p.cursor +
+              ":" +
+              String(Number.isFinite(floor) ? floor : Number.MAX_SAFE_INTEGER),
+      );
+    } else if (last !== undefined)
+      positions.set(
+        p.tenantId,
+        String(last.event.seq) + ":" + String(last.floor),
+      );
+    else if (!positions.has(p.tenantId)) positions.set(p.tenantId, null);
+  }
+  return { items: taken.map((x) => x.event), positions };
 }
 
 /** The items a source's pull answered for `kind`. */
@@ -177,4 +255,14 @@ function itemsOf<T>(
 }
 
 export type { Order, Position, Positions, SourcePage };
-export { END, REPOS, REVIEWS, decodeCursor, encodeCursor, itemsOf, mergePages };
+export {
+  END,
+  REPOS,
+  REVIEWS,
+  decodeCursor,
+  encodeCursor,
+  eventsCursor,
+  itemsOf,
+  mergeEvents,
+  mergePages,
+};

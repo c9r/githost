@@ -21,7 +21,7 @@ const CASES: Readonly<Record<keyof typeof F, Case>> = {
   },
   aCursorOutsideTheWindow: {
     f: F.aCursorOutsideTheWindow,
-    call: (a) => ReadsClient.events(a, { cursor: "c0", limit: 30, wait: 25 }),
+    call: (a) => ReadsClient.events(a, { cursor: "c0", limit: 30 }),
   },
   theRootAsksItsChildForPages: {
     f: F.theRootAsksItsChildForPages,

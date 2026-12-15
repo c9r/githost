@@ -47,11 +47,10 @@ interface ReviewsAnswer {
   readonly cursor: string | null;
 }
 
+/** Newest first, a page at a time (the tail and its `wait` come with the long-poll). */
 interface EventsQuery {
   readonly cursor: string | null;
   readonly limit: number;
-  /** Seconds to wait for a new event when there's none past the cursor (0 to MAX_WAIT_S). */
-  readonly wait: number;
 }
 
 /** An event in the merge, with the Tenant whose feed it's from (the merge orders by at, tenant, seq). */
@@ -61,8 +60,8 @@ interface MergedEvent extends Feed.Item {
 
 interface EventsAnswer {
   readonly events: readonly MergedEvent[];
-  /** Never null: the next read starts here, and waits if nothing's new. */
-  readonly cursor: string;
+  /** The next page, older; null once every source is done. */
+  readonly cursor: string | null;
 }
 
 interface SearchQuery {

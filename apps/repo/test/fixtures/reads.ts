@@ -46,7 +46,7 @@ const READS_FIXTURES = {
     name: "an events cursor outside the window is gone",
     method: "GET",
     route: "/reads/events",
-    path: "/reads/events?cursor=c0&limit=30&wait=25",
+    path: "/reads/events?cursor=c0&limit=30",
     object: null,
     caller: front,
     body: null,
