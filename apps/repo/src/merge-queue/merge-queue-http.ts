@@ -6,6 +6,7 @@ import { json, noContent, openedOf, readBody } from "../issues/issues-http.ts";
 import * as Parse from "../issues/issues-parse.ts";
 import * as IssuesSql from "../issues/issues-sql.ts";
 import * as PullsSql from "../pulls/pulls-sql.ts";
+import { actingOf } from "../repo/acting.ts";
 import { can } from "../repo/can.ts";
 import type * as Repo from "../repo/repo.ts";
 import { matchPath, matchRoute, requireAccepted } from "../route-guard.ts";
@@ -73,10 +74,7 @@ async function routeMergeQueue(
         MergeQueueOps.enqueue(
           access,
           Path.domainPath,
-          {
-            actor: { accountId: id, ownerId: answer.subject.ownerId },
-            bypass: answer.bypass !== null,
-          },
+          { acting: actingOf(access, answer), bypass: answer.bypass !== null },
           number,
           ask,
           now,

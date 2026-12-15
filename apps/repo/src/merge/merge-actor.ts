@@ -156,6 +156,8 @@ async function receiveMergeCompute(
     },
     value.size ?? null,
   );
+  // A queue landing that waited on this (code owners for the base's new tip) goes again.
+  MergeQueueOps.computed(access, message.number, Date.now());
 }
 
 /**
@@ -169,25 +171,26 @@ function receiveMergeAuto(
   access: Repo.ContextAccess,
   message: MergeAutoMessage,
 ): Promise<void> {
-  const due = MergeOps.attemptDue(access, message.number);
-  if (due === null) return Promise.resolve();
   // A base that merges through a queue: auto-merge enters it as its enabler (GitHub's behavior),
-  // and the queue lands it. A refusal (not ready yet, full) leaves auto-merge on for the next cause.
-  const baseRef = PullsSql.selectRow(
-    access.context.sql,
-    message.number,
-  )?.baseRef;
+  // and the queue judges it (a head behind the base is the queue's to build on, so it isn't held
+  // back here). A refusal (not ready yet, full) leaves auto-merge on for the next cause.
+  const pull = PullsSql.selectRow(access.context.sql, message.number);
   if (
-    baseRef !== undefined &&
-    MergeQueueOps.hasQueue(access.context.sql, baseRef)
+    pull !== undefined &&
+    MergeQueueOps.hasQueue(access.context.sql, pull.baseRef)
   ) {
+    const auto = MergeOps.attemptQueued(access, message.number);
+    if (auto === null) return Promise.resolve();
     try {
       MergeQueueOps.enqueue(
         access,
         MergeQueuePath.domainPath,
-        { actor: due.auto.enabledBy, bypass: false },
+        {
+          acting: { actor: auto.enabledBy, role: null, relation: "none" },
+          bypass: false,
+        },
         message.number,
-        { expectedHead: due.gate.head },
+        { expectedHead: pull.headOid },
         Date.now(),
       );
     } catch (error) {
@@ -198,6 +201,8 @@ function receiveMergeAuto(
     }
     return Promise.resolve();
   }
+  const due = MergeOps.attemptDue(access, message.number);
+  if (due === null) return Promise.resolve();
   // TODO(plat-actors MergePath): `await MergePath.merge(context, acting of due.auto.enabledBy,
   // pull, due.auto.method)`; on a Merge.Refusal (hooks or paths) call MergeOps.autoMergeRefused.
   console.info(

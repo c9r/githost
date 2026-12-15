@@ -2,6 +2,8 @@
 // plat-actors, 2026-12-14), so the queue's steps are tested with fakes and the Domain wires the real
 // thing when it lands. Until then `unwiredPath` answers every build as failed (so an entry leaves
 // after its attempts, plainly) and refuses every landing: nothing merges half-way.
+import type * as Acts from "../acts/acts.ts";
+import type * as Issues from "../issues/issues.ts";
 import type * as Pulls from "../pulls/pulls.ts";
 import type * as Repo from "../repo/repo.ts";
 
@@ -45,10 +47,16 @@ interface LandAsk {
 /**
  * MergePath's prepare, re-judged at landing on the enqueuer's grants as they stand now: can()
  * pulls:merge on the base, path grants over the pull's changes (when path-limited), and the push
- * hooks. Any refusal removes the entry with BRANCH_PROTECTIONS and its reason.
+ * hooks. Any refusal removes the entry with BRANCH_PROTECTIONS and its reason. Allowed, it answers
+ * the enqueuer as can() did (their role, and whether they may bypass the base's rule), and the
+ * queue gates the landing as them.
  */
 type LandVerdict =
-  | { readonly ok: true }
+  | {
+      readonly ok: true;
+      readonly acting: Issues.Acting;
+      readonly bypass: boolean;
+    }
   | {
       readonly ok: false;
       readonly refused: "merge" | "paths" | "hooks";

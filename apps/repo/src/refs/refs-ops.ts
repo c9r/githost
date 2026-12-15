@@ -36,8 +36,9 @@ function applyRefs(
   );
   // A branch that moved (or was deleted) recomputes its pulls' mergeability and rebuilds (or, when
   // deleted, clears) its merge queue (MergeQueueOps.baseMoved); the queue's own refs aren't bases.
+  const byName = new Map(commands.map((c) => [c.name, c]));
   for (const r of results) {
-    const c = commands.find((x) => x.name === r.name);
+    const c = byName.get(r.name);
     if (
       r.ok &&
       c !== undefined &&

@@ -106,13 +106,13 @@ function selectBase(sql: SqlStorage, base: string): MergeQueue.Entry[] {
   return entriesOf(sql, rows);
 }
 
-/** The entries whose group is at `oid` and waiting on checks (a check changed there). */
-function selectAwaitingAt(sql: SqlStorage, oid: Repo.Oid): MergeQueue.Entry[] {
+/** The entries whose built group is at `oid` and not yet landing: what a check there settles. */
+function selectGroupsAt(sql: SqlStorage, oid: Repo.Oid): MergeQueue.Entry[] {
   const rows = sql
     .exec<EntryRow>(
       "SELECT " +
         COLUMNS +
-        " FROM merge_queue_entries WHERE group_head = ? AND state = 'awaiting_checks' LIMIT ?",
+        " FROM merge_queue_entries WHERE group_head = ? AND state IN ('awaiting_checks', 'mergeable') LIMIT ?",
       oid,
       MAX_ENTRIES,
     )
@@ -200,7 +200,7 @@ function markBuilt(
 ): boolean {
   return (
     sql.exec(
-      "UPDATE merge_queue_entries SET state = 'awaiting_checks', group_head = ?, group_ref = ?, checks_at = ? " +
+      "UPDATE merge_queue_entries SET state = 'awaiting_checks', group_head = ?, group_ref = ?, checks_at = ?, attempts = 0 " +
         "WHERE number = ? AND gen = ? AND state = 'building'",
       group.head,
       group.ref,
@@ -243,12 +243,23 @@ function setState(
   );
 }
 
-/** A stalled step queued again: its step time restarts. */
-function touchStep(sql: SqlStorage, number: number, at: number): void {
+/**
+ * A step goes again (a stalled one from the tick, counted toward its attempts; or a landing that
+ * waited on mergeability, not counted), guarded by gen.
+ */
+function retryStep(
+  sql: SqlStorage,
+  number: number,
+  gen: number,
+  at: number,
+  counted = true,
+): void {
   sql.exec(
-    "UPDATE merge_queue_entries SET step_at = ? WHERE number = ?",
+    "UPDATE merge_queue_entries SET step_at = ?, attempts = attempts + ? WHERE number = ? AND gen = ?",
     at,
+    counted ? 1 : 0,
     number,
+    gen,
   );
 }
 
@@ -284,14 +295,21 @@ function invalidate(
 // ---- the tick's mark ----
 
 /** Schedule `base`'s tick at `due` unless one is due sooner. Whether to enqueue a tick message. */
-function armTick(sql: SqlStorage, base: string, due: number): boolean {
+function armTick(
+  sql: SqlStorage,
+  base: string,
+  due: number,
+  now: number,
+): boolean {
   const prior = sql
     .exec<{ due: number }>(
       "SELECT due FROM merge_queue_ticks WHERE base = ?",
       base,
     )
     .toArray()[0];
-  if (prior !== undefined && prior.due <= due) return false;
+  // A mark already due in the past stands for a tick that may never come (it threw and was
+  // dropped after its retries), so it never blocks a new one; one still ahead covers `due`.
+  if (prior !== undefined && prior.due <= due && prior.due >= now) return false;
   sql.exec(
     "INSERT INTO merge_queue_ticks (base, due) VALUES (?, ?) ON CONFLICT (base) DO UPDATE SET due = excluded.due",
     base,
@@ -323,7 +341,7 @@ export {
   MAX_ENTRIES,
   selectEntry,
   selectBase,
-  selectAwaitingAt,
+  selectGroupsAt,
   countBase,
   nextSeq,
   insertEntry,
@@ -332,7 +350,7 @@ export {
   markBuilt,
   markBuildFailed,
   setState,
-  touchStep,
+  retryStep,
   invalidate,
   armTick,
   clearTick,
