@@ -367,7 +367,10 @@ export interface CodeProvenance {
   /** The pushing agent's creators, nearest first, ending at a person; [] for a person or a root agent. */
   chain: { login: string; id: number; type: string }[];
   /** `trailer`: claimed by the commit; `squash`: carried into a squash; `push`: the pusher's own. */
-  sessions: { url: string; via: "trailer" | "squash" | "push" }[];
+  sessions: {
+    url: string;
+    via: "trailer" | "squash" | "push" | "api" | "rebase";
+  }[];
   origin?: string;
 }
 
