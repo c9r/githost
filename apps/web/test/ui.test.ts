@@ -807,6 +807,15 @@ void describe("server rendering", () => {
       assert.equal(res.status, 303, action);
       assert.equal(res.headers.get("location"), location, action);
     }
+    // A session a token opened can't connect one: it says why, and offers only the way back.
+    const byToken = await (
+      await fetch(`${base}/connect?req=r1`, {
+        headers: { cookie: `githost_session=${TOKEN_SESSION}` },
+      })
+    ).text();
+    assert.match(byToken, /You signed in with a token/);
+    assert.match(byToken, /value="decline"/);
+    assert.doesNotMatch(byToken, /value="approve"/);
     const expired = await fetch(`${base}/connect?req=expired`, {
       headers: { cookie },
     });
@@ -1564,9 +1573,9 @@ void describe("server rendering", () => {
     );
     // Its log is empty: no pushes listed.
     assert.match(page, /No pushes yet\./);
-    // identify, the unread count, the repository (2), refs (2), log, pulls, README, record: no one
-    // to name, so no directory batch.
-    assert.equal(res.headers.get("x-githost-web-subrequests"), "10");
+    // identify, the unread count, the repository (2), refs (2), log, pulls, README, record, who is
+    // added directly: no one to name, so no directory batch.
+    assert.equal(res.headers.get("x-githost-web-subrequests"), "11");
   });
 
   void test("the Overview of a repository holding projects rolls them up beside the README, its pushes and pulls", async () => {
@@ -1602,8 +1611,9 @@ void describe("server rendering", () => {
       /title="ada\/builder-1"[^>]*>builder-1<\/span>(<span[^>]*> \(agent\)<\/span>)?<\/span> into/,
     );
     // identify, the unread count, the repository (2), refs (2) and their counts, log, pulls, README,
-    // record, people, the read marker and the watches (the root has no status file).
-    assert.equal(res.headers.get("x-githost-web-subrequests"), "14");
+    // record, people, who is added directly, the read marker and the watches (the root has no
+    // status file).
+    assert.equal(res.headers.get("x-githost-web-subrequests"), "15");
   });
 
   void test("Releases lists atlas's releases newest first, and a release's page links its asset and source", async () => {

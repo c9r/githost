@@ -3,7 +3,7 @@
 // account, from auth's GET /service/signin/identities on web's "identities" claim. Link another
 // (auth's /signin/<provider> flow, intent "link", which comes back here with ?linked= or ?error=),
 // or unlink one (DELETE /service/signin/identities/…; never the last: auth refuses with 409, so
-// nobody locks themselves out). Someone who signed in with a token can't link one (auth refuses it:
+// nobody locks themselves out). Someone who signed in with a token can't link or unlink one (auth refuses:
 // the link would outlive the token), so the page says why and what to do instead.
 import * as ServiceClient from "@githost/auth/service-client";
 import type * as Service from "@githost/auth/service";
@@ -65,7 +65,7 @@ const note = flash(Astro.url);
 const linked = q.get("linked");
 const linkedName = info.providers.find((p) => p.id === linked)?.name ?? linked;
 const err = errorText(q.get("error"));
-const confirm = q.get("confirm") === "unlink" ? identities.find((i) => i.provider === q.get("provider") && i.subject === q.get("subject")) : undefined;
+const confirm = mayLink && q.get("confirm") === "unlink" ? identities.find((i) => i.provider === q.get("provider") && i.subject === q.get("subject")) : undefined;
 const describe = (i: Linked) => i.email ?? `${i.providerName} account ${i.subject}`;
 ---
 <SettingsLayout title="Sign-in methods" current="sign-in">
@@ -102,7 +102,7 @@ const describe = (i: Linked) => i.email ?? `${i.providerName} account ${i.subjec
                   </div>
                   {confirm !== i && (
                     <div class="set-row-side">
-                      {identities.length > 1 ? (
+                      {!mayLink ? null : identities.length > 1 ? (
                         <Button size="sm" href={`${here}?${new URLSearchParams({ confirm: "unlink", provider: i.provider, subject: i.subject })}#unlink`} aria-label={`Unlink ${i.providerName} (${describe(i)})`}>Unlink…</Button>
                       ) : (
                         <span class="si-only">Your only sign-in method</span>
@@ -125,7 +125,7 @@ const describe = (i: Linked) => i.email ?? `${i.providerName} account ${i.subjec
         )}
         {info.providers.length > 0 && !mayLink && (
           <div class="set-add si-link">
-            <p class="si-link-h">Link another <span>You signed in with a token, and a token can't link a sign-in method: one that leaked could let someone else in for good. {identities.length > 0 ? "Sign out, then sign in with an account listed above to link another." : "Ask an administrator for a sign-in link, sign out, and open it: you'll continue with a provider, which is linked to your account."}</span></p>
+            <p class="si-link-h">Link or unlink <span>You signed in with a token, and a token can't change how you sign in: one that leaked could let someone else in for good, or lock you out. {identities.length > 0 ? "Sign out, then sign in with an account listed above to change them." : "Ask an administrator for a sign-in link, sign out, and open it: you'll continue with a provider, which is linked to your account."}</span></p>
           </div>
         )}
         {info.providers.length > 0 && mayLink && (
