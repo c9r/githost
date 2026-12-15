@@ -1,7 +1,7 @@
 // The ratelimit and agent-resolution contract fixtures.
 
 import type * as Agents from "../../src/agents/agents.ts";
-import type * as Rate from "../../src/ratelimit/ratelimit.ts";
+import type * as Rate from "@githost/lib/ratelimit";
 import { ACCOUNTS, type Fixture } from "./fixture.ts";
 
 const bucket = (limit: number, used: number): Rate.Bucket => ({

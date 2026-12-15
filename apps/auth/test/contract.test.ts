@@ -3,7 +3,7 @@
 
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import * as Inbound from "../src/inbound/inbound.ts";
+import * as Inbound from "@githost/lib/inbound";
 import * as Routes from "../src/routes.ts";
 import { ACCOUNT_FIXTURES } from "./fixtures/account.ts";
 import { AGENTS_FIXTURES } from "./fixtures/agents.ts";
