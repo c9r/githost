@@ -2563,6 +2563,18 @@ void describe("server rendering", () => {
     );
     assert.match(page, /Your role: <\/span>admin/);
     assert.match(page, /Pushed <time/);
+    // From repo's facts: the latest push's ref and who made it, the default branch beside it, the
+    // ref count and the open pull requests.
+    assert.match(
+      page,
+      /latest to <span class="ref"[^>]*><span class="ref-t"[^>]*>csv-quoting<\/span><\/span> by <span class="who"[\s\S]{0,8000}?>ada</,
+    );
+    assert.match(
+      page,
+      /default <span class="ref"[^>]*><span class="ref-t"[^>]*>main</,
+    );
+    assert.match(page, /3 refs/);
+    assert.match(page, /2 open pull requests/);
     assert.match(page, /Recent activity/);
     // Sources the reads left out are said beside the rows, not dropped.
     const cut = await (

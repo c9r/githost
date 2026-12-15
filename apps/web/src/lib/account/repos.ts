@@ -1,16 +1,17 @@
 // The viewer's repositories (/repos): every repository they read, a page at a time, most recently
 // updated first, from repo's merged reads (GET /reads/repos?sort=updated) with web's "reads" claim
-// on the viewer's seal. A row has what the directory's entry holds: the name, the viewer's role,
-// when it was last pushed and its default branch. Who pushed last and where, how many refs it has
-// and its open pull requests ride on repo's facts later (gap repo-row-facts); meanwhile the row
-// names its default branch always, where main named it only when it wasn't the last push's ref.
-// Past the reads' 16 sources (accounts), the rest are left out, and the page says how many.
+// on the viewer's seal. A row has what the directory's entry holds, from repo's facts: the name,
+// the viewer's role, its default branch, the last push (who, to which ref, when), how many refs it
+// has and how many pull requests are open. Past the reads' 16 sources (accounts), the rest are
+// left out, and the page says how many.
 //
-// Bounds, in subrequests: 1 (the merged reads).
+// Bounds, in subrequests: 1 (the merged reads), and 1 to name the last pushers (one directory
+// batch) when any row has one.
 
 import type * as Tenant from "@githost/repo/tenant";
 import * as ReadsClient from "@githost/repo/reads";
-import { gap } from "../gaps";
+import { namedOf, type Named } from "../reviews/read";
+import { people } from "../repo/collab";
 import type { Services } from "../services/request";
 
 /** Repositories a page lists: the reads' most. */
@@ -29,6 +30,11 @@ export interface MyRepo {
   readonly updatedAt: number;
   /** When anything was last pushed; null before the first push. */
   readonly pushedAt: number | null;
+  /** The latest push to a ref that isn't a review ref: who (null when not known) and where. */
+  readonly lastPush: { readonly by: Named | null; readonly ref: string } | null;
+  /** How many refs it has, review refs left out. */
+  readonly refs: number;
+  readonly openPulls: number;
 }
 
 /** A page of the viewer's repositories after the reads cursor `after`, newest update first. */
@@ -45,18 +51,33 @@ export async function myRepos(
       limit: REPOS_PAGE,
     });
   });
+  const pushers = page.repos.flatMap((r) =>
+    r.lastPush === null || r.lastPush.accountId === null
+      ? []
+      : [r.lastPush.accountId],
+  );
+  const who = pushers.length === 0 ? null : await people(s, pushers);
   return {
-    items: gap(
-      "repo-row-facts",
-      page.repos.map((r) => ({
-        name: `${r.ownerLogin}/${r.name}`,
-        role: r.role,
-        defaultBranch: r.defaultBranch,
-        createdAt: r.createdAt,
-        updatedAt: r.updatedAt,
-        pushedAt: r.pushedAt,
-      })),
-    ),
+    items: page.repos.map((r) => ({
+      name: `${r.ownerLogin}/${r.name}`,
+      role: r.role,
+      defaultBranch: r.defaultBranch,
+      createdAt: r.createdAt,
+      updatedAt: r.updatedAt,
+      pushedAt: r.pushedAt,
+      lastPush:
+        r.lastPush === null
+          ? null
+          : {
+              by:
+                r.lastPush.accountId === null || who === null
+                  ? null
+                  : namedOf(who(r.lastPush.accountId)),
+              ref: r.lastPush.ref,
+            },
+      refs: r.refs,
+      openPulls: r.openPulls,
+    })),
     next: page.cursor,
     omitted: page.omitted ?? 0,
   };
