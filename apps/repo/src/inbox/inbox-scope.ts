@@ -52,8 +52,9 @@ const NOTHING: Inbox.Scope = {
 
 /**
  * What `principal`'s credential may see; null when nothing narrows it. `grant` is an agent's, as its
- * home holds it now (null: none, so no limit). An agent's own mail is never its grant's or its
- * token's to hold back; a person's takes their full credential.
+ * home holds it now (null: none, so no limit). An agent's grant never holds back its own
+ * mail; a token that narrows does, an agent's as a person's (a helper's isn't the agent). An
+ * agent's session and full token carry no `token`.
  */
 function scopeOf(
   principal: Principal | undefined,
@@ -77,7 +78,7 @@ function scopeOf(
         ? null
         : grant.repos,
     lacks: PERMISSIONS.filter((p) => held.some((s) => s[p] === undefined)),
-    own: principal.kind === "agent",
+    own: principal.kind === "agent" && token === null,
   };
 }
 

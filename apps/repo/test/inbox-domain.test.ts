@@ -2317,6 +2317,33 @@ describe("what a credential's permissions show", () => {
     ]);
     fake.grant = limited(ALL, [closed.repoId]);
     expect((await threadsOf(name, "agent")).threads).toHaveLength(4);
+    // A narrow token of its own, made for a helper, isn't the agent: its goals stay out.
+    const helper = await testSeal({
+      iss: "auth",
+      key: TEST_KEYS.authPrivate,
+      sub: {
+        ...principal("agent"),
+        token: {
+          id: "t2",
+          scopes: ALL,
+          repos: "all",
+          refs: null,
+          paths: null,
+          expiresAt: null,
+          agentsOrg: null,
+        },
+      },
+    });
+    const helped = await stubOf(name).fetch("https://inbox.local/threads", {
+      headers: { Authorization: "Bearer " + helper },
+    });
+    const seen: unknown = await helped.json();
+    expect(titles(seen)).toEqual([
+      "A private pull request",
+      "Issue 1",
+      "Issue 3",
+    ]);
+    expect(Reflect.get(Object(seen), "withheld")).toEqual(["account"]);
     // An expired grant reaches nothing of its own.
     fake.grant = { ...limited(ALL), expiresAt: 1 };
     expect(titles(await threadsOf(name, "agent"))).toEqual([
