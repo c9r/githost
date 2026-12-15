@@ -72,6 +72,12 @@ export const GAPS = {
     closes:
       "plat-git (Tenant's collaborators of a repository; then the directory's assignable)",
   },
+  "agent-activity": {
+    missing:
+      "each agent's repositories count, last push and last activity, in its owner's list",
+    meanwhile: "an agent's row says when it was created",
+    closes: "plat-git (the owner's Tenant, for a page of agent ids)",
+  },
 } as const satisfies Record<
   string,
   { missing: string; meanwhile: string; closes: string }

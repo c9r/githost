@@ -17,10 +17,10 @@ const { services } = Astro.locals;
 const o = await readOrg(services, org);
 // Teams are for members: an outsider gets the page an org without them would.
 if (o === null || o.viewerRole === null) return Astro.rewrite("/404");
-const list = await orgTeams(services, o, at.after);
+const list = await orgTeams(services, o, at.after === null ? 0 : Number(at.after));
 const teams = list.items;
 const total = exactly(list.total);
-const links = keyLinks(Astro.url, at, list.next);
+const links = keyLinks(Astro.url, at, list.next === null ? null : String(list.next));
 const tabs = orgTabs(o.login, o.viewerRole).map((t) => ({ label: t.label, href: t.href, icon: t.icon, current: t.key === "teams", count: t.key === "teams" ? total : null }));
 ---
 <ProfileLayout login={o.login} name={o.name} kind="Organization" title={`Teams · ${o.login}`} tabs={tabs}>

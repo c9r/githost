@@ -5,7 +5,9 @@
 // sign-in info, TOKEN, the one personal token POST /sessions takes, opening OPENED, and ACCOUNT,
 // ada's Account as she reads it herself (GET /; PATCH / answers it changed, bounded as auth), and
 // RUNNER, the one runner ada and the acceptance org each have (r1 and r2: register answers a new
-// one with its credential, capacity answers it resized, remove answers 204). The
+// one with its credential, capacity answers it resized, remove answers 204), and AGENTS, ada's and
+// the org's agents (list, create with its token, resolve by name; revoke and restore on the agent's
+// own Account, restore with a new token; creating "taken" is refused as auth refuses a name in use). The
 // Account is a plain class, as the runtime takes a Durable Object: (state, env), and a fetch.
 
 interface Env {
@@ -15,6 +17,7 @@ interface Env {
   readonly OPENED: string;
   readonly ACCOUNT: string;
   readonly RUNNER: string;
+  readonly AGENTS: string;
 }
 
 const json = (body: string): Response =>
@@ -36,6 +39,8 @@ export class AccountDomain {
       return json(this.env.VERIFIED);
     const runners = await runnerRoutes(this, request.method, path, request);
     if (runners !== undefined) return runners;
+    const agents = await agentRoutes(this, request.method, path, request);
+    if (agents !== undefined) return agents;
     if (request.method === "GET" && path === "/")
       return json(this.name === "a1" ? JSON.stringify(ORG) : this.env.ACCOUNT);
     if (request.method === "PATCH" && path === "/") {
@@ -113,6 +118,77 @@ async function runnerRoutes(
     return new Response(
       JSON.stringify({ type: "not-found", message: "No such runner" }),
       { status: 404, headers: { "content-type": "application/json" } },
+    );
+  return undefined;
+}
+
+/** A JSON error answer, as auth gives one. */
+const refused = (status: number, type: string, message: string): Response =>
+  new Response(JSON.stringify({ type, message }), {
+    status,
+    headers: { "content-type": "application/json" },
+  });
+
+/** An agents answer, as auth's agents routes give it: the owner's (a101, a1), or an agent's own. */
+async function agentRoutes(
+  at: AccountDomain,
+  method: string,
+  path: string,
+  request: Request,
+): Promise<Response | undefined> {
+  const fixture = record(JSON.parse(at.env.AGENTS));
+  const owners = record(fixture.owners);
+  const created = record(fixture.created);
+  const page = record(owners[at.name]);
+  const rows: unknown[] = Array.isArray(page.agents) ? page.agents : [];
+  const keys = rows.map((r) => record(record(r).key));
+  const token = (accountId: unknown) => ({
+    token: "ghp_shownonce",
+    view: { ...record(record(created.token).view), accountId },
+  });
+  if (Object.keys(page).length > 0) {
+    if (method === "GET" && path === "/agents")
+      return json(JSON.stringify(page));
+    if (method === "POST" && path === "/agents") {
+      const b = record(await request.json());
+      const name = typeof b.name === "string" ? b.name : "";
+      if (name === "taken")
+        return refused(422, "already_exists", `${name} already exists`);
+      const first = keys[0]?.login;
+      const owner = typeof first === "string" ? first.split("/")[0] : "";
+      const agent: Record<string, unknown> = {
+        ...record(created.agent),
+        ownerId: Number(at.name.slice(1)),
+        name,
+        login: `${owner}/${name}`,
+      };
+      return new Response(
+        JSON.stringify({ agent, token: token(agent.accountId) }),
+        { status: 201, headers: { "content-type": "application/json" } },
+      );
+    }
+    if (method === "GET" && path.startsWith("/agents/")) {
+      const name = decodeURIComponent(path.slice("/agents/".length));
+      const key = keys.find((k) => k.name === name);
+      return key === undefined
+        ? refused(404, "not-found", "Not Found")
+        : json(JSON.stringify(key));
+    }
+  }
+  // An agent's own Account (a<id>, id ≥ 2^40): revoke, and restore with a new token.
+  const id = Number(at.name.slice(1));
+  if (id < 2 ** 40) return undefined;
+  const all = Object.values(owners).flatMap((p) => {
+    const list: unknown = record(p).agents;
+    return Array.isArray(list) ? list.map((r) => record(record(r).key)) : [];
+  });
+  const key = all.find((k) => k.accountId === id);
+  if (key === undefined) return undefined;
+  if (method === "POST" && path === "/revoke")
+    return json(JSON.stringify({ accountId: id, revokedAt: Date.now() }));
+  if (method === "POST" && path === "/restore")
+    return json(
+      JSON.stringify({ agent: { ...key, revoked: false }, token: token(id) }),
     );
   return undefined;
 }

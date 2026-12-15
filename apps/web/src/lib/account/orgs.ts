@@ -125,7 +125,11 @@ export async function readOrg(
   };
 }
 
-/** A page of the org's active members, by account id, each with their role. Members only. */
+/**
+ * A page of the org's active members, each with their role. Members only. The Tenant pages by
+ * account id; within a page they're listed by login, as main lists them (one page, up to 50, is
+ * every member of most orgs).
+ */
 export async function orgMembers(
   s: Services,
   org: OrgRef,
@@ -159,6 +163,7 @@ export async function orgMembers(
       role: m.role === "owner" ? "owner" : "member",
     });
   }
+  items.sort((x, y) => x.login.localeCompare(y.login, "en"));
   return { items, next: answer.next, total: answer.total };
 }
 
