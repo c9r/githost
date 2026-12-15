@@ -9,6 +9,9 @@ import Layout from "../../../layouts/Layout.astro";
 import { commitsPath, refName, treePath, repoParam } from "../../../lib/format";
 import { load } from "../../../lib/page";
 import { ApiError, overCap } from "../../../lib/api";
+import { gap } from "../../../lib/gaps";
+import { repoPage } from "../../../lib/repo/page";
+import { readRefs } from "../../../lib/repo/read";
 
 const name = repoParam(Astro.params);
 const ref = Astro.url.searchParams.get("ref") ?? undefined;
@@ -18,12 +21,14 @@ const path = (Astro.url.searchParams.get("path") ?? "").replace(/^\/+|\/+$/g, ""
 const cursor = Astro.url.searchParams.get("cursor") ?? undefined;
 const PAGE = 50;
 // An empty repository has no default branch to list: show the empty state, not a 404.
+const found = await repoPage(Astro, name);
+if (found instanceof Response) return found;
+const code = await Astro.locals.services.code();
 const data = await load(Astro, () => Promise.all([
-  Astro.locals.api.refs(name),
-  Astro.locals.api.repo(name),
+  readRefs(Astro.locals.services, found),
   (path
-    ? Astro.locals.api.history(name, { ref, path, cursor, limit: PAGE })
-    : Astro.locals.api.commits(name, { ref, after, limit: PAGE }).then((commits) => ({ commits, next: null as string | null }))
+    ? code.history(name, { ref, path, cursor, limit: PAGE })
+    : code.commits(name, { ref, after, limit: PAGE }).then((commits) => ({ commits, next: null as string | null }))
   ).catch((e) => {
     if (!ref && e instanceof ApiError && e.status === 404) return { commits: [], next: null };
     // Past the engine's walk caps (paging very deep): GitHub's "Timeout" and what to do, shown.
@@ -32,10 +37,11 @@ const data = await load(Astro, () => Promise.all([
   }),
 ]));
 if (data instanceof Response) return data;
-const [refs, repo, page] = data;
+const [refs, page] = data;
+const repo = found.detail;
 const commits = page.commits;
-// Each commit's checks, rolled up (one call; none shown if it fails).
-const checks = await Astro.locals.api.ci.commitStates(name, commits.map((c) => c.oid)).catch(() => null);
+// Each commit's checks, rolled up: none shown until CI's commit states are served.
+const checks = gap("commit-checks", null);
 // The ref the history shows: the one asked for, else the default branch (so the picker marks it).
 const current = ref ?? (repo.defaultBranch ? `refs/heads/${refName(repo.defaultBranch)}` : undefined);
 const branches = refs.filter((r) => r.name.startsWith("refs/heads/") || r.name.startsWith("refs/tags/"));

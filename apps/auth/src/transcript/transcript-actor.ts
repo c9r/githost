@@ -1,8 +1,10 @@
-// The transcript aspect's queued work: retention, on the Account's actor queue. Scheduled (gone
+// The transcript aspect's queued work, on the Account's actor queue: retention, scheduled (gone
 // parts' keys are deleted from R2 a grace after they go, transcripts their days after their session
-// ends), one message at a time under the aspect's wake mark (transcript-ops.ts scheduleAfterChange).
+// ends), one message at a time under its wake mark (transcript-ops.ts scheduleAfterChange); and
+// merging small parts, one merge a message under its own mark (transcript-ops.ts mergeParts).
 import type * as Queue from "@githost/lib/queue";
 import type * as Account from "../account/account.ts";
+import * as Transcript from "./transcript.ts";
 import * as TranscriptOps from "./transcript-ops.ts";
 
 /** Let go of what's due, if the mark's generation is still this one's. */
@@ -11,7 +13,12 @@ interface TranscriptRetentionMessage {
   readonly generation: number;
 }
 
-type TranscriptMessage = TranscriptRetentionMessage;
+/** Merge one due transcript's small parts, and queue the next if another is due. */
+interface TranscriptMergeMessage {
+  readonly type: "transcript/merge";
+}
+
+type TranscriptMessage = TranscriptRetentionMessage | TranscriptMergeMessage;
 
 const transcriptPolicies: Queue.Policies<TranscriptMessage> = {
   "transcript/retention": {
@@ -19,18 +26,32 @@ const transcriptPolicies: Queue.Policies<TranscriptMessage> = {
     why: "Scheduled for when transcripts or their parts fall due. It clears its mark first, so a dropped message's work waits for the next append that drops a part, session end or prune, which sets the mark again; R2 keeps the bytes meanwhile.",
     cost: 1,
   },
+  "transcript/merge": {
+    kind: "may-be-dropped",
+    why: "Queued so merging runs in the alarm, one merge at a time, never under a request or beside retention's deletes. It clears its mark first and works from the transcripts marked due, so a dropped message's merges wait for the next append that finds a run due (or a check at MAX_PARTS), which queues another; the parts stay readable meanwhile.",
+    cost: Transcript.MERGE_COST,
+  },
 };
 
 async function receiveTranscriptMessage(
   access: Queue.ReceiveAccess<Account.Context>,
   message: TranscriptMessage,
 ): Promise<void> {
-  // One message type so far: transcript/retention.
-  await TranscriptOps.retain(access.context, message.generation, Date.now());
+  switch (message.type) {
+    case "transcript/retention":
+      return await TranscriptOps.retain(
+        access.context,
+        message.generation,
+        Date.now(),
+      );
+    case "transcript/merge":
+      return await TranscriptOps.mergeParts(access.context);
+  }
 }
 
 export type {
   TranscriptMessage as Message,
   TranscriptRetentionMessage as RetentionMessage,
+  TranscriptMergeMessage as MergeMessage,
 };
 export { transcriptPolicies as policies, receiveTranscriptMessage as receive };

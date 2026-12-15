@@ -261,6 +261,8 @@ function refreshWaiting(
 interface PullOpen {
   readonly create: Pulls.Create;
   readonly mentions: readonly Repo.AccountId[];
+  /** The members of the teams the body mentions (NotifyTeams.expand). */
+  readonly teamMentions?: readonly Repo.AccountId[] | undefined;
 }
 
 /**
@@ -370,6 +372,7 @@ function openPull(
       { title, draft, head: head.ref, base: base.ref },
       now,
       open.mentions,
+      open.teamMentions,
     );
     return mustPull(access, number);
   });

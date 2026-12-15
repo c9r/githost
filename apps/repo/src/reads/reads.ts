@@ -94,6 +94,9 @@ interface SourcesBody {
   readonly mode: "page" | "probe";
   readonly kind: Feed.PullKind;
   readonly limit: number;
+  /** Reviews only (null otherwise): whose, and which state. */
+  readonly filter: Reviews.Query["filter"] | null;
+  readonly state: Reviews.Query["state"] | null;
   /** ≤ 16; past MAX_CHILD_SOURCES the child splits. */
   readonly sources: readonly SourceRef[];
 }

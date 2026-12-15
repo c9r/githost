@@ -16,9 +16,8 @@ import {
   type Principal,
 } from "@githost/lib/claims";
 import { importSigningKey, signClaims } from "@githost/lib/claims-sign";
-import type { DomainStub } from "@githost/lib/domain-fetch";
 import { HttpError } from "@githost/lib/http-error";
-import type * as Repo from "@githost/repo/repo";
+import type * as Refs from "@githost/repo/refs";
 import {
   TEST_PRINCIPAL_KEYS,
   TEST_PRINCIPAL_PUBLIC_KEYS,
@@ -71,7 +70,7 @@ function fakeStub(
   name: string,
   sent: Sent[],
   responder: (s: Sent) => Answer | Promise<Answer>,
-): DomainStub {
+): { fetch(input: string, init?: FakeInit): Promise<Response> } {
   return {
     async fetch(input: string, init?: FakeInit): Promise<Response> {
       const url = new URL(input);
@@ -410,39 +409,33 @@ async function fakeTenant(
   return { status: 204, body: null };
 }
 
-/** A Repo's `GET /log?after=&limit=` over `log`: S(api, acceptance). */
+/** A Repo's `GET /log?format=acceptance` over `log`, already named: S(api, acceptance). */
 async function fakeLog(
   s: Sent,
-  log: readonly Repo.RefUpdate[],
+  log: readonly Refs.AcceptanceLogEntry[],
 ): Promise<Answer> {
   const opened = await claimsOr(s, "repo", ACCEPTANCE);
   if (isAnswer(opened)) return opened;
-  const url = new URL("https://repo.local" + s.path);
-  if (url.pathname !== "/log")
+  if (s.path !== "/log?format=acceptance")
     return { status: 404, body: { message: "Not Found" } };
-  const after = Number(url.searchParams.get("after"));
-  const limit = Number(url.searchParams.get("limit"));
-  const items = log.filter((u) => u.seq > after).slice(0, limit);
-  const last = items.at(-1);
-  const page: Repo.Page<Repo.RefUpdate> = {
-    items,
-    next:
-      items.length === limit && last !== undefined ? String(last.seq) : null,
-  };
-  return { status: 200, body: page };
+  return { status: 200, body: log };
 }
 
 // ---- the directory ----
 
-/** The acceptance org (1), a person, the acceptance agents, another owner's agent, a repository. */
+/**
+ * The acceptance org (1), the acceptance agents' holder (2), a person, the acceptance agents,
+ * another owner's agent, a repository.
+ */
 const DIRECTORY = {
   accounts: [
     { id: 1, login: "acceptance", type: "Organization" },
+    { id: 2, login: "acceptance-agents", type: "User" },
     { id: 101, login: "mona", type: "User" },
   ],
   agents: [
-    { id: 2 ** 40 + 1, owner_id: 1, name: "w" },
-    { id: 2 ** 40 + 2, owner_id: 1, name: "r" },
+    { id: 2 ** 40 + 1, owner_id: 2, name: "w" },
+    { id: 2 ** 40 + 2, owner_id: 2, name: "r" },
     { id: 2 ** 40 + 1025, owner_id: 101, name: "scout" },
   ],
   repos: [{ id: 501, owner_id: 1, name: "pin" }],
@@ -595,8 +588,8 @@ interface FakeWorld {
 }
 
 interface FakeOptions {
-  /** The repository's ref log, for its `GET /log`. */
-  readonly log?: readonly Repo.RefUpdate[] | undefined;
+  /** The repository's acceptance log, as repo names it, for its `GET /log?format=acceptance`. */
+  readonly log?: readonly Refs.AcceptanceLogEntry[] | undefined;
   /** ACCEPTANCE_TOKEN; the pool's by default. */
   readonly acceptanceToken?: string | undefined;
   readonly anonAllow?: number | undefined;
@@ -648,20 +641,13 @@ function fakeWorld(options: FakeOptions = {}): FakeWorld {
   };
 }
 
-/** A ref update made by `accountId` (null: no one), the n-th of the log. */
-function update(n: number, accountId: number | null): Repo.RefUpdate {
+/** The n-th update of an acceptance log, made by `agent` ("" for no one). */
+function update(n: number, agent: string): Refs.AcceptanceLogEntry {
   return {
-    seq: n,
+    agent,
     ref: "refs/heads/main",
     old: n === 1 ? "0".repeat(40) : String(n - 1).padStart(40, "a"),
     new: String(n).padStart(40, "a"),
-    by: accountId === null ? null : { accountId, ownerId: null },
-    kind: "agent",
-    reason: "push",
-    session: null,
-    chain: [],
-    at: n,
-    kept: false,
   };
 }
 

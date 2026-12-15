@@ -13,28 +13,33 @@ import RefBar from "../../../components/RefBar.astro";
 import { blamePath, branchesPath, commitPath, commitsPath, identityHue, plural, rawPath, refName, subject, treePath, repoParam } from "../../../lib/format";
 import { ApiError, overCap, type Blame } from "../../../lib/api";
 import { load } from "../../../lib/page";
+import { repoPage } from "../../../lib/repo/page";
+import { readRefs } from "../../../lib/repo/read";
 
 const name = repoParam(Astro.params);
 const ref = Astro.url.searchParams.get("ref") ?? "";
 const path = Astro.url.searchParams.get("path") ?? "";
 if (!path) return Astro.redirect(treePath(name, ref), 303);
+const found = await repoPage(Astro, name);
+if (found instanceof Response) return found;
+const repo = found.detail;
+const code = await Astro.locals.services.code();
 const data = await load(Astro, () =>
   Promise.all([
-    Astro.locals.api.repo(name),
-    Astro.locals.api.refs(name),
-    Astro.locals.api.blob(name, { ref: ref || undefined, path }),
+    readRefs(Astro.locals.services, found),
+    code.blob(name, { ref: ref || undefined, path }),
     // Over the engine's caps blame answers 422 with GitHub's "Timeout" and the reason: shown here.
-    Astro.locals.api.blame(name, { ref: ref || undefined, path }).catch((e: unknown) => (e instanceof ApiError && overCap(e) ? e : Promise.reject(e))),
+    code.blame(name, { ref: ref || undefined, path }).catch((e: unknown) => (e instanceof ApiError && overCap(e) ? e : Promise.reject(e))),
   ]),
 );
 if (data instanceof Response) return data;
-const [repo, refs, blob, blameOr] = data;
+const [refs, blob, blameOr] = data;
 // Over the engine's caps (a long history): the page's own words and the ways on, not the API's.
 const timedOut = overCap(blameOr);
 const blame: Blame = blameOr instanceof ApiError ? { ref, commit: "", path, lines: 0, ranges: [], commits: {} } : blameOr;
 // Highlighting is an extra, as on the file page: if it fails or is for another blob, lines show plain.
 const hl = !blob.binary && blob.content !== null
-  ? await Astro.locals.api.highlight(name, { ref: ref || undefined, path }).catch(() => null)
+  ? await code.highlight(name, { ref: ref || undefined, path }).catch(() => null)
   : null;
 const shownRef = ref || blame.ref;
 const parts = path.split("/");
