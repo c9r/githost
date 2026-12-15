@@ -2,7 +2,11 @@
 // The real GitHub CLI against githost (docs/api/gh.md, "gh"): a pinned gh release
 // (tests/gh/fetch-gh.ts) drives the host as an agent, the way it would drive GitHub.
 //
-//   node tests/gh/run.ts --serve [--only api,repo,issue,pr,run] [--record]
+//   node tests/gh/run.ts --serve [--system] [--only api,repo,issue,pr,run] [--record]
+//
+// --system serves the split system (`pnpm serve:system`, every Worker in config/workers.ts) in
+// place of the gateway (`pnpm acceptance:serve`), so the same checks measure the system before the
+// switch.
 //
 // Transport: GH_HOST=github.localhost, with HTTP_PROXY/HTTPS_PROXY at the suite's own proxy
 // (tests/gh/egress.ts), which passes the host's names on to serve and records anything else. gh sends
@@ -72,6 +76,7 @@ const RUN_PENDING = process.argv.includes("--pending");
 const pendingReason = (key: string): string =>
   RUN_PENDING ? "" : (PENDING.get(key) ?? "");
 const SERVE = process.argv.includes("--serve");
+const SYSTEM = process.argv.includes("--system");
 
 // Fetch (or find) the pinned gh before starting anything: it's the only step that may need the network.
 let GH: string;
@@ -417,7 +422,7 @@ function ghUser(agent: Agent): GhUser {
 
 async function serve() {
   const log = createWriteStream(join(tmp, "serve.log"));
-  const child = spawn("pnpm", ["acceptance:serve"], {
+  const child = spawn("pnpm", [SYSTEM ? "serve:system" : "acceptance:serve"], {
     cwd: root,
     // The real runner runs this suite's jobs. A runner without a working sandbox refuses jobs
     // (docs/using/ci.md, Isolation); this suite checks gh against the Actions API, not the sandbox, and

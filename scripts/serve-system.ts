@@ -46,7 +46,7 @@ import {
   systemProjects,
   systemRoles,
 } from "./system.ts";
-import { startWorkers } from "./workers.ts";
+import { ghLocalWorker, startWorkers } from "./workers.ts";
 
 const port = Number(env("PORT") ?? 8787);
 const token = process.env.ACCEPTANCE_TOKEN ?? "";
@@ -246,7 +246,11 @@ const projects = systemProjects({ acceptanceToken: token, keys, vars }).map(
 );
 try {
   miniflare = await startWorkers({
-    workers: projects,
+    // gh's local hosts last: the first Worker takes what no route does (tests/gh, --system).
+    workers: [
+      ...projects,
+      ghLocalWorker({ GATEWAY: "githost-web", API: "githost-api" }),
+    ],
     port,
     persist: join(state, "workers"),
     onLog: (l) => {

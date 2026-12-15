@@ -1,6 +1,7 @@
-// gh's local instance (docs/api/gh.md, "gh"): a Worker of `pnpm acceptance:serve`'s own, never
-// deployed, in the same Miniflare as the gateway (scripts/workers.ts). Miniflare routes only the
-// two hosts below to it; every other request goes straight to the gateway.
+// gh's local instance (docs/api/gh.md, "gh"): a Worker of a serve's own (`pnpm acceptance:serve`,
+// `pnpm serve:system`), never deployed, in the same Miniflare as the Workers it serves
+// (scripts/workers.ts, ghLocalWorker). Miniflare routes only the two hosts below to it; every other
+// request goes straight to the Worker that takes the port's requests.
 //
 // GitHub's CLI treats the host name `github.localhost` as a development GitHub: with
 // GH_HOST=github.localhost it sends REST to http://api.github.localhost/ (at the root), GraphQL to
@@ -11,16 +12,22 @@
 //   http://api.github.localhost/graphql…  → /api/graphql…
 //   http://api.github.localhost/<path>    → /api/v3/<path>
 //   http://github.localhost/<path>        → /<path>
-// This is only a path rewrite to the same gateway, over a service binding. Production has no such
+// This is only a path rewrite to the same gateway, over a service binding (on the split system,
+// /api/* goes to api and the rest to web, as Miniflare's routes send them from the port). Production has no such
 // Worker: there gh runs with GH_HOST=<host> and reaches https://<host>/api/v3 and /api/graphql,
 // which the gateway serves directly; nothing in the gateway knows about this mapping.
 //
-// serve.ts turns this file into the Worker's module by stripping its types (node:module), so it
+// ghLocalWorker (scripts/workers.ts) turns this file into the Worker's module by stripping its types (node:module), so it
 // imports nothing.
 
-/** The gateway, by service binding. */
+interface Fetcher {
+  fetch(req: Request): Promise<Response>;
+}
+
+/** The Worker that takes the port's requests, and on the split system api, by service binding. */
 interface Env {
-  GATEWAY: { fetch(req: Request): Promise<Response> };
+  GATEWAY: Fetcher;
+  API: Fetcher | undefined;
 }
 
 const GH_LOCAL = "github.localhost";
@@ -58,6 +65,8 @@ export default {
         { status: 403, headers: { "content-type": "text/plain" } },
       );
     }
-    return env.GATEWAY.fetch(new Request(new URL(path, req.url), req));
+    const api =
+      path === "/api" || path.startsWith("/api/") ? env.API : undefined;
+    return (api ?? env.GATEWAY).fetch(new Request(new URL(path, req.url), req));
   },
 };

@@ -540,7 +540,7 @@ export const area: Area = {
       system: "apps/api/src/caller/caller.ts:31",
       anchor: "readonly principal: Principal | undefined;",
       status: "different",
-      how: "api reads only `Authorization: Bearer`; Basic is never a credential there, so no username can mismatch. (git's Basic handling is the git slice's.)",
+      how: "api reads only `Authorization: Bearer` and GitHub's `token` scheme (gh's); Basic is never a credential there, so no username can mismatch. (git's Basic handling is the git slice's.)",
       owner: "plat-fetch",
     },
     {
