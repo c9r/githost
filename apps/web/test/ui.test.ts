@@ -110,6 +110,11 @@ const PAGES: readonly (readonly [path: string, heading: string])[] = [
   ["/orgs/acceptance/people", "Acceptance"],
   ["/orgs/acceptance/teams", "Acceptance"],
   ["/acceptance", "Acceptance"],
+  ["/acceptance/atlas/actions", "All workflows"],
+  ["/acceptance/atlas/actions?workflow=1&status=failure", "CI"],
+  ["/acceptance/atlas/actions/runs/11", "CI #4"],
+  ["/acceptance/atlas/actions/runs/12", "CI #5"],
+  ["/acceptance/atlas/actions/jobs/22", "test"],
   ["/settings/runners", "Runners"],
   ["/settings/runners/r1", "laptop"],
   ["/orgs/acceptance/settings/runners", "Acceptance"],
@@ -653,6 +658,54 @@ void describe("server rendering", () => {
     ).text();
     assert.match(issues, /Quoted newlines split rows/);
     assert.doesNotMatch(issues, /Parse quoted fields/);
+  });
+
+  void test("the Actions tab lists repo's runs, a run its jobs by stage, and a job its steps", async () => {
+    const get = (path: string) =>
+      fetch(`${base}${path}`, {
+        headers: { cookie: `githost_session=${SESSION}` },
+      });
+    const list = await get("/acceptance/atlas/actions");
+    assert.equal(list.status, 200);
+    const runs = await list.text();
+    assert.match(runs, /href="\/acceptance\/atlas\/actions\/runs\/11"/);
+    assert.match(runs, /Waiting for a runner/);
+    assert.match(runs, />builder-1</);
+    // identify, the unread count, the repository (2), the workflows and runs, their people.
+    assert.equal(list.headers.get("x-githost-web-subrequests"), "7");
+    // A workflow named by its file, as GitHub's workflow URL does.
+    const byFile = await (
+      await get("/acceptance/atlas/actions?workflow=ci.yml")
+    ).text();
+    assert.match(byFile, /\.githost\/workflows\/ci\.yml/);
+    const run = await (await get("/acceptance/atlas/actions/runs/11")).text();
+    assert.match(run, /href="\/acceptance\/atlas\/actions\/jobs\/22"/);
+    assert.match(run, /failed at Run tests/);
+    // No run control is served yet: no buttons, and a post says so.
+    assert.doesNotMatch(run, /Re-run all jobs/);
+    const post = await fetch(`${base}/acceptance/atlas/actions/runs/11`, {
+      method: "POST",
+      redirect: "manual",
+      headers: {
+        cookie: `githost_session=${SESSION}`,
+        origin: base,
+        "content-type": "application/x-www-form-urlencoded",
+      },
+      body: "action=rerun",
+    });
+    assert.equal(post.status, 303);
+    assert.match(post.headers.get("location") ?? "", /failed=/);
+    const job = await (await get("/acceptance/atlas/actions/jobs/22")).text();
+    assert.match(job, /Run tests/);
+    assert.match(job, /not available yet/);
+    // A check run that isn't a job's: its commit.
+    const check = await fetch(`${base}/acceptance/atlas/runs/30`, {
+      redirect: "manual",
+      headers: { cookie: `githost_session=${SESSION}` },
+    });
+    assert.equal(check.status, 302);
+    assert.match(check.headers.get("location") ?? "", /\/commit\/c{40}$/);
+    assert.equal((await get("/acceptance/atlas/actions/runs/99")).status, 404);
   });
 
   void test("a repository's search says what isn't searchable yet", async () => {
