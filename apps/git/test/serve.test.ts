@@ -141,15 +141,18 @@ const URL_PUSH_REFS =
   "https://githost.ai/acme/widgets.git/info/refs?service=git-receive-pack";
 
 describe("routes and credentials", () => {
-  it("reads both repository forms, the acceptance org's `/<name>.git` included", () => {
+  it("reads `/<owner>/<name>[.git]`, and nothing without an owner", () => {
     expect(gitRoute(new URL("https://h/acme/widgets.git/info/refs"))).toEqual({
       repo: { owner: "acme", name: "widgets" },
       rest: "info/refs",
     });
-    expect(gitRoute(new URL("https://h/demo.git/git-upload-pack"))).toEqual({
+    expect(
+      gitRoute(new URL("https://h/acceptance/demo.git/git-upload-pack")),
+    ).toEqual({
       repo: { owner: "acceptance", name: "demo" },
       rest: "git-upload-pack",
     });
+    expect(gitRoute(new URL("https://h/demo.git/git-upload-pack"))).toBeNull();
     expect(gitRoute(new URL("https://h/acme/widgets/pulls"))).toBeNull();
   });
 
