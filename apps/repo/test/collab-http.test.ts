@@ -36,6 +36,7 @@ import { TEST_KEYS } from "./keys.ts";
 import { testSeal } from "./seal.ts";
 import { noEngine } from "./fixtures/engine-fake.ts";
 import { NO_RUNNER } from "./fixtures/runner-fake.ts";
+import { NO_BEACON } from "./fixtures/beacon-fake.ts";
 
 const OWNER = 11;
 const OTHER = 22;
@@ -61,6 +62,7 @@ function fakes(
     calls,
     told,
     ports: {
+      beacon: NO_BEACON,
       forks: unusedForks,
       runner: NO_RUNNER,
       tenant: {
