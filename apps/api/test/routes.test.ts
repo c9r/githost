@@ -25,8 +25,12 @@ import * as RecordRest from "@githost/rest/record";
 import * as Repos from "@githost/rest/repos";
 import * as Search from "@githost/rest/search";
 import * as Users from "@githost/rest/users";
+import * as Tags from "@githost/rest/tags";
 import * as Collaborator from "../src/rest/collaborator-ops.ts";
 import * as Reach from "../src/rest/reach-ops.ts";
+import * as OrgPeople from "../src/rest/org-people-ops.ts";
+import * as RepoTeamGrant from "../src/rest/repo-team-grant-ops.ts";
+import * as Credential from "@githost/auth/credential";
 import { nodeId } from "@githost/github-shapes/ids";
 import {
   API_ROUTES,
@@ -49,6 +53,106 @@ function boundOf(method: string, path: string): number {
   return route.subrequests;
 }
 
+/** A runner's credential, which runnerWorld's Account verifies as runner rn-1 of account 9. */
+const RUNNER_CREDENTIAL = Credential.mint("n", 9);
+
+/** A world whose Account verifies RUNNER_CREDENTIAL and whose RunnerQueue answers each call. */
+function runnerWorld(): FakeWorld {
+  return fakeWorld({
+    account: (s) =>
+      s.path === "/runner/verify"
+        ? { status: 200, body: { seal: "seal", runner: "rn-1", ownerId: 9 } }
+        : s.path.startsWith("/session/token")
+          ? { status: 200, body: { token: "t", expiresAt: 1000 } }
+          : s.path.startsWith("/transcripts/")
+            ? { status: 200, body: { bytes: 1, final: false } }
+            : undefined,
+    runnerQueue: (s) =>
+      s.path === "/"
+        ? {
+            status: 200,
+            body: {
+              runner: {
+                runnerId: "rn-1",
+                ownerId: 9,
+                ownerType: "User",
+                name: "box",
+                kind: "local",
+                capacity: 4,
+              },
+              sessions: [],
+              folders: [],
+              jobs: [],
+              jobsPrunedBefore: null,
+            },
+          }
+        : s.path === "/jobs/take"
+          ? { status: 200, body: { job: null } }
+          : s.path.endsWith("/ack")
+            ? {
+                status: 200,
+                body: {
+                  job: { id: "0123456789abcdef", kind: "start", state: "done" },
+                },
+              }
+            : s.path === "/report"
+              ? { status: 200, body: { stop: [], unknown: [] } }
+              : s.path.endsWith("/state")
+                ? { status: 204, body: null }
+                : s.path.endsWith("/agent")
+                  ? { status: 200, body: { agentId: 2 ** 40 + 5 } }
+                  : undefined,
+  });
+}
+
+/** Each runner protocol route, a path that reaches it, its body, and whether the case is its worst. */
+const RUNNER_CALLS: readonly (readonly [
+  string,
+  string,
+  string,
+  unknown,
+  boolean,
+])[] = [
+  ["GET", "/api/runner", "/api/runner", undefined, false],
+  // Its worst waits on a channel the fakes don't answer: the bound counts its retries.
+  [
+    "POST",
+    "/api/runner/jobs/take",
+    "/api/runner/jobs/take",
+    { wait: 1 },
+    false,
+  ],
+  [
+    "POST",
+    "/api/runner/jobs/:id/ack",
+    "/api/runner/jobs/0123456789abcdef/ack",
+    { ok: true },
+    true,
+  ],
+  [
+    "POST",
+    "/api/runner/sessions/:id/state",
+    "/api/runner/sessions/s-1/state",
+    { state: "asleep" },
+    true,
+  ],
+  ["POST", "/api/runner/report", "/api/runner/report", {}, true],
+  [
+    "POST",
+    "/api/runner/sessions/:id/token",
+    "/api/runner/sessions/s-1/token",
+    undefined,
+    true,
+  ],
+  [
+    "PUT",
+    "/api/runner/sessions/:id/transcript",
+    "/api/runner/sessions/s-1/transcript?offset=0",
+    "x",
+    true,
+  ],
+];
+
 interface Case {
   readonly method: string;
   readonly route: string;
@@ -61,7 +165,7 @@ interface Case {
 /** Each principal route, a path that reaches it, and its body: each reaches its bound. */
 /** A route of the issues area: issues, their comments and reactions, labels, milestones. */
 const issuesRoute = (path: string): boolean =>
-  /\/repos\/:owner\/:repo\/(issues|labels|milestones)/.test(path);
+  /\/repos\/:owner\/:repo\/(issues|labels|milestones|assignees)/.test(path);
 
 const PIN_ = "/api/v3/repos/acceptance/pin";
 const R_ = "/api/v3/repos/:owner/:repo";
@@ -72,7 +176,7 @@ const pullsRoute = (path: string): boolean =>
 
 /** A write of the accounts and repositories area: its key is `METHOD path`. */
 const accountRoute = (key: string): boolean =>
-  /^(POST \/api\/v3\/(user|orgs\/:org)\/repos|(PATCH|DELETE) \/api\/v3\/repos\/:owner\/:repo|PATCH \/api\/v3\/user|\w+ \/api\/v3\/users\/:username\/site_admin|(PUT|DELETE) \/api\/v3\/repos\/:owner\/:repo\/collaborators\/:username|GET \/api\/v3\/repos\/:owner\/:repo\/collaborators|\w+ \/api\/v3\/user\/repository_invitations(\/:invitation_id)?|GET \/api\/v3\/repos\/:owner\/:repo\/(activity|events)|\w+ \/api\/v3\/repos\/:owner\/:repo\/(forks|merge-upstream)|\w+ \/api\/v3\/repos\/:owner\/:repo\/archived-refs(\/restore)?|DELETE \/api\/v3\/repos\/:owner\/:repo\/git\/refs\/:ref|POST \/api\/v3\/repos\/:owner\/:repo\/provenance\/sessions|GET \/api\/v3\/repos\/:owner\/:repo\/push-hooks|GET \/api\/v3\/repos\/:owner\/:repo\/(commits|provenance)\/:ref|POST \/api\/v3\/repos\/:owner\/:repo\/files|GET \/api\/v3\/repos\/:owner\/:repo\/(commits|compare\/\*basehead|blame\/\*path|tarball\/\*ref|zipball\/\*ref|contents\/\*path|readme|readme\/\*dir|git\/trees\/:sha|git\/blobs\/:sha)|(PUT|DELETE) \/api\/v3\/repos\/:owner\/:repo\/contents\/\*path|POST \/api\/repos\/:owner\/:repo\/(projects|conversations))$/.test(
+  /^(POST \/api\/v3\/(user|orgs\/:org)\/repos|(PATCH|DELETE) \/api\/v3\/repos\/:owner\/:repo|PATCH \/api\/v3\/user|\w+ \/api\/v3\/users\/:username\/site_admin|(PUT|DELETE) \/api\/v3\/repos\/:owner\/:repo\/collaborators\/:username|GET \/api\/v3\/repos\/:owner\/:repo\/collaborators|\w+ \/api\/v3\/user\/repository_invitations(\/:invitation_id)?|GET \/api\/v3\/repos\/:owner\/:repo\/(activity|events)|\w+ \/api\/v3\/repos\/:owner\/:repo\/(forks|merge-upstream)|\w+ \/api\/v3\/repos\/:owner\/:repo\/archived-refs(\/restore)?|DELETE \/api\/v3\/repos\/:owner\/:repo\/git\/refs\/:ref|POST \/api\/v3\/repos\/:owner\/:repo\/provenance\/sessions|GET \/api\/v3\/repos\/:owner\/:repo\/push-hooks|GET \/api\/v3\/repos\/:owner\/:repo\/(commits|provenance)\/:ref|POST \/api\/v3\/repos\/:owner\/:repo\/files|GET \/api\/v3\/repos\/:owner\/:repo\/(commits|compare\/\*basehead|blame\/\*path|tarball\/\*ref|zipball\/\*ref|contents\/\*path|readme|readme\/\*dir|git\/trees\/:sha|git\/blobs\/:sha|tags|git\/(refs|matching-refs)\/tags(\/\*rest)?|git\/ref\/tags\/\*rest|git\/tags\/:sha)|(PUT|DELETE) \/api\/v3\/repos\/:owner\/:repo\/contents\/\*path|POST \/api\/repos\/:owner\/:repo\/(projects|conversations))$/.test(
     key,
   );
 
@@ -242,6 +346,23 @@ const ACCOUNT_CALLS: readonly (readonly [string, string, string, unknown])[] = [
   ],
   ["GET", R_ + "/git/blobs/:sha", PIN_ + "/git/blobs/" + SHA_, undefined],
   ["GET", R_ + "/push-hooks", PIN_ + "/push-hooks?per_page=5", undefined],
+  ["GET", R_ + "/tags", PIN_ + "/tags?per_page=2", undefined],
+  ["GET", R_ + "/git/refs/tags", PIN_ + "/git/refs/tags", undefined],
+  ["GET", R_ + "/git/refs/tags/*rest", PIN_ + "/git/refs/tags/v1", undefined],
+  [
+    "GET",
+    R_ + "/git/matching-refs/tags",
+    PIN_ + "/git/matching-refs/tags",
+    undefined,
+  ],
+  [
+    "GET",
+    R_ + "/git/matching-refs/tags/*rest",
+    PIN_ + "/git/matching-refs/tags/v",
+    undefined,
+  ],
+  ["GET", R_ + "/git/ref/tags/*rest", PIN_ + "/git/ref/tags/v1", undefined],
+  ["GET", R_ + "/git/tags/:sha", PIN_ + "/git/tags/" + SHA_, undefined],
   [
     "POST",
     R_ + "/files",
@@ -358,6 +479,12 @@ const CI_CALLS: readonly (readonly [string, string, string, unknown])[] = [
     R_ + "/actions/permissions/artifact-and-log-retention",
     PIN_ + "/actions/permissions/artifact-and-log-retention",
     { days: 30 },
+  ],
+  [
+    "POST",
+    R_ + "/actions/workflows/:workflow_id/dispatches",
+    PIN_ + "/actions/workflows/ci.yml/dispatches",
+    { ref: "main" },
   ],
   [
     "GET",
@@ -553,6 +680,126 @@ const ISSUE_CALLS: readonly (readonly [string, string, string, unknown])[] = [
     "/api/v3/repos/acceptance/pin/milestones",
     { title: "v1" },
   ],
+  [
+    "GET",
+    R_ + "/issues",
+    PIN_ + "/issues?assignee=mona&creator=mona/scout&mentioned=octo",
+    undefined,
+  ],
+  ["GET", R_ + "/issues/comments", PIN_ + "/issues/comments", undefined],
+  [
+    "GET",
+    R_ + "/issues/comments/:comment_id",
+    PIN_ + "/issues/comments/1",
+    undefined,
+  ],
+  [
+    "PATCH",
+    R_ + "/issues/comments/:comment_id",
+    PIN_ + "/issues/comments/1",
+    { body: "b" },
+  ],
+  [
+    "DELETE",
+    R_ + "/issues/comments/:comment_id",
+    PIN_ + "/issues/comments/1",
+    undefined,
+  ],
+  [
+    "GET",
+    R_ + "/issues/comments/:comment_id/reactions",
+    PIN_ + "/issues/comments/1/reactions",
+    undefined,
+  ],
+  [
+    "DELETE",
+    R_ + "/issues/comments/:comment_id/reactions/:reaction_id",
+    PIN_ + "/issues/comments/1/reactions/9",
+    undefined,
+  ],
+  [
+    "GET",
+    R_ + "/issues/:number/reactions",
+    PIN_ + "/issues/1/reactions",
+    undefined,
+  ],
+  [
+    "DELETE",
+    R_ + "/issues/:number/reactions/:reaction_id",
+    PIN_ + "/issues/1/reactions/9",
+    undefined,
+  ],
+  ["GET", R_ + "/issues/:number/labels", PIN_ + "/issues/1/labels", undefined],
+  [
+    "POST",
+    R_ + "/issues/:number/labels",
+    PIN_ + "/issues/1/labels",
+    { labels: ["bug"] },
+  ],
+  [
+    "PUT",
+    R_ + "/issues/:number/labels",
+    PIN_ + "/issues/1/labels",
+    { labels: ["bug"] },
+  ],
+  [
+    "DELETE",
+    R_ + "/issues/:number/labels",
+    PIN_ + "/issues/1/labels",
+    undefined,
+  ],
+  [
+    "DELETE",
+    R_ + "/issues/:number/labels/:name",
+    PIN_ + "/issues/1/labels/bug",
+    undefined,
+  ],
+  [
+    "POST",
+    R_ + "/issues/:number/assignees",
+    PIN_ + "/issues/1/assignees",
+    { assignees: ["mona", "mona/scout"] },
+  ],
+  [
+    "DELETE",
+    R_ + "/issues/:number/assignees",
+    PIN_ + "/issues/1/assignees",
+    { assignees: ["mona"] },
+  ],
+  [
+    "PUT",
+    R_ + "/issues/:number/lock",
+    PIN_ + "/issues/1/lock",
+    { lock_reason: "spam" },
+  ],
+  ["DELETE", R_ + "/issues/:number/lock", PIN_ + "/issues/1/lock", undefined],
+  ["GET", R_ + "/issues/:number/events", PIN_ + "/issues/1/events", undefined],
+  [
+    "GET",
+    R_ + "/issues/:number/timeline",
+    PIN_ + "/issues/1/timeline",
+    undefined,
+  ],
+  ["GET", R_ + "/labels", PIN_ + "/labels", undefined],
+  ["GET", R_ + "/labels/:name", PIN_ + "/labels/bug", undefined],
+  ["PATCH", R_ + "/labels/:name", PIN_ + "/labels/bug", { new_name: "defect" }],
+  ["DELETE", R_ + "/labels/:name", PIN_ + "/labels/bug", undefined],
+  ["GET", R_ + "/milestones", PIN_ + "/milestones?state=all", undefined],
+  ["GET", R_ + "/milestones/:number", PIN_ + "/milestones/1", undefined],
+  [
+    "PATCH",
+    R_ + "/milestones/:number",
+    PIN_ + "/milestones/1",
+    { state: "closed" },
+  ],
+  ["DELETE", R_ + "/milestones/:number", PIN_ + "/milestones/1", undefined],
+  ["GET", R_ + "/assignees", PIN_ + "/assignees", undefined],
+  [
+    "GET",
+    R_ + "/assignees/:assignee",
+    PIN_ + "/assignees/mona/scout",
+    undefined,
+  ],
 ];
 
 const PRINCIPAL_CALLS: readonly (readonly [string, string, unknown])[] = [
@@ -603,9 +850,81 @@ const REST_PATHS: readonly (readonly [string, string])[] = [
     "/api/v3/search/code",
     "/api/v3/search/code?q=wrap+repo:a/b+repo:a/c+repo:a/d+repo:a/e+repo:a/f",
   ],
+  [
+    "/api/v3/search/commits",
+    "/api/v3/search/commits?q=wrap+repo:a/b+repo:a/c+repo:a/d+repo:a/e+repo:a/f",
+  ],
+  // A login and a repository named: every call the search makes.
+  [
+    "/api/v3/search/issues",
+    "/api/v3/search/issues?q=wrap+author:mona+repo:acceptance/pin",
+  ],
+  ["/api/v3/search/repositories", "/api/v3/search/repositories?q=pin"],
 ];
 
+/** The org routes at main's paths (rest/org-people-ops.ts), each as a site administrator outside the org asks it. */
+const ORG_PEOPLE_CASES: readonly Case[] = (
+  [
+    [
+      "GET",
+      "/api/orgs/:org/members",
+      "/api/orgs/acceptance/members",
+      undefined,
+    ],
+    [
+      "GET",
+      "/api/orgs/:org/teams",
+      "/api/orgs/acceptance/teams?after=core",
+      undefined,
+    ],
+    [
+      "GET",
+      "/api/orgs/:org/teams/:slug/members",
+      "/api/orgs/acceptance/teams/core/members?after=mona",
+      undefined,
+    ],
+    [
+      "POST",
+      "/api/orgs/:org/teams",
+      "/api/orgs/acceptance/teams",
+      { name: "Core" },
+    ],
+    [
+      "PUT",
+      "/api/orgs/:org/teams/:slug/members/:login",
+      "/api/orgs/acceptance/teams/core/members/mona",
+      undefined,
+    ],
+    [
+      "PUT",
+      "/api/admin/orgs/:org/members/:login",
+      "/api/admin/orgs/acceptance/members/mona",
+      { role: "member" },
+    ],
+    [
+      "PUT",
+      "/api/repos/:repo/teams/:slug",
+      "/api/repos/acceptance%2Fpin/teams/core",
+      { role: "write" },
+    ],
+  ] as const
+).map(([method, route, path, body]): Case => ({
+  method,
+  route,
+  name: "a site administrator outside the org",
+  exact: false,
+  async run() {
+    const w = fakeWorld();
+    await call(w, method, path, {
+      auth: "Bearer " + w.accounts.admin.token,
+      body,
+    });
+    return w;
+  },
+}));
+
 const CASES: readonly Case[] = [
+  ...ORG_PEOPLE_CASES,
   ...(
     [
       ["/api/repos/:owner/:repo/export", "/api/repos/acme/pin/export"],
@@ -805,6 +1124,61 @@ const CASES: readonly Case[] = [
       await call(w, "GET", "/api/repos/acceptance/pin/record", {
         auth: "Bearer " + w.accounts.person.token,
       });
+      return w;
+    },
+  },
+  {
+    method: "GET",
+    route: "/api/v3/orgs/:org/teams/:team_slug/repos/:owner/:repo",
+    name: "a team's grant on an org repository, by slug",
+    exact: false,
+    async run() {
+      const w = fakeWorld();
+      await call(
+        w,
+        "GET",
+        "/api/v3/orgs/acceptance/teams/core/repos/acceptance/pin",
+        {
+          auth: "Bearer " + w.accounts.person.token,
+        },
+      );
+      return w;
+    },
+  },
+  {
+    method: "PUT",
+    route: "/api/v3/orgs/:org/teams/:team_slug/repos/:owner/:repo",
+    name: "a team's grant on an org repository, by slug",
+    exact: false,
+    async run() {
+      const w = fakeWorld();
+      await call(
+        w,
+        "PUT",
+        "/api/v3/orgs/acceptance/teams/core/repos/acceptance/pin",
+        {
+          auth: "Bearer " + w.accounts.person.token,
+          body: { permission: "maintain" },
+        },
+      );
+      return w;
+    },
+  },
+  {
+    method: "DELETE",
+    route: "/api/v3/orgs/:org/teams/:team_slug/repos/:owner/:repo",
+    name: "a team's grant on an org repository, by slug",
+    exact: false,
+    async run() {
+      const w = fakeWorld();
+      await call(
+        w,
+        "DELETE",
+        "/api/v3/orgs/acceptance/teams/core/repos/acceptance/pin",
+        {
+          auth: "Bearer " + w.accounts.person.token,
+        },
+      );
       return w;
     },
   },
@@ -1054,6 +1428,61 @@ const CASES: readonly Case[] = [
       return w;
     },
   },
+  {
+    method: "GET",
+    route: "/api/admin/accounts/:name",
+    name: "an agent, with its tree, grant, caps, names and repositories",
+    // The caller's worst (a cached seal that no longer opens) isn't this cold one.
+    exact: false,
+    async run() {
+      const w = fakeWorld();
+      await call(w, "GET", "/api/admin/accounts/mona%2Fscout", {
+        auth: "Bearer " + w.accounts.admin.token,
+      });
+      return w;
+    },
+  },
+  {
+    method: "GET",
+    route: "/api/v3/admin/accounts/:login/plan",
+    name: "a site administrator",
+    exact: false,
+    async run() {
+      const w = fakeWorld();
+      await call(w, "GET", "/api/v3/admin/accounts/mona/plan", {
+        auth: "Bearer " + w.accounts.admin.token,
+      });
+      return w;
+    },
+  },
+  {
+    method: "PUT",
+    route: "/api/v3/admin/accounts/:login/plan",
+    name: "a site administrator",
+    exact: false,
+    async run() {
+      const w = fakeWorld();
+      await call(w, "PUT", "/api/v3/admin/accounts/mona/plan", {
+        auth: "Bearer " + w.accounts.admin.token,
+        body: { plan: "pro", reason: "restored" },
+      });
+      return w;
+    },
+  },
+  {
+    method: "PATCH",
+    route: "/api/v3/admin/users/:login/rate_limit",
+    name: "a site administrator",
+    exact: false,
+    async run() {
+      const w = fakeWorld();
+      await call(w, "PATCH", "/api/v3/admin/users/mona/rate_limit", {
+        auth: "Bearer " + w.accounts.admin.token,
+        body: { rate_limit: { core: 100 } },
+      });
+      return w;
+    },
+  },
   // REST v3: each read with a person's credential on a cold seal cache (the caller's worst). The
   // fakes answer what api's own steps reach; rest's own calls are bounded by its BOUNDS (below).
   {
@@ -1167,6 +1596,55 @@ const CASES: readonly Case[] = [
       return w;
     },
   },
+  ...(
+    [
+      ["GET", "", undefined],
+      ["POST", "", { name: "box" }],
+      ["GET", "/:runner_id", undefined],
+      ["PATCH", "/:runner_id", { capacity: 2 }],
+      ["DELETE", "/:runner_id", undefined],
+    ] as const
+  ).flatMap(([method, suffix, body]) =>
+    (
+      [
+        ["/api/v3/user/runners", "/api/v3/user/runners"],
+        ["/api/v3/orgs/:org/runners", "/api/v3/orgs/acceptance/runners"],
+      ] as const
+    ).map(([base, path]): Case => ({
+      method,
+      route: base + suffix,
+      name: "a person's runner registration call",
+      exact: false,
+      async run() {
+        const w = fakeWorld();
+        await call(
+          w,
+          method,
+          path + (suffix === "" ? "" : "/0123456789abcdef"),
+          {
+            auth: "Bearer " + w.accounts.person.token,
+            ...(body === undefined ? {} : { body }),
+          },
+        );
+        return w;
+      },
+    })),
+  ),
+  ...RUNNER_CALLS.map(([method, route, path, body, exact]): Case => ({
+    method,
+    route,
+    name: "a runner's call, on its credential",
+    exact,
+    async run() {
+      const w = runnerWorld();
+      const r = await call(w, method, path, {
+        auth: "Bearer " + RUNNER_CREDENTIAL,
+        ...(typeof body === "string" ? { raw: body } : { body }),
+      });
+      expect(r.status, JSON.stringify(r.body)).toBe(200);
+      return w;
+    },
+  })),
   ...[
     ...ISSUE_CALLS,
     ...PULL_CALLS,
@@ -1269,6 +1747,8 @@ describe("each route's subrequest bound", () => {
             !hooksRoute(r.path) &&
             !importsRoute(r.path) &&
             !exportRoute(r.path) &&
+            !r.path.startsWith("/api/orgs/") &&
+            r.path !== "/api/repos/:repo/teams/:slug" &&
             !accountRoute(r.method + " " + r.path),
         ).map((r) => [r.path, r.subrequests]),
       ),
@@ -1280,6 +1760,8 @@ describe("each route's subrequest bound", () => {
       "/api/v3/repos/:owner/:repo/collaborators/:username/permission":
         3 + Collaborator.BOUNDS.getCollaboratorPermission,
       "/api/v3/repos/:owner/:repo/teams": 3 + Collaborator.BOUNDS.getRepoTeams,
+      "/api/v3/orgs/:org/teams/:team_slug/repos/:owner/:repo":
+        3 + Collaborator.BOUNDS.teamRepo,
       "/api/v3/users/:username/repos": 3 + Users.BOUNDS.userRepos,
       "/api/v3/user/repos": 3 + Users.BOUNDS.accountRepos,
       "/api/v3/user/orgs": 3 + Orgs.BOUNDS.userOrgs,
@@ -1291,6 +1773,9 @@ describe("each route's subrequest bound", () => {
       "/api/v3/repositories/:id": 3 + Repos.BOUNDS.getRepoById,
       "/api/v3/rate_limit": 3,
       "/api/v3/search/code": 3 + Search.BOUNDS.searchCode,
+      "/api/v3/search/commits": 3 + Search.BOUNDS.searchCommits,
+      "/api/v3/search/issues": 3 + Search.BOUNDS.searchIssues,
+      "/api/v3/search/repositories": 3 + Search.BOUNDS.searchRepositories,
       "/api/repos/:owner/:repo/record": 3 + RecordRest.BOUNDS.getRecord,
       "/api/repos/:owner/:repo/projects": 3 + RecordRest.BOUNDS.getProjects,
       "/api/repos/:owner/:repo/board/columns":
@@ -1348,6 +1833,7 @@ describe("each route's subrequest bound", () => {
       "GET /actions/runs/:run_id/attempts/:attempt_number/logs": 3 + 2,
       "GET /actions/permissions/artifact-and-log-retention": 3 + 2,
       "PUT /actions/permissions/artifact-and-log-retention": 3 + 2,
+      "POST /actions/workflows/:workflow_id/dispatches": 3 + 2,
       "GET /commits/:ref/check-runs": 3 + Ci.BOUNDS.listCheckRuns,
       "POST /check-runs": 3 + Ci.BOUNDS.createCheckRun,
       "GET /check-runs/:check_run_id/annotations":
@@ -1473,6 +1959,18 @@ describe("each route's subrequest bound", () => {
         3 + Code.BOUNDS.getGitTree,
       "GET /api/v3/repos/:owner/:repo/git/blobs/:sha":
         3 + Code.BOUNDS.getGitBlob,
+      "GET /api/v3/repos/:owner/:repo/tags": 3 + Tags.BOUNDS.listTags,
+      "GET /api/v3/repos/:owner/:repo/git/refs/tags":
+        3 + Tags.BOUNDS.getGitRefs,
+      "GET /api/v3/repos/:owner/:repo/git/refs/tags/*rest":
+        3 + Tags.BOUNDS.getGitRefs,
+      "GET /api/v3/repos/:owner/:repo/git/matching-refs/tags":
+        3 + Tags.BOUNDS.getGitRefs,
+      "GET /api/v3/repos/:owner/:repo/git/matching-refs/tags/*rest":
+        3 + Tags.BOUNDS.getGitRefs,
+      "GET /api/v3/repos/:owner/:repo/git/ref/tags/*rest":
+        3 + Tags.BOUNDS.getGitRefs,
+      "GET /api/v3/repos/:owner/:repo/git/tags/:sha": 3 + Tags.BOUNDS.getGitTag,
       "POST /api/v3/repos/:owner/:repo/files": 3 + Contents.BOUNDS.postFiles,
       "PUT /api/v3/repos/:owner/:repo/contents/*path":
         3 + Contents.BOUNDS.putContents,
@@ -1507,6 +2005,63 @@ describe("each route's subrequest bound", () => {
         3 + RecordRest.BOUNDS.getIssueSchema,
       "GET /api/repos/:owner/:repo/issues/counts":
         3 + RecordRest.BOUNDS.getValueCounts,
+      "GET /api/v3/repos/:owner/:repo/issues": 3 + Issues.BOUNDS.listIssues,
+      "GET /api/v3/repos/:owner/:repo/issues/comments":
+        3 + Issues.BOUNDS.listRepoComments,
+      "GET /api/v3/repos/:owner/:repo/issues/comments/:comment_id":
+        3 + Issues.BOUNDS.getComment,
+      "PATCH /api/v3/repos/:owner/:repo/issues/comments/:comment_id":
+        3 + Issues.BOUNDS.editComment,
+      "DELETE /api/v3/repos/:owner/:repo/issues/comments/:comment_id":
+        3 + Issues.BOUNDS.deleteComment,
+      "GET /api/v3/repos/:owner/:repo/issues/comments/:comment_id/reactions":
+        3 + Issues.BOUNDS.listReactions,
+      "DELETE /api/v3/repos/:owner/:repo/issues/comments/:comment_id/reactions/:reaction_id":
+        3 + Issues.BOUNDS.deleteReaction,
+      "GET /api/v3/repos/:owner/:repo/issues/:number/reactions":
+        3 + Issues.BOUNDS.listReactions,
+      "DELETE /api/v3/repos/:owner/:repo/issues/:number/reactions/:reaction_id":
+        3 + Issues.BOUNDS.deleteReaction,
+      "GET /api/v3/repos/:owner/:repo/issues/:number/labels":
+        3 + Issues.BOUNDS.listIssueLabels,
+      "POST /api/v3/repos/:owner/:repo/issues/:number/labels":
+        3 + Issues.BOUNDS.setIssueLabels,
+      "PUT /api/v3/repos/:owner/:repo/issues/:number/labels":
+        3 + Issues.BOUNDS.setIssueLabels,
+      "DELETE /api/v3/repos/:owner/:repo/issues/:number/labels":
+        3 + Issues.BOUNDS.setIssueLabels,
+      "DELETE /api/v3/repos/:owner/:repo/issues/:number/labels/:name":
+        3 + Issues.BOUNDS.removeIssueLabel,
+      "POST /api/v3/repos/:owner/:repo/issues/:number/assignees":
+        3 + Issues.BOUNDS.assignIssue,
+      "DELETE /api/v3/repos/:owner/:repo/issues/:number/assignees":
+        3 + Issues.BOUNDS.assignIssue,
+      "PUT /api/v3/repos/:owner/:repo/issues/:number/lock":
+        3 + Issues.BOUNDS.lockIssue,
+      "DELETE /api/v3/repos/:owner/:repo/issues/:number/lock":
+        3 + Issues.BOUNDS.lockIssue,
+      "GET /api/v3/repos/:owner/:repo/issues/:number/events":
+        3 + Issues.BOUNDS.listEvents,
+      "GET /api/v3/repos/:owner/:repo/issues/:number/timeline":
+        3 + Issues.BOUNDS.listTimeline,
+      "GET /api/v3/repos/:owner/:repo/labels": 3 + Issues.BOUNDS.listLabels,
+      "GET /api/v3/repos/:owner/:repo/labels/:name": 3 + Issues.BOUNDS.getLabel,
+      "PATCH /api/v3/repos/:owner/:repo/labels/:name":
+        3 + Issues.BOUNDS.editLabel,
+      "DELETE /api/v3/repos/:owner/:repo/labels/:name":
+        3 + Issues.BOUNDS.deleteLabel,
+      "GET /api/v3/repos/:owner/:repo/milestones":
+        3 + Issues.BOUNDS.listMilestones,
+      "GET /api/v3/repos/:owner/:repo/milestones/:number":
+        3 + Issues.BOUNDS.getMilestone,
+      "PATCH /api/v3/repos/:owner/:repo/milestones/:number":
+        3 + Issues.BOUNDS.editMilestone,
+      "DELETE /api/v3/repos/:owner/:repo/milestones/:number":
+        3 + Issues.BOUNDS.deleteMilestone,
+      "GET /api/v3/repos/:owner/:repo/assignees":
+        3 + Collaborators.BOUNDS.listCollaborators,
+      "GET /api/v3/repos/:owner/:repo/assignees/:assignee":
+        3 + Collaborator.BOUNDS.getAssignee,
     });
   });
 
@@ -1528,6 +2083,16 @@ describe("each route's subrequest bound", () => {
       "GET /api/admin/repos/:repo/reclaim": 6,
       "GET /api/admin/repos/:repo/check": 6,
       "PUT /api/admin/repos/:repo/grants/:login": 7,
+      "PUT /api/admin/orgs/:org/members/:login":
+        3 + OrgPeople.ROUTE_CALLS.restoreMember,
+      "GET /api/orgs/:org/members": 3 + OrgPeople.ROUTE_CALLS.members,
+      "GET /api/orgs/:org/teams": 3 + OrgPeople.ROUTE_CALLS.teams,
+      "POST /api/orgs/:org/teams": 3 + OrgPeople.ROUTE_CALLS.createTeam,
+      "GET /api/orgs/:org/teams/:slug/members":
+        3 + OrgPeople.ROUTE_CALLS.teamMembers,
+      "PUT /api/orgs/:org/teams/:slug/members/:login":
+        3 + OrgPeople.ROUTE_CALLS.addTeamMember,
+      "PUT /api/repos/:repo/teams/:slug": 3 + RepoTeamGrant.ROUTE_CALLS,
       "POST /api/admin/accounts/:login/identities": 4,
       "POST /api/admin/pitr": 7,
       "POST /api/admin/signin/links": 4,
@@ -1536,6 +2101,7 @@ describe("each route's subrequest bound", () => {
       "PUT /api/admin/signin": 4,
       "POST /api/admin/signin/invites": 5,
       "PUT /api/admin/instance": 4,
+      "GET /api/admin/accounts/:name": 10,
       "GET /api/repos/:owner/:repo/record": 3 + RecordRest.BOUNDS.getRecord,
       "GET /api/repos/:owner/:repo/issues/schema":
         3 + RecordRest.BOUNDS.getIssueSchema,
@@ -1554,6 +2120,13 @@ describe("each route's subrequest bound", () => {
         3 + RecordRest.BOUNDS.openConversations,
       "POST /api/runner/ci/dispatches/:id/jobs/:jobId/log": 1,
       "POST /api/runner/ci/dispatches/:id/jobs/:jobId/log/parts/:seq": 1,
+      "GET /api/runner": 3,
+      "POST /api/runner/jobs/take": 7,
+      "POST /api/runner/jobs/:id/ack": 2,
+      "POST /api/runner/sessions/:id/state": 2,
+      "POST /api/runner/report": 2,
+      "POST /api/runner/sessions/:id/token": 3,
+      "PUT /api/runner/sessions/:id/transcript": 3,
       "POST /api/graphql": 10,
       ...Object.fromEntries(
         ["/api/repos/:owner/:repo/imports", "/api/repos/:repo/imports"].flatMap(

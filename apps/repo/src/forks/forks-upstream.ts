@@ -13,10 +13,14 @@
 //
 // It holds what a push of the result would (rev-git F4): a path-limited writer's change stays in
 // its grants (the engine's dry run of the change's paths, as a pull's merge checks), and a branch
-// that requires linear history takes no merge commit.
+// that requires linear history takes no merge commit, and the push hooks judge the sync as a push
+// of it by the caller (PushHooksWrite.judgeWrite, main's mergeUpstream through judgeWrite): a
+// refusal is a 422 with the hooks' lines and nothing moves; the verdict's runs land with the ref
+// (commitWrite).
 //
 // Subrequests, a fixed bound: can() ≤2, the parent's loan 1, the ledger's borrow ≤1, the paths'
-// dry run ≤1, the Tenant's reserve 1, the engine's merge 1. ≤7.
+// dry run ≤1, the Tenant's reserve 1, the engine's merge 1, the hooks' ≤3 (the engine's push-hooks
+// 1, the leaf's /register 1 and /push 1; none when nothing could match). ≤10.
 import type { CodeActions } from "@githost/engine/contract";
 import { HttpError } from "@githost/lib/http-error";
 import * as Queue from "@githost/lib/queue";
@@ -29,6 +33,8 @@ import * as JobsOps from "../packs/jobs-ops.ts";
 import * as PacksActor from "../packs/packs-actor.ts";
 import * as PacksSql from "../packs/packs-sql.ts";
 import * as ProvenanceSql from "../provenance/provenance-sql.ts";
+import * as PushHooksWrite from "../pushhooks/pushhooks-write.ts";
+import type { Verdict } from "../pushhooks/pushhooks.ts";
 import type * as Refs from "../refs/refs.ts";
 import * as RefsOps from "../refs/refs-ops.ts";
 import * as RefsSql from "../refs/refs-sql.ts";
@@ -207,6 +213,40 @@ async function mergeUpstream(
     },
   );
 
+  // Judged as a push of the sync would be, when it moves the branch: the caller's role and
+  // .githost/ grant; paths unknown here, so the engine reads the change (its pack, stored and not
+  // listed yet). Path grants were checked above when they apply, so adminOnly is null.
+  let verdict: Verdict | null = null;
+  if (
+    r.ok &&
+    r.value.conflicts.length === 0 &&
+    r.value.method !== "up-to-date"
+  ) {
+    const judged = await PushHooksWrite.judgeWrite(access, {
+      ref,
+      old: ours,
+      new: r.value.oid,
+      admin: allowed.role === "admin",
+      hooksGranted: allowed.paths.hooksGranted,
+      adminOnly: null,
+      paths: null,
+      pack: receive.key,
+    });
+    if ("refused" in judged) {
+      context.storage.transactionSync(() => {
+        const taken = PacksSql.takeReceive(context.sql, receive.id);
+        if (taken !== undefined)
+          PacksActor.expireReceive(context, taken, "hooks refused", Date.now());
+      });
+      throw new HttpError({
+        status: 422,
+        type: "hooks",
+        message: judged.refused,
+      });
+    }
+    verdict = judged.verdict;
+  }
+
   const write: Refs.Write = {
     act: allowed.act,
     reason: "merge",
@@ -215,7 +255,7 @@ async function mergeUpstream(
     login: subject.login,
   };
   const outcome = context.storage.transactionSync(() =>
-    land(access, receive, r, ref, ours, write, linear),
+    land(access, receive, r, ref, ours, write, linear, verdict),
   );
   if (typeof outcome === "string") return conflict(outcome);
   return done(outcome.mergeType);
@@ -276,6 +316,7 @@ function land(
   ours: Repo.Oid,
   write: Refs.Write,
   linear: boolean,
+  verdict: Verdict | null,
 ): { readonly mergeType: Forks.MergedUpstream["mergeType"] } | string {
   const { context } = access;
   const { sql } = context;
@@ -319,6 +360,9 @@ function land(
     );
     if (moved?.ok !== true)
       return end(moved?.reason ?? "the branch moved meanwhile", "ref refused");
+    // The hooks' runs, and a registration the sync brings; a registration changed since judging
+    // throws 409, rolling this transaction back.
+    PushHooksWrite.commitWrite(access, verdict, true, now);
     if (out.method === "merge")
       ProvenanceSql.recordCommits(
         sql,

@@ -497,6 +497,16 @@ export type CodeContents =
     }
   | { type: "submodule"; name: string; path: string; oid: string };
 
+/** An annotated tag object as the engine reads it (tags.rs): null for an id that isn't a tag. */
+export interface CodeTagObject {
+  sha: string;
+  tag: string;
+  message: string;
+  tagger: { name: string; email: string; at: number } | null;
+  object: { sha: string; type: string };
+  signature: string | null;
+}
+
 /** GitHub's git/trees body (code.rs git_tree). */
 export interface CodeGitTree {
   sha: string;
@@ -806,6 +816,14 @@ export interface CodeActions {
     params: { sha: string; recursive?: boolean; api: string };
     answer: CodeGitTree;
   };
+  /**
+   * An annotated tag object by its id (tags.rs, the engine's `tags` action for one oid): 404 for
+   * anything but 40 hex or an object that isn't a tag.
+   */
+  gitTag: {
+    params: { sha: string };
+    answer: CodeTagObject;
+  };
   /** 404 "directory not found". */
   tree: {
     params: {
@@ -1070,6 +1088,29 @@ export interface CodeActions {
     answer: SearchCodeResult & { indexed: string | null; behind: boolean };
   };
   /**
+   * Commit search over HEAD's branch's history as the Repo indexes it (search/commits-ops.ts):
+   * words in messages and GitHub's commit qualifiers (author-name:, author-email:, committer-name:,
+   * committer-email:, author:, committer:, author-date:, committer-date:, merge:, hash:, parent:,
+   * tree:), best match first, or by a date. Answered from the Repo's own index, with no engine call.
+   * `indexed` is the tip whose history is wholly indexed; while a walk is still reading, or the
+   * branch has moved past it, `incomplete_results`. Only the first 1,000 results are served.
+   */
+  searchCommits: {
+    params: {
+      q: string;
+      sort?: "author-date" | "committer-date";
+      order?: "asc" | "desc";
+      page?: number;
+      per_page?: number;
+    };
+    answer: {
+      total_count: number;
+      incomplete_results: boolean;
+      items: SearchCommitItem[];
+      indexed: string | null;
+    };
+  };
+  /**
    * A dry run of each merge method of `theirs` into `ours` (oids), writing nothing; with `owners`
    * the code owners of the change (CODEOWNERS at `ours`), with `paths: N` the change's paths, with
    * `size` its sums. 422 when the merge base is too far (compare's answer). With `carry` (a
@@ -1298,6 +1339,16 @@ export interface SearchCodeResult {
   /** Files in what was searched indexed by path only (over 1 MiB, binary or minified). */
   path_only?: number | undefined;
   items: SearchCodeItem[];
+}
+/** A commit commit search found: the commit whole, and its score (1 without words). */
+export interface SearchCommitItem {
+  oid: string;
+  tree: string;
+  parents: string[];
+  author: CodeSignature;
+  committer: CodeSignature;
+  message: string;
+  score: number;
 }
 export interface SearchCodeItem {
   repo: string;

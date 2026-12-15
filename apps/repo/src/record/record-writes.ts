@@ -173,6 +173,8 @@ async function commit(
   edits: readonly Commits.Edit[],
   /** The tip the write was planned at: a branch moved since is a 409. */
   expect?: Repo.Oid,
+  /** A `pushed` hook's own write, by its name (Commits.Request.hook). */
+  hook?: string,
 ): Promise<Commits.Committed> {
   const branch = branchOf(access.context);
   return CommitsOps.commitFiles(access, answer, {
@@ -180,6 +182,7 @@ async function commit(
     message,
     edits,
     ...(expect === undefined ? {} : { expect }),
+    ...(hook === undefined ? {} : { hook }),
   });
 }
 
@@ -320,7 +323,10 @@ function planIssue(
   return { path, project: input.project, kind: "issue", text, added: true };
 }
 
-/** POST /record/comments: a comment file beside issue file `issue`, as the caller. */
+/**
+ * POST /record/comments: a comment file beside issue file `issue`, as the caller. `hook`: a
+ * `pushed` hook's comment, made as its pusher (pushhooks-actor.ts), which sets off no `pushed` hook.
+ */
 async function comment(
   access: Repo.ContextAccess,
   answer: CanAnswer,
@@ -345,9 +351,12 @@ async function comment(
   const reach = IssuesReach.judgeReach(input.mentions, input.reach, true);
   const message =
     `Comment on ${issue.title}` + (await trailers(context, reach));
-  const committed = await commit(access, answer, message, [
-    { path, content: encoder.encode(text), base: null },
-  ]);
+  const committed = await commit(
+    access,
+    answer,
+    message,
+    [{ path, content: encoder.encode(text), base: null }],
+  );
   note(
     context,
     caller,

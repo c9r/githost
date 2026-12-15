@@ -1,6 +1,7 @@
-// GET /api/v3/search/code, GitHub's "Search code" (main's search/api.ts and search/scoped.ts), over
-// each named repository's own code index: repo's code reads (RepoService /code/search), one call a
-// repository, each deciding the caller's access and reading the index in the same call.
+// GET /api/v3/search/code and /search/commits, GitHub's "Search code" and "Search commits" (main's
+// search/api.ts, metaapi.ts and scoped.ts), over each named repository's own index: repo's code
+// reads (RepoService /code/search and /code/searchCommits), one call a repository, each deciding
+// the caller's access and reading the index in the same call.
 //
 // A search names its repositories with repo: (at most MAX_REPO_QUALIFIERS), as main's did. A
 // stranger naming one they can't read is told what its pages tell them, 404; a signed-in caller,
@@ -12,7 +13,20 @@ import type { CodeActions } from "@githost/engine/contract";
 import { HttpError } from "@githost/lib/http-error";
 import { codeClient } from "@githost/repo/code-client";
 import type { CodeAnswered, CodeFailed, Refused } from "@githost/repo/packs";
+import {
+  accountsByIds,
+  namedByIds,
+  repoAndLogins,
+  reposByIds,
+  type DirectoryRepo,
+} from "@githost/directory/read";
+import { nodeId } from "@githost/github-shapes/ids";
+import { repoMinimalShape } from "@githost/github-shapes/repos";
+import type { Account } from "@githost/github-shapes/users";
+import * as ReadsClient from "@githost/repo/reads";
 import type { Deps } from "./deps.ts";
+import { cloneUrl } from "./names.ts";
+import { issueQuery, repoQuery } from "./search-query.ts";
 
 /** repo: qualifiers one search takes, at most (main's MAX_REPO_QUALIFIERS). */
 export const MAX_REPO_QUALIFIERS = 5;
@@ -22,7 +36,12 @@ export const MAX_RESULTS = 1000;
 export const PER_PAGE = 30;
 export const MAX_PER_PAGE = 100;
 /** Subrequests at most: one code read a named repository. */
-export const BOUNDS = { searchCode: MAX_REPO_QUALIFIERS } as const;
+export const BOUNDS = {
+  searchCode: MAX_REPO_QUALIFIERS,
+  searchCommits: MAX_REPO_QUALIFIERS,
+  searchIssues: 5,
+  searchRepositories: 2,
+} as const;
 
 /** GitHub's message for a scope the caller can't search (main's CANNOT). */
 export const CANNOT =
@@ -81,11 +100,32 @@ export function chargeOf(q: string): number {
 
 type SearchAnswer = CodeActions["search"]["answer"];
 
-/** The page of code search `query` asks for, as GitHub's /search/code body. */
-export async function searchCode(
+/** What a search's `repo:` scope and paging come to, once checked. */
+interface Scope {
+  readonly page: number;
+  readonly per: number;
+  /** `q` less its repo: and fork: qualifiers. */
+  readonly text: string;
+  readonly named: readonly string[];
+  /** More than one repository: each is asked for the merged page's end. */
+  readonly several: boolean;
+  /** The refusal for a repository the caller can't read. */
+  readonly cannot: () => never;
+}
+
+/**
+ * The search's scope and page, or the 422 that says why it has none, before any call. `words`:
+ * code search wants a term besides its qualifiers; commit search's qualifiers are terms.
+ */
+function scope(
   deps: Deps,
-  query: CodeSearchQuery,
-): Promise<Readonly<Record<string, unknown>>> {
+  query: {
+    readonly q: string;
+    readonly page: string | null;
+    readonly perPage: string | null;
+  },
+  what: "code" | "commit",
+): Scope {
   const page = positive(query.page, 1);
   const perPage = positive(query.perPage, PER_PAGE);
   if (page === null || perPage === null)
@@ -99,11 +139,15 @@ export async function searchCode(
   const { text, repos } = parse(query.q);
   if (text === "")
     return invalid(
-      "Validation Failed: a search term is required besides qualifiers",
+      what === "code"
+        ? "Validation Failed: a search term is required besides qualifiers"
+        : "Validation Failed: a search term or a qualifier besides repo: is required",
     );
   if (repos.length === 0)
     return invalid(
-      "Validation Failed: code search needs a repository: add repo:owner/name (up to " +
+      "Validation Failed: " +
+        what +
+        " search needs a repository: add repo:owner/name (up to " +
         String(MAX_REPO_QUALIFIERS) +
         ")",
     );
@@ -134,25 +178,42 @@ export async function searchCode(
         String(MAX_PER_PAGE) +
         " results are available",
     );
+  return { page, per, text, named, several, cannot };
+}
+
+/** `owner/name` as a code read names it. */
+function repoOf(full: string): { owner: string; name: string } {
+  const [owner = "", name = ""] = full.split("/");
+  return { owner, name };
+}
+
+/** The page params each repository is asked: its own page, or the merged page's end. */
+function pageOf(s: Scope): { page: number; per_page: number } {
+  return s.several
+    ? { page: 1, per_page: s.page * s.per }
+    : { page: s.page, per_page: s.per };
+}
+
+/** The page of code search `query` asks for, as GitHub's /search/code body. */
+export async function searchCode(
+  deps: Deps,
+  query: CodeSearchQuery,
+): Promise<Readonly<Record<string, unknown>>> {
+  const s = scope(deps, query, "code");
   const access = await deps.code();
   const answers = await Promise.all(
-    named.map(async (full) => {
-      const [owner = "", name = ""] = full.split("/");
-      return {
-        full,
-        r: await codeClient.read(access, {
-          repo: { owner, name },
-          action: "search",
-          params: several
-            ? { q: text, page: 1, per_page: page * per }
-            : { q: text, page, per_page: per },
-        }),
-      };
-    }),
+    s.named.map(async (full) => ({
+      full,
+      r: await codeClient.read(access, {
+        repo: repoOf(full),
+        action: "search",
+        params: { q: s.text, ...pageOf(s) },
+      }),
+    })),
   );
   const found: { full: string; a: SearchAnswer }[] = [];
   for (const { full, r } of answers)
-    found.push({ full, a: answered(r, cannot) });
+    found.push({ full, a: answered(r, s.cannot) });
   const items = found
     .flatMap(({ full, a }) =>
       a.items.map((it) => ({ full, ref: a.indexed ?? "", it })),
@@ -168,7 +229,9 @@ export async function searchCode(
             ? -1
             : 1,
     );
-  const listed = several ? items.slice((page - 1) * per, page * per) : items;
+  const listed = s.several
+    ? items.slice((s.page - 1) * s.per, s.page * s.per)
+    : items;
   const unindexed = found
     .filter(({ a }) => a.indexed === null && a.behind)
     .map(({ full }) => full);
@@ -186,11 +249,142 @@ export async function searchCode(
   };
 }
 
+export interface CommitSearchQuery {
+  /** `q`, `page`, `per_page`, `sort` and `order` as given; null when absent. */
+  readonly q: string;
+  readonly page: string | null;
+  readonly perPage: string | null;
+  readonly sort: string | null;
+  readonly order: string | null;
+}
+
+type CommitAnswer = CodeActions["searchCommits"]["answer"];
+type CommitItem = CommitAnswer["items"][number];
+
+/**
+ * The page of commit search `query` asks for, as GitHub's /search/commits body: each named
+ * repository's own commit index (RepoService /code/searchCommits), one call a repository, merged
+ * best match first, or by `sort`'s date. A repository whose history isn't wholly indexed yet makes
+ * the answer `incomplete_results`.
+ */
+export async function searchCommits(
+  deps: Deps,
+  query: CommitSearchQuery,
+): Promise<Readonly<Record<string, unknown>>> {
+  const sort =
+    query.sort === null || query.sort === ""
+      ? undefined
+      : query.sort === "author-date" || query.sort === "committer-date"
+        ? query.sort
+        : invalid("sort must be author-date or committer-date");
+  const order =
+    query.order === null || query.order === ""
+      ? "desc"
+      : query.order === "asc" || query.order === "desc"
+        ? query.order
+        : invalid("order must be asc or desc");
+  const s = scope(deps, query, "commit");
+  const access = await deps.code();
+  const answers = await Promise.all(
+    s.named.map(async (full) => ({
+      full,
+      r: await codeClient.read(access, {
+        repo: repoOf(full),
+        action: "searchCommits",
+        params: {
+          q: s.text,
+          ...(sort === undefined ? {} : { sort }),
+          order,
+          ...pageOf(s),
+        },
+      }),
+    })),
+  );
+  const found: { full: string; a: CommitAnswer }[] = [];
+  for (const { full, r } of answers)
+    found.push({ full, a: answered(r, s.cannot) });
+  const dir = order === "asc" ? 1 : -1;
+  const dateOf = (it: CommitItem): number =>
+    sort === "author-date" ? it.author.at : it.committer.at;
+  const items = found
+    .flatMap(({ full, a }) => a.items.map((it) => ({ full, it })))
+    .sort((x, y) =>
+      sort !== undefined && dateOf(x.it) !== dateOf(y.it)
+        ? dir * (dateOf(x.it) - dateOf(y.it))
+        : y.it.score !== x.it.score
+          ? y.it.score - x.it.score
+          : y.it.committer.at - x.it.committer.at,
+    );
+  const listed = s.several
+    ? items.slice((s.page - 1) * s.per, s.page * s.per)
+    : items;
+  return {
+    total_count: Math.min(
+      found.reduce((n, { a }) => n + a.total_count, 0),
+      MAX_RESULTS,
+    ),
+    incomplete_results: found.some(({ a }) => a.incomplete_results),
+    items: listed.map(({ full, it }) => commitShape(deps.origin, full, it)),
+  };
+}
+
+/** A signature as GitHub's git commit names it. */
+function signature(
+  sig: CommitItem["author"],
+): Readonly<Record<string, unknown>> {
+  return {
+    name: sig.name,
+    email: sig.email,
+    date: new Date(sig.at).toISOString().replace(/\.\d{3}Z$/, "Z"),
+  };
+}
+
+/** One commit as GitHub's commit search item. */
+function commitShape(
+  origin: string,
+  full: string,
+  it: CommitItem,
+): Readonly<Record<string, unknown>> {
+  const [owner = "", name = ""] = full.split("/");
+  const api = origin + "/api/v3/repos/" + full;
+  const html = origin + "/" + full;
+  return {
+    url: api + "/commits/" + it.oid,
+    sha: it.oid,
+    html_url: html + "/commit/" + it.oid,
+    comments_url: api + "/commits/" + it.oid + "/comments",
+    commit: {
+      url: api + "/git/commits/" + it.oid,
+      author: signature(it.author),
+      committer: signature(it.committer),
+      message: it.message,
+      tree: { url: api + "/git/trees/" + it.tree, sha: it.tree },
+      comment_count: 0,
+    },
+    // GitHub's accounts for the signatures: the index keeps names and emails, not accounts.
+    author: null,
+    committer: null,
+    parents: it.parents.map((sha) => ({
+      url: api + "/commits/" + sha,
+      html_url: html + "/commit/" + sha,
+      sha,
+    })),
+    repository: {
+      name,
+      full_name: full,
+      html_url: html,
+      url: api,
+      owner: { login: owner },
+    },
+    score: it.score,
+  };
+}
+
 /** A repository's search answer, or the refusal as `cannot` says it, or the failure as its error. */
-function answered(
-  r: CodeAnswered<SearchAnswer> | CodeFailed | Refused,
+function answered<T>(
+  r: CodeAnswered<T> | CodeFailed | Refused,
   cannot: () => never,
-): SearchAnswer {
+): T {
   if ("refused" in r) {
     // A credential that doesn't open is the caller's to fix, whatever it searched.
     if (r.refused === "auth")
@@ -247,5 +441,343 @@ function itemShape(
           })),
         }
       : {}),
+  };
+}
+
+// ---- issues and repositories (main's search/metaapi.ts), on repo's merged reads ----
+
+/** GET /search/issues and /search/repositories as given: `q`, and the paging and order params. */
+export interface MetaSearchQuery {
+  readonly q: string;
+  readonly page: string | null;
+  readonly perPage: string | null;
+  readonly sort: string | null;
+  readonly order: string | null;
+}
+
+/**
+ * The page and its window: repo's merged reads page by cursor, so a page past the first is read
+ * as the first `page × per` (at most MAX_PER_PAGE, one read) and cut here.
+ */
+function windowOf(query: MetaSearchQuery): {
+  readonly page: number;
+  readonly per: number;
+  readonly order: "asc" | "desc";
+} {
+  const page = positive(query.page, 1);
+  const perPage = positive(query.perPage, PER_PAGE);
+  if (page === null || perPage === null)
+    return invalid("page and per_page must be positive integers");
+  const per = Math.min(perPage, MAX_PER_PAGE);
+  if (query.q.trim() === "") return invalid("Validation Failed: q is missing");
+  if ((page - 1) * per >= MAX_RESULTS)
+    return invalid(
+      "Only the first " + String(MAX_RESULTS) + " search results are available",
+    );
+  if (page * per > MAX_PER_PAGE)
+    return invalid(
+      "Only the first " +
+        String(MAX_PER_PAGE) +
+        " results of this search are available: narrow it with qualifiers",
+    );
+  const order =
+    query.order === null || query.order === ""
+      ? "desc"
+      : query.order === "asc" || query.order === "desc"
+        ? query.order
+        : invalid("order must be asc or desc");
+  return { page, per, order };
+}
+
+/** GitHub's issue search sorts: best match (none) and these. */
+const ISSUE_SORTS = new Set(["created", "updated", "comments"]);
+
+/** The people qualifiers an issue query names, as IssueQuery holds them. */
+const PEOPLE = [
+  "author",
+  "assignee",
+  "requested",
+  "mentions",
+  "commenter",
+  "involves",
+] as const;
+
+/**
+ * GET /search/issues: issues and pull requests the caller reads, as web's search reads them (repo's
+ * merged reviews, the query's qualifiers narrowing them), newest update first, or by `sort`'s
+ * column over the window read. repo: names one repository (at most one, as repo's read takes it);
+ * a signed-in caller naming one it can't read is GitHub's 422, a stranger's 404. A login the
+ * directory doesn't know matches nothing. Calls: the names (1, when the query names any), the
+ * repository's read (1, with repo:), the reviews (1), their authors and repositories (2).
+ */
+export async function searchIssues(
+  deps: Deps,
+  query: MetaSearchQuery,
+): Promise<Readonly<Record<string, unknown>>> {
+  const { page, per, order } = windowOf(query);
+  const sort =
+    query.sort === null || query.sort === ""
+      ? null
+      : ISSUE_SORTS.has(query.sort)
+        ? query.sort
+        : invalid("sort must be created, updated or comments");
+  const q = issueQuery(query.q, { filter: "all", kind: null, state: "all" });
+  const repos = parse(query.q).repos;
+  if (new Set(repos).size > 1)
+    return invalid("Validation Failed: issue search takes one repo:");
+  const cannot = (): never => {
+    if (deps.viewer === undefined)
+      throw new HttpError({
+        status: 404,
+        type: "not-found",
+        message: "Not Found",
+      });
+    return invalid("Validation Failed: " + CANNOT);
+  };
+  const named = repos[0] === undefined ? undefined : repos[0];
+  if (named === null) return cannot();
+  const me = (l: string | null): boolean => l?.toLowerCase() === "@me";
+  const logins = PEOPLE.map((k) => q[k]).filter(
+    (l): l is string => l !== null && !me(l),
+  );
+  const none = { total_count: 0, incomplete_results: false, items: [] };
+  let found: Awaited<ReturnType<typeof repoAndLogins>> | undefined;
+  if (logins.length > 0 || named !== undefined) {
+    const [owner = "", name = ""] = (named ?? "/").split("/");
+    found = await repoAndLogins(deps.directory, owner, name, logins);
+  }
+  let repoId: number | null = null;
+  if (named !== undefined) {
+    const row = found?.repo;
+    if (row === undefined) return cannot();
+    // The Repo decides whether the caller reads it: its refusal is the search's.
+    try {
+      await deps.repo.get({ repoId: row.id });
+    } catch (error) {
+      if (error instanceof HttpError && error.status === 404) return cannot();
+      throw error;
+    }
+    repoId = row.id;
+  }
+  const idOf = (login: string | null): number | undefined | null =>
+    login === null
+      ? undefined
+      : me(login)
+        ? (deps.viewer?.accountId ?? null)
+        : (found?.accounts.get(login.toLowerCase())?.id ??
+          found?.agents.get(login.toLowerCase())?.id ??
+          null);
+  const ids = Object.fromEntries(PEOPLE.map((k) => [k, idOf(q[k])]));
+  // A login nobody has (or @me signed out) matches nothing.
+  if (Object.values(ids).some((v) => v === null)) return none;
+  const id = (k: (typeof PEOPLE)[number]): number | undefined =>
+    ids[k] ?? undefined;
+  const answer = await ReadsClient.reviews(deps.reads, {
+    filter: q.filter,
+    state: q.state,
+    kind: q.kind,
+    q: q.words,
+    repoId,
+    narrow: {
+      authorId: id("author"),
+      involvedId: id("assignee"),
+      noAssignee: q.noAssignee ? true : undefined,
+      requestedId: id("requested"),
+      mentionedId: id("mentions"),
+      commenterId: id("commenter"),
+      involvesId: id("involves"),
+      labels: q.labels.length > 0 ? q.labels : undefined,
+      noLabel: q.noLabel ? true : undefined,
+      merged: q.merged,
+      draft: q.draft,
+      comments: q.comments,
+      updated: q.updated,
+      created: q.created,
+      closed: q.closed,
+      mergedAt: q.mergedAt,
+      count: true,
+    },
+    cursor: null,
+    limit: page * per,
+  });
+  const read = answer.reviews;
+  const dir = order === "asc" ? 1 : -1;
+  const keyOf = (e: (typeof read)[number]): number =>
+    sort === "created"
+      ? e.createdAt
+      : sort === "comments"
+        ? e.comments
+        : e.updatedAt;
+  const sorted =
+    sort === null || (sort === "updated" && order === "desc")
+      ? read
+      : [...read].sort((a, b) => dir * (keyOf(a) - keyOf(b)));
+  const listed = sorted.slice((page - 1) * per, page * per);
+  const total = answer.total?.count ?? read.length;
+  const [people, names] = await Promise.all([
+    namedByIds(
+      deps.directory,
+      listed.map((e) => e.authorId),
+    ),
+    reposByIds(
+      deps.directory,
+      listed.map((e) => e.repoId),
+    ),
+  ]);
+  return {
+    total_count: Math.min(total, MAX_RESULTS),
+    // A sort other than the read's own orders only the window read: said so when more matched.
+    incomplete_results:
+      answer.total?.capped === true ||
+      (answer.omitted ?? 0) > 0 ||
+      (sorted !== read && total > read.length),
+    items: listed.flatMap((e) => {
+      const r = names.get(e.repoId);
+      if (r === undefined) return [];
+      const agent = people.agents.get(e.authorId);
+      const account = people.accounts.get(e.authorId);
+      return [
+        issueShape(deps.origin, r, e, {
+          login: agent?.login ?? account?.login ?? "ghost",
+          id: e.authorId,
+          type: agent !== undefined ? "Bot" : "User",
+        }),
+      ];
+    }),
+  };
+}
+
+type Listed = ReadsClient.ReviewsAnswer["reviews"][number];
+
+/** One issue or pull request as GitHub's issue search item. */
+function issueShape(
+  origin: string,
+  r: DirectoryRepo,
+  e: Listed,
+  user: { readonly login: string; readonly id: number; readonly type: string },
+): Readonly<Record<string, unknown>> {
+  const full = r.owner + "/" + r.name;
+  const api = origin + "/api/v3/repos/" + full;
+  const html = origin + "/" + full;
+  const iso = (ms: number): string =>
+    new Date(ms).toISOString().replace(/\.\d{3}Z$/, "Z");
+  const pull = e.kind === "pull";
+  return {
+    url: api + "/issues/" + String(e.number),
+    repository_url: api,
+    labels_url: api + "/issues/" + String(e.number) + "/labels{/name}",
+    comments_url: api + "/issues/" + String(e.number) + "/comments",
+    html_url: html + (pull ? "/pull/" : "/issues/") + String(e.number),
+    node_id: nodeId(
+      pull ? "PullRequest" : "Issue",
+      { id: r.id, owner: r.owner, name: r.name },
+      e.number,
+    ),
+    number: e.number,
+    title: e.title,
+    user: { login: user.login, id: user.id, type: user.type },
+    labels: e.labels.map((l) => ({ name: l.name, color: l.color })),
+    state: e.state === "open" ? "open" : "closed",
+    locked: false,
+    assignees: [],
+    comments: e.comments,
+    created_at: iso(e.createdAt),
+    updated_at: iso(e.updatedAt),
+    closed_at: e.closedAt === null ? null : iso(e.closedAt),
+    author_association: "NONE",
+    ...(pull
+      ? {
+          draft: e.pull?.draft ?? false,
+          pull_request: {
+            url: api + "/pulls/" + String(e.number),
+            html_url: html + "/pull/" + String(e.number),
+            merged_at: e.mergedAt === null ? null : iso(e.mergedAt),
+          },
+        }
+      : {}),
+    body: null,
+    score: 1,
+  };
+}
+
+/**
+ * GET /search/repositories: every public repository and the caller's own, as web's search reads
+ * them (repo's merged reads, rank=bm25: BM25 over the public corpus, the exact name first), with
+ * in:, user: and org:, and pushed:; sort=updated is the latest push first. GitHub's other sorts
+ * (stars, forks, help-wanted-issues) have nothing here to order by: best match, said so as
+ * incomplete. Calls: the search (1), the owners (1).
+ */
+export async function searchRepositories(
+  deps: Deps,
+  query: MetaSearchQuery,
+): Promise<Readonly<Record<string, unknown>>> {
+  const { page, per, order } = windowOf(query);
+  const asked =
+    query.sort === null || query.sort === "" ? null : query.sort.toLowerCase();
+  if (
+    asked !== null &&
+    asked !== "updated" &&
+    asked !== "stars" &&
+    asked !== "forks" &&
+    asked !== "help-wanted-issues"
+  )
+    return invalid("sort must be stars, forks, help-wanted-issues or updated");
+  const q = repoQuery(query.q);
+  const updated = asked === "updated" || q.sort === "updated";
+  const answer = await ReadsClient.search(deps.reads, {
+    q: q.words,
+    narrow: {
+      ...(q.in === undefined ? {} : { in: q.in }),
+      ...(q.owner === null ? {} : { owner: q.owner }),
+      ...(q.pushed === undefined ? {} : { pushed: q.pushed }),
+      count: true,
+    },
+    cursor: null,
+    limit: page * per,
+    rank: "bm25",
+    ...(updated ? { sort: "updated" } : {}),
+  });
+  const read =
+    updated && order === "asc" ? [...answer.repos].reverse() : answer.repos;
+  const listed = read.slice((page - 1) * per, page * per);
+  const owners = await accountsByIds(
+    deps.directory,
+    listed.map((r) => r.ownerId),
+  );
+  const total = answer.total?.count ?? answer.repos.length;
+  return {
+    total_count: Math.min(total, MAX_RESULTS),
+    incomplete_results:
+      answer.total?.capped === true ||
+      (answer.omitted ?? 0) > 0 ||
+      (asked !== null && asked !== "updated") ||
+      (updated && order === "asc" && total > answer.repos.length),
+    items: listed.map((r) => {
+      const o = owners.get(r.ownerId);
+      const owner: Account = {
+        id: r.ownerId,
+        login: r.ownerLogin,
+        type: o?.type ?? "User",
+      };
+      const iso = (ms: number | null): string | null =>
+        ms === null
+          ? null
+          : new Date(ms).toISOString().replace(/\.\d{3}Z$/, "Z");
+      return {
+        ...repoMinimalShape(r, {
+          origin: deps.origin,
+          owner,
+          cloneUrl: cloneUrl(deps.origin, r.ownerLogin, r.name),
+        }),
+        description: r.description,
+        fork: r.parentId !== null,
+        created_at: iso(r.createdAt),
+        updated_at: iso(r.updatedAt),
+        pushed_at: iso(r.pushedAt),
+        default_branch: r.defaultBranch,
+        open_issues_count: r.openPulls,
+        score: 1,
+      };
+    }),
   };
 }
