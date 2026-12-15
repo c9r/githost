@@ -5,6 +5,7 @@ import { pathSegment as seg, queryString as query } from "../client-url.ts";
 import { callRepo, type CollabAccess } from "../issues/issues-client.ts";
 import type * as Repo from "../repo/repo.ts";
 import type * as Ci from "./ci.ts";
+import type * as Dispatch from "./ci-dispatch.ts";
 
 /** GET /ci/commits/:oid/checks' params: a page, by name (the default) or failing first. */
 interface CheckListParams extends Repo.PageParams {
@@ -126,6 +127,62 @@ async function combinedStatus(
   ).json<Ci.CombinedStatus>();
 }
 
+/**
+ * `GET /ci/dispatches/:id/workflows`: the runner's read of its dispatch's workflow files, on the
+ * dispatch claims it was sent with (api passes them on).
+ */
+async function dispatchWorkflows(
+  access: CollabAccess,
+  repoId: number,
+  dispatchId: string,
+): Promise<Dispatch.Workflows> {
+  return (
+    await callRepo(
+      access,
+      repoId,
+      "GET",
+      "/ci/dispatches/" + seg(dispatchId) + "/workflows",
+    )
+  ).json<Dispatch.Workflows>();
+}
+
+/** `POST /ci/dispatches/:id/runs`: the runner registers a run of one of its dispatch's workflows. */
+async function registerRun(
+  access: CollabAccess,
+  repoId: number,
+  dispatchId: string,
+  body: Dispatch.RegisterBody,
+): Promise<Dispatch.Registered> {
+  return (
+    await callRepo(
+      access,
+      repoId,
+      "POST",
+      "/ci/dispatches/" + seg(dispatchId) + "/runs",
+      body,
+    )
+  ).json<Dispatch.Registered>();
+}
+
+/** `POST /ci/dispatches/:id/jobs/:jobId`: the runner reports a job; the answer says stop, or hands it its claims. */
+async function reportJob(
+  access: CollabAccess,
+  repoId: number,
+  dispatchId: string,
+  jobId: number,
+  body: Ci.JobReport,
+): Promise<Ci.JobAnswer> {
+  return (
+    await callRepo(
+      access,
+      repoId,
+      "POST",
+      "/ci/dispatches/" + seg(dispatchId) + "/jobs/" + String(jobId),
+      body,
+    )
+  ).json<Ci.JobAnswer>();
+}
+
 /** `GET /ci/workflows`: the repository's workflows, by id. */
 async function listWorkflows(
   access: CollabAccess,
@@ -202,6 +259,45 @@ async function listJobs(
   >();
 }
 
+/** Which jobs a re-run runs: every job, the failed ones, or one job (by its id). */
+type RerunWhich =
+  | { readonly kind: "all" }
+  | { readonly kind: "failed" }
+  | { readonly kind: "job"; readonly jobId: number };
+
+/** `POST /ci/runs/:id/rerun`, `/rerun-failed-jobs`, or `/ci/jobs/:id/rerun`: run it again. */
+async function rerun(
+  access: CollabAccess,
+  repoId: number,
+  runId: number,
+  which: RerunWhich,
+): Promise<Ci.Rerun> {
+  const path =
+    which.kind === "job"
+      ? "/ci/jobs/" + seg(which.jobId) + "/rerun"
+      : "/ci/runs/" +
+        seg(runId) +
+        (which.kind === "all" ? "/rerun" : "/rerun-failed-jobs");
+  return (await callRepo(access, repoId, "POST", path, {})).json<Ci.Rerun>();
+}
+
+/** `POST /ci/runs/:id/cancel`: its runner stops at its next report. */
+async function cancelRun(
+  access: CollabAccess,
+  repoId: number,
+  runId: number,
+): Promise<Ci.RunVal> {
+  return (
+    await callRepo(
+      access,
+      repoId,
+      "POST",
+      "/ci/runs/" + seg(runId) + "/cancel",
+      {},
+    )
+  ).json<Ci.RunVal>();
+}
+
 /** `GET /ci/jobs/:id`: one workflow job. */
 async function getJob(
   access: CollabAccess,
@@ -218,9 +314,14 @@ interface JobListParams extends Repo.PageParams {
   readonly attempt?: number | undefined;
 }
 
-export type { CheckListParams, JobListParams };
+export type { CheckListParams, JobListParams, RerunWhich };
 export {
+  cancelRun,
+  rerun,
   combinedStatus,
+  dispatchWorkflows,
+  registerRun,
+  reportJob,
   commitStates,
   createCheck,
   createStatus,

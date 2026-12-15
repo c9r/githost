@@ -159,12 +159,20 @@ void describe("egress tokens", () => {
   const ring = ["k1:aaaa", "k0:bbbb"];
 
   void it("mints a token for the repository and a grant for each other prefix it reads", async () => {
-    const e = await mintEgress(ring, "r7", ["r7", "r3"], NOW);
+    const e = await mintEgress(ring, "r7", ["r7", "r3"], false, NOW);
     assert.ok(e !== undefined);
     assert.deepEqual([...e.grants.keys()], ["r3"]);
     const claims = await verifyEgressToken(ring, e.token, NOW);
     assert.ok(claims !== undefined);
     assert.equal(claims.w, "r7");
+    assert.equal(claims.p, false);
+    const writes = await mintEgress(ring, "r7", [], true, NOW);
+    assert.equal(
+      writes === undefined
+        ? undefined
+        : (await verifyEgressToken(ring, writes.token, NOW))?.p,
+      true,
+    );
     assert.equal(
       await verifyGrant(ring, claims, "r3", e.grants.get("r3") ?? ""),
       true,
@@ -176,7 +184,7 @@ void describe("egress tokens", () => {
   });
 
   void it("still opens after a rotation puts a new key first, and not past its expiry", async () => {
-    const e = await mintEgress(ring, "r7", [], NOW);
+    const e = await mintEgress(ring, "r7", [], false, NOW);
     assert.ok(e !== undefined);
     const rotated = ["k2:cccc", ...ring];
     assert.equal((await verifyEgressToken(rotated, e.token, NOW))?.w, "r7");

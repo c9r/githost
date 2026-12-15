@@ -299,6 +299,13 @@ pre.cmd {
   box-shadow: var(--shadow-card);
   border-radius: var(--radius-container);
   overflow: clip; /* clip, not hidden: hidden would make it a scroller and keep its header from sticking */
+  /* A file view's toolbar sticks at the top (FileHead.astro): a heading or a line linked to stops
+     below it. */
+  --file-bar: calc(var(--control-sm) + 2 * var(--space-2) + 2px);
+}
+.file :is(h1, h2, h3, h4, h5, h6)[id],
+.file tr[id] {
+  scroll-margin-top: calc(var(--file-bar) + var(--space-3));
 }
 .file > header {
   display: flex;

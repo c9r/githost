@@ -63,10 +63,20 @@ const notifications: Tool = {
         description: 'Only threads with this reason, e.g. "watch".',
       },
       all: { type: "boolean", description: "Read ones too." },
+      cursor: {
+        type: "string",
+        description: "The previous page's `next`, to read on.",
+      },
+      limit: {
+        type: "integer",
+        minimum: 1,
+        maximum: THREADS_PAGE,
+        description: "Threads a page, at most 50 (the default).",
+      },
       page: {
         type: "integer",
         minimum: 1,
-        description: "Default 1; 50 a page.",
+        description: "Only 1: read on with `cursor`.",
       },
     },
     [],
@@ -78,6 +88,9 @@ const notifications: Tool = {
   async handler(a, ctx) {
     const refused = firstPage(a);
     if (refused !== undefined) return refused;
+    const limit = int(a, "limit", 1, THREADS_PAGE);
+    if (typeof limit === "string") return badArguments(limit);
+    const cursor = str(a, "cursor") ?? null;
     const answer = await ctx.call("repo", (token) =>
       InboxClient.threads(
         { InboxDomain: ctx.bindings.InboxDomain, token },
@@ -88,18 +101,19 @@ const notifications: Tool = {
           since: null,
           before: null,
           repoId: null,
-          cursor: null,
-          limit: THREADS_PAGE,
+          cursor,
+          limit: limit ?? THREADS_PAGE,
         },
       ),
     );
-    // The Inbox has no reason filter: the page is filtered here, so a filtered page may be short.
+    // The Inbox has no reason filter: the page is filtered here, so a filtered page may be short;
+    // `next` reads on past it.
     const reason = str(a, "reason");
     const threads =
       reason === undefined
         ? answer.threads
         : answer.threads.filter((t) => t.reason === reason);
-    return toolResult(false, { threads, next: answer.next !== null });
+    return toolResult(false, { threads, next: answer.next });
   },
 };
 

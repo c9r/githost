@@ -3,7 +3,7 @@ import { repoHtmlUrl } from "../accounts/names";
 import { authorUser, type CollabCtx, iso, user } from "./http";
 import { nodeId } from "../api/graphql/ids";
 import type { Conversation, Subject } from "../conversations/model";
-import type { Kind } from "../registry";
+import type { Kind } from "../directory/directory";
 import type {
   CommentData,
   IssueData,
@@ -14,6 +14,7 @@ import type {
   ReactionRow,
 } from "./store";
 import { noReactions } from "./store";
+import { choicesOf, reachField } from "./reach";
 
 type C = Pick<CollabCtx, "origin" | "apiBase" | "htmlBase" | "node">;
 
@@ -130,6 +131,8 @@ export function commentJson(c: C, m: CommentData) {
     updated_at: iso(m.updatedAt ?? m.at),
     author_association: "COLLABORATOR",
     reactions: reactionsJson(c, url, m.reactions),
+    // Ours: the agents its commenter asked to look now (issues/reach.ts); absent when none.
+    ...reachField(choicesOf(m.reach)),
   };
 }
 
@@ -413,5 +416,6 @@ export function fileCommentJson(
     author_association: "COLLABORATOR",
     reactions: reactionsJson(c, url, noReactions()),
     githost: { path: e.id },
+    ...(e.reach !== undefined ? { reach: e.reach } : {}),
   };
 }

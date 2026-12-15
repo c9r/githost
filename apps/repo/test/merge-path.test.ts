@@ -9,12 +9,16 @@ import type {
 } from "@githost/engine/contract";
 import { describe, expect, it } from "vitest";
 import * as MergeActor from "../src/merge/merge-actor.ts";
+import { computeNow } from "../src/merge/merge-compute.ts";
+import * as MergeSql from "../src/merge/merge-sql.ts";
+import { MAX_CONFLICT_PATHS } from "../src/merge/merge.ts";
 import * as MergeOps from "../src/merge/merge-ops.ts";
 import * as MergePath from "../src/merge/merge-path.ts";
 import type * as Merge from "../src/merge/merge.ts";
 import * as ProtectionSql from "../src/protection/protection-sql.ts";
 import * as Protection from "../src/protection/protection.ts";
 import * as PullsOps from "../src/pulls/pulls-ops.ts";
+import * as ProvenanceSql from "../src/provenance/provenance-sql.ts";
 import * as PullsSql from "../src/pulls/pulls-sql.ts";
 import * as RefsSql from "../src/refs/refs-sql.ts";
 import type * as Engine from "../src/repo/engine-port.ts";
@@ -38,9 +42,9 @@ type Mergeability = CodeActions["mergeability"]["answer"];
 type EngineMerge = CodeActions["merge"]["answer"];
 
 const CLEAN: Mergeability = {
-  merge: { state: "clean", conflicts: [] },
-  squash: { state: "clean", conflicts: [] },
-  rebase: { state: "clean", conflicts: [] },
+  merge: { state: "clean", conflicts: [], conflictsTotal: 0 },
+  squash: { state: "clean", conflicts: [], conflictsTotal: 0 },
+  rebase: { state: "clean", conflicts: [], conflictsTotal: 0 },
 };
 
 interface World {
@@ -172,6 +176,8 @@ const merged = (pack = true): Engine.Answer<EngineMerge> => ({
     method: "merge",
     oid: C,
     conflicts: [],
+    conflictsTotal: 0,
+    rewritten: [],
     ...(pack ? { pack: { key: "k", objects: 3, bytes: 120 } } : {}),
   },
 });
@@ -267,6 +273,8 @@ describe("MergePath", () => {
           method: "squash",
           oid: C,
           conflicts: [],
+          conflictsTotal: 0,
+          rewritten: [],
           pack: { key: String(p["key"]), objects: 1, bytes: 10 },
         },
       }));
@@ -280,6 +288,122 @@ describe("MergePath", () => {
     expect(calls[1]?.params["message"]).toBe(
       "Wrap the header (#1)\n\nFixes the overlap.\n",
     );
+  });
+
+  it("keeps a pull's newest sessions, each URL once, and counts every one it was given", async () => {
+    const out = await withCollab(async (base) => {
+      const w = world(base, () => merged());
+      const n = openPull(w.access);
+      const { sql } = w.access.context;
+      const at = ProvenanceSql.selectOpenPullsAt(
+        sql,
+        w.access.context.entity.repoId,
+        [A, B],
+        0,
+      );
+      const url = (i: number) =>
+        "https://claude.ai/code/session_" + String(i).padStart(2, "0");
+      // The first, twice in one push: once. Then 22 more and the first again, newer.
+      ProvenanceSql.addPullSessions(sql, at, [url(0), url(0)], AGENT, T0);
+      ProvenanceSql.addPullSessions(
+        sql,
+        at,
+        Array.from({ length: 23 }, (_, i) => url(i)),
+        OWNER,
+        T0 + 1,
+      );
+      return {
+        n,
+        at,
+        after: ProvenanceSql.selectOpenPullsAt(
+          sql,
+          w.access.context.entity.repoId,
+          [B],
+          n,
+        ),
+        pull: PullsSql.selectRow(sql, n),
+        listed: sql
+          .exec<{ session_id: string }>(
+            "SELECT session_id FROM pull_sessions WHERE number = ? ORDER BY session_id",
+            n,
+          )
+          .toArray()
+          .map((r) => r.session_id),
+        total: ProvenanceSql.pullSessionsTotal(sql, n),
+      };
+    });
+    expect(out.at).toEqual([out.n]);
+    expect(out.after).toEqual([]);
+    // 23 given in all; the newest 20 listed, the oldest (the agent's first, then the lowest) dropped.
+    expect(out.total).toBe(23);
+    expect(out.listed).toEqual(
+      Array.from(
+        { length: 20 },
+        (_, i) =>
+          "https://claude.ai/code/session_" + String(i + 3).padStart(2, "0"),
+      ),
+    );
+  });
+
+  it("records a rebase's commits as the merger's, each with its original's session and origin", async () => {
+    const S = "https://claude.ai/code/session_01Rebased";
+    const out = await withCollab(async (base) => {
+      const w = world(base, () => ({
+        ok: true,
+        value: {
+          method: "rebase",
+          oid: C,
+          conflicts: [],
+          conflictsTotal: 0,
+          rewritten: [[B, C]],
+          pack: { key: "k", objects: 3, bytes: 120 },
+        },
+      }));
+      const sql = w.access.context.sql;
+      sql.exec(
+        "INSERT INTO commit_pushes (oid, agent_id, seq, act, at, session, session_via) VALUES (?, ?, 1, 0, ?, ?, 'push')",
+        B,
+        AGENT,
+        T0,
+        S,
+      );
+      const n = openPull(w.access);
+      const done = await MergePath.merge(w.access, asOwner, n, {
+        method: "rebase",
+      });
+      return {
+        done,
+        rows: sql
+          .exec<{
+            oid: string;
+            agent_id: number | null;
+            session: string | null;
+            session_via: string | null;
+            origin: string | null;
+          }>(
+            "SELECT oid, agent_id, session, session_via, origin FROM commit_pushes ORDER BY oid",
+          )
+          .toArray()
+          .map((r) => ({ ...r })),
+      };
+    });
+    expect(out.done).toMatchObject({ ok: true, oid: C, method: "rebase" });
+    expect(out.rows).toEqual([
+      {
+        oid: B,
+        agent_id: AGENT,
+        session: S,
+        session_via: "push",
+        origin: null,
+      },
+      {
+        oid: C,
+        agent_id: OWNER,
+        session: S,
+        session_via: "rebase",
+        origin: B,
+      },
+    ]);
   });
 
   it("refuses a stale sha, a method the repository doesn't allow, and a merged pull, before the engine", async () => {
@@ -379,11 +503,70 @@ describe("MergePath", () => {
     expect(out.settles).toEqual([0]);
   });
 
+  it("keeps the first MAX_CONFLICT_PATHS conflicting paths of a check, and counts them all", async () => {
+    const many = Array.from(
+      { length: MAX_CONFLICT_PATHS + 50 },
+      (_, i) => "src/f" + String(i).padStart(4, "0") + ".ts",
+    );
+    const out = await withCollab(async (base) => {
+      const w = world(
+        base,
+        () => ({ ok: false, status: 503, message: "no merge here" }),
+        {
+          merge: {
+            state: "conflict",
+            conflicts: many,
+            conflictsTotal: many.length,
+          },
+          squash: {
+            state: "conflict",
+            conflicts: many.slice(0, 3),
+            conflictsTotal: 3,
+          },
+          rebase: { state: "clean", conflicts: [], conflictsTotal: 0 },
+        },
+      );
+      const n = openPull(w.access);
+      await computeNow(w.access, n);
+      const stored = MergeSql.selectCheck(w.access.context.sql, n);
+      // A check stored before the count: its list is the count.
+      w.access.context.sql.exec(
+        "UPDATE merge_checks SET methods = ? WHERE number = ?",
+        JSON.stringify({
+          merge: { state: "conflict", reason: null, conflicts: ["a", "b"] },
+          squash: { state: "clean", reason: null, conflicts: [] },
+          rebase: { state: "clean", reason: null, conflicts: [] },
+        }),
+        n,
+      );
+      const old = MergeSql.selectCheck(w.access.context.sql, n);
+      return { stored, old };
+    });
+    expect(out.stored?.methods.merge.conflicts).toEqual(
+      many.slice(0, MAX_CONFLICT_PATHS),
+    );
+    expect(out.stored?.methods.merge.conflictCount).toBe(
+      MAX_CONFLICT_PATHS + 50,
+    );
+    expect(out.stored?.methods.squash).toMatchObject({ conflictCount: 3 });
+    expect(out.stored?.methods.rebase).toMatchObject({ conflictCount: 0 });
+    expect(out.old?.methods.merge).toMatchObject({
+      conflicts: ["a", "b"],
+      conflictCount: 2,
+    });
+  });
+
   it("a conflict is a 405 with its paths, and ends the receive", async () => {
     const out = await withCollab(async (base) => {
       const w = world(base, () => ({
         ok: true,
-        value: { method: "merge", oid: "", conflicts: ["README.md"] },
+        value: {
+          method: "merge",
+          oid: "",
+          conflicts: ["README.md"],
+          conflictsTotal: 1,
+          rewritten: [],
+        },
       }));
       const n = openPull(w.access);
       const r = await MergePath.merge(w.access, asOwner, n, {

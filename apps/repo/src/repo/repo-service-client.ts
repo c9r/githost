@@ -7,7 +7,7 @@ import {
   formatAuthorization,
 } from "@githost/lib/domain-fetch";
 import { fromHttpErrorResponse } from "@githost/lib/http-error";
-import type { Created, CreateBody } from "./repo-service.ts";
+import type * as Repo from "./repo.ts";
 
 /** RepoService and the claim its route takes. */
 interface RepoServiceAccess {
@@ -23,8 +23,8 @@ interface RepoServiceAccess {
  */
 async function createRepo(
   access: RepoServiceAccess,
-  body: CreateBody,
-): Promise<Created> {
+  body: Repo.CreateBody,
+): Promise<Repo.Created> {
   const response = await fetchDomain(access.RepoService, "https://repo/repos", {
     method: "POST",
     headers: {
@@ -34,8 +34,11 @@ async function createRepo(
     body: JSON.stringify(body),
   });
   if (!response.ok) throw await fromHttpErrorResponse(response);
-  return await response.json<Created>();
+  return await response.json<Repo.Created>();
 }
+
+type Created = Repo.Created;
+type CreateBody = Repo.CreateBody;
 
 export type { Created, CreateBody, RepoServiceAccess };
 export { createRepo };
