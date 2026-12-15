@@ -15,7 +15,7 @@ import {
   agentsByLogins,
   batch,
   repoByNameQuery,
-  reposByIds,
+  reposByIdsQuery,
 } from "@githost/directory/read";
 import { HttpError } from "@githost/lib/http-error";
 import type { Services } from "../services/request";
@@ -65,6 +65,9 @@ export async function tokenOwner(
   return { accountId: found.id };
 }
 
+/** Most repository ids one read names: ten of the directory's queries in one batch. */
+const TOKEN_REPOS_NAMED = 10 * MAX_LOOKUP;
+
 /**
  * The owner's tokens, live ones first, then ended ones newest first (auth keeps those 90 days).
  * `cut`: there were more than auth lists on one page, and ended ones were left out.
@@ -77,31 +80,49 @@ export async function tokensOf(
     s.budget.spend("auth tokens");
     return CredentialClient.listTokens(await accountAccess(s, on), owner);
   });
-  const ids = list.tokens.flatMap((t) =>
-    t.repositories === "all" ? [] : t.repositories,
-  );
-  s.budget.spend("directory repos by id");
-  const repos = await reposByIds(
-    await s.directory(),
-    [...new Set(ids)].slice(0, MAX_LOOKUP),
-  );
-  const named = (id: number): string => {
-    const r = repos.get(id);
-    return r === undefined ? `#${String(id)}` : `${r.owner}/${r.name}`;
-  };
+  const ids = [
+    ...new Set(
+      list.tokens.flatMap((t) =>
+        t.repositories === "all" ? [] : t.repositories,
+      ),
+    ),
+  ].slice(0, TOKEN_REPOS_NAMED);
+  // The directory names a hundred repositories a query; up to TOKEN_REPOS_NAMED go in one batch.
+  const chunks: number[][] = [];
+  for (let i = 0; i < ids.length; i += MAX_LOOKUP)
+    chunks.push(ids.slice(i, i + MAX_LOOKUP));
+  const repos = new Map<number, string>();
+  if (chunks.length > 0) {
+    s.budget.spend("directory repos by id");
+    const rows = await batch(await s.directory(), chunks.map(reposByIdsQuery));
+    for (const r of rows.flat()) repos.set(r.id, `${r.owner}/${r.name}`);
+  }
+  // A repository the directory doesn't name is deleted (only its owner's deleted list shows those),
+  // or past what one read names.
+  const named = (id: number): string | null => repos.get(id) ?? null;
   return {
     tokens: list.tokens.map((t) => row(t, named)),
     cut: list.more,
   };
 }
 
-function row(t: Credential.View, named: (id: number) => string): Token {
+function row(t: Credential.View, named: (id: number) => string | null): Token {
   return {
     id: t.tokenId,
     name: t.name,
     fullAccess: t.full,
     permissions: t.permissions,
-    repositories: t.repositories === "all" ? "all" : t.repositories.map(named),
+    repositories:
+      t.repositories === "all"
+        ? "all"
+        : t.repositories.flatMap((id) => {
+            const n = named(id);
+            return n === null ? [] : [n];
+          }),
+    unnamed:
+      t.repositories === "all"
+        ? 0
+        : t.repositories.filter((id) => named(id) === null).length,
     refs: t.refs === null ? null : [...t.refs],
     expiresAt: t.expiresAt,
     lastUsedAt: t.lastUsedAt,
@@ -121,7 +142,11 @@ export async function createToken(
 ): Promise<{ name: string; secret: string } | { formError: string }> {
   let repositories: "all" | number[] = "all";
   if (form.repositories !== "all") {
-    const names = [...new Set(form.repositories.map((n) => n.toLowerCase()))];
+    // Each repository once, as first written: the message names it as it was typed.
+    const byKey = new Map<string, string>();
+    for (const n of form.repositories)
+      if (!byKey.has(n.toLowerCase())) byKey.set(n.toLowerCase(), n);
+    const names = [...byKey.values()];
     if (names.length > MAX_LOOKUP)
       return {
         formError: `List at most ${String(MAX_LOOKUP)} repositories, or choose all of them.`,
