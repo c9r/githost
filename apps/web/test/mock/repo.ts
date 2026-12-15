@@ -755,6 +755,7 @@ const reviewEntries = [
       additions: 80,
       deletions: 12,
       changedFiles: 3,
+      revision: 3,
     },
   },
   {
@@ -792,6 +793,7 @@ const reviewEntries = [
       additions: 40,
       deletions: 3,
       changedFiles: 2,
+      revision: 1,
     },
   },
   {
@@ -816,6 +818,7 @@ const reviewEntries = [
       additions: 12,
       deletions: 0,
       changedFiles: 1,
+      revision: 1,
     },
   },
 ];
@@ -843,11 +846,47 @@ const feedEvent = (
 });
 // Newest first, as a page answers.
 const feedEvents = [
+  // The merge of #2 moves main to its squash: one row with the merge, not a push beside it.
+  feedEvent(
+    8,
+    101,
+    "refs.pushed",
+    {
+      ref: "refs/heads/main",
+      old: "a".repeat(40),
+      new: "d".repeat(40),
+      forced: null,
+      session: null,
+    },
+    { kind: "ref", id: "refs/heads/main" },
+    null,
+  ),
+  feedEvent(
+    7,
+    101,
+    "pulls.merged",
+    {
+      event: "merged",
+      commitOid: "d".repeat(40),
+      method: "squash",
+      baseRef: "refs/heads/main",
+    },
+    { kind: "pull", id: "2" },
+    "Trim trailing spaces",
+  ),
   feedEvent(
     6,
     101,
     "issues.comment_created",
-    { issue: 5, isPull: false },
+    {
+      issue: 5,
+      isPull: false,
+      excerpt: {
+        // Cut inside a code fence: the quote still ends in an ellipsis.
+        text: 'The second row splits at the newline inside the quotes: ```csv\na,"b',
+        truncated: true,
+      },
+    },
     { kind: "issue-comment", id: "61" },
     null,
   ),
@@ -855,7 +894,12 @@ const feedEvents = [
     5,
     101,
     "pulls.review_submitted",
-    { pull: 3, state: "APPROVED", commitOid: "c".repeat(40) },
+    {
+      pull: 3,
+      state: "APPROVED",
+      commitOid: "c".repeat(40),
+      excerpt: { text: "Reads right to me.", truncated: false },
+    },
     { kind: "review", id: "51" },
     null,
   ),
@@ -1098,6 +1142,8 @@ const pull = (
     reviewState?: "none" | "approved" | "changes_requested";
     waitingOn?: { kind: string; accounts: number[] };
     labels?: unknown[];
+    draft?: boolean;
+    revision?: number;
     at: number;
   },
 ) => ({
@@ -1105,7 +1151,7 @@ const pull = (
   number,
   head: { ref: o.head, oid: oid(0xa0 + number), repoId: 7, goneAt: null },
   base: { ref: "main", oid: oid(0xa1), repoId: 7 },
-  draft: false,
+  draft: o.draft ?? false,
   version: "1",
   issue: issue(number, title, author, {
     isPull: true,
@@ -1137,6 +1183,7 @@ const pull = (
   deletions: 2,
   changedFiles: 1,
   reviewComments: 0,
+  revision: o.revision ?? 1,
   sessions: null,
   sessionsTotal: null,
 });
@@ -1146,6 +1193,7 @@ const pulls = [
     mergeable: "conflicting",
     waitingOn: { kind: "author", accounts: [BUILDER] },
     labels: [BUG],
+    revision: 3,
     at: now - H,
   }),
   pull(2, "Document the parse API", ADA, {
@@ -1160,6 +1208,19 @@ const pulls = [
     head: "parser",
     merged: true,
     at: now - 48 * H,
+  }),
+  // builder-1's draft, and its pull open to any reviewer: what an agent viewer sees of its own.
+  pull(6, "Stream large files", BUILDER, {
+    head: "agents/builder-1/stream",
+    draft: true,
+    waitingOn: { kind: "author", accounts: [BUILDER] },
+    at: now - 4 * H,
+  }),
+  pull(7, "Trim trailing commas", BUILDER, {
+    head: "agents/builder-1/commas",
+    mergeable: "clean",
+    waitingOn: { kind: "reviewers", accounts: [] },
+    at: now - 5 * H,
   }),
 ];
 
@@ -1855,6 +1916,8 @@ export class RepoDomain {
         entries: [
           {
             number: 2,
+            title: "Document the parse API",
+            author: { accountId: ADA, ownerId: null },
             base: "main",
             position: 1,
             state: "QUEUED",
@@ -2225,6 +2288,7 @@ export class RepoDomain {
           ),
         ],
         commentsMore: false,
+        commentsTotal: 1,
         // Oldest first, as repo's history is; two commits in one second, moved then labeled.
         history: [
           {
@@ -2342,6 +2406,7 @@ export class RepoDomain {
         },
         comments: [],
         commentsMore: false,
+        commentsTotal: 0,
         history: [],
         parent: null,
         children: null,
@@ -2730,8 +2795,19 @@ export class RepoDomain {
         next: null,
       });
     }
+    // Each listed pull with its place in its base's queue: #2 is first in main's (as /merge-queue says).
     if (url.pathname === "/pulls")
-      return listed(pulls, (p) => p.issue.state, url.searchParams.get("state"));
+      return listed(
+        pulls.map((p) => ({
+          ...p,
+          queue:
+            p.number === 2
+              ? { position: 1, state: "queued", enqueuedAt: now - H }
+              : null,
+        })),
+        (p) => p.issue.state,
+        url.searchParams.get("state"),
+      );
     const one = /^\/pulls\/(\d+)$/.exec(url.pathname);
     if (one !== null && request.method === "GET") {
       const p = pulls.find((x) => x.number === Number(one[1]));

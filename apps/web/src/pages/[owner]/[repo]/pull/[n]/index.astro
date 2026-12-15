@@ -131,7 +131,7 @@ const data = await load(Astro, async () => {
 if (data instanceof Response) return data;
 const { page, who } = data;
 const pull = withMergeBox(
-  { ...pullOf(page.pull, who), ...(data.html.body === undefined ? {} : { body_html: data.html.body }), viewer: pullViewerOf(page.viewer), provenance: provenanceOf(data.sessions, data.sessionsTotal, who) },
+  { ...pullOf(page.pull, who), ...(data.html.body === undefined ? {} : { body_html: data.html.body }), viewer: pullViewerOf(page.viewer), provenance: provenanceOf(data.sessions, data.sessionsTotal, who), merge_queue_entry: gap("pull-queue", null) },
   data.box,
   who,
   { required: data.queue.required, queued: data.queue.queued, mayMerge: repo.permissions?.push === true, me: me?.name },
@@ -305,7 +305,7 @@ const commenters = [...new Map(verdictReviews.filter((r) => r.state === "COMMENT
                     <ReviewThread thread={it.t} canReply={can.can_comment} canApply={can.can_apply_suggestion} context head={head} author={pull.user.login} owners={owners} rootNamed change={lineChange} moreHref={moreOf(it.t)} />
                   </Comment>
                 </li>
-              ) : <EventRow repo={name} e={it.e} milestones={new Map(milestones.items.map((m) => [m.number, m.title]))} pull chunk={chunk} />
+              ) : <EventRow repo={name} e={it.e} milestones={new Map(milestones.items.map((m) => [m.number, m.title]))} pull chunk={chunk} owners={owners} />
             )(x.it, x.chunk))}
           </ol>
         </section>

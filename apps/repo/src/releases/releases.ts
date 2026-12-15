@@ -1,6 +1,18 @@
-// The releases aspect's types: releases and their assets (bytes in R2, streamed by RepoService
-// under a Repo grant, never through the DO). Tables: releases, release_assets.
+// The releases aspect's types: releases and their assets. Tables: releases, release_assets. An
+// asset's bytes live in R2 (the packs bucket) at assetKey(); RepoService streams them in and out,
+// never through the Repo DO, which holds only the rows and decides who may.
 import type * as Repo from "../repo/repo.ts";
+
+/** At most this many assets a release, uploading ones included. */
+const MAX_ASSETS = 1000;
+/** At most this many assets a release's value lists (and `GET /releases/:id/assets` answers). */
+const LISTED_ASSETS = 100;
+/** An asset is 1 byte to 2 GiB (GitHub's limit). */
+const MAX_ASSET_BYTES = 2 * 1024 ** 3;
+/** An `uploading` asset older than this is an upload that died: a reserve of its name replaces it. */
+const STALE_UPLOAD_MS = 3600_000;
+/** At most this many releases a page. */
+const MAX_RELEASES_PAGE = 100;
 
 interface ReleaseRef extends Repo.Ref {
   readonly releaseId: number;
@@ -8,7 +20,7 @@ interface ReleaseRef extends Repo.Ref {
 
 interface ReleaseDef extends ReleaseRef {
   readonly tag: string;
-  /** The branch or commit the tag is created from, when the tag doesn't exist yet. */
+  /** The branch or branch tip the tag is created from, when the tag doesn't exist yet. */
   readonly target: string;
   readonly name: string | null;
   readonly body: string | null;
@@ -18,8 +30,10 @@ interface ReleaseDef extends ReleaseRef {
 
 interface ReleaseVal extends ReleaseDef, Repo.Versioned {
   readonly author: Repo.Actor;
+  /** Its uploaded assets, by id, at most LISTED_ASSETS. */
   readonly assets: readonly AssetVal[];
   readonly createdAt: Repo.Millis;
+  /** Null for a draft. */
   readonly publishedAt: Repo.Millis | null;
 }
 
@@ -33,7 +47,7 @@ interface AssetVal extends AssetRef {
   readonly label: string | null;
   readonly contentType: string;
   readonly bytes: number;
-  /** `uploading` until its bytes are complete; only `uploaded` is downloadable. */
+  /** `uploading` until its bytes are complete; only `uploaded` is listed or downloadable. */
   readonly state: "uploading" | "uploaded";
   readonly uploader: Repo.Actor;
   readonly downloads: number;
@@ -41,9 +55,10 @@ interface AssetVal extends AssetRef {
   readonly updatedAt: Repo.Millis;
 }
 
-/** POST /releases. */
+/** `POST /releases`. */
 interface ReleaseCreate {
   readonly tag: string;
+  /** A branch name or the 40-hex tip of a branch; the default branch when absent. */
   readonly target?: string | undefined;
   readonly name?: string | null | undefined;
   readonly body?: string | null | undefined;
@@ -51,7 +66,7 @@ interface ReleaseCreate {
   readonly prerelease?: boolean | undefined;
 }
 
-/** PATCH /releases/:id. */
+/** `PATCH /releases/:releaseId`: the fields given change. */
 interface ReleasePatch {
   readonly tag?: string | undefined;
   readonly target?: string | undefined;
@@ -61,7 +76,21 @@ interface ReleasePatch {
   readonly prerelease?: boolean | undefined;
 }
 
-/** POST /releases/:id/assets: reserve an upload. */
+/** `GET /releases?before=&limit=`: newest first, by id. */
+interface ReleaseListQuery {
+  /** Releases with a smaller id than this; the first page when absent. */
+  readonly before?: number | undefined;
+  readonly limit?: number | undefined;
+}
+
+/** `PATCH /releases/assets/:assetId`. */
+interface AssetPatch {
+  readonly name?: string | undefined;
+  /** null clears it. */
+  readonly label?: string | null | undefined;
+}
+
+/** `POST /releases/:releaseId/assets/reserve` (RepoService only): an upload about to start. */
 interface AssetReserve {
   readonly name: string;
   readonly label?: string | undefined;
@@ -69,12 +98,31 @@ interface AssetReserve {
   readonly bytes: number;
 }
 
-/** What reserving answers: the asset, and the grant RepoService's stream takes. */
-interface AssetUpload {
+/** What reserving answers: the `uploading` asset, and the R2 key RepoService writes its bytes to. */
+interface AssetReserved {
   readonly asset: AssetVal;
-  /** PUT the bytes here (RepoService), with `grant` as the bearer. */
-  readonly uploadPath: string;
-  readonly grant: string;
+  readonly key: string;
+}
+
+/** `POST /releases/assets/:assetId/complete` (RepoService only): the bytes R2 holds. */
+interface AssetComplete {
+  readonly bytes: number;
+}
+
+/** What `POST /releases/assets/:assetId/download` answers (RepoService only): where the bytes are. */
+interface AssetDownload {
+  readonly key: string;
+  readonly name: string;
+  readonly contentType: string;
+  readonly bytes: number;
+}
+
+/** RepoService's upload: the asset's metadata (the bytes are the request's body). */
+interface AssetUploadMeta {
+  readonly name: string;
+  readonly label?: string | undefined;
+  readonly contentType: string;
+  readonly bytes: number;
 }
 
 /** Which release: by id, by tag, or the latest published. */
@@ -83,15 +131,33 @@ type ReleaseWhich =
   | { readonly kind: "tag"; readonly tag: string }
   | { readonly kind: "latest" };
 
+/** The R2 key of an asset's bytes. */
+function assetKey(repoId: number, assetId: number): string {
+  return "releases/" + String(repoId) + "/" + String(assetId);
+}
+
 export type {
   ReleaseRef as Ref,
   ReleaseDef as Def,
   ReleaseVal as Val,
   AssetRef,
   AssetVal,
+  AssetPatch,
   ReleaseCreate as Create,
   ReleasePatch as Patch,
+  ReleaseListQuery as ListQuery,
   AssetReserve,
-  AssetUpload,
+  AssetReserved,
+  AssetComplete,
+  AssetDownload,
+  AssetUploadMeta,
   ReleaseWhich as Which,
+};
+export {
+  MAX_ASSETS,
+  LISTED_ASSETS,
+  MAX_ASSET_BYTES,
+  MAX_RELEASES_PAGE,
+  STALE_UPLOAD_MS,
+  assetKey,
 };

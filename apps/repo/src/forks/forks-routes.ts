@@ -63,6 +63,15 @@ const FORKS_ROUTES: readonly Route[] = [
   },
   {
     aspect: "forks",
+    method: "POST",
+    path: "/forks/head-gone",
+    accepts: [FORK],
+    subrequests: 0,
+    summary:
+      "In a base, from a head repository that was deleted ({head} → {marked, more}): its pulls here are marked head-gone (pulls.head_deleted), ≤ 100 a call; `more` asks the head to call again.",
+  },
+  {
+    aspect: "forks",
     method: "GET",
     path: "/forks",
     accepts: [anonymous, principal, job, COLLAB],

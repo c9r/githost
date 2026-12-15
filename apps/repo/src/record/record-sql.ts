@@ -13,6 +13,7 @@ import migration0006 from "../../migrations/record/0006-decision-feed.sql";
 import migration0007 from "../../migrations/record/0007-parent.sql";
 import migration0008 from "../../migrations/record/0008-renames.sql";
 import migration0009 from "../../migrations/record/0009-assigned-by.sql";
+import migration0010 from "../../migrations/record/0010-parent-from-top.sql";
 import * as Record_ from "./record.ts";
 
 const migrations: readonly Migration[] = [
@@ -25,6 +26,12 @@ const migrations: readonly Migration[] = [
   { aspect: "record", version: 7, name: "parent", sql: migration0007 },
   { aspect: "record", version: 8, name: "renames", sql: migration0008 },
   { aspect: "record", version: 9, name: "assigned-by", sql: migration0009 },
+  {
+    aspect: "record",
+    version: 10,
+    name: "parent-from-top",
+    sql: migration0010,
+  },
 ];
 
 /** A file's row as stored; the two tables (live and a rebuild's staging) share it. */
@@ -55,8 +62,13 @@ type FileRow = {
   readonly feedback_at: number | null;
   readonly feedback_by: string | null;
   readonly built_from: string;
-  /** An issue's parent, resolved to a path from the root (record-ops.ts parentPathOf); else null. */
+  /** An issue's parent in use (RecordBoard.parentNamed, settled by settleParents); else null. */
   readonly parent: string | null;
+  /** Its parent key's value as written: what a parent in neither place is shown as. */
+  readonly parent_written: string | null;
+  /** A value that resolves two ways: the link from the file and the path from the top; else null. */
+  readonly parent_rel: string | null;
+  readonly parent_top: string | null;
 };
 
 type Table = "record_files" | "record_files_next";
@@ -64,7 +76,8 @@ type Table = "record_files" | "record_files_next";
 const FILE_COLUMNS =
   "path, project, kind, issue, title, front, state, body, body_truncated, branch, diverged, oid, " +
   "added_sha, added_at, added_by, changed_sha, changed_at, changed_by, decided_sha, decided_at, " +
-  "decided_by, known, feedback_sha, feedback_at, feedback_by, built_from, parent";
+  "decided_by, known, feedback_sha, feedback_at, feedback_by, built_from, parent, " +
+  "parent_written, parent_rel, parent_top";
 
 // ---- meta ----
 
@@ -296,7 +309,7 @@ function putFile(sql: SqlStorage, table: Table, f: FileInput): void {
       table +
       " (" +
       FILE_COLUMNS +
-      ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+      ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     f.path,
     f.project,
     f.kind,
@@ -324,6 +337,29 @@ function putFile(sql: SqlStorage, table: Table, f: FileInput): void {
     f.feedback_by,
     f.built_from,
     f.parent,
+    f.parent_written,
+    f.parent_rel,
+    f.parent_top,
+  );
+}
+
+/**
+ * Each issue whose parent resolves two ways takes the one that's there: the link from the file
+ * first, else the path from the top, else the link (where a rename's movedTo looks). After every
+ * pass and noted write, since a parent can appear or go in any of them. One statement over the
+ * rows with two candidates (record_files_parent_top).
+ */
+function settleParents(sql: SqlStorage): void {
+  const there = (column: string) =>
+    "EXISTS (SELECT 1 FROM record_files p WHERE p.path = record_files." +
+    column +
+    " AND p.kind = 'issue')";
+  sql.exec(
+    "UPDATE record_files SET parent = CASE WHEN " +
+      there("parent_rel") +
+      " THEN parent_rel WHEN " +
+      there("parent_top") +
+      " THEN parent_top ELSE parent_rel END WHERE parent_top IS NOT NULL",
   );
 }
 
@@ -1018,6 +1054,7 @@ function pruneAssignedBy(sql: SqlStorage): void {
 }
 
 export {
+  settleParents,
   countComments,
   selectAssignedBy,
   putAssignedBy,

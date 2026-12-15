@@ -2,7 +2,6 @@
 // seal: the agent pages (/agents/<name>, its sessions) and their live tail (/-/read/transcript).
 // auth decides who may read: the agent's owner and those it grants; anyone else gets its 404.
 import type * as Budget from "@githost/auth/budget";
-import * as AgentsClient from "@githost/auth/agents-client";
 import * as BudgetClient from "@githost/auth/budget-client";
 import type * as Session from "@githost/auth/session";
 import * as SessionClient from "@githost/auth/session-client";
@@ -15,6 +14,7 @@ import {
 import { HttpError } from "@githost/lib/http-error";
 import type { GitEvent } from "../api";
 import {
+  SHOWN_KINDS,
   eventIds,
   eventRows,
   shownEvents,
@@ -22,7 +22,6 @@ import {
 } from "../events/read";
 import * as ReadsClient from "@githost/repo/reads";
 import * as Tenant from "@githost/repo/tenant";
-import { gap } from "../gaps";
 import { people } from "../repo/collab";
 import { repoNames } from "../reviews/read";
 import {
@@ -68,16 +67,7 @@ export interface TranscriptChunk {
   readonly end: number;
 }
 
-/**
- * How many of the agent's latest events a session page asks its home for: the most a read gives,
- * since only the kinds a page shows are kept, and of those the session's own.
- */
-const ACTS_ASKED = 100;
-
-/**
- * How many of those shown events a session page keeps, the latest, as main's did (it asked for 50
- * shown ones). The 100 asked can hold fewer: gap agent-acts.
- */
+/** How many of the agent's latest shown acts a session page reads, as main's did. */
 const ACTS_SHOWN = 50;
 
 const bytesOf = (text: string): number => new TextEncoder().encode(text).length;
@@ -143,12 +133,6 @@ const onAccount = <T>(
     s.budget.spend(why);
     return f(await accountAccess(s, on));
   });
-
-/** The agent's chain, creator first up to its person, from auth's tree: who may read its home's copy. */
-const chainOf = (s: Services, ref: { accountId: number }): Promise<number[]> =>
-  onAccount(s, "auth tree", (a) => AgentsClient.getTree(a, ref)).then((t) => [
-    ...t.chain,
-  ]);
 
 /** `p`, or undefined for auth's 404 (a session the agent doesn't have). */
 const unlessGone = <T>(p: Promise<T>): Promise<T | undefined> =>
@@ -253,8 +237,8 @@ export interface SessionPage {
  * Agent `login`'s session `id` with what its page shows, its transcript from byte `from`. 404
  * (HttpError) for an agent or session the viewer can't see.
  *
- * Bounds, in subrequests: directory 1, the session and its tree 2, the two it follows 2 at most,
- * its budget 1, the transcript 1, names 1, runners 1, the agent's activity 4: 13 at most.
+ * Bounds, in subrequests: directory 1, the session 1, the two it follows 2 at most, its budget 1,
+ * the transcript 1, names 1, runners 1, the agent's activity 4: 12 at most.
  */
 export async function sessionPage(
   s: Services,
@@ -264,12 +248,9 @@ export async function sessionPage(
 ): Promise<SessionPage> {
   const agent = await agentNamed(s, login);
   const ref = { accountId: agent.id };
-  const [d, chain] = await Promise.all([
-    onAccount(s, "auth session by id", (a) =>
-      SessionClient.getSessionById(a, ref, id),
-    ),
-    chainOf(s, ref),
-  ]);
+  const d = await onAccount(s, "auth session by id", (a) =>
+    SessionClient.getSessionById(a, ref, id),
+  );
   const byId = (other: string | null) =>
     other === null
       ? Promise.resolve(undefined)
@@ -298,7 +279,7 @@ export async function sessionPage(
         },
       ),
       // Its acts, wherever it acted, in repositories the viewer reads.
-      agentActivity(s, agent, chain, null, ACTS_ASKED),
+      agentActivity(s, agent, null, ACTS_SHOWN),
     ],
   );
   const followed = d.resumes === d.renews ? older : resumed;
@@ -340,8 +321,7 @@ export async function sessionPage(
     budget: budget === null ? null : budgetFrom(budget),
     transcript,
     runners,
-    // Fewer than main's 50 when the latest 100 events hold fewer shown kinds.
-    events: gap("agent-acts", feed.events.slice(-ACTS_SHOWN)),
+    events: feed.events,
   };
 }
 
@@ -356,8 +336,7 @@ export interface SessionTick {
  * Agent `login`'s session `id`'s state now, and the agent's latest acts, as many as its page
  * shows.
  *
- * Bounds, in subrequests: directory 1, its tree 1, the session 1, its budget 1, the agent's
- * activity 4: 8.
+ * Bounds, in subrequests: directory 1, the session 1, its budget 1, the agent's activity 4: 7.
  */
 export async function sessionTick(
   s: Services,
@@ -366,7 +345,6 @@ export async function sessionTick(
 ): Promise<SessionTick> {
   const agent = await agentNamed(s, login);
   const ref = { accountId: agent.id };
-  const chain = await chainOf(s, ref);
   const [d, budget, feed] = await Promise.all([
     onAccount(s, "auth session by id", (a) =>
       SessionClient.getSessionById(a, ref, id),
@@ -374,7 +352,7 @@ export async function sessionTick(
     onAccount(s, "auth budget", (a) =>
       BudgetClient.getBudget(a, ref, { before: null, limit: 1 }),
     ),
-    agentActivity(s, agent, chain, null, ACTS_ASKED),
+    agentActivity(s, agent, null, ACTS_SHOWN),
   ]);
   // Names aren't shown here: the state reads none.
   const session = sessionFrom(d, agent.login, () => "");
@@ -386,8 +364,7 @@ export async function sessionTick(
         ? budgetFrom(budget.state)
         : null,
     ),
-    // Fewer than main's 50 when the latest 100 events hold fewer shown kinds.
-    events: gap("agent-acts", feed.events.slice(-ACTS_SHOWN)),
+    events: feed.events,
   };
 }
 
@@ -411,7 +388,6 @@ export interface AgentActivity {
 export async function agentActivity(
   s: Services,
   agent: DirectoryAgent,
-  chain: readonly number[],
   cursor: string | null,
   limit: number,
 ): Promise<AgentActivity> {
@@ -421,7 +397,7 @@ export async function agentActivity(
     return Tenant.agentActivity(
       { TenantDomain: (await s.env()).TenantDomain, token: on ?? undefined },
       { tenantId: agent.ownerId },
-      { accountId: agent.id, chain, cursor, limit },
+      { accountId: agent.id, kinds: [...SHOWN_KINDS], cursor, limit },
     );
   });
   const asked: EventsAsk = { cursor, after: null, wait: 0, limit };

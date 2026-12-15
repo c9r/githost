@@ -14,6 +14,7 @@ import type {
   CodeRequest,
   ConcatRequest,
   DeleteRequest,
+  ImportRequest,
   JobRequest,
   ListRequest,
   PutRequest,
@@ -72,6 +73,10 @@ export default {
           if (r.kind === "json") return Response.json(r);
           return new Response(r.body, { headers: { "x-oid": r.oid } });
         }
+        case "importPack":
+          return Response.json(
+            await engineDomain.importPack(domain, head as ImportRequest),
+          );
         case "startJob":
           return Response.json(
             await engineDomain.startJob(domain, head as JobRequest),

@@ -16,6 +16,7 @@ import * as PullsOps from "./rest/pulls-ops.ts";
 import * as CodeOps from "./rest/code-ops.ts";
 import * as ProvenanceOps from "./rest/provenance-ops.ts";
 import * as RecordOps from "./rest/record-ops.ts";
+import * as ReleasesOps from "./rest/releases-ops.ts";
 import * as ReachOps from "./rest/reach-ops.ts";
 import * as ReposOps from "./rest/repos-ops.ts";
 import * as RestOps from "./rest/rest-ops.ts";
@@ -250,6 +251,8 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
     const tail = s.slice(3);
     if (tail[0] === "pulls" || tail[0] === "merge-queue")
       return await routePulls(call, routing.request.method, b, c, tail);
+    if (tail[0] === "releases")
+      return await routeReleases(call, routing.request.method, b, c, tail);
     if (tail.length === 1 && tail[0] === "merge-upstream")
       return await post(() => ReposOps.postMergeUpstream(call, b, c));
     if (tail.length === 1 && tail[0] === "forks") {
@@ -400,6 +403,58 @@ async function routePulls(
     return await only("POST", () =>
       PullsOps.postReply(call, owner, name, n, id),
     );
+  return notFound();
+}
+
+/** @route /api/v3/repos/:owner/:repo/releases */
+async function routeReleases(
+  call: RestOps.RestCall,
+  method: string,
+  owner: string,
+  name: string,
+  s: readonly string[],
+): Promise<Response> {
+  const [, b, c] = s;
+  if (s.length === 1) {
+    if (method === "GET") return await ReleasesOps.getReleases(call, owner, name);
+    if (method === "POST") return await ReleasesOps.postRelease(call, owner, name);
+    return notAllowed();
+  }
+  if (b === undefined) return notFound();
+  if (s.length === 2 && b === "latest")
+    return method === "GET"
+      ? await ReleasesOps.getRelease(call, owner, name, { kind: "latest" })
+      : notAllowed();
+  // A tag with slashes is one segment (%2F) or several, as GitHub's clients send it.
+  if (b === "tags" && s.length >= 3)
+    return method === "GET"
+      ? await ReleasesOps.getRelease(call, owner, name, {
+          kind: "tag",
+          tag: s.slice(2).join("/"),
+        })
+      : notAllowed();
+  if (b === "assets" && s.length === 3 && c !== undefined) {
+    if (method === "GET") return await ReleasesOps.getAsset(call, owner, name, c);
+    if (method === "PATCH")
+      return await ReleasesOps.patchAsset(call, owner, name, c);
+    if (method === "DELETE")
+      return await ReleasesOps.deleteAsset(call, owner, name, c);
+    return notAllowed();
+  }
+  if (s.length === 2) {
+    if (method === "GET")
+      return await ReleasesOps.getReleaseById(call, owner, name, b);
+    if (method === "PATCH")
+      return await ReleasesOps.patchRelease(call, owner, name, b);
+    if (method === "DELETE")
+      return await ReleasesOps.deleteRelease(call, owner, name, b);
+    return notAllowed();
+  }
+  if (s.length === 3 && c === "assets") {
+    if (method === "GET") return await ReleasesOps.getAssets(call, owner, name, b);
+    if (method === "POST") return await ReleasesOps.postAsset(call, owner, name, b);
+    return notAllowed();
+  }
   return notFound();
 }
 

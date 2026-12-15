@@ -23,6 +23,9 @@ const noEngine: Engine.Port = {
   putPack() {
     return unexpected("putPack");
   },
+  putRoots() {
+    return unexpected("putRoots");
+  },
   startJob() {
     return unexpected("startJob");
   },

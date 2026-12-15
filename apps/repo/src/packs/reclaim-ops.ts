@@ -18,15 +18,18 @@
 // rewrite aren't thrown away, and what moved roots reach that only the old pack held goes into an
 // extra pack. As the gateway's reclaim did.
 //
-// A repository in a fork network isn't reclaimed: forks read its packs, and their refs aren't among
-// its roots, so a rewrite could drop what only a fork reaches. That waits for the network's ledger to
-// contribute roots.
+// In a fork network (plat-actors' rule, forks.md): each member reclaims over its own roots, and a
+// rewrite picks only packs under its own prefix. A fork's borrowed packs are their owner's to
+// rewrite: rewriting one would copy the owner's objects into the fork's prefix and drop the borrowed
+// key without releasing it. A fork that reaches an object only through the owner's old pack still
+// lists that pack, and collect (collect-ops.ts) deletes the owner's garbage only once the ledger
+// says no member borrows it, so what a fork reaches stays stored. The cost is storage: an old pack
+// lives as long as a fork lists it, as GitHub keeps what any fork in a network reaches.
 import type { Job, RewriteResult, ScanResult } from "@githost/engine/contract";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
 import type { SqlStorage } from "@cloudflare/workers-types";
 import * as DecisionsSql from "../decisions/decisions-sql.ts";
-import * as ForksSql from "../forks/forks-sql.ts";
 import { grantFor, storageKey } from "../git/git-fetch.ts";
 import * as MergeQueueSql from "../merge-queue/merge-queue-sql.ts";
 import * as PullsSql from "../pulls/pulls-sql.ts";
@@ -45,31 +48,50 @@ const RECLAIM_EVERY_MS = 24 * 3_600_000;
 /** A reclaim job that failed or wasn't started is tried again after this. */
 const RECLAIM_RETRY_MS = 10 * 60_000;
 /**
- * Past this many roots, reclaim doesn't run, rather than walk from part of them (which would drop
- * what the rest reach). Each aspect's roots are one query, so the queries are a fixed number; this
- * bounds their rows, the job's body, and the swap's set (pack_job_roots).
+ * The most roots a job takes: its roots object is one EngineService put (MAX_PUT, 100 MiB, at 41
+ * bytes a root). Past it reclaim doesn't run, rather than walk from part of them (which would drop
+ * what the rest reach), and says so with the count.
  */
-const MAX_ROOTS = 250_000;
+const MAX_ROOTS = Math.floor((100 * 1024 * 1024) / 41); // ROOT_LINE
 
-const OID = /^[0-9a-f]{40}$/;
+/** One root in the roots object: an object id and a newline. */
+const ROOT_LINE = 41;
+
+/** Roots a page of the roots object holds: one SQL read each, as the put pulls them. */
+const ROOTS_PAGE = 4_096;
 
 /**
- * What everything live is reachable from: the refs and kept tips (with peeled targets), the pull
- * requests' heads, bases and merge commits, the merge queue's heads and groups, and open decisions'
- * heads, each from the aspect that owns it. Sorted, without repeats; undefined past MAX_ROOTS.
+ * What everything live is reachable from, each a SELECT of `oid` from the aspect that owns it: the
+ * refs and kept tips (with peeled targets), the pull requests' heads, bases and merge commits, the
+ * merge queue's heads and groups, and open decisions' heads. Run inside packs' SQL
+ * (PacksSql.fillJobRoots, selectRootMoved), so no list of them is held, however many.
  */
-function reclaimRoots(sql: SqlStorage): string[] | undefined {
-  const all = new Set<string>();
-  for (const roots of [
-    RefsSql.selectRoots,
-    PullsSql.selectRoots,
-    MergeQueueSql.selectRoots,
-    DecisionsSql.selectRoots,
-  ]) {
-    for (const oid of roots(sql)) if (OID.test(oid)) all.add(oid);
-    if (all.size > MAX_ROOTS) return undefined;
-  }
-  return [...all].sort();
+const ROOT_QUERIES: readonly string[] = [
+  ...RefsSql.ROOTS,
+  ...PullsSql.ROOTS,
+  ...MergeQueueSql.ROOTS,
+  ...DecisionsSql.ROOTS,
+];
+
+/**
+ * The job's roots (pack_job_roots), as its roots object's bytes: each an object id and a newline,
+ * a page read from SQL each time the put pulls, so at most a page is held.
+ */
+function rootsBody(sql: SqlStorage): ReadableStream<Uint8Array> {
+  const encoder = new TextEncoder();
+  let after = "";
+  return new ReadableStream<Uint8Array>({
+    pull(c) {
+      const page = PacksSql.selectRootsPage(sql, after, ROOTS_PAGE);
+      const last = page[page.length - 1];
+      if (last === undefined) {
+        c.close();
+        return;
+      }
+      after = last;
+      c.enqueue(encoder.encode(page.join("\n") + "\n"));
+    },
+  });
 }
 
 /**
@@ -109,6 +131,18 @@ function afterJob(sql: SqlStorage, now: number): void {
     );
 }
 
+/**
+ * The pack the rewrite takes next (reclaimPick), from those under the repository's own prefix: a
+ * borrowed pack is its owner's to rewrite.
+ */
+function pickOf(sql: SqlStorage, repoId: number): string | undefined {
+  const own = storageKey(repoId) + "/";
+  return reclaimPick(
+    PacksSql.selectLive(sql).filter((p) => p.key.startsWith(own)),
+    REPACK_MAX_BYTES,
+  );
+}
+
 /** A pack key under the repository's prefix, new. */
 const newKey = (repoId: number, now: number): string =>
   `${storageKey(repoId)}/${String(now)}-${crypto.randomUUID()}.pack`;
@@ -127,19 +161,22 @@ async function reclaim(context: Repo.Context): Promise<void> {
     if (PacksSql.selectJobRunning(sql)) return undefined;
     PacksSql.clearWork(sql, "reclaim");
     if (context.entity.state !== "live") return undefined;
-    if (ForksSql.selectNetwork(sql) !== undefined) {
+    const count = PacksSql.fillJobRoots(sql, ROOT_QUERIES);
+    if (count > MAX_ROOTS) {
       console.warn(
-        `packs: r${String(context.entity.repoId)} is in a fork network: not reclaimed`,
+        `packs: r${String(context.entity.repoId)} has ${String(count)} roots, more than a job takes (${String(MAX_ROOTS)}): not reclaimed`,
       );
       return undefined;
     }
-    const roots = reclaimRoots(sql);
-    if (roots === undefined) {
-      console.warn(
-        `packs: r${String(context.entity.repoId)} has more than ${String(MAX_ROOTS)} roots: not reclaimed`,
-      );
-      return undefined;
-    }
+    // The job's roots, an object of their own (engine.ts Job), garbage once the job can't run any
+    // more: collect deletes it a grace after the deadline.
+    const rootsKey = `${storageKey(context.entity.repoId)}/${String(now)}-${crypto.randomUUID()}.roots`;
+    PacksSql.insertGarbage(
+      sql,
+      rootsKey,
+      "a job's roots",
+      now + JOB_DEADLINE_MS,
+    );
     const packs = PacksSql.select(sql);
     let collect = PacksSql.selectCollect(sql);
     if (collect !== undefined && !packs.some((p) => p.key === collect?.pick)) {
@@ -149,15 +186,14 @@ async function reclaim(context: Repo.Context): Promise<void> {
       PacksSql.setCollect(sql, undefined);
       collect = undefined;
     }
-    const pick =
-      collect?.pick ?? reclaimPick(PacksSql.selectLive(sql), REPACK_MAX_BYTES);
+    const pick = collect?.pick ?? pickOf(sql, context.entity.repoId);
     const job: Job =
       pick === undefined
-        ? { kind: "scan", roots }
+        ? { kind: "scan", rootsKey }
         : {
             kind: "rewrite",
             pack: pick,
-            roots,
+            rootsKey,
             key: collect?.key ?? newKey(context.entity.repoId, now),
             extra: newKey(context.entity.repoId, now),
           };
@@ -171,7 +207,6 @@ async function reclaim(context: Repo.Context): Promise<void> {
     };
     PacksSql.insertJob(sql, def);
     if (job.kind === "rewrite") {
-      PacksSql.setJobRoots(sql, roots);
       // Kept until the swap: a lost start or report starts the same job again, by key.
       PacksSql.setCollect(sql, {
         pick: job.pack,
@@ -184,13 +219,20 @@ async function reclaim(context: Repo.Context): Promise<void> {
       { type: "packs/swap", jobId: def.jobId },
       { priority: Queue.PRIORITY_BACKGROUND, scheduled: def.deadline },
     );
-    return { def, job, packs };
+    return { def, job, packs, rootsKey, count };
   });
   if (started === undefined) return;
-  const { def, job, packs } = started;
+  const { def, job, packs, rootsKey, count } = started;
   try {
+    const granted = await grantFor(context, "job", null, packs);
+    await context.ports.engine.putRoots(
+      granted,
+      rootsKey,
+      rootsBody(sql),
+      count * ROOT_LINE,
+    );
     const accepted = await context.ports.engine.startJob({
-      ...(await grantFor(context, "job", null, packs)),
+      ...granted,
       objects: objectsOf(packs),
       bytes: packs.reduce((n, p) => n + p.bytes, 0),
       job_id: def.jobId,
@@ -215,6 +257,7 @@ async function reclaim(context: Repo.Context): Promise<void> {
 /** A scan's swap: pack_live for the packs still listed, and a rewrite due if one is. */
 function swapScan(
   sql: SqlStorage,
+  repoId: number,
   job: PacksSql.JobVal,
   value: ScanResult,
   now: number,
@@ -227,8 +270,7 @@ function swapScan(
   );
   PacksSql.setScannedAt(sql, now);
   PacksSql.endJob(sql, job.jobId, "swapped", null);
-  if (reclaimPick(PacksSql.selectLive(sql), REPACK_MAX_BYTES) !== undefined)
-    markReclaim(sql, now);
+  if (pickOf(sql, repoId) !== undefined) markReclaim(sql, now);
 }
 
 /**
@@ -240,6 +282,7 @@ function swapScan(
  */
 function swapRewrite(
   sql: SqlStorage,
+  repoId: number,
   job: PacksSql.JobVal,
   value: RewriteResult,
   now: number,
@@ -265,9 +308,7 @@ function swapRewrite(
     markReclaim(sql, now + RECLAIM_RETRY_MS);
     return false;
   }
-  const sent = PacksSql.selectJobRoots(sql);
-  const roots = reclaimRoots(sql);
-  if (roots === undefined || !roots.every((r) => sent.has(r))) {
+  if (PacksSql.selectRootMoved(sql, ROOT_QUERIES)) {
     PacksSql.setCollect(sql, {
       pick,
       key: value.key,
@@ -308,8 +349,7 @@ function swapRewrite(
   PacksSql.bumpCacheEpoch(sql);
   PacksSql.setCollect(sql, undefined);
   PacksSql.endJob(sql, job.jobId, "swapped", null);
-  if (reclaimPick(PacksSql.selectLive(sql), REPACK_MAX_BYTES) !== undefined)
-    markReclaim(sql, now);
+  if (pickOf(sql, repoId) !== undefined) markReclaim(sql, now);
   return true;
 }
 
@@ -326,7 +366,7 @@ export {
   markReclaim,
   noteReclaim,
   reclaim,
-  reclaimRoots,
+  ROOT_QUERIES,
   refused,
   swapRewrite,
   swapScan,

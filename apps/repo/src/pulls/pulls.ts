@@ -5,6 +5,7 @@
 // state and conversation are its issue part (the issues aspect, same number); its auto-merge and
 // queue entry are the merge aspect's.
 import type * as Issues from "../issues/issues.ts";
+import type * as MergeQueue from "../merge-queue/merge-queue.ts";
 import type * as Repo from "../repo/repo.ts";
 
 type PullMergeMethod = "merge" | "squash" | "rebase";
@@ -134,6 +135,8 @@ interface PullVal extends PullStored {
   readonly autoMerge: PullAutoMerge | null;
   /** Read by GET /pulls/:n only (null in lists). */
   readonly queue: PullQueueEntry | null;
+  /** Its whole entry in its base's queue, as GET /merge-queue lists it (GitHub's state, who queued it, its group); null when it isn't queued. */
+  readonly queueEntry: MergeQueue.EntryVal | null;
   readonly queueRequired: boolean;
 }
 

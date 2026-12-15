@@ -1120,6 +1120,7 @@ function pullVal(access: Repo.ContextAccess, pull: Pulls.Stored): Pulls.Val {
   return {
     ...MergeOps.pullVal(access, pull),
     queue: pullEntry(access, pull.number),
+    queueEntry: entryVal(access, pull.number),
   };
 }
 

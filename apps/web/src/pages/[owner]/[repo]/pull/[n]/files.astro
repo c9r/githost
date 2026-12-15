@@ -96,7 +96,7 @@ const data = await load(Astro, async () => {
   // The threads shown: the page read's, or the later page asked for (read first, so its people are named).
   const [ts, files] = await Promise.all([
     later === undefined && !replies ? page.threads : onRepo(s, "repo pull threads", (a) => PullsClient.listThreads(a, found.repoId, num, { cursor: later, limit: 100 })),
-    code.pullFiles(name, { base, head, page: pageNo }),
+    code.pullFiles(name, { base, head, page: pageNo, pull: num }),
   ]);
   const lines = ts.items.flatMap((t) => t.comments);
   const drafts = page.pending?.comments ?? [];

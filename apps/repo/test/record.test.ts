@@ -1918,6 +1918,9 @@ describe("record: the board and decisions under review (plat-actors' review of /
           feedback_by: null,
           built_from: A,
           parent: null,
+          parent_written: null,
+          parent_rel: null,
+          parent_top: null,
         });
       access.context.storage.transactionSync(() => {
         for (let n = 0; n < Record_.BOARD_SCAN; n += 1) one(n);
@@ -2933,7 +2936,7 @@ describe("record: an issue file's parent and children", () => {
     expect(out.c.parent?.path).toBe("issues/a.md");
     expect(out.c.children?.items.map((c) => c.path)).toEqual(["issues/f.md"]);
     expect(out.orphan).toEqual({
-      path: "issues/gone.md",
+      path: "gone.md", // as written: found in neither place
       found: false,
       title: null,
       state: null,
@@ -3086,7 +3089,7 @@ describe("record: an issue file's parent and children", () => {
     });
     expect(out.renames).toEqual([["issues/epic.md", "issues/plan/epic.md"]]);
     expect(out.parent).toEqual({
-      path: "issues/epic.md",
+      path: "epic.md", // as written: found in neither place
       found: false,
       title: null,
       state: null,
@@ -3339,7 +3342,7 @@ describe("record: what web's board reads of a card's family and the page (web-co
         },
       },
       "issues/d.md": {
-        parent: { path: "issues/gone.md", title: null },
+        parent: { path: "gone.md", title: null },
         children: null,
         movable: true,
         schema: null,
@@ -3408,5 +3411,107 @@ describe("record: an issue's comment count (web-collab's issue-comment-total)", 
       Record_.PAGE_COMMENTS + 3,
     ]);
     expect(out.short).toEqual([2, false, 2]);
+  });
+});
+
+describe("record: a parent named from the file or from the top (collab-lead, 2026-12-15)", () => {
+  it("takes the link where an issue is, else the path from the top, rolls up either way, and settles as parents appear and go", async () => {
+    const out = await withCollab(async (plain) => {
+      const sweep = issue("issues/sweep.md", {
+        title: "Sweep",
+        front: { state: "todo" },
+      });
+      const twin = issue("issues/a/issues/sweep.md", {
+        title: "Twin",
+        front: { state: "todo" },
+      });
+      const files = [
+        sweep,
+        // Named from the top, without a leading /: nothing at issues/a/issues/sweep.md yet.
+        issue("issues/a/heads.md", {
+          title: "Heads",
+          front: { state: "done", parent: "issues/sweep.md" },
+        }),
+        issue("issues/a/near.md", {
+          title: "Near",
+          front: { state: "todo", parent: "../sweep.md" },
+        }),
+        issue("issues/a/lost.md", {
+          title: "Lost",
+          front: { state: "todo", parent: "issues/gone.md" },
+        }),
+      ];
+      const access = withEngine(
+        plain,
+        scripted(
+          [
+            full(A, index(A, files)),
+            full(B, index(B, [twin], "diff")),
+            full(
+              C,
+              index(
+                C,
+                [
+                  {
+                    path: twin.path,
+                    project: "",
+                    kind: "issue",
+                    deleted: true,
+                  },
+                ],
+                "diff",
+              ),
+            ),
+          ],
+          [],
+        ),
+      );
+      const now = Date.UTC(2026, 11, 15);
+      const look = () => {
+        const cards = Object.fromEntries(
+          RecordOps.board(access, "", null, now).columns.flatMap((c) =>
+            c.cards.map((x) => [x.path, [x.parent, x.children?.total ?? 0]]),
+          ),
+        );
+        const talk = RecordOps.conversation(
+          access,
+          "issues/a/heads.md",
+          "admin",
+        );
+        return {
+          heads: cards["issues/a/heads.md"],
+          lost: cards["issues/a/lost.md"],
+          sweepChildren: cards["issues/sweep.md"]?.[1],
+          headsFound: [talk.parent?.path, talk.parent?.found],
+        };
+      };
+      push(access, ZERO, A, T0);
+      await RecordOps.compute(access, T0);
+      const first = look();
+      push(access, A, B, T0 + 1);
+      await RecordOps.compute(access, T0 + 1);
+      const withTwin = look();
+      push(access, B, C, T0 + 2);
+      await RecordOps.compute(access, T0 + 2);
+      return { first, withTwin, after: look() };
+    });
+    expect(out.first).toEqual({
+      heads: [{ path: "issues/sweep.md", title: "Sweep" }, 0],
+      // In neither place: as written, never joined onto the file's folder.
+      lost: [{ path: "issues/gone.md", title: null }, 0],
+      // Heads (from the top) and Near (the link) both roll up.
+      sweepChildren: 2,
+      headsFound: ["issues/sweep.md", true],
+    });
+    // An issue where the link points: the link wins, and the child moves to it.
+    expect(out.withTwin).toMatchObject({
+      heads: [{ path: "issues/a/issues/sweep.md", title: "Twin" }, 0],
+      sweepChildren: 1,
+    });
+    // And when it goes, the path from the top again.
+    expect(out.after).toMatchObject({
+      heads: [{ path: "issues/sweep.md", title: "Sweep" }, 0],
+      sweepChildren: 2,
+    });
   });
 });

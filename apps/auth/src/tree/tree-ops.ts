@@ -32,6 +32,7 @@ import type * as Agents from "../agents/agents.ts";
 import * as CredentialOps from "../credential/credential-ops.ts";
 import type * as Credential from "../credential/credential.ts";
 import { signService } from "../sign.ts";
+import * as StreamOps from "../stream/stream-ops.ts";
 import * as TreeSql from "./tree-sql.ts";
 
 /** Children revoked per tree/step: with the listing's call, its cost fits any invocation's budget. */
@@ -300,6 +301,17 @@ async function rechain(
       creatorId: body.to,
       chain: body.chain,
     });
+    // Its home's copy of the chain follows (queued: the move answers without waiting on it).
+    StreamOps.record(
+      context,
+      {
+        type: "account/chain",
+        accountId: context.entity.accountId,
+        chain: body.chain,
+      },
+      now,
+    );
+    StreamOps.scheduleDelivery(context, now, 0);
     TreeSql.markListed(context.sql, now);
     queueStep(context, now);
   });

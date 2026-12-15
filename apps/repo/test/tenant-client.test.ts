@@ -179,7 +179,6 @@ const CASES: Readonly<Record<keyof typeof F, Case>> = {
     call: (a) =>
       TenantClient.agentRepos(a, person, {
         accountId: ACCOUNTS.agent,
-        chain: [ACCOUNTS.person],
         after: null,
         limit: 100,
       }),
@@ -189,7 +188,7 @@ const CASES: Readonly<Record<keyof typeof F, Case>> = {
     call: (a) =>
       TenantClient.agentActivity(a, person, {
         accountId: ACCOUNTS.agent,
-        chain: [ACCOUNTS.person],
+        kinds: [],
         cursor: null,
         limit: 100,
       }),

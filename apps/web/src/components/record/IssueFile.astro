@@ -62,6 +62,9 @@ const docBody = doc !== null ? doc.html.replace(/^\s*<h1[\s\S]*?<\/h1>/, "") : "
 const login = (a: string) => a.replace(/^@/, "");
 const same = (a: string, b: string) => login(a).toLowerCase() === login(b).toLowerCase();
 const userOf = (w: ConversationWho | null): User => ({ login: w?.login ?? w?.name ?? "unknown", type: w?.kind === "agent" ? "Bot" : "User" });
+// Whom each agent here acts for: its login's owner part (ada/builder-1 is ada's), so a sentence names
+// it builder-1 and a comment's head says "builder-1 for ada", as on a pull request.
+const ownerOf = (w: ConversationWho | null): string | undefined => (w?.kind === "agent" && w.login !== null && w.login.includes("/") ? w.login.split("/")[0] : undefined);
 // How it closed: the newest comment by one of its assignees, once it's closed.
 const closing = subject.state === "closed" ? comments.findLast((c) => c.author?.login != null && subject.assignees.some((a) => same(a, c.author?.login ?? ""))) : undefined;
 // Its "Done when" is the assignee's to judge: githost runs no check named there.
@@ -119,6 +122,10 @@ const asEvent = (f: FileEvent, i: number): IssueEvent => ({
 // The read gives the events newest first, and commits keep time to the second: oldest first,
 // so a sort by time leaves a second's moves in the order they were made.
 const timeline = fileEntries(comments, conv.events.toReversed().map(asEvent));
+const owners = new Map([...conv.entries.map((c) => c.author), ...conv.events.map((x) => x.who)].flatMap((w): [string, string][] => {
+  const o = ownerOf(w);
+  return o === undefined || w === null || w.login === null ? [] : [[w.login, o]];
+}));
 const historyHref = commitsPath(name, { ref: branch, path });
 ---
   <article class="issue stack-lg">
@@ -154,7 +161,7 @@ const historyHref = commitsPath(name, { ref: branch, path });
     <div class="issue-cols">
       <div class="stack-lg issue-main">
         {opening !== undefined && (
-          <Comment id="issue-body" user={userOf(opening.author)} at={opening.at} verb="opened this" body={doc === null ? opening.markdown : null} empty="">
+          <Comment id="issue-body" user={userOf(opening.author)} forWhom={ownerOf(opening.author)} at={opening.at} verb="opened this" body={doc === null ? opening.markdown : null} empty="">
             {doc !== null && <div class="markdown talk issue-doc" set:html={nested(shownBody, 1)} />}
           </Comment>
         )}
@@ -195,8 +202,8 @@ const historyHref = commitsPath(name, { ref: branch, path });
             {conv.events_earlier !== null && (
               <EventNote icon="history">Changes before these are in <a href={historyHref}>the file's history</a>.</EventNote>
             )}
-            {timeline.map((x) => x.k === "event" ? <EventRow repo={name} e={x.e} /> : x.k === "comment" ? ((c) => (
-              <li class="tl-c"><Comment id={anchorOf(c.id)} reach={c.reach} user={userOf(c.author)} at={c.at} edited={c.edited} body={c.markdown} html={c.body_html} note={c === closing ? "The assignee's account" : undefined}
+            {timeline.map((x) => x.k === "event" ? <EventRow repo={name} e={x.e} owners={owners} /> : x.k === "comment" ? ((c) => (
+              <li class="tl-c"><Comment id={anchorOf(c.id)} reach={c.reach} user={userOf(c.author)} forWhom={ownerOf(c.author)} at={c.at} edited={c.edited} body={c.markdown} html={c.body_html} note={c === closing ? "The assignee's account" : undefined}
                 actions={viewer.write && !c.truncated ? { edit: `${here}?edit-comment=${encodeURIComponent(keyOf(c.id))}#${anchorOf(c.id)}`, remove: `${here}?delete-comment=${encodeURIComponent(keyOf(c.id))}#${anchorOf(c.id)}-delete` } : undefined}
                 editing={viewer.write && editKey === keyOf(c.id) ? { action: here, entry: c.id, base: baseOf(c.id), cancel: `${here}#${anchorOf(c.id)}` } : undefined}
                 deleting={viewer.write && deleteKey === keyOf(c.id) ? { action: here, entry: c.id, base: baseOf(c.id), cancel: `${here}#${anchorOf(c.id)}`, consequence: "It's removed in a commit by you. The file's history keeps it." } : undefined}>
