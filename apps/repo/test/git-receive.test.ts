@@ -322,11 +322,12 @@ async function push(
   commands: ReceiveHead["commands"],
   engine: EnginePort,
   atomic = false,
+  pushOptions: readonly string[] = [],
 ): Promise<unknown> {
   const head: ReceiveHead = {
     repo: { owner: "acme", name },
     commands,
-    options: { atomic, pushOptions: [], quiet: false, agent: "git/2.50" },
+    options: { atomic, pushOptions: [...pushOptions], quiet: false, agent: "git/2.50" },
   };
   const { body } = frame(head, streamOf("PACK the pushed objects"));
   const res = await handleRepoService(
@@ -454,6 +455,93 @@ describe("RepoService POST /git/receive", () => {
       ["res-" + String(r.repoId), 512],
     ]);
     expect(r.tenant.settles[0]?.id.startsWith("receive:")).toBe(true);
+  });
+
+  it("records a push's `-o session=` in the ref log and on refs.pushed, and refuses an invalid one whole", async () => {
+    const r = await repository("private");
+    const { engine, calls } = fakeEngine((h) => stored(h));
+    expect(
+      await push(
+        await pushClaim(OWNER),
+        r.name,
+        [
+          { ref: "refs/heads/main", old: ZERO_OID, new: A },
+          { ref: "refs/heads/topic", old: ZERO_OID, new: B },
+        ],
+        engine,
+        false,
+        ["session=https://user@agents.example/s"],
+      ),
+    ).toEqual({
+      report: {
+        unpack: "ok",
+        refs: [
+          {
+            ref: "refs/heads/main",
+            error:
+              "session: session URL carries credentials (user or password); remove them",
+          },
+          {
+            ref: "refs/heads/topic",
+            error:
+              "session: session URL carries credentials (user or password); remove them",
+          },
+        ],
+      },
+    });
+    expect(calls).toHaveLength(0);
+    // The last `session=` wins, as git's own last-option-wins reading of `-o` would suggest.
+    expect(
+      await push(
+        await pushClaim(OWNER),
+        r.name,
+        [{ ref: "refs/heads/main", old: ZERO_OID, new: A }],
+        engine,
+        false,
+        ["session=not a url", "session=https://claude.ai/code/session_01AbCdEf"],
+      ),
+    ).toEqual({
+      report: { unpack: "ok", refs: [{ ref: "refs/heads/main", ok: true }] },
+    });
+    const recorded = await sql(r.repoId, (s) => ({
+      log: s
+        .exec<{ session: string | null }>("SELECT session FROM ref_log")
+        .toArray()
+        .map((l) => l.session),
+      pushed: s
+        .exec<{ payload: string }>(
+          "SELECT payload FROM repo_events WHERE type = 'refs.pushed'",
+        )
+        .toArray()
+        .map((e): unknown => JSON.parse(e.payload)),
+    }));
+    expect(recorded.log).toEqual(["https://claude.ai/code/session_01AbCdEf"]);
+    expect(recorded.pushed).toMatchObject([
+      { session: "https://claude.ai/code/session_01AbCdEf" },
+    ]);
+  });
+
+  it("records no session for a person's push without one", async () => {
+    const r = await repository("private");
+    const { engine } = fakeEngine((h) => stored(h));
+    await push(
+      await pushClaim(OWNER),
+      r.name,
+      [{ ref: "refs/heads/main", old: ZERO_OID, new: A }],
+      engine,
+    );
+    expect(
+      await sql(r.repoId, (s) => ({
+        log: s.exec<{ session: string | null }>("SELECT session FROM ref_log").one().session,
+        pushed: JSON.parse(
+          s
+            .exec<{ payload: string }>(
+              "SELECT payload FROM repo_events WHERE type = 'refs.pushed'",
+            )
+            .one().payload,
+        ) as unknown,
+      })),
+    ).toMatchObject({ log: null, pushed: { session: null } });
   });
 
   it("applies each ref of a push that isn't atomic, and reports a stale one alone", async () => {
