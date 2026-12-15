@@ -72,8 +72,6 @@ interface RunVal extends RunRef, Repo.Versioned {
   readonly suiteId: number;
   readonly cancelRequested: boolean;
   readonly approved: CiApproval | null;
-  /** Why its latest attempt's jobs get no secrets and a read-only token; null when they have both. */
-  readonly noSecrets: string | null;
   readonly dispatch: CiDispatchState | null;
   /** The pulls whose head this run is for (numbers). */
   readonly pulls: readonly number[];
@@ -114,6 +112,10 @@ interface CheckVal extends CheckRef, Repo.Versioned {
   readonly runId: number | null;
   readonly attempt: number | null;
   readonly suiteId: number;
+  /** A job's key in its workflow (`jobs.<key>`), null for a check. */
+  readonly key: string | null;
+  /** The keys of the jobs this job waits on; [] for a check. */
+  readonly needs: readonly string[];
   readonly headOid: Repo.Oid;
   readonly headBranch: string | null;
   readonly name: string;
@@ -128,6 +130,8 @@ interface CheckVal extends CheckRef, Repo.Versioned {
   readonly output: CheckOutput;
   /** The job's log: whether it's stored, still live, or expired. */
   readonly log: "live" | "stored" | "expired" | "none";
+  /** When a stored log expires (the retention rule), else null. Its bytes are read under a grant. */
+  readonly logExpiresAt: Repo.Millis | null;
   readonly workflowName: string | null;
   readonly runEvent: string | null;
   readonly summaryBytes: number | null;

@@ -1,7 +1,5 @@
 // The events aspect's tables. Every aspect's write appends its events here, in its own transaction,
 // with `append`. Delivery (the ordered stream to the Tenant, and webhooks) reads from a cursor.
-import * as ActsSql from "../acts/acts-sql.ts";
-import * as Acts from "../acts/acts.ts";
 import type { SqlStorage } from "@cloudflare/workers-types";
 import migration0001 from "../../migrations/events/0001-events.sql";
 import type { Migration } from "../lib/migrate.ts";
@@ -16,7 +14,7 @@ type EventRow = {
   readonly type: string;
   readonly actorId: number | null;
   readonly actorOwnerId: number | null;
-  readonly subjectKind: string;
+  readonly subjectKind: Events.SubjectKind;
   readonly subjectId: string;
   readonly payload: string;
   readonly mentions: string | null;
@@ -93,14 +91,8 @@ function selectLastSeq(sql: SqlStorage): number {
   );
 }
 
-/** What whoever did an event was here, as it was recorded, for register.ts's hooks. */
-function standingOf(sql: SqlStorage, by: Events.By): Events.Standing {
-  return Acts.standingOf(ActsSql.select(sql, by.act), by.foreign);
-}
-
 export type { EventRow as Row };
 export {
-  standingOf,
   eventsMigrations as migrations,
   appendEvent as append,
   selectEventsAfter as selectAfter,
