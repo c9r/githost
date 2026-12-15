@@ -3169,7 +3169,7 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/accounts/account.ts:4114",
     check:
       "starting, stopping or renewing a session (which enqueues runner jobs) needs mayRun: person, chain while entitled, site admin.",
-    system: "apps/auth/src/session/session-ops.ts:303",
+    system: "apps/auth/src/session/session-ops.ts:313",
     anchor:
       "* mayRun: the principal acting when it is this agent's person owner, an account in its chain, or a",
     status: "same",

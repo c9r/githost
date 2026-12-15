@@ -109,7 +109,8 @@ starts now or waits (`sessions` counts the owner's live sessions on it, this one
 owner with no runner at all is refused.
 
 `repos` (up to 10, each `"owner/name"`) names the repositories the runner clones into the agent's
-folder; left out, it's the goal's repository. The job says who asked for it (`by`), so the
+folder, on a start or a renew; left out, it's the goal's repository. Each goes in a folder of the
+repository's own name, so two with one name are a 422. The job says who asked for it (`by`), so the
 session hears whose words its first message is.
 
 **Resuming.** An agent whose last session was stopped resumes it: a start with no `fresh`
@@ -149,19 +150,20 @@ of the default branch and pins it to that commit:
    (`roles` without one);
 2. githost's own section: what an agent can do on githost, versioned with githost;
 3. the program's `CLAUDE.md`, with its `@path` imports read in place, one level deep and at most
-   four. Claude Code loads CLAUDE.md only from a session's folder and its parents, and a runner
+   four, each where it's first named. Claude Code loads CLAUDE.md only from a session's folder and its parents, and a runner
    starts a session in the agent's folder, so the guide carries the program's.
 
 At most 64 KB: a longer guide is cut on a line and says so at the cut. A missing role, or a role
-with no program to read it from, is a 422 naming what's missing. The caller must be able to read
-the program's repository.
+with no program to read it from, is a 422 naming what's missing, and nothing starts. The caller must
+be able to read the program's repository: one they can't is a 422 too, as is one whose
+`.githost/config` doesn't parse, since it may name another folder. One that doesn't answer is a 503.
 
 Each session in `GET …/sessions` shows `role` and `guide` `{role, program, commit, files, cut,
 text, set_at, set_by}` (null without a role). A role set at the start has `set_at` equal to the
 session's `started_at`; one set anew has it in milliseconds, each later than the last, so a role
 recast twice in a second is still told apart. The text is kept while the session lives, for
-githost's plugin to give the agent, at start and after every compaction. A renew reads the role
-again, as the program has it now. `PATCH …/sessions/<id> {"role", "program"?}` sets a live
+githost's plugin to give the agent, at start and after every compaction. A renew, and a start
+that resumes a stopped session, keep its role unless given one, read again as the program has it now. `PATCH …/sessions/<id> {"role", "program"?}` sets a live
 session's role anew (null clears it), and the agent hears it as one line, as it does a new goal.
 
 ## Waking
