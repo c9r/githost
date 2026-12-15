@@ -806,7 +806,8 @@ export interface CodeActions {
    */
   diff: {
     params: {
-      head: string;
+      /** Absent with the body's `pull` (and no base): Repo reads the pull's own sides. */
+      head?: string;
       base?: string;
       page?: number;
       perPage?: number;
@@ -819,13 +820,16 @@ export interface CodeActions {
       totalFiles: number;
       additions?: number;
       deletions?: number;
+      /** Repo's, for a pull's files (the body's `pull`, no base or head): past 3000, empty pages. */
+      truncated?: boolean;
     };
   };
   /** Commits oldest first, a page at a time; files on page 1 only. 422 CodeTimeout. */
   compare: {
     params: {
-      base: string;
-      head: string;
+      /** Both absent with the body's `pull`: Repo reads the pull's own sides. */
+      base?: string;
+      head?: string;
       page?: number;
       perPage?: number;
       files?: boolean;
@@ -848,6 +852,8 @@ export interface CodeActions {
       files: CodeDiffFile[] | null;
       filesTruncated: boolean;
       totalFiles: number | null;
+      /** Repo's, for a pull's commits (the body's `pull`, no base or head): past 250, empty pages. */
+      truncated?: boolean;
     };
   };
   /** 404 "file not found"; 400 for bad ranges; 422 CodeTimeout. */
@@ -1086,6 +1092,11 @@ export interface CodeOwners {
 export interface CodeStreams {
   blob: { ref?: string; oid?: string; path: string; head?: number };
   archive: { ref?: string; format: "zip" | "tar.gz"; head?: boolean };
+  /**
+   * A pull request as text (with the body's `pull`): its diff or its commits as patches, at most
+   * 300 files and 3 MiB, else 406 `{error: "too_large", files, maxFiles, maxBytes}`.
+   */
+  rawdiff: { format: "diff" | "patch" };
 }
 
 /** A Container job: repo's pack maintenance, reported by queue (PackJobReport). */

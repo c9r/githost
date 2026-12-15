@@ -41,6 +41,7 @@ type ReadAction = (typeof READ_ACTIONS)[number];
 const STREAM_ACTIONS = [
   "blob",
   "archive",
+  "rawdiff",
 ] as const satisfies readonly (keyof CodeStreams)[];
 type StreamAction = (typeof STREAM_ACTIONS)[number];
 
