@@ -999,6 +999,15 @@ const REST_ROUTES: readonly Route[] = [
   },
   {
     aspect: "rest",
+    method: "GET",
+    path: "/api/v3/search/code",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 5,
+    summary:
+      "GitHub's code search over the repositories `q` names with repo: (at most 5): each one's code index read on the caller's claim, one call a repository (rest searchCode), merged by score; text_matches with the text-match media type. A repository the caller can't read is GitHub's 422, or 404 to a stranger; `unindexed` names those whose code isn't indexed yet.",
+  },
+  {
+    aspect: "rest",
     method: "POST",
     path: "/api/v3/repos/:owner/:repo/provenance/sessions",
     accepts: [raw],
