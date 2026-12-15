@@ -956,6 +956,14 @@ async function fakeRepo(
   if (pitr !== undefined) return pitr;
   if (s.method === "GET" && s.path === "/")
     return hidden ? NOT_FOUND : { status: 200, body: REPO_VIEW };
+  // The repository edited (the row as edited) or deleted, as the Repo answers them.
+  if (s.method === "PATCH" && s.path === "/")
+    return {
+      status: 200,
+      body: { ...REPO_VIEW.repo, ...(s.body as Record<string, unknown>) },
+    };
+  if (s.method === "DELETE" && s.path === "/")
+    return { status: 204, body: null };
   if (s.method === "GET" && s.path === "/issues/7")
     return { status: 200, body: { number: 7, title: "Write the plan" } };
   if (

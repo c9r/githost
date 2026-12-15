@@ -238,6 +238,24 @@ const REST_ROUTES: readonly Route[] = [
   },
   {
     aspect: "rest",
+    method: "PATCH",
+    path: "/api/v3/repos/:owner/:repo",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 4,
+    summary:
+      "{name?, description?, homepage?, private?, visibility?, default_branch?}: the Repo edits it on the caller's seal (members:admin; an existing default branch, a fork's visibility and the acceptance org's privacy are its), answered as GitHub's repository; another field 422: rest editRepo (≤4).",
+  },
+  {
+    aspect: "rest",
+    method: "DELETE",
+    path: "/api/v3/repos/:owner/:repo",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "204: the Repo deletes it on the caller's seal (members:admin), restorable for 90 days: rest deleteRepo (≤2).",
+  },
+  {
+    aspect: "rest",
     method: "GET",
     path: "/api/v3/repositories/:id",
     accepts: [raw, anonymous],
