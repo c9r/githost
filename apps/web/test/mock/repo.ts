@@ -362,6 +362,20 @@ export class RepoDomain {
         protectedRefs: ["refs/heads/main"],
         openPulls: 2,
       });
+    // The pull requests a commit landed in: a1… merged as #3.
+    const landed = /^\/commits\/([0-9a-f]{40})\/pulls$/.exec(url.pathname)?.[1];
+    if (landed !== undefined)
+      return json({
+        items:
+          landed === oid(0xa1)
+            ? [
+                {
+                  number: 3,
+                  merged: { at: now - H, oid: oid(0xa1), method: "squash" },
+                },
+              ]
+            : [],
+      });
     if (url.pathname === "/refs") {
       const prefix = url.searchParams.get("prefix") ?? "";
       return json({

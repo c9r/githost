@@ -30,11 +30,6 @@ export const GAPS = {
     meanwhile: "no check marks beside commits",
     closes: "plat-actors (CI's commit states)",
   },
-  "commit-pulls": {
-    missing: "the pull request a commit landed in",
-    meanwhile: 'no "Merged in #n" on a commit',
-    closes: "collab-port (pulls by commit)",
-  },
   watches: {
     missing: "the viewer's watches in one repository",
     meanwhile:
