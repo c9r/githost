@@ -99,10 +99,22 @@ export interface ReceiveHead extends Granted, Sizing {
   maxObjects: number | null;
   /** The default branch and its tip: what new branches compare against; null: unborn. */
   head: { ref: string; oid: string } | null;
-  /** The repository's push-hook matchers (pushhooks.rs Spec), when it has a registration. */
-  hooks: unknown;
+  /** The repository's push-hook matchers, when it has a registration; null: none. */
+  hooks: HookSpec | null;
   /** A path-limited writer's scopes (pathgrant.rs Spec: `{s: paths[][]}`), for one only. */
   pathGrant: { s: string[][] } | null;
+}
+
+/** Push hooks' matchers (pushhooks.rs Spec): at most the registration's caps, checked at registration. */
+export interface HookSpec {
+  m: {
+    /** Globs from the root (`*` within a segment, `**` across); empty: every path. */
+    p: string[];
+    /** Wants the old and new text of the paths it covers. */
+    c: boolean;
+    /** A built-in (keep-comments), whose glob steps are its own. */
+    b: boolean;
+  }[];
 }
 
 /** One pushed tip's kind, and a tag's peeled target. */
@@ -127,18 +139,117 @@ export interface ReceiveResult extends Forgotten {
   stored: boolean;
   objects: number;
   bytes: number;
+  /** Objects of the new pack that earlier packs already hold. */
   duplicates: number;
   tips: TipInfo[];
+  /** The listed packs the checks found a referenced object or a tip in (a rewrite since: stale). */
   used: string[];
+  /** Every commit in the pack, uncut. */
   commits: string[];
+  /** What a fetch must have for this pack to stream whole (cut.rs); absent: it can't. */
   cut?: { bottom: string[]; heads: string[] } | undefined;
+  /**
+   * Provenance: the pack's distinct valid Agent-Session URLs, sorted, at most 20
+   * (session.rs MAX_DISTINCT). `sessions_truncated`: there were more. The full set is in the
+   * trailers of `commits`, which code reads (`commit`, `commits`) return per commit.
+   */
   sessions?: string[] | undefined;
   sessions_truncated?: boolean | undefined;
+  /** Trailers that failed the session rule, ignored. */
   sessions_ignored?: number | undefined;
-  protected?: unknown[] | undefined;
-  paths?: unknown[] | undefined;
-  hooks?: unknown;
-  paths_outside?: unknown[] | undefined;
+  /** Per update (not creations or deletions): force push and merge checks (protect.rs). */
+  protected?: ProtectCheck[] | undefined;
+  /** Per pushed branch (and refs/for into the default branch): the paths it changes (overlap.rs). */
+  paths?: TipPaths[] | undefined;
+  /** Push hooks' inputs (pushhooks.rs), which repo hands the hooks leaf; absent: nothing to say. */
+  hooks?: HookChanges | undefined;
+  /** Path grants: per checked branch, what it introduces outside the writer's scopes (pathgrant.rs). */
+  paths_outside?: PathsOutside[] | undefined;
+}
+
+/**
+ * One update's force-push and merge check. `merges` null: not every commit could be checked, and
+ * `limit` is the cap the walk stopped at; a rule that needs it fails closed (refuses), never passes.
+ */
+export interface ProtectCheck {
+  ref: string;
+  forced: boolean;
+  merges: boolean | null;
+  limit?: number | undefined;
+}
+
+/**
+ * One branch's changed paths, sorted, at most 200 (overlap.rs PATHS); null: unknown (out of budget).
+ * `truncated`: there were more; the whole set is a code read (`compare` of the update's old and new).
+ */
+export interface TipPaths {
+  ref: string;
+  paths: string[] | null;
+  truncated?: boolean | undefined;
+  /** Paths this push set back to the default tip's version: the branch no longer changes them. */
+  reverted?: string[] | undefined;
+  /** Each reported path's [before, after] object id, the zero id where there's no file: paths, then reverted. */
+  oids?: [string, string][] | undefined;
+}
+
+/** What push hooks need (pushhooks.rs Answer). */
+export interface HookChanges {
+  /** Per pushed branch with a change any matcher covers. */
+  refs?: HookRefChanges[] | undefined;
+  /** The default branch's `.githost/`, when this push changes it. */
+  githost?: HookGithost | undefined;
+}
+/**
+ * One branch's changes the matchers cover, at most 1,000 paths (pushhooks.rs PATHS). `cut` names
+ * the matchers (by index) some of whose paths were left out; repo fails closed on a cut matcher
+ * (the hook's verdict is refused, not guessed), so nothing is decided on a partial list.
+ */
+export interface HookRefChanges {
+  ref: string;
+  changes: HookChange[];
+  cut?: number[] | undefined;
+}
+export interface HookChange {
+  path: string;
+  /** `A`, `M`, `D`, or `R` (an exact rename from `from`). */
+  status: "A" | "M" | "D" | "R";
+  from?: string | undefined;
+  old_oid?: string | undefined;
+  new_oid?: string | undefined;
+  /** The matchers (by index) that cover this path. */
+  m: number[];
+  /** The sides' text, for content matchers. */
+  old?: string | undefined;
+  new?: string | undefined;
+  /** A side a content matcher wanted and didn't get: a cut, on which repo fails closed. */
+  omitted?: "size" | "total" | "unreadable" | undefined;
+  /** A side isn't text: no text for it, and not a cut. */
+  binary?: boolean | undefined;
+}
+export interface HookGithost {
+  /** The default branch. */
+  ref: string;
+  /** The new `.githost` tree's id; absent: the push removes `.githost/`. */
+  tree?: string | undefined;
+  /** Whether the push changes anything outside `.githost/` too. */
+  outside: boolean;
+  register?:
+    | { oid: string; source?: string | undefined; error?: string | undefined }
+    | undefined;
+  /** `.githost/config`, parsed (config.rs); absent: no config file. */
+  config?: { [k: string]: unknown } | undefined;
+}
+
+/**
+ * One branch's path-grant check. `outside`: the first 5 paths (sorted) outside the writer's
+ * scopes, of `count` in all; any makes repo refuse the push, so the rest are only for the message
+ * (the whole set is a code read: `compare`). `unknown`: couldn't tell; repo refuses.
+ */
+export interface PathsOutside {
+  ref: string;
+  outside?: string[] | undefined;
+  count?: number | undefined;
+  unknown?: boolean | undefined;
 }
 
 /** POST /upload-pack: framed; the head is this, the body the client's upload-pack request. */
@@ -208,7 +319,11 @@ export interface CodeRequest extends Granted {
    */
   params: { [k: string]: unknown };
 }
-/** An action's answer: JSON, or a stream (blob, archive) with its content type. */
+/**
+ * An action's answer: JSON, or a stream (blob, archive) with its content type. Each action's JSON
+ * is today's, typed where its callers read it (apps/gateway/src/code/, fetch/, pulls/); those types
+ * move into this file action by action as their callers port, so no caller reads `value` untyped.
+ */
 export type CodeResult =
   | { kind: "json"; status: number; value: unknown }
   | {
@@ -225,9 +340,61 @@ export type Job =
   /** Reachability from `roots`: each live pack's live, unreachable and duplicated bytes. */
   | { kind: "scan"; roots: string[] }
   /** Copy `pack`'s live entries into a new pack under `key`. */
-  | { kind: "rewrite"; pack: string; roots: string[]; key: string }
-  /** A fork adopts what it borrowed from its network (forks.rs), into a pack under `key`. */
-  | { kind: "adopt"; key: string; params: { [k: string]: unknown } };
+  | { kind: "rewrite"; pack: string; roots: string[]; key: string };
+
+/** What each job answers, in its report (today's engine JSON). */
+export interface RepackResult {
+  key: string;
+  objects: number;
+  bytes: number;
+}
+export interface ScanResult {
+  packs: {
+    key: string;
+    bytes: number;
+    /** Bytes of entries reachable and held by no older pack. */
+    live: number;
+    /** Bytes of entries nothing reaches. */
+    unreachable: number;
+    /** Entries an older pack holds (exact). */
+    duplicates: number;
+  }[];
+  reachable: number;
+  /** Roots the engine couldn't find. */
+  missing: number;
+}
+/** `objects: 0`: nothing of the pack is live, nothing stored. */
+export interface RewriteResult extends RepackResult {
+  /** Reachable entries left to an older pack holding them: the copy has no cut then. */
+  deduplicated: number;
+}
+
+/**
+ * POST /adopt: bring objects from another repository of the network into this one (a fork's pull
+ * request head into its base; a parent's branch into a fork). A `push` grant whose `read` holds the
+ * source's prefix. Synchronous: the caller waits on it (forks.rs adopt).
+ */
+export interface AdoptRequest extends Granted, Sizing {
+  /** The repository the head lives in, and its live packs. */
+  source: string;
+  from: string[];
+  head: string[];
+  /** This repository's tips: what's reachable from them is left out. */
+  have: string[];
+  /** Must be an ancestor of `head[0]` (fast-forward), if given; else nothing is stored. */
+  ancestor: string | null;
+  /** Key for the new pack, under the grant's write prefix. */
+  key: string;
+}
+/** `objects: 0`: nothing new, nothing stored. */
+export interface AdoptResult extends Forgotten {
+  key: string;
+  objects: number;
+  bytes: number;
+  duplicates: number;
+  commits: string[];
+  fastForward: boolean;
+}
 
 /** POST /jobs: start one; the engine answers 202 once it has it, and reports by queue. */
 export interface JobRequest extends Granted, Sizing {
@@ -304,8 +471,12 @@ export interface PackJobReport {
   repo: string;
   job_id: string;
   kind: Job["kind"];
-  /** The job's answer (today's repack, scan, rewrite or adopt JSON), or why it failed. */
-  result: { ok: true; value: unknown } | { ok: false; error: string };
+  /** The job's answer, or why it failed. */
+  result:
+    | { ok: true; kind: "repack"; value: RepackResult }
+    | { ok: true; kind: "scan"; value: ScanResult }
+    | { ok: true; kind: "rewrite"; value: RewriteResult }
+    | { ok: false; error: string };
 }
 
 // --- EngineEgress (WorkerEntrypoint, props {repo}: the Container's only way out) ---
@@ -362,6 +533,8 @@ export interface EngineDomainClient {
   code(access: DomainAccess, req: CodeRequest): Promise<CodeResult>;
   /** POST /jobs: 202 once accepted; the result comes as a PackJobReport. */
   startJob(access: DomainAccess, req: JobRequest): Promise<JobAccepted>;
+  /** POST /adopt. */
+  adopt(access: DomainAccess, req: AdoptRequest): Promise<AdoptResult>;
   /** POST /import. */
   importPack(access: DomainAccess, req: ImportRequest): Promise<ImportResult>;
   /** POST /warm. */

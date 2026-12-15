@@ -1,0 +1,20 @@
+{
+  "call": "RepoService POST /git/refs",
+  "claim": "git's service claim for a principal who can't read the repository (or it doesn't exist)",
+  "request": {
+    "repo": {
+      "owner": "acme",
+      "name": "secret"
+    },
+    "service": "upload-pack",
+    "protocol": 2,
+    "symrefs": true,
+    "peel": true,
+    "unborn": true
+  },
+  "response": {
+    "refused": "not-found",
+    "message": "repository not found"
+  },
+  "git": "404, the same for missing and unreadable"
+}

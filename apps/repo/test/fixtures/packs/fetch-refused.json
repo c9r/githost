@@ -2,7 +2,10 @@
   "call": "RepoService POST /git/fetch",
   "request": {
     "head": {
-      "repo": "acme/9f2c",
+      "repo": {
+        "owner": "acme",
+        "name": "widgets"
+      },
       "protocol": 2,
       "wants": [
         "9999999999999999999999999999999999999999"

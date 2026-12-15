@@ -1,8 +1,11 @@
 {
-  "call": "RepoDomain POST /git/receive",
+  "call": "RepoService POST /git/receive",
   "request": {
     "head": {
-      "repo": "acme/9f2c",
+      "repo": {
+        "owner": "acme",
+        "name": "widgets"
+      },
       "commands": [
         {
           "ref": "refs/heads/main",
