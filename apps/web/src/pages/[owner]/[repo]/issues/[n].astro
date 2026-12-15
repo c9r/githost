@@ -68,7 +68,9 @@ const data = await load(Astro, async () => {
   const page = await onRepo(s, "repo issue page", (a) => IssuesClient.page(a, found.repoId, num, timelineFrom === null ? {} : { timelineFrom }));
   if (page.issue.isPull) return null;
   const narrowed = (q: string) => (q === "" ? null : onRepo(s, "repo triage lists", (a) => IssuesClient.readLists(a, found.repoId, num, q, 100)));
-  const [byLabel, byMilestone] = await Promise.all([narrowed(menuQ.labels), narrowed(menuQ.milestones)]);
+  // One read answers both menus for one query: a second only when they're narrowed differently.
+  const [byLabel, byOther] = await Promise.all([narrowed(menuQ.labels), menuQ.milestones === menuQ.labels ? null : narrowed(menuQ.milestones)]);
+  const byMilestone = menuQ.milestones === menuQ.labels ? byLabel : byOther;
   const others = [...new Set(sourceRepoIds(page.timeline, found.repoId))];
   const comments = [...page.timeline.head, ...(page.timeline.middle?.items ?? []), ...page.timeline.tail].flatMap((t) => (t.kind === "comment" ? [t.comment] : []));
   const [who, repos, html] = await Promise.all([
@@ -137,7 +139,7 @@ const assigned = issue.assignees.map((a) => a.login);
 const isMine = !!meName && assigned.includes(meName);
 const open = issue.state === "open";
 ---
-<Layout title={`${issue.title} · Issue #${issue.number} · ${name}`} repo={{ name, tab: "issues", detail: repo }}>
+<Layout title={`${issue.title} · Issue #${issue.number} · ${name}`} repo={{ name, tab: "issues", detail: repo, openPulls: found.openPulls }}>
   <div class="stack-lg">
     <header class="issue-header stack">
       {editing ? (

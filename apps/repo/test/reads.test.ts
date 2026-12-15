@@ -12,6 +12,11 @@ import * as Merge from "../src/reads/reads-merge.ts";
 import type * as Ingest from "../src/tenant/ingest/ingest.ts";
 import type { TenantDomain } from "../src/tenant/tenant-domain.ts";
 import { handleRepoService } from "../src/service.ts";
+import {
+  addAccount,
+  addRepo as addDirectoryRepo,
+  applyDirectory,
+} from "./directory.ts";
 import { expectFixtureAnswer } from "./domain-replay.ts";
 import { ACCOUNTS as A, REPOS } from "./fixtures/fixture.ts";
 import { READS_FIXTURES as F } from "./fixtures/reads.ts";
@@ -272,6 +277,174 @@ describe("the merged reads", () => {
     expect(bad.status).toBe(400);
   });
 
+  it("pages events across sources newest first, then tails what arrives after", async () => {
+    // seq follows delivery; `at` is the stream's own time, so a late arrival sits lower.
+    const feed = (
+      seq: number,
+      at: number,
+      repoId: number = REPOS.orgRepo,
+    ): Ingest.StreamEvent => ({
+      type: "feed/event",
+      seq,
+      at,
+      repoId,
+      actorId: A.person,
+      kind: "issues.opened",
+      payload: { n: seq },
+      involved: [],
+    });
+    const orgAts = [100, 300, 200, 500];
+    await deliver(
+      A.org,
+      { kind: "repo", id: REPOS.orgRepo },
+      orgAts.map((at, i) => feed(i + 2, at)),
+    );
+    await addRepo(A.member, 601, "notes", "public");
+    await deliver(A.member, { kind: "repo", id: 601 }, [
+      feed(2, 250, 601),
+      feed(3, 400, 601),
+    ]);
+    const all: Reads.MergedEvent[] = [];
+    let cursor: string | null = null;
+    let tail: string | null = null;
+    for (let i = 0; i < 20; i++) {
+      const res = await service(
+        "GET",
+        "/reads/events?limit=2" + (cursor === null ? "" : "&cursor=" + cursor),
+        await readsClaim("member"),
+      );
+      expect(res.status).toBe(200);
+      const a = await res.json<Reads.EventsAnswer>();
+      expect(a.events.length).toBeLessThanOrEqual(2);
+      all.push(...a.events);
+      if (i === 0) tail = a.tail;
+      else expect(a.tail).toBeNull();
+      cursor = a.cursor;
+      if (cursor === null) break;
+    }
+    expect(all.map((e) => [e.tenantId, e.at])).toEqual([
+      [A.org, 500],
+      [A.member, 400],
+      [A.member, 250],
+      [A.org, 200],
+      // 300 came before 200 in org's feed, so it shows no later than 200.
+      [A.org, 300],
+      [A.org, 100],
+    ]);
+
+    // The tail: nothing yet, then what both sources added, oldest first.
+    const readTail = async (
+      after: string,
+      q = "",
+    ): Promise<Reads.EventsAnswer> => {
+      const res = await service(
+        "GET",
+        "/reads/events?after=" + after + q,
+        await readsClaim("member"),
+      );
+      expect(res.status).toBe(200);
+      return res.json<Reads.EventsAnswer>();
+    };
+    expect(tail).not.toBeNull();
+    const quiet = await readTail(tail ?? "");
+    expect(quiet).toEqual({ events: [], cursor: null, tail });
+    await deliver(A.org, { kind: "repo", id: REPOS.orgRepo }, [
+      feed(6, 700),
+      feed(7, 650),
+    ]);
+    await deliver(A.member, { kind: "repo", id: 601 }, [feed(4, 680, 601)]);
+    const fresh = await readTail(tail ?? "", "&limit=2");
+    expect(fresh.events.map((e) => [e.tenantId, e.at])).toEqual([
+      [A.member, 680],
+      [A.org, 700],
+    ]);
+    const rest = await readTail(fresh.tail ?? "");
+    // 650 arrived after 700 in org's feed, so it shows no earlier than 700.
+    expect(rest.events.map((e) => [e.tenantId, e.at])).toEqual([[A.org, 650]]);
+    // Waiting with nothing new probes a fixed number of times, then answers empty.
+    const started = Date.now();
+    const waited = await readTail(rest.tail ?? "", "&wait=2");
+    expect(waited.events).toEqual([]);
+    expect(waited.tail).toBe(rest.tail);
+    expect(Date.now() - started).toBeGreaterThanOrEqual(1500);
+  });
+
+  it("names who the org's repository can be assigned to, and refuses one who can't see it", async () => {
+    await applyDirectory(env.directory);
+    await addAccount(env.directory, { id: A.person, login: "mona" });
+    await addAccount(env.directory, { id: A.member, login: "lisa" });
+    try {
+      await addDirectoryRepo(env.directory, {
+        ownerId: A.org,
+        owner: "kiosk-co",
+        repoId: REPOS.orgRepo,
+        name: "ledger",
+      });
+    } catch {
+      // Already there from an earlier test: the directory outlives buildWorld.
+    }
+    const f = F.webAsksWhoCanBeAssigned;
+    await expectFixtureAnswer(
+      f,
+      await service("GET", f.path, await readsClaim("member")),
+    );
+    const narrowed = await service(
+      "GET",
+      "/reads/assignable?owner=kiosk-co&name=ledger&q=MO",
+      await readsClaim("member"),
+    );
+    expect(await narrowed.json()).toEqual({
+      assignees: [{ id: A.person, login: "mona", type: "User" }],
+      more: false,
+    });
+    // Not a member, and the repository is private: as if it weren't there.
+    await addAccount(env.directory, { id: A.stranger, login: "hubot" });
+    const stranger = await service(
+      "GET",
+      "/reads/assignable?owner=kiosk-co&name=ledger",
+      await testSeal({
+        iss: "api",
+        key: TEST_KEYS.apiPrivate,
+        sub: {
+          kind: "service",
+          purpose: "reads",
+          on: await testSeal({
+            iss: "auth",
+            key: TEST_KEYS.authPrivate,
+            sub: { ...user("member"), id: A.stranger, login: "hubot" },
+          }),
+        },
+      }),
+    );
+    expect(stranger.status).toBe(404);
+  });
+
+  it("searches across sources by repo id, a page at a time", async () => {
+    const f = F.webSearchesAMembersRepositories;
+    await expectFixtureAnswer(
+      f,
+      await service("GET", f.path, await readsClaim("member")),
+    );
+    await addRepo(A.member, 601, "ledger-notes", "public");
+    await addRepo(A.org, 602, "old-ledger", "private");
+    await addRepo(A.org, 603, "zeta", "private");
+    const seen: number[] = [];
+    let cursor: string | null = null;
+    for (let i = 0; i < 10; i++) {
+      const res = await service(
+        "GET",
+        "/reads/search?q=LEDGER&limit=1" +
+          (cursor === null ? "" : "&cursor=" + cursor),
+        await readsClaim("member"),
+      );
+      const a = await res.json<Reads.SearchAnswer>();
+      seen.push(...a.repos.map((r) => r.repoId));
+      cursor = a.cursor;
+      if (cursor === null) break;
+    }
+    expect(seen).toEqual([REPOS.orgRepo, 601, 602]);
+  });
+
   it("refuses a principal's own seal and a cursor it didn't give", async () => {
     expect(
       (await service("GET", "/reads/repos", await principalSeal("member")))
@@ -305,6 +478,8 @@ describe("the merged reads", () => {
       limit: 30,
       filter: null,
       state: null,
+      q: null,
+      reviewKind: null,
       sources: ids.map((tenantId) => ({
         tenantId,
         sig: null,
@@ -380,6 +555,149 @@ describe("the merge", () => {
     );
     expect(m.positions.get(1)).toBe(Merge.END);
     expect(Merge.encodeCursor(m.positions)).toBeNull();
+  });
+
+  it("merges events by each source's floor: every event once, in falling floors, at any page size", () => {
+    let seed = 7;
+    const rand = (n: number): number => {
+      seed = (seed * 1_103_515_245 + 12_345) % 2_147_483_648;
+      return seed % n;
+    };
+    for (let round = 0; round < 50; round++) {
+      // Three sources, each a feed newest-first by seq, with `at` that wanders.
+      const feeds = [1, 2, 3].map((tenantId) => {
+        const n = rand(12);
+        const items = Array.from({ length: n }, (_, i) => ({
+          seq: n - i,
+          at: rand(1000),
+          repoId: 1,
+          actorId: null,
+          kind: "k",
+          payload: {},
+        }));
+        return { tenantId, items };
+      });
+      const pull = (tenantId: number, cursor: string | null, limit: number) => {
+        const items = (feeds.find((f) => f.tenantId === tenantId)?.items ?? [])
+          .filter((e) => cursor === null || e.seq < Number(cursor))
+          .slice(0, limit);
+        const more =
+          items.length === limit &&
+          (feeds.find((f) => f.tenantId === tenantId)?.items ?? []).some(
+            (e) => e.seq < (items.at(-1)?.seq ?? 0),
+          );
+        return { items, cursor: more ? String(items.at(-1)?.seq) : null };
+      };
+      const limit = 1 + rand(4);
+      const seen: Reads.MergedEvent[] = [];
+      let positions: Merge.Positions = new Map();
+      for (let i = 0; i < 200; i++) {
+        const pages = feeds
+          .filter((f) => positions.get(f.tenantId) !== Merge.END)
+          .map((f) => ({
+            tenantId: f.tenantId,
+            ...pull(
+              f.tenantId,
+              Merge.eventsCursor(positions.get(f.tenantId) ?? null),
+              limit,
+            ),
+          }));
+        const m = Merge.mergeEvents(pages, positions, limit);
+        seen.push(...m.items);
+        const c = Merge.encodeCursor(m.positions);
+        if (c === null) break;
+        positions = Merge.decodeCursor(c);
+      }
+      const want = feeds
+        .flatMap((f) => f.items.map((e) => f.tenantId + "." + String(e.seq)))
+        .toSorted();
+      expect(
+        seen.map((e) => String(e.tenantId) + "." + String(e.seq)).toSorted(),
+      ).toEqual(want);
+      // Within a source, newest seq first.
+      for (const f of feeds) {
+        const seqs = seen
+          .filter((e) => e.tenantId === f.tenantId)
+          .map((e) => e.seq);
+        expect(seqs).toEqual(seqs.toSorted((a, b) => b - a));
+      }
+    }
+  });
+
+  it("keeps a source it took nothing from on its first page", () => {
+    const m = Merge.mergePages(
+      Merge.REPOS,
+      [
+        { tenantId: 1, items: [entry("a", 1)], cursor: null },
+        { tenantId: 2, items: [entry("b", 2)], cursor: null },
+      ],
+      new Map(),
+      1,
+    );
+    expect(m.items.map((e) => e.name)).toEqual(["a"]);
+    expect([...m.positions]).toEqual([
+      [1, Merge.END],
+      [2, null],
+    ]);
+    expect(Merge.encodeCursor(m.positions)).not.toBeNull();
+  });
+
+  it("tails events by each source's ceiling: every new event once, at any page size", () => {
+    let seed = 11;
+    const rand = (n: number): number => {
+      seed = (seed * 1_103_515_245 + 12_345) % 2_147_483_648;
+      return seed % n;
+    };
+    for (let round = 0; round < 50; round++) {
+      // Three sources, each a feed oldest-first by seq, with `at` that wanders.
+      const feeds = [1, 2, 3].map((tenantId) => ({
+        tenantId,
+        items: Array.from({ length: rand(12) }, (_, i) => ({
+          seq: i + 1,
+          at: rand(1000),
+          repoId: 1,
+          actorId: null,
+          kind: "k",
+          payload: {},
+        })),
+      }));
+      const pull = (tenantId: number, after: number, limit: number) => {
+        const left = (
+          feeds.find((f) => f.tenantId === tenantId)?.items ?? []
+        ).filter((e) => e.seq > after);
+        const items = left.slice(0, limit);
+        const head = items.at(-1)?.seq ?? after;
+        return {
+          items,
+          cursor: left.length > limit ? String(head) : null,
+          head,
+        };
+      };
+      const limit = 1 + rand(4);
+      const seen: Reads.MergedEvent[] = [];
+      let positions: Merge.Positions = new Map(
+        feeds.map((f) => [f.tenantId, "0"]),
+      );
+      for (let i = 0; i < 200; i++) {
+        const pages = feeds.map((f) => ({
+          tenantId: f.tenantId,
+          ...pull(f.tenantId, Merge.tailSeq(positions.get(f.tenantId)), limit),
+        }));
+        const m = Merge.mergeTail(pages, positions, limit);
+        seen.push(...m.items);
+        positions = Merge.decodeCursor(Merge.encodeCursor(m.positions));
+        if (m.items.length === 0) break;
+      }
+      expect(
+        seen.map((e) => String(e.tenantId) + "." + String(e.seq)).toSorted(),
+      ).toEqual(
+        feeds
+          .flatMap((f) =>
+            f.items.map((e) => String(f.tenantId) + "." + String(e.seq)),
+          )
+          .toSorted(),
+      );
+    }
   });
 
   it("round-trips a compound cursor", () => {

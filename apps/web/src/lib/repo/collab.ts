@@ -1,6 +1,6 @@
 // The collaboration pages' reads on repo's collab clients (issues, pulls), as the pages render them:
 // repo's values carry people as account ids, so a page names everyone it shows in one directory
-// batch (namedByIds), then maps repo's values onto the page types it already draws (lib/collab.ts
+// batch (people()), then maps repo's values onto the page types it already draws (lib/collab.ts
 // Pull, Label, Milestone; lib/conversations-model.ts Subject). What repo doesn't answer yet is a
 // gap (lib/gaps.ts), rendered absent.
 //
@@ -8,11 +8,13 @@
 // viewer's seal through services.withSeal.
 
 import {
+  MAX_LOOKUP,
+  accountsByIdsQuery,
   accountsByLoginsQuery,
+  agentsByIdsQuery,
   agentsByLoginsQuery,
   batch,
-  namedByIds,
-  type Named,
+  isAgentId,
 } from "@githost/directory/read";
 import { bodiesHtml, candidates } from "@githost/rest/bodies";
 import type * as Issues from "@githost/repo/issues";
@@ -55,26 +57,67 @@ export async function onRepo<T>(
 /** Who an account id is, as the pages name people. */
 export type People = (id: number) => User;
 
-/** The people `ids` name, from one directory batch (none for none). */
+/** The most people one page names; past them, an id reads as its number. */
+export const PEOPLE_NAMED = 1000;
+
+/**
+ * The people `ids` name, from one directory batch (none for none): the ids in chunks of the
+ * directory's MAX_LOOKUP, every chunk's accounts and agents queries in the same batch, so it stays
+ * one subrequest however many people a page holds, up to PEOPLE_NAMED.
+ */
 export async function people(
   s: Services,
   ids: readonly number[],
 ): Promise<People> {
-  const named: Named =
-    ids.length === 0
-      ? { accounts: new Map(), agents: new Map() }
-      : await (async () => {
-          s.budget.spend("directory people by id");
-          return namedByIds(await s.directory(), ids);
-        })();
+  const unique = [...new Set(ids)].slice(0, PEOPLE_NAMED);
+  if (unique.length === 0)
+    return (id) => userOf({ accounts: new Map(), agents: new Map() }, id);
+  const chunks = (xs: number[]): number[][] =>
+    Array.from({ length: Math.ceil(xs.length / MAX_LOOKUP) }, (_, i) =>
+      xs.slice(i * MAX_LOOKUP, (i + 1) * MAX_LOOKUP),
+    );
+  const accountChunks = chunks(unique.filter((id) => !isAgentId(id)));
+  const agentChunks = chunks(unique.filter(isAgentId));
+  s.budget.spend("directory people by id");
+  const rows = await batch(await s.directory(), [
+    ...accountChunks.map((c) => accountsByIdsQuery(c)),
+    ...agentChunks.map((c) => agentsByIdsQuery(c)),
+  ]);
+  const accounts = new Map<number, NamedAccount>();
+  const agents = new Map<number, NamedAgent>();
+  // An agents query's rows carry their owner; an accounts query's don't.
+  for (const x of rows.flat())
+    if ("owner_id" in x)
+      agents.set(x.id, {
+        login: `${x.owner}/${x.name}`,
+        owner: x.owner,
+        ownerType: x.owner_type,
+      });
+    else accounts.set(x.id, { login: x.login, type: x.type });
+  const named: Names = { accounts, agents };
   return (id) => userOf(named, id);
+}
+
+interface NamedAccount {
+  readonly login: string;
+  readonly type: "User" | "Organization";
+}
+interface NamedAgent {
+  readonly login: string;
+  readonly owner: string;
+  readonly ownerType: "User" | "Organization";
+}
+/** Who a page's ids name, as userOf reads them. */
+export interface Names {
+  readonly accounts: ReadonlyMap<number, NamedAccount>;
+  readonly agents: ReadonlyMap<number, NamedAgent>;
 }
 
 /**
  * An account id as a User. An owned agent is a Bot named `owner/name`, with its owner; an id the
  * directory doesn't know (deleted since) reads as its number.
  */
-export function userOf(named: Named, id: number): User {
+export function userOf(named: Names, id: number): User {
   const a = named.accounts.get(id);
   if (a !== undefined) return { login: a.login, type: a.type };
   const g = named.agents.get(id);
@@ -369,7 +412,7 @@ function sourceOf(
     issue: {
       number: src.number,
       // Another repository's title isn't read with the event: its reference says where.
-      title: src.title ?? `${full}#${src.number}`,
+      title: src.title ?? gap("cross-repo-titles", `${full}#${src.number}`),
       html_url: places.origin + path,
       repository: { full_name: full },
       ...(pull
@@ -404,7 +447,8 @@ export function eventOf(
       return {
         ...base,
         commit_id: d.commitOid,
-        state_reason: d.stateReason,
+        state_reason:
+          d.stateReason === "duplicate" ? "not_planned" : d.stateReason,
         ...(d.pull === null
           ? {}
           : {
