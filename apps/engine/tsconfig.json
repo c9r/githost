@@ -5,9 +5,8 @@
     "module": "es2022",
     "moduleResolution": "bundler",
     "lib": ["es2024"],
-    "types": ["@githost/lib/runtime"],
+    "types": ["@githost/lib/runtime", "@githost/lib/runtime-modules"],
     "noEmit": true
   },
-  // cloudflare:workers' module types, from the gateway until @githost/lib-3 carries them.
-  "include": ["src", "../gateway/src/runtime-modules.d.ts"]
+  "include": ["src"]
 }
