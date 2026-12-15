@@ -50,9 +50,9 @@ export default defineConfig({
         bindings: {
           ACCEPTANCE_TOKEN: "test-admin",
           INTERNAL_SECRET: "s",
-          // cloudflare.config.ts declares serve's vars locally as "" for serve to fill; an empty
-          // PUBLIC_ORIGIN isn't a URL (src/push/channel.ts), so the tests set one, as serve does.
-          PUBLIC_ORIGIN: "https://githost.invalid",
+          // No configured origin, as the tests were written for: they call http://h/…, and
+          // cloudflare.config.ts declares serve's local origin, which the MCP host check holds them to.
+          PUBLIC_ORIGIN: "",
           JOB_TOKEN_KEYS: JSON.stringify([
             { kid: "t1", key: btoa("k".repeat(32)) },
           ]),
