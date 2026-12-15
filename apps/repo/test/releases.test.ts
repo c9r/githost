@@ -468,6 +468,41 @@ describe("releases", () => {
     expect((await ofTags(MEMBER, many.slice(1))).status).toBe(200);
   });
 
+  it("lets a signed-out reader, who calls with no claims, read a public repository's releases", async () => {
+    // web calls on the viewer's own seal, so a stranger's read comes with none: the tags page and
+    // the releases page read as GitHub's do for anyone, drafts and writes still refused.
+    const f = fakes();
+    const stub = await repo(nextRepo++, f);
+    await as(stub, OWNER, "POST", "/releases", { tag: "v1", name: "One" });
+    await as(stub, OWNER, "POST", "/releases", { tag: "v2", draft: true });
+    // toMatchObject holds an array to its length: v1 alone, the draft left out.
+    expect((await call(stub, null, "GET", "/releases")).body).toMatchObject({
+      items: [{ tag: "v1" }],
+    });
+    const ofTags = await call(
+      stub,
+      null,
+      "GET",
+      "/releases/tags?tag=v1&tag=v2&tag=deployed%2Fx%2F1",
+    );
+    expect(ofTags.body).toEqual({
+      items: [{ tag: "v1", releaseId: 1, name: "One", prerelease: false }],
+    });
+    expect((await call(stub, null, "GET", "/releases/tags/v1")).status).toBe(
+      200,
+    );
+    expect((await call(stub, null, "GET", "/releases/latest")).status).toBe(
+      200,
+    );
+    expect((await call(stub, null, "GET", "/releases/1/assets")).status).toBe(
+      200,
+    );
+    expect((await call(stub, null, "GET", "/releases/2")).status).toBe(404);
+    expect(
+      (await call(stub, null, "POST", "/releases", { tag: "v3" })).status,
+    ).toBe(401);
+  });
+
   it("uploads an asset through RepoService to R2, completes it, and downloads it", async () => {
     const f = fakes();
     const repoId = nextRepo++;
