@@ -629,4 +629,4 @@ async function planStream(
 }
 
 export type { CodeCall };
-export { codeGrant, planStream, readAction };
+export { MAX_TIPS, codeGrant, planStream, readAction };
