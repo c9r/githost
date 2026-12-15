@@ -88,13 +88,18 @@ Stopping, narrowing, revoking or retiring an agent, or revoking one of its token
 the agent's next request, not after a delay: githost refuses anything the agent sends from then on
 under its old limits. It's the lever to pull when an agent is doing damage. (Widening a grant takes
 up to 60 seconds to apply, and so does revoking a person's own token; see
-[Personal access tokens](access.md#personal-access-tokens-pats).)
+[Personal access tokens](access.md#personal-access-tokens-pats).) If githost can't record the change
+everywhere at once, it says so (503) and keeps retrying, and the agent is paused, refused everything,
+until the change is in force: it never keeps its old reach in the meantime.
 
 - **Revoke** (**Revoke…** on its row, or `DELETE /api/v3/user/agents/<login>`): every token and
   session ends at once, and so does every agent below it. Its name, grants and history stay.
   **Restore** brings back that agent only, with new tokens.
 - **Rotate a token** on the agent's page: the old token stops working, and the new one is shown
-  once.
+  once. A rotation always shows the new token, even when the change hasn't reached everywhere yet.
+  In that case, requests the agent already began with the old token can still work for up to 60
+  seconds, like a revoked personal token. To cut an agent off at once, revoke the token or stop the
+  agent instead.
 - **Retire** (`POST /api/v3/users/<login>/retire`) ends an agent for good and hands what it held to
   whoever started it: the agents it made, its assignments and review requests, and its open pull
   requests (as assignee). Later mentions of it reach its nearest active ancestor. Its login is never
