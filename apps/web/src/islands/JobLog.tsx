@@ -254,6 +254,11 @@ export default function JobLog({
     let tick = 0;
     let timer: ReturnType<typeof setTimeout>;
     const poll = async () => {
+      // A log in a background tab doesn't ask: each ask is an API call on the viewer's core limit.
+      if (document.hidden) {
+        timer = setTimeout(() => void poll(), POLL_MS);
+        return;
+      }
       try {
         const res = await fetch(`${api}/logs/live?after=${next.current}`, {
           credentials: "same-origin",
