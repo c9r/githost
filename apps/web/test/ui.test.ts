@@ -2861,7 +2861,7 @@ void describe("server rendering", () => {
     );
     assert.match(
       await get("/acceptance"),
-      /<p class="prose">Where the acceptance tests live\.<\/p>/,
+      /<p class="profile-bio"[^>]*>Where the acceptance tests live\.<\/p>/,
     );
     const described = await post("/orgs/acceptance/settings", {
       action: "description",
