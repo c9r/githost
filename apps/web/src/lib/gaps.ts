@@ -126,6 +126,13 @@ export const GAPS = {
     closes:
       "plat-git (the directory's members of an org, by login, with a login cursor)",
   },
+  "invitation-agent-owner": {
+    missing:
+      "an owner of the org that owns an agent answering the agent's invitations (only the org's Tenant knows its owners)",
+    meanwhile:
+      "an org's agents' invitations aren't listed to its owners; the agent's person owner answers for it",
+    closes: "plat-git (the inviting Tenant, from auth's chain on the seal)",
+  },
 } as const satisfies Record<
   string,
   { missing: string; meanwhile: string; closes: string }

@@ -883,8 +883,36 @@ const TENANTS: Record<
             createdAt: now - 2 * H,
             expiresAt: now + 7 * 24 * H,
           },
+          // ada's agent builder-1's, which only a person could accept; and scout's, an agent
+          // ada doesn't own.
+          {
+            inviteId: 8,
+            kind: "org",
+            repoId: null,
+            inviteeId: BUILDER,
+            role: "member",
+            invitedBy: 102,
+            createdAt: now - H,
+            expiresAt: now + 7 * 24 * H,
+          },
+          {
+            inviteId: 9,
+            kind: "org",
+            repoId: null,
+            inviteeId: SCOUT,
+            role: "member",
+            invitedBy: 101,
+            createdAt: now - H,
+            expiresAt: now + 7 * 24 * H,
+          },
         ],
       });
+    // Only a person can join an organization.
+    if (method === "POST" && url.pathname === "/reach/invitations/8/accept")
+      return json(
+        { type: "not-a-user", message: "Only a person can be a member" },
+        422,
+      );
     if (method === "POST" && url.pathname === "/reach/teams/which") {
       const slugs: unknown[] =
         typeof body === "object" &&

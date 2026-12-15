@@ -116,6 +116,7 @@ const PAGES: readonly (readonly [path: string, heading: string])[] = [
   ["/settings/watching", "Watching"],
   ["/orgs/acceptance/settings", "Acceptance"],
   ["/orgs/acceptance/settings?team=core", "Acceptance"],
+  ["/orgs/acceptance/invitation", "Invitation to acceptance"],
   ["/settings/tokens", "Tokens"],
   ["/settings/tokens?new=1", "Tokens"],
   ["/settings/tokens?for=ada/builder-1", "Tokens for ada/builder-1"],
@@ -1105,6 +1106,51 @@ void describe("server rendering", () => {
     await done(
       await post({ action: "delete-team", team: "nope" }),
       /there's no team nope/,
+    );
+  });
+
+  void test("an org's invitation page answers the viewer's own agents' invitations on its Tenant", async () => {
+    const cookie = `githost_session=${SESSION}`;
+    const page = await (
+      await fetch(`${base}/orgs/acceptance/invitation`, { headers: { cookie } })
+    ).text();
+    // builder-1 is ada's; scout's invitation and hopper's aren't hers to answer.
+    assert.match(page, /ada\/builder-1/);
+    assert.match(page, /grace/);
+    assert.doesNotMatch(page, /scout/);
+    assert.doesNotMatch(page, /hopper/);
+    const post = (action: string, id: string) =>
+      fetch(`${base}/orgs/acceptance/invitation`, {
+        method: "POST",
+        body: new URLSearchParams({ action, id, invitee: "ada/builder-1" }),
+        headers: {
+          cookie,
+          origin: base,
+          "content-type": "application/x-www-form-urlencoded",
+        },
+        redirect: "manual",
+      });
+    const where = (r: Response) =>
+      decodeURIComponent(
+        (r.headers.get("location") ?? "").replaceAll("+", " "),
+      );
+    const accepted = await post("accept", "8");
+    assert.equal(accepted.status, 303);
+    assert.match(
+      where(accepted),
+      /only a person can be a member of an organization/,
+    );
+    const declined = await post("decline", "8");
+    assert.equal(declined.status, 303);
+    assert.match(
+      where(declined),
+      /^\/notifications\?done=Declined ada\/builder-1's invitation to acceptance/,
+    );
+    // One the Tenant no longer has.
+    const gone = await post("accept", "70");
+    assert.match(
+      where(gone),
+      /withdrawn, has expired, or was already answered/,
     );
   });
 
