@@ -930,7 +930,8 @@ describe("can: a credential never sees less than a visitor with none", () => {
       {
         claims,
         action,
-        reach: admin,
+        // Granted admin, so inside.
+        reach: { ...admin, inside: true },
         tell: (a) => {
           told = a;
         },

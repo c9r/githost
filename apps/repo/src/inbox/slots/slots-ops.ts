@@ -851,6 +851,20 @@ async function settle(
       const answer = await context.ports.tenant.roles(turn.tenantId, {
         repos: [...turn.repos],
         accounts: [...turn.accounts],
+        // An agent another agent made reads what its maker does, wherever its home is.
+        ...(chain === undefined
+          ? {}
+          : {
+              chains: [
+                {
+                  accountId: self,
+                  chain: [
+                    ...chain.chain.filter((id) => id !== chain.owner),
+                    chain.owner,
+                  ],
+                },
+              ],
+            }),
       });
       const roles = new Map<string, Role>();
       for (const x of answer.roles)
