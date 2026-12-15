@@ -31,6 +31,7 @@ import {
   ZERO_ID,
   type Commands,
 } from "./wire";
+import { ENGINE_STALL_MS, watchedEngineCall } from "./push-deadline";
 import type { PackRow } from "./repo";
 import { commitSubjects } from "./api";
 import { pushCheck, reviewTarget } from "./policy";
@@ -413,6 +414,36 @@ export function remoteLine(text: string, sideband: number): Uint8Array {
  */
 export const MAX_REVIEW_REFS = 20;
 
+/** What git hears when a push's engine call stalls: nothing changed, push again. */
+const PUSH_STALLED =
+  "githost: the push stalled in githost's engine and was stopped; nothing was changed. Push again.";
+
+/**
+ * A stalled push's refusal (push-deadline.ts): in git's own terms when its command list passed
+ * (report-status, side-band framed as asked), else a 504 with the reason.
+ */
+function pushStalled(commands: Commands | null): Response {
+  if (commands === null || !commands.capabilities.includes("report-status"))
+    return new Response(`${PUSH_STALLED}\n`, {
+      status: 504,
+      headers: { "content-type": "text/plain" },
+    });
+  const c = new Set(commands.capabilities);
+  const sideband = c.has("side-band-64k")
+    ? 65515
+    : c.has("side-band")
+      ? 995
+      : 0;
+  return new Response(
+    reportStatus({
+      unpack_error: PUSH_STALLED,
+      results: commands.commands.map((x) => ({ ref: x.ref, error: "stalled" })),
+      sideband,
+    }),
+    { headers: noCache("application/x-git-receive-pack-result") },
+  );
+}
+
 export async function receivePack(
   env: Env,
   repo: RepoRef,
@@ -470,62 +501,80 @@ export async function receivePack(
   const key = `${repo.key}/${Date.now()}-${crypto.randomUUID()}.pack`;
   let checked: EngineReceive;
   try {
-    const res = await engineFetch(
-      env,
-      `${env.ENGINE_URL}/repos/${repo.key}/receive-pack`,
-      {
-        method: "POST",
-        headers: {
-          "x-githost-key": key,
-          "x-githost-parse": "1",
-          "x-githost-packs": state.packs.join(","),
-          // The repository's objects and bytes: they size its engine, and a push's objects are checked
-          // against them (engine-size.ts).
-          [OBJECTS]: String(live.reduce((a, p) => a + p.objects, 0)),
-          [BYTES]: String(live.reduce((a, p) => a + p.bytes, 0)),
-          // What new branches' changed paths are compared against (overlap.rs).
-          ...(start.head !== null && start.head.oid !== ZERO_ID
-            ? { "x-githost-head": `${start.head.ref} ${start.head.oid}` }
-            : {}),
-          // Push hooks: the registration's matchers, only when there is one (src/pushhooks/).
-          ...(start.hooks !== undefined
-            ? { "x-githost-hooks": specHeader(start.hooks) }
-            : {}),
-          ...(scopes.length > 0
-            ? {
-                "x-githost-paths": encodeURIComponent(
-                  JSON.stringify({ s: scopes.map((x) => x.paths) }),
-                ),
-              }
-            : {}),
-        },
-        body: whole,
-      },
-    );
-    if (res.status === 400) {
-      // The engine's 400 here always carries `capabilities`: the client's when the command list
-      // was over its cap, else null.
-      const e = await res.json<{
-        error: string;
-        capabilities: string[] | null;
-      }>();
-      // Over the engine's command-list cap: refused in git's own terms (report-status `unpack
-      // <reason>`, side-band framed as the client asked), so git prints the reason.
-      if (e.capabilities?.includes("report-status") === true) {
-        const c = new Set(e.capabilities);
-        const sideband = c.has("side-band-64k")
-          ? 65515
-          : c.has("side-band")
-            ? 995
-            : 0;
-        return new Response(
-          reportStatus({ unpack_error: e.error, results: [], sideband }),
-          { headers: noCache("application/x-git-receive-pack-result") },
+    // Held to progress (push-deadline.ts): an engine that stops taking the body or never answers
+    // ends the push with git's refusal, before any ref moves.
+    const watched = await watchedEngineCall(
+      whole,
+      async (body, signal) => {
+        const res = await engineFetch(
+          env,
+          `${env.ENGINE_URL}/repos/${repo.key}/receive-pack`,
+          {
+            method: "POST",
+            headers: {
+              "x-githost-key": key,
+              "x-githost-parse": "1",
+              "x-githost-packs": state.packs.join(","),
+              // The repository's objects and bytes: they size its engine, and a push's objects are checked
+              // against them (engine-size.ts).
+              [OBJECTS]: String(live.reduce((a, p) => a + p.objects, 0)),
+              [BYTES]: String(live.reduce((a, p) => a + p.bytes, 0)),
+              // What new branches' changed paths are compared against (overlap.rs).
+              ...(start.head !== null && start.head.oid !== ZERO_ID
+                ? { "x-githost-head": `${start.head.ref} ${start.head.oid}` }
+                : {}),
+              // Push hooks: the registration's matchers, only when there is one (src/pushhooks/).
+              ...(start.hooks !== undefined
+                ? { "x-githost-hooks": specHeader(start.hooks) }
+                : {}),
+              ...(scopes.length > 0
+                ? {
+                    "x-githost-paths": encodeURIComponent(
+                      JSON.stringify({ s: scopes.map((x) => x.paths) }),
+                    ),
+                  }
+                : {}),
+            },
+            body,
+            signal,
+          },
         );
-      }
-      return new Response(`bad request: ${e.error}`, { status: 400 });
+        if (res.status === 400) {
+          // The engine's 400 here always carries `capabilities`: the client's when the command list
+          // was over its cap, else null.
+          const e = await res.json<{
+            error: string;
+            capabilities: string[] | null;
+          }>();
+          // Over the engine's command-list cap: refused in git's own terms (report-status `unpack
+          // <reason>`, side-band framed as the client asked), so git prints the reason.
+          if (e.capabilities?.includes("report-status") === true) {
+            const c = new Set(e.capabilities);
+            const sideband = c.has("side-band-64k")
+              ? 65515
+              : c.has("side-band")
+                ? 995
+                : 0;
+            return new Response(
+              reportStatus({ unpack_error: e.error, results: [], sideband }),
+              { headers: noCache("application/x-git-receive-pack-result") },
+            );
+          }
+          return new Response(`bad request: ${e.error}`, { status: 400 });
+        }
+        return await res.json<EngineReceive>();
+      },
+      ENGINE_STALL_MS,
+      cap === null ? Number(req.headers.get("content-length")) : null,
+    );
+    if ("stalled" in watched) {
+      console.log(
+        `receive ${repo.key} ${key}: the engine made no progress for ${ENGINE_STALL_MS} ms; refused`,
+      );
+      return pushStalled(watched.commands);
     }
-    checked = await res.json<EngineReceive>();
+    if (watched.ok instanceof Response) return watched.ok;
+    checked = watched.ok;
   } catch (e) {
     if (cap?.over() === true) return tooLarge();
     return new Response(`engine unavailable: ${(e as Error).message}\n`, {

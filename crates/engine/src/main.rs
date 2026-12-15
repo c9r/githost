@@ -161,12 +161,36 @@ fn with_grants(cfg: &Cfg, grants: HashMap<String, String>) -> Cfg {
     Cfg { grants: Arc::new(all), ..cfg.clone() }
 }
 
+/// How long one read or write of a gateway call may make no progress, and a connection may take:
+/// an egress that never answers fails its call instead of holding the request that made it (and
+/// the push or fetch waiting on that) for ever. githost.ai, 2026-12-15: a receive's pack upload
+/// never answered, ureq's default agent has no timeouts, and the push hung 51 minutes. Per read
+/// and write, not per call: a large pack over a slow egress moves the whole time and finishes.
+#[cfg(not(test))]
+const EGRESS_STALL: std::time::Duration = std::time::Duration::from_secs(120);
+#[cfg(test)]
+const EGRESS_STALL: std::time::Duration = std::time::Duration::from_secs(2);
+const EGRESS_CONNECT: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// The agent every call to the gateway goes through (EGRESS_STALL, EGRESS_CONNECT).
+pub(crate) fn gateway_http() -> &'static ureq::Agent {
+    static A: std::sync::OnceLock<ureq::Agent> = std::sync::OnceLock::new();
+    A.get_or_init(|| {
+        ureq::Agent::config_builder()
+            .timeout_connect(Some(EGRESS_CONNECT))
+            .timeout_per_read(Some(EGRESS_STALL))
+            .timeout_per_write(Some(EGRESS_STALL))
+            .build()
+            .new_agent()
+    })
+}
+
 /// A GET of `key` from the gateway's /internal: the request's token, and its grant for the key's
 /// storage prefix when it has one (another repository's: a fork's ancestors, a search's page). A
 /// CI key (`ci/…`: a job's log) is opened one key at a time, by a grant for the whole key.
 pub(crate) fn internal_get(cfg: &Cfg, url: &str, key: &str) -> ureq::RequestBuilder<ureq::typestate::WithoutBody> {
     let prefix = if key.starts_with("ci/") { key } else { key.strip_prefix("search/").unwrap_or(key).split('/').next().unwrap_or("") };
-    let r = ureq::get(url).header("x-githost-egress", &cfg.egress);
+    let r = gateway_http().get(url).header("x-githost-egress", &cfg.egress);
     match cfg.grants.get(prefix) {
         Some(g) => r.header("x-githost-grant", g),
         None => r,
@@ -197,6 +221,7 @@ fn main() {
     let inbound = std::env::var("GITHOST_ENGINE_SECRET").expect("GITHOST_ENGINE_SECRET");
     let proxy = std::env::var("GITHOST_PROXY_KEY").expect("GITHOST_PROXY_KEY");
     std::fs::create_dir_all(&data).expect("data dir");
+    sweep_tmp(&data);
     markdown::init_proxy(&proxy).expect("GITHOST_PROXY_KEY: 64 hex digits");
     let cfg = Cfg { data, gateway, inbound, egress: String::new(), grants: Arc::default(), fill: Arc::default() };
     highlight::warm();
@@ -209,6 +234,85 @@ fn main() {
     }
 }
 
+/// How long one write to a client may make no progress before it fails. A reader that stays
+/// connected and stops reading otherwise holds its request's thread, and the `Using` that keeps
+/// every pack retired after it from being deleted, for as long as it likes. A slow but live
+/// client moves some bytes within this; one that moves none for two minutes is gone or stalled.
+#[cfg(not(test))]
+const SEND_STALL: std::time::Duration = std::time::Duration::from_secs(120);
+#[cfg(test)]
+const SEND_STALL: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// Set SO_SNDTIMEO to `stall` on this process's TCP connection whose peer is `peer`. tiny_http
+/// owns the accepted sockets and exposes none of them, and macOS doesn't copy a listening
+/// socket's SO_SNDTIMEO to the sockets `accept` returns (Linux does), so the connection is found
+/// among the process's descriptors by its peer address: unique, since the peer's port is its own
+/// for this connection. One listing of the descriptors. → whether it was found and set.
+fn send_stall_timeout(peer: std::net::SocketAddr, stall: std::time::Duration) -> bool {
+    let tv = libc::timeval { tv_sec: stall.as_secs() as libc::time_t, tv_usec: stall.subsec_micros() as libc::suseconds_t };
+    for fd in socket_fds() {
+        if sock_addr(fd, true) != Some(peer) {
+            continue;
+        }
+        // SAFETY: an open socket descriptor of this process, and a timeval of the size given.
+        let rc = unsafe { libc::setsockopt(fd, libc::SOL_SOCKET, libc::SO_SNDTIMEO, (&raw const tv).cast(), std::mem::size_of::<libc::timeval>() as libc::socklen_t) };
+        return rc == 0;
+    }
+    false
+}
+
+/// The address at one end of socket `fd`: its peer's, or its own.
+fn sock_addr(fd: libc::c_int, peer: bool) -> Option<std::net::SocketAddr> {
+    // SAFETY: zeroed sockaddr_storage is a valid value; the length says how much the call may write.
+    let mut ss: libc::sockaddr_storage = unsafe { std::mem::zeroed() };
+    let mut len = std::mem::size_of::<libc::sockaddr_storage>() as libc::socklen_t;
+    let at = (&raw mut ss).cast::<libc::sockaddr>();
+    // SAFETY: `at` points to `len` writable bytes.
+    let rc = unsafe { if peer { libc::getpeername(fd, at, &raw mut len) } else { libc::getsockname(fd, at, &raw mut len) } };
+    if rc != 0 {
+        return None;
+    }
+    match libc::c_int::from(ss.ss_family) {
+        libc::AF_INET => {
+            // SAFETY: the family says the storage holds a sockaddr_in.
+            let a: libc::sockaddr_in = unsafe { std::ptr::read((&raw const ss).cast()) };
+            let ip = std::net::Ipv4Addr::from(u32::from_be(a.sin_addr.s_addr));
+            Some(std::net::SocketAddr::from((ip, u16::from_be(a.sin_port))))
+        }
+        libc::AF_INET6 => {
+            // SAFETY: the family says the storage holds a sockaddr_in6.
+            let a: libc::sockaddr_in6 = unsafe { std::ptr::read((&raw const ss).cast()) };
+            let ip = std::net::Ipv6Addr::from(a.sin6_addr.s6_addr);
+            Some(std::net::SocketAddr::from((ip, u16::from_be(a.sin6_port))))
+        }
+        _ => None,
+    }
+}
+
+/// This process's open descriptors (Linux: /proc/self/fd).
+#[cfg(target_os = "linux")]
+fn socket_fds() -> Vec<libc::c_int> {
+    std::fs::read_dir("/proc/self/fd").map(|d| d.flatten().filter_map(|e| e.file_name().to_str()?.parse().ok()).collect()).unwrap_or_default()
+}
+
+/// This process's open socket descriptors (macOS: proc_pidinfo's descriptor list).
+#[cfg(target_os = "macos")]
+fn socket_fds() -> Vec<libc::c_int> {
+    let pid = std::process::id() as libc::c_int;
+    let item = std::mem::size_of::<libc::proc_fdinfo>();
+    // SAFETY: a null buffer asks only for the size the list needs.
+    let need = unsafe { libc::proc_pidinfo(pid, libc::PROC_PIDLISTFDS, 0, std::ptr::null_mut(), 0) };
+    if need <= 0 {
+        return Vec::new();
+    }
+    // Room for some opened meanwhile.
+    let mut list = vec![libc::proc_fdinfo { proc_fd: 0, proc_fdtype: 0 }; need as usize / item + 16];
+    // SAFETY: the buffer holds `list.len()` entries, and the call writes at most its size.
+    let got = unsafe { libc::proc_pidinfo(pid, libc::PROC_PIDLISTFDS, 0, list.as_mut_ptr().cast(), (list.len() * item) as libc::c_int) };
+    list.truncate(got.max(0) as usize / item);
+    list.into_iter().filter(|f| f.proc_fdtype == libc::PROX_FDTYPE_SOCKET as u32).map(|f| f.proc_fd).collect()
+}
+
 /// Read what's left of a request's body, so a refusal reaches a client still sending it. A server
 /// that answers before reading the whole body leaves the client writing into a closed connection:
 /// git then reports a broken pipe or "unexpected disconnect" and never reads the refusal (a push
@@ -217,10 +321,26 @@ fn drain(req: &mut tiny_http::Request) {
     std::io::copy(&mut req.as_reader(), &mut std::io::sink()).ok();
 }
 
+/// Answer a request, its body read to the end first. tiny_http drains a body of known length that
+/// a handler leaves unread, but not a chunked one: what's left of it stays in the connection, and
+/// the next request on it, of any kind, parses as garbage and gets a bare 400 (githost.ai,
+/// 2026-12-15, once the gateway sent receive-pack's body chunked). Every answer goes through here
+/// or `writer`.
+fn answer<R: Read>(mut req: tiny_http::Request, res: tiny_http::Response<R>) {
+    drain(&mut req);
+    req.respond(res).ok();
+}
+
+/// The connection, for an answer written as it's made, the body read to the end first (`answer`).
+fn writer(mut req: tiny_http::Request) -> Box<dyn Write + Send + 'static> {
+    drain(&mut req);
+    req.into_writer()
+}
+
 fn respond_json<T: Serialize>(req: tiny_http::Request, status: u16, body: &T) {
     let body = serde_json::to_vec(body).unwrap_or_default();
     let h = tiny_http::Header::from_bytes("content-type", "application/json").unwrap();
-    req.respond(tiny_http::Response::from_data(body).with_status_code(status).with_header(h)).ok();
+    answer(req, tiny_http::Response::from_data(body).with_status_code(status).with_header(h));
 }
 
 fn respond_api(req: tiny_http::Request, out: api::Out) {
@@ -228,15 +348,15 @@ fn respond_api(req: tiny_http::Request, out: api::Out) {
         api::Out::Json(status, v) => respond_json(req, status, &v),
         api::Out::Bytes(data, oid) => {
             let h = tiny_http::Header::from_bytes("x-githost-oid", oid).unwrap();
-            req.respond(tiny_http::Response::from_data(data).with_header(h)).ok();
+            answer(req, tiny_http::Response::from_data(data).with_header(h));
         }
         api::Out::JsonBytes(data) => {
             let h = tiny_http::Header::from_bytes("content-type", "application/json; charset=utf-8").unwrap();
-            req.respond(tiny_http::Response::from_data(data).with_header(h)).ok();
+            answer(req, tiny_http::Response::from_data(data).with_header(h));
         }
         api::Out::Blob { data, oid, size } => {
             let h = |k: &str, v: &str| tiny_http::Header::from_bytes(k, v).unwrap();
-            req.respond(tiny_http::Response::from_data(data).with_header(h("x-githost-oid", &oid)).with_header(h("x-githost-size", &size.to_string()))).ok();
+            answer(req, tiny_http::Response::from_data(data).with_header(h("x-githost-oid", &oid)).with_header(h("x-githost-size", &size.to_string())));
         }
     }
 }
@@ -308,7 +428,7 @@ fn secret_eq(sent: &[u8], secret: &[u8]) -> bool {
 fn handle(cfg: &Cfg, mut req: tiny_http::Request) {
     let url = req.url().to_string();
     if url == "/health" {
-        req.respond(tiny_http::Response::from_string("ok")).ok();
+        answer(req, tiny_http::Response::from_string("ok"));
         return;
     }
     // An empty key opens nothing.
@@ -368,7 +488,7 @@ fn handle(cfg: &Cfg, mut req: tiny_http::Request) {
     };
     // Prewarm (gateway prewarm.ts): reaching here started the container; nothing more to do.
     if action == "warm" {
-        req.respond(tiny_http::Response::empty(204)).ok();
+        answer(req, tiny_http::Response::empty(204));
         return;
     }
     // Counted so index runs can report whether they overlapped git work.
@@ -477,7 +597,13 @@ fn handle(cfg: &Cfg, mut req: tiny_http::Request) {
                 }
             }
         }
+        let (key, started) = (r.key.clone(), std::time::Instant::now());
+        eprintln!("receive {repo} {key}: start, {} live packs, body {:?} bytes", r.packs.len(), r.body_len);
         let res = receive(cfg, &repo, r, req.as_reader());
+        match &res {
+            Ok(r) => eprintln!("receive {repo} {key}: done in {:?}, {} objects{}", started.elapsed(), r.objects, r.error.as_ref().map_or(String::new(), |e| format!(", refused: {e}"))),
+            Err(e) => eprintln!("receive {repo} {key}: failed in {:?}: {}", started.elapsed(), chain(&**e)),
+        }
         // A refusal can come before the whole pack was read (past the engine's class, an invalid
         // pack): read the rest, so git gets to read why.
         if res.is_err() {
@@ -496,7 +622,7 @@ fn handle(cfg: &Cfg, mut req: tiny_http::Request) {
                 let body = serde_json::to_vec(&serde_json::json!({"error": e.to_string(), "capabilities": caps})).unwrap_or_default();
                 let h = tiny_http::Header::from_bytes("content-type", "application/json").unwrap();
                 let n = tiny_http::Header::from_bytes("x-githost-needs-objects", needs.to_string()).unwrap();
-                req.respond(tiny_http::Response::from_data(body).with_status_code(400).with_header(h).with_header(n)).ok();
+                answer(req, tiny_http::Response::from_data(body).with_status_code(400).with_header(h).with_header(n));
             }
             Err(e) => respond_json(req, 200, &ReceiveRes { error: Some(chain(&*e)), commands, ..Default::default() }),
         }
@@ -541,6 +667,11 @@ fn handle(cfg: &Cfg, mut req: tiny_http::Request) {
                 let keys = header(&req, "x-githost-packs").unwrap_or("").split(',').filter(|k| !k.is_empty()).map(str::to_owned).collect();
                 (keys, body, cfg)
             };
+            // A reader that stops reading fails the response's writes after SEND_STALL, so it can't
+            // hold this thread, or the packs below, for as long as it stays connected.
+            if let Some(peer) = req.remote_addr().copied() {
+                send_stall_timeout(peer, SEND_STALL);
+            }
             // Held while the response streams: no pack it lists is deleted under it.
             let _using = match ensure_packs(cfg, &repo, &keys) {
                 Ok(u) => u,
@@ -820,7 +951,7 @@ impl<'a> Upload<'a> {
             None => {
                 let started: Started = serde_json::from_str(
                     &self
-                        .authed(ureq::post(format!("{}/uploads", self.base)))
+                        .authed(gateway_http().post(format!("{}/uploads", self.base)))
                         .send_empty()?
                         .body_mut()
                         .read_to_string()?,
@@ -834,7 +965,7 @@ impl<'a> Upload<'a> {
         let tp = std::time::Instant::now();
         let part: serde_json::Value = serde_json::from_str(
             &self
-                .authed(ureq::put(format!("{up}/{n}")))
+                .authed(gateway_http().put(format!("{up}/{n}")))
                 .send(&self.buf[..])?
                 .body_mut()
                 .read_to_string()?,
@@ -850,7 +981,7 @@ impl<'a> Upload<'a> {
     pub(crate) fn finish(mut self) -> Res<u64> {
         match self.up.clone() {
             None => {
-                self.authed(ureq::put(&self.base)).send(&self.buf[..])?;
+                self.authed(gateway_http().put(&self.base)).send(&self.buf[..])?;
             }
             Some(up) => {
                 if !self.buf.is_empty() {
@@ -858,7 +989,7 @@ impl<'a> Upload<'a> {
                 }
                 let tc = std::time::Instant::now();
                 let _done = RunOnDrop(move || timing!("upload: complete in {:?}", tc.elapsed()));
-                self.authed(ureq::post(format!("{up}/complete")))
+                self.authed(gateway_http().post(format!("{up}/complete")))
                     .header("content-type", "application/json")
                     .send(&serde_json::to_vec(&self.parts)?[..])?;
             }
@@ -887,7 +1018,7 @@ impl Write for Upload<'_> {
 impl Drop for Upload<'_> {
     fn drop(&mut self) {
         if !self.done && let Some(up) = &self.up {
-            self.authed(ureq::delete(up)).call().ok();
+            self.authed(gateway_http().delete(up)).call().ok();
         }
     }
 }
@@ -961,7 +1092,87 @@ impl Using {
         let seq = u.next;
         u.next += 1;
         u.live.insert(seq);
+        // The repository's first use in this process: what an earlier process left behind goes,
+        // under the lock, so no request here retires or lists a pack meanwhile.
+        if first_use(&dir) {
+            sweep_leftovers(&dir, u);
+        }
         Using { dir, seq }
+    }
+}
+
+/// Whether this is the first time this process uses the repository at `dir`.
+fn first_use(dir: &Path) -> bool {
+    static SEEN: std::sync::OnceLock<Mutex<HashSet<PathBuf>>> = std::sync::OnceLock::new();
+    SEEN.get_or_init(Mutex::default).lock().unwrap_or_else(|e| e.into_inner()).insert(dir.to_owned())
+}
+
+/// How old a pack file no marker names must be before the sweep takes it: older than any pack
+/// another process (or a writer here that holds no `Using`, such as a fork's adopt) can still be
+/// writing and indexing before it records the pack's marker.
+const LEFTOVER_MIN_AGE: std::time::Duration = std::time::Duration::from_secs(3600);
+
+/// Delete what an earlier process left in the repository's pack cache (`dir`: the repository's):
+/// a retired pack whose deletion waited for requests that the process didn't outlive (its hidden
+/// `.idx.retired` and its data, unless a marker names it again), and a pack's files that no marker
+/// names, an hour old or more (killed between indexing and `record`). Never a pack this process
+/// has retired or unmarked and still waits on (`u`), nor one a marker names. One listing of the
+/// pack and marker directories: nothing that grows with history. → bytes freed.
+fn sweep_leftovers(dir: &Path, u: &InUse) -> u64 {
+    let pack_dir = dir.join("objects").join("pack");
+    let Ok(entries) = std::fs::read_dir(&pack_dir) else { return 0 };
+    let mut held = held_names(dir);
+    held.extend(u.doomed.iter().map(|(_, r)| r.name.clone()));
+    held.extend(u.unmarked.iter().map(|(_, _, n)| n.clone()));
+    let old = |p: &Path| std::fs::metadata(p).and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).is_some_and(|a| a >= LEFTOVER_MIN_AGE);
+    let mut freed = 0;
+    let mut remove = |f: &Path| {
+        let len = std::fs::metadata(f).map(|m| m.len()).unwrap_or(0);
+        if std::fs::remove_file(f).is_ok() {
+            freed += len;
+        }
+    };
+    for e in entries.flatten() {
+        let file = e.file_name().to_string_lossy().into_owned();
+        let Some(rest) = file.strip_prefix("pack-") else { continue };
+        let (name, retired) = if let Some(n) = rest.strip_suffix(".idx.retired") {
+            (n, true)
+        } else if let Some(n) = rest.strip_suffix(".pack").or_else(|| rest.strip_suffix(".idx")) {
+            (n, false)
+        } else {
+            continue;
+        };
+        if held.contains(name) {
+            continue;
+        }
+        let p = e.path();
+        // A retired index from an earlier process: nothing here can be reading it. Otherwise the
+        // file must be old enough that no writer is still on its way to marking it.
+        if retired || old(&p) {
+            remove(&p);
+        }
+    }
+    if freed > 0 {
+        eprintln!("sweep {}: {freed} bytes an earlier process left in the pack cache", dir.display());
+    }
+    freed
+}
+
+/// Delete what an earlier process left in `<data>/tmp` (a pack it was writing, a search segment's
+/// scratch), an hour old or more. At startup, before any request: one listing.
+fn sweep_tmp(data: &Path) {
+    let Ok(entries) = std::fs::read_dir(data.join("tmp")) else { return };
+    for e in entries.flatten() {
+        let p = e.path();
+        let old = std::fs::symlink_metadata(&p).and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).is_some_and(|a| a >= LEFTOVER_MIN_AGE);
+        if !old {
+            continue;
+        }
+        if p.is_dir() {
+            std::fs::remove_dir_all(&p).ok();
+        } else {
+            std::fs::remove_file(&p).ok();
+        }
     }
 }
 
@@ -1562,7 +1773,7 @@ fn receive(cfg: &Cfg, repo: &str, mut r: ReceiveReq, body: &mut dyn Read) -> Res
                 let egress = cfg.egress.clone();
                 let put = std::thread::spawn(move || -> Res<u64> {
                     let mut body = ChannelReader { rx, buf: Vec::new(), at: 0, sent: 0 };
-                    ureq::put(&url)
+                    gateway_http().put(&url)
                         .header("x-githost-egress", &egress)
                         .header("content-length", &len.to_string())
                         .send(ureq::SendBody::from_reader(&mut body))?;
@@ -1591,7 +1802,7 @@ fn receive(cfg: &Cfg, repo: &str, mut r: ReceiveReq, body: &mut dyn Read) -> Res
                 return Err(e);
             }
         };
-        timing!("receive {repo}: received and indexed in {:?}", ti.elapsed());
+        eprintln!("receive {repo} {}: pack received and indexed in {:?}", r.key, ti.elapsed());
         res.objects = o.index.num_objects;
         new_pack = Some((r.key.clone(), o, put));
     }
@@ -1867,7 +2078,7 @@ fn discard_upload(cfg: &Cfg, new_pack: Option<(String, gix_pack::bundle::write::
 /// Delete `packs/<key>` from R2 through the gateway (one R2 call); best effort, as is the
 /// gateway's own delete of a refused pack.
 fn delete_object(cfg: &Cfg, key: &str) {
-    if let Err(e) = ureq::delete(format!("{}/internal/packs/{}", cfg.gateway, key)).header("x-githost-egress", &cfg.egress).call() {
+    if let Err(e) = gateway_http().delete(format!("{}/internal/packs/{}", cfg.gateway, key)).header("x-githost-egress", &cfg.egress).call() {
         eprintln!("delete {key}: {e}");
     }
 }
@@ -2558,7 +2769,7 @@ fn import(cfg: &Cfg, repo: &str, body: &[u8]) -> Res<serde_json::Value> {
     if !r.object.strip_prefix(repo).is_some_and(|o| o.starts_with('/')) {
         return Err("invalid import object".into());
     }
-    let resp = ureq::get(format!("{}/internal/imports/{}", cfg.gateway, r.object))
+    let resp = gateway_http().get(format!("{}/internal/imports/{}", cfg.gateway, r.object))
         .header("x-githost-egress", &cfg.egress)
         .call()?;
     let mut reader = BufReader::with_capacity(1 << 20, resp.into_body().into_reader());
@@ -2811,7 +3022,7 @@ fn upload_pack(cfg: &Cfg, repo: &str, body: &[u8], v2: bool, tags: &str, not: Op
     // "remote error: <msg>".
     let refuse = |req: tiny_http::Request, msg: &str| {
         let ctype = tiny_http::Header::from_bytes("content-type", "application/x-git-upload-pack-result").unwrap();
-        req.respond(tiny_http::Response::from_data(githost_wire::pkt(format!("ERR {msg}\n").as_bytes())).with_header(ctype)).ok();
+        answer(req, tiny_http::Response::from_data(githost_wire::pkt(format!("ERR {msg}\n").as_bytes())).with_header(ctype));
     };
     let parsed = if v2 {
         githost_wire::v2_request(body).and_then(|r| githost_wire::upload_request_v2(&r.args))
@@ -2934,7 +3145,7 @@ fn upload_pack(cfg: &Cfg, repo: &str, body: &[u8], v2: bool, tags: &str, not: Op
         }
         if !parsed.negotiating {
             let ctype = tiny_http::Header::from_bytes("content-type", "application/x-git-upload-pack-result").unwrap();
-            req.respond(tiny_http::Response::from_data(head).with_header(ctype)).ok();
+            answer(req, tiny_http::Response::from_data(head).with_header(ctype));
             return;
         }
         for (i, id) in spec.common.iter().enumerate() {
@@ -2961,7 +3172,7 @@ fn upload_pack(cfg: &Cfg, repo: &str, body: &[u8], v2: bool, tags: &str, not: Op
     }
     let ctype = tiny_http::Header::from_bytes("content-type", "application/x-git-upload-pack-result").unwrap();
     if !send_pack {
-        req.respond(tiny_http::Response::from_data(head).with_header(ctype)).ok();
+        answer(req, tiny_http::Response::from_data(head).with_header(ctype));
         return;
     }
 
@@ -2972,7 +3183,7 @@ fn upload_pack(cfg: &Cfg, repo: &str, body: &[u8], v2: bool, tags: &str, not: Op
     // here, chunk by chunk, so the protocol lines leave at once (tiny_http's own chunking holds
     // 8 KiB before it sends any) and memory holds one 64 KiB chunk.
     let head_len = head.len();
-    let mut socket = req.into_writer();
+    let mut socket = writer(req);
     let started = write!(
         socket,
         "HTTP/1.1 200 OK\r\nContent-Type: application/x-git-upload-pack-result\r\nx-githost-pack-stream: {head_len}\r\nx-githost-sideband: {max}\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n"
@@ -3092,6 +3303,146 @@ mod read_commands_tests {
 #[cfg(test)]
 mod drop_merged_tests {
     use super::*;
+
+    /// A reader that connects, asks for a large response and never reads it: once its connection
+    /// has upload-pack's send timeout, the write fails after making no progress for SEND_STALL, the
+    /// request's thread ends, and a pack retired while it was streaming goes with it.
+    #[test]
+    fn a_stalled_reader_releases_its_thread_and_the_retires_it_held() {
+        let data = std::env::temp_dir().join(format!("stalled-{}", std::process::id()));
+        let cfg = Cfg { data: data.clone(), gateway: String::new(), inbound: String::new(), egress: String::new(), grants: Arc::default(), fill: Arc::default() };
+        let (r, k) = ("r", |n: &str| format!("r/{n}.pack"));
+        put(&cfg, r, &k("old"), "abab");
+        let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
+        let addr = server.server_addr().to_ip().unwrap();
+        let mut client = std::net::TcpStream::connect(addr).unwrap();
+        client.write_all(b"POST /repos/r/upload-pack HTTP/1.1\r\nHost: e\r\nContent-Length: 0\r\n\r\n").unwrap();
+        let (serve_cfg, done) = (cfg.clone(), std::sync::mpsc::channel());
+        let serving = thread::spawn(move || {
+            let req = server.recv().unwrap();
+            // As upload-pack: the send timeout set, the packs held while the response streams.
+            let set = send_stall_timeout(*req.remote_addr().unwrap(), SEND_STALL);
+            let using = Using::new(&serve_cfg, r);
+            let mut socket = req.into_writer();
+            let chunk = vec![0u8; 1 << 16];
+            let started = std::time::Instant::now();
+            let failed = (0..(1 << 14)).find_map(|_| socket.write_all(&chunk).and_then(|()| socket.flush()).err());
+            drop(using);
+            done.0.send((set, failed.is_some(), started.elapsed())).unwrap();
+        });
+        // The response is streaming, and the pack is retired under it: held, not deleted.
+        thread::sleep(std::time::Duration::from_millis(300));
+        assert!(unmark(&cfg, r, &marker(&cfg, r, &k("old")), "abab"));
+        retire_pack(&cfg, r, "abab");
+        let pack = objects_dir(&cfg, r).join("pack/pack-abab.pack");
+        assert!(pack.exists(), "held while the response streams");
+        let (set, failed, took) = done.1.recv_timeout(std::time::Duration::from_secs(30)).expect("the stalled write never failed");
+        assert!(set, "the connection's send timeout was set");
+        assert!(failed, "the stalled write fails");
+        assert!(took < std::time::Duration::from_secs(20), "within a few stall timeouts: {took:?}");
+        serving.join().unwrap();
+        assert!(!pack.exists(), "the retire it held goes once the request ends");
+        drop(client);
+        std::fs::remove_dir_all(data).ok();
+    }
+
+    /// Back-date a file, as one an earlier process left.
+    fn age(p: &Path) {
+        let t = std::time::SystemTime::now() - std::time::Duration::from_secs(2 * 3600);
+        std::fs::File::options().write(true).open(p).unwrap().set_modified(t).unwrap();
+    }
+
+    fn files(cfg: &Cfg, repo: &str, name: &str) -> [PathBuf; 3] {
+        let pack = objects_dir(cfg, repo).join("pack");
+        ["pack", "idx", "idx.retired"].map(|e| pack.join(format!("pack-{name}.{e}")))
+    }
+
+    /// A repository's first use in a process sweeps what an earlier one left: a retired pack it
+    /// didn't live to delete, and an old pack no marker names. A marked pack stays, and so does an
+    /// unmarked one younger than an hour: another process may be indexing it before its marker.
+    #[test]
+    fn first_use_sweeps_an_earlier_process_leftovers_only() {
+        let data = std::env::temp_dir().join(format!("leftovers-{}", std::process::id()));
+        let cfg = Cfg { data: data.clone(), gateway: String::new(), inbound: String::new(), egress: String::new(), grants: Arc::default(), fill: Arc::default() };
+        let (r, k) = ("r", |n: &str| format!("r/{n}.pack"));
+        put(&cfg, r, &k("live"), "aaaa");
+        put(&cfg, r, &k("gone"), "bbbb");
+        put(&cfg, r, &k("indexing"), "cccc");
+        put(&cfg, r, &k("retired"), "dddd");
+        for n in ["gone", "indexing", "retired"] {
+            std::fs::remove_file(marker(&cfg, r, &k(n))).unwrap();
+        }
+        let [_, d_idx, d_retired] = files(&cfg, r, "dddd");
+        std::fs::rename(&d_idx, &d_retired).unwrap();
+        for n in ["aaaa", "bbbb", "dddd"] {
+            for f in files(&cfg, r, n) {
+                if f.exists() {
+                    age(&f);
+                }
+            }
+        }
+        let using = Using::new(&cfg, r);
+        let exists = |n: &str| files(&cfg, r, n).map(|f| f.exists());
+        assert_eq!(exists("aaaa"), [true, true, false], "a marked pack stays, however old");
+        assert_eq!(exists("bbbb"), [false, false, false], "an old pack no marker names goes");
+        assert_eq!(exists("cccc"), [true, true, false], "a fresh unmarked pack may be mid-index: it stays");
+        assert_eq!(exists("dddd"), [false, false, false], "an earlier process's retired pack goes");
+        // Only the first use sweeps: a later one lists nothing.
+        put(&cfg, r, &k("later"), "eeee");
+        std::fs::remove_file(marker(&cfg, r, &k("later"))).unwrap();
+        for f in files(&cfg, r, "eeee").into_iter().filter(|f| f.exists()) {
+            age(&f);
+        }
+        drop(Using::new(&cfg, r));
+        assert_eq!(exists("eeee"), [true, true, false], "a later use doesn't sweep");
+        drop(using);
+        std::fs::remove_dir_all(data).ok();
+    }
+
+    /// The sweep never takes a pack this process retired and still waits on: a request that began
+    /// before the retire may read it.
+    #[test]
+    fn the_sweep_spares_what_a_live_request_holds() {
+        let data = std::env::temp_dir().join(format!("leftovers-live-{}", std::process::id()));
+        let cfg = Cfg { data: data.clone(), gateway: String::new(), inbound: String::new(), egress: String::new(), grants: Arc::default(), fill: Arc::default() };
+        let (r, k) = ("r", |n: &str| format!("r/{n}.pack"));
+        let first = Using::new(&cfg, r);
+        put(&cfg, r, &k("held"), "ffff");
+        let reader = Using::new(&cfg, r);
+        assert!(unmark(&cfg, r, &marker(&cfg, r, &k("held")), "ffff"));
+        retire_pack(&cfg, r, "ffff");
+        for f in files(&cfg, r, "ffff").into_iter().filter(|f| f.exists()) {
+            age(&f);
+        }
+        let freed = {
+            let m = in_use().lock().unwrap();
+            sweep_leftovers(&data.join(r), m.get(&data.join(r)).unwrap())
+        };
+        assert_eq!(freed, 0);
+        assert_eq!(files(&cfg, r, "ffff").map(|f| f.exists()), [true, false, true], "held while the reader lives");
+        drop(reader);
+        drop(first);
+        assert_eq!(files(&cfg, r, "ffff").map(|f| f.exists()), [false, false, false], "gone once it ends");
+        std::fs::remove_dir_all(data).ok();
+    }
+
+    /// At startup, `<data>/tmp` loses what an earlier process left an hour ago or more.
+    #[test]
+    fn startup_sweeps_old_tmp_only() {
+        let data = std::env::temp_dir().join(format!("leftovers-tmp-{}", std::process::id()));
+        let tmp = data.join("tmp");
+        std::fs::create_dir_all(tmp.join("segw-old")).unwrap();
+        for f in ["new-old.pack", "segw-old/run-0", "new-fresh.pack"] {
+            std::fs::write(tmp.join(f), "x").unwrap();
+        }
+        age(&tmp.join("new-old.pack"));
+        let t = std::time::SystemTime::now() - std::time::Duration::from_secs(2 * 3600);
+        std::fs::File::open(tmp.join("segw-old")).unwrap().set_modified(t).unwrap();
+        sweep_tmp(&data);
+        assert!(!tmp.join("new-old.pack").exists() && !tmp.join("segw-old").exists(), "old leftovers go");
+        assert!(tmp.join("new-fresh.pack").exists(), "a file being written stays");
+        std::fs::remove_dir_all(data).ok();
+    }
 
     fn put(cfg: &Cfg, repo: &str, key: &str, name: &str) {
         let pack = objects_dir(cfg, repo).join("pack");
@@ -3446,6 +3797,36 @@ pub(crate) mod upload_tests {
         seen.lock().unwrap().iter().map(|(m, p, b)| (m.clone(), p.clone(), b.len())).collect()
     }
 
+    /// A gateway that accepts each connection, reads the request's head and never answers (the
+    /// egress that hung githost.ai's push): every call through `gateway_http()` fails within the stall
+    /// timeout instead of waiting for ever.
+    #[test]
+    fn an_egress_that_never_answers_fails_the_call() {
+        use std::io::Read as _;
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        std::thread::spawn(move || {
+            let mut held = Vec::new();
+            for s in listener.incoming().flatten() {
+                let mut s = s;
+                let mut head = [0u8; 512];
+                s.read(&mut head).ok();
+                held.push(s);
+            }
+        });
+        let cfg = cfg(&url);
+        let started = std::time::Instant::now();
+        let put = super::upload_to(&cfg, &format!("{url}/k"), "k", &{
+            let f = std::env::temp_dir().join(format!("stalled-egress-{}", std::process::id()));
+            std::fs::write(&f, b"PACK").unwrap();
+            f
+        });
+        assert!(put.is_err(), "the put fails");
+        let get = super::internal_get(&cfg, &format!("{url}/internal/packs/r1/k.pack"), "r1/k.pack").call();
+        assert!(get.is_err(), "the get fails");
+        assert!(started.elapsed() < std::time::Duration::from_secs(20), "within the stall timeout: {:?}", started.elapsed());
+    }
+
     #[test]
     fn what_fits_one_part_is_one_put() {
         let (url, seen) = gateway();
@@ -3704,5 +4085,73 @@ mod import_header_tests {
         line.clear();
         let e = read_header_line(&mut over, &mut line).unwrap_err();
         assert!(e.to_string().contains("bundle header line over"));
+    }
+}
+
+#[cfg(test)]
+mod keepalive_tests {
+    use super::*;
+    use std::io::{BufRead, BufReader, Read};
+    use std::net::TcpStream;
+
+    /// The engine's server loop (main), on a port of its own.
+    fn serve(cfg: Cfg) -> std::net::SocketAddr {
+        let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
+        let addr = server.server_addr().to_ip().unwrap();
+        thread::spawn(move || {
+            for req in server.incoming_requests() {
+                let cfg = cfg.clone();
+                thread::spawn(move || handle(&cfg, req));
+            }
+        });
+        addr
+    }
+
+    /// One response's status, its body read by its length, so the next starts where it ends.
+    fn response(r: &mut BufReader<TcpStream>) -> u16 {
+        let mut line = String::new();
+        r.read_line(&mut line).unwrap();
+        let status = line.split(' ').nth(1).and_then(|s| s.parse().ok()).unwrap_or(0);
+        let mut len = 0;
+        loop {
+            let mut h = String::new();
+            r.read_line(&mut h).unwrap();
+            if h == "\r\n" || h.is_empty() {
+                break;
+            }
+            if let Some((k, v)) = h.split_once(':')
+                && k.eq_ignore_ascii_case("content-length")
+            {
+                len = v.trim().parse().unwrap();
+            }
+        }
+        r.read_exact(&mut vec![0; len]).unwrap();
+        status
+    }
+
+    /// githost.ai, 2026-12-15: the gateway began sending receive-pack's body chunked (no length),
+    /// and the engine answered pushes, searches and logs with a bare 400 at random. tiny_http
+    /// drains a body of known length that a handler leaves unread, but not a chunked one: what
+    /// the handler left (the whole body, or only the last, empty chunk after a pack read to its
+    /// trailer) stayed in the connection, and the next request on it, of any kind, parsed as
+    /// garbage. Every answer now reads its request's body to the end first.
+    #[test]
+    fn a_chunked_body_answered_early_leaves_the_connection_clean_for_the_next_request() {
+        let data = std::env::temp_dir().join(format!("keepalive-{}", std::process::id()));
+        let cfg = Cfg { data, gateway: String::new(), inbound: "s".into(), egress: String::new(), grants: Arc::default(), fill: Arc::default() };
+        let addr = serve(cfg);
+        let mut c = TcpStream::connect(addr).unwrap();
+        c.set_read_timeout(Some(std::time::Duration::from_secs(10))).unwrap();
+        let mut r = BufReader::new(c.try_clone().unwrap());
+        let chunked = |path: &str, secret: &str| {
+            format!("POST {path} HTTP/1.1\r\nHost: e\r\n{secret}Transfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n6\r\n world\r\n0\r\n\r\n")
+        };
+        // Refused before anything reads the body: no secret, then a path that names no route.
+        for (first, status) in [(chunked("/repos/r/receive-pack", ""), 403), (chunked("/nowhere", "x-githost-secret: s\r\n"), 404)] {
+            c.write_all(first.as_bytes()).unwrap();
+            assert_eq!(response(&mut r), status);
+            c.write_all(b"GET /health HTTP/1.1\r\nHost: e\r\n\r\n").unwrap();
+            assert_eq!(response(&mut r), 200, "the request after a chunked body answered early");
+        }
     }
 }
