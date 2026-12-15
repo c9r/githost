@@ -693,6 +693,24 @@ export function shots(s: Seed): Shot[] {
           },
         ]
       : []),
+    ...(s.runners?.sessions.resumed !== undefined
+      ? [
+          {
+            id: "session-resumed",
+            title: "A session that resumed a stopped one, with its memory",
+            path: `/agents/builder-7/sessions/${s.runners.sessions.resumed}`,
+          },
+        ]
+      : []),
+    ...(s.runners?.sessions.fresh !== undefined
+      ? [
+          {
+            id: "session-fresh",
+            title: "A session that couldn't resume and started fresh",
+            path: `/agents/builder-7/sessions/${s.runners.sessions.fresh}`,
+          },
+        ]
+      : []),
     ...(s.runners?.sessions.asleep !== undefined
       ? [
           {

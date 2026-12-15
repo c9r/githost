@@ -33,10 +33,15 @@ export interface SeedRunnersIds {
   /** The runner's credential (a local seed's; lets a test go on appending to the live transcript). */
   runnerToken: string | undefined;
   offline: string | undefined;
-  /** builder-7's running session, its stopped one, and scout's asleep one. */
+  /**
+   * builder-7's running session; its stopped one; the one that resumed it; the one that couldn't
+   * resume and started fresh (the live one renews it); and scout's asleep one.
+   */
   sessions: {
     live: string | undefined;
     ended: string | undefined;
+    resumed: string | undefined;
+    fresh: string | undefined;
     asleep: string | undefined;
   };
 }
@@ -48,7 +53,13 @@ export async function seedRunners(a: SeedRunnersArgs): Promise<SeedRunnersIds> {
     runner: undefined,
     runnerToken: undefined,
     offline: undefined,
-    sessions: { live: undefined, ended: undefined, asleep: undefined },
+    sessions: {
+      live: undefined,
+      ended: undefined,
+      resumed: undefined,
+      fresh: undefined,
+      asleep: undefined,
+    },
   };
   const seedNow = process.env.SEED_NOW ?? "";
   const T0 = seedNow !== "" ? Date.parse(seedNow) : Date.now();
@@ -231,6 +242,28 @@ export async function seedRunners(a: SeedRunnersArgs): Promise<SeedRunnersIds> {
     await clock(3 * 24 * 60 + 119);
     await answer({ kept: [] });
     ids.sessions.ended = first;
+    // Started again, it resumes the stopped session (docs/api/runners.md "Resuming"): the runner
+    // continues the same conversation, with its memory, and says so.
+    await clock(2 * 24 * 60 + 90);
+    const again = await start("builder-7", goal, null);
+    await clock(2 * 24 * 60 + 89);
+    await answer({
+      native_id: "4c1d0e8a-0b7f-4a52-9a43-1e7f5c2b9d10",
+      workdir: "/srv/githostd/agents/builder-7",
+      resumed: true,
+    });
+    ids.sessions.resumed = again;
+    await clock(2 * 24 * 60);
+    await call(
+      "POST",
+      `/api/v3/users/builder-7/sessions/${again}/stop`,
+      undefined,
+      ines,
+    );
+    await clock(2 * 24 * 60 - 1);
+    await answer({ kept: [] });
+    // Started once more, it can't: the harness lost the conversation, so the runner starts fresh in
+    // the same folder and says why.
     await clock(26 * 60);
     second = await start(
       "builder-7",
@@ -244,7 +277,10 @@ export async function seedRunners(a: SeedRunnersArgs): Promise<SeedRunnersIds> {
     await answer({
       native_id: "9e2a7c41-55d3-4f0e-8b6a-2c8d4e1f7a39",
       workdir: "/srv/githostd/agents/builder-7",
+      resumed: false,
+      why: "Claude Code was reinstalled on studio and no longer has that conversation.",
     });
+    ids.sessions.fresh = second;
   });
 
   // scout: a start that failed, then a session that ran a turn and went to sleep.
