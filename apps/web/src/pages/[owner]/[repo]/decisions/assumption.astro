@@ -5,6 +5,8 @@
  * wrote it, and one sentence of yours. The sentence becomes a decision file in this repository,
  * committed as you, and githost takes it to the agent, as it does the answer to a question. From then
  * on this address leads to that file's page, which says who has been told and what they said back.
+ * A box beside the assumption on another page posts here too: `said`, and `back`, the path to return
+ * to once it's sent. Refused, it comes here, with what they wrote kept and why.
  * Whoever can read the status can read this (docs/api/statuses.md); to anyone else there's no such page.
  */
 import Layout from "../../../../layouts/Layout.astro";
@@ -24,7 +26,7 @@ import { HttpError } from "@githost/lib/http-error";
 import { agentShown, blobPath, repoParam } from "../../../../lib/format";
 import { load } from "../../../../lib/page";
 import { decisionPath, projectsPath } from "../../../../lib/record";
-import { SAID_MAX, answerFile, answerPath, assumptionPath, beliefKey, beliefRefOf } from "../../../../lib/repo/assumption";
+import { SAID_MAX, answerFile, answerPath, assumptionPath, backOf, beliefKey, beliefRefOf } from "../../../../lib/repo/assumption";
 import { onRepo } from "../../../../lib/repo/collab";
 import { repoPage } from "../../../../lib/repo/page";
 
@@ -101,7 +103,7 @@ if (Astro.request.method === "POST") {
           edits: [{ path, content: answerFile(ref, belief, status.at, me.name, said), base: null }],
         }),
       );
-      return Astro.redirect(`${here}&sent=1`, 303);
+      return Astro.redirect(backOf(form.get("back")) ?? `${here}&sent=1`, 303);
     } catch (e) {
       if (!(e instanceof HttpError) || e.status >= 500) throw e;
       error = e.status === 409 ? "Someone answered this since the page loaded. Reload to see what they said." : e.message;
