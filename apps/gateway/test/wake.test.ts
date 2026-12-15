@@ -294,6 +294,38 @@ describe("a comment's reach: a mention only sent never wakes (issues/reach.ts)",
     });
   });
 
+  it("a now names its writers and their repository, for the consumer's one check; send and no choice don't", async () => {
+    const { login, run } = inbox("Builder");
+    await run((sql) => {
+      const T = 8_000_000;
+      tookNow(sql, login, T);
+      const at = (i: number) => T + i * 1_000;
+      const on = (n: number, by: string, reach: "now" | "send" | undefined) => {
+        deliverSlot(
+          sql,
+          {
+            ...mention(login, n, by, 1, at(n)),
+            repo: REPO,
+            reason: "mention",
+            reach,
+          },
+          at(n),
+          SETTLE,
+        );
+        fireSlot(sql, slotKey(REPO, issue(n), undefined), at(n) + 10_000);
+      };
+      on(1, "Rhea", "now");
+      on(2, "bo", "send");
+      on(3, "cy", undefined);
+      on(4, "builder", "now");
+      const wake = checkWake(sql, login, false, T + 2 * WAKE_AFTER_MS).wake;
+      expect(wake?.repo).toBe("acme/web");
+      // Its own comment's "now" never makes the agent its own teammate.
+      expect(wake?.writers).toEqual(["rhea"]);
+      expect(wake?.authors).toEqual(["rhea", "cy", "builder"]);
+    });
+  });
+
   it("no choice keeps today's behavior: the line carries no reach, and wakes", async () => {
     const { login, run } = inbox();
     await run((sql) => {
