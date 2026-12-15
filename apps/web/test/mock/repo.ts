@@ -792,6 +792,28 @@ const TENANTS: Record<
       });
     if (method === "GET" && url.pathname === "/")
       return json({ tenantId: 1, kind: "Organization", base: "read" });
+    if (method === "GET" && url.pathname === "/directory/repos") {
+      // One page: any cursor is one this Tenant never gave.
+      if (
+        url.searchParams.get("ownerId") !== "1" ||
+        (url.searchParams.get("cursor") ?? "") !== ""
+      )
+        return json({ type: "contract", message: "cursor" }, 400);
+      return json({
+        repos: [
+          atlasEntry,
+          {
+            ...atlasEntry,
+            repoId: 8,
+            name: "empty-repo",
+            description: null,
+            visibility: "public",
+            pushedAt: null,
+          },
+        ],
+        next: null,
+      });
+    }
     return undefined;
   },
   t101: (method, url) => {

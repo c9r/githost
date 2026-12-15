@@ -106,6 +106,12 @@ export const GAPS = {
       "Search's links to your recent repositories pick from the first 100 you read, by id",
     closes: "plat-git (a sort on /reads/repos)",
   },
+  "org-repo-count": {
+    missing: "how many of an org's repositories the viewer reaches",
+    meanwhile: "an org's Repositories heading has no count",
+    closes:
+      "plat-git (counts the Tenant keeps as repositories come, go and change visibility)",
+  },
 } as const satisfies Record<
   string,
   { missing: string; meanwhile: string; closes: string }
