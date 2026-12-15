@@ -1410,6 +1410,20 @@ dl.summary dd::before {
   line-height: 1.5rem;
   margin-inline-end: calc(-1 * var(--gap)); /* spacing: the strut takes no room */
 }
+/* On a phone, side by side wrapped into ragged columns (Started over nothing, Attempt alone): there
+   it's a list instead, each label in one column at the left and its value beside it on its line. */
+@media (max-width: 39.99rem) {
+  dl.summary {
+    flex-direction: column;
+    gap: var(--space-1);
+  }
+  dl.summary > div {
+    display: grid;
+    grid-template-columns: 6.5rem minmax(0, 1fr);
+    align-items: baseline;
+    gap: var(--space-3);
+  }
+}
 
 /* ---- Live indicator */
 .dot {
