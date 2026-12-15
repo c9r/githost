@@ -72,11 +72,12 @@ const TOKEN_PERMISSIONS = [
   "checks",
   "actions",
   "secrets",
+  "variables",
   "repository_hooks",
   "administration",
   "metadata",
 ] as const;
-/** What a job token may carry: write at most; never secrets, repository_hooks, administration. */
+/** What a job token may carry: write at most; never secrets, variables, repository_hooks, administration. */
 const JOB_PERMISSIONS = [
   "contents",
   "issues",

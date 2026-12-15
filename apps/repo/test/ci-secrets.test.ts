@@ -53,7 +53,10 @@ async function inRepo<T>(
   });
 }
 
-async function as(id: number): Promise<Record<string, string>> {
+async function as(
+  id: number,
+  scopes?: Record<string, "read" | "write">,
+): Promise<Record<string, string>> {
   const seal = await testSeal({
     iss: "auth",
     key: TEST_KEYS.authPrivate,
@@ -63,7 +66,18 @@ async function as(id: number): Promise<Record<string, string>> {
       login: "u" + String(id),
       owner: null,
       chain: [],
-      token: null,
+      token:
+        scopes === undefined
+          ? null
+          : {
+              id: "fine",
+              repos: "all",
+              scopes,
+              refs: null,
+              paths: null,
+              expiresAt: null,
+              agentsOrg: null,
+            },
       grantVersion: null,
       credential: { kind: "signed-in" },
       session: null,
@@ -78,10 +92,11 @@ async function call<T>(
   path: string,
   who: number | undefined,
   body?: unknown,
+  scopes?: Record<string, "read" | "write">,
 ): Promise<{ status: number; body: T }> {
   const res = await stub(repoId).fetch("https://repo" + path, {
     method,
-    headers: who === undefined ? {} : await as(who),
+    headers: who === undefined ? {} : await as(who, scopes),
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
   });
   const text = await res.text();
@@ -250,10 +265,12 @@ describe("Actions variables (/ci/variables)", () => {
         })
       ).status,
     ).toBe(409);
-    // A reader reads them: configuration, not secrets.
-    expect(
-      (await call(r, "GET", "/ci/variables/REGION", 99)).body,
-    ).toMatchObject({ name: "REGION", value: "eu" });
+    // Configuration, not secrets, but for those with a role here: not a public repository's
+    // readers', nor anyone's signed out.
+    for (const path of ["/ci/variables", "/ci/variables/REGION"]) {
+      expect((await call(r, "GET", path, 99)).status).toBe(403);
+      expect((await call(r, "GET", path, undefined)).status).toBe(401);
+    }
     expect(
       (await call(r, "PATCH", "/ci/variables/REGION", OWNER, { name: "zone" }))
         .status,
@@ -315,5 +332,30 @@ describe("Actions variables (/ci/variables)", () => {
     expect((await call(r, "DELETE", "/ci/variables/ZONE", OWNER)).status).toBe(
       404,
     );
+  });
+
+  it("asks a fine-grained token for variables, as GitHub does: actions isn't enough", async () => {
+    const r = await repository();
+    const ask = async (
+      method: string,
+      path: string,
+      scopes: Record<string, "read" | "write">,
+      body?: unknown,
+    ): Promise<number> =>
+      (await call(r, method, path, OWNER, body, scopes)).status;
+    const made = { name: "REGION", value: "eu" };
+    expect(await ask("POST", "/ci/variables", { actions: "write" }, made)).toBe(
+      403,
+    );
+    expect(
+      await ask("POST", "/ci/variables", { variables: "read" }, made),
+    ).toBe(403);
+    expect(
+      await ask("POST", "/ci/variables", { variables: "write" }, made),
+    ).toBe(201);
+    expect(await ask("GET", "/ci/variables", { actions: "write" })).toBe(403);
+    expect(await ask("GET", "/ci/variables", { variables: "read" })).toBe(200);
+    expect(await ask("GET", "/ci/secrets", { variables: "write" })).toBe(403);
+    expect(await ask("GET", "/ci/secrets", { secrets: "write" })).toBe(200);
   });
 });
