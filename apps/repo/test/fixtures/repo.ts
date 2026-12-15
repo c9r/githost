@@ -160,6 +160,21 @@ const REPO_FIXTURES = {
     answer: { repoId: REPOS.personRepo, description: "Kiosk firmware" },
     match: ["repoId", "description"],
   } satisfies Fixture<Repo.Edit, unknown>,
+  webEditsOnItsCallersSeal: {
+    name: "web edits the description on its caller's seal",
+    method: "PATCH",
+    route: "/",
+    path: "/",
+    object: repoObject(REPOS.personRepo),
+    caller: { kind: "service", iss: "web", purpose: "collab", for: "person" },
+    body: { description: "Kiosk firmware, and its tools" },
+    status: 200,
+    answer: {
+      repoId: REPOS.personRepo,
+      description: "Kiosk firmware, and its tools",
+    },
+    match: ["repoId", "description"],
+  } satisfies Fixture<Repo.Edit, unknown>,
   aReaderMayNotEdit: {
     name: "a reader of a public repository may not edit it",
     method: "PATCH",
@@ -233,7 +248,7 @@ const REPO_FIXTURES = {
     caller: { kind: "seal", as: "stranger" },
     body: null,
     status: 404,
-    answer: { type: "not-found" },
+    answer: { type: "not-found", message: "Not Found" },
     match: ["type"],
   } satisfies Fixture<null, unknown>,
   aSiteAdminPurges: {
