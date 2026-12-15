@@ -149,7 +149,7 @@ The first run takes a few minutes. A new custom domain needs a minute or two for
 | `signin`             |                          | Sign-in providers (below).                                                                                                                                                                   |
 | `push.subject`       |                          | A `mailto:` or `https:` address where the browser vendors' push services can reach whoever runs the instance ([Push notifications](push.md)). Default: the instance's origin.                |
 | `acceptance`         | `--acceptance`           | Turns on the `/acceptance/*` administration interface used by githost's test battery, and prints its token once. Off by default. Without it, those routes answer 404.                        |
-| `rateLimitNamespace` | `--rate-limit-namespace` | The anonymous rate limiter's `namespace_id` (default 1001). It must be unique in the account.                                                                                                |
+| `rateLimitNamespace` | `--rate-limit-namespace` | The rate limiters' first `namespace_id` (default 1001, the API's anonymous limiter; anonymous git's is 2 above it, 1003). Neither may be used by another Worker in the account. |
 | `sourceRepo`         |                          | The repository the docs pages link to as their source and for "Suggest a change", such as your fork's `https://github.com/<you>/githost` (default githost's upstream).                       |
 | `vars`               |                          | The gateway's optional settings, such as `PLANS` ([Deploying](deploy.md#optional-settings)).                                                                                                 |
 | `eventShards`        |                          | No longer used: githost's queues aren't sharded. An instance that had it set drains its shard queues on the next deploy, then you remove it ([Upgrading](upgrading.md#event-shards)).        |
@@ -278,6 +278,7 @@ It runs these steps in order, each under its own heading:
 - **Settings**, then **Cloudflare account**: the account holding `example.com`'s zone, through the profile, saved to `githost.staging.jsonc`.
 - **Version**: the release it deploys, "(a new instance)".
 - **Preflight**: the release, "R2 enabled", "staging.example.com has no DNS record of its own yet" and "example.com is on Cloudflare's nameservers". A ⚠ line is a warning and the run goes on; a ✗ stops it before anything is built, naming what to do. Fix that and rerun.
+- **Contract with the running commit**: on an upgrade, `node scripts/contract.ts --other <commit>` against the commit the instance's deploy record says it runs: this checkout's gateway with that commit's engine, and that commit's gateway with this checkout's engine, since running engines keep their image until they stop. A failure stops the run before anything is built. It compiles the other commit's engine, about four minutes the first time. A first deploy has nothing to pair with and says "skipped: no deploy record"; so does a dry run, a redeploy of the same commit, and a rollback to a release older than the check. `--no-contract` skips it for a rollback that can't wait.
 - **Building**: the WebAssembly module and the web UI, a minute or two the first time.
 - **D1 databases**: `githost-staging-accounts`, with "(read replication auto)".
 - **R2**: the bucket `githost-staging-packs` and its three lifecycle rules.
@@ -287,6 +288,7 @@ It runs these steps in order, each under its own heading:
 - **Instance**: `.cloudflare/selfhost/staging.example.com/instance.json`, then the web UI built for it.
 - **Deploy**: three `cf deploy` runs on the first deploy (the gateway without the web binding, the web UI, then the gateway again). The container deploys take the longest.
 - **Migrations**: it waits for `https://staging.example.com` to answer while the custom domain gets its DNS record and certificate, a minute or two and at most five. Then it syncs until "pending: 0".
+- **Done**: what it created, and the tag `deployed/staging.example.com/<YYYYMMDD-HHMM>-<commit>` pushed to the checkout's `origin` (or "not tagged" where origin won't take it, which doesn't fail the deploy). Tags are only added, never moved; githost's CI pairs main with the newest `deployed/githost.ai/*`.
 - **The summary**: the URL, the **claim link** (shown once), and where the new **`ACCEPTANCE_TOKEN`** is kept: `githost-gateway.staging.env` in the secrets folder.
 - **Checks**: the checks below that need no browser, run against the new instance, ending in a summary to paste anywhere: it holds no secrets.
 
