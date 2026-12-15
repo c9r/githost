@@ -9,6 +9,7 @@
 // - packs/repack and packs/swap: a Container job's start and end (jobs-ops.ts).
 // - packs/reclaim: reclaim's scan or rewrite, started as a Container job (reclaim-ops.ts).
 // - packs/index: code search's index build, started as a Container job (search/search-ops.ts).
+// - packs/commits: a step of commit search's walk, one engine log page (search/commits-ops.ts).
 // - packs/collect: garbage packs deleted from R2 past their grace, a page at a time (collect-ops.ts).
 // - packs/orphans: packs a job stored and never listed, found a page at a time (orphans-ops.ts).
 import * as ForksSql from "../forks/forks-sql.ts";
@@ -20,9 +21,11 @@ import { storageKey } from "../git/git-fetch.ts";
 import type * as Jobs from "./jobs.ts";
 import * as JobsOps from "./jobs-ops.ts";
 import * as PacksSql from "./packs-sql.ts";
+import * as CheckOps from "./check-ops.ts";
 import * as CollectOps from "./collect-ops.ts";
 import * as OrphansOps from "./orphans-ops.ts";
 import * as ReclaimOps from "./reclaim-ops.ts";
+import * as CommitsOps from "../search/commits-ops.ts";
 import * as SearchOps from "../search/search-ops.ts";
 
 interface PacksReceiveExpireMessage {
@@ -49,8 +52,10 @@ interface PacksSettleMessage {
 type PacksMessage =
   | PacksReceiveExpireMessage
   | PacksSettleMessage
+  | CheckOps.CheckMessage
   | CollectOps.CollectMessage
   | OrphansOps.OrphansMessage
+  | Jobs.CommitsMessage
   | Jobs.IndexMessage
   | Jobs.ReclaimMessage
   | Jobs.RepackMessage
@@ -156,6 +161,10 @@ async function receivePacksMessage(
       return ReclaimOps.reclaim(access.context);
     case "packs/index":
       return SearchOps.index(access.context);
+    case "packs/check":
+      return CheckOps.start(access.context, message);
+    case "packs/commits":
+      return CommitsOps.walk(access.context);
     case "packs/collect":
       return CollectOps.collect(access.context);
     case "packs/orphans":
@@ -308,12 +317,22 @@ const packsPolicies: Queue.Policies<PacksMessage> = {
   },
   "packs/reclaim": {
     kind: "must-not-be-lost",
-    why: "Reclaim's next step (a scan, or a rewrite of the pack it picked): how a pushed-away object leaves storage. Lost, its mark stays set and nothing sends it again until the next deletion or forced update. Its one call starts the Container job; a failed start is recorded and retried by itself, never thrown.",
-    cost: 1,
+    why: "Reclaim's next step (a scan, or a rewrite of the pack it picked): how a pushed-away object leaves storage. Lost, its mark stays set and nothing sends it again until the next deletion or forced update. Two calls: the job's roots stored (EngineService put), then the Container job started; a failed start is recorded and retried by itself, never thrown.",
+    cost: 2,
   },
   "packs/index": {
     kind: "may-be-dropped",
     why: "A code index build, marked by a push to HEAD's branch or a query that found the index behind: ordered against the pack jobs, one at a time. Lost, its mark stays set and the next job's end, push or query sends it again; only the index's freshness waits. Its one call starts the Container job; a failed start is recorded and marked again, never thrown.",
+    cost: 1,
+  },
+  "packs/check": {
+    kind: "must-not-be-lost",
+    why: "An administrator's connectivity check, recorded as the running pack job: lost, its job holds the repository's one job slot until its deadline swap refuses it. Two calls: the roots object's put, then the Container job's start; a failed start ends the job refused, never thrown.",
+    cost: 2,
+  },
+  "packs/commits": {
+    kind: "may-be-dropped",
+    why: "A step of commit search's walk, marked by a push to HEAD's branch, by the step before, or by a query that found the index behind. Lost, its mark stays set, and the next push, or a query once it's overdue, sends it again; only the index's freshness waits. Its one call is the engine's log page; a failure is logged and marked again, never thrown.",
     cost: 1,
   },
   "packs/collect": {

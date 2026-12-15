@@ -428,6 +428,30 @@ async function routeIssues(
         IssuesSql.selectTimeline(sql, repoId, number(), after, limit),
       );
     }
+    case "GET /issues/comments": {
+      await allows(access, "issues:read");
+      return json(
+        IssuesSql.selectRepoComments(
+          sql,
+          repoId,
+          Parse.queryAfter(url),
+          Parse.queryLimit(url, DEFAULT_LIMIT),
+        ),
+      );
+    }
+    case "GET /issues/:number(\\d+)/events": {
+      await can(access, issueAction("issues:read", "pulls:read"));
+      IssuesOps.mustIssue(access, number());
+      return json(
+        IssuesSql.selectEvents(
+          sql,
+          repoId,
+          number(),
+          Parse.queryAfter(url),
+          Parse.queryLimit(url, DEFAULT_LIMIT),
+        ),
+      );
+    }
     case "GET /issues/comments/:commentId(\\d+)": {
       await allows(access, "issues:read");
       return json(
@@ -521,6 +545,13 @@ async function routeIssues(
         ),
       );
     }
+    case "GET /labels/:name": {
+      await allows(access, "issues:read");
+      return json(
+        IssuesSql.selectLabelByName(sql, repoId, Parse.param(params, "name")) ??
+          IssuesOps.notFound("label not found"),
+      );
+    }
     case "PUT /labels/:name": {
       const save = Parse.parseLabelSave(
         Parse.param(params, "name"),
@@ -557,6 +588,13 @@ async function routeIssues(
           Parse.queryAfter(url),
           Parse.queryLimit(url, DEFAULT_LIMIT),
         ),
+      );
+    }
+    case "GET /milestones/:number(\\d+)": {
+      await allows(access, "issues:read");
+      return json(
+        IssuesSql.selectMilestone(sql, repoId, number()) ??
+          IssuesOps.notFound("milestone not found"),
       );
     }
     case "POST /milestones":

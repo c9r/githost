@@ -63,6 +63,12 @@ async function route(request: Request, env: Env): Promise<Response> {
       return await SignInService.postLink(signin, request);
     case "DELETE /service/signin/links/:login":
       return await SignInService.deleteLink(signin, param("login"));
+    case "POST /service/signin/accounts/:login/identities":
+      return await SignInService.postAccountIdentity(
+        signin,
+        param("login"),
+        request,
+      );
     case "GET /service/signin/identities":
       return await SignInService.getIdentities(signin);
     case "DELETE /service/signin/identities/:provider/:subject":

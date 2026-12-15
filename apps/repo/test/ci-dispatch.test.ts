@@ -181,6 +181,20 @@ async function world(): Promise<World> {
             size: log.byteLength,
           });
         },
+        logParts: (granted, keys) => {
+          w.engineCalls.push(["logParts", { granted, keys }]);
+          return Promise.resolve(
+            keys.map((k) => {
+              const log = w.logs.get(k);
+              return log === undefined ? "" : new TextDecoder().decode(log);
+            }),
+          );
+        },
+        deleteLogs: (granted, keys) => {
+          w.engineCalls.push(["deleteLogs", { granted, keys }]);
+          for (const k of keys) w.logs.delete(k);
+          return Promise.resolve(keys.length);
+        },
         code: <T>(_g: unknown, action: string, params: unknown) => {
           w.engineCalls.push([action, params]);
           return Promise.resolve({
@@ -1674,6 +1688,156 @@ describe("job logs", () => {
     // A private repository's log isn't anyone's: an anonymous caller is refused before the engine.
     expect((await download(null)).status).not.toBe(200);
     expect(gets).toHaveLength(1);
+  });
+
+  it("takes a running job's log in live parts, pages them to readers, and drops them after the whole log", async () => {
+    const w = await world();
+    const r = await registered(w);
+    const post = (path: string, body: unknown) =>
+      w.stub.fetch("https://repo/ci/dispatches/" + r.id + "/jobs/" + path, {
+        method: "POST",
+        headers: { authorization: "Bearer " + r.seal },
+        body: JSON.stringify(body),
+      });
+    const base = "ci/r" + String(w.repoId) + "/logs/" + String(r.build);
+    const part = (seq: number): string => base + "/parts/" + String(seq);
+    // Each part's grant writes only its own key; the part is counted at once.
+    for (const seq of [0, 2, 7]) {
+      const res = await post(String(r.build) + "/log/parts/" + String(seq), {});
+      expect(res.status, await res.clone().text()).toBe(200);
+      const upload = await res.json<{
+        key: string;
+        scope: { keys: string[] };
+        maxBytes: number;
+      }>();
+      expect(upload).toMatchObject({
+        key: part(seq),
+        scope: { keys: [part(seq)] },
+        maxBytes: CiLogsOps.LOG_PART_MAX_BYTES,
+      });
+    }
+    expect(
+      (
+        await post(
+          String(r.build) + "/log/parts/" + String(CiLogsOps.MAX_LOG_PARTS),
+          {},
+        )
+      ).status,
+    ).toBe(422);
+    const job = await withAccess(w, (a) =>
+      CiRunsSql.selectJob(a.context.sql, w.repoId, r.build),
+    );
+    expect(job).toMatchObject({ log: "live", logParts: 8 });
+    // Parts 0 and 2 landed, 1 didn't: it reads as "", and the page goes on, LIVE_PAGE at most.
+    w.logs.set(part(0), new TextEncoder().encode("one\n"));
+    w.logs.set(part(2), new TextEncoder().encode("three\n"));
+    const calls = w.engineCalls.length;
+    const first = await withAccess(w, (a) => CiLogsOps.liveLog(a, r.build, 0));
+    expect(first).toEqual({
+      jobId: r.build,
+      status: job?.status,
+      complete: false,
+      parts: 8,
+      next: CiLogsOps.LIVE_PAGE,
+      text: "one\nthree\n",
+    });
+    const asked = w.engineCalls.slice(calls);
+    expect(asked).toHaveLength(1);
+    expect(asked[0]?.[0]).toBe("logParts");
+    expect(asked[0]?.[1]).toMatchObject({ keys: [0, 1, 2, 3, 4, 5].map(part) });
+    const rest = await withAccess(w, (a) =>
+      CiLogsOps.liveLog(a, r.build, first.next),
+    );
+    expect(rest).toMatchObject({ next: 8, complete: false, text: "" });
+    // Read to the end: no engine call.
+    const before = w.engineCalls.length;
+    expect(
+      await withAccess(w, (a) => CiLogsOps.liveLog(a, r.build, 8)),
+    ).toMatchObject({ next: 8, text: "" });
+    expect(w.engineCalls.length).toBe(before);
+
+    // The whole log stored: complete once every part was read, no more parts, and the parts'
+    // drop queued for later, so a reader tailing them finishes first.
+    const t0 = Date.now();
+    w.logs.set(base, new TextEncoder().encode("one\nthree\n"));
+    expect(
+      (await post(String(r.build) + "/log/stored", { bytes: 10 })).status,
+    ).toBe(200);
+    expect(
+      await withAccess(w, (a) => CiLogsOps.liveLog(a, r.build, 8)),
+    ).toMatchObject({ complete: true });
+    expect((await post(String(r.build) + "/log/parts/8", {})).status).toBe(409);
+    const queued = await withAccess(w, (a) =>
+      a.context.sql
+        .exec<{ payload: string; scheduled: number }>(
+          "SELECT payload, scheduled FROM actor_queue WHERE type = 'ci/drop-parts'",
+        )
+        .toArray(),
+    );
+    expect(queued).toHaveLength(1);
+    expect(queued[0]?.scheduled).toBeGreaterThanOrEqual(t0 + 10 * 60_000);
+    const message = JSON.parse(
+      queued[0]?.payload ?? "{}",
+    ) as CiLogsOps.DropPartsMessage;
+    expect(message).toEqual({
+      type: "ci/drop-parts",
+      jobId: r.build,
+      parts: 8,
+    });
+    await withAccess(w, (a) => CiLogsOps.dropParts(a.context, message));
+    const dropped = w.engineCalls.at(-1);
+    expect(dropped?.[0]).toBe("deleteLogs");
+    expect(dropped?.[1]).toMatchObject({
+      keys: [0, 1, 2, 3, 4, 5, 6, 7].map(part),
+    });
+    expect(w.logs.has(part(0))).toBe(false);
+    expect(w.logs.has(base)).toBe(true);
+  });
+
+  it("RepoService takes a live part: the Repo's grant, then the engine's put, at most a MiB", async () => {
+    const w = await world();
+    const r = await registered(w);
+    const puts: { key: string; body: string }[] = [];
+    const logPut: LogPut = async (_access, req, log) => {
+      const body = await new Response(log).text();
+      puts.push({ key: req.key, body });
+      return { key: req.key, bytes: body.length };
+    };
+    const url =
+      "https://repo/ci/" +
+      String(w.repoId) +
+      "/dispatches/" +
+      r.id +
+      "/jobs/" +
+      String(r.build) +
+      "/log/parts/";
+    const upload = (seq: string, length: number, body?: string) =>
+      handleRepoService(
+        new Request(url + seq, {
+          method: "POST",
+          headers: {
+            authorization: "Bearer " + r.seal,
+            "content-length": String(length),
+          },
+          ...(body === undefined ? {} : { body }),
+        }),
+        env,
+        { logPut },
+      );
+    const res = await upload("0", 6, "build\n");
+    expect(res.status, await res.clone().text()).toBe(204);
+    expect(puts).toEqual([
+      {
+        key:
+          "ci/r" + String(w.repoId) + "/logs/" + String(r.build) + "/parts/0",
+        body: "build\n",
+      },
+    ]);
+    expect((await upload("1", CiLogsOps.LOG_PART_MAX_BYTES + 1)).status).toBe(
+      413,
+    );
+    expect((await upload("01", 1, "x")).status).toBe(404);
+    expect(puts).toHaveLength(1);
   });
 
   it("grants the runner its job's one log key, records it stored, and reads it a bounded range at a time", async () => {

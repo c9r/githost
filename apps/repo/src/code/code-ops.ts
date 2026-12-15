@@ -29,6 +29,7 @@ import type { CodeFailed, RepoName } from "../packs/packs.ts";
 import * as ProtectionSql from "../protection/protection-sql.ts";
 import * as ProvenanceSql from "../provenance/provenance-sql.ts";
 import * as RefsSql from "../refs/refs-sql.ts";
+import * as CommitsOps from "../search/commits-ops.ts";
 import * as SearchOps from "../search/search-ops.ts";
 import type * as Engine from "../repo/engine-port.ts";
 import { matchesAny } from "../repo/patterns.ts";
@@ -434,6 +435,8 @@ async function answerOf(
       return tags(call, p);
     case "search":
       return search(call, p);
+    case "searchCommits":
+      return searchCommits(call, p);
   }
 }
 
@@ -494,6 +497,39 @@ async function search(call: CodeCall, p: Params): Answer<"search"> {
     indexed: manifest.indexed,
     behind,
   };
+}
+
+/** Commit search over the Repo's own index of HEAD's branch's history (search/commits-ops.ts). */
+function searchCommits(call: CodeCall, p: Params): Answer<"searchCommits"> {
+  const q = needString(p, "q").trim();
+  if (q === "") return fail(422, "a search needs words or qualifiers");
+  if (q.length > SEARCH_MAX_QUERY)
+    return fail(
+      422,
+      `a search is at most ${String(SEARCH_MAX_QUERY)} characters`,
+    );
+  const sort = optString(p, "sort");
+  if (sort !== undefined && sort !== "author-date" && sort !== "committer-date")
+    return fail(422, "sort is author-date or committer-date");
+  const order = optString(p, "order");
+  if (order !== undefined && order !== "asc" && order !== "desc")
+    return fail(422, "order is asc or desc");
+  const { context } = call;
+  const found = context.storage.transactionSync(() =>
+    CommitsOps.search(
+      context,
+      {
+        q,
+        ...(sort === undefined ? {} : { sort }),
+        ...(order === undefined ? {} : { order }),
+        page: intParam(p, "page", 1, Number.MAX_SAFE_INTEGER),
+        per_page: intParam(p, "per_page", SEARCH_PER_PAGE, SEARCH_MAX_PER_PAGE),
+      },
+      Date.now(),
+    ),
+  );
+  if ("invalid" in found) return fail(422, found.invalid);
+  return Promise.resolve(found);
 }
 
 async function tree(call: CodeCall, p: Params): Answer<"tree"> {
@@ -690,6 +726,7 @@ async function compare(call: CodeCall, p: Params): Answer<"compare"> {
   const base = resolve(call.context, needString(p, "base"));
   const head = resolve(call.context, needString(p, "head"));
   const files = p.files;
+  const path = optString(p, "path");
   const cmp = await engine<
     Omit<
       CodeActions["compare"]["answer"],
@@ -707,6 +744,8 @@ async function compare(call: CodeCall, p: Params): Answer<"compare"> {
     ...(files !== undefined && files !== null
       ? { files: optBool(p, "files") }
       : {}),
+    // path: that one file's diff, under the one-file budget (a page's "Load diff").
+    ...(path !== undefined ? { path } : {}),
   });
   return {
     ...cmp,

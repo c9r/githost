@@ -6,8 +6,9 @@
 // - `POST /git/fetch`: at most 4 (D1, RepoDomain's plan, then EngineService concat; or EngineDomain
 //   upload-pack and EngineService tmp, for the pack the engine stored). The pack never passes
 //   through a Domain: RepoService pipes the engine's stream into its answer.
-// - `POST /git/receive`: 4 (D1, RepoDomain's start, EngineDomain receive-pack with the pack piped,
-//   RepoDomain's commit). Push hooks will add their one call when repo has a registration. A push
+// - `POST /git/receive`: at most 6 (D1, RepoDomain's start, EngineDomain receive-pack with the
+//   pack piped, the hooks leaf's /register and /push, RepoDomain's commit). The leaf is called only
+//   when there's something to judge or register, once per route whatever the push carries. A push
 //   that dies after start is released by the receive's expiry (packs-actor.ts).
 import {
   getAuthClaims,
@@ -45,6 +46,10 @@ import { CHANGED_MAX } from "../watches/watches.ts";
 import type * as Refs from "../refs/refs.ts";
 import { sessionError, validateSession } from "../provenance/session.ts";
 import { storageKey } from "./git-fetch.ts";
+import type { HooksService } from "@githost/hooks/client";
+import type * as PushHooks from "../pushhooks/pushhooks.ts";
+import * as PushHooksJudge from "../pushhooks/pushhooks-judge.ts";
+import { SKIP_OPTION } from "../pushhooks/pushhooks.ts";
 import { RECEIVE_HEADER } from "./git-receive.ts";
 import {
   parseFetchHead,
@@ -63,6 +68,7 @@ const notFound = (): never => {
 async function routeGitService(
   routing: Routing<Env>,
   engine: EnginePort,
+  hooks: HooksService,
 ): Promise<Response> {
   const [segment, rest] = nextPathSegment(routing.path);
   if (!isPathEnd(rest)) return notFound();
@@ -78,7 +84,7 @@ async function routeGitService(
     case "fetch":
       return await postFetch(routing, engine);
     case "receive":
-      return await postReceive(routing, engine);
+      return await postReceive(routing, engine, hooks);
     default:
       return notFound();
   }
@@ -178,6 +184,7 @@ async function postFetch(
 async function postReceive(
   routing: Routing<Env>,
   engine: EnginePort,
+  hooks: HooksService,
 ): Promise<Response> {
   const { env, request } = routing;
   const anonymous = await gitClaim(env, request, true);
@@ -223,6 +230,7 @@ async function postReceive(
       commands: head.commands,
       atomic,
       declared: head.declared,
+      hooksOption: hooksOption(head.options.pushOptions),
     })
   ).json<ReceiveStarted>();
   if ("refused" in started) return answer([line(started)]);
@@ -242,6 +250,8 @@ async function postReceive(
       ),
     ENGINE_STALL_MS,
   );
+  const verdict =
+    engineAnswer === STALLED ? null : await judgePush(hooks, s, engineAnswer);
   const committed = await (
     await call("commit", {
       id: s.id,
@@ -256,6 +266,7 @@ async function postReceive(
         engineAnswer === STALLED
           ? { kind: "stalled", error: PUSH_STALLED }
           : outcomeOf(engineAnswer),
+      hooks: verdict,
       session,
       propose: proposeOptions(head.options.pushOptions),
     })
@@ -277,6 +288,46 @@ function pushSession(
   if (named === undefined) return null;
   const v = validateSession(named);
   return v.ok ? v.href : { error: "session: " + sessionError(v.reason) };
+}
+
+/**
+ * A push's last `-o githost.hooks=<v>`, null without one; a bare `-o githost.hooks` is the empty
+ * value, which start refuses as it refuses any but `skip`.
+ */
+function hooksOption(options: readonly string[]): string | null {
+  const named = options
+    .filter((o) => o === SKIP_OPTION || o.startsWith(SKIP_OPTION + "="))
+    .map((o) => o.slice(SKIP_OPTION.length + 1))
+    .at(-1);
+  return named ?? null;
+}
+
+/**
+ * The push hooks' verdict on what the engine accepted, from the hooks leaf (pushhooks-judge.ts):
+ * null when the engine refused the push, or when there is no registration and the push makes none
+ * (no call). At most two calls to the leaf: register, then judge.
+ */
+async function judgePush(
+  leaf: HooksService,
+  s: Extract<ReceiveStarted, { started: unknown }>["started"],
+  a: ReceiveAnswer,
+): Promise<PushHooks.Verdict | null> {
+  if (a.kind !== "received" || a.error !== null) return null;
+  const h = s.hooks;
+  if (h.registration === null && a.hooks?.githost === undefined) return null;
+  return PushHooksJudge.judge({
+    leaf: { hooks: leaf, key: h.key, now: Date.now() },
+    reg: h.registration,
+    code: h.code,
+    engine: PushHooksJudge.engineHooksOf(a.hooks),
+    // refs/for refs become pull requests, never refs: hooks judge branches (judged()).
+    updates: s.engine.commands,
+    pusher: h.pusher,
+    admin: h.admin,
+    hooksGranted: h.hooksGranted,
+    skip: h.skip,
+    registering: h.registering,
+  });
 }
 
 /** A push's `-o title=`, `-o description=` and `-o topic=`: the last of each, null without. */

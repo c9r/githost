@@ -197,7 +197,9 @@ interface MergeRefused {
     | "conflict"
     | "paths"
     | "over-limit"
-    | "unavailable";
+    | "unavailable"
+    /** The push hooks refused the merged tip (A-473): `message` is their lines. */
+    | "hooks";
   readonly message: string;
   readonly blockers?: readonly Blocker[] | undefined;
   /** The first conflicting paths, at most MAX_CONFLICT_PATHS. */

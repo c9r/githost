@@ -95,7 +95,7 @@ the push lands, and a few seconds later the reaction shows:
     update of a matching ref runs it, even one that changes no file (a branch deleted, say).
   - `ref`: ref names or globs (`refs/heads/main`, `refs/heads/release-*`). Without it, every branch.
   - `content: true`: the hook also gets each change's old and new text, as raw text: a file's
-    front matter is the hook's to parse.
+    front matter is the hook's to parse. A deletion comes with its path and `oldOid` but no text.
   - `partial: true`: the hook can judge part of a push (see "Limits").
   - `name`: the name refusals and records use. Without it, the function's name, else `push#<n>`
     (`pushed#<n>`).
@@ -164,14 +164,11 @@ it, and it can't refuse anything. "Try it locally" has one. It acts through `$`:
   login or a list of logins. The notice names the hook and the pusher, and its title is `text`.
   Notices from one hook with one `key` (by default the ref) gather in one thread. The pusher isn't
   told about their own push, and no one who can't read the repository is told anything.
-- **`$.comment({pull: n} | {issue: n}, body)`** comments on a pull request or an issue as
-  `register.ts[hook]`, a name no account can have. The comment ends with a line naming the hook
-  and the pusher. On an issue file (an issue that's a file in the repository, numbered as GitHub's
-  issue routes number it), the comment is a file beside it, committed as `register.ts[hook]` with
-  the pusher's authority: their push to the issue's branch and their path grants. The default
-  branch's push hooks judge that commit as any other, and a protected branch refuses it. At most 3
-  comments on issue files a push, over all its hooks. A number that's neither a pull request nor
-  an issue, or a write the pusher couldn't make, fails the hook's run, saying so.
+- **`$.comment({pull: n} | {issue: n}, body)`** comments on a pull request or an issue as the
+  pusher, who could have written it themselves. The comment ends with a line naming the hook and
+  the pusher. An issue file (an issue that's a file in the repository) can't be commented on from
+  a hook yet. A number that's neither a pull request nor an issue githost can comment on fails the
+  hook's run, saying so; the reaction's other effects still apply.
 - **`$.log(...)`** lines become the hook's run's message, each as `<hook>: <line>`, since a reaction
   has no `remote:` lines.
 - **All or nothing:** a reaction that throws does nothing, and its run records `threw` with the

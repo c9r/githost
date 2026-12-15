@@ -1,0 +1,53 @@
+// The push hooks aspect's HTTP surface: can() once at the edge, then local SQL.
+import { HttpError } from "@githost/lib/http-error";
+import type { Routing } from "@githost/lib/routing";
+import type { Env } from "../cloudflare.ts";
+import { json, openedOf } from "../issues/issues-http.ts";
+import { can } from "../repo/can.ts";
+import type * as Repo from "../repo/repo.ts";
+import { matchRoute, requireAccepted } from "../route-guard.ts";
+import { PUSH_HOOKS_ROUTES } from "./pushhooks-routes.ts";
+import * as PushHooksSql from "./pushhooks-sql.ts";
+import type { Listing } from "./pushhooks.ts";
+
+/** A page of runs, when per_page doesn't say (main's). */
+const PER_PAGE = 30;
+
+/** `per_page` clamped to 1..100 (default 30), and `before` a safe integer or absent, else 422. */
+function pageOf(url: URL): { limit: number; before: number | null } {
+  const per = Number(url.searchParams.get("per_page") ?? PER_PAGE);
+  const limit =
+    Number.isFinite(per) && per >= 1
+      ? Math.min(Math.floor(per), PushHooksSql.RUNS_PAGE_MAX)
+      : PER_PAGE;
+  const b = url.searchParams.get("before");
+  const before = b === null ? null : Number(b);
+  if (before !== null && !Number.isSafeInteger(before))
+    throw new HttpError({
+      status: 422,
+      type: "validation",
+      message: "before must be a run id",
+    });
+  return { limit, before };
+}
+
+async function routePushHooks(
+  access: Repo.ContextAccess,
+  routing: Routing<Env>,
+): Promise<Response> {
+  const { request, url } = routing;
+  const { route } = matchRoute(PUSH_HOOKS_ROUTES, request.method, url.pathname);
+  requireAccepted(route, openedOf(access));
+  await can(access, "contents:read");
+  const { limit, before } = pageOf(url);
+  const { sql } = access.context;
+  const listing: Listing = {
+    registration: PushHooksSql.selectRegistration(sql)?.registration ?? null,
+    registering: PushHooksSql.selectRegistering(sql, Date.now()),
+    runs: PushHooksSql.selectRuns(sql, limit, before),
+    limit,
+  };
+  return json(listing, 200);
+}
+
+export { pageOf, routePushHooks };

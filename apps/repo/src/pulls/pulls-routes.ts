@@ -192,6 +192,23 @@ const PULLS_ROUTES: readonly Route[] = [
   },
   {
     aspect: "pulls",
+    method: "GET",
+    path: "/pulls/:number(\\d+)/reviews/:reviewId(\\d+)",
+    accepts: read,
+    subrequests: 1,
+    summary:
+      "A submitted review, or the caller's own pending one; 404 for another's pending.",
+  },
+  {
+    aspect: "pulls",
+    method: "GET",
+    path: "/pulls/:number(\\d+)/reviews/:reviewId(\\d+)/comments",
+    accepts: read,
+    subrequests: 1,
+    summary: "A page of a submitted review's live line comments, oldest first.",
+  },
+  {
+    aspect: "pulls",
     method: "PUT",
     path: "/pulls/:number(\\d+)/reviews/:reviewId(\\d+)",
     accepts: write,
@@ -232,6 +249,32 @@ const PULLS_ROUTES: readonly Route[] = [
     subrequests: 1,
     summary:
       "A page of the pull's threads, each with its live comments (at most 100), resolution and whether it's outdated.",
+  },
+  {
+    aspect: "pulls",
+    method: "GET",
+    path: "/pulls/:number(\\d+)/threads/:threadId(\\d+)",
+    accepts: read,
+    subrequests: 1,
+    summary:
+      "One thread with its live comments (at most 100); 404 when it isn't this pull's or has none left.",
+  },
+  {
+    aspect: "pulls",
+    method: "GET",
+    path: "/pulls/comments",
+    accepts: read,
+    subrequests: 1,
+    summary:
+      "A page of the repository's live review comments, every pull's, oldest first.",
+  },
+  {
+    aspect: "pulls",
+    method: "GET",
+    path: "/pulls/comments/:commentId(\\d+)",
+    accepts: read,
+    subrequests: 1,
+    summary: "One live review comment.",
   },
   {
     aspect: "pulls",

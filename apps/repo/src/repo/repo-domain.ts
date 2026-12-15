@@ -20,6 +20,7 @@ import { ALARM_BUDGETS } from "../routes.ts";
 import type { Env } from "../cloudflare.ts";
 import { routeCi } from "../ci/ci-http.ts";
 import { routeProtection } from "../protection/protection-http.ts";
+import { routePushHooks } from "../pushhooks/pushhooks-http.ts";
 import { routeReleases } from "../releases/releases-http.ts";
 import * as ReleasesSql from "../releases/releases-sql.ts";
 import * as SearchSql from "../search/search-sql.ts";
@@ -58,6 +59,7 @@ import * as PullsSql from "../pulls/pulls-sql.ts";
 import * as RefsDomain from "../refs/refs-domain.ts";
 import * as StoredSql from "../stored/stored-sql.ts";
 import * as ProtectionSql from "../protection/protection-sql.ts";
+import * as PushHooksSql from "../pushhooks/pushhooks-sql.ts";
 import { matchRoute, requireAccepted } from "../route-guard.ts";
 import * as RefsSql from "../refs/refs-sql.ts";
 import {
@@ -113,6 +115,7 @@ const MIGRATIONS: readonly Migration[] = [
   ...ExportSql.migrations,
   ...SearchSql.migrations,
   ...WebhooksSql.migrations,
+  ...PushHooksSql.migrations,
 ];
 
 /** A contributing aspect's routes: the rest of the path after its segment. */
@@ -142,6 +145,7 @@ const ASPECT_ROUTES: Readonly<Record<string, AspectRouter>> = {
   decisions: routeDecisions,
   record: routeRecord,
   provenance: routeProvenance,
+  "push-hooks": routePushHooks,
   // POST /commits is the commits aspect's; GET /commits/:oid/pulls is the pulls aspect's.
   commits: (access, routing) =>
     ownsCommitsPath(routing.request.method, routing.url.pathname)
@@ -152,6 +156,7 @@ const ASPECT_ROUTES: Readonly<Record<string, AspectRouter>> = {
   ci: routeCi,
   packs: routePacks,
   protection: routeProtection,
+  rules: routeProtection,
   releases: routeReleases,
   watches: routeWatches,
   overlaps: routeOverlap,

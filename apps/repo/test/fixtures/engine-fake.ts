@@ -38,6 +38,9 @@ const noEngine: Engine.Port = {
   logRange() {
     return unexpected("logRange");
   },
+  logParts() {
+    return unexpected("logParts");
+  },
   deleteLogs() {
     return unexpected("deleteLogs");
   },
@@ -106,5 +109,26 @@ function engineAnswering(
   };
 }
 
+/**
+ * A fake answering `push-hooks` as the engine does when no hook's paths or content matched (api.rs
+ * push-hooks: `{}`), recording calls in `calls`.
+ */
+function engineHooks(calls: EngineCall[]): Engine.Port {
+  return {
+    ...noEngine,
+    code<T>(
+      _granted: Granted,
+      action: CodeAction,
+      params: Engine.Params,
+    ): Promise<Engine.Answer<T>> {
+      calls.push({ action, params });
+      if (action !== "push-hooks")
+        return Promise.reject(new Error("unexpected engine call: " + action));
+      // The one action this fake answers: the caller's T is push-hooks' answer.
+      return Promise.resolve({ ok: true, value: {} } as Engine.Answer<T>);
+    },
+  };
+}
+
 export type { EngineCall };
-export { noEngine, engineAnswering, enginePacks };
+export { noEngine, engineAnswering, engineHooks, enginePacks };

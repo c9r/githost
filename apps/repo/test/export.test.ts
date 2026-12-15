@@ -551,95 +551,31 @@ describe("restore", () => {
     );
   });
 
-  it("carries an older export forward: the migrations it predates run over its rows", async () => {
+  it("restores only on the githost version that wrote it: an older or a newer export is refused", async () => {
     const src = await repository("private");
-    await sql(src.repoId, (s) => {
-      for (const [id, root] of [
-        [100, null],
-        [101, 100],
-      ] as const)
-        s.exec(
-          "INSERT INTO review_comments (comment_id, number, author_id, author_relation, body, path, side, commit_oid, original_commit_oid, original_line, created_at, root_id) VALUES (?, 1, ?, 'OWNER', 'b', 'f', 'RIGHT', ?, ?, 1, 1, ?)",
-          id,
-          OWNER_ID,
-          A,
-          A,
-          root,
-        );
-      // As an export from before pulls/7 has it: no count yet (the column is dropped on the way in).
-      s.exec(
-        "INSERT INTO review_threads (root_id, number, live_count) VALUES (100, 1, 0)",
-      );
-    });
     const m = await body<Manifest>(await call(src.name, "POST", ""), 201);
-    type Page = { columns: string[]; rows: unknown[][] };
-    const pages = new Map<string, Page>();
-    for (const t of m.tables)
-      pages.set(
-        t.name,
-        await body<Page>(
-          await call(src.name, "GET", `/${m.id}/tables/${t.name}`),
-        ),
-      );
-    // The export as a githost before pulls/7 and pulls/8 wrote it.
-    const older = {
-      ...m,
-      migrations: m.migrations.filter(
-        (k) => k !== "pulls/7" && k !== "pulls/8",
-      ),
-    };
     const dst = await repository("private");
-    await payer(dst.repoId);
-    const { id } = await body<{ id: string }>(
-      await restore(dst.name, "POST", "", { manifest: older }),
-      201,
+    // As a githost before pulls/8 wrote it: no data migration carries it forward.
+    const older = await body<{ message: string }>(
+      await restore(dst.name, "POST", "", {
+        manifest: {
+          ...m,
+          migrations: m.migrations.filter((k) => k !== "pulls/8"),
+        },
+      }),
+      409,
     );
-    for (const t of m.tables) {
-      const p = pages.get(t.name);
-      if (p === undefined || p.rows.length === 0) continue;
-      await body(
-        await restore(
-          dst.name,
-          "POST",
-          `/${id}/tables/${encodeURIComponent(t.name)}`,
-          { columns: p.columns, rows: p.rows },
-        ),
-      );
-    }
-    await body(await restore(dst.name, "POST", `/${id}/commit`));
-    expect(
-      await sql(dst.repoId, (s) => ({
-        threads: s
-          .exec("SELECT root_id, live_count FROM review_threads")
-          .toArray(),
-        pulls: s
-          .exec(
-            "SELECT version FROM _migrations WHERE aspect = 'pulls' ORDER BY version DESC LIMIT 1",
-          )
-          .toArray(),
-        repo: s.exec("SELECT repo_id, name FROM repo").toArray(),
-        queue: s
-          .exec(
-            "SELECT COUNT(*) AS n FROM sqlite_master WHERE name = 'actor_queue'",
-          )
-          .one(),
-      })),
-    ).toEqual({
-      // pulls/7 counted the thread's live comments over the restored rows.
-      threads: [{ root_id: 100, live_count: 2 }],
-      pulls: [{ version: 8 }],
-      repo: [{ repo_id: dst.repoId, name: dst.name }],
-      queue: { n: 1 },
-    });
-    // From a newer githost, refused.
-    const other = await repository("private");
+    expect(older.message).toContain("older githost");
+    expect(older.message).toContain("pulls/8");
     const newer = await body<{ message: string }>(
-      await restore(other.name, "POST", "", {
+      await restore(dst.name, "POST", "", {
         manifest: { ...m, migrations: [...m.migrations, "pulls/99"] },
       }),
       409,
     );
     expect(newer.message).toContain("newer githost");
+    // The same version's export is taken.
+    await body(await restore(dst.name, "POST", "", { manifest: m }), 201);
   });
 
   it("takes an object in parts it started, and no other upload (B-9, B-10)", async () => {

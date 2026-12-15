@@ -125,7 +125,7 @@ async function append(
 
 async function read(
   from: number,
-  as: "person" | "agent" | "stranger" = "person",
+  as: "person" | "agent" | "stranger" | "admin" = "person",
 ) {
   return await call(
     await principalSeal(as, "session"),
@@ -303,7 +303,7 @@ describe("an append's body", () => {
 });
 
 describe("reading", () => {
-  it("pages a part at a time, from where it's asked; the agent reads its own, a stranger nothing", async () => {
+  it("pages a part at a time, from where it's asked; the agent and an administrator read, a stranger nothing", async () => {
     await world();
     await append(0, LINE1);
     await append(LINE1.length, LINE2, true);
@@ -333,6 +333,7 @@ describe("reading", () => {
       final: true,
     });
     expect((await read(0, "agent")).status).toBe(200);
+    expect((await read(0, "admin")).status).toBe(200);
     expect((await read(0, "stranger")).status).toBe(404);
     const none = await call(
       await principalSeal("person", "session"),
@@ -638,6 +639,7 @@ async function counted(
       ...context.env,
       transcripts: countingBucket(context.env.transcripts, calls),
       TenantDomain: countingTenants(context.env.TenantDomain, calls),
+      AccountDomain: countingTenants(context.env.AccountDomain, calls),
     };
     await run({
       context: { ...context, env: countedEnv },
@@ -649,12 +651,13 @@ async function counted(
 }
 
 describe("each route's calls, within its row", () => {
-  it("PUT none; POST one put; GET the chain's membership and one get", async () => {
+  it("PUT none; POST one put; GET the chain's membership, the administrator check and one get", async () => {
     await world();
     const runner = await r1();
-    // The worst GET asks: a reader in the chain, a member of the owner's (1), then the part (1).
-    await setChain("agent", ["stranger", "person"]);
-    await setMembers("person", [], ["stranger"]);
+    // The worst GET asks: a reader in the chain, no longer a member of the owner's (1), whether
+    // it's a site administrator (1), then the part (1).
+    await setChain("agent", ["admin", "person"]);
+    await setMembers("person", [], []);
     const bytes = new TextEncoder().encode(LINE1).buffer;
     const runs: readonly [
       string,
@@ -689,9 +692,9 @@ describe("each route's calls, within its row", () => {
       ],
       [
         "GET /transcripts/:session",
-        await principalSeal("stranger", "session"),
+        await principalSeal("admin", "session"),
         (a) => TranscriptOps.readTranscript(a, "s1", new URLSearchParams()),
-        ["t" + String(ACCOUNTS.person), "get"],
+        ["t" + String(ACCOUNTS.person), "a" + String(ACCOUNTS.admin), "get"],
       ],
     ];
     for (const [key, bearer, run, expected] of runs) {

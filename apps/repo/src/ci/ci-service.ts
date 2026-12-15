@@ -4,6 +4,7 @@
 // binds the engine (config/workers.ts's DAG) and the engine's bucket.
 //
 //   POST /ci/:repoId/dispatches/:id/jobs/:jobId/log   (raw bytes, Content-Length required)
+//   POST /ci/:repoId/dispatches/:id/jobs/:jobId/log/parts/:seq   (a live part, at most 1 MiB: 2)
 //   GET  /ci/:repoId/jobs/:jobId/log                   (the whole log, raw, with its length: 2)
 //   GET  /ci/:repoId/runs/:runId[/attempts/:n]/logs    (the attempt's logs ZIP: at most 4)
 //
@@ -15,7 +16,8 @@
 // Bound: 3 subrequests. The Repo's grant for the job's log key (its route checks the claims and the
 // job), the engine's put, then the Repo recording the size the engine answered, not the runner's
 // word. A body with no Content-Length is refused (411), and one past LOG_MAX_BYTES too (413), before
-// any call: the engine's put is fixed-length.
+// any call: the engine's put is fixed-length. A live part, while the job runs: the Repo's grant for
+// the part's key, which counts it (1), and the engine's put (1); 204.
 import { HttpError } from "@githost/lib/http-error";
 import { directR2, presignGet } from "@githost/lib/presign";
 import type { Routing } from "@githost/lib/routing";
@@ -27,7 +29,7 @@ import type { Env } from "../cloudflare.ts";
 import type * as Ci from "./ci.ts";
 import type { CollabAccess } from "../issues/issues-client.ts";
 import * as CiClient from "./ci-client.ts";
-import { LOG_MAX_BYTES } from "./ci-logs-ops.ts";
+import { LOG_MAX_BYTES, LOG_PART_MAX_BYTES } from "./ci-logs-ops.ts";
 import { runLogsFilename } from "./ci-service-client.ts";
 
 /** The engine's log put, as RepoService calls it (a test gives a fake). */
@@ -51,16 +53,29 @@ const notFound = (): never => {
   throw new HttpError({ status: 404, type: "not-found", message: "Not Found" });
 };
 
-/** `:repoId/dispatches/:id/jobs/:jobId/log` below `/ci`: the ids, else 404. */
+/**
+ * `:repoId/dispatches/:id/jobs/:jobId/log[/parts/:seq]` below `/ci`: the ids, and the live part's
+ * seq (null for the whole log), else 404.
+ */
 function logPath(path: string): {
   repoId: number;
   dispatchId: string;
   jobId: number;
+  seq: number | null;
 } {
   const parts = path.split("/").slice(1);
-  const [repo, dispatches, dispatchId, jobs, job, log] = parts;
+  const [repo, dispatches, dispatchId, jobs, job, log, partsSeg, seqSeg] =
+    parts;
+  const part = parts.length === 8;
   if (
-    parts.length !== 6 ||
+    part &&
+    (partsSeg !== "parts" ||
+      seqSeg === undefined ||
+      !/^(?:0|[1-9]\d{0,5})$/.test(seqSeg))
+  )
+    return notFound();
+  if (
+    (parts.length !== 6 && !part) ||
     repo === undefined ||
     !/^[1-9]\d{0,15}$/.test(repo) ||
     dispatches !== "dispatches" ||
@@ -79,7 +94,12 @@ function logPath(path: string): {
     // A malformed escape names no dispatch.
     return notFound();
   }
-  return { repoId: Number(repo), dispatchId: id, jobId: Number(job) };
+  return {
+    repoId: Number(repo),
+    dispatchId: id,
+    jobId: Number(job),
+    seq: part ? Number(seqSeg) : null,
+  };
 }
 
 /** The request's bearer token: the dispatch's claims, which the Repo's route checks. */
@@ -96,8 +116,8 @@ function bearerOf(request: Request): string {
   return token;
 }
 
-/** The body's declared length: 411 without one, 413 past LOG_MAX_BYTES. */
-function lengthOf(request: Request): number {
+/** The body's declared length: 411 without one, 413 past `most` (LOG_MAX_BYTES, or a part's). */
+function lengthOf(request: Request, most: number): number {
   const header = request.headers.get("content-length");
   if (header === null || !/^\d{1,16}$/.test(header))
     throw new HttpError({
@@ -106,11 +126,15 @@ function lengthOf(request: Request): number {
       message: "A job's log is uploaded with its Content-Length",
     });
   const bytes = Number(header);
-  if (bytes > LOG_MAX_BYTES)
+  if (bytes > most)
     throw new HttpError({
       status: 413,
       type: "too-large",
-      message: "A job's log is at most " + String(LOG_MAX_BYTES) + " bytes",
+      message:
+        (most === LOG_MAX_BYTES ? "A job's log" : "A live log part") +
+        " is at most " +
+        String(most) +
+        " bytes",
     });
   return bytes;
 }
@@ -366,8 +390,25 @@ async function routeCiService(
       message: "Method not allowed",
     });
   const token = bearerOf(request);
-  const bytes = lengthOf(request);
   const access = { RepoDomain: env.RepoDomain, token };
+  // A live part: the Repo's grant, which counts it (1), then the engine's put (1).
+  if (at.seq !== null) {
+    const bytes = lengthOf(request, LOG_PART_MAX_BYTES);
+    const upload = await CiClient.logPartUpload(
+      access,
+      at.repoId,
+      at.dispatchId,
+      at.jobId,
+      at.seq,
+    );
+    await logPut(
+      { EngineService: env.EngineService },
+      { grant: upload.grant, scope: upload.scope, key: upload.key, bytes },
+      bodyOf(request.body),
+    );
+    return new Response(null, { status: 204 });
+  }
+  const bytes = lengthOf(request, LOG_MAX_BYTES);
   const upload = await CiClient.logUpload(
     access,
     at.repoId,

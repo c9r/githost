@@ -302,9 +302,13 @@ describe("pulls: reviews", () => {
         first: at(B, T0 + 4),
         second: at(C, T0 + 5),
         unknown: at(A, T0 + 6),
-        listed: PullsSql.selectReviews(access.context.sql, 1001, n, 0, 10).items.map(
-          (r) => r.revision,
-        ),
+        listed: PullsSql.selectReviews(
+          access.context.sql,
+          1001,
+          n,
+          0,
+          10,
+        ).items.map((r) => r.revision),
         feed: access.context.sql
           .exec<{ payload: string }>(
             "SELECT payload FROM repo_events WHERE type = 'pulls.synchronized' ORDER BY rowid",
@@ -713,6 +717,108 @@ describe("pulls: threads and merging", () => {
     expect(out.root).toBe(out.first);
   });
 
+  it("reads one review, its comments, one thread and the repository's comments by id", async () => {
+    const out = await withCollab((access) => {
+      const { sql } = access.context;
+      const n = open(access).number;
+      const m = open(access, "other").number;
+      const r = PullsOps.submitReview(
+        access,
+        owner,
+        n,
+        {
+          event: "COMMENT",
+          comments: [
+            { path: "a.ts", line: 3, body: "Hmm." },
+            { path: "b.ts", line: 7, body: "Typo." },
+          ],
+        },
+        T0 + 1,
+      );
+      const loose = PullsOps.commentOnLine(
+        access,
+        agent,
+        m,
+        { path: "c.ts", line: 1, body: "Elsewhere." },
+        T0 + 2,
+      );
+      // The agent's pending review is theirs to read by id, and nobody else's.
+      PullsOps.submitReview(
+        access,
+        agent,
+        n,
+        { comments: [{ path: "a.ts", line: 4, body: "Draft." }] },
+        T0 + 3,
+      );
+      const pendingId =
+        PullsOps.pendingReview(access, agent, n)?.review.reviewId ?? 0;
+      const ofReview = PullsSql.selectReviewCommentsOf(
+        sql,
+        1001,
+        n,
+        r.reviewId,
+        0,
+        1,
+      );
+      const ofReviewRest = PullsSql.selectReviewCommentsOf(
+        sql,
+        1001,
+        n,
+        r.reviewId,
+        Number(ofReview.next),
+        1,
+      );
+      const firstComment = ofReview.items[0]?.commentId ?? 0;
+      return {
+        review: PullsOps.review(access, null, n, r.reviewId)?.state,
+        wrongPull: PullsOps.review(access, null, m, r.reviewId),
+        mine: PullsOps.review(access, agent, n, pendingId)?.state,
+        notYours: PullsOps.review(access, reader, n, pendingId),
+        signedOut: PullsOps.review(access, null, n, pendingId),
+        ofReview: ofReview.items.map((c) => c.body),
+        ofReviewRest: [
+          ofReviewRest.items.map((c) => c.body),
+          ofReviewRest.next,
+        ],
+        otherPull: PullsSql.selectReviewCommentsOf(
+          sql,
+          1001,
+          m,
+          r.reviewId,
+          0,
+          10,
+        ).items.length,
+        thread: PullsOps.thread(access, n, firstComment)?.comments.map(
+          (c) => c.body,
+        ),
+        threadElsewhere: PullsOps.thread(access, m, firstComment),
+        repo: PullsSql.selectRepoReviewComments(sql, 1001, 0, 10).items.map(
+          (c) => [c.pull, c.body],
+        ),
+        one: PullsSql.selectReviewComment(sql, 1001, loose.commentId)?.body,
+        n,
+        m,
+      };
+    });
+    expect(out.review).toBe("COMMENTED");
+    expect(out.wrongPull).toBeUndefined();
+    expect(out.mine).toBe("PENDING");
+    expect(out.notYours).toBeUndefined();
+    expect(out.signedOut).toBeUndefined();
+    expect(out.ofReview).toEqual(["Hmm."]);
+    expect(out.ofReviewRest).toEqual([["Typo."], null]);
+    expect(out.otherPull).toBe(0);
+    expect(out.thread).toEqual(["Hmm."]);
+    expect(out.threadElsewhere).toBeUndefined();
+    // Every pull's submitted comments, oldest first; a pending review's drafts aren't among them.
+    expect(out.repo).toEqual([
+      [out.n, "Hmm."],
+      [out.n, "Typo."],
+      [out.m, "Elsewhere."],
+    ]);
+    expect(out.one).toBe("Elsewhere.");
+  });
+
   it("leaves a locked pull's threads to those who write here: its author reading only is refused", async () => {
     const out = await withCollab((access) => {
       const n = open(access).number;
@@ -741,10 +847,8 @@ describe("pulls: threads and merging", () => {
       PullsOps.resolveThread(access, owner, root.commentId, true, T0 + 5);
       return {
         locked,
-        resolved: PullsSql.selectThreadRow(
-          access.context.sql,
-          root.commentId,
-        )?.resolvedAt,
+        resolved: PullsSql.selectThreadRow(access.context.sql, root.commentId)
+          ?.resolvedAt,
       };
     });
     expect(out.locked).toBe(403);

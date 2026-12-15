@@ -11,6 +11,7 @@ import * as Collaborators from "@githost/rest/collaborators";
 import * as Forks from "@githost/rest/forks";
 import * as Invitations from "@githost/rest/invitations";
 import * as Issues from "@githost/rest/issues";
+import * as Branches from "@githost/rest/branches";
 import * as Protection from "@githost/rest/protection";
 import * as Webhooks from "@githost/rest/webhooks";
 import * as Pulls from "@githost/rest/pulls";
@@ -19,6 +20,7 @@ import * as CommitsRest from "@githost/rest/commits";
 import * as Code from "@githost/rest/code";
 import * as Contents from "@githost/rest/contents";
 import * as ProvenanceRest from "@githost/rest/provenance";
+import * as PushHooksRest from "@githost/rest/pushhooks";
 import * as RecordRest from "@githost/rest/record";
 import * as Repos from "@githost/rest/repos";
 import * as Search from "@githost/rest/search";
@@ -59,7 +61,7 @@ interface Case {
 /** Each principal route, a path that reaches it, and its body: each reaches its bound. */
 /** A route of the issues area: issues, their comments and reactions, labels, milestones. */
 const issuesRoute = (path: string): boolean =>
-  /\/repos\/:owner\/:repo\/(issues|labels|milestones)/.test(path);
+  /\/repos\/:owner\/:repo\/(issues|labels|milestones|assignees)/.test(path);
 
 const PIN_ = "/api/v3/repos/acceptance/pin";
 const R_ = "/api/v3/repos/:owner/:repo";
@@ -70,13 +72,13 @@ const pullsRoute = (path: string): boolean =>
 
 /** A write of the accounts and repositories area: its key is `METHOD path`. */
 const accountRoute = (key: string): boolean =>
-  /^(POST \/api\/v3\/(user|orgs\/:org)\/repos|(PATCH|DELETE) \/api\/v3\/repos\/:owner\/:repo|PATCH \/api\/v3\/user|\w+ \/api\/v3\/users\/:username\/site_admin|(PUT|DELETE) \/api\/v3\/repos\/:owner\/:repo\/collaborators\/:username|GET \/api\/v3\/repos\/:owner\/:repo\/collaborators|\w+ \/api\/v3\/user\/repository_invitations(\/:invitation_id)?|GET \/api\/v3\/repos\/:owner\/:repo\/(activity|events)|\w+ \/api\/v3\/repos\/:owner\/:repo\/(forks|merge-upstream)|\w+ \/api\/v3\/repos\/:owner\/:repo\/archived-refs(\/restore)?|DELETE \/api\/v3\/repos\/:owner\/:repo\/git\/refs\/:ref|POST \/api\/v3\/repos\/:owner\/:repo\/provenance\/sessions|GET \/api\/v3\/repos\/:owner\/:repo\/(commits|provenance)\/:ref|POST \/api\/v3\/repos\/:owner\/:repo\/files|GET \/api\/v3\/repos\/:owner\/:repo\/(commits|compare\/\*basehead|blame\/\*path|tarball\/\*ref|zipball\/\*ref|contents\/\*path|readme|readme\/\*dir|git\/trees\/:sha|git\/blobs\/:sha)|(PUT|DELETE) \/api\/v3\/repos\/:owner\/:repo\/contents\/\*path|POST \/api\/repos\/:owner\/:repo\/projects)$/.test(
+  /^(POST \/api\/v3\/(user|orgs\/:org)\/repos|(PATCH|DELETE) \/api\/v3\/repos\/:owner\/:repo|PATCH \/api\/v3\/user|\w+ \/api\/v3\/users\/:username\/site_admin|(PUT|DELETE) \/api\/v3\/repos\/:owner\/:repo\/collaborators\/:username|GET \/api\/v3\/repos\/:owner\/:repo\/collaborators|\w+ \/api\/v3\/user\/repository_invitations(\/:invitation_id)?|GET \/api\/v3\/repos\/:owner\/:repo\/(activity|events)|\w+ \/api\/v3\/repos\/:owner\/:repo\/(forks|merge-upstream)|\w+ \/api\/v3\/repos\/:owner\/:repo\/archived-refs(\/restore)?|DELETE \/api\/v3\/repos\/:owner\/:repo\/git\/refs\/:ref|POST \/api\/v3\/repos\/:owner\/:repo\/provenance\/sessions|GET \/api\/v3\/repos\/:owner\/:repo\/push-hooks|GET \/api\/v3\/repos\/:owner\/:repo\/(commits|provenance)\/:ref|POST \/api\/v3\/repos\/:owner\/:repo\/files|GET \/api\/v3\/repos\/:owner\/:repo\/(commits|compare\/\*basehead|blame\/\*path|tarball\/\*ref|zipball\/\*ref|contents\/\*path|readme|readme\/\*dir|git\/trees\/:sha|git\/blobs\/:sha)|(PUT|DELETE) \/api\/v3\/repos\/:owner\/:repo\/contents\/\*path|POST \/api\/repos\/:owner\/:repo\/projects)$/.test(
     key,
   );
 
 /** A route of the CI and protection area. */
 const ciRoute = (path: string): boolean =>
-  /\/repos\/:owner\/:repo\/(check-runs|statuses|branches|actions|commits\/:ref\/check-runs)/.test(
+  /\/repos\/:owner\/:repo\/(check-runs|check-suites|statuses|branches|actions|rules|rulesets|commits\/:ref\/check-runs|commits\/:ref\/check-suites)/.test(
     path,
   );
 
@@ -239,6 +241,7 @@ const ACCOUNT_CALLS: readonly (readonly [string, string, string, unknown])[] = [
     undefined,
   ],
   ["GET", R_ + "/git/blobs/:sha", PIN_ + "/git/blobs/" + SHA_, undefined],
+  ["GET", R_ + "/push-hooks", PIN_ + "/push-hooks?per_page=5", undefined],
   [
     "POST",
     R_ + "/files",
@@ -313,6 +316,25 @@ const CI_CALLS: readonly (readonly [string, string, string, unknown])[] = [
     PIN_ + "/actions/jobs/7/logs",
     undefined,
   ],
+  ["GET", R_ + "/actions/jobs/:job_id", PIN_ + "/actions/jobs/7", undefined],
+  [
+    "GET",
+    R_ + "/check-suites/:check_suite_id",
+    PIN_ + "/check-suites/5",
+    undefined,
+  ],
+  [
+    "GET",
+    R_ + "/commits/:ref/check-suites",
+    PIN_ + "/commits/" + "a".repeat(40) + "/check-suites",
+    undefined,
+  ],
+  [
+    "GET",
+    R_ + "/actions/jobs/:job_id/logs/live",
+    PIN_ + "/actions/jobs/7/logs/live?after=2",
+    undefined,
+  ],
   [
     "GET",
     R_ + "/actions/runs/:run_id/logs",
@@ -379,6 +401,16 @@ const CI_CALLS: readonly (readonly [string, string, string, unknown])[] = [
     PIN_ + "/branches/main/protection",
     undefined,
   ],
+  ["GET", R_ + "/branches", PIN_ + "/branches?per_page=2", undefined],
+  ["GET", R_ + "/branches/*branch", PIN_ + "/branches/release/1", undefined],
+  [
+    "GET",
+    R_ + "/rules/branches/*branch",
+    PIN_ + "/rules/branches/main",
+    undefined,
+  ],
+  ["GET", R_ + "/rulesets", PIN_ + "/rulesets", undefined],
+  ["GET", R_ + "/rulesets/:ruleset_id", PIN_ + "/rulesets/1", undefined],
   [
     "DELETE",
     R_ + "/branches/:branch/protection",
@@ -428,6 +460,38 @@ const PULL_CALLS: readonly (readonly [string, string, string, unknown])[] = [
     { body: "b" },
   ],
   ["PUT", R_ + "/pulls/:number/queue", PIN_ + "/pulls/5/queue", {}],
+  ["GET", R_ + "/pulls/comments", PIN_ + "/pulls/comments", undefined],
+  [
+    "GET",
+    R_ + "/pulls/comments/:comment_id",
+    PIN_ + "/pulls/comments/7",
+    undefined,
+  ],
+  ["GET", R_ + "/pulls/:number/merge", PIN_ + "/pulls/5/merge", undefined],
+  [
+    "GET",
+    R_ + "/pulls/:number/requested_reviewers",
+    PIN_ + "/pulls/5/requested_reviewers",
+    undefined,
+  ],
+  [
+    "GET",
+    R_ + "/pulls/:number/reviews/:review_id",
+    PIN_ + "/pulls/5/reviews/3",
+    undefined,
+  ],
+  [
+    "GET",
+    R_ + "/pulls/:number/reviews/:review_id/comments",
+    PIN_ + "/pulls/5/reviews/3/comments",
+    undefined,
+  ],
+  [
+    "GET",
+    R_ + "/pulls/:number/threads/:thread_id",
+    PIN_ + "/pulls/5/threads/7",
+    undefined,
+  ],
   ["GET", R_ + "/pulls/:number/files", PIN_ + "/pulls/5/files", undefined],
   ["GET", R_ + "/pulls/:number/commits", PIN_ + "/pulls/5/commits", undefined],
   ["GET", R_ + "/merge-queue", PIN_ + "/merge-queue?branch=main", undefined],
@@ -489,6 +553,126 @@ const ISSUE_CALLS: readonly (readonly [string, string, string, unknown])[] = [
     "/api/v3/repos/acceptance/pin/milestones",
     { title: "v1" },
   ],
+  [
+    "GET",
+    R_ + "/issues",
+    PIN_ + "/issues?assignee=mona&creator=mona/scout&mentioned=octo",
+    undefined,
+  ],
+  ["GET", R_ + "/issues/comments", PIN_ + "/issues/comments", undefined],
+  [
+    "GET",
+    R_ + "/issues/comments/:comment_id",
+    PIN_ + "/issues/comments/1",
+    undefined,
+  ],
+  [
+    "PATCH",
+    R_ + "/issues/comments/:comment_id",
+    PIN_ + "/issues/comments/1",
+    { body: "b" },
+  ],
+  [
+    "DELETE",
+    R_ + "/issues/comments/:comment_id",
+    PIN_ + "/issues/comments/1",
+    undefined,
+  ],
+  [
+    "GET",
+    R_ + "/issues/comments/:comment_id/reactions",
+    PIN_ + "/issues/comments/1/reactions",
+    undefined,
+  ],
+  [
+    "DELETE",
+    R_ + "/issues/comments/:comment_id/reactions/:reaction_id",
+    PIN_ + "/issues/comments/1/reactions/9",
+    undefined,
+  ],
+  [
+    "GET",
+    R_ + "/issues/:number/reactions",
+    PIN_ + "/issues/1/reactions",
+    undefined,
+  ],
+  [
+    "DELETE",
+    R_ + "/issues/:number/reactions/:reaction_id",
+    PIN_ + "/issues/1/reactions/9",
+    undefined,
+  ],
+  ["GET", R_ + "/issues/:number/labels", PIN_ + "/issues/1/labels", undefined],
+  [
+    "POST",
+    R_ + "/issues/:number/labels",
+    PIN_ + "/issues/1/labels",
+    { labels: ["bug"] },
+  ],
+  [
+    "PUT",
+    R_ + "/issues/:number/labels",
+    PIN_ + "/issues/1/labels",
+    { labels: ["bug"] },
+  ],
+  [
+    "DELETE",
+    R_ + "/issues/:number/labels",
+    PIN_ + "/issues/1/labels",
+    undefined,
+  ],
+  [
+    "DELETE",
+    R_ + "/issues/:number/labels/:name",
+    PIN_ + "/issues/1/labels/bug",
+    undefined,
+  ],
+  [
+    "POST",
+    R_ + "/issues/:number/assignees",
+    PIN_ + "/issues/1/assignees",
+    { assignees: ["mona", "mona/scout"] },
+  ],
+  [
+    "DELETE",
+    R_ + "/issues/:number/assignees",
+    PIN_ + "/issues/1/assignees",
+    { assignees: ["mona"] },
+  ],
+  [
+    "PUT",
+    R_ + "/issues/:number/lock",
+    PIN_ + "/issues/1/lock",
+    { lock_reason: "spam" },
+  ],
+  ["DELETE", R_ + "/issues/:number/lock", PIN_ + "/issues/1/lock", undefined],
+  ["GET", R_ + "/issues/:number/events", PIN_ + "/issues/1/events", undefined],
+  [
+    "GET",
+    R_ + "/issues/:number/timeline",
+    PIN_ + "/issues/1/timeline",
+    undefined,
+  ],
+  ["GET", R_ + "/labels", PIN_ + "/labels", undefined],
+  ["GET", R_ + "/labels/:name", PIN_ + "/labels/bug", undefined],
+  ["PATCH", R_ + "/labels/:name", PIN_ + "/labels/bug", { new_name: "defect" }],
+  ["DELETE", R_ + "/labels/:name", PIN_ + "/labels/bug", undefined],
+  ["GET", R_ + "/milestones", PIN_ + "/milestones?state=all", undefined],
+  ["GET", R_ + "/milestones/:number", PIN_ + "/milestones/1", undefined],
+  [
+    "PATCH",
+    R_ + "/milestones/:number",
+    PIN_ + "/milestones/1",
+    { state: "closed" },
+  ],
+  ["DELETE", R_ + "/milestones/:number", PIN_ + "/milestones/1", undefined],
+  ["GET", R_ + "/assignees", PIN_ + "/assignees", undefined],
+  [
+    "GET",
+    R_ + "/assignees/:assignee",
+    PIN_ + "/assignees/mona/scout",
+    undefined,
+  ],
 ];
 
 const PRINCIPAL_CALLS: readonly (readonly [string, string, unknown])[] = [
@@ -538,6 +722,10 @@ const REST_PATHS: readonly (readonly [string, string])[] = [
   [
     "/api/v3/search/code",
     "/api/v3/search/code?q=wrap+repo:a/b+repo:a/c+repo:a/d+repo:a/e+repo:a/f",
+  ],
+  [
+    "/api/v3/search/commits",
+    "/api/v3/search/commits?q=wrap+repo:a/b+repo:a/c+repo:a/d+repo:a/e+repo:a/f",
   ],
 ];
 
@@ -661,6 +849,33 @@ const CASES: readonly Case[] = [
       return w;
     },
   },
+  ...(
+    [
+      ["POST", "/board/columns", "", { value: "review" }],
+      ["POST", "/record/board/columns", "", { value: "review" }],
+      ["PATCH", "/board/columns", "/doing", { limit: 3 }],
+      ["DELETE", "/board/columns", "/todo", undefined],
+    ] as const
+  ).map(([method, path, value, body]): Case => ({
+    method,
+    route:
+      "/api/repos/:owner/:repo/board/columns" + (value === "" ? "" : "/:value"),
+    name:
+      "a signed-in caller changes a board's columns: " +
+      method +
+      " " +
+      path +
+      value,
+    exact: false,
+    async run() {
+      const w = fakeWorld();
+      await call(w, method, "/api/repos/acceptance/pin" + path + value, {
+        auth: "Bearer " + w.accounts.person.token,
+        ...(body === undefined ? {} : { body }),
+      });
+      return w;
+    },
+  })),
   ...[
     "/api/repos/acceptance/pin/projects",
     "/api/repos/acceptance/pin/projects?path=",
@@ -813,6 +1028,37 @@ const CASES: readonly Case[] = [
       const w = fakeWorld();
       await call(w, "GET", "/api/admin/repos/pin/reclaim", {
         auth: "Bearer " + w.accounts.admin.token,
+      });
+      return w;
+    },
+  },
+  {
+    method: "GET",
+    route: "/api/admin/repos/:repo/check",
+    name: "a site administrator starting a check",
+    exact: false,
+    async run() {
+      const w = fakeWorld();
+      await call(w, "GET", "/api/admin/repos/pin/check", {
+        auth: "Bearer " + w.accounts.admin.token,
+      });
+      return w;
+    },
+  },
+  {
+    method: "POST",
+    route: "/api/admin/accounts/:login/identities",
+    name: "a caller not yet verified",
+    exact: false,
+    async run() {
+      const w = fakeWorld();
+      await call(w, "POST", "/api/admin/accounts/mona/identities", {
+        auth: "Bearer " + w.accounts.admin.token,
+        body: {
+          provider: "github",
+          issuer: "https://github.com",
+          subject: "1",
+        },
       });
       return w;
     },
@@ -978,6 +1224,27 @@ const CASES: readonly Case[] = [
   })),
   {
     method: "POST",
+    route: "/api/runner/ci/dispatches/:id/jobs/:jobId/log/parts/:seq",
+    name: "a runner's live log part, on its dispatch's claims",
+    exact: true,
+    async run() {
+      const w = fakeWorld();
+      const r = await call(
+        w,
+        "POST",
+        "/api/runner/ci/dispatches/d-1/jobs/7/log/parts/0",
+        {
+          auth: "Bearer " + (await dispatchSeal(501, "d-1")),
+          headers: { "content-length": "4" },
+          raw: "log\n",
+        },
+      );
+      expect(r.status, JSON.stringify(r.body)).toBe(204);
+      return w;
+    },
+  },
+  {
+    method: "POST",
     route: "/api/runner/ci/dispatches/:id/jobs/:jobId/log",
     name: "a runner's job log, on its dispatch's claims",
     exact: true,
@@ -1121,8 +1388,13 @@ describe("each route's subrequest bound", () => {
       "/api/v3/repositories/:id": 3 + Repos.BOUNDS.getRepoById,
       "/api/v3/rate_limit": 3,
       "/api/v3/search/code": 3 + Search.BOUNDS.searchCode,
+      "/api/v3/search/commits": 3 + Search.BOUNDS.searchCommits,
       "/api/repos/:owner/:repo/record": 3 + RecordRest.BOUNDS.getRecord,
       "/api/repos/:owner/:repo/projects": 3 + RecordRest.BOUNDS.getProjects,
+      "/api/repos/:owner/:repo/board/columns":
+        3 + RecordRest.BOUNDS.changeColumns,
+      "/api/repos/:owner/:repo/board/columns/:value":
+        3 + RecordRest.BOUNDS.changeColumns,
     });
     const P = "/api/v3/repos/:owner/:repo";
     expect(
@@ -1145,6 +1417,14 @@ describe("each route's subrequest bound", () => {
       "POST /pulls/:number/comments/:comment_id/replies":
         3 + Pulls.BOUNDS.createReply,
       "PUT /pulls/:number/queue": 3 + Pulls.BOUNDS.enqueuePull,
+      "GET /pulls/comments": 3 + Pulls.BOUNDS.listRepoReviewComments,
+      "GET /pulls/comments/:comment_id": 3 + Pulls.BOUNDS.getReviewComment,
+      "GET /pulls/:number/merge": 3 + Pulls.BOUNDS.isMerged,
+      "GET /pulls/:number/requested_reviewers": 3 + Pulls.BOUNDS.getPull,
+      "GET /pulls/:number/reviews/:review_id": 3 + Pulls.BOUNDS.getReview,
+      "GET /pulls/:number/reviews/:review_id/comments":
+        3 + Pulls.BOUNDS.listReviewCommentsOf,
+      "GET /pulls/:number/threads/:thread_id": 3 + Pulls.BOUNDS.getThread,
       "GET /pulls/:number/files": 3 + Commits.BOUNDS.listPullFiles,
       "GET /pulls/:number/commits": 3 + Commits.BOUNDS.listPullCommits,
       "GET /merge-queue": 3 + Pulls.BOUNDS.mergeQueue,
@@ -1158,6 +1438,10 @@ describe("each route's subrequest bound", () => {
       ),
     ).toEqual({
       "GET /actions/jobs/:job_id/logs": 3 + 2,
+      "GET /actions/jobs/:job_id": 3 + Ci.BOUNDS.getJob,
+      "GET /check-suites/:check_suite_id": 3 + Ci.BOUNDS.getCheckSuite,
+      "GET /commits/:ref/check-suites": 3 + Ci.BOUNDS.listCommitCheckSuites,
+      "GET /actions/jobs/:job_id/logs/live": 3 + Ci.BOUNDS.getJobLogsLive,
       "GET /actions/runs/:run_id/logs": 3 + 2,
       "GET /actions/runs/:run_id/attempts/:attempt_number/logs": 3 + 2,
       "GET /actions/permissions/artifact-and-log-retention": 3 + 2,
@@ -1171,6 +1455,11 @@ describe("each route's subrequest bound", () => {
       "GET /branches/:branch/protection": 3 + Protection.BOUNDS.getProtection,
       "DELETE /branches/:branch/protection":
         3 + Protection.BOUNDS.deleteProtection,
+      "GET /branches": 3 + Branches.BOUNDS.listBranches,
+      "GET /branches/*branch": 3 + Branches.BOUNDS.getBranch,
+      "GET /rules/branches/*branch": 3 + Branches.BOUNDS.branchRules,
+      "GET /rulesets": 3 + Branches.BOUNDS.listRulesets,
+      "GET /rulesets/:ruleset_id": 3 + Branches.BOUNDS.getRuleset,
     });
     expect(
       Object.fromEntries(
@@ -1261,6 +1550,8 @@ describe("each route's subrequest bound", () => {
         3 + CommitsRest.BOUNDS.getCommit,
       "GET /api/v3/repos/:owner/:repo/provenance/:ref":
         3 + CommitsRest.BOUNDS.getProvenance,
+      "GET /api/v3/repos/:owner/:repo/push-hooks":
+        3 + PushHooksRest.BOUNDS.listPushHooks,
       "POST /api/repos/:owner/:repo/projects":
         3 + RecordRest.BOUNDS.createProject,
       "GET /api/v3/repos/:owner/:repo/commits":
@@ -1308,6 +1599,63 @@ describe("each route's subrequest bound", () => {
       "POST /api/v3/repos/:owner/:repo/labels": 3 + Issues.BOUNDS.createLabel,
       "POST /api/v3/repos/:owner/:repo/milestones":
         3 + Issues.BOUNDS.createMilestone,
+      "GET /api/v3/repos/:owner/:repo/issues": 3 + Issues.BOUNDS.listIssues,
+      "GET /api/v3/repos/:owner/:repo/issues/comments":
+        3 + Issues.BOUNDS.listRepoComments,
+      "GET /api/v3/repos/:owner/:repo/issues/comments/:comment_id":
+        3 + Issues.BOUNDS.getComment,
+      "PATCH /api/v3/repos/:owner/:repo/issues/comments/:comment_id":
+        3 + Issues.BOUNDS.editComment,
+      "DELETE /api/v3/repos/:owner/:repo/issues/comments/:comment_id":
+        3 + Issues.BOUNDS.deleteComment,
+      "GET /api/v3/repos/:owner/:repo/issues/comments/:comment_id/reactions":
+        3 + Issues.BOUNDS.listReactions,
+      "DELETE /api/v3/repos/:owner/:repo/issues/comments/:comment_id/reactions/:reaction_id":
+        3 + Issues.BOUNDS.deleteReaction,
+      "GET /api/v3/repos/:owner/:repo/issues/:number/reactions":
+        3 + Issues.BOUNDS.listReactions,
+      "DELETE /api/v3/repos/:owner/:repo/issues/:number/reactions/:reaction_id":
+        3 + Issues.BOUNDS.deleteReaction,
+      "GET /api/v3/repos/:owner/:repo/issues/:number/labels":
+        3 + Issues.BOUNDS.listIssueLabels,
+      "POST /api/v3/repos/:owner/:repo/issues/:number/labels":
+        3 + Issues.BOUNDS.setIssueLabels,
+      "PUT /api/v3/repos/:owner/:repo/issues/:number/labels":
+        3 + Issues.BOUNDS.setIssueLabels,
+      "DELETE /api/v3/repos/:owner/:repo/issues/:number/labels":
+        3 + Issues.BOUNDS.setIssueLabels,
+      "DELETE /api/v3/repos/:owner/:repo/issues/:number/labels/:name":
+        3 + Issues.BOUNDS.removeIssueLabel,
+      "POST /api/v3/repos/:owner/:repo/issues/:number/assignees":
+        3 + Issues.BOUNDS.assignIssue,
+      "DELETE /api/v3/repos/:owner/:repo/issues/:number/assignees":
+        3 + Issues.BOUNDS.assignIssue,
+      "PUT /api/v3/repos/:owner/:repo/issues/:number/lock":
+        3 + Issues.BOUNDS.lockIssue,
+      "DELETE /api/v3/repos/:owner/:repo/issues/:number/lock":
+        3 + Issues.BOUNDS.lockIssue,
+      "GET /api/v3/repos/:owner/:repo/issues/:number/events":
+        3 + Issues.BOUNDS.listEvents,
+      "GET /api/v3/repos/:owner/:repo/issues/:number/timeline":
+        3 + Issues.BOUNDS.listTimeline,
+      "GET /api/v3/repos/:owner/:repo/labels": 3 + Issues.BOUNDS.listLabels,
+      "GET /api/v3/repos/:owner/:repo/labels/:name": 3 + Issues.BOUNDS.getLabel,
+      "PATCH /api/v3/repos/:owner/:repo/labels/:name":
+        3 + Issues.BOUNDS.editLabel,
+      "DELETE /api/v3/repos/:owner/:repo/labels/:name":
+        3 + Issues.BOUNDS.deleteLabel,
+      "GET /api/v3/repos/:owner/:repo/milestones":
+        3 + Issues.BOUNDS.listMilestones,
+      "GET /api/v3/repos/:owner/:repo/milestones/:number":
+        3 + Issues.BOUNDS.getMilestone,
+      "PATCH /api/v3/repos/:owner/:repo/milestones/:number":
+        3 + Issues.BOUNDS.editMilestone,
+      "DELETE /api/v3/repos/:owner/:repo/milestones/:number":
+        3 + Issues.BOUNDS.deleteMilestone,
+      "GET /api/v3/repos/:owner/:repo/assignees":
+        3 + Collaborators.BOUNDS.listCollaborators,
+      "GET /api/v3/repos/:owner/:repo/assignees/:assignee":
+        3 + Collaborator.BOUNDS.getAssignee,
     });
   });
 
@@ -1327,7 +1675,9 @@ describe("each route's subrequest bound", () => {
       "GET /api/admin/export/accounts": 5,
       "POST /api/admin/repos/:repo/kept/expire": 6,
       "GET /api/admin/repos/:repo/reclaim": 6,
+      "GET /api/admin/repos/:repo/check": 6,
       "PUT /api/admin/repos/:repo/grants/:login": 7,
+      "POST /api/admin/accounts/:login/identities": 4,
       "POST /api/admin/pitr": 7,
       "POST /api/admin/signin/links": 4,
       "DELETE /api/admin/signin/links/:login": 4,
@@ -1339,7 +1689,14 @@ describe("each route's subrequest bound", () => {
       "GET /api/repos/:owner/:repo/projects": 3 + RecordRest.BOUNDS.getProjects,
       "POST /api/repos/:owner/:repo/projects":
         3 + RecordRest.BOUNDS.createProject,
+      "POST /api/repos/:owner/:repo/board/columns":
+        3 + RecordRest.BOUNDS.changeColumns,
+      "PATCH /api/repos/:owner/:repo/board/columns/:value":
+        3 + RecordRest.BOUNDS.changeColumns,
+      "DELETE /api/repos/:owner/:repo/board/columns/:value":
+        3 + RecordRest.BOUNDS.changeColumns,
       "POST /api/runner/ci/dispatches/:id/jobs/:jobId/log": 1,
+      "POST /api/runner/ci/dispatches/:id/jobs/:jobId/log/parts/:seq": 1,
       "POST /api/graphql": 10,
       ...Object.fromEntries(
         ["/api/repos/:owner/:repo/imports", "/api/repos/:repo/imports"].flatMap(

@@ -49,6 +49,14 @@ const CASES: Readonly<Record<keyof typeof F, Case>> = {
     f: F.theOwnerListsTheRules,
     call: (a) => ProtectionClient.listRules(a, R),
   },
+  aStrangerReadsTheRulesAsRulesets: {
+    f: F.aStrangerReadsTheRulesAsRulesets,
+    call: (a) => ProtectionClient.readRules(a, R, true),
+  },
+  theOwnerReadsTheRulesWithActors: {
+    f: F.theOwnerReadsTheRulesWithActors,
+    call: (a) => ProtectionClient.readRules(a, R, true),
+  },
   unprotectingWhatIsntProtectedIsRefused: {
     f: F.unprotectingWhatIsntProtectedIsRefused,
     call: (a) => ProtectionClient.deleteRule(a, R, "nowhere"),
