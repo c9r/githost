@@ -133,7 +133,7 @@ pub fn handle(cfg: &Cfg, action: &str, body: &[u8], max_objects: Option<u64>) ->
             // sends here, as every other code action (EngineDomain's /code).
             "tags" => Out::Json(200, super::tags::tags(&g, o)?),
             "dirs" => super::mirror::dirs(&g, o)?,
-            "mergeability" => api::mergeability(g, o)?,
+            "mergeability" => api::mergeability(cfg, repo, g, o, max_objects)?,
             // The one action that writes: only with the `write` EngineDomain passes on a push grant
             // (and on no read), and a key under it.
             "merge" => {
