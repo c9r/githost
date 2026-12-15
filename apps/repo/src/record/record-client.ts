@@ -134,6 +134,22 @@ async function commentOnFile(
   ).json<Record_.Written>();
 }
 
+/** `POST /record/promote`: a checklist item made a child issue; `title` defaults to the item. */
+async function promoteItem(
+  access: CollabAccess,
+  repoId: number,
+  input: {
+    readonly path: string;
+    readonly item: string;
+    readonly title?: string;
+    readonly body?: string;
+  },
+): Promise<Record_.Written> {
+  return (
+    await callRepo(access, repoId, "POST", "/record/promote", input)
+  ).json<Record_.Written>();
+}
+
 /** `PATCH /record/file`: `base` the blob read; null removes a key. */
 async function editIssueFile(
   access: CollabAccess,
@@ -168,6 +184,7 @@ export {
   openIssueFile,
   commentOnFile,
   editIssueFile,
+  promoteItem,
   deleteCommentFile,
   readRecord,
   listRecordFiles,

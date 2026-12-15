@@ -191,6 +191,37 @@ async function routeWrite(
         201,
       );
     }
+    case "POST /record/promote": {
+      const b = Parse.record(await readBody(request));
+      const item = Parse.str(b["item"], "item").trim();
+      if (item === "" || item.length > 1024)
+        throw new HttpError({
+          status: 422,
+          type: "validation",
+          message: "item is 1 to 1,024 characters",
+        });
+      const title = (Parse.optStr(b["title"], "title") ?? item).trim();
+      if (title === "" || title.length > 256)
+        throw new HttpError({
+          status: 422,
+          type: "validation",
+          message: "title is 1 to 256 characters",
+        });
+      return json(
+        await RecordWrites.promote(
+          access,
+          answer,
+          {
+            path: Parse.str(b["path"], "path"),
+            item,
+            title,
+            body: Parse.optStr(b["body"], "body") ?? "",
+          },
+          now,
+        ),
+        201,
+      );
+    }
     case "PATCH /record/file":
       return json(
         await RecordWrites.editIssue(

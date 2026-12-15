@@ -323,6 +323,15 @@ interface IssueEdit {
   readonly body?: string | undefined;
 }
 
+/** POST /record/promote: issue file `path`'s unticked checklist item `item` made a child issue. */
+interface Promotion {
+  readonly path: string;
+  readonly item: string;
+  /** The child's title; the item's text when not given. */
+  readonly title: string;
+  readonly body: string;
+}
+
 /** A write's answer: the file, the commit, and an issue file's number (null for others). */
 interface Written {
   readonly path: string;
@@ -379,6 +388,7 @@ export type {
   NewIssue,
   NewComment,
   IssueEdit,
+  Promotion,
   Written,
 };
 export {

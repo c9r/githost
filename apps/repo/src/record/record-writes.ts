@@ -197,12 +197,19 @@ async function openIssue(
   )
     fail(404, "not-found", `no project at ${input.project}`);
   const caller = await callerOf(context, answer);
-  const dir = RecordSchema.issueFolder(input.project, issuesFolder(context));
+  const folder = issuesFolder(context);
+  const dir = RecordSchema.issueFolder(input.project, folder);
+  const schema = RecordSchema.effectiveSchema(
+    context.sql,
+    input.project,
+    folder,
+  );
   const path = freePath(context, (n) =>
     RecordText.issuePath(dir, input.title, n),
   );
+  // The state under the schema's own key; a new issue takes its first value when none is given.
   const text = RecordText.issueText(input.title, input.body, {
-    state: input.state ?? undefined,
+    [schema.state.key]: input.state ?? schema.state.values[0],
     assignees: [...input.assignees],
     labels: [...input.labels],
   });
@@ -387,6 +394,77 @@ async function editIssue(
   };
 }
 
+/**
+ * POST /record/promote: an unticked checklist item of an issue file made a child issue, in one
+ * commit as the caller: a new issue file beside it whose parent key names it, and the item made a
+ * plain link to the child (`- [item](child.md)`), which carries its own state. `base` isn't asked
+ * for: the parent is read here and committed against the blob read, so a change between is a 409.
+ */
+async function promote(
+  access: Repo.ContextAccess,
+  answer: CanAnswer,
+  input: Record_.Promotion,
+  now: number,
+): Promise<Record_.Written> {
+  const { context } = access;
+  const row = RecordSql.selectFileRow(context.sql, "record_files", input.path);
+  if (row === undefined || row.kind !== "issue")
+    fail(404, "not-found", `no issue file at ${input.path}`);
+  const caller = await callerOf(context, answer);
+  const schema = RecordSchema.effectiveSchema(
+    context.sql,
+    row.project,
+    issuesFolder(context),
+  );
+  const slash = input.path.lastIndexOf("/");
+  const dir = input.path.slice(0, slash);
+  const parent = input.path.slice(slash + 1);
+  const child = freePath(context, (n) =>
+    RecordText.issuePath(dir, input.title, n),
+  );
+  const current = await readText(access, answer, input.path);
+  const linked =
+    RecordText.linkItem(current.text, input.item, child.slice(slash + 1)) ??
+    fail(
+      422,
+      "validation",
+      `${input.path} has no unticked checklist item "${input.item.trim()}"`,
+    );
+  if (linked.length > TEXT_MAX)
+    fail(422, "validation", "the file would be over 64 KiB");
+  const text = RecordText.issueText(input.title, input.body, {
+    [schema.state.key]: schema.state.values[0],
+    [schema.parent]: parent,
+  });
+  const message = `Issue: ${input.title.trim()}, from ${row.title}`;
+  const committed = await commit(access, answer, message, [
+    { path: child, content: encoder.encode(text), base: null },
+    { path: input.path, content: encoder.encode(linked), base: current.oid },
+  ]);
+  note(
+    context,
+    caller,
+    committed,
+    message,
+    [
+      { path: child, project: row.project, kind: "issue", text, added: true },
+      {
+        path: input.path,
+        project: row.project,
+        kind: "issue",
+        text: linked,
+        added: false,
+      },
+    ],
+    now,
+  );
+  return {
+    path: child,
+    commit: committed.commit,
+    number: IssuesSql.selectFileNumber(context.sql, child) ?? null,
+  };
+}
+
 /** DELETE /record/file: a comment file removed, as the caller. `base`: the blob they read. */
 async function deleteComment(
   access: Repo.ContextAccess,
@@ -415,4 +493,4 @@ async function deleteComment(
   return { path, commit: committed.commit, number: null };
 }
 
-export { createProject, openIssue, comment, editIssue, deleteComment };
+export { createProject, openIssue, comment, editIssue, promote, deleteComment };
