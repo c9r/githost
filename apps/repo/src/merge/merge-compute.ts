@@ -8,6 +8,7 @@ import type * as Repo from "../repo/repo.ts";
 import * as MergeOps from "./merge-ops.ts";
 import * as MergeOwners from "./merge-owners.ts";
 import type * as Merge from "./merge.ts";
+import { MAX_CONFLICT_PATHS } from "./merge.ts";
 
 type Mergeability = CodeActions["mergeability"]["answer"];
 
@@ -16,11 +17,17 @@ function methodOf(
   why: string,
 ): Merge.MethodState {
   if (state === undefined)
-    return { state: "unavailable", reason: why, conflicts: [] };
+    return {
+      state: "unavailable",
+      reason: why,
+      conflicts: [],
+      conflictCount: 0,
+    };
   return {
     state: state.state,
     reason: state.reason ?? null,
-    conflicts: state.conflicts,
+    conflicts: state.conflicts.slice(0, MAX_CONFLICT_PATHS),
+    conflictCount: state.conflicts.length,
   };
 }
 
@@ -30,6 +37,7 @@ function refusedMethods(message: string): Merge.Methods {
     state: "unavailable",
     reason: message,
     conflicts: [],
+    conflictCount: 0,
   };
   return { merge: no, squash: no, rebase: no };
 }
