@@ -42,6 +42,8 @@ const LOCAL_VARS: Readonly<Record<string, string>> = {
   INTERNAL_SECRET: "",
   JOB_TOKEN_KEYS: "",
   CI_SECRETS_KEYS: "",
+  R2_ACCESS_KEY_ID: "",
+  R2_SECRET_ACCESS_KEY: "",
   AUTH_SECRET: "",
   VAPID_KEYS: "",
   ENGINE_URL: "http://127.0.0.1:8788",
