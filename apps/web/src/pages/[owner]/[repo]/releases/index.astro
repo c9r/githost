@@ -49,7 +49,7 @@ const latest = before === null ? items.find((r) => !r.draft && !r.prerelease)?.i
                 {r.publishedAt !== null ? <>released <Time at={r.publishedAt} /></> : <>drafted <Time at={r.createdAt} /></>}
               </p>
             </header>
-            {r.bodyHtml !== undefined ? <div class="markdown notes panel-pad rel-body" set:html={nested(r.bodyHtml, 2)} /> : r.body ? <p class="panel-pad rel-body rel-text">{r.body}</p> : <p class="panel-pad muted small">No release notes.</p>}
+            {r.bodyHtml !== undefined ? <div class="markdown notes panel-pad rel-body" set:html={nested(r.bodyHtml, 2)} /> : r.body ? <p class="panel-pad rel-body rel-text">{r.body}</p> : null}
             <footer class="panel-pad small rel-foot">
               <a href={`${releasePath(name, r.tag)}#assets`}>{plural(r.assets.length + (r.draft ? 0 : 2), "asset")}</a>
               {!r.draft && <span class="muted"> (including the source code archives)</span>}
@@ -73,4 +73,6 @@ const latest = before === null ? items.find((r) => !r.draft && !r.prerelease)?.i
   /* Notes past what one render takes, as their text. */
   .rel-text { white-space: pre-wrap; margin: 0; }
   .rel-foot { border-top: 1px solid var(--border-muted); }
+  /* With no notes, the header's rule already separates the footer. */
+  .rel-head + .rel-foot { border-top: 0; }
 </style>

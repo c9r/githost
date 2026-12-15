@@ -3228,6 +3228,20 @@ export class RepoDomain {
     // Its releases: v0.1 published by ada with notes and one asset, and a draft v0.2 (ada may write).
     if (request.method === "GET" && url.pathname === "/releases")
       return json({ items: [atlasRelease02, atlasRelease01], next: null });
+    // A tags page's releases (releases-client releasesOfTags): published only.
+    if (request.method === "GET" && url.pathname === "/releases/tags") {
+      const asked = url.searchParams.getAll("tag");
+      return json({
+        items: [atlasRelease01, atlasRelease02]
+          .filter((r) => !r.draft && asked.includes(r.tag))
+          .map((r) => ({
+            tag: r.tag,
+            releaseId: r.releaseId,
+            name: r.name,
+            prerelease: r.prerelease,
+          })),
+      });
+    }
     const byTag = /^\/releases\/tags\/(.+)$/.exec(url.pathname);
     if (request.method === "GET" && byTag !== null) {
       const r = [atlasRelease01, atlasRelease02].find(
@@ -3236,6 +3250,17 @@ export class RepoDomain {
       return r === undefined
         ? json({ type: "not-found", message: "Release not found" }, 404)
         : json(r);
+    }
+    // Its kept tips (refs-client listKept, listDeleted): ada deleted old-idea two days ago, and
+    // its tip is kept; with `ref`, that ref's kept tips. Newest first, one page.
+    if (request.method === "GET" && url.pathname === "/refs/kept") {
+      const asked = url.searchParams.get("ref");
+      const items =
+        url.searchParams.get("deleted") === "1" ||
+        asked === "refs/heads/old-idea"
+          ? [atlasKept()]
+          : [];
+      return json({ items, next: null });
     }
     // Its totals (refs-client counts), read only when a page of branches or tags is capped.
     if (url.pathname === "/refs/counts") {
@@ -3248,6 +3273,22 @@ export class RepoDomain {
     return json({ type: "not-found", message: "Not Found" }, 404);
   }
 }
+
+/**
+ * atlas's one kept tip (repo's Refs.KeptVal): old-idea's, kept when ada deleted it two days ago.
+ * Made per request: workerd's clock reads 0 at module scope.
+ */
+const atlasKept = () => ({
+  seq: 40,
+  ref: "refs/heads/old-idea",
+  oid: oid(0x9e),
+  peeled: null,
+  at: Date.now() - 48 * 3_600_000,
+  expiresAt: Date.now() + 88 * 86_400_000,
+  reason: "deletion",
+  by: { accountId: 101, ownerId: null },
+  kind: "user",
+});
 
 /** atlas's releases (repo's Releases.Val): v0.1 published with an asset, v0.2 a draft. */
 const atlasRelease01 = {
