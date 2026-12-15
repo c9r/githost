@@ -185,6 +185,7 @@ class AccountDomain extends DurableObject<Env> {
     const context = this.initContext();
     if (context === undefined) throw notFound();
     const access: Account.ContextAccess = { context, caller, rid };
+    AgentsOps.requireFreshSeal(access);
     switch (key) {
       case "GET /":
         return await this.getAccount(access);

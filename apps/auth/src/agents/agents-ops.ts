@@ -2,6 +2,7 @@
 // at version 0 and only ever narrowed after, each change delivered whole to the agent's home Tenant
 // on the Account stream before it answers (system-design.md, claims). Every narrowing bumps the
 // version, so a seal minted before it is refused at repo (401 grant-stale).
+import { checkGrantVersion } from "@githost/lib/claims";
 import { DIRECTORY_MIGRATIONS } from "@githost/directory/schema";
 import type { SqlStorage } from "@cloudflare/workers-types";
 import { HttpError } from "@githost/lib/http-error";
@@ -235,6 +236,28 @@ function sealGrantVersion(
       message: "This agent's grant has expired",
     });
   return view.version;
+}
+
+/**
+ * An agent's own seal at its own Account carries the grant version auth sealed. One older than
+ * the agent's version now (its grant narrowed, its token revoked, it stopped since) is 401
+ * `grant-stale`, as at its home Tenant: a front's cached seal ends at the change here too, and
+ * fetches a fresh one once (rev-authority A4). Read from this object's own row: no call.
+ */
+function requireFreshSeal(access: Account.ContextAccess): void {
+  const { caller, context } = access;
+  const { entity } = context;
+  if (caller.kind !== "claims" || entity.type !== "Bot") return;
+  const principal = AccountOps.principalOf(access);
+  if (
+    principal === undefined ||
+    principal.kind !== "agent" ||
+    principal.id !== entity.accountId
+  )
+    return;
+  const view = AgentsSql.selectGrant(context.sql, entity.accountId);
+  if (view === undefined) return;
+  checkGrantVersion(caller.opened.claims, view.version);
 }
 
 /**
@@ -736,6 +759,7 @@ async function markListed(
 
 export {
   bumpGrantVersion,
+  requireFreshSeal,
   constructGrant,
   deliverGrantChange,
   ACCEPTANCE_ORG_ID,
