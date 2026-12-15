@@ -15,7 +15,13 @@ import { MAX_QUERY_BYTES, PLAN_HEADER } from "../src/graphql/graphql-ops.ts";
 import { planOf } from "../src/graphql/graphql-plan.ts";
 import { schema } from "../src/graphql/graphql-schema.ts";
 import { CALLER_CALLS, GRAPHQL_SUBREQUESTS } from "../src/routes.ts";
-import { fakeWorld, type Answer, type FakeWorld, type Sent } from "./fakes.ts";
+import {
+  REPO_VIEW,
+  fakeWorld,
+  type Answer,
+  type FakeWorld,
+  type Sent,
+} from "./fakes.ts";
 import { call } from "./http.ts";
 
 // ---- the repository's data: acceptance/pin (501), its people mona (101) ----
@@ -367,6 +373,99 @@ describe("POST /api/graphql", () => {
     const r = await gql(w, "query($id:ID!){ node(id:$id){ ...on Issue{ title } } }", { id: stale });
     expect(answerOf(r)).toEqual({ data: { node: { title: ISSUE.title } }, errors: [] });
     bounded(r);
+  });
+});
+
+describe("a fork head's repository", () => {
+  const FORK = { id: 502, owner_id: 101, name: "pin" };
+  const FORK_PULL: Pulls.Val = {
+    ...PULL_VAL,
+    head: { ...PULL_VAL.head, repoId: FORK.id },
+  };
+  const FORK_VIEW: Repo.View = {
+    ...REPO_VIEW,
+    repo: {
+      ...REPO_VIEW.repo,
+      repoId: FORK.id,
+      ownerId: 101,
+      parentId: PIN.id,
+      description: "mona's fork",
+    },
+  };
+  /** The base's pull from mona/pin; the fork's own GET / as `fork` says. */
+  const forkWorld = (fork: "seen" | "hidden"): FakeWorld =>
+    fakeWorld({
+      repos: [FORK],
+      repo: (s) => {
+        if (s.name === "r" + String(FORK.id) && s.method === "GET" && s.path === "/")
+          return fork === "seen"
+            ? { status: 200, body: FORK_VIEW }
+            : { status: 404, body: { message: "Not Found" } };
+        if (s.method === "GET" && (s.path.split("?")[0] ?? "").endsWith("/view"))
+          return { status: 200, body: { ...VIEW, pull: FORK_PULL } };
+        return graphqlRepo(s);
+      },
+    });
+  const forkReads = (w: FakeWorld): readonly Sent[] =>
+    w.sent.filter((s) => s.to === "repo" && s.name === "r" + String(FORK.id));
+  const q = (fields: string): string =>
+    "query($id:ID!){ node(id:$id){ ...on PullRequest{ isCrossRepository headRepository{ " +
+    fields +
+    " } } } }";
+
+  it("answers its visibility and description from its own view, read on the caller's seal", async () => {
+    const w = forkWorld("seen");
+    const r = await gql(w, q("nameWithOwner isPrivate visibility description"), { id: PR_ID });
+    expect(answerOf(r)).toEqual({
+      data: {
+        node: {
+          isCrossRepository: true,
+          headRepository: {
+            nameWithOwner: "mona/pin",
+            isPrivate: false,
+            visibility: "PUBLIC",
+            description: "mona's fork",
+          },
+        },
+      },
+      errors: [],
+    });
+    bounded(r);
+    expect(forkReads(w)).toHaveLength(1);
+    expect(forkReads(w)[0]?.authorization).toMatch(/^Bearer \S+$/);
+  });
+
+  it("reads nothing more for its names alone, as gh asks them", async () => {
+    const w = forkWorld("seen");
+    const r = await gql(w, q("name nameWithOwner owner { login }"), { id: PR_ID });
+    expect(answerOf(r).data).toEqual({
+      node: {
+        isCrossRepository: true,
+        headRepository: { name: "pin", nameWithOwner: "mona/pin", owner: { login: "mona" } },
+      },
+    });
+    bounded(r);
+    expect(forkReads(w)).toEqual([]);
+  });
+
+  it("answers null for a fork the caller can't see", async () => {
+    const w = forkWorld("hidden");
+    const r = await gql(w, q("nameWithOwner isPrivate"), { id: PR_ID });
+    expect(answerOf(r)).toEqual({
+      data: { node: { isCrossRepository: true, headRepository: null } },
+      errors: [],
+    });
+    bounded(r);
+  });
+
+  it("is refused under a list, where its reads would grow with the list", async () => {
+    const w = forkWorld("seen");
+    const r = await gql(
+      w,
+      "{ repository(owner:\"acceptance\",name:\"pin\"){ pullRequests(first:5){ nodes{ headRepository{ isPrivate } } } } }",
+    );
+    expect(JSON.stringify(r.body)).toContain("RESOURCE_LIMITS_EXCEEDED");
+    expect(r.measured).toBe(0);
   });
 });
 

@@ -4,6 +4,7 @@
 // repositories opened before execution, and one Domain call per source on the caller's seal. What
 // each field may load is fixed in graphql-sources.ts, which graphql-plan.ts charges. Nothing here
 // decides access or changes state on its own: every Domain decides on the seal.
+import { Kind, type GraphQLResolveInfo, type SelectionSetNode } from "graphql";
 import { accountNodeId, type Account, type AccountType } from "@githost/github-shapes/users";
 import { nodeId, parseNodeId, type NodeType } from "@githost/github-shapes/ids";
 import { repoHtmlUrl } from "@githost/github-shapes/repos";
@@ -27,6 +28,7 @@ import {
   type Named,
 } from "./graphql-data.ts";
 import type { GraphqlPlan } from "./graphql-plan.ts";
+import { FORK_VIEW_FIELDS } from "./graphql-sources.ts";
 
 /** What every resolver reads: the request's data, its plan, and who is asking. */
 interface GraphqlContext {
@@ -1123,7 +1125,11 @@ class PullRequestNode extends Conversation {
   async isCrossRepository(): Promise<boolean> {
     return (await this.pull()).value.head.repoId !== this.scope.dir.id;
   }
-  async headRepository(): Promise<RepositoryNode | null> {
+  async headRepository(
+    _a: unknown,
+    _ctx: unknown,
+    info: GraphQLResolveInfo,
+  ): Promise<RepositoryNode | null> {
     const p = await this.pull();
     const head = p.value.head;
     // A pull request opened by a refs/for push has no head branch, only refs/pull/<n>/head: null,
@@ -1134,6 +1140,14 @@ class PullRequestNode extends Conversation {
       return new RepositoryNode(this.ctx, this.scope, factsOf(this.scope));
     const fork = p.names.repos.get(head.repoId);
     if (fork === undefined || head.goneAt !== null) return null;
+    // Fields past its names need the fork's own view (the plan's `forkRepo`): read it, on the
+    // caller's seal, exactly when one is selected. A fork the caller can't see answers null.
+    if (selectsAny(info, FORK_VIEW_FIELDS)) {
+      const view = await this.ctx.data.forkView(fork.id);
+      return view === null
+        ? null
+        : new RepositoryNode(this.ctx, undefined, factsOf({ dir: fork, view }));
+    }
     return new RepositoryNode(this.ctx, undefined, {
       id: fork.id,
       owner: { id: fork.ownerId, login: fork.owner, type: fork.ownerType },
@@ -1361,6 +1375,22 @@ class PullRequestNode extends Conversation {
   async headChecks(): Promise<Ci.Rollup | undefined> {
     return (await this.view()).value.rollup ?? undefined;
   }
+}
+
+/** Whether a field's selection asks any of `names`, through inline fragments and fragment spreads. */
+function selectsAny(info: GraphQLResolveInfo, names: ReadonlySet<string>): boolean {
+  const seen = new Set<string>();
+  const within = (set: SelectionSetNode | undefined): boolean =>
+    set !== undefined &&
+    set.selections.some((sel) => {
+      if (sel.kind === Kind.FIELD) return names.has(sel.name.value);
+      if (sel.kind === Kind.INLINE_FRAGMENT) return within(sel.selectionSet);
+      const name = sel.name.value;
+      if (seen.has(name)) return false;
+      seen.add(name);
+      return within(info.fragments[name]?.selectionSet);
+    });
+  return info.fieldNodes.some((f) => within(f.selectionSet));
 }
 
 const short = (ref: string): string => ref.replace(/^refs\/heads\//, "");
