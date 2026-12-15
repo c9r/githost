@@ -9,6 +9,7 @@ import migration0003 from "../../migrations/record/0003-noted.sql";
 import migration0004 from "../../migrations/record/0004-reach.sql";
 import migration0005 from "../../migrations/record/0005-board-index.sql";
 import migration0006 from "../../migrations/record/0006-decision-feed.sql";
+import migration0007 from "../../migrations/record/0007-parent.sql";
 import * as Record_ from "./record.ts";
 
 const migrations: readonly Migration[] = [
@@ -18,6 +19,7 @@ const migrations: readonly Migration[] = [
   { aspect: "record", version: 4, name: "reach", sql: migration0004 },
   { aspect: "record", version: 5, name: "board-index", sql: migration0005 },
   { aspect: "record", version: 6, name: "decision-feed", sql: migration0006 },
+  { aspect: "record", version: 7, name: "parent", sql: migration0007 },
 ];
 
 /** A file's row as stored; the two tables (live and a rebuild's staging) share it. */
@@ -48,6 +50,8 @@ type FileRow = {
   readonly feedback_at: number | null;
   readonly feedback_by: string | null;
   readonly built_from: string;
+  /** An issue's parent, resolved to a path from the root (record-ops.ts parentPathOf); else null. */
+  readonly parent: string | null;
 };
 
 type Table = "record_files" | "record_files_next";
@@ -55,7 +59,7 @@ type Table = "record_files" | "record_files_next";
 const FILE_COLUMNS =
   "path, project, kind, issue, title, front, state, body, body_truncated, branch, diverged, oid, " +
   "added_sha, added_at, added_by, changed_sha, changed_at, changed_by, decided_sha, decided_at, " +
-  "decided_by, known, feedback_sha, feedback_at, feedback_by, built_from";
+  "decided_by, known, feedback_sha, feedback_at, feedback_by, built_from, parent";
 
 // ---- meta ----
 
@@ -287,7 +291,7 @@ function putFile(sql: SqlStorage, table: Table, f: FileInput): void {
       table +
       " (" +
       FILE_COLUMNS +
-      ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+      ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     f.path,
     f.project,
     f.kind,
@@ -314,6 +318,7 @@ function putFile(sql: SqlStorage, table: Table, f: FileInput): void {
     f.feedback_at,
     f.feedback_by,
     f.built_from,
+    f.parent,
   );
 }
 
@@ -519,6 +524,65 @@ function selectAssigned(
       limit,
     )
     .toArray();
+}
+
+/** Issue files whose parent is `parent`, by path, at most `limit`. */
+function selectChildIssues(
+  sql: SqlStorage,
+  parent: string,
+  limit: number,
+): ListedRow[] {
+  return sql
+    .exec<ListedRow & Record<string, SqlStorageValue>>(
+      LISTED +
+        " WHERE f.parent = ? AND f.kind = 'issue' ORDER BY f.parent, f.path LIMIT ?",
+      parent,
+      limit,
+    )
+    .toArray();
+}
+
+/**
+ * The issues below `root` at any depth (a cycle of parents ends where it meets a path already
+ * walked), each with its front's `stateKey` and `dueKey` values: at most `limit`, by the walk.
+ */
+function selectSubtree(
+  sql: SqlStorage,
+  root: string,
+  stateKey: string,
+  dueKey: string,
+  limit: number,
+): {
+  readonly path: string;
+  readonly parent: string;
+  readonly state: string | null;
+  readonly due: string | null;
+}[] {
+  return sql
+    .exec<{
+      path: string;
+      parent: string;
+      state: string | null;
+      due: string | null;
+    }>(
+      "WITH RECURSIVE sub(path) AS (" +
+        "SELECT path FROM record_files WHERE parent = ? AND kind = 'issue' " +
+        "UNION SELECT f.path FROM record_files f JOIN sub s ON f.parent = s.path WHERE f.kind = 'issue' " +
+        "LIMIT ?) " +
+        "SELECT r.path, r.parent, json_extract(r.front, ?) AS state, json_extract(r.front, ?) AS due " +
+        "FROM sub JOIN record_files r ON r.path = sub.path WHERE r.path <> ?",
+      root,
+      limit,
+      '$."' + stateKey.replace(/"/g, "") + '"',
+      '$."' + dueKey.replace(/"/g, "") + '"',
+      root,
+    )
+    .toArray()
+    .map((r) => ({
+      ...r,
+      state: typeof r.state === "string" ? r.state : null,
+      due: typeof r.due === "string" ? r.due : null,
+    }));
 }
 
 /** A file's comments, oldest first (then by path), at most `limit`. */
@@ -833,6 +897,8 @@ export {
   selectDecisions,
   countOpenDecisions,
   selectAssigned,
+  selectChildIssues,
+  selectSubtree,
   selectComments,
   selectRecentIssues,
   RECENT_ISSUES,

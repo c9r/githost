@@ -292,6 +292,59 @@ interface HistoryEntry {
   readonly created: boolean;
 }
 
+/** The issue an issue file's `parent:` names. */
+interface ParentRef {
+  /** The key's value, resolved like a Markdown link from the file, from the root. */
+  readonly path: string;
+  /** Whether the index holds an issue there; when it doesn't, the link dangles. */
+  readonly found: boolean;
+  readonly title: string | null;
+  readonly state: "open" | "closed" | null;
+}
+
+/** One of an issue's direct children. */
+interface ChildItem {
+  readonly path: string;
+  readonly number: number | null;
+  readonly title: string;
+  readonly state: "open" | "closed";
+  /** Its state value as written (its board column); null without one. */
+  readonly column: string | null;
+  readonly assignees: readonly string[];
+  readonly due: string | null;
+}
+
+/** An issue's children (the issues whose `parent:` names it) and its whole subtree's states. */
+interface Children {
+  /** Issues in the subtree, at any depth (of the first SUBTREE_ROWS walked). */
+  readonly total: number;
+  /** The subtree has more than SUBTREE_ROWS: `total`, `counts` and `closed` are of those only. */
+  readonly incomplete: boolean;
+  /** The subtree by state value (`""`: none), and how many are closed. */
+  readonly counts: Readonly<Record<string, number>>;
+  readonly closed: number;
+  /** Its direct children, at most CHILDREN by path; `more` past them. */
+  readonly items: readonly ChildItem[];
+  readonly more: boolean;
+  /** Open direct children due after this issue's own due date, earliest first, at most LATE. */
+  readonly late: readonly {
+    readonly path: string;
+    readonly title: string;
+    readonly due: string;
+  }[];
+  readonly lateMore: boolean;
+}
+
+/**
+ * What the reader may do with the file. Every record write is a commit on the default branch, so
+ * each is contents:write there: commenting, and closing or reopening (triage), as much as editing.
+ */
+interface ConversationViewer {
+  readonly write: boolean;
+  readonly comment: boolean;
+  readonly triage: boolean;
+}
+
 /** GET /record/file?path=: a file, and for an issue its comments (oldest first) and history. */
 interface Conversation {
   readonly file: RecordFileFull;
@@ -299,6 +352,11 @@ interface Conversation {
   readonly comments: readonly RecordFileFull[];
   readonly commentsMore: boolean;
   readonly history: readonly HistoryEntry[];
+  /** An issue's parent, as its `parent:` names it; null without one, and for other files. */
+  readonly parent: ParentRef | null;
+  /** An issue's children and subtree; null for other files. */
+  readonly children: Children | null;
+  readonly viewer: ConversationViewer;
 }
 
 /** GET /record/files: index files of one kind under `project` (and below), by path after `after`. */
@@ -561,6 +619,10 @@ const PAGE_PROJECTS = 100;
 /** A project page's activity, at most (the gateway's PAGE_ACTIVITY). */
 const PAGE_ACTIVITY = 30;
 const PAGE_COMMENTS = 100;
+/** An issue's direct children the conversation lists, its open late ones, and the subtree it counts. */
+const CHILDREN = 50;
+const LATE = 20;
+const SUBTREE_ROWS = 1000;
 const PAGE_FILES = 100;
 /** Projects one GET /record/projects lists (the gateway's PROJECTS_PAGE). */
 const PROJECTS_PAGE = 100;
@@ -601,6 +663,10 @@ interface ViewsWritten {
 }
 
 export type {
+  ParentRef,
+  ChildItem,
+  Children,
+  ConversationViewer,
   Views,
   ViewsWritten,
   Front,
@@ -648,6 +714,9 @@ export type {
   Written,
 };
 export {
+  CHILDREN,
+  LATE,
+  SUBTREE_ROWS,
   COLUMN_MOVES,
   PAGE_CARDS,
   OUTSIDE_COLUMNS,
