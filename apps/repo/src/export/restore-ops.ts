@@ -258,7 +258,12 @@ async function commit(
     // Another commit of the same restore got here first: it's done.
     if (RestoreSql.select(context.sql, id) === undefined)
       return noSuchRestore();
-    const n = RestoreSql.commit(context.sql, m, storageKey(repo.repoId));
+    const n = RestoreSql.commit(
+      context.storage,
+      m,
+      storageKey(repo.repoId),
+      MIGRATIONS,
+    );
     if (held !== undefined)
       PacksActor.enqueueSettleOf(context.sql, id, held.reservationId, bytes);
     const after = RepoSql.select(context.sql) ?? noSuchRestore();
