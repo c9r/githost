@@ -157,18 +157,15 @@ async function postFetch(
       line({ pack: true }),
       built.body,
     ]);
-  const pack = await engine.service.tmp(service, {
-    grant: plan.engine.grant,
-    scope: plan.engine.scope,
-    key: built.key,
-  });
+  // The engine's protocol lines, then its pack as it writes it: the client's first bytes leave
+  // before the pack is finished, and nothing is stored.
   return answer([
     line({
       engine: { bytes: built.lines.byteLength, sideband: built.sideband },
     }),
     built.lines,
     line({ pack: true }),
-    pack,
+    built.pack,
   ]);
 }
 

@@ -156,15 +156,15 @@ function jobOf(raw: unknown, v: Verified): Job {
   const get = (k: string): unknown => Reflect.get(raw, k);
   const kind = get("kind");
   const live = new Set(v.scope.keys);
-  const newKey = (): string => {
-    const key = get("key");
+  const newKey = (field = "key"): string => {
+    const key = get(field);
     if (
       typeof key !== "string" ||
       !validPackKey(key) ||
       !key.startsWith(`${v.claim.repo}/`) ||
       live.has(key)
     )
-      return bad("The job's key isn't a new pack of this repository");
+      return bad(`The job's ${field} isn't a new pack of this repository`);
     return key;
   };
   const roots = (): string[] => {
@@ -191,7 +191,10 @@ function jobOf(raw: unknown, v: Verified): Job {
       const pack = get("pack");
       if (typeof pack !== "string" || !live.has(pack))
         return bad("A rewrite copies a live pack");
-      return { kind, pack, roots: roots(), key: newKey() };
+      const key = newKey();
+      const extra = newKey("extra");
+      if (extra === key) return bad("A rewrite's extra key isn't its key");
+      return { kind, pack, roots: roots(), key, extra };
     }
     default:
       return bad("kind must be repack, scan or rewrite");
@@ -465,7 +468,13 @@ export class EngineDomain extends DurableObject<EngineEnv> {
         headers.set(name, String(n));
     }
     const { kind, ...rest } = job;
-    const native = JSON.stringify({ ...rest, packs: v.scope.keys });
+    // This object holds its call through the job (runJob), so a rewrite answers when it ends
+    // (reclaim.rs `wait`), not after its first seconds with a 202.
+    const native = JSON.stringify({
+      ...rest,
+      packs: v.scope.keys,
+      ...(kind === "rewrite" ? { wait: true } : {}),
+    });
     this.ctx.waitUntil(this.runJob(v, jobId, kind, headers, native));
     // The forget list is retired when the job runs, after this answer: nothing is confirmed yet.
     return Response.json(
