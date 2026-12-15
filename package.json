@@ -6,7 +6,7 @@
     "postinstall": "cargo fetch --locked && node scripts/build.ts --prebuild",
     "build": "node scripts/build.ts",
     "gate:quick": "node scripts/gate.ts",
-    "acceptance:serve": "node scripts/serve.ts",
+    "acceptance:serve": "node scripts/serve-system.ts",
     "serve:system": "node scripts/serve-system.ts",
     "deploy:dry-run": "node scripts/selfhost-system.ts --plan --host git.example.com --prefix githost",
     "backup": "node scripts/backup.ts",

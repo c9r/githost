@@ -1,5 +1,5 @@
-// `pnpm acceptance:serve`: build, start the engine and the CI runner on loopback, start the gateway and
-// the web UI in one Miniflare (scripts/workers.ts) on 127.0.0.1:$PORT, and print a line containing
+// The old gateway, for the suites still on it (scripts/old-gateway.ts): build, start the engine and
+// the CI runner on loopback, start the gateway and the web UI in one Miniflare (scripts/workers.ts) on 127.0.0.1:$PORT, and print a line containing
 // "ready" once it accepts requests. Nothing stands in front of workerd: the request-body cap is the
 // gateway's own (STRICT=1, apps/gateway/src/limits.ts), and gh's local hosts are a Worker of serve's
 // own beside it (scripts/gh-local.ts).
@@ -37,8 +37,10 @@ import {
 import { ghLocalWorker, type Outbound, startWorkers } from "./workers.ts";
 import { env } from "./env.ts";
 import { vapidKeysIn } from "./vapid-keys.ts";
+import { OLD_GATEWAY } from "./old-gateway.ts";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
+console.error(`warning: ${OLD_GATEWAY}`);
 /** The gateway's text binding `name`, from the variable `from`; none when that is unset. */
 const varIfSet = (name: string, from = name): [string, string][] => {
   const v = env(from);
