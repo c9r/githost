@@ -77,6 +77,7 @@ describe("refs", () => {
             [{ name: "refs/heads/main", old: ZERO_OID, new: A }],
             by,
             1,
+            true,
           ),
         ).toEqual([{ name: "refs/heads/main", ok: true }]);
         const refused = RefsSql.apply(
@@ -87,6 +88,7 @@ describe("refs", () => {
           ],
           by,
           2,
+          true,
         );
         expect(refused).toEqual([
           { name: "refs/heads/topic", ok: false, reason: "atomic push failed" },
@@ -94,11 +96,30 @@ describe("refs", () => {
         ]);
         expect(RefsSql.select(sql, "refs/heads/topic")).toBeUndefined();
         expect(RefsSql.select(sql, "refs/heads/main")?.oid).toBe(A);
+        // Not atomic: the passing command applies, the stale one is reported alone.
+        expect(
+          RefsSql.apply(
+            sql,
+            [
+              { name: "refs/heads/topic", old: ZERO_OID, new: B },
+              { name: "refs/heads/main", old: B, new: C },
+            ],
+            by,
+            2,
+            false,
+          ),
+        ).toEqual([
+          { name: "refs/heads/topic", ok: true },
+          { name: "refs/heads/main", ok: false, reason: "stale info" },
+        ]);
+        expect(RefsSql.select(sql, "refs/heads/topic")?.oid).toBe(B);
+        expect(RefsSql.select(sql, "refs/heads/main")?.oid).toBe(A);
         RefsSql.apply(
           sql,
           [{ name: "refs/heads/main", old: A, new: ZERO_OID }],
           { ...pushBy(11, null), act: Acts.nobody, reason: "bypass" },
           3,
+          true,
         );
         expect(RefsSql.select(sql, "refs/heads/main")).toBeUndefined();
       },
@@ -116,12 +137,14 @@ describe("refs", () => {
           [{ name: "refs/heads/main", old: ZERO_OID, new: A }],
           pushBy(7, 11),
           1,
+          true,
         );
         RefsSql.apply(
           sql,
           [{ name: "refs/heads/main", old: A, new: B }],
           pushBy(8, null),
           2,
+          true,
         );
       },
     );
@@ -181,18 +204,21 @@ describe("refs", () => {
           [{ name: "refs/heads/main", old: ZERO_OID, new: A }],
           pushBy(7, 11),
           1,
+          true,
         );
         RefsSql.apply(
           sql,
           [{ name: "refs/heads/main", old: A, new: B }],
           pushBy(7, 11),
           2,
+          true,
         );
         RefsSql.apply(
           sql,
           [{ name: "refs/heads/main", old: B, new: C }],
           pushBy(7, 11),
           3,
+          true,
         );
       },
     );
@@ -225,6 +251,7 @@ describe("refs", () => {
           ],
           pushBy(7, 11),
           1,
+          true,
         );
       },
     );
