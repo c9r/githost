@@ -58,6 +58,196 @@ export function gatewayIssueWrites(
   };
 }
 
+/** A review verdict, as the forms and GitHub name them. */
+export type Verdict = "APPROVE" | "REQUEST_CHANGES" | "COMMENT";
+
+/** A comment on one line of a pull request's diff, as the forms make it. */
+export interface LineComment {
+  body: string;
+  path: string;
+  line: number;
+  side: "LEFT" | "RIGHT";
+  /** The head it was written against, when the form says. */
+  head?: string | undefined;
+}
+
+/**
+ * The writes the pull request forms make (pullAction): reviews and line comments, decisions, the
+ * merge and its queue. Repo's clients (lib/repo/pull-writes.ts), or the gateway's for a page not
+ * yet ported. People are named by login; ids are as the forms post them.
+ */
+export interface PullWrites {
+  askDecision(to: string, note: string | undefined): Promise<void>;
+  delegateDecision(
+    id: number,
+    to: string,
+    note: string | undefined,
+  ): Promise<void>;
+  answerDecision(
+    id: number,
+    verdict: "approve" | "feedback",
+    note: string | undefined,
+  ): Promise<void>;
+  submitReview(r: {
+    event: Verdict;
+    body?: string | undefined;
+    head?: string | undefined;
+  }): Promise<{ id: number }>;
+  /** The viewer's pending review (`draft`), submitted with this verdict. */
+  submitPending(
+    draft: number,
+    r: { event: Verdict; body?: string | undefined },
+  ): Promise<{ id: number }>;
+  /** A line comment into the viewer's pending review (`draft`; 0 starts one). */
+  addPending(draft: number, c: LineComment): Promise<void>;
+  discardPending(draft: string): Promise<void>;
+  editPending(comment: string, body: string): Promise<void>;
+  deletePending(comment: string): Promise<void>;
+  lineComment(c: LineComment): Promise<{ id: number }>;
+  reply(comment: string, body: string): Promise<{ id: number }>;
+  editLine(comment: string, body: string): Promise<void>;
+  deleteLine(comment: string): Promise<void>;
+  editReview(review: string, body: string): Promise<void>;
+  applySuggestion(comment: string): Promise<{ sha: string }>;
+  merge(m: {
+    method: (typeof METHODS)[number];
+    title?: string | undefined;
+    message?: string | undefined;
+    sha?: string | undefined;
+  }): Promise<{ sha: string }>;
+  /** The base branch's name, to say where a merge went. */
+  baseRef(): Promise<string>;
+  /** Into the base's merge queue now; null when it isn't ready yet (repo's 422). */
+  enqueue(
+    head: string | undefined,
+  ): Promise<{ base: string; position: number } | null>;
+  /** Auto-merge on: it joins the queue once it's ready. */
+  mergeWhenReady(): Promise<{ base: string }>;
+  setDraft(draft: boolean): Promise<void>;
+  /** Out of the queue (`queued`), or auto-merge off. */
+  dequeue(queued: boolean): Promise<void>;
+}
+
+const sha40 = (x: string | undefined): string | undefined =>
+  x !== undefined && /^[0-9a-f]{40}$/.test(x) ? x : undefined;
+
+/** The gateway's pull request writes, for a page not yet ported (pending-pages.ts). */
+export function gatewayPullWrites(
+  api: Api,
+  repo: string,
+  n: string,
+): PullWrites {
+  const lineOf = (c: LineComment) => {
+    const head = sha40(c.head);
+    return {
+      body: c.body,
+      path: c.path,
+      line: c.line,
+      side: c.side,
+      ...(head !== undefined ? { commit_id: head } : {}),
+    };
+  };
+  return {
+    askDecision: async (to, note) => {
+      await api.askDecision(repo, Number(n), to, note);
+    },
+    delegateDecision: async (id, to, note) => {
+      await api.delegateDecision(repo, id, to, note);
+    },
+    answerDecision: async (id, verdict, note) => {
+      await api.answerDecision(repo, id, verdict, note);
+    },
+    submitReview: async (r) => {
+      const head = sha40(r.head);
+      const out = await api.submitReview(repo, n, {
+        event: r.event,
+        ...(r.body !== undefined ? { body: r.body } : {}),
+        ...(head !== undefined ? { commit_id: head } : {}),
+      });
+      return { id: Number(out.id) };
+    },
+    submitPending: async (draft, r) => {
+      const out = await api.submitPending(repo, n, draft, {
+        event: r.event,
+        ...(r.body !== undefined ? { body: r.body } : {}),
+      });
+      return { id: Number(out.id) };
+    },
+    addPending: async (draft, c) => {
+      const one = lineOf(c);
+      const head = sha40(c.head);
+      if (draft > 0) await api.addPendingComment(repo, n, draft, one);
+      else
+        await api.startPending(repo, n, {
+          comments: [one],
+          ...(head !== undefined ? { commit_id: head } : {}),
+        });
+    },
+    discardPending: async (draft) => {
+      await api.deletePending(repo, n, draft);
+    },
+    editPending: async (comment, body) => {
+      await api.editReviewComment(repo, comment, body);
+    },
+    deletePending: async (comment) => {
+      await api.deleteReviewComment(repo, comment);
+    },
+    lineComment: async (c) => {
+      const out = await api.reviewComment(repo, n, lineOf(c));
+      return { id: Number(out.id) };
+    },
+    reply: async (comment, body) => {
+      const out = await api.replyReviewComment(repo, n, comment, body);
+      return { id: Number(out.id) };
+    },
+    editLine: async (comment, body) => {
+      await api.editReviewComment(repo, comment, body);
+    },
+    deleteLine: async (comment) => {
+      await api.deleteReviewComment(repo, comment);
+    },
+    editReview: async (review, body) => {
+      await api.editReview(repo, n, review, body);
+    },
+    applySuggestion: async (comment) => {
+      const out = await api.applySuggestions(repo, n, [comment]);
+      return { sha: out.sha };
+    },
+    merge: async (m) => {
+      const sha = sha40(m.sha);
+      const out = await api.mergePull(repo, n, {
+        merge_method: m.method,
+        ...(m.title !== undefined ? { commit_title: m.title } : {}),
+        ...(m.message !== undefined ? { commit_message: m.message } : {}),
+        ...(sha !== undefined ? { sha } : {}),
+      });
+      return { sha: out.sha };
+    },
+    baseRef: () => api.pull(repo, n).then((p) => p.base.ref),
+    enqueue: async (head) => {
+      const entry = await api
+        .enqueue(repo, n, sha40(head))
+        .catch((e: unknown) => {
+          if (e instanceof ApiError && e.status === 422) return null;
+          throw e;
+        });
+      return entry === null
+        ? null
+        : { base: entry.base_ref, position: entry.position };
+    },
+    mergeWhenReady: async () => {
+      const p = await api.mergeWhenReady(repo, n);
+      return { base: p.base.ref };
+    },
+    setDraft: async (draft) => {
+      await api.setDraft(repo, n, draft);
+    },
+    dequeue: async (queued) => {
+      await api.dequeue(repo, n, queued);
+    },
+  };
+}
+
 /** Run one shared action on issue (or pull request) `n`. Returns null if `action` isn't one of them. */
 export async function issueAction(
   w: IssueWrites,
@@ -183,9 +373,7 @@ const METHODS = ["merge", "squash", "rebase"] as const;
  * posts (approve, reject, verdict, merge). Returns null if `action` isn't one of them.
  */
 export async function pullAction(
-  api: Api,
-  repo: string,
-  n: string,
+  w: PullWrites,
   form: FormData,
 ): Promise<Outcome | null> {
   let action = formText(form, "action");
@@ -219,8 +407,8 @@ export async function pullAction(
           );
         const id = Number(form.get("decision"));
         const note = body !== "" ? body : undefined;
-        if (id > 0) await api.delegateDecision(repo, id, to, note);
-        else await api.askDecision(repo, Number(n), to, note);
+        if (id > 0) await w.delegateDecision(id, to, note);
+        else await w.askDecision(to, note);
         return {
           done: `Asked ${to}. They answer in your place; you're told when they do.`,
         };
@@ -239,14 +427,13 @@ export async function pullAction(
       // Your pending review: submitted with this answer as one review, its line comments with it.
       const draft = Number(form.get("pending"));
       if (draft > 0) {
-        const r = await api.submitPending(repo, n, draft, {
+        const r = await w.submitPending(draft, {
           event,
           ...(body !== "" ? { body } : {}),
         });
         const held = Number(form.get("decision"));
         if (held > 0 && event !== "COMMENT")
-          await api.answerDecision(
-            repo,
+          await w.answerDecision(
             held,
             event === "APPROVE" ? "approve" : "feedback",
             body !== "" ? body : undefined,
@@ -263,17 +450,15 @@ export async function pullAction(
       }
       if (event === "COMMENT" && body === "")
         throw new ApiError(422, "A review comment needs some text.");
-      const head = formText(form, "head");
-      const r = await api.submitReview(repo, n, {
+      const r = await w.submitReview({
         event,
         ...(body !== "" ? { body } : {}),
-        ...(/^[0-9a-f]{40}$/.test(head) ? { commit_id: head } : {}),
+        head: formText(form, "head"),
       });
       // A decision the viewer holds on this pull is answered too, so it closes with the review.
       const held = Number(form.get("decision"));
       if (held > 0 && event !== "COMMENT")
-        await api.answerDecision(
-          repo,
+        await w.answerDecision(
           held,
           event === "APPROVE" ? "approve" : "feedback",
           body !== "" ? body : undefined,
@@ -295,22 +480,15 @@ export async function pullAction(
         : "merge";
       const title = formText(form, "commit_title").trim();
       const message = formText(form, "commit_message", body).trim();
-      const sha = formText(form, "head");
-      const r = await api.mergePull(repo, n, {
-        merge_method: method,
-        ...(title !== "" ? { commit_title: title } : {}),
-        ...(message !== "" ? { commit_message: message } : {}),
-        ...(/^[0-9a-f]{40}$/.test(sha) ? { sha } : {}),
+      const r = await w.merge({
+        method,
+        ...(title !== "" ? { title } : {}),
+        ...(message !== "" ? { message } : {}),
+        sha: formText(form, "head"),
       });
       // The Overview's quick merge doesn't say the base; ask (one call) to say where it went.
       const base = formText(form, "base");
-      const into =
-        base !== ""
-          ? base
-          : await api
-              .pull(repo, n)
-              .then((p) => p.base.ref)
-              .catch(() => "");
+      const into = base !== "" ? base : await w.baseRef().catch(() => "");
       const how =
         method === "squash"
           ? ", squashed into one commit"
@@ -326,28 +504,22 @@ export async function pullAction(
       // as soon as it's ready, which may be at once.
       // Ready now: straight into line (enqueuePullRequest). Not yet (422, what's missing): auto-merge,
       // which puts it in line once it is.
-      const head = formText(form, "head");
-      const entry = await api
-        .enqueue(repo, n, /^[0-9a-f]{40}$/.test(head) ? head : undefined)
-        .catch((e) => {
-          if (e instanceof ApiError && e.status === 422) return null;
-          throw e;
-        });
+      const entry = await w.enqueue(formText(form, "head"));
       if (entry !== null)
         return {
-          done: `Added to the ${entry.base_ref} merge queue, ${ordinal(entry.position)} in line.`,
+          done: `Added to the ${entry.base} merge queue, ${ordinal(entry.position)} in line.`,
           anchor: "merge",
         };
-      const p = await api.mergeWhenReady(repo, n);
+      const p = await w.mergeWhenReady();
       return {
-        done: `It joins the ${p.base.ref} merge queue once it's ready.`,
+        done: `It joins the ${p.base} merge queue once it's ready.`,
         anchor: "merge",
       };
     }
     case "ready":
     case "draft": {
       const draft = action === "draft";
-      await api.setDraft(repo, n, draft);
+      await w.setDraft(draft);
       return {
         done: draft ? "Converted to draft." : "Marked ready for review.",
         anchor: "merge",
@@ -355,7 +527,7 @@ export async function pullAction(
     }
     case "dequeue": {
       const queued = formText(form, "queued") === "1";
-      await api.dequeue(repo, n, queued);
+      await w.dequeue(queued);
       return {
         done: queued
           ? "Removed from the merge queue."
@@ -368,38 +540,26 @@ export async function pullAction(
       const path = formText(form, "path");
       const line = Number(form.get("line"));
       const side = formText(form, "side") === "LEFT" ? "LEFT" : "RIGHT";
-      const head = formText(form, "head");
       if (path === "" || !(line > 0))
         throw new ApiError(422, "Choose a line to comment on.");
+      const one: LineComment = {
+        body,
+        path,
+        line,
+        side,
+        head: formText(form, "head"),
+      };
       // "Start a review" / "Add review comment": into your pending review, seen by you alone
       // until you submit it.
       if (formText(form, "mode") === "review") {
-        const one = {
-          body,
-          path,
-          line,
-          side,
-          ...(/^[0-9a-f]{40}$/.test(head) ? { commit_id: head } : {}),
-        };
         const draft = Number(form.get("pending"));
-        if (draft > 0) await api.addPendingComment(repo, n, draft, one);
-        else
-          await api.startPending(repo, n, {
-            comments: [one],
-            ...(/^[0-9a-f]{40}$/.test(head) ? { commit_id: head } : {}),
-          });
+        await w.addPending(draft > 0 ? draft : 0, one);
         return {
           done: `Added to your review: ${path}:${line}. Only you see it until you finish your review.`,
           anchor: "review",
         };
       }
-      const c = await api.reviewComment(repo, n, {
-        body,
-        path,
-        line,
-        side,
-        ...(/^[0-9a-f]{40}$/.test(head) ? { commit_id: head } : {}),
-      });
+      const c = await w.lineComment(one);
       return {
         done: `Commented on ${path}:${line}.`,
         anchor: `discussion_r${c.id}`,
@@ -408,14 +568,14 @@ export async function pullAction(
     case "pending-edit": {
       if (body === "") throw new ApiError(422, "A comment needs some text.");
       const id = formText(form, "comment");
-      await api.editReviewComment(repo, id, body);
+      await w.editPending(id, body);
       return { done: "Pending comment updated.", anchor: `discussion_r${id}` };
     }
     case "line-edit": {
       // A posted line comment, edited in place (its author, or anyone who may triage).
       if (body === "") throw new ApiError(422, "A comment needs some text.");
       const id = formText(form, "comment");
-      await api.editReviewComment(repo, id, body);
+      await w.editLine(id, body);
       return { done: "Comment updated.", anchor: `discussion_r${id}` };
     }
     case "edit-review": {
@@ -424,19 +584,19 @@ export async function pullAction(
       if (text === "")
         throw new ApiError(422, "A review's comment needs some text.");
       const id = formText(form, "entry");
-      await api.editReview(repo, n, id, text);
+      await w.editReview(id, text);
       return { done: "Review updated.", anchor: `pullrequestreview-${id}` };
     }
     case "line-delete": {
-      await api.deleteReviewComment(repo, formText(form, "comment"));
+      await w.deleteLine(formText(form, "comment"));
       return { done: "Comment deleted." };
     }
     case "pending-delete": {
-      await api.deleteReviewComment(repo, formText(form, "comment"));
+      await w.deletePending(formText(form, "comment"));
       return { done: "Pending comment deleted.", anchor: "review" };
     }
     case "discard-review": {
-      await api.deletePending(repo, n, formText(form, "pending"));
+      await w.discardPending(formText(form, "pending"));
       return {
         done: "Review discarded: its comments are gone, and nobody saw them.",
       };
@@ -444,12 +604,12 @@ export async function pullAction(
     case "reply": {
       if (body === "") throw new ApiError(422, "A reply needs some text.");
       const id = formText(form, "comment");
-      const c = await api.replyReviewComment(repo, n, id, body);
+      const c = await w.reply(id, body);
       return { done: "Reply posted.", anchor: `discussion_r${c.id}` };
     }
     case "apply": {
       const id = formText(form, "comment");
-      const r = await api.applySuggestions(repo, n, [id]);
+      const r = await w.applySuggestion(id);
       return {
         done: `Suggestion applied as ${r.sha.slice(0, 8)}: the pull request has a new head.`,
       };
