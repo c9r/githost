@@ -1,8 +1,7 @@
-// The agents, tree, runner and connector aspects' contract fixtures.
+// The agents, tree and connector aspects' contract fixtures (the runner's are runner.ts).
 
 import type * as Agents from "../../src/agents/agents.ts";
 import type * as Connector from "../../src/connector/connector.ts";
-import type * as Runner from "../../src/runner/runner.ts";
 import { ACCOUNTS, type Fixture } from "./fixture.ts";
 
 const agentKey: Agents.Key = {
@@ -132,69 +131,6 @@ const child = {
   match: [],
 } satisfies Fixture<Agents.ChildBody, null>;
 
-const runnerView: Runner.View = {
-  id: "r1",
-  name: "laptop",
-  kind: "local",
-  capacity: 4,
-  createdAt: 0,
-  createdBy: ACCOUNTS.person,
-  lastUsedAt: null,
-  revokedAt: null,
-};
-
-const register = {
-  name: "a person registers a runner",
-  method: "POST",
-  route: "/runners",
-  path: "/runners",
-  account: "person",
-  caller: { kind: "seal", as: "person", token: "session" },
-  body: { name: "laptop", kind: "local", capacity: null },
-  status: 201,
-  answer: { runner: runnerView, token: "ghn_" },
-  match: [],
-} satisfies Fixture<Runner.CreateBody, Runner.Created>;
-
-const capacity = {
-  name: "a capacity past 64 is refused",
-  method: "PUT",
-  route: "/runners/:id/capacity",
-  path: "/runners/r1/capacity",
-  account: "person",
-  caller: { kind: "seal", as: "person", token: "session" },
-  body: { capacity: 65 },
-  status: 422,
-  answer: { type: "invalid", message: "capacity is 1 to 64" },
-  match: ["type"],
-} satisfies Fixture<Runner.Capacity, Runner.View>;
-
-const verifyRunner = {
-  name: "a runner's credential verifies to runner claims",
-  method: "POST",
-  route: "/runner/verify",
-  path: "/runner/verify",
-  account: "person",
-  caller: { kind: "raw", as: "person", token: "runner" },
-  body: null,
-  status: 200,
-  answer: { seal: "", runner: "r1", ownerId: ACCOUNTS.person },
-  match: ["runner", "ownerId"],
-} satisfies Fixture<null, Runner.Verified>;
-
-const pick = {
-  name: "the owner picks a runner for its agent's session",
-  method: "POST",
-  route: "/runners/pick",
-  path: "/runners/pick",
-  account: "person",
-  caller: { kind: "service", iss: "auth", purpose: "session", for: "agent" },
-  body: { agentId: ACCOUNTS.agent, runner: null },
-  status: 200,
-  answer: { picked: false, why: "none" },
-  match: ["picked", "why"],
-} satisfies Fixture<Runner.PickBody, Runner.Pick>;
-
 const code = {
   name: "auth's consent makes a code at the person",
   method: "POST",
@@ -315,10 +251,6 @@ const AGENTS_FIXTURES = {
   list,
   retire,
   child,
-  register,
-  capacity,
-  verifyRunner,
-  pick,
   code,
 };
 

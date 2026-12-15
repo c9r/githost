@@ -81,6 +81,34 @@ const CASES: Readonly<Record<keyof typeof F, Case>> = {
         F.acceptanceGrantsWritersAndReaders.body,
       ),
   },
+  aMemberReadsTheOrgsFeed: {
+    f: F.aMemberReadsTheOrgsFeed,
+    call: (a) =>
+      TenantClient.feedEvents(a, org, {
+        cursor: null,
+        limit: 10,
+        actorId: null,
+      }),
+  },
+  theMergeReadsTheHead: {
+    f: F.theMergeReadsTheHead,
+    call: (a) => TenantClient.head(a, org),
+  },
+  theOwnerReadsItsAgentsActivity: {
+    f: F.theOwnerReadsItsAgentsActivity,
+    call: (a) => TenantClient.feedAgents(a, person),
+  },
+  aMemberReadsOpenReviews: {
+    f: F.aMemberReadsOpenReviews,
+    call: (a) =>
+      TenantClient.reviews(a, org, {
+        filter: "all",
+        state: "open",
+        repoId: null,
+        cursor: null,
+        limit: 10,
+      }),
+  },
   repoResolvesTeamSlugs: {
     f: F.repoResolvesTeamSlugs,
     call: (a) => TenantClient.teamsWhich(a, org, F.repoResolvesTeamSlugs.body),

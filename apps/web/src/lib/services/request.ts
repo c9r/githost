@@ -1,0 +1,63 @@
+// What a page reaches auth and repo with, for one request (locals.services): the Worker's bindings,
+// the viewer's seal (null for a stranger), the request's id, the page's subrequest budget, and web's
+// service claims. Calls that more than one part of a page makes are memoized here, so the header
+// and the page share one.
+
+import * as ServiceClient from "@githost/auth/service-client";
+import type * as Service from "@githost/auth/service";
+import type { Env } from "../../cloudflare";
+import type { Budget } from "../budget";
+import { serviceClaim } from "./claims";
+
+export interface Services {
+  /** The Worker's bindings, loaded on first use: prerendering in Node (/docs) has none. */
+  env(): Promise<Env>;
+  /** The viewer's principal seal from identify(); null for a stranger. */
+  readonly seal: string | null;
+  /** The request's id, carried in every claim (lib's `rid`). */
+  readonly rid: string;
+  readonly budget: Budget;
+  /** web's service claim to `aud` for `purpose`, acting on the viewer's seal (or for a stranger). */
+  claim(aud: "repo" | "auth", purpose: string): Promise<string>;
+  /** What the sign-in pages and the header show: one call a request, shared. */
+  signInInfo(): Promise<Service.SignInInfo>;
+}
+
+export function services(
+  env: () => Promise<Env>,
+  seal: string | null,
+  rid: string,
+  budget: Budget,
+): Services {
+  let info: Promise<Service.SignInInfo> | undefined;
+  const claim = async (
+    aud: "repo" | "auth",
+    purpose: string,
+  ): Promise<string> =>
+    serviceClaim((await env()).SERVICE_KEYS, { aud, purpose, seal, rid });
+  return {
+    env,
+    seal,
+    rid,
+    budget,
+    claim,
+    signInInfo() {
+      info ??= (async () => {
+        const e = await env();
+        // The sign-in info is the same for everyone: a stranger's claim asks it.
+        const token = await serviceClaim(e.SERVICE_KEYS, {
+          aud: "auth",
+          purpose: "sign-in",
+          seal: null,
+          rid,
+        });
+        budget.spend("auth sign-in info");
+        return ServiceClient.getSignInInfo({
+          AuthService: e.AuthService,
+          token,
+        });
+      })();
+      return info;
+    },
+  };
+}
