@@ -241,7 +241,7 @@ void test("the shortcuts edit one qualifier and keep the rest as written", () =>
   assert.equal(hasQualifier("-label:bug", "label", "bug"), false);
 });
 
-test("applies the first TERMS_MAX terms and VALUES_MAX values a term, and says so", () => {
+void test("applies the first TERMS_MAX terms and VALUES_MAX values a term, and says so", () => {
   const many = Array.from({ length: 40 }, (_, i) => "-w" + String(i)).join(" ");
   const q = parseQuery(many);
   assert.equal(q.terms.length, 32);
