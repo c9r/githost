@@ -4,17 +4,25 @@
 // invitation) and becomes a collaborator on accepting; an owned agent is granted at once (204),
 // since agents accept nothing.
 
-import { isAgentId } from "@githost/directory/read";
+import { isAgentId, repoByName } from "@githost/directory/read";
 import { invitationShape } from "@githost/github-shapes/invitations";
-import type { Account } from "@githost/github-shapes/users";
-import { createInvitation, putAccess, type Reach } from "@githost/repo/tenant";
+import { permissionsOf } from "@githost/github-shapes/permissions";
+import { simpleUser, type Account } from "@githost/github-shapes/users";
+import {
+  createInvitation,
+  people as tenantPeople,
+  putAccess,
+  type Reach,
+} from "@githost/repo/tenant";
 import { invalid, oneOf, type Body } from "./body.ts";
 import type { Deps } from "./deps.ts";
-import { cloneUrl, namesOf, signedIn, writeNames } from "./names.ts";
+import { cloneUrl, namesOf, notFound, signedIn, writeNames } from "./names.ts";
+import { cursorOf, keyOf, limitOf, type Page, type PageQuery } from "./page.ts";
 
 /** Each function's subrequests at most: directory queries and Domain calls together. */
 export const BOUNDS = {
   putCollaborator: 3,
+  listCollaborators: 3,
 } as const;
 
 export type { Body } from "./body.ts";
@@ -83,4 +91,79 @@ export async function putCollaborator(
     },
     { ...invitation, tenantId: d.ownerId },
   );
+}
+
+/** GitHub's `affiliation` of `GET /repos/:owner/:repo/collaborators`. */
+export type Affiliation = Reach.Affiliation;
+
+/** One source of a collaborator's role (ours, as main's people page shows them). */
+export interface SourceShape {
+  readonly kind: Reach.Source["kind"];
+  readonly team?: string;
+  readonly role_name: Reach.Role;
+}
+
+/** A collaborator as GitHub lists one, with where its role comes from. */
+export type CollaboratorShape = ReturnType<typeof simpleUser> & {
+  readonly permissions: ReturnType<typeof permissionsOf>;
+  readonly role_name: Reach.Role;
+  readonly ref_patterns: readonly string[] | null;
+  readonly paths: readonly string[] | null;
+  readonly sources: readonly SourceShape[];
+};
+
+/**
+ * `GET /repos/:owner/:repo/collaborators?affiliation=`: who holds a role on the repository, by
+ * login, each with its role and its sources (a team by slug), a page at a time. The owner's Tenant
+ * decides who may see what: a reader who reads it only because it's public is refused (403); one
+ * outside the owning org who can't write sees direct grants and the owner (`trimmed`). An account
+ * the directory doesn't name (deleted since its grant) isn't listed. Calls: directory repoByName,
+ * Tenant people, the page's names (3).
+ */
+export async function listCollaborators(
+  deps: Deps,
+  owner: string,
+  name: string,
+  q: PageQuery & { readonly affiliation?: Affiliation | undefined },
+): Promise<Page<CollaboratorShape> & { readonly trimmed: boolean }> {
+  signedIn(deps);
+  const limit = limitOf(q);
+  const after = keyOf(q, "people") ?? null;
+  const d = await repoByName(deps.directory, owner, name);
+  if (d === undefined) throw notFound();
+  // A repository's Tenant is its owner's; an agent's own repositories aren't reached this way yet.
+  if (isAgentId(d.ownerId))
+    throw invalid("an agent's repositories list no collaborators yet");
+  const answer = await tenantPeople(
+    deps.tenant,
+    { tenantId: d.ownerId },
+    { repoId: d.id, affiliation: q.affiliation ?? "all", after, limit },
+  );
+  const { accounts } = await namesOf(
+    deps,
+    [],
+    answer.people.map((p) => p.accountId),
+  );
+  const items: CollaboratorShape[] = [];
+  for (const p of answer.people) {
+    const a = accounts.get(p.accountId);
+    if (a === undefined) continue;
+    items.push({
+      ...simpleUser(deps.origin, a),
+      permissions: permissionsOf(p.role),
+      role_name: p.role,
+      ref_patterns: p.refs,
+      paths: p.paths,
+      sources: p.sources.map((s): SourceShape => ({
+        kind: s.kind,
+        ...(s.team === undefined ? {} : { team: s.team }),
+        role_name: s.role,
+      })),
+    });
+  }
+  return {
+    items,
+    next: answer.next === null ? null : cursorOf("people", answer.next),
+    trimmed: answer.trimmed,
+  };
 }

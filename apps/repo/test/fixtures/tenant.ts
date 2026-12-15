@@ -311,6 +311,40 @@ const TENANT_FIXTURES = {
     answer: { ids: [ACCOUNTS.person, ACCOUNTS.member], more: false },
     match: ["ids", "more"],
   } satisfies Fixture<null, Reach.AssignableAnswer>,
+  aMemberListsARepositorysPeople: {
+    name: "a member lists the org's repository's people: each by login (ids until the logins fill), with its sources",
+    method: "GET",
+    route: "/reach/people",
+    path:
+      "/reach/people?repoId=" +
+      String(REPOS.orgRepo) +
+      "&affiliation=all&limit=100",
+    object: tenant("org"),
+    caller: { kind: "seal", as: "member" },
+    body: null,
+    status: 200,
+    answer: {
+      people: [
+        {
+          accountId: ACCOUNTS.person,
+          role: "admin",
+          sources: [{ kind: "org", role: "admin" }],
+          refs: null,
+          paths: null,
+        },
+        {
+          accountId: ACCOUNTS.member,
+          role: "read",
+          sources: [{ kind: "org", role: "read" }],
+          refs: null,
+          paths: null,
+        },
+      ],
+      next: null,
+      trimmed: false,
+    },
+    match: ["people", "next", "trimmed"],
+  } satisfies Fixture<null, Reach.PeopleAnswer>,
   aMemberPullsTheOrgsRepositories: {
     name: "the merge pulls a member's page of the org's repositories, with their signature",
     method: "GET",
