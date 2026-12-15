@@ -312,6 +312,23 @@ function selectFiles(sql: SqlStorage, q: Record_.FilesQuery): ListedRow[] {
     .toArray();
 }
 
+/** Issue files not in `closed` (the schema's closed state), most recently changed first, at most `limit`. */
+function selectOpenIssues(
+  sql: SqlStorage,
+  closed: string | null,
+  limit: number,
+): ListedRow[] {
+  return sql
+    .exec<ListedRow & Record<string, SqlStorageValue>>(
+      LISTED +
+        " WHERE f.kind = 'issue' AND (? IS NULL OR f.state IS NULL OR f.state <> ?) ORDER BY f.changed_at DESC NULLS LAST, f.path LIMIT ?",
+      closed,
+      closed,
+      limit,
+    )
+    .toArray();
+}
+
 /** A file's comments, oldest first (then by path), at most `limit`. */
 function selectComments(
   sql: SqlStorage,
@@ -426,6 +443,7 @@ export {
   selectListed,
   selectFiles,
   selectComments,
+  selectOpenIssues,
   commentId,
   insertHistory,
   selectHistory,

@@ -60,4 +60,41 @@ async function readRecordFile(
   ).json<Record_.Conversation>();
 }
 
-export { readRecord, listRecordFiles, readRecordFile };
+/** `GET /record/board`. */
+async function readBoard(
+  access: CollabAccess,
+  repoId: number,
+  filter: {
+    readonly project?: string | undefined;
+    readonly due?: string | undefined;
+  } = {},
+): Promise<Record_.Board> {
+  return (
+    await callRepo(
+      access,
+      repoId,
+      "GET",
+      "/record/board" +
+        query({ project: filter.project ?? null, due: filter.due ?? null }),
+    )
+  ).json<Record_.Board>();
+}
+
+/** `GET /record/similar?title=`. */
+async function similarIssues(
+  access: CollabAccess,
+  repoId: number,
+  title: string,
+): Promise<Record_.Similar> {
+  return (
+    await callRepo(access, repoId, "GET", "/record/similar" + query({ title }))
+  ).json<Record_.Similar>();
+}
+
+export {
+  readRecord,
+  listRecordFiles,
+  readRecordFile,
+  readBoard,
+  similarIssues,
+};

@@ -32,7 +32,9 @@ import * as RecordEvent from "../events/record.ts";
 import type * as Inbox from "../inbox/inbox.ts";
 import * as IssuesSql from "../issues/issues-sql.ts";
 import type * as Repo from "../repo/repo.ts";
+import * as RecordBoard from "./record-board.ts";
 import * as RecordPeople from "./record-people.ts";
+import * as RecordSchema from "./record-schema.ts";
 import * as RecordSql from "./record-sql.ts";
 import * as Record_ from "./record.ts";
 
@@ -200,6 +202,28 @@ function docOf(
   };
 }
 
+/**
+ * An index folder as record.rs reads it: the convention's when the config doesn't name it, the first
+ * non-empty name (slashes trimmed) when it does; null when it's turned off (`issues: []`) or the
+ * config doesn't parse.
+ */
+function folderOf(
+  parsed: Extract<CodeRecordAnswer, { config: unknown }>["config"]["parsed"],
+  key: "issues" | "decisions",
+): string | null {
+  if ("error" in parsed) return null;
+  const v = parsed.keys[key];
+  if (v === undefined) return key;
+  const list = typeof v === "string" ? [v] : Array.isArray(v) ? v : [];
+  return (
+    list
+      .flatMap((x) =>
+        typeof x === "string" ? [x.replace(/^\/+|\/+$/g, "")] : [],
+      )
+      .find((f) => f !== "") ?? null
+  );
+}
+
 /** The summary and projects one full answer stores. */
 function shape(
   raw: Extract<CodeRecordAnswer, { config: unknown }>,
@@ -217,6 +241,8 @@ function shape(
   const top = (p: string | null): string | null => (p === "" ? null : p);
   return {
     body: {
+      issuesFolder: folderOf(parsed, "issues"),
+      decisionsFolder: folderOf(parsed, "decisions"),
       ref: raw.ref,
       builtFrom: raw.built_from,
       configError: "error" in parsed ? parsed.error : null,
@@ -448,6 +474,19 @@ function assigneesOf(front: Record_.Front | undefined): string[] {
   ].slice(0, MAX_NAMED);
 }
 
+/** Whom a decision file asks: its `for:` names, `@` optional. */
+function forOf(front: Record_.Front | undefined): string[] {
+  const v = front?.["for"];
+  const list = v === undefined ? [] : typeof v === "string" ? v.split(",") : v;
+  return [
+    ...new Set(
+      list
+        .map((n) => n.trim().replace(/^@/, "").toLowerCase())
+        .filter((n) => n !== ""),
+    ),
+  ].slice(0, MAX_NAMED);
+}
+
 function frontOf(json: string | undefined): Record_.Front | undefined {
   return json === undefined ? undefined : (JSON.parse(json) as Record_.Front);
 }
@@ -457,6 +496,8 @@ function namesOf(sql: SqlStorage, i: CodeRecordIssues | null): string[] {
   if (i === null || i.mode !== "diff") return [];
   const out = new Set<string>();
   for (const f of i.files) {
+    if (!("deleted" in f) && f.kind === "decision")
+      for (const n of forOf(f.front)) out.add(n);
     if ("deleted" in f || (f.kind !== "issue" && f.kind !== "comment"))
       continue;
     for (const n of mentionsOf(f.body)) out.add(n);
@@ -503,6 +544,34 @@ function tellsOf(
       return a === null ? [] : [a];
     });
   for (const f of files) {
+    if (!("deleted" in f) && f.kind === "decision") {
+      // A decision file: whom `for:` newly names (decision), and its asker when it's decided or
+      // someone else's feedback grew (never the one who did it).
+      const was = live(f.path);
+      const by = f.changed_by ?? f.asked_by ?? null;
+      const tell = new Map<number, Inbox.Reason>();
+      const had = new Set(forOf(frontOf(was?.front)));
+      for (const id of accounts(forOf(f.front).filter((n) => !had.has(n))))
+        if (!tell.has(id)) tell.set(id, "decision");
+      const asker =
+        (f.asked_by === undefined || f.asked_by === null
+          ? parseWho(was?.added_by ?? null)
+          : people.who(f.asked_by.author)
+        )?.accountId ?? null;
+      if (asker !== null && !tell.has(asker)) {
+        if (
+          f.decided_by !== null &&
+          (was === undefined || was.decided_sha === null)
+        )
+          tell.set(asker, "state_change");
+        else if (f.feedback_added === true) tell.set(asker, "comment");
+      }
+      out.set(f.path, {
+        actor: by === null ? null : people.who(by.author).accountId,
+        tell,
+      });
+      continue;
+    }
     if ("deleted" in f || (f.kind !== "issue" && f.kind !== "comment"))
       continue;
     const subject = f.kind === "issue" ? f.path : f.issue;
@@ -793,6 +862,8 @@ function summary(access: Repo.ContextAccess, project: string): Record_.Summary {
   return {
     pending: row === undefined,
     computedAt: row?.computed_at ?? null,
+    issuesFolder: stored?.issuesFolder ?? null,
+    decisionsFolder: stored?.decisionsFolder ?? null,
     ref: stored?.ref ?? null,
     builtFrom: stored?.builtFrom ?? null,
     configError: stored?.configError ?? null,
@@ -872,4 +943,48 @@ function conversation(
   };
 }
 
-export { refsMoved, compute, summary, files, conversation, applyIssues };
+/** The stored summary's issue folder; null without a pass or with issues turned off. */
+function issuesFolderOf(sql: SqlStorage): string | null {
+  const row = RecordSql.selectSummary(sql);
+  if (row === undefined || row.githost === 0) return null;
+  return (JSON.parse(row.body) as Record_.Stored).issuesFolder;
+}
+
+/** GET /record/board: 404 for a project the record doesn't have. */
+function board(
+  access: Repo.ContextAccess,
+  project: string,
+  due: string | null,
+  now: number,
+): Record_.Board {
+  const { sql } = access.context;
+  if (project !== "" && RecordSql.selectProject(sql, project) === undefined)
+    throw new HttpError({
+      status: 404,
+      type: "not-found",
+      message: `no project at ${project}`,
+    });
+  return RecordBoard.readBoard(sql, project, due, issuesFolderOf(sql), now);
+}
+
+/** GET /record/similar: open issue files with titles like `title` (closed by the root's schema). */
+function similar(access: Repo.ContextAccess, title: string): Record_.Similar {
+  const { sql } = access.context;
+  const folder = issuesFolderOf(sql);
+  const closed =
+    folder === null
+      ? null
+      : RecordSchema.effectiveSchema(sql, "", folder).state.closed;
+  return { items: RecordBoard.similar(sql, title, closed).map(fileOf) };
+}
+
+export {
+  board,
+  similar,
+  refsMoved,
+  compute,
+  summary,
+  files,
+  conversation,
+  applyIssues,
+};

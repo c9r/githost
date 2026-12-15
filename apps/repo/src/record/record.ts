@@ -93,6 +93,9 @@ interface ForYou {
 
 /** What one pass stores whole (record_summary.body). */
 interface Stored {
+  /** The issue and decision folders (`issues:`, `decisions:` in .githost/config, else the convention); null when off. */
+  readonly issuesFolder: string | null;
+  readonly decisionsFolder: string | null;
   readonly ref: string | null;
   readonly builtFrom: string | null;
   readonly configError: string | null;
@@ -212,6 +215,78 @@ interface FilesPage {
   readonly next: string | null;
 }
 
+/** A board's card: an issue file placed by its schema's state key and ordered by its rank key. */
+interface Card {
+  readonly path: string;
+  readonly project: string;
+  readonly number: number | null;
+  readonly title: string;
+  /** Its column: its state when the schema lists it, or an unlisted state with a column of its own; null ("No state") otherwise. */
+  readonly column: string | null;
+  /** Its state as written; null without one. */
+  readonly state: string | null;
+  readonly rank: string | null;
+  readonly assignees: readonly string[];
+  readonly labels: readonly string[];
+  /** When the file last changed (its changing commit's time); null when unknown. */
+  readonly changedAt: number | null;
+  readonly branch: string | null;
+  readonly diverged: boolean;
+  readonly comments: number;
+  /** The date it's needed by (YYYY-MM-DD, the schema's due key); null without one. */
+  readonly due: string | null;
+  /** Open, and its date has passed (UTC). */
+  readonly pastDue: boolean;
+}
+
+interface Column {
+  readonly value: string | null;
+  readonly count: number;
+  /** The first PAGE_CARDS cards, by rank as a number (lower first), then path. */
+  readonly cards: readonly Card[];
+  /** A state set that the schema doesn't list. */
+  readonly unlisted: boolean;
+}
+
+/**
+ * GET /record/board (?project=, ?due=): the project's issues and those below it, in columns by its
+ * schema's state values ("No state" first when any has none; states in use that the schema doesn't
+ * list get columns of their own before the closed one, at most OUTSIDE_COLUMNS). Null `schema` when
+ * the repository has no issue folder.
+ */
+interface Board {
+  readonly project: string;
+  readonly schema: {
+    readonly source: string;
+    readonly warnings: readonly string[];
+    readonly column: string;
+    readonly order: string;
+    readonly due: string;
+    readonly states: readonly string[];
+    readonly closed: string | null;
+  } | null;
+  readonly due: string | null;
+  /** The index is being rebuilt: the cards are its last complete build. */
+  readonly pending: boolean;
+  readonly builtFrom: string | null;
+  readonly columns: readonly Column[];
+  readonly outside: readonly {
+    readonly value: string;
+    readonly count: number;
+  }[];
+  readonly outsideMore: boolean;
+}
+
+/** GET /record/similar?title=: open issue files whose titles share words with it. */
+interface Similar {
+  readonly items: readonly RecordFile[];
+}
+
+/** Cards a board column lists; unlisted states with columns of their own; similar issues scanned and returned. */
+const PAGE_CARDS = 50;
+const OUTSIDE_COLUMNS = 20;
+const SIMILAR_SCAN = 500;
+const SIMILAR_MAX = 5;
 /** Projects a page lists, at most; comments a conversation reads, at most; files a page lists. */
 const PAGE_PROJECTS = 100;
 const PAGE_COMMENTS = 100;
@@ -246,8 +321,16 @@ export type {
   Conversation,
   FilesQuery,
   FilesPage,
+  Card,
+  Column,
+  Board,
+  Similar,
 };
 export {
+  PAGE_CARDS,
+  OUTSIDE_COLUMNS,
+  SIMILAR_SCAN,
+  SIMILAR_MAX,
   PAGE_PROJECTS,
   PAGE_COMMENTS,
   PAGE_FILES,
