@@ -67,16 +67,18 @@ describe("the ref picker's list", () => {
     const names = l.refs.map((r) => r.name);
     const heads = names.filter((n) => n.startsWith("refs/heads/"));
     const tags = names.filter((n) => n.startsWith("refs/tags/"));
-    // REF_LIST by name, plus main (the default, first), b140 (recent push) and b145 (included).
+    // The first REF_LIST by name, plus main (the default), b140 (recent push) and b145 (included).
     expect(heads).toHaveLength(REF_LIST + 3);
-    expect(heads[0]).toBe("refs/heads/main");
+    expect(heads).toContain("refs/heads/main");
+    expect(names).toEqual([...names].sort());
     expect(heads).toContain(`refs/heads/b${three(REF_LIST - 1)}`);
     expect(heads).not.toContain(`refs/heads/b${three(REF_LIST)}`);
     expect(heads).toContain("refs/heads/b140");
     expect(heads).toContain("refs/heads/b145");
-    // Newest name first, plus v000 (included).
+    // The last REF_LIST by name, plus v000 (included).
     expect(tags).toHaveLength(REF_LIST + 1);
-    expect(tags[0]).toBe(`refs/tags/v${three(TAGS - 1)}`);
+    expect(tags).toContain(`refs/tags/v${three(TAGS - 1)}`);
+    expect(tags).not.toContain(`refs/tags/v${three(TAGS - REF_LIST - 1)}`);
     expect(tags).toContain("refs/tags/v000");
     expect(tags).not.toContain("refs/tags/v001");
     expect(names.filter((n) => n.startsWith("refs/archive/"))).toEqual([]);
