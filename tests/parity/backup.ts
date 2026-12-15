@@ -1,0 +1,393 @@
+// The parity record's backup area: the routes scripts/backup.ts calls that the system doesn't serve,
+// beyond engine.ts's administrator routes (E-6..E-12, E-21..E-27), with main's check on each. Until
+// every row is served or declined, a system instance can't be backed up or restored end to end:
+// `backup.ts export` and `restore` stop at the first route the system answers 404.
+//
+// Two halves:
+// - a repository's export and restore (main's apps/gateway/src/repo/export-routes.ts): the snapshot
+//   of every table and object, and the restore that stages them into a new repository. The system's
+//   state is spread across RepoDomain SQL, Tenant rows, engine packs and R2, so this half waits on a
+//   design (program projects/platform, export-restore design note), and its rows go to whoever builds
+//   it;
+// - the accounts half: the per-account reads and writes backup.ts makes around the accounts export
+//   (E-27), and the repository create and team grants a restore makes. Where the system serves the
+//   same thing under /api/v3, `how` says so: backup.ts can move to it instead of the system adding
+//   main's path.
+//
+// Inventoried by plat-record from scripts/backup.ts's calls (every c.req and c.json), 2026-12-15.
+import type { Area } from "./parity.ts";
+
+/** A route the system doesn't serve: each of its checks is missing until it's ported or declined. */
+const UNPORTED =
+  "the system has no such route (apps/api/src/service.ts routeApi answers 404)";
+
+const EXPORT_DESIGN =
+  " Waits on the export and restore design (program projects/platform); backup.ts needs it for `export` and `restore`.";
+
+export const area: Area = {
+  id: "backup",
+  reviewer: "plat-record",
+  covers:
+    "Every route scripts/backup.ts calls that engine.ts doesn't hold: /api/repos/:r/export/*, /api/repos/:r/restore/*, POST /api/repos, GET /api/repos/:r, PUT /api/repos/:r/teams/:slug, /api/admin/signin, /api/admin/instance, /api/admin/accounts/:name (and its identities and grant), /api/v3/admin/accounts/:login/plan, /api/v3/admin/users/:login/rate_limit, /api/principals (and its token), /api/orgs (members, teams, team members), /api/admin/orgs/:org/members/:login.",
+  inventoried: true,
+  rows: [
+    // ---- a repository's export and restore ----
+    {
+      id: "B-1",
+      kind: "authorization",
+      main: "apps/gateway/src/api.ts:678",
+      check:
+        "A repository's export and restore (every route under /api/repos/:r/export and /restore) are for its admins only (members:admin).",
+      system: null,
+      status: "missing",
+      how: UNPORTED + "." + EXPORT_DESIGN,
+      owner: "plat-record",
+    },
+    {
+      id: "B-2",
+      kind: "validation",
+      main: "apps/gateway/src/repo/export-routes.ts:121",
+      check:
+        "An export's routes name a live export (404, 'it may have expired: start another').",
+      system: null,
+      status: "missing",
+      how: UNPORTED + "." + EXPORT_DESIGN,
+      owner: "plat-record",
+    },
+    {
+      id: "B-3",
+      kind: "validation",
+      main: "apps/gateway/src/repo/export-routes.ts:130",
+      check:
+        "An exported table's page starts `after` a whole row number (400); a table not in the export is 404, one gone since is 409.",
+      system: null,
+      status: "missing",
+      how: UNPORTED + "." + EXPORT_DESIGN,
+      owner: "plat-record",
+    },
+    {
+      id: "B-4",
+      kind: "validation",
+      main: "apps/gateway/src/repo/export-routes.ts:140",
+      check:
+        "An export's object list names one of the manifest's prefixes by index (400), a page of at most 1000.",
+      system: null,
+      status: "missing",
+      how: UNPORTED + "." + EXPORT_DESIGN,
+      owner: "plat-record",
+    },
+    {
+      id: "B-5",
+      kind: "validation",
+      main: "apps/gateway/src/repo/export-routes.ts:41",
+      check:
+        "An object read or written by an export or restore is one of the manifest's packs or lies under one of its prefixes, with no `..` or `//` (400): no path reaches another repository's objects.",
+      system: null,
+      status: "missing",
+      how: UNPORTED + "." + EXPORT_DESIGN,
+      owner: "plat-record",
+    },
+    {
+      id: "B-6",
+      kind: "size",
+      main: "apps/gateway/src/repo/export-routes.ts:191",
+      check:
+        "A restore starts from a manifest body of at most 4 MiB that is a JSON object (400); its format and shape are checked before anything is staged.",
+      system: null,
+      status: "missing",
+      how: UNPORTED + "." + EXPORT_DESIGN,
+      owner: "plat-record",
+    },
+    {
+      id: "B-7",
+      kind: "size",
+      main: "apps/gateway/src/repo/export-routes.ts:200",
+      check:
+        "A restored table's page is {columns: string[], rows: array[]} within twice the export's page size (400).",
+      system: null,
+      status: "missing",
+      how: UNPORTED + "." + EXPORT_DESIGN,
+      owner: "plat-record",
+    },
+    {
+      id: "B-8",
+      kind: "size",
+      main: "apps/gateway/src/repo/export-routes.ts:228",
+      check:
+        "A restored object sent whole is at most one part's size, with a content-length (413); larger ones go in parts.",
+      system: null,
+      status: "missing",
+      how: UNPORTED + "." + EXPORT_DESIGN,
+      owner: "plat-record",
+    },
+    {
+      id: "B-9",
+      kind: "size",
+      main: "apps/gateway/src/repo/export-routes.ts:253",
+      check:
+        "A restored object's parts are numbered 1 to 10000 (400), each at most one part's size with a content-length (413); an upload the repository doesn't own is 404.",
+      system: null,
+      status: "missing",
+      how: UNPORTED + "." + EXPORT_DESIGN,
+      owner: "plat-record",
+    },
+    {
+      id: "B-10",
+      kind: "validation",
+      main: "apps/gateway/src/repo/export-routes.ts:268",
+      check:
+        "Completing a part upload names its parts as [{partNumber, etag}], none malformed (400).",
+      system: null,
+      status: "missing",
+      how: UNPORTED + "." + EXPORT_DESIGN,
+      owner: "plat-record",
+    },
+    // ---- the repository a restore makes, and its team grants ----
+    {
+      id: "B-11",
+      kind: "authorization",
+      main: "apps/gateway/src/api.ts:240",
+      check:
+        "GET /api/repos/:r (backup.ts's check that a restore's repository doesn't exist yet) is authorized as every /api/repos/:r route (404 when the caller can't read it).",
+      system: null,
+      status: "missing",
+      how:
+        UNPORTED +
+        "; the system serves GET /api/v3/repos/:owner/:repo, which backup.ts can ask instead.",
+      owner: "plat-record",
+    },
+    {
+      id: "B-12",
+      kind: "validation",
+      main: "apps/gateway/src/api.ts:1898",
+      check:
+        "POST /api/repos (a restore's empty repository) takes a valid name (400), for the caller or an owner it may create under.",
+      system: null,
+      status: "missing",
+      how:
+        UNPORTED +
+        "; the system serves POST /api/v3/user/repos and /api/v3/orgs/:org/repos, which backup.ts can call instead.",
+      owner: "plat-record",
+    },
+    {
+      id: "B-13",
+      kind: "authorization",
+      main: "apps/gateway/src/api.ts:659",
+      check:
+        "PUT /api/repos/:r/teams/:slug (a restore's team grants) is for the repository's admins (members:admin); only an organization's repositories have team grants (422); a slug that isn't one is 404.",
+      system: null,
+      status: "missing",
+      how: UNPORTED + "; backup.ts's regrant restores teams' grants with it.",
+      owner: "plat-record",
+    },
+    // ---- the instance's sign-in settings ----
+    {
+      id: "B-14",
+      kind: "authorization",
+      main: "apps/gateway/src/signin/api.ts:140",
+      check:
+        "GET and PUT /api/admin/signin (the join policy, domains and invites a backup carries) are for administrators only (403).",
+      system: null,
+      status: "missing",
+      how:
+        UNPORTED +
+        "; backup.ts's accounts export reads it first, and its restore writes it.",
+      owner: "plat-record",
+    },
+    {
+      id: "B-15",
+      kind: "validation",
+      main: "apps/gateway/src/signin/api.ts:185",
+      check:
+        "POST /api/admin/signin/invites (administrators, behind B-14) restores an invite with its email checked, and a restore's invitedBy, createdAt, usedBy and usedAt.",
+      system: null,
+      status: "missing",
+      how: UNPORTED + ".",
+      owner: "plat-record",
+    },
+    {
+      id: "B-16",
+      kind: "authorization",
+      main: "apps/gateway/src/signin/api.ts:131",
+      check:
+        "PUT /api/admin/instance (the instance's name) is for administrators only (403).",
+      system: null,
+      status: "missing",
+      how: UNPORTED + "; backup.ts's restore sets the name it exported.",
+      owner: "plat-record",
+    },
+    // ---- each account ----
+    {
+      id: "B-17",
+      kind: "authorization",
+      main: "apps/gateway/src/api.ts:1545",
+      check:
+        "GET /api/admin/accounts/:name (an account's profile, identities and an agent's creator and grant) is for administrators only (403).",
+      system: null,
+      status: "missing",
+      how:
+        UNPORTED +
+        "; backup.ts reads every account the export lists (E-27) through it, so the accounts export stops at its first account.",
+      owner: "plat-record",
+    },
+    {
+      id: "B-18",
+      kind: "authorization",
+      main: "apps/gateway/src/api/plan.ts:93",
+      check:
+        "GET /api/v3/admin/accounts/:login/plan is for site administrators only (404).",
+      system: null,
+      status: "missing",
+      how:
+        UNPORTED +
+        "; backup.ts reads each account's plan with it (a 404 reads as plans off, so the export continues without them).",
+      owner: "plat-record",
+    },
+    {
+      id: "B-19",
+      kind: "authorization",
+      main: "apps/gateway/src/api/plan.ts:102",
+      check:
+        "PUT /api/v3/admin/accounts/:login/plan (a restore adds source and changed_at) is for site administrators only (404).",
+      system: null,
+      status: "missing",
+      how: UNPORTED + ".",
+      owner: "plat-record",
+    },
+    {
+      id: "B-20",
+      kind: "authorization",
+      main: "apps/gateway/src/api/agents.ts:797",
+      check:
+        "PATCH /api/v3/admin/users/:login/rate_limit is for site administrators only (403), with the CSRF check for a cookie.",
+      system: null,
+      status: "missing",
+      how:
+        UNPORTED + "; backup.ts's restore sets each account's limit with it.",
+      owner: "plat-record",
+    },
+    {
+      id: "B-21",
+      kind: "authorization",
+      main: "apps/gateway/src/api.ts:1600",
+      check:
+        "POST /api/admin/accounts/:login/identities (a person's linked sign-in identities) is for administrators only (403).",
+      system: null,
+      status: "missing",
+      how: UNPORTED + ".",
+      owner: "plat-record",
+    },
+    {
+      id: "B-22",
+      kind: "authorization",
+      main: "apps/gateway/src/api.ts:1393",
+      check:
+        "PUT /api/admin/accounts/:login/grant (an agent's grant, by repository name) is for administrators only, and never a fine-grained token's (403).",
+      system: null,
+      status: "missing",
+      how:
+        UNPORTED +
+        "; backup.ts's regrantAgents restores each agent's grant with it, so restored agents are left with no access.",
+      owner: "plat-record",
+    },
+    {
+      id: "B-23",
+      kind: "authorization",
+      main: "apps/gateway/src/api.ts:1275",
+      check:
+        "POST /api/principals (a restore's people and agents) is for administrators only (403); kind is agent or user (400); the name within 100 characters.",
+      system: null,
+      status: "missing",
+      how:
+        UNPORTED +
+        "; apps/api/src/rest/principals-ops.ts serves POST /api/v3/admin/users and /api/v3/user/agents in its place, which backup.ts can call instead.",
+      owner: "plat-record",
+    },
+    {
+      id: "B-24",
+      kind: "authorization",
+      main: "apps/gateway/src/api.ts:1445",
+      check:
+        "POST /api/principals/:name/token is for administrators or the principal itself (403), never on a fine-grained token, which may not widen itself.",
+      system: null,
+      status: "missing",
+      how:
+        UNPORTED +
+        "; backup.ts mints each restored agent's token with it, written to the restore's tokens file.",
+      owner: "plat-record",
+    },
+    // ---- organizations ----
+    {
+      id: "B-25",
+      kind: "authorization",
+      main: "apps/gateway/src/api/orgs.ts:84",
+      check:
+        "POST /api/orgs is for people and administrators only (403); a login that isn't valid is 400, one taken 409; owners are existing people (422).",
+      system: null,
+      status: "missing",
+      how:
+        UNPORTED +
+        "; the system serves POST /api/v3/admin/organizations, which backup.ts can call instead.",
+      owner: "plat-record",
+    },
+    {
+      id: "B-26",
+      kind: "authorization",
+      main: "apps/gateway/src/api.ts:1656",
+      check:
+        "PUT /api/admin/orgs/:org/members/:login (a restore's members, without invitations) is for administrators only (403); the role is member or owner (400).",
+      system: null,
+      status: "missing",
+      how: UNPORTED + ".",
+      owner: "plat-record",
+    },
+    {
+      id: "B-27",
+      kind: "authorization",
+      main: "apps/gateway/src/api/orgs.ts:191",
+      check:
+        "GET /api/orgs/:org/members is for the organization's members (404 otherwise), a page of at most 500.",
+      system: null,
+      status: "missing",
+      how:
+        UNPORTED +
+        "; the system serves GET /api/v3/orgs/:org/members, which backup.ts can read instead.",
+      owner: "plat-record",
+    },
+    {
+      id: "B-28",
+      kind: "authorization",
+      main: "apps/gateway/src/api/orgs.ts:239",
+      check:
+        "GET /api/orgs/:org/teams is for the organization's members (404 otherwise).",
+      system: null,
+      status: "missing",
+      how:
+        UNPORTED +
+        "; the system serves GET /api/v3/orgs/:org/teams, which backup.ts can read instead.",
+      owner: "plat-record",
+    },
+    {
+      id: "B-29",
+      kind: "authorization",
+      main: "apps/gateway/src/api/orgs.ts:250",
+      check:
+        "POST /api/orgs/:org/teams is for the organization's owners (manage); the slug is valid (400), not taken (409) and not one of its agents' names (409).",
+      system: null,
+      status: "missing",
+      how: UNPORTED + ".",
+      owner: "plat-record",
+    },
+    {
+      id: "B-30",
+      kind: "authorization",
+      main: "apps/gateway/src/api/orgs.ts:299",
+      check:
+        "PUT /api/orgs/:org/teams/:slug/members/:login is for the organization's owners (manage); a team that isn't one is 404, someone not a member 422.",
+      system: null,
+      status: "missing",
+      how: UNPORTED + ".",
+      owner: "plat-record",
+    },
+  ],
+};
