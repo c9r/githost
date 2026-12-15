@@ -9,7 +9,10 @@ import {
 import { describe, expect, it } from "vitest";
 import * as Account from "../../src/account/account.ts";
 import { AGENTS_FIXTURES } from "../fixtures/agents.ts";
-import { ACCOUNTS, type Account as FixtureAccount } from "../fixtures/fixture.ts";
+import {
+  ACCOUNTS,
+  type Account as FixtureAccount,
+} from "../fixtures/fixture.ts";
 import { makeWorld, principalSeal, stubOf } from "./replay.ts";
 
 function field(value: unknown, ...path: string[]): unknown {
