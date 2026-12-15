@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import {
   absolute,
   longDate,
+  moment,
   relative,
   relativeWords,
 } from "../src/lib/format.ts";
@@ -20,6 +21,11 @@ void test("absolute times are ISO; past a month, a relative time is the site's d
   assert.equal(absolute(dec3), "2026-12-03 14:03 UTC");
   assert.equal(relative(dec3, dec3 + 40 * 86_400_000), "Dec 3, 2026");
   assert.equal(relative(Date.UTC(2026, 9, 6, 9), dec3), "Oct 6");
+});
+
+void test("a moment reads as people read dates: Nov 24, 2026, 11:00 UTC", () => {
+  assert.equal(moment(Date.UTC(2026, 10, 24, 11)), "Nov 24, 2026, 11:00 UTC");
+  assert.equal(moment(dec3), "Dec 3, 2026, 14:03 UTC");
 });
 
 void test("a relative time's number and unit never part at a line's end", () => {
