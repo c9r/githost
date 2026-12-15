@@ -417,11 +417,34 @@ async function transferRepo(
       });
     reservationId = held.reservationId;
   }
-  const moved = await context.ports.directory.move(
+  let moved = await context.ports.directory.move(
     before.repoId,
     t.to,
     t.toTenant,
   );
+  // A retire hand-back whose name the owner has: Repo names it, so nothing stays with the agent.
+  let renamed: string | null = null;
+  if (moved === "taken" && t.reason === "retire") {
+    renamed = await retireName(context, before, t);
+    if (renamed !== null)
+      moved = await context.ports.directory.move(
+        before.repoId,
+        t.to,
+        t.toTenant,
+      );
+  }
+  if (moved !== "moved" && renamed !== null) {
+    // Renamed under the agent but not moved: the row keeps the name the directory now has.
+    const name = renamed;
+    context.storage.transactionSync(() => {
+      context.entity = RepoSql.update(
+        context.sql,
+        liveRow(context),
+        { name },
+        now,
+      );
+    });
+  }
   if (moved !== "moved")
     throw new HttpError({
       status: 409,
@@ -447,6 +470,8 @@ async function transferRepo(
       });
       return current;
     }
+    if (renamed !== null)
+      RepoSql.update(context.sql, current, { name: renamed }, now);
     const after = RepoSql.updateOwner(context.sql, t, now);
     RecordEvent.event(
       context,
@@ -459,6 +484,8 @@ async function transferRepo(
           to: t.to,
           reason: t.reason,
           generation: t.generation,
+          name: after.name,
+          renamedFrom: renamed === null ? null : current.name,
         },
       },
       now,
@@ -477,6 +504,37 @@ async function transferRepo(
     context.entity = after;
     return after;
   });
+}
+
+/** The names a retire hand-back tries: `<name>-<agent>`, then `-2` to `-10`. */
+const RETIRE_NAMES = 10;
+
+/**
+ * A free name for a retire hand-back that collides: `<name>-<agent>`, then with `-2` up to `-10`,
+ * the first neither owner has, claimed by renaming under the agent first (a redirect from the old
+ * name). Null when all are taken, or the rename lost a race. Three directory calls.
+ */
+async function retireName(
+  context: Repo.Context,
+  before: Repo.Val,
+  t: Repo.Transfer,
+): Promise<string | null> {
+  const { directory } = context.ports;
+  const login = (await directory.logins([t.from])).get(t.from);
+  // An agent's login is `owner/name`; its name part, kept to a repository name's characters.
+  const agent = (login ?? String(t.from))
+    .slice((login ?? "").lastIndexOf("/") + 1)
+    .replace(/[^A-Za-z0-9._-]/g, "-");
+  const candidates = Array.from({ length: RETIRE_NAMES }, (_, i) => {
+    const suffix = i === 0 ? "" : "-" + String(i + 1);
+    return (before.name + "-" + agent).slice(0, 100 - suffix.length) + suffix;
+  });
+  const taken = await directory.takenNames([t.from, t.to], candidates);
+  const free = candidates.find((c) => !taken.has(c.toLowerCase()));
+  if (free === undefined) return null;
+  return (await directory.rename(before.repoId, free)) === "renamed"
+    ? free
+    : null;
 }
 
 /** A transfer's saga row: what it settles (only when the payer changed) and the relist. */
