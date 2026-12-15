@@ -331,6 +331,7 @@ function parseAgentCreateBody(body: unknown, now: number): Agents.CreateBody {
 async function requireCreator(access: Account.ContextAccess): Promise<number> {
   const { context } = access;
   const { entity } = context;
+  AccountOps.requireFullCredential(access);
   if (entity.type === "User") {
     if (!AccountOps.isSelf(access)) throw forbidden();
     return entity.accountId;

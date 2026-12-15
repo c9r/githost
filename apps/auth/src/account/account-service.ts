@@ -39,7 +39,9 @@ function parseBody(body: unknown): Service.AccountCreateBody {
 
 /**
  * The person the front acts for: a service claim `for` them, or `on` their seal. A session's
- * token never creates an account, which outlasts it.
+ * token never creates an account, which outlasts it; nor does a fine-grained token, which is
+ * narrower than the account it would make (an organization it owns, or a user a site
+ * administrator's token would make).
  */
 function creatorOf(caller: Caller): number {
   if (caller.kind === "claims" && caller.opened.claims.kind === "service") {
@@ -48,14 +50,16 @@ function creatorOf(caller: Caller): number {
     if (
       acting.kind === "on" &&
       acting.claims.kind === "user" &&
-      acting.claims.session === null
+      acting.claims.session === null &&
+      acting.claims.token === null
     )
       return acting.claims.id;
   }
   throw new HttpError({
     status: 403,
     type: "forbidden",
-    message: "An account is created for a signed-in person",
+    message:
+      "An account is created for a signed-in person or with a full-access token",
   });
 }
 

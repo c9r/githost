@@ -161,6 +161,61 @@ describe("revoking and restoring an agent", () => {
     const person = await call(stubOf("person"), "admin", "POST", "/restore");
     expect(person.status).toBe(422);
   });
+
+  it("is restored by its owner, never by its chain, which would undo the owner's revocation", async () => {
+    await makeWorld(AGENTS_FIXTURES.create);
+    const { id } = await makeAgent("helper");
+    // The helper is the agent's: the agent is its creator, in its chain.
+    await runInDurableObject(agentStub(id), (_instance, state) => {
+      state.storage.sql
+        .exec(
+          "UPDATE AgentTree SET creatorId = ?, chain = ? WHERE accountId = ? RETURNING accountId",
+          ACCOUNTS.agent,
+          JSON.stringify([ACCOUNTS.agent, ACCOUNTS.person]),
+          id,
+        )
+        .toArray();
+    });
+    expect(
+      (await call(agentStub(id), "person", "POST", "/revoke")).status,
+    ).toBe(200);
+    const byChain = await call(agentStub(id), "agent", "POST", "/restore");
+    expect(byChain.status).toBe(403);
+    expect(field(byChain.body, "token")).toBeUndefined();
+    // Nor by the owner's own fine-grained token: a restore hands back a full one.
+    const narrow = await agentStub(id).fetch("https://auth/restore", {
+      method: "POST",
+      headers: {
+        Authorization:
+          "Bearer " + (await principalSeal("person", "fine-grained")),
+      },
+    });
+    await narrow.body?.cancel();
+    expect(narrow.status).toBe(403);
+    expect(
+      (await call(agentStub(id), "person", "POST", "/restore")).status,
+    ).toBe(200);
+  });
+
+  it("is never made on a fine-grained token, whose holder would get a full one", async () => {
+    await makeWorld(AGENTS_FIXTURES.create);
+    const made = await stubOf("person").fetch("https://auth/agents", {
+      method: "POST",
+      headers: {
+        Authorization:
+          "Bearer " + (await principalSeal("person", "fine-grained")),
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        name: "minted",
+        displayName: null,
+        budget: null,
+        grant: null,
+      }),
+    });
+    await made.body?.cancel();
+    expect(made.status).toBe(403);
+  });
 });
 
 describe("revoking a person", () => {
