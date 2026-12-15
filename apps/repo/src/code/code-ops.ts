@@ -690,6 +690,7 @@ async function compare(call: CodeCall, p: Params): Answer<"compare"> {
   const base = resolve(call.context, needString(p, "base"));
   const head = resolve(call.context, needString(p, "head"));
   const files = p.files;
+  const path = optString(p, "path");
   const cmp = await engine<
     Omit<
       CodeActions["compare"]["answer"],
@@ -707,6 +708,8 @@ async function compare(call: CodeCall, p: Params): Answer<"compare"> {
     ...(files !== undefined && files !== null
       ? { files: optBool(p, "files") }
       : {}),
+    // path: that one file's diff, under the one-file budget (a page's "Load diff").
+    ...(path !== undefined ? { path } : {}),
   });
   return {
     ...cmp,

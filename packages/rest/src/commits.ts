@@ -156,9 +156,10 @@ function fileShape(
     sha: f.sha,
     filename: f.path,
     status: f.status === "deleted" ? "removed" : f.status,
-    additions: f.additions,
-    deletions: f.deletions,
-    changes: f.changes,
+    // Null where the engine's diff budget didn't read the file: 0, as main's v3.ts.
+    additions: f.additions ?? 0,
+    deletions: f.deletions ?? 0,
+    changes: f.changes ?? 0,
     blob_url: links.html + "/blob?ref=" + head + "&path=" + path,
     raw_url: links.html + "/raw?ref=" + head + "&path=" + path,
     contents_url:
@@ -166,7 +167,7 @@ function fileShape(
     ...(f.patch !== null ? { patch: f.patch } : {}),
     ...(f.oldPath !== null ? { previous_filename: f.oldPath } : {}),
     // Ours: a text file whose patch the engine didn't make (past its size) says so.
-    ...(f.patch === null && !f.binary && f.changes > 0
+    ...(f.patch === null && !f.binary && (f.changes ?? 0) > 0
       ? { patch_too_large: true }
       : {}),
   };
