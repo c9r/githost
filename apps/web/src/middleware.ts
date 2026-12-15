@@ -4,6 +4,12 @@ import { ApiError, api } from "./lib/api";
 import { BOOKMARK_COOKIE, Bookmarks } from "./lib/bookmark";
 import { movedTo } from "./lib/docs/sections";
 import { TOP_LEVEL } from "./lib/nav";
+import { imageProxy } from "./lib/image-proxy/serve";
+import {
+  PROXY_PREFIX,
+  imageMarkerSigner,
+  importImageProxyRing,
+} from "./lib/image-proxy/sign";
 
 export const SESSION_COOKIE = "githost_session";
 /** Over https, the session cookie's name (gateway src/auth/credentials.ts): Secure, Path=/, no Domain. */
@@ -65,6 +71,29 @@ export const STRANGER_TTL_S = 5;
 /** The edge cache strangers' pages go in (a named cache: opening it is local, no subrequest). */
 const STRANGER_CACHE = "strangers";
 
+/** The Worker's bindings, loaded on use: prerendering in Node (/docs) loads this module too. */
+const workerEnv = async () => (await import("cloudflare:workers")).env;
+
+/**
+ * `res` with the renderer's image markers signed as it streams (lib/image-proxy/sign.ts), when it's
+ * HTML or JSON: pages, and the islands' reads, which carry rendered Markdown. Signing at serve
+ * time keeps every cache of rendered HTML free of MACs, so no cached copy outlives its URLs.
+ */
+async function signImages(res: Response): Promise<Response> {
+  const type = res.headers.get("content-type") ?? "";
+  if (res.body === null || !/^(text\/html|application\/json)/.test(type))
+    return res;
+  const ring = await importImageProxyRing((await workerEnv()).IMAGE_PROXY_KEYS);
+  if (ring.length === 0) return res;
+  const body = res.body
+    .pipeThrough(new TextDecoderStream())
+    .pipeThrough(imageMarkerSigner(ring, Date.now()))
+    .pipeThrough(new TextEncoderStream());
+  const out = new Response(body, res);
+  out.headers.delete("content-length");
+  return out;
+}
+
 /** A 429's `retry_after`, in seconds: 60 when it's missing, zero or not a number. */
 function retryAfter(v: unknown): number {
   const n = Number(v);
@@ -72,6 +101,24 @@ function retryAfter(v: unknown): number {
 }
 
 export const onRequest = defineMiddleware(async (ctx, next) => {
+  // An outside image from rendered Markdown (lib/image-proxy/serve.ts): no session, no page view,
+  // its own few subrequests, and nothing of the viewer's goes out with it.
+  if (ctx.url.pathname.startsWith(PROXY_PREFIX)) {
+    const env = await workerEnv();
+    const budget = new Budget(BUDGET, true);
+    budget.label = "UI /-/img/";
+    const { waitUntil } = await import("cloudflare:workers");
+    const res = await imageProxy(ctx.request.method, ctx.url.pathname, {
+      ring: await importImageProxyRing(env.IMAGE_PROXY_KEYS),
+      store: env.assets,
+      send: (u, init) => fetch(u, init),
+      now: Date.now(),
+      spend: (what) => budget.spend(what),
+      keep: (p) => waitUntil(p),
+    });
+    res.headers.set("x-githost-web-subrequests", String(budget.used));
+    return res;
+  }
   const session =
     ctx.cookies.get(HOST_SESSION_COOKIE)?.value ??
     ctx.cookies.get(SESSION_COOKIE)?.value ??
@@ -242,7 +289,10 @@ export const onRequest = defineMiddleware(async (ctx, next) => {
     res.headers.set("x-githost-web-subrequests", String(budget.used));
     return res;
   }
-  const res = await (front ? next("/-/front") : next());
+  const rendered = await (front ? next("/-/front") : next());
+  // Prerendered pages (the docs, the changelog) are built in Node, hold no rendered Markdown of
+  // anyone's, and have no bindings to sign with.
+  const res = ctx.isPrerendered ? rendered : await signImages(rendered);
   const set = bookmarks.cookie(ctx.url.protocol === "https:");
   if (set !== null) res.headers.append("set-cookie", set);
   res.headers.set("x-githost-web-subrequests", String(budget.used));
