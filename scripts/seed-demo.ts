@@ -172,7 +172,8 @@ const planner = await mk("planner", "agent", false, "ines"),
   oldIndexer = await mk("old-indexer", "agent", false, "ines"),
   docs = await mk("docs-writer", "agent", false, "rhea"),
   ledgerBot = await mk("ledger-bot", "agent", false, "pat");
-await mk("auditor");
+// orbit's reader: it reads, never writes (frames of what a reader sees use it, seed.json "reader").
+const auditor = await mk("auditor");
 // ines and rhea write where their agents do: an agent does at most what its person can (V2).
 await api("POST", "/api/repos", {
   name: "atlas",
@@ -2067,6 +2068,7 @@ writeFileSync(
     {
       human: human.name,
       token: human.token,
+      reader: { name: auditor.name, token: auditor.token },
       reviews: byTopic,
       issues: {
         diacritics: i1.number,
