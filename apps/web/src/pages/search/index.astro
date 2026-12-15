@@ -1,7 +1,7 @@
 ---
 // Search across githost: repositories you can read, on repo's merged reads (lib/search/read.ts:
 // names matching the query's words, by cursor, until rest ranks them), and the issues and pull
-// requests that involve you, on repo's merged reviews (words in titles; issue-search-body until
+// requests that involve you, on repo's merged reviews (words in titles, bodies and comments; issue-search-body until
 // bodies and the rest of the qualifiers are searched). Code,
 // commits and issue text are searched per repository (/:owner/:repo/search): a query that looks like
 // code, or an old ?type=code link, says so and links to your repositories with the query carried
@@ -17,7 +17,7 @@ import { SEARCH_LISTED, issueQuery, recentRepos, searchIssues, searchRepos } fro
 
 const KINDS: SearchKind[] = [
   { key: "repositories", label: "Repositories", icon: "repo", noun: ["repository", "repositories"], hint: gap("search-ranking", "Words match repository names."), placeholder: "atlas" },
-  { key: "issues", label: "Involving you", icon: "issue-opened", noun: ["issue or pull request", "issues and pull requests"], hint: `Issues and pull requests you or your agents opened, are assigned, were asked to review, or are mentioned in. ${gap("issue-search-body", "Words match titles. Narrow with is:open, is:closed, is:pr, is:issue, author:@me.")}`, placeholder: gap("issue-search-body", "is:open is:pr") },
+  { key: "issues", label: "Involving you", icon: "issue-opened", noun: ["issue or pull request", "issues and pull requests"], hint: `Issues and pull requests you or your agents opened, are assigned, were asked to review, or are mentioned in. ${gap("issue-search-body", "Words match titles, bodies and comments. Narrow with is:open, is:closed, is:pr, is:issue, author:@me.")}`, placeholder: gap("issue-search-body", "is:open is:pr") },
 ];
 const PER_PAGE = SEARCH_LISTED;
 const sp = Astro.url.searchParams;

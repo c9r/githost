@@ -20,6 +20,7 @@ import type * as Issues from "../issues/issues.ts";
 import * as IssuesSql from "../issues/issues-sql.ts";
 import type * as Repo from "../repo/repo.ts";
 import * as Pulls from "./pulls.ts";
+import * as ProvenanceSql from "../provenance/provenance-sql.ts";
 
 const pullsMigrations: readonly Migration[] = [
   { aspect: "pulls", version: 1, name: "pulls", sql: migration0001 },
@@ -506,6 +507,9 @@ function fromPullRow(
       )
       .one().n,
     sessions: withSessions ? selectSessions(sql, row.number) : null,
+    sessionsTotal: withSessions
+      ? ProvenanceSql.pullSessionsTotal(sql, row.number)
+      : null,
     version: String(row.version) + "." + issue.version,
   };
 }

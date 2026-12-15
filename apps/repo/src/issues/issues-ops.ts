@@ -1762,6 +1762,18 @@ function viewerOf(
   };
 }
 
+/** The window's slice a page asks for: after a cursor, at an offset (the older form), or none. */
+function sliceOf(params: Issues.PageParams): IssuesSql.SliceFrom | undefined {
+  const after =
+    params.timelineAfter === undefined
+      ? undefined
+      : Issues.parseTimelineCursor(params.timelineAfter);
+  if (after !== undefined) return { after };
+  return params.timelineFrom === undefined
+    ? undefined
+    : { offset: params.timelineFrom };
+}
+
 /**
  * GET /issues/:n/page: the issue, what the caller may do, the timeline window and the pickers, in
  * one read. A pull's issue part reads the same; the pull page adds its own.
@@ -1784,7 +1796,7 @@ function readIssuePage(
       sql,
       repoId,
       number,
-      params.timelineFrom,
+      sliceOf(params),
     ),
     labels: IssuesSql.selectLabelPicker(sql, repoId, "", PICKER_LIMIT),
     milestones: IssuesSql.selectMilestonePicker(
