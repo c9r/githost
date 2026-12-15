@@ -2028,7 +2028,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/agents.ts:398",
       check:
         "An agent making an agent must give it a grant (422) and the grant must lie within the creating agent's own grant (exceeds, 422 'the grant exceeds this agent's own').",
-      system: "apps/auth/src/tree/tree-ops.ts:654",
+      system: "apps/auth/src/tree/tree-ops.ts:672",
       anchor: "const excess = own === null ? [] : excessOf(own, body.grant);",
       status: "different",
       how: "An agent must give a grant (422, agents-ops createAgent), and it must lie within the maker's own as its Account holds it now (tree-ops startMaking, 422 'the grant exceeds this agent's own: …', the repository by the name the caller gave). A ref pattern must be one of the maker's own, and a path one of its own or inside one of its folders, as main. Stronger: a maker whose grant has ended makes none (403); and narrowing the maker's grant afterwards narrows what it made, all the way down (tree-ops narrowPage), where main's grants never changed.",
