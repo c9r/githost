@@ -23,13 +23,6 @@ export const GAPS = {
     closes:
       "web-collab: read the repository's own list (repo's watches-client listWatches, one call) on the file page",
   },
-  "issue-files": {
-    missing:
-      "the record's issue files in a filtered Issues list (by label, assignee or opener)",
-    meanwhile:
-      "a filtered Issues list shows only the database's issues (unfiltered, the first page lists issue files too)",
-    closes: "collab-port (the filtered list through repo's view query)",
-  },
   "code-search": {
     missing: "commit search in one repository (code search is served)",
     meanwhile:
