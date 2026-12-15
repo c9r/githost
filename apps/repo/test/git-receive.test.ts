@@ -375,6 +375,70 @@ const OWNER = user(OWNER_ID, "acme");
 const OTHER = user(OTHER_ID, "other");
 
 describe("RepoService POST /git/receive", () => {
+  it("commits a push whose claim expired while its pack uploaded, and only on that claim", async () => {
+    const r = await repository("private");
+    // git's claim lives 1 s here; the pack takes longer than that and the 5 s skew together.
+    const seal = await testSeal({
+      iss: "auth",
+      key: TEST_KEYS.authPrivate,
+      sub: OWNER,
+    });
+    const short = await testSeal({
+      iss: "git",
+      key: TEST_KEYS.gitPrivate,
+      sub: { kind: "service", purpose: "push", on: seal },
+      expMs: 1_000,
+    });
+    const other = await testSeal({
+      iss: "git",
+      key: TEST_KEYS.gitPrivate,
+      sub: { kind: "service", purpose: "push", on: seal },
+      expMs: -10_000,
+    });
+    let late: number | undefined;
+    const { engine } = fakeEngine((h) => stored(h));
+    const slow: EnginePort = {
+      ...engine,
+      domain: {
+        ...engine.domain,
+        receivePack: async (access, head, pack) => {
+          await new Promise((resolve) => setTimeout(resolve, 6_500));
+          // Another expired claim, naming this receive, isn't let in late.
+          const [row] = await sql(r.repoId, (q) =>
+            q.exec<{ id: string }>("SELECT id FROM receives").toArray(),
+          );
+          if (row === undefined) throw new Error("no receive");
+          const res = await domain(r.repoId).fetch(
+            "https://repo/git/receive/commit",
+            {
+              method: "POST",
+              headers: {
+                authorization: "Bearer " + other,
+                "content-type": "application/json",
+                "x-githost-receive": row.id,
+              },
+              body: "{}",
+            },
+          );
+          late = res.status;
+          await res.arrayBuffer();
+          return engine.domain.receivePack(access, head, pack);
+        },
+      },
+    };
+    expect(
+      await push(
+        short,
+        r.name,
+        [{ ref: "refs/heads/main", old: ZERO_OID, new: A }],
+        slow,
+      ),
+    ).toEqual({
+      report: { unpack: "ok", refs: [{ ref: "refs/heads/main", ok: true }] },
+    });
+    expect(late).toBe(401);
+  }, 30_000);
+
   it("creates a branch: the engine is granted the push, the ref and the pack are recorded, and the usage settles", async () => {
     const r = await repository("private");
     const { engine, calls } = fakeEngine((h) => stored(h));
