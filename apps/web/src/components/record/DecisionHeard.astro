@@ -1,0 +1,55 @@
+---
+/**
+ * Who a decision's answer has reached, under the answer: each account once, what it was told about
+ * and why (in the words of whoever passed it on), and what it said back, as it said it. Facts and
+ * times only: someone who hasn't answered is still working, not at fault, so nothing here is colored
+ * or counted against anyone. What githost knows is who it told, never who it should have: that's in
+ * the asker's own reply, where it says where it looked.
+ *
+ * @example <DecisionHeard repo="acme/app" heard={d.heard} decider="dave" />
+ */
+import type { Heard } from "../../lib/record";
+import { issuePath, pullPath } from "../../lib/format";
+import Time from "../Time.astro";
+import Who from "../Who.astro";
+interface Props {
+  repo: string;
+  heard: readonly Heard[];
+  /** Whoever's commit gave the answer: an asker who recorded it wasn't told of it. */
+  decider?: string | undefined;
+  /** It answers something an agent was assuming, not a question it asked. */
+  belief?: boolean;
+}
+const { repo, heard, decider, belief = false } = Astro.props;
+---
+<section class="dh" aria-labelledby="dh-h">
+  <h2 id="dh-h">Who this was sent to</h2>
+  <ul class="dh-list">
+    {heard.map((h) => (
+      <li class="sheet padded dh-one">
+        <p class="dh-who"><Who name={h.login} kind={h.kind} size={20} /></p>
+        {h.told.map((t) => (
+          <p class="small muted dh-told">
+            {t.work !== null && <><a href={t.work.isPull ? pullPath(repo, t.work.number) : issuePath(repo, t.work.number)}>{t.work.title} #{t.work.number}</a> ({t.work.state}). </>}
+            {t.elsewhere !== null && <><a href={issuePath(t.elsewhere.repo, t.elsewhere.number)}>{t.elsewhere.repo}#{t.elsewhere.number}</a>. </>}
+            {!t.reached ? "This agent is retired, so nobody is there to tell."
+            : t.by === null && h.login === decider ? <>Asked, and wrote the answer down <Time at={t.at} />.</>
+            : t.by === null ? <>{t.why === null ? belief ? "Was assuming this. Sent" : "Asked this. Sent" : "Sent"} <Time at={t.at} />.</>
+            : <>Sent by <Who name={t.by.login} kind={t.by.kind} size={16} /> <Time at={t.at} />.</>}
+            {t.why !== null && <span class="dh-why">“{t.why}”</span>}
+          </p>
+        ))}
+        {h.replies.map((r) => <blockquote class="dh-reply">{r.text}<footer class="small muted"><Time at={r.at} /></footer></blockquote>)}
+        {h.replies.length === 0 && h.told.some((t) => t.reached) && <p class="small muted dh-told">Hasn't replied yet.</p>}
+      </li>
+    ))}
+  </ul>
+</section>
+<style>
+  .dh > h2 { font-size: var(--text-md); font-weight: var(--fw-semibold); margin: 0 0 var(--space-2); }
+  .dh-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-2); max-inline-size: var(--measure); }
+  .dh-one { display: flex; flex-direction: column; gap: var(--space-2); }
+  .dh-who, .dh-told { margin: 0; }
+  .dh-why { display: block; overflow-wrap: anywhere; }
+  .dh-reply { margin: 0; padding: 0; border: 0; white-space: pre-line; overflow-wrap: anywhere; color: var(--fg-default); }
+</style>

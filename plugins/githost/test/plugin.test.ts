@@ -135,6 +135,8 @@ void describe("the message", () => {
       paths: ["docs/a.md", "docs/b.md", "docs/c.md", "docs/d.md"],
     },
     message: undefined,
+    answers: [],
+    request: "",
     reach: undefined,
   };
 

@@ -33,6 +33,15 @@ const SAID_ROUTES: readonly Route[] = [
   },
   {
     aspect: "said",
+    method: "GET",
+    path: "/statuses/:homeId(\\d+)/:statusId(\\d+)",
+    accepts: [anonymous, principal, job, COLLAB],
+    subrequests: 1,
+    summary:
+      "One of them (issues:read): Said.Val, its words empty once it's removed. 404 when it isn't here.",
+  },
+  {
+    aspect: "said",
     method: "DELETE",
     path: "/statuses/:homeId(\\d+)/:statusId(\\d+)",
     accepts: [principal, COLLAB, HOME],

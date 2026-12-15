@@ -1,0 +1,395 @@
+// The answers aspect over real DO SQL: an answer passed on about one piece of work (what the work's
+// author hears, the comment left there, twice, retired, their own), who may, what's said back, and an
+// answer that replaces another.
+import { describe, expect, it } from "vitest";
+import * as AnswersOps from "../src/answers/answers-ops.ts";
+import * as AnswersSql from "../src/answers/answers-sql.ts";
+import type * as Answers from "../src/answers/answers.ts";
+import * as EventsSql from "../src/events/events-sql.ts";
+import type * as Inbox from "../src/inbox/inbox.ts";
+import * as IssuesOps from "../src/issues/issues-ops.ts";
+import * as NotifyRecord from "../src/notify/notify-record.ts";
+import * as RecordSql from "../src/record/record-sql.ts";
+import type * as Repo from "../src/repo/repo.ts";
+import {
+  AGENT,
+  OTHER,
+  OWNER,
+  PERSON,
+  T0,
+  acting,
+  thrown,
+  withCollab,
+} from "./fixtures/collab-world.ts";
+
+const PATH = "api/decisions/where.md";
+/** AGENT asked; PERSON answered. */
+const asker = acting(AGENT, "write", OWNER);
+const WORDS = "We run several servers, so one file won't do.";
+
+function decide(
+  access: Repo.ContextAccess,
+  front: Readonly<Record<string, string>>,
+  title = "Where do results live?",
+): void {
+  const { sql } = access.context;
+  const who = (accountId: number, name: string): string =>
+    JSON.stringify({ accountId, name });
+  RecordSql.putFile(sql, "record_files", {
+    path: PATH,
+    project: "api",
+    kind: "decision",
+    issue: null,
+    title,
+    front: JSON.stringify(front),
+    state: null,
+    body: "",
+    body_truncated: 0,
+    branch: null,
+    diverged: 0,
+    oid: null,
+    added_sha: "a".repeat(40),
+    added_at: T0,
+    added_by: who(AGENT, "asker"),
+    changed_sha: "b".repeat(40),
+    changed_at: T0,
+    changed_by: who(PERSON, "dave"),
+    decided_sha: "b".repeat(40),
+    decided_at: T0,
+    decided_by: who(PERSON, "dave"),
+    known: 1,
+    feedback_sha: null,
+    feedback_at: null,
+    feedback_by: null,
+    built_from: "b".repeat(40),
+    parent: null,
+    parent_written: null,
+    parent_rel: null,
+    parent_top: null,
+    changed_keys: null,
+  });
+  AnswersOps.answered(
+    sql,
+    {
+      path: PATH,
+      given: AnswersOps.givenIn(front),
+      byId: PERSON,
+      belief: AnswersOps.beliefIn(front),
+      askerId: AGENT,
+      askerGone: false,
+      toldIds: new Set([AGENT, OTHER]),
+    },
+    T0,
+  );
+}
+
+const postgres = { decided: "postgres", because: WORDS };
+const names = {
+  by: "dave",
+  repository: "acme/app",
+  origin: "https://githost.test",
+};
+
+const pass = (
+  access: Repo.ContextAccess,
+  over: Partial<Answers.Tell> = {},
+  by = asker,
+  gone = false,
+): Answers.Told =>
+  AnswersOps.tell(
+    access,
+    by,
+    {
+      path: PATH,
+      number: 1,
+      repo: null,
+      accountId: null,
+      elsewhere: false,
+      why: "It opens the SQLite file directly.",
+      ...over,
+    },
+    { gone, names },
+    T0 + 1,
+  );
+
+/** An issue by OTHER, whose work rests on the answer. */
+const openWork = (access: Repo.ContextAccess): number =>
+  IssuesOps.openIssue(
+    access,
+    acting(OTHER, "write", OWNER),
+    { create: { title: "Add a results page" }, mentions: [] },
+    T0,
+  ).number;
+
+/** What each account hears (never a look) of the events after `after`. */
+function heard(
+  access: Repo.ContextAccess,
+  after: number,
+): { readonly to: string; readonly delivery: Inbox.Delivery }[] {
+  const out: { to: string; delivery: Inbox.Delivery }[] = [];
+  for (const event of EventsSql.selectAfter(access.context.sql, after, 100))
+    NotifyRecord.record(access.context, event, {
+      put: (to, item) => {
+        if (item.type === "inbox/delivery" && !item.delivery.look)
+          out.push({ to, delivery: item.delivery });
+      },
+    });
+  return out;
+}
+
+describe("answers: passing one on", () => {
+  it("tells the work's author once, as an answer with the person's words and the reason apart, and comments there", async () => {
+    const out = await withCollab((access) => {
+      decide(access, postgres);
+      openWork(access);
+      const after = EventsSql.lastSeq(access.context.sql);
+      const told = pass(access);
+      return {
+        told,
+        again: pass(access),
+        heard: heard(access, after),
+        comment: access.context.sql
+          .exec<{ body: string }>("SELECT body FROM issue_comments")
+          .toArray(),
+        after: AnswersOps.after(access.context.sql, { path: PATH }),
+      };
+    });
+    expect(out.told).toEqual({ how: "told", accountId: OTHER, number: 1 });
+    expect(out.again).toEqual({ how: "already", accountId: OTHER, number: 1 });
+    expect(out.comment).toEqual([
+      {
+        body:
+          "dave answered [Where do results live?](https://githost.test/acme/app/decisions/api/decisions/where.md): **postgres**\n\n" +
+          "> " +
+          WORDS +
+          "\n\nThis may reach here: It opens the SQLite file directly.",
+      },
+    ]);
+    // Once: the comment says the same, so the author isn't told of it too.
+    expect(out.heard.map((h) => [h.to, h.delivery.reason])).toEqual([
+      ["inbox:" + String(OTHER), "answer"],
+    ]);
+    expect(out.heard[0]?.delivery.reach).toBe("now");
+    expect(out.after?.told).toMatchObject([
+      { accountId: AGENT, number: null, why: null, byId: null, work: null },
+      {
+        accountId: OTHER,
+        number: 1,
+        why: "It opens the SQLite file directly.",
+        byId: AGENT,
+        reached: true,
+        work: { number: 1, title: "Add a results page", state: "open" },
+      },
+    ]);
+  });
+
+  it("tells an account whose work has no pull request yet, with no comment", async () => {
+    const out = await withCollab((access) => {
+      decide(access, postgres);
+      const after = EventsSql.lastSeq(access.context.sql);
+      const told = pass(access, { number: null, accountId: OTHER });
+      return { told, heard: heard(access, after).map((h) => h.to) };
+    });
+    expect(out).toEqual({
+      told: { how: "told", accountId: OTHER, number: null },
+      heard: ["inbox:" + String(OTHER)],
+    });
+  });
+
+  it("tells the author of work in another repository, which its own comment is for the caller to leave", async () => {
+    const out = await withCollab((access) => {
+      decide(access, postgres);
+      openWork(access);
+      const after = EventsSql.lastSeq(access.context.sql);
+      const there = { repo: "acme/code", number: 1, accountId: OTHER };
+      return {
+        told: pass(access, there),
+        // #1 here is other work than #1 there.
+        here: pass(access).how,
+        again: pass(access, there).how,
+        heard: heard(access, after).map((h) => JSON.stringify(h.delivery)),
+        comments: access.context.sql
+          .exec("SELECT body FROM issue_comments")
+          .toArray().length,
+        after: AnswersOps.after(access.context.sql, { path: PATH })?.told,
+        unnamed: thrown(() => pass(access, { repo: "acme/code" })).status,
+      };
+    });
+    expect(out.told).toEqual({ how: "told", accountId: OTHER, number: 1 });
+    expect([out.here, out.again, out.comments]).toEqual(["told", "already", 1]);
+    expect(out.heard[0]).toContain("acme/code");
+    expect(out.after?.[1]).toMatchObject({
+      repo: "acme/code",
+      number: 1,
+      work: null,
+    });
+    expect(out.unnamed).toBe(422);
+  });
+
+  it("asks for the pull request when whoever is named has one open, and takes their word when it's elsewhere", async () => {
+    const out = await withCollab((access) => {
+      decide(access, postgres);
+      openWork(access);
+      access.context.sql.exec("UPDATE issues SET is_pull = 1 WHERE number = 1");
+      const named = { number: null, accountId: OTHER };
+      const refused = thrown(() => pass(access, named));
+      return {
+        status: refused.status,
+        message: refused.message,
+        told: pass(access, { ...named, elsewhere: true }).how,
+      };
+    });
+    expect(out.status).toBe(409);
+    expect(out.message).toContain("#1 Add a results page");
+    expect(out.told).toBe("told");
+  });
+
+  it("keeps a retired agent's work as reached by nobody, and still comments there", async () => {
+    const out = await withCollab((access) => {
+      decide(access, postgres);
+      openWork(access);
+      const after = EventsSql.lastSeq(access.context.sql);
+      return {
+        told: pass(access, {}, asker, true),
+        heard: heard(access, after),
+        comments: access.context.sql
+          .exec("SELECT body FROM issue_comments")
+          .toArray().length,
+        reached: AnswersOps.after(access.context.sql, {
+          path: PATH,
+        })?.told.map((t) => t.reached),
+      };
+    });
+    expect(out).toEqual({
+      told: { how: "gone", accountId: OTHER, number: 1 },
+      heard: [],
+      comments: 1,
+      reached: [true, false],
+    });
+  });
+
+  it("refuses an open question, your own work, and a reader who wasn't told", async () => {
+    const out = await withCollab((access) => {
+      decide(access, {});
+      openWork(access);
+      const open = thrown(() => pass(access));
+      decide(access, postgres);
+      const own = thrown(() =>
+        pass(access, { number: null, accountId: AGENT }),
+      );
+      const reader = thrown(() => pass(access, {}, acting(PERSON + 1, "read")));
+      const missing = thrown(() => pass(access, { number: 99 }));
+      return [open, own, reader, missing].map((e) => e.status);
+    });
+    expect(out).toEqual([409, 422, 403, 404]);
+  });
+});
+
+describe("answers: what's said back", () => {
+  it("keeps a reply from someone told, though they only read, and refuses one from a reader who wasn't", async () => {
+    const out = await withCollab((access) => {
+      decide(access, postgres);
+      pass(access, { number: null, accountId: OTHER });
+      const reply = (accountId: number) =>
+        AnswersOps.reply(
+          access,
+          acting(accountId, "read"),
+          { path: PATH, text: "I searched src/ and haven't read the scripts." },
+          T0 + 2,
+        );
+      reply(OTHER);
+      const refused = thrown(() => reply(PERSON + 1)).status;
+      return {
+        refused,
+        replies: AnswersOps.after(access.context.sql, { path: PATH })?.replies,
+      };
+    });
+    expect(out.refused).toBe(403);
+    expect(out.replies).toMatchObject([
+      {
+        accountId: OTHER,
+        text: "I searched src/ and haven't read the scripts.",
+      },
+    ]);
+  });
+
+  it("starts an answer that replaces another with nobody's replies, and everyone told of both", async () => {
+    const out = await withCollab((access) => {
+      decide(access, { decided: "sqlite" });
+      pass(access, { number: null, accountId: OTHER });
+      AnswersOps.reply(access, asker, { path: PATH, text: "Done." }, T0 + 2);
+      decide(access, postgres);
+      const changed = AnswersOps.after(access.context.sql, { path: PATH });
+      decide(access, {});
+      return {
+        told: changed?.told.map((t) => t.accountId),
+        replies: changed?.replies,
+        open: AnswersOps.after(access.context.sql, { path: PATH }),
+      };
+    });
+    expect(out).toEqual({ told: [AGENT, OTHER], replies: [], open: null });
+  });
+});
+
+describe("answers: something an agent was assuming", () => {
+  const said = {
+    assumed_by: "Acme/Asker",
+    status: "41.2",
+    decided: "Our phone app calls v1.",
+  };
+  const belief = "acme/asker#41.2";
+
+  it("finds what was said to a belief, with how many heard and replied", async () => {
+    const out = await withCollab((access) => {
+      const { sql } = access.context;
+      const about = () =>
+        AnswersSql.selectAbout(sql, [belief, "acme/asker#41.1"]);
+      const before = about();
+      decide(access, said, "Nobody outside calls v1");
+      pass(access, { number: null, accountId: OTHER });
+      AnswersOps.reply(access, asker, { path: PATH, text: "Looked." }, T0 + 2);
+      AnswersOps.reply(access, asker, { path: PATH, text: "Again." }, T0 + 3);
+      const after = about();
+      decide(access, { ...said, decided: "" });
+      return { before, after, takenBack: about() };
+    });
+    expect(out).toEqual({
+      before: [],
+      after: [
+        {
+          belief,
+          path: PATH,
+          said: "Our phone app calls v1.",
+          byId: PERSON,
+          at: T0,
+          told: 2,
+          replied: 1,
+        },
+      ],
+      takenBack: [],
+    });
+  });
+
+  it("tells the work's author it's an assumption, and says so on the work", async () => {
+    const out = await withCollab((access) => {
+      decide(access, said, "Nobody outside calls v1");
+      openWork(access);
+      const after = EventsSql.lastSeq(access.context.sql);
+      pass(access);
+      return {
+        heard: heard(access, after).map((h) =>
+          JSON.stringify(h.delivery.state),
+        ),
+        comment: access.context.sql
+          .exec<{ body: string }>("SELECT body FROM issue_comments")
+          .one().body,
+      };
+    });
+    expect(out.heard).toHaveLength(1);
+    expect(out.heard[0]).toContain('belief\\":true');
+    expect(out.comment).toBe(
+      "On [something an agent was assuming](https://githost.test/acme/app/decisions/api/decisions/where.md), “Nobody outside calls v1”, dave says:\n\n" +
+        "> Our phone app calls v1.\n\nThis may reach here: It opens the SQLite file directly.",
+    );
+  });
+});

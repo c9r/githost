@@ -5,7 +5,11 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import type * as Record_ from "@githost/repo/record";
 import type { User } from "../src/lib/collab.ts";
-import { decisionOf, decisionPeople } from "../src/lib/repo/decision.ts";
+import {
+  decisionOf,
+  decisionPeople,
+  heardOf,
+} from "../src/lib/repo/decision.ts";
 
 const AUTHOR = 7;
 const AGENT = 41;
@@ -77,7 +81,50 @@ test("decisionPeople names the pusher with the authors, for the page's one peopl
     decisionPeople({
       file: { ...file, body: "", bodyTruncated: false },
       decision,
+      after: null,
     }),
     [AUTHOR, AUTHOR, AGENT],
   );
+});
+
+test("heardOf keeps one entry for each account: what each was told about, and what it said back", () => {
+  const told = {
+    toldId: 1,
+    accountId: AGENT,
+    number: null,
+    repo: null,
+    why: null,
+    byId: null,
+    reached: true,
+    at: 1,
+    work: null,
+  };
+  const work = { number: 4, title: "Export", isPull: true, state: "open" };
+  const heard = heardOf(
+    {
+      told: [
+        told,
+        {
+          ...told,
+          toldId: 2,
+          number: 4,
+          why: "It reads the file.",
+          byId: AUTHOR,
+          work: { ...work, state: "open" },
+        },
+      ],
+      replies: [{ replyId: 1, accountId: AGENT, text: "I looked.", at: 3 }],
+    },
+    who,
+  );
+  assert.equal(heard.length, 1);
+  assert.equal(heard[0]?.login, "builder-7");
+  assert.deepEqual(
+    heard[0]?.told.map((t) => [t.work?.number ?? null, t.by?.login ?? null]),
+    [
+      [null, null],
+      [4, "ines"],
+    ],
+  );
+  assert.deepEqual(heard[0]?.replies, [{ at: 3, text: "I looked." }]);
 });

@@ -5,7 +5,13 @@
 // names nobody) who can push.
 
 import type * as Record_ from "@githost/repo/record";
-import type { Decision, DecisionAuthor, DecisionPage, Who } from "../record";
+import type {
+  Decision,
+  DecisionAuthor,
+  DecisionPage,
+  Heard,
+  Who,
+} from "../record";
 import type { People } from "./collab";
 
 /** The viewer as the rule reads them: their login (undefined signed out), admin, and push. */
@@ -22,9 +28,9 @@ const strings = (v: string | readonly string[] | undefined): string[] =>
   v === undefined ? [] : typeof v === "string" ? [v] : [...v];
 const iso = (ms: number): string => new Date(ms).toISOString();
 
-/** The accounts a decision's page names: who asked, decided and gave feedback. */
+/** The accounts a decision's page names: who asked, decided and gave feedback, was told and replied. */
 export function decisionPeople(
-  c: Pick<Record_.Conversation, "file" | "decision">,
+  c: Pick<Record_.Conversation, "file" | "decision" | "after">,
 ): number[] {
   const signed = [
     c.file.added,
@@ -37,7 +43,40 @@ export function decisionPeople(
       s === null || s.author.accountId === null ? [] : [s.author.accountId],
     ),
     ...(pusher === undefined ? [] : [pusher]),
+    ...(c.after?.told ?? []).flatMap((t) =>
+      t.byId === null ? [t.accountId] : [t.accountId, t.byId],
+    ),
+    ...(c.after?.replies ?? []).map((r) => r.accountId),
   ];
+}
+
+/** What followed an answer, an entry for each account: in the order they first heard, or replied. */
+export function heardOf(after: Record_.Conversation["after"], who: People) {
+  const person = (id: number): Pick<Heard, "login" | "kind"> => {
+    const u = who(id);
+    return { login: u.login, kind: u.type === "Bot" ? "agent" : "user" };
+  };
+  const out = new Map<number, Heard>();
+  const entry = (id: number): Heard => {
+    const e = out.get(id) ?? { ...person(id), told: [], replies: [] };
+    out.set(id, e);
+    return e;
+  };
+  for (const t of after?.told ?? [])
+    entry(t.accountId).told.push({
+      at: t.at,
+      work: t.work,
+      elsewhere:
+        t.repo === null || t.number === null
+          ? null
+          : { repo: t.repo, number: t.number },
+      by: t.byId === null ? null : person(t.byId),
+      why: t.why,
+      reached: t.reached,
+    });
+  for (const r of after?.replies ?? [])
+    entry(r.accountId).replies.push({ at: r.at, text: r.text });
+  return [...out.values()];
 }
 
 /** A commit's author as a page names them: their login where the email names an account here. */
@@ -85,7 +124,11 @@ function pusherOf(u: ReturnType<People>): {
   kind: string;
   at: string | null;
 } {
-  return { login: u.login, kind: u.type === "Bot" ? "agent" : "user", at: null };
+  return {
+    login: u.login,
+    kind: u.type === "Bot" ? "agent" : "user",
+    at: null,
+  };
 }
 
 /** A decision file as pages list it: its front matter read, and its facts' people named. */
@@ -145,8 +188,7 @@ export function decisionPageOf(
   const named = (x: string) => {
     const n = x.replace(/^@/, "").toLowerCase();
     return (
-      n === me ||
-      (me !== undefined && !n.includes("/") && me.endsWith(`/${n}`))
+      n === me || (me !== undefined && !n.includes("/") && me.endsWith(`/${n}`))
     );
   };
   const asked =
@@ -157,6 +199,9 @@ export function decisionPageOf(
     body: f.body,
     body_truncated: f.bodyTruncated,
     built_from: null,
+    assumed_by: first(f.front["assumed_by"])?.replace(/^@/, "") ?? null,
+    because: d.decided === null ? null : (first(f.front["because"]) ?? null),
+    heard: d.decided === null ? [] : heardOf(c.after, who),
     viewer: {
       can_decide: asked && viewer.push,
       reason: !asked ? "not_asked" : !viewer.push ? "no_write" : null,

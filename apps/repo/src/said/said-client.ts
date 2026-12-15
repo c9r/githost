@@ -99,6 +99,22 @@ async function listSaid(
   ).json<Said.List>();
 }
 
+/** `GET /statuses/:homeId/:statusId`: one; 404 when it isn't here. */
+async function getSaid(
+  access: CollabAccess,
+  repoId: number,
+  ref: Said.Ref,
+): Promise<Said.Val> {
+  return (
+    await callRepo(
+      access,
+      repoId,
+      "GET",
+      "/statuses/" + seg(ref.homeId) + "/" + seg(ref.statusId),
+    )
+  ).json<Said.Val>();
+}
+
 /** `DELETE /statuses/:homeId/:statusId` (the agent, or triage here): gone here and at its home. */
 async function removeSaid(
   access: CollabAccess,
@@ -129,6 +145,7 @@ async function removeSaidFromHome(
 }
 
 export {
+  getSaid as get,
   keepSaid as keep,
   listSaid as list,
   removeSaid as remove,
