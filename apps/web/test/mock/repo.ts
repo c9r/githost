@@ -1128,6 +1128,7 @@ const pull = (
     reviewState?: "none" | "approved" | "changes_requested";
     waitingOn?: { kind: string; accounts: number[] };
     labels?: unknown[];
+    draft?: boolean;
     at: number;
   },
 ) => ({
@@ -1135,7 +1136,7 @@ const pull = (
   number,
   head: { ref: o.head, oid: oid(0xa0 + number), repoId: 7, goneAt: null },
   base: { ref: "main", oid: oid(0xa1), repoId: 7 },
-  draft: false,
+  draft: o.draft ?? false,
   version: "1",
   issue: issue(number, title, author, {
     isPull: true,
@@ -1190,6 +1191,19 @@ const pulls = [
     head: "parser",
     merged: true,
     at: now - 48 * H,
+  }),
+  // builder-1's draft, and its pull open to any reviewer: what an agent viewer sees of its own.
+  pull(6, "Stream large files", BUILDER, {
+    head: "agents/builder-1/stream",
+    draft: true,
+    waitingOn: { kind: "author", accounts: [BUILDER] },
+    at: now - 4 * H,
+  }),
+  pull(7, "Trim trailing commas", BUILDER, {
+    head: "agents/builder-1/commas",
+    mergeable: "clean",
+    waitingOn: { kind: "reviewers", accounts: [] },
+    at: now - 5 * H,
   }),
 ];
 
@@ -1885,6 +1899,8 @@ export class RepoDomain {
         entries: [
           {
             number: 2,
+            title: "Document the parse API",
+            author: { accountId: ADA, ownerId: null },
             base: "main",
             position: 1,
             state: "QUEUED",
@@ -2255,6 +2271,7 @@ export class RepoDomain {
           ),
         ],
         commentsMore: false,
+        commentsTotal: 1,
         // Oldest first, as repo's history is; two commits in one second, moved then labeled.
         history: [
           {
@@ -2372,6 +2389,7 @@ export class RepoDomain {
         },
         comments: [],
         commentsMore: false,
+        commentsTotal: 0,
         history: [],
         parent: null,
         children: null,
@@ -2760,8 +2778,19 @@ export class RepoDomain {
         next: null,
       });
     }
+    // Each listed pull with its place in its base's queue: #2 is first in main's (as /merge-queue says).
     if (url.pathname === "/pulls")
-      return listed(pulls, (p) => p.issue.state, url.searchParams.get("state"));
+      return listed(
+        pulls.map((p) => ({
+          ...p,
+          queue:
+            p.number === 2
+              ? { position: 1, state: "queued", enqueuedAt: now - H }
+              : null,
+        })),
+        (p) => p.issue.state,
+        url.searchParams.get("state"),
+      );
     const one = /^\/pulls\/(\d+)$/.exec(url.pathname);
     if (one !== null && request.method === "GET") {
       const p = pulls.find((x) => x.number === Number(one[1]));

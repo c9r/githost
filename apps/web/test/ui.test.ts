@@ -21,7 +21,7 @@ import type * as Service from "@githost/auth/service";
 import { makeKeys } from "../../../config/keys.ts";
 import { MOVED, docsHref, movedTo } from "../src/lib/docs/sections.ts";
 import { startWorkers } from "../../../scripts/workers.ts";
-import { SESSION, TOKEN, mockAuth } from "./mock/auth-worker.ts";
+import { AGENT_SESSION, SESSION, TOKEN, mockAuth } from "./mock/auth-worker.ts";
 import { mockRepo, seedDirectory } from "./mock/repo-worker.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -1250,6 +1250,44 @@ void describe("server rendering", () => {
     assert.doesNotMatch(open, /href="\/acceptance\/atlas\/pull\/1"/);
     assert.match(open, />builder-1<\/a>/);
     assert.doesNotMatch(open, />ada\/builder-1<\/a>/);
+    // #2 is first in main's queue, from the list's own items: its row says so, and the head links
+    // the queue.
+    assert.match(open, /In the merge queue · 1st/);
+    assert.match(
+      open,
+      /href="\/acceptance\/atlas\/queue\/main"[^>]*>[\s\S]*?View the main queue/,
+    );
+    // An agent in a sentence is its bare name.
+    assert.doesNotMatch(open, /ada\/builder-1 needs/);
+    // builder-1's draft is its to finish, and its pull open to any reviewer asks ada (who may review).
+    const row = (html: string, title: string) =>
+      html
+        .replace(/<[^>]+>/g, " ")
+        .replace(/\s+/g, " ")
+        .split(title)[1]
+        ?.slice(0, 300) ?? "";
+    assert.match(
+      row(open, "Stream large files"),
+      /builder-1 is still working on it/,
+    );
+    assert.match(
+      row(open, "Trim trailing commas"),
+      /Review requested from you/,
+    );
+    // The agent itself, signed in: its draft is its own, and it isn't asked to review its own pull.
+    const asAgent = await (
+      await fetch(`${base}/acceptance/atlas/pulls`, {
+        headers: { cookie: `githost_session=${AGENT_SESSION}` },
+      })
+    ).text();
+    assert.match(
+      row(asAgent, "Stream large files"),
+      /Your draft: mark it ready for review/,
+    );
+    assert.doesNotMatch(
+      row(asAgent, "Trim trailing commas"),
+      /Review requested from you/,
+    );
     const closed = await get("?state=closed");
     assert.match(closed, /href="\/acceptance\/atlas\/pull\/1"/);
     assert.match(closed, /merged/);
@@ -1467,8 +1505,15 @@ void describe("server rendering", () => {
       });
     const page = await (await get("main")).text();
     assert.match(page, /Merges by squash/);
-    assert.match(page, /Pull request #2/);
-    assert.match(page, /queued by/);
+    // Each entry is its pull: its title and who opened it; who queued it only when that's someone
+    // else (ada opened #2 and queued it).
+    assert.match(page, /Document the parse API/);
+    assert.doesNotMatch(page, /Pull request #2/);
+    assert.match(
+      page.replace(/<[^>]+>/g, " ").replace(/\s+/g, " "),
+      /Document the parse API #2 · (?:a )?ada · \d+ d ago/,
+    );
+    assert.doesNotMatch(page, /queued by/);
     assert.equal((await get("docs")).status, 404);
   });
 
@@ -1481,6 +1526,8 @@ void describe("server rendering", () => {
     assert.match(page, /Backslash escapes/);
     assert.match(page, /1 of 2 done/);
     assert.match(page, /Started on the field splitter\./);
+    // The sidebar's count is repo's total.
+    assert.match(page, /Comments<\/h2><p[^>]*>1<\/p>/);
     // The opening's unticked box, in its label, with its Convert to issue form after it.
     assert.match(
       page,
