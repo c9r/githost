@@ -39,6 +39,7 @@ export type CursorKind =
   | "watches"
   | "invitations"
   | "people"
+  | "forks"
   | "deleted";
 
 const PREFIX: Readonly<Record<CursorKind, string>> = {
@@ -51,6 +52,7 @@ const PREFIX: Readonly<Record<CursorKind, string>> = {
   watches: "w",
   invitations: "v",
   people: "l",
+  forks: "f",
   deleted: "d",
 };
 
