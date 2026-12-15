@@ -163,20 +163,51 @@ async function uploadAsset(
     { name, label, contentType, bytes },
   );
   const { readable, writable } = new FixedLengthStream(bytes);
-  const piped = body.pipeTo(writable).then(
-    () => true,
-    () => false,
-  );
+  // The bytes that came: a short body shows as R2's put failing while the pipe ends cleanly.
+  let received = 0;
+  const counted = new TransformStream<Uint8Array, Uint8Array>({
+    transform(chunk, controller) {
+      received += chunk.byteLength;
+      controller.enqueue(chunk);
+    },
+  });
+  const piped = body
+    .pipeThrough(counted)
+    .pipeTo(writable)
+    .then(
+      () => received === bytes,
+      () => false,
+    );
+  // A failed upload is removed at once (its name free for a retry, its bytes uncounted), within
+  // the route's 3 calls: reserve, put, and this in place of the complete.
+  const abort = async (): Promise<void> => {
+    await ReleasesClient.abortAsset(
+      await objectAccess(env, {
+        kind: "service",
+        purpose: PURPOSE,
+        for: reserved.asset.uploader.accountId,
+      }),
+      repoId,
+      reserved.asset.assetId,
+    ).catch((error: unknown) => {
+      // The reserve's expiry removes it later all the same (releases/expire-upload).
+      console.error("abort after a failed upload failed", error);
+    });
+  };
   let stored: R2Object;
   try {
     stored = await env.packs.put(reserved.key, readable, {
       httpMetadata: { contentType },
     });
   } catch (error) {
+    await abort();
     if (!(await piped)) return shortBody(bytes);
     throw error;
   }
-  if (!(await piped)) return shortBody(bytes);
+  if (!(await piped)) {
+    await abort();
+    return shortBody(bytes);
+  }
   const asset = await ReleasesClient.completeAsset(
     await objectAccess(env, {
       kind: "service",
@@ -226,6 +257,8 @@ async function downloadAsset(
       "Content-Type": d.contentType,
       "Content-Length": String(object.size),
       "Content-Disposition": attachment(d.name),
+      // An uploaded HTML or SVG asset is never sniffed as active content, as on main.
+      "X-Content-Type-Options": "nosniff",
     },
   });
 }

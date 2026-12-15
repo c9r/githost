@@ -172,6 +172,15 @@ async function completeAsset(
   ).json<Releases.AssetVal>();
 }
 
+/** `POST /releases/assets/:id/abort` (RepoService, for the uploader): a failed upload removed. */
+async function abortAsset(
+  access: CollabAccess,
+  repoId: number,
+  assetId: number,
+): Promise<void> {
+  await callRepo(access, repoId, "POST", assetPath(assetId) + "/abort");
+}
+
 /** `POST /releases/assets/:id/download` (RepoService): checked and counted, where its bytes are. */
 async function startDownload(
   access: CollabAccess,
@@ -195,6 +204,7 @@ export {
   updateAsset,
   deleteAsset,
   reserveAsset,
+  abortAsset,
   completeAsset,
   startDownload,
 };
