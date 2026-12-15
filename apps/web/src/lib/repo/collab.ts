@@ -937,14 +937,14 @@ export function decisionIds(d: Decisions.Read): number[] {
 
 /**
  * A pull's provenance from its sessions (GET /pulls/:n): each session linked on its agent's page,
- * and the agents that pushed, with whom each acts for.
+ * and the agents that pushed, with whom each acts for. Repo answers the newest 20, oldest first,
+ * and `total` counts every session the pull has had: past those, the page says so.
  */
 export function provenanceOf(
-  all: readonly Pulls.Session[],
+  sessions: readonly Pulls.Session[],
+  total: number,
   who: People,
 ): PullProvenance {
-  // The newest SESSIONS_SHOWN (repo answers them all, oldest first); past them the page says so.
-  const sessions = all.slice(-SESSIONS_SHOWN);
   const agents = [...new Set(sessions.map((x) => x.agentId))].map((id) => {
     const u = who(id);
     return {
@@ -963,9 +963,6 @@ export function provenanceOf(
       via: "trailer",
     })),
     agents,
-    truncated: all.length > sessions.length,
+    truncated: total > sessions.length,
   };
 }
-
-/** The most agent sessions a pull's sidebar lists. */
-export const SESSIONS_SHOWN = 20;
