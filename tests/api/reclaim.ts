@@ -492,13 +492,15 @@ async function main() {
           !(await cloneHolds(name, rita, gone)),
           "the expired tip's file is gone",
         );
-        const archived = await ok<
-          { archive: string; ref: string; oid: string }[]
-        >("GET", `${v3}/archived-refs?ref=refs/heads/recent`, {
-          auth: `Bearer ${alice.token}`,
-        });
+        const archived = await ok<{ name: string; ref: string; sha: string }[]>(
+          "GET",
+          `${v3}/archived-refs?ref=refs/heads/recent`,
+          {
+            auth: `Bearer ${alice.token}`,
+          },
+        );
         expect(
-          archived.length === 1 && archived[0]?.oid === tip,
+          archived.length === 1 && archived[0]?.sha === tip,
           `recent's tip is kept: ${JSON.stringify(archived)}`,
         );
         const none = await ok<unknown[]>(
@@ -512,7 +514,7 @@ async function main() {
         );
         await ok("POST", `${v3}/archived-refs/restore`, {
           auth: `Bearer ${alice.token}`,
-          body: { archive: archived[0]?.archive },
+          body: { archive: archived[0].name },
         });
         const d = join(tmp, `clone-${++n}`);
         await git(tmp, "clone", "-q", "-b", "recent", remote(name, rita), d);
