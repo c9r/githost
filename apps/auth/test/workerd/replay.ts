@@ -511,6 +511,7 @@ function matched(value: unknown, fields: readonly string[]): unknown {
 export type { AnyFixture };
 export {
   WORLD,
+  construct,
   makeWorld,
   matched,
   principalSeal,
