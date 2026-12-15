@@ -439,6 +439,33 @@ describe("budget", () => {
     expect(await by("admin")).toBe(200);
   });
 
+  it("is funded through a front as the person it acts on, and refused for a stranger", async () => {
+    await world();
+    const through = async (as: FixtureAccount, iss: "api" | "web" | "mcp") =>
+      await call(
+        ACCOUNTS.agent,
+        await serviceSeal(iss, "budget", { on: await seal(as) }),
+        "POST",
+        "/budget/fund",
+        { amount: 1_000_000 },
+      );
+    expect((await through("person", "api")).status).toBe(200);
+    expect((await through("person", "mcp")).status).toBe(200);
+    expect((await through("stranger", "web")).status).toBe(403);
+    // A front speaking for the creator, as only auth's allotment may: refused.
+    const forged = await call(
+      ACCOUNTS.agent,
+      await serviceSeal("api", "budget", { for: ACCOUNTS.person }),
+      "POST",
+      "/budget/fund",
+      { amount: 1_000_000 },
+    );
+    expect(forged.status).toBe(403);
+    expect(await stateOf(ACCOUNTS.agent)).toMatchObject({
+      budget: 2_000_000,
+    });
+  });
+
   it("narrows down the tree: allotted to a child, funded there, and given back when it retires", async () => {
     await world();
     await funded(5_000_000);
