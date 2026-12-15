@@ -249,6 +249,15 @@ const INBOX_ROUTES: readonly Route[] = [
   },
   {
     aspect: "mutes",
+    method: "GET",
+    path: "/mutes/:kind/:key",
+    accepts: [principal, service(FRONTS, "inbox")],
+    subrequests: 0,
+    summary:
+      "One mute in force (a repository's subscription, GET /repos/:o/:r/subscription); 404 when there's none, or when it's outside a narrowed token's repositories.",
+  },
+  {
+    aspect: "mutes",
     method: "PUT",
     path: "/mutes/:kind/:key",
     accepts: [principal, service(FRONTS, "inbox")],
