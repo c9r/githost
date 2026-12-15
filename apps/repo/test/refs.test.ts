@@ -152,6 +152,78 @@ describe("refs", () => {
     );
   });
 
+  it("streams the whole log as the acceptance interface's array, past a page, naming agents as their seals did", async () => {
+    const stub = await fresh("refs-log-stream");
+    const updates = 2_345;
+    await runInDurableObject(
+      stub,
+      (_instance: RepoDomain, state: DurableObjectState) => {
+        const sql = state.storage.sql;
+        let old = ZERO_OID;
+        for (let i = 0; i < updates; i++) {
+          const next = (i + 1).toString(16).padStart(40, "0");
+          // An acceptance agent (owned by the org, id 1), a person, and no one, in turn.
+          const write: Refs.Write =
+            i % 3 === 0
+              ? pushBy(1_100_000_000_000, 1, "acceptance/writer")
+              : i % 3 === 1
+                ? pushBy(11, null, "u11")
+                : { ...pushBy(11, null), act: Acts.nobody };
+          RefsSql.apply(
+            sql,
+            [{ name: "refs/heads/main", old, new: next }],
+            write,
+            i + 1,
+            true,
+          );
+          old = next;
+        }
+      },
+    );
+    const acceptance = await testSeal({
+      iss: "api",
+      key: TEST_KEYS.apiPrivate,
+      sub: { kind: "service", purpose: "acceptance", anonymous: true },
+    });
+    const res = await stub.fetch("https://repo/log?format=acceptance", {
+      headers: { authorization: "Bearer " + acceptance },
+    });
+    expect(res.status).toBe(200);
+    const log = await res.json<Refs.AcceptanceLogEntry[]>();
+    expect(log).toHaveLength(updates);
+    expect(log[0]).toEqual({
+      agent: "writer",
+      ref: "refs/heads/main",
+      old: ZERO_OID,
+      new: "1".padStart(40, "0"),
+    });
+    expect(log[1]?.agent).toBe("u11");
+    expect(log[2]?.agent).toBe("");
+    expect(log.at(-1)?.new).toBe(updates.toString(16).padStart(40, "0"));
+    for (let i = 1; i < log.length; i++)
+      expect(log[i]?.old).toBe(log[i - 1]?.new);
+
+    // Only the acceptance interface reads it so.
+    const person = await stub.fetch("https://repo/log?format=acceptance", {
+      headers: await owner(),
+    });
+    expect(person.status).toBe(403);
+  });
+
+  it("streams an empty log as an empty array", async () => {
+    const stub = await fresh("refs-log-empty");
+    const acceptance = await testSeal({
+      iss: "api",
+      key: TEST_KEYS.apiPrivate,
+      sub: { kind: "service", purpose: "acceptance", anonymous: true },
+    });
+    const res = await stub.fetch("https://repo/log?format=acceptance", {
+      headers: { authorization: "Bearer " + acceptance },
+    });
+    expect(res.status).toBe(200);
+    expect(await res.text()).toBe("[]");
+  });
+
   it("logs every update in order with its agent, for api's acceptance seal only", async () => {
     const stub = await fresh("refs-log");
     await runInDurableObject(
