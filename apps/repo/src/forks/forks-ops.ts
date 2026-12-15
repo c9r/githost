@@ -11,6 +11,7 @@ import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
 import * as RecordEvent from "../events/record.ts";
 import * as PacksSql from "../packs/packs-sql.ts";
+import * as PullsSql from "../pulls/pulls-sql.ts";
 import type * as Refs from "../refs/refs.ts";
 import { ZERO_OID } from "../refs/refs.ts";
 import * as RefsSql from "../refs/refs-sql.ts";
@@ -172,6 +173,65 @@ function refsPage(
   return refsAfter(context.sql, after);
 }
 
+/**
+ * POST /forks/lend, in a pull's head: its live keys for base `base`, which says it's in network
+ * `networkId`. The call is repo's own (S(repo, "fork")), so the claim is taken; the check is that
+ * this repository is in the same network. 403 otherwise.
+ */
+function lend(
+  context: Repo.Context,
+  base: number,
+  networkId: number,
+): Forks.Lent {
+  if (
+    base === context.entity.repoId ||
+    ForksSql.selectNetwork(context.sql) !== networkId
+  )
+    throw new HttpError({
+      status: 403,
+      type: "forbidden",
+      message: "not in that fork network",
+    });
+  return { keys: lent(context.sql).map((p) => p.key) };
+}
+
+/**
+ * The head's keys a read of pull `number` borrows, for its grant: none when its head is here, else
+ * the head's loan (1 subrequest). 422 when the head isn't in this repository's network any longer.
+ */
+async function borrowedFor(
+  context: Repo.Context,
+  number: number | null,
+): Promise<readonly string[]> {
+  if (number === null) return [];
+  const pull = PullsSql.selectRow(context.sql, number);
+  if (pull === undefined || pull.headRepoId === context.entity.repoId)
+    return [];
+  return headKeys(context, pull.headRepoId);
+}
+
+/** Head repository `headRepoId`'s live keys, lent to this one; 422 outside this network. */
+async function headKeys(
+  context: Repo.Context,
+  headRepoId: number,
+): Promise<readonly string[]> {
+  const networkId = ForksSql.selectNetwork(context.sql);
+  const keys =
+    networkId === undefined
+      ? "refused"
+      : await context.ports.forks.lend(
+          headRepoId,
+          context.entity.repoId,
+          networkId,
+        );
+  if (keys === "refused")
+    return invalid(
+      "head",
+      "the head repository isn't in this repository's fork network",
+    );
+  return keys;
+}
+
 /** Packs not listed yet: the fork's borrowed rows (no cut; a repack plans only its own). */
 function addPacks(
   sql: SqlStorage,
@@ -315,4 +375,13 @@ async function listForks(
 }
 
 export type { ForksCopyRefsMessage as CopyRefsMessage };
-export { copyRefsStep, initFork, listForks, refsPage, snapshot };
+export {
+  borrowedFor,
+  copyRefsStep,
+  headKeys,
+  initFork,
+  lend,
+  listForks,
+  refsPage,
+  snapshot,
+};

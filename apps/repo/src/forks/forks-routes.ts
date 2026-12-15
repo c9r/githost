@@ -36,6 +36,15 @@ const FORKS_ROUTES: readonly Route[] = [
   },
   {
     aspect: "forks",
+    method: "POST",
+    path: "/forks/lend",
+    accepts: [FORK],
+    subrequests: 0,
+    summary:
+      "In a pull's head repository, for its base's read ({base, networkId} → {keys}): its live pack keys, for one grant over both (forks.md, fork reads). 403 when it isn't in that network. Checked on every loan, never cached.",
+  },
+  {
+    aspect: "forks",
     method: "GET",
     path: "/forks",
     accepts: [anonymous, principal, job, COLLAB],

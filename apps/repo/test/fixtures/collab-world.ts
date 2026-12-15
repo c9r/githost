@@ -4,6 +4,7 @@
 // and builds a Context around the repository fixture. Ops take the route's can() answer as
 // Issues.Acting, so no claims or ports are exercised here.
 import { runInDurableObject } from "cloudflare:test";
+import * as ForksSql from "../../src/forks/forks-sql.ts";
 import { unusedForks } from "./forks-port.ts";
 import { env } from "cloudflare:workers";
 import type {
@@ -131,6 +132,7 @@ async function withCollab<T>(
         ...RecordSql.migrations,
         ...WatchesSql.migrations,
         ...OverlapSql.migrations,
+        ...ForksSql.migrations,
       ]);
       // The repository's row, as construction leaves it: replication reads it when collab records.
       RepoSql.insert(state.storage.sql, repo, repo.createdAt);

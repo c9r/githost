@@ -1,6 +1,7 @@
 // The pulls aspect's endpoint handlers, on PULLS_ROUTES, in issues-http.ts's shape: the router
 // matches the table, can() runs once with the token action, and one op runs. A pull's title, body,
 // labels and conversation are its issue part's, served by the issues routes.
+import * as ForksOps from "../forks/forks-ops.ts";
 import { HttpError } from "@githost/lib/http-error";
 import type { Routing } from "@githost/lib/routing";
 import { listVersions } from "@githost/lib/versions";
@@ -117,6 +118,9 @@ async function routePulls(
     case "POST /pulls": {
       const parsed = PullsParse.parsePullOpen(await readBody(request));
       const acting = await writer(access, "pulls:write");
+      // A head in another repository must be in this one's fork network: the head says so (1).
+      if (parsed.create.head.repoId !== repoId)
+        await ForksOps.headKeys(access.context, parsed.create.head.repoId);
       const open = {
         ...parsed,
         teamMentions: await NotifyTeams.expand(access.context, parsed.teams),

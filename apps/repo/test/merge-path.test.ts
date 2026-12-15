@@ -25,6 +25,8 @@ import type * as Engine from "../src/repo/engine-port.ts";
 import { pathGate, type PathScope } from "../src/repo/path-gate.ts";
 import type * as Repo from "../src/repo/repo.ts";
 import { noEngine } from "./fixtures/engine-fake.ts";
+import { unusedForks } from "./fixtures/forks-port.ts";
+import * as ForksSql from "../src/forks/forks-sql.ts";
 import {
   AGENT,
   OWNER,
@@ -54,6 +56,8 @@ interface World {
     params: Record<string, unknown>;
     /** The grant's purpose: code for a dry run, push for a merge (it writes the merge's pack). */
     purpose: unknown;
+    /** The grant's live keys: a fork head's borrowed ones after the base's own. */
+    keys: readonly string[];
   }[];
   readonly tenant: string[];
 }
@@ -88,7 +92,12 @@ function world(
     ...noEngine,
     code<T>(granted: Granted, action: CodeAction, params: Engine.Params) {
       const p = { ...params };
-      calls.push({ action, params: p, purpose: purposeOf(granted) });
+      calls.push({
+        action,
+        params: p,
+        purpose: purposeOf(granted),
+        keys: granted.scope.keys,
+      });
       const answer =
         action === "merge"
           ? merge(p)
@@ -139,10 +148,11 @@ function world(
   };
 }
 
-/** main at A, and pull 1 (the agent's) from head B into it. */
+/** main at A, and pull 1 (the agent's) from head B into it: in repository `head` (a fork's, or here). */
 function openPull(
   access: Repo.ContextAccess,
   tip: Repo.Oid | null = A,
+  head = 1001,
 ): number {
   if (tip !== null)
     access.context.sql.exec(
@@ -155,7 +165,7 @@ function openPull(
     {
       create: {
         title: "Wrap the header",
-        head: { ref: "feature", oid: B, repoId: 1001 },
+        head: { ref: "feature", oid: B, repoId: head },
         base: { ref: "main", oid: A, repoId: 1001 },
       },
       mentions: [],
@@ -263,6 +273,46 @@ describe("MergePath", () => {
     expect(out.packs).toEqual([params?.["key"]]);
     expect(out.settles).toEqual([120]);
     expect(out.reason).toBe("merge");
+  });
+
+  it("merges a fork's pull: the head lends its packs once, and the merge carries its objects", async () => {
+    const out = await withCollab(async (base) => {
+      const w = world(base, () => merged());
+      const loans: string[] = [];
+      const access: Repo.ContextAccess = {
+        ...w.access,
+        context: {
+          ...w.access.context,
+          ports: {
+            ...w.access.context.ports,
+            forks: {
+              ...unusedForks,
+              lend: async (head, baseId, network) => {
+                loans.push(`${String(head)} to ${String(baseId)} in ${String(network)}`);
+                return ["r2002/h.pack"];
+              },
+            },
+          },
+        },
+      };
+      ForksSql.setNetwork(access.context.sql, 1001);
+      access.context.sql.exec(
+        "INSERT INTO packs (key, objects, bytes, duplicates, agent, at) VALUES ('r1001/b.pack', 1, 1, 0, 'x', 0)",
+      );
+      const n = openPull(access, A, 2002);
+      const done = await MergePath.merge(access, asOwner, n, {
+        method: "merge",
+      });
+      return { done, loans, calls: w.calls };
+    });
+    expect(out.done).toMatchObject({ ok: true, oid: C, merged: true });
+    expect(out.loans).toEqual(["2002 to 1001 in 1001"]);
+    expect(out.calls.map((c) => [c.action, c.purpose, c.keys])).toEqual([
+      ["mergeability", "code", ["r1001/b.pack", "r2002/h.pack"]],
+      ["merge", "push", ["r1001/b.pack", "r2002/h.pack"]],
+    ]);
+    expect(out.calls[1]?.params).toMatchObject({ carry: true });
+    expect(out.calls[0]?.params).not.toHaveProperty("carry");
   });
 
   it("writes a squash's message as GitHub does", async () => {

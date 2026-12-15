@@ -62,6 +62,11 @@ interface ForkInit {
   readonly packs: readonly ForkPack[];
 }
 
+/** POST /forks/lend's answer: the head's live pack keys, for one call's grant at the base. */
+interface ForkLent {
+  readonly keys: readonly string[];
+}
+
 /** One of a repository's direct forks, as its list answers. */
 interface ForkVal {
   readonly repoId: number;
@@ -99,6 +104,7 @@ export type {
   ForkCreateBody as CreateBody,
   ForkCreated as Created,
   ForkInit as Init,
+  ForkLent as Lent,
   ForkList as List,
   ForkPack as Pack,
   ForkRef as Ref,
