@@ -4,6 +4,7 @@ import migration0001 from "../../../migrations/reviews/0001-reviews.sql";
 import migration0002 from "../../../migrations/reviews/0002-details.sql";
 import migration0003 from "../../../migrations/reviews/0003-search.sql";
 import migration0004 from "../../../migrations/reviews/0004-text.sql";
+import migration0005 from "../../../migrations/reviews/0005-verdicts.sql";
 import type { Migration } from "@githost/lib/migrate";
 import type * as ReachSql from "../reach/reach-sql.ts";
 import type * as Reviews from "./reviews.ts";
@@ -13,6 +14,7 @@ const reviewsMigrations: readonly Migration[] = [
   { aspect: "reviews", version: 2, name: "details", sql: migration0002 },
   { aspect: "reviews", version: 3, name: "search", sql: migration0003 },
   { aspect: "reviews", version: 4, name: "text", sql: migration0004 },
+  { aspect: "reviews", version: 5, name: "verdicts", sql: migration0005 },
 ];
 
 /**
@@ -37,7 +39,7 @@ function upsertReview(sql: SqlStorage, e: Reviews.Entry, text: string): void {
       JSON.stringify(e.involved),
       e.updatedAt,
       e.comments,
-      e.pull === null ? null : JSON.stringify(e.pull),
+      e.pull === null ? null : JSON.stringify({ ...e.pull, verdicts: [] }),
     )
     .toArray()[0]?.rowid;
   // The index entry follows the row it indexes (an older delivery wrote nothing).
@@ -49,9 +51,25 @@ function upsertReview(sql: SqlStorage, e: Reviews.Entry, text: string): void {
     e.title,
     text,
   );
+  // The verdicts that changed most recently; the rest are held from earlier entries.
+  for (const v of e.pull?.verdicts ?? [])
+    sql.exec(
+      "INSERT INTO review_verdicts (repo_id, number, account_id, state, revision) VALUES (?, ?, ?, ?, ?) " +
+        "ON CONFLICT (repo_id, number, account_id) DO UPDATE SET state = excluded.state, revision = excluded.revision",
+      e.repoId,
+      e.number,
+      v.accountId,
+      v.state,
+      v.revision,
+    );
 }
 
 function removeReview(sql: SqlStorage, repoId: number, number: number): void {
+  sql.exec(
+    "DELETE FROM review_verdicts WHERE repo_id = ? AND number = ?",
+    repoId,
+    number,
+  );
   // The index entry first: its subquery reads the row about to go.
   sql.exec(
     "DELETE FROM reviews_fts WHERE rowid IN (SELECT rowid FROM reviews WHERE repo_id = ? AND number = ?)",
@@ -68,6 +86,7 @@ function removeReview(sql: SqlStorage, repoId: number, number: number): void {
 }
 
 function removeRepoReviews(sql: SqlStorage, repoId: number): void {
+  sql.exec("DELETE FROM review_verdicts WHERE repo_id = ?", repoId);
   sql.exec(
     "DELETE FROM reviews_fts WHERE rowid IN (SELECT rowid FROM reviews WHERE repo_id = ?)",
     repoId,
@@ -90,6 +109,9 @@ type ReviewRow = {
   readonly comments: number;
   readonly pull: string | null;
   readonly rank: number;
+  /** The reader's own verdict on it (review_verdicts), null for none. */
+  readonly myState: Reviews.Verdict["state"] | null;
+  readonly myRevision: number | null;
 };
 
 /** Where a page resumes: below the last row's (updatedAt, repoId, number). */
@@ -108,6 +130,8 @@ function reviewsPage(
     readonly kind: Reviews.Entry["kind"] | null;
     readonly authorId: number | null;
     readonly involvedId: number | null;
+    /** The reader, whose own verdict each row carries; null: none. */
+    readonly self: number | null;
     /** Words every title must hold (matchOf's), or null: no search. */
     readonly match: string | null;
     readonly after: ReviewKeyset | null;
@@ -148,10 +172,13 @@ function reviewsPage(
       "SELECT v.repo_id AS repoId, v.number, v.kind, v.state, v.title, v.author_id AS authorId, " +
         "v.involved, v.updated_at AS updatedAt, v.comments, v.pull, COALESCE((SELECT " +
         q.rank.sql +
-        " FROM repos AS r WHERE r.repo_id = v.repo_id), 0) AS rank FROM reviews AS v" +
+        " FROM repos AS r WHERE r.repo_id = v.repo_id), 0) AS rank, " +
+        "mv.state AS myState, mv.revision AS myRevision FROM reviews AS v " +
+        "LEFT JOIN review_verdicts AS mv ON mv.repo_id = v.repo_id AND mv.number = v.number AND mv.account_id = ?" +
         (where.length === 0 ? "" : " WHERE " + where.join(" AND ")) +
         " ORDER BY v.updated_at DESC, v.repo_id DESC, v.number DESC LIMIT ?",
       ...q.rank.args,
+      q.self ?? 0,
       ...args,
       q.limit,
     )
@@ -181,6 +208,13 @@ function pruneClosed(sql: SqlStorage, cutoff: number, limit: number): number {
     "ORDER BY updated_at, rowid LIMIT ?";
   sql.exec(
     "DELETE FROM reviews_fts WHERE rowid IN (" + chosen + ")",
+    cutoff,
+    limit,
+  );
+  sql.exec(
+    "DELETE FROM review_verdicts WHERE (repo_id, number) IN (SELECT repo_id, number FROM reviews WHERE rowid IN (" +
+      chosen +
+      "))",
     cutoff,
     limit,
   );

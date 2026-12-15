@@ -10,6 +10,7 @@ import * as RecordOps from "../record/record-ops.ts";
 import * as MergeQueueOps from "../merge-queue/merge-queue-ops.ts";
 import * as MergeQueuePath from "../merge-queue/merge-queue-path.ts";
 import { recordedSession } from "../provenance/session.ts";
+import { pusherOf } from "../repo/acting.ts";
 import { can, decidingClaims } from "../repo/can.ts";
 import type * as Repo from "../repo/repo.ts";
 import type * as Refs from "./refs.ts";
@@ -50,6 +51,9 @@ function applyRefs(
   )
     RecordOps.refsMoved(access, now);
   const defaultRef = HEADS + access.context.entity.defaultBranch;
+  // And the open pulls it heads follow it (MergeQueueOps.pushedHead): a new revision each, as the
+  // ref's author. Each branch heads at most PullsOps.MAX_TRACKING open pulls.
+  const by = pusherOf(access, write);
   for (const r of results) {
     const c = byName.get(r.name);
     // The default branch moved (not created or deleted): what it gained may close issues.
@@ -66,14 +70,30 @@ function applyRefs(
       c !== undefined &&
       r.name.startsWith(HEADS) &&
       !r.name.startsWith(QUEUE_REFS)
-    )
+    ) {
+      const branch = r.name.slice(HEADS.length);
       MergeQueueOps.baseMoved(
         access,
         MergeQueuePath.domainPath,
-        r.name.slice(HEADS.length),
+        branch,
         c.new === ZERO_OID ? null : c.new,
         now,
       );
+      if (c.new !== ZERO_OID)
+        MergeQueueOps.pushedHead(
+          access,
+          MergeQueuePath.domainPath,
+          by,
+          {
+            branch,
+            before: c.old,
+            after: c.new,
+            // Unknown counts as a rewrite (protect.rs's check): the outdate then reads both sides.
+            forced: c.forced !== false,
+          },
+          now,
+        );
+    }
   }
   return results;
 }

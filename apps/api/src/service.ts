@@ -419,7 +419,7 @@ async function routeIssues(
 /**
  * @route /api
  */
-/** `/api/repos/:owner/:repo/…`: githost's own reads beside REST v3 (the record). */
+/** `/api/repos/:owner/:repo/…`: githost's own reads beside REST v3 (the record, its projects). */
 async function routeRepos(routing: ApiRouting): Promise<Response> {
   const s = segmentsOf(routing.path);
   if (s === undefined) return notFound();
@@ -428,15 +428,20 @@ async function routeRepos(routing: ApiRouting): Promise<Response> {
     s.length === 3 &&
     owner !== undefined &&
     name !== undefined &&
-    area === "record"
-  )
-    return routing.request.method === "GET"
-      ? await RecordOps.getRecord(
-          { env: routing.env, request: routing.request, url: routing.url },
-          owner,
-          name,
-        )
-      : notAllowed();
+    (area === "record" || area === "projects")
+  ) {
+    const call = {
+      env: routing.env,
+      request: routing.request,
+      url: routing.url,
+    };
+    if (area === "projects" && routing.request.method === "POST")
+      return await RecordOps.postProject(call, owner, name);
+    if (routing.request.method !== "GET") return notAllowed();
+    return area === "record"
+      ? await RecordOps.getRecord(call, owner, name)
+      : await RecordOps.getProjects(call, owner, name);
+  }
   return notFound();
 }
 
