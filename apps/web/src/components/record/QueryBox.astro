@@ -83,7 +83,7 @@ const suggest = JSON.stringify({ keys: ["is", "assignee", "label", "state", "pro
   <script type="application/json" data-query-suggest set:html={suggest.replace(/</g, "\\u003c")} />
   {help && (
     <p id="pj-q-help" class="qb-help small">
-      {errors.map((e) => <span class="qb-err"><Icon name="x-circle" /> <code>{e.token}</code>: {e.message.replace(/`/g, "")} {query.terms.length > 0 && "The rest still applies."}</span>)}
+      {errors.map((e) => <span class="qb-err"><Icon name="x-circle" /> Ignoring <code>{e.token}</code>: {e.message.replace(/`/g, "")}</span>)}
       {hints.map((h) => <span class="qb-hint">No issue here has <code>{h.key}</code>.{h.suggest !== undefined && <> Did you mean <code>{h.suggest}</code>?</>}</span>)}
     </p>
   )}
