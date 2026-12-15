@@ -1087,6 +1087,7 @@ const pull = (
     reviewState?: "none" | "approved" | "changes_requested";
     waitingOn?: { kind: string; accounts: number[] };
     labels?: unknown[];
+    draft?: boolean;
     at: number;
   },
 ) => ({
@@ -1094,7 +1095,7 @@ const pull = (
   number,
   head: { ref: o.head, oid: oid(0xa0 + number), repoId: 7, goneAt: null },
   base: { ref: "main", oid: oid(0xa1), repoId: 7 },
-  draft: false,
+  draft: o.draft ?? false,
   version: "1",
   issue: issue(number, title, author, {
     isPull: true,
@@ -1149,6 +1150,19 @@ const pulls = [
     head: "parser",
     merged: true,
     at: now - 48 * H,
+  }),
+  // builder-1's draft, and its pull open to any reviewer: what an agent viewer sees of its own.
+  pull(6, "Stream large files", BUILDER, {
+    head: "agents/builder-1/stream",
+    draft: true,
+    waitingOn: { kind: "author", accounts: [BUILDER] },
+    at: now - 4 * H,
+  }),
+  pull(7, "Trim trailing commas", BUILDER, {
+    head: "agents/builder-1/commas",
+    mergeable: "clean",
+    waitingOn: { kind: "reviewers", accounts: [] },
+    at: now - 5 * H,
   }),
 ];
 
@@ -2215,8 +2229,8 @@ export class RepoDomain {
             oid(0xc2),
           ),
         ],
-        commentsMore: true,
-        commentsTotal: 3,
+        commentsMore: false,
+        commentsTotal: 1,
         // Oldest first, as repo's history is; two commits in one second, moved then labeled.
         history: [
           {

@@ -25,6 +25,10 @@ type WorkerOptions = Exclude<
 
 /** The session cookie the stand-in verifies, as ada (an administrator). */
 export const SESSION = mint("s", 101);
+/** builder-1's id: ada's agent, ada/builder-1. */
+export const BUILDER_ID = 2 ** 40 + 1;
+/** A session as ada's agent builder-1, for what an agent viewer sees. */
+export const AGENT_SESSION = mint("s", BUILDER_ID);
 /** ada's personal token: the stand-in opens SESSION for it at POST /sessions. */
 export const TOKEN = mint("p", 101);
 
@@ -43,6 +47,22 @@ function verified(): Credential.Verified {
     seal: "v2.seal",
     principal: { ...f.answer.principal, login: "ada" },
     viewer: { siteAdmin: true },
+  };
+}
+
+/** auth's verify answer for AGENT_SESSION: ada's agent builder-1, no site administrator. */
+function verifiedAgent(): Credential.Verified {
+  const v = verified();
+  return {
+    ...v,
+    principal: {
+      ...v.principal,
+      accountId: BUILDER_ID,
+      login: "ada/builder-1",
+      type: "Bot",
+      ownerId: 101,
+    },
+    viewer: { siteAdmin: false },
   };
 }
 
@@ -208,6 +228,10 @@ export function mockAuth(signIn: Service.SignInInfo): WorkerOptions {
       compatibilityDate: "2026-12-01",
       env: {
         VERIFIED: { type: "text", value: JSON.stringify(verified()) },
+        VERIFIED_AGENT: {
+          type: "text",
+          value: JSON.stringify(verifiedAgent()),
+        },
         SIGN_IN: { type: "text", value: JSON.stringify(signIn) },
         TOKEN: { type: "text", value: TOKEN },
         ACCOUNT: { type: "text", value: JSON.stringify(account()) },
