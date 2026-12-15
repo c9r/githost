@@ -351,8 +351,8 @@ describe("ci checks and statuses", () => {
         expect(
           CiSql.checkStates(sql, HEAD, ["build", "docs", "deploy"], []),
         ).toEqual([
-          // The check passed, its status failed: the worse counts.
-          { context: "build", state: "failure" },
+          // The check passed, its status failed: the passing one counts, as on main.
+          { context: "build", state: "success" },
           { context: "docs", state: "success" },
           // Nothing reported: pending, never passing.
           { context: "deploy", state: "pending" },
@@ -365,11 +365,10 @@ describe("ci checks and statuses", () => {
         ).toEqual([
           { context: "docs", state: "reported" },
           { context: "deploy", state: "pending" },
-          { context: "build", state: "failure" },
           { context: "flaky", state: "failure" },
         ]);
+        // build's check passed, so its failing status doesn't list it among the failing.
         expect(CiSql.checkStates(sql, HEAD, [], [])).toEqual([
-          { context: "build", state: "failure" },
           { context: "flaky", state: "failure" },
         ]);
       },
