@@ -61,6 +61,12 @@ interface CanSubject {
 /** What can() answers on success. */
 interface CanAnswer {
   readonly role: Role;
+  /**
+   * The caller holds a role here: the owner (or its agent), a grant, a team, an org's membership, or
+   * a CI job of this repository. False for someone who reads only because the repository is public
+   * or internal, and for an answer that isn't the caller's own (allows()).
+   */
+  readonly inside: boolean;
   readonly subject: CanSubject;
   /** The protection pattern whose pull request requirement this write bypasses, if any. */
   readonly bypass: string | null;
@@ -702,6 +708,19 @@ function canStill(
   );
 }
 
+/**
+ * Whether the caller holds a role here rather than reading by the visibility's floor: a job of this
+ * repository, the owner or the owner's agent, or anyone the Tenant answered a role for.
+ */
+function insideOf(f: CanFacts, repo: Repo.Val): boolean {
+  if (f.jobPerms !== null) return f.role !== null;
+  const s = f.subject;
+  if (s.accountId === null) return false;
+  if (s.kind === "user" && s.accountId === repo.ownerId) return true;
+  if (s.ownerId !== null && s.ownerId === repo.ownerId) return true;
+  return f.reach !== null && f.reach.role !== null;
+}
+
 /** `exact`: the answer's role is the caller's own; else only the yes is (allows()). */
 async function canAs(
   access: Repo.ContextAccess,
@@ -800,6 +819,7 @@ async function canAs(
   const defaultRef = `refs/heads/${repo.defaultBranch}`;
   return {
     role,
+    inside: insideOf(f, repo),
     subject,
     bypass,
     paths: pathGate(

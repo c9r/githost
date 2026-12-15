@@ -92,6 +92,29 @@ function fakes(
         settle: async (_t, s) => {
           calls.push(`settle ${s.id}`);
         },
+        // The payer is past 80% of its storage; while the Tenant is down, the read fails.
+        usage: async () => {
+          if (!tenant.up) throw new Error("tenant unreachable");
+          return {
+            limits: {
+              unlimited: false,
+              plan: "free",
+              grace: 1.1,
+              storageBytes: 1000,
+              repoCount: 3,
+              ciSeconds: 60_000,
+            },
+            usage: {
+              storageBytes: 850,
+              reservedBytes: 0,
+              repoCount: 1,
+              ciSeconds: 0,
+              period: "2026-12",
+              engineSeconds: 0,
+            },
+            warnings: [{ limit: "storage", level: 80 }],
+          };
+        },
         teamIds: async () => [],
         expandTeams: async () => [],
         deliver: async (_t, b) => {
@@ -300,6 +323,43 @@ describe("Repo shell", () => {
     expect(f.calls).toEqual([`role ${String(OTHER)}`]);
     const anonymous = await stub.fetch("https://repo/");
     expect(anonymous.status).toBe(404);
+  });
+
+  it("says who is inside, keeps no record before a pass, and gives only an administrator the payer's usage", async () => {
+    const f = fakes(new Map([[MEMBER, "read"]]));
+    const { stub } = await repo("public", f);
+    const view = async (
+      headers: Record<string, string>,
+    ): Promise<Repo.View> => {
+      const r = await stub.fetch("https://repo/", { headers });
+      expect(r.status).toBe(200);
+      return r.json<Repo.View>();
+    };
+    const owner = await view(await as(OWNER));
+    expect(owner).toMatchObject({ inside: true, record: false });
+    expect(owner.usage?.warnings).toEqual([{ limit: "storage", level: 80 }]);
+    // A reader by grant is inside; someone reading only because it's public isn't; neither sees usage.
+    expect(await view(await as(MEMBER))).toMatchObject({
+      permission: "read",
+      inside: true,
+      usage: null,
+    });
+    expect(await view(await as(OTHER))).toMatchObject({
+      permission: "read",
+      inside: false,
+      usage: null,
+    });
+    expect(await view({})).toMatchObject({
+      permission: "read",
+      inside: false,
+      usage: null,
+    });
+    // The payer's Tenant down: the view still answers, without usage.
+    f.tenant.up = false;
+    expect(await view(await as(OWNER))).toMatchObject({
+      inside: true,
+      usage: null,
+    });
   });
 
   it("answers a reader who may not act forbidden, and a public repository to anyone", async () => {

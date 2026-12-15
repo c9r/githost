@@ -99,6 +99,7 @@ function world(
 function owner(scopes: PathScope[] = []): CanAnswer {
   return {
     role: scopes.length > 0 ? "write" : "admin",
+    inside: true,
     subject: {
       accountId: OWNER,
       ownerId: null,

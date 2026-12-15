@@ -23,6 +23,7 @@ import { labelOf, milestoneOf, onRepo } from "../../../../lib/repo/collab";
 import { openIssue } from "../../../../lib/repo/collab-writes";
 import { repoPage } from "../../../../lib/repo/page";
 import * as IssuesClient from "@githost/repo/issues-client";
+import * as RecordClient from "@githost/repo/record-client";
 
 const name = repoParam(Astro.params);
 const s = Astro.locals.services;
@@ -66,9 +67,13 @@ if (Astro.request.method === "POST") {
   }
 }
 
-// Where the repository keeps issue files, it files one: not known until repo's record reads are
-// served (the repo-record gap), so a database issue.
-const record = gap<{ projects: { path: string }[] } | null>("repo-record", null);
+// Where the repository keeps a record (repo's view says so), it files an issue file in a project:
+// its first 100 projects (1). Until filing one is served (the issue-files gap), a database issue.
+const record =
+  gap("issue-files", false) && repo.record === true
+    ? await onRepo(s, "repo record projects", (a) => RecordClient.listProjects(a, found.repoId, "", null))
+        .then((l) => ({ projects: l.projects.filter((p) => p.path !== "") }))
+    : null;
 const files = record !== null;
 // The first 100 labels and open milestones (2, in parallel); who can be assigned is a gap.
 const data = await load(Astro, () =>

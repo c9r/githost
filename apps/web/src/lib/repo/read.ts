@@ -2,8 +2,10 @@
 // pages read it (lib/api.ts RepoDetail, which the gateway's GET /api/repos/:repo answered), and
 // its branches and tags for the ref pickers (lib/api.ts Ref[], the gateway's GET .../refs).
 //
-// Bounds, in subrequests: readRepo 2 (the directory's name lookup, the Repo object's view);
-// readRefs 2 (a page of branches and a page of tags from the Repo object, in parallel).
+// Bounds, in subrequests: readRepo 2 (the directory's name lookup, the Repo object's view, which
+// itself asks the payer's Tenant at most twice);
+// readRefs 2 (a page of branches and a page of tags from the Repo object, in parallel), and with
+// `totals` 1 more when either is capped (GET /refs/counts).
 
 import { repoByName } from "@githost/directory/read";
 import { HttpError } from "@githost/lib/http-error";
@@ -12,7 +14,6 @@ import * as RefsClient from "@githost/repo/refs-client";
 import * as RepoClient from "@githost/repo/repo-client";
 import type * as Repo from "@githost/repo/repo";
 import type { Ref, RepoDetail, RepoPermissions, Role } from "../api";
-import { gap } from "../gaps";
 import type { Services } from "../services/request";
 
 /** The repository, its id and its view, or the name it now goes by. */
@@ -104,6 +105,37 @@ export async function commitPulls(
   }
 }
 
+type PlanWarning = NonNullable<RepoDetail["plan_warnings"]>[number];
+
+/**
+ * The payer's storage and CI warnings as the header reads them. Repositories have no line there:
+ * the count only refuses a new one, which the create form says.
+ */
+function planWarnings(u: NonNullable<Repo.View["usage"]>): PlanWarning[] {
+  const l = u.limits;
+  if (l.unlimited) return [];
+  const out: PlanWarning[] = [];
+  for (const w of u.warnings) {
+    if (w.limit === "repos") continue;
+    const storage = w.limit === "storage";
+    // CI in minutes, as the plan names it.
+    const included = storage ? l.storageBytes : Math.floor(l.ciSeconds / 60);
+    const refusedAt = Math.floor(included * l.grace);
+    out.push({
+      code: storage ? "storage_warning" : "ci_minutes_warning",
+      level: w.level,
+      plan: l.plan,
+      included,
+      refused_at: refusedAt,
+      message:
+        (storage ? "Storage" : "CI minutes") +
+        ` at ${String(w.level)}% of the ${l.plan} plan; past ${String(Math.round(l.grace * 100))}%, ` +
+        (storage ? "pushes and uploads are refused." : "new CI runs are refused."),
+    });
+  }
+  return out;
+}
+
 /** The repository `handle` names, as the viewer may see it; 404 (HttpError) when they may not. */
 export async function readRepo(s: Services, handle: string): Promise<RepoRead> {
   const { owner, name } = split(handle);
@@ -146,16 +178,12 @@ export async function readRepo(s: Services, handle: string): Promise<RepoRead> {
         : "refs/heads/" + view.repo.defaultBranch,
     createdAt: view.repo.createdAt,
     protected: [...view.protectedRefs],
-    // Who holds a role is shown only to those inside: until repo says whether the viewer holds one
-    // directly, a public repository's readers count as outside, everyone else as inside.
-    grants: gap(
-      "repo-inside",
-      p === null || (view.repo.visibility === "public" && p === "read")
-        ? null
-        : [],
-    ),
-    ...gap("repo-record", {}),
-    ...gap("plan-warnings", {}),
+    // Who holds a role is shown only to those inside (repo's `inside`): someone reading only
+    // because the repository is public or internal holds none.
+    grants: view.inside ? [] : null,
+    record: view.record,
+    // For an administrator, the payer's warnings (repo reads them from its Tenant); else none.
+    ...(view.usage === null ? {} : { plan_warnings: planWarnings(view.usage) }),
   };
   return {
     moved: false,
@@ -184,12 +212,18 @@ function covers(pattern: string, ref: string): boolean {
 export interface RefsCapped {
   branches: boolean;
   tags: boolean;
+  /** The repository's totals, read only when a page is capped and the caller asked for them. */
+  totals?: { branches: number; tags: number } | undefined;
 }
 
-/** The first REFS_LISTED branches and the first REFS_LISTED tags, by name, and which have more. */
+/**
+ * The first REFS_LISTED branches and the first REFS_LISTED tags, by name, and which have more.
+ * With `totals`, a capped page also reads the repository's counts (1 more, only then).
+ */
 export async function readRefs(
   s: Services,
   r: { repoId: number; detail: RepoDetail },
+  opts: { totals?: boolean } = {},
 ): Promise<{ refs: Ref[]; capped: RefsCapped }> {
   const e = await s.env();
   // Both pages under one seal: a stale grant re-makes the pair with the fresh one.
@@ -213,8 +247,18 @@ export async function readRefs(
     peeled: x.peeled,
     protected: r.detail.protected.some((p) => covers(p, x.name)),
   }));
-  return {
-    refs,
-    capped: { branches: heads!.next !== null, tags: tags!.next !== null },
-  };
+  const capped = { branches: heads!.next !== null, tags: tags!.next !== null };
+  if (opts.totals !== true || !(capped.branches || capped.tags))
+    return { refs, capped };
+  // The totals are a side column's words: without them it says "100+".
+  const totals = await s
+    .withSeal((on) => {
+      s.budget.spend("repo ref counts");
+      return RefsClient.counts(
+        { RepoDomain: e.RepoDomain, token: on ?? undefined },
+        r.repoId,
+      );
+    })
+    .catch(() => undefined);
+  return { refs, capped: { ...capped, totals } };
 }

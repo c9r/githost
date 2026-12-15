@@ -23,6 +23,7 @@ import type * as Engine from "./engine-port.ts";
 import type * as Runner from "./runner-port.ts";
 import type * as Inbox from "./inbox-port.ts";
 import type * as Tenant from "./tenant-port.ts";
+import type * as Usage from "../tenant/usage/usage.ts";
 
 /** An account's id (directory.accounts): a user, an organization or an agent. */
 type AccountId = number;
@@ -124,6 +125,18 @@ interface RepoView {
   readonly protectedRefs: readonly string[];
   /** Open pull requests (the header's count): one aggregate over the issues table. */
   readonly openPulls: number;
+  /**
+   * The caller holds a role here (owner, grant, team, membership), not only the visibility's read:
+   * who holds roles is shown to those inside.
+   */
+  readonly inside: boolean;
+  /** The default branch has `.githost/config` as the record's last pass read it (the Record tab). */
+  readonly record: boolean;
+  /**
+   * The payer's limits, counters and warnings, for an administrator; null for anyone else, or
+   * when the payer's Tenant didn't answer (the view doesn't fail for it).
+   */
+  readonly usage: Usage.UsageAnswer | null;
 }
 
 /** PATCH / takes any of these. */

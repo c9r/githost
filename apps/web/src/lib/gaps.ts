@@ -8,25 +8,6 @@
 // A page whose gaps are all closed goes to design-head for review.
 
 export const GAPS = {
-  "repo-inside": {
-    missing:
-      "whether the viewer holds a role in the repository or reads it only because it's public",
-    meanwhile:
-      "the header shows a role to anyone repo answers a permission for, a public repository's readers included",
-    closes: "plat-actors (Repo.View: a direct-grant flag beside permission)",
-  },
-  "repo-record": {
-    missing:
-      "whether the default branch has .githost/config (the Record tab) and its projects",
-    meanwhile:
-      "no Record tab, and New issue opens plain issues, not issue files in a project's folder (no Project select, no Done when)",
-    closes: "plat-actors (Repo.View: record)",
-  },
-  "plan-warnings": {
-    missing: "the owner's plan warnings, for the repository's administrators",
-    meanwhile: "no over-plan line in the header",
-    closes: "plat-actors (plans on Repo.View for admins)",
-  },
   "commit-checks": {
     missing:
       "each commit's checks, rolled up, and a pull request head's check runs and required checks",
@@ -47,12 +28,6 @@ export const GAPS = {
     meanwhile:
       "a folder's rows, and Code's front page's, show each file's size instead of its last commit and when; the folder's latest commit still heads the list",
     closes: "plat-pack (repo's /code serving the engine's tree-commits)",
-  },
-  "ref-counts": {
-    missing:
-      "a repository's branch and tag totals past the 100 of each a page reads (repo's GET /refs/counts has no client)",
-    meanwhile: 'About counts the first 100 and says "100+"',
-    closes: "plat-actors (refs-client: counts, GET /refs/counts)",
   },
   "tag-releases": {
     missing: "the releases of a page of tags",

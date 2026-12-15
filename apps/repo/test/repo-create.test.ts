@@ -79,6 +79,12 @@ function fakeTenant(): FakeTenant {
         refused: [],
       }),
       unlist: async () => {},
+      usage: () =>
+        Promise.resolve({
+          limits: { unlimited: true as const, plan: "none" },
+          usage: { storageBytes: 0, reservedBytes: 0, repoCount: 0, ciSeconds: 0, period: "", engineSeconds: 0 },
+          warnings: [],
+        }),
       teamIds: async () => [],
       expandTeams: async () => [],
     },

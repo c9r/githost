@@ -33,16 +33,16 @@ export interface SideReads {
 }
 
 /**
- * What a repository's front pages (the Overview, /tree) read beside their own: the refs (2), the
- * newest ref updates (1) and the open pull requests, most recently updated first (1). 4
- * subrequests, in parallel.
+ * What a repository's front pages (the Overview, /tree) read beside their own: the refs (2, and
+ * their totals 1 more when a page is capped), the newest ref updates (1) and the open pull
+ * requests, most recently updated first (1). 4 subrequests in parallel, then at most 1.
  */
 export async function sideReads(
   s: Services,
   found: FoundRepo,
 ): Promise<SideReads> {
   const [{ refs, capped }, log, pulls] = await Promise.all([
-    readRefs(s, found),
+    readRefs(s, found, { totals: true }),
     readLog(s, found.repoId),
     onRepo(s, "repo open pulls", (a) =>
       PullsClient.list(a, found.repoId, {
