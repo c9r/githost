@@ -23,7 +23,7 @@ export default defineConfig({
       },
     ],
   },
-  test: { testTimeout: 60_000 },
+  test: { testTimeout: 60_000, setupFiles: ["./test/facts-setup.ts"] },
   plugins: [
     cloudflareTest({
       main: "./src/index.ts",
@@ -45,7 +45,8 @@ export default defineConfig({
           NetworkDomain: { className: "NetworkDomain", useSQLite: true },
         },
         // The directory, which RepoService resolves names in (test/directory.ts applies its schema).
-        d1Databases: ["directory"],
+        // and the fact store the Tenant writes search facts to (test/facts-setup.ts applies its schema).
+        d1Databases: ["directory", "facts"],
         // The engine's bucket, where release assets' bytes go (test/releases.test.ts).
         r2Buckets: ["packs"],
         // The read caches the Repo DO keeps (code-cache.ts): KV here is strongly consistent, so the
