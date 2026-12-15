@@ -2202,10 +2202,111 @@ describe("the feed and reviews, as a reader sees them", () => {
           invitedBy: A.person,
         }),
       ],
+      more: false,
     });
     expect(await ok(t, "GET", "/reach/invitations", as("member"))).toEqual({
       invitations: [],
+      more: false,
     });
+  });
+
+  it("ranks at most 2,000 assignable candidates, and says more only when some are left", async () => {
+    const t = tenantName("org");
+    // Read-only collaborators: candidates the scan ranks, none of them assignable.
+    const readers = async (from: number, to: number): Promise<void> => {
+      await runInDurableObject(
+        env.TenantDomain.getByName(t),
+        (_: TenantDomain, state: DurableObjectState) => {
+          for (let i = from; i < to; i++)
+            state.storage.sql.exec(
+              "INSERT INTO access (repo_id, account_id, role, refs, paths) VALUES (?, ?, 'read', NULL, NULL)",
+              REPOS.orgRepo,
+              800_000 + i,
+            );
+        },
+      );
+    };
+    const assignable = async (): Promise<unknown> =>
+      ok(
+        t,
+        "GET",
+        "/reach/assignable?repoId=" + String(REPOS.orgRepo),
+        as("member"),
+      );
+    await readers(0, 1_900);
+    expect(await assignable()).toEqual({
+      ids: [A.person, A.member],
+      more: false,
+    });
+    await readers(1_900, 2_050);
+    expect(await assignable()).toEqual({
+      ids: [A.person, A.member],
+      more: true,
+    });
+  });
+
+  it("finds a viewer's own invitation past 100 others; an owner reads 100 and more; the 1,001st is refused", async () => {
+    const t = tenantName("org");
+    const far = Date.now() + 86_400_000;
+    // 150 invitations to others, ahead of the stranger's (made in the world, id 1, now moved last).
+    await runInDurableObject(
+      env.TenantDomain.getByName(t),
+      (_: TenantDomain, state: DurableObjectState) => {
+        const sql = state.storage.sql;
+        sql.exec(
+          "UPDATE invitations SET invite_id = 10000 WHERE invite_id = 1",
+        );
+        for (let i = 0; i < 150; i++)
+          sql.exec(
+            "INSERT INTO invitations (invite_id, kind, repo_id, invitee_id, role, invited_by, created_at, expires_at) " +
+              "VALUES (?, 'org', NULL, ?, 'member', ?, 0, ?)",
+            i + 2,
+            900_000 + i,
+            A.person,
+            far,
+          );
+      },
+    );
+    const mine = await ok(t, "GET", "/reach/invitations", as("stranger"));
+    expect(mine).toEqual({
+      invitations: [
+        expect.objectContaining({ inviteId: 10000, inviteeId: A.stranger }),
+      ],
+      more: false,
+    });
+    const all = Object(await ok(t, "GET", "/reach/invitations", as("person")));
+    expect(Reflect.get(all, "more")).toBe(true);
+    expect(Reflect.get(all, "invitations")).toHaveLength(100);
+    // Up to the cap: 151 live now, 849 more fill it; the next is refused, a replacement isn't.
+    await runInDurableObject(
+      env.TenantDomain.getByName(t),
+      (_: TenantDomain, state: DurableObjectState) => {
+        for (let i = 150; i < 999; i++)
+          state.storage.sql.exec(
+            "INSERT INTO invitations (invite_id, kind, repo_id, invitee_id, role, invited_by, created_at, expires_at) " +
+              "VALUES (?, 'org', NULL, ?, 'member', ?, 0, ?)",
+            i + 2,
+            900_000 + i,
+            A.person,
+            far,
+          );
+      },
+    );
+    const full = await call(t, "POST", "/reach/invitations", as("person"), {
+      kind: "org",
+      repoId: null,
+      inviteeId: 990_000,
+      role: "member",
+    });
+    expect(full.status).toBe(422);
+    expect(await full.json()).toMatchObject({ type: "too-many-invitations" });
+    const again = await call(t, "POST", "/reach/invitations", as("person"), {
+      kind: "org",
+      repoId: null,
+      inviteeId: A.stranger,
+      role: "member",
+    });
+    expect(again.status).toBe(201);
   });
 
   it("tells the invitee's home what it received, and that it's gone once declined", async () => {

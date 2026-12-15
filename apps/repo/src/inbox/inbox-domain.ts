@@ -106,6 +106,14 @@ function chainOf(body: Json): Inbox.Chain | string {
 
 /** A page of a list. */
 const PAGE = 100;
+/** The threads a page holds when the caller names no limit, as GitHub's notifications. */
+const THREADS_PAGE = 50;
+/** `limit` on GET /threads: THREADS_PAGE when absent, at most PAGE. */
+function threadsLimit(url: URL): number {
+  const n = intParam(url, "limit", THREADS_PAGE);
+  return n >= 1 && n <= PAGE ? n : contract("limit must be 1–" + String(PAGE));
+}
+
 /** A watch's id, as the caller names it. */
 const WATCH_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 /** A device's id, as the caller names it (web: a hash of the endpoint). */
@@ -598,22 +606,14 @@ class InboxDomain extends DurableObject<Env> {
           before: optionalInt(url, "before"),
           repoId: optionalInt(url, "repoId"),
           cursor: url.searchParams.get("cursor"),
-          limit: limitParam(url, PAGE),
+          limit: threadsLimit(url),
         };
-        const threads = ThreadsSql.list(
+        const answer: Inbox.ThreadsAnswer = ThreadsSql.list(
           sql,
           q,
           threadsCursor(url),
           access.scope,
         );
-        const last = threads.at(-1);
-        const answer: Inbox.ThreadsAnswer = {
-          threads,
-          next:
-            threads.length === q.limit && last !== undefined
-              ? String(last.updatedAt) + "." + String(last.threadId)
-              : null,
-        };
         return json(answer);
       }
       case "GET /threads/count": {

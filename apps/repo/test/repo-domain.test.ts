@@ -336,6 +336,14 @@ describe("Repo shell", () => {
     });
     expect(described.status).toBe(200);
     expect(f.calls).toEqual([]);
+
+    // A description is at most 350 characters, as GitHub's: one more is refused, the row unchanged.
+    expect(
+      (await patch(await as(OWNER), { description: "d".repeat(350) })).status,
+    ).toBe(200);
+    const long = await patch(await as(OWNER), { description: "d".repeat(351) });
+    expect(long.status).toBe(422);
+    expect((await long.json<Repo.Error>()).type).toBe("validation");
   });
 
   it("takes a front's edit on its caller's seal, and refuses a front's claim for another purpose", async () => {
