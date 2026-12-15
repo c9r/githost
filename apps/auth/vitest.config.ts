@@ -83,6 +83,8 @@ export default defineConfig({
           // GitHub is the one provider on, as the service fixtures list it.
           GITHUB_CLIENT_ID: "fixture-github-client",
           GITHUB_CLIENT_SECRET: "fixture-github-secret",
+          // The setup's first-administrator code (at least 32 characters).
+          ADMIN_CLAIM: "fixture-claim-code-0123456789-abcdef",
           AUTH_GITHUB_URL: "",
           AUTH_GITHUB_API_URL: "",
           AUTH_OIDC_ISSUER: "",

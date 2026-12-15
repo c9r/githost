@@ -2,7 +2,7 @@
 // flow and sends the browser to the provider; the callback signs a known person in, sends someone
 // new to /join or refuses them, and links an identity for someone signed in; a join makes the
 // account and signs in, and finishes one that stopped; sign-out ends the session.
-import { SELF, env } from "cloudflare:test";
+import { SELF, env, runInDurableObject } from "cloudflare:test";
 import { beforeEach, describe, expect, it } from "vitest";
 import * as Account from "../../src/account/account.ts";
 import * as Credential from "../../src/credential/credential.ts";
@@ -12,6 +12,7 @@ import { SERVICE_FIXTURES } from "../fixtures/service.ts";
 import { makeWorld } from "./replay.ts";
 
 const ORIGIN = "http://127.0.0.1:8787";
+const CLAIM_CODE = "fixture-claim-code-0123456789-abcdef";
 
 /** A browser's cookie jar: what auth set, by name. */
 class Jar {
@@ -293,5 +294,100 @@ describe("signing in with GitHub", () => {
     expect(out).toEqual({ status: 303, location: "/bye" });
     expect(jar.cookies.has("githost_session")).toBe(false);
     expect(await sessionWorks(kept)).toBe(false);
+  });
+});
+
+/** Whether this account's row says it's a site administrator. */
+async function isAdmin(accountId: number): Promise<boolean> {
+  const row = await runInDurableObject(
+    env.AccountDomain.getByName(Account.objectName({ accountId })),
+    (_instance, state) =>
+      state.storage.sql
+        .exec<{ siteAdmin: number }>(
+          "SELECT siteAdmin FROM Account WHERE accountId = ?",
+          accountId,
+        )
+        .toArray(),
+  );
+  return row[0]?.siteAdmin === 1;
+}
+
+describe("claiming the first administrator", () => {
+  beforeEach(async () => {
+    await makeWorld(SERVICE_FIXTURES.identities);
+    await seed(
+      "INSERT INTO identities (provider, issuer, subject, account_id, email, created_at) " +
+        "VALUES ('github', 'https://github.com', '583231', ?, 'mona@example.com', 0)",
+      ACCOUNTS.person,
+    );
+  });
+
+  it("lets someone new with the code join an invite-only instance and claim it", async () => {
+    const someone = newcomer();
+    const jar = new Jar();
+    const pending = await signIn(
+      jar,
+      fixtureCode(someone.id, someone.login, someone.email),
+      { intent: "claim", code: CLAIM_CODE },
+    );
+    expect(new URL(pending.location, ORIGIN).pathname).toBe("/join");
+    const joined = await browse(jar, "POST", "/signin/join", {
+      login: someone.login,
+    });
+    expect(joined.location).toBe("/join/claim");
+    const claimed = await browse(jar, "POST", "/signin/claim", {});
+    expect(claimed).toEqual({ status: 303, location: "/settings/instance" });
+    expect(jar.cookies.has("githost_claim")).toBe(false);
+
+    const row = await env.signin
+      .prepare("SELECT account_id FROM identities WHERE subject = ?")
+      .bind(String(someone.id))
+      .first<{ account_id: number }>();
+    const accountId = row?.account_id ?? 0;
+    expect(await isAdmin(accountId)).toBe(true);
+    const listed = await env.signin
+      .prepare("SELECT account_id FROM admins WHERE account_id = ?")
+      .bind(accountId)
+      .first<{ account_id: number }>();
+    expect(listed?.account_id).toBe(accountId);
+
+    // Once claimed, the code does nothing for anyone else.
+    const mona = new Jar();
+    await signIn(mona, fixtureCode(583231, "mona", "mona@example.com"));
+    const late = await browse(mona, "POST", "/signin/claim", {
+      code: CLAIM_CODE,
+    });
+    expect(late.location).toBe("/join/claim?error=claimed");
+    expect(await isAdmin(ACCOUNTS.person)).toBe(false);
+  });
+
+  it("refuses a wrong code at the start and at the claim, and a claim without a session", async () => {
+    const start = await browse(new Jar(), "POST", "/signin/github", {
+      intent: "claim",
+      code: "not-the-code",
+    });
+    expect(start.location).toBe("/join/claim?error=code");
+    const jar = new Jar();
+    await signIn(jar, fixtureCode(583231, "mona", "mona@example.com"));
+    const wrong = await browse(jar, "POST", "/signin/claim", {
+      code: "not-the-code",
+    });
+    expect(wrong.location).toBe("/join/claim?error=code");
+    const anonymous = await browse(new Jar(), "POST", "/signin/claim", {
+      code: CLAIM_CODE,
+    });
+    expect(anonymous.location).toBe("/join/claim?error=session");
+  });
+
+  it("lets someone signed in claim with the code typed, and again harmlessly", async () => {
+    const jar = new Jar();
+    await signIn(jar, fixtureCode(583231, "mona", "mona@example.com"));
+    for (let i = 0; i < 2; i++) {
+      const claimed = await browse(jar, "POST", "/signin/claim", {
+        code: CLAIM_CODE,
+      });
+      expect(claimed.location).toBe("/settings/instance");
+    }
+    expect(await isAdmin(ACCOUNTS.person)).toBe(true);
   });
 });

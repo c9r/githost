@@ -3,10 +3,12 @@
 // never from a field of the request; authority (an administrator, an owner) is read from rows: this
 // Account's, or the caller's own Account's, asked by auth.
 import { MAX_CLAIMS_CHAIN, type Principal } from "@githost/lib/claims";
+import { reads } from "@githost/directory/d1";
 import { HttpError } from "@githost/lib/http-error";
 import * as InboxClient from "@githost/repo/inbox";
 import * as TenantClient from "@githost/repo/tenant";
 import { signService } from "../sign.ts";
+import * as SignInD1 from "../signin/signin-d1.ts";
 import type * as Account from "./account.ts";
 import * as Agents from "../agents/agents.ts";
 import * as AccountClient from "./account-client.ts";
@@ -328,15 +330,61 @@ function setProfile(
   return context.entity;
 }
 
-/** Make or unmake this account a site administrator. */
-function setSiteAdmin(
-  context: Account.Context,
-  siteAdmin: boolean,
-): Account.Val {
+/** PUT /site-admin's body. */
+function parseSiteAdminBody(body: unknown): Account.SiteAdmin {
+  const siteAdmin = isRecord(body) ? body["siteAdmin"] : undefined;
+  if (typeof siteAdmin !== "boolean") throw invalid("siteAdmin: true or false");
+  return { siteAdmin };
+}
+
+/** Is the caller auth's first-administrator claim, for this account? */
+function isClaim(access: Account.ContextAccess): boolean {
+  const { caller, context } = access;
+  if (caller.kind !== "claims" || caller.opened.iss !== "auth") return false;
+  const { claims } = caller.opened;
+  return (
+    claims.kind === "service" &&
+    claims.purpose === "claim" &&
+    claims.acting.kind === "for" &&
+    claims.acting.id === context.entity.accountId
+  );
+}
+
+/**
+ * Make or unmake this person a site administrator: auth's first-administrator claim, or an
+ * administrator on a session or a full token (never a fine-grained one), read from their own
+ * Account (1 subrequest). The row first, then signin's list of administrators (1), which a repeat
+ * brings in line if it stopped between the two.
+ */
+async function putSiteAdmin(
+  access: Account.ContextAccess,
+  body: Account.SiteAdmin,
+  now: number,
+): Promise<Account.Val> {
+  const { context } = access;
+  if (!isClaim(access)) {
+    const principal = principalOf(access);
+    if (
+      principal === undefined ||
+      principal.kind !== "user" ||
+      principal.token !== null ||
+      !(await isSiteAdmin(access))
+    )
+      throw FORBIDDEN();
+  }
+  if (context.entity.type !== "User")
+    throw invalid("Only a person can be a site administrator");
+  // After the await: the row is read again by its update.
   context.entity = AccountSql.update(context.sql, {
     accountId: context.entity.accountId,
-    siteAdmin,
+    siteAdmin: body.siteAdmin,
   });
+  const { accountId } = context.entity;
+  await SignInD1.write(SignInD1.writer(reads(context.env.signin)), [
+    body.siteAdmin
+      ? SignInD1.upsertAdminQuery(accountId, now)
+      : SignInD1.deleteAdminQuery(accountId),
+  ]);
   return context.entity;
 }
 
@@ -356,5 +404,6 @@ export {
   requireSelf,
   requireSelfOwnerOrAdmin,
   setProfile,
-  setSiteAdmin,
+  parseSiteAdminBody,
+  putSiteAdmin,
 };

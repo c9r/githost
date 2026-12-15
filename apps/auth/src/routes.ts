@@ -62,10 +62,10 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     aspect: "account",
     method: "PUT",
     path: "/site-admin",
-    accepts: [principal, service(["auth"], "site-admin")],
+    accepts: [principal, service(["auth"], "claim")],
     subrequests: 2,
     summary:
-      "Make or unmake a site administrator: an administrator's grant (the caller's Account says it is one, 1), or auth's first-administrator claim. The row first, then signin.admins (D1).",
+      "Make or unmake a person a site administrator: an administrator on a session or full token (the caller's Account says it is one, 1), or auth's first-administrator claim (`claim`, for this account). The row first, then signin.admins (D1).",
   },
   {
     aspect: "account",
@@ -691,9 +691,9 @@ const PUBLIC_ROUTES: readonly AuthPublic[] = [
     path: "/signin/:provider",
     shed: "address",
     subrequests: 2,
-    redirects: ["/signin", "/settings/sign-in"],
+    redirects: ["/signin", "/settings/sign-in", "/join/claim"],
     summary:
-      "Start a sign-in (github, google, oidc; web's sign-in page posts here with `next`), or a link (`intent=link`, from /settings/sign-in, signed in: the session at its account, 1): OIDC discovery when not cached (1), the flow state sealed in a cookie, and the browser to the provider, or to /signin?error=<code>. A provider that's off answers 404.",
+      "Start a sign-in (github, google, oidc; web's sign-in page posts here with `next`), a link (`intent=link`, from /settings/sign-in, signed in: the session at its account, 1), or a claim (`intent=claim` with `code`, from /join/claim: a sealed claim cookie lets someone new past the join policy, and the browser comes back to /join/claim): OIDC discovery when not cached (1), the flow state sealed in a cookie, and the browser to the provider, or to /signin?error=<code>. A provider that's off answers 404.",
   },
   {
     method: "GET",
@@ -718,9 +718,9 @@ const PUBLIC_ROUTES: readonly AuthPublic[] = [
     path: "/signin/claim",
     shed: "credential",
     subrequests: 3,
-    redirects: ["/join/claim"],
+    redirects: ["/join/claim", "/settings/instance"],
     summary:
-      "The first administrator's claim, from web's claim page, signed in, with the claim code: the session at its account (1), the lock in signin.admins (1), the account's PUT /site-admin (1). Redirects to /settings/instance, or back to /join/claim?error=<code>.",
+      "The first administrator's claim, from web's claim page, signed in, with the claim code typed (`code`) or proven at the start (`intent=claim`'s sealed cookie): the session at its account (1), the claim in signin's settings (1), the account's PUT /site-admin (1). Redirects to /settings/instance, or back to /join/claim?error=<code>. The same person's claim again finishes one that stopped.",
   },
   {
     method: "POST",
