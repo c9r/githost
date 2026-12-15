@@ -100,6 +100,11 @@ interface WhichBody {
 
 const MAX_WHICH = 100;
 
+/** The most teams one `/reach/teams/expand` expands (more is 422, never truncated). */
+const MAX_MENTION_TEAMS = 16;
+/** The most members it answers per team; past it, `truncated`. */
+const MAX_TEAM_MENTION_MEMBERS = 100;
+
 /**
  * `POST /reach/roles`: who can do what on which of this Tenant's repositories, for an Inbox's settle
  * turn (who's asking, design/inbox.md). At most MAX_ROLES_REPOS repositories and MAX_ROLES_ACCOUNTS
@@ -144,6 +149,26 @@ interface TeamsWhichBody {
 /** The teams among the slugs this org has, slug to id; an unknown slug is left out. */
 interface TeamsWhichAnswer {
   readonly teams: readonly { readonly slug: string; readonly teamId: number }[];
+}
+
+/**
+ * `POST /reach/teams/expand`: the members of at most MAX_MENTION_TEAMS teams, by slug, in one call
+ * (notify expanding an event's team mentions: one call per event, however many teams it names).
+ */
+interface TeamsExpandBody {
+  readonly slugs: readonly string[];
+}
+
+/** Each team this org has among the slugs, with at most MAX_TEAM_MENTION_MEMBERS of its members. */
+interface TeamsExpandAnswer {
+  readonly teams: readonly {
+    readonly slug: string;
+    readonly teamId: number;
+    /** Account ids, ascending; the first MAX_TEAM_MENTION_MEMBERS. */
+    readonly members: readonly number[];
+    /** True when the team has more members than it answered. */
+    readonly truncated: boolean;
+  }[];
 }
 
 interface WhichAnswer {
@@ -310,6 +335,8 @@ export type {
   WhichAnswer,
   TeamsWhichBody,
   TeamsWhichAnswer,
+  TeamsExpandBody,
+  TeamsExpandAnswer,
   RolesBody,
   RolesAnswer,
   BulkAccessBody,
@@ -328,6 +355,8 @@ export type {
   Refusal,
 };
 export {
+  MAX_MENTION_TEAMS,
+  MAX_TEAM_MENTION_MEMBERS,
   MAX_BULK_GRANTS,
   MAX_CHAIN,
   MAX_ROLES_ACCOUNTS,

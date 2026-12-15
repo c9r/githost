@@ -2115,6 +2115,112 @@ describe("the fed-views pull, and the reader's signature", () => {
   });
 });
 
+describe("team mentions, expanded live", () => {
+  beforeEach(buildWorld);
+
+  const t = (): string => tenantName("org");
+  const notify: Caller = {
+    kind: "service",
+    iss: "repo",
+    purpose: "teams",
+    for: null,
+  };
+
+  async function team(slug: string): Promise<string> {
+    const made = await ok(t(), "POST", "/reach/teams", as("person"), {
+      slug,
+      name: slug,
+    });
+    return String(Reflect.get(Object(made), "teamId"));
+  }
+
+  it("answers a team's members as they stand, a member who just joined included", async () => {
+    const core = await team("core");
+    await team("empty");
+    expect(
+      await ok(t(), "POST", "/reach/teams/expand", notify, {
+        slugs: ["core", "empty", "nobody"],
+      }),
+    ).toEqual({
+      teams: [
+        { slug: "core", teamId: Number(core), members: [], truncated: false },
+        {
+          slug: "empty",
+          teamId: Number(core) + 1,
+          members: [],
+          truncated: false,
+        },
+      ],
+    });
+    // Joined, then mentioned at once: the next expansion has them, with nothing to wait for.
+    await ok(
+      t(),
+      "PUT",
+      "/reach/teams/" + core + "/members/" + String(A.member),
+      as("person"),
+    );
+    expect(
+      await ok(t(), "POST", "/reach/teams/expand", notify, { slugs: ["core"] }),
+    ).toEqual({
+      teams: [
+        {
+          slug: "core",
+          teamId: Number(core),
+          members: [A.member],
+          truncated: false,
+        },
+      ],
+    });
+  });
+
+  it("answers at most 100 members a team, truncated, and refuses more than 16 teams", async () => {
+    const big = await team("big");
+    // 101 members, written directly: the routes would take 202 calls to make them.
+    await runInDurableObject(
+      env.TenantDomain.getByName(t()),
+      (_i: unknown, state: DurableObjectState) => {
+        for (let i = 1; i <= 101; i++) {
+          state.storage.sql.exec(
+            "INSERT INTO members (account_id, role) VALUES (?, 'member')",
+            9000 + i,
+          );
+          state.storage.sql.exec(
+            "INSERT INTO team_members (team_id, account_id) VALUES (?, ?)",
+            Number(big),
+            9000 + i,
+          );
+        }
+      },
+    );
+    const answer: unknown = await ok(
+      t(),
+      "POST",
+      "/reach/teams/expand",
+      notify,
+      {
+        slugs: ["big"],
+      },
+    );
+    const teams: unknown = Reflect.get(Object(answer), "teams");
+    if (!Array.isArray(teams)) throw new Error("not an expansion");
+    const only: unknown = teams[0];
+    expect(only).toMatchObject({ slug: "big", truncated: true });
+    expect(Reflect.get(Object(only), "members")).toHaveLength(100);
+    const tooMany = await call(t(), "POST", "/reach/teams/expand", notify, {
+      slugs: Array.from({ length: 17 }, (_, i) => "t" + String(i)),
+    });
+    expect(tooMany.status).toBe(422);
+    // A principal can't ask: it's notify's.
+    expect(
+      (
+        await call(t(), "POST", "/reach/teams/expand", as("person"), {
+          slugs: ["big"],
+        })
+      ).status,
+    ).toBe(401);
+  });
+});
+
 describe("repository facts, and the updated and pushed orders", () => {
   beforeEach(buildWorld);
 

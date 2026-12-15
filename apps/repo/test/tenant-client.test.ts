@@ -124,6 +124,11 @@ const CASES: Readonly<Record<keyof typeof F, Case>> = {
     f: F.repoResolvesTeamSlugs,
     call: (a) => TenantClient.teamsWhich(a, org, F.repoResolvesTeamSlugs.body),
   },
+  notifyExpandsMentionedTeams: {
+    f: F.notifyExpandsMentionedTeams,
+    call: (a) =>
+      TenantClient.expandTeams(a, org, F.notifyExpandsMentionedTeams.body),
+  },
   repoAsksAMembersRoleOn: {
     f: F.repoAsksAMembersRoleOn,
     call: (a) =>
