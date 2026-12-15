@@ -1,0 +1,17 @@
+{
+  "route": "githost-pack-jobs (queue message)",
+  "request": {
+    "repo": "acme/9f2c",
+    "job_id": "j-01",
+    "kind": "repack",
+    "result": {
+      "ok": true,
+      "value": {
+        "key": "acme/9f2c/1700000400000-e5.pack",
+        "objects": 120,
+        "bytes": 47000
+      }
+    }
+  },
+  "response": null
+}
