@@ -913,6 +913,33 @@ function selectStanding(
     .map((r) => ({ ...r, teams: numbersIn(r.teams) }));
 }
 
+/**
+ * Each reviewer's latest verdict, newest first, at most `limit`: what a review list shows a reader
+ * of their own (the Tenant's index), with whether it was given at the pull's current revision.
+ */
+function selectLatestVerdicts(
+  sql: SqlStorage,
+  number: number,
+  limit: number,
+): {
+  readonly authorId: number;
+  readonly state: string;
+  readonly current: number;
+}[] {
+  return sql
+    .exec<{ authorId: number; state: string; current: number }>(
+      "SELECT r.author_id AS authorId, r.state, " +
+        "(r.revision = (SELECT revision FROM pulls WHERE number = ?)) AS current " +
+        "FROM reviews r JOIN (SELECT MAX(review_id) AS id FROM reviews " +
+        "WHERE number = ? AND state IN ('APPROVED', 'CHANGES_REQUESTED', 'DISMISSED') GROUP BY author_id) v " +
+        "ON r.review_id = v.id ORDER BY r.review_id DESC LIMIT ?",
+      number,
+      number,
+      limit,
+    )
+    .toArray();
+}
+
 /** The most reviewers' verdicts the gate weighs; selectVerdicts answers one more to say "past it". */
 const MAX_VERDICTS = 1000;
 
@@ -1662,6 +1689,7 @@ export type {
   Reviewers,
 };
 export {
+  selectLatestVerdicts,
   pullsMigrations as migrations,
   armSweep,
   setSweepDue,

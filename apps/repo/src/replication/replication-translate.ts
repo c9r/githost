@@ -6,6 +6,7 @@ import * as PullsSql from "../pulls/pulls-sql.ts";
 import type * as Events from "../events/events.ts";
 import type * as Repo from "../repo/repo.ts";
 import { SEARCH_TEXT } from "../tenant/ingest/ingest.ts";
+import { MAX_VERDICTS } from "../tenant/reviews/reviews.ts";
 import type * as Reviews from "../tenant/reviews/reviews.ts";
 import { MAX_FEED_PAYLOAD, type Outgoing } from "./replication.ts";
 import type { SqlStorage } from "@cloudflare/workers-types";
@@ -52,7 +53,27 @@ function pullOf(
     additions: p.additions,
     deletions: p.deletions,
     changedFiles: p.changedFiles,
+    ...verdictsOf(sql, number),
   };
+}
+
+/** A pull's latest verdicts as the Tenant's entry carries them: one more read says whether there are more. */
+function verdictsOf(
+  sql: SqlStorage,
+  number: number,
+): Pick<Reviews.Pull, "verdicts" | "verdictsMore"> {
+  const rows = PullsSql.selectLatestVerdicts(sql, number, MAX_VERDICTS + 1);
+  const verdicts: Reviews.Verdict[] = [];
+  for (const r of rows.slice(0, MAX_VERDICTS)) {
+    const state =
+      r.state === "APPROVED"
+        ? "approved"
+        : r.state === "CHANGES_REQUESTED"
+          ? "changes_requested"
+          : "dismissed";
+    verdicts.push({ accountId: r.authorId, state, current: r.current !== 0 });
+  }
+  return { verdicts, verdictsMore: rows.length > MAX_VERDICTS };
 }
 
 /** Comments one item's search text reads at most; the text stops sooner at SEARCH_TEXT characters. */

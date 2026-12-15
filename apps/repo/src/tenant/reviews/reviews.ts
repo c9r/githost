@@ -19,6 +19,30 @@ interface ReviewPull {
   readonly additions: number;
   readonly deletions: number;
   readonly changedFiles: number;
+  /** Each reviewer's latest verdict, newest first: at most MAX_VERDICTS. */
+  readonly verdicts: readonly ReviewVerdict[];
+  /** More reviewers gave verdicts than `verdicts` holds (the oldest are left out). */
+  readonly verdictsMore: boolean;
+}
+
+/** The most reviewers' verdicts an entry carries. */
+const MAX_VERDICTS = 30;
+
+/** A reviewer's latest verdict on a pull request. */
+interface ReviewVerdict {
+  readonly accountId: number;
+  readonly state: "approved" | "changes_requested" | "dismissed";
+  /** Given at the pull's current revision (nothing pushed since). */
+  readonly current: boolean;
+}
+
+/** A pull request as a reader lists it: their own verdict, not everyone's. */
+interface ReviewListedPull extends Omit<ReviewPull, "verdicts"> {
+  /**
+   * The reader's latest verdict; null when they gave none (or, with `verdictsMore`, when theirs is
+   * older than the verdicts the entry carries).
+   */
+  readonly myVerdict: Omit<ReviewVerdict, "accountId"> | null;
 }
 
 interface ReviewEntry {
@@ -37,8 +61,12 @@ interface ReviewEntry {
   readonly pull: ReviewPull | null;
 }
 
-/** An entry as a reader lists it: with the reader's role on its repository (null signed out). */
-interface ReviewListed extends ReviewEntry {
+/**
+ * An entry as a reader lists it: with the reader's role on its repository (null signed out), and of
+ * a pull request's verdicts only the reader's own.
+ */
+interface ReviewListed extends Omit<ReviewEntry, "pull"> {
+  readonly pull: ReviewListedPull | null;
   readonly role: Reach.Role | null;
 }
 
@@ -64,6 +92,9 @@ export type {
   ReviewsAnswer,
   ReviewEntry as Entry,
   ReviewListed as Listed,
+  ReviewListedPull as ListedPull,
   ReviewPull as Pull,
+  ReviewVerdict as Verdict,
   ReviewsQuery as Query,
 };
+export { MAX_VERDICTS };
