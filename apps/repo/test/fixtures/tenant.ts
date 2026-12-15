@@ -195,8 +195,12 @@ const TENANT_FIXTURES = {
     caller: { kind: "service", iss: "auth", purpose: "list", for: null },
     body: null,
     status: 200,
-    answer: { repos: [personRepoEntry], next: null },
-    match: ["repos", "next"],
+    answer: {
+      repos: [personRepoEntry],
+      next: null,
+      count: { n: 1, of: "public" },
+    },
+    match: ["repos", "next", "count"],
   } satisfies Fixture<null, Directory.ListReposAnswer>,
   anInboxAsksWhoCanDoWhat: {
     name: "an Inbox's settle asks each actor's role on the org's repositories",
