@@ -1748,6 +1748,28 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
     return json(await c.stub.reclaimState());
   }
 
+  // A read-only connectivity check (Repo.checkObjects, engine reclaim.rs `check`): every object the
+  // repository's refs and kept tips reach, and each one no stored pack holds, named by id with the
+  // root it hangs from, so whoever holds it can push it back. A job: without `id` it starts one
+  // (202 `{id, running}` while it runs), with `?id=` it collects it. Administrators only. 1 call
+  // besides authorization.
+  if (
+    parts[0] === "admin" &&
+    parts[1] === "repos" &&
+    parts[2] !== undefined &&
+    parts[3] === "check" &&
+    parts.length === 4 &&
+    m === "GET"
+  ) {
+    if (!p.admin) fail(403, "administrators only");
+    const asked = url.searchParams.get("id");
+    if (asked !== null && !/^[A-Za-z0-9-]{1,64}$/.test(asked))
+      fail(400, "id is a check's id");
+    const c = await repoCtx(env, req, url, parts[2]);
+    const out = await c.stub.checkObjects(asked ?? undefined);
+    return json(out, out.running === true ? 202 : 200);
+  }
+
   // Expire a repository's kept tips now (Repo.expireKept): all of them, or those archived at or
   // before `before` (ISO 8601); the frozen-pack rewrite then releases packs only they reached.
   // Administrators only: it ends the restore window the kept tips promised. 202: the Repo DO's
