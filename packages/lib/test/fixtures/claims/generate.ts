@@ -18,6 +18,8 @@ import {
   CLAIMS_MS,
   type IssuerName,
   MAX_PACKS_CLAIMS_MS,
+  packsDigest,
+  type PacksScope,
   SEAL_PREFIX,
   type Sub,
 } from "../../../src/claims.ts";
@@ -162,6 +164,21 @@ const packs: Sub = {
   ),
 };
 
+/** A push's lists, as repo would send them beside its grant. */
+const pushScope: PacksScope = {
+  read: ["r7/1700000100000-a1.pack", "r7/1700000150000-b2.pack"],
+  keys: ["r7/1700000100000-a1.pack", "r7/1700000150000-b2.pack"],
+  forget: ["r7/1699999000000-old.pack"],
+};
+const packsPush: Sub = {
+  kind: "packs",
+  purpose: "push",
+  for: 5,
+  repo: "r7",
+  write: "r7/",
+  digest: await packsDigest(pushScope),
+};
+
 const opened = (iss: IssuerName, claims: Claims) => ({
   outcome: "opened",
   iss,
@@ -208,6 +225,8 @@ interface FixtureCase {
    * calls requireJobFor with it.
    */
   readonly jobRepo?: number;
+  /** The body's lists, when the fixture is a pack grant tied to them: its digest is theirs. */
+  readonly packsScope?: PacksScope;
   readonly expect: unknown;
 }
 
@@ -274,6 +293,19 @@ const fixtures: Record<string, FixtureCase> = {
       ),
     ),
     expect: opened("repo", packs),
+  },
+  "packs-push-scope": {
+    description:
+      "A push grant whose digest is its body's lists' (packsDigest): repo and the engine pin this vector",
+    self: "engine",
+    packsScope: pushScope,
+    headers: bearer(
+      await sign(
+        repo,
+        payload(repo, packsPush, { aud: ["engine"], exp: NOW + 600_000 }),
+      ),
+    ),
+    expect: opened("repo", packsPush),
   },
   "service-on-seal": {
     description:
