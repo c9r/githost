@@ -86,6 +86,15 @@ const REST_ROUTES: readonly Route[] = [
   {
     aspect: "rest",
     method: "GET",
+    path: "/api/v3/users/:agent/reach",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 5,
+    summary:
+      "?repo=owner/name: what a comment box shows about an agent, for the viewer on that repository (rest/reach-ops.ts). The repository and the agent by name (one directory batch), the agent's Account GET /session/reach with S(api, reach) (1), its owner's and creator's names with the repository's Tenant (one batch), the Tenant's POST /reach/roles for the viewer, the agent and its chain (1), and an issue goal's title (1). 401 anonymous; 404 an agent or repository the viewer can't read; 422 no repo.",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
     path: "/api/v3/users/:username/repos",
     accepts: [raw, anonymous],
     subrequests: CALLER_CALLS + 2,
