@@ -32,6 +32,7 @@ async function receiveAccountMessage(
     case "stream/deliver":
       return await StreamActor.receive(access, message);
     case "transcript/retention":
+    case "transcript/merge":
       return await TranscriptActor.receive(access, message);
   }
 }
