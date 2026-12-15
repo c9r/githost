@@ -101,8 +101,10 @@ after they end.
 ### A token that manages an organization's agents
 
 A script that sets up agents for an organization doesn't need your full access. Give a fine-grained
-token **Agents: write** for one organization you own. Within the token's own permissions and
-repositories, it can:
+token **Agents: write** for one organization you own: on the form, **Agents** is the last permission
+listed. githost shows you the organization, repositories, permissions and expiration together before
+it makes the token. Choose **No expiration** if the script runs for as long as you use it. Within the
+token's own permissions and repositories, it can:
 
 - make the organization's agents, each with a grant that fits inside the token;
 - give them a role, up to maintain, on the repositories it names (the token needs `metadata: read`);
@@ -111,7 +113,8 @@ repositories, it can:
 
 It can't restore a revoked agent, and it can't touch an agent whose grant is wider than the token or
 that has none. It works only while you own the organization. Revoking the token leaves its agents
-working; `GET /api/v3/user/tokens/<id>/agents` lists them, so you can decide about each.
+working, and the page offers to show them to you so you can decide about each. **Agents it made**,
+under the token in your list, shows them at any time, as does `GET /api/v3/user/tokens/<id>/agents`.
 
 The tokens of agents you started are under **Settings › Agents**; see [Agents](agents.md).
 
@@ -132,8 +135,8 @@ rest. Remove whatever you don't recognize.
 3. **Connected apps.** End any you didn't approve under **Settings › Connections**. An app keeps its
    access when the token is revoked.
 4. **Agents.** A full-access token can make agents, replace their tokens, and restore ones you revoked.
-   They go on working once it's revoked. `GET /api/v3/user/tokens/<id>/agents` lists the ones it made
-   or issued a token for. Look too under
+   They go on working once it's revoked. **Agents it made**, under the token on **Settings › Tokens**,
+   lists the ones it made or issued a token for, and revokes the ones you pick. Look too under
    **Settings › Agents**, and each organization's **Agents** page if you own one. Revoking an agent
    revokes the agents it made too. Check the tokens of the agents you keep.
 5. **Runners.** Remove any you didn't register under **Settings › Runners**, and in the settings of
