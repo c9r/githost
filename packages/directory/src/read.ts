@@ -427,17 +427,28 @@ export async function siteAdminsBetween(
   );
 }
 
-/** Top-level accounts by login, after `after` (exclusive), optionally one type: the administrators' list. */
+/** An account on the administrators' list: with how many ready repositories it owns. */
+export interface CountedAccount extends DirectoryAccount {
+  readonly reposCount: number;
+}
+
+type CountedRow = AccountRow & { repos_count: number };
+
+/**
+ * Top-level accounts by login, after `after` (exclusive), optionally one type: the administrators'
+ * list, each with its repository count (repo_counts, kept by triggers: one indexed row each).
+ */
 export function accountsPageQuery(
   after: string,
   limit: number,
   type?: AccountType,
-): Query<AccountRow[]> {
+): Query<CountedRow[]> {
   return {
     sql:
       "SELECT " +
       ACCOUNT_COLUMNS +
-      " FROM accounts a WHERE a.login_lc > ?" +
+      ", COALESCE(c.n, 0) AS repos_count FROM accounts a LEFT JOIN repo_counts c ON c.owner_id = a.id " +
+      "WHERE a.login_lc > ?" +
       (type === undefined ? "" : " AND a.type = ?") +
       " ORDER BY a.login_lc LIMIT ?",
     params:
@@ -452,10 +463,12 @@ export async function accountsPage(
   after: string,
   limit: number,
   type?: AccountType,
-): Promise<KeyedPage<DirectoryAccount>> {
+): Promise<KeyedPage<CountedAccount>> {
   const n = Math.min(limit, MAX_LOOKUP);
   const rows = await query(r, accountsPageQuery(after, n, type));
-  const items = rows.slice(0, n).map(account);
+  const items = rows
+    .slice(0, n)
+    .map((row) => ({ ...account(row), reposCount: row.repos_count }));
   const last = items.at(-1);
   return {
     items,
