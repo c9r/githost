@@ -4,6 +4,8 @@
 import type { SqlStorage } from "@cloudflare/workers-types";
 import type { Job } from "@githost/engine/contract";
 import type { Migration } from "@githost/lib/migrate";
+import * as Queue from "@githost/lib/queue";
+import * as QueueSql from "@githost/lib/queue-sql";
 import migration0001 from "../../migrations/packs/0001-packs.sql";
 import migration0002 from "../../migrations/packs/0002-pack-jobs.sql";
 import migration0003 from "../../migrations/packs/0003-receive-seal.sql";
@@ -146,7 +148,17 @@ function insertPack(
   );
 }
 
-/** A pack no ref needs: collect deletes it after the grace. */
+/**
+ * How long a garbage pack stays in R2: a fetch or clone planned from the list just before can still
+ * be reading it (the gateway's PACK_GRACE_MS). Engines stop serving a rewritten pack at once
+ * (`forget`), so the grace is for readers of R2 alone.
+ */
+const COLLECT_GRACE_MS = 15 * 60_000;
+
+/**
+ * A pack no ref needs: packs/collect deletes it from R2 after the grace. Every garbage row arms the
+ * `collect` mark if it isn't armed, with its message, so no writer can leave garbage uncollected.
+ */
 function insertGarbage(
   sql: SqlStorage,
   key: string,
@@ -159,6 +171,68 @@ function insertGarbage(
     now,
     reason,
   );
+  const at = now + COLLECT_GRACE_MS;
+  if (markWork(sql, "collect", at))
+    QueueSql.enqueue(
+      sql,
+      { type: "packs/collect" },
+      { priority: Queue.PRIORITY_BACKGROUND, scheduled: at },
+    );
+}
+
+/**
+ * Up to `limit` garbage keys stored at or before `before`, oldest first, none of them listed again
+ * (a key re-listed stays in R2).
+ */
+function selectCollectable(
+  sql: SqlStorage,
+  before: number,
+  limit: number,
+): string[] {
+  return sql
+    .exec<{ key: string }>(
+      "SELECT g.key FROM pack_garbage g WHERE g.at <= ? AND NOT EXISTS (SELECT 1 FROM packs p WHERE p.key = g.key) ORDER BY g.at LIMIT ?",
+      before,
+      limit,
+    )
+    .toArray()
+    .map((r) => r.key);
+}
+
+/** When the oldest garbage left was recorded, or undefined when there's none. */
+function selectGarbageOldest(sql: SqlStorage): number | undefined {
+  const [row] = sql
+    .exec<{ at: number | null }>("SELECT MIN(at) AS at FROM pack_garbage")
+    .toArray();
+  return row?.at ?? undefined;
+}
+
+/** Garbage deleted from R2 (or handed to the network's ledger): its rows go. */
+function deleteGarbage(sql: SqlStorage, keys: readonly string[]): void {
+  for (const key of keys)
+    sql.exec("DELETE FROM pack_garbage WHERE key = ?", key);
+}
+
+/** A named counter in pack_work's cursor (a step's failures so far), 0 when unset. */
+function selectCount(sql: SqlStorage, name: string): number {
+  const [row] = sql
+    .exec<{ cursor: string | null }>(
+      "SELECT cursor FROM pack_work WHERE name = ?",
+      name,
+    )
+    .toArray();
+  const n = Number(row?.cursor ?? 0);
+  return Number.isSafeInteger(n) ? n : 0;
+}
+
+function setCount(sql: SqlStorage, name: string, n: number): void {
+  if (n === 0) sql.exec("DELETE FROM pack_work WHERE name = ?", name);
+  else
+    sql.exec(
+      "INSERT OR REPLACE INTO pack_work (name, due_at, cursor) VALUES (?, NULL, ?)",
+      name,
+      String(n),
+    );
 }
 
 function insertReceive(sql: SqlStorage, r: ReceiveVal): void {
@@ -265,6 +339,49 @@ function setPurgeCursor(sql: SqlStorage, cursor: string): void {
     "INSERT OR REPLACE INTO pack_work (name, due_at, cursor) VALUES ('purge-cursor', NULL, ?)",
     cursor,
   );
+}
+
+/** A networked purge has deleted what its own prefix holds; what it borrowed comes next. */
+function markOwnPurged(sql: SqlStorage): void {
+  sql.exec(
+    "INSERT OR REPLACE INTO pack_work (name, due_at, cursor) VALUES ('purge-own', NULL, 'done')",
+  );
+}
+
+function selectOwnPurged(sql: SqlStorage): boolean {
+  return (
+    sql.exec("SELECT 1 FROM pack_work WHERE name = 'purge-own'").toArray()
+      .length > 0
+  );
+}
+
+/**
+ * The listed packs outside `prefix` (borrowed from others in the network), all under the first
+ * such prefix by key, at most `limit`: one owner's at a time, so one delete covers them.
+ */
+function selectBorrowed(
+  sql: SqlStorage,
+  prefix: string,
+  limit: number,
+): string[] {
+  const [first] = sql
+    .exec<{ key: string }>(
+      "SELECT key FROM packs WHERE substr(key, 1, ?) <> ? ORDER BY key LIMIT 1",
+      prefix.length,
+      prefix,
+    )
+    .toArray();
+  if (first === undefined) return [];
+  const owner = first.key.slice(0, first.key.indexOf("/") + 1);
+  return sql
+    .exec<{ key: string }>(
+      "SELECT key FROM packs WHERE substr(key, 1, ?) = ? ORDER BY key LIMIT ?",
+      owner.length,
+      owner,
+      limit,
+    )
+    .toArray()
+    .map((r) => r.key);
 }
 
 /** A purge's objects are all deleted. */
@@ -482,21 +599,55 @@ function selectUnsettled(sql: SqlStorage, frozen: number): boolean {
   );
 }
 
-/** The roots the running rewrite was given (pack_job_roots). */
-function selectJobRoots(sql: SqlStorage): Set<string> {
-  return new Set(
-    sql
-      .exec<{ oid: string }>("SELECT oid FROM pack_job_roots")
-      .toArray()
-      .map((r) => r.oid),
+/** An object id, in SQL: 40 lowercase hex digits (a branch name in a root column isn't one). */
+const IS_OID = "length(oid) = 40 AND oid NOT GLOB '*[^0-9a-f]*'";
+
+/**
+ * The roots a job starts with, into pack_job_roots, replacing the last job's: each of `queries` (a
+ * SELECT of `oid`, from the aspect that owns it) inside one INSERT, so no list of them is held here
+ * however many there are. → how many, without repeats.
+ */
+function fillJobRoots(sql: SqlStorage, queries: readonly string[]): number {
+  sql.exec("DELETE FROM pack_job_roots");
+  for (const q of queries)
+    sql.exec(
+      `INSERT OR IGNORE INTO pack_job_roots (oid) SELECT oid FROM (${q}) WHERE ${IS_OID}`,
+    );
+  const [row] = sql
+    .exec<{ n: number }>("SELECT COUNT(*) AS n FROM pack_job_roots")
+    .toArray();
+  return row?.n ?? 0;
+}
+
+/**
+ * Whether a root now isn't among those the running job was given (a push, a new pull head since):
+ * one probe of pack_job_roots' key per root, in SQL, stopping at the first.
+ */
+function selectRootMoved(sql: SqlStorage, queries: readonly string[]): boolean {
+  return queries.some(
+    (q) =>
+      sql
+        .exec(
+          `SELECT 1 FROM (${q}) r WHERE ${IS_OID} AND NOT EXISTS (SELECT 1 FROM pack_job_roots j WHERE j.oid = r.oid) LIMIT 1`,
+        )
+        .toArray().length > 0,
   );
 }
 
-/** Record the roots a rewrite starts with, replacing the last job's. */
-function setJobRoots(sql: SqlStorage, roots: readonly string[]): void {
-  sql.exec("DELETE FROM pack_job_roots");
-  for (const oid of roots)
-    sql.exec("INSERT OR IGNORE INTO pack_job_roots (oid) VALUES (?)", oid);
+/** A page of the job's roots after `after`, in order: what its roots object is written from. */
+function selectRootsPage(
+  sql: SqlStorage,
+  after: string,
+  limit: number,
+): string[] {
+  return sql
+    .exec<{ oid: string }>(
+      "SELECT oid FROM pack_job_roots WHERE oid > ? ORDER BY oid LIMIT ?",
+      after,
+      limit,
+    )
+    .toArray()
+    .map((r) => r.oid);
 }
 
 /**
@@ -628,6 +779,12 @@ export type {
   ReceiveVal as Receive,
 };
 export {
+  COLLECT_GRACE_MS,
+  selectCollectable,
+  selectGarbageOldest,
+  deleteGarbage,
+  selectCount,
+  setCount,
   bumpCacheEpoch,
   selectCacheEpoch,
   packsMigrations as migrations,
@@ -640,7 +797,10 @@ export {
   selectForget,
   dropForgotten,
   selectPurged,
+  markOwnPurged,
   markPurged,
+  selectBorrowed,
+  selectOwnPurged,
   selectPurgeCursor,
   setPurgeCursor,
   deletePack,
@@ -656,8 +816,9 @@ export {
   selectLive,
   replaceLive,
   selectUnsettled,
-  selectJobRoots,
-  setJobRoots,
+  fillJobRoots,
+  selectRootMoved,
+  selectRootsPage,
   replaceInPlace,
   addForget,
   selectCollect,

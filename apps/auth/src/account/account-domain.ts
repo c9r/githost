@@ -436,6 +436,16 @@ class AccountDomain extends DurableObject<Env> {
         creatorId: body.creatorId,
         chain: body.chain,
       });
+      // Its home keeps its chain: who may read its pages there is auth's tree, not a caller's word.
+      StreamOps.record(
+        context,
+        {
+          type: "account/chain",
+          accountId: entity.accountId,
+          chain: body.chain,
+        },
+        now,
+      );
     }
     // Delivered now; if the home Tenant doesn't take it, it's queued. Until it arrives, repo
     // refuses the agent (no-grant), so a late delivery fails closed.

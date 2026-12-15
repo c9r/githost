@@ -179,7 +179,13 @@ function pullOf(
   const val: Pulls.Val =
     "autoMerge" in p
       ? p
-      : { ...p, autoMerge: null, queue: null, queueRequired: false };
+      : {
+          ...p,
+          autoMerge: null,
+          queue: null,
+          queueEntry: null,
+          queueRequired: false,
+        };
   return pullShape(
     { ...shapingOf(deps, d, names), forks: forksOf(names) },
     val,

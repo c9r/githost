@@ -9,7 +9,7 @@
 //   streamed clone (concat), and collection (list, delete). git itself checks every pack.
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -628,13 +628,17 @@ void describe("engine clients", () => {
       }
       throw new Error(`no report for ${id}`);
     };
+    const bucket = await mf.getR2Bucket("packs", "githost-engine");
+    // The Repo puts a job's roots beside its packs, one oid a line; EngineDomain streams them in.
+    const rootsKey = `${REPO}/1700000000003-scan.roots`;
+    await bucket.put(`packs/${rootsKey}`, `${tip2}\n`);
     const scan = await client("startJob", {
       grant: job,
       scope,
       objects: 0,
       bytes: 0,
       job_id: "scan-1",
-      job: { kind: "scan", roots: [tip2] },
+      job: { kind: "scan", rootsKey },
     });
     assert.equal(scan.status, 200, await scan.clone().text());
     assert.deepEqual(record(await scan.json()), {
@@ -661,7 +665,6 @@ void describe("engine clients", () => {
     const rr = record((await report("repack-1")).result);
     assert.equal(rr.ok, true, JSON.stringify(rr));
     assert.equal(record(rr.value).key, merged);
-    const bucket = await mf.getR2Bucket("packs", "githost-engine");
     assert.ok((await bucket.head(`packs/${merged}`)) !== null);
     // Repo would swap it in; here it goes, so the listing test below sees the two packs it made.
     await bucket.delete(`packs/${merged}`);
@@ -672,9 +675,22 @@ void describe("engine clients", () => {
       objects: 0,
       bytes: 0,
       job_id: "nope",
-      job: { kind: "scan", roots: [tip2] },
+      job: { kind: "scan", rootsKey },
     });
     assert.equal(refused.status, 403);
+    const elsewhere = await client("startJob", {
+      grant: job,
+      scope,
+      objects: 0,
+      bytes: 0,
+      job_id: "elsewhere",
+      job: { kind: "scan", rootsKey: "r999/1700000000003-scan.roots" },
+    });
+    assert.ok(
+      elsewhere.status >= 400 && elsewhere.status < 500,
+      String(elsewhere.status),
+    );
+    await bucket.delete(`packs/${rootsKey}`);
   });
 
   void it("lists and deletes the repository's packs under a job grant only", async () => {
@@ -751,6 +767,31 @@ void describe("engine clients", () => {
         "nothing stored",
       );
     }
+    // A job's roots go in under the job's grant only, and only whole lines of an oid each.
+    const job = await grant("job", scope, REPO);
+    const rootsKey = `${REPO}/1700000000999-job.roots`;
+    const roots = new TextEncoder().encode(`${"a".repeat(40)}\n`);
+    const putRoots = (
+      g: string,
+      k: string,
+      body: Uint8Array,
+    ): Promise<Response> =>
+      client(
+        "putFramed",
+        { grant: g, scope, key: k, bytes: body.byteLength },
+        body,
+      );
+    assert.equal((await putRoots(push, rootsKey, roots)).status, 403);
+    assert.equal((await putRoots(job, key, roots)).status, 403);
+    assert.ok((await putRoots(job, rootsKey, roots.subarray(1))).status >= 400);
+    const ok = await putRoots(job, rootsKey, roots);
+    assert.equal(ok.status, 200, await ok.clone().text());
+    const bucket = await mf.getR2Bucket("packs", "githost-engine");
+    assert.equal(
+      await (await bucket.get(`packs/${rootsKey}`))?.text(),
+      `${"a".repeat(40)}\n`,
+    );
+    await bucket.delete(`packs/${rootsKey}`);
   });
 
   void it("lets a read's egress write only the tmp/ objects it builds, and a writing call's its packs", async () => {
@@ -786,5 +827,37 @@ void describe("engine clients", () => {
     assert.equal(await call(true, "DELETE", lasting), 204);
     assert.equal(await call(true, "PUT", "r999999/1-x.pack"), 403);
     await r2.delete(`tmp/${archive}`);
+  });
+
+  void it("imports an uploaded bundle under a push grant, its refs answered, and refuses an object outside the repository", async () => {
+    const r2 = await mf.getR2Bucket("packs", "githost-engine");
+    const bundle = join(tmp, "import.bundle");
+    git(work, "bundle", "create", bundle, "main");
+    const object = `${REPO}/00000000-0000-4000-8000-000000000001`;
+    await r2.put(`tmp/imports/${object}`, readFileSync(bundle));
+    const key = `${REPO}/1700000000004-0000-import.pack`;
+    const scope: GrantScope = { read: [REPO], keys: [], forget: [] };
+    const call = async (obj: string): Promise<Response> =>
+      client("importPack", {
+        grant: await grant("push", scope, REPO),
+        scope,
+        objects: 0,
+        bytes: 0,
+        object: obj,
+        key,
+        tips: [],
+      });
+    const res = await call(object);
+    assert.equal(res.status, 200, await res.clone().text());
+    const v = record(await res.json());
+    assert.equal(v.error, null);
+    assert.equal(v.stored, true);
+    const main = git(work, "rev-parse", "main");
+    assert.deepEqual(v.refs, [{ ref: "refs/heads/main", oid: main }]);
+    assert.ok((await r2.head(`packs/${key}`)) !== null, "the pack is stored");
+    const other = await call("r999999/00000000-0000-4000-8000-000000000001");
+    assert.equal(other.status, 403);
+    await other.body?.cancel();
+    await r2.delete(`tmp/imports/${object}`);
   });
 });

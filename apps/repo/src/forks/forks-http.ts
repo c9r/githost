@@ -119,6 +119,11 @@ async function routeForks(
         return Parse.contract("merge-upstream takes {branch}");
       return json(await ForksUpstream.mergeUpstream(access, branch, now));
     }
+    case "/forks/head-gone": {
+      const head = (await readObject(request))["head"];
+      if (!isId(head)) return Parse.contract("head-gone takes {head}");
+      return json(ForksOps.headGone(access, head, now));
+    }
     case "/forks/synchronized": {
       return json(
         ForksOps.synchronized(

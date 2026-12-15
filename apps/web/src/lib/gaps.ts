@@ -54,16 +54,19 @@ export const GAPS = {
   },
   "pull-revision": {
     missing:
-      "how many times a pull request's head was pushed (the gateway's revision)",
-    meanwhile: 'no "revision N" on a pull request row',
-    closes: "collab-port (a head-push count on Pulls.Stored)",
+      "the revision a review was of (ReviewVal), and a head push's revision in the feed's synchronize events",
+    meanwhile:
+      "a review reads as of revision 1 and a push in the feed names none; /pulls and Home rows say none until they read the pull's own (web-home)",
+    closes:
+      "collab-port (revision on Pulls.ReviewVal; the synchronize event's payload)",
   },
   "pull-queue": {
     missing:
-      "each listed pull request's merge-queue entry (Pulls.Stored in a list has none)",
+      "who queued a pull and its merge group, on GET /pulls/:n (its queue place and state are there)",
     meanwhile:
-      'no "View the <branch> queue" button on Pull requests, and no queue place in a row',
-    closes: "collab-port (the queue entry on GET /pulls items)",
+      "a queued pull's own pages (its conversation's merge box and header), and /pulls across repositories, don't show it in the queue; the queue page and a repository's Pull requests do",
+    closes:
+      "collab-port (the whole queue entry on PullVal), plat-git (a queue place on the merged reviews' pulls)",
   },
   "recent-pushes": {
     missing:
@@ -140,13 +143,6 @@ export const GAPS = {
       "Apply suggestion is refused with a 422 that says it can't be done here yet",
     closes: "collab-port (a route that commits a suggestion onto the head)",
   },
-  "queue-pulls": {
-    missing:
-      "each queued pull request's title and author on its merge-queue entry",
-    meanwhile:
-      'a merge queue lists each entry as "Pull request #n", with no author',
-    closes: "collab-port (title and author on MergeQueue.EntryVal)",
-  },
   "pending-comments": {
     missing: "one comment of a pending review, by id, to edit or delete",
     meanwhile:
@@ -222,21 +218,11 @@ export const GAPS = {
     closes:
       "plat-git (a public repository's reviews, read through its own Tenant)",
   },
-  "feed-depth": {
-    missing:
-      "what happened since the viewer last looked, past the merged reads' 100-event page (a tally since a time, or a deeper page)",
-    meanwhile:
-      'Home reads the newest 100 events, where main read 500 since the marker and 200 without one; past them its counts say "N+"',
-    closes:
-      "plat-git (a deeper events read, or counts since a time, on the merged reads)",
-  },
   "feed-payloads": {
-    missing:
-      "in the feed's payloads: comment and review bodies, a merge's method and base, and why a ref moved",
+    missing: "in the feed's payloads: why a ref moved (a revert, a force-push)",
     meanwhile:
-      "Activity shows no excerpt under a comment or review, says a merge was a merge, and shows a merge's branch move as a push",
-    closes:
-      "collab-port (bodies, merge method and base on the events), plat-git (a reason on refs.pushed)",
+      "Activity shows a branch move as a push, unless it's a pull request's own ref or a merge read with it",
+    closes: "plat-git (a reason on refs.pushed)",
   },
   "org-description": {
     missing: "an organization's description",
@@ -273,26 +259,12 @@ export const GAPS = {
     closes:
       "plat-actors (markDeleted takes the deleter; deletedRepos returns it)",
   },
-  "viewer-people": {
-    missing:
-      "everyone with a role on the owner's repositories from any source (a team, org membership, the base role), site administrators, and an org's people for its members",
-    meanwhile:
-      "/agents lists those holding a direct grant, for the person or an org's owners",
-    closes: "plat-git (grantees past direct grants, for members)",
-  },
   "agent-repos": {
     missing:
       "an agent's repositories with its role in each, across the Tenants it's granted on",
     meanwhile:
       "/agents doesn't say which repositories an agent writes or reads, and an agent's page has no Repositories list",
     closes: "plat-git (agent-repos)",
-  },
-  "agent-acts": {
-    missing:
-      "an agent's activity read by the kinds a page shows, at its home, so a page gets the latest 50 shown acts",
-    meanwhile:
-      "a session's \"What it did\" keeps the shown acts among the agent's latest 100 events, up to 50, so it can show fewer than main",
-    closes: "plat-git (Tenant.agentActivity takes the kinds)",
   },
 
   "watch-purge": {
@@ -302,13 +274,6 @@ export const GAPS = {
       "Watching lists a deleted repository's watches with no Unwatch, and they stay after the purge",
     closes:
       "collab-watches-port (watch-delete on purge, or the Inbox ending its own copy)",
-  },
-  "issue-comment-total": {
-    missing:
-      "how many comments an issue file has, past the first page repo's record reads",
-    meanwhile:
-      'an issue file with more comments than one page shows no comment count, and says "More in its folder"',
-    closes: "collab-port (commentsTotal on record-client's Conversation)",
   },
 } as const satisfies Record<
   string,

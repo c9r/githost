@@ -109,12 +109,12 @@ interface EventsAnswer {
 
 interface AgentStats {
   readonly agentId: number;
-  /** Counted to at most 1,000: a busier agent reads 1000. */
+  /** Its events at any Tenant in the last 90 days, counted to at most 1,000: a busier agent reads 1000. */
   readonly events: number;
-  /** Its latest event in the feed's window, and its latest push. */
+  /** Its latest event and its latest push, at any Tenant, in the last 90 days. */
   readonly lastAt: number | null;
   readonly lastPushAt: number | null;
-  /** The repositories here it holds a grant on, directly or through a team. */
+  /** The repositories it holds a grant on: here, directly or through a team, and at other Tenants. */
   readonly repos: number;
 }
 

@@ -19,6 +19,8 @@ import { ALARM_BUDGETS } from "../routes.ts";
 import type { Env } from "../cloudflare.ts";
 import { routeCi } from "../ci/ci-http.ts";
 import { routeProtection } from "../protection/protection-http.ts";
+import { routeReleases } from "../releases/releases-http.ts";
+import * as ReleasesSql from "../releases/releases-sql.ts";
 import { routeWatches } from "../watches/watches-http.ts";
 import { routeForks } from "../forks/forks-http.ts";
 import * as ForksSql from "../forks/forks-sql.ts";
@@ -93,6 +95,7 @@ const MIGRATIONS: readonly Migration[] = [
   ...StoredSql.migrations,
   ...ReplicationSql.migrations,
   ...PacksSql.migrations,
+  ...ReleasesSql.migrations,
   ...WatchesSql.migrations,
   ...OverlapSql.migrations,
   ...ForksSql.migrations,
@@ -135,6 +138,7 @@ const ASPECT_ROUTES: Readonly<Record<string, AspectRouter>> = {
   ci: routeCi,
   packs: routePacks,
   protection: routeProtection,
+  releases: routeReleases,
   watches: routeWatches,
   overlaps: routeOverlap,
   forks: routeForks,

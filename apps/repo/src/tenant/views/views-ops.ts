@@ -16,7 +16,7 @@ import * as TenantAuth from "../tenant-auth.ts";
 import * as TenantClient from "../tenant-client.ts";
 import type * as Tenant from "../tenant.ts";
 import * as ViewsSql from "./views-sql.ts";
-import type * as Views from "./views.ts";
+import * as Views from "./views.ts";
 import { MAX_RECEIVE_ITEMS } from "./views.ts";
 
 /** The most sources one account's home answers: what one merge reads, at most. */
@@ -583,18 +583,19 @@ function received(
 
 /**
  * An agent of this Tenant's, read as auth's agent pages admit readers (session-ops' requireReader):
- * the agent itself, any account in its chain (`chain`, the agent's, as auth's tree has it: its
- * person and each parent agent), and this Tenant's owners (its person, or the org's owners).
- * 404 for anyone else, and for an account that isn't an agent homed here.
+ * the agent itself, any account in its chain (its person and each parent agent), and this Tenant's
+ * owners (its person, or the org's owners). The chain is the home's own record (account/chain,
+ * from auth's tree), never a caller's: none kept, only the agent and the owners read. 404 for
+ * anyone else, and for an account that isn't an agent homed here. Answers the chain kept ([] for
+ * none), which caps the roles the agent's pages show.
  */
 function requireAgentReader(
   access: Tenant.ContextAccess,
   accountId: number,
-  chain: readonly number[],
-): void {
-  if (chain.length > Reach.MAX_CHAIN)
-    contract("A chain is at most " + String(Reach.MAX_CHAIN) + " links");
-  const agent = DirectorySql.selectAccount(access.context.sql, accountId);
+): readonly number[] {
+  const { sql } = access.context;
+  const agent = DirectorySql.selectAccount(sql, accountId);
+  const chain = DirectorySql.selectChain(sql, accountId) ?? [];
   const p = TenantAuth.principalOf(access);
   if (
     agent === undefined ||
@@ -611,20 +612,22 @@ function requireAgentReader(
       type: "not-found",
       message: "No such agent here",
     });
+  return chain;
 }
 
 /**
  * `GET /views/activity`: an agent's activity, at its home: every event it acted in, here and at
  * any other Tenant, newest first, from what's kept (`retainedSince`, the feed's 90 days). Each is
  * the feed row as its Tenant kept it at the time; the reader re-checks that it still reads the
- * repositories (POST /reads/readable). For the agent, its chain, or the Tenant's owners. No calls.
+ * repositories (POST /reads/readable). `kinds` keeps only events of those kinds (at most
+ * MAX_ACTIVITY_KINDS; none: every kind), each read from its own index range. For the agent, its chain, or the Tenant's owners. No calls.
  */
 function activity(
   access: Tenant.ContextAccess,
   q: Views.ActivityQuery,
   now: number,
 ): Views.ActivityAnswer {
-  requireAgentReader(access, q.accountId, q.chain);
+  requireAgentReader(access, q.accountId);
   let before: [number, number, number] | null = null;
   if (q.cursor !== null && q.cursor !== "") {
     const parts = q.cursor.split(".").map(Number);
@@ -639,14 +642,31 @@ function activity(
       return contract("cursor is not one this list gave");
     before = [a, b, c];
   }
+  if (q.kinds.length > Views.MAX_ACTIVITY_KINDS)
+    contract(
+      "kinds names at most " + String(Views.MAX_ACTIVITY_KINDS) + " kinds",
+    );
   const retainedSince = now - RetentionOps.KEEP_MS;
-  const rows = ViewsSql.selectActed(
-    access.context.sql,
-    q.accountId,
-    retainedSince,
-    before,
-    q.limit + 1,
-  );
+  const newer = (x: ViewsSql.ActedRow, y: ViewsSql.ActedRow): number =>
+    y.at !== x.at
+      ? y.at - x.at
+      : y.tenantId !== x.tenantId
+        ? y.tenantId - x.tenantId
+        : y.seq - x.seq;
+  // Each kind asked reads its own index range, a page at most; the newest of them make the page.
+  const rows = (q.kinds.length === 0 ? [null] : [...new Set(q.kinds)])
+    .flatMap((kind) =>
+      ViewsSql.selectActed(
+        access.context.sql,
+        q.accountId,
+        retainedSince,
+        before,
+        kind,
+        q.limit + 1,
+      ),
+    )
+    .toSorted(newer)
+    .slice(0, q.limit + 1);
   const page = rows.slice(0, q.limit);
   const last = page.at(-1);
   return {
@@ -685,7 +705,7 @@ const AGENT_REPOS_WINDOW = 1_000;
 
 /**
  * `GET /views/repos`: an agent's repositories, at its home, by id: the home's own it ranks on, with
- * the role it acts with (its chain's cap applied), and its grants elsewhere, with the role as
+ * the role it acts with (the cap of the chain its home keeps applied), and its grants elsewhere, with the role as
  * granted (`effective` false: the cap there isn't known here). For the agent itself, its chain, or
  * the Tenant's owners (requireAgentReader); 404 for anyone else, and for an account that isn't an
  * agent of this Tenant's. One window of AGENT_REPOS_WINDOW of the home's repositories a page, so a
@@ -698,7 +718,7 @@ function agentRepos(
   const context = access.context;
   const { sql } = context;
   const tenantId = context.entity.tenantId;
-  requireAgentReader(access, q.accountId, q.chain);
+  const chain = requireAgentReader(access, q.accountId);
   const after = q.after === null || q.after === "" ? 0 : Number(q.after);
   if (!Number.isSafeInteger(after) || after < 0)
     contract("after is not one this list gave");
@@ -706,7 +726,7 @@ function agentRepos(
   const home: Views.AgentRepo[] = ReachSql.rankedRepos(
     sql,
     q.accountId,
-    q.chain,
+    chain,
     after,
     through,
     q.limit + 1,

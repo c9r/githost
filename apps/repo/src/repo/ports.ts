@@ -325,6 +325,13 @@ function enginePort(env: Env): Engine.Port {
         pack,
       );
     },
+    async putRoots(granted, key, roots, bytes) {
+      await engineService.putStream(
+        { EngineService: env.EngineService },
+        { ...granted, key, bytes },
+        roots,
+      );
+    },
     async startJob(req) {
       return engineDomain.startJob({ EngineDomain: env.EngineDomain }, req);
     },
@@ -500,6 +507,25 @@ function forksPort(env: Env): ForksPort.Port {
       }
       if (!res.ok) throw await fromHttpErrorResponse(res);
       return await res.json<Forks.Lent>();
+    },
+    async headGone(baseRepoId, headRepoId) {
+      const res = await env.RepoDomain.getByName(storageKey(baseRepoId)).fetch(
+        "https://repo/forks/head-gone",
+        {
+          method: "POST",
+          headers: {
+            Authorization: "Bearer " + (await seal("fork")),
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({ head: headRepoId }),
+        },
+      );
+      if (res.status === 404) {
+        await res.body?.cancel();
+        return "gone";
+      }
+      if (!res.ok) throw await fromHttpErrorResponse(res);
+      return await res.json<Forks.HeadGoneAnswer>();
     },
     async synchronized(baseRepoId, body) {
       const res = await env.RepoDomain.getByName(storageKey(baseRepoId)).fetch(

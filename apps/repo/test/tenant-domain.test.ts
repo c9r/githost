@@ -1604,60 +1604,156 @@ describe("lists", () => {
     await bad.text();
   });
 
-  it("lists the people in a Tenant's repositories by login, with how many each, for its owners only", async () => {
+  it("lists the Users by login: where each stands, and the repositories a grant gives more on, filtered for a non-owner", async () => {
     const o = tenantName("org");
-    await grantByInvitation(o, REPOS.orgRepo, "stranger", { role: "read" });
+    // A second private repository, 503.
+    await deliver(o, { kind: "repo", id: 503 }, [
+      {
+        type: "repo/created",
+        seq: 1,
+        at: 0,
+        repoId: 503,
+        name: "annex",
+        ownerId: A.org,
+        visibility: "private",
+      },
+    ]);
+    // The member writes orgRepo through a team, with no direct grant (design-head's case).
+    const team = await ok(o, "POST", "/reach/teams", as("person"), {
+      slug: "core",
+      name: "Core",
+    });
+    const teamId = String(Reflect.get(Object(team), "teamId"));
     await ok(
       o,
       "PUT",
-      "/reach/access/" + String(REPOS.orgRepo) + "/" + String(A.member),
+      "/reach/teams/" + teamId + "/members/" + String(A.member),
+      as("person"),
+    );
+    await ok(
+      o,
+      "PUT",
+      "/reach/teams/" + teamId + "/grants/" + String(REPOS.orgRepo),
       as("person"),
       { role: "write" },
     );
+    await grantByInvitation(o, REPOS.orgRepo, "stranger", { role: "read" });
     await addAccount(env.directory, { id: A.person, login: "mona" });
     await addAccount(env.directory, { id: A.member, login: "Lisa" });
     await addAccount(env.directory, { id: A.stranger, login: "hubot" });
     await runInDurableObject(
       env.TenantDomain.getByName(o),
       async (instance: TenantDomain, state: DurableObjectState) => {
-        // The stranger on a second repository too: counted from `holds`, not scanned.
-        ReachSql.putAccess(state.storage.sql, 503, A.stranger, {
-          role: "read",
-          refs: null,
-          paths: null,
-        });
-        state.storage.sql.exec("UPDATE actor_queue SET scheduled = 0");
+        const sql = state.storage.sql;
+        const grant = (repoId: number, who: number, role: Reach.Role): void => {
+          ReachSql.putAccess(sql, repoId, who, {
+            role,
+            refs: null,
+            paths: null,
+          });
+        };
+        // The stranger maintains 503, and reads four more (ids this Tenant has no row for).
+        grant(503, A.stranger, "maintain");
+        for (const repoId of [504, 505, 506, 507])
+          grant(repoId, A.stranger, "read");
+        // person's agent writes 503 only.
+        grant(503, A.agent, "write");
+        sql.exec("UPDATE actor_queue SET scheduled = 0");
         await instance.alarm();
       },
     );
-    // hubot, lisa: by login; mona is a member with no direct grant, so not here.
-    expect(await ok(o, "GET", "/reach/grantees", as("person"))).toEqual({
-      people: [
-        { accountId: A.stranger, repos: 2 },
-        { accountId: A.member, repos: 1 },
+    const agentRow = {
+      accountId: A.agent,
+      standing: null,
+      all: null,
+      repos: [{ repoId: 503, role: "write" }],
+      more: false,
+    };
+    const strangerRow = {
+      accountId: A.stranger,
+      standing: null,
+      all: null,
+      repos: [
+        { repoId: 503, role: "maintain" },
+        { repoId: REPOS.orgRepo, role: "read" },
+        { repoId: 504, role: "read" },
+        { repoId: 505, role: "read" },
+        { repoId: 506, role: "read" },
+      ],
+      more: true,
+    };
+    const memberRow = {
+      accountId: A.member,
+      standing: "member",
+      all: "read",
+      repos: [{ repoId: REPOS.orgRepo, role: "write" }],
+      more: false,
+    };
+    const ownerRow = {
+      accountId: A.person,
+      standing: "owner",
+      all: "admin",
+      repos: [],
+      more: false,
+    };
+    const orgAgentRow = {
+      accountId: A.orgAgent,
+      standing: "agent",
+      all: "admin",
+      repos: [],
+      more: false,
+    };
+    // By login: the foreign agent's isn't known (it sorts first), then hubot, lisa, mona and the
+    // org's own agent, whose login is the Tenant's own copy.
+    const whole = [agentRow, strangerRow, memberRow, ownerRow, orgAgentRow];
+    expect(await ok(o, "GET", "/reach/users", as("person"))).toEqual({
+      users: whole,
+      next: null,
+    });
+    // A page at a time.
+    const seen: unknown[] = [];
+    let after = "";
+    for (let i = 0; i < 10; i++) {
+      const page = await ok(
+        o,
+        "GET",
+        "/reach/users?limit=1" +
+          (after === "" ? "" : "&after=" + encodeURIComponent(after)),
+        as("person"),
+      );
+      const users: unknown = Reflect.get(Object(page), "users");
+      const count = Array.isArray(users) ? users.length : 0;
+      for (let k = 0; k < count; k++) seen.push(Reflect.get(Object(users), k));
+      const next: unknown = Reflect.get(Object(page), "next");
+      if (typeof next !== "string") break;
+      after = next;
+    }
+    expect(seen).toEqual(whole);
+    // A member, not an owner, sees only the repositories they can. With no base role, that's
+    // orgRepo through the team: 503 and those with no row here go, and so does the agent, whose
+    // only one is 503. The member stands with no role on every repository now, and the team's
+    // write shows.
+    await ok(o, "PUT", "/reach/base", as("person"), { base: null });
+    expect(await ok(o, "GET", "/reach/users", as("member"))).toEqual({
+      users: [
+        {
+          ...strangerRow,
+          repos: [{ repoId: REPOS.orgRepo, role: "read" }],
+          more: false,
+        },
+        { ...memberRow, all: null },
+        ownerRow,
+        orgAgentRow,
       ],
       next: null,
     });
-    const first = await ok(o, "GET", "/reach/grantees?limit=1", as("person"));
-    const next: unknown = Reflect.get(Object(first), "next");
-    expect(typeof next).toBe("string");
-    expect(
-      await ok(
-        o,
-        "GET",
-        "/reach/grantees?limit=1&after=" + encodeURIComponent(String(next)),
-        as("person"),
-      ),
-    ).toMatchObject({ people: [{ accountId: A.member }] });
-    // A member isn't an owner (403); to someone outside, the Tenant's people aren't there (404).
-    for (const [who, status] of [
-      ["member", 403],
-      ["stranger", 404],
-    ] as const) {
-      const refused = await call(o, "GET", "/reach/grantees", as(who));
-      expect(refused.status).toBe(status);
-      await refused.text();
-    }
+    // The org's own agent is inside too; someone outside isn't, and the list isn't there.
+    const byAgent = await call(o, "GET", "/reach/users", as("orgAgent"));
+    expect(byAgent.status).toBe(200);
+    await byAgent.text();
+    const refused = await call(o, "GET", "/reach/users", as("stranger"));
+    expect(refused.status).toBe(404);
+    await refused.text();
   });
 
   it("shows a person's repository's people to who reads it, and not to someone reading it only because it's public", async () => {
@@ -2265,7 +2361,7 @@ describe("sources: what a home reads, told by each Tenant in order", () => {
       effective: false,
     };
     // Its person's repository, with the role it acts with; org's, as granted.
-    expect(await repos("person", "&chain=" + String(A.person))).toEqual({
+    expect(await repos("person", "")).toEqual({
       repos: [mine, granted],
       next: null,
     });
@@ -2275,12 +2371,6 @@ describe("sources: what a home reads, told by each Tenant in order", () => {
     expect(
       await repos("agent", "&limit=1&after=" + String(REPOS.personRepo)),
     ).toEqual({ repos: [granted], next: null });
-    // A link that only reads the (public) repository caps the agent there at read, as GET
-    // /reach/role does.
-    expect(await repos("person", "&chain=" + String(A.stranger))).toEqual({
-      repos: [{ ...mine, role: "read" }, granted],
-      next: null,
-    });
     // The agent's merged reads now reach org's Tenant: a source at its home.
     expect(await ok(at, "GET", "/views/sources", as("agent"))).toMatchObject({
       sources: [{ sourceId: A.org, role: null }],
@@ -2297,16 +2387,42 @@ describe("sources: what a home reads, told by each Tenant in order", () => {
       expect(refused.status).toBe(404);
       await refused.text();
     }
-    // Anyone in the agent's chain reads it, as auth's agent pages admit them (here the chain is
-    // one a test makes up, so the member's own reach caps the agent at read).
-    expect(await repos("member", "&chain=" + String(A.member))).toEqual({
+    // A chain a caller names is no one's word: the home's own record says who's in it.
+    const forged = await call(
+      at,
+      "GET",
+      "/views/repos?accountId=" +
+        String(A.agent) +
+        "&chain=" +
+        String(A.member),
+      as("member"),
+    );
+    expect(forged.status).toBe(404);
+    await forged.text();
+    // auth's tree says the member is in its chain (account/chain): now the member reads it, as
+    // auth's agent pages admit them, and a link that only reads the (public) repository caps the
+    // agent there at read, as GET /reach/role does.
+    await deliver(at, { kind: "account", id: A.agent }, [
+      {
+        type: "account/chain",
+        seq: 3,
+        at: 0,
+        accountId: A.agent,
+        chain: [A.member],
+      },
+    ]);
+    expect(await repos("member", "")).toEqual({
       repos: [{ ...mine, role: "read" }, granted],
       next: null,
     });
     // Withdrawn, the grant and the source go from its home.
     await ok(org(), "DELETE", access, as("person"));
     await drainOrg();
-    expect(await repos("person", "")).toEqual({ repos: [mine], next: null });
+    // (The member in its chain still caps its person's repository at read.)
+    expect(await repos("person", "")).toEqual({
+      repos: [{ ...mine, role: "read" }],
+      next: null,
+    });
     expect(await ok(at, "GET", "/views/sources", as("agent"))).toEqual({
       sources: [],
       total: 0,
@@ -2490,6 +2606,84 @@ describe("the feed and reviews, as a reader sees them", () => {
     });
   });
 
+  it("filters an agent's activity by kind, each kind from its own range, newest first across them", async () => {
+    const home = tenantName("person");
+    const now = Date.now();
+    const kinds = ["issues.opened", "pulls.closed", "push"];
+    await deliver(
+      home,
+      { kind: "repo", id: REPOS.personRepo },
+      kinds.map((kind, i): Ingest.StreamEvent => ({
+        type: "feed/event",
+        seq: i + 2,
+        // The later in the list, the newer.
+        at: now - (3 - i) * 60_000,
+        repoId: REPOS.personRepo,
+        actorId: A.agent,
+        actorHome: A.person,
+        kind,
+        payload: {},
+        involved: [],
+        subject: null,
+        title: null,
+      })),
+    );
+    const page = async (
+      q: string,
+    ): Promise<{ kinds: unknown[]; cursor: unknown }> => {
+      const answer = await ok(
+        home,
+        "GET",
+        "/views/activity?accountId=" + String(A.agent) + q,
+        as("person"),
+      );
+      const events: unknown = Reflect.get(Object(answer), "events");
+      return {
+        kinds: Array.isArray(events)
+          ? events.map((e: unknown): unknown => Reflect.get(Object(e), "kind"))
+          : [],
+        cursor: Reflect.get(Object(answer), "cursor"),
+      };
+    };
+    expect(await page("")).toEqual({
+      kinds: [...kinds].reverse(),
+      cursor: null,
+    });
+    expect(await page("&kinds=pulls.closed")).toEqual({
+      kinds: ["pulls.closed"],
+      cursor: null,
+    });
+    // Two kinds, a page at a time: the newest of either first, and the cursor carries on.
+    const first = await page("&kinds=issues.opened,push&limit=1");
+    expect(first.kinds).toEqual(["push"]);
+    expect(typeof first.cursor).toBe("string");
+    expect(
+      await page(
+        "&kinds=issues.opened,push&limit=1&cursor=" +
+          encodeURIComponent(String(first.cursor)),
+      ),
+    ).toEqual({ kinds: ["issues.opened"], cursor: null });
+    expect(await page("&kinds=release.published")).toEqual({
+      kinds: [],
+      cursor: null,
+    });
+    // A kind off its shape, or more kinds than one page reads, is refused.
+    for (const q of [
+      "&kinds=" + encodeURIComponent("issues opened"),
+      "&kinds=" +
+        Array.from({ length: 21 }, (_, i) => "k" + String(i)).join(","),
+    ]) {
+      const refused = await call(
+        home,
+        "GET",
+        "/views/activity?accountId=" + String(A.agent) + q,
+        as("person"),
+      );
+      expect(refused.status).toBe(400);
+      await refused.text();
+    }
+  });
+
   it("keeps an agent's activity at its home, wherever it acted, newest first and for 90 days", async () => {
     const home = tenantName("person");
     const now = Date.now();
@@ -2573,10 +2767,50 @@ describe("the feed and reviews, as a reader sees them", () => {
     );
     expect(refused.status).toBe(404);
     await refused.text();
-    // Anyone in the agent's chain reads it, as auth's agent pages admit them.
+    // A chain a caller names is refused as if it weren't there; the one the home keeps admits.
+    const forged = await call(
+      home,
+      "GET",
+      "/views/activity?accountId=" +
+        String(A.agent) +
+        "&chain=" +
+        String(A.stranger),
+      as("stranger"),
+    );
+    expect(forged.status).toBe(404);
+    await forged.text();
+    await deliver(home, { kind: "account", id: A.agent }, [
+      {
+        type: "account/chain",
+        seq: 3,
+        at: 0,
+        accountId: A.agent,
+        chain: [A.stranger],
+      },
+    ]);
+    expect(await activity("stranger", "")).toMatchObject({
+      events: [{ tenantId: A.person }, { tenantId: A.org }],
+    });
+    // An unreadable chain (past MAX_CHAIN, here) is refused and kept as none (fail closed).
     expect(
-      await activity("stranger", "&chain=" + String(A.stranger)),
-    ).toMatchObject({ events: [{ tenantId: A.person }, { tenantId: A.org }] });
+      await deliver(home, { kind: "account", id: A.agent }, [
+        {
+          type: "account/chain",
+          seq: 4,
+          at: 0,
+          accountId: A.agent,
+          chain: [A.stranger, 1, 2, 3, 4, 5, 6, 7, 8],
+        },
+      ]),
+    ).toEqual({ acked: 4, refused: [4] });
+    const closed = await call(
+      home,
+      "GET",
+      "/views/activity?accountId=" + String(A.agent),
+      as("stranger"),
+    );
+    expect(closed.status).toBe(404);
+    await closed.text();
     const bad = await call(
       home,
       "GET",
@@ -3160,7 +3394,7 @@ describe("the feed and reviews, as a reader sees them", () => {
     await bad.text();
   });
 
-  it("counts the owner's agents' events, pushes and grants, for the owner only", async () => {
+  it("counts the owner's agents' events, pushes and grants at any Tenant, for the owner only", async () => {
     const t = tenantName("person");
     await deliver(t, { kind: "repo", id: REPOS.personRepo }, [
       {
@@ -3169,7 +3403,7 @@ describe("the feed and reviews, as a reader sees them", () => {
         at: T0,
         repoId: REPOS.personRepo,
         actorId: A.agent,
-        actorHome: null,
+        actorHome: A.person,
         kind: "pulls.opened",
         payload: {},
         involved: [],
@@ -3197,7 +3431,7 @@ describe("the feed and reviews, as a reader sees them", () => {
         at: T0 + 5,
         repoId: REPOS.personRepo,
         actorId: A.agent,
-        actorHome: null,
+        actorHome: A.person,
         kind: "refs.pushed",
         payload: {},
         involved: [],
@@ -3222,6 +3456,22 @@ describe("the feed and reviews, as a reader sees them", () => {
           repos: 1,
         },
       ],
+    });
+    // A grant another Tenant told this home of counts too (received_grants, views' granted).
+    await runInDurableObject(
+      env.TenantDomain.getByName(t),
+      (_instance: TenantDomain, state: DurableObjectState) => {
+        state.storage.sql.exec(
+          "INSERT INTO received_grants (account_id, repo_id, tenant_id, role) VALUES (?, ?, ?, ?)",
+          A.agent,
+          REPOS.orgRepo,
+          A.org,
+          "read",
+        );
+      },
+    );
+    expect(await ok(t, "GET", "/feed/agents", as("person"))).toMatchObject({
+      agents: [{ agentId: A.agent, repos: 2 }],
     });
     expect(
       (await call(t, "GET", "/feed/agents?ids=x", as("person"))).status,

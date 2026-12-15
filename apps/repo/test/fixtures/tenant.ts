@@ -347,18 +347,43 @@ const TENANT_FIXTURES = {
     },
     match: ["people", "next", "trimmed"],
   } satisfies Fixture<null, Reach.PeopleAnswer>,
-  theOwnerListsThePeopleInItsRepositories: {
-    name: "the org's owner lists the people in its repositories: direct grantees, by login (none yet)",
+  theOwnerListsTheOrgsUsers: {
+    name: "the org's owner lists its Users, by login (members' unfilled logins first; the org's agent by its own copy): each with where they stand, and any repositories a grant gives more on",
     method: "GET",
-    route: "/reach/grantees",
-    path: "/reach/grantees?limit=100",
+    route: "/reach/users",
+    path: "/reach/users?limit=100",
     object: tenant("org"),
     caller: { kind: "seal", as: "person" },
     body: null,
     status: 200,
-    answer: { people: [], next: null },
-    match: ["people", "next"],
-  } satisfies Fixture<null, Reach.GranteesAnswer>,
+    answer: {
+      users: [
+        {
+          accountId: ACCOUNTS.person,
+          standing: "owner",
+          all: "admin",
+          repos: [],
+          more: false,
+        },
+        {
+          accountId: ACCOUNTS.member,
+          standing: "member",
+          all: "read",
+          repos: [],
+          more: false,
+        },
+        {
+          accountId: ACCOUNTS.orgAgent,
+          standing: "agent",
+          all: "admin",
+          repos: [],
+          more: false,
+        },
+      ],
+      next: null,
+    },
+    match: ["users", "next"],
+  } satisfies Fixture<null, Reach.UsersAnswer>,
   aMemberPullsTheOrgsRepositories: {
     name: "the merge pulls a member's page of the org's repositories, with their signature",
     method: "GET",
@@ -738,12 +763,7 @@ const TENANT_FIXTURES = {
     name: "a person lists their agent's repositories at its home: theirs, with the role it acts with",
     method: "GET",
     route: "/views/repos",
-    path:
-      "/views/repos?accountId=" +
-      String(ACCOUNTS.agent) +
-      "&chain=" +
-      String(ACCOUNTS.person) +
-      "&limit=100",
+    path: "/views/repos?accountId=" + String(ACCOUNTS.agent) + "&limit=100",
     object: tenant("person"),
     caller: { kind: "seal", as: "person" },
     body: null,
@@ -765,12 +785,7 @@ const TENANT_FIXTURES = {
     name: "a person reads their agent's activity at its home: newest first, from what's kept (none yet)",
     method: "GET",
     route: "/views/activity",
-    path:
-      "/views/activity?accountId=" +
-      String(ACCOUNTS.agent) +
-      "&chain=" +
-      String(ACCOUNTS.person) +
-      "&limit=100",
+    path: "/views/activity?accountId=" + String(ACCOUNTS.agent) + "&limit=100",
     object: tenant("person"),
     caller: { kind: "seal", as: "person" },
     body: null,

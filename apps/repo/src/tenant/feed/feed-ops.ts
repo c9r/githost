@@ -10,6 +10,7 @@ import type * as Directory from "../directory/directory.ts";
 import * as ReachSql from "../reach/reach-sql.ts";
 import * as ReviewsOps from "../reviews/reviews-ops.ts";
 import type * as Tenant from "../tenant.ts";
+import * as ViewsSql from "../views/views-sql.ts";
 import * as FeedSql from "./feed-sql.ts";
 import type * as Feed from "./feed.ts";
 import { NO_SIG } from "./feed.ts";
@@ -153,8 +154,9 @@ function head(context: Tenant.Context): Feed.Head {
 
 /**
  * `GET /feed/agents`: the owner's agents this Tenant holds (≤ MAX_AGENTS), or those among `ids`
- * (≤ MAX_AGENTS; any other account is left out), each with its events counted to AGENT_EVENTS_CAP,
- * its latest event's and latest push's times, and the repositories here it holds a grant on.
+ * (≤ MAX_AGENTS; any other account is left out), each with what it did at any Tenant (its home's
+ * actor_feed: events counted to AGENT_EVENTS_CAP, its latest event's and latest push's times), and
+ * the repositories it holds a grant on, here and at other Tenants (received_grants).
  */
 function agents(
   context: Tenant.Context,
@@ -170,7 +172,10 @@ function agents(
   return {
     agents: rows.map((a) => ({
       agentId: a.accountId,
-      ...FeedSql.agentActivity(context.sql, a.accountId, AGENT_EVENTS_CAP),
+      ...ViewsSql.actedSummary(context.sql, a.accountId, AGENT_EVENTS_CAP),
+      repos:
+        FeedSql.grantedRepos(context.sql, a.accountId) +
+        ViewsSql.countGrants(context.sql, a.accountId, AGENT_EVENTS_CAP),
     })),
   };
 }

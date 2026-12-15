@@ -168,6 +168,25 @@ export async function setRevoked(
 }
 
 /**
+ * Mark a person a site administrator (or not), a display copy of auth's Account row. One
+ * subrequest. Whether it changed.
+ */
+export async function setSiteAdmin(
+  w: Writer,
+  id: number,
+  siteAdmin: boolean,
+): Promise<boolean> {
+  const v = siteAdmin ? 1 : 0;
+  const [rows] = await write(w, [
+    statement<{ id: number }[]>({
+      sql: "UPDATE accounts SET site_admin = ? WHERE id = ? AND site_admin != ? RETURNING id",
+      params: [v, id, v],
+    }),
+  ]);
+  return rows.length > 0;
+}
+
+/**
  * Accounts that move up to a new creator (theirs retired), a display copy; at most MAX_LOOKUP
  * (TooMany above it). One subrequest, none for an empty list. How many changed.
  */

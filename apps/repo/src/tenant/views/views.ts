@@ -116,12 +116,11 @@ interface ReceivedAnswer {
 }
 
 /**
- * `GET /views/repos`: an agent's repositories, at its home. `chain` is the agent's, as auth's tree
- * has it (at most 8 ids): each link can only lower the roles of the home's repositories.
+ * `GET /views/repos`: an agent's repositories, at its home. The chain that caps them, and that says
+ * who may read, is the home's own record of it (account/chain), never the caller's.
  */
 interface AgentReposQuery {
   readonly accountId: number;
-  readonly chain: readonly number[];
   /** The last page's `next`; null from the start. */
   readonly after: string | null;
   /** 1–100. */
@@ -150,10 +149,13 @@ interface AgentReposAnswer {
 }
 
 /** `GET /views/activity`: an agent's activity, at its home, newest first. */
+/** The most kinds one activity page filters by. */
+const MAX_ACTIVITY_KINDS = 20;
+
 interface ActivityQuery {
   readonly accountId: number;
-  /** The agent's chain, as auth's tree has it: who in it may read (requireAgentReader). */
-  readonly chain: readonly number[];
+  /** Only events of these kinds (feed kinds, e.g. "issues.opened"); empty for every kind. */
+  readonly kinds: readonly string[];
   /** The last page's `cursor`; null for the newest. */
   readonly cursor: string | null;
   /** 1–100. */
@@ -177,7 +179,7 @@ interface ActivityAnswer {
   readonly retainedSince: number;
 }
 
-export { MAX_RECEIVE_ITEMS };
+export { MAX_ACTIVITY_KINDS, MAX_RECEIVE_ITEMS };
 export type {
   ViewItem as Item,
   ReceiveBody,

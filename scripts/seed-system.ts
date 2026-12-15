@@ -18,7 +18,7 @@
 // host records (events, reviews, comments) reads its own clock, so those times all read "just now". There is no
 // dev clock (decided: test switches don't ship).
 //
-// Not seeded yet, until the system has them: releases, provenance sessions, check-run annotations,
+// Not seeded yet, until the system has them: provenance sessions, check-run annotations,
 // and waiting on orbit's record summary.
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
@@ -1095,8 +1095,66 @@ for (
   await new Promise((r) => setTimeout(r, 100))
 )
   if ((await api("GET", `${AT}/issues/${i6.number}`)).state === "closed") break;
-// (seed-demo.ts makes atlas's releases here: a published one with two assets, a pre-release and a
-// draft. Not on the system yet.)
+// Releases on atlas (code-browse): a published release with notes and two assets, a pre-release,
+// and a draft (writers only). Each tag is made at main's tip.
+{
+  const RV = AT + "/releases";
+  const r1 = await api(
+    "POST",
+    RV,
+    {
+      tag_name: "v1.0.0",
+      name: "Atlas 1.0",
+      body:
+        "## Highlights\n\n- **Forward geocoding** for routing agents (`GET /?q=`).\n- Tile x floors negative longitudes (#" +
+        String(fixPr.number) +
+        ").\n\n## Upgrading\n\nNo breaking changes. See [docs/api.md](docs/api.md).\n\n| Endpoint | p99 |\n|---|---|\n| `/?q=` | 12 ms |\n",
+    },
+    builder.token,
+  );
+  for (const [n, size, type] of [
+    ["atlas-linux-x64.tar.gz", 3_481_600, "application/gzip"],
+    ["checksums.txt", 164, "text/plain"],
+  ] as [string, number, string][]) {
+    const up = await fetch(
+      `${BASE}${RV}/${String(r1.id)}/assets?name=${encodeURIComponent(n)}`,
+      {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${builder.token}`,
+          "content-type": type,
+        },
+        body: Buffer.alloc(size, 120),
+      },
+    );
+    if (!up.ok) throw new Error(`asset ${n}: ${up.status} ${await up.text()}`);
+  }
+  await api(
+    "POST",
+    RV,
+    {
+      tag_name: "v1.1.0-rc.1",
+      name: "Atlas 1.1 release candidate",
+      body:
+        "Reverse geocoding, behind `?reverse=1`. Feedback welcome in #" +
+        String(i1.number) +
+        ".",
+      prerelease: true,
+    },
+    builder.token,
+  );
+  await api(
+    "POST",
+    RV,
+    {
+      tag_name: "v1.1.0",
+      name: "Atlas 1.1",
+      body: "Draft notes: reverse geocoding.",
+      draft: true,
+    },
+    builder.token,
+  );
+}
 // An empty repository with a long name: no branches, no reviews, no log.
 await repo(
   "quarterly-close-reconciliation-and-audit-trail",
