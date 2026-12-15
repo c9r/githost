@@ -3,19 +3,33 @@
 //
 // - `POST /git/refs` (RefsRequest → RefsResult | Refused): S(git, fetch) for upload-pack, S(git,
 //   push) for receive-pack, whose advertisement needs write. ≤ 1 subrequest (can()'s reach).
+// - `POST /git/fetch` (FetchHead → FetchPlan): S(git, fetch) and read; the plan and its pack grant
+//   (git-fetch.ts). ≤ 1 subrequest (can()'s reach).
 import { requireService, type OpenedClaims } from "@githost/lib/claims";
 import { HttpError } from "@githost/lib/http-error";
 import { isPathEnd, nextPathSegment, type Routing } from "@githost/lib/routing";
 import type { Env } from "../cloudflare.ts";
-import type { RefsRequest, RefsResult, Refused } from "../packs/packs.ts";
-import { can } from "../repo/can.ts";
+import type {
+  FetchHead,
+  RefsRequest,
+  RefsResult,
+  Refused,
+} from "../packs/packs.ts";
+import { can, subjectOf } from "../repo/can.ts";
 import type * as Repo from "../repo/repo.ts";
 import * as RefsSql from "../refs/refs-sql.ts";
-import { GIT_FETCH, GIT_PUSH, RECEIVE_CAPABILITIES, refusalOf } from "./git.ts";
+import {
+  type FetchPlan,
+  GIT_FETCH,
+  GIT_PUSH,
+  RECEIVE_CAPABILITIES,
+  refusalOf,
+} from "./git.ts";
+import { planFetch } from "./git-fetch.ts";
 import * as GitSql from "./git-sql.ts";
-import { parseRefsRequest } from "./git-messages.ts";
+import { parseFetchHead, parseRefsRequest } from "./git-messages.ts";
 
-const json = (body: RefsResult | Refused): Response =>
+const json = (body: RefsResult | FetchPlan): Response =>
   new Response(JSON.stringify(body), {
     headers: { "Content-Type": "application/json" },
   });
@@ -29,15 +43,44 @@ async function routeGit(
   routing: Routing<Env>,
 ): Promise<Response> {
   const [segment, rest] = nextPathSegment(routing.path);
-  if (segment !== "refs" || !isPathEnd(rest)) return notFound();
+  if (!isPathEnd(rest)) return notFound();
   if (routing.request.method !== "POST")
     throw new HttpError({
       status: 405,
       type: "method",
       message: "Method not allowed",
     });
-  const req = parseRefsRequest(await readJson(routing.request));
-  return json(await refs(access, req));
+  switch (segment) {
+    case "refs":
+      return json(
+        await refs(access, parseRefsRequest(await readJson(routing.request))),
+      );
+    case "fetch":
+      return json(
+        await fetchPlan(
+          access,
+          parseFetchHead(await readJson(routing.request)),
+        ),
+      );
+    default:
+      return notFound();
+  }
+}
+
+/** A fetch's plan: read is required, and the grant names whom it serves. */
+async function fetchPlan(
+  access: Repo.ContextAccess,
+  head: FetchHead,
+): Promise<FetchPlan> {
+  try {
+    requireService(opened(access), GIT_FETCH);
+    await can(access, "contents:read");
+  } catch (error) {
+    const refusal = refusalOf(error, anonymous(access));
+    if (refusal === undefined) throw error;
+    return refusal;
+  }
+  return await planFetch(access.context, head, subjectOf(access).accountId);
 }
 
 /** The advertisement: the refs a client sees, HEAD, and what repo adds to git's capabilities. */
