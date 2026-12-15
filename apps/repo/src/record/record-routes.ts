@@ -32,6 +32,15 @@ const RECORD_ROUTES: readonly Route[] = [
   {
     aspect: "record",
     method: "GET",
+    path: "/record/transcripts",
+    accepts: [service(["auth"], "session")],
+    subrequests: 0,
+    summary:
+      "How sessions with a goal here keep their transcripts (`transcripts:`, `transcripts_days:` in .githost/config, as the last pass read it): {days}, 0 for none, null for the default. auth asks as it starts a session. Record.Transcripts.",
+  },
+  {
+    aspect: "record",
+    method: "GET",
     path: "/record/files",
     accepts: read,
     subrequests: 1,

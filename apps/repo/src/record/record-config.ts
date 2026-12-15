@@ -67,5 +67,22 @@ function configOf(p: Parsed): Record_.Config {
   };
 }
 
+/** The longest `transcripts_days` counts (main's cap): ten years. */
+const MAX_TRANSCRIPT_DAYS = 3650;
+
+/**
+ * How its sessions' transcripts are kept: `transcripts: off` keeps none (0 days), `transcripts_days:
+ * <n>` keeps them n days, and neither is githost's default (null). A config that doesn't parse says
+ * nothing, so the default stands, as main had it.
+ */
+function transcriptDaysOf(p: Parsed): number | null {
+  if ("error" in p) return null;
+  if (p.keys["transcripts"] === "off") return 0;
+  const days = p.keys["transcripts_days"];
+  return typeof days === "number" && Number.isInteger(days) && days > 0
+    ? Math.min(days, MAX_TRANSCRIPT_DAYS)
+    : null;
+}
+
 export type { Parsed };
-export { configOf };
+export { configOf, transcriptDaysOf };

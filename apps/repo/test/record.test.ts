@@ -21,6 +21,7 @@ import type * as Inbox from "../src/inbox/inbox.ts";
 import * as NotifyRecord from "../src/notify/notify-record.ts";
 import * as ProvenanceSql from "../src/provenance/provenance-sql.ts";
 import * as RecordBoard from "../src/record/record-board.ts";
+import * as RecordConfig from "../src/record/record-config.ts";
 import * as RecordCounts from "../src/record/record-counts.ts";
 import * as RecordOps from "../src/record/record-ops.ts";
 import * as RecordSchema from "../src/record/record-schema.ts";
@@ -3969,5 +3970,27 @@ describe("record: quiet reordering, for watches (the gateway's changed_keys)", (
       read: ["issues/x.md", "issues/z.md"],
       older: ["issues/x.md", "issues/z.md"],
     });
+  });
+});
+
+describe("how sessions' transcripts are kept (GET /record/transcripts)", () => {
+  const days = (keys: Record<string, unknown>): number | null =>
+    RecordConfig.transcriptDaysOf({ keys, warnings: [] });
+
+  it("off is none, whatever the days; days are whole and at most ten years; else the default", () => {
+    expect(days({ transcripts: "off" })).toBe(0);
+    expect(days({ transcripts: "off", transcripts_days: 30 })).toBe(0);
+    expect(days({ transcripts_days: 30 })).toBe(30);
+    expect(days({ transcripts_days: 99_999 })).toBe(3650);
+    for (const keys of [
+      {},
+      { transcripts: "keep" },
+      { transcripts_days: 0 },
+      { transcripts_days: -1 },
+      { transcripts_days: 1.5 },
+      { transcripts_days: "30" },
+    ])
+      expect(days(keys), JSON.stringify(keys)).toBeNull();
+    expect(RecordConfig.transcriptDaysOf({ error: "line 1" })).toBeNull();
   });
 });

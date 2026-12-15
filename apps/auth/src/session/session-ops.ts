@@ -20,13 +20,15 @@
 // `goal`), so a running agent hears it in its channel and an asleep one may be woken by it. It's
 // queued in the change's transaction (session/line) and sent from the agent's queue after the
 // request, so the request's calls stay as its row says.
-import { isAgentId } from "@githost/directory/read";
+import { reads } from "@githost/directory/d1";
+import { isAgentId, repoByName } from "@githost/directory/read";
 import { gitIdentity } from "@githost/lib/git-identity";
 import { HttpError } from "@githost/lib/http-error";
 import * as QueueSql from "@githost/lib/queue-sql";
 import * as Queue from "@githost/lib/queue";
 import type { Principal } from "@githost/lib/claims";
 import * as InboxClient from "@githost/repo/inbox";
+import * as RecordClient from "@githost/repo/record-client";
 import * as RunnerQueueClient from "@githost/repo/runner-queue";
 import type * as RunnerQueue from "@githost/repo/runner-queue";
 import type * as Account from "../account/account.ts";
@@ -538,6 +540,46 @@ function reposOf(
     : [{ url: origin.replace(/\/+$/, "") + "/" + goal.repo + ".git" }];
 }
 
+/**
+ * How long the goal's repository keeps its sessions' transcripts (2: its id, then its Repo's
+ * setting): 0 for none, null for the default, or when there's no such repository. A repository that
+ * doesn't answer refuses the start (503): recording against its setting can't be taken back, and
+ * the start can be asked again.
+ */
+async function keptDays(
+  access: Account.ContextAccess,
+  goal: Session.Goal,
+): Promise<number | null> {
+  const { context } = access;
+  const [owner = "", name = ""] = goal.repo.split("/");
+  const repo = await repoByName(reads(context.env.directory), owner, name);
+  if (repo === undefined) return null;
+  const token = await signService({
+    keys: context.env.SERVICE_KEYS,
+    purpose: "session",
+    aud: ["repo"],
+    acting: { for: context.entity.accountId },
+    rid: access.rid,
+  });
+  try {
+    const kept = await RecordClient.readTranscripts(
+      { RepoDomain: context.env.RepoDomain, token },
+      repo.id,
+    );
+    return kept.days;
+  } catch (error) {
+    if (error instanceof HttpError && error.status === 404) return null;
+    console.error("session/start: transcripts setting", repo.id, error);
+    throw new HttpError({
+      status: 503,
+      type: "unavailable",
+      message:
+        goal.repo +
+        " didn't say how its transcripts are kept, so nothing was started: try again",
+    });
+  }
+}
+
 /** Queue a wake for `session` on its runner. */
 async function enqueueWake(
   access: Account.ContextAccess,
@@ -624,7 +666,8 @@ function writeGuide(
  * POST /session: start the agent's session (`fresh`: renew its live one, in the same folder on the
  * same runner; `resume`: resume its last stopped session's conversation, on that runner, if it
  * can). Recorded here as starting, then queued on the runner; a failed enqueue is undone. Named no
- * runner and resuming or renewing none, the owner picks one (1 call).
+ * runner and resuming or renewing none, the owner picks one (1 call). A goal's repository says how
+ * the transcript is kept (2 calls).
  */
 async function startSession(
   access: Account.ContextAccess,
@@ -633,6 +676,7 @@ async function startSession(
 ): Promise<Session.View> {
   const by = await requireMayRun(access);
   const { context } = access;
+  const asked = body.goal === null ? null : await keptDays(access, body.goal);
   let agent = requireRunnable(refreshAgent(context));
   const { sql } = context;
   const accountId = agent.accountId;
@@ -674,6 +718,20 @@ async function startSession(
   const ref = { accountId, id: newSessionId() };
   // A renew keeps its session's goal unless given one; a role likewise.
   const goal = body.goal ?? renewed?.goal ?? null;
+  // A goal's repository says how long the transcript is kept; without one, a renewed or resumed
+  // session's setting carries over. A resumed conversation's log holds what was said before, so
+  // one that kept none still keeps none.
+  const before = renewed ?? resumes;
+  const carried =
+    before === undefined
+      ? null
+      : TranscriptOps.transcriptOf(context, before.id).keepDays;
+  const keepDays =
+    resumes !== undefined && carried === 0
+      ? 0
+      : body.goal === null
+        ? carried
+        : asked;
   const guide = guideFor(body.role, renewed);
   const prior: SessionRenewed | null =
     renewed === undefined
@@ -696,6 +754,7 @@ async function startSession(
       },
       now,
     );
+    TranscriptOps.begin(context, ref.id, keepDays);
     if (guide !== null) writeGuide(context, ref, guide, by.id, now);
     // Sessions let go take their transcripts at the next retention pass.
     const pruned = SessionSql.prune(sql, accountId);
@@ -719,6 +778,8 @@ async function startSession(
     goal: goal ?? undefined,
     message: body.message ?? undefined,
     repos: reposOf(goal, origin),
+    // Off: the runner uploads none (and an append would be refused).
+    ...(keepDays === 0 ? { transcripts: false as const } : {}),
   };
   try {
     const queue = await runnerQueueAccess(access, "session");
