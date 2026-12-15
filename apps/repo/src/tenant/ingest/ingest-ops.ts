@@ -177,6 +177,24 @@ function parseEvent(v: unknown): StreamEvent | null {
             visibility: v.visibility,
           }
         : null;
+    case "repo/facts":
+      return isInt(v.repoId) &&
+        (v.description === null || isStr(v.description)) &&
+        (v.defaultBranch === null || isStr(v.defaultBranch)) &&
+        isIntOrNull(v.parentId) &&
+        isInt(v.updatedAt) &&
+        isIntOrNull(v.pushedAt)
+        ? {
+            ...base,
+            type: v.type,
+            repoId: v.repoId,
+            description: v.description,
+            defaultBranch: v.defaultBranch,
+            parentId: v.parentId,
+            updatedAt: v.updatedAt,
+            pushedAt: v.pushedAt,
+          }
+        : null;
     case "repo/deleted":
     case "repo/removed":
       return isInt(v.repoId)
@@ -270,6 +288,7 @@ function applyEvent(
     case "repo/created":
     case "repo/renamed":
     case "repo/visibility":
+    case "repo/facts":
     case "repo/deleted":
     case "repo/removed":
     case "feed/event":
@@ -333,6 +352,17 @@ function applyEvent(
     case "repo/visibility":
       DirectorySql.setVisibility(sql, e.repoId, e.visibility);
       TenantSql.bumpEpoch(sql);
+      return true;
+    case "repo/facts":
+      // A repository not listed here (deleted, in its window) takes none: its restore sends them.
+      DirectorySql.setFacts(sql, {
+        repoId: e.repoId,
+        description: e.description,
+        defaultBranch: e.defaultBranch,
+        parentId: e.parentId,
+        updatedAt: e.updatedAt,
+        pushedAt: e.pushedAt ?? 0,
+      });
       return true;
     case "repo/deleted":
       // Only the listing row: what a restore needs stays (ingest.ts RepoDeletedEvent).

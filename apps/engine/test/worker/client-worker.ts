@@ -17,6 +17,7 @@ import type {
   Granted,
   JobRequest,
   ListRequest,
+  PutRequest,
   ReceiveHead,
   UploadPackHead,
 } from "../../src/engine.ts";
@@ -79,6 +80,14 @@ export default {
         case "list":
           return Response.json(
             await engineService.list(service, head as ListRequest),
+          );
+        case "put":
+          return Response.json(
+            await engineService.put(
+              service,
+              head as Omit<PutRequest, "bytes">,
+              new Uint8Array(await req.arrayBuffer()),
+            ),
           );
         case "deleteKeys":
           return Response.json(

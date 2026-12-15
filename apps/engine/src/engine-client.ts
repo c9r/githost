@@ -22,6 +22,7 @@ import type {
   Granted,
   ListPage,
   ListRequest,
+  PutRequest,
   ReceiveAnswer,
   ReceiveHead,
   ServiceAccess,
@@ -72,10 +73,10 @@ function domain(access: DomainAccess, g: Granted): DurableObjectStub {
   return access.EngineDomain.getByName(grantRepo(g.grant));
 }
 
-/** A framed body (engine.ts Framed): the head's length, the head, then `rest` piped. */
+/** A framed body (engine.ts Framed): the head's length, the head, then `rest` (piped, if a stream). */
 function framed(
   head: unknown,
-  rest: ReadableStream<Uint8Array> | null,
+  rest: ReadableStream<Uint8Array> | Uint8Array | null,
 ): ReadableStream<Uint8Array> {
   const json = new TextEncoder().encode(JSON.stringify(head));
   const first = new Uint8Array(4 + json.byteLength);
@@ -85,9 +86,14 @@ function framed(
   void (async () => {
     const w = writable.getWriter();
     await w.write(first);
-    w.releaseLock();
-    if (rest === null) await writable.close();
-    else await rest.pipeTo(writable);
+    if (rest === null || rest instanceof Uint8Array) {
+      if (rest !== null) await w.write(rest);
+      w.releaseLock();
+      await writable.close();
+    } else {
+      w.releaseLock();
+      await rest.pipeTo(writable);
+    }
   })().catch(async (e: unknown) => {
     await writable.abort(e).catch(() => undefined);
   });
@@ -292,7 +298,7 @@ export const engineDomain: Pick<
 /** EngineService's client: its pack routes (service.ts). */
 export const engineService: Pick<
   EngineServiceClient,
-  "concat" | "tmp" | "deleteKeys" | "list"
+  "concat" | "tmp" | "deleteKeys" | "list" | "put"
 > = {
   async concat(access, req: ConcatRequest) {
     return streamOf(
@@ -322,6 +328,17 @@ export const engineService: Pick<
     );
     if (!res.ok) throw await fromHttpErrorResponse(res);
     return res.json<ListPage>();
+  },
+  async put(access: ServiceAccess, req: Omit<PutRequest, "bytes">, pack) {
+    const head: PutRequest = { ...req, bytes: pack.byteLength };
+    const body = framed(head, pack);
+    const res = await post(access.EngineService, "/packs/put", body);
+    if (!res.ok) throw await fromHttpErrorResponse(res);
+    const v: unknown = await res.json();
+    return {
+      key: isRecord(v) && typeof v.key === "string" ? v.key : req.key,
+      bytes: isRecord(v) ? count(v.bytes) : 0,
+    };
   },
 };
 

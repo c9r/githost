@@ -52,7 +52,7 @@ import {
   withLimit,
 } from "./engine-size.ts";
 import { commandList, nativeHead } from "./framing.ts";
-import { validPackKey } from "./packstore.ts";
+import { packKey, readWhole, validPackKey } from "./packstore.ts";
 import { type Verified, verifyGranted } from "./grants.ts";
 
 /** Where the engine listens inside the container (Dockerfile: --listen 0.0.0.0:8080). */
@@ -304,8 +304,18 @@ export class EngineDomain extends DurableObject<EngineEnv> {
       typeof body === "object" && body !== null
         ? Reflect.get(body, "params")
         : undefined;
-    const own =
+    const own: Record<string, unknown> =
       typeof params === "object" && params !== null ? { ...params } : {};
+    if (action === "archive") return this.archive(v, own);
+    return this.codeCall(v, action, own);
+  }
+
+  /** The Container's code action, with the packs and the egress grants added. */
+  private async codeCall(
+    v: Verified,
+    action: string,
+    own: Record<string, unknown>,
+  ): Promise<Response> {
     const egress = await this.egressFor(v);
     const payload = JSON.stringify({
       ...own,
@@ -321,6 +331,56 @@ export class EngineDomain extends DurableObject<EngineEnv> {
       headers,
       payload,
     );
+  }
+
+  /**
+   * POST /code/archive {commit, format, prefix, head?}: the Container builds the archive into R2
+   * under `tmp/` (or names the one it built for this tree and prefix), and this streams it back,
+   * with its length (the gateway's archive.ts). Its object gone (tmp/ expired), it is built once
+   * more (`force`). With `head`, only its size: no body. At most 2 Container calls and 3 R2 calls
+   * (a head each, and the get).
+   */
+  private async archive(
+    v: Verified,
+    own: Record<string, unknown>,
+  ): Promise<Response> {
+    const { head, ...params } = own;
+    const commit = params.commit;
+    const format = params.format;
+    for (const force of [false, true]) {
+      const built = await this.codeCall(v, "archive", { ...params, force });
+      if (!built.ok) return built;
+      const a: unknown = await built.json();
+      const key: unknown =
+        typeof a === "object" && a !== null ? Reflect.get(a, "key") : undefined;
+      if (
+        typeof key !== "string" ||
+        !validPackKey(key) ||
+        key.slice(0, key.indexOf("/")) !== v.claim.repo
+      )
+        throw new HttpError({
+          status: 502,
+          message: "The engine named no archive of this repository",
+        });
+      const obj = await this.env.packs.head(packKey(key));
+      if (obj === null) continue;
+      const headers = new Headers({
+        "content-type":
+          format === "zip" ? "application/zip" : "application/x-gzip",
+        "x-githost-size": String(obj.size),
+        "x-githost-oid": typeof commit === "string" ? commit : "",
+        etag: `"${key.slice(key.lastIndexOf("/") + 1)}"`,
+      });
+      if (head === true) return new Response(null, { headers });
+      // Read in 1 MiB steps (packstore.ts readWhole): R2 bodies arrive in small chunks, and each
+      // would cross every later hop on its own (#104). The length is kept.
+      const { readable, writable } = new FixedLengthStream(obj.size);
+      void readWhole(this.env.packs, key)
+        .pipeTo(writable)
+        .catch(() => undefined);
+      return new Response(readable, { headers });
+    }
+    return Response.json({ error: "archive unavailable" }, { status: 503 });
   }
 
   /**

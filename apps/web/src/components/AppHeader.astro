@@ -60,7 +60,7 @@ const unread = Astro.locals.unread ?? 0;
 // The sign-in pages are the way in: signing in, or mid-signup choosing a username after the
 // provider. There the header offers no Sign in (a stale one, as if nothing had happened) and no
 // account (none is made yet): the brand alone, and Docs.
-const signingIn = path === "/signin" || path.startsWith("/signin/");
+const signingIn = path === "/signin" || path === "/join" || path.startsWith("/join/");
 const canJoin =
   !full && !fallback && !signingIn
     ? await Astro.locals.services.signInInfo().then(
