@@ -362,17 +362,27 @@ function registerRun(
     if (known !== undefined) {
       const run = CiRunsSql.selectRun(sql, repoId, known);
       if (run === undefined) throw new Error("registration without its run");
-      const jobs = CiRunsSql.selectJobs(sql, repoId, known, 1, 0, MAX_JOBS);
+      const jobs = CiRunsSql.selectJobs(
+        sql,
+        repoId,
+        known,
+        run.attempt,
+        0,
+        MAX_JOBS,
+      );
       return {
         made: false,
         registered: {
           runId: known,
           runNumber: run.runNumber,
+          attempt: run.attempt,
           jobs: jobs.map((j) => ({ key: j.key ?? "", jobId: j.checkId })),
         },
       };
     }
     const actor: Repo.Actor = { accountId: d.actorId, ownerId: d.actorOwnerId };
+    if (d.body.rerun !== undefined)
+      return registerRerun(context, ref, d.body.rerun, reg, actor, now);
     const headBranch = headBranchOf(d.body);
     const workflow = CiRunsSql.registerWorkflow(
       sql,
@@ -435,9 +445,99 @@ function registerRun(
     );
     return {
       made: true,
-      registered: { runId: run.runId, runNumber: run.runNumber, jobs },
+      registered: {
+        runId: run.runId,
+        runNumber: run.runNumber,
+        attempt: 1,
+        jobs,
+      },
     };
   });
+}
+
+/**
+ * A re-run's registration, in registerRun's transaction: run `rerun.runId` starts its next attempt,
+ * by the re-runner, with the jobs the runner planned. The jobs it runs are the asked ones and every
+ * job that needs one (all of them when none were named), as the runner selects them; the rest carry
+ * their last attempt's result over, since the runner doesn't run or report them.
+ */
+function registerRerun(
+  context: Repo.Context,
+  ref: Dispatch.Ref,
+  rerun: Dispatch.Rerun,
+  reg: Dispatch.RegisterBody,
+  actor: Repo.Actor,
+  now: number,
+): { readonly made: boolean; readonly registered: Dispatch.Registered } {
+  const { sql } = context;
+  const repoId = context.entity.repoId;
+  const run = CiRunsSql.selectRun(sql, repoId, rerun.runId);
+  if (run === undefined)
+    throw new HttpError({
+      status: 404,
+      type: "not-found",
+      message: "no run " + String(rerun.runId) + " to re-run",
+    });
+  const selected = new Set(rerun.jobs ?? reg.jobs.map((j) => j.key));
+  for (let grew = true; grew;) {
+    grew = false;
+    for (const j of reg.jobs)
+      if (!selected.has(j.key) && j.needs.some((n) => selected.has(n))) {
+        selected.add(j.key);
+        grew = true;
+      }
+  }
+  const before = new Map(
+    CiRunsSql.selectJobs(sql, repoId, run.runId, run.attempt, 0, MAX_JOBS).map(
+      (j) => [j.key ?? "", j],
+    ),
+  );
+  const attempt = run.attempt + 1;
+  CiRunsSql.startAttempt(sql, run.runId, attempt, actor, now);
+  const jobs = reg.jobs.map((j) => {
+    const last = selected.has(j.key) ? undefined : before.get(j.key);
+    const job = CiSql.insertCheck(
+      sql,
+      repoId,
+      {
+        kind: "job",
+        headOid: run.headOid,
+        headBranch: run.headBranch,
+        name: j.name,
+        creator: actor,
+        status: selected.has(j.key) ? "queued" : "completed",
+        // A job the runner treats as done without its last result (new since) counts as it does.
+        conclusion: selected.has(j.key)
+          ? null
+          : (last?.conclusion ?? "success"),
+        detailsUrl: null,
+        externalId: null,
+        startedAt: last?.startedAt ?? null,
+        completedAt: selected.has(j.key) ? null : (last?.completedAt ?? now),
+        output: null,
+        job: {
+          runId: run.runId,
+          suiteId: run.suiteId,
+          attempt,
+          key: j.key,
+          needs: j.needs,
+          perms: j.perms,
+        },
+      },
+      now,
+    );
+    return { key: j.key, jobId: job.checkId };
+  });
+  CiDispatchSql.insertRegistration(sql, ref, reg.workflowPath, run.runId, now);
+  return {
+    made: true,
+    registered: {
+      runId: run.runId,
+      runNumber: run.runNumber,
+      attempt,
+      jobs,
+    },
+  };
 }
 
 function retry(
