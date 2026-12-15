@@ -488,6 +488,8 @@ function applyEvent(
     case "repo/visibility":
       DirectorySql.setVisibility(sql, e.repoId, e.visibility);
       TenantSql.bumpEpoch(sql);
+      // Each direct grantee's home lists the grant by whether it's public: tell them again.
+      ViewsOps.visibilityChanged(context, e.repoId, Date.now());
       return true;
     case "repo/facts":
       // A repository not listed here (deleted, in its window) takes none: its restore sends them.
