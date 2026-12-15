@@ -728,6 +728,41 @@ describe("merge queue: judged as things stand", () => {
     expect(out.removal.detail).toMatch(/build didn't finish after 3 tries/);
   });
 
+  it("a stalled head's removal resets the one behind it, which the same tick leaves be", async () => {
+    const out = await withCollab((access) => {
+      world(access);
+      protect(access, config);
+      const a = open(access, "a", G1);
+      const b = open(access, "b", G2);
+      const path = fakePath([], LANDS, { groups: [], lands: [], refs: [] });
+      MergeQueueOps.enqueue(access, path, owner, a, {}, T0);
+      MergeQueueOps.enqueue(access, path, owner, b, {}, T0);
+      // Both stalled on their last try: a's removal resets b, which starts over.
+      access.context.sql.exec(
+        "UPDATE merge_queue_entries SET state = 'building', attempts = 2, step_at = ?",
+        T0,
+      );
+      MergeQueueOps.tick(
+        access,
+        path,
+        "main",
+        armedDue(access) ?? T0,
+        T0 + MergeQueueOps.STEP_STALL_MS,
+      );
+      return {
+        removedA: removalOf(access, a).code,
+        removedB: removalOf(access, b).code,
+        left: MergeQueueSql.selectBase(access.context.sql, "main").map(
+          (e) => e.number,
+        ),
+        b,
+      };
+    });
+    expect(out.removedA).toBe("UNKNOWN_REMOVAL_REASON");
+    expect(out.removedB).toBeNull();
+    expect(out.left).toEqual([out.b]);
+  });
+
   it("a tick mark already past never blocks a new deadline (a tick that threw is dropped)", async () => {
     const out = await withCollab((access) => {
       const { sql } = access.context;
