@@ -366,7 +366,21 @@ void describe("server rendering", () => {
     );
     assert.match(
       section("await-h"),
-      /href="\/acceptance\/atlas\/pull\/3"[^>]*>Merge Parse quoted fields<[\s\S]*?Asked by[\s\S]*?ada\/builder-1/,
+      /href="\/acceptance\/atlas\/pull\/3"[^>]*>Merge Parse quoted fields</,
+    );
+    // A review and a run held for the viewer link to their pull request and run.
+    assert.match(
+      section("await-h"),
+      /href="\/acceptance\/atlas\/pull\/4"[^>]*>Review Stream large files</,
+    );
+    assert.match(
+      section("await-h"),
+      /href="\/acceptance\/atlas\/actions\/runs\/11"[^>]*>Approve the CI run on stream</,
+    );
+    // An agent asker reads by its name, for whom it acts (design-head), its login in the title.
+    assert.match(
+      section("await-h"),
+      /Merge Parse quoted fields<[\s\S]*?Asked by[\s\S]*?title="ada\/builder-1"[^>]*>builder-1<[\s\S]{0,300}?for[\s\S]{0,200}?>ada</,
     );
     assert.doesNotMatch(section("await-h"), /Showing the/);
     // A conflict's paths come from its merge box: the first kept, and how many more.

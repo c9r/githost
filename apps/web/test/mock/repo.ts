@@ -2068,8 +2068,40 @@ export class InboxDomain {
               updatedAt: now - 60 * 60 * 1000,
             },
           },
+          {
+            repoId: 7,
+            path: "decision/42",
+            v: 1,
+            open: true,
+            askedAt: now - 50 * 60 * 1000,
+            card: {
+              kind: "review",
+              title: "Review Stream large files",
+              question: "Does it stream?",
+              subject: { kind: "pull", number: 4 },
+              askedBy: { accountId: 2 ** 40 + 1, name: null },
+              handedBy: null,
+              updatedAt: now - 50 * 60 * 1000,
+            },
+          },
+          {
+            repoId: 7,
+            path: "decision/43",
+            v: 1,
+            open: true,
+            askedAt: now - 40 * 60 * 1000,
+            card: {
+              kind: "run",
+              title: "Approve the CI run on stream",
+              question: "Run it?",
+              subject: { kind: "run", number: 11 },
+              askedBy: { accountId: 101, name: null },
+              handedBy: null,
+              updatedAt: now - 40 * 60 * 1000,
+            },
+          },
         ],
-        total: 2,
+        total: 4,
       });
     if (path === "/messages") return json({ messageId: "m2" });
     if (
