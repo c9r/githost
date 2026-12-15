@@ -1456,6 +1456,60 @@ describe("roles for an Inbox's settle", () => {
   });
 });
 
+describe("roles for api's reach read", () => {
+  beforeEach(buildWorld);
+
+  /** S(api, reach) on `viewer`'s own seal, as api's reach read signs it. */
+  async function seen(viewer: Principal): Promise<unknown> {
+    const key = KEYS["api"];
+    if (key === undefined) throw new Error("no test key for api");
+    const seal = await testSeal({
+      iss: "api",
+      key,
+      sub: {
+        kind: "service",
+        purpose: "reach",
+        on: await testSeal({
+          iss: "auth",
+          key: TEST_KEYS.authPrivate,
+          sub: viewer,
+        }),
+      },
+    });
+    const res = await env.TenantDomain.getByName(tenantName("org")).fetch(
+      "https://tenant.local/reach/roles",
+      {
+        method: "POST",
+        headers: {
+          Authorization: "Bearer " + seal,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          repos: [REPOS.orgRepo],
+          accounts: [A.orgAgent, A.person, A.member],
+        }),
+      },
+    );
+    expect(res.status).toBe(200);
+    return res.json();
+  }
+
+  it("bounds an agent viewer by its chain: a reader in it sees only its own role, as read", async () => {
+    expect(await seen(principal("orgAgent"))).toEqual({
+      roles: [
+        { repoId: REPOS.orgRepo, accountId: A.orgAgent, role: "admin" },
+        { repoId: REPOS.orgRepo, accountId: A.person, role: "admin" },
+        { repoId: REPOS.orgRepo, accountId: A.member, role: "read" },
+      ],
+    });
+    expect(await seen({ ...principal("orgAgent"), chain: [A.member] })).toEqual(
+      {
+        roles: [{ repoId: REPOS.orgRepo, accountId: A.orgAgent, role: "read" }],
+      },
+    );
+  });
+});
+
 describe("an ownerless organization", () => {
   beforeEach(buildWorld);
 
