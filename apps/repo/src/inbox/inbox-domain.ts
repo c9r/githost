@@ -1,0 +1,867 @@
+// The Inbox Domain's Durable Object (backend-domain): one principal's notifications, `i<accountId>`.
+// Program design: design/inbox.md and ../inbox-domain.md; its routes are inbox-routes.ts, and that
+// table drives the edge.
+//
+// The edge, in order: read the claims once (addressed to this object); match the route in
+// INBOX_ROUTES and check the claims against its `accepts`; an Inbox not constructed answers 404 to
+// everything but `POST /` and `DELETE /`; an agent's seal is checked fresh against its home Tenant;
+// principal claims must be the owner's (but for `POST /messages`, which is to the owner); dispatch by
+// the row's aspect and "METHOD path"; errors become responses; an unread body is drained; the
+// `finally` arms the alarm from the actor queue.
+//
+// Request routes make no outside call but the device test: settling, waking and pushing run on the
+// actor queue behind their aspects' marks (inbox-actor.ts), and the alarm drains it within 10
+// subrequests by declared cost. The agents' channel is a Hibernatable WebSocket: the Inbox holds no
+// memory per waiting agent, and settle sends "ready" frames to the sockets it reads back from the
+// runtime.
+//
+// Interleaving
+// - await getAuthClaims (crypto.subtle.verify): not storage, so the input gate opens and other
+//   requests (and the alarm) may run. After it, initContext re-reads the entity.
+// - await requireFreshGrant: for an agent, one read of its grant version at its home Tenant. After
+//   it, initContext re-reads the entity.
+// - await testDevice's send: the device is re-read after it, by id, before its outcome is written.
+// - The alarm's receivers: see each (slots-ops.ts, wake-ops.ts, push-ops.ts).
+// - Every write is one transactionSync, so nothing interleaves inside a write.
+import { DurableObject } from "cloudflare:workers";
+import type { DurableObjectState, WebSocket } from "@cloudflare/workers-types";
+import type { Env } from "../cloudflare.ts";
+import {
+  getAuthClaims,
+  importIssuerKeys,
+  type ClaimsPrincipal,
+  type OpenedClaims,
+} from "../lib/claims.ts";
+import { HttpError } from "../lib/http-error.ts";
+import { toHttpErrorResponse } from "../lib/http-error-response.ts";
+import { applyAspectMigrations, type Migration } from "@githost/lib/migrate";
+import * as QueueOps from "@githost/lib/queue-ops";
+import * as QueueSql from "@githost/lib/queue-sql";
+import { matchRoute, requireAccepted } from "../route-guard.ts";
+import {
+  contract,
+  intParam,
+  isInt,
+  isStr,
+  isStrs,
+  limitParam,
+  readObject,
+  type Json,
+} from "../tenant/tenant-parse.ts";
+import * as DecisionsSql from "./decisions/decisions-sql.ts";
+import * as InboxActor from "./inbox-actor.ts";
+import type * as Ctx from "./inbox-context.ts";
+import { deliveryOf } from "./inbox-json.ts";
+import { portsFromEnv } from "./inbox-ports.ts";
+import { INBOX_ROUTES } from "./inbox-routes.ts";
+import * as InboxSql from "./inbox-sql.ts";
+import * as Inbox from "./inbox.ts";
+import * as InvolvedSql from "./involved/involved-sql.ts";
+import * as MutesOps from "./mutes/mutes-ops.ts";
+import * as MutesSql from "./mutes/mutes-sql.ts";
+import * as PushOps from "./push/push-ops.ts";
+import * as PushSql from "./push/push-sql.ts";
+import * as RetentionSql from "./retention/retention-sql.ts";
+import * as SlotsOps from "./slots/slots-ops.ts";
+import * as SlotsSql from "./slots/slots-sql.ts";
+import * as ThreadsOps from "./threads/threads-ops.ts";
+import * as ThreadsSql from "./threads/threads-sql.ts";
+import * as WakeOps from "./wake/wake-ops.ts";
+import * as WakeSql from "./wake/wake-sql.ts";
+import * as WatchesSql from "./watches/watches-sql.ts";
+
+/** Every aspect's migrations, in the order they apply. A new aspect adds its spread here. */
+const MIGRATIONS: readonly Migration[] = [
+  ...QueueSql.migrations,
+  ...InboxSql.migrations,
+  ...ThreadsSql.migrations,
+  ...SlotsSql.migrations,
+  ...WakeSql.migrations,
+  ...WatchesSql.migrations,
+  ...DecisionsSql.migrations,
+  ...InvolvedSql.migrations,
+  ...MutesSql.migrations,
+  ...PushSql.migrations,
+  ...RetentionSql.migrations,
+];
+
+/** The alarm's subrequests, by declared cost: settle 1, judge 1, drain 8. */
+const ALARM_BUDGET = 10;
+/** A page of a list. */
+const PAGE = 100;
+/** A watch's id, as the caller names it. */
+const WATCH_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+/** A device's id, as the caller names it (web: a hash of the endpoint). */
+const DEVICE_ID = /^[A-Za-z0-9._~-]{1,128}$/;
+/** A read marker's name. */
+const THING = /^[A-Za-z0-9._:-]{1,128}$/;
+
+const json = (body: unknown, status = 200): Response =>
+  new Response(JSON.stringify(body), {
+    status,
+    headers: { "Content-Type": "application/json" },
+  });
+
+const noContent = (): Response => new Response(null, { status: 204 });
+
+const notFound = (): never => {
+  throw new HttpError({ status: 404, type: "not-found", message: "Not Found" });
+};
+
+/** The principal the claims name, or undefined (service claims, or none). */
+function principalOf(
+  opened: OpenedClaims | undefined,
+): ClaimsPrincipal | undefined {
+  const c = opened?.claims;
+  return c !== undefined &&
+    (c.kind === "user" || c.kind === "agent" || c.kind === "connector")
+    ? c
+    : undefined;
+}
+
+/** A path parameter matched by `pattern`, or 404 (a malformed id names nothing). */
+function idParam(
+  params: Readonly<Record<string, string>>,
+  name: string,
+  pattern: RegExp,
+): string {
+  const v = params[name] ?? "";
+  return pattern.test(v) ? v : notFound();
+}
+
+/** A numeric path parameter, or 404. */
+function numParam(
+  params: Readonly<Record<string, string>>,
+  name: string,
+): number {
+  const v = params[name] ?? "";
+  const n = Number(v);
+  return Number.isSafeInteger(n) && n > 0 && String(n) === v ? n : notFound();
+}
+
+/** `?name=true` (or 1): a flag. */
+function flagParam(url: URL, name: string): boolean {
+  const v = url.searchParams.get(name);
+  return v === "true" || v === "1";
+}
+
+/** `?name=` as an integer, or null when absent. */
+function optionalInt(url: URL, name: string): number | null {
+  const v = url.searchParams.get(name);
+  return v === null || v === "" ? null : intParam(url, name, 0);
+}
+
+/** An offset cursor (a page's position), 0 when absent. */
+function offsetCursor(url: URL): number {
+  const v = url.searchParams.get("cursor");
+  if (v === null || v === "") return 0;
+  const n = Number(v);
+  return Number.isSafeInteger(n) && n >= 0 && String(n) === v
+    ? n
+    : contract("cursor is not one this list gave");
+}
+
+/** The next offset cursor: null when the page wasn't full. */
+const nextOffset = (
+  offset: number,
+  got: number,
+  limit: number,
+): string | null => (got === limit ? String(offset + got) : null);
+
+/** The thread list's cursor: `<updatedAt>.<threadId>` of the last thread. */
+function threadsCursor(
+  url: URL,
+): { readonly updatedAt: number; readonly threadId: number } | null {
+  const v = url.searchParams.get("cursor");
+  if (v === null || v === "") return null;
+  const m = /^(\d+)\.(\d+)$/.exec(v);
+  if (m === null) return contract("cursor is not one this list gave");
+  return { updatedAt: Number(m[1]), threadId: Number(m[2]) };
+}
+
+/** `?repoIds=1,2,3`: the ids, or empty. */
+function idsParam(url: URL, name: string): readonly number[] {
+  const raw = url.searchParams.get(name);
+  if (raw === null || raw === "") return [];
+  const ids = raw.split(",").map(Number);
+  return ids.length <= PAGE &&
+    ids.every((n) => Number.isSafeInteger(n) && n > 0)
+    ? ids
+    : contract(name + " must be at most 100 comma-separated ids");
+}
+
+function watchPutOf(body: Json): Inbox.WatchPut {
+  if (!isInt(body.repoId)) return contract("repoId must be an id");
+  if (body.ref !== null && !isStr(body.ref))
+    return contract("ref must be a full ref or null");
+  if (!isStrs(body.paths) || body.paths.length > 20)
+    return contract("paths must be a list of at most 20 globs");
+  return { repoId: body.repoId, ref: body.ref, paths: body.paths };
+}
+
+function feedOf(body: Json): Inbox.FeedBody {
+  const list = body.decisions;
+  if (!Array.isArray(list) || list.length > PAGE)
+    return contract("decisions must be a list of at most 100");
+  return {
+    decisions: list.map((e: unknown): Inbox.DecisionEntry => {
+      if (
+        typeof e !== "object" ||
+        e === null ||
+        Array.isArray(e) ||
+        !("repoId" in e) ||
+        !("path" in e) ||
+        !("v" in e) ||
+        !("open" in e) ||
+        !("askedAt" in e) ||
+        !("card" in e)
+      )
+        return contract(
+          "each decision is {repoId, path, v, open, askedAt, card}",
+        );
+      const card = e.card;
+      if (
+        !isInt(e.repoId) ||
+        !isStr(e.path) ||
+        !isInt(e.v) ||
+        typeof e.open !== "boolean" ||
+        !isInt(e.askedAt) ||
+        typeof card !== "object" ||
+        card === null ||
+        Array.isArray(card)
+      )
+        return contract(
+          "each decision is {repoId, path, v, open, askedAt, card}",
+        );
+      const fields: Record<string, unknown> = {};
+      for (const [k, x] of Object.entries(card)) fields[k] = x;
+      return {
+        repoId: e.repoId,
+        path: e.path,
+        v: e.v,
+        open: e.open,
+        askedAt: e.askedAt,
+        card: fields,
+      };
+    }),
+  };
+}
+
+function asleepOf(body: Json): Inbox.AsleepBody {
+  if (!isStr(body.sessionId) || !isInt(body.at))
+    return contract("asleep takes {sessionId, at}");
+  return { sessionId: body.sessionId, at: body.at };
+}
+
+function markOf(body: Json): Inbox.MarkBody {
+  if (!isInt(body.at) || body.at < 0)
+    return contract("mark takes {at}, a time or 0");
+  return { at: body.at };
+}
+
+class InboxDomain extends DurableObject<Env> {
+  context: Ctx.Context | undefined;
+  /** The ports the context carries: built once from env, or given by a test. */
+  ports: Ctx.Ports | undefined;
+
+  constructor(ctx: DurableObjectState, env: Env) {
+    super(ctx, env);
+    this.context = undefined;
+    this.ports = undefined;
+  }
+
+  override async fetch(request: Request): Promise<Response> {
+    try {
+      let response: Response;
+      try {
+        response = await this.route(request);
+      } catch (error) {
+        if (!(error instanceof HttpError) || error.status === 500)
+          console.error(error);
+        response = toHttpErrorResponse(error);
+      } finally {
+        if (!request.bodyUsed) await request.body?.pipeTo(new WritableStream());
+      }
+      return response;
+    } finally {
+      await this.scheduleAlarm();
+    }
+  }
+
+  override async alarm(): Promise<void> {
+    const context = this.initContext();
+    if (context === undefined) return;
+    let spent = 0;
+    try {
+      await QueueOps.drain<Ctx.Context, InboxActor.Message>(context, {
+        entity: "inbox:" + this.self(),
+        receive: async (access, message) => {
+          spent += InboxActor.policies[message.type].cost;
+          await InboxActor.receive(access, message);
+        },
+        policies: InboxActor.policies,
+        now: context.ports.now,
+        budgetLeft: () => ALARM_BUDGET - spent,
+        retryAfter: (attempts, retry) =>
+          Math.min(retry.baseMs * 2 ** Math.max(0, attempts - 1), retry.capMs),
+      });
+    } finally {
+      await this.scheduleAlarm();
+    }
+  }
+
+  /** A message on the channel: a ping is answered; nothing else is read (acks are HTTP). */
+  override async webSocketMessage(
+    ws: WebSocket,
+    message: string | ArrayBuffer,
+  ): Promise<void> {
+    if (message === "ping") ws.send("pong");
+  }
+
+  override async webSocketClose(ws: WebSocket): Promise<void> {
+    await this.channelClosed(ws);
+  }
+
+  override async webSocketError(ws: WebSocket): Promise<void> {
+    await this.channelClosed(ws);
+  }
+
+  /** The last open channel closed: what waits is judged for a wake once the quiet minute passes. */
+  async channelClosed(ws: WebSocket): Promise<void> {
+    const context = this.initContext();
+    if (context === undefined) return;
+    const open = this.ctx.getWebSockets().filter((s) => s !== ws).length;
+    if (open === 0) {
+      const now = context.ports.now();
+      context.storage.transactionSync(() =>
+        WakeOps.stopListening(context, now),
+      );
+    }
+    // No finally here to arm the alarm (backend-actor): it's armed inline.
+    await this.scheduleAlarm();
+  }
+
+  /** Arm the alarm from the queue (the tail of every handler). */
+  async scheduleAlarm(): Promise<void> {
+    const context = this.context;
+    if (context !== undefined)
+      await QueueOps.scheduleNextAlarm(context, context.ports.now());
+  }
+
+  /** The Domain's context if constructed, else undefined. */
+  initContext(): Ctx.Context | undefined {
+    applyAspectMigrations(this.ctx.storage, MIGRATIONS);
+    const entity = InboxSql.select(this.ctx.storage.sql);
+    if (entity === undefined) return undefined;
+    const ports = this.portsOf();
+    if (this.context !== undefined) {
+      this.context.entity = entity;
+      this.context.ports = ports;
+      return this.context;
+    }
+    this.context = {
+      env: this.env,
+      state: this.ctx,
+      storage: this.ctx.storage,
+      sql: this.ctx.storage.sql,
+      entity,
+      activeStream: undefined,
+      ports,
+    };
+    return this.context;
+  }
+
+  /** The ports: the Worker's own, unless a test set fakes before the call. */
+  portsOf(): Ctx.Ports {
+    this.ports ??= portsFromEnv(this.env);
+    return this.ports;
+  }
+
+  /** This object's audience name, `i<accountId>`. */
+  self(): string {
+    return this.ctx.id.name ?? this.ctx.id.toString();
+  }
+
+  async route(request: Request): Promise<Response> {
+    const url = new URL(request.url);
+    const keys = await importIssuerKeys(
+      this.env.PRINCIPAL_PUBLIC_KEYS,
+      this.env.SERVICE_PUBLIC_KEYS,
+    );
+    const opened = await getAuthClaims(request, { keys, self: this.self() });
+    const { route, params } = matchRoute(
+      INBOX_ROUTES,
+      request.method,
+      url.pathname,
+    );
+    requireAccepted(route, opened);
+    const key = route.method + " " + route.path;
+    if (key === "POST /") return this.construct(request);
+    if (key === "DELETE /") return this.remove();
+    if (this.initContext() === undefined) return notFound();
+    await this.requireFreshGrant(opened);
+    // Re-read the entity after the await: another request may have changed it meanwhile.
+    const context = this.initContext();
+    if (context === undefined) return notFound();
+    const principal = principalOf(opened);
+    // A principal reads and writes its own Inbox only; a message is the one call to another's.
+    if (
+      principal !== undefined &&
+      key !== "POST /messages" &&
+      principal.id !== context.entity.accountId
+    )
+      return notFound();
+    const access: Ctx.ContextAccess = { context, opened };
+    switch (route.aspect) {
+      case "inbox":
+        return json(context.entity);
+      case "threads":
+        return this.threads(access, key, url, params, request, principal);
+      case "decisions":
+        return this.decisions(context, key, url, request);
+      case "channel":
+        return this.channel(context, request);
+      case "slots":
+        SlotsOps.ack(context, params.deliveryId ?? "", context.ports.now());
+        return noContent();
+      case "wake": {
+        asleepOf(await readObject(request));
+        const now = context.ports.now();
+        context.storage.transactionSync(() => WakeOps.asleep(context, now));
+        // The session's sockets belonged to it: closed, and the plugin reconnects if it lives.
+        for (const ws of this.ctx.getWebSockets())
+          try {
+            ws.close(4000, "asleep");
+          } catch {
+            // already closing
+          }
+        return noContent();
+      }
+      case "watches":
+        return this.watches(context, key, url, params, request);
+      case "involved":
+        return this.involved(context, key, url);
+      case "mutes":
+        return this.mutes(context, key, url, params, request);
+      case "push":
+        return this.push(context, key, params, request);
+      default:
+        return notFound();
+    }
+  }
+
+  /**
+   * An agent's seal names the grant version auth sealed; its home Tenant (its owner's) holds the
+   * latest. An older one is 401 `grant-stale`, and the front fetches a fresh seal once. This is the
+   * +1 subrequest every principal route counts.
+   */
+  async requireFreshGrant(opened: OpenedClaims | undefined): Promise<void> {
+    const context = this.context;
+    const c = principalOf(opened);
+    if (context === undefined || c === undefined) return;
+    if (c.kind !== "agent" || c.owner === null) return;
+    const latest = await context.ports.tenant.grantVersion(c.owner, c.id);
+    if (latest === 0) return;
+    if (c.grantVersion === null || c.grantVersion < latest)
+      throw new HttpError({
+        status: 401,
+        type: "grant-stale",
+        message:
+          "This agent's grant has changed: fetch a fresh seal and retry once.",
+      });
+  }
+
+  /** `POST /`: the body names this object (400 `wrong-inbox`); 409 `constructed` once it exists. */
+  async construct(request: Request): Promise<Response> {
+    const body = await readObject(request);
+    if (!isInt(body.accountId)) return contract("construct takes {accountId}");
+    const ref: Inbox.Ref = { accountId: body.accountId };
+    if (Inbox.objectName(ref) !== this.self())
+      throw new HttpError({
+        status: 400,
+        type: "wrong-inbox",
+        message: "The body names another Inbox.",
+      });
+    applyAspectMigrations(this.ctx.storage, MIGRATIONS);
+    const storage = this.ctx.storage;
+    const now = this.portsOf().now();
+    const made = storage.transactionSync(() => {
+      if (InboxSql.select(storage.sql) !== undefined)
+        throw new HttpError({
+          status: 409,
+          type: "constructed",
+          message: "This Inbox exists.",
+        });
+      return InboxSql.insert(storage.sql, ref, now);
+    });
+    this.initContext();
+    return json(made, 201);
+  }
+
+  /** `DELETE /`: its channels close, then all of its storage goes, the alarm with it. Idempotent. */
+  async remove(): Promise<Response> {
+    for (const ws of this.ctx.getWebSockets())
+      try {
+        ws.close(4001, "deleted");
+      } catch {
+        // already closing
+      }
+    await this.ctx.storage.deleteAlarm();
+    await this.ctx.storage.deleteAll();
+    this.context = undefined;
+    return noContent();
+  }
+
+  async threads(
+    access: Ctx.ContextAccess,
+    key: string,
+    url: URL,
+    params: Readonly<Record<string, string>>,
+    request: Request,
+    principal: ClaimsPrincipal | undefined,
+  ): Promise<Response> {
+    const context = access.context;
+    const sql = context.sql;
+    const now = context.ports.now();
+    switch (key) {
+      case "POST /deliver": {
+        const d = deliveryOf(await readObject(request));
+        if (typeof d === "string") return contract(d);
+        ThreadsOps.deliver(context, d);
+        return noContent();
+      }
+      case "GET /threads": {
+        const q: Inbox.ThreadsQuery = {
+          all: flagParam(url, "all"),
+          participating: flagParam(url, "participating"),
+          since: optionalInt(url, "since"),
+          before: optionalInt(url, "before"),
+          repoId: optionalInt(url, "repoId"),
+          cursor: url.searchParams.get("cursor"),
+          limit: limitParam(url, PAGE),
+        };
+        const threads = ThreadsSql.list(sql, q, threadsCursor(url));
+        const last = threads.at(-1);
+        const answer: Inbox.ThreadsAnswer = {
+          threads,
+          next:
+            threads.length === q.limit && last !== undefined
+              ? String(last.updatedAt) + "." + String(last.threadId)
+              : null,
+        };
+        return json(answer);
+      }
+      case "GET /threads/count": {
+        const answer: Inbox.CountAnswer = {
+          unread: ThreadsSql.countUnread(sql),
+        };
+        return json(answer);
+      }
+      case "GET /threads/:threadId":
+        return json(
+          ThreadsSql.get(sql, numParam(params, "threadId")) ?? notFound(),
+        );
+      case "POST /threads/read": {
+        const body = ThreadsOps.readBodyOf(await readObject(request));
+        context.storage.transactionSync(() => {
+          const keys = ThreadsSql.readUpTo(
+            sql,
+            body.lastReadAt,
+            body.repoId,
+            now,
+          );
+          SlotsOps.readSubjects(context, keys);
+        });
+        return noContent();
+      }
+      case "POST /threads/:threadId/read": {
+        const threadId = numParam(params, "threadId");
+        context.storage.transactionSync(() => {
+          const read = ThreadsSql.read(sql, threadId, now) ?? notFound();
+          SlotsOps.readSubjects(context, [read]);
+        });
+        return noContent();
+      }
+      case "POST /threads/:threadId/done": {
+        const threadId = numParam(params, "threadId");
+        context.storage.transactionSync(() => {
+          const done = ThreadsSql.done(sql, threadId) ?? notFound();
+          SlotsOps.readSubjects(context, [done]);
+        });
+        return noContent();
+      }
+      case "POST /subjects/read":
+        ThreadsOps.readKeys(
+          context,
+          ThreadsOps.subjectKeysOf(await readObject(request)),
+          now,
+        );
+        return noContent();
+      case "POST /messages": {
+        if (principal === undefined) return notFound();
+        const body = ThreadsOps.messageOf(await readObject(request));
+        return json(ThreadsOps.message(context, principal, body), 201);
+      }
+      case "POST /marks/:thing": {
+        const thing = idParam(params, "thing", THING);
+        const body = markOf(await readObject(request));
+        const answer: Inbox.MarkAnswer = {
+          previous: context.storage.transactionSync(() =>
+            ThreadsSql.moveMark(sql, thing, body.at),
+          ),
+        };
+        return json(answer);
+      }
+      default:
+        return notFound();
+    }
+  }
+
+  async decisions(
+    context: Ctx.Context,
+    key: string,
+    url: URL,
+    request: Request,
+  ): Promise<Response> {
+    const sql = context.sql;
+    switch (key) {
+      case "POST /feed": {
+        const body = feedOf(await readObject(request));
+        const now = context.ports.now();
+        context.storage.transactionSync(() =>
+          DecisionsSql.feed(sql, body.decisions, now),
+        );
+        return noContent();
+      }
+      case "GET /decisions":
+        return json(
+          DecisionsSql.list(
+            sql,
+            idsParam(url, "repoIds"),
+            offsetCursor(url),
+            limitParam(url, PAGE),
+          ),
+        );
+      case "GET /decisions/repos":
+        return json(DecisionsSql.repos(sql, limitParam(url, PAGE)));
+      default:
+        return notFound();
+    }
+  }
+
+  /**
+   * `GET /channel`: the agents' take channel, a Hibernatable WebSocket. Accepted with
+   * ctx.acceptWebSocket, so the Inbox hibernates while nothing is ready. It's sent a hello with what's
+   * ready, then a ready frame of it (leased), and later frames as settle makes more takeable.
+   */
+  channel(context: Ctx.Context, request: Request): Response {
+    if (request.headers.get("Upgrade")?.toLowerCase() !== "websocket")
+      throw new HttpError({
+        status: 426,
+        type: "upgrade",
+        message: "GET /channel is a WebSocket upgrade",
+      });
+    const pair = new WebSocketPair();
+    const client = pair[0];
+    const server = pair[1];
+    this.ctx.acceptWebSocket(server);
+    const now = context.ports.now();
+    context.storage.transactionSync(() => WakeOps.listen(context, now));
+    const hello: Inbox.ChannelFrame = {
+      kind: "hello",
+      pending: SlotsOps.pending(context, now),
+    };
+    server.send(JSON.stringify(hello));
+    SlotsOps.offer(context, now);
+    return new Response(null, { status: 101, webSocket: client });
+  }
+
+  async watches(
+    context: Ctx.Context,
+    key: string,
+    url: URL,
+    params: Readonly<Record<string, string>>,
+    request: Request,
+  ): Promise<Response> {
+    const sql = context.sql;
+    switch (key) {
+      case "GET /watches": {
+        const limit = limitParam(url, PAGE);
+        const watches = WatchesSql.list(
+          sql,
+          url.searchParams.get("cursor") ?? "",
+          limit,
+        );
+        const last = watches.at(-1);
+        const answer: Inbox.WatchesAnswer = {
+          watches,
+          next:
+            watches.length === limit && last !== undefined
+              ? last.watchId
+              : null,
+        };
+        return json(answer);
+      }
+      case "PUT /watches/:watchId": {
+        const watchId = idParam(params, "watchId", WATCH_ID);
+        const body = watchPutOf(await readObject(request));
+        const now = context.ports.now();
+        return json(
+          context.storage.transactionSync(() =>
+            WatchesSql.put(sql, watchId, body, now),
+          ),
+        );
+      }
+      case "DELETE /watches/:watchId":
+        WatchesSql.delete(sql, idParam(params, "watchId", WATCH_ID));
+        return noContent();
+      default:
+        return notFound();
+    }
+  }
+
+  involved(context: Ctx.Context, key: string, url: URL): Response {
+    const sql = context.sql;
+    const limit = limitParam(url, PAGE);
+    switch (key) {
+      case "GET /involved": {
+        const offset = offsetCursor(url);
+        const items = InvolvedSql.search(
+          sql,
+          url.searchParams.get("q") ?? "",
+          offset,
+          limit,
+        );
+        const answer: Inbox.InvolvedAnswer = {
+          items,
+          next: nextOffset(offset, items.length, limit),
+        };
+        return json(answer);
+      }
+      case "GET /open-work": {
+        const after = offsetCursor(url);
+        const page = InvolvedSql.openWork(
+          sql,
+          context.entity.accountId,
+          after,
+          limit,
+        );
+        const answer: Inbox.InvolvedAnswer = {
+          items: page.items,
+          next:
+            page.items.length === limit && page.last !== null
+              ? String(page.last)
+              : null,
+        };
+        return json(answer);
+      }
+      default:
+        return notFound();
+    }
+  }
+
+  async mutes(
+    context: Ctx.Context,
+    key: string,
+    url: URL,
+    params: Readonly<Record<string, string>>,
+    request: Request,
+  ): Promise<Response> {
+    const now = context.ports.now();
+    switch (key) {
+      case "GET /mutes": {
+        const offset = offsetCursor(url);
+        const limit = limitParam(url, PAGE);
+        const mutes = context.storage.transactionSync(() =>
+          MutesSql.list(context.sql, offset, limit, now),
+        );
+        const answer: Inbox.MutesAnswer = {
+          mutes,
+          next: nextOffset(offset, mutes.length, limit),
+        };
+        return json(answer);
+      }
+      case "PUT /mutes/:kind/:key": {
+        const kind = MutesOps.kindOf(params.kind ?? "");
+        const body = MutesOps.mutePutOf(await readObject(request));
+        return json(
+          MutesOps.putMute(context, kind, params.key ?? "", body, now),
+        );
+      }
+      case "DELETE /mutes/:kind/:key":
+        MutesSql.delete(
+          context.sql,
+          MutesOps.kindOf(params.kind ?? ""),
+          params.key ?? "",
+        );
+        return noContent();
+      default:
+        return notFound();
+    }
+  }
+
+  async push(
+    context: Ctx.Context,
+    key: string,
+    params: Readonly<Record<string, string>>,
+    request: Request,
+  ): Promise<Response> {
+    const now = context.ports.now();
+    switch (key) {
+      case "GET /devices": {
+        const answer: Inbox.DevicesAnswer = {
+          devices: PushSql.listDevices(context.sql).map((d) => d.device),
+        };
+        return json(answer);
+      }
+      case "PUT /devices/:deviceId": {
+        const deviceId = idParam(params, "deviceId", DEVICE_ID);
+        const body = PushOps.devicePutOf(await readObject(request));
+        return json(PushOps.putDevice(context, deviceId, body, now));
+      }
+      case "PATCH /devices/:deviceId": {
+        const deviceId = idParam(params, "deviceId", DEVICE_ID);
+        const body = PushOps.devicePatchOf(await readObject(request));
+        return json(PushOps.patchDevice(context, deviceId, body));
+      }
+      case "DELETE /devices/:deviceId":
+        context.storage.transactionSync(() =>
+          PushSql.deleteDevice(
+            context.sql,
+            idParam(params, "deviceId", DEVICE_ID),
+          ),
+        );
+        return noContent();
+      case "POST /devices/:deviceId/test":
+        return json(
+          await PushOps.testDevice(
+            context,
+            idParam(params, "deviceId", DEVICE_ID),
+            now,
+          ),
+        );
+      case "POST /viewing": {
+        const body = PushOps.viewingOf(await readObject(request));
+        context.storage.transactionSync(() => {
+          PushOps.viewing(context, body, now);
+          // Looking at it is reading it.
+          if (body.threadId !== null && body.until > now) {
+            const read = ThreadsSql.read(context.sql, body.threadId, now);
+            if (read !== undefined) SlotsOps.readSubjects(context, [read]);
+          }
+        });
+        return noContent();
+      }
+      case "GET /stats": {
+        const answer: Inbox.StatsAnswer = {
+          hours: PushSql.readStats(context.sql, now),
+        };
+        return json(answer);
+      }
+      default:
+        return notFound();
+    }
+  }
+}
+
+export { InboxDomain, MIGRATIONS };
