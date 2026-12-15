@@ -62,6 +62,7 @@ import {
   type Standing,
   type InvitationsQuery,
   type RolesAnswer,
+  type Team,
   type TeamsWhichAnswer,
   type TeamsExpandAnswer,
   type WhichAnswer,
@@ -670,6 +671,35 @@ function putTeamGrant(
       epoch: TenantSql.bumpEpoch(context.sql),
     };
   });
+}
+
+/** The team `slug` names, or 404: GitHub's paths name a team by its slug. */
+function teamBySlug(context: Tenant.Context, slug: string): Team {
+  requireOrg(context);
+  return (
+    ReachSql.selectTeamBySlug(context.sql, slug) ??
+    refuse(404, "not-found", "No such team")
+  );
+}
+
+/**
+ * `GET /reach/team-slugs/:slug/grants/:repoId`: the team and its role on the repository, for anyone
+ * inside the org (who read its teams); 404 for no such team, repository or grant.
+ */
+function teamGrantBySlug(
+  access: Tenant.ContextAccess,
+  slug: string,
+  repoId: number,
+): { readonly team: Team; readonly role: Role } {
+  const context = access.context;
+  requireOrg(context);
+  TenantAuth.requireInside(access);
+  requireRepo(context, repoId);
+  const team = teamBySlug(context, slug);
+  const role =
+    ReachSql.selectTeamGrant(context.sql, repoId, team.teamId) ??
+    refuse(404, "not-found", "The team has no grant on this repository");
+  return { team, role };
 }
 
 function removeTeamGrant(
@@ -1633,6 +1663,8 @@ export {
   putMember,
   putTeam,
   putTeamGrant,
+  teamBySlug,
+  teamGrantBySlug,
   putTeamMember,
   removeAccess,
   restoreAccess,

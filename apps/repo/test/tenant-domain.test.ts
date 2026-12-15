@@ -848,6 +848,48 @@ describe("membership", () => {
   beforeEach(buildWorld);
   const t = (): string => tenantName("org");
 
+  it("grants, reads and withdraws a team's access by its slug, as GitHub's paths name it", async () => {
+    await ok(t(), "POST", "/reach/teams", as("person"), {
+      slug: "docs",
+      name: "Docs",
+    });
+    await ok(t(), "PUT", "/reach/members/" + String(A.member), as("person"), {
+      role: "member",
+    });
+    const at = "/reach/team-slugs/docs/grants/" + String(REPOS.orgRepo);
+    const none = await call(t(), "GET", at, as("person"));
+    expect(none.status).toBe(404);
+    await none.text();
+    // Only an owner grants; a member is refused.
+    const byMember = await call(t(), "PUT", at, as("member"), {
+      role: "write",
+    });
+    expect(byMember.status).toBe(403);
+    await byMember.text();
+    await ok(t(), "PUT", at, as("person"), { role: "maintain" });
+    // Anyone inside the org reads it; a stranger doesn't.
+    expect(await ok(t(), "GET", at, as("member"))).toMatchObject({
+      team: { slug: "docs", name: "Docs" },
+      role: "maintain",
+    });
+    const stranger = await call(t(), "GET", at, as("stranger"));
+    expect(stranger.status).toBeGreaterThanOrEqual(403);
+    await stranger.text();
+    const noTeam = await call(
+      t(),
+      "PUT",
+      "/reach/team-slugs/nope/grants/" + String(REPOS.orgRepo),
+      as("person"),
+      { role: "write" },
+    );
+    expect(noTeam.status).toBe(404);
+    await noTeam.text();
+    await ok(t(), "DELETE", at, as("person"));
+    const gone = await call(t(), "GET", at, as("person"));
+    expect(gone.status).toBe(404);
+    await gone.text();
+  });
+
   it("keeps a team's members to the org's members, and drops them with the membership", async () => {
     const team = await ok(t(), "POST", "/reach/teams", as("person"), {
       slug: "core",
