@@ -1,5 +1,6 @@
 ---
-// Your fine-grained tokens (GitHub's Settings → Developer settings → Personal access tokens), or,
+// Your tokens (GitHub's Settings → Developer settings → Personal access tokens), fine-grained or
+// full access (your own only, made from your browser session: auth refuses any token, 403), or,
 // with `?for=<agent>`, the tokens of an agent you own. List, generate (`?new=1`; the secret is
 // shown once, in this response, never in a URL), revoke (`?confirm=revoke&id=`). On auth's
 // credentials at that account (lib/account/tokens.ts), which decides who may manage whose tokens: a
@@ -14,7 +15,7 @@ import PageHeader from "../../components/PageHeader.astro";
 import Time from "../../components/Time.astro";
 import SettingsLayout from "../../layouts/SettingsLayout.astro";
 import { HttpError } from "@githost/lib/http-error";
-import { createToken, revokeToken, tokenOwner, tokensOf } from "../../lib/account/tokens";
+import { createFullToken, createToken, revokeToken, tokenOwner, tokensOf } from "../../lib/account/tokens";
 import { agentPath, settingsPath } from "../../lib/format";
 import { flash } from "../../lib/page";
 import { TOKEN_PERMISSIONS, describePermissions, expiresSoon, type Access, type TokenPermission } from "../../lib/tokens";
@@ -25,6 +26,8 @@ const agent = forParam !== "" ? forParam : null;
 const here = `${settingsPath("tokens")}${agent !== null ? `?${new URLSearchParams({ for: agent })}` : ""}`;
 const withQ = (q: Record<string, string>) => `${settingsPath("tokens")}?${new URLSearchParams({ ...(agent !== null ? { for: agent } : {}), ...q })}`;
 const whose = agent ?? "your account";
+// A full-access token is a person's own: an agent's tokens, and an agent signed in, have no choice.
+const mayFull = agent === null && Astro.locals.me?.kind === "user";
 const DAYS = [7, 30, 90, 365] as const;
 
 let owner;
@@ -35,7 +38,8 @@ try {
   throw e;
 }
 
-let created: { name: string; secret: string } | null = null;
+let created: { name: string; secret: string; full: boolean } | null = null;
+let wantsFull = false;
 let formError: string | null = null;
 if (Astro.request.method === "POST") {
   const form = await Astro.request.formData();
@@ -43,6 +47,7 @@ if (Astro.request.method === "POST") {
   try {
     if (action === "create") {
       const name = String(form.get("name") ?? "").trim();
+      wantsFull = mayFull && form.get("access") === "full";
       const permissions: Partial<Record<TokenPermission, Access>> = {};
       for (const p of TOKEN_PERMISSIONS) {
         const v = String(form.get(`perm-${p.key}`) ?? "");
@@ -52,13 +57,16 @@ if (Astro.request.method === "POST") {
       const repos = String(form.get("repos") ?? "").split(/[\s,]+/).map((s) => s.trim()).filter(Boolean);
       const exp = String(form.get("expires") ?? "90");
       if (!name) formError = "Give the token a name, so you can tell it apart later.";
-      else if (!Object.keys(permissions).length) formError = "Choose at least one permission.";
+      else if (wantsFull) {
+        const days = DAYS.find((d) => String(d) === exp) ?? 90;
+        created = { ...(await createFullToken(services, Astro.locals.session, { name, days })), full: true };
+      } else if (!Object.keys(permissions).length) formError = "Choose at least one permission.";
       else if (scope === "selected" && !repos.length) formError = "List the repositories it may reach, as owner/name.";
       else {
         const days = DAYS.find((d) => String(d) === exp) ?? 90;
         const r = await createToken(services, owner, { name, permissions, repositories: scope === "selected" ? repos : "all", days });
         if ("formError" in r) formError = r.formError;
-        else created = r;
+        else created = { ...r, full: false };
       }
     } else if (action === "revoke") {
       const id = String(form.get("id") ?? "");
@@ -89,7 +97,13 @@ const now = Date.now();
 <SettingsLayout title={agent ? `Tokens for ${agent}` : "Tokens"} current={agent ? "agents" : "tokens"}>
   <PageHeader title={agent ? `Tokens for ${agent}` : "Tokens"}>
     <Fragment slot="description">
-      Fine-grained tokens for git and the API: each reaches only the repositories and permissions you give it, never more than {agent !== null ? <a href={agentPath(agent)}>{agent}</a> : "your account"} may do, and expires.
+      {agent !== null ? (
+        <>Fine-grained tokens for git and the API: each reaches only the repositories and permissions you give it, never more than <a href={agentPath(agent)}>{agent}</a> may do, and expires.</>
+      ) : mayFull ? (
+        "Tokens for git and the API. A fine-grained token reaches only the repositories and permissions you give it; a full-access token can do everything you can. Each one expires."
+      ) : (
+        "Fine-grained tokens for git and the API: each reaches only the repositories and permissions you give it, never more than your account may do, and expires."
+      )}
     </Fragment>
     {!showForm && !created && <Button slot="actions" variant="primary" href={withQ({ new: "1" })}>Generate new token</Button>}
   </PageHeader>
@@ -99,7 +113,7 @@ const now = Date.now();
 
     {created && (
       <Flash variant="success" title={`Token “${created.name}” created.`} focus>
-        <span class="token-once">Copy it now: it's shown only this once. Use it as the password for git over HTTPS, or as <code>Authorization: Bearer</code> for the API.</span>
+        <span class="token-once">Copy it now: it's shown only this once. Use it as the password for git over HTTPS, or as <code>Authorization: Bearer</code> for the API.{created.full && " It has full access: whoever holds it can do everything you can, so keep it like your password."}</span>
         <CloneUrl id="new-token" url={created.secret} label="New token" labelHidden copyLabel="Copy token" class="token-secret" />
       </Flash>
     )}
@@ -123,7 +137,21 @@ const now = Date.now();
                 </select>
               </div>
             </div>
-            <fieldset class="token-set">
+            {mayFull && (
+              <fieldset class="token-set">
+                <legend>What it can do</legend>
+                <label class="token-choice token-kind">
+                  <input type="radio" name="access" value="fine-grained" checked={!wantsFull} />
+                  <span>Fine-grained <span class="token-perm-hint">Only the repositories and permissions you choose below.</span></span>
+                </label>
+                <label class="token-choice token-kind">
+                  <input type="radio" name="access" value="full" checked={wantsFull} aria-describedby="token-full-note" />
+                  <span>Full access <span class="token-perm-hint">Everything you can do, including managing organizations and agents.</span></span>
+                </label>
+                <p class="token-full-note" id="token-full-note"><Icon name="alert" /> <span>Anyone who holds this token can act as you everywhere: every repository, your organizations and your agents. Use it only where a fine-grained token can't do the job, such as making agents for an organization, and revoke it when you're done.</span></p>
+              </fieldset>
+            )}
+            <fieldset class="token-set token-fine">
               <legend>Repository access</legend>
               <label class="token-choice"><input type="radio" name="repositories" value="all" checked /> All repositories {whose} can reach</label>
               <label class="token-choice"><input type="radio" name="repositories" value="selected" /> Only these repositories</label>
@@ -134,7 +162,7 @@ const now = Date.now();
               </div>
             </fieldset>
           </div>
-          <fieldset class="token-set token-perms-set">
+          <fieldset class="token-set token-perms-set token-fine">
             <legend class="token-perms-h">Permissions</legend>
             <ul class="token-perms">
               {TOKEN_PERMISSIONS.map((p) => (
@@ -177,8 +205,8 @@ const now = Date.now();
                     <div class="set-who">
                       <span class="set-icon" aria-hidden="true"><Icon name="key" /></span>
                       <div class="set-row-main">
-                        <p class="set-row-h"><span class="token-name">{t.name}</span> {t.revokedAt ? <Label size="sm" variant="danger">Revoked</Label> : expired ? <Label size="sm" variant="attention">Expired</Label> : null}</p>
-                        <p class="set-row-d token-what">{describePermissions(t)} · {t.repositories === "all" ? "all repositories" : [...t.repositories, ...(t.deleted > 0 ? [t.deleted === 1 ? "a deleted repository" : `${t.deleted} deleted repositories`] : []), ...(t.unread > 0 ? [`and ${t.unread} more`] : [])].join(", ")}{t.refs?.length ? ` · refs ${t.refs.join(", ")}` : ""}</p>
+                        <p class="set-row-h"><span class="token-name">{t.name}</span>{t.fullAccess && <> <Label size="sm" variant={dead ? "default" : "attention"}>Full access</Label></>} {t.revokedAt ? <Label size="sm" variant="danger">Revoked</Label> : expired ? <Label size="sm" variant="attention">Expired</Label> : null}</p>
+                        <p class="set-row-d token-what">{t.fullAccess ? (agent !== null ? `Everything ${agent} may do` : "Everything you can do, including organizations and agents") : <>{describePermissions(t)} · {t.repositories === "all" ? "all repositories" : [...t.repositories, ...(t.deleted > 0 ? [t.deleted === 1 ? "a deleted repository" : `${t.deleted} deleted repositories`] : []), ...(t.unread > 0 ? [`and ${t.unread} more`] : [])].join(", ")}{t.refs?.length ? ` · refs ${t.refs.join(", ")}` : ""}</>}</p>
                         <p class="set-row-d">
                           {t.revokedAt ? <>Revoked <Time at={t.revokedAt} /></> : t.expiresAt === null ? "Never expires" : expiresSoon(t.expiresAt, now) && !t.revokedAt ? <Label size="sm" variant="attention">Expires <Time at={t.expiresAt} format="words" /></Label> : <>{expired ? "Expired" : "Expires"} <Time at={t.expiresAt} format="date" /></>}
                           {" · "}{t.lastUsedAt ? <>Last used <Time at={t.lastUsedAt} /></> : "Never used"}
@@ -215,6 +243,18 @@ const now = Date.now();
   .token-two .field, .token-repos { margin: 0; }
   /* The list is asked for only under "Only these repositories" (no script: the radio decides). */
   .token-set:not(:has(input[name="repositories"][value="selected"]:checked)) .token-repos { display: none; }
+  /* Full access has no repositories or permissions to choose, and says what it means instead. */
+  form:has(input[name="access"][value="full"]:checked) .token-fine,
+  form:not(:has(input[name="access"][value="full"]:checked)) .token-full-note { display: none; }
+  .token-full-note {
+    display: flex;
+    gap: var(--space-2);
+    margin: 0;
+    padding: var(--space-3);
+    border-radius: var(--radius);
+    background: var(--bg-attention-subtle);
+    font-size: var(--text-sm);
+  }
   .token-set {
     border: 0;
     margin: 0;
@@ -236,6 +276,7 @@ const now = Date.now();
     gap: var(--space-2);
     font-size: var(--text-sm);
   }
+  .token-kind { align-items: flex-start; }
   .token-repos { padding-left: calc(var(--space-2) + 16px); }
   /* The rule above Permissions is the legend's own: a fieldset's border runs behind its legend in
      Safari even when the legend floats, so a border on the fieldset vanished there. */

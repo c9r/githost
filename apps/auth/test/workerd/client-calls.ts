@@ -128,6 +128,14 @@ const CALLS = {
     const ref = refOf(f);
     return CredentialClient.createToken(access, ref, f.body);
   },
+  "POST /tokens/full": (
+    f: Fixture<Credential.FullTokenBody, unknown>,
+    sent: Sent[],
+  ) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+    return CredentialClient.createFullToken(access, ref, f.body);
+  },
   "DELETE /credentials": (f: AnyFixture, sent: Sent[]) => {
     const access = account(f, sent);
     const ref = refOf(f);

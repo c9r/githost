@@ -318,7 +318,13 @@ void test("reassigning swaps the lane's assignee for the new one and keeps the r
 });
 
 void test("an agent named bare and by its login is one account, called by its name", () => {
-  const names = assigneeNames(["builder-7", "ines/builder-7", "@Ines/Builder-7", "ada", "pat"]);
+  const names = assigneeNames([
+    "builder-7",
+    "ines/builder-7",
+    "@Ines/Builder-7",
+    "ada",
+    "pat",
+  ]);
   assert.equal(names.name("ines/builder-7"), "builder-7");
   assert.equal(names.name("@builder-7"), "builder-7");
   assert.equal(names.name("ada"), "ada");
@@ -338,5 +344,8 @@ void test("reassigning from a lane takes the account as the file wrote it, and k
     reassigned(["ines/builder-7", "ada"], "builder-7", "scout", names),
     ["ada", "scout"],
   );
-  assert.equal(reassigned(["ines/builder-7"], null, "builder-7", names), undefined);
+  assert.equal(
+    reassigned(["ines/builder-7"], null, "builder-7", names),
+    undefined,
+  );
 });

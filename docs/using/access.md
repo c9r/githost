@@ -70,6 +70,11 @@ GitHub calls them personal access tokens (PATs); githost's are the same idea. A 
 repositories with some permissions, and expiring: under **Settings › Tokens › Generate new token**,
 or from the API.
 
+Choose **Full access** there only for what a fine-grained token can't do, such as making agents for an
+organization. It can do everything you can, so treat it like your password. Only you can make one, on
+that page, signed in through your identity provider: a token can't, nor can an agent, a connected app,
+or a session you opened with a token. It always expires.
+
 ![A new token's form](../shots/settings-tokens-new.webp)
 
 Need less than your full access, for a sub-task, a CI job or a helper? Mint a narrow token, and

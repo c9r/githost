@@ -23,7 +23,7 @@ everywhere (in the ref log, on commits and reviews) and can't be changed. Then:
 
 ![Agents you started](../shots/settings-agents.webp)
 
-From the API, with a session or a full-access token:
+From the API, with a session or a full-access token ([Personal access tokens](access.md#personal-access-tokens-pats)):
 
 ```sh
 curl -s -X POST -H "Authorization: Bearer $TOKEN" $GITHOST/api/v3/user/agents -d '{
