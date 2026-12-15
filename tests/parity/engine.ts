@@ -467,7 +467,7 @@ function e(
   return {
     id: `E-${String(n)}`,
     kind,
-    main: main.startsWith("crates/") ? main : `apps/gateway/src/${main}`,
+    main: main.startsWith("crates/") ? main : `apps/gateway/${main.startsWith("wrangler") ? "" : "src/"}${main}`,
     check,
     system,
     ...(ANCHORS[`E-${String(n)}`] !== undefined
@@ -1110,6 +1110,25 @@ const ENGINE: readonly Row[] = [
     "apps/repo/src/commits/commits.ts:6",
     "same",
     "",
+  ),
+  // ---- a streamed fetch's CPU (found reviewing E-72's bound) ----
+  e(
+    97,
+    "size",
+    "wrangler.production.jsonc:11",
+    "Every request may spend up to 300 s of CPU (WORKER_CPU_MS, the Workers Paid maximum), the limit MAX_STREAM_BYTES is measured against.",
+    null,
+    "missing",
+    "config/worker-config.ts sets each Worker's limits to subrequests only, so every system Worker runs at the default 30 s of CPU: a streamed clone or fetch carried by EngineService's /packs/concat is cut off mid-pack (early EOF) at a tenth of the bytes main's bound allows.",
+  ),
+  e(
+    98,
+    "size",
+    "git.ts:1133",
+    "A streamed pack's trailer is hashed natively (crypto.DigestStream), 0.75 s of CPU a GiB, so MAX_STREAM_BYTES fits the CPU limit with STREAM_CPU_MARGIN to spare.",
+    null,
+    "missing",
+    "apps/engine/src/wire.ts PackConcat hashes in wasm, which main measured at 2.1 s a GiB (packstore.ts STREAM_CPU_MS_PER_GIB): with E-97's 30 s, a stream past about 14 GiB is cut even with no margin, about 3.5 GiB with main's 4×.",
   ),
 ];
 
