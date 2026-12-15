@@ -3201,6 +3201,19 @@ const TENANTS: Record<
     return undefined;
   },
   t101: (method, url) => {
+    // ada's agents' counts and latest acts: builder-1 in 2 repositories, active an hour ago.
+    if (method === "GET" && url.pathname === "/feed/agents")
+      return json({
+        agents: [
+          {
+            agentId: BUILDER,
+            events: 12,
+            lastAt: now - H,
+            lastPushAt: now - 2 * H,
+            repos: 2,
+          },
+        ],
+      });
     if (method === "GET" && url.pathname === "/views/sources")
       return json({
         sources: [{ sourceId: 1, sig: null, epoch: 0, role: "owner" }],

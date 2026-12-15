@@ -2006,6 +2006,8 @@ void describe("server rendering", () => {
     assert.match(mine, /ada\/builder-1/);
     assert.match(mine, /Builder/);
     assert.match(mine, /ada\/old-bot/);
+    // Each one's repositories and latest act, from ada's Tenant (GET /feed/agents).
+    assert.match(mine, />2 repositories<\/a> · active <time/);
     // Paging links land on the list.
     assert.doesNotMatch(mine, /href="[^"]*after=[^"#]*"/);
     // An org's agents, for its owner: the same panel, on the org's Account.

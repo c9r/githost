@@ -34,7 +34,7 @@ if (Astro.request.method === "POST") {
 }
 
 const at = keyAt(Astro.url, nameKey);
-const agents = await listOwned(services, o, at.after);
+const agents = await listOwned(services, o, at.after, { stats: true });
 const links = keyLinks(Astro.url, at, agents.next);
 const q = Astro.url.searchParams;
 const showForm = owner && (q.get("new") === "1" || formError !== null);
