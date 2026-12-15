@@ -13,12 +13,15 @@ import type {
 import { describe, expect, it } from "vitest";
 import type { Principal } from "@githost/lib/claims";
 import type * as Forks from "../src/forks/forks.ts";
+import * as ForksOps from "../src/forks/forks-ops.ts";
 import * as ForksSql from "../src/forks/forks-sql.ts";
 import type { NetworkDomain } from "../src/network/network-domain.ts";
 import * as PacksActor from "../src/packs/packs-actor.ts";
 import * as PacksSql from "../src/packs/packs-sql.ts";
 import { ZERO_OID } from "../src/refs/refs.ts";
+import * as RefsOps from "../src/refs/refs-ops.ts";
 import * as RefsSql from "../src/refs/refs-sql.ts";
+import * as PullsSql from "../src/pulls/pulls-sql.ts";
 import { codeGrant } from "../src/code/code-ops.ts";
 import { portsFromEnv } from "../src/repo/ports.ts";
 import type { RepoDomain } from "../src/repo/repo-domain.ts";
@@ -411,6 +414,55 @@ describe("forks", () => {
     );
     expect(keys.plain).toEqual([parentPack]);
     expect(keys.forPull).toEqual([parentPack, forkPack]);
+
+    // The fork's push to the branch moves the pull on the base: the head told it.
+    expect(
+      await runInDurableObject(domain(forkId), (_: RepoDomain, state: DurableObjectState) =>
+        ForksSql.selectOutgoing(state.storage.sql, "feature", 0, 10),
+      ),
+    ).toEqual([parentId]);
+    const pushed = oid(0xbeef);
+    await runInDurableObject(domain(forkId), (instance: RepoDomain) => {
+      instance.context = undefined;
+      const context = instance.initContext();
+      if (context === undefined) throw new Error("no fork");
+      context.storage.transactionSync(() =>
+        RefsOps.apply(
+          { context, claims: undefined, iss: undefined },
+          [{ name: "refs/heads/feature", old: feature, new: pushed, forced: false }],
+          {
+            by: { accountId: 4303, ownerId: null },
+            kind: "user",
+            reason: "push",
+            session: null,
+            chain: [],
+          },
+          Date.now(),
+          false,
+        ),
+      );
+    });
+    // The fork's queue holds the step (its other messages need an engine): run it alone.
+    await runInDurableObject(domain(forkId), async (instance: RepoDomain) => {
+      const context = instance.initContext();
+      if (context === undefined) throw new Error("no fork");
+      const [row] = context.sql
+        .exec<{ payload: string }>(
+          "SELECT payload FROM actor_queue WHERE type = 'forks/sync-outgoing'",
+        )
+        .toArray();
+      if (row === undefined) throw new Error("no synchronize queued");
+      await ForksOps.syncOutgoingStep(
+        context,
+        JSON.parse(row.payload) as ForksOps.SyncOutgoingMessage,
+      );
+    });
+    const head = await runInDurableObject(
+      domain(parentId),
+      (_: RepoDomain, state: DurableObjectState) =>
+        PullsSql.selectRow(state.storage.sql, number)?.headOid,
+    );
+    expect(head).toBe(pushed);
 
     // A head outside the network.
     const strangerId = await make("unrelated");

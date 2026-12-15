@@ -11,6 +11,9 @@ import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
 import * as RecordEvent from "../events/record.ts";
 import * as PacksSql from "../packs/packs-sql.ts";
+import * as MergeQueueOps from "../merge-queue/merge-queue-ops.ts";
+import * as MergeQueuePath from "../merge-queue/merge-queue-path.ts";
+import { MAX_TRACKING } from "../pulls/pulls-ops.ts";
 import * as PullsSql from "../pulls/pulls-sql.ts";
 import type * as Refs from "../refs/refs.ts";
 import { ZERO_OID } from "../refs/refs.ts";
@@ -182,6 +185,7 @@ function lend(
   context: Repo.Context,
   base: number,
   networkId: number,
+  track: string | null,
 ): Forks.Lent {
   if (
     base === context.entity.repoId ||
@@ -192,6 +196,11 @@ function lend(
       type: "forbidden",
       message: "not in that fork network",
     });
+  // A pull opening from `track`: this repository's pushes to it tell the base (synchronize).
+  if (track !== null)
+    context.storage.transactionSync(() =>
+      ForksSql.trackOutgoing(context.sql, track, base),
+    );
   return { keys: lent(context.sql).map((p) => p.key) };
 }
 
@@ -207,13 +216,17 @@ async function borrowedFor(
   const pull = PullsSql.selectRow(context.sql, number);
   if (pull === undefined || pull.headRepoId === context.entity.repoId)
     return [];
-  return headKeys(context, pull.headRepoId);
+  return headKeys(context, pull.headRepoId, null);
 }
 
-/** Head repository `headRepoId`'s live keys, lent to this one; 422 outside this network. */
+/**
+ * Head repository `headRepoId`'s live keys, lent to this one; 422 outside this network. `track`: the
+ * branch a pull is opening from, which the head records for its pushes to tell this repository.
+ */
 async function headKeys(
   context: Repo.Context,
   headRepoId: number,
+  track: string | null,
 ): Promise<readonly string[]> {
   const networkId = ForksSql.selectNetwork(context.sql);
   const keys =
@@ -223,6 +236,7 @@ async function headKeys(
           headRepoId,
           context.entity.repoId,
           networkId,
+          track,
         );
   if (keys === "refused")
     return invalid(
@@ -374,10 +388,140 @@ async function listForks(
   );
 }
 
-export type { ForksCopyRefsMessage as CopyRefsMessage };
+/** How many bases one synchronize step tells (forks.md): the rest go to the next step. */
+const SYNC_STEP = 3;
+
+interface ForksSyncOutgoingMessage {
+  readonly type: "forks/sync-outgoing";
+  readonly ref: string;
+  readonly before: Repo.Oid;
+  readonly after: Repo.Oid;
+  readonly forced: boolean;
+  readonly by: Repo.Actor | null;
+  /** The last base told: the step resumes after it. */
+  readonly cursor: number;
+}
+
+/**
+ * A ref write moved branch `ref` here (RefsOps.apply, in its transaction): when bases have pulls
+ * from it, one forks/sync-outgoing tells them. Synchronous, no subrequest. A deleted branch moves no
+ * pull's head, as for a branch in the base itself.
+ */
+function headPushed(
+  sql: SqlStorage,
+  ref: string,
+  push: {
+    readonly before: Repo.Oid;
+    readonly after: Repo.Oid;
+    readonly forced: boolean;
+  },
+  by: Repo.Actor | null,
+): void {
+  if (push.after === ZERO_OID || !ForksSql.hasOutgoing(sql, ref)) return;
+  const message: ForksSyncOutgoingMessage = {
+    type: "forks/sync-outgoing",
+    ref,
+    ...push,
+    by,
+    cursor: 0,
+  };
+  QueueSql.enqueue(sql, message, { priority: Queue.PRIORITY_BACKGROUND });
+}
+
+/**
+ * forks/sync-outgoing: tell ≤ SYNC_STEP bases that `ref` moved (one call each), and queue the rest.
+ * A base that answers no open pull (or is gone) is forgotten. A failed call throws, and the queue
+ * retries the step: a base told twice finds its pulls already at the head and moves nothing.
+ */
+async function syncOutgoingStep(
+  context: Repo.Context,
+  message: ForksSyncOutgoingMessage,
+): Promise<void> {
+  const bases = ForksSql.selectOutgoing(
+    context.sql,
+    message.ref,
+    message.cursor,
+    SYNC_STEP + 1,
+  );
+  const now = bases.slice(0, SYNC_STEP);
+  const done: number[] = [];
+  const act = ActsSql.tell(
+    context.sql,
+    ActsSql.select(context.sql, message.act),
+  );
+  for (const base of now) {
+    const answer = await context.ports.forks.synchronized(base, {
+      head: context.entity.repoId,
+      ref: message.ref,
+      before: message.before,
+      after: message.after,
+      forced: message.forced,
+      by: message.by,
+    });
+    if (answer === "gone" || answer.open === 0) done.push(base);
+  }
+  context.storage.transactionSync(() => {
+    for (const base of done)
+      ForksSql.dropOutgoing(context.sql, message.ref, base);
+    const last = now.at(-1);
+    if (bases.length > SYNC_STEP && last !== undefined)
+      QueueSql.enqueue(
+        context.sql,
+        { ...message, cursor: last },
+        { priority: Queue.PRIORITY_BACKGROUND },
+      );
+  });
+}
+
+/**
+ * POST /forks/synchronized, in a base: head repository `body.head`'s branch moved. Each open pull
+ * it heads here follows it (MergeQueueOps.pushedHead, as a push here does), as whoever pushed.
+ * No subrequest; the outdate and the compute are queued.
+ */
+function synchronized(
+  access: Repo.ContextAccess,
+  body: Forks.Synchronized,
+  now: number,
+): Forks.SynchronizedAnswer {
+  const { context } = access;
+  return context.storage.transactionSync(() => {
+    const open = PullsSql.selectOpenPullsWithHead(
+      context.sql,
+      body.head,
+      body.ref,
+      MAX_TRACKING,
+    ).length;
+    const { act, ...push } = body;
+    if (open > 0)
+      MergeQueueOps.pushedHead(
+        access,
+        MergeQueuePath.domainPath,
+        body.by === null
+          ? null
+          : { actor: body.by, role: null, relation: "contributor", chain: [] },
+        {
+          branch: body.ref,
+          before: body.before,
+          after: body.after,
+          forced: body.forced,
+        },
+        now,
+        body.head,
+      );
+    return { open };
+  });
+}
+
+export type {
+  ForksCopyRefsMessage as CopyRefsMessage,
+  ForksSyncOutgoingMessage as SyncOutgoingMessage,
+};
 export {
   borrowedFor,
   copyRefsStep,
+  headPushed,
+  synchronized,
+  syncOutgoingStep,
   headKeys,
   initFork,
   lend,

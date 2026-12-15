@@ -8,7 +8,8 @@
 import type { CodeActions } from "@githost/engine/contract";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
-import { codeGrant } from "../code/code-ops.ts";
+import { grantWith } from "../code/code-ops.ts";
+import * as ForksOps from "../forks/forks-ops.ts";
 import { ZERO_OID } from "../refs/refs.ts";
 import type * as Repo from "../repo/repo.ts";
 import * as PullsOps from "./pulls-ops.ts";
@@ -86,10 +87,11 @@ async function changedSince(
   context: Repo.Context,
   ours: Repo.Oid,
   theirs: Repo.Oid,
+  borrowed: readonly string[],
 ): Promise<string[] | null> {
   const answer = await context.ports.engine.code<
     CodeActions["mergeability"]["answer"]
-  >(await codeGrant(context, null), "mergeability", {
+  >(await grantWith(context, null, "code", borrowed), "mergeability", {
     ours,
     theirs,
     methods: [],
@@ -111,9 +113,11 @@ async function pushedPaths(
   m: PullsOutdateMessage,
 ): Promise<string[] | null> {
   if (m.before === ZERO_OID) return null;
-  const ahead = await changedSince(context, m.before, m.after);
+  // The pulls share one head: a fork's lends its packs once for both reads (forks/lend, 1).
+  const borrowed = await ForksOps.borrowedFor(context, m.numbers[0] ?? null);
+  const ahead = await changedSince(context, m.before, m.after, borrowed);
   if (ahead === null || !m.forced) return ahead;
-  const undone = await changedSince(context, m.after, m.before);
+  const undone = await changedSince(context, m.after, m.before, borrowed);
   return undone === null ? null : [...new Set([...ahead, ...undone])];
 }
 
@@ -176,8 +180,8 @@ const pullsPolicies: Queue.Policies<PullsMessage> = {
   "pulls/outdate": {
     kind: "must-not-be-lost",
     why: "Queued because the push's transaction can't read the engine. Lost, review comments would keep lines the push changed and show them against the wrong text; nothing else would outdate them. A failed read schedules its own retry, and the last one outdates every earlier comment.",
-    // Two mergeability calls on a rewrite (each side's paths); codeGrant reads no port.
-    cost: 2,
+    // Two mergeability calls on a rewrite (each side's paths), and a fork head's loan.
+    cost: 3,
   },
 };
 
