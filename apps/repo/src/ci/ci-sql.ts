@@ -594,12 +594,6 @@ function combinedStatus(
 }
 
 /**
- * The states the merge gate reads at `head`: each of `required` (its check run's and its status's,
- * the worse of the two; pending when neither reported), then up to MAX_FAILING other failing
- * contexts. One primary-key probe per required context and two index walks: bounded by the rule's
- * contexts, never by how many reported.
- */
-/**
  * A context the rule wants githost's runner to produce: only a workflow job's check run of that
  * name counts, at its run's current attempt (the witnessed kind the runner made). A status or a
  * check run posted through the API doesn't: with only such a report, the context is "reported".
@@ -633,6 +627,13 @@ function runnerState(
   return report.length > 0 ? "reported" : "pending";
 }
 
+/**
+ * The states the merge gate reads at `head`: each of `required` (as main's gate read it: passing
+ * when its check run or its status passes, else pending while either runs or neither reported,
+ * else failing; a context in `runner` reads runnerState), then up to MAX_FAILING other failing
+ * contexts. One primary-key probe per required context (two for the runner's) and two index
+ * walks: bounded by the rule's contexts, never by how many reported.
+ */
 function checkStates(
   sql: SqlStorage,
   head: Repo.Oid,
@@ -658,13 +659,19 @@ function checkStates(
       )
       .toArray()
       .map((r) => r.rank);
-    const rank = ranks.length === 0 ? 1 : Math.min(...ranks);
+    // As main's gate read it: a passing check run or status passes the context, else one still
+    // running keeps it pending; it fails only when neither passes nor runs.
+    const rank = ranks.length === 0 ? 1 : Math.max(...ranks);
     out.push({ context, state: STATE_OF[rank] ?? "pending" });
   }
   const failing = sql
     .exec<{ context: string }>(
-      "SELECT name AS context FROM ci_check_latest WHERE head_oid = ?1 AND rank = 0 " +
-        "UNION SELECT context FROM ci_status_latest WHERE oid = ?1 AND rank = 0 ORDER BY context LIMIT ?2",
+      // Failing on one side and not passing or running on the other (as a required context reads).
+      "SELECT name AS context FROM ci_check_latest c WHERE head_oid = ?1 AND rank = 0 " +
+        "AND NOT EXISTS (SELECT 1 FROM ci_status_latest s WHERE s.oid = ?1 AND s.context = c.name AND s.rank > 0) " +
+        "UNION SELECT context FROM ci_status_latest s WHERE oid = ?1 AND rank = 0 " +
+        "AND NOT EXISTS (SELECT 1 FROM ci_check_latest c WHERE c.head_oid = ?1 AND c.name = s.context AND c.rank > 0) " +
+        "ORDER BY context LIMIT ?2",
       head,
       MAX_FAILING + required.length,
     )

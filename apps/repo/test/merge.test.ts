@@ -710,7 +710,7 @@ describe("merge: auto-merge", () => {
     ]);
   });
 
-  it("reads required checks from ci: absent is pending, the worse of check and status counts", async () => {
+  it("reads required checks from ci: absent is pending; a passing check run or status passes it, as on main", async () => {
     const out = await withCollab((access) => {
       const n = openPull(access);
       ProtectionSql.put(
@@ -733,6 +733,13 @@ describe("merge: auto-merge", () => {
           n,
         ).gate.blockers.map((b) => [b.rule, b.reason]);
       const absent = read();
+      CiOps.createCheck(
+        access,
+        agent,
+        { name: "ci/test", headOid: B, conclusion: "failure" },
+        T0,
+      );
+      const failed = read();
       CiOps.createStatus(
         access,
         agent,
@@ -740,13 +747,7 @@ describe("merge: auto-merge", () => {
         { state: "success", context: "ci/test" },
         T0,
       );
-      CiOps.createCheck(
-        access,
-        agent,
-        { name: "ci/test", headOid: B, conclusion: "failure" },
-        T0,
-      );
-      const worse = read();
+      const either = read();
       CiOps.createCheck(
         access,
         agent,
@@ -761,7 +762,8 @@ describe("merge: auto-merge", () => {
       );
       return {
         absent,
-        worse,
+        failed,
+        either,
         passed: read(),
         failing: MergeOps.mergeBox(access, { acting: owner, bypass: false }, n)
           .gate.failing,
@@ -770,7 +772,13 @@ describe("merge: auto-merge", () => {
     expect(out.absent.map(([rule]) => rule)).toContain(
       "required_status_checks",
     );
-    expect(out.worse.map(([rule]) => rule)).toContain("required_status_checks");
+    expect(out.failed.map(([rule]) => rule)).toContain(
+      "required_status_checks",
+    );
+    // The check run failed and the status passed: the passing one counts.
+    expect(out.either.map(([rule]) => rule)).not.toContain(
+      "required_status_checks",
+    );
     expect(out.passed.map(([rule]) => rule)).not.toContain(
       "required_status_checks",
     );
