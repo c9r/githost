@@ -241,6 +241,17 @@ interface SessionListedBody {
   readonly compact: SessionCompact;
   /** The runner its live session (starting, running, asleep) is on; null when none is live. */
   readonly runner: string | null;
+  /** Its reported usage and what its live session is doing; null until it has reported. */
+  readonly usage: UsageListed | null;
+  /** Its budget, spend and allotments; null until it has a budget or spends. */
+  readonly budget: Budget.State | null;
+}
+
+/** An agent as its owner's list keeps it (SessionListed): its compact state, usage and budget. */
+interface SessionOwnerListed {
+  readonly session: SessionCompact;
+  readonly usage: UsageListed | null;
+  readonly budget: Budget.State | null;
 }
 
 type UsageActivity = "working" | "idle";
@@ -679,6 +690,7 @@ export type {
   SessionWakeCheck as WakeCheck,
   SessionHeardBody as HeardBody,
   SessionListedBody as ListedBody,
+  SessionOwnerListed as OwnerListed,
   SessionJobAgent as JobAgent,
   SessionWakeAsked as WakeAsked,
   UsageActivity as Activity,

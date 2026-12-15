@@ -81,10 +81,15 @@ CREATE TABLE SessionState (
   listedDirty INTEGER NOT NULL CHECK (listedDirty IN (0, 1))
 ) STRICT;
 
--- At an owner's object (a person's or an organization's): each of its agents' compact state, as
--- the agent's own object last told it (session/listed). A told generation at or below the row's
--- changes nothing. The runner its live session is on is RunnerPlacement (src/runner/), written
--- with it.
+-- At an owner's object (a person's or an organization's): each of its agents' compact state, its
+-- reported usage and its budget, as the agent's own object last told them (session/listed). A told
+-- generation at or below the row's changes nothing. The runner its live session is on is
+-- RunnerPlacement (src/runner/), written with it.
+--
+-- Usage (Session.UsageListed): its tokens summed across its sessions and models, and what its live
+-- session is doing; all null until it has reported (usageRequests null is none). Budget
+-- (Budget.State, micro-dollars): null until it has one or spends (budgetSpent null is none);
+-- `budget` null within one is unlimited.
 CREATE TABLE SessionListed (
   accountId INTEGER NOT NULL,
   agentId INTEGER NOT NULL,
@@ -92,5 +97,18 @@ CREATE TABLE SessionListed (
   state TEXT NOT NULL CHECK (state IN ('starting', 'running', 'asleep', 'stopping', 'ended', 'unheard', 'none')),
   since INTEGER,
   session TEXT,
+  usageRequests INTEGER,
+  usageInput INTEGER,
+  usageOutput INTEGER,
+  usageCacheCreation INTEGER,
+  usageCacheRead INTEGER,
+  activity TEXT CHECK (activity IN ('working', 'idle')),
+  activitySince INTEGER,
+  budget INTEGER,
+  budgetSpent INTEGER,
+  budgetAllotted INTEGER,
+  -- JSON array of model ids priced at the dearest.
+  budgetUnpriced TEXT,
+  budgetExhaustedAt INTEGER,
   PRIMARY KEY (accountId, agentId)
 ) STRICT;

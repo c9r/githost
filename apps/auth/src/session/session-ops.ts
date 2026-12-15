@@ -34,6 +34,7 @@ import * as AccountSql from "../account/account-sql.ts";
 import { agentPage } from "../account/names.ts";
 import * as AgentsOps from "../agents/agents-ops.ts";
 import * as AgentsSql from "../agents/agents-sql.ts";
+import * as Budget from "../budget/budget.ts";
 import * as BudgetOps from "../budget/budget-ops.ts";
 import * as BudgetSpendOps from "../budget/budget-spend-ops.ts";
 import * as LedgerSql from "../budget/ledger-sql.ts";
@@ -231,6 +232,9 @@ function parseListedBody(body: unknown): Session.ListedBody {
     !(compact.session === null || typeof compact.session === "string")
   )
     throw invalid("compact: {state, since, session}");
+  const budget = body.budget === null ? null : Budget.readState(body.budget);
+  if (budget === undefined)
+    throw invalid("budget: {budget, spent, allotted, unpriced, exhaustedAt}");
   return {
     agentId,
     generation,
@@ -240,6 +244,37 @@ function parseListedBody(body: unknown): Session.ListedBody {
       session: compact.session,
     },
     runner,
+    usage: parseListedUsage(body.usage),
+    budget,
+  };
+}
+
+const isCount = (value: unknown): value is number =>
+  typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+
+/** PUT /session/listed's usage: its tokens, and what its live session is doing; or null. */
+function parseListedUsage(value: unknown): Session.Listed | null {
+  if (value === null) return null;
+  const tokens = Session.isRecord(value) ? value.tokens : undefined;
+  const activity = Session.isRecord(value) ? value.activity : undefined;
+  const since = Session.isRecord(value) ? value.activitySince : undefined;
+  if (
+    !Session.isRecord(tokens) ||
+    !isCount(tokens.uncached) ||
+    !isCount(tokens.cached) ||
+    !isCount(tokens.output) ||
+    !(activity === null || activity === "working" || activity === "idle") ||
+    !(since === null || isTime(since))
+  )
+    throw invalid("usage: {tokens, activity, activitySince} or null");
+  return {
+    tokens: {
+      uncached: tokens.uncached,
+      cached: tokens.cached,
+      output: tokens.output,
+    },
+    activity,
+    activitySince: since,
   };
 }
 
@@ -370,12 +405,58 @@ function recompact(context: Account.Context): void {
   )
     return;
   SessionSql.writeCompact(sql, accountId, next);
-  if (SessionSql.markListed(sql, accountId))
+  relist(context);
+}
+
+/**
+ * The owner is to hear the agent again (its compact state, usage or budget changed): the listed
+ * mark is set and the generation goes up, and the one session/listed message is queued if the mark
+ * wasn't set. Call it in the transaction of the change. Nothing for an account that isn't an agent.
+ */
+function relist(context: Account.Context): void {
+  if (context.entity.type !== "Bot") return;
+  if (SessionSql.markListed(context.sql, context.entity.accountId))
     QueueSql.enqueue(
-      sql,
+      context.sql,
       { type: "session/listed" },
       { priority: Queue.PRIORITY_BACKGROUND },
     );
+}
+
+/**
+ * What the owner's list shows of the agent: all it has used, what its live session is doing, and its
+ * budget (1 call for each budget it has spent from but its own). Nothing until it has used any.
+ */
+async function listedUse(
+  context: Account.Context,
+  live: Session.Val | undefined,
+): Promise<Pick<Session.ListedBody, "usage" | "budget">> {
+  const used = await BudgetSpendOps.usedOf(context, crypto.randomUUID(), {
+    by: "total",
+  });
+  const state = BudgetOps.shownState(context, used);
+  const doing =
+    live === undefined || live.doing === null
+      ? { activity: null, activitySince: null }
+      : activityOf(live.doing, live);
+  return {
+    usage:
+      used.length === 0 && doing.activity === null
+        ? null
+        : {
+            tokens: used.reduce<Session.Tokens>(
+              (sum, u) => ({
+                uncached: sum.uncached + u.uncached,
+                cached: sum.cached + u.cached,
+                output: sum.output + u.output,
+              }),
+              { uncached: 0, cached: 0, output: 0 },
+            ),
+            activity: doing.activity,
+            activitySince: doing.activitySince,
+          },
+    budget: state.budget === null && state.spent === 0 ? null : state,
+  };
 }
 
 /** The agent's compact state, as kept. */
@@ -1238,8 +1319,8 @@ const isFinalRefusal = (error: unknown): boolean =>
   error.status !== 429;
 
 /**
- * The session/listed message, at the agent: tell its owner its compact state and the runner its live
- * session is on (1). Must not be lost: the listed mark stays set until the owner has the generation
+ * The session/listed message, at the agent: tell its owner its compact state, the runner its live
+ * session is on, its usage and its budget, as they stand when this runs (1). Must not be lost: the listed mark stays set until the owner has the generation
  * this told, so a push that fails stays pending. The mark clears only when the PUT landed (or was
  * refused for good, as a 404 for an owner that doesn't list it) and the generation is still the one
  * sent; else this queues its own successor (now after a change meanwhile, with backoff after a
@@ -1277,6 +1358,7 @@ async function tellListed(
     generation: row.listedGeneration,
     compact: Session.compactOfRow(row),
     runner: live?.runner ?? null,
+    ...use,
   };
   let told: boolean;
   try {
@@ -1359,8 +1441,8 @@ async function tellLine(
 // ---- At the owner
 
 /**
- * PUT /session/listed: an agent of this owner's told its compact state (auth `session`, for that
- * agent). Unless a newer generation is here: kept, with where its live session runs
+ * PUT /session/listed: an agent of this owner's told its compact state, usage and budget (auth
+ * `session`, for that agent). Unless a newer generation is here: kept, with where its live session runs
  * (RunnerPlacement), or that it runs nowhere.
  */
 function putListed(
@@ -1402,6 +1484,7 @@ export {
   parseUndoBody,
   parseWakeCheckBody,
   putListed,
+  relist,
   sessionHeard,
   sessionMoved,
   sessionToken,

@@ -514,7 +514,7 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     accepts: [service(["auth"], "session")],
     subrequests: 0,
     summary:
-      "At the owner: an agent's compact state, from the agent's own queue (session/listed), with the runner its live session is on (RunnerPlacement, which pick counts). An older generation changes nothing.",
+      "At the owner: an agent's compact state, its reported usage and its budget, from the agent's own queue (session/listed), with the runner its live session is on (RunnerPlacement, which pick counts). An older generation changes nothing.",
   },
   {
     aspect: "usage",
@@ -523,7 +523,7 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     accepts: [principal, service(FRONTS, "session")],
     subrequests: 1,
     summary:
-      "The agent itself reports its turns' usage on a session: each turn once (a retry counts once), priced, and spent from its budget. The turn that spends the budget tells its creator's Inbox (1), once.",
+      "The agent itself reports its turns' usage on a session: each turn once (a retry counts once), priced, and spent from its budget. The turn that spends the budget tells its creator's Inbox (1), once. A report that records turns marks the owner's list to hear it (session/listed, from the agent's queue afterwards).",
   },
   {
     aspect: "usage",
@@ -575,7 +575,7 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     accepts: [principal],
     subrequests: 1,
     summary:
-      "The agent itself allots a child it made a budget out of its headroom (unlimited only when it has no budget): the child's /budget/fund (1), the allotment released when that's refused.",
+      "The agent itself allots a child it made a budget out of its headroom (unlimited only when it has no budget): the child's /budget/fund (1), the allotment released when that's refused. Each change marks the owner's list to hear it (session/listed, queued).",
   },
   {
     aspect: "budget",
@@ -588,7 +588,7 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     ],
     subrequests: 2,
     summary:
-      "Fund this agent: its person owner, a person in its chain, an administrator (the caller's Account says it is one, 1), or its creator's allotment (auth `budget`, for the creator). Never itself; an org owner comes with whichMembers. One exhausted until now is told on its own Inbox (1), so its session goes on.",
+      "Fund this agent: its person owner, a person in its chain, an administrator (the caller's Account says it is one, 1), or its creator's allotment (auth `budget`, for the creator). Never itself; an org owner comes with whichMembers. One exhausted until now is told on its own Inbox (1), so its session goes on. The owner's list hears the change from the agent's queue (session/listed).",
   },
   {
     aspect: "budget",
