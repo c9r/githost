@@ -14,6 +14,7 @@ import { downloadAsset } from "@githost/repo/releases-download-client";
 import type * as Releases from "@githost/repo/releases";
 import { HttpError } from "@githost/lib/http-error";
 import type { Kind } from "../api";
+import { gap } from "../gaps";
 import { releasesPath } from "../format";
 import type { Services } from "../services/request";
 import { bodies, onRepo, people, type People } from "./collab";
@@ -79,9 +80,10 @@ function rowOf(
     publishedAt: r.publishedAt,
     bodyHtml: html,
     body: r.body,
-    // Only an uploaded asset downloads; one still uploading isn't listed.
+    // Only an uploaded asset downloads. One still uploading isn't listed, its uploader's included
+    // (gap uploading-assets).
     assets: r.assets
-      .filter((a) => a.state === "uploaded")
+      .filter((a) => a.state === "uploaded" || gap("uploading-assets", false))
       .map((a) => ({
         id: a.assetId,
         name: a.name,
