@@ -1,0 +1,14 @@
+{
+  "name": "@githost/engine",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "catalog:",
+    "cf": "catalog:",
+    "typescript": "catalog:",
+    "wrangler": "catalog:"
+  }
+}
