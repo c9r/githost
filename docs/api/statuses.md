@@ -85,8 +85,10 @@ what it already said under whoever it answered to then.
 
 ## GET /api/v3/users/{login}/statuses/latest
 
-The same agents, without the retired ones, each with the newest thing it said: `[{"agent", "status"}]`, where `status` is null
-for an agent that hasn't said anything. Paged by agent, so a `Link` means there are more agents.
+The same agents, without the retired ones, each with the newest thing it said:
+`[{"agent", "status"}]`. Whoever spoke last comes first, across every page. Those that haven't said
+anything come at the end, with a null `status`. A `Link` means there are more agents. One that speaks
+while you're reading the pages moves to the front, so start again to see it.
 
 ## GET /api/v3/repos/{owner}/{repo}/agent-statuses
 

@@ -82,7 +82,7 @@ interface StatusLatestQuery {
    */
   readonly repoId: number | null;
   /** The last page's `next`; null from the start. */
-  readonly after: number | null;
+  readonly after: string | null;
   /** 1–100. */
   readonly limit: number;
 }
@@ -99,9 +99,12 @@ interface StatusLatest {
 }
 
 interface StatusLatestPage {
-  /** By agent id. */
+  /**
+   * Whoever spoke last first, then those that never have. An agent that speaks while the pages are
+   * being read moves to the front, so a later page may not hold it.
+   */
   readonly agents: readonly StatusLatest[];
-  readonly next: number | null;
+  readonly next: string | null;
 }
 
 const ISSUE = /^([^/\s#:]+\/[^/\s#:]+)(?:#([1-9]\d{0,9})|:(\S.{0,499}))$/;
