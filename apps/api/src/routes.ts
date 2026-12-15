@@ -153,6 +153,15 @@ const REST_ROUTES: readonly Route[] = [
     summary:
       "The repository with the caller's permissions, ETag from its version (304 for If-None-Match); 301 to /repositories/:id for an old name: rest getRepo (≤2).",
   },
+  {
+    aspect: "rest",
+    method: "POST",
+    path: "/api/v3/repos/:owner/:repo/pulls",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "{title, head, base, body?, draft?, maintainer_can_modify?}: a pull request from a branch of the repository, opened by the Repo object on the caller's seal: rest createPull (≤3). 201 with Location; 401 for anonymous; 422 invalid or a fork's head.",
+  },
 ];
 
 const API_ROUTES: readonly Route[] = [
