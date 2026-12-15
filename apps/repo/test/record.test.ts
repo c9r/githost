@@ -2649,15 +2649,46 @@ describe("record: an issue file's parent and children", () => {
           } catch {
             // The columns and the index are there already: only the meta reset matters here.
           }
+      // Nothing armed, as in a repository no one has pushed to since: a read arms the rebuild.
+      sql.exec("DELETE FROM actor_queue WHERE type = 'record/compute'");
+      sql.exec("DELETE FROM record_meta WHERE k = 'armed'");
+      const quiet = queued(access).some((m) => m.type === "record/compute");
+      RecordOps.conversation(access, "issues/a.md", "admin");
+      const armed = queued(access).some((m) => m.type === "record/compute");
       await RecordOps.compute(access, T0 + 1);
       return {
         before,
+        quiet,
+        armed,
         after: RecordOps.conversation(access, "issues/epic.md", "admin")
           .children?.total,
       };
     });
     expect(out.before).toBe(0);
+    expect(out.quiet).toBe(false);
+    expect(out.armed).toBe(true);
     expect(out.after).toBe(1);
+  });
+
+  it("counts a state given as a list as no state", async () => {
+    const out = await withCollab(async (plain) => {
+      const files = [
+        issue("issues/epic.md", { title: "Epic" }),
+        issue("issues/a.md", {
+          title: "A",
+          front: { state: ["open", "done"], parent: "epic.md" },
+        }),
+      ];
+      const access = withEngine(
+        plain,
+        scripted([full(A, index(A, files))], []),
+      );
+      push(access, ZERO, A, T0);
+      await RecordOps.compute(access, T0);
+      return RecordOps.conversation(access, "issues/epic.md", "admin").children
+        ?.counts;
+    });
+    expect(out).toEqual({ "": 1 });
   });
 
   it("walks a cycle to its end", async () => {
