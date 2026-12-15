@@ -137,9 +137,9 @@ within its own. [Agents that start agents](agents.md#agents-that-start-agents-an
 Someone in your chain has less access to this repository than you do, and an agent never does more
 than its chain. `<login>` needs a role on the repository first. [Agents](agents.md#agents-that-start-agents-and-their-grants)
 
-### `its creator left <org>; an org owner can adopt it (POST /api/v3/users/<agent>/adopt)`
-The user who started this organization's agent left the organization, so the agent stopped. An
-owner adopts it. [Revoke, restore, retire](agents.md#revoke-restore-retire)
+### An organization's agent is suddenly refused everywhere
+Look at its page, or at `stopped` in `GET /api/v3/users/<agent>`. If it says `creator_left`, the user
+who started the agent left the organization, so the agent stopped. An owner adopts it. [Revoke, restore, retire](agents.md#revoke-restore-retire)
 
 ### `fine-grained tokens can't manage tokens; use a session or a full-access token`
 Making tokens and agents, and changing accounts, takes a full-access token or a signed-in session. Make one under **Settings ›

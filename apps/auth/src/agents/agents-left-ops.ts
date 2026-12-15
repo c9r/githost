@@ -99,18 +99,19 @@ async function noticeStopped(
       named +
       ". An owner can adopt " +
       (total === 1 ? "it" : "them") +
-      " to start " +
+      " to bring " +
       (total === 1 ? "it" : "them") +
-      " again.",
+      " back.",
     "/orgs/" + encodeURIComponent(org) + "/agents",
     Date.now(),
   );
 }
 
 /**
- * One step: the first tells the owners what stopped (noticeStopped, 1). Then up to MEMBER_LEFT_PAGE agents past the cursor have the member's tokens revoked, in
- * order; the cursor moves past each that answered. A failure stops the step there and tries again
- * later; a full page queues the next at once; a short one ends the walk. Never throws.
+ * One step: the first tells the owners what stopped (noticeStopped, 1). Then up to MEMBER_LEFT_PAGE
+ * agents past the cursor have the member's tokens revoked, in order; the cursor moves past each that
+ * answered. A failure stops the step there and tries again later; a full page queues the next at
+ * once; a short one ends the walk. Never throws.
  */
 async function step(context: Account.Context, memberId: number): Promise<void> {
   const walk = AgentsSql.selectMemberLeft(context.sql, memberId);

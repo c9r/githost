@@ -122,6 +122,7 @@ until the change is in force: it never keeps its old reach in the meantime.
   reused, so its history keeps its name.
 - **Adopt** (`POST /api/v3/users/<login>/adopt`): when the user who started an organization's
   agent leaves the organization, the agent stops, and an owner of the organization can adopt it.
+  The owners get a notice, and the organization's agents list says which stopped.
 
 ## Related
 

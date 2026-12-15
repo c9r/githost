@@ -183,10 +183,13 @@ it; a retired one's can't (`409`).
 An org's agent does at most what its creator can, so when the member who made it leaves the org it
 can do nothing there, at once. It is never silent:
 - `GET /api/v3/users/:agent` shows `stopped: {"reason": "creator_left", "org"}` (`null`
-  otherwise), within seconds of the removal, and its page says so;
-- its refusals say `"its creator left <org>; an org owner can adopt it (POST
-  /api/v3/users/<agent>/adopt)"`;
-- the org's owners get one notice listing the agents that stopped.
+  otherwise), and its page says so;
+- the org's agents list, `GET /api/v3/orgs/:org/agents`, has the same `stopped` on each agent;
+- the org's owners get one notice saying who left, how many agents stopped, and the first three by
+  name.
+
+The agent itself is refused as if it had no role there. The refusal doesn't give the reason, so an
+agent refused everywhere at once reads `stopped` on its own user.
 `stopped` clears when an org owner adopts it, or when its creator rejoins the org.
 
 ### Adopting an agent

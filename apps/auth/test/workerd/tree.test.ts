@@ -1049,7 +1049,7 @@ describe("an organization's agents whose creator leaves", () => {
     const told = [
       [
         "mona" +
-          ` left ${org}, so 2 agents there stopped: ${org}/lead, ${org}/worker. An owner can adopt them to start them again.`,
+          ` left ${org}, so 2 agents there stopped: ${org}/lead, ${org}/worker. An owner can adopt them to bring them back.`,
         `/orgs/${org}/agents`,
       ],
     ];
