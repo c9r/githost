@@ -155,6 +155,7 @@ async function receiveMergeAuto(
       acting: actingOf(access, answer),
       bypass: false,
       paths: answer.paths,
+      auto: true,
     },
     message.number,
     {
