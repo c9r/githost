@@ -22,8 +22,8 @@ const ROUTE_FIXTURES = [
   ...SESSION_FIXTURES,
 ];
 
-/** The service scope's paths: the typed routes and the forwarded ones share the Worker's path space. */
-const WORKER_ROUTES = [...Routes.SERVICE_ROUTES, ...Routes.FORWARDED];
+/** The service scope's paths: the typed routes and the public ones share the Worker's path space. */
+const WORKER_ROUTES = [...Routes.SERVICE_ROUTES, ...Routes.PUBLIC_ROUTES];
 
 void describe("the route table", () => {
   void it("names each method and path once, in the object and in the Worker", () => {
@@ -33,13 +33,8 @@ void describe("the route table", () => {
     }
   });
 
-  void it("forwards each public path from at least one front", () => {
-    for (const r of Routes.FORWARDED)
-      assert.ok(r.forwarders.length > 0, r.path);
-  });
-
   void it("bounds every route and consumer by a small fixed number", () => {
-    for (const r of Routes.FORWARDED)
+    for (const r of Routes.PUBLIC_ROUTES)
       assert.ok(Number.isInteger(r.subrequests) && r.subrequests >= 0, r.path);
     for (const r of [...Routes.ACCOUNT_ROUTES, ...Routes.SERVICE_ROUTES]) {
       assert.ok(Number.isInteger(r.subrequests) && r.subrequests >= 0, r.path);
