@@ -1,11 +1,11 @@
 ---
 /**
- * A moment, relative ("2 h ago") with the absolute UTC time in its title and `datetime`.
- * `title` replaces the hover text (e.g. "pushed 2026-12-07 14:03 UTC").
+ * A moment, relative ("2 h ago") with the moment, as people read it, in its title; `datetime` keeps ISO for machines.
+ * `title` replaces the hover text (e.g. "Pushed Dec 7, 2026, 14:03 UTC").
  *
  * @example <Time at={c.author.at} />
  */
-import { absolute, iso, longDate, relative, relativeWords, shortDate } from "../lib/format";
+import { iso, longDate, moment, relative, relativeWords, shortDate } from "../lib/format";
 interface Props {
   /** Milliseconds since the epoch. */
   at: number;
@@ -17,4 +17,4 @@ interface Props {
 }
 const { at, title, format = "relative" } = Astro.props;
 ---
-<time datetime={iso(at)} title={title ?? absolute(at)}>{format === "long" ? longDate(at) : format === "words" ? relativeWords(at) : format === "date" ? shortDate(iso(at).slice(0, 10)) : relative(at)}</time>
+<time datetime={iso(at)} title={title ?? moment(at)}>{format === "long" ? longDate(at) : format === "words" ? relativeWords(at) : format === "date" ? shortDate(iso(at).slice(0, 10)) : relative(at)}</time>
