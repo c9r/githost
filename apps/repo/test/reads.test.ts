@@ -275,6 +275,18 @@ describe("the merged reads", () => {
       await readsClaim("member"),
     );
     expect(bad.status).toBe(400);
+    const one = await service(
+      "GET",
+      "/reads/reviews?filter=all&repoId=" + String(REPOS.orgRepo),
+      await readsClaim("member"),
+    );
+    expect(await one.json()).toEqual({ reviews: [], cursor: null });
+    const badRepo = await service(
+      "GET",
+      "/reads/reviews?repoId=x",
+      await readsClaim("member"),
+    );
+    expect(badRepo.status).toBe(400);
   });
 
   it("pages events across sources newest first, then tails what arrives after", async () => {
