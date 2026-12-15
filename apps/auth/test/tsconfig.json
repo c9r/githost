@@ -1,6 +1,7 @@
 {
-  // auth's Node-run tests (node --test, type stripping): node types, not the Worker's. The
-  // contract's modules they import are pure, so they check the same under either runtime.
+  // auth's Node-run tests (node --test, type stripping): node types for the test runner, and the
+  // Workers runtime's globals as the source sees them (Response.json<T>() in the clients), from the
+  // gateway's declaration until @githost/lib carries it.
   "extends": "../../../tsconfig.base.json",
   "compilerOptions": {
     "target": "es2024",
@@ -11,5 +12,5 @@
     "noEmit": true,
     "allowImportingTsExtensions": true
   },
-  "include": ["."]
+  "include": [".", "../../gateway/src/runtime.d.ts"]
 }
