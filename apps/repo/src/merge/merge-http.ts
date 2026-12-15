@@ -14,7 +14,7 @@ import {
 import * as Parse from "../issues/issues-parse.ts";
 import { actingOf, readerOf } from "../repo/acting.ts";
 import * as PullsSql from "../pulls/pulls-sql.ts";
-import { can } from "../repo/can.ts";
+import { allows, can } from "../repo/can.ts";
 import type * as Repo from "../repo/repo.ts";
 import { matchPath, matchRoute, requireAccepted } from "../route-guard.ts";
 import * as MergeOps from "./merge-ops.ts";
@@ -81,8 +81,11 @@ async function routeMerge(
   const now = Date.now();
   const number = Parse.numberParam(params, "number");
   // can() judges merging against the pull's base (its protection, the caller's ref scope and
-  // bypass), so the base is read first: a pull that doesn't exist is a 404 either way.
+  // bypass), so the base is read first.
   const pull = PullsSql.selectRow(access.context.sql, number);
+  // Whether a pull exists is the repository's readers' to know: someone who can't read pulls here
+  // gets can()'s refusal, never this 404 (main asked first).
+  if (pull === undefined) await allows(access, "pulls:read");
   if (pull === undefined)
     throw new HttpError({
       status: 404,

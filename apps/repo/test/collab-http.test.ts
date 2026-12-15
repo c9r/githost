@@ -993,3 +993,22 @@ describe("the record over HTTP", () => {
     expect((await call(priv.stub, null, "GET", "/record")).status).toBe(404);
   });
 });
+
+describe("merge routes for someone who can't read", () => {
+  it("answer can()'s refusal for a pull that doesn't exist, as for one that does: nothing says which", async () => {
+    const { stub, repoId } = await repo("private", fakes());
+    await call(stub, OWNER, "POST", "/pulls", {
+      title: "Wrap the header",
+      head: { ref: "wrap", oid: B, repoId },
+      base: { ref: "main", oid: A, repoId },
+    });
+    const there = await call(stub, OTHER, "GET", "/pulls/1/merge");
+    const missing = await call(stub, OTHER, "GET", "/pulls/999/merge");
+    expect(there.status).toBe(404);
+    expect(missing).toEqual(there);
+    // A reader still learns it isn't there.
+    expect((await call(stub, OWNER, "GET", "/pulls/999/merge")).body).toMatchObject({
+      message: "pull request 999 not found",
+    });
+  });
+});
