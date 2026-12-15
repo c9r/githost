@@ -12,9 +12,14 @@ function toHttpErrorResponse(error: unknown): Response {
         ? { message: error.message }
         : { type: error.type, message: error.message }
       : { message: "Internal error" };
+  const headers: Record<string, string> = {
+    "Content-Type": "application/json",
+  };
+  if (error instanceof HttpError && error.retryAfter !== undefined)
+    headers["Retry-After"] = String(error.retryAfter);
   return new Response(JSON.stringify(body), {
     status: error instanceof HttpError ? error.status : 500,
-    headers: { "Content-Type": "application/json" },
+    headers,
   });
 }
 
