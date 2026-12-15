@@ -173,6 +173,8 @@ export type Card = {
   children: { total: number; closed: number; late: number } | null;
   /** The date it's needed by (YYYY-MM-DD); null without one. */
   due: string | null;
+  /** When the work starts (YYYY-MM-DD); null without one. Absent from older reads. */
+  start?: string | null;
   /** Open, and its date has passed. */
   past_due: boolean;
   /** May the viewer's path grants write its file? True without any: the Move menu shows only where it is. */

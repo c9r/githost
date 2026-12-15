@@ -9,7 +9,7 @@
  *
  * Pure (types only), so node --test runs it (test/views-page.test.ts).
  */
-import type { SavedView } from "../../../gateway/src/repo/views-file";
+import type { Layout, SavedView } from "../../../gateway/src/repo/views-file";
 import type { Query, Token } from "../../../gateway/src/repo/view-query";
 /**
  * The part of the board page's arrangement a view saves, written out here rather than imported
@@ -17,7 +17,7 @@ import type { Query, Token } from "../../../gateway/src/repo/view-query";
  * fits it).
  */
 export type Arrangement = {
-  view: "board" | "list";
+  view: "board" | "list" | "roadmap";
   lanes: "none" | "assignee" | "project" | "parent";
   group: "state" | "assignee" | "project" | "parent" | "none";
   /** `priority`, or a table field, either way (table-fields.ts's SortBy). */
@@ -29,10 +29,13 @@ export type Arrangement = {
   /** The board's card fields hidden. */
   cardHide: string[];
   filters: { q: string };
+  /** The roadmap's order within a group, and its zoom. */
+  order: "start" | "due" | "priority";
+  zoom: "month" | "quarter" | "year";
 };
 
 /** A setting the URL changed: the dot's words. */
-export type Change = "layout" | "group" | "sort" | "fields" | "hide" | "cardhide" | "query";
+export type Change = "layout" | "group" | "sort" | "fields" | "hide" | "cardhide" | "query" | "zoom";
 
 /** `sort=` as the URL writes it (table-fields.ts's sortParam): "" for priority. */
 const sortText = (s: Arrangement["sort"]) =>
@@ -47,6 +50,8 @@ const OVERRIDES = [
   "hide",
   "cardhide",
   "q",
+  "zoom",
+  "at",
   "lanes",
   "by",
   "assignee",
@@ -83,8 +88,7 @@ export function currentView(
 /** A view's settings as URL keys, the ones a URL can override. */
 export function savedParams(v: SavedView): URLSearchParams {
   const p = new URLSearchParams();
-  // The roadmap is roadmap-ux's layout; until it's on this page it opens as the board.
-  p.set("layout", v.layout === "table" ? "table" : "board");
+  p.set("layout", v.layout);
   if (v.group !== undefined) p.set("group", v.group);
   if (v.sort !== undefined) p.set("sort", v.sort);
   if (v.fields !== undefined && v.fields.length > 0)
@@ -93,6 +97,7 @@ export function savedParams(v: SavedView): URLSearchParams {
     p.set("hide", v.hide.join(","));
   if (v.cardhide !== undefined && v.cardhide.length > 0)
     p.set("cardhide", v.cardhide.join(","));
+  if (v.zoom !== undefined) p.set("zoom", v.zoom);
   if (v.query !== "") p.set("q", v.query);
   return p;
 }
@@ -117,14 +122,18 @@ export function mergedParams(
 
 /** One setting's value in a form two arrangements compare by, defaults written out. */
 const settings = (a: Arrangement) => ({
-  layout: a.view === "list" ? "table" : "board",
-  group: a.view === "list" ? a.group : a.lanes,
-  sort: sortText(a.sort),
+  layout: layoutOf(a),
+  group: a.view === "board" ? a.lanes : a.group,
+  sort: a.view === "roadmap" ? a.order : sortText(a.sort),
   fields: a.fields?.join(",") ?? "",
   hide: a.hide.join(","),
   cardhide: a.cardHide.join(","),
   q: a.filters.q.trim(),
+  zoom: a.view === "roadmap" ? a.zoom : "",
 });
+/** The arrangement's layout as views.yaml and the URL name it (the page's "list" is the table). */
+const layoutOf = (a: Arrangement): Layout =>
+  a.view === "list" ? "table" : a.view;
 const KEYS = [
   "layout",
   "group",
@@ -133,6 +142,7 @@ const KEYS = [
   "hide",
   "cardhide",
   "q",
+  "zoom",
 ] as const;
 
 /**
@@ -163,42 +173,34 @@ export function changes(saved: Arrangement, now: Arrangement): Change[] {
 }
 
 /**
- * What Save writes for the view: the arrangement's settings, defaults left out, and what the page
- * doesn't change yet (`zoom`) kept as the view had it. A roadmap view stays a roadmap until the
- * page draws one.
+ * What Save writes for the view: the arrangement's settings, defaults left out. A view that isn't
+ * a roadmap now keeps the zoom it had, for when it is one again.
  */
 export function settingsToSave(
   view: SavedView,
   a: Arrangement,
 ): Omit<SavedView, "slug" | "name"> {
   const out: Omit<SavedView, "slug" | "name"> = {
-    layout:
-      view.layout === "roadmap" && a.view === "board"
-        ? "roadmap"
-        : a.view === "list"
-          ? "table"
-          : "board",
+    layout: layoutOf(a),
     query: a.filters.q.trim(),
   };
+  // Each layout's own defaults are no choice at all: the board ungrouped, the table by state and
+  // priority, the roadmap by goal and start at month zoom. `at` is where you are, never saved.
   const group =
-    a.view === "list"
-      ? a.group !== "state"
-        ? a.group
-        : undefined
-      : a.lanes !== "none"
-        ? a.lanes
-        : undefined;
+    a.view === "board"
+      ? a.lanes !== "none" ? a.lanes : undefined
+      : a.view === "list"
+        ? a.group !== "state" ? a.group : undefined
+        : a.group !== "parent" ? a.group : undefined;
   if (group !== undefined) out.group = group;
-  else if (view.layout === "roadmap" && view.group !== undefined)
-    out.group = view.group;
   const sort = sortText(a.sort);
   if (a.view === "list" && sort !== "") out.sort = sort;
-  else if (view.layout === "roadmap" && view.sort !== undefined)
-    out.sort = view.sort;
+  if (a.view === "roadmap" && a.order !== "start") out.sort = a.order;
   if (a.fields !== null) out.fields = a.fields;
   if (a.hide.length > 0) out.hide = a.hide;
   if (a.cardHide.length > 0) out.cardhide = a.cardHide;
-  if (view.zoom !== undefined) out.zoom = view.zoom;
+  if (a.view === "roadmap" && a.zoom !== "month") out.zoom = a.zoom;
+  else if (a.view !== "roadmap" && view.zoom !== undefined) out.zoom = view.zoom;
   return out;
 }
 
