@@ -24,7 +24,7 @@ import SideParticipants from "../../../../components/collab/SideParticipants.ast
 import Layout from "../../../../layouts/Layout.astro";
 import { abilities, kindOf, ms, names, ownersOf, type IssueEvent } from "../../../../lib/collab";
 import { after, failure, issueAction } from "../../../../lib/collab-forms";
-import { gap } from "../../../../lib/gaps";
+import { assignable } from "../../../../lib/repo/assignable";
 import type { User } from "../../../../lib/collab";
 import { bodies, issueIds, issueOf, labelOf, milestoneOf, onRepo, people as named, timelineIds, windowOf } from "../../../../lib/repo/collab";
 import { repoIssueWrites } from "../../../../lib/repo/collab-writes";
@@ -92,9 +92,12 @@ const win = windowOf(data.page.timeline, data.who, { origin: Astro.url.origin, h
 const menuList = <T,>(items: T[], total: number) => ({ items, page: 1, next: total > items.length ? 2 : null, last: 1, total });
 const labels = menuList(data.labels.items.map(labelOf), data.labels.total);
 const milestones = menuList(data.milestones.items.map(milestoneOf), data.milestones.total);
-// Who can be assigned: a repository's collaborators, from Tenant, named by the directory.
-const people = gap("assignable", menuList<User>([], 0));
 const can = abilities(me, repo, issue);
+// Who can be assigned (1, lib/repo/assignable.ts), only for someone who may assign: the menu's
+// first 100 by login, or those starting with what was typed in its filter.
+const assignees = can.can_label.ok ? await load(Astro, () => assignable(s, me !== null, repo.full_name ?? name, menuQ.assignees)) : { items: [], more: false };
+if (assignees instanceof Response) return assignees;
+const people = menuList<User>(assignees.items, assignees.items.length + (assignees.more ? 1 : 0));
 const note = flash(Astro.url);
 const isAuthor = (login: string) => login === issue.user.login;
 const msNames = new Map(milestones.items.map((m) => [m.number, m.title]));
