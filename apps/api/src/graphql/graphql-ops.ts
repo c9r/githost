@@ -29,7 +29,9 @@ import {
   callerOf,
   depsFor,
   originOf,
+  refuseNarrowCreate,
   type RestCall,
+  type RestCaller,
 } from "../rest/rest-ops.ts";
 import { GqlFail, GraphqlData } from "./graphql-data.ts";
 import { planOf } from "./graphql-plan.ts";
@@ -106,10 +108,12 @@ async function bodyText(request: Request): Promise<string | undefined> {
 function creatorOf(
   call: RestCall,
   seal: string,
+  principal: NonNullable<RestCaller["principal"]>,
   rid: string,
   now: number,
 ): RepoCreate {
   return async (create) => {
+    refuseNarrowCreate(principal);
     const token = await serviceClaim(
       call.env.SERVICE_KEYS,
       { callee: "repo", purpose: "create", acting: { kind: "on", seal }, rid },
@@ -135,7 +139,10 @@ async function postGraphql(call: RestCall): Promise<Response> {
     return json({ message: "Not Found", documentation_url: DOCS }, 404);
   const text = await bodyText(request);
   if (text === undefined)
-    return json({ message: "Query is too large", documentation_url: DOCS }, 413);
+    return json(
+      { message: "Query is too large", documentation_url: DOCS },
+      413,
+    );
   // Any JSON at all: `null` and `3` parse too, and answer as a body with no query.
   let parsed: unknown;
   try {
@@ -217,7 +224,7 @@ async function postGraphql(call: RestCall): Promise<Response> {
     scopes,
     data,
     plan,
-    createRepo: creatorOf(call, seal, caller.rid, caller.now),
+    createRepo: creatorOf(call, seal, principal, caller.rid, caller.now),
   };
   const single: DocumentNode = {
     ...doc,

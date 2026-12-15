@@ -141,13 +141,13 @@ FROM spans i
 WHERE json_extract(i.attributes, '$."faas.trigger"') IS NOT NULL
 ORDER BY i.start_ms`;
 
-/** A route's path as a pattern: `:name` (or `:name(\d+)`) a segment, a trailing `*` the rest. */
+/** A route's path as a pattern: `:name` (or `:name(\d+)`) a segment, a trailing `*` (or `*name`) the rest. */
 function pathPattern(path: string): RegExp {
   const body = path
     .replace(/\./g, "\\.")
-    .replace(/:[A-Za-z]+\(\\d\+\)/g, "\\d+")
-    .replace(/:[A-Za-z]+/g, "[^/]+")
-    .replace(/\*$/, ".*");
+    .replace(/:\w+\(\\d\+\)/g, "\\d+")
+    .replace(/:\w+/g, "[^/]+")
+    .replace(/\*\w*$/, ".*");
   return new RegExp("^" + body + "$");
 }
 
