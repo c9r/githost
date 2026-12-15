@@ -649,6 +649,28 @@ async function fakeRepo(
   const ci = fakeCi(s);
   if (ci !== undefined) return ci;
   const path = s.path.split("?")[0] ?? "";
+  if (s.method === "GET" && path === "/log")
+    return {
+      status: 200,
+      body: {
+        items: [
+          {
+            seq: 6,
+            ref: "refs/heads/main",
+            old: "0".repeat(40),
+            new: "a".repeat(40),
+            by: { accountId: 101, ownerId: null },
+            kind: "user",
+            reason: "push",
+            session: null,
+            chain: [],
+            at: 0,
+            kept: false,
+          },
+        ],
+        next: "6",
+      },
+    };
   if (s.method === "GET" && path === "/refs/kept")
     return {
       status: 200,

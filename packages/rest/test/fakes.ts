@@ -13,7 +13,7 @@ import type { Key as AgentKey, Tree } from "@githost/auth/agents";
 import { reads, type D1Like } from "@githost/directory/read";
 import { HttpError } from "@githost/lib/http-error";
 import { toHttpErrorResponse } from "@githost/lib/http-error-response";
-import type { View as RepoView } from "@githost/repo/repo";
+import type * as Repo from "@githost/repo/repo";
 import type {
   Answer as TenantAnswer,
   Directory,
@@ -494,7 +494,7 @@ export const SECRET_ERROR = new HttpError({
   type: "not-found",
   message: "Not Found",
 });
-const repoViews = new Map<number, RepoView>([
+const repoViews = new Map<number, Repo.View>([
   [
     WEB,
     {
@@ -687,6 +687,8 @@ export interface CollabCall {
   readonly object: string;
   readonly method: string;
   readonly path: string;
+  /** The query string, `?…` or "". */
+  readonly search: string;
   readonly body: unknown;
 }
 
@@ -781,8 +783,47 @@ function ci(
 
 function collabHandler(calls: CollabCall[]): Handler {
   return (object, method, url, body) => {
-    calls.push({ object, method, path: url.pathname, body });
+    calls.push({
+      object,
+      method,
+      path: url.pathname,
+      search: url.search,
+      body,
+    });
     const asked = (body ?? {}) as Record<string, unknown>;
+    // The ref log: Mona's agent makes a branch, then Mona merges into main; a page of 2 has more.
+    if (method === "GET" && url.pathname === "/log")
+      return {
+        items: [
+          {
+            seq: 6,
+            ref: "refs/heads/topic",
+            old: "0".repeat(40),
+            new: "a".repeat(40),
+            by: { accountId: AGENT, ownerId: MONA },
+            kind: "agent",
+            reason: "push",
+            session: null,
+            chain: [MONA],
+            at: Date.UTC(2026, 11, 14, 9, 0, 0),
+            kept: false,
+          },
+          {
+            seq: 7,
+            ref: "refs/heads/main",
+            old: "b".repeat(40),
+            new: "c".repeat(40),
+            by: { accountId: MONA, ownerId: null },
+            kind: "user",
+            reason: "merge",
+            session: null,
+            chain: [],
+            at: Date.UTC(2026, 11, 14, 9, 5, 0),
+            kept: false,
+          },
+        ],
+        next: url.searchParams.get("limit") === "2" ? "7" : null,
+      } satisfies Repo.Page<Repo.RefUpdate>;
     // Kept tips: one, replaced by Mona's force push, and its restore.
     if (method === "GET" && url.pathname === "/refs/kept")
       return {
