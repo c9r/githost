@@ -725,6 +725,18 @@ function fakeCode(s: Sent): Answer | undefined {
         },
       },
     };
+  if (action === "archive")
+    return {
+      status: 200,
+      body: null,
+      text: "tgz",
+      headers: {
+        "Content-Type": "application/gzip",
+        "x-githost-oid": "c".repeat(40),
+        "x-githost-size": "3",
+        "x-githost-ref": "refs/heads/feature/x",
+      },
+    };
   if (action === "blob") {
     const base64 = field(params, "encoding") === "base64";
     return {
@@ -793,7 +805,11 @@ async function fakeRepoService(s: Sent): Promise<Answer> {
   }
   // A pull request's files and commits (POST /code/diff and /code/compare with `pull`): 31 files
   // in all, and 2 commits, each page as asked.
-  if (s.method === "POST" && s.path === "/code/diff") {
+  if (
+    s.method === "POST" &&
+    s.path === "/code/diff" &&
+    field(s.body, "pull") !== undefined
+  ) {
     const params = (field(s.body, "params") ?? {}) as Record<string, unknown>;
     const page = Number(params["page"] ?? 1);
     const perPage = Number(params["perPage"] ?? 100);
@@ -820,7 +836,11 @@ async function fakeRepoService(s: Sent): Promise<Answer> {
       },
     };
   }
-  if (s.method === "POST" && s.path === "/code/compare") {
+  if (
+    s.method === "POST" &&
+    s.path === "/code/compare" &&
+    field(s.body, "pull") !== undefined
+  ) {
     const sig = { name: "Mona", email: "mona@example.com", at: 1_700_000_000 };
     const commit = (oid: string, parents: string[]) => ({
       oid,
@@ -879,6 +899,21 @@ async function fakeRepoService(s: Sent): Promise<Answer> {
       headers: { "x-githost-oid": "e".repeat(40) },
     };
   }
+  // A code search: each repository's index read, found empty at its indexed commit.
+  if (s.method === "POST" && s.path === "/code/search")
+    return {
+      status: 200,
+      body: {
+        ok: true,
+        value: {
+          total_count: 0,
+          incomplete_results: false,
+          items: [],
+          indexed: "c".repeat(40),
+          behind: false,
+        },
+      },
+    };
   const code = fakeCode(s);
   if (code !== undefined) return code;
   // The merged reads' `readable`: acceptance/pin (501) is public, and every reader reads it.
