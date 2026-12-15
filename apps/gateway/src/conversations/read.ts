@@ -819,13 +819,21 @@ const LATE_SHOWN = 20;
 
 /** The parent an issue file names (its `parent` column), and whether it's there or where it went. */
 function parentRef(sql: SqlStorage, path: string): ParentRef | null {
-  const p = sql
-    .exec<{ parent: string | null }>(
-      "SELECT parent FROM record_issues WHERE path = ? AND kind = 'issue'",
+  const named = sql
+    .exec<{ parent: string | null; project: string; front: string }>(
+      "SELECT parent, project, front FROM record_issues WHERE path = ? AND kind = 'issue'",
       path,
     )
-    .toArray()[0]?.parent;
-  if (p === null || p === undefined) return null;
+    .toArray()[0];
+  if (named === undefined) return null;
+  // The link from the file, else the same path from the top, else the value as written.
+  const shown = record.shownParent(sql, {
+    project: named.project,
+    front: record.storedFront(named.front),
+    parent: named.parent,
+  });
+  if (shown === null) return null;
+  const p = shown.path;
   const row = sql
     .exec<{ project: string; title: string; front: string }>(
       "SELECT project, title, front FROM record_issues WHERE path = ? AND kind = 'issue'",
@@ -833,11 +841,12 @@ function parentRef(sql: SqlStorage, path: string): ParentRef | null {
     )
     .toArray()[0];
   if (row === undefined) {
+    // Where a rename took it: keyed on the link's own resolution, as the rename recorded it.
     const to = sql
       .exec<{ to_path: string }>(
         `SELECT r.to_path FROM record_renames r JOIN record_issues i ON i.path = r.to_path AND i.kind = 'issue'
          WHERE r.from_path = ?`,
-        p,
+        named.parent ?? p,
       )
       .toArray()[0]?.to_path;
     return {
