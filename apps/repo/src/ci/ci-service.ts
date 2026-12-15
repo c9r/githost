@@ -28,6 +28,7 @@ import type {
 import type { Env } from "../cloudflare.ts";
 import type * as Ci from "./ci.ts";
 import type { CollabAccess } from "../issues/issues-client.ts";
+import { routeArtifactsService } from "./ci-artifacts-service.ts";
 import * as CiClient from "./ci-client.ts";
 import { LOG_MAX_BYTES, LOG_PART_MAX_BYTES } from "./ci-logs-ops.ts";
 import { runLogsFilename } from "./ci-service-client.ts";
@@ -364,6 +365,8 @@ async function routeCiService(
   const { env, request } = routing;
   const cache = await routeCacheService(routing);
   if (cache !== undefined) return cache;
+  const artifacts = await routeArtifactsService(routing);
+  if (artifacts !== undefined) return artifacts;
   const runLogs = runLogsPath(routing.path);
   if (runLogs !== undefined) {
     if (request.method !== "GET")

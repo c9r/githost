@@ -8,6 +8,12 @@
 //     → RepoService's part upload (1), which counts it at the Repo and stores it through the engine. 204.
 //   …/dispatches/:id/jobs/:jobId/caches[/lookup | /:cacheId[/parts/:n | /complete | /abort]]
 //     → RepoService's cache door (1), as it came, its answer streamed back.
+//   POST /api/runner/ci/dispatches/:id/jobs/:jobId/artifacts   {name, size, digest?, retentionDays?, overwrite?}
+//   PUT  …/artifacts/:artifactId/parts/:n   (x-githost-upload-id; Content-Length; at most 64 MiB)
+//   POST …/artifacts/:artifactId/complete {uploadId, parts} and …/abort {uploadId}
+//     → RepoService's artifact upload (1), which checks at the Repo and drives R2's multipart upload.
+//   PUT  /api/runner/ci/dispatches/:id/jobs/:jobId/summary   (markdown, at most 1 MiB)
+//     → RepoService's summary upload (1), which notes it at the Repo and puts it to R2. 201.
 import {
   importIssuerKeys,
   openClaims,
@@ -15,6 +21,8 @@ import {
 } from "@githost/lib/claims";
 import { HttpError } from "@githost/lib/http-error";
 import {
+  uploadSummary,
+  artifactUploadCall,
   forwardCache,
   uploadJobLog,
   uploadLogPart,
@@ -157,6 +165,106 @@ async function cacheCall(
   });
 }
 
+/** The most a step summary is (RepoService's MAX_SUMMARY), refused here before any call. */
+const MAX_SUMMARY = 1 << 20;
+
+/** PUT …/dispatches/:id/jobs/:jobId/summary: a job's step summary. 411 without a length, 413 past a MiB. */
+async function putSummary(
+  call: RunnerCall,
+  dispatchId: string,
+  jobId: string,
+): Promise<Response> {
+  const { seal, repoId } = await dispatchOf(call, dispatchId);
+  if (!/^[1-9]\d{0,15}$/.test(jobId))
+    throw new HttpError({
+      status: 404,
+      type: "not-found",
+      message: "No such job",
+    });
+  const length = call.request.headers.get("content-length");
+  if (length === null || !/^\d{1,16}$/.test(length))
+    throw new HttpError({
+      status: 411,
+      type: "length-required",
+      message: "A summary is uploaded with its Content-Length",
+    });
+  if (Number(length) > MAX_SUMMARY)
+    throw new HttpError({
+      status: 413,
+      type: "too-large",
+      message:
+        "a summary is at most " +
+        String(MAX_SUMMARY) +
+        " bytes; truncate it with a line saying so",
+    });
+  await uploadSummary(
+    { RepoService: call.env.RepoService, token: seal },
+    repoId,
+    dispatchId,
+    Number(jobId),
+    { bytes: Number(length), body: streamOf(call.request.body) },
+  );
+  return new Response(null, { status: 201 });
+}
+
+/** The most a part is (RepoService's ARTIFACT_PART), refused here before any call. */
+const ARTIFACT_PART = 64 * 2 ** 20;
+
+/**
+ * An artifact upload call (`rest` the path after `/artifacts`): the dispatch's claims opened here,
+ * a part's length checked (411 without one, 413 past ARTIFACT_PART) before any call, then passed on
+ * to RepoService as it came, its answer with it.
+ */
+async function artifactCall(
+  call: RunnerCall,
+  dispatchId: string,
+  jobId: string,
+  rest: string,
+  method: "POST" | "PUT",
+): Promise<Response> {
+  const { seal, repoId } = await dispatchOf(call, dispatchId);
+  if (!/^[1-9]\d{0,15}$/.test(jobId))
+    throw new HttpError({
+      status: 404,
+      type: "not-found",
+      message: "No such job",
+    });
+  const length = call.request.headers.get("content-length");
+  if (method === "PUT") {
+    if (length === null || !/^\d{1,16}$/.test(length))
+      throw new HttpError({
+        status: 411,
+        type: "length-required",
+        message: "An artifact part is uploaded with its Content-Length",
+      });
+    if (Number(length) > ARTIFACT_PART)
+      throw new HttpError({
+        status: 413,
+        type: "too-large",
+        message: "a part is at most " + String(ARTIFACT_PART) + " bytes",
+      });
+  }
+  const headers: Record<string, string> = {
+    "Content-Type":
+      call.request.headers.get("content-type") ?? "application/octet-stream",
+  };
+  if (length !== null) headers["Content-Length"] = length;
+  const uploadId = call.request.headers.get("x-githost-upload-id");
+  if (uploadId !== null) headers["x-githost-upload-id"] = uploadId;
+  const answer = await artifactUploadCall(
+    { RepoService: call.env.RepoService, token: seal },
+    repoId,
+    dispatchId,
+    Number(jobId),
+    rest,
+    { method, headers, body: streamOf(call.request.body) },
+  );
+  return new Response(answer.body, {
+    status: answer.status,
+    headers: { "Content-Type": "application/json; charset=utf-8" },
+  });
+}
+
 /** A request's body as the upload streams it: an empty stream for none. */
 function streamOf(
   body: ReadableStream<Uint8Array> | null,
@@ -172,4 +280,4 @@ function streamOf(
 }
 
 export type { RunnerCall };
-export { cacheCall, postLogPart, postJobLog };
+export { cacheCall, postLogPart, postJobLog, artifactCall, putSummary };

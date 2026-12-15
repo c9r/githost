@@ -22,7 +22,6 @@ const CEILING: readonly string[] = [
   // plat-web's, for the Overview and /tree (2026-12-15); asked of platform-lead.
   // The parity record's, one per area (platform-lead, 2026-12-15: a switch condition).
   "parity-authority",
-  "parity-git",
 ];
 
 const SRC = join(import.meta.dirname, "..", "src");
