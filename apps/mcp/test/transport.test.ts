@@ -219,4 +219,49 @@ describe("the transport", () => {
       tools: { listChanged: false },
     });
   });
+
+  it("the instructions name only tools their reader has, and fit where Claude Code cuts them", async () => {
+    const w = fakeWorld();
+    const ui = { "io.modelcontextprotocol/ui": {} };
+    const cases = [
+      { token: w.accounts.agent.token, capabilities: {} },
+      { token: w.accounts.connector.token, capabilities: {} },
+      { token: w.accounts.connector.token, capabilities: ui },
+    ];
+    for (const { token, capabilities } of cases) {
+      const init = await rpc(w, {
+        token,
+        method: "initialize",
+        modern: false,
+        params: { protocolVersion: LEGACY[0], capabilities },
+      });
+      const said = String(at(init.body, "result", "instructions"));
+      // Claude Code before 2.1.296 shows the model the first 2,048 characters.
+      expect(said.length).toBeLessThan(2048);
+      const session = init.headers.get("mcp-session-id");
+      const list = await rpc(w, {
+        token,
+        method: "tools/list",
+        modern: false,
+        headers: session === null ? {} : { "mcp-session-id": session },
+      });
+      const tools = at(list.body, "result", "tools");
+      const names = Array.isArray(tools)
+        ? tools.map((t: unknown) => String(at(t, "name")))
+        : [];
+      // What's in backticks and isn't a tool: arguments and the shape of a repository's name.
+      const words = new Set([
+        "brief: true",
+        "base",
+        "expect",
+        "owner/name",
+        "@name",
+      ]);
+      const named = [...said.matchAll(/`([^`]+)`/g)]
+        .map((m) => String(m[1]))
+        .filter((n) => !words.has(n));
+      expect(named.length).toBeGreaterThan(3);
+      expect(named.filter((n) => !names.includes(n))).toEqual([]);
+    }
+  });
 });

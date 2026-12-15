@@ -846,7 +846,16 @@ const REST_ROUTES: readonly Route[] = [
     accepts: [raw, anonymous],
     subrequests: CALLER_CALLS + 3,
     summary:
-      "?ref= or ?deleted=1: kept tips (ours), newest first, each named refs/archive/<ref>/<ts>Z-<seq>: rest archivedRefs (≤3). Link rel=next.",
+      "?ref= or ?deleted=1: kept tips (ours), newest first, each named refs/archive/<ref>/<ts>Z-<seq>: rest archivedRefs (≤3). Link rel=next. Who can write there only (the Repo decides).",
+  },
+  {
+    aspect: "rest",
+    method: "DELETE",
+    path: "/api/v3/repos/:owner/:repo/archived-refs",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "?archive= (one kept tip) or ?all=1 (every one), removed for good by the repository's administrator: rest removeArchived (≤2). 202 {removed}; 404 for a name that isn't kept, 422 for neither or both.",
   },
   {
     aspect: "rest",
