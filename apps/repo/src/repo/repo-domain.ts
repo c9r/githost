@@ -16,6 +16,8 @@
 import { DurableObject } from "cloudflare:workers";
 import type { DurableObjectState } from "@cloudflare/workers-types";
 import type { Env } from "../cloudflare.ts";
+import { routeCi } from "../ci/ci-http.ts";
+import * as CiSql from "../ci/ci-sql.ts";
 import * as EventsSql from "../events/events-sql.ts";
 import { routeIssues } from "../issues/issues-http.ts";
 import * as IssuesSql from "../issues/issues-sql.ts";
@@ -62,6 +64,7 @@ const MIGRATIONS: readonly Migration[] = [
   ...IssuesSql.migrations,
   ...PullsSql.migrations,
   ...MergeSql.migrations,
+  ...CiSql.migrations,
   ...StoredSql.migrations,
   ...ReplicationSql.migrations,
   ...PacksSql.migrations,
@@ -92,6 +95,7 @@ const ASPECT_ROUTES: Readonly<Record<string, AspectRouter>> = {
   // segment over when it lands, and hands that one row to routePulls.
   commits: routePulls,
   git: GitRoutes.routeGit,
+  ci: routeCi,
 };
 
 /** The service claims construction takes: repo's own create (RepoService). */
