@@ -1126,19 +1126,28 @@ export interface JobAccepted extends Forgotten {
 /** POST /warm: start the Container ahead of a push (prewarm.ts). 204. */
 export interface WarmRequest extends Granted, Sizing {}
 
-/** POST /import: an import's upload, once its parts are in R2 (imports.ts): index and check it. */
+/**
+ * POST /import: an import's upload, once its parts are in R2 and the upload is complete: the
+ * Container reads it back through egress (GET /internal/imports/<object>), indexes and checks a
+ * pack or a git bundle (v2, v3) as it does a push's, and stores the pack at `key`. The upload is
+ * held by the repository (repo's imports aspect), not by the engine.
+ */
 export interface ImportRequest extends Granted, Sizing {
-  /** The upload's key, under the grant's write prefix. */
+  /** The uploaded object, `<repo>/<uuid>`: R2 `tmp/imports/<repo>/<uuid>`. */
+  object: string;
+  /** Where the pack goes, under the grant's write prefix. */
   key: string;
+  /** Ids the import must provide besides a bundle's own refs (the asked updates' new values). */
+  tips: string[];
 }
-/** Today's import answer. */
-export interface ImportResult extends Forgotten {
-  error: string | null;
-  stored: boolean;
-  objects: number;
-  bytes: number;
-  tips: TipInfo[];
-  refs: { name: string; oid: string }[];
+/** A bundle's own refs, which are the updates when none are asked. */
+export interface ImportedRef {
+  ref: string;
+  oid: string;
+}
+/** POST /import's answer: a receive's, and the bundle's refs (empty for a pack). */
+export interface ImportResult extends ReceiveResult {
+  refs: ImportedRef[];
 }
 
 // --- EngineService (WorkerEntrypoint, stateless: R2's single writer besides the Container) ---
@@ -1205,19 +1214,6 @@ export interface ListRequest extends Granted {
 export interface ListPage {
   objects: { key: string; uploaded: number; size: number }[];
   cursor: string | null;
-}
-
-/** POST /imports, /imports/:id/parts/:n, /imports/:id/complete, /imports/:id/abort: an import's multipart upload, a part (≤ 64 MiB) per call. */
-export interface ImportStart extends Granted {
-  key: string;
-}
-export interface ImportUpload {
-  id: string;
-  key: string;
-}
-export interface ImportPart {
-  n: number;
-  etag: string;
 }
 
 // --- The pack-job report (Workers Queue githost-pack-jobs, engine → repo) ---
@@ -1329,18 +1325,4 @@ export interface EngineServiceClient {
   logRange(access: ServiceAccess, req: LogRangeRequest): Promise<LogRange>;
   /** POST /logs/get: the whole stored log, streamed, and its size. */
   logGet(access: ServiceAccess, req: LogGetRequest): Promise<LogBody>;
-  importStart(access: ServiceAccess, req: ImportStart): Promise<ImportUpload>;
-  importPart(
-    access: ServiceAccess,
-    req: Granted & ImportUpload & { n: number },
-    part: ReadableStream<Uint8Array>,
-  ): Promise<ImportPart>;
-  importComplete(
-    access: ServiceAccess,
-    req: Granted & ImportUpload & { parts: ImportPart[] },
-  ): Promise<{ key: string; bytes: number }>;
-  importAbort(
-    access: ServiceAccess,
-    req: Granted & ImportUpload,
-  ): Promise<void>;
 }
