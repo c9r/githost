@@ -40,6 +40,7 @@ import {
 } from "./rest/rate-http.ts";
 import { answerStranger } from "./rest/strangers.ts";
 import * as RunnerOps from "./runner/runner-ops.ts";
+import { runnerProtocol } from "./runner/runner-protocol.ts";
 import { postGraphql } from "./graphql/graphql-ops.ts";
 import type { Bindings, Env } from "./cloudflare.ts";
 
@@ -945,7 +946,12 @@ async function routeRunner(routing: ApiRouting): Promise<Response> {
     return routing.request.method === "POST"
       ? await RunnerOps.postJobLog(routing, id, jobId)
       : notAllowed();
-  return notFound();
+  // The runner protocol: a registered runner's own calls, on its credential (runner-protocol.ts).
+  if (ci === "ci") return notFound();
+  return await runnerProtocol(
+    { env: routing.env, request: routing.request, url: routing.url },
+    s,
+  );
 }
 
 async function routeApi(routing: ApiRouting): Promise<Response> {

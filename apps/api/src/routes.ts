@@ -1775,6 +1775,72 @@ const RUNNER_ROUTES: readonly Route[] = [
     summary:
       "Live part `seq` (0, 1, …) of a running job's log, raw bytes with their Content-Length (411 without), streamed on to RepoService's POST /ci/:repoId/dispatches/:id/jobs/:jobId/log/parts/:seq (1), which counts it at the Repo and stores it through the engine (its own 2). 204; 413 past a MiB, 409 once the whole log is stored, 422 past 1000 parts. No runner sends parts yet: githost's runner uploads the whole log when the job ends.",
   },
+  // The runner protocol (runner/runner-protocol.ts), on a registered runner's credential: auth's
+  // POST /runner/verify at its owner (1) turns it into the runner's seal, or a refusal charges the
+  // address (the limiter, 1) and answers 401 or 429 with nothing more.
+  {
+    aspect: "runner",
+    method: "GET",
+    path: "/api/runner",
+    accepts: [raw],
+    subrequests: 3,
+    summary:
+      "The runner as githost has it: verify (1), its RunnerQueue's view (1), its owner's and agents' names from the directory (1).",
+  },
+  {
+    aspect: "runner",
+    method: "POST",
+    path: "/api/runner/jobs/take",
+    accepts: [raw],
+    subrequests: 7,
+    summary:
+      "The next job, leased, or null after waiting up to `wait` s (≤ 50): verify (1), a take (1); when none and it waits, the queue's channel (1) and a take each time it says one is ready, 4 at most (TAKE_RETRIES).",
+  },
+  {
+    aspect: "runner",
+    method: "POST",
+    path: "/api/runner/jobs/:id/ack",
+    accepts: [raw],
+    subrequests: 2,
+    summary:
+      "A job's answer, checked and bounded as main's: verify (1), the queue's ack (1). 404 unless the job is this runner's.",
+  },
+  {
+    aspect: "runner",
+    method: "POST",
+    path: "/api/runner/sessions/:id/state",
+    accepts: [raw],
+    subrequests: 2,
+    summary:
+      "A session on this runner went to sleep or runs again: verify (1), the queue's state (1).",
+  },
+  {
+    aspect: "runner",
+    method: "POST",
+    path: "/api/runner/report",
+    accepts: [raw],
+    subrequests: 2,
+    summary:
+      "The runner's reconcile, 413 past 200 sessions or 500 folders before any call: verify (1), the queue's report (1).",
+  },
+  {
+    aspect: "runner",
+    method: "POST",
+    path: "/api/runner/sessions/:id/token",
+    accepts: [raw],
+    subrequests: 3,
+    summary:
+      "An hour-long token for a session on this runner: verify (1), the session's agent from the queue (1), the agent's GET /session/token (1). 409 once it ended.",
+  },
+  {
+    aspect: "runner",
+    method: "PUT",
+    path: "/api/runner/sessions/:id/transcript",
+    accepts: [raw],
+    subrequests: 3,
+    summary:
+      "An append at the transcript's end, ≤ 4 MiB (413 before any call past it): verify (1), the session's agent (1), the agent's POST /transcripts/:session (1), which puts it in R2.",
+  },
 ];
 
 const API_ROUTES: readonly Route[] = [

@@ -26,6 +26,7 @@ import * as Search from "@githost/rest/search";
 import * as Users from "@githost/rest/users";
 import * as Collaborator from "../src/rest/collaborator-ops.ts";
 import * as Reach from "../src/rest/reach-ops.ts";
+import * as Credential from "@githost/auth/credential";
 import { nodeId } from "@githost/github-shapes/ids";
 import {
   API_ROUTES,
@@ -47,6 +48,106 @@ function boundOf(method: string, path: string): number {
   if (route === undefined) throw new Error("no route " + method + " " + path);
   return route.subrequests;
 }
+
+/** A runner's credential, which runnerWorld's Account verifies as runner rn-1 of account 9. */
+const RUNNER_CREDENTIAL = Credential.mint("n", 9);
+
+/** A world whose Account verifies RUNNER_CREDENTIAL and whose RunnerQueue answers each call. */
+function runnerWorld(): FakeWorld {
+  return fakeWorld({
+    account: (s) =>
+      s.path === "/runner/verify"
+        ? { status: 200, body: { seal: "seal", runner: "rn-1", ownerId: 9 } }
+        : s.path.startsWith("/session/token")
+          ? { status: 200, body: { token: "t", expiresAt: 1000 } }
+          : s.path.startsWith("/transcripts/")
+            ? { status: 200, body: { bytes: 1, final: false } }
+            : undefined,
+    runnerQueue: (s) =>
+      s.path === "/"
+        ? {
+            status: 200,
+            body: {
+              runner: {
+                runnerId: "rn-1",
+                ownerId: 9,
+                ownerType: "User",
+                name: "box",
+                kind: "local",
+                capacity: 4,
+              },
+              sessions: [],
+              folders: [],
+              jobs: [],
+              jobsPrunedBefore: null,
+            },
+          }
+        : s.path === "/jobs/take"
+          ? { status: 200, body: { job: null } }
+          : s.path.endsWith("/ack")
+            ? {
+                status: 200,
+                body: {
+                  job: { id: "0123456789abcdef", kind: "start", state: "done" },
+                },
+              }
+            : s.path === "/report"
+              ? { status: 200, body: { stop: [], unknown: [] } }
+              : s.path.endsWith("/state")
+                ? { status: 204, body: null }
+                : s.path.endsWith("/agent")
+                  ? { status: 200, body: { agentId: 2 ** 40 + 5 } }
+                  : undefined,
+  });
+}
+
+/** Each runner protocol route, a path that reaches it, its body, and whether the case is its worst. */
+const RUNNER_CALLS: readonly (readonly [
+  string,
+  string,
+  string,
+  unknown,
+  boolean,
+])[] = [
+  ["GET", "/api/runner", "/api/runner", undefined, false],
+  // Its worst waits on a channel the fakes don't answer: the bound counts its retries.
+  [
+    "POST",
+    "/api/runner/jobs/take",
+    "/api/runner/jobs/take",
+    { wait: 1 },
+    false,
+  ],
+  [
+    "POST",
+    "/api/runner/jobs/:id/ack",
+    "/api/runner/jobs/0123456789abcdef/ack",
+    { ok: true },
+    true,
+  ],
+  [
+    "POST",
+    "/api/runner/sessions/:id/state",
+    "/api/runner/sessions/s-1/state",
+    { state: "asleep" },
+    true,
+  ],
+  ["POST", "/api/runner/report", "/api/runner/report", {}, true],
+  [
+    "POST",
+    "/api/runner/sessions/:id/token",
+    "/api/runner/sessions/s-1/token",
+    undefined,
+    true,
+  ],
+  [
+    "PUT",
+    "/api/runner/sessions/:id/transcript",
+    "/api/runner/sessions/s-1/transcript?offset=0",
+    "x",
+    true,
+  ],
+];
 
 interface Case {
   readonly method: string;
@@ -721,22 +822,26 @@ const CASES: readonly Case[] = [
       ["PATCH", "/board/columns", "/doing", { limit: 3 }],
       ["DELETE", "/board/columns", "/todo", undefined],
     ] as const
-  ).map(
-    ([method, path, value, body]): Case => ({
-      method,
-      route: "/api/repos/:owner/:repo/board/columns" + (value === "" ? "" : "/:value"),
-      name: "a signed-in caller changes a board's columns: " + method + " " + path + value,
-      exact: false,
-      async run() {
-        const w = fakeWorld();
-        await call(w, method, "/api/repos/acceptance/pin" + path + value, {
-          auth: "Bearer " + w.accounts.person.token,
-          ...(body === undefined ? {} : { body }),
-        });
-        return w;
-      },
-    }),
-  ),
+  ).map(([method, path, value, body]): Case => ({
+    method,
+    route:
+      "/api/repos/:owner/:repo/board/columns" + (value === "" ? "" : "/:value"),
+    name:
+      "a signed-in caller changes a board's columns: " +
+      method +
+      " " +
+      path +
+      value,
+    exact: false,
+    async run() {
+      const w = fakeWorld();
+      await call(w, method, "/api/repos/acceptance/pin" + path + value, {
+        auth: "Bearer " + w.accounts.person.token,
+        ...(body === undefined ? {} : { body }),
+      });
+      return w;
+    },
+  })),
   ...[
     "/api/repos/acceptance/pin/projects",
     "/api/repos/acceptance/pin/projects?path=",
@@ -1125,6 +1230,21 @@ const CASES: readonly Case[] = [
       return w;
     },
   },
+  ...RUNNER_CALLS.map(([method, route, path, body, exact]): Case => ({
+    method,
+    route,
+    name: "a runner's call, on its credential",
+    exact,
+    async run() {
+      const w = runnerWorld();
+      const r = await call(w, method, path, {
+        auth: "Bearer " + RUNNER_CREDENTIAL,
+        ...(typeof body === "string" ? { raw: body } : { body }),
+      });
+      expect(r.status, JSON.stringify(r.body)).toBe(200);
+      return w;
+    },
+  })),
   ...[
     ...ISSUE_CALLS,
     ...PULL_CALLS,
@@ -1495,6 +1615,13 @@ describe("each route's subrequest bound", () => {
         3 + RecordRest.BOUNDS.changeColumns,
       "POST /api/runner/ci/dispatches/:id/jobs/:jobId/log": 1,
       "POST /api/runner/ci/dispatches/:id/jobs/:jobId/log/parts/:seq": 1,
+      "GET /api/runner": 3,
+      "POST /api/runner/jobs/take": 7,
+      "POST /api/runner/jobs/:id/ack": 2,
+      "POST /api/runner/sessions/:id/state": 2,
+      "POST /api/runner/report": 2,
+      "POST /api/runner/sessions/:id/token": 3,
+      "PUT /api/runner/sessions/:id/transcript": 3,
       "POST /api/graphql": 10,
       ...Object.fromEntries(
         ["/api/repos/:owner/:repo/imports", "/api/repos/:repo/imports"].flatMap(
