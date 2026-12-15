@@ -272,7 +272,7 @@ describe("the merged reads", () => {
     expect(bad.status).toBe(400);
   });
 
-  it("pages events across sources newest first, and refuses a source's pruned position", async () => {
+  it("pages events across sources newest first, then tails what arrives after", async () => {
     // seq follows delivery; `at` is the stream's own time, so a late arrival sits lower.
     const feed = (
       seq: number,
@@ -301,6 +301,7 @@ describe("the merged reads", () => {
     ]);
     const all: Reads.MergedEvent[] = [];
     let cursor: string | null = null;
+    let tail: string | null = null;
     for (let i = 0; i < 20; i++) {
       const res = await service(
         "GET",
@@ -311,6 +312,8 @@ describe("the merged reads", () => {
       const a = await res.json<Reads.EventsAnswer>();
       expect(a.events.length).toBeLessThanOrEqual(2);
       all.push(...a.events);
+      if (i === 0) tail = a.tail;
+      else expect(a.tail).toBeNull();
       cursor = a.cursor;
       if (cursor === null) break;
     }
@@ -323,6 +326,42 @@ describe("the merged reads", () => {
       [A.org, 300],
       [A.org, 100],
     ]);
+
+    // The tail: nothing yet, then what both sources added, oldest first.
+    const readTail = async (
+      after: string,
+      q = "",
+    ): Promise<Reads.EventsAnswer> => {
+      const res = await service(
+        "GET",
+        "/reads/events?after=" + after + q,
+        await readsClaim("member"),
+      );
+      expect(res.status).toBe(200);
+      return res.json<Reads.EventsAnswer>();
+    };
+    expect(tail).not.toBeNull();
+    const quiet = await readTail(tail ?? "");
+    expect(quiet).toEqual({ events: [], cursor: null, tail });
+    await deliver(A.org, { kind: "repo", id: REPOS.orgRepo }, [
+      feed(6, 700),
+      feed(7, 650),
+    ]);
+    await deliver(A.member, { kind: "repo", id: 601 }, [feed(4, 680, 601)]);
+    const fresh = await readTail(tail ?? "", "&limit=2");
+    expect(fresh.events.map((e) => [e.tenantId, e.at])).toEqual([
+      [A.member, 680],
+      [A.org, 700],
+    ]);
+    const rest = await readTail(fresh.tail ?? "");
+    // 650 arrived after 700 in org's feed, so it shows no earlier than 700.
+    expect(rest.events.map((e) => [e.tenantId, e.at])).toEqual([[A.org, 650]]);
+    // Waiting with nothing new probes a fixed number of times, then answers empty.
+    const started = Date.now();
+    const waited = await readTail(rest.tail ?? "", "&wait=2");
+    expect(waited.events).toEqual([]);
+    expect(waited.tail).toBe(rest.tail);
+    expect(Date.now() - started).toBeGreaterThanOrEqual(1500);
   });
 
   it("refuses a principal's own seal and a cursor it didn't give", async () => {
@@ -518,6 +557,64 @@ describe("the merge", () => {
       [2, null],
     ]);
     expect(Merge.encodeCursor(m.positions)).not.toBeNull();
+  });
+
+  it("tails events by each source's ceiling: every new event once, at any page size", () => {
+    let seed = 11;
+    const rand = (n: number): number => {
+      seed = (seed * 1_103_515_245 + 12_345) % 2_147_483_648;
+      return seed % n;
+    };
+    for (let round = 0; round < 50; round++) {
+      // Three sources, each a feed oldest-first by seq, with `at` that wanders.
+      const feeds = [1, 2, 3].map((tenantId) => ({
+        tenantId,
+        items: Array.from({ length: rand(12) }, (_, i) => ({
+          seq: i + 1,
+          at: rand(1000),
+          repoId: 1,
+          actorId: null,
+          kind: "k",
+          payload: {},
+        })),
+      }));
+      const pull = (tenantId: number, after: number, limit: number) => {
+        const left = (
+          feeds.find((f) => f.tenantId === tenantId)?.items ?? []
+        ).filter((e) => e.seq > after);
+        const items = left.slice(0, limit);
+        const head = items.at(-1)?.seq ?? after;
+        return {
+          items,
+          cursor: left.length > limit ? String(head) : null,
+          head,
+        };
+      };
+      const limit = 1 + rand(4);
+      const seen: Reads.MergedEvent[] = [];
+      let positions: Merge.Positions = new Map(
+        feeds.map((f) => [f.tenantId, "0"]),
+      );
+      for (let i = 0; i < 200; i++) {
+        const pages = feeds.map((f) => ({
+          tenantId: f.tenantId,
+          ...pull(f.tenantId, Merge.tailSeq(positions.get(f.tenantId)), limit),
+        }));
+        const m = Merge.mergeTail(pages, positions, limit);
+        seen.push(...m.items);
+        positions = Merge.decodeCursor(Merge.encodeCursor(m.positions));
+        if (m.items.length === 0) break;
+      }
+      expect(
+        seen.map((e) => String(e.tenantId) + "." + String(e.seq)).toSorted(),
+      ).toEqual(
+        feeds
+          .flatMap((f) =>
+            f.items.map((e) => String(f.tenantId) + "." + String(e.seq)),
+          )
+          .toSorted(),
+      );
+    }
   });
 
   it("round-trips a compound cursor", () => {

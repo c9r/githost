@@ -75,7 +75,13 @@ async function readEvents(
     await callReads(
       access,
       "GET",
-      "/reads/events" + query({ cursor: q.cursor, limit: q.limit }),
+      "/reads/events" +
+        query({
+          cursor: q.cursor,
+          limit: q.limit,
+          after: q.after,
+          wait: q.wait === 0 ? null : q.wait,
+        }),
     )
   ).json<Reads.EventsAnswer>();
 }
