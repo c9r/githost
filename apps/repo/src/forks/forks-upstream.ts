@@ -6,6 +6,11 @@
 // pack key is held as a receive under the payer's reservation, and one transaction moves the ref,
 // records the pack and settles.
 //
+// A branch that diverged from its parent's gets a merge commit, as GitHub's merge-upstream API
+// does (merge_type "merge"); main answers 409 there instead. The port follows GitHub, since the
+// merge commit is checked as a push of it would be (below), so it brings nothing a push couldn't
+// (platform-lead, 2026-12-15).
+//
 // It holds what a push of the result would (rev-git F4): a path-limited writer's change stays in
 // its grants (the engine's dry run of the change's paths, as a pull's merge checks), and a branch
 // that requires linear history takes no merge commit.
@@ -342,4 +347,5 @@ function land(
   };
 }
 
-export { mergeUpstream };
+export type { UpstreamReceive as Receive };
+export { hold, mergeUpstream };

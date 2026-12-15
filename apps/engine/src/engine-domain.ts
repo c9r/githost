@@ -326,6 +326,7 @@ const PURPOSES: Readonly<Record<string, readonly Purpose[]>> = {
   code: ["code", "fetch", "push", "job"],
   warm: ["fetch", "push", "code"],
   import: ["push"],
+  adopt: ["push"],
   jobs: ["job"],
   search: ["code"],
 };
@@ -436,6 +437,8 @@ export class EngineDomain extends DurableObject<EngineEnv> {
         return this.searchQuery(await req.json(), keys);
       case "import":
         return this.importPack(await req.json(), keys);
+      case "adopt":
+        return this.adopt(await req.json(), keys);
       case "warm": {
         const v = await this.verified(await req.json(), keys, "warm");
         return this.native(v, "warm", new Headers(), null);
@@ -902,6 +905,81 @@ export class EngineDomain extends DurableObject<EngineEnv> {
         ...(pathGrant !== null
           ? { paths: encodeURIComponent(JSON.stringify(pathGrant)) }
           : {}),
+      }),
+    );
+  }
+
+  /**
+   * POST /adopt: what `head` reaches in another repository of the network (`source`, its live packs
+   * `from`) and this one's tips (`have`) don't, stored as one pack at `key` (forks.rs adopt). On a
+   * push grant that writes this repository, for a key under its prefix; the grant's scope reads
+   * the source (`from` among its keys, under the source's prefix), so its egress reaches them.
+   */
+  private async adopt(body: unknown, keys: IssuerKeys): Promise<Response> {
+    const v = await this.verified(body, keys, "adopt");
+    const field = (name: string): unknown =>
+      typeof body === "object" && body !== null
+        ? Reflect.get(body, name)
+        : undefined;
+    const repo = v.claim.repo;
+    const strings = (x: unknown): x is string[] =>
+      Array.isArray(x) && x.every((s) => typeof s === "string");
+    const key = field("key");
+    const source = field("source");
+    const from = field("from");
+    const head = field("head");
+    const have = field("have");
+    const ancestor = field("ancestor") ?? null;
+    if (
+      v.claim.write !== repo ||
+      typeof key !== "string" ||
+      !key.startsWith(`${repo}/`)
+    )
+      throw new HttpError({
+        status: 403,
+        type: "grant-purpose",
+        message: "An adopt writes only under its repository's prefix",
+      });
+    if (
+      typeof source !== "string" ||
+      source === repo ||
+      !v.scope.read.includes(source) ||
+      !strings(from) ||
+      !from.every((k) => k.startsWith(`${source}/`) && v.scope.keys.includes(k))
+    )
+      throw new HttpError({
+        status: 403,
+        type: "grant-scope",
+        message: "An adopt reads only the source packs its grant names",
+      });
+    if (
+      !strings(head) ||
+      head.length === 0 ||
+      !strings(have) ||
+      (ancestor !== null && typeof ancestor !== "string")
+    )
+      throw new HttpError({
+        status: 400,
+        message: "adopt takes {source, from, head, have, ancestor?, key}",
+      });
+    const egress = await this.egressFor(v, true);
+    const headers = new Headers({
+      "content-type": "application/json",
+      "x-githost-egress": egress.token,
+    });
+    return this.forward(
+      v,
+      "/adopt",
+      headers,
+      JSON.stringify({
+        source,
+        from,
+        packs: v.scope.keys.filter((k) => !from.includes(k)),
+        head,
+        have,
+        ancestor,
+        key,
+        egress_grants: Object.fromEntries(egress.grants),
       }),
     );
   }

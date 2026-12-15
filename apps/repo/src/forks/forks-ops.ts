@@ -24,6 +24,7 @@ import { allows, can, canAsCaller, canStill, subjectOf } from "../repo/can.ts";
 import * as IssuesSql from "../issues/issues-sql.ts";
 import type * as Repo from "../repo/repo.ts";
 import * as Forks from "./forks.ts";
+import * as ForksAdopt from "./forks-adopt.ts";
 import * as ForksSql from "./forks-sql.ts";
 
 const HEADS = "refs/heads/";
@@ -714,7 +715,7 @@ function deleting(context: Repo.Context): void {
 }
 
 /**
- * The packs a base keeps of a deleted public head: this repository's listed packs but the base's own, or
+ * The packs a base keeps of a deleted head (a public one's listed there, a private one's adopted from): this repository's listed packs but the base's own, or
  * none past MAX_LENT_PACKS (a deleted repository never repacks; its pulls then lose their heads at
  * its purge, as before).
  */
@@ -746,17 +747,15 @@ async function headGoneStep(
   const [base] = ForksSql.selectOutgoingBases(context.sql, message.cursor, 1);
   if (base === undefined) return;
   const networkId = ForksSql.selectNetwork(context.sql);
-  // Only a public head's packs, which show no one anything they couldn't read: a private one's
-  // hold whatever else it kept (rev-git F2). Its pulls are marked, and lose their heads at its
-  // purge, until the base adopts only what each pull's head reaches beyond it (main's adopt).
-  const packs =
-    networkId === undefined || context.entity.visibility !== "public"
-      ? []
-      : keptBy(context.sql, base);
+  // The base lists a public head's packs, which show no one anything they couldn't read. A private
+  // one's hold whatever else it kept (rev-git F2): the base only adopts from them what each pull's
+  // head reaches beyond it (forks/adopt), and the ledger holds them for it until then.
+  const packs = networkId === undefined ? [] : keptBy(context.sql, base);
   const answer = await context.ports.forks.headGone(
     base,
     context.entity.repoId,
     packs,
+    context.entity.visibility === "public",
   );
   if (answer !== "gone" && networkId !== undefined && packs.length > 0)
     await context.ports.forks.borrow(
@@ -787,11 +786,12 @@ function headGone(
   access: Repo.ContextAccess,
   head: number,
   packs: readonly Forks.Pack[],
+  lent: boolean,
   now: number,
 ): Forks.HeadGoneAnswer {
   const { context } = access;
-  // The head's packs, listed for good: the pulls read their heads here once the head is purged.
-  if (packs.length > 0)
+  // A public head's packs, listed for good: the pulls read their heads here once it's purged.
+  if (lent && packs.length > 0)
     context.storage.transactionSync(() => addPacks(context.sql, packs, now));
   const pulls = PullsSql.selectPullsHeadedIn(
     context.sql,
@@ -800,7 +800,17 @@ function headGone(
   );
   const marking = pulls.slice(0, HEAD_GONE_STEP);
   for (const number of marking) PullsOps.markHeadGone(access, number, now);
-  return { marked: marking.length, more: pulls.length > HEAD_GONE_STEP };
+  const more = pulls.length > HEAD_GONE_STEP;
+  // A private head: once every pull from it is marked, each adopts its head from those packs.
+  if (!lent && !more && packs.length > 0)
+    context.storage.transactionSync(() =>
+      ForksAdopt.enqueueAdopt(
+        context.sql,
+        head,
+        packs.map((p) => p.key),
+      ),
+    );
+  return { marked: marking.length, more };
 }
 
 export type {

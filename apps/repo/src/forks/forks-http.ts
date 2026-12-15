@@ -151,9 +151,10 @@ async function routeForks(
       const body = await readObject(request);
       const head = body["head"];
       const packs = body["packs"] ?? [];
-      if (!isId(head) || !isLentPacks(packs))
-        return Parse.contract("head-gone takes {head, packs?}");
-      return json(ForksOps.headGone(access, head, packs, now));
+      const lent = body["lent"];
+      if (!isId(head) || !isLentPacks(packs) || typeof lent !== "boolean")
+        return Parse.contract("head-gone takes {head, packs?, lent}");
+      return json(ForksOps.headGone(access, head, packs, lent, now));
     }
     case "/forks/synchronized": {
       return json(

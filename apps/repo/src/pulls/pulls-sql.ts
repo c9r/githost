@@ -654,6 +654,25 @@ function selectPullsHeadedIn(
 }
 
 /**
+ * The first unmerged pull after `after` (by number) whose head repository `headRepoId` was deleted:
+ * the next a base adopts a head for (forks/adopt). One indexed read.
+ */
+function selectGoneHeadedIn(
+  sql: SqlStorage,
+  headRepoId: number,
+  after: number,
+): number | undefined {
+  return sql
+    .exec<{ number: number }>(
+      "SELECT number FROM pulls WHERE head_repo_id = ? AND head_gone_at IS NOT NULL " +
+        "AND merged_at IS NULL AND number > ? ORDER BY number LIMIT 1",
+      headRepoId,
+      after,
+    )
+    .toArray()[0]?.number;
+}
+
+/**
  * The open pulls whose head is one of `refs` in this repository, by head then number: the branches
  * page's pulls, one statement for the page's heads. At most `limit`.
  */
@@ -1957,6 +1976,7 @@ export {
   selectPulls as list,
   selectOpenPullsWithHead,
   selectPullsHeadedIn,
+  selectGoneHeadedIn,
   selectOpenPullsForHeads,
   selectCommitPulls,
   insertRevision,

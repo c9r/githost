@@ -4,12 +4,14 @@
 // whose authors still read the head; `forks/head-gone`, this repository's deletion told to them.
 import type * as Queue from "@githost/lib/queue";
 import type * as Repo from "../repo/repo.ts";
+import * as ForksAdopt from "./forks-adopt.ts";
 import * as ForksOps from "./forks-ops.ts";
 
 type ForksMessage =
   | ForksOps.CopyRefsMessage
   | ForksOps.SyncOutgoingMessage
   | ForksOps.FollowMessage
+  | ForksAdopt.AdoptMessage
   | ForksOps.HeadGoneMessage;
 
 async function receiveForksMessage(
@@ -23,6 +25,8 @@ async function receiveForksMessage(
       return ForksOps.syncOutgoingStep(access.context, message);
     case "forks/head-gone":
       return ForksOps.headGoneStep(access.context, message);
+    case "forks/adopt":
+      return ForksAdopt.adoptStep(access.context, message, Date.now());
     case "forks/follow":
       return ForksOps.followStep(access.context, message, Date.now());
   }
@@ -38,6 +42,11 @@ const forksPolicies: Queue.Policies<ForksMessage> = {
     kind: "must-not-be-lost",
     why: "A fork's push to a branch that heads pulls elsewhere: lost, those pulls keep the old head (their diff, checks and mergeability) until the branch moves again. One call to each of ≤ 3 bases; the rest go to the next step.",
     cost: 3,
+  },
+  "forks/adopt": {
+    kind: "must-not-be-lost",
+    why: "A deleted private head's pulls here: lost, they lose their heads at its purge, and the ledger holds its packs for this repository for good. One pull a step: the payer's reserve, the engine's adopt; the last step the ledger's release and the engine's delete.",
+    cost: 2,
   },
   "forks/follow": {
     kind: "must-not-be-lost",
