@@ -2683,11 +2683,17 @@ describe("record: an issue file's parent and children", () => {
         front: { state: "open", parent: "epic.md" },
       });
       const other = issue("issues/other.md", { title: "Other", body: "Else." });
+      // Two long issues can share the stored part of their bodies: a cut body is never matched.
+      const long = issue("issues/long.md", {
+        title: "Long",
+        body: "The start.",
+        body_truncated: true,
+      });
       const access = withEngine(
         plain,
         scripted(
           [
-            full(A, index(A, [epic, child, other])),
+            full(A, index(A, [epic, child, other, long])),
             full(
               B,
               index(
@@ -2708,7 +2714,23 @@ describe("record: an issue file's parent and children", () => {
                     deleted: true,
                   },
                   issue("issues/new.md", { title: "New", body: "Fresh." }),
+                  {
+                    path: "issues/long.md",
+                    project: "",
+                    kind: "issue",
+                    deleted: true,
+                  },
+                  { ...long, path: "issues/longer.md" },
                 ],
+                "diff",
+              ),
+            ),
+            // A new issue at the path the epic left: links to it resolve again, so none are stale.
+            full(
+              C,
+              index(
+                C,
+                [issue("issues/epic.md", { title: "Reborn", body: "Again." })],
                 "diff",
               ),
             ),
@@ -2719,16 +2741,29 @@ describe("record: an issue file's parent and children", () => {
       push(access, ZERO, A, T0);
       await RecordOps.compute(access, T0);
       await RecordOps.compute(access, T0 + 1);
-      return {
-        parent: RecordOps.conversation(access, "issues/a.md", "admin").parent,
-        stale: RecordOps.conversation(access, "issues/plan/epic.md", "admin")
-          .children?.stale,
-        renames: access.context.sql
+      const renames = () =>
+        access.context.sql
           .exec<{ o: string; n: string }>(
             "SELECT old_path AS o, new_path AS n FROM record_renames ORDER BY old_path",
           )
           .toArray()
-          .map((r) => [r.o, r.n]),
+          .map((r) => [r.o, r.n]);
+      const moved = {
+        parent: RecordOps.conversation(access, "issues/a.md", "admin").parent,
+        stale: RecordOps.conversation(access, "issues/plan/epic.md", "admin")
+          .children?.stale,
+        renames: renames(),
+      };
+      push(access, A, C, T0 + 2);
+      await RecordOps.compute(access, T0 + 3);
+      return {
+        ...moved,
+        renamesAfter: renames(),
+        staleAfter: RecordOps.conversation(
+          access,
+          "issues/plan/epic.md",
+          "admin",
+        ).children?.stale,
       };
     });
     expect(out.renames).toEqual([["issues/epic.md", "issues/plan/epic.md"]]);
@@ -2740,6 +2775,8 @@ describe("record: an issue file's parent and children", () => {
       movedTo: "issues/plan/epic.md",
     });
     expect(out.stale).toEqual({ count: 1, paths: ["issues/a.md"] });
+    expect(out.renamesAfter).toEqual([]);
+    expect(out.staleAfter).toEqual({ count: 0, paths: [] });
   });
 
   it("counts a state given as a list as no state", async () => {

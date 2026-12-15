@@ -460,8 +460,12 @@ function rowOf(
 
 /**
  * The issue files a diff moved: each one it deletes is paired with one it adds (new to the index)
- * that has the same title and body, which is what a move keeps. Read before the rows change; the
- * diff's files are bounded by the engine's page, so this is too.
+ * that has the same title and whole body, which is what a move keeps; a body cut short isn't
+ * matched, since two issues can share the stored part. Read before the rows change; the diff's
+ * files are bounded by the engine's page, so this is too, and the added files are found by title.
+ * A file added where one was moved from takes the path back: the move no longer makes its links
+ * stale. Not recognized: a move whose delete and add fall in different pages of a cut diff, and
+ * any move inside a rebuild, which applies no diff.
  */
 function renamesOf(
   sql: SqlStorage,
@@ -469,21 +473,30 @@ function renamesOf(
   sha: string,
   now: number,
 ): void {
-  const added = files.filter(
-    (f): f is PresentFile =>
-      !("deleted" in f) &&
-      f.kind === "issue" &&
-      RecordSql.selectFileRow(sql, "record_files", f.path) === undefined,
-  );
-  if (added.length === 0) return;
+  const byTitle = new Map<string, PresentFile[]>();
+  for (const f of files) {
+    if (
+      "deleted" in f ||
+      f.kind !== "issue" ||
+      RecordSql.selectFileRow(sql, "record_files", f.path) !== undefined
+    )
+      continue;
+    RecordSql.deleteRenamesFrom(sql, f.path);
+    if (f.body_truncated) continue;
+    const same = byTitle.get(f.title);
+    if (same === undefined) byTitle.set(f.title, [f]);
+    else same.push(f);
+  }
+  if (byTitle.size === 0) return;
   const taken = new Set<string>();
   for (const f of files) {
     if (!("deleted" in f) || f.kind !== "issue") continue;
     const was = RecordSql.selectFileRow(sql, "record_files", f.path);
-    if (was === undefined || was.kind !== "issue") continue;
-    const to = added.find(
-      (a) => !taken.has(a.path) && a.title === was.title && a.body === was.body,
-    );
+    if (was === undefined || was.kind !== "issue" || was.body_truncated !== 0)
+      continue;
+    const to = byTitle
+      .get(was.title)
+      ?.find((a) => !taken.has(a.path) && a.body === was.body);
     if (to === undefined) continue;
     taken.add(to.path);
     RecordSql.insertRename(sql, f.path, to.path, sha, now);

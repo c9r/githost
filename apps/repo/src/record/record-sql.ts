@@ -549,6 +549,16 @@ function insertRename(
     .toArray();
 }
 
+/** A file is at `path` again: a move from it no longer makes links to it stale. */
+function deleteRenamesFrom(sql: SqlStorage, path: string): void {
+  sql
+    .exec(
+      "DELETE FROM record_renames WHERE old_path = ? RETURNING old_path",
+      path,
+    )
+    .toArray();
+}
+
 /** Where the file at `oldPath` moved to, one move on; undefined when no move is recorded. */
 function selectRenamedTo(sql: SqlStorage, oldPath: string): string | undefined {
   return sql
@@ -975,6 +985,7 @@ export {
   selectAssigned,
   selectChildIssues,
   insertRename,
+  deleteRenamesFrom,
   selectRenamedTo,
   selectStaleChildren,
   selectSubtree,
