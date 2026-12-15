@@ -2667,10 +2667,25 @@ export class RepoDomain {
         viewer: { write: true, comment: true, triage: true },
       });
     }
-    // The record: one decision file, open, asked of no one (so of the administrators), from ada.
+    // The record: decision files from ada. release.md is open, asked of no one (so of the
+    // administrators); launch.md was decided in a commit builder-1 pushed; naming.md in one
+    // pushed before pushes were recorded (decision-pusher).
     if (url.pathname === "/record/file") {
       const path = url.searchParams.get("path") ?? "";
-      if (path !== "decisions/release.md")
+      const decidedIn: Readonly<Record<string, { pushedBy: { accountId: number; ownerId: number | null } | null; title: string; value: string }>> = {
+        "decisions/launch.md": {
+          pushedBy: { accountId: BUILDER, ownerId: ADA },
+          title: "Launch on Monday?",
+          value: "Ship",
+        },
+        "decisions/naming.md": {
+          pushedBy: null,
+          title: "Call it atlas?",
+          value: "Ship",
+        },
+      };
+      const settled = decidedIn[path];
+      if (path !== "decisions/release.md" && settled === undefined)
         return json(
           { type: "not-found", message: `no record file at ${path}` },
           404,
@@ -2680,6 +2695,48 @@ export class RepoDomain {
         at: now - 2 * H,
         author: { accountId: ADA, name: "Ada" },
       };
+      if (settled !== undefined) {
+        const deciding = {
+          sha: oid(0xd2),
+          at: now - H,
+          author: { accountId: ADA, name: "Ada" },
+        };
+        return json({
+          file: {
+            path,
+            project: "",
+            kind: "decision",
+            number: null,
+            id: null,
+            issue: null,
+            title: settled.title,
+            front: { options: ["Ship", "Wait"], decided: settled.value },
+            state: null,
+            branch: null,
+            diverged: false,
+            added: signed,
+            changed: deciding,
+            edited: true,
+            oid: oid(0xb2),
+            body: "# " + settled.title + "\n",
+            bodyTruncated: false,
+          },
+          decision: {
+            oid: oid(0xb2),
+            decided: { ...deciding, pushedBy: settled.pushedBy },
+            known: true,
+            feedback: null,
+          },
+          comments: [],
+          commentsMore: false,
+          commentsTotal: 0,
+          history: [],
+          parent: null,
+          children: null,
+          schema: null,
+          viewer: { write: true, comment: true, triage: true },
+        });
+      }
       return json({
         file: {
           path,

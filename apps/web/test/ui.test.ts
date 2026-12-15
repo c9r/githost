@@ -2097,6 +2097,24 @@ void describe("server rendering", () => {
       /Pull requests<\/span>\s*<span class="counter"[^>]*><span class="sr-only">, <\/span>[1-9]/,
     );
     assert.equal((await get("decisions/nope.md")).status, 404);
+    // Decided: the deciding commit's pusher leads, an agent marked as one; a commit pushed before
+    // pushes were recorded names its author and says so (decision-pusher).
+    // The sentence as read: from "Decided by" to its paragraph's end, tags (the Who chip) dropped.
+    const sentence = (html: string): string => {
+      const at = html.indexOf("Decided by");
+      return html
+        .slice(at, html.indexOf("</p>", at))
+        .replace(/<(svg|style)[^]*?<\/\1>/g, "")
+        .replace(/<[^>]*>/g, "")
+        .replace(/\s+/g, " ")
+        .trim();
+    };
+    const pushed = sentence(await (await get("decisions/launch.md")).text());
+    assert.match(pushed, /^Decided by \S*ada\/builder-1 \(agent\) /, pushed);
+    assert.doesNotMatch(pushed, /pushed before githost kept a record/);
+    const before = sentence(await (await get("decisions/naming.md")).text());
+    assert.match(before, /^Decided by \S*ada /i, before);
+    assert.match(before, /pushed before githost kept a record of who pushed it\.$/, before);
   });
 
   void test("New issue opens one on repo and goes to it", async () => {
