@@ -852,9 +852,11 @@ class TenantDomain extends DurableObject<Env> {
         // A principal (api's org routes by slug) must be inside, as for the teams list.
         if (TenantAuth.isPrincipal(access)) TenantAuth.requireInside(access);
         const body = await readObject(request);
+        if (isIds(body.ids))
+          return json(ReachOps.teamsWhich(context, { ids: body.ids }));
         if (!isStrs(body.slugs))
-          return contract("slugs must be a list of slugs");
-        return json(ReachOps.teamsWhich(context, body.slugs));
+          return contract("slugs must be a list of slugs, or ids of ids");
+        return json(ReachOps.teamsWhich(context, { slugs: body.slugs }));
       }
       case "POST /reach/teams/expand": {
         const body = await readObject(request);

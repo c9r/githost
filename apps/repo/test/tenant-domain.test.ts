@@ -2422,9 +2422,19 @@ describe("team slugs", () => {
       }),
     ).toEqual({
       teams: [
-        { slug: "core", teamId: Number(Reflect.get(Object(core), "teamId")) },
+        {
+          slug: "core",
+          teamId: Number(Reflect.get(Object(core), "teamId")),
+          name: "Core",
+        },
       ],
     });
+    // By id too: a pull request's requested teams, named for its readers; an unknown id left out.
+    expect(
+      await ok(o, "POST", "/reach/teams/which", as("person"), {
+        ids: [Number(Reflect.get(Object(core), "teamId")), 999_999],
+      }),
+    ).toMatchObject({ teams: [{ slug: "core", name: "Core" }] });
     const many = await call(o, "POST", "/reach/teams/which", repoSvc("teams"), {
       slugs: Array.from({ length: 101 }, (_, i) => "t" + String(i)),
     });

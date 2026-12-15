@@ -159,14 +159,21 @@ interface RolesAnswer {
   }[];
 }
 
-/** `POST /reach/teams/which`: at most MAX_WHICH team slugs (more is 422, never truncated). */
-interface TeamsWhichBody {
-  readonly slugs: readonly string[];
-}
+/**
+ * `POST /reach/teams/which`: at most MAX_WHICH team slugs, or team ids (a pull request's requested
+ * teams, named for its readers); more is 422, never truncated.
+ */
+type TeamsWhichBody =
+  | { readonly slugs: readonly string[] }
+  | { readonly ids: readonly number[] };
 
-/** The teams among the slugs this org has, slug to id; an unknown slug is left out. */
+/** The teams among those asked that this org has; an unknown slug or id is left out. */
 interface TeamsWhichAnswer {
-  readonly teams: readonly { readonly slug: string; readonly teamId: number }[];
+  readonly teams: readonly {
+    readonly slug: string;
+    readonly teamId: number;
+    readonly name: string;
+  }[];
 }
 
 /**

@@ -516,17 +516,33 @@ function selectTeamBySlug(sql: SqlStorage, slug: string): TeamRow | undefined {
 }
 
 /** Of `slugs` (≤ 100; the caller bounds them), the teams this org has, by slug. */
-function teamsBySlugs(
-  sql: SqlStorage,
-  slugs: readonly string[],
-): { readonly slug: string; readonly teamId: number }[] {
+type TeamNamed = {
+  readonly slug: string;
+  readonly teamId: number;
+  readonly name: string;
+};
+
+function teamsBySlugs(sql: SqlStorage, slugs: readonly string[]): TeamNamed[] {
   if (slugs.length === 0) return [];
   return sql
-    .exec<{ readonly slug: string; readonly teamId: number }>(
-      "SELECT slug, team_id AS teamId FROM teams WHERE slug IN (" +
+    .exec<TeamNamed>(
+      "SELECT slug, team_id AS teamId, name FROM teams WHERE slug IN (" +
         slugs.map(() => "?").join(", ") +
         ") ORDER BY slug",
       ...slugs,
+    )
+    .toArray();
+}
+
+/** The teams among `ids` this org has, by the primary key. */
+function teamsByIds(sql: SqlStorage, ids: readonly number[]): TeamNamed[] {
+  if (ids.length === 0) return [];
+  return sql
+    .exec<TeamNamed>(
+      "SELECT slug, team_id AS teamId, name FROM teams WHERE team_id IN (" +
+        ids.map(() => "?").join(", ") +
+        ") ORDER BY slug",
+      ...ids,
     )
     .toArray();
 }
@@ -1480,6 +1496,7 @@ export {
   selectBase,
   selectCounts,
   teamsBySlugs,
+  teamsByIds,
   whichMembers,
   putBase,
   insertTeam,

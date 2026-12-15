@@ -635,9 +635,9 @@ const REST_ROUTES: readonly Route[] = [
     method: "POST",
     path: "/api/v3/repos/:owner/:repo/pulls",
     accepts: [raw],
-    subrequests: CALLER_CALLS + 6,
+    subrequests: CALLER_CALLS + 7,
     summary:
-      "{title, head, base, body?, draft?, maintainer_can_modify?, head_repo?}: a pull request from a branch of the repository or of a fork in its network (`owner:branch`, head_repo), opened by the Repo object on the caller's seal: rest createPull (≤6: a fork head's row and tip; the repositories' visibility as the caller reads them). 201 with Location; 401 for anonymous; 422 invalid, no such head, or a fork outside the network.",
+      "{title, head, base, body?, draft?, maintainer_can_modify?, head_repo?}: a pull request from a branch of the repository or of a fork in its network (`owner:branch`, head_repo), opened by the Repo object on the caller's seal: rest createPull (≤7: a fork head's row and tip; the repositories' visibility as the caller reads them; the requested teams' names). 201 with Location; 401 for anonymous; 422 invalid, no such head, or a fork outside the network.",
   },
   {
     aspect: "rest",
@@ -1855,27 +1855,27 @@ const REST_ROUTES: readonly Route[] = [
     method: "GET",
     path: "/api/v3/repos/:owner/:repo/pulls",
     accepts: [raw, anonymous],
-    subrequests: CALLER_CALLS + 5,
+    subrequests: CALLER_CALLS + 6,
     summary:
-      "?state=&head=&base=&sort=&direction=&cursor=&per_page=: a page of pull requests as the caller sees them, `head` a branch or a fork's `owner:branch`: rest listPulls (≤5: the base's and every fork head's visibility in one merged read). Link rel=next.",
+      "?state=&head=&base=&sort=&direction=&cursor=&per_page=: a page of pull requests as the caller sees them, `head` a branch or a fork's `owner:branch`: rest listPulls (≤6: the base's and every fork head's visibility in one merged read; the requested teams' names in one Tenant read). Link rel=next.",
   },
   {
     aspect: "rest",
     method: "GET",
     path: "/api/v3/repos/:owner/:repo/commits/:commit_sha/pulls",
     accepts: [raw, anonymous],
-    subrequests: CALLER_CALLS + 5,
+    subrequests: CALLER_CALLS + 6,
     summary:
-      "The pull requests a commit is in, GitHub's bare array (at most 100; a branch reads as its tip): rest listCommitPulls (<=5).",
+      "The pull requests a commit is in, GitHub's bare array (at most 100; a branch reads as its tip): rest listCommitPulls (≤6, the requested teams' names among them).",
   },
   {
     aspect: "rest",
     method: "GET",
     path: "/api/v3/repos/:owner/:repo/pulls/:number",
     accepts: [raw, anonymous],
-    subrequests: CALLER_CALLS + 4,
+    subrequests: CALLER_CALLS + 5,
     summary:
-      "A pull request with its auto-merge and place in the queue: rest getPull (≤4).",
+      "A pull request with its auto-merge and place in the queue: rest getPull (≤5).",
   },
   {
     aspect: "rest",
@@ -1900,9 +1900,9 @@ const REST_ROUTES: readonly Route[] = [
     method: "PATCH",
     path: "/api/v3/repos/:owner/:repo/pulls/:number",
     accepts: [raw],
-    subrequests: CALLER_CALLS + 4,
+    subrequests: CALLER_CALLS + 5,
     summary:
-      "{title?, body?, state?, maintainer_can_modify?}: a pull request edited on the caller's seal: rest editPull (≤4). 422 for a new base (not yet).",
+      "{title?, body?, state?, maintainer_can_modify?}: a pull request edited on the caller's seal: rest editPull (≤5). 422 for a new base (not yet).",
   },
   {
     aspect: "rest",
@@ -1935,27 +1935,27 @@ const REST_ROUTES: readonly Route[] = [
     method: "GET",
     path: "/api/v3/repos/:owner/:repo/pulls/:number/requested_reviewers",
     accepts: [raw, anonymous],
-    subrequests: CALLER_CALLS + 4,
+    subrequests: CALLER_CALLS + 5,
     summary:
-      "{users, teams}: who the pull request asks to review, from rest getPull (≤4).",
+      "{users, teams}: who the pull request asks to review, from rest getPull (≤5).",
   },
   {
     aspect: "rest",
     method: "POST",
     path: "/api/v3/repos/:owner/:repo/pulls/:number/requested_reviewers",
     accepts: [raw],
-    subrequests: CALLER_CALLS + 5,
+    subrequests: CALLER_CALLS + 6,
     summary:
-      "{reviewers: logins (an agent as owner/name), team_reviewers: the org's team slugs, ≤15 together}: ask them to review; 201 with the pull request. Teams are named by the org's Tenant on the caller's seal; the Repo decides who may ask and be asked (422 a non-collaborator, the author). rest requestReviewers (≤5).",
+      "{reviewers: logins (an agent as owner/name), team_reviewers: the org's team slugs, ≤15 together}: ask them to review; 201 with the pull request. Teams are named by the org's Tenant on the caller's seal; the Repo decides who may ask and be asked (422 a non-collaborator, the author). rest requestReviewers (≤6).",
   },
   {
     aspect: "rest",
     method: "DELETE",
     path: "/api/v3/repos/:owner/:repo/pulls/:number/requested_reviewers",
     accepts: [raw],
-    subrequests: CALLER_CALLS + 5,
+    subrequests: CALLER_CALLS + 6,
     summary:
-      "{reviewers, team_reviewers}: withdraw those requests; 200 with the pull request. rest requestReviewers (≤5).",
+      "{reviewers, team_reviewers}: withdraw those requests; 200 with the pull request. rest requestReviewers (≤6).",
   },
   {
     aspect: "rest",

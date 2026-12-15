@@ -277,6 +277,37 @@ void describe("pull requests", () => {
     assert.throws(() => pullShape({ ...s, forks: () => undefined }, live));
   });
 
+  void it("names the requested teams the reader may see, and leaves out the rest", () => {
+    const j = pullShape(
+      {
+        ...s,
+        teams: {
+          org: { id: 7, login: "acme" },
+          named: (id) =>
+            id === 3
+              ? { id: 3, slug: "core", name: "Core", members: null }
+              : undefined,
+        },
+      },
+      { ...draftPull, requestedTeams: [3, 4] },
+    );
+    assert.deepEqual(
+      j.requested_teams.map((t) => [t.id, t.slug, t.name, t.html_url]),
+      [
+        [
+          7_000_003,
+          "core",
+          "Core",
+          "https://githost.test/orgs/acme/teams/core",
+        ],
+      ],
+    );
+    assert.deepEqual(
+      pullShape(s, { ...draftPull, requestedTeams: [3] }).requested_teams,
+      [],
+    );
+  });
+
   void it("shapes conflicts, assignees, reviewers, labels, auto-merge and the queue", () => {
     const j = pullShape(s, {
       ...draftPull,
