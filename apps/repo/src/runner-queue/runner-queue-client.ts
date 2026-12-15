@@ -5,7 +5,11 @@
 // runner routes, forwarding the runner's seal (take, ack, state, agent, report).
 
 import { pathSegment as seg } from "../client-url.ts";
-import { fetchDomain, formatAuthorization } from "../lib/domain-fetch.ts";
+import {
+  fetchDomain,
+  formatAuthorization,
+  type DomainResponse,
+} from "../lib/domain-fetch.ts";
 import { fromHttpErrorResponse } from "../lib/http-error.ts";
 import type * as RunnerQueue from "./runner-queue.ts";
 import { objectName } from "./runner-queue.ts";
@@ -19,7 +23,7 @@ async function callRunnerQueue(
   method: Method,
   path: string,
   body?: unknown,
-): Promise<Response> {
+): Promise<DomainResponse> {
   const stub = access.RunnerQueueDomain.getByName(objectName(ref));
   const response = await fetchDomain(
     stub,
