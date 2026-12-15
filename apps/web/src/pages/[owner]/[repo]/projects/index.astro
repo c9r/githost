@@ -49,11 +49,11 @@ const projects = record === null ? [] : [...(record.project !== null ? [{ ...rec
 const unlisted = record === null ? 0 : Math.max(0, record.projects_total - record.projects.length);
 // A project is a commit on the default branch: none until the repository has its first.
 const canStart = viewerCan(repo, "contents:write") && repo.defaultBranch !== null;
-// Just started (after the redirect): its status file, and whether the list has it yet.
+// Just started (after the redirect): its status file (POST …/projects answers the file's path), and
+// whether the list has it yet.
 const made = Astro.url.searchParams.get("made");
 const madeAs = Astro.url.searchParams.get("as") ?? "";
-const madeListed = made !== null && projects.some((p) => p.path === made);
-const statusFile = (path: string) => (path !== "" ? `${path}/STATUS.md` : "STATUS.md");
+const madeListed = made !== null && projects.some((p) => p.status_path === made);
 ---
 <Layout title={`Projects · ${repo.name}`} repo={{ name, tab: "projects", detail: repo }}>
   <div class="stack-lg">
@@ -62,7 +62,7 @@ const statusFile = (path: string) => (path !== "" ? `${path}/STATUS.md` : "STATU
     </PageHeader>
     {made !== null && (
       <Flash variant="success" title={`Started ${madeAs !== "" ? madeAs : made}:`}>
-        <a href={blobPath(name, base, statusFile(made))}><code>{statusFile(made)}</code></a>, in one commit by you.{!madeListed && " It's listed here once githost has read the push: reload in a moment."}
+        <a href={blobPath(name, base, made)}><code>{made}</code></a>, in one commit by you.{!madeListed && " It's listed here once githost has read the push: reload in a moment."}
       </Flash>
     )}
     {projects.length > 0 && <ul class="box box-rows projects" aria-label="Projects">
