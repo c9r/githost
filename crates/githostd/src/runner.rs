@@ -565,7 +565,13 @@ impl Runner {
         if let Some(c) = &self.cfg.container {
             // The container is the sandbox.
             settings["sandbox"] = json!({ "enabled": false });
-            settings["skipDangerousModePermissionPrompt"] = json!(true);
+            // Everything that works on this machine or reads the web, and githost's own tools. Not
+            // Claude Code's bypass mode: that asks a person to accept a disclaimer, which isn't
+            // githost's to accept for them.
+            settings["permissions"] = json!({ "allow": [
+                "Bash", "Read", "Edit", "Write", "NotebookEdit", "WebFetch", "WebSearch",
+                "mcp__githost"
+            ] });
             // Claude Code asks the gateway, which puts the person's key in this placeholder's
             // place. A key in the environment would wait for someone to approve it.
             settings["apiKeyHelper"] = json!("echo githost-adds-the-key");

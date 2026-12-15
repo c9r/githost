@@ -20,7 +20,7 @@ RUN apt-get update \
  && rm -rf /var/lib/apt/lists/*
 # Pinned, so an image is one version of Claude Code; it never updates itself in here.
 RUN npm install -g @anthropic-ai/claude-code@2.1.348 && npm cache clean --force && claude --version
-# Claude Code won't skip its permission prompts as root, so the agent is a user who may become root.
+# The agent is an ordinary user, as on a person's machine, who may become root.
 RUN userdel -r node && useradd -m -u 1000 -s /bin/bash agent \
  && echo 'agent ALL=(ALL) NOPASSWD:ALL' > /etc/sudoers.d/agent && chmod 0440 /etc/sudoers.d/agent
 COPY --from=build /src/target/release/githostd /usr/local/bin/githostd

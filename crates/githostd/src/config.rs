@@ -140,7 +140,9 @@ impl Config {
             host: need("GITHOST_URL")?,
             capacity: 1,
             plugin_dir: Some(need("GITHOSTD_PLUGIN_DIR")?.into()),
-            permission_mode: Some("bypassPermissions".into()),
+            // Nobody is there to ask. What the agent may use is listed in its settings (runner.rs
+            // `files`); anything else is refused, not asked for.
+            permission_mode: Some("dontAsk".into()),
             // The disk is the container's own, small, and gone when it sleeps.
             min_free_bytes: 256 << 20,
             tick_secs: secs("GITHOSTD_TICK_SECS", 5)?,
