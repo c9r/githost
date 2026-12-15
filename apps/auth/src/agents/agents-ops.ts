@@ -2,11 +2,12 @@
 // at version 0 and only ever narrowed after, each change delivered whole to the agent's home Tenant
 // on the Account stream before it answers (system-design.md, claims). Every narrowing bumps the
 // version, so a seal minted before it is refused at repo (401 grant-stale).
-import { checkGrantVersion } from "@githost/lib/claims";
+import { MAX_CLAIMS_CHAIN, checkGrantVersion } from "@githost/lib/claims";
 import { DIRECTORY_MIGRATIONS } from "@githost/directory/schema";
 import type { SqlStorage } from "@cloudflare/workers-types";
 import { HttpError } from "@githost/lib/http-error";
 import { reads } from "@githost/directory/d1";
+import { accountByLogin } from "@githost/directory/read";
 import { putAgent, markAgent, takeIdBlock } from "@githost/directory/accounts";
 import * as TenantClient from "@githost/repo/tenant";
 import * as AccountClient from "../account/account-client.ts";
@@ -455,7 +456,9 @@ async function createAgent(
   now: number,
 ): Promise<Agents.Created> {
   const creatorId = await requireCreator(access);
-  return await makeOwned(access, body, creatorId, now);
+  return withToken(
+    await makeOwned(access, body, { creatorId, chain: [creatorId] }, now, true),
+  );
 }
 
 /** The built-in org that owns the acceptance interface's repositories (directory id 1). */
@@ -496,7 +499,16 @@ async function createAcceptanceAgent(
   now: number,
 ): Promise<Agents.Created> {
   if (!isAcceptance(access)) throw forbidden();
-  return await makeOwned(access, body, access.context.entity.accountId, now);
+  const holder = access.context.entity.accountId;
+  return withToken(
+    await makeOwned(
+      access,
+      body,
+      { creatorId: holder, chain: [holder] },
+      now,
+      true,
+    ),
+  );
 }
 
 /** Make an owned agent of this owner, made by `creatorId`, with its grant and its first token. */
@@ -534,12 +546,32 @@ async function requireNoTeam(
     });
 }
 
+/** Who made an agent, and its chain: the creator first, up to the root. */
+interface Lineage {
+  readonly creatorId: number;
+  readonly chain: readonly number[];
+}
+
+/** An owned agent made, with its first token when one was asked for. */
+interface Made {
+  readonly agent: Agents.Key;
+  readonly token: Credential.TokenCreated | null;
+}
+
+/** A made agent with its first token, as POST /agents answers it. */
+function withToken(made: Made): Agents.Created {
+  if (made.token === null) throw new Error("an agent made without its token");
+  return { agent: made.agent, token: made.token };
+}
+
 async function makeOwned(
   access: Account.ContextAccess,
   body: Agents.CreateBody,
-  creatorId: number,
+  lineage: Lineage,
   now: number,
-): Promise<Agents.Created> {
+  firstToken: boolean,
+): Promise<Made> {
+  const { creatorId } = lineage;
   const { context, rid } = access;
   const owner = context.entity;
   const login = owner.login + "/" + body.name;
@@ -599,7 +631,7 @@ async function makeOwned(
         ownerId: owner.accountId,
         grant: body.grant,
         creatorId,
-        chain: [creatorId],
+        chain: lineage.chain,
         budgetId,
       },
     );
@@ -616,18 +648,22 @@ async function makeOwned(
     { id: held.accountId, ownerId: owner.accountId, name: body.name },
   );
   // For its creator, who the token is recorded as made by (it ends if they leave its org).
-  const issue = await signService({
-    keys: context.env.SERVICE_KEYS,
-    purpose: "issue",
-    aud: ["auth"],
-    acting: { for: creatorId },
-    rid,
-  });
-  const token = await CredentialClient.createToken(
-    { AccountDomain: context.env.AccountDomain, token: issue },
-    agentRef,
-    FIRST_TOKEN,
-  );
+  const token = firstToken
+    ? await CredentialClient.createToken(
+        {
+          AccountDomain: context.env.AccountDomain,
+          token: await signService({
+            keys: context.env.SERVICE_KEYS,
+            purpose: "issue",
+            aud: ["auth"],
+            acting: { for: creatorId },
+            rid,
+          }),
+        },
+        agentRef,
+        FIRST_TOKEN,
+      )
+    : null;
   // Its creator records the child a revoke reaches it through: here when the creator is the owner,
   // else at the creator's own Account (1), before it counts as made.
   if (creatorId !== owner.accountId)
@@ -653,6 +689,127 @@ async function makeOwned(
     return marked;
   });
   return { agent: keyOf(context.entity, made ?? held), token };
+}
+
+/** POST /agents/restore's body: main's restore fields (scripts/backup.ts), 422 when malformed. */
+function parseRestoreBody(body: unknown): Agents.RebuildBody {
+  if (!AccountOps.isRecord(body)) throw invalid("Expected an object");
+  const { name, displayName, creator, grant, token } = body;
+  if (typeof name !== "string" || !validAgentName(name))
+    throw invalid("name: letters, digits, '.', '_' and '-', at most 39");
+  if (
+    displayName !== null &&
+    (typeof displayName !== "string" || displayName.length > Account.MAX_NAME)
+  )
+    throw invalid("displayName: null or at most " + Account.MAX_NAME);
+  if (creator !== null && (typeof creator !== "string" || creator.length > 201))
+    throw invalid("creator: null or a login");
+  if (grant !== null && grant !== "pending" && grant !== "empty")
+    throw invalid('grant: null, "pending" or "empty"');
+  if (typeof token !== "boolean") throw invalid("token: true or false");
+  return {
+    name,
+    displayName,
+    creator: creator === "" ? null : creator,
+    grant,
+    token,
+  };
+}
+
+/**
+ * The lineage a restored agent's creator gives it, by login: the owner itself (a person's agent),
+ * any person here (an organization's, the directory, 1), or another of this owner's agents, whose
+ * chain is walked up this owner's own list (no call). Undefined when the creator isn't here, isn't
+ * one who could have made it, or its chain is already as long as a chain may be.
+ */
+async function restoredLineage(
+  context: Account.Context,
+  creator: string,
+): Promise<Lineage | undefined> {
+  const owner = context.entity;
+  const slash = creator.indexOf("/");
+  if (slash >= 0) {
+    if (creator.slice(0, slash).toLowerCase() !== owner.login.toLowerCase())
+      return undefined;
+    const chain: number[] = [];
+    let agent = AgentsSql.selectLiveByName(
+      context.sql,
+      creator.slice(slash + 1),
+    );
+    if (agent === undefined || !agent.made) return undefined;
+    // Up this owner's agents to the person (or the organization) at the root.
+    for (;;) {
+      if (agent === undefined) return undefined;
+      chain.push(agent.accountId);
+      if (chain.length >= MAX_CLAIMS_CHAIN) return undefined;
+      const up = agent.creatorId;
+      agent = AgentsSql.selectOwned(context.sql, up);
+      if (agent === undefined) {
+        chain.push(up);
+        break;
+      }
+    }
+    const [first] = chain;
+    return first === undefined ? undefined : { creatorId: first, chain };
+  }
+  if (owner.type === "User")
+    return creator.toLowerCase() === owner.login.toLowerCase()
+      ? { creatorId: owner.accountId, chain: [owner.accountId] }
+      : undefined;
+  const person = await accountByLogin(reads(context.env.directory), creator);
+  return person !== undefined &&
+    person.type === "User" &&
+    !person.revoked &&
+    person.retiredAt === undefined
+    ? { creatorId: person.id, chain: [person.id] }
+    : undefined;
+}
+
+/**
+ * POST /agents/restore (S(api, admin): a site administrator, whom api asked auth about): an agent
+ * rebuilt from a backup no wider than it was, as main's restoreTree. Made by its creator when that
+ * resolves; else by the person who owns it, or for an organization's by the organization itself (a
+ * root, as main's had none). An unresolved creator, a grant to come, or "empty" leaves it the empty
+ * grant, no access, until a site administrator sets it once (PUT /grant). No token unless asked.
+ */
+async function restoreOwned(
+  access: Account.ContextAccess,
+  body: Agents.RebuildBody,
+  now: number,
+): Promise<Agents.Rebuilt> {
+  const { context } = access;
+  const owner = context.entity;
+  if (owner.type === "Bot")
+    throw invalid("An agent's agents are made by its owner");
+  const asked =
+    body.creator === null
+      ? undefined
+      : await restoredLineage(context, body.creator);
+  const creator: Agents.Rebuilt["report"]["creator"] =
+    body.creator === null ? "none" : asked === undefined ? "unresolved" : "ok";
+  const lineage = asked ?? {
+    creatorId: owner.accountId,
+    chain: [owner.accountId],
+  };
+  const grant: Agents.Rebuilt["report"]["grant"] =
+    body.grant === "empty" || creator === "unresolved"
+      ? "empty"
+      : body.grant === "pending"
+        ? "pending"
+        : "none";
+  const made = await makeOwned(
+    access,
+    {
+      name: body.name,
+      displayName: body.displayName,
+      budget: null,
+      grant: grant === "none" ? null : Agents.EMPTY_GRANT,
+    },
+    lineage,
+    now,
+    body.token,
+  );
+  return { agent: made.agent, token: made.token, report: { creator, grant } };
 }
 
 /**
@@ -836,6 +993,8 @@ export {
   ACCEPTANCE_ORG_ID,
   createAcceptanceAgent,
   createAgent,
+  parseRestoreBody,
+  restoreOwned,
   listAgents,
   markListed,
   parseListedMark,

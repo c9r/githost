@@ -157,3 +157,187 @@ describe("POST /api/orgs", () => {
     expect(taken.status).toBe(409);
   });
 });
+
+describe("POST /api/principals", () => {
+  it("makes a person as a restore asks: no token, a site administrator's flag, their bio", async () => {
+    const w = fakeWorld();
+    const r = await call(w, "POST", "/api/principals", {
+      auth: "Bearer " + w.accounts.admin.token,
+      body: {
+        name: "octocat",
+        kind: "user",
+        admin: true,
+        fullName: "The Octocat",
+        bio: "Restored",
+        token: false,
+      },
+    });
+    expect([r.status, r.body]).toEqual([
+      201,
+      {
+        name: "octocat",
+        kind: "user",
+        admin: true,
+        id: MADE_ACCOUNT_ID,
+        type: "User",
+        owner: null,
+        token: null,
+      },
+    ]);
+    expect(w.sent.map((s) => [s.to, s.method, s.path])).toEqual([
+      ["auth", "POST", "/service/credentials/verify"],
+      ["auth", "GET", "/service/site-admin"],
+      ["auth", "POST", "/service/accounts"],
+      ["account", "PUT", "/site-admin"],
+    ]);
+    expect(w.sent[2]?.body).toEqual({
+      login: "octocat",
+      type: "User",
+      name: "The Octocat",
+      bio: "Restored",
+    });
+    expect(w.sent[3]?.name).toBe("a" + String(MADE_ACCOUNT_ID));
+    expect(w.sent[3]?.body).toEqual({ siteAdmin: true });
+  });
+
+  it("makes a person's first token unless told not to", async () => {
+    const w = fakeWorld();
+    const r = await call(w, "POST", "/api/principals", {
+      auth: "Bearer " + w.accounts.admin.token,
+      body: { login: "octocat", kind: "user" },
+    });
+    expect(r.body).toMatchObject({ admin: false, token: "ghp_impersonated1" });
+    expect(w.sent.at(-1)).toMatchObject({ method: "POST", path: "/tokens" });
+  });
+
+  it("rebuilds an agent at its owner with S(api, admin), its creator and its grant to come", async () => {
+    const w = fakeWorld();
+    const r = await call(w, "POST", "/api/principals", {
+      auth: "Bearer " + w.accounts.admin.token,
+      body: {
+        name: "mona/builder",
+        kind: "agent",
+        owner: "mona",
+        fullName: "Builder",
+        token: false,
+        restore: { creator: "mona", grant: "pending" },
+      },
+    });
+    expect([r.status, r.body]).toEqual([
+      201,
+      {
+        name: "mona/builder",
+        kind: "agent",
+        admin: false,
+        id: 2 ** 40 + 77,
+        type: "Bot",
+        owner: "mona",
+        token: null,
+        restore: { creator: "ok", grant: "pending" },
+      },
+    ]);
+    expect(w.sent.map((s) => [s.to, s.method, s.path])).toEqual([
+      ["auth", "POST", "/service/credentials/verify"],
+      ["auth", "GET", "/service/site-admin"],
+      ["directory", expect.any(String), expect.any(String)],
+      ["account", "POST", "/agents/restore"],
+    ]);
+    const made = w.sent[3];
+    if (made === undefined) throw new Error("no call");
+    expect(made.name).toBe("a101");
+    expect(made.body).toEqual({
+      name: "builder",
+      displayName: "Builder",
+      creator: "mona",
+      grant: "pending",
+      token: false,
+    });
+    expect(await claimAt(made, "auth")).toEqual({
+      iss: "api",
+      purpose: "admin",
+      acting: "for",
+    });
+  });
+
+  it('reads a backup\'s grant as main did: only null or absent is none, "empty" is empty, anything else is to come', async () => {
+    const w = fakeWorld();
+    const auth = "Bearer " + w.accounts.admin.token;
+    for (const [restore, grant] of [
+      [{ creator: null, grant: null }, null],
+      [{ grant: "empty" }, "empty"],
+      [{ grant: { permissions: {} } }, "pending"],
+      [{ grant: false }, "pending"],
+    ] as const) {
+      await call(w, "POST", "/api/principals", {
+        auth,
+        body: { name: "mona/x", owner: "mona", restore },
+      });
+      expect(w.sent.at(-1)?.body, JSON.stringify(restore)).toMatchObject({
+        grant,
+        creator: null,
+        token: true,
+      });
+    }
+  });
+
+  it("is for site administrators only: 403 for a person or an agent, 401 for none", async () => {
+    const w = fakeWorld();
+    for (const who of ["person", "agent"] as const) {
+      const r = await call(w, "POST", "/api/principals", {
+        auth: "Bearer " + w.accounts[who].token,
+        body: { name: "octocat", kind: "user" },
+      });
+      expect(r.status, who).toBe(403);
+    }
+    const none = await call(w, "POST", "/api/principals", {
+      body: { name: "octocat", kind: "user" },
+    });
+    expect(none.status).toBe(401);
+    expect(
+      w.sent.some(
+        (s) => s.path === "/service/accounts" || s.path === "/agents/restore",
+      ),
+    ).toBe(false);
+  });
+
+  it("answers 400 for a kind, a name or a body that isn't one, 422 for no such owner, 409 for a name taken", async () => {
+    const w = fakeWorld();
+    const auth = "Bearer " + w.accounts.admin.token;
+    for (const body of [
+      [],
+      { name: "x", kind: "robot" },
+      { name: "x".repeat(101), kind: "user" },
+      { name: "-dash", kind: "user" },
+      { name: "scout", owner: "mona" },
+      { name: "hubot/scout", owner: "mona" },
+      { name: "mona/-x", owner: "mona" },
+      { name: "octocat", kind: "user", bio: "x".repeat(161) },
+    ]) {
+      const r = await call(w, "POST", "/api/principals", { auth, body });
+      expect(r.status, JSON.stringify(body)).toBe(400);
+    }
+    for (const owner of ["nobody", "acceptance-agents/w"]) {
+      const r = await call(w, "POST", "/api/principals", {
+        auth,
+        body: { name: owner + "/x", owner },
+      });
+      expect(r.status, owner).toBe(owner === "nobody" ? 422 : 400);
+    }
+    expect(
+      (
+        await call(w, "POST", "/api/principals", {
+          auth,
+          body: { name: "mona/taken", owner: "mona" },
+        })
+      ).status,
+    ).toBe(409);
+    expect(
+      (
+        await call(w, "POST", "/api/principals", {
+          auth,
+          body: { name: "taken", kind: "user" },
+        })
+      ).status,
+    ).toBe(409);
+  });
+});

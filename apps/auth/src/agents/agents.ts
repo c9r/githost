@@ -76,6 +76,53 @@ interface AgentsCreated {
   readonly token: Credential.TokenCreated;
 }
 
+/**
+ * POST /agents/restore, at the owner (S(api, admin): a site administrator's restore from a backup,
+ * scripts/backup.ts): an agent rebuilt no wider than it was (main's restoreTree). `creator` names
+ * who made it by login (a person, or `owner/name` of this owner's agents); `grant` says whether it
+ * had one: "pending" (set once its repositories are back, PUT /grant), "empty" (no access until
+ * someone sets it), or null (none: it reaches what its creator does).
+ */
+interface AgentsRebuildBody {
+  readonly name: string;
+  readonly displayName: string | null;
+  readonly creator: string | null;
+  readonly grant: "pending" | "empty" | null;
+  /** Whether to make its first token (shown once); a restore makes none. */
+  readonly token: boolean;
+}
+
+/** What a restore made: the agent, its token when asked for, and what it could be sure of. */
+interface AgentsRebuilt {
+  readonly agent: AgentsKey;
+  readonly token: Credential.TokenCreated | null;
+  readonly report: {
+    /** ok: made by its creator; none: no creator given; unresolved: one given that isn't here. */
+    readonly creator: "ok" | "none" | "unresolved";
+    /** none: no grant (its creator's reach); pending or empty: no access until one is set. */
+    readonly grant: "none" | "pending" | "empty";
+  };
+}
+
+/** No access anywhere: what a restore gives an agent it can't be sure of, until one is set. */
+const EMPTY_GRANT: AgentsGrant = {
+  scopes: {},
+  repos: [],
+  refs: null,
+  paths: null,
+  expiresAt: null,
+};
+
+/** Whether `grant` is EMPTY_GRANT's: no access, as a restore leaves it until it's set once. */
+function isEmptyGrant(grant: AgentsGrant | null): boolean {
+  return (
+    grant !== null &&
+    Object.keys(grant.scopes).length === 0 &&
+    grant.repos !== "all" &&
+    grant.repos.length === 0
+  );
+}
+
 /** An agent in its owner's list (GET /agents). */
 interface AgentsListed {
   readonly key: AgentsKey;
@@ -386,6 +433,8 @@ export type {
   TreeStopped as Stopped,
   AgentsCreateBody as CreateBody,
   AgentsCreated as Created,
+  AgentsRebuildBody as RebuildBody,
+  AgentsRebuilt as Rebuilt,
   AgentsListed as Listed,
   AgentsPage as Page,
   TreeRetireBody as RetireBody,
@@ -399,7 +448,9 @@ export type {
   TreeListedMarked as ListedMarked,
 };
 export {
+  EMPTY_GRANT,
   MAX_AGENTS,
+  isEmptyGrant,
   MAX_NARROWED_SHOWN,
   decodeGrant,
   readGrant,

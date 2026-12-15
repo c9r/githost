@@ -693,6 +693,28 @@ function fakeAccount(s: Sent): Answer {
         },
       },
     };
+  // A site administrator's agent rebuilt from a backup, at its owner (S(api, admin) in tests'
+  // claims): `taken` is a name held; the report says what the body asked.
+  if (s.method === "POST" && s.path === "/agents/restore") {
+    const name = String(field(s.body, "name"));
+    if (name === "taken")
+      return {
+        status: 422,
+        body: { type: "already_exists", message: "taken already exists" },
+      };
+    const grant = field(s.body, "grant");
+    return {
+      status: 201,
+      body: {
+        agent: agentKey("mona", 101, name),
+        token: field(s.body, "token") === true ? token : null,
+        report: {
+          creator: field(s.body, "creator") === null ? "none" : "ok",
+          grant: grant === null ? "none" : grant,
+        },
+      },
+    };
+  }
   if (s.method === "POST" && s.path === "/revoke")
     return { status: 200, body: { started: true } };
   if (s.method === "POST" && s.path === "/restore")
