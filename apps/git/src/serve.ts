@@ -219,8 +219,10 @@ export async function serveGit(
         return answer;
       if (answer.refused === "grant-pending") {
         await deps.wait(
-          Math.min(answer.retryAfter ?? MAX_PENDING_WAIT_S, MAX_PENDING_WAIT_S) *
-            1000,
+          Math.min(
+            answer.retryAfter ?? MAX_PENDING_WAIT_S,
+            MAX_PENDING_WAIT_S,
+          ) * 1000,
         );
       } else if (answer.refused === "grant-stale" && !reverified) {
         reverified = true;
@@ -436,8 +438,10 @@ function isRefusedValue(
     (v.refused === "auth" ||
       v.refused === "not-found" ||
       v.refused === "forbidden" ||
-      v.refused === "grant-stale") &&
-    typeof v.message === "string"
+      v.refused === "grant-stale" ||
+      v.refused === "grant-pending") &&
+    typeof v.message === "string" &&
+    (v.retryAfter === undefined || typeof v.retryAfter === "number")
   );
 }
 

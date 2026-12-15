@@ -361,7 +361,7 @@ describe("grant-stale: one retry with a fresh seal, never more", () => {
   }
 
   /** repo reads `n` bytes of the pack, then answers grant-stale the first time; the second, it reads it all. */
-  function staleAfter(n: number, got: Uint8Array[]) {
+  function staleAfter(n: number, got: Uint8Array[], first: Refused = STALE) {
     return async (
       _c: string,
       _h: ReceiveHead,
@@ -381,7 +381,7 @@ describe("grant-stale: one retry with a fresh seal, never more", () => {
       }
       const bytes = new Uint8Array(read);
       chunks.reduce((at, c) => (bytes.set(c, at), at + c.length), 0);
-      if (call === 1) return ndjson([STALE]);
+      if (call === 1) return ndjson([first]);
       got.push(bytes);
       return ndjson([
         {
@@ -402,6 +402,21 @@ describe("grant-stale: one retry with a fresh seal, never more", () => {
     expect(res.status).toBe(200);
     await res.arrayBuffer();
     expect(asked.receive).toHaveLength(2);
+    expect(got[0]).toEqual(pack);
+  });
+
+  it("a push answered grant-pending is sent again whole after the wait, on the same seal", async () => {
+    const pack = enc.encode("PACK" + "y".repeat(5000));
+    const got: Uint8Array[] = [];
+    const { deps, asked } = world({
+      receive: staleAfter(100, got, PENDING),
+    });
+    const res = await serveGit(pushRequest(pack), deps, "r");
+    expect(res.status).toBe(200);
+    await res.arrayBuffer();
+    expect(asked.receive).toHaveLength(2);
+    expect(asked.waits).toEqual([2000]);
+    expect(asked.verify).toHaveLength(1);
     expect(got[0]).toEqual(pack);
   });
 

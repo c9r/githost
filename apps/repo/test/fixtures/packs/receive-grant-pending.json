@@ -1,0 +1,34 @@
+{
+  "call": "RepoService POST /git/receive",
+  "claim": "git's service claim for an agent whose seal is newer than its home Tenant's grant",
+  "request": {
+    "head": {
+      "repo": {
+        "owner": "acme",
+        "name": "widgets"
+      },
+      "commands": [
+        {
+          "ref": "refs/heads/main",
+          "old": "1111111111111111111111111111111111111111",
+          "new": "2222222222222222222222222222222222222222"
+        }
+      ],
+      "options": {
+        "atomic": false,
+        "pushOptions": [],
+        "quiet": false,
+        "agent": null
+      }
+    },
+    "body": "the raw pack: none of it read before the refusal"
+  },
+  "response": [
+    {
+      "refused": "grant-pending",
+      "message": "the agent's grant is still reaching this repository",
+      "retryAfter": 2
+    }
+  ],
+  "git": "wait Retry-After (2 s at most) and the same call again, with the same seal, at most 3 calls in all (the push replayed from git's buffer); still pending: 503 with Retry-After"
+}

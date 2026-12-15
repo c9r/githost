@@ -14,10 +14,12 @@ import type {
   RefsRequest,
 } from "../src/packs/packs.ts";
 import fetchEngine from "./fixtures/packs/fetch-engine.json" with { type: "json" };
+import fetchGrantPending from "./fixtures/packs/fetch-grant-pending.json" with { type: "json" };
 import fetchGrantStale from "./fixtures/packs/fetch-grant-stale.json" with { type: "json" };
 import fetchRefusedAuth from "./fixtures/packs/fetch-refused-auth.json" with { type: "json" };
 import fetchRefused from "./fixtures/packs/fetch-refused.json" with { type: "json" };
 import fetchStream from "./fixtures/packs/fetch-stream.json" with { type: "json" };
+import receiveGrantPending from "./fixtures/packs/receive-grant-pending.json" with { type: "json" };
 import receiveGrantStale from "./fixtures/packs/receive-grant-stale.json" with { type: "json" };
 import receiveOk from "./fixtures/packs/receive-ok.json" with { type: "json" };
 import receiveForbidden from "./fixtures/packs/receive-refused-forbidden.json" with { type: "json" };
@@ -227,6 +229,7 @@ const FETCHES: readonly StreamFixture<FetchHead>[] = [
   fetchRefused,
   fetchRefusedAuth,
   fetchGrantStale,
+  fetchGrantPending,
 ].map((f) => ({
   ...f,
   request: { ...f.request, head: fetchHead(f.request.head) },
@@ -237,6 +240,7 @@ const RECEIVES: readonly StreamFixture<ReceiveHead>[] = [
   receiveRefused,
   receiveForbidden,
   receiveGrantStale,
+  receiveGrantPending,
 ];
 
 describe("the packs client's fetch and receive", () => {
