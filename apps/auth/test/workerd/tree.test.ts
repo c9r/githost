@@ -427,6 +427,57 @@ describe("an organization's agent", () => {
       ).status,
     ).toBe(202);
   });
+
+  it("answers its creator only while they're still a member of the organization", async () => {
+    await makeWorld(AGENTS_FIXTURES.create);
+    expect((await construct("org")).status).toBe(201);
+    const made = await call(stubOf("org"), "person", "POST", "/agents", {
+      name: "deployer",
+      displayName: null,
+      budget: null,
+      grant: null,
+    });
+    expect(made.status).toBe(201);
+    const id = field(made.body, "agent", "accountId");
+    if (typeof id !== "number") throw new Error("no agent");
+    const org = env.TenantDomain.getByName("t" + String(ACCOUNTS.org));
+    const membership = async (owners: number[], members: number[]) =>
+      await runInDurableObject(org, async (_instance, state) => {
+        await state.storage.put("owners", owners);
+        await state.storage.put("members", members);
+      });
+
+    // A member who made it, no longer an owner: their chain still answers.
+    await membership([], [ACCOUNTS.person]);
+    expect((await call(agentStub(id), "person", "GET", "/budget")).status).toBe(
+      200,
+    );
+    expect(
+      field(
+        (await call(agentStub(id), "person", "GET", "/tree")).body,
+        "grant",
+      ),
+    ).not.toBeUndefined();
+
+    // Removed from the organization: nothing over it, read or write.
+    await membership([], []);
+    expect((await call(agentStub(id), "person", "GET", "/budget")).status).toBe(
+      403,
+    );
+    expect(
+      field(
+        (await call(agentStub(id), "person", "GET", "/tree")).body,
+        "grant",
+      ),
+    ).toBeUndefined();
+    expect(
+      (
+        await call(agentStub(id), "person", "POST", "/retire", {
+          reason: null,
+        })
+      ).status,
+    ).toBe(403);
+  });
 });
 
 describe("an organization's agents, by creator", () => {

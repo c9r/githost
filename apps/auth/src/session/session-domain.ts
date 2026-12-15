@@ -60,8 +60,8 @@ async function postUndo(
 }
 
 /** GET /session. */
-function getSession(access: Account.ContextAccess): Response {
-  return AccountOps.json(SessionOps.getSession(access));
+async function getSession(access: Account.ContextAccess): Promise<Response> {
+  return AccountOps.json(await SessionOps.getSession(access));
 }
 
 /** GET /session/reach. */
@@ -70,13 +70,21 @@ async function getReach(access: Account.ContextAccess): Promise<Response> {
 }
 
 /** GET /session/list?before=&limit=. */
-function getList(access: Account.ContextAccess, url: URL): Response {
-  return AccountOps.json(SessionOps.listSessions(access, url.searchParams));
+async function getList(
+  access: Account.ContextAccess,
+  url: URL,
+): Promise<Response> {
+  return AccountOps.json(
+    await SessionOps.listSessions(access, url.searchParams),
+  );
 }
 
 /** GET /session/:id. */
-function getById(access: Account.ContextAccess, id: string): Response {
-  return AccountOps.json(SessionOps.sessionById(access, id));
+async function getById(
+  access: Account.ContextAccess,
+  id: string,
+): Promise<Response> {
+  return AccountOps.json(await SessionOps.sessionById(access, id));
 }
 
 /** GET /session/token?session=. */

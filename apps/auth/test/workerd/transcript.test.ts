@@ -28,7 +28,15 @@ import * as TranscriptOps from "../../src/transcript/transcript-ops.ts";
 import * as TranscriptSql from "../../src/transcript/transcript-sql.ts";
 import { SESSION_FIXTURES } from "../fixtures/session.ts";
 import { ACCOUNTS } from "../fixtures/fixture.ts";
-import { makeWorld, principalSeal, runnerSeal, storeRunner } from "./replay.ts";
+import type { DurableObjectNamespace } from "@cloudflare/workers-types";
+import {
+  makeWorld,
+  principalSeal,
+  runnerSeal,
+  setChain,
+  setMembers,
+  storeRunner,
+} from "./replay.ts";
 
 const AGENT = ACCOUNTS.agent;
 
@@ -580,6 +588,34 @@ function countingBucket(bucket: R2Bucket, calls: string[]): R2Bucket {
   });
 }
 
+/** A namespace that counts each object's fetch, by its name. */
+function countingTenants(
+  namespace: DurableObjectNamespace,
+  calls: string[],
+): DurableObjectNamespace {
+  return new Proxy(namespace, {
+    get(target, prop): unknown {
+      if (prop !== "getByName") {
+        const value: unknown = Reflect.get(target, prop);
+        return value;
+      }
+      return (name: string) =>
+        new Proxy(target.getByName(name), {
+          get(stub, key): unknown {
+            if (key !== "fetch") {
+              const value: unknown = Reflect.get(stub, key);
+              return value;
+            }
+            return (...args: Parameters<typeof stub.fetch>) => {
+              calls.push(name);
+              return stub.fetch(...args);
+            };
+          },
+        });
+    },
+  });
+}
+
 async function counted(
   bearer: string,
   run: (access: Account.ContextAccess) => unknown,
@@ -601,6 +637,7 @@ async function counted(
     const countedEnv: Env = {
       ...context.env,
       transcripts: countingBucket(context.env.transcripts, calls),
+      TenantDomain: countingTenants(context.env.TenantDomain, calls),
     };
     await run({
       context: { ...context, env: countedEnv },
@@ -612,9 +649,12 @@ async function counted(
 }
 
 describe("each route's calls, within its row", () => {
-  it("PUT none; POST one put; GET one get", async () => {
+  it("PUT none; POST one put; GET the chain's membership and one get", async () => {
     await world();
     const runner = await r1();
+    // The worst GET asks: a reader in the chain, a member of the owner's (1), then the part (1).
+    await setChain("agent", ["stranger", "person"]);
+    await setMembers("person", [], ["stranger"]);
     const bytes = new TextEncoder().encode(LINE1).buffer;
     const runs: readonly [
       string,
@@ -649,9 +689,9 @@ describe("each route's calls, within its row", () => {
       ],
       [
         "GET /transcripts/:session",
-        await principalSeal("person", "session"),
+        await principalSeal("stranger", "session"),
         (a) => TranscriptOps.readTranscript(a, "s1", new URLSearchParams()),
-        ["get"],
+        ["t" + String(ACCOUNTS.person), "get"],
       ],
     ];
     for (const [key, bearer, run, expected] of runs) {

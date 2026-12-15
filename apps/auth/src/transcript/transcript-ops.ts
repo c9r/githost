@@ -225,15 +225,14 @@ async function appendTranscript(
   });
 }
 
-/** Who may read its transcripts: the agent itself, its person owner, or its chain. 404 otherwise. */
-function requireReader(access: Account.ContextAccess): void {
+/** Who may read its transcripts: the agent itself, its person owner, or its chain (still a member, 1). 404 otherwise. */
+async function requireReader(access: Account.ContextAccess): Promise<void> {
   const { context } = access;
   if (context.entity.type !== "Bot") throw noSession();
   if (AccountOps.isSelf(access) || AccountOps.isPersonOwner(access)) return;
-  const principal = AccountOps.principalOf(access);
   const chain =
     AgentsSql.selectTree(context.sql, context.entity.accountId)?.chain ?? [];
-  if (principal !== undefined && chain.includes(principal.id)) return;
+  if (await AccountOps.isChainMember(access, chain)) return;
   throw noSession();
 }
 
@@ -246,7 +245,7 @@ async function readTranscript(
   session: string,
   params: URLSearchParams,
 ): Promise<Session.TranscriptPage> {
-  requireReader(access);
+  await requireReader(access);
   const { context } = access;
   const ref = { accountId: context.entity.accountId, session };
   if (

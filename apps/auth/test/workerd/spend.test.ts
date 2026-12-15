@@ -32,6 +32,8 @@ import {
   principalSeal,
   sentTo,
   serviceSeal,
+  setChain,
+  setMembers,
 } from "./replay.ts";
 
 /**
@@ -793,6 +795,7 @@ async function counted(
       ...context.env,
       AccountDomain: counting(context.env.AccountDomain, calls),
       InboxDomain: counting(context.env.InboxDomain, calls),
+      TenantDomain: counting(context.env.TenantDomain, calls),
     };
     await run({
       context: { ...context, env: countedEnv },
@@ -890,8 +893,10 @@ describe("each route's calls, within its row", () => {
     expect(calls.length).toBeLessThanOrEqual(ceiling("POST /session/usage"));
   });
 
-  it("POST /budget/fund: an administrator's check and the resumed agent's delivery", async () => {
+  it("POST /budget/fund: a chain member no longer a member, then an administrator's check, and the resumed agent's delivery", async () => {
     await world();
+    // The worst its guard asks: the chain's membership (1), then the administrator's check (1).
+    await setChain("agent", ["admin", "person"]);
     await funded(100);
     await report([turn("t1", 1, 10)]);
     const calls = await counted(
@@ -900,6 +905,7 @@ describe("each route's calls, within its row", () => {
       (access) => BudgetMoneyOps.fund(access, { amount: 1000 }, Date.now()),
     );
     expect(calls).toEqual([
+      "t" + String(ACCOUNTS.person),
       Account.objectName({ accountId: ACCOUNTS.admin }),
       "i" + String(ACCOUNTS.agent),
     ]);
@@ -925,4 +931,22 @@ describe("each route's calls, within its row", () => {
     );
   });
 
+  it("GET /budget and GET /usage/goals: the chain's membership", async () => {
+    await world();
+    // A reader in the chain, still a member of the owner's: one call to its Tenant each.
+    await setChain("agent", ["stranger", "person"]);
+    await setMembers("person", [], ["stranger"]);
+    const reader = await callerOf(await seal("stranger"));
+    const budget = await counted(ACCOUNTS.agent, reader, (access) =>
+      BudgetOps.getBudget(access, new URLSearchParams()),
+    );
+    const goals = await counted(ACCOUNTS.agent, reader, (access) =>
+      UsageOps.getGoals(access, new URLSearchParams()),
+    );
+    expect(budget).toEqual(["t" + String(ACCOUNTS.person)]);
+    // The ceiling is a deputy's: its Tenant and its Account (DeputyOps), read in deputy.test.
+    expect(budget.length).toBeLessThanOrEqual(ceiling("GET /budget"));
+    expect(goals).toEqual(["t" + String(ACCOUNTS.person)]);
+    expect(goals.length).toBeLessThanOrEqual(ceiling("GET /usage/goals"));
+  });
 });

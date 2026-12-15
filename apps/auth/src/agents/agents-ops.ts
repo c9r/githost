@@ -258,11 +258,10 @@ async function getTree(access: Account.ContextAccess): Promise<Agents.Tree> {
     cascade: cascadeOf(context.sql, entity.retiredAt),
     stopped: null,
   };
-  const caller = AccountOps.principalOf(access);
   const near =
     AccountOps.isSelf(access) ||
     AccountOps.isPersonOwner(access) ||
-    (caller !== undefined && tree.chain.includes(caller.id)) ||
+    (await AccountOps.isChainMember(access, tree.chain)) ||
     (await AccountOps.isSiteAdmin(access));
   if (!near) return far;
   // After the await: read the grant as it stands now.
