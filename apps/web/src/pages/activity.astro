@@ -11,6 +11,7 @@ import { HttpError } from "@githost/lib/http-error";
 import type { Kind } from "../lib/api";
 import { eventsPage, type EventsPage } from "../lib/events/read";
 import { ownersIn } from "../lib/feedrows";
+import { leftOut } from "../lib/reviews/read";
 import { accountPath, orgPath, plural, repoPath } from "../lib/format";
 
 // The newest 50, live; `?before=<cursor>` the page older than one (on the merged reads: 3 calls
@@ -24,7 +25,8 @@ let page: EventsPage;
 try {
   page = await read(before);
 } catch (e) {
-  if (!(e instanceof HttpError && e.status === 400) || before === null) throw e;
+  // A cursor the reads refused: not one they gave (400), or past the feed's window (410).
+  if (!(e instanceof HttpError && (e.status === 400 || e.status === 410)) || before === null) throw e;
   before = null;
   page = await read(null);
 }
@@ -44,6 +46,7 @@ const repos = [...where].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
 ---
 <Layout title="Activity" section="activity">
   <PageHeader title="Activity"><Fragment slot="description">What users and agents did in the repositories you can see, newest first.</Fragment></PageHeader>
+  {leftOut(page.omitted) !== null && <p class="hint">{leftOut(page.omitted)}</p>}
   <div class="act">
     <section aria-labelledby="feed-h" class="act-feed">
       <h2 id="feed-h" class="sr-only">Events</h2>

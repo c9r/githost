@@ -8,6 +8,7 @@
 // Each carries the viewer's seal (lib/repo/collab.ts onRepo).
 
 import type * as Ci from "@githost/repo/ci";
+import { HttpError } from "@githost/lib/http-error";
 import * as CiClient from "@githost/repo/ci-client";
 import type { CiJob, CiRun, CiUser, CiWorkflow } from "../api";
 import type { CiConclusion } from "../ci";
@@ -175,12 +176,23 @@ export async function runsPage(
     byFile ? null : runs(byId),
   ]);
   const workflows = wfs.items.map(workflowOf);
-  const workflow =
+  const listed =
     ask.workflow === ""
       ? undefined
       : workflows.find(
           (w) => w.id === byId || w.path.endsWith(`/${ask.workflow}`),
         );
+  // A workflow named by id past this page of workflows: read it (1 more), so its runs keep its
+  // name. One that doesn't exist reads as none.
+  const workflow =
+    listed !== undefined || byId === undefined
+      ? listed
+      : await onRepo(s, "repo ci workflow", (a) =>
+          CiClient.getWorkflow(a, repoId, byId),
+        ).then(workflowOf, (e: unknown) => {
+          if (e instanceof HttpError && e.status === 404) return undefined;
+          throw e;
+        });
   // A workflow file that isn't on this page of workflows has no runs it can find.
   const page =
     unnamed ??
@@ -208,17 +220,24 @@ export async function runPage(
   attempt: number | undefined,
   cursor: string | undefined,
 ): Promise<{ run: CiRun; jobs: CiJob[]; next: string | null }> {
-  const [run, jobs] = await Promise.all([
-    onRepo(s, "repo ci run", (a) => CiClient.getRun(a, repoId, runId)),
+  const run = await onRepo(s, "repo ci run", (a) =>
+    CiClient.getRun(a, repoId, runId),
+  );
+  // An earlier attempt only: past the run's own (or its latest), the latest attempt's jobs.
+  const asked =
+    attempt !== undefined && attempt >= 1 && attempt < run.attempt
+      ? attempt
+      : undefined;
+  const [jobs, who] = await Promise.all([
     onRepo(s, "repo ci jobs", (a) =>
       CiClient.listJobs(a, repoId, runId, {
-        attempt,
+        attempt: asked,
         cursor,
         limit: JOBS_LISTED,
       }),
     ),
+    people(s, runIds(run)),
   ]);
-  const who = await people(s, runIds(run));
   return {
     run: runOf(run, who),
     jobs: jobs.items.map(jobOf),

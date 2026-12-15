@@ -4,7 +4,7 @@
 import { HttpError } from "@githost/lib/http-error";
 import * as CiClient from "@githost/repo/ci-client";
 import type { APIRoute } from "astro";
-import { commitPath, repoParam } from "../../../../lib/format";
+import { commitPath, repoParam, repoPath } from "../../../../lib/format";
 import { onRepo } from "../../../../lib/repo/collab";
 import { readRepo } from "../../../../lib/repo/read";
 
@@ -21,7 +21,12 @@ export const GET: APIRoute = async ({ params, locals }) => {
   const s = locals.services;
   try {
     const found = await readRepo(s, repo);
-    if (found.moved) return notFound();
+    // A renamed or transferred repository: the same check run at its new name.
+    if (found.moved)
+      return new Response(null, {
+        status: 301,
+        headers: { location: `${repoPath(found.fullName)}/runs/${id}` },
+      });
     const check = await onRepo(s, "repo ci check", (a) =>
       CiClient.getCheck(a, found.repoId, Number(id)),
     );

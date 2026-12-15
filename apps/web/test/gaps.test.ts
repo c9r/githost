@@ -30,6 +30,7 @@ const CEILING: readonly string[] = [
   "issue-search-reach",
   "org-description",
   "feed-payloads",
+  "feed-depth",
   "decisions-feed",
   "code-search",
   "search-ranking",

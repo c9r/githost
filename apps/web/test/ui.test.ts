@@ -738,6 +738,11 @@ void describe("server rendering", () => {
     assert.match(page, /stream/);
     // A label isn't something Activity says.
     assert.doesNotMatch(page, /labeled/);
+    // The owners the merged reads left out are said, not dropped silently.
+    assert.match(
+      page,
+      /Repositories under 1 more account aren(?:'|&#39;)t included here/,
+    );
     // identify, the unread count, the merged events, their people and their repositories.
     assert.equal(res.headers.get("x-githost-web-subrequests"), "5");
     // A cursor the reads didn't give shows the newest page.
@@ -763,6 +768,17 @@ void describe("server rendering", () => {
     });
     assert.equal(stale.status, 410);
     assert.deepEqual(await stale.json(), { cursor: "c1.W1sxLCI5Il1d" });
+    // A tail past the feed's window (410 from the reads) restarts from the head, as does a page.
+    const gone = await fetch(`${base}/-/read/events?after=c1.Z29uZQ&wait=0`, {
+      headers: { cookie: `githost_session=${SESSION}` },
+    });
+    assert.equal(gone.status, 410);
+    assert.deepEqual(await gone.json(), { cursor: "c1.W1sxLCI5Il1d" });
+    const expired = await fetch(`${base}/activity?before=c1.Z29uZQ`, {
+      headers: { cookie: `githost_session=${SESSION}` },
+    });
+    assert.equal(expired.status, 200);
+    assert.match(await expired.text(), /Stream large files/);
     const out = await fetch(`${base}/-/read/events?after=c1.W1sxLCI5Il1d`);
     assert.equal(out.status, 401);
   });
@@ -827,6 +843,11 @@ void describe("server rendering", () => {
     const run = await (await get("/acceptance/atlas/actions/runs/11")).text();
     assert.match(run, /href="\/acceptance\/atlas\/actions\/jobs\/22"/);
     assert.match(run, /failed at Run tests/);
+    // An attempt the run never had shows the latest attempt's jobs, not an empty one.
+    assert.match(
+      await (await get("/acceptance/atlas/actions/runs/11?attempt=99")).text(),
+      /failed at Run tests/,
+    );
     // No run control is served yet: no buttons, and a post says so.
     assert.doesNotMatch(run, /Re-run all jobs/);
     const post = await fetch(`${base}/acceptance/atlas/actions/runs/11`, {

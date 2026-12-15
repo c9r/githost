@@ -4,13 +4,13 @@
 // has. The island (islands/ActivityFeed.tsx) polls it with the page's tail.
 //
 // A tail this read didn't give (another feed's, or one a source no longer knows) answers 410 with
-// the feed's head as `cursor`, where the island resumes; signed out, 401.
+// the feed's head as `cursor`, where the island resumes; signed out, 401 (the middleware).
 //
-// Bounds, in subrequests: 3 (lib/events/read.ts eventsPage); a refused tail up to 3 more, for the head.
+// Bounds, in subrequests: 3 (lib/events/read.ts eventsPage); a refused tail 1 more, for the head.
 import { HttpError } from "@githost/lib/http-error";
 import type { APIRoute } from "astro";
 import type { EventPage } from "../../../lib/api";
-import { eventsPage } from "../../../lib/events/read";
+import { eventsPage, readEvents } from "../../../lib/events/read";
 
 /** The most events one answer carries. */
 const TAIL_LISTED = 100;
@@ -27,18 +27,21 @@ const json = (status: number, body: unknown): Response =>
     },
   });
 
+/** A cursor the reads refused: one they didn't give (400), or past the feed's window (410). */
+const refused = (e: unknown): boolean =>
+  e instanceof HttpError && (e.status === 400 || e.status === 410);
+
+// Signed out, the middleware answers 401 before this runs.
 export const GET: APIRoute = async ({ url, locals }) => {
   const s = locals.services;
-  if (locals.me === null || s.viewerId === null)
-    return json(401, { message: "Sign in to follow activity." });
   const after = url.searchParams.get("after") ?? "";
   const asked = Number(url.searchParams.get("wait") ?? "0");
   const wait = Number.isInteger(asked)
     ? Math.min(Math.max(asked, 0), MAX_WAIT)
     : 0;
-  // The head: where a feed with no tail (or a refused one) starts following.
+  // The head: where a feed with no tail (or a refused one) starts following. One call, unnamed.
   const head = async (): Promise<string> =>
-    (await eventsPage(s, { cursor: null, after: null, wait: 0, limit: 1 }))
+    (await readEvents(s, { cursor: null, after: null, wait: 0, limit: 1 }))
       .tail ?? "";
   if (!TAIL.test(after)) return json(410, { cursor: await head() });
   try {
@@ -55,8 +58,7 @@ export const GET: APIRoute = async ({ url, locals }) => {
     };
     return json(200, answer);
   } catch (e) {
-    if (e instanceof HttpError && e.status === 400)
-      return json(410, { cursor: await head() });
+    if (refused(e)) return json(410, { cursor: await head() });
     throw e;
   }
 };
