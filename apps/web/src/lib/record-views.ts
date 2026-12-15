@@ -173,7 +173,8 @@ export async function issueView(
         303,
       );
     try {
-      if (text !== "") await api.commentOnFile(name, path, text, reachChoices(form));
+      if (text !== "")
+        await api.commentOnFile(name, path, text, reachChoices(form));
       if (state !== undefined) await api.setFileState(name, path, state);
       return Astro.redirect(
         after(here, {
