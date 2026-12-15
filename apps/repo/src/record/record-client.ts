@@ -125,6 +125,17 @@ async function readBoard(
   ).json<Record_.Board>();
 }
 
+/** `GET /record/counts`: what a project's issues' front matter holds, counted. */
+async function readCounts(
+  access: CollabAccess,
+  repoId: number,
+  project: string,
+): Promise<Record_.ValueCounts> {
+  return (
+    await callRepo(access, repoId, "GET", "/record/counts" + query({ project }))
+  ).json<Record_.ValueCounts>();
+}
+
 /** `GET /record/schema`: the schema a project's issues follow, and its text. */
 async function readSchema(
   access: CollabAccess,
@@ -337,5 +348,6 @@ export {
   readBoard,
   readBoardList,
   readSchema,
+  readCounts,
   similarIssues,
 };

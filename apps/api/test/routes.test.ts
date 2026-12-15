@@ -709,6 +709,19 @@ const CASES: readonly Case[] = [
       return w;
     },
   })),
+  ...(["schema", "counts"] as const).map((what) => ({
+    method: "GET",
+    route: "/api/repos/:owner/:repo/issues/" + what,
+    name: "a signed-in caller's project issue " + what,
+    exact: false,
+    async run() {
+      const w = fakeWorld();
+      await call(w, "GET", "/api/repos/acceptance/pin/issues/" + what, {
+        auth: "Bearer " + w.accounts.person.token,
+      });
+      return w;
+    },
+  })),
   {
     method: "GET",
     route: "/api/repos/:owner/:repo/record",
@@ -1348,6 +1361,10 @@ describe("each route's subrequest bound", () => {
       "POST /api/v3/repos/:owner/:repo/labels": 3 + Issues.BOUNDS.createLabel,
       "POST /api/v3/repos/:owner/:repo/milestones":
         3 + Issues.BOUNDS.createMilestone,
+      "GET /api/repos/:owner/:repo/issues/schema":
+        3 + RecordRest.BOUNDS.getIssueSchema,
+      "GET /api/repos/:owner/:repo/issues/counts":
+        3 + RecordRest.BOUNDS.getValueCounts,
     });
   });
 
@@ -1376,6 +1393,10 @@ describe("each route's subrequest bound", () => {
       "POST /api/admin/signin/invites": 5,
       "PUT /api/admin/instance": 4,
       "GET /api/repos/:owner/:repo/record": 3 + RecordRest.BOUNDS.getRecord,
+      "GET /api/repos/:owner/:repo/issues/schema":
+        3 + RecordRest.BOUNDS.getIssueSchema,
+      "GET /api/repos/:owner/:repo/issues/counts":
+        3 + RecordRest.BOUNDS.getValueCounts,
       "GET /api/repos/:owner/:repo/projects": 3 + RecordRest.BOUNDS.getProjects,
       "POST /api/repos/:owner/:repo/projects":
         3 + RecordRest.BOUNDS.createProject,

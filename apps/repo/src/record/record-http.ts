@@ -9,6 +9,7 @@ import { can } from "../repo/can.ts";
 import type * as Repo from "../repo/repo.ts";
 import { matchRoute, requireAccepted } from "../route-guard.ts";
 import * as Record_ from "./record.ts";
+import * as RecordCounts from "./record-counts.ts";
 import * as RecordOps from "./record-ops.ts";
 import * as RecordViews from "./record-views.ts";
 import * as ViewsFile from "./record-views-file.ts";
@@ -331,6 +332,8 @@ async function routeRecord(
     }
     case "GET /record/schema":
       return json(RecordOps.schema(access, projectParam(url)));
+    case "GET /record/counts":
+      return json(RecordCounts.readCounts(access, projectParam(url)));
     case "GET /record/views":
       return json(
         await RecordViews.readViews(access, reader, projectParam(url)),

@@ -817,7 +817,50 @@ interface ViewsWritten {
   readonly slug: string;
 }
 
+/** A front-matter value's type, as counts tell them apart. */
+type ValueType = "string" | "number" | "date" | "list";
+
+/** One front-matter key of a project's issues, counted (GET /record/counts). */
+interface KeyCounts {
+  readonly key: string;
+  /** How many of the project's issues use it. */
+  readonly count: number;
+  /** How many use it as each type (types in use only). */
+  readonly types: Partial<Record<ValueType, number>>;
+  /** Its values, most used first (list items counted one by one), at most COUNTS_VALUES. */
+  readonly values: readonly {
+    readonly value: string;
+    readonly count: number;
+  }[];
+  /** False when the key has more distinct values than are listed; values over COUNTS_VALUE_CHARS are never counted. */
+  readonly values_complete: boolean;
+}
+
+/** What a project's issues' front matter holds, counted (main's readValueCounts). */
+interface ValueCounts {
+  readonly project: string;
+  /** The project's own issues (not those of projects below it). */
+  readonly issues: number;
+  /** Keys in use, most used first, at most COUNTS_KEYS. */
+  readonly keys: readonly KeyCounts[];
+  /** False when more keys are in use than are listed. */
+  readonly keys_complete: boolean;
+  /** False when the project has more than BOARD_SCAN issues: the counts are of the first BOARD_SCAN by path. */
+  readonly issues_complete: boolean;
+  /** The issue index is being built: these are its last complete build's counts. */
+  readonly pending: boolean;
+}
+
+/** Keys a counts read lists, and values per key: a view at read time. */
+const COUNTS_KEYS = 50;
+const COUNTS_VALUES = 50;
+/** The longest value counted: longer ones are free text, never counted. */
+const COUNTS_VALUE_CHARS = 100;
+
 export type {
+  ValueType,
+  KeyCounts,
+  ValueCounts,
   ForYouIssue,
   IssueKeys,
   Decided,
@@ -876,6 +919,9 @@ export type {
   Written,
 };
 export {
+  COUNTS_KEYS,
+  COUNTS_VALUES,
+  COUNTS_VALUE_CHARS,
   CLOSE_BATCH,
   CHILDREN,
   LATE,

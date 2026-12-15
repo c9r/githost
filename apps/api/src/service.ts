@@ -828,6 +828,19 @@ async function routeRepos(routing: ApiRouting): Promise<Response> {
     return await restoreRoute(call, full[0] ?? "", full[1] ?? "", s.slice(2));
   if (owner !== undefined && name !== undefined && area === "restore")
     return await restoreRoute(call, owner, name, s.slice(3));
+  // A project's issue schema and its front matter counted (main's issues/schema, issues/counts).
+  if (
+    s.length === 4 &&
+    owner !== undefined &&
+    name !== undefined &&
+    area === "issues" &&
+    (s[3] === "schema" || s[3] === "counts")
+  ) {
+    if (routing.request.method !== "GET") return notAllowed();
+    return s[3] === "schema"
+      ? await RecordOps.getIssueSchema(call, owner, name)
+      : await RecordOps.getValueCounts(call, owner, name);
+  }
   if (
     s.length === 3 &&
     owner !== undefined &&
