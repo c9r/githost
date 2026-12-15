@@ -1,6 +1,7 @@
 // The credential aspect beyond its fixtures (fixtures.test.ts): what verify's seal says where it's
 // opened, and what rotating a token ends.
 import { getAuthClaims, importIssuerKeys } from "@githost/lib/claims";
+import { credentialHash } from "@githost/lib/claims-cache";
 import { SELF, env } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { ACCOUNT_FIXTURES } from "../fixtures/account.ts";
@@ -214,7 +215,11 @@ describe("ending a person's credentials", () => {
 });
 
 describe("verify through the service scope", () => {
-  async function serviceVerify(credential: string, purpose: string) {
+  async function serviceVerify(
+    credential: string,
+    purpose: string,
+    aud: readonly string[] = ["repo"],
+  ) {
     return await SELF.fetch("https://auth/service/credentials/verify", {
       method: "POST",
       headers: {
@@ -224,7 +229,7 @@ describe("verify through the service scope", () => {
       },
       body: JSON.stringify({
         credential,
-        aud: ["repo"],
+        aud,
         rid: "test",
         meter: null,
       }),
@@ -239,6 +244,44 @@ describe("verify through the service scope", () => {
     );
     expect(response.status).toBe(401);
     expect(await response.json<unknown>()).toEqual(Credential.BAD_CREDENTIALS);
+  });
+
+  // A-615, end to end: git caches the seal verify answers and charges each later request on it
+  // through POST /service/rate/charge. auth opens that seal, so it must be addressed to auth.
+  // git's verify asks for ["repo", "auth"] (apps/git/src/deps.ts); a seal for repo alone is
+  // refused 401, which git reads as a credential that no longer stands. That was main at
+  // 15f3a2af4: every clone failed at its second request.
+  it("charges git's cached seal from a real verify, and only one addressed to auth", async () => {
+    await makeWorld(ACCOUNT_FIXTURES.theAccountItselfSeesEverything);
+    const token = await rawToken("person", "personal", "person");
+    const charge = async (aud: readonly string[]) => {
+      const verified = await serviceVerify(token, "verify", aud);
+      expect(verified.status).toBe(200);
+      const { seal } = await verified.json<{ seal: string }>();
+      return await SELF.fetch("https://auth/service/rate/charge", {
+        method: "POST",
+        headers: {
+          Authorization:
+            "Bearer " + (await serviceSeal("git", "rate", { on: seal })),
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          meter: {
+            resource: "core",
+            cost: 1,
+            write: false,
+            conditional: false,
+          },
+          credential: await credentialHash(token),
+        }),
+      });
+    };
+    const charged = await charge(["repo", "auth"]);
+    expect(charged.status).toBe(200);
+    expect(await charged.json<{ refused: unknown }>()).toMatchObject({
+      refused: null,
+    });
+    expect((await charge(["repo"])).status).toBe(401);
   });
 
   it("takes a front's verify claim and no other purpose", async () => {

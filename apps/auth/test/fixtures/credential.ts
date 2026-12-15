@@ -86,7 +86,7 @@ const CREDENTIAL_FIXTURES = {
     caller: { kind: "service", iss: "git", purpose: "verify", for: null },
     body: {
       credential: credential("person", "personal"),
-      aud: ["repo"],
+      aud: ["repo", "auth"],
       rid: "req-git-1",
       meter: gitMeter,
     },
@@ -112,7 +112,7 @@ const CREDENTIAL_FIXTURES = {
     caller: { kind: "service", iss: "git", purpose: "verify", for: null },
     body: {
       credential: credential("person", "revoked"),
-      aud: ["repo"],
+      aud: ["repo", "auth"],
       rid: "req-git-2",
       meter: gitMeter,
     },

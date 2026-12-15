@@ -195,4 +195,4 @@ function requireAccepted(route: Route, caller: Caller): void {
 }
 
 export type { Caller, Matched };
-export { matchRoute, readCaller, requireAccepted };
+export { bearerOf, matchRoute, readCaller, requireAccepted };
