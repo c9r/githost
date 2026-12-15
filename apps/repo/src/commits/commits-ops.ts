@@ -385,6 +385,7 @@ async function commitFiles(
               old: tip ?? ZERO_OID,
               new: out.commit,
               forced: false,
+              reason: "push",
             },
           },
           at,

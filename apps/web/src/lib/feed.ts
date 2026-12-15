@@ -2,8 +2,8 @@
 // (or an issue comment), the same in the server-rendered list (components/EventItem.astro) and the
 // live island (islands/ActivityFeed.tsx). Pull requests are named "pull request #n" everywhere.
 import type { Api, EventPage, GitEvent } from "./api";
-import { issuePath, pullPath } from "./format";
-import { queueRef } from "./queueref";
+import { issuePath, pullPath } from "./format.ts";
+import { queueRef } from "./queueref.ts";
 export { queueRef };
 
 type Conversation = Exclude<GitEvent, { type: "ref.updated" }>;

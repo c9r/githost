@@ -11,7 +11,7 @@
 // repositories), 1 when the page is empty.
 
 import * as ReadsClient from "@githost/repo/reads";
-import type { GitEvent } from "../api";
+import type { GitEvent, LogEntry } from "../api";
 import { gap } from "../gaps";
 import { people, type People } from "../repo/collab";
 import { namedOf, repoNames, type RepoNames } from "../reviews/read";
@@ -166,6 +166,23 @@ function bodyOf(v: unknown): string | null {
 /** A pull request's own ref, as the feed folds it into opening or revising the pull. */
 const PULL_REF = /^refs\/(?:reviews\/\d+|pull\/\d+\/head)$/;
 
+/** The ref log's reasons a payload may name (Refs.Write's reason). */
+const REASONS: ReadonlySet<string> = new Set<LogEntry["reason"]>([
+  "push",
+  "merge",
+  "pull_request",
+  "review",
+  "release",
+  "fork",
+  "suggestion",
+  "bypass",
+  "restore",
+  "expired",
+]);
+
+const isReason = (v: unknown): v is LogEntry["reason"] =>
+  typeof v === "string" && REASONS.has(v);
+
 /** One merged event as a feed row, or null when its payload doesn't say enough to draw it. */
 export function gitEvent(
   e: MergedEvent,
@@ -195,9 +212,13 @@ export function gitEvent(
       ref,
       old,
       new: now,
-      // Why it moved isn't in the payload: a pull request's own ref is its bookkeeping, the rest
-      // reads as a push (a merge's branch move too, until the payload says so).
-      reason: PULL_REF.test(ref) ? "review" : gap("feed-payloads", "push"),
+      // Why it moved, as the ref log says it; a pull request's own ref is its bookkeeping.
+      reason: PULL_REF.test(ref)
+        ? "review"
+        : isReason(p.reason)
+          ? p.reason
+          : "push",
+      forced: p.forced === true,
       on_behalf_of:
         actor.forWhom === undefined ? null : { login: actor.forWhom },
       session: str(p.session),

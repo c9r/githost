@@ -732,6 +732,7 @@ describe("refs", () => {
         old: ZERO_OID,
         new: B,
         forced: false,
+        reason: "restore",
         restored: deletion?.seq,
       },
       {
@@ -740,6 +741,7 @@ describe("refs", () => {
         old: ZERO_OID,
         new: A,
         forced: false,
+        reason: "restore",
       },
       {
         actorId: 11,
@@ -747,6 +749,7 @@ describe("refs", () => {
         old: C,
         new: A,
         forced: true,
+        reason: "restore",
         restored: force?.seq,
       },
     ]);
