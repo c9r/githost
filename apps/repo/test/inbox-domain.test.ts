@@ -1128,6 +1128,29 @@ describe("threads: settling, counts and reads", () => {
     expect(await unread(name, "stranger")).toBe(1);
   });
 
+  it("settles a line whose deadline moved while another waits longer, at its own time", async () => {
+    const name = await fresh("stranger");
+    const at0 = 1_700_000_000_000;
+    const on = (n: number, v: number, reason: Inbox.Reason): Promise<unknown> =>
+      deliver(
+        name,
+        delivery(n, { event: "w" + String(v), reason, at: at0 + v }),
+      );
+    // One that waits 30 s, so the turn that fires the next line leaves a successor for it.
+    await on(1, 1, "state_change");
+    await on(2, 2, "comment");
+    await settle(name, 5_500);
+    expect(await unread(name, "stranger")).toBe(1);
+    // A second comment moves the third line's deadline past the turn queued for its first.
+    await on(3, 3, "comment");
+    await settle(name, 3_000);
+    await on(3, 4, "comment");
+    await settle(name, 2_500);
+    expect(await unread(name, "stranger")).toBe(1);
+    await settle(name, 3_000);
+    expect(await unread(name, "stranger")).toBe(2);
+  });
+
   it("ignores an event it has seen; a late older version moves what was seen, not what is", async () => {
     const name = await fresh("stranger");
     const d = delivery(7, {
@@ -2294,6 +2317,141 @@ describe("what an agent's line says changed", () => {
       }),
     );
     expect(got).toEqual([["assign", "assigned to you, 2 comments"]]);
+  });
+
+  async function takenIn(res: Response): Promise<Inbox.Taken | null> {
+    const v: unknown = await res.json();
+    return typeof v === "object" && v !== null && "delivery" in v
+      ? takenOf(v.delivery)
+      : null;
+  }
+
+  /** Take what's ready and acknowledge it, as the plugin does once the session has it. */
+  async function hear(
+    name: string,
+    between?: () => Promise<void>,
+  ): Promise<(readonly [string, string | undefined])[]> {
+    const taken = await call(
+      name,
+      "POST",
+      "/deliveries/take",
+      as("agent"),
+    ).then(takenIn);
+    if (taken === null) return [];
+    await between?.();
+    const path = "/deliveries/" + taken.deliveryId + "/ack";
+    await ok(name, "POST", path, as("agent"));
+    return taken.threads.map((t) => [t.reason, t.change?.text]);
+  }
+
+  it("rings again for what came after an agent acknowledged, though it never opened the issue", async () => {
+    const name = await fresh("agent");
+    const all = await told((access) => {
+      const n = issue(access);
+      assign(access, n, [A.agent], at + 1);
+      for (let i = 1; i <= 5; i++)
+        comment(access, n, "Number " + String(i), at + 1 + i);
+    });
+    const send = async (from: number, to: number): Promise<void> => {
+      for (const d of all.slice(from, to)) await deliver(name, d);
+      await settle(name);
+    };
+    await send(0, 1);
+    expect(await hear(name)).toEqual([["assign", "assigned to you"]]);
+    // A burst is one line, and says only what came since.
+    await send(1, 3);
+    expect(await hear(name)).toEqual([["assign", "2 comments"]]);
+    expect(await hear(name)).toEqual([]);
+    // One that settles between the take and the acknowledgment is heard next.
+    await send(3, 4);
+    expect(await hear(name, () => send(4, 5))).toEqual([
+      ["assign", "1 comment"],
+    ]);
+    await settle(name, 1);
+    expect(await hear(name)).toEqual([["assign", "1 comment"]]);
+    await settle(name);
+    expect(await hear(name)).toEqual([]);
+  });
+
+  it("keeps a comment that arrives while a delivery is out: still settling at the acknowledgment, or never acknowledged", async () => {
+    const name = await fresh("agent");
+    const all = await told((access) => {
+      const n = issue(access);
+      assign(access, n, [A.agent], at + 1);
+      comment(access, n, "One", at + 2);
+      comment(access, n, "Two", at + 3);
+    });
+    const [assigned, one, two] = all;
+    if (assigned === undefined || one === undefined || two === undefined)
+      throw new Error("three deliveries");
+    await deliver(name, assigned);
+    await settle(name);
+    const first = await hear(name, async () => {
+      await deliver(name, one);
+    });
+    expect(first).toEqual([["assign", "assigned to you"]]);
+    await settle(name);
+    const path = "/deliveries/take";
+    const lost = await call(name, "POST", path, as("agent")).then(takenIn);
+    expect(lost?.threads[0]?.change?.text).toBe("1 comment");
+    // That one's lease runs out: what folded in since makes it another delivery, under its own id.
+    await deliver(name, two);
+    await settle(name);
+    const again = await call(name, "POST", path, as("agent")).then(takenIn);
+    expect(again?.threads[0]?.change?.text).toBe("2 comments");
+    expect(again?.deliveryId).not.toBe(lost?.deliveryId);
+  });
+
+  it("leaves a person's Inbox as it was: a thread folds until they read it", async () => {
+    const name = await fresh("person");
+    const on = (v: number, count: number): Inbox.Delivery =>
+      delivery(8, {
+        event: "p" + String(v),
+        reason: "comment",
+        state: {
+          v,
+          now: { comments: String(count) },
+          was: { comments: String(count - 1) },
+        },
+      });
+    await deliver(name, on(1, 1));
+    await settle(name);
+    const taken = await call(
+      name,
+      "POST",
+      "/deliveries/take",
+      as("person"),
+    ).then(takenIn);
+    await ok(
+      name,
+      "POST",
+      "/deliveries/" + (taken?.deliveryId ?? "") + "/ack",
+      as("person"),
+    );
+    await deliver(name, on(2, 2));
+    await settle(name);
+    expect(await statsOf(name, "person")).toMatchObject({
+      delivered: 1,
+      fold: 1,
+    });
+  });
+
+  it("rings for comments on an issue the agent has opened", async () => {
+    const name = await fresh("agent");
+    const all = await told((access) => {
+      const n = issue(access);
+      assign(access, n, [A.agent], at + 1);
+      comment(access, n, "One", at + 2);
+    });
+    for (const d of all.slice(0, 1)) await deliver(name, d);
+    await settle(name);
+    await hear(name);
+    await ok(name, "POST", "/subjects/read", as("agent"), {
+      subjects: [{ repoId: 1001, type: "Issue", number: 1, path: null }],
+    });
+    for (const d of all.slice(1)) await deliver(name, d);
+    await settle(name, 6_000);
+    expect(await hear(name)).toEqual([["assign", "1 comment"]]);
   });
 
   it("says nothing of a change undone before it settled: an assignment, a comment, a close, a review request", async () => {
