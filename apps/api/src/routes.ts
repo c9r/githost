@@ -624,6 +624,24 @@ const REST_ROUTES: readonly Route[] = [
   {
     aspect: "rest",
     method: "GET",
+    path: "/api/v3/repos/:owner/:repo/actions/jobs/:job_id",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "GitHub's workflow job, with ours (`log`: complete, parts, live_url): the repository (1), the Repo's GET /ci/jobs/:id (actions:read) (1) (rest getJob). 404 for no such job, or a check run that isn't one.",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/repos/:owner/:repo/actions/jobs/:job_id/logs/live",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "Ours, main's live log: ?after=<part> (0), a running job's log from that part, at most six parts as one text, {job_id, status, complete, parts, next, text}; read on from next until complete: the repository (1), the Repo's GET /ci/jobs/:id/log/live (actions:read) (1), whose engine call reads the parts (1) (rest getJobLogsLive). 422 for an after that isn't a part number; 410 once the log expired.",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
     path: "/api/v3/repos/:owner/:repo/actions/jobs/:job_id/logs",
     accepts: [raw, anonymous],
     subrequests: CALLER_CALLS + 2,
@@ -1613,6 +1631,15 @@ const RUNNER_ROUTES: readonly Route[] = [
     subrequests: 1,
     summary:
       "A job's log, raw bytes with their Content-Length (411 without), streamed on to RepoService's POST /ci/:repoId/dispatches/:id/jobs/:jobId/log (1), which stores it through the engine and answers the job, its log stored. 413 past the engine's cap, 403 another dispatch's job.",
+  },
+  {
+    aspect: "runner",
+    method: "POST",
+    path: "/api/runner/ci/dispatches/:id/jobs/:jobId/log/parts/:seq",
+    accepts: [dispatch],
+    subrequests: 1,
+    summary:
+      "Live part `seq` (0, 1, …) of a running job's log, raw bytes with their Content-Length (411 without), streamed on to RepoService's POST /ci/:repoId/dispatches/:id/jobs/:jobId/log/parts/:seq (1), which counts it at the Repo and stores it through the engine (its own 2). 204; 413 past a MiB, 409 once the whole log is stored, 422 past 1000 parts. No runner sends parts yet: githost's runner uploads the whole log when the job ends.",
   },
 ];
 

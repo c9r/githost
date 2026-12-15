@@ -946,6 +946,12 @@ async function fakeRepoService(s: Sent): Promise<Answer> {
       },
     };
   }
+  // A running job's live part, on its dispatch's claims: counted and stored, 204.
+  if (
+    s.method === "POST" &&
+    /^\/ci\/\d+\/dispatches\/[^/]+\/jobs\/\d+\/log\/parts\/\d+$/.test(s.path)
+  )
+    return { status: 204, body: null };
   // A job's log, on its dispatch's claims as repo opens them: the job, its log stored.
   const log = /^\/ci\/(\d+)\/dispatches\/([^/]+)\/jobs\/(\d+)\/log$/.exec(
     s.path,
@@ -1628,6 +1634,7 @@ function fakeCi(s: Sent): Answer | undefined {
         },
         log: "none",
         logExpiresAt: null,
+        logParts: 0,
         workflowName: null,
         runEvent: null,
         summaryBytes: null,
@@ -1635,6 +1642,64 @@ function fakeCi(s: Sent): Answer | undefined {
         updatedAt: 0,
       },
     };
+  // Job 7, running, its log live in three parts; any other id is a check run, not a job.
+  if (s.method === "GET" && /^\/ci\/jobs\/\d+$/.test(s.path))
+    return {
+      status: 200,
+      body: {
+        repoId: 501,
+        checkId: Number(s.path.slice("/ci/jobs/".length)),
+        version: "1",
+        kind: s.path === "/ci/jobs/7" ? "job" : "check",
+        runId: 8,
+        attempt: 1,
+        suiteId: 2,
+        key: "test",
+        needs: [],
+        headOid: "a".repeat(40),
+        headBranch: "main",
+        name: "test",
+        status: "in_progress",
+        conclusion: null,
+        steps: [],
+        startedAt: 1000,
+        completedAt: null,
+        creator,
+        detailsUrl: null,
+        externalId: null,
+        output: {
+          title: null,
+          summary: null,
+          text: null,
+          annotations: 0,
+          annotationsDropped: 0,
+        },
+        log: "live",
+        logExpiresAt: null,
+        logParts: 3,
+        workflowName: "CI",
+        runEvent: "push",
+        summaryBytes: null,
+        createdAt: 1000,
+        updatedAt: 1000,
+      },
+    };
+  if (s.method === "GET" && s.path.startsWith("/ci/jobs/7/log/live")) {
+    const after = Number(
+      new URL("https://repo" + s.path).searchParams.get("after") ?? "0",
+    );
+    return {
+      status: 200,
+      body: {
+        jobId: 7,
+        status: "in_progress",
+        complete: false,
+        parts: 3,
+        next: 3,
+        text: ["one\n", "two\n", "three\n"].slice(after).join(""),
+      },
+    };
+  }
   // A check run's annotations: check run 3 has one, past which it's the last page.
   if (s.method === "GET" && s.path.startsWith("/ci/checks/3/annotations"))
     return {

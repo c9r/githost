@@ -4,10 +4,12 @@
 // ci/prune: expired CI logs and logs ZIPs deleted from the engine's bucket, a batch a step
 // (ci-retention-ops.ts). One is queued at a time (ci_prune_armed), at most daily unless a step found
 // a full batch or the retention was shortened.
+// ci/drop-parts: a job's live log parts deleted, a while after its whole log replaced them (ci-logs-ops.ts).
 import type * as Queue from "@githost/lib/queue";
 import type * as Repo from "../repo/repo.ts";
 import * as CiChargeOps from "./ci-charge-ops.ts";
 import * as CiDispatchOps from "./ci-dispatch-ops.ts";
+import * as CiLogsOps from "./ci-logs-ops.ts";
 import * as CiRetentionOps from "./ci-retention-ops.ts";
 
 interface CiDispatchMessage {
@@ -18,7 +20,11 @@ interface CiPruneMessage {
   readonly type: "ci/prune";
 }
 
-type CiMessage = CiDispatchMessage | CiPruneMessage | CiChargeOps.ChargeMessage;
+type CiMessage =
+  | CiDispatchMessage
+  | CiPruneMessage
+  | CiChargeOps.ChargeMessage
+  | CiLogsOps.DropPartsMessage;
 
 function receiveCiMessage(
   access: Queue.ReceiveAccess<Repo.Context>,
@@ -31,6 +37,8 @@ function receiveCiMessage(
       return CiChargeOps.sendCharge(access.context, message);
     case "ci/prune":
       return CiRetentionOps.prune(access.context, Date.now());
+    case "ci/drop-parts":
+      return CiLogsOps.dropParts(access.context, message);
   }
 }
 
@@ -51,6 +59,12 @@ const ciPolicies: Queue.Policies<CiMessage> = {
     kind: "must-not-be-lost",
     why: "It is the only deleter of expired CI logs and logs ZIPs: lost, the armed mark stays set, nothing arms another, and expired bytes stay in R2 for good. It's queued because it's scheduled: for the oldest kept log's expiry, at most daily unless a step found a full batch. Its receiver never throws: a failed delete arms its own retry.",
     // One EngineService /logs/delete of at most PRUNE_BATCH keys.
+    cost: 1,
+  },
+  "ci/drop-parts": {
+    kind: "may-be-dropped",
+    why: "The parts are a copy of the whole log, read only while the job ran: lost, they stay in R2 until the bucket's lifecycle rule on ci/ takes them, and no reader sees a difference. Its receiver never throws.",
+    // One EngineService /logs/delete of at most MAX_LOG_PARTS keys.
     cost: 1,
   },
 };
