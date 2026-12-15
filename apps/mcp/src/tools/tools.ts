@@ -28,7 +28,7 @@ import {
   reviewPullRequest,
   updatePullRequest,
 } from "./pull-tools.ts";
-import { record } from "./record-tool.ts";
+import { project, record } from "./record-tool.ts";
 import { repos } from "./repos-tool.ts";
 import { reportUsage, whoami } from "./session-tools.ts";
 import {
@@ -55,6 +55,7 @@ const AGENT_TOOLS: readonly Tool[] = [
   deleteComment,
   repos,
   record,
+  project,
   pullRequest,
   openPullRequest,
   updatePullRequest,

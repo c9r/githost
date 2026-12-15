@@ -10,13 +10,18 @@ import {
   type Named,
 } from "@githost/directory/read";
 import { iso } from "@githost/github-shapes/time";
+import { HttpError } from "@githost/lib/http-error";
 import type * as Record_ from "@githost/repo/record";
 import * as RecordClient from "@githost/repo/record-client";
 import type { Deps } from "./deps.ts";
-import { notFound } from "./names.ts";
+import { notFound, signedIn } from "./names.ts";
 
 /** Each function's subrequests at most: directory queries and Domain calls together. */
-export const BOUNDS = { getRecord: 3, getProjects: 3 } as const;
+export const BOUNDS = {
+  getRecord: 3,
+  getProjects: 3,
+  createProject: 2,
+} as const;
 
 /** An id's login, else its id as text (an account the directory no longer has). */
 function loginOf(named: Named, id: number | null): string | null {
@@ -375,4 +380,38 @@ export async function getProjects(
     truncated: list.truncated,
     pending: list.pending,
   };
+}
+
+/**
+ * `POST /api/repos/:owner/:repo/projects` `{name, parent?}`: a new project, its status file one
+ * commit by the caller on the default branch (the Repo object decides, as for any commit). 201
+ * `{path, commit}`. 2 calls: the repository, the commit.
+ */
+export async function createProject(
+  deps: Deps,
+  owner: string,
+  name: string,
+  body: Readonly<Record<string, unknown>>,
+): Promise<Record_.ProjectMade> {
+  signedIn(deps);
+  const project = body["name"];
+  const parent = body["parent"] ?? "";
+  if (typeof project !== "string")
+    throw new HttpError({
+      status: 422,
+      type: "validation",
+      message: "name must be a project's name",
+    });
+  if (typeof parent !== "string")
+    throw new HttpError({
+      status: 422,
+      type: "validation",
+      message: "parent must be a folder's path",
+    });
+  const repo = await repoByName(deps.directory, owner, name);
+  if (repo === undefined) throw notFound();
+  return RecordClient.createProject(deps.collab, repo.id, {
+    name: project,
+    parent,
+  });
 }
