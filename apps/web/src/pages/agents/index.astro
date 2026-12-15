@@ -221,6 +221,8 @@ const ROLE_WORD: Record<string, string> = { admin: "admin", writer: "write", rea
     --dot-gap: calc(var(--space-2) * 2 + 0.35em);
     display: flex;
     flex-wrap: wrap;
+    /* Spans with links (inline-block, a taller line) and without sit on one baseline. */
+    align-items: baseline;
     gap: 0 var(--dot-gap);
     clip-path: inset(-3px);
     font-size: var(--text-sm);

@@ -5,16 +5,17 @@
 // never in a URL (plat-retire, 2026-12-15). The rows are lib/agents.ts's OwnedAgent, so the panel
 // renders as it did on the gateway.
 //
-// Bounds, in subrequests: listOwned 1 (the owner's Account); agentsAction 1 to create, 2 to
+// Bounds, in subrequests: listOwned 1 (the owner's Account), and with `stats` 1 more (the owner's
+// Tenant's GET /feed/agents for the page's ids); agentsAction 1 to create, 2 to
 // revoke or restore (the owner's Account resolves the name, then the agent's own Account acts).
 
 import * as AgentsClient from "@githost/auth/agents-client";
 import type * as Agents from "@githost/auth/agents";
 import type * as Credential from "@githost/auth/credential";
 import { HttpError } from "@githost/lib/http-error";
+import * as Tenant from "@githost/repo/tenant";
 import type { OwnedAgent } from "../agents";
 import { formText } from "../form";
-import { gap } from "../gaps";
 import type { Services } from "../services/request";
 
 /** Whose agents: the account's id (the viewer's, or an org's) and its login. */
@@ -47,7 +48,11 @@ const accountAccess = async (s: Services, on: string | null) => ({
   token: on ?? undefined,
 });
 
-function owned(a: Agents.Listed, owner: string): OwnedAgent {
+function owned(
+  a: Agents.Listed,
+  owner: string,
+  stats: Tenant.Feed.AgentStats | undefined,
+): OwnedAgent {
   return {
     login: a.key.login,
     // The display name, when it's more than the name itself.
@@ -58,19 +63,22 @@ function owned(a: Agents.Listed, owner: string): OwnedAgent {
     owner,
     createdAt: a.createdAt,
     revoked: a.key.revoked,
-    ...gap("agent-activity", {
-      reposCount: null,
-      pushedAt: null,
-      activeAt: null,
-    }),
+    // Its home's count and latest acts, where the owner's Tenant answered (its owners only).
+    reposCount: stats?.repos ?? null,
+    pushedAt: stats?.lastPushAt ?? null,
+    activeAt: stats?.lastAt ?? null,
   };
 }
 
-/** A page of the owner's agents, by name, after `after`. */
+/**
+ * A page of the owner's agents, by name, after `after`; with `stats`, each one's repositories and
+ * latest acts from the owner's Tenant (null where it refuses the viewer: an org's member).
+ */
 export async function listOwned(
   s: Services,
   owner: AgentsOwner,
   after: string | null,
+  opts: { readonly stats: boolean } = { stats: false },
 ): Promise<AgentsPage> {
   const page = await s.withSeal(async (on) => {
     s.budget.spend("auth agents");
@@ -80,8 +88,35 @@ export async function listOwned(
       { after, limit: AGENTS_PAGE, creator: null },
     );
   });
+  const ids = page.agents.map((a) => a.key.accountId);
+  const stats =
+    !opts.stats || ids.length === 0
+      ? null
+      : await s
+          .withSeal(async (on) => {
+            s.budget.spend("tenant feed agents");
+            return Tenant.feedAgents(
+              {
+                TenantDomain: (await s.env()).TenantDomain,
+                token: on ?? undefined,
+              },
+              { tenantId: owner.id },
+              ids,
+            );
+          })
+          .catch((e: unknown) => {
+            if (
+              e instanceof HttpError &&
+              (e.status === 403 || e.status === 404)
+            )
+              return null;
+            throw e;
+          });
+  const byId = new Map((stats?.agents ?? []).map((x) => [x.agentId, x]));
   return {
-    items: page.agents.map((a) => owned(a, owner.login)),
+    items: page.agents.map((a) =>
+      owned(a, owner.login, byId.get(a.key.accountId)),
+    ),
     next: page.next,
     total: page.total,
   };

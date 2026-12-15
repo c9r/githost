@@ -170,12 +170,6 @@ export const GAPS = {
       "a running job's page shows its steps as they stand; reload for more",
     closes: "plat-actors (the live log tail on repo's CI client)",
   },
-  "agent-activity": {
-    missing:
-      "each agent's repositories count, last push and last activity, in its owner's list",
-    meanwhile: "an agent's row says when it was created",
-    closes: "plat-git (the owner's Tenant, for a page of agent ids)",
-  },
   "members-by-login": {
     missing:
       "an org's members paged in login order (the Tenant pages them by account id)",
