@@ -456,6 +456,23 @@ async function putTenantAccess(
   );
 }
 
+/** `PUT /reach/restore/:repoId/:accountId` (S(api, admin)): a grant restored from a backup. */
+async function restoreTenantAccess(
+  access: Tenant.DomainAccess,
+  ref: Tenant.Ref,
+  repoId: number,
+  accountId: number,
+  body: Reach.GrantPut,
+): Promise<void> {
+  await callTenant(
+    access,
+    ref,
+    "PUT",
+    "/reach/restore/" + seg(repoId) + "/" + seg(accountId),
+    body,
+  );
+}
+
 /** `DELETE /reach/access/:repoId/:accountId`. */
 async function deleteTenantAccess(
   access: Tenant.DomainAccess,
@@ -922,6 +939,7 @@ export {
   listTenantTeams as teams,
   pullTenantFeed as pull,
   putTenantAccess as putAccess,
+  restoreTenantAccess as restoreAccess,
   putTenantBase as putBase,
   putTenantMember as putMember,
   putTenantTeam as putTeam,
