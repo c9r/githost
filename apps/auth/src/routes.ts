@@ -582,105 +582,128 @@ const CONSUMERS: readonly AuthConsumer[] = [
   },
 ];
 
-/** The fronts that forward a public URL to auth untouched. */
-type AuthForwarder = "web" | "mcp" | "api";
+/**
+ * The path patterns auth takes on the apex by Cloudflare route, which outrank the router's custom
+ * domain (system-design.md, after VizMode). The config prepends the host; locally, the router's
+ * local-only table is built from the same list, so the two can't drift. Each pattern's first
+ * segment is a reserved login (account/names.ts), so no account's path falls into one; the
+ * trailing `*` takes the query string too. Nothing else of auth's is reachable from outside.
+ */
+const PUBLIC_PATTERNS: readonly string[] = [
+  "/signin/*",
+  "/oauth/*",
+  "/.well-known/oauth-authorization-server*",
+  "/billing/*",
+];
+
+/** How a public route sheds before any object is called (config/resources.ts limiters). */
+type AuthShed =
+  /** Per address: requests that present no credential, and refused or unknown ones. */
+  | "address"
+  /** Per presented credential (its hash), and per address once it's refused. */
+  | "credential";
 
 /**
- * A public URL auth serves through a front: the front forwards the request as it came, cookies and
- * query included, and returns auth's response as it is, Set-Cookie and redirects included. Each
- * front's forward table is tested against this one, so a forwarded path can't fall out of it.
+ * A credential endpoint on the apex. auth renders no HTML: each answers a redirect (to a provider,
+ * to one of web's pages, or to an OAuth client) or JSON to a machine. `redirects` names web's
+ * pages it may send a browser to, which web's tests hold against its pages.
  */
-interface AuthForwarded {
+interface AuthPublic {
   readonly method: AuthMethod;
-  /** The public path, which is also auth's path; `:name` is a segment parameter. */
+  /** The public path; `:name` is a segment parameter. */
   readonly path: string;
-  readonly forwarders: readonly AuthForwarder[];
+  readonly shed: AuthShed;
   readonly subrequests: number;
+  readonly redirects: readonly string[];
   readonly summary: string;
 }
 
-const FORWARDED: readonly AuthForwarded[] = [
+const PUBLIC_ROUTES: readonly AuthPublic[] = [
   {
     method: "POST",
     path: "/signin/:provider",
-    forwarders: ["web"],
-    subrequests: 1,
+    shed: "address",
+    subrequests: 0,
+    redirects: ["/signin"],
     summary:
-      "Start a sign-in (github, google, oidc): reads the join policy, sets the state cookie and redirects to the provider.",
+      "Start a sign-in (github, google, oidc; web's sign-in page posts here with `next`): seals the flow state in a cookie and redirects to the provider, or to /signin?error=<code>.",
   },
   {
     method: "GET",
     path: "/signin/:provider/callback",
-    forwarders: ["web"],
-    subrequests: 5,
+    shed: "address",
+    subrequests: 4,
+    redirects: ["/signin", "/join", "/join/refused"],
     summary:
-      "The provider's return: the code exchange and the user info (2), the identity in signin (1), then a session from the account (1), or the join form for someone new; the claim when no administrator exists (1).",
-  },
-  {
-    method: "GET",
-    path: "/signin/claim",
-    forwarders: ["web"],
-    subrequests: 2,
-    summary:
-      "The first-administrator claim: the lock in signin.admins, then the account's PUT /site-admin.",
+      "The provider's return: the code exchange and the user (2), the identity in signin (1), the account's session (1). Sets the session cookie and redirects to `next`; someone new goes to /join with a sealed pending-join cookie; refused by the join policy, /join/refused; a failure, /signin?error=<code>.",
   },
   {
     method: "POST",
     path: "/signin/join",
-    forwarders: ["web"],
+    shed: "address",
     subrequests: 4,
+    redirects: ["/join"],
     summary:
-      "A new person picks a login: the directory claim (D1), the account's POST /, the identity and invite in signin (one batch), and the session.",
+      "web's join page posts the chosen login and name with the pending-join cookie: the directory claim (D1), the account's POST /, the identity and invite (one signin batch), the session. Sets the session cookie and redirects to `next`, or back to /join?error=<code>.",
+  },
+  {
+    method: "POST",
+    path: "/signin/claim",
+    shed: "credential",
+    subrequests: 3,
+    redirects: ["/join/claim"],
+    summary:
+      "The first administrator's claim, from web's claim page, signed in, with the claim code: the session at its account (1), the lock in signin.admins (1), the account's PUT /site-admin (1). Redirects to /settings/instance, or back to /join/claim?error=<code>.",
+  },
+  {
+    method: "POST",
+    path: "/signin/out",
+    shed: "credential",
+    subrequests: 1,
+    redirects: [],
+    summary:
+      "Sign out: the session's account ends it (DELETE /sessions/current), the cookie is cleared, and the browser goes to `next` or /.",
   },
   {
     method: "GET",
     path: "/oauth/authorize",
-    forwarders: ["web", "mcp"],
+    shed: "address",
     subrequests: 1,
+    redirects: ["/connect"],
     summary:
-      "An OAuth client's authorization request: fetches the client's metadata document once, then hands the consent page a signed request.",
+      "An OAuth client's authorization request: its metadata document, fetched once; then web's consent page, /connect?req=<signed request>, or the client's redirect with an error.",
   },
   {
     method: "POST",
     path: "/oauth/token",
-    forwarders: ["web", "mcp"],
+    shed: "credential",
     subrequests: 1,
+    redirects: [],
     summary:
-      "A code or refresh token to an access token: the account's /connector/token (the code names its account).",
+      "A code or refresh token to an access token, JSON: the account its tail names (/connector/token).",
   },
   {
     method: "GET",
     path: "/.well-known/oauth-authorization-server",
-    forwarders: ["web", "mcp"],
+    shed: "address",
     subrequests: 0,
-    summary: "The authorization server's metadata.",
-  },
-  {
-    method: "GET",
-    path: "/.well-known/oauth-protected-resource",
-    forwarders: ["web", "mcp"],
-    subrequests: 0,
-    summary: "The protected resource's metadata.",
-  },
-  {
-    method: "GET",
-    path: "/.well-known/oauth-protected-resource/mcp",
-    forwarders: ["web", "mcp"],
-    subrequests: 0,
-    summary: "The MCP endpoint's protected resource metadata.",
+    redirects: [],
+    summary:
+      "The authorization server's metadata. The protected resources' metadata is mcp's and api's, on their hosts.",
   },
   {
     method: "POST",
     path: "/billing/webhook",
-    forwarders: ["api"],
+    shed: "address",
     subrequests: 2,
+    redirects: [],
     summary:
-      "Stripe's events, signature checked: the customer's account from signin, then that account's billing update.",
+      "Stripe's events, signature checked before anything else: the customer's account from signin, then its POST /billing/stripe.",
   },
 ];
 
 /**
- * auth's typed service routes: no Domain entered, called by the fronts with service claims acting
+ * auth's typed service routes, under /service, which no public pattern takes: no Domain entered, called by the fronts with service claims acting
  * `for` the signed-in principal (or for no one, where a route is public). An administrator's route
  * asks the caller's Account whether it is one (1 subrequest), unless auth is the caller.
  */
@@ -688,7 +711,7 @@ const SERVICE_ROUTES: readonly AuthRoute[] = [
   {
     aspect: "signin",
     method: "GET",
-    path: "/signin/info",
+    path: "/service/signin/info",
     accepts: [service(["web"], "sign-in")],
     subrequests: 1,
     summary:
@@ -697,7 +720,7 @@ const SERVICE_ROUTES: readonly AuthRoute[] = [
   {
     aspect: "signin",
     method: "GET",
-    path: "/signin/settings",
+    path: "/service/signin/settings",
     accepts: [service(["web", "api"], "admin")],
     subrequests: 2,
     summary: "The sign-in settings, invites and claim: administrators.",
@@ -705,7 +728,7 @@ const SERVICE_ROUTES: readonly AuthRoute[] = [
   {
     aspect: "signin",
     method: "PUT",
-    path: "/signin/settings",
+    path: "/service/signin/settings",
     accepts: [service(["web", "api"], "admin")],
     subrequests: 2,
     summary: "Set the join policy: administrators.",
@@ -713,7 +736,7 @@ const SERVICE_ROUTES: readonly AuthRoute[] = [
   {
     aspect: "signin",
     method: "PUT",
-    path: "/signin/instance",
+    path: "/service/signin/instance",
     accepts: [service(["web", "api"], "admin")],
     subrequests: 2,
     summary: "Name the instance: administrators.",
@@ -721,7 +744,7 @@ const SERVICE_ROUTES: readonly AuthRoute[] = [
   {
     aspect: "signin",
     method: "POST",
-    path: "/signin/invites",
+    path: "/service/signin/invites",
     accepts: [service(["web", "api"], "admin")],
     subrequests: 2,
     summary: "Invite someone by email: administrators.",
@@ -729,7 +752,7 @@ const SERVICE_ROUTES: readonly AuthRoute[] = [
   {
     aspect: "signin",
     method: "DELETE",
-    path: "/signin/invites/:email",
+    path: "/service/signin/invites/:email",
     accepts: [service(["web", "api"], "admin")],
     subrequests: 2,
     summary: "Withdraw an unused invitation: administrators.",
@@ -737,7 +760,7 @@ const SERVICE_ROUTES: readonly AuthRoute[] = [
   {
     aspect: "signin",
     method: "GET",
-    path: "/signin/identities",
+    path: "/service/signin/identities",
     accepts: [service(["web", "api"], "identities")],
     subrequests: 1,
     summary: "The signed-in person's linked identities.",
@@ -745,7 +768,7 @@ const SERVICE_ROUTES: readonly AuthRoute[] = [
   {
     aspect: "signin",
     method: "DELETE",
-    path: "/signin/identities/:provider/:subject",
+    path: "/service/signin/identities/:provider/:subject",
     accepts: [service(["web", "api"], "identities")],
     subrequests: 1,
     summary: "Unlink an identity, unless it's the last way in (409).",
@@ -753,7 +776,7 @@ const SERVICE_ROUTES: readonly AuthRoute[] = [
   {
     aspect: "accounts",
     method: "POST",
-    path: "/accounts",
+    path: "/service/accounts",
     accepts: [service(["web", "api", "mcp"], "create")],
     subrequests: 2,
     summary:
@@ -762,7 +785,7 @@ const SERVICE_ROUTES: readonly AuthRoute[] = [
   {
     aspect: "oauth",
     method: "GET",
-    path: "/oauth/request",
+    path: "/service/oauth/request",
     accepts: [service(["web"], "consent")],
     subrequests: 0,
     summary:
@@ -771,7 +794,7 @@ const SERVICE_ROUTES: readonly AuthRoute[] = [
   {
     aspect: "oauth",
     method: "POST",
-    path: "/oauth/consent",
+    path: "/service/oauth/consent",
     accepts: [service(["web"], "consent")],
     subrequests: 1,
     summary:
@@ -780,7 +803,7 @@ const SERVICE_ROUTES: readonly AuthRoute[] = [
   {
     aspect: "oauth",
     method: "GET",
-    path: "/connections",
+    path: "/service/connections",
     accepts: [service(["web", "api"], "connections")],
     subrequests: 1,
     summary:
@@ -789,7 +812,7 @@ const SERVICE_ROUTES: readonly AuthRoute[] = [
   {
     aspect: "oauth",
     method: "DELETE",
-    path: "/connections/:id",
+    path: "/service/connections/:id",
     accepts: [service(["web", "api"], "connections")],
     subrequests: 1,
     summary:
@@ -801,7 +824,7 @@ const SERVICE_ROUTES: readonly AuthRoute[] = [
 function maxSubrequests(): number {
   return Math.max(
     ...ACCOUNT_ROUTES.map((r) => r.subrequests),
-    ...FORWARDED.map((r) => r.subrequests),
+    ...PUBLIC_ROUTES.map((r) => r.subrequests),
     ...SERVICE_ROUTES.map((r) => r.subrequests),
     ...CONSUMERS.map((c) => c.maxBatchSize * c.subrequestsPerMessage),
   );
@@ -813,13 +836,14 @@ export type {
   AuthMethod as Method,
   AuthRoute as Route,
   AuthConsumer as Consumer,
-  AuthForwarder as Forwarder,
-  AuthForwarded as Forwarded,
+  AuthShed as Shed,
+  AuthPublic as Public,
 };
 export {
   ACCOUNT_ROUTES,
   CONSUMERS,
-  FORWARDED,
+  PUBLIC_PATTERNS,
+  PUBLIC_ROUTES,
   FRONTS,
   SERVICE_ROUTES,
   maxSubrequests,

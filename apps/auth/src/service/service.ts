@@ -1,19 +1,82 @@
 // auth's service scope: the routes its Worker serves itself, with no Domain entered (backend-service).
 // Two kinds:
-// - **Forwarded:** public URLs a browser or an OAuth client reaches. web (or mcp, or api) forwards
-//   the request untouched and passes the response back untouched, Set-Cookie included: auth sets the
-//   session cookie itself on these. Each front's forward table is checked by a test against
-//   FORWARDED (routes.ts), so a forwarded path can't drift (the reference platform's Stripe webhook 404'd for that).
-// - **Typed:** JSON routes the fronts call through auth's client, each with service claims naming its
-//   issuer and purpose, and the principal it acts for.
+// - **Public:** the credential endpoints a browser, a provider, an OAuth client or Stripe reaches,
+//   on the apex by Cloudflare route (routes.ts PUBLIC_PATTERNS and PUBLIC_ROUTES). auth renders no
+//   HTML: each answers a redirect or JSON, and sets or clears the session cookie itself.
+// - **Typed:** JSON routes under /service, which no public pattern takes, called by the fronts
+//   through auth's client with service claims naming the issuer, the purpose and the principal.
 //
-// This file holds the typed routes' wire types.
+// This file holds the typed routes' wire types and the error codes the public ones redirect with.
 
 /** The sign-in providers auth may be configured with. */
 type ServiceProvider = "github" | "google" | "oidc";
 
 /** Who may join: anyone, people at the listed email domains, or only the invited. */
 type ServiceJoinMode = "open" | "domains" | "invite";
+
+/**
+ * The codes auth's sign-in endpoints put in `/signin?error=<code>`. web says each as a sentence a
+ * person can act on, and its test fails on a code it has no sentence for.
+ */
+const SIGNIN_ERRORS = [
+  /** The flow state expired, or the sign-in didn't start in this browser. */
+  "state",
+  /** The person canceled at the provider. */
+  "denied",
+  /** The provider couldn't be reached, or answered unexpectedly. */
+  "provider",
+  /** The provider refused the code (used already, perhaps). */
+  "code",
+  /** The provider's ID token didn't verify. */
+  "token",
+  /** The ID token's nonce wasn't this sign-in's. */
+  "nonce",
+  /** The sign-in took too long. */
+  "expired",
+  /** That provider isn't configured on this instance. */
+  "disabled",
+  /** The sign-in didn't start on this site. */
+  "cross_site",
+  /** The account can't sign in (revoked or retired). */
+  "account",
+  /** The identity is already linked to this account. */
+  "linked",
+  /** The session changed while linking. */
+  "session",
+  /** The identity is linked to another account. */
+  "linked_other",
+  /** The account has as many identities as it may. */
+  "linked_full",
+  /** Shed: too many attempts from this address. */
+  "busy",
+] as const;
+type ServiceSignInError = (typeof SIGNIN_ERRORS)[number];
+
+/** The codes POST /signin/join puts in `/join?error=<code>`. */
+const JOIN_ERRORS = [
+  /** The login is taken. */
+  "taken",
+  /** The login isn't a valid one, or is reserved. */
+  "invalid",
+  /** The pending sign-in expired: start again. */
+  "state",
+  /** Shed. */
+  "busy",
+] as const;
+type ServiceJoinError = (typeof JOIN_ERRORS)[number];
+
+/** The codes POST /signin/claim puts in `/join/claim?error=<code>`. */
+const CLAIM_ERRORS = [
+  /** The claim code is wrong. */
+  "code",
+  /** Someone has claimed the instance already. */
+  "claimed",
+  /** Not signed in. */
+  "session",
+  /** Shed. */
+  "busy",
+] as const;
+type ServiceClaimError = (typeof CLAIM_ERRORS)[number];
 
 /** A plan as anyone may see it: never its Stripe ids. No subrequest: plans are configuration. */
 interface ServicePublicPlan {
@@ -163,6 +226,9 @@ export type {
   ServiceJoinMode as JoinMode,
   ServiceSignInInfo as SignInInfo,
   ServicePublicPlan as PublicPlan,
+  ServiceSignInError as SignInError,
+  ServiceJoinError as JoinError,
+  ServiceClaimError as ClaimError,
   ServiceSignInPolicy as SignInPolicy,
   ServiceSignInSettings as SignInSettings,
   ServiceInvite as Invite,
@@ -178,3 +244,4 @@ export type {
   ServiceConnection as Connection,
   ServiceConnectionList as ConnectionList,
 };
+export { CLAIM_ERRORS, JOIN_ERRORS, SIGNIN_ERRORS };
