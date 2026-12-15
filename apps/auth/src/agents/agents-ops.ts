@@ -249,6 +249,7 @@ async function getTree(access: Account.ContextAccess): Promise<Agents.Tree> {
     accountId: entity.accountId,
     creatorId: tree.creatorId,
     chain: tree.chain,
+    ownerId: entity.ownerId,
     retiredAt: entity.retiredAt,
     // A revocation running through its children; retirement's and stops come with their sagas.
     cascade: cascadeOf(context.sql),

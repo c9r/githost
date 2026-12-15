@@ -181,6 +181,8 @@ interface SessionWakeAsked {
   readonly id: number;
   /** Its chain, creator first, up to the root; empty for a person (no tree). */
   readonly chain: readonly number[];
+  /** Its owner (a person or an organization); null for a person, or an account with no tree. */
+  readonly ownerId: number | null;
 }
 
 /** POST /session/wake-check. */
