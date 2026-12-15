@@ -1353,11 +1353,19 @@ export function trailRule({ tolerance = 1.5 } = {}): Inset[] {
   const LEADS = "svg, img, .avatar, .mark, .dot, input, select, button, .btn";
   const shows = (e: Element): boolean => {
     const q = e.getBoundingClientRect();
-    return q.width > 1 && q.height > 1 && e.checkVisibility({ visibilityProperty: true });
+    return (
+      q.width > 1 &&
+      q.height > 1 &&
+      e.checkVisibility({ visibilityProperty: true })
+    );
   };
   const describe = (e: Element): string => {
     const parts: string[] = [];
-    for (let n: Element | null = e; n !== null && n !== document.body && parts.length < 3; n = n.parentElement) {
+    for (
+      let n: Element | null = e;
+      n !== null && n !== document.body && parts.length < 3;
+      n = n.parentElement
+    ) {
       const cls = [...n.classList].slice(0, 2).join(".");
       parts.unshift(n.tagName.toLowerCase() + (cls !== "" ? `.${cls}` : ""));
     }
@@ -1368,11 +1376,17 @@ export function trailRule({ tolerance = 1.5 } = {}): Inset[] {
     let left: number | undefined;
     const w = document.createTreeWalker(h, NodeFilter.SHOW_TEXT);
     for (let t = w.nextNode(); t !== null; t = w.nextNode()) {
-      if ((t.nodeValue ?? "").trim() === "" || t.parentElement === null || t.parentElement.closest(".sr-only") !== null) continue;
+      if (
+        (t.nodeValue ?? "").trim() === "" ||
+        t.parentElement === null ||
+        t.parentElement.closest(".sr-only") !== null
+      )
+        continue;
       if (!shows(t.parentElement)) continue;
       const r = document.createRange();
       r.selectNodeContents(t);
-      for (const q of r.getClientRects()) if (q.width > 0 && (left === undefined || q.left < left)) left = q.left;
+      for (const q of r.getClientRects())
+        if (q.width > 0 && (left === undefined || q.left < left)) left = q.left;
     }
     for (const b of h.querySelectorAll(LEADS)) {
       if (!shows(b)) continue;
@@ -1398,48 +1412,78 @@ export function trailRule({ tolerance = 1.5 } = {}): Inset[] {
       (s.display.endsWith("flex") || s.display.endsWith("grid")) &&
       !s.flexDirection.startsWith("column") &&
       (e.matches("h1, h2, h3, h4, h5, h6") ||
-        e.querySelector(":scope > :is(h1, h2, h3, h4, h5, h6), :scope > * > :is(h1, h2, h3, h4, h5, h6)") !== null) &&
+        e.querySelector(
+          ":scope > :is(h1, h2, h3, h4, h5, h6), :scope > * > :is(h1, h2, h3, h4, h5, h6)",
+        ) !== null) &&
       e.closest("dialog, [popover], .menu-panel, .job-log") === null &&
       shows(e) &&
       // A row, not a block that holds rows: one heading, a line or two tall, and no box of its
       // own (a sheet with an edge on both sides or a lift is content, not a head over it).
-      (e.matches("h1, h2, h3, h4, h5, h6") ? 1 : e.querySelectorAll("h1, h2, h3, h4, h5, h6").length) === 1 &&
+      (e.matches("h1, h2, h3, h4, h5, h6")
+        ? 1
+        : e.querySelectorAll("h1, h2, h3, h4, h5, h6").length) === 1 &&
       e.getBoundingClientRect().height <= 80 &&
-      !(parseFloat(s.borderLeftWidth) > 0 && parseFloat(s.borderRightWidth) > 0) &&
+      !(
+        parseFloat(s.borderLeftWidth) > 0 && parseFloat(s.borderRightWidth) > 0
+      ) &&
       s.boxShadow === "none"
     );
   });
   for (const h of heads) {
     // An inner row of a head checked as a whole (a title row inside a page header).
-    if (heads.some((o) => o !== h && o.contains(h) && next(o) !== undefined)) continue;
+    if (heads.some((o) => o !== h && o.contains(h) && next(o) !== undefined))
+      continue;
     const box = h.getBoundingClientRect();
     const items = [...h.querySelectorAll(`${CONTROLS}, ${COUNTS}`)].filter(
       (i) => shows(i) && (i.parentElement?.closest(CONTROLS) ?? null) === null,
     );
     if (items.length === 0) continue;
-    const last = items.reduce((a, b) => (b.getBoundingClientRect().right > a.getBoundingClientRect().right ? b : a));
+    const last = items.reduce((a, b) =>
+      b.getBoundingClientRect().right > a.getBoundingClientRect().right ? b : a,
+    );
     const lr = last.getBoundingClientRect();
     // Trailing: pushed away from what's before it on its line (more than a gap's room), not set
     // beside the title as a count is ("Doing 3"), however far right a long title carries it.
     let before: number | undefined;
     const w = document.createTreeWalker(h, NodeFilter.SHOW_TEXT);
     for (let t = w.nextNode(); t !== null; t = w.nextNode()) {
-      if ((t.nodeValue ?? "").trim() === "" || last.contains(t) || t.parentElement === null || !shows(t.parentElement)) continue;
+      if (
+        (t.nodeValue ?? "").trim() === "" ||
+        last.contains(t) ||
+        t.parentElement === null ||
+        !shows(t.parentElement)
+      )
+        continue;
       const r = document.createRange();
       r.selectNodeContents(t);
       for (const q of r.getClientRects())
-        if (q.width > 0 && q.right <= lr.left + 0.5 && q.bottom > lr.top && q.top < lr.bottom && (before === undefined || q.right > before)) before = q.right;
+        if (
+          q.width > 0 &&
+          q.right <= lr.left + 0.5 &&
+          q.bottom > lr.top &&
+          q.top < lr.bottom &&
+          (before === undefined || q.right > before)
+        )
+          before = q.right;
     }
     for (const b of h.querySelectorAll(`${LEADS}, ${COUNTS}`)) {
-      if (b === last || last.contains(b) || b.contains(last) || !shows(b)) continue;
+      if (b === last || last.contains(b) || b.contains(last) || !shows(b))
+        continue;
       const q = b.getBoundingClientRect();
-      if (q.right <= lr.left + 0.5 && q.bottom > lr.top && q.top < lr.bottom && (before === undefined || q.right > before)) before = q.right;
+      if (
+        q.right <= lr.left + 0.5 &&
+        q.bottom > lr.top &&
+        q.top < lr.bottom &&
+        (before === undefined || q.right > before)
+      )
+        before = q.right;
     }
     if (before === undefined || lr.left - before < 24) continue;
     const c = next(h);
     if (c === undefined) continue;
     const cb = c.getBoundingClientRect();
-    if (Math.abs(cb.left - box.left) > 2 || Math.abs(cb.right - box.right) > 2) continue;
+    if (Math.abs(cb.left - box.left) > 2 || Math.abs(cb.right - box.right) > 2)
+      continue;
     const from = start(h);
     if (from === undefined || from >= lr.left) continue;
     // The control by its words, else its label, else its tag.
