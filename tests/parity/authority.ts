@@ -1540,7 +1540,7 @@ export const area: Area = {
       main: "apps/gateway/src/signin/flow.ts:321",
       check:
         "A sign-in start or join from another site is refused (cross_site), and one started at another address of the instance is sent to the public one (host).",
-      system: "apps/auth/src/signin/signin-flow.ts:511",
+      system: "apps/auth/src/signin/signin-flow.ts:515",
       anchor: "if (!sameOrigin(request, origin)) {",
       status: "same",
       how: "",
@@ -1551,7 +1551,7 @@ export const area: Area = {
       kind: "authorization",
       main: "apps/gateway/src/signin/flow.ts:335",
       check: "A provider that isn't configured is refused (disabled).",
-      system: "apps/auth/src/signin/signin-flow.ts:917",
+      system: "apps/auth/src/signin/signin-flow.ts:923",
       anchor:
         "function providerOf(env: Env, segment: string): Providers.Provider {",
       status: "same",
@@ -1576,7 +1576,7 @@ export const area: Area = {
       main: "apps/gateway/src/signin/flow.ts:100",
       check:
         "The first-administrator claim works only with an ADMIN_CLAIM of at least 32 characters, compared in constant time, and only while unclaimed.",
-      system: "apps/auth/src/signin/signin-flow.ts:406",
+      system: "apps/auth/src/signin/signin-flow.ts:410",
       anchor:
         "async function claimHash(env: Env, hash: string): Promise<boolean> {",
       status: "same",
@@ -1589,7 +1589,7 @@ export const area: Area = {
       main: "apps/gateway/src/signin/flow.ts:420",
       check:
         "A callback is accepted only with the sealed flow cookie whose state matches (constant time) for the same provider; PKCE verifier and OIDC nonce are bound to it (flow.ts:442-446).",
-      system: "apps/auth/src/signin/signin-flow.ts:605",
+      system: "apps/auth/src/signin/signin-flow.ts:610",
       anchor: 'const state = q.get("state") ?? "";',
       status: "same",
       how: "",
@@ -1612,7 +1612,7 @@ export const area: Area = {
       main: "apps/gateway/src/signin/flow.ts:456",
       check:
         "Linking an identity requires the browser still signed in as the account that started the link; any other flow reaching a signed-in browser changes nothing (flow.ts:472).",
-      system: "apps/auth/src/signin/signin-flow.ts:648",
+      system: "apps/auth/src/signin/signin-flow.ts:653",
       anchor: 'return redirect(errorPage("link", "session"), [done]);',
       status: "same",
       how: "",
@@ -1649,7 +1649,7 @@ export const area: Area = {
       main: "apps/gateway/src/signin/flow.ts:162",
       check:
         "A sign-in link's code must match a live, unused, unrevoked link for a person.",
-      system: "apps/auth/src/signin/signin-flow.ts:459",
+      system: "apps/auth/src/signin/signin-flow.ts:463",
       anchor: "async function followLink(",
       status: "same",
       how: "",
@@ -5075,7 +5075,7 @@ export const area: Area = {
       main: "apps/gateway/src/issues/routes.ts:845",
       check:
         "Issue routes exposed on REST v3 under can(issues:read/write/triage): GET /issues, GET /issues/comments, GET/PATCH/DELETE /issues/comments/:id, comment reactions GET/DELETE, GET /issues/:n/comments, GET/POST/PUT/DELETE /issues/:n/labels, DELETE /issues/:n/labels/:name, POST/DELETE /issues/:n/assignees, GET /assignees, GET /assignees/:login, GET/DELETE /issues/:n/reactions, GET /issues/:n/timeline, GET /issues/:n/events, PUT/DELETE /issues/:n/lock, GET/PATCH/DELETE /labels/:name, GET /labels, GET /milestones, GET/PATCH/DELETE /milestones/:n.",
-      system: "apps/api/src/service.ts:1289",
+      system: "apps/api/src/service.ts:1341",
       anchor: "async function routeIssues(",
       status: "different",
       how: "Every route is served (api routeIssues, @githost/rest issues), each on the caller's seal to the Repo, whose issues-http.ts decides issues:read, issues:write or issues:triage (pulls:* for a pull request's issue) as main's action table did. The Repo gained GET /issues/comments, /issues/:n/events, /labels/:name and /milestones/:n. Different, and as strong: /assignees lists through the owner's Tenant's collaborator list, so it asks a signed-in caller where main let any reader list; /assignees/:login lets any reader ask, as main did. Reactions list their first per_page (Repo keys them by subject, person and content; a reaction's id carries its content).",
@@ -7102,7 +7102,7 @@ export const area: Area = {
       main: "apps/gateway/src/index.ts:613",
       check:
         "Every JSON API request, collab routes included, runs under an enforced subrequest budget in every mode (production too): past it the request throws instead of fanning out.",
-      system: "apps/api/src/service.ts:1797",
+      system: "apps/api/src/service.ts:1874",
       anchor: "env = budgeted(env, new Budget(apiMaxSubrequests()));",
       status: "same",
       how: "Every api request, REST, GraphQL, collab and admin routes alike, runs on bindings that count each call leaving the Worker (@githost/lib/subrequest-budget): Durable Object and service calls, D1 statements and batches, and rate limiter calls. The call past the most any route declares (apiMaxSubrequests) throws instead of being made, in every mode, production included. mcp does the same (apps/mcp/src/service.ts:85, mcpMaxSubrequests), and web counts its own (apps/web/src/lib/budget.ts). Each route is also held to its own declared bound by routes.test.",
@@ -7522,7 +7522,7 @@ export const area: Area = {
       main: "apps/gateway/src/index.ts:661",
       check:
         "Every successful JSON answer under /api/ to a request with no (readable) credential is scrubbed by forStranger (auth/strangers.ts): agent_owner, on_behalf_of, delegated_by, a user's creator/chain removed, a repository's grants/teams nulled — one rule for every route, so a new route can't forget it.",
-      system: "apps/api/src/service.ts:1802",
+      system: "apps/api/src/service.ts:1879",
       anchor: "await answerStranger(",
       status: "same",
       how: "",
@@ -7571,7 +7571,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3.ts:666",
       check:
         "An /api/v3 request that matches no route (404/405) still authenticates and is charged to the caller's meter (or its IP), and is refused 429 when over.",
-      system: "apps/api/src/service.ts:1669",
+      system: "apps/api/src/service.ts:1746",
       anchor: "? await RunnerOps.postJobLog(routing, id, jobId)",
       status: "same",
       how: "",
