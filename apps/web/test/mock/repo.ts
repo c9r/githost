@@ -3791,6 +3791,13 @@ const TENANTS: Record<
     return undefined;
   },
   // grace's Tenant: her public notes, to anyone.
+  // lab (120), the organization ada creates on /organizations/new: its base role, set once made.
+  t120: (method, url, body) =>
+    method === "PUT" &&
+    url.pathname === "/reach/base" &&
+    JSON.stringify(body) === JSON.stringify({ base: "write" })
+      ? new Response(null, { status: 204 })
+      : undefined,
   t102: (method, url) => {
     if (method === "GET" && url.pathname === "/directory/repos")
       return json({

@@ -160,37 +160,3 @@ export const BASE_ROLES: readonly {
     description: "Only what teams and grants give.",
   },
 ];
-
-/**
- * Creates the organization `login`, owned by `owner` (the signed-in person), with base role
- * `base`: its login, or the form's error, and whether the name is what's wrong (so the page marks
- * the field). A refusal (bad or reserved name, taken, not allowed) is the form's error; a 5xx
- * throws. One subrequest.
- */
-export async function createOrg(
-  api: Api,
-  b: { login: string; fullName: string; base: BaseRole; owner: string },
-): Promise<{ login: string } | { formError: string; badName: boolean }> {
-  if (b.login === "")
-    return { formError: "Give the organization a name.", badName: true };
-  try {
-    const made = await api.createOrg({
-      login: b.login,
-      fullName: b.fullName !== "" ? b.fullName : null,
-      baseRole: b.base,
-      owners: [b.owner],
-    });
-    return { login: made.login };
-  } catch (e) {
-    if (!(e instanceof ApiError) || e.status >= 500) throw e;
-    return {
-      badName: e.status === 409 || e.status === 400,
-      formError:
-        e.status === 409
-          ? `${b.login} is taken: choose another name.`
-          : e.status === 400
-            ? `${b.login} can't be an organization's name: ${e.message}.`
-            : `That wasn't allowed: ${e.message}.`,
-    };
-  }
-}

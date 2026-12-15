@@ -24,7 +24,6 @@ const CEILING: readonly string[] = [
   "uploading-assets",
   "cross-repo-titles",
 =======
-  "pull-checks",
 >>>>>>> bf00d9c3c
   "milestone-search",
   "pull-suggestions",

@@ -561,7 +561,7 @@ void describe("server rendering", () => {
 
   void test("a person creates an organization they own, and a refused name is the form's error", async (t) => {
     if (await skipPending(t, "/organizations/new")) return;
-    const cookie = "githost_session=s-ada";
+    const cookie = `githost_session=${SESSION}`;
     const create = (login: string, extra: Record<string, string> = {}) =>
       fetch(`${base}/organizations/new`, {
         method: "POST",
