@@ -296,53 +296,67 @@ export function fromList<T>(
 }
 
 /**
- * Where a page of a list read forward by key starts (a Tenant's members or teams, by id): `after`,
- * the key this page starts after (0 for the first), and `trail`, the `after` of each page before
- * it but the first, so Previous can step back over keys the list can't read backward. Both are in
- * the URL (`?after=`, `?trail=1,2`).
+ * Where a page of a list read forward by key starts (a Tenant's members or teams by id, an owner's
+ * agents by name): `after`, the key this page starts after (null for the first), and `trail`, the
+ * `after` of each page before it but the first, so Previous can step back over keys the list can't
+ * read backward. Both are in the URL (`?after=`, `?trail=a,b`).
  */
 export interface KeyAt {
-  after: number;
-  trail: number[];
+  after: string | null;
+  trail: string[];
 }
 
 /** The most pages back a trail keeps: past it, Previous goes back no further than its start. */
 const TRAIL_MAX = 200;
 
-export function keyAt(url: URL): KeyAt {
-  const after = intParam(url, "after") ?? 0;
+/** An id key: a positive whole number. */
+export const idKey = (k: string): boolean => /^[1-9]\d{0,14}$/.test(k);
+/** A name key: an agent's name (letters, digits, `.`, `_`, `-`), never a comma. */
+export const nameKey = (k: string): boolean =>
+  /^[A-Za-z0-9._-]{1,100}$/.test(k);
+
+/** The page `url` asks for, its keys checked by `valid`: one that isn't a key is left out. */
+export function keyAt(url: URL, valid: (k: string) => boolean = idKey): KeyAt {
+  const a = url.searchParams.get("after") ?? "";
+  const after = valid(a) ? a : null;
   const trail = (url.searchParams.get("trail") ?? "")
     .split(",")
-    .filter((x) => /^\d{1,15}$/.test(x))
-    .map(Number)
-    .filter((n) => n > 0)
+    .filter(valid)
     .slice(-TRAIL_MAX);
-  return { after, trail: after === 0 ? [] : trail };
+  return { after, trail: after === null ? [] : trail };
 }
 
 /** The Previous and Next links of a page read by key (`next`: the key the next page starts after). */
 export function keyLinks(
   url: URL,
   at: KeyAt,
-  next: number | null,
+  next: string | null,
 ): { previous: string | undefined; next: string | undefined } {
-  const to = (after: number, trail: number[]): string => {
+  const to = (after: string | null, trail: string[]): string => {
     const u = new URL(url);
     u.searchParams.delete("page");
-    if (after === 0) u.searchParams.delete("after");
-    else u.searchParams.set("after", String(after));
+    if (after === null) u.searchParams.delete("after");
+    else u.searchParams.set("after", after);
     if (trail.length === 0) u.searchParams.delete("trail");
     else u.searchParams.set("trail", trail.join(","));
     return `${u.pathname}${u.search}`;
   };
   return {
     previous:
-      at.after === 0
+      at.after === null
         ? undefined
-        : to(at.trail.at(-1) ?? 0, at.trail.slice(0, -1)),
+        : to(at.trail.at(-1) ?? null, at.trail.slice(0, -1)),
     next:
       next === null
         ? undefined
-        : to(next, at.after === 0 ? [] : [...at.trail, at.after]),
+        : to(next, at.after === null ? [] : [...at.trail, at.after]),
   };
+}
+
+/** This page's own `after` and `trail`, as a query to keep on links that stay on it. */
+export function keyQuery(at: KeyAt): Record<string, string> {
+  const q: Record<string, string> = {};
+  if (at.after !== null) q.after = at.after;
+  if (at.trail.length > 0) q.trail = at.trail.join(",");
+  return q;
 }
