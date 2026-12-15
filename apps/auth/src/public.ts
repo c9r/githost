@@ -5,7 +5,7 @@
 // sign-in page with `busy`. A route whose body isn't ported answers 501.
 import { addressKey } from "@githost/lib/client-ip";
 import { HttpError } from "@githost/lib/http-error";
-import { toHttpErrorResponse } from "@githost/lib/http-error-response";
+import { errorResponse } from "./error-response.ts";
 import type { RateLimit } from "@cloudflare/workers-types";
 import type { Env } from "./cloudflare.ts";
 import { matchRoute } from "./route-guard.ts";
@@ -103,9 +103,7 @@ async function fetchPublic(request: Request, env: Env): Promise<Response> {
   try {
     return await route(request, env);
   } catch (error) {
-    if (!(error instanceof HttpError) || error.status === 500)
-      console.error(error);
-    return toHttpErrorResponse(error);
+    return errorResponse(error);
   } finally {
     if (!request.bodyUsed) await request.body?.pipeTo(new WritableStream());
   }

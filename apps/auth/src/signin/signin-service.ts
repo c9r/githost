@@ -3,6 +3,7 @@
 // The fronts call them with a service claim naming the person (`for`); an administrator's route
 // asks that person's own Account whether they're one (the seal never says), then reads or writes D1.
 import { Conflict, Refused, reads } from "@githost/directory/d1";
+import { isUpgrading } from "../error-response.ts";
 import { accountByLogin, type DirectoryAccount } from "@githost/directory/read";
 import { HttpError } from "@githost/lib/http-error";
 import * as AccountClient from "../account/account-client.ts";
@@ -260,6 +261,7 @@ async function deleteIdentity(
       enabledIssuers(access.env),
     );
   } catch (error) {
+    if (isUpgrading(error)) throw error;
     if (error instanceof Refused || error instanceof Conflict)
       throw new HttpError({
         status: 409,
