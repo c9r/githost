@@ -28,6 +28,7 @@ import type { IssueEvent, User } from "../../lib/collab";
 import { fileEntries } from "../../lib/entries";
 import { titleOf } from "../../lib/board-order";
 import { blobPath, commitsPath, plural, repoIssuesPath } from "../../lib/format";
+import { outline } from "../../lib/doc";
 import { nested } from "../../lib/nest";
 import { boardPath, issueFilePath, recordPath, shortRef, type ConversationWho, type FileConversation, type FileEvent } from "../../lib/record";
 
@@ -80,6 +81,10 @@ const shownBody =
   viewer.write && opening !== undefined && !opening.truncated
     ? withConvert(docBody, uncheckedItems(opening.markdown), (_item, v) => `<form method="post" action="${hereAttr}" class="convert"><input type="hidden" name="action" value="promote"><input type="hidden" name="item" value="${v}"><button type="submit" class="btn btn-sm btn-invisible convert-b">Convert to issue</button></form>`)
     : docBody;
+// A long body's shape: its sections, linked, once it has three or more (a short one reads whole).
+// Beside the body on a wide screen; above it, folded, on a narrower one.
+const sections = outline(docBody).filter((h) => h.level === 2);
+const contents = sections.length >= 3 ? sections : [];
 const editKey = Astro.url.searchParams.get("edit-comment");
 const deleteKey = Astro.url.searchParams.get("delete-comment");
 const keyOf = (id: string) => id.split("/").pop() ?? id;
@@ -135,6 +140,12 @@ const historyHref = commitsPath(name, { ref: branch, path });
 
     <div class="issue-cols">
       <div class="stack-lg issue-main">
+        {contents.length > 0 && (
+          <details class="toc-narrow small">
+            <summary>Contents <span class="muted">· {contents.length} sections</span></summary>
+            <ol class="toc">{contents.map((h) => <li><a href={`#${h.id}`}>{h.text}</a></li>)}</ol>
+          </details>
+        )}
         {opening !== undefined && (
           <Comment id="issue-body" user={userOf(opening.author)} at={opening.at} verb="opened this" body={doc === null ? opening.markdown : null} empty="">
             {doc !== null && <div class="markdown talk issue-doc" set:html={nested(shownBody, 1)} />}
@@ -207,6 +218,7 @@ const historyHref = commitsPath(name, { ref: branch, path });
       </div>
 
       <aside class="issue-side small" aria-label="About this issue">
+        {contents.length > 0 && <nav class="toc-wide" aria-labelledby="toc-h"><h2 class="side-h" id="toc-h">Contents</h2><ol class="toc">{contents.map((h) => <li><a href={`#${h.id}`}>{h.text}</a></li>)}</ol></nav>}
         <div><h2 class="side-h">Assignees</h2>{subject.assignees.length > 0 ? <ul class="side-list">{subject.assignees.map((a) => <li><Who name={login(a)} size={20} /></li>)}</ul> : <p class="muted">No one</p>}</div>
         {subject.labels.length > 0 && <div><h2 class="side-h">Labels</h2><p class="side-labels">{subject.labels.map((l) => <Label size="sm">{l}</Label>)}</p></div>}
         <div><h2 class="side-h">Board</h2><p><a href={boardPath(name, project)}>{projectName}</a>{subject.column !== null && <> · {titleOf(subject.column)}</>}</p></div>
@@ -255,6 +267,15 @@ const historyHref = commitsPath(name, { ref: branch, path });
   .btn-row { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--space-2); }
   .issue-reply p { margin: 0; text-align: end; }
   .issue-side { display: grid; gap: var(--space-3); align-content: start; }
+  /* Contents: the body's sections, one link a line, quiet until hovered. */
+  .toc { list-style: none; margin: 0; padding: 0; display: grid; }
+  .toc a { display: inline-flex; align-items: center; min-height: 24px; color: var(--fg-muted); text-decoration: none; } /* a 24px target (WCAG 2.5.8) */
+  .toc a:is(:hover, :focus-visible) { color: var(--fg-accent); text-decoration: underline; }
+  .toc-wide { display: grid; gap: var(--space-1); padding-bottom: var(--space-3); border-bottom: 1px solid var(--border-muted); }
+  .toc-narrow > summary { cursor: pointer; padding-block: var(--space-1); }
+  .toc-narrow > .toc { padding: var(--space-2) 0 0 var(--space-4); }
+  @media (min-width: 64rem) { .toc-narrow { display: none; } }
+  @media (max-width: 63.99rem) { .toc-wide { display: none; } }
   .issue-side > div { display: grid; gap: var(--space-1); padding-bottom: var(--space-3); border-bottom: 1px solid var(--border-muted); }
   .issue-side p { margin: 0; }
   .side-h { margin: 0; font-size: var(--text-sm); font-weight: var(--fw-semibold); color: var(--fg-muted); }
