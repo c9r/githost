@@ -1,0 +1,134 @@
+// Who may call a Tenant route, from the claims verified at its edge. A route either takes service
+// claims (requireService, by issuer and purpose) or a principal's seal, and a principal's authority
+// here comes from this Tenant's own rows: the person whose Tenant it is, an org's owners and
+// members, a repository's admins by the one rule. Site administrators ride in the seal.
+import type { ClaimsPrincipal } from "../lib/claims.ts";
+import { HttpError } from "../lib/http-error.ts";
+import { mintRepoSeal } from "../repo/mint.ts";
+import * as ReachSql from "./reach/reach-sql.ts";
+import * as TenantClient from "./tenant-client.ts";
+import type * as Tenant from "./tenant.ts";
+import { objectName } from "./tenant.ts";
+
+const notFound = (): never => {
+  throw new HttpError({ status: 404, type: "not-found", message: "Not Found" });
+};
+
+const forbidden = (message: string): never => {
+  throw new HttpError({ status: 403, type: "forbidden", message });
+};
+
+/** The principal the request's seal names, or 401. */
+function principalOf(access: Tenant.ContextAccess): ClaimsPrincipal {
+  const c = access.opened?.claims;
+  if (
+    c === undefined ||
+    (c.kind !== "user" && c.kind !== "agent" && c.kind !== "connector")
+  )
+    throw new HttpError({
+      status: 401,
+      type: "unauthenticated",
+      message: "This route takes a principal's seal",
+    });
+  return c;
+}
+
+/** Whether the claims are a principal's (a route that also takes service claims branches on it). */
+function isPrincipal(access: Tenant.ContextAccess): boolean {
+  const c = access.opened?.claims;
+  return (
+    c !== undefined &&
+    (c.kind === "user" || c.kind === "agent" || c.kind === "connector")
+  );
+}
+
+/** The person whose Tenant this is, or an owner of the org whose Tenant it is. */
+function isOwner(access: Tenant.ContextAccess, p: ClaimsPrincipal): boolean {
+  if (p.siteAdmin) return true;
+  const t = access.context.entity;
+  if (t.kind === "User") return p.kind === "user" && p.id === t.tenantId;
+  return ReachSql.selectMember(access.context.sql, p.id)?.role === "owner";
+}
+
+/** The owner, or any member of the org: who may read the Tenant's people and teams. */
+function isInside(access: Tenant.ContextAccess, p: ClaimsPrincipal): boolean {
+  if (isOwner(access, p)) return true;
+  const t = access.context.entity;
+  if (t.kind === "User") return p.kind === "agent" && p.owner === t.tenantId;
+  return ReachSql.selectMember(access.context.sql, p.id) !== undefined;
+}
+
+/** An owner, or 403 (404 when the principal isn't inside at all, so the Tenant's existence stays private). */
+function requireOwner(access: Tenant.ContextAccess): ClaimsPrincipal {
+  const p = principalOf(access);
+  if (isOwner(access, p)) return p;
+  if (!isInside(access, p)) return notFound();
+  return forbidden("Only an owner may do this");
+}
+
+function requireInside(access: Tenant.ContextAccess): ClaimsPrincipal {
+  const p = principalOf(access);
+  if (!isInside(access, p)) return notFound();
+  return p;
+}
+
+/** A repository admin here by the one rule (an owner is one), or 403/404. */
+function requireRepoAdmin(
+  access: Tenant.ContextAccess,
+  repoId: number,
+): ClaimsPrincipal {
+  const p = principalOf(access);
+  if (isOwner(access, p)) return p;
+  const rank = ReachSql.rankOn(access.context.sql, repoId, p.id, {
+    public: true,
+    direct: true,
+  });
+  if (rank === 0) return notFound();
+  if (rank < 5) return forbidden("Only a repository admin may do this");
+  return p;
+}
+
+/**
+ * An agent's latest grant version, from this Tenant's rows when it's the agent's home, else from
+ * the home's `GET /reach/grants/:accountId` (one Tenant → Tenant call, repo's own seal). An agent
+ * its home doesn't know is at version 0.
+ */
+async function grantVersion(
+  context: Tenant.Context,
+  accountId: number,
+  homeId: number,
+): Promise<number> {
+  if (homeId === context.entity.tenantId)
+    return ReachSql.selectGrantVersion(context.sql, accountId);
+  const home: Tenant.Ref = { tenantId: homeId };
+  const token = await mintRepoSeal(context.env.SERVICE_KEYS, {
+    sub: { kind: "service", purpose: "authorize", for: accountId },
+    aud: [objectName(home)],
+    rid: crypto.randomUUID(),
+  });
+  try {
+    return (
+      await TenantClient.grantVersion(
+        { TenantDomain: context.env.TenantDomain, token },
+        home,
+        accountId,
+      )
+    ).version;
+  } catch (error) {
+    if (error instanceof HttpError && error.status === 404) return 0;
+    throw error;
+  }
+}
+
+export {
+  forbidden,
+  grantVersion,
+  isInside,
+  isOwner,
+  isPrincipal,
+  notFound,
+  principalOf,
+  requireInside,
+  requireOwner,
+  requireRepoAdmin,
+};

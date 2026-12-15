@@ -2,6 +2,12 @@
 // `t<accountId>`. Agents have no Tenant: an agent's home, and the Tenant of the repositories it
 // owns, is its owner's (program projects/platform/notebooks/design/tenant.md).
 
+import type {
+  DurableObjectStorage,
+  SqlStorage,
+} from "@cloudflare/workers-types";
+import type { Env } from "../cloudflare.ts";
+import type { OpenedClaims } from "../lib/claims.ts";
 import type { DomainStub } from "../lib/domain-fetch.ts";
 
 /** The address of a Tenant: the User's or Organization's account id. */
@@ -17,6 +23,14 @@ interface TenantDef extends TenantRef {
   readonly kind: TenantKind;
 }
 
+/**
+ * What Account's create sends: the Def, and an organization's first owner (the person creating it),
+ * written in the same transaction, so an org never exists without an owner. Null for a person.
+ */
+interface TenantConstruct extends TenantDef {
+  readonly firstOwner: number | null;
+}
+
 /** A Tenant as stored. */
 interface TenantVal extends TenantDef {
   readonly createdAt: number;
@@ -30,6 +44,21 @@ interface TenantDomainAccess {
   /** The namespace binding, as far as the client uses it (env.TenantDomain satisfies it). */
   readonly TenantDomain: { getByName(name: string): DomainStub };
   readonly token: string | undefined;
+}
+
+/** The Domain's state for one invocation (backend-types): what every aspect's ops read and write. */
+interface TenantContext {
+  readonly env: Env;
+  readonly storage: DurableObjectStorage;
+  readonly sql: SqlStorage;
+  /** The entity row and its epoch; aspects reassign it after a write that changes it. */
+  entity: TenantVal & { readonly epoch: number };
+}
+
+/** A Context and the claims the request carried (undefined: anonymous). */
+interface TenantContextAccess {
+  readonly context: TenantContext;
+  readonly opened: OpenedClaims | undefined;
 }
 
 /** The name a Tenant's object is addressed by. */
@@ -49,8 +78,11 @@ export type {
   TenantRef as Ref,
   TenantKind as Kind,
   TenantDef as Def,
+  TenantConstruct as Construct,
   TenantVal as Val,
   TenantDomainAccess as DomainAccess,
+  TenantContext as Context,
+  TenantContextAccess as ContextAccess,
 };
 export {
   TENANT_KINDS as KINDS,

@@ -1,0 +1,373 @@
+// Ingest (design/tenant.md, "Ingest"): a batch of ≤ MAX_DELIVER_EVENTS from one stream, applied in
+// order and once, in one transaction. Account's stream (auth → repo) and each Repo's stream (repo)
+// deliver here with an ack in the answer: `acked` lets the sender prune, `resendFrom` says where to
+// pick up after a gap. An event the Tenant can't apply (a contract bug between versions) is
+// recorded in `refused` and acked past, never retried.
+import { HttpError } from "../../lib/http-error.ts";
+import * as DirectorySql from "../directory/directory-sql.ts";
+import * as FeedSql from "../feed/feed-sql.ts";
+import * as ReachSql from "../reach/reach-sql.ts";
+import * as ReviewsSql from "../reviews/reviews-sql.ts";
+import * as TenantSql from "../tenant-sql.ts";
+import type * as Tenant from "../tenant.ts";
+import * as UsageOps from "../usage/usage-ops.ts";
+import type * as Directory from "../directory/directory.ts";
+import type * as Reviews from "../reviews/reviews.ts";
+import type * as Usage from "../usage/usage.ts";
+import * as IngestSql from "./ingest-sql.ts";
+import {
+  MAX_DELIVER_EVENTS,
+  type DeliverAnswer,
+  type StreamEvent,
+  type StreamRef,
+} from "./ingest.ts";
+
+// ---- reading a body ----
+
+type Json = Readonly<Record<string, unknown>>;
+
+const isObject = (v: unknown): v is Json =>
+  typeof v === "object" && v !== null && !Array.isArray(v);
+const isInt = (v: unknown): v is number =>
+  typeof v === "number" && Number.isSafeInteger(v);
+const isStr = (v: unknown): v is string => typeof v === "string";
+const isIntOrNull = (v: unknown): v is number | null => v === null || isInt(v);
+const isIds = (v: unknown): v is readonly number[] =>
+  Array.isArray(v) && v.every(isInt);
+const isVisibility = (v: unknown): v is Directory.Visibility =>
+  v === "public" || v === "private" || v === "internal";
+const isAccountKind = (v: unknown): v is Directory.AccountKind =>
+  v === "User" || v === "Organization" || v === "Bot";
+
+function parseStream(v: unknown): StreamRef | null {
+  if (!isObject(v) || !isInt(v.id)) return null;
+  if (v.kind !== "repo" && v.kind !== "account") return null;
+  return { kind: v.kind, id: v.id };
+}
+
+function parseLimits(v: unknown): Usage.Limits | null {
+  if (!isObject(v) || !isStr(v.plan)) return null;
+  if (v.unlimited === true) return { unlimited: true, plan: v.plan };
+  if (
+    v.unlimited !== false ||
+    typeof v.grace !== "number" ||
+    !isInt(v.storageBytes) ||
+    !isInt(v.repoCount) ||
+    !isInt(v.ciSeconds)
+  )
+    return null;
+  return {
+    unlimited: false,
+    plan: v.plan,
+    grace: v.grace,
+    storageBytes: v.storageBytes,
+    repoCount: v.repoCount,
+    ciSeconds: v.ciSeconds,
+  };
+}
+
+function parseReview(v: unknown): Reviews.Entry | null {
+  if (
+    !isObject(v) ||
+    !isInt(v.repoId) ||
+    !isInt(v.number) ||
+    (v.kind !== "issue" && v.kind !== "pull") ||
+    (v.state !== "open" && v.state !== "closed" && v.state !== "merged") ||
+    !isStr(v.title) ||
+    !isInt(v.authorId) ||
+    !isIds(v.involved) ||
+    !isInt(v.updatedAt)
+  )
+    return null;
+  return {
+    repoId: v.repoId,
+    number: v.number,
+    kind: v.kind,
+    state: v.state,
+    title: v.title,
+    authorId: v.authorId,
+    involved: v.involved,
+    updatedAt: v.updatedAt,
+  };
+}
+
+/** One event, or null when it isn't one this version knows how to apply. */
+function parseEvent(v: unknown): StreamEvent | null {
+  if (!isObject(v) || !isInt(v.seq) || !isInt(v.at) || !isStr(v.type))
+    return null;
+  const base = { seq: v.seq, at: v.at };
+  switch (v.type) {
+    case "account/created":
+      return isInt(v.accountId) &&
+        isStr(v.login) &&
+        isAccountKind(v.kind) &&
+        isIntOrNull(v.ownerId) &&
+        isStr(v.name)
+        ? {
+            ...base,
+            type: v.type,
+            accountId: v.accountId,
+            login: v.login,
+            kind: v.kind,
+            ownerId: v.ownerId,
+            name: v.name,
+          }
+        : null;
+    case "account/renamed":
+      return isInt(v.accountId) && isStr(v.login)
+        ? { ...base, type: v.type, accountId: v.accountId, login: v.login }
+        : null;
+    case "account/profile":
+      return isInt(v.accountId) && isStr(v.name)
+        ? { ...base, type: v.type, accountId: v.accountId, name: v.name }
+        : null;
+    case "account/deleted":
+    case "account/revoked":
+    case "account/retired":
+      return isInt(v.accountId)
+        ? { ...base, type: v.type, accountId: v.accountId }
+        : null;
+    case "account/plan": {
+      const limits = parseLimits(v.limits);
+      return isInt(v.accountId) && limits !== null
+        ? { ...base, type: v.type, accountId: v.accountId, limits }
+        : null;
+    }
+    case "account/grant":
+      return isInt(v.accountId) && isInt(v.version)
+        ? {
+            ...base,
+            type: v.type,
+            accountId: v.accountId,
+            version: v.version,
+          }
+        : null;
+    case "repo/created":
+      return isInt(v.repoId) &&
+        isStr(v.name) &&
+        isInt(v.ownerId) &&
+        isVisibility(v.visibility)
+        ? {
+            ...base,
+            type: v.type,
+            repoId: v.repoId,
+            name: v.name,
+            ownerId: v.ownerId,
+            visibility: v.visibility,
+          }
+        : null;
+    case "repo/renamed":
+      return isInt(v.repoId) && isStr(v.name)
+        ? { ...base, type: v.type, repoId: v.repoId, name: v.name }
+        : null;
+    case "repo/visibility":
+      return isInt(v.repoId) && isVisibility(v.visibility)
+        ? {
+            ...base,
+            type: v.type,
+            repoId: v.repoId,
+            visibility: v.visibility,
+          }
+        : null;
+    case "repo/removed":
+      return isInt(v.repoId)
+        ? { ...base, type: v.type, repoId: v.repoId }
+        : null;
+    case "feed/event":
+      return isInt(v.repoId) &&
+        isIntOrNull(v.actorId) &&
+        isStr(v.kind) &&
+        isObject(v.payload) &&
+        isIds(v.involved)
+        ? {
+            ...base,
+            type: v.type,
+            repoId: v.repoId,
+            actorId: v.actorId,
+            kind: v.kind,
+            payload: v.payload,
+            involved: v.involved,
+          }
+        : null;
+    case "review/upsert": {
+      const entry = parseReview(v.entry);
+      return entry !== null ? { ...base, type: v.type, entry } : null;
+    }
+    case "review/removed":
+      return isInt(v.repoId) && isInt(v.number)
+        ? { ...base, type: v.type, repoId: v.repoId, number: v.number }
+        : null;
+    default:
+      return null;
+  }
+}
+
+/** The body's stream and each event's seq and payload (null: not one this version applies). */
+interface ParsedBatch {
+  readonly stream: StreamRef;
+  readonly events: readonly {
+    readonly seq: number;
+    readonly event: StreamEvent | null;
+  }[];
+}
+
+function parseDeliver(body: unknown): ParsedBatch {
+  const contract = (message: string): never => {
+    throw new HttpError({ status: 400, type: "contract", message });
+  };
+  if (!isObject(body)) return contract("Body is not an object");
+  const stream = parseStream(body.stream);
+  if (stream === null) return contract("stream must be {kind, id}");
+  if (!Array.isArray(body.events)) return contract("events must be a list");
+  if (body.events.length > MAX_DELIVER_EVENTS)
+    throw new HttpError({
+      status: 413,
+      type: "too-many-events",
+      message: "At most " + String(MAX_DELIVER_EVENTS) + " events a batch",
+    });
+  const events = body.events.map((e: unknown) => {
+    const seq =
+      isObject(e) && isInt(e.seq) ? e.seq : contract("Every event needs a seq");
+    return { seq, event: parseEvent(e) };
+  });
+  for (let i = 1; i < events.length; i++)
+    if (events[i]?.seq !== (events[i - 1]?.seq ?? 0) + 1)
+      contract("Events must be in seq order and contiguous");
+  return { stream, events };
+}
+
+// ---- applying ----
+
+/** Apply one event that belongs to `stream`; false when this Tenant can't (it's then refused). */
+function applyEvent(
+  context: Tenant.Context,
+  stream: StreamRef,
+  e: StreamEvent,
+): boolean {
+  const sql = context.sql;
+  switch (e.type) {
+    case "account/created":
+    case "account/renamed":
+    case "account/profile":
+    case "account/deleted":
+    case "account/plan":
+    case "account/revoked":
+    case "account/retired":
+    case "account/grant":
+      if (stream.kind !== "account" || stream.id !== e.accountId) return false;
+      break;
+    case "repo/created":
+    case "repo/renamed":
+    case "repo/visibility":
+    case "repo/removed":
+    case "feed/event":
+    case "review/removed":
+      if (stream.kind !== "repo" || stream.id !== e.repoId) return false;
+      break;
+    case "review/upsert":
+      if (stream.kind !== "repo" || stream.id !== e.entry.repoId) return false;
+      break;
+  }
+  switch (e.type) {
+    case "account/created":
+      DirectorySql.putAccount(sql, {
+        accountId: e.accountId,
+        login: e.login,
+        kind: e.kind,
+        name: e.name,
+        ownerId: e.ownerId,
+      });
+      return true;
+    case "account/renamed":
+      DirectorySql.renameAccount(sql, e.accountId, e.login);
+      return true;
+    case "account/profile":
+      DirectorySql.setAccountName(sql, e.accountId, e.name);
+      return true;
+    case "account/deleted":
+      DirectorySql.removeAccount(sql, e.accountId);
+      return true;
+    case "account/plan":
+      // The payer's limits: only this Tenant's own account pays here.
+      if (e.accountId !== context.entity.tenantId) return false;
+      UsageOps.setLimits(sql, e.limits);
+      return true;
+    case "account/revoked":
+    case "account/retired":
+      // Applied as no-ops until a listing shows them (plat-retire: never refused).
+      return true;
+    case "account/grant":
+      ReachSql.putGrantVersion(sql, e.accountId, e.version);
+      return true;
+    case "repo/created":
+      DirectorySql.putRepo(sql, {
+        repoId: e.repoId,
+        name: e.name,
+        ownerId: e.ownerId,
+        visibility: e.visibility,
+      });
+      return true;
+    case "repo/renamed":
+      DirectorySql.renameRepo(sql, e.repoId, e.name);
+      return true;
+    case "repo/visibility":
+      DirectorySql.setVisibility(sql, e.repoId, e.visibility);
+      TenantSql.bumpEpoch(sql);
+      return true;
+    case "repo/removed":
+      DirectorySql.removeRepo(sql, e.repoId);
+      FeedSql.removeRepoEvents(sql, e.repoId);
+      ReviewsSql.removeRepoReviews(sql, e.repoId);
+      TenantSql.bumpEpoch(sql);
+      return true;
+    case "feed/event":
+      FeedSql.insertEvent(sql, e);
+      return true;
+    case "review/upsert":
+      ReviewsSql.upsertReview(sql, e.entry);
+      return true;
+    case "review/removed":
+      ReviewsSql.removeReview(sql, e.repoId, e.number);
+      return true;
+  }
+}
+
+/**
+ * `POST /replication/deliver`: apply the batch in one transaction. Events at or before the last
+ * ack are acked again (a resend); a batch that starts past the next seq is answered `resendFrom`
+ * and nothing is applied.
+ */
+function deliver(context: Tenant.Context, body: unknown): DeliverAnswer {
+  const batch = parseDeliver(body);
+  return context.storage.transactionSync((): DeliverAnswer => {
+    const acked = IngestSql.ackedSeq(context.sql, batch.stream);
+    const first = batch.events[0];
+    if (first === undefined) return { acked, refused: [] };
+    if (first.seq > acked + 1) return { resendFrom: acked + 1 };
+    const refused: number[] = [];
+    let last = acked;
+    for (const { seq, event } of batch.events) {
+      if (seq <= acked) continue;
+      if (event === null || !applyEvent(context, batch.stream, event)) {
+        console.error(
+          "tenant t" +
+            String(context.entity.tenantId) +
+            ": refused " +
+            batch.stream.kind +
+            " " +
+            String(batch.stream.id) +
+            " seq " +
+            String(seq),
+        );
+        refused.push(seq);
+      }
+      last = seq;
+    }
+    if (last > acked) IngestSql.setAckedSeq(context.sql, batch.stream, last);
+    const entity = TenantSql.select(context.sql);
+    if (entity !== undefined) context.entity = entity;
+    return { acked: last, refused };
+  });
+}
+
+export { deliver, parseEvent };
