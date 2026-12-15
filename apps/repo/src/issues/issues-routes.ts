@@ -25,6 +25,9 @@ import {
 /** A front (api, mcp, web) calling for the caller on its seal: S(front, "collab"). */
 const COLLAB = service(FRONTS, "collab");
 
+/** Another Repo telling this one of a cross-reference (issues-xref.ts): S(repo, cross-reference). */
+const CROSS_REFERENCE = service(["repo"], "cross-reference");
+
 const read = [anonymous, principal, job, COLLAB];
 const write = [principal, job, COLLAB];
 
@@ -81,6 +84,15 @@ const ISSUES_ROUTES: readonly Route[] = [
     subrequests: 1,
     summary:
       "Edit: title, body and state for the author or triage; labels, assignees and milestone for triage. Each changed field keeps its prior value.",
+  },
+  {
+    aspect: "issues",
+    method: "POST",
+    path: "/issues/:number(\\d+)/cross-references",
+    accepts: [CROSS_REFERENCE],
+    subrequests: 0,
+    summary:
+      "From another Repo whose public body names this issue or pull request ({repoId, number, title, isPull}, issues-xref.ts): a cross-referenced event, once per source. 204; 404 for no such issue.",
   },
   {
     aspect: "issues",

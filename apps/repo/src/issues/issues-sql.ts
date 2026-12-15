@@ -271,35 +271,43 @@ function fromEventRow(
     data,
     source:
       data.event === "cross-referenced"
-        ? selectSource(sql, repoId, data.sourceRepoId, data.sourceNumber)
+        ? selectSource(sql, repoId, data)
         : null,
   };
 }
 
 /**
- * A cross-reference's source: read here when it's in this repository, else only its ids. `draft` is
- * the pulls aspect's, which fills it (PullsOps.withDrafts); this aspect leaves it null.
+ * A cross-reference's source: read here when it's in this repository, else as it was when it
+ * mentioned this one. `draft` is the pulls aspect's, which fills it (PullsOps.withDrafts); this
+ * aspect leaves it null.
  */
 function selectSource(
   sql: SqlStorage,
   repoId: number,
-  sourceRepoId: number,
-  number: number,
+  data: Extract<Issues.EventData, { event: "cross-referenced" }>,
 ): Issues.Source {
-  const row =
-    sourceRepoId === repoId
-      ? sql
-          .exec<{
-            title: string;
-            isPull: number;
-            state: string;
-            mergedAt: number | null;
-          }>(
-            "SELECT title, is_pull AS isPull, state, merged_at AS mergedAt FROM issues WHERE number = ?",
-            number,
-          )
-          .toArray()[0]
-      : undefined;
+  const { sourceRepoId, sourceNumber: number } = data;
+  if (sourceRepoId !== repoId)
+    return {
+      repoId: sourceRepoId,
+      number,
+      title: data.sourceTitle ?? null,
+      isPull: data.sourceIsPull ?? null,
+      state: null,
+      draft: null,
+      mergedAt: null,
+    };
+  const [row] = sql
+    .exec<{
+      title: string;
+      isPull: number;
+      state: string;
+      mergedAt: number | null;
+    }>(
+      "SELECT title, is_pull AS isPull, state, merged_at AS mergedAt FROM issues WHERE number = ?",
+      number,
+    )
+    .toArray();
   return {
     repoId: sourceRepoId,
     number,
@@ -1577,6 +1585,26 @@ function insertEvent(
     .one().eventId;
 }
 
+/** Whether issue `number` already records a cross-reference from that source. */
+function hasCrossReference(
+  sql: SqlStorage,
+  number: number,
+  sourceRepoId: number,
+  sourceNumber: number,
+): boolean {
+  return (
+    sql
+      .exec(
+        "SELECT 1 FROM issue_events WHERE number = ? AND event = 'cross-referenced' " +
+          "AND json_extract(data, '$.sourceRepoId') = ? AND json_extract(data, '$.sourceNumber') = ? LIMIT 1",
+        number,
+        sourceRepoId,
+        sourceNumber,
+      )
+      .toArray().length > 0
+  );
+}
+
 /** One page of an issue's timeline events, oldest first, after event `after`. */
 function selectEvents(
   sql: SqlStorage,
@@ -2191,6 +2219,7 @@ export {
   insertReaction,
   deleteReaction,
   insertEvent,
+  hasCrossReference,
   selectEvents,
   selectEvent,
   selectOwnReactions,

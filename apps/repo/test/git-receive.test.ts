@@ -46,6 +46,7 @@ import { testSeal } from "./seal.ts";
 import { noEngine } from "./fixtures/engine-fake.ts";
 import { NO_RUNNER } from "./fixtures/runner-fake.ts";
 import { NO_BEACON } from "./fixtures/beacon-fake.ts";
+import { NO_CROSS_REFS } from "./fixtures/cross-refs-fake.ts";
 
 const A = "a".repeat(40);
 const B = "b".repeat(40);
@@ -97,6 +98,7 @@ async function repository(
   await runInDurableObject(stub, (instance: RepoDomain) => {
     instance.ports = {
       beacon: NO_BEACON,
+      crossRefs: NO_CROSS_REFS,
       forks: unusedForks,
       runner: NO_RUNNER,
       tenant: {
