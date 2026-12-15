@@ -8833,6 +8833,48 @@ try {
         (await b.get(`${tab}&start=1`)).html.includes("web box"),
         "the Start form doesn't offer the runner",
       );
+      // What it may do, set from its page: limited to reading one repository, and read back so.
+      const may = "/agents/ada/ada-runs/grant";
+      const form = (await b.get(`${may}?edit=1`)).html;
+      const version = /name="version" value="(\d+)"/.exec(form)?.[1] ?? "";
+      const limits = {
+        limit: "some",
+        repositories: "selected",
+        repos: "acceptance/atlas",
+        "perm-contents": "read",
+        "perm-metadata": "read",
+        patterns: "",
+        paths: "docs/",
+        expires: "never",
+      };
+      ok(await b.post(may, { version, ...limits }), "limit ada-runs");
+      const now = (await b.get(may)).html;
+      for (const said of ["Contents: read", "acceptance/atlas", "docs/"])
+        expect(now.includes(said), `${may} doesn't say ${said}`);
+      const stale = await b.post(may, { version, ...limits });
+      expect(
+        stale.html.includes("Someone changed this while you were on it"),
+        `an old version was saved: ${stale.status} ${stale.location}`,
+      );
+      const v3 = await audit(may, now);
+      expect(v3.length === 0, `${may}: ${v3.join("\n    ")}`);
+      const left = /name="version" value="(\d+)"/.exec(
+        (await b.get(`${may}?edit=1`)).html,
+      );
+      ok(
+        await b.post(may, { version: left?.[1] ?? "", limit: "none" }),
+        "unlimit ada-runs",
+      );
+      // What a comment box says of it: no session yet, and ada manages it.
+      const reach = await b.get(
+        "/-/read/reach?agent=ada%2Fada-runs&repo=acceptance%2Fatlas",
+      );
+      expect(
+        reach.status === 200 &&
+          /"state":"stopped"/.test(reach.html) &&
+          /"manage":true/.test(reach.html),
+        `reach: ${reach.status} ${reach.html.slice(0, 300)}`,
+      );
       const bad = await b.post(tab, {
         action: "start",
         runner: id,
