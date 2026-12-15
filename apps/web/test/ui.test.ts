@@ -1534,6 +1534,10 @@ void describe("server rendering", () => {
       /Doubled quotes<\/label><form[^>]*class="convert"[\s\S]*?value="Doubled quotes"/,
     );
     assert.match(page, new RegExp(`name="base" value="${"c1".repeat(20)}"`));
+    // An agent in a sentence is its own name; its comment's head says whom it's for.
+    const said = page.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
+    assert.doesNotMatch(said, /ada\/builder-1 (?:\(agent\) )?(?:moved|added)/);
+    assert.match(said, /builder-1 \(agent\) moved this from Todo to Doing/);
     // Repo's history is oldest first; two commits in one second read in the order they were made.
     assert.match(
       page.replace(/<[^>]+>/g, " ").replace(/\s+/g, " "),
@@ -1634,7 +1638,11 @@ void describe("server rendering", () => {
     const text = (html: string) =>
       html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
     const board = text(await (await get("csv")).text());
-    assert.match(board, /Work on the CSV parser\./);
+    // What the board is for comes first, then the project's status, then the count.
+    assert.match(
+      board,
+      /Work on the CSV parser\. .*Quoting is next\. Status and plan .*2 open issues and 1 done in csv/,
+    );
     assert.match(board, /Part of Quote-aware fields Backslash escapes/);
     assert.match(board, /Quote-aware fields Due Dec 20 1 of 2 done/);
     assert.match(board, /Add column/);
@@ -1645,6 +1653,7 @@ void describe("server rendering", () => {
     );
     assert.match(overview, /For you .* Quote-aware fields Due Dec 20 · Doing/);
     assert.match(overview, /csv: quoting is next/);
+    assert.match(overview, /1 done · on the board/);
     assert.equal((await get("nope")).status, 404);
     assert.equal((await get("nope/overview")).status, 404);
     const send = (fields: Record<string, string>) =>
