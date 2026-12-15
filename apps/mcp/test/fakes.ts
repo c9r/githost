@@ -293,7 +293,10 @@ const DIRECTORY = {
     { id: 102, login: "hubot", type: "User" },
   ],
   agents: [{ id: 2 ** 40 + 1, owner_id: 101, name: "scout" }],
-  repos: [{ id: 501, owner_id: 101, name: "kiosk" }],
+  repos: [
+    { id: 501, owner_id: 101, name: "kiosk" },
+    { id: 502, owner_id: 102, name: "kiosk" },
+  ],
 } as const;
 
 function accountRow(a: (typeof DIRECTORY.accounts)[number]) {
