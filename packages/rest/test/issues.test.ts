@@ -115,6 +115,12 @@ void describe("issues", () => {
       mentions: [MONA, AGENT],
     });
     within(counts, BOUNDS.createComment, 3);
+    // An agent by its full login: the agent alone, not the account that owns it.
+    await createComment(deps, "mona", "kiosk", 1, { body: "@mona/helper?" });
+    assert.deepEqual(collabCalls.at(-1)?.body, {
+      body: "@mona/helper?",
+      mentions: [AGENT],
+    });
     // A text that mentions no one sends no mentions.
     await createIssue(deps, "mona", "kiosk", { title: "t", body: "Plain." });
     assert.deepEqual(collabCalls.at(-1)?.body, { title: "t", body: "Plain." });

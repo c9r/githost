@@ -237,7 +237,7 @@ export type MentionsIn = (text: string | undefined) => {
 };
 
 /**
- * The logins `texts` might mention, lowercased (bodies.ts candidates, as web and mcp link them),
+ * The logins `texts` might mention, lowercased (bodies.ts candidates' `told`),
  * at most `room` of them so the directory batch stays within MAX_LOOKUP.
  */
 function mentionCandidates(
@@ -248,7 +248,7 @@ function mentionCandidates(
   const logins = new Set<string>();
   for (const t of texts)
     if (t !== undefined && t !== "")
-      for (const l of candidates(t, full).logins) logins.add(l.toLowerCase());
+      for (const l of candidates(t, full).told) logins.add(l.toLowerCase());
   return [...logins].slice(0, Math.max(0, room));
 }
 
@@ -271,6 +271,21 @@ function mentionIds(
     if (id !== undefined) ids.add(id);
   }
   return [...ids];
+}
+
+/**
+ * Who `texts` @mention, for a write whose repository is already read (GraphQL's). 1 call, or none
+ * when no text names anyone.
+ */
+export async function mentionsOf(
+  deps: Deps,
+  owner: string,
+  name: string,
+  texts: readonly (string | undefined)[],
+): Promise<MentionsIn> {
+  const asked = mentionCandidates(texts, owner + "/" + name, MAX_LOOKUP);
+  if (asked.length === 0) return () => ({});
+  return (await repoAndMentions(deps, owner, name, texts)).mentionsIn;
 }
 
 /**

@@ -7164,7 +7164,7 @@ export const area: Area = {
       main: "apps/gateway/src/bodies.ts:119",
       check:
         "A page of collab bodies looks up at most 100 logins and 100 commit ids in one render (3 calls).",
-      system: "packages/rest/src/bodies.ts:213",
+      system: "packages/rest/src/bodies.ts:226",
       anchor: "].slice(0, MAX_LOOKUP);",
       status: "same",
       how: "",
@@ -8060,7 +8060,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/graphql/dispatch.ts:141",
       check:
         "Every GraphQL resolver reaches data only through the v3 route handlers, each checked with can(route.action) on the repository authorized up front (authorizeAll, index.ts:192), and only repositories the plan named (resolvers.ts:121-126: metadata:read or NOT_FOUND).",
-      system: "apps/api/src/graphql/graphql-data.ts:176",
+      system: "apps/api/src/graphql/graphql-data.ts:183",
       anchor:
         "async open(asked: readonly GraphqlRepoAsk[]): Promise<GraphqlScopes> {",
       status: "different",
@@ -8073,7 +8073,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/graphql/dispatch.ts:152",
       check:
         "GraphQL's account-level writes (createRepository) apply the v3 router's fineGrainedWrite rule to the user route they call.",
-      system: "apps/api/src/graphql/graphql-data.ts:792",
+      system: "apps/api/src/graphql/graphql-data.ts:842",
       anchor: "async createRepository(",
       status: "different",
       how: "createRepository is REST's createUserRepo on the caller's seal with an S(create) claim, as POST /user/repos makes it: repo's service and the Tenant decide who may create, the token's limits included.",

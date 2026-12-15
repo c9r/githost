@@ -151,12 +151,12 @@ function mentionIds(
   return [...ids];
 }
 
-/** The logins a text might mention, for the directory batch: rest's candidates. */
+/** The logins a text might tell, for the directory batch: rest's candidates. */
 function mentionLogins(
   text: string | undefined,
   full: string,
 ): readonly string[] {
-  return text === undefined ? [] : candidates(text, full).logins;
+  return text === undefined ? [] : candidates(text, full).told;
 }
 
 /** A login for each id the directory named; the id as text for one it doesn't know. */

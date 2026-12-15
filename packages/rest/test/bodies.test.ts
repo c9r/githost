@@ -59,6 +59,8 @@ void describe("what a body might link", () => {
       {
         numbers: [3, 4],
         logins: ["mona", "Mona", "mona/helper", "hubber/mona", "hubber/Mona"],
+        // `@Mona/Helper` tells the agent; `Mona` is there to link it to when there's no such agent.
+        told: ["mona", "mona/helper", "hubber/mona"],
         teams: [],
         shas: ["abcdef1"],
       },
@@ -68,7 +70,8 @@ void describe("what a body might link", () => {
   void test("an email, a path and a word aren't mentions or references", () => {
     assert.deepEqual(
       candidates("me@example.com a/b#1 x#2 deadbeefcafe-x", "o/r"),
-      { numbers: [], logins: [], teams: [], shas: [] },
+      { numbers: [], logins: [],
+        told: [], teams: [], shas: [] },
     );
   });
 
