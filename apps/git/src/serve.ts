@@ -26,6 +26,7 @@ import { WireError } from "./wire/wire.ts";
 import {
   ANON_PERIOD_S,
   CREDENTIAL_PERIOD_S,
+  GIT_LIMIT,
   GIT_PERIOD_S,
 } from "@githost/lib/shed";
 import type { Fetcher } from "@cloudflare/workers-types";
@@ -380,9 +381,11 @@ async function identify(
       ? { kind: "anonymous" }
       : tooMany(
           GIT_PERIOD_S,
-          "Too many anonymous git requests from your address. Try again in " +
+          "This host serves at most " +
+            String(GIT_LIMIT) +
+            " anonymous git requests in " +
             String(GIT_PERIOD_S) +
-            " s, or sign in: authenticated git has a limit of its own.",
+            " s from one address.",
         );
   const cached = await deps.cachedSeal(credential);
   if (cached !== undefined)
@@ -398,7 +401,10 @@ async function identify(
   return v.refused === "rate" ? tooMany(v.retryAfter) : challenge();
 }
 
-function tooMany(retryAfter: number, message = "rate limit exceeded"): Response {
+function tooMany(
+  retryAfter: number,
+  message = "rate limit exceeded",
+): Response {
   return new Response(message + "\n", {
     status: 429,
     headers: { "retry-after": String(retryAfter), ...NO_CACHE },

@@ -20,6 +20,8 @@ export interface Limiter {
 export const ANON_PERIOD_S = 60;
 export const CREDENTIAL_PERIOD_S = 10;
 export const GIT_PERIOD_S = 10;
+/** Anonymous git's requests a period from one address (GitLimiter's `limit`, config/resources.ts). */
+export const GIT_LIMIT = 200;
 
 /**
  * Charge `key` once on `limiter`: whether it's still under. A limiter that fails lets the request
