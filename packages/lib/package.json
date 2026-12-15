@@ -17,15 +17,20 @@
     "./claims-sign": "./src/claims-sign.ts",
     "./claims-cache": "./src/claims-cache.ts",
     "./ratelimit": "./src/ratelimit.ts",
-    "./inbound": "./src/inbound.ts"
+    "./inbound": "./src/inbound.ts",
+    "./runtime": {
+      "types": "./src/runtime.d.ts"
+    }
   },
   "scripts": {
     "typecheck": "tsc --noEmit && tsc --noEmit -p test",
-    "test": "node --test --test-reporter=spec 'test/*.test.ts'"
+    "test": "node --test --test-reporter=spec 'test/*.test.ts' && vitest run"
   },
   "devDependencies": {
+    "@cloudflare/vitest-plugin": "catalog:",
     "@cloudflare/workers-types": "catalog:",
     "@types/node": "catalog:",
-    "typescript": "catalog:"
+    "typescript": "catalog:",
+    "vitest": "catalog:"
   }
 }
