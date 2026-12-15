@@ -100,9 +100,10 @@ function fakes(
       inbox: {
         deliver: async (a, b) => {
           for (const e of b.events)
-            told.push(
-              `${String(a)} ${e.delivery.look ? "look" : (e.delivery.reason ?? "look")}`,
-            );
+            if (e.type === "inbox/delivery")
+              told.push(
+                `${String(a)} ${e.delivery.look ? "look" : (e.delivery.reason ?? "look")}`,
+              );
           return { acked: b.events.at(-1)?.seq ?? 0, refused: [] };
         },
       },
