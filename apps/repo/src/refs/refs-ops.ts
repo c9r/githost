@@ -20,6 +20,7 @@ import type * as Repo from "../repo/repo.ts";
 import type * as Refs from "./refs.ts";
 import { isRefName, ZERO_OID } from "./refs.ts";
 import * as RefsSql from "./refs-sql.ts";
+import * as PushHooksActor from "../pushhooks/pushhooks-actor.ts";
 import * as OverlapOps from "../overlap/overlap-ops.ts";
 import * as ProtectionSql from "../protection/protection-sql.ts";
 import { summary as protectionSummary } from "../protection/protection.ts";
@@ -88,6 +89,8 @@ function applyRefs(
       WatchesOps.refMoved(access, write, c, now);
       // A moved branch joins the overlap index (overlap/fold, armed here; a deleted one leaves it).
       OverlapOps.refMoved(access, write, c, now);
+      // The registration's `pushed` hooks react to it, off this write (pushhooks/pushed).
+      PushHooksActor.refMoved(access, write, c, now);
     }
     // The default branch moved (not created or deleted): what it gained may close issues.
     if (

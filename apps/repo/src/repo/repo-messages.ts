@@ -24,6 +24,7 @@ import * as ForksActor from "../forks/forks-actor.ts";
 import * as ExportActor from "../export/export-actor.ts";
 import * as ImportsActor from "../imports/imports-actor.ts";
 import * as WebhooksActor from "../webhooks/webhooks-actor.ts";
+import * as PushHooksActor from "../pushhooks/pushhooks-actor.ts";
 import type * as Forks from "../forks/forks.ts";
 import { MAX_LENT_PACKS, MAX_REFS_PAGE } from "../forks/forks.ts";
 import { ownerOf } from "../network/network.ts";
@@ -53,6 +54,7 @@ type RepoDomainMessage =
   | ForksActor.Message
   | ImportsActor.Message
   | WebhooksActor.Message
+  | PushHooksActor.Message
   | ExportActor.Message;
 
 async function receiveRepoDomainMessage(
@@ -109,6 +111,8 @@ async function receiveRepoDomainMessage(
       return ImportsActor.receive(access, message as ImportsActor.Message);
     case "webhooks":
       return WebhooksActor.receive(access, message as WebhooksActor.Message);
+    case "pushhooks":
+      return PushHooksActor.receive(access, message as PushHooksActor.Message);
     case "export":
       return ExportActor.receive(access, message as ExportActor.Message);
     case "provenance":
@@ -142,6 +146,7 @@ const repoDomainPolicies: Queue.Policies<RepoDomainMessage> = {
   ...ForksActor.policies,
   ...ImportsActor.policies,
   ...WebhooksActor.policies,
+  ...PushHooksActor.policies,
   ...ExportActor.policies,
 };
 
