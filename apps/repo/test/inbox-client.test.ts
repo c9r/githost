@@ -45,6 +45,15 @@ const CASES: Readonly<Record<keyof typeof F, Case>> = {
     call: (a) =>
       InboxClient.deliver(a, person, F.accountDeliversAnAccountNotice.body),
   },
+  repoStreamsTwoNotificationsAcked: {
+    f: F.repoStreamsTwoNotificationsAcked,
+    call: (a) =>
+      InboxClient.replicate(a, person, F.repoStreamsTwoNotificationsAcked.body),
+  },
+  repoStreamsPastAGap: {
+    f: F.repoStreamsPastAGap,
+    call: (a) => InboxClient.replicate(a, person, F.repoStreamsPastAGap.body),
+  },
   repoFeedsAnOpenDecision: {
     f: F.repoFeedsAnOpenDecision,
     call: (a) => InboxClient.feed(a, person, F.repoFeedsAnOpenDecision.body),

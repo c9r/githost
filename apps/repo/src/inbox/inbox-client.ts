@@ -9,6 +9,7 @@ import {
   type DomainResponse,
 } from "@githost/lib/domain-fetch";
 import { fromHttpErrorResponse } from "@githost/lib/http-error";
+import type * as Stream from "./stream/stream.ts";
 import type * as Inbox from "./inbox.ts";
 import { objectName } from "./inbox.ts";
 
@@ -72,6 +73,17 @@ async function deliverToInbox(
   delivery: Inbox.Delivery,
 ): Promise<void> {
   await callInbox(access, ref, "POST", "/deliver", delivery);
+}
+
+/** `POST /replication/deliver` (repo `replication`): ≤ Stream.MAX_EVENTS from one stream. */
+async function replicateToInbox(
+  access: Inbox.DomainAccess,
+  ref: Inbox.Ref,
+  body: Stream.Body,
+): Promise<Stream.Answer> {
+  return (
+    await callInbox(access, ref, "POST", "/replication/deliver", body)
+  ).json<Stream.Answer>();
 }
 
 /** `GET /threads` (the owner). */
@@ -486,6 +498,7 @@ export {
   putInboxDevice as putDevice,
   putInboxMute as putMute,
   putInboxWatch as putWatch,
+  replicateToInbox as replicate,
   searchInboxInvolved as involved,
   testInboxDevice as testDevice,
 };

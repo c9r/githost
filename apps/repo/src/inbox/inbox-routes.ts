@@ -45,6 +45,15 @@ const INBOX_ROUTES: readonly Route[] = [
       "A notification arriving (the notify-deliver consumer, invitations, messages; auth's account notices). Idempotent by event; sets marks, and settling runs on the queue.",
   },
   {
+    aspect: "stream",
+    method: "POST",
+    path: "/replication/deliver",
+    accepts: [service(["repo"], "replication")],
+    subrequests: 0,
+    summary:
+      "A Repo's notifications for this principal, in seq order through its outbox (notify at ingest): applied in one transaction and acked, a resend acked again, a gap answered resendFrom.",
+  },
+  {
     aspect: "decisions",
     method: "POST",
     path: "/feed",
