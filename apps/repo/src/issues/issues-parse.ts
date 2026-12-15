@@ -332,6 +332,7 @@ export {
   ids,
   optIds,
   strs,
+  optStrs,
   oneOf,
   optOneOf,
   param,

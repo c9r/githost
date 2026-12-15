@@ -4,10 +4,12 @@ import type * as Acts from "../acts/acts.ts";
 import type { SqlStorage, SqlStorageValue } from "@cloudflare/workers-types";
 import type { Migration } from "@githost/lib/migrate";
 import migration0001 from "../../migrations/record/0001-record.sql";
+import migration0002 from "../../migrations/record/0002-noted.sql";
 import * as Record_ from "./record.ts";
 
 const migrations: readonly Migration[] = [
   { aspect: "record", version: 1, name: "record", sql: migration0001 },
+  { aspect: "record", version: 2, name: "noted", sql: migration0002 },
 ];
 
 /** A file's row as stored; the two tables (live and a rebuild's staging) share it. */
@@ -361,6 +363,42 @@ function commentId(sql: SqlStorage, path: string): number {
     .one().id;
 }
 
+// ---- noted (read-your-writes) ----
+
+/** Keep what `path`'s live row was before githost's own commit replaces it, once per pending pass. */
+function noteWas(sql: SqlStorage, path: string): void {
+  const row = selectFileRow(sql, "record_files", path);
+  sql.exec(
+    "INSERT OR IGNORE INTO record_noted (path, was) VALUES (?, ?)",
+    path,
+    row === undefined ? null : JSON.stringify(row),
+  );
+}
+
+/** What a noted path's row was before githost wrote it: undefined when not noted, null when it had none. */
+function selectNotedWas(
+  sql: SqlStorage,
+  path: string,
+): FileRow | null | undefined {
+  const r = sql
+    .exec<{ was: string | null }>(
+      "SELECT was FROM record_noted WHERE path = ?",
+      path,
+    )
+    .toArray()[0];
+  if (r === undefined) return undefined;
+  return r.was === null ? null : (JSON.parse(r.was) as FileRow);
+}
+
+function clearNoted(sql: SqlStorage, paths: readonly string[] | "all"): void {
+  if (paths === "all") sql.exec("DELETE FROM record_noted");
+  else
+    sql.exec(
+      "DELETE FROM record_noted WHERE path IN (SELECT value FROM json_each(?))",
+      JSON.stringify(paths),
+    );
+}
+
 // ---- history ----
 
 type HistoryRow = {
@@ -445,6 +483,9 @@ export {
   selectComments,
   selectOpenIssues,
   commentId,
+  noteWas,
+  selectNotedWas,
+  clearNoted,
   insertHistory,
   selectHistory,
 };

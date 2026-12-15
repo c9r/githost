@@ -282,6 +282,45 @@ interface Similar {
   readonly items: readonly RecordFile[];
 }
 
+/** POST /record/projects: a project below `parent` ("" the root). */
+interface NewProject {
+  readonly parent: string;
+  readonly name: string;
+}
+
+/** POST /record/issues: an issue file in `project`'s issue folder. */
+interface NewIssue {
+  readonly project: string;
+  readonly title: string;
+  readonly body: string;
+  readonly state: string | null;
+  readonly assignees: readonly string[];
+  readonly labels: readonly string[];
+}
+
+/** POST /record/comments: a comment on issue file `issue`. */
+interface NewComment {
+  readonly issue: string;
+  readonly body: string;
+}
+
+/** PATCH /record/file: front-matter keys set (a value) or removed (null), and the body after the title. */
+interface IssueEdit {
+  readonly path: string;
+  readonly base: string;
+  readonly state?: string | null | undefined;
+  readonly assignees?: readonly string[] | null | undefined;
+  readonly labels?: readonly string[] | null | undefined;
+  readonly body?: string | undefined;
+}
+
+/** A write's answer: the file, the commit, and an issue file's number (null for others). */
+interface Written {
+  readonly path: string;
+  readonly commit: string;
+  readonly number: number | null;
+}
+
 /** Cards a board column lists; unlisted states with columns of their own; similar issues scanned and returned. */
 const PAGE_CARDS = 50;
 const OUTSIDE_COLUMNS = 20;
@@ -325,6 +364,11 @@ export type {
   Column,
   Board,
   Similar,
+  NewProject,
+  NewIssue,
+  NewComment,
+  IssueEdit,
+  Written,
 };
 export {
   PAGE_CARDS,
