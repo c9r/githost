@@ -15,7 +15,11 @@ import { accountsByIds, isAgentId } from "@githost/directory/read";
 import { orgShape } from "@githost/github-shapes/orgs";
 import { repoListShape } from "@githost/github-shapes/repos";
 import { textOrNull } from "@githost/github-shapes/time";
-import { fullUser, type Account } from "@githost/github-shapes/users";
+import {
+  fullUser,
+  type Account,
+  type AgentOwner,
+} from "@githost/github-shapes/users";
 import { repos as readRepos } from "@githost/repo/reads";
 import { invalid, text, type Body } from "./body.ts";
 import type { Deps } from "./deps.ts";
@@ -40,6 +44,7 @@ import {
 
 /** Each function's subrequests at most: directory queries and Domain calls together. */
 export const BOUNDS = {
+  getViewer: 2,
   getUser: 5,
   userRepos: 2,
   accountRepos: 2,
@@ -103,6 +108,32 @@ export async function getUser(deps: Deps, login: string) {
     id: a.id,
     login: a.login,
     type: "User",
+    ...profileOf(view),
+  });
+}
+
+/**
+ * `GET /user`: the caller, as GitHub's authenticated user (gh's first call): a person, or an agent
+ * (`owner/name`, type Bot) with its owner, as main answered it. 401 for no caller. Calls: auth's
+ * GET / at the caller's own Account (1), then an agent's owner from the directory (1).
+ */
+export async function getViewer(deps: Deps) {
+  const viewer = signedIn(deps);
+  const view = await getAccount(deps.auth, { accountId: viewer.accountId });
+  if (view.type === "Organization") throw notFound();
+  let owner: AgentOwner | undefined;
+  if (view.type === "Bot" && view.ownerId !== null) {
+    const o = (await accountsByIds(deps.directory, [view.ownerId])).get(
+      view.ownerId,
+    );
+    if (o === undefined) throw notFound();
+    owner = { login: o.login, type: o.type };
+  }
+  return fullUser(deps.origin, {
+    id: view.accountId,
+    login: view.login,
+    type: view.type,
+    owner,
     ...profileOf(view),
   });
 }

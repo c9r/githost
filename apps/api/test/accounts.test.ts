@@ -151,6 +151,41 @@ describe("REST v3 repository and account writes", () => {
     expect(tenant[0]?.body).toMatchObject({ role: "read" });
   });
 
+  it("answers the caller as GitHub's authenticated user: a person, an agent with its owner; 401 signed out", async () => {
+    const w = fakeWorld();
+    const me = await call(w, "GET", "/api/v3/user", {
+      auth: "Bearer " + w.accounts.admin.token,
+    });
+    expect(me.status).toBe(200);
+    expect(me.body).toMatchObject({
+      login: "mona",
+      id: 101,
+      type: "User",
+      name: "Mona",
+      bio: "octo",
+      site_admin: true,
+    });
+    expect(
+      w.sent
+        .filter((s) => s.to === "account")
+        .map((s) => s.method + " " + s.path),
+    ).toEqual(["GET /"]);
+
+    const agent = await call(w, "GET", "/api/v3/user", {
+      auth: "Bearer " + w.accounts.agent.token,
+    });
+    expect(agent.status).toBe(200);
+    expect(agent.body).toMatchObject({
+      login: "mona/scout",
+      type: "Bot",
+      agent_owner: { login: "mona", type: "User" },
+    });
+
+    const before = w.sent.length;
+    expect((await call(w, "GET", "/api/v3/user")).status).toBe(401);
+    expect(w.sent.slice(before).filter((s) => s.to === "account")).toEqual([]);
+  });
+
   it("changes the caller's profile and promotes a site administrator; refuses strangers 401", async () => {
     const w = fakeWorld();
     const auth = "Bearer " + w.accounts.admin.token;
