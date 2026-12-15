@@ -1,0 +1,191 @@
+---
+// What an agent may do at most: its grant, whole, to whoever auth shows it (its person, its
+// organization's owners, its chain, an administrator), and the form that sets it, to its person or
+// an owner of its organization (`?edit=1`). The form carries the version it was read at, so a change
+// someone else made meanwhile is said, not undone. Calls (lib/account/agent-grant.ts): 5, plus the
+// shell's; a save 5, then a redirect, or, refused, the page again.
+import { HttpError } from "@githost/lib/http-error";
+import Button from "../../../components/Button.astro";
+import Flash from "../../../components/Flash.astro";
+import Icon from "../../../components/Icon.astro";
+import PageHeader from "../../../components/PageHeader.astro";
+import Time from "../../../components/Time.astro";
+import Layout from "../../../layouts/Layout.astro";
+import { GRANT_DAYS, grantForm, readGrant, saveGrant, type GrantForm, type GrantRead } from "../../../lib/account/agent-grant";
+import { agentGrantPath, agentPath, agentsPath, loginParam, repoPath } from "../../../lib/format";
+import { flash } from "../../../lib/page";
+import { TOKEN_PERMISSIONS } from "../../../lib/tokens";
+
+const name = loginParam(Astro.params.name);
+const s = Astro.locals.services;
+const here = agentGrantPath(name);
+const short = name.slice(name.indexOf("/") + 1);
+
+let formError: string | null = null;
+let sent: GrantForm | null = null;
+let read: GrantRead;
+try {
+  if (Astro.request.method === "POST") {
+    const form = grantForm(await Astro.request.formData());
+    const r = await saveGrant(s, name, form);
+    if (typeof r === "string") {
+      const done = r === "saved" ? `${short} may do this from its next request.` : `It's saved. ${short} is paused until its home has the change; githost keeps trying, and it goes on by itself.`;
+      return Astro.redirect(`${here}?${new URLSearchParams({ done })}`, 303);
+    }
+    formError = r.formError;
+    sent = form;
+  }
+  read = await readGrant(s, name);
+} catch (e) {
+  if (e instanceof HttpError && (e.status === 403 || e.status === 404)) return Astro.rewrite("/404");
+  throw e;
+}
+const { grant, mayEdit, version } = read;
+const now = Date.now();
+const ended = grant !== null && grant.expiresAt !== null && grant.expiresAt <= now;
+const editing = mayEdit && (formError !== null || Astro.url.searchParams.get("edit") === "1");
+// The form: as it was sent, when what was sent can still stand; else as the grant is.
+const stale = sent !== null && sent.version !== version;
+const values: Omit<GrantForm, "version"> = sent !== null && !stale ? sent : {
+  limited: grant !== null,
+  permissions: grant?.permissions ?? { metadata: "read" },
+  scope: grant === null || grant.repositories === "all" ? "all" : "selected",
+  repositories: grant === null || grant.repositories === "all" ? "" : grant.repositories.join("\n"),
+  keepHidden: true,
+  patterns: grant?.refs?.join("\n") ?? "",
+  paths: grant?.paths?.join("\n") ?? "",
+  expires: grant === null || grant.expiresAt === null ? "never" : "keep",
+};
+const hidden = grant?.hidden ?? 0;
+const hiddenWords = `${hidden} ${hidden === 1 ? "repository" : "repositories"} you can't see`;
+const note = flash(Astro.url);
+---
+<Layout title={`What ${name} may do`} section="agents" crumbs={[{ label: "Agents", href: agentsPath() }, { label: name, href: agentPath(name) }, { label: "What it may do" }]}>
+  <div class="stack-lg gr">
+    {note && <Flash variant={note.kind === "ok" ? "success" : "danger"} title={note.kind === "ok" ? "Saved." : "Not saved."} focus>{note.text}</Flash>}
+    <PageHeader title={`What ${short} may do`}>
+      {mayEdit && !editing && <Button slot="actions" href={`${here}?edit=1`} icon="pencil">Change…</Button>}
+      <Fragment slot="description">The most it may do anywhere. In each repository it also needs a role there, and it never does more than whoever made it.</Fragment>
+    </PageHeader>
+
+    {!editing && (grant === null ? (
+      <div class="panel gr-none"><p><strong>No limit beyond its roles.</strong> In each repository, {short} may do whatever its role there allows.</p></div>
+    ) : (
+      <>
+        {ended && <Flash variant="danger" title="Its access has ended.">Every request from {short} is refused since <Time at={grant.expiresAt ?? 0} />.{mayEdit && " Change when it ends to bring it back."}</Flash>}
+        <dl class="panel gr-facts">
+          <dt>Permissions</dt>
+          <dd><ul>{TOKEN_PERMISSIONS.filter((p) => grant.permissions[p.key] !== undefined).map((p) => <li>{p.label}: {grant.permissions[p.key]}</li>)}{grant.others.map((k) => <li class="mono">{k}</li>)}</ul></dd>
+          <dt>Repositories</dt>
+          <dd>{grant.repositories === "all" ? "Every repository it has a role in, now and later" : <ul>{grant.repositories.map((r) => <li><a href={repoPath(r)}>{r}</a></li>)}{hidden > 0 && <li class="muted">{hiddenWords}</li>}{grant.repositories.length === 0 && hidden === 0 && <li>None</li>}</ul>}</dd>
+          <dt>Refs it may push</dt>
+          <dd>{grant.refs === null ? "Every ref" : <ul>{grant.refs.map((r) => <li class="mono">{r}</li>)}</ul>}</dd>
+          <dt>Folders and files it may change</dt>
+          <dd>{grant.paths === null ? "Everything" : <ul>{grant.paths.map((p) => <li class="mono">{p}</li>)}</ul>}</dd>
+          <dt>Ends</dt>
+          <dd>{grant.expiresAt === null ? "Never" : <Time at={grant.expiresAt} format="date" />}</dd>
+        </dl>
+      </>
+    ))}
+
+    {editing && (
+      <form method="post" action={here} class="set-sheet" aria-label={`What ${short} may do`}>
+        <input type="hidden" name="version" value={String(version)} />
+        <div class="set-body">
+          {formError && <Flash variant="danger" title="Not saved." focus>{formError}</Flash>}
+          <fieldset class="gr-set">
+            <legend>Limits</legend>
+            <label class="gr-choice"><input type="radio" name="limit" value="some" checked={values.limited} /><span>Only what's chosen below</span></label>
+            <label class="gr-choice"><input type="radio" name="limit" value="none" checked={!values.limited} /><span>No limit beyond its roles<span class="gr-hint">In each repository, whatever its role there allows.</span></span></label>
+          </fieldset>
+          <div class="field gr-some gr-end">
+            <label for="gr-expires">Ends</label>
+            <select id="gr-expires" name="expires" aria-describedby="gr-expires-hint">
+              {grant !== null && grant.expiresAt !== null && <option value="keep" selected={values.expires === "keep"}>{ended ? "Ended" : "On"} {new Date(grant.expiresAt).toISOString().slice(0, 10)}</option>}
+              <option value="never" selected={values.expires === "never"}>Never</option>
+              {GRANT_DAYS.map((d) => <option value={String(d)} selected={values.expires === String(d)}>In {d} days</option>)}
+            </select>
+            <span class="hint" id="gr-expires-hint">From then on, every request it makes is refused.</span>
+          </div>
+          <fieldset class="gr-set gr-some">
+            <legend>Repositories</legend>
+            <label class="gr-choice"><input type="radio" name="repositories" value="all" checked={values.scope === "all"} /><span>Every repository it has a role in</span></label>
+            <label class="gr-choice"><input type="radio" name="repositories" value="selected" checked={values.scope === "selected"} /><span>Only these repositories</span></label>
+            <div class="field gr-repos">
+              <label for="gr-repos" class="sr-only">Repositories</label>
+              <textarea id="gr-repos" name="repos" class="mono" rows="3" placeholder="acme/atlas" aria-describedby="gr-repos-hint">{values.repositories}</textarea>
+              <span class="hint" id="gr-repos-hint">One <code>owner/name</code> per line.</span>
+              {hidden > 0 && <label class="gr-choice"><input type="checkbox" name="keep-hidden" value="1" checked={values.keepHidden} /><span>And {hiddenWords}<span class="gr-hint">Named here by someone who can, or deleted since. Untick to take {hidden === 1 ? "it" : "them"} out.</span></span></label>}
+            </div>
+          </fieldset>
+          <div class="field gr-some">
+            <label for="gr-patterns">Limit pushes to refs</label>
+            <textarea id="gr-patterns" name="patterns" class="mono" rows="2" placeholder="refs/heads/agent/*" aria-describedby="gr-patterns-hint">{values.patterns}</textarea>
+            <span class="hint" id="gr-patterns-hint">One pattern per line. Empty: every ref.</span>
+          </div>
+          <div class="field gr-some">
+            <label for="gr-paths">Limit changes to folders and files</label>
+            <textarea id="gr-paths" name="paths" class="mono" rows="2" placeholder="docs/" aria-describedby="gr-paths-hint">{values.paths}</textarea>
+            <span class="hint" id="gr-paths-hint">One per line: a folder ends with a slash (<code>docs/</code>), a file doesn't (<code>AGENTS.md</code>). Empty: everything.</span>
+          </div>
+          <fieldset class="gr-set gr-some">
+            <legend>Permissions</legend>
+            <ul class="gr-perms">
+              {TOKEN_PERMISSIONS.map((p) => (
+                <li>
+                  <label for={`perm-${p.key}`}>{p.label}<span class="gr-hint">{p.hint}</span></label>
+                  <select id={`perm-${p.key}`} name={`perm-${p.key}`}>
+                    <option value="">No access</option>
+                    <option value="read" selected={values.permissions[p.key] === "read"}>Read</option>
+                    <option value="write" selected={values.permissions[p.key] === "write"}>Read and write</option>
+                  </select>
+                </li>
+              ))}
+            </ul>
+            {grant !== null && grant.others.length > 0 && <p class="gr-hint">It keeps {grant.others.map((k, i) => <>{i > 0 && ", "}<code>{k}</code></>)}, which this page can't change.</p>}
+          </fieldset>
+          <p class="gr-note"><Icon name="info" /> <span>Taking something away from {short} takes it from the agents it made too, within seconds. Giving it back later doesn't give it back to them.</span></p>
+        </div>
+        <div class="set-foot">
+          <p class="set-foot-note">It applies from {short}'s next request.</p>
+          <Button href={here}>Cancel</Button>
+          <Button type="submit" variant="primary" name="action" value="save">Save</Button>
+        </div>
+      </form>
+    )}
+  </div>
+</Layout>
+<style>
+  .gr { max-width: 46rem; }
+  .gr-none { padding: var(--space-4) var(--card-pad); }
+  .gr-none p { margin: 0; }
+  .gr-facts {
+    display: grid;
+    grid-template-columns: minmax(0, 12rem) minmax(0, 1fr);
+    gap: var(--space-3) var(--space-4);
+    margin: 0;
+    padding: var(--space-4) var(--card-pad);
+    font-size: var(--text-sm);
+  }
+  .gr-facts dt { color: var(--fg-muted); }
+  .gr-facts dd { margin: 0; overflow-wrap: anywhere; }
+  .gr-facts ul { list-style: none; margin: 0; padding: 0; }
+  .gr-set { border: 0; margin: 0; padding: 0; min-width: 0; display: flex; flex-direction: column; gap: var(--space-2); }
+  .gr-set legend { padding: 0; margin-bottom: var(--space-2); font-size: var(--text-sm); font-weight: var(--fw-medium); }
+  .gr-choice { display: flex; align-items: flex-start; gap: var(--space-2); font-size: var(--text-sm); }
+  .gr-hint { display: block; margin: 0; color: var(--fg-muted); font-size: var(--text-meta); }
+  .gr-end select { max-width: 14rem; }
+  .gr-repos { margin: 0; padding-left: calc(var(--space-2) + 16px); }
+  .gr-perms { list-style: none; margin: 0; padding: 0; border: 1px solid var(--border-muted); border-radius: var(--radius); }
+  .gr-perms li { display: grid; grid-template-columns: minmax(0, 1fr) 11rem; gap: var(--space-3); align-items: center; padding: var(--space-2) var(--space-3); font-size: var(--text-sm); }
+  .gr-perms li + li { border-top: 1px solid var(--border-muted); }
+  .gr-note { display: flex; gap: var(--space-2); margin: 0; font-size: var(--text-sm); color: var(--fg-muted); }
+  /* What a choice rules out isn't asked for (no script: the radios decide). */
+  form:has(input[name="limit"][value="none"]:checked) .gr-some,
+  .gr-set:not(:has(input[name="repositories"][value="selected"]:checked)) .gr-repos { display: none; }
+  @media (max-width: 33.99rem) {
+    .gr-facts { grid-template-columns: minmax(0, 1fr); gap: var(--space-1); }
+    .gr-facts dd + dt { margin-top: var(--space-3); }
+    .gr-perms li { grid-template-columns: minmax(0, 1fr); gap: var(--space-1); }
+  }
+</style>

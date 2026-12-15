@@ -24,7 +24,7 @@ import ProfileLayout from "../../layouts/ProfileLayout.astro";
 import SessionCard from "../../components/sessions/SessionCard.astro";
 import SessionItem from "../../components/sessions/SessionItem.astro";
 import { tally } from "../../lib/feed";
-import { agentPath, loginParam, profilePath, repoPath, sessionPath, sessionsPath } from "../../lib/format";
+import { agentGrantPath, agentPath, loginParam, profilePath, repoPath, sessionPath, sessionsPath } from "../../lib/format";
 import { usd, usdExact, goalWords, goalInput, parseGoal, type Goal } from "../../lib/sessions";
 import { PROFILE_TABS, type ProfileTabKey } from "../../lib/nav";
 import { flash, load } from "../../lib/page";
@@ -301,6 +301,12 @@ const who = short;
                 </div>
                 {!revoked && (a !== null || isSelf) && <Button href={manageTokens} icon="key">Manage tokens…</Button>}
               </li>
+              {a !== null && (
+                <li>
+                  <div><p class="pf-cred-h">What it may do</p><p class="pf-cred-d">The permissions, repositories, refs and folders {who} is limited to, and when that ends.</p></div>
+                  <Button href={agentGrantPath(name)}>{isSelf ? "See its limits" : "See or change…"}</Button>
+                </li>
+              )}
               {canCutOff && (
                 <li>
                   <div><p class="pf-cred-h">Sign out everywhere</p><p class="pf-cred-d">Ends {login}'s tokens, web sessions and connected apps. {login} can sign in again, and {login}'s agents keep working.</p></div>
