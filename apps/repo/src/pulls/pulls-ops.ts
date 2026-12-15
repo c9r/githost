@@ -859,6 +859,22 @@ function swapReviewer(
 
 // ---- reviews ----
 
+/**
+ * The pull's author, or an agent acting for them: one the author owns, or whose chain holds the
+ * author. None of them may approve or request changes, as main refused it (isAuthorish); the gate
+ * doesn't count their approvals either (merge-gate.ts).
+ */
+function authorish(acting: Issues.Acting, author: Repo.AccountId): boolean {
+  return (
+    acting.actor.accountId === author ||
+    acting.actor.ownerId === author ||
+    (acting.chain ?? []).includes(author)
+  );
+}
+
+const OWN_VERDICT =
+  "you can't approve or request changes on your own pull request, nor as an agent acting for its author";
+
 function stateOfVerdict(
   v: Pulls.ReviewVerdict,
 ): "COMMENTED" | "APPROVED" | "CHANGES_REQUESTED" {
@@ -1170,8 +1186,8 @@ function submitReview(
       return pendingVal(access, acting, number, reviewId);
     }
     const state = stateOfVerdict(create.event);
-    if (state !== "COMMENTED" && acting.actor.accountId === issue.authorId)
-      invalid("you can't approve or request changes on your own pull request");
+    if (state !== "COMMENTED" && authorish(acting, issue.authorId))
+      invalid(OWN_VERDICT);
     // The gate weighs at most MAX_VERDICTS reviewers: a new one past them comments instead, as
     // main refused it, rather than leave the pull blocked (merge-gate's verdictsCut).
     if (
@@ -1405,8 +1421,8 @@ function submitPending(
     const state = stateOfVerdict(event);
     const text = IssuesOps.checkBody(body ?? p.body);
     const comments = PullsSql.selectPendingComments(sql, p.reviewId);
-    if (state !== "COMMENTED" && acting.actor.accountId === issue.authorId)
-      invalid("you can't approve or request changes on your own pull request");
+    if (state !== "COMMENTED" && authorish(acting, issue.authorId))
+      invalid(OWN_VERDICT);
     // The gate weighs at most MAX_VERDICTS reviewers: a new one past them comments instead, as
     // main refused it, rather than leave the pull blocked (merge-gate's verdictsCut).
     if (
@@ -2259,7 +2275,7 @@ function pullAllowances(
     issue.state !== "open"
       ? refused("This pull request is closed.", null)
       : base.can.comment;
-  const own = issue.authorId === acting.actor.accountId;
+  const own = authorish(acting, issue.authorId);
   const write = IssuesOps.atLeast(acting, "write");
   return {
     review,

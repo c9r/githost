@@ -340,7 +340,7 @@ describe("decisions: a review", () => {
     ]);
   });
 
-  it("refuses the author's side even when handed to it, and an agent whose chain holds the author doesn't count at the gate", async () => {
+  it("refuses the author's side even when handed to it, or when it reviews directly, and nothing of theirs counts at the gate", async () => {
     const out = await withCollab((access) => {
       const n = openPull(access);
       DecisionsOps.askReview(access, writer(OWNER), n, PERSON, T0);
@@ -371,17 +371,20 @@ describe("decisions: a review", () => {
           T0 + 2,
         ),
       );
-      // A review given directly by an agent the author created.
-      PullsOps.submitReview(
-        access,
-        { ...acting(AUTHORS_AGENT, "write", OWNER), chain: [AGENT, OWNER] },
-        n,
-        { event: "APPROVE" },
-        T0 + 3,
+      // A review given directly by an agent the author created: refused too (main's isAuthorish).
+      const direct = thrown(() =>
+        PullsOps.submitReview(
+          access,
+          { ...acting(AUTHORS_AGENT, "write", OWNER), chain: [AGENT, OWNER] },
+          n,
+          { event: "APPROVE" },
+          T0 + 3,
+        ),
       );
       return {
         toAuthor,
         refused,
+        direct: direct.status,
         approvals: MergeOps.gate(access, { acting: null, bypass: false }, n)
           .approvals,
       };
@@ -390,6 +393,7 @@ describe("decisions: a review", () => {
     expect(out.toAuthor.message).toMatch(/author can't decide/);
     expect(out.refused.status).toBe(403);
     expect(out.refused.message).toMatch(/even when delegated/);
+    expect(out.direct).toBe(422);
     expect(out.approvals).toEqual([]);
   });
 
