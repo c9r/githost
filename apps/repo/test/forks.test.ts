@@ -145,7 +145,11 @@ async function seed(repoId: number, count: number, key: string): Promise<void> {
       RefsSql.apply(
         sql,
         commands,
-        { by: null, kind: "user", reason: "push", session: null, chain: [] },
+        {
+          act: Acts.nobody,
+          reason: "push",
+          session: null,
+        },
         Date.now(),
         false,
       );
@@ -304,7 +308,11 @@ describe("forks", () => {
         RefsSql.apply(
           state.storage.sql,
           [{ name: "refs/heads/main", old: oid(9999), new: ahead }],
-          { by: null, kind: "user", reason: "push", session: null, chain: [] },
+          {
+            act: Acts.nobody,
+            reason: "push",
+            session: null,
+          },
           Date.now(),
           false,
         );
@@ -443,7 +451,11 @@ describe("forks", () => {
         RefsSql.apply(
           state.storage.sql,
           [{ name: "refs/heads/main", old: ahead, new: mine }],
-          { by: null, kind: "user", reason: "push", session: null, chain: [] },
+          {
+            act: Acts.nobody,
+            reason: "push",
+            session: null,
+          },
           Date.now(),
           false,
         );
@@ -455,7 +467,11 @@ describe("forks", () => {
         RefsSql.apply(
           state.storage.sql,
           [{ name: "refs/heads/main", old: ahead, new: theirs }],
-          { by: null, kind: "user", reason: "push", session: null, chain: [] },
+          {
+            act: Acts.nobody,
+            reason: "push",
+            session: null,
+          },
           Date.now(),
           false,
         );
@@ -674,7 +690,11 @@ describe("forks", () => {
         RefsSql.apply(
           state.storage.sql,
           [{ name: "refs/heads/main", old: theirs, new: oid(0xe55) }],
-          { by: null, kind: "user", reason: "push", session: null, chain: [] },
+          {
+            act: Acts.nobody,
+            reason: "push",
+            session: null,
+          },
           Date.now(),
           false,
         );
@@ -937,7 +957,11 @@ describe("forks", () => {
         RefsSql.apply(
           state.storage.sql,
           [{ name: "refs/heads/main", old: oid(9999), new: ahead }],
-          { by: null, kind: "user", reason: "push", session: null, chain: [] },
+          {
+            act: Acts.nobody,
+            reason: "push",
+            session: null,
+          },
           Date.now(),
           false,
         );
@@ -1350,7 +1374,11 @@ describe("forks", () => {
         RefsSql.apply(
           state.storage.sql,
           [{ name: "refs/heads/feature", old: ZERO_OID, new: feature }],
-          { by: null, kind: "user", reason: "push", session: null, chain: [] },
+          {
+            act: Acts.nobody,
+            reason: "push",
+            session: null,
+          },
           Date.now(),
           false,
         );
@@ -1435,6 +1463,7 @@ describe("forks", () => {
             reason: "push",
             session: null,
             chain: [],
+            countsAs: null,
           },
           Date.now(),
           false,
@@ -1520,7 +1549,6 @@ describe("forks", () => {
             act: actOf(4303),
             reason: "push",
             session: null,
-            chain: [],
           },
           Date.now(),
           false,
@@ -1630,7 +1658,11 @@ describe("forks", () => {
         RefsSql.apply(
           state.storage.sql,
           [{ name: "refs/heads/feature", old: ZERO_OID, new: feature }],
-          { by: null, kind: "user", reason: "push", session: null, chain: [] },
+          {
+            act: Acts.nobody,
+            reason: "push",
+            session: null,
+          },
           Date.now(),
           false,
         );

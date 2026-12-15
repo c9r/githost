@@ -145,7 +145,11 @@ function moveMain(
     RefsSql.apply(
       c.sql,
       [{ name: "refs/heads/main", old: from, new: to }],
-      { by: null, kind: "user", reason: "push", session: null, chain: [] },
+      {
+        act: Acts.nobody,
+        reason: "push",
+        session: null,
+      },
       now,
       false,
     );
@@ -400,7 +404,11 @@ describe("the search action", () => {
         RefsSql.apply(
           c.sql,
           [{ name: "refs/heads/main", old: ZERO_OID, new: oid(5) }],
-          { by: null, kind: "user", reason: "push", session: null, chain: [] },
+          {
+            act: Acts.nobody,
+            reason: "push",
+            session: null,
+          },
           Date.now(),
           false,
         );

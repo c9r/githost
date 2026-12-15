@@ -149,6 +149,7 @@ function move(
         reason: "push",
         session: null,
         chain: [],
+        countsAs: null,
       },
       T0,
       true,

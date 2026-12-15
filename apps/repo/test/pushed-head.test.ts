@@ -43,7 +43,6 @@ const push: Refs.Write = {
   act: actOf(AGENT, OWNER),
   reason: "push",
   session: null,
-  chain: [OWNER],
 };
 
 /** Main at A and `topic` at H1, with an open pull from topic onto main. */

@@ -1408,7 +1408,11 @@ describe("delivery bodies are GitHub's", () => {
       RefsSql.apply(
         access.context.sql,
         [{ name: "refs/heads/main", old: "0".repeat(40), new: OID.new }],
-        { by: null, kind: "user", reason: "push", session: null, chain: [] },
+        {
+          act: Acts.nobody,
+          reason: "push",
+          session: null,
+        },
         3000,
         true,
       );
@@ -1485,7 +1489,11 @@ describe("push bodies", () => {
       RefsSql.apply(
         access.context.sql,
         [{ name: "refs/heads/main", old: "0".repeat(40), new: OID.old }],
-        { by: null, kind: "user", reason: "push", session: null, chain: [] },
+        {
+          act: Acts.nobody,
+          reason: "push",
+          session: null,
+        },
         3000,
         true,
       );

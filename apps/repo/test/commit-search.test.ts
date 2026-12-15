@@ -160,7 +160,11 @@ function moveMain(c: Repo.Context, from: string, to: string): void {
     RefsSql.apply(
       c.sql,
       [{ name: "refs/heads/main", old: from, new: to }],
-      { by: null, kind: "user", reason: "push", session: null, chain: [] },
+      {
+        act: Acts.nobody,
+        reason: "push",
+        session: null,
+      },
       Date.now(),
       false,
     );

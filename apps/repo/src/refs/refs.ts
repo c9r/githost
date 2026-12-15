@@ -102,8 +102,11 @@ interface RefWrite {
   /** The session its writer gave: a push's option, or the seal's. A claim, where the act's isn't. */
   readonly session: string | null;
   readonly chain: readonly Repo.AccountId[];
-  /** can()'s `countsAs`: whom a required review counts `by` as; null or absent, itself. */
-  readonly countsAs?: Reach.CountsAs | null | undefined;
+  /**
+   * can()'s `countsAs`: whom a required review counts `by` as; null, itself. Never left out: a write
+   * that forgot it would count an agent nobody gave a role as itself.
+   */
+  readonly countsAs: Reach.CountsAs | null;
   /** Who, by name as their seal said: the acceptance log's `agent`. Absent: no one by name. */
   readonly login?: string | null | undefined;
   /** A `pushed` hook's own write, by its name (pushhooks-actor.ts): it sets off no `pushed` hook. */

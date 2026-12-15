@@ -534,7 +534,11 @@ describe("Repo shell", () => {
         RefsSql.apply(
           state.storage.sql,
           [{ name: "refs/heads/next", old: ZERO, new: "a".repeat(40) }],
-          { by: null, kind: "user", reason: "push", session: null, chain: [] },
+          {
+            act: Acts.nobody,
+            reason: "push",
+            session: null,
+          },
           Date.now(),
           false,
         );

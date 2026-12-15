@@ -750,7 +750,6 @@ describe("merge: the one door for ref writes", () => {
         act: actOf(OWNER),
         reason: "push" as const,
         session: null,
-        chain: [],
       };
       const zero = "0".repeat(40);
       access.context.storage.transactionSync(() =>

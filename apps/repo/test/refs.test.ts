@@ -65,6 +65,7 @@ const pushBy = (
   reason: "push",
   session: null,
   chain: ownerId === null ? [] : [ownerId],
+  countsAs: null,
 });
 
 async function fresh(
