@@ -299,9 +299,9 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     method: "POST",
     path: "/agents",
     accepts: [principal],
-    subrequests: 4,
+    subrequests: 5,
     summary:
-      "Create an owned agent: its POST /, its first token, the creator's child record; and D1's takeIdBlock once per 1,024 agents.",
+      "Create an owned agent: its POST /, its name in the directory's display index (D1), its first token, the creator's child record; and D1's takeIdBlock once per 1,024 agents.",
   },
   {
     aspect: "agents",
