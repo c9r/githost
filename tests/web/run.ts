@@ -7754,8 +7754,17 @@ try {
         priv.status === 404 && none.status === 404,
         `private ${priv.status} ${priv.location ?? ""}, missing ${none.status} ${none.location ?? ""}`,
       );
+      // Its sign-in link carries the address the visitor typed back to them (next=), which tells
+      // them nothing new; past that, the page doesn't name the repository.
       expect(
-        !priv.html.includes("atlas"),
+        !priv.html
+          .replaceAll(
+            new URLSearchParams({
+              next: "/acceptance/atlas/issues",
+            }).toString(),
+            "",
+          )
+          .includes("atlas"),
         "the 404 names the private repository",
       );
       // The budget's growth check asks every URL again signed in after the worst case: ask these
@@ -7807,7 +7816,15 @@ try {
       );
       const privSearch = await out.get("/acceptance/atlas/search?q=x");
       expect(
-        privSearch.status === 404 && !privSearch.html.includes("atlas"),
+        privSearch.status === 404 &&
+          !privSearch.html
+            .replaceAll(
+              new URLSearchParams({
+                next: "/acceptance/atlas/search?q=x",
+              }).toString(),
+              "",
+            )
+            .includes("atlas"),
         `a private repository's search, signed out: ${privSearch.status} ${privSearch.location ?? ""}`,
       );
       // The budget's signed-in baseline, as above.
@@ -7827,7 +7844,6 @@ try {
         "/notifications",
         "/repos",
         "/new",
-        "/ada",
       ]) {
         const r = await out.get(path);
         expect(
@@ -7836,6 +7852,17 @@ try {
         );
         await b.get(path); // the budget's signed-in baseline, as above
       }
+      // New organization's form, for the budget: a person, signed in (its post is the create's one more).
+      await b.get("/organizations/new");
+      // A person's login, signed out, is their public profile: their public repositories, nothing of yours.
+      const profile = await out.get("/ada");
+      expect(
+        profile.status === 200 && profile.html.includes("plaza"),
+        `/ada, signed out: ${profile.status} ${profile.location ?? ""}`,
+      );
+      for (const t of VIEWER)
+        expect(!profile.html.includes(t), `/ada: a stranger sees ${t}`);
+      await b.get("/ada"); // the budget's signed-in baseline, as above
       const post = await out.post(`${R}/issues/new`, { title: "spam" });
       expect(
         post.status === 303 && (post.location ?? "").startsWith("/signin"),

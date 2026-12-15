@@ -417,8 +417,22 @@ void describe("server rendering", () => {
     assert.match(labPage, /href="\/lab\/bench"/);
     assert.doesNotMatch(labPage, />Members</);
     // The not-found page's Sign in comes back to the address asked for.
-    const missing = await (await get("/nobody")).text();
-    assert.match(missing, /href="\/signin\?next=%2Fnobody"/);
+    // Through each way a page reaches it: a login that's nothing (the profile's rewrite), a
+    // repository the API refuses (load()'s rewrite), with the query kept; /404 itself has no way back.
+    for (const [path, next] of [
+      ["/nobody", "%2Fnobody"],
+      ["/nobody?tab=repositories", "%2Fnobody%3Ftab%3Drepositories"],
+      ["/acceptance/atlas/issues", "%2Facceptance%2Fatlas%2Fissues"],
+    ] as const) {
+      const res = await get(path);
+      assert.equal(res.status, 404, path);
+      assert.match(
+        await res.text(),
+        new RegExp(`href="/signin\\?next=${next}"`),
+        path,
+      );
+    }
+    assert.match(await (await get("/404")).text(), /href="\/signin"/);
     // An agent's sessions, and the pages of one's own, still ask to sign in, with a way back.
     const sessions = await get("/agents/grace/sessions");
     assert.equal(sessions.status, 303);

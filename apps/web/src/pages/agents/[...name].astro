@@ -149,7 +149,7 @@ const sessionLabel = (id: string) => {
 };
 const fundForm = tab === "sessions" && canFund && limited && Astro.url.searchParams.get("fund") !== null;
 const LEDGER: Record<string, string> = { set: "Budget set", spend: "Spent", allot: "Given to", release: "Released by", fund: "Funded", return: "Returned to its creator", returned: "Returned by" };
-const sessionForm = tab === "sessions" && canAct ? (Astro.url.searchParams.get("start") ? "start" : Astro.url.searchParams.get("goal") && live ? "goal" : null) : null;
+const sessionForm = tab === "sessions" && canAct ? (Astro.url.searchParams.get("start") && !p.revoked ? "start" : Astro.url.searchParams.get("goal") && live ? "goal" : null) : null;
 const goalText = (g: Goal | null | undefined) => goalInput(g ?? null);
 const counts = new Map<string, { words: [string, string]; n: number }>();
 for (const e of feed.events) {
@@ -170,10 +170,10 @@ const creds = `${tabPath()}#credentials`;
   <Fragment slot="facts">
     <dt>Since</dt><dd><Time at={p.createdAt} /></dd>
     <dt>Repositories</dt><dd>{everywhere ? "all" : (p.repos ?? []).length}</dd>
-    {account?.creator && <><dt>Made by</dt><dd><a href={profilePath(account.creator)}>{account.creator}</a></dd></>}
-    {account && account.chain.length > 0 && <><dt>Limited to</dt><dd>what {account.chain.map((l, i) => <>{i > 0 && ", "}<a href={profilePath(l)}>{l}</a></>)} can do</dd></>}
+    {account?.creator && account.creator !== personOf(account) && <><dt>Made by</dt><dd><a href={profilePath(account.creator)}>{account.creator}</a></dd></>}
+    {account && account.chain.some((l) => l !== personOf(account)) && <><dt>Limited to</dt><dd>what {account.chain.map((l, i) => <>{i > 0 && ", "}<a href={profilePath(l)}>{l}</a></>)} can do</dd></>}
   </Fragment>
-  {sess !== null && <SessionCard slot="aside" agent={name} compact={compact} live={live} runner={live ? runnerName(live.runner) : null} usage={sess.usage} budget={budget} canAct={canAct} canFund={canFund} />}
+  {sess !== null && <SessionCard slot="aside" agent={name} compact={compact} live={live} runner={live ? runnerName(live.runner) : null} usage={sess.usage} budget={budget} canAct={canAct} canFund={canFund} revoked={p.revoked ? { reissue: isAdmin ? `${here}?confirm=rotate#credentials` : null } : null} />}
   {account?.stopped && (
     <Flash variant="attention" title="Stopped." class="profile-flash">
       Its creator left {account.stopped.org}, so {name} can do nothing there. An owner of {account.stopped.org} can adopt it to bring it back.
@@ -223,7 +223,7 @@ const creds = `${tabPath()}#credentials`;
       {feed.events.length > 0 && (
         <section aria-labelledby="act-h" class="pf-sec">
           <div class="pf-head"><h2 id="act-h">Latest activity</h2><a class="pf-more" href={tabPath("activity")}>All activity</a></div>
-          <ActivityFeed client:visible live initial={feed.events.slice(-10)} cursor={feed.cursor} agent={name} label={`${name}'s latest events, newest first`} />
+          <ActivityFeed client:visible live={!p.revoked} initial={feed.events.slice(-10)} cursor={feed.cursor} agent={name} label={`${name}'s latest events, newest first`} />
         </section>
       )}
       {(isAdmin || isSelf) && (
@@ -280,7 +280,7 @@ const creds = `${tabPath()}#credentials`;
       {feed.events.length === 0 ? (
         <Blankslate icon="pulse" title="No activity yet">{name} hasn't pushed, reviewed or commented in a repository you can see.</Blankslate>
       ) : (
-        <ActivityFeed client:visible live={before === 0} initial={feed.events} cursor={feed.cursor} agent={name} label={`${name}'s events, newest first`} />
+        <ActivityFeed client:visible live={before === 0 && !p.revoked} initial={feed.events} cursor={feed.cursor} agent={name} label={`${name}'s events, newest first`} />
       )}
       <Pagination label="Activity pages" newest={before > 0 ? tabPath("activity") : undefined} older={feed.events.length === 50 && feed.events[0] !== undefined ? `${tabPath("activity")}&before=${feed.events[0].cursor}` : undefined} />
     </section>
@@ -292,7 +292,7 @@ const creds = `${tabPath()}#credentials`;
         {sessions.length > 0 && <span class="pf-sub">newest first</span>}
         {canAct && sessionForm === null && confirm === null && (live
           ? <Button size="sm" href={sessionsPath(name, { goal: "1" })} icon="pencil">Change goal…</Button>
-          : <Button size="sm" variant="primary" href={sessionsPath(name, { start: "1" })} icon="play">Start a session…</Button>)}
+          : !p.revoked && <Button size="sm" variant="primary" href={sessionsPath(name, { start: "1" })} icon="play">Start a session…</Button>)}
       </div>
 
       {canAct && confirm === "stop" && live && (
