@@ -28,7 +28,7 @@ import { registerAccount } from "@githost/auth/service-client";
 import { accountByLogin, namedByIds, reads } from "@githost/directory/read";
 import { simpleUser } from "@githost/github-shapes/users";
 import { HttpError } from "@githost/lib/http-error";
-import { grantOf, parseGrant, requireKnown } from "@githost/rest/limits";
+import { parseGrant, requireKnown, withGrant } from "@githost/rest/limits";
 import { serviceClaim } from "../claims/service-claims.ts";
 import { readableBy } from "./limits.ts";
 import { json } from "./rest-http.ts";
@@ -245,11 +245,12 @@ async function postAgent(
     if (o?.type !== "Organization") throw notFound();
     ownerId = o.id;
   }
-  const grant = await grantOf(asked, readableBy(call, caller));
-  const made = await createAgent(
-    { AccountDomain: call.env.AccountDomain, token: caller.seal },
-    { accountId: ownerId },
-    { name, displayName, budget: null, grant },
+  const made = await withGrant(asked, readableBy(call, caller), (given) =>
+    createAgent(
+      { AccountDomain: call.env.AccountDomain, token: caller.seal },
+      { accountId: ownerId },
+      { name, displayName, ...given },
+    ),
   );
   return json(agentAnswer(call, made.agent, made.token.token), 201);
 }
