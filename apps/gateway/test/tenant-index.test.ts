@@ -4,7 +4,9 @@
 // team mentions, and a Bot's owner.
 import { env, runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
-import { tenantStub } from "../src/env";
+import { accountStubByLogin, tenantStub } from "../src/env";
+import { SYSTEM } from "../src/accounts/account";
+import { constructed } from "./construct";
 import { GAP_MS, type Tenant } from "../src/tenant";
 import migration12 from "../migrations/tenant/0012-access-login-case.sql";
 import type {
@@ -999,5 +1001,124 @@ describe("tenant index: notify waits for a gap-free prefix, not the highest seq 
           .toArray(),
       ).toEqual([{ seq: 8 }]);
     });
+  });
+});
+
+describe("tenant index: a team mention waits for the org's own events, not only the repository's", () => {
+  const ORG = 990_611;
+  const LOGIN = "wait-org";
+  const T = tenant(ORG);
+  const orgEv = (
+    seq: number,
+    type: string,
+    action: string,
+    payload: JsonObject,
+  ): OrgEvent => ({
+    seq,
+    id: `org:${ORG}:${seq}`,
+    repo: null,
+    organization: { id: ORG, login: LOGIN, tenant: ORG, type: "Organization" },
+    type,
+    action,
+    actor: { id: 0, login: "o", type: "User" },
+    at: at(),
+    payload,
+  });
+  const repoEv: RepoEvent = {
+    seq: 1,
+    id: "990612:1",
+    repo: {
+      id: 990_612,
+      full_name: `${LOGIN}/proj`,
+      visibility: "private",
+      tenant: ORG,
+    },
+    type: "repository",
+    action: "created",
+    actor: { id: 0, login: "o", type: "User" },
+    at: at(),
+    payload: { collaborators: [] },
+  };
+  const member = (login: string) => ({
+    membership: { user: { login }, role: "member", state: "active" },
+  });
+  const team = { id: 3, slug: "docs", name: "docs" };
+  const mention = async () =>
+    (await T.stub().readersOf([
+      {
+        repo: `${LOGIN}/proj`,
+        logins: [],
+        seq: 2,
+        teams: [`${LOGIN}/docs`],
+        actor: "mem",
+      },
+    ])) as {
+      behind?: string[];
+      teams?: Record<string, Record<string, string[]>>;
+    };
+
+  it("holds the mention while the org has an event the index hasn't applied, then expands it", async () => {
+    // The org's Account: created (its seq 1), then a member (2), whose event reaches the index late.
+    const acct = await constructed(accountStubByLogin(e, LOGIN));
+    expect(
+      await acct.create({
+        id: ORG,
+        login: LOGIN,
+        type: "Organization",
+        tenant: ORG,
+      }),
+    ).toBe(true);
+    await acct.setMember("dee", "member", SYSTEM);
+    await T.ingest([
+      orgEv(1, "account", "created", {
+        account: { id: ORG, login: LOGIN, type: "Organization" },
+        site_admin: false,
+      }),
+      repoEv,
+    ]);
+    // The repository's events are all here; the org's member_added isn't: the mention waits.
+    expect((await mention()).behind).toEqual([`${LOGIN}/proj`]);
+    // The org's events as its Account made them (member dee; then mem, the team, dee on it), here.
+    const last = (await acct.memberPage("", 1)).seq;
+    await T.ingest([
+      orgEv(2, "organization", "member_added", member("dee")),
+      orgEv(3, "organization", "member_added", member("mem")),
+      orgEv(4, "team", "created", { team }),
+      orgEv(5, "membership", "added", {
+        scope: "team",
+        member: { login: "dee" },
+        team,
+      }),
+      ...Array.from({ length: Math.max(0, last - 5) }, (_, i) =>
+        orgEv(6 + i, "organization", "edited", {}),
+      ),
+    ]);
+    const r = await mention();
+    expect(r.behind).toBeUndefined();
+    expect(r.teams?.[`${LOGIN}/proj`]?.[`${LOGIN}/docs`]).toEqual(["dee"]);
+  });
+
+  it("a gap in the org's events older than GAP_MS holds nothing back", async () => {
+    // The Account moves past what the index has applied, and nothing of it arrives.
+    const applied = await runInDurableObject(T.stub(), (_: Tenant, state) =>
+      Number(
+        state.storage.sql
+          .exec<{ v: string }>(
+            "SELECT v FROM tenant_meta WHERE k = 'org_applied'",
+          )
+          .one().v,
+      ),
+    );
+    const acct = accountStubByLogin(e, LOGIN);
+    for (let i = 0; (await acct.memberPage("", 1)).seq <= applied; i++)
+      await acct.setMember(`zoe${i}`, "member", SYSTEM);
+    expect((await mention()).behind).toEqual([`${LOGIN}/proj`]);
+    await runInDurableObject(T.stub(), (_: Tenant, state) => {
+      state.storage.sql.exec(
+        "UPDATE seq_early SET at = at - ? WHERE rid = 0",
+        GAP_MS + 1000,
+      );
+    });
+    expect((await mention()).behind).toBeUndefined();
   });
 });

@@ -2407,6 +2407,19 @@ export class Tenant extends CountedDurableObject<Env> {
     const teamCuts: Record<string, Record<string, string>> = {};
     const isAdmin = new Set(admins.map((a) => a.toLowerCase()));
     let marked = false;
+    // A team mention's members, and whether its actor can see the team, come from the org's own
+    // events, which the repository's applied seq doesn't cover: the org's newest is asked for.
+    const orgWait = items
+      .slice(0, 100)
+      .some(
+        (it) =>
+          it.seq !== undefined &&
+          it.actor !== undefined &&
+          (it.teams?.length ?? 0) > 0,
+      )
+      ? await this.orgBehind()
+      : false;
+    if (orgWait) marked = true;
     for (const it of items.slice(0, 100)) {
       const r = this.sql
         .exec<{ id: number; v: string; applied: number; early: number | null }>(
@@ -2432,6 +2445,15 @@ export class Tenant extends CountedDurableObject<Env> {
         it.seq !== undefined &&
         (r?.applied ?? 0) < it.seq - 1 &&
         !(r !== undefined && r.early !== null && r.early < Date.now() - GAP_MS)
+      ) {
+        (out.behind ??= []).push(it.repo);
+        continue;
+      }
+      if (
+        orgWait &&
+        it.seq !== undefined &&
+        it.actor !== undefined &&
+        (it.teams?.length ?? 0) > 0
       ) {
         (out.behind ??= []).push(it.repo);
         continue;
@@ -3140,6 +3162,40 @@ export class Tenant extends CountedDurableObject<Env> {
       this.sql.exec(
         "INSERT INTO jobs (kind, arg) VALUES ('members', '') ON CONFLICT (kind, arg) DO UPDATE SET after = ''",
       );
+  }
+
+  /**
+   * Whether this org tenant hasn't applied an event its org has made (one Account call): its newest
+   * seq is marked seen (seq_early, as readersOf marks a repository's), so a lost one ages into a
+   * resync (ageGaps), and a gap older than GAP_MS is no longer waited for. False where the org's
+   * events aren't tracked, and when the call fails (said: the mention goes on as applied).
+   */
+  private async orgBehind(): Promise<boolean> {
+    const org =
+      this.meta("org_applied") !== undefined ? this.orgLogin() : undefined;
+    if (org === undefined) return false;
+    let seq: number;
+    try {
+      seq = (await accountStubByLogin(this.env, org).memberPage("", 1)).seq;
+    } catch (e) {
+      console.error(
+        `tenant ${this.self()}: org ${org}'s last event: ${String(e)}`,
+      );
+      return false;
+    }
+    if (seq <= Number(this.meta("org_applied") ?? 0)) return false;
+    const now = Date.now();
+    this.sql.exec(
+      "INSERT OR IGNORE INTO seq_early (rid, seq, at, mark) VALUES (0, ?, ?, 1)",
+      seq,
+      now,
+    );
+    const early = this.sql
+      .exec<{ at: number | null }>(
+        "SELECT MIN(at) AS at FROM seq_early WHERE rid = 0",
+      )
+      .one().at;
+    return !(early !== null && early < now - GAP_MS);
   }
 
   /**
