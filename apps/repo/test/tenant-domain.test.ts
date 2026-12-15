@@ -2580,7 +2580,7 @@ describe("sources: what a home reads, told by each Tenant in order", () => {
     });
   });
 
-  it("lists a person's repositories at their home: every one to them and their agents, what a viewer can see to anyone else", async () => {
+  it("lists a person's repositories at their home: every one to them and their agents, what a viewer can see and the public ones elsewhere to anyone else", async () => {
     const at = tenantName("person");
     // A private repository of the person's, and a direct grant at org's (told to their home).
     await deliver(at, { kind: "repo", id: 509 }, [
@@ -2625,8 +2625,42 @@ describe("sources: what a home reads, told by each Tenant in order", () => {
     };
     expect(await repos("person")).toEqual(whole);
     expect(await repos("agent")).toEqual(whole);
-    // Anyone else: the home's they can see (the public one), and nothing elsewhere.
+    // Anyone else: the home's they can see (the public one), and nothing elsewhere while the
+    // org's is private.
     expect(await repos("stranger")).toEqual({ repos: [kiosk], next: null });
+    // The org's goes public: its grantees' homes are told again, and the grant shows to anyone;
+    // private again, it's gone from their view (and still the person's).
+    const visibility = async (
+      seq: number,
+      v: "public" | "private",
+    ): Promise<void> => {
+      await deliver(org(), { kind: "repo", id: REPOS.orgRepo }, [
+        {
+          type: "repo/visibility",
+          seq,
+          at: 0,
+          repoId: REPOS.orgRepo,
+          visibility: v,
+        },
+      ]);
+      await drainOrg();
+    };
+    await visibility(2, "public");
+    expect(await repos("stranger")).toEqual({
+      repos: [
+        kiosk,
+        {
+          repoId: REPOS.orgRepo,
+          tenantId: A.org,
+          role: "write",
+          effective: false,
+        },
+      ],
+      next: null,
+    });
+    await visibility(3, "private");
+    expect(await repos("stranger")).toEqual({ repos: [kiosk], next: null });
+    expect(await repos("person")).toEqual(whole);
     // Signed out, there's no viewer to filter for.
     const anonymous = await call(
       at,

@@ -205,8 +205,9 @@ export async function actorActivity(
 /**
  * A page of the person's repositories, by id, as their Repositories tab lists them, from their
  * home (Tenant.agentRepos takes the person too): theirs they rank on, and their direct grants
- * elsewhere, each re-checked against what the viewer reads. Someone else signed in gets none of
- * their grants elsewhere (gap person-repos). A key the home refuses reads as the first page.
+ * elsewhere, each re-checked against what the viewer reads. Someone else signed in gets the
+ * public ones of their grants elsewhere: as on GitHub, a person's private collaborations aren't
+ * shown to others, even ones who read them. A key the home refuses reads as the first page.
  *
  * Bounds, in subrequests: the home 1 (2 for a key it refuses), the repositories' names 1, which
  * the viewer reads 1.
@@ -246,8 +247,8 @@ export async function personRepoRows(
   return {
     rows: rows.filter((r) => reads.has(r.name.toLowerCase())),
     next: page.next,
-    // Only the person, and their agents, see their grants at other Tenants.
-    partial: gap("person-repos", s.viewerId !== person.id),
+    // Anyone else sees what they read of the person's own, and the public ones elsewhere.
+    partial: s.viewerId !== person.id,
   };
 }
 
