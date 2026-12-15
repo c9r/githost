@@ -26,6 +26,7 @@ import {
   LIMITED_SESSION,
   SESSION,
   TOKEN,
+  TOKEN_SESSION,
   mockAuth,
 } from "./mock/auth-worker.ts";
 import { mockRepo, seedDirectory } from "./mock/repo-worker.ts";
@@ -806,6 +807,23 @@ void describe("server rendering", () => {
       assert.equal(res.status, 303, action);
       assert.equal(res.headers.get("location"), location, action);
     }
+    // A session a token opened can't connect one: it says why, and offers only the way back.
+    const byToken = await (
+      await fetch(`${base}/connect?req=r1`, {
+        headers: { cookie: `githost_session=${TOKEN_SESSION}` },
+      })
+    ).text();
+    assert.match(byToken, /You signed in with a token/);
+    assert.match(byToken, /value="decline"/);
+    assert.doesNotMatch(byToken, /value="approve"/);
+    // Nor does it change how they sign in: told why, with nothing it can't do suggested.
+    const methods = await (
+      await fetch(`${base}/settings/sign-in`, {
+        headers: { cookie: `githost_session=${TOKEN_SESSION}` },
+      })
+    ).text();
+    assert.match(methods, /Link or unlink/);
+    assert.doesNotMatch(methods, /link another first|Unlink…/);
     const expired = await fetch(`${base}/connect?req=expired`, {
       headers: { cookie },
     });
@@ -1615,9 +1633,9 @@ void describe("server rendering", () => {
     );
     // Its log is empty: no pushes listed.
     assert.match(page, /No pushes yet\./);
-    // identify, the unread count, the repository (2), refs (2), log, pulls, README, record: no one
-    // to name, so no directory batch.
-    assert.equal(res.headers.get("x-githost-web-subrequests"), "10");
+    // identify, the unread count, the repository (2), refs (2), log, pulls, README, record, who is
+    // added directly: no one to name, so no directory batch.
+    assert.equal(res.headers.get("x-githost-web-subrequests"), "11");
   });
 
   void test("the Overview of a repository holding projects rolls them up beside the README, its pushes and pulls", async () => {
@@ -1653,8 +1671,9 @@ void describe("server rendering", () => {
       /title="ada\/builder-1"[^>]*>builder-1<\/span>(<span[^>]*> \(agent\)<\/span>)?<\/span> into/,
     );
     // identify, the unread count, the repository (2), refs (2) and their counts, log, pulls, README,
-    // record, people, the read marker and the watches (the root has no status file).
-    assert.equal(res.headers.get("x-githost-web-subrequests"), "14");
+    // record, people, who is added directly, the read marker and the watches (the root has no
+    // status file).
+    assert.equal(res.headers.get("x-githost-web-subrequests"), "15");
   });
 
   void test("Releases lists atlas's releases newest first, and a release's page links its asset and source", async () => {
@@ -1724,8 +1743,9 @@ void describe("server rendering", () => {
     const page = await res.text();
     assert.match(page, /No commits yet/);
     assert.doesNotMatch(page, /No README yet/);
-    // identify, the unread count, the repository (2), refs (2), log, pulls: no README or record.
-    assert.equal(res.headers.get("x-githost-web-subrequests"), "8");
+    // identify, the unread count, the repository (2), who is added directly, refs (2), log, pulls:
+    // no README or record.
+    assert.equal(res.headers.get("x-githost-web-subrequests"), "9");
   });
 
   void test("/tree at the root is Code's front page; in a folder, its entries under its latest commit", async () => {
@@ -1757,8 +1777,8 @@ void describe("server rendering", () => {
     assert.match(home, /<h1 aria-level="2">atlas<\/h1>/);
     assert.match(home, /id="activity-h"/);
     // identify, the unread count, the repository (2), refs (2), log, pulls, tree, latest commit,
-    // README, each entry's last commit, the refs' counts, people.
-    assert.equal(root.headers.get("x-githost-web-subrequests"), "14");
+    // README, each entry's last commit, the refs' counts, people, who is added directly.
+    assert.equal(root.headers.get("x-githost-web-subrequests"), "15");
     const folder = await get("?ref=refs/heads/main&path=src");
     assert.equal(folder.status, 200);
     const src = await folder.text();
@@ -4487,6 +4507,13 @@ void describe("server rendering", () => {
     ).text();
     assert.match(methods, /ada@example\.com/);
     assert.match(methods, /Your only sign-in method/);
+    // Signed in with a token, she's told why she can't make one (tests/signin: nor link a provider).
+    const byToken = { cookie: `githost_session=${TOKEN_SESSION}` };
+    const noForm = await (
+      await fetch(`${base}/settings/tokens?new=1`, { headers: byToken })
+    ).text();
+    assert.doesNotMatch(noForm, /id="token-name"/);
+    assert.match(noForm, /You signed in with a token/);
     const instance = await (
       await fetch(`${base}/settings/instance/sign-in?claimed=1`, {
         headers: { cookie },
@@ -4505,6 +4532,26 @@ void describe("server rendering", () => {
     });
     assert.equal(renamed.status, 303);
     assert.match(renamed.headers.get("location") ?? "", /done=Saved/);
+    // A sign-in link is shown once, in the response that makes it.
+    const links = (form: Record<string, string>) =>
+      fetch(`${base}/settings/instance/sign-in`, {
+        method: "POST",
+        body: new URLSearchParams(form),
+        headers: {
+          cookie,
+          origin: base,
+          "content-type": "application/x-www-form-urlencoded",
+        },
+        redirect: "manual",
+      });
+    const link = await links({ action: "link", login: "grace", hours: "1" });
+    assert.equal(link.status, 200);
+    assert.match(link.headers.get("cache-control") ?? "", /no-store/);
+    assert.match(await link.text(), /signin\/link\?code=onceonly/);
+    const nobody = await links({ action: "link", login: "zed", hours: "24" });
+    assert.match(nobody.headers.get("location") ?? "", /failed=.*No\+such/);
+    const ended = await links({ action: "unlink", login: "grace" });
+    assert.match(ended.headers.get("location") ?? "", /done=Revoked\+the/);
   });
 
   void test("sign-in never redirects off-site", async () => {

@@ -7070,6 +7070,25 @@ try {
         saved.status === 303 && saved.location!.includes("done="),
         `policy: ${saved.status} ${saved.location}`,
       );
+      const link = await b.post("/settings/instance/sign-in", {
+        action: "link",
+        login: "ada",
+        hours: "1",
+      });
+      expect(
+        link.status === 200 && /\/signin\/link\?code=/.test(link.html),
+        `a sign-in link: ${link.status} ${link.location ?? ""}`,
+      );
+      const lv = await audit("a sign-in link, shown", link.html);
+      expect(lv.length === 0, lv.join("\n    "));
+      const unlink = await b.post("/settings/instance/sign-in", {
+        action: "unlink",
+        login: "ada",
+      });
+      expect(
+        (unlink.location ?? "").includes("done="),
+        `revoking it: ${unlink.status} ${unlink.location ?? ""}`,
+      );
       const policy = await api<{ join: string; verifiedEmail: boolean }>(
         "GET",
         "/api/admin/signin",

@@ -12,6 +12,9 @@
 
 interface Env {
   readonly VERIFIED: string;
+  /** ada's session a token opened, and what it verifies as. */
+  readonly TOKEN_SESSION: string;
+  readonly VERIFIED_BY_TOKEN: string;
   readonly SIGN_IN: string;
   readonly TOKEN: string;
   readonly OPENED: string;
@@ -50,7 +53,10 @@ export class AccountDomain {
           ? this.env.VERIFIED_AGENT
           : this.name === "a104"
             ? this.env.VERIFIED_LIMITED
-            : this.env.VERIFIED,
+            : request.headers.get("authorization") ===
+                `Bearer ${this.env.TOKEN_SESSION}`
+              ? this.env.VERIFIED_BY_TOKEN
+              : this.env.VERIFIED,
       );
     const runners = await runnerRoutes(this, request.method, path, request);
     if (runners !== undefined) return runners;
@@ -541,6 +547,24 @@ export default {
       return json(JSON.stringify(IDENTITIES));
     if (request.method === "GET" && path === "/service/signin/settings")
       return json(JSON.stringify(SETTINGS));
+    // An administrator's one-time sign-in link: grace's is made; nobody else is there.
+    if (request.method === "POST" && path === "/service/signin/links") {
+      const { login, hours } = (await request.json()) as {
+        login: string;
+        hours: number;
+      };
+      if (login !== "grace") return refused(404, "not-found", "No such person");
+      return new Response(
+        JSON.stringify({
+          login,
+          url: "https://githost.example/signin/link?code=onceonly",
+          expiresAt: new Date(Date.now() + hours * 3_600_000).toISOString(),
+        }),
+        { status: 201, headers: { "content-type": "application/json" } },
+      );
+    }
+    if (request.method === "DELETE" && path === "/service/signin/links/grace")
+      return new Response(null, { status: 204 });
     if (request.method === "PUT" && path === "/service/signin/instance")
       return json(await request.text());
     // A new organization (/organizations/new): lab is made (120), taken is taken, settings reserved.
