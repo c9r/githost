@@ -1630,7 +1630,31 @@ export type {
   ReviewCommentInsert,
   Reviewers,
 };
+/** A pull merged by one of `oids`: its number, merger and body (pulls_merged_oid). */
+type MergedByRow = {
+  readonly number: number;
+  readonly mergedOid: string;
+  readonly mergedById: number;
+  readonly mergedByOwnerId: number | null;
+  readonly body: string | null;
+};
+
+function selectMergedBy(
+  sql: SqlStorage,
+  oids: readonly string[],
+): MergedByRow[] {
+  return sql
+    .exec<MergedByRow>(
+      "SELECT p.number, p.merged_oid AS mergedOid, p.merged_by_id AS mergedById, " +
+        "p.merged_by_owner_id AS mergedByOwnerId, i.body FROM pulls p JOIN issues i ON i.number = p.number " +
+        "WHERE p.merged_oid IN (SELECT value FROM json_each(?)) AND p.merged_by_id IS NOT NULL",
+      JSON.stringify(oids),
+    )
+    .toArray();
+}
+
 export {
+  selectMergedBy,
   pullsMigrations as migrations,
   armSweep,
   setSweepDue,

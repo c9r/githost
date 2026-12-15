@@ -5,12 +5,14 @@ import type { SqlStorage } from "@cloudflare/workers-types";
 import type { Migration } from "@githost/lib/migrate";
 import migration0001 from "../../migrations/issues/0001-issues.sql";
 import migration0002 from "../../migrations/issues/0002-sweep.sql";
+import migration0003 from "../../migrations/issues/0003-closing.sql";
 import type * as Repo from "../repo/repo.ts";
 import * as Issues from "./issues.ts";
 
 const issuesMigrations: readonly Migration[] = [
   { aspect: "issues", version: 1, name: "issues", sql: migration0001 },
   { aspect: "issues", version: 2, name: "sweep", sql: migration0002 },
+  { aspect: "issues", version: 3, name: "closing", sql: migration0003 },
 ];
 
 /** The aspect's versions table (@githost/lib/versions). */
@@ -1684,6 +1686,7 @@ function selectNextSweepDue(sql: SqlStorage): number | null {
 }
 
 export type {
+  ClosingRow,
   IssueRow,
   IssueInsert as Insert,
   IssueUpdate as Update,
@@ -1692,7 +1695,91 @@ export type {
   CommentRow,
   CommentInsert,
 };
+// ---- closing ranges (issues-closing.ts) ----
+
+type ClosingRow = {
+  readonly id: number;
+  readonly actorId: number | null;
+  readonly actorOwnerId: number | null;
+  readonly old: string;
+  readonly new: string;
+  readonly after: string | null;
+  readonly attempts: number;
+};
+
+const CLOSING_COLUMNS =
+  "id, actor_id AS actorId, actor_owner_id AS actorOwnerId, old, new, after, attempts";
+
+/**
+ * A range for `by` (null: no one) moving the branch from `old` to `new`: an unstarted range of the
+ * same pusher is widened to `new` (its id returned, nothing to enqueue); else a new one (`created`).
+ */
+function putClosing(
+  sql: SqlStorage,
+  by: Repo.Actor | null,
+  old: string,
+  next: string,
+): { readonly id: number; readonly created: boolean } {
+  const waiting = sql
+    .exec<{ id: number }>(
+      "SELECT id FROM issue_closing WHERE after IS NULL AND attempts = 0 AND actor_id IS ? ORDER BY id DESC LIMIT 1",
+      by?.accountId ?? null,
+    )
+    .toArray()[0];
+  if (waiting !== undefined) {
+    sql.exec("UPDATE issue_closing SET new = ? WHERE id = ?", next, waiting.id);
+    return { id: waiting.id, created: false };
+  }
+  const id = sql
+    .exec<{ id: number }>(
+      "INSERT INTO issue_closing (actor_id, actor_owner_id, old, new) VALUES (?, ?, ?, ?) RETURNING id",
+      by?.accountId ?? null,
+      by?.ownerId ?? null,
+      old,
+      next,
+    )
+    .one().id;
+  return { id, created: true };
+}
+
+function selectClosing(sql: SqlStorage, id: number): ClosingRow | undefined {
+  return sql
+    .exec<ClosingRow>(
+      "SELECT " + CLOSING_COLUMNS + " FROM issue_closing WHERE id = ?",
+      id,
+    )
+    .toArray()[0];
+}
+
+/** The range read through `after`: the next page starts past it. */
+function advanceClosing(sql: SqlStorage, id: number, after: string): void {
+  sql.exec(
+    "UPDATE issue_closing SET after = ?, attempts = 0 WHERE id = ?",
+    after,
+    id,
+  );
+}
+
+/** A failed read counted; the attempts so far. */
+function failClosing(sql: SqlStorage, id: number): number {
+  return sql
+    .exec<{ attempts: number }>(
+      "UPDATE issue_closing SET attempts = attempts + 1 WHERE id = ? RETURNING attempts",
+      id,
+    )
+    .one().attempts;
+}
+
+function deleteClosing(sql: SqlStorage, id: number): void {
+  sql.exec("DELETE FROM issue_closing WHERE id = ?", id);
+}
+
 export {
+  putClosing,
+  selectClosing,
+  advanceClosing,
+  failClosing,
+  deleteClosing,
   issuesMigrations as migrations,
   armSweep,
   setSweepDue,
