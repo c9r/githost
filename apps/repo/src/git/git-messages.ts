@@ -267,10 +267,10 @@ function changes(v: unknown): PushChanged[] {
 
 function outcome(v: unknown): ReceiveOutcome {
   if (!isRecord(v)) return contract("outcome must be an object");
-  if (v.kind === "too-large")
-    return { kind: "too-large", error: str(v.error, "outcome.error") };
+  if (v.kind === "too-large" || v.kind === "stalled")
+    return { kind: v.kind, error: str(v.error, "outcome.error") };
   if (v.kind !== "received")
-    return contract("outcome.kind must be received or too-large");
+    return contract("outcome.kind must be received, too-large or stalled");
   const cut = v.cut;
   return {
     kind: "received",

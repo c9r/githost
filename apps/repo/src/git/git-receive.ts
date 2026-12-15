@@ -385,6 +385,7 @@ function applyReceive(
         tookTooLong(receive.exp - receive.startedAt),
       );
     const o = req.outcome;
+    if (o.kind === "stalled") return end("push stalled", "stalled", o.error);
     if (o.kind === "too-large")
       return end("engine class too small", PUSH_AGAIN, o.error);
     if (o.error !== null)
