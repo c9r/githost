@@ -93,7 +93,7 @@ async function routeRecord(
   requireAccepted(route, openedOf(access));
   if (route.method !== "GET")
     return routeWrite(access, routing, route.method + " " + route.path);
-  await can(access, "contents:read");
+  const reader = await can(access, "contents:read");
   switch (route.method + " " + route.path) {
     case "GET /record":
       return json(RecordOps.summary(access, projectParam(url)));
@@ -107,12 +107,22 @@ async function routeRecord(
           type: "validation",
           message: "due: a date, YYYY-MM-DD",
         });
+      const q = (url.searchParams.get("q") ?? "").slice(0, 1024);
+      // `@me` is the viewer's login, as issue files name assignees: one directory read only when
+      // the query asks for it and the seal doesn't carry it.
+      const id = reader.subject.accountId;
+      const me =
+        reader.subject.login ??
+        (q.includes("@me") && id !== null
+          ? (await access.context.ports.directory.logins([id])).get(id)
+          : undefined);
       return json(
         RecordOps.board(
           access,
           projectParam(url),
           due === null || due === "" ? null : due,
           Date.now(),
+          q.trim() === "" ? null : { q, me: me ?? undefined },
         ),
       );
     }
