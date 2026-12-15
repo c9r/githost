@@ -112,17 +112,29 @@ function headRef(context: Repo.Context): string | undefined {
   return RefsSql.selectHead(context.sql, context.entity.defaultBranch);
 }
 
+/** `refs/pull/<n>/head`, GitHub's name for a pull request's head. */
+const PULL_HEAD = /^refs\/pull\/(\d+)\/head$/;
+
 /**
  * A ref name, short branch or tag name, or full commit id → the commit id (tags peeled), or
  * undefined if nothing matches. Abbreviated ids match only what a ref points at (no object lookup).
  */
 function resolveRef(
   sql: SqlStorage,
+  repoId: number,
   want: string,
 ): { ref: string; oid: string } | undefined {
   for (const name of [want, `refs/heads/${want}`, `refs/tags/${want}`]) {
     const r = RefsSql.select(sql, name);
     if (r !== undefined) return { ref: name, oid: r.peeled ?? r.oid };
+  }
+  // A pull request's head, as git fetch sees it here (git-sql's advertisement): one whose head is
+  // in this repository.
+  const pull = PULL_HEAD.exec(want);
+  if (pull !== null) {
+    const row = PullsSql.selectRow(sql, Number(pull[1]));
+    if (row !== undefined && row.headRepoId === repoId)
+      return { ref: want, oid: row.headOid };
   }
   if (HEX40.test(want)) return { ref: want, oid: want };
   if (ABBREVIATED.test(want)) {
@@ -144,7 +156,10 @@ function resolve(
   const named = ref !== undefined && ref !== "" && ref !== "HEAD";
   const want = named ? ref : headRef(context);
   if (want === undefined) return fail(404, "repository is empty");
-  return resolveRef(context.sql, want) ?? fail(404, `unknown ref ${want}`);
+  return (
+    resolveRef(context.sql, context.entity.repoId, want) ??
+    fail(404, `unknown ref ${want}`)
+  );
 }
 
 // --- Params, as JSON: a wrong type is the caller's 400 ---

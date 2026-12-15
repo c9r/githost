@@ -512,9 +512,9 @@ export const area: Area = {
       main: "apps/gateway/src/auth/authorize.ts:146",
       check:
         "A session cookie may carry only a session token (kind s); a personal or other token in the cookie is not a credential.",
-      system: "apps/web/src/lib/services/identity.ts:189",
+      system: "apps/web/src/lib/services/identity.ts:233",
       anchor:
-        'if (v.kind !== "s") return { kind: "anonymous", dropCookie: true };',
+        'if (v.kind !== "s" && !token) return { kind: "anonymous", dropCookie: true };',
       status: "same",
       how: "",
       owner: "plat-web",
@@ -634,7 +634,7 @@ export const area: Area = {
       main: "apps/gateway/src/auth/meter.ts:153",
       check:
         "Each signed-in page view is charged once to the account's web bucket (2000), 429 with Retry-After past it (index.ts:776-797).",
-      system: "apps/web/src/lib/services/identity.ts:122",
+      system: "apps/web/src/lib/services/identity.ts:156",
       anchor: "export function pageMeter(method: string): Rate.Meter {",
       status: "same",
       how: "",
@@ -646,7 +646,7 @@ export const area: Area = {
       main: "apps/gateway/src/index.ts:733",
       check:
         "A signed-out page view of a public repository is charged to the client address's page-view limit (AnonLimiter), 429 past it.",
-      system: "apps/web/src/middleware.ts:312",
+      system: "apps/web/src/middleware.ts:345",
       anchor: "const ok = await chargeAddress(addressKey(ip), {",
       status: "same",
       how: "",
@@ -4434,7 +4434,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3.ts:706",
       check:
         "authenticate() charges the caller's rate-limit meter (anonymous callers per IP) on every org, member, team and account-list route, and answers 429 past the limit.",
-      system: "apps/web/src/middleware.ts:245",
+      system: "apps/web/src/middleware.ts:270",
       anchor: 'if (id.kind === "limited") {',
       status: "different",
       how: "Org writes run through web, whose identify() charges the session's meter and the AnonLimiter (429 page). REST reads (/orgs/:org, /members, /teams, /user/orgs, /users/:u) charge READ_METER in callerOf (apps/api/src/rest/rest-ops.ts:270). Every path is still metered per caller.",
@@ -7510,7 +7510,7 @@ export const area: Area = {
       main: "apps/gateway/src/index.ts:463",
       check:
         "Every HTML page gets a CSP header with frame-ancestors 'none', object-src 'none', base-uri 'none' and img-src 'self' data: blob: (withPagePolicy).",
-      system: "apps/web/src/middleware.ts:443",
+      system: "apps/web/src/middleware.ts:476",
       anchor: 'res.headers.set("x-frame-options", "DENY");',
       status: "different",
       how: "frame-ancestors is replaced by X-Frame-Options: DENY on every rendered page (middleware.ts:425); object-src, base-uri and img-src are in Astro's meta policy (apps/web/astro.config.ts:189-198). As strong against framing and plugin/base injection.",
@@ -7534,7 +7534,7 @@ export const area: Area = {
       main: "apps/gateway/src/index.ts:737",
       check:
         "A signed-out page view of a public repository is charged to the client address's page-view limit (anonymous limiter, key page:<ip>), 429 with Retry-After past it.",
-      system: "apps/web/src/middleware.ts:312",
+      system: "apps/web/src/middleware.ts:345",
       anchor: "const ok = await chargeAddress(addressKey(ip), {",
       status: "same",
       how: "",
@@ -7546,8 +7546,8 @@ export const area: Area = {
       main: "apps/gateway/src/index.ts:776",
       check:
         "A signed-in person's page view (first call of each page) is charged to the account's 'web' bucket; 429 with Retry-After past it.",
-      system: "apps/web/src/lib/services/identity.ts:180",
-      anchor: "meter: pageMeter(request.method),",
+      system: "apps/web/src/lib/services/identity.ts:223",
+      anchor: "meter: token ? TOKEN_METER : pageMeter(request.method),",
       status: "same",
       how: "",
       owner: "plat-web",

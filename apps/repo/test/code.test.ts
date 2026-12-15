@@ -834,6 +834,64 @@ describe("RepoService /code", () => {
     expect(calls.map((c) => c.params["commit"])).toEqual([MAIN]);
   });
 
+  it("reads a pull request's head as refs/pull/<n>/head, as git fetch and GitHub name it", async () => {
+    const calls = await repository(3132, "pullhead", "public", REFS, () => ({
+      ok: true,
+      value: {
+        type: "dir",
+        name: "",
+        path: "",
+        oid: "d".repeat(40),
+        entries: [],
+        truncated: false,
+        total: 0,
+      },
+    }));
+    const HEAD7 = "e".repeat(40);
+    // #7's head is here; #8's is in a fork, whose objects this repository doesn't hold.
+    await runInDurableObject(
+      stub(3132),
+      (_: RepoDomain, state: DurableObjectState) => {
+        const sql = state.storage.sql;
+        for (const [n, headRepo] of [
+          [7, 3132],
+          [8, 9999],
+        ]) {
+          sql.exec(
+            "INSERT INTO issue_numbers (number, kind, at) VALUES (?, 'pull', 1)",
+            n,
+          );
+          sql.exec(
+            "INSERT INTO issues (number, is_pull, title, author_id, author_relation, state, created_at, updated_at) VALUES (?, 1, 't', 11, 'owner', 'open', 1, 1)",
+            n,
+          );
+          sql.exec(
+            "INSERT INTO pulls (number, head_ref, head_oid, head_repo_id, base_ref, base_oid, act) VALUES (?, 'dev', ?, ?, 'main', ?, 0)",
+            n,
+            HEAD7,
+            headRepo,
+            MAIN,
+          );
+        }
+      },
+    );
+    const read = (ref: string) =>
+      codeClient.read(access(owner, serviceEngine([])), {
+        repo: { owner: "acme", name: "pullhead" },
+        action: "contents",
+        params: { ref, path: "" },
+      });
+    expect(await read("refs/pull/7/head")).toMatchObject({
+      ok: true,
+      value: { ref: "refs/pull/7/head", commit: HEAD7 },
+    });
+    expect(calls.map((c) => c.params["commit"])).toEqual([HEAD7]);
+    expect(await read("refs/pull/8/head")).toMatchObject({
+      ok: false,
+      status: 404,
+    });
+  });
+
   it("streams a blob by its id as the engine's object, base64 when asked, and refuses a malformed one", async () => {
     await repository(3112, "object", "public", REFS, () => {
       throw new Error("a blob's bytes skip the Domain's engine");
