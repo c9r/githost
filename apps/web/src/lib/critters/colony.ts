@@ -237,6 +237,13 @@ export type Body = {
    * which no browser does at a display's rate over a wide scene; halos cost what plain shapes cost.
    */
   halo?: number | undefined;
+  /**
+   * Each individual hangs from the shared thread on a tether of its own, its light at the tether's
+   * end, instead of sitting on the thread with its tentacles trailing below. The tether starts at a
+   * knot on the thread and swings slowly with it, so at every moment it reads as attached. The front
+   * page's picture: every agent hanging from one shared thread (the owner, 2026-12-15).
+   */
+  hang?: boolean | undefined;
 };
 
 /**
@@ -394,12 +401,55 @@ export function colony(o: Body, mode: Mode, id: string) {
   // the long body: repeated groups, each an individual with its light
   const tail = o.tail ?? 1;
   const lightsOf = o.members ?? NIGHT_LIGHTS;
+  // hanging draws from a stream of its own, so the creature it isn't asked for is unchanged
+  const rh = rng(o.seed * 31 + 7);
+  const tether = day ? "#a65a1e" : "rgba(255,222,180,.62)";
   for (let i = 0; i < o.groups; i++) {
     const q = i / Math.max(1, o.groups - 1);
     const u = headEnd + 0.03 + (tail - headEnd - 0.05) * Math.pow(q, 0.9);
     const { p, t } = sp.at(u);
     const size = S * (1 - 0.55 * q),
       side = i % 2 !== 0 ? 1 : -1;
+    if (o.hang === true) {
+      // the tether: from a knot on the thread, down and swinging slowly, every second one longer so
+      // neighbors' lights never meet; the individual hangs at its end, turned as the tether turns
+      const len = S * (7 + 5 * rh() + (i % 2 !== 0 ? 6 : 0)) * (1 - 0.4 * q),
+        swing =
+          0.16 * Math.sin(2 * Math.PI * (T / LOOP) - i * 0.55 + rh()) +
+          (rh() - 0.5) * 0.16;
+      const ex = p[0] + Math.sin(swing) * len,
+        ey = p[1] + Math.cos(swing) * len,
+        mx = p[0] + Math.sin(swing * 0.35) * len * 0.5,
+        my = p[1] + len * 0.5;
+      const down = (-Math.atan2(ex - mx, ey - my) * 180) / Math.PI;
+      back += `<path d="M${f(p[0])},${f(p[1])} Q${f(mx)},${f(my)} ${f(ex)},${f(ey)}" fill="none" stroke="${tether}" stroke-width="${f(S * (day ? 0.2 : 0.24))}" stroke-linecap="round"${day ? ' opacity=".8"' : ""}/>`;
+      const knot = `<circle cx="${f(p[0])}" cy="${f(p[1])}" r="${f(S * (day ? 0.5 : 0.55) * (1 - 0.35 * q))}" fill="${day ? "#8a4a16" : "#fff1dc"}"/>`;
+      const lc = nth(lightsOf, i % lightsOf.length);
+      const ph = ((T / LOOP) % 1) * 1.6 - 0.3,
+        wave = Math.exp(-Math.pow((q - ph) / 0.07, 2));
+      const lum = o.t === undefined ? 1 : 0.55 + 0.9 * wave;
+      const pl = S * (5.5 + 2.5 * rh()) * (1 - 0.45 * q),
+        pw = pl * 0.36;
+      const flask = `M0,0 C${f(pw * 0.5)},${f(pl * 0.2)} ${f(pw * 0.7)},${f(pl * 0.7)} 0,${f(pl)} C${f(-pw * 0.7)},${f(pl * 0.7)} ${f(-pw * 0.5)},${f(pl * 0.2)} 0,0Z`;
+      lights +=
+        knot +
+        (day
+          ? `<g transform="translate(${f(ex)},${f(ey)}) rotate(${f(down)})"><path d="${flask}" fill="rgba(150,205,230,.12)" stroke="rgba(18,70,100,.38)" stroke-width="${f(S * 0.09)}"/><circle cx="0" cy="${f(pl * 0.74)}" r="${f(pw * 0.78)}" fill="${sat(lc)}"/><circle cx="0" cy="${f(pl * 0.74)}" r="${f(pw * 0.24)}" fill="#fffdf7"/></g>`
+          : `<g transform="translate(${f(ex)},${f(ey)}) rotate(${f(down)})"><path d="${flask}" fill="rgba(170,225,255,.08)" stroke="rgba(205,240,255,.4)" stroke-width="${f(S * 0.16)}"/><circle cx="0" cy="${f(pl * 0.74)}" r="${f(pw * 0.62)}" fill="${lc}" opacity=".55"/><circle cx="0" cy="${f(pl * 0.74)}" r="${f(pw * 0.26)}" fill="#fffdf7"/></g>`);
+      const gx = ex - Math.sin((down * Math.PI) / 180) * pl * 0.74,
+        gy = ey + Math.cos((down * Math.PI) / 180) * pl * 0.74;
+      if (day)
+        lights += `<circle cx="${f(gx)}" cy="${f(gy)}" r="${f(pw * 1.2 * (0.85 + 0.3 * lum))}" fill="${sat(lc)}" opacity="${f(Math.min(1, 0.16 * lum))}"/>`;
+      else
+        glowParts += disk(
+          gx,
+          gy,
+          pw * (o.lightGlow ?? 2.6) * (0.8 + 0.45 * lum),
+          sat(lc),
+          Math.min(1, 0.9 * lum),
+        );
+      continue;
+    }
     const ba =
       (Math.atan2(t[1], t[0]) * 180) / Math.PI - 90 + side * (40 + r() * 25);
     if (o.bracts !== false)
@@ -961,6 +1011,7 @@ export function hero(
       spread: 0.42,
       taper: !day,
       halo,
+      hang: true,
     };
     // The invisible full-canvas rect widens the group's paint bounds. Without it,
     // Chrome clips the nested blurs at large sizes and a hard square shows around
@@ -1017,6 +1068,7 @@ export function hero(
     stemW: 0.45,
     t,
     halo,
+    hang: true,
   };
   const bg =
     o.background === false
