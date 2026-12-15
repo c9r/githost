@@ -15,6 +15,11 @@ interface HttpErrorInit {
   /** A stable name the contracts list and callers match (`no-runner`, `unavailable`); undefined when the status says it all. */
   readonly type?: string | undefined;
   readonly message: string;
+  /**
+   * Seconds until a retry may succeed, sent as `Retry-After`: for a refusal that ends on its own (503
+   * `grant-pending` while a delivery catches up). Undefined for everything else.
+   */
+  readonly retryAfter?: number | undefined;
 }
 
 /** The error's body on the wire. */
@@ -26,11 +31,13 @@ interface HttpErrorBody {
 class HttpError extends Error {
   readonly status: number;
   readonly type: string | undefined;
+  readonly retryAfter: number | undefined;
   constructor(init: HttpErrorInit) {
     super(init.message);
     this.name = "HttpError";
     this.status = init.status;
     this.type = init.type;
+    this.retryAfter = init.retryAfter;
   }
 }
 
@@ -41,7 +48,17 @@ class HttpError extends Error {
  */
 type HttpErrorResponse = Pick<DomainResponse, "status"> & {
   json(): Promise<unknown>;
+  /** Optional so Node's and test doubles' responses still fit; a real response always has it. */
+  readonly headers?: { get(name: string): string | null } | undefined;
 };
+
+/** `Retry-After` as whole seconds, or undefined when absent or not a delay in seconds (an HTTP date isn't sent by githost). */
+function retryAfterOf(response: HttpErrorResponse): number | undefined {
+  const value = response.headers?.get("Retry-After");
+  if (value === null || value === undefined || !/^[0-9]{1,9}$/.test(value))
+    return undefined;
+  return Number(value);
+}
 
 /** The HttpError a non-2xx response stands for (the client side of toHttpErrorResponse). */
 async function fromHttpErrorResponse(
@@ -64,12 +81,14 @@ async function fromHttpErrorResponse(
       type:
         "type" in body && typeof body.type === "string" ? body.type : undefined,
       message: body.message,
+      retryAfter: retryAfterOf(response),
     });
   // Not our error's body (a platform error page, an empty 502): the status is all there is.
   // DomainResponse has no statusText, which HTTP/2 doesn't carry anyway.
   return new HttpError({
     status: response.status,
     message: "Status " + String(response.status),
+    retryAfter: retryAfterOf(response),
   });
 }
 
