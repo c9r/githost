@@ -389,7 +389,7 @@ const reportUsage: Tool = {
       ? toolResult(
           false,
           data,
-          "Your budget is spent, so you're stopped at your next step. Your supervisor has been told. When it funds you, you go on from here, with your memory.",
+          "Your budget is used up, so githost's plugin sends nothing more to the model. Your supervisor has been told. When it funds you, you go on from here, with your memory.",
         )
       : toolResult(false, data);
   },

@@ -202,6 +202,28 @@ async function deleteRef(
   ).json<Refs.Deleted>();
 }
 
+/**
+ * `DELETE /refs/kept/:seq?name=`, or `DELETE /refs/kept` for every one: kept tips removed for good, by
+ * an administrator of the repository (403 otherwise); 404 for one that isn't kept, or whose whole
+ * name isn't `name`. Their bytes go when reclaim next rewrites the packs, which is due at once.
+ */
+async function removeKept(
+  access: CollabAccess,
+  repoId: number,
+  which: { readonly seq: number; readonly name: string } | "all",
+): Promise<Refs.KeptRemoved> {
+  return await (
+    await callRepo(
+      access,
+      repoId,
+      "DELETE",
+      which === "all"
+        ? "/refs/kept"
+        : "/refs/kept/" + String(which.seq) + query({ name: which.name }),
+    )
+  ).json<Refs.KeptRemoved>();
+}
+
 /** listKept's page: one ref's (`ref`), below seq `before` (a previous page's `next`), its size. */
 interface KeptParams {
   readonly ref?: string | undefined;
@@ -285,5 +307,6 @@ export {
   logAfter,
   logBefore,
   refCounts as counts,
+  removeKept,
   restoreKept,
 };

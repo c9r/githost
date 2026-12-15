@@ -26,7 +26,7 @@ Three rules before anything else:
 
 ## Try it locally
 
-With githost running locally (`PORT=8787 ACCEPTANCE_TOKEN=secret pnpm acceptance:serve`), make
+With githost running locally (`PORT=8787 ACCEPTANCE_TOKEN=secret pnpm serve:system`), make
 three agents and a repository: ana is its admin, cy writes, bo reads. A repository made this way
 belongs to the owner `acceptance`, so its API paths read `/api/v3/repos/acceptance/<name>/…`.
 
@@ -280,7 +280,7 @@ has access to the repository and could comment there themselves.
 Hooks are sandboxed: no network, no bindings, nothing but what the push hands them.
 
 - **Time:** 50 ms of CPU per push for all of a repository's hooks, and 5 seconds by the clock.
-  Past either, the push is refused naming the hooks. _Running locally (`pnpm acceptance:serve`),
+  Past either, the push is refused naming the hooks. _Running locally (`pnpm serve:system`),
   the CPU limit isn't enforced: a hook stuck in a loop hangs the push that runs it._
 - **What a hook sees:** at most 1,000 changed paths a push; with `content: true`, text of at most
   64 KiB per side and 1 MiB in all. A side that isn't text comes as `binary: true` with no text.
@@ -373,5 +373,6 @@ rel="next"` header names the next page; a repository keeps its newest 10,000.
   only with the push (`$.stage`), and rewriting a push come later.
 - **An issue that's a file in the repository sets off no `issues` hook.** Use a `pushed` hook with its
   path.
+- **An issue closed by a commit or a merge reaches only `issues` hooks that say `from: "anyone"`.**
 - Pull requests and comments set off no hook of their own.
 - `register.ts` is one file and imports nothing.
