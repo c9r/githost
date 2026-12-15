@@ -199,6 +199,7 @@ let next = 1000;
 async function repo(
   visibility: Repo.Visibility,
   f: Fakes,
+  ownerId: number = OWNER,
 ): Promise<{
   stub: DurableObjectStub<RepoDomain>;
   name: string;
@@ -223,8 +224,8 @@ async function repo(
     },
     body: JSON.stringify({
       repoId,
-      ownerId: OWNER,
-      tenantId: OWNER,
+      ownerId,
+      tenantId: ownerId,
       name: "web",
       visibility,
     }),
@@ -473,6 +474,29 @@ describe("Repo shell", () => {
     });
     expect(wrong.status).toBe(401);
     await wrong.text();
+  });
+
+  it("keeps the acceptance battery's repositories private", async () => {
+    const f = fakes(new Map([[OWNER, "admin"]]));
+    const { stub } = await repo("private", f, 1);
+    for (const visibility of ["public", "internal"]) {
+      const res = await stub.fetch("https://repo/", {
+        method: "PATCH",
+        headers: { ...(await as(OWNER)), "Content-Type": "application/json" },
+        body: JSON.stringify({ visibility }),
+      });
+      expect(res.status).toBe(422);
+      expect(await res.json()).toMatchObject({
+        message: "visibility: acceptance repositories are always private",
+      });
+    }
+    const described = await stub.fetch("https://repo/", {
+      method: "PATCH",
+      headers: { ...(await as(OWNER)), "Content-Type": "application/json" },
+      body: JSON.stringify({ description: "still private" }),
+    });
+    expect(described.status).toBe(200);
+    await described.text();
   });
 
   it("purges the beacon once a public repository stops being public, and for nothing else", async () => {
