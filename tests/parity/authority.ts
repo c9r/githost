@@ -5578,8 +5578,8 @@ export const area: Area = {
         "GET /pulls/comments, GET /pulls/comments/:id, GET /pulls/:n/merge, GET /pulls/:n/reviews/:id, GET /pulls/:n/reviews/:id/comments, GET /pulls/:n/threads/:id, GET /pulls/:n/requested_reviewers are served under pulls:read.",
       system: null,
       status: "missing",
-      how: "Routes not ported on the Repo object or REST (apps/api/src/routes.ts lists only pulls list/get/patch/merge/reviews POST/comments/replies/queue/merge-queue); GET /pulls/:n/merge exists only as the merge box (merge-http.ts:94).",
-      owner: "collab-port",
+      how: "Gap, written up (collab-lead's call; the api routes are plat-fetch's). Repo serves today: GET /pulls/:n/comments, /threads, /reviews, /view (its requested reviewers) and /merge (the merge box), each under pulls:read. Repo pieces still to build, each one read under pulls:read: GET /pulls/comments (the repository's line comments, paged by id), GET /pulls/comments/:id, GET /pulls/:n/reviews/:id and its /comments, GET /pulls/:n/threads/:id. GET /pulls/:n/requested_reviewers and REST's GET /pulls/:n/merge (204 or 404) api can answer from /view and GET /pulls/:n without a Repo route.",
+      owner: "plat-fetch",
     },
     {
       id: "A-462",
@@ -6335,7 +6335,7 @@ export const area: Area = {
         "GET issues/schema (api.ts:814) and GET issues/counts (api.ts:824) require contents:read.",
       system: null,
       status: "missing",
-      how: "Route not ported: the Repo record aspect has no schema or counts route (record-routes.ts), and apps/api fronts only /record and /projects. Because the routes don't exist, nothing is exposed.",
+      how: "Gap, written up (collab-lead's call). Repo serves GET /record/schema under contents:read already; api doesn't front it. Repo piece still to build: GET /record/counts, what a project's issues' front matter holds counted by key and value (the gateway's readValueCounts), one bounded read of record_files under contents:read. Then api fronts both (plat-fetch).",
       owner: "collab-port",
     },
     {
@@ -6455,7 +6455,7 @@ export const area: Area = {
         "POST /conversations with issues[] opens at most 20 issue files in one call (BATCH).",
       system: null,
       status: "missing",
-      how: "Route not ported: the system has no batch issue-file create (POST /record/issues makes one), so nothing is exposed.",
+      how: "Gap, written up (collab-lead's call). Repo piece to build: POST /record/issues taking issues[] (at most 20, the gateway's BATCH), planned as openIssue plans one, with names kept apart within the batch, in one engine read and one commit as the caller under contents:write on the default branch; the MCP open_issue tool and api would send the list.",
       owner: "collab-port",
     },
     {
@@ -6527,7 +6527,7 @@ export const area: Area = {
         "PATCH /board/columns/:value details: description at most 200 characters, limit a whole number from 1 to 10,000, color one of COLUMN_COLORS (routes.ts:462).",
       system: null,
       status: "missing",
-      how: "Route not ported in this form: PATCH /record/board/columns only renames (from, to), with no color, description or limit, so nothing is exposed.",
+      how: "Gap, written up (collab-lead's call): its form waits for design-head's column menu. Repo piece to build: PATCH /record/board/columns/:value taking description (at most 200), limit (a whole number 1 to 10,000) and color (one of RecordSchema's COLUMN_COLORS), written into the schema file's x-githost.columns look in one commit (RecordSchema.looksOf already reads and checks them).",
       owner: "collab-port",
     },
     {
@@ -6538,7 +6538,7 @@ export const area: Area = {
         "DELETE /board/columns/:value never deletes the last (closed) column and only deletes an empty one (routes.ts:553).",
       system: null,
       status: "missing",
-      how: "Route not ported: the system has no column delete, so nothing is exposed.",
+      how: "Gap, written up (collab-lead's call): its form waits for design-head's column menu. Repo piece to build: DELETE /record/board/columns/:value refusing the last (closed) value and any column with issue files in it on any branch (columnIssues, with A-542's branch check), else one commit of the schema file without it.",
       owner: "collab-port",
     },
     {
