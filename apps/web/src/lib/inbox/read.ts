@@ -239,3 +239,80 @@ export async function feedSeen(s: Services): Promise<number | undefined> {
     ? answer.previous
     : undefined;
 }
+
+/** The decisions asked of the viewer that Home lists, oldest asked first. */
+export const DECISIONS_LISTED = 10;
+
+/** An open decision as the Inbox holds it: where it is, and its card (the record's, opaque here). */
+export type DecisionEntry = InboxClient.DecisionsAnswer["decisions"][number];
+
+/**
+ * The decisions asked of the viewer, oldest asked first, and how many are open: one call; none for
+ * a stranger.
+ */
+export async function decisionsAsked(
+  s: Services,
+): Promise<InboxClient.DecisionsAnswer> {
+  const accountId = s.viewerId;
+  if (accountId === null) return { decisions: [], total: 0 };
+  const e = await s.env();
+  return s.withSeal((on) => {
+    s.budget.spend("inbox decisions");
+    return InboxClient.decisions(
+      { InboxDomain: e.InboxDomain, token: on ?? undefined },
+      { accountId },
+      { repoIds: [], cursor: null, limit: DECISIONS_LISTED },
+    );
+  });
+}
+
+/** A decision file's card, as the record writes it (collab-watches-port's decisions-feed). */
+export interface DecisionCard {
+  readonly kind: "file" | "merge" | "ask" | "run";
+  readonly title: string;
+  readonly project: string;
+  readonly options: readonly string[];
+  readonly recommend: string | null;
+  /** Who asked: an account's login, or a name from the file when the author isn't one. */
+  readonly askedBy: {
+    readonly login: string | null;
+    readonly name: string;
+  } | null;
+  readonly updatedAt: number | null;
+}
+
+const text = (v: unknown): string | null => (typeof v === "string" ? v : null);
+
+/** The card an entry carries, read defensively: null when it isn't one Home can show. */
+export function cardOf(entry: DecisionEntry): DecisionCard | null {
+  const c = entry.card;
+  const kind = c.kind;
+  if (kind !== "file" && kind !== "merge" && kind !== "ask" && kind !== "run")
+    return null;
+  const title = text(c.title);
+  if (title === null || title === "") return null;
+  const options = Array.isArray(c.options)
+    ? c.options.flatMap((o) => (typeof o === "string" && o !== "" ? [o] : []))
+    : [];
+  const by: unknown = c.askedBy;
+  let askedBy: DecisionCard["askedBy"] = null;
+  if (typeof by === "object" && by !== null) {
+    const name = text(Reflect.get(by, "name"));
+    const accountId: unknown = Reflect.get(by, "accountId");
+    if (name !== null && name !== "")
+      askedBy = {
+        // An account's name is its login; a name from the file is only words.
+        login: typeof accountId === "number" ? name : null,
+        name,
+      };
+  }
+  return {
+    kind,
+    title,
+    project: text(c.project) ?? "",
+    options,
+    recommend: text(c.recommend),
+    askedBy,
+    updatedAt: typeof c.updatedAt === "number" ? c.updatedAt : null,
+  };
+}

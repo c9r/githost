@@ -182,10 +182,11 @@ export const GAPS = {
   },
   "decisions-feed": {
     missing:
-      "the decisions asked of the viewer: nothing feeds the Inbox's decisions yet",
-    meanwhile: "Home lists no decisions under Open questions",
+      "merge, ask and run decisions on the Inbox's feed, with the pull request, thread or run each is about",
+    meanwhile:
+      "Home lists the decision files asked of the viewer, not the merges, asks and runs waiting on them",
     closes:
-      "collab-port (the record posting decision cards to the Inbox's feed)",
+      "collab-watches-port (the Decisions aspect's cards, with their subject, on the Inbox's feed)",
   },
   "feed-depth": {
     missing:

@@ -3,7 +3,8 @@
 // repositories both name, from the directory in one batch each; and the conflicting paths of the
 // first few pull requests that conflict, from each one's merge box.
 //
-// Bounds, in subrequests: 5 (reviews, events, the marker; people, repositories), plus at most
+// Bounds, in subrequests: 6 (reviews, events, the marker, the decisions asked; people,
+// repositories), plus at most
 // CONFLICTS_LISTED merge boxes, plus 2 on a first run (the viewer's repositories and agents), asked
 // only when nothing waits on them.
 
@@ -11,7 +12,14 @@ import { HttpError } from "@githost/lib/http-error";
 import type * as Merge from "@githost/repo/merge";
 import * as MergeClient from "@githost/repo/merge-client";
 import * as ReadsClient from "@githost/repo/reads";
-import type { GitEvent, Kind, Mergeable, Review, ReviewState } from "../api";
+import type {
+  AskedDecisions,
+  GitEvent,
+  Kind,
+  Mergeable,
+  Review,
+  ReviewState,
+} from "../api";
 import { listOwned } from "../account/agents";
 import {
   eventIds,
@@ -21,7 +29,7 @@ import {
   type EventsAsk,
 } from "../events/read";
 import { gap } from "../gaps";
-import { feedSeen } from "../inbox/read";
+import { cardOf, decisionsAsked, feedSeen } from "../inbox/read";
 import { onRepo, people } from "../repo/collab";
 import {
   readReviews,
@@ -85,6 +93,8 @@ export interface Home {
   readonly oldest: number | null;
   /** Owners' repositories the merged reads left out (past their 16 sources), in either read. */
   readonly omitted: number;
+  /** The decisions asked of the viewer, oldest asked first, and how many are open. */
+  readonly asked: AskedDecisions;
 }
 
 const STATE: Record<
@@ -155,7 +165,7 @@ export async function readHome(s: Services): Promise<Home> {
     // Main read 500 since the marker (200 without one); the merged reads page 100 at most.
     limit: gap("feed-depth", HOME_EVENTS),
   };
-  const [reviews, feed, seen] = await Promise.all([
+  const [reviews, feed, seen, decisions] = await Promise.all([
     readReviews(s, {
       filter: "all",
       state: "open",
@@ -168,6 +178,7 @@ export async function readHome(s: Services): Promise<Home> {
     }),
     readEvents(s, ask),
     feedSeen(s),
+    decisionsAsked(s),
   ]);
   const kept = shownEvents(feed, ask);
   const [who, repo] = await Promise.all([
@@ -175,6 +186,7 @@ export async function readHome(s: Services): Promise<Home> {
     repoNames(s, [
       ...reviews.reviews.map((e) => e.repoId),
       ...kept.map((e) => e.repoId),
+      ...decisions.decisions.map((d) => d.repoId),
     ]),
   ]);
   const rows = reviewRows(reviews.reviews, who, repo).flatMap((r) => {
@@ -190,6 +202,40 @@ export async function readHome(s: Services): Promise<Home> {
       null,
     ),
     omitted: Math.max(reviews.omitted ?? 0, feed.omitted ?? 0),
+    asked: {
+      items: decisions.decisions.flatMap((d) => {
+        const card = cardOf(d);
+        const where = repo(d.repoId);
+        // A pull request's, an ask's or a run's links to its subject, which the record doesn't
+        // send yet (gap decisions-feed): only decision files are listed until it does.
+        if (card === null || where === undefined) return [];
+        if (card.kind !== "file" && gap<boolean>("decisions-feed", true)) return [];
+        const asked = new Date(d.askedAt).toISOString();
+        return [
+          {
+            repo: where,
+            path: d.path,
+            page: "",
+            project: card.project,
+            title: card.title,
+            for: [],
+            asked_by:
+              card.askedBy === null
+                ? null
+                : {
+                    login: card.askedBy.login,
+                    name: card.askedBy.name,
+                    at: asked,
+                    pushed_by: null,
+                  },
+            recommend: card.recommend,
+            options: [...card.options],
+            updated: new Date(card.updatedAt ?? d.askedAt).toISOString(),
+          },
+        ];
+      }),
+      total: decisions.total,
+    },
     events: eventRows(kept, who, repo),
     seen,
   };
