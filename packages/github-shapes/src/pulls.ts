@@ -380,7 +380,6 @@ export function pullShape(s: PullShaping, p: PullFacts) {
   const url = `${api}/pulls/${p.number}`;
   const assignees = i.assignees.map((id) => person(s, id));
   const merged = p.merged !== null;
-  const sized = p.mergeable !== "unknown" || (p.changedFiles ?? 0) > 0;
   return {
     url,
     id: p.number,
