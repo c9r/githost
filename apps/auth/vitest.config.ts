@@ -7,6 +7,7 @@ import { cloudflareTest, readD1Migrations } from "@cloudflare/vitest-plugin";
 import { defineConfig } from "vitest/config";
 import { makeKeys } from "../../config/keys.ts";
 import { COMPATIBILITY_DATE } from "../../config/worker-config.ts";
+import { fakeClient } from "./test/fake-client.ts";
 import { fakeGitHub } from "./test/fake-github.ts";
 
 const keys = makeKeys();
@@ -56,9 +57,10 @@ export default defineConfig({
         },
         d1Databases: ["signin", "directory"],
         r2Buckets: ["transcripts"],
-        // Sign-in's GitHub is a fake (test/fake-github.ts); nothing else is reachable.
+        // Sign-in's GitHub and OAuth's client document are fakes (test/fake-github.ts,
+        // test/fake-client.ts); nothing else is reachable.
         outboundService: async (req: Request) => {
-          const answer = await fakeGitHub(req);
+          const answer = fakeClient(req) ?? (await fakeGitHub(req));
           if (answer === undefined)
             throw new Error(`tests reach no network: ${req.method} ${req.url}`);
           return answer;

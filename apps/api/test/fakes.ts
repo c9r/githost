@@ -1,0 +1,700 @@
+// Fakes of what api calls, for its unit suite: auth's service routes (verify, acceptance agents,
+// sign-in links), repo's `POST /repos`, a Tenant's bulk grants, a Repo's ref log, the directory's
+// D1 and the two limiters. Each records the calls it receives, so a test counts subrequests and reads
+// what was sent. Every fake callee opens the claim it was sent with lib's committed test keys and
+// refuses one its real route wouldn't take, so the claims api signs are the ones production carries.
+import { env } from "cloudflare:workers";
+import type { Verified } from "@githost/auth/credential";
+import type { D1Like } from "@githost/directory/read";
+import {
+  getAuthClaims,
+  importIssuerKeys,
+  requireService,
+  type Accept,
+  type IssuerName,
+  type OpenedClaims,
+  type Principal,
+} from "@githost/lib/claims";
+import { importSigningKey, signClaims } from "@githost/lib/claims-sign";
+import type { DomainStub } from "@githost/lib/domain-fetch";
+import { HttpError } from "@githost/lib/http-error";
+import type * as Repo from "@githost/repo/repo";
+import {
+  TEST_PRINCIPAL_KEYS,
+  TEST_PRINCIPAL_PUBLIC_KEYS,
+  TEST_SERVICE_PUBLIC_KEYS,
+} from "../../../packages/lib/test/fixtures/keys.ts";
+import type { Bindings, Limiter } from "../src/cloudflare.ts";
+
+/** One call a fake received. */
+interface Sent {
+  /** Which fake: "auth", "repo-service", "tenant", "repo", "directory". */
+  readonly to: string;
+  /** The object's name ("" for a service binding or D1). */
+  readonly name: string;
+  readonly method: string;
+  readonly path: string;
+  readonly authorization: string | null;
+  readonly body: unknown;
+}
+
+/** What a fake answers a call with. */
+interface Answer {
+  readonly status: number;
+  readonly body: unknown;
+}
+
+interface FakeInit {
+  readonly method?: string | undefined;
+  readonly headers?: unknown;
+  readonly body?: unknown;
+}
+
+function headerOf(headers: unknown, name: string): string | null {
+  if (typeof headers !== "object" || headers === null) return null;
+  for (const [k, v] of Object.entries(headers))
+    if (k.toLowerCase() === name.toLowerCase() && typeof v === "string")
+      return v;
+  return null;
+}
+
+function respond(answer: Answer): Response {
+  return new Response(
+    answer.body === null ? null : JSON.stringify(answer.body),
+    { status: answer.status, headers: { "Content-Type": "application/json" } },
+  );
+}
+
+/** A stub answering through `responder`, recording into `sent`. */
+function fakeStub(
+  to: string,
+  name: string,
+  sent: Sent[],
+  responder: (s: Sent) => Answer | Promise<Answer>,
+): DomainStub {
+  return {
+    async fetch(input: string, init?: FakeInit): Promise<Response> {
+      const url = new URL(input);
+      const text = typeof init?.body === "string" ? init.body : null;
+      const s: Sent = {
+        to,
+        name,
+        method: init?.method ?? "GET",
+        path: url.pathname + url.search,
+        authorization: headerOf(init?.headers, "Authorization"),
+        body: text === null ? null : JSON.parse(text),
+      };
+      sent.push(s);
+      return respond(await responder(s));
+    },
+  };
+}
+
+/** A limiter that says yes `allow` times per key, then no; it records every key it's asked. */
+class FakeLimiter implements Limiter {
+  readonly keys: string[] = [];
+  constructor(readonly allow: number = Number.MAX_SAFE_INTEGER) {}
+  limit(options: {
+    readonly key: string;
+  }): Promise<{ readonly success: boolean }> {
+    this.keys.push(options.key);
+    const n = this.keys.filter((k) => k === options.key).length;
+    return Promise.resolve({ success: n <= this.allow });
+  }
+}
+
+async function issuerKeys() {
+  return await importIssuerKeys(
+    TEST_PRINCIPAL_PUBLIC_KEYS,
+    TEST_SERVICE_PUBLIC_KEYS,
+  );
+}
+
+/** The claims a fake callee receives, opened as `self` would open them. */
+async function openAt(
+  authorization: string | null,
+  self: IssuerName,
+): Promise<OpenedClaims | undefined> {
+  return await getAuthClaims(
+    new Request("https://callee.local/", {
+      headers: authorization === null ? {} : { Authorization: authorization },
+    }),
+    { keys: await issuerKeys(), self },
+  );
+}
+
+/** The call's claims, when they're `accept` at `self`; else the refusal its route would answer. */
+async function claimsOr(
+  s: Sent,
+  self: IssuerName,
+  accept: Accept,
+): Promise<OpenedClaims | Answer> {
+  try {
+    const opened = await openAt(s.authorization, self);
+    requireService(opened, accept);
+    if (opened === undefined) throw new Error("unreachable: required");
+    return opened;
+  } catch (error) {
+    if (error instanceof HttpError)
+      return {
+        status: error.status,
+        body: { type: error.type, message: error.message },
+      };
+    throw error;
+  }
+}
+
+const isAnswer = (v: OpenedClaims | Answer): v is Answer => "status" in v;
+
+/** Whether a service claim acts for no one. */
+function actsAnonymously(opened: OpenedClaims): boolean {
+  return (
+    opened.claims.kind === "service" &&
+    opened.claims.acting.kind === "anonymous"
+  );
+}
+
+const ACCEPTANCE: Accept = { iss: ["api"], purpose: "acceptance" };
+
+// ---- the accounts ----
+
+/** A site administrator (101), a person who isn't one (102), and an agent of the administrator. */
+const ADMIN: Principal = {
+  kind: "user",
+  id: 101,
+  login: "mona",
+  owner: null,
+  chain: [],
+  token: null,
+  session: null,
+  grantVersion: null,
+};
+const PERSON: Principal = { ...ADMIN, id: 102, login: "hubot" };
+const AGENT: Principal = {
+  kind: "agent",
+  id: 2 ** 40 + 1025,
+  login: "mona/scout",
+  owner: 101,
+  chain: [101],
+  token: null,
+  session: null,
+  grantVersion: 0,
+};
+
+/** The site administrators auth's fake knows. */
+const SITE_ADMINS: ReadonlySet<number> = new Set([101]);
+
+/** A token in auth's format: kind letter, 43 random characters, version, account id. */
+function newToken(letter: string, id: number): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(32));
+  let text = "";
+  for (const b of bytes) text += String.fromCharCode(b);
+  const secret = btoa(text)
+    .replace(/\+/g, "-")
+    .replace(/\//g, "_")
+    .replace(/=+$/, "");
+  return "gh" + letter + "_" + secret + ".1." + String(id);
+}
+
+interface FakeAccount {
+  readonly token: string;
+  readonly principal: Principal;
+  readonly kind: Verified["kind"];
+}
+
+type AccountName = "admin" | "person" | "agent" | "connector";
+
+/** Each world's accounts, with fresh tokens: the seal cache is per isolate, shared by tests. */
+function newAccounts(): Readonly<Record<AccountName, FakeAccount>> {
+  return {
+    admin: { token: newToken("p", 101), principal: ADMIN, kind: "p" },
+    person: { token: newToken("p", 102), principal: PERSON, kind: "p" },
+    agent: { token: newToken("a", AGENT.id), principal: AGENT, kind: "a" },
+    connector: {
+      token: newToken("u", 101),
+      principal: { ...ADMIN, kind: "connector" },
+      kind: "u",
+    },
+  };
+}
+
+let sealsSigned = 0;
+
+/** A principal seal as auth signs it, for `aud`. */
+async function sealFor(
+  principal: Principal,
+  aud: readonly IssuerName[],
+): Promise<string> {
+  const key = await importSigningKey(TEST_PRINCIPAL_KEYS, {
+    iss: "auth",
+    ring: "principal",
+  });
+  return await signClaims(key, {
+    sub: principal,
+    aud,
+    exp: Date.now() + 60_000,
+    rid: "test-" + String(++sealsSigned),
+  });
+}
+
+function isIssuers(v: unknown): v is IssuerName[] {
+  return (
+    Array.isArray(v) &&
+    v.every(
+      (x) =>
+        x === "auth" ||
+        x === "repo" ||
+        x === "api" ||
+        x === "mcp" ||
+        x === "web" ||
+        x === "git" ||
+        x === "engine",
+    )
+  );
+}
+
+const field = (body: unknown, name: string): unknown =>
+  typeof body === "object" && body !== null
+    ? Reflect.get(body, name)
+    : undefined;
+
+/** auth's `POST /service/credentials/verify`: S(api, verify), the credential in the body. */
+async function fakeVerify(
+  s: Sent,
+  accounts: readonly FakeAccount[],
+): Promise<Answer> {
+  const opened = await claimsOr(s, "auth", { iss: ["api"], purpose: "verify" });
+  if (isAnswer(opened)) return opened;
+  const credential = field(s.body, "credential");
+  const aud = field(s.body, "aud");
+  const account = accounts.find((a) => a.token === credential);
+  if (account === undefined || !isIssuers(aud))
+    return {
+      status: 401,
+      body: { type: "bad_credentials", message: "Bad credentials" },
+    };
+  const verified: Verified = {
+    seal: await sealFor(account.principal, aud),
+    principal: {
+      accountId: account.principal.id,
+      login: account.principal.login,
+      type: account.principal.kind === "agent" ? "Bot" : "User",
+      ownerId: account.principal.owner,
+    },
+    kind: account.kind,
+    limits: null,
+    scopes: account.kind === "u" ? ["mcp"] : null,
+    expiresAt: null,
+    rate: null,
+    viewer: null,
+  };
+  return { status: 200, body: verified };
+}
+
+/** Acceptance agents auth's fake has made, by name, lowercased: a taken name is 409. */
+const TAKEN_AGENT = "taken";
+
+/** auth's `POST /service/acceptance/agents`: S(api, acceptance), acting for no one. */
+async function fakeAcceptanceAgent(s: Sent): Promise<Answer> {
+  const opened = await claimsOr(s, "auth", ACCEPTANCE);
+  if (isAnswer(opened)) return opened;
+  if (!actsAnonymously(opened))
+    return { status: 403, body: { message: "not anonymous" } };
+  const name = field(s.body, "name");
+  if (typeof name !== "string")
+    return { status: 422, body: { type: "invalid", message: "name" } };
+  if (name.toLowerCase() === TAKEN_AGENT)
+    return {
+      status: 409,
+      body: { type: "already_exists", message: "agent exists" },
+    };
+  return {
+    status: 201,
+    body: {
+      name,
+      accountId: 2 ** 40 + 7,
+      token: newToken("a", 2 ** 40 + 7),
+    },
+  };
+}
+
+/** auth's `/service/signin/links`: S(api, admin) acting `for` a site administrator. */
+async function fakeSignInLinks(s: Sent): Promise<Answer> {
+  const opened = await claimsOr(s, "auth", { iss: ["api"], purpose: "admin" });
+  if (isAnswer(opened)) return opened;
+  const acting = opened.claims.kind === "service" ? opened.claims.acting : null;
+  if (acting?.kind !== "for")
+    return { status: 403, body: { message: "Forbidden" } };
+  if (!SITE_ADMINS.has(acting.id))
+    return {
+      status: 403,
+      body: { message: "Must be a site administrator" },
+    };
+  if (s.method === "POST") {
+    const login = field(s.body, "login");
+    if (login === "nobody")
+      return {
+        status: 404,
+        body: {
+          type: "not-found",
+          message: "No person signs in here as nobody",
+        },
+      };
+    return {
+      status: 201,
+      body: {
+        login,
+        url: "http://localhost:7800/signin/link?code=c0de",
+        expiresAt: "2026-12-15T00:00:00.000Z",
+      },
+    };
+  }
+  if (s.path === "/service/signin/links/nobody")
+    return {
+      status: 404,
+      body: { type: "not-found", message: "No sign-in link for nobody" },
+    };
+  return { status: 204, body: null };
+}
+
+/** auth's service routes api calls. */
+async function fakeAuth(
+  s: Sent,
+  accounts: readonly FakeAccount[],
+): Promise<Answer> {
+  if (s.method === "POST" && s.path === "/service/credentials/verify")
+    return await fakeVerify(s, accounts);
+  if (s.method === "POST" && s.path === "/service/acceptance/agents")
+    return await fakeAcceptanceAgent(s);
+  if (s.path.startsWith("/service/signin/links"))
+    return await fakeSignInLinks(s);
+  return { status: 404, body: { message: "Not Found" } };
+}
+
+// ---- repo ----
+
+/** The repository repo's fake makes. */
+const NEW_REPO_ID = 601;
+
+/** repo's `POST /repos`: S(api, acceptance) for the acceptance org; `taken` 422, `deleted` 409. */
+async function fakeRepoService(s: Sent): Promise<Answer> {
+  if (s.method !== "POST" || s.path !== "/repos")
+    return { status: 404, body: { message: "Not Found" } };
+  const opened = await claimsOr(s, "repo", ACCEPTANCE);
+  if (isAnswer(opened)) return opened;
+  const name = field(s.body, "name");
+  if (name === "taken")
+    return {
+      status: 422,
+      body: { type: "validation", message: "name already exists" },
+    };
+  if (name === "deleted")
+    return { status: 409, body: { type: "restorable", message: "restore it" } };
+  return {
+    status: 201,
+    body: { repoId: NEW_REPO_ID, name, owner: field(s.body, "owner") },
+  };
+}
+
+/** A Tenant's `POST /reach/access/:repoId`: S(api, acceptance). */
+async function fakeTenant(
+  s: Sent,
+  failures: { left: number },
+): Promise<Answer> {
+  const opened = await claimsOr(s, "repo", ACCEPTANCE);
+  if (isAnswer(opened)) return opened;
+  if (failures.left > 0) {
+    failures.left -= 1;
+    return { status: 503, body: { type: "unavailable", message: "try again" } };
+  }
+  return { status: 204, body: null };
+}
+
+/** A Repo's `GET /log?after=&limit=` over `log`: S(api, acceptance). */
+async function fakeLog(
+  s: Sent,
+  log: readonly Repo.RefUpdate[],
+): Promise<Answer> {
+  const opened = await claimsOr(s, "repo", ACCEPTANCE);
+  if (isAnswer(opened)) return opened;
+  const url = new URL("https://repo.local" + s.path);
+  if (url.pathname !== "/log")
+    return { status: 404, body: { message: "Not Found" } };
+  const after = Number(url.searchParams.get("after"));
+  const limit = Number(url.searchParams.get("limit"));
+  const items = log.filter((u) => u.seq > after).slice(0, limit);
+  const last = items.at(-1);
+  const page: Repo.Page<Repo.RefUpdate> = {
+    items,
+    next:
+      items.length === limit && last !== undefined ? String(last.seq) : null,
+  };
+  return { status: 200, body: page };
+}
+
+// ---- the directory ----
+
+/** The acceptance org (1), a person, the acceptance agents, another owner's agent, a repository. */
+const DIRECTORY = {
+  accounts: [
+    { id: 1, login: "acceptance", type: "Organization" },
+    { id: 101, login: "mona", type: "User" },
+  ],
+  agents: [
+    { id: 2 ** 40 + 1, owner_id: 1, name: "w" },
+    { id: 2 ** 40 + 2, owner_id: 1, name: "r" },
+    { id: 2 ** 40 + 1025, owner_id: 101, name: "scout" },
+  ],
+  repos: [{ id: 501, owner_id: 1, name: "pin" }],
+} as const;
+
+const WRITER_ID = DIRECTORY.agents[0].id;
+const READER_ID = DIRECTORY.agents[1].id;
+const SCOUT_ID = DIRECTORY.agents[2].id;
+
+type D1SessionLike = ReturnType<D1Like["withSession"]>;
+type D1StatementLike = ReturnType<D1SessionLike["prepare"]>;
+
+function accountRow(a: (typeof DIRECTORY.accounts)[number]) {
+  return {
+    id: a.id,
+    login: a.login,
+    type: a.type,
+    created_at: 1,
+    creator_id: null,
+    revoked: 0,
+    retired_at: null,
+    login_v: 0,
+  };
+}
+
+function agentRow(g: (typeof DIRECTORY.agents)[number]) {
+  const owner = DIRECTORY.accounts.find((a) => a.id === g.owner_id);
+  return {
+    id: g.id,
+    owner_id: g.owner_id,
+    owner: owner?.login ?? "",
+    owner_type: owner?.type ?? "User",
+    name: g.name,
+    retired_at: null,
+  };
+}
+
+function jsonParam(params: readonly unknown[]): unknown[] {
+  const p = params[0];
+  const v: unknown = typeof p === "string" ? JSON.parse(p) : [];
+  return Array.isArray(v) ? v : [];
+}
+
+/** The directory's reads, answered from DIRECTORY by which of read.ts's statements is asked. */
+function directoryRows(sql: string, params: readonly unknown[]): unknown[] {
+  const lc = (x: unknown) => (typeof x === "string" ? x.toLowerCase() : "");
+  if (sql.includes("repo_redirects")) {
+    const [owner, , , name] = params;
+    return DIRECTORY.repos.flatMap((r) => {
+      const o = DIRECTORY.accounts.find((a) => a.id === r.owner_id);
+      return o !== undefined && o.login === lc(owner) && r.name === lc(name)
+        ? [
+            {
+              id: r.id,
+              owner_id: r.owner_id,
+              owner: o.login,
+              owner_type: o.type,
+              name: r.name,
+              created_at: 1,
+              login_v: 0,
+              redirected: 0,
+            },
+          ]
+        : [];
+    });
+  }
+  if (sql.includes("FROM json_each(?) p"))
+    return jsonParam(params).flatMap((pair) => {
+      if (!Array.isArray(pair)) return [];
+      const owner: unknown = pair[0];
+      const name: unknown = pair[1];
+      return DIRECTORY.agents.flatMap((g) => {
+        const row = agentRow(g);
+        return row.owner === owner && g.name === name
+          ? [{ ...row, asked: row.owner + "/" + g.name }]
+          : [];
+      });
+    });
+  if (sql.includes("FROM accounts a WHERE a.id IN")) {
+    const ids = jsonParam(params);
+    return DIRECTORY.accounts.filter((a) => ids.includes(a.id)).map(accountRow);
+  }
+  if (sql.includes("FROM agents g JOIN accounts a ON a.id = g.owner_id")) {
+    const ids = jsonParam(params);
+    return DIRECTORY.agents.filter((g) => ids.includes(g.id)).map(agentRow);
+  }
+  throw new Error("the fake directory doesn't answer: " + sql);
+}
+
+/** A D1 over directoryRows; each query or batch is one call in `sent`, to "directory". */
+function fakeDirectory(sent: Sent[]): D1Like {
+  const rowsOf = new Map<D1StatementLike, () => unknown[]>();
+  const statement = (
+    sql: string,
+    params: readonly unknown[],
+  ): D1StatementLike => {
+    const st: D1StatementLike = {
+      bind: (...values: unknown[]) => statement(sql, values),
+      all<T>() {
+        sent.push({
+          to: "directory",
+          name: "",
+          method: "QUERY",
+          path: sql,
+          authorization: null,
+          body: params,
+        });
+        return Promise.resolve({ results: directoryRows(sql, params) as T[] });
+      },
+    };
+    rowsOf.set(st, () => directoryRows(sql, params));
+    return st;
+  };
+  const session: D1SessionLike = {
+    prepare: (sql: string) => statement(sql, []),
+    batch(statements: D1StatementLike[]) {
+      sent.push({
+        to: "directory",
+        name: "",
+        method: "BATCH",
+        path: String(statements.length),
+        authorization: null,
+        body: null,
+      });
+      return Promise.resolve(
+        statements.map((st) => ({
+          results: rowsOf.get(st)?.() ?? [],
+          meta: {},
+        })),
+      );
+    },
+    getBookmark: () => null,
+  };
+  return { withSession: () => session };
+}
+
+// ---- a world ----
+
+/** A world of fakes, and the bindings api's service is handed. */
+interface FakeWorld {
+  readonly bindings: Bindings;
+  readonly accounts: Readonly<Record<AccountName, FakeAccount>>;
+  readonly sent: Sent[];
+  readonly anon: FakeLimiter;
+  readonly credentials: FakeLimiter;
+  /** Every subrequest made: the calls the fakes received and the limiters' charges. */
+  subrequests(): number;
+  /** The calls that make or change something: an agent, a repository, grants. */
+  writes(): readonly Sent[];
+}
+
+interface FakeOptions {
+  /** The repository's ref log, for its `GET /log`. */
+  readonly log?: readonly Repo.RefUpdate[] | undefined;
+  /** ACCEPTANCE_TOKEN; the pool's by default. */
+  readonly acceptanceToken?: string | undefined;
+  readonly anonAllow?: number | undefined;
+  /** How many grant calls the Tenant fails (503) before it answers. */
+  readonly grantFailures?: number | undefined;
+}
+
+function fakeWorld(options: FakeOptions = {}): FakeWorld {
+  const sent: Sent[] = [];
+  const anon = new FakeLimiter(options.anonAllow);
+  const credentials = new FakeLimiter();
+  const accounts = newAccounts();
+  const known = Object.values(accounts);
+  const log = options.log ?? [];
+  const grantFailures = { left: options.grantFailures ?? 0 };
+  return {
+    accounts,
+    bindings: {
+      AuthService: fakeStub("auth", "", sent, (s) => fakeAuth(s, known)),
+      RepoService: fakeStub("repo-service", "", sent, fakeRepoService),
+      TenantDomain: {
+        getByName: (name: string) =>
+          fakeStub("tenant", name, sent, (s) => fakeTenant(s, grantFailures)),
+      },
+      RepoDomain: {
+        getByName: (name: string) =>
+          fakeStub("repo", name, sent, (s) => fakeLog(s, log)),
+      },
+      directory: fakeDirectory(sent),
+      AnonLimiter: anon,
+      CredentialLimiter: credentials,
+      SERVICE_KEYS: env.SERVICE_KEYS,
+      ACCEPTANCE_TOKEN: options.acceptanceToken ?? env.ACCEPTANCE_TOKEN,
+      PRINCIPAL_PUBLIC_KEYS: env.PRINCIPAL_PUBLIC_KEYS,
+      SERVICE_PUBLIC_KEYS: env.SERVICE_PUBLIC_KEYS,
+      PUBLIC_ORIGIN: env.PUBLIC_ORIGIN,
+    },
+    sent,
+    anon,
+    credentials,
+    subrequests: () => sent.length + anon.keys.length + credentials.keys.length,
+    writes: () =>
+      sent.filter(
+        (s) =>
+          (s.to === "auth" && s.path === "/service/acceptance/agents") ||
+          s.to === "repo-service" ||
+          s.to === "tenant",
+      ),
+  };
+}
+
+/** A ref update made by `accountId` (null: no one), the n-th of the log. */
+function update(n: number, accountId: number | null): Repo.RefUpdate {
+  return {
+    seq: n,
+    ref: "refs/heads/main",
+    old: n === 1 ? "0".repeat(40) : String(n - 1).padStart(40, "a"),
+    new: String(n).padStart(40, "a"),
+    by: accountId === null ? null : { accountId, ownerId: null },
+    kind: "agent",
+    reason: "push",
+    session: null,
+    chain: [],
+    at: n,
+    kept: false,
+  };
+}
+
+/** The service claim a fake callee received, opened at `self`: its issuer, purpose and acting. */
+async function claimAt(
+  s: Sent,
+  self: IssuerName,
+): Promise<{
+  readonly iss: IssuerName;
+  readonly purpose: string;
+  readonly acting: string;
+}> {
+  const opened = await openAt(s.authorization, self);
+  if (opened === undefined || opened.claims.kind !== "service")
+    throw new Error("not a service claim");
+  return {
+    iss: opened.iss,
+    purpose: opened.claims.purpose,
+    acting: opened.claims.acting.kind,
+  };
+}
+
+export type { AccountName, Answer, FakeWorld, Sent };
+export {
+  ADMIN,
+  DIRECTORY,
+  NEW_REPO_ID,
+  READER_ID,
+  SCOUT_ID,
+  TAKEN_AGENT,
+  WRITER_ID,
+  claimAt,
+  fakeWorld,
+  newToken,
+  update,
+};

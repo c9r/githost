@@ -240,6 +240,34 @@ const TENANT_FIXTURES = {
     answer: { events: [], cursor: null },
     match: ["events", "cursor"],
   } satisfies Fixture<null, Feed.EventsAnswer>,
+  aMemberPullsTheOrgsRepositories: {
+    name: "the merge pulls a member's page of the org's repositories, with their signature",
+    method: "GET",
+    route: "/feed/pull",
+    path: "/feed/pull?kind=repos&limit=30",
+    object: tenant("org"),
+    caller: { kind: "seal", as: "member" },
+    body: null,
+    status: 200,
+    answer: {
+      repos: [
+        {
+          repoId: REPOS.orgRepo,
+          name: "vault",
+          ownerId: ACCOUNTS.org,
+          ownerLogin: "octo-org",
+          visibility: "private",
+          createdAt: 0,
+          role: "read",
+        },
+      ],
+      cursor: null,
+      sig: "s1",
+      epoch: 1,
+    },
+    // The signature is a hash, and the epoch counts the world's setup: the merge only carries them.
+    match: ["repos", "cursor"],
+  } satisfies Fixture<null, Feed.PullAnswer>,
   theMergeReadsTheHead: {
     name: "the merge reads a Tenant's head",
     method: "GET",

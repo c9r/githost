@@ -40,12 +40,16 @@ const TOLD_REASONS: readonly Inbox.Reason[] = [
 ];
 
 /** Whom an event tells by name: its payload's `tell`, `[{accountId, reason}]`, as far as it reads. */
+/** The most accounts one event's `tell` reaches; the rest are dropped. */
+const TELL_MAX = 20;
+
 function toldOf(
   event: Events.Val,
 ): { readonly accountId: number; readonly reason: Inbox.Reason }[] {
   const tell = event.payload.tell;
   if (!Array.isArray(tell)) return [];
-  const items: readonly unknown[] = tell;
+  // Bounded so a payload can't fan out without limit: a decision names a handful of accounts.
+  const items: readonly unknown[] = tell.slice(0, TELL_MAX);
   const out: { accountId: number; reason: Inbox.Reason }[] = [];
   for (const t of items) {
     if (typeof t !== "object" || t === null) continue;

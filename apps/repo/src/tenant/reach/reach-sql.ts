@@ -549,6 +549,29 @@ function teamsOf(sql: SqlStorage, accountId: number): number[] {
     .map((r) => r.teamId);
 }
 
+/**
+ * Whether the owner term of the rule can rank any repository here for the account: it owns one,
+ * owns an agent that does, or is an agent of an owner here. Bounded by the account's own agents.
+ */
+function ownsHere(sql: SqlStorage, accountId: number): boolean {
+  return (
+    sql
+      .exec<{ readonly owns: number }>(
+        "SELECT (EXISTS (SELECT 1 FROM repos WHERE owner_id = ?)" +
+          " OR EXISTS (SELECT 1 FROM accounts bo" +
+          " JOIN accounts bu ON bu.account_id = bo.owner_id AND bu.kind = 'User'" +
+          " JOIN repos r ON r.owner_id = bo.account_id" +
+          " WHERE bo.owner_id = ? AND bo.kind = 'Bot')" +
+          " OR EXISTS (SELECT 1 FROM accounts ag JOIN repos r ON r.owner_id = ag.owner_id" +
+          " WHERE ag.account_id = ? AND ag.kind = 'Bot')) AS owns",
+        accountId,
+        accountId,
+        accountId,
+      )
+      .one().owns === 1
+  );
+}
+
 // ---- direct grants ----
 
 type AccessRow = {
@@ -596,6 +619,18 @@ function removeAccess(
       accountId,
     )
     .toArray()[0];
+}
+
+/** Whether the account holds any direct grant here. */
+function hasAccess(sql: SqlStorage, accountId: number): boolean {
+  return (
+    sql
+      .exec<{ readonly any: number }>(
+        "SELECT EXISTS (SELECT 1 FROM access WHERE account_id = ?) AS any",
+        accountId,
+      )
+      .one().any === 1
+  );
 }
 
 function selectAccess(
@@ -876,6 +911,8 @@ export {
   removeTeamMember,
   listTeamMembers,
   teamsOf,
+  ownsHere,
+  hasAccess,
   putTeamGrant,
   removeTeamGrant,
   repoTeams,

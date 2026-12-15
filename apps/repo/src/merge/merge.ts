@@ -148,6 +148,41 @@ interface MergeBox {
   readonly canAutoMerge: boolean;
 }
 
+/** PUT /pulls/:n/merge: how, and the head the caller saw (GitHub's `sha`), refused when it moved. */
+interface MergeRequest {
+  readonly method: Pulls.MergeMethod;
+  readonly commitTitle?: string | undefined;
+  readonly commitMessage?: string | undefined;
+  readonly sha?: Repo.Oid | undefined;
+}
+
+/** A merge done: the base's new tip, and how it moved there. */
+interface MergeDone {
+  readonly ok: true;
+  readonly oid: Repo.Oid;
+  readonly method: Pulls.MergeMethod | "fast-forward";
+  readonly merged: true;
+}
+
+/**
+ * A merge refused, as an answer with its status: 405 the gate or a conflict (`blockers`,
+ * `conflicts`), 409 the head or the base moved, 403 the merger's path grants or the payer's plan,
+ * 422 or 503 the engine's refusal.
+ */
+interface MergeRefused {
+  readonly ok: false;
+  readonly status: number;
+  readonly type:
+    | "not-mergeable"
+    | "conflict"
+    | "paths"
+    | "over-limit"
+    | "unavailable";
+  readonly message: string;
+  readonly blockers?: readonly Blocker[] | undefined;
+  readonly conflicts?: readonly string[] | undefined;
+}
+
 /**
  * MergePath's refusal after the gate passed: a push hook's (its lines), or the caller's path grants
  * (the paths it may not write, as a reason). Auto-merge turns itself off with it; the queue removes
@@ -158,6 +193,9 @@ type Refusal =
   | { readonly refused: "paths"; readonly reason: string };
 
 export type {
+  MergeRequest as Request,
+  MergeDone as Done,
+  MergeRefused as Refused,
   Refusal,
   MethodState,
   Methods,
