@@ -8,6 +8,7 @@ import migration0002 from "../../migrations/issues/0002-sweep.sql";
 import migration0003 from "../../migrations/issues/0003-reactions-order.sql";
 import migration0004 from "../../migrations/issues/0004-timeline-order.sql";
 import migration0005 from "../../migrations/issues/0005-reach.sql";
+import migration0006 from "../../migrations/issues/0006-closing.sql";
 import type * as Repo from "../repo/repo.ts";
 import * as Issues from "./issues.ts";
 import * as IssuesReach from "./issues-reach.ts";
@@ -28,6 +29,7 @@ const issuesMigrations: readonly Migration[] = [
     sql: migration0004,
   },
   { aspect: "issues", version: 5, name: "reach", sql: migration0005 },
+  { aspect: "issues", version: 6, name: "closing", sql: migration0006 },
 ];
 
 /** The aspect's versions table (@githost/lib/versions). */
@@ -1965,6 +1967,7 @@ function selectNextSweepDue(sql: SqlStorage): number | null {
 
 export type {
   SliceFrom,
+  ClosingRow,
   IssueRow,
   IssueInsert as Insert,
   IssueUpdate as Update,
@@ -1973,7 +1976,141 @@ export type {
   CommentRow,
   CommentInsert,
 };
+// ---- closing ranges (issues-closing.ts) ----
+
+type ClosingRow = {
+  readonly id: number;
+  readonly actorId: number | null;
+  readonly actorOwnerId: number | null;
+  readonly old: string;
+  readonly new: string;
+  readonly started: number;
+  readonly start: string | null;
+  readonly done: number;
+  readonly attempts: number;
+  readonly failingSince: number | null;
+};
+
+const CLOSING_COLUMNS =
+  "id, actor_id AS actorId, actor_owner_id AS actorOwnerId, old, new, started, start, done, " +
+  "attempts, failing_since AS failingSince";
+
+/**
+ * A range for `by` (null: no one) moving the branch from `old` to `new`. When the newest range is
+ * this pusher's and no step has begun reading it, it's widened to `new` (its id returned, nothing
+ * to enqueue): widening one being read would lose what it gained, and widening past another
+ * pusher's would credit their commits to this one. Else a new range (`created`).
+ */
+function putClosing(
+  sql: SqlStorage,
+  by: Repo.Actor | null,
+  old: string,
+  next: string,
+): { readonly id: number; readonly created: boolean } {
+  const newest = sql
+    .exec<{ id: number; actorId: number | null; started: number }>(
+      "SELECT id, actor_id AS actorId, started FROM issue_closing ORDER BY id DESC LIMIT 1",
+    )
+    .toArray()[0];
+  if (
+    newest !== undefined &&
+    newest.started === 0 &&
+    newest.actorId === (by?.accountId ?? null)
+  ) {
+    sql.exec("UPDATE issue_closing SET new = ? WHERE id = ?", next, newest.id);
+    return { id: newest.id, created: false };
+  }
+  const by = Acts.actorOf(act);
+  const id = sql
+    .exec<{ id: number }>(
+      "INSERT INTO issue_closing (actor_id, actor_owner_id, old, new) VALUES (?, ?, ?, ?) RETURNING id",
+      by?.accountId ?? null,
+      by?.ownerId ?? null,
+      old,
+      next,
+    )
+    .one().id;
+  return { id, created: true };
+}
+
+function selectClosing(sql: SqlStorage, id: number): ClosingRow | undefined {
+  return sql
+    .exec<ClosingRow>(
+      "SELECT " + CLOSING_COLUMNS + " FROM issue_closing WHERE id = ?",
+      id,
+    )
+    .toArray()[0];
+}
+
+/** A step begins reading the range: it's no longer widened. */
+function startClosing(sql: SqlStorage, id: number): void {
+  sql.exec("UPDATE issue_closing SET started = 1 WHERE id = ?", id);
+}
+
+/** The next page walks from `start` (JSON commit ids); a read succeeded. */
+function pageClosing(sql: SqlStorage, id: number, start: string): void {
+  sql.exec(
+    "UPDATE issue_closing SET start = ?, done = 0, attempts = 0, failing_since = NULL WHERE id = ?",
+    start,
+    id,
+  );
+}
+
+/** The current page handled through its `done` oldest commits; a read succeeded. */
+function partClosing(sql: SqlStorage, id: number, done: number): void {
+  sql.exec(
+    "UPDATE issue_closing SET done = ?, attempts = 0, failing_since = NULL WHERE id = ?",
+    done,
+    id,
+  );
+}
+
+/** A failed read counted: the attempts in a row, and when the first of them was. */
+function failClosing(
+  sql: SqlStorage,
+  id: number,
+  now: number,
+): { readonly attempts: number; readonly failingSince: number } {
+  return sql
+    .exec<{ attempts: number; failingSince: number }>(
+      "UPDATE issue_closing SET attempts = attempts + 1, failing_since = COALESCE(failing_since, ?) " +
+        "WHERE id = ? RETURNING attempts, failing_since AS failingSince",
+      now,
+      id,
+    )
+    .one();
+}
+
+/** Whether `commit` has already closed issue `number` (a page read again closes nothing twice). */
+function closedByCommit(
+  sql: SqlStorage,
+  number: number,
+  commit: string,
+): boolean {
+  return (
+    sql
+      .exec(
+        "SELECT 1 FROM issue_events WHERE number = ? AND event = 'closed' AND json_extract(data, '$.commitOid') = ? LIMIT 1",
+        number,
+        commit,
+      )
+      .toArray().length > 0
+  );
+}
+
+function deleteClosing(sql: SqlStorage, id: number): void {
+  sql.exec("DELETE FROM issue_closing WHERE id = ?", id);
+}
+
 export {
+  putClosing,
+  selectClosing,
+  startClosing,
+  pageClosing,
+  partClosing,
+  failClosing,
+  deleteClosing,
+  closedByCommit,
   issuesMigrations as migrations,
   armSweep,
   setSweepDue,
