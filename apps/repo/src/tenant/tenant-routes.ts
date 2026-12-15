@@ -138,7 +138,7 @@ const TENANT_ROUTES: readonly Route[] = [
     aspect: "reach",
     method: "GET",
     path: "/reach/members",
-    accepts: [principal],
+    accepts: [principal, service(["auth"], "members")],
     subrequests: 1,
     summary:
       "The org's members by account id, paged (?after=&limit=), only owners or only members with ?role= (an index, in the read), and the total of the role asked (a trigger-kept count).",

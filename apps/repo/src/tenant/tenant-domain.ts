@@ -690,7 +690,8 @@ class TenantDomain extends DurableObject<Env> {
         return json(ReachOps.which(context, idsOf(await readObject(request))));
       }
       case "GET /reach/members": {
-        TenantAuth.requireInside(access);
+        // auth's `members` pages an org's owners to deliver its account notices.
+        if (!isService(access.opened)) TenantAuth.requireInside(access);
         const limit = limitParam(url, PAGE);
         const role = url.searchParams.get("role");
         if (role !== null && role !== "" && !isMemberRole(role))
