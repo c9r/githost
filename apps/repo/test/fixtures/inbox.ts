@@ -289,18 +289,6 @@ const INBOX_FIXTURES = {
     answer: { delivery: null },
     match: ["delivery"],
   } satisfies Fixture<null, Inbox.TakeAnswer>,
-  accountSaysTheAgentsChain: {
-    name: "Account says an agent's upward chain",
-    method: "PUT",
-    route: "/chain",
-    path: "/chain",
-    object: inbox("agent"),
-    caller: { kind: "service", iss: "auth", purpose: "chain", for: null },
-    body: { owner: ACCOUNTS.person, chain: [], version: 1 },
-    status: 200,
-    answer: { owner: ACCOUNTS.person, chain: [], version: 1 },
-    match: ["owner", "chain", "version"],
-  } satisfies Fixture<Inbox.Chain, Inbox.Chain>,
   theAgentAcksATakenDelivery: {
     name: "the agent acks a taken delivery",
     method: "POST",

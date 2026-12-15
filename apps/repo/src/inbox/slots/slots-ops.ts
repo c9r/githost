@@ -305,7 +305,8 @@ function deliverSlot(
     ? [...(stored(row.askers, idsOf) ?? [])]
     : [];
   if (
-    next === "now" &&
+    // A message's sender may wake whoever they may message.
+    (next === "now" || reason === "message") &&
     d.actor !== null &&
     !askers.includes(d.actor.accountId) &&
     askers.length < 5
@@ -777,7 +778,12 @@ function whoOf(
     repo === undefined
       ? null
       : (roles.get(pairKey(repo.repoId, actorId)) ?? null);
-  if (actorId === chain.owner) return { relation: "person", role };
+  // Its person, or, for an organization's agent, the person its chain starts from.
+  if (
+    actorId === chain.owner ||
+    (chain.chain.includes(actorId) && !isAgentId(actorId))
+  )
+    return { relation: "person", role };
   if (chain.chain.includes(actorId)) return { relation: "tree", role };
   if (repo === undefined) return NO_ONE;
   const teammate =
@@ -894,7 +900,10 @@ async function settle(
       }
       const who = whoOf(chain, self, actorIdOf(r), repo, roles);
       // Asked to look now where it isn't known to write itself: only its tree may wake it.
-      if (repo === undefined || !writes(roles.get(pairKey(repo.repoId, self))))
+      if (
+        r.repo !== null &&
+        (repo === undefined || !writes(roles.get(pairKey(repo.repoId, self))))
+      )
         SlotsSql.dropAskers(sql, r.key);
       const out = fireSlot(context, r.key, t, who);
       if (out !== undefined) fired.push(out);
