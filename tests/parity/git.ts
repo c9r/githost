@@ -624,7 +624,7 @@ const GIT: readonly Row[] = [
     main: "crates/engine/src/main.rs:1646",
     check:
       "Pack object count against the engine class (objects in the repo plus the pack header's count over max_objects)",
-    system: "crates/engine/src/main.rs:1506",
+    system: "crates/engine/src/main.rs:1756",
     anchor: "if needs > max {",
     status: "same",
     how: "[G-git-53] ",
