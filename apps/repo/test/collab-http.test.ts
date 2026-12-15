@@ -56,6 +56,8 @@ function fakes(
   roles: ReadonlyMap<number, Reach.RoleAnswer["role"]> = new Map(),
   /** The owner org's teams by slug, read at each call as a live Tenant would answer. */
   teams: ReadonlyMap<string, readonly number[]> = new Map(),
+  /** An account's collaborator grant's ref patterns, when it has one. */
+  scoped: ReadonlyMap<number, readonly string[]> = new Map(),
 ): Fakes {
   const calls: string[] = [];
   const told: string[] = [];
@@ -74,7 +76,13 @@ function fakes(
           return {
             role: roles.get(q.accountId) ?? null,
             epoch: 1,
-            refs: [],
+            refs: [...scoped]
+              .filter(([id]) => id === q.accountId)
+              .map(([accountId, patterns]) => ({
+                accountId,
+                login: "u" + String(accountId),
+                patterns,
+              })),
             paths: [],
             // Production's answer for an unrestricted agent (and ignored for a person).
             hooks: false,
@@ -429,6 +437,36 @@ describe("team mentions over HTTP", () => {
 });
 
 describe("pulls over HTTP", () => {
+  it("holds a verdict to the reviewer's refs on the pull's base, as main did; a comment needs none", async () => {
+    const f = fakes(
+      new Map([[MEMBER, "write"]]),
+      new Map(),
+      new Map([[MEMBER, ["refs/heads/agent/*"]]]),
+    );
+    const { stub, repoId } = await repo("public", f);
+    const opened = await call(stub, OWNER, "POST", "/pulls", {
+      title: "Wrap the header",
+      head: { ref: "wrap", oid: B, repoId },
+      base: { ref: "main", oid: A, repoId },
+    });
+    const reviews =
+      "/pulls/" + String((opened.body as Pulls.Stored).issue.number) + "/reviews";
+    const approve = await call(stub, MEMBER, "POST", reviews, {
+      event: "APPROVE",
+    });
+    expect(approve.status).toBe(403);
+    expect(JSON.stringify(approve.body)).toContain("ref scope");
+    const changes = await call(stub, MEMBER, "POST", reviews + "/pending/events", {
+      event: "REQUEST_CHANGES",
+      body: "No.",
+    });
+    expect(changes.status).toBe(403);
+    expect(
+      (await call(stub, MEMBER, "POST", reviews, { event: "COMMENT", body: "Hm." }))
+        .status,
+    ).toBe(201);
+  });
+
   it("opens a pull, takes a member's approval, and reads the page and the commit's pulls", async () => {
     const f = fakes(new Map([[MEMBER, "write"]]));
     const { stub, repoId } = await repo("public", f);
