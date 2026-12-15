@@ -393,6 +393,8 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
   }
   if (a === "notifications")
     return await routeNotifications(call, routing.request.method, s);
+  if (s.length === 2 && a === "user" && b === "notices")
+    return await get(() => NotificationsOps.getNotices(call));
   if (s.length === 2 && a === "user" && b === "agents")
     return await post(() => PrincipalsOps.postAgent(call, undefined));
   if (s.length === 3 && a === "orgs" && b !== undefined && c === "agents")

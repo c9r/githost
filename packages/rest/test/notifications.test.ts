@@ -5,6 +5,7 @@ import {
   BOUNDS,
   deleteThreadSubscription,
   getThread,
+  listNotices,
   listNotifications,
   markAllRead,
   markRepoRead,
@@ -16,6 +17,7 @@ import {
 import { cursorOf } from "../src/page.ts";
 import {
   INBOX_NEXT,
+  MESSAGE_THREAD,
   MONA,
   MUTED_AT,
   ORIGIN,
@@ -32,6 +34,33 @@ const status =
   (code: number, type: string) =>
   (e: unknown): boolean =>
     e instanceof HttpError && e.status === code && e.type === type;
+
+void describe("listNotices", () => {
+  void it("answers the caller's threads with no repository, which GitHub's list leaves out", async () => {
+    const { deps, counts, inboxCalls } = world(mona);
+    const page = await listNotices(deps, { all: true });
+    assert.deepEqual(
+      inboxCalls.map((c) => c.path),
+      ["/threads?all=true&place=account&limit=50"],
+    );
+    assert.deepEqual(
+      page.items.map((t) => [t.id, t.repository, t.subject.type]),
+      [[String(MESSAGE_THREAD.threadId), null, "Message"]],
+    );
+    const [m] = page.items;
+    assert.ok(m !== undefined);
+    assert.deepEqual(m.actor, {
+      login: "mona/helper",
+      type: "Bot",
+      owner: "mona",
+    });
+    assert.deepEqual(m.message, { text: MESSAGE_THREAD.text });
+    within(counts, BOUNDS.listNotices, 2);
+    // GitHub's own list never carries it.
+    const gh = await listNotifications(world(mona).deps, { all: true });
+    assert.ok(gh.items.every((t) => t.repository !== null));
+  });
+});
 
 void describe("listNotifications", () => {
   void it("answers the caller's threads with their repositories and people named in one batch", async () => {
@@ -61,7 +90,7 @@ void describe("listNotifications", () => {
     assert.equal(page.next, null);
     assert.deepEqual(
       inboxCalls.map((c) => [c.object, c.path]),
-      [["i" + String(MONA), "/threads?limit=50"]],
+      [["i" + String(MONA), "/threads?place=repository&limit=50"]],
     );
     within(counts, BOUNDS.listNotifications, 2);
   });
@@ -76,7 +105,7 @@ void describe("listNotifications", () => {
     });
     assert.equal(
       inboxCalls[0]?.path,
-      "/threads?all=true&participating=true&since=5&before=9&limit=3",
+      "/threads?all=true&participating=true&since=5&before=9&place=repository&limit=3",
     );
     const cursor = page.next;
     assert.equal(cursor, cursorOf("threads", INBOX_NEXT));
@@ -86,7 +115,9 @@ void describe("listNotifications", () => {
     assert.deepEqual(rest, { items: [], next: null });
     assert.equal(
       next.inboxCalls[0]?.path,
-      "/threads?cursor=" + encodeURIComponent(INBOX_NEXT) + "&limit=50",
+      "/threads?place=repository&cursor=" +
+        encodeURIComponent(INBOX_NEXT) +
+        "&limit=50",
     );
     // Nothing to name: no directory read.
     within(next.counts, BOUNDS.listNotifications, 1);

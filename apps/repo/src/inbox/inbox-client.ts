@@ -104,6 +104,7 @@ async function listInboxThreads(
           since: q.since,
           before: q.before,
           repoId: q.repoId,
+          place: q.place ?? null,
           cursor: q.cursor,
           limit: q.limit,
         }),

@@ -643,6 +643,15 @@ const REST_ROUTES: readonly Route[] = [
   {
     aspect: "rest",
     method: "GET",
+    path: "/api/v3/user/notices",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "?all=&since=&before=&per_page=&page=: githost's own, the caller's threads with no repository that GitHub's list leaves out (account notices and messages, repository: null, a message with its whole text), newest first, unread unless all (main's): rest listNotices (Inbox threads 1, directory 1).",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
     path: "/api/v3/notifications/count",
     accepts: [raw],
     subrequests: CALLER_CALLS + 1,

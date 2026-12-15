@@ -544,6 +544,25 @@ describe("the Inbox's edge", () => {
       text: "Can you look at the kiosk build?\nIt drops a frame.",
       actor: { accountId: A.agent, kind: "Bot" },
     });
+    // GitHub's list takes a repository's threads; GET /user/notices the account's own.
+    await deliver(name, delivery(41, { event: "place-1" }));
+    await settle(name);
+    const places = async (place: string) =>
+      (await threadsOf(name, "person", "?all=true&place=" + place)).threads.map(
+        (t) => (t.repo === null ? "account" : "repository"),
+      );
+    expect(new Set(await places("account"))).toEqual(new Set(["account"]));
+    expect(new Set(await places("repository"))).toEqual(
+      new Set(["repository"]),
+    );
+    const bad = await call(
+      name,
+      "GET",
+      "/threads?place=elsewhere",
+      as("person"),
+    );
+    expect(bad.status).toBe(400);
+    await bad.text();
     const self = await call(name, "POST", "/messages", as("person"), {
       text: "hi",
       repoId: null,

@@ -391,7 +391,9 @@ const ACCOUNT_CALLS: readonly (readonly [string, string, string, unknown])[] = [
 
 /** A route of the notifications area: the caller's own Inbox. */
 const notificationsRoute = (path: string): boolean =>
-  /^\/api\/v3\/(notifications|repos\/:owner\/:repo\/notifications$)/.test(path);
+  /^\/api\/v3\/(notifications|user\/notices$|repos\/:owner\/:repo\/notifications$)/.test(
+    path,
+  );
 
 const N_ = "/api/v3/notifications";
 
@@ -403,6 +405,7 @@ const NOTIFICATION_CALLS: readonly (readonly [
   unknown,
 ])[] = [
   ["GET", N_, N_ + "?all=true", undefined],
+  ["GET", "/api/v3/user/notices", "/api/v3/user/notices?all=true", undefined],
   ["GET", N_, N_ + "?wait=5", undefined],
   ["PUT", N_, N_, { last_read_at: "2026-12-15T00:00:00Z" }],
   ["GET", N_ + "/count", N_ + "/count", undefined],
@@ -2459,6 +2462,7 @@ describe("each route's subrequest bound", () => {
       ["POST " + N_ + "/read"]: 3 + B.readSubject,
       ["GET " + R_ + "/notifications"]: 3 + B.repoNotifications,
       ["PUT " + R_ + "/notifications"]: 3 + B.markRepoRead,
+      ["GET /api/v3/user/notices"]: 3 + B.listNotices,
     });
   });
 

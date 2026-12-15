@@ -193,6 +193,15 @@ function flagParam(url: URL, name: string): boolean {
   return v === "true" || v === "1";
 }
 
+/** `?place=`: repository or account, else 400; undefined when absent. */
+function placeParam(url: URL): Inbox.ThreadPlace | undefined {
+  const v = url.searchParams.get("place");
+  if (v === null || v === "") return undefined;
+  return v === "repository" || v === "account"
+    ? v
+    : contract("place is repository or account");
+}
+
 /** `?name=` as an integer, or null when absent. */
 function optionalInt(url: URL, name: string): number | null {
   const v = url.searchParams.get(name);
@@ -589,6 +598,7 @@ class InboxDomain extends DurableObject<Env> {
           since: optionalInt(url, "since"),
           before: optionalInt(url, "before"),
           repoId: optionalInt(url, "repoId"),
+          place: placeParam(url),
           cursor: url.searchParams.get("cursor"),
           limit: threadsLimit(url),
         };
