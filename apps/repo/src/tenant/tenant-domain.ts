@@ -1001,7 +1001,6 @@ class TenantDomain extends DurableObject<Env> {
         return json(
           ViewsOps.agentRepos(access, {
             accountId: requiredIntParam(url, "accountId"),
-            chain: chainParam(url),
             after: url.searchParams.get("after"),
             limit: limitParam(url, PAGE),
           }),
@@ -1014,7 +1013,6 @@ class TenantDomain extends DurableObject<Env> {
             access,
             {
               accountId: requiredIntParam(url, "accountId"),
-              chain: chainParam(url),
               cursor: url.searchParams.get("cursor"),
               limit: limitParam(url, PAGE),
             },

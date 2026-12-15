@@ -583,18 +583,19 @@ function received(
 
 /**
  * An agent of this Tenant's, read as auth's agent pages admit readers (session-ops' requireReader):
- * the agent itself, any account in its chain (`chain`, the agent's, as auth's tree has it: its
- * person and each parent agent), and this Tenant's owners (its person, or the org's owners).
- * 404 for anyone else, and for an account that isn't an agent homed here.
+ * the agent itself, any account in its chain (its person and each parent agent), and this Tenant's
+ * owners (its person, or the org's owners). The chain is the home's own record (account/chain,
+ * from auth's tree), never a caller's: none kept, only the agent and the owners read. 404 for
+ * anyone else, and for an account that isn't an agent homed here. Answers the chain kept ([] for
+ * none), which caps the roles the agent's pages show.
  */
 function requireAgentReader(
   access: Tenant.ContextAccess,
   accountId: number,
-  chain: readonly number[],
-): void {
-  if (chain.length > Reach.MAX_CHAIN)
-    contract("A chain is at most " + String(Reach.MAX_CHAIN) + " links");
-  const agent = DirectorySql.selectAccount(access.context.sql, accountId);
+): readonly number[] {
+  const { sql } = access.context;
+  const agent = DirectorySql.selectAccount(sql, accountId);
+  const chain = DirectorySql.selectChain(sql, accountId) ?? [];
   const p = TenantAuth.principalOf(access);
   if (
     agent === undefined ||
@@ -611,6 +612,7 @@ function requireAgentReader(
       type: "not-found",
       message: "No such agent here",
     });
+  return chain;
 }
 
 /**
@@ -624,7 +626,7 @@ function activity(
   q: Views.ActivityQuery,
   now: number,
 ): Views.ActivityAnswer {
-  requireAgentReader(access, q.accountId, q.chain);
+  requireAgentReader(access, q.accountId);
   let before: [number, number, number] | null = null;
   if (q.cursor !== null && q.cursor !== "") {
     const parts = q.cursor.split(".").map(Number);
@@ -685,7 +687,7 @@ const AGENT_REPOS_WINDOW = 1_000;
 
 /**
  * `GET /views/repos`: an agent's repositories, at its home, by id: the home's own it ranks on, with
- * the role it acts with (its chain's cap applied), and its grants elsewhere, with the role as
+ * the role it acts with (the cap of the chain its home keeps applied), and its grants elsewhere, with the role as
  * granted (`effective` false: the cap there isn't known here). For the agent itself, its chain, or
  * the Tenant's owners (requireAgentReader); 404 for anyone else, and for an account that isn't an
  * agent of this Tenant's. One window of AGENT_REPOS_WINDOW of the home's repositories a page, so a
@@ -698,7 +700,7 @@ function agentRepos(
   const context = access.context;
   const { sql } = context;
   const tenantId = context.entity.tenantId;
-  requireAgentReader(access, q.accountId, q.chain);
+  const chain = requireAgentReader(access, q.accountId);
   const after = q.after === null || q.after === "" ? 0 : Number(q.after);
   if (!Number.isSafeInteger(after) || after < 0)
     contract("after is not one this list gave");
@@ -706,7 +708,7 @@ function agentRepos(
   const home: Views.AgentRepo[] = ReachSql.rankedRepos(
     sql,
     q.accountId,
-    q.chain,
+    chain,
     after,
     through,
     q.limit + 1,

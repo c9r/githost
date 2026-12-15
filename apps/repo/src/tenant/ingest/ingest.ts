@@ -97,7 +97,22 @@ interface AccountGrantEvent extends StreamEventBase {
   readonly grant: Reach.AgentGrant | null | "unreadable";
 }
 
+/**
+ * An agent's chain, as auth's tree has it (its creator first, up to its person): at creation, and
+ * whenever a creator's retirement moves it up. Its home keeps it, so who may read the agent's pages
+ * (and how its chain caps the roles they show) is the home's own record, never a caller's word.
+ * "unreadable" when it's off its shape or past Reach.MAX_CHAIN: kept as no chain, so only the agent
+ * and the home's owners read (fail closed).
+ */
+interface AccountChainEvent extends StreamEventBase {
+  readonly type: "account/chain";
+  /** The agent. */
+  readonly accountId: number;
+  readonly chain: readonly number[] | "unreadable";
+}
+
 type AccountEvent =
+  | AccountChainEvent
   | AccountCreatedEvent
   | AccountRenamedEvent
   | AccountProfileEvent
@@ -252,6 +267,7 @@ export type {
   StreamRef,
   StreamEvent,
   AccountEvent,
+  AccountChainEvent,
   AccountCreatedEvent,
   AccountRenamedEvent,
   AccountProfileEvent,
