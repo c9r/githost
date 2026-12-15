@@ -4763,7 +4763,7 @@ export const area: Area = {
       main: "apps/gateway/src/issues/routes.ts:1243",
       check:
         "PATCH and DELETE /issues/comments/:id on an issue-file comment (id > FILE_COMMENT_BASE): only the comment file's author or a caller with issues:triage, then a conversation commit as the caller.",
-      system: "apps/repo/src/record/record-routes.ts:161",
+      system: "apps/repo/src/record/record-routes.ts:152",
       anchor: 'method: "PATCH",',
       status: "different",
       how: "Issue-file comments are not reachable by REST comment id in the system; they are edited/removed via PATCH/DELETE /record/file, which requires contents:write (write role, ref checks) for everyone, stricter than author-or-triage.",
@@ -5036,7 +5036,7 @@ export const area: Area = {
       main: "apps/gateway/src/issues/routes.ts:1186",
       check:
         "PATCH /issues/:n on an issue file refuses title/body changes (422): its text changes only by a commit.",
-      system: "apps/repo/src/record/record-routes.ts:161",
+      system: "apps/repo/src/record/record-routes.ts:152",
       anchor: 'method: "PATCH",',
       status: "different",
       how: "System edits issue files only through PATCH /record/file, which is itself a commit (contents:write, base blob, 409 on change), so text never changes outside a commit. As strong.",
@@ -6346,10 +6346,11 @@ export const area: Area = {
       main: "apps/gateway/src/api.ts:814",
       check:
         "GET issues/schema (api.ts:814) and GET issues/counts (api.ts:824) require contents:read.",
-      system: null,
-      status: "missing",
-      how: "Gap, written up (collab-lead's call). Repo serves GET /record/schema under contents:read already; api doesn't front it. Repo piece still to build: GET /record/counts, what a project's issues' front matter holds counted by key and value (the gateway's readValueCounts), one bounded read of record_files under contents:read. Then api fronts both (plat-fetch).",
-      owner: "collab-port",
+      system: "apps/repo/src/record/record-http.ts:270",
+      anchor: 'const reader = await can(access, "contents:read")',
+      status: "same",
+      how: "Same since rev-git's collab-counts-1: api serves GET /api/repos/:o/:r/issues/schema and /issues/counts (rest getIssueSchema, getValueCounts), and the Repo's GET /record/schema and /record/counts decide contents:read at the one can() every record read passes. Counts come from the issue index in one bounded DO SQL read of the project's first 2,000 issue files (issues_complete false past that), where main counted every issue from tables it kept; keys and values capped at 50 as main's were.",
+      owner: "rev-git",
     },
     {
       id: "A-525",
@@ -7497,7 +7498,7 @@ export const area: Area = {
       main: "apps/gateway/src/index.ts:661",
       check:
         "Every successful JSON answer under /api/ to a request with no (readable) credential is scrubbed by forStranger (auth/strangers.ts): agent_owner, on_behalf_of, delegated_by, a user's creator/chain removed, a repository's grants/teams nulled — one rule for every route, so a new route can't forget it.",
-      system: "apps/api/src/service.ts:937",
+      system: "apps/api/src/service.ts:950",
       anchor: "await answerStranger(",
       status: "same",
       how: "",
@@ -7546,7 +7547,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3.ts:666",
       check:
         "An /api/v3 request that matches no route (404/405) still authenticates and is charged to the caller's meter (or its IP), and is refused 429 when over.",
-      system: "apps/api/src/service.ts:864",
+      system: "apps/api/src/service.ts:877",
       anchor: "? await RunnerOps.postJobLog(routing, id, jobId)",
       status: "same",
       how: "",
