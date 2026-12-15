@@ -260,7 +260,9 @@ const historyHref = commitsPath(name, { ref: branch, path });
   @media (hover: hover) and (pointer: fine) and (width >= 40rem) {
     .issue-doc :global(li:has(> form.convert)) { padding-inline-end: 9rem; }
     .issue-doc :global(li > form.convert) { display: inline-block; position: relative; inline-size: 0; block-size: 1lh; vertical-align: top; }
-    .issue-doc :global(li > form.convert .convert-b) { position: absolute; inset-inline-start: var(--space-1); top: 50%; translate: 0 -50%; white-space: nowrap; padding-inline: var(--space-2); }
+    /* The gap is margin, not padding, so the focus ring keeps clear of the last word; the button is
+       one line tall with its ring inside it, so the ring keeps clear of the line above too. */
+    .issue-doc :global(li > form.convert .convert-b) { position: absolute; inset-inline-start: 0; margin-inline-start: var(--space-2); top: 50%; translate: 0 -50%; white-space: nowrap; padding-inline: var(--space-1); min-height: 1lh; --focus-offset: -2px; }
     .issue-doc :global(li:not(:hover):not(:focus-within) > form.convert) { opacity: 0; }
     .issue-doc :global(li:not(:hover):not(:focus-within) > form.convert .convert-b) { pointer-events: none; }
   }
