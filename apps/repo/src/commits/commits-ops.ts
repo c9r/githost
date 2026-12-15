@@ -408,6 +408,8 @@ function hold(
     packKey: key,
     reservation,
     exp,
+    sealHash: null,
+    startedAt: now,
   };
   context.storage.transactionSync(() => {
     if (prior !== undefined) PacksSql.takeReceive(context.sql, prior.id);

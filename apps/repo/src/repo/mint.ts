@@ -4,6 +4,7 @@
 // CLAIMS_MS.
 import {
   CLAIMS_MS,
+  MAX_DISPATCH_CLAIMS_MS,
   type IssuerName,
   PACKS_AUD,
   type PacksPurpose,
@@ -87,4 +88,32 @@ async function mintPacksGrant(
 }
 
 export type { GrantParams, MintParams };
-export { JOB_GRANT_MS, REQUEST_GRANT_MS, mintPacksGrant, mintRepoSeal };
+
+/**
+ * A CI dispatch's claims for its runner, until its jobs have their own: `{kind: "dispatch"}` for this
+ * repository and dispatch only, presented at api (which passes it on) and repo, for the dispatch's
+ * horizon. The routes that take it read what they need from the dispatch's row, never the request.
+ */
+async function mintDispatchClaims(
+  serviceKeys: string,
+  p: { readonly repoId: number; readonly dispatch: string },
+): Promise<string> {
+  const key = await importSigningKey(serviceKeys, {
+    iss: "repo",
+    ring: "service",
+  });
+  return signClaims(key, {
+    sub: { kind: "dispatch", repoId: p.repoId, dispatch: p.dispatch },
+    aud: ["api", "repo"],
+    exp: Date.now() + MAX_DISPATCH_CLAIMS_MS,
+    rid: crypto.randomUUID(),
+  });
+}
+
+export {
+  JOB_GRANT_MS,
+  REQUEST_GRANT_MS,
+  mintPacksGrant,
+  mintRepoSeal,
+  mintDispatchClaims,
+};

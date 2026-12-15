@@ -172,6 +172,8 @@ async function startReceive(
       packKey: key,
       reservation: held.reservationId,
       exp,
+      sealHash: access.sealHash ?? null,
+      startedAt: now,
     });
     QueueSql.enqueue<PacksActor.ReceiveExpireMessage>(
       context.sql,
@@ -390,4 +392,7 @@ function commitReceive(access: Repo.ContextAccess, req: ReceiveCommit): Report {
   });
 }
 
-export { commitReceive, startReceive };
+/** The receive a commit is for (RepoService sets it): lets the commit present its start's claim. */
+const RECEIVE_HEADER = "x-githost-receive";
+
+export { commitReceive, RECEIVE_HEADER, startReceive };

@@ -15,7 +15,7 @@ import type * as Directory from "./directory-port.ts";
 import type * as Inbox from "./inbox-port.ts";
 import { engineDomain, engineService } from "@githost/engine/client";
 import type { CodeAction, Granted, GrantScope } from "@githost/engine/contract";
-import { mintPacksGrant, mintRepoSeal } from "./mint.ts";
+import { mintDispatchClaims, mintPacksGrant, mintRepoSeal } from "./mint.ts";
 import type * as Repo from "./repo.ts";
 import type * as Runner from "./runner-port.ts";
 import type * as Tenant from "./tenant-port.ts";
@@ -372,8 +372,12 @@ function engineAnswer<T>(
  */
 function runnerPort(env: Env): Runner.Port {
   return {
-    async dispatch(dispatch, token) {
+    async dispatch(dispatch, repoId) {
       try {
+        const token = await mintDispatchClaims(env.SERVICE_KEYS, {
+          repoId,
+          dispatch: dispatch.dispatchId,
+        });
         const seal = await mintRepoSeal(env.SERVICE_KEYS, {
           sub: { kind: "service", purpose: "runner.dispatch", anonymous: true },
           aud: ["engine"],

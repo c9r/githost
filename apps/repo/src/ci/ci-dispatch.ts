@@ -55,6 +55,8 @@ interface DispatchDef extends DispatchRef {
   readonly body: DispatchBody;
   /** Who the run is for: null for one made for no one, which is never sent. */
   readonly actorId: Repo.AccountId | null;
+  /** That actor's owner, for an agent. */
+  readonly actorOwnerId: Repo.AccountId | null;
 }
 
 type DispatchState = "pending" | "sent" | "refused" | "failed" | "cancelled";
@@ -74,6 +76,7 @@ type DispatchRow = {
   readonly eventId: string | null;
   readonly body: string;
   readonly actorId: number | null;
+  readonly actorOwnerId: number | null;
   readonly state: DispatchState;
   readonly tries: number;
   readonly nextAt: number | null;
@@ -87,7 +90,45 @@ type DispatchSent =
   | { readonly kind: "taken" }
   | { readonly kind: "retry"; readonly error: string };
 
+/** A dispatch's workflow files at its commit, as the engine reads them (`workflows`, capped). */
+interface DispatchWorkflows {
+  readonly files: readonly {
+    readonly path: string;
+    readonly content: string;
+  }[];
+  /** Files were left out: past 100, or past 512 KiB each or 4 MiB in all. */
+  readonly truncated: boolean;
+}
+
+/** One job of a registration: its key in the workflow, its name, and the keys it needs. */
+interface RegisterJob {
+  readonly key: string;
+  readonly name: string;
+  readonly needs: readonly string[];
+}
+
+/** `POST /ci/dispatches/:id/runs`: the run the runner made of one workflow of the dispatch. */
+interface RegisterBody {
+  /** `.github/workflows/<file>`. */
+  readonly workflowPath: string;
+  readonly workflowName: string;
+  readonly jobs: readonly RegisterJob[];
+  /** The run's display title (a push's head commit subject), when the dispatch has none. */
+  readonly title?: string | undefined;
+}
+
+/** What a registration made, or made before: the run and each job's id by key. */
+interface Registered {
+  readonly runId: number;
+  readonly runNumber: number;
+  readonly jobs: readonly { readonly key: string; readonly jobId: number }[];
+}
+
 export type {
+  RegisterJob,
+  RegisterBody,
+  Registered,
+  DispatchWorkflows as Workflows,
   DispatchPull as Pull,
   DispatchWire as Wire,
   DispatchBody as Body,

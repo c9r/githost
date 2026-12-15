@@ -258,15 +258,11 @@ function receiveOf(body: Json): Views.ReceiveBody {
   if (!isInt(body.from) || !isInt(body.first) || body.first < 1)
     return contract("from and first must be ids");
   if (!Array.isArray(body.items)) return contract("items must be a list");
-  const items = body.items.map((v: unknown): Views.Item => {
-    if (!isObject(v) || !isInt(v.accountId))
-      return contract("each item names an accountId");
-    if (v.kind === "unsource")
-      return { kind: "unsource", accountId: v.accountId };
-    if (v.kind === "source" && (v.role === null || isMemberRole(v.role)))
-      return { kind: "source", accountId: v.accountId, role: v.role };
-    return contract("an item is a source or an unsource");
-  });
+  const items = body.items.map(
+    (v: unknown): Views.Item =>
+      ViewsOps.parseItem(v) ??
+      contract("an item is a source, an unsource, an invited or an uninvited"),
+  );
   return { from: body.from, first: body.first, items };
 }
 
@@ -950,6 +946,15 @@ class TenantDomain extends DurableObject<Env> {
       case "POST /views/receive":
         return json(
           ViewsOps.receive(context, receiveOf(await readObject(request))),
+        );
+      case "GET /views/invitations":
+        return json(
+          ViewsOps.received(
+            context,
+            TenantAuth.principalOf(access).id,
+            new URL(request.url).searchParams.get("cursor"),
+            Date.now(),
+          ),
         );
       case "GET /views/sources":
         return json(

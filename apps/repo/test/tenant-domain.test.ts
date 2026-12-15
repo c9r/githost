@@ -2154,6 +2154,58 @@ describe("the feed and reviews, as a reader sees them", () => {
     });
   });
 
+  it("tells the invitee's home what it received, and that it's gone once declined", async () => {
+    const org = tenantName("org");
+    const home = tenantName("stranger");
+    await ok(home, "POST", "/", auth("construct"), {
+      tenantId: A.stranger,
+      kind: "User",
+      firstOwner: null,
+    });
+    const drain = async (): Promise<void> => {
+      await runInDurableObject(
+        env.TenantDomain.getByName(org),
+        async (instance: TenantDomain, state: DurableObjectState) => {
+          state.storage.sql.exec("UPDATE actor_queue SET scheduled = 0");
+          await instance.alarm();
+        },
+      );
+    };
+    await drain();
+    const received = async (): Promise<unknown> =>
+      Reflect.get(
+        Object(await ok(home, "GET", "/views/invitations", as("stranger"))),
+        "invitations",
+      );
+    expect(await received()).toEqual([
+      expect.objectContaining({
+        tenantId: A.org,
+        inviteId: 1,
+        kind: "org",
+        repoId: null,
+        role: "member",
+        inviteeId: A.stranger,
+        invitedBy: A.person,
+      }),
+    ]);
+    // Only the invitee's own: another account at the same home reads none.
+    expect(await ok(home, "GET", "/views/invitations", as("person"))).toEqual({
+      invitations: [],
+      cursor: null,
+    });
+    await ok(org, "DELETE", "/reach/invitations/1", as("stranger"));
+    await drain();
+    expect(await received()).toEqual([]);
+    const bad = await call(
+      home,
+      "GET",
+      "/views/invitations?cursor=x",
+      as("stranger"),
+    );
+    expect(bad.status).toBe(400);
+    await bad.text();
+  });
+
   it("counts the owner's agents' events, pushes and grants, for the owner only", async () => {
     const t = tenantName("person");
     await deliver(t, { kind: "repo", id: REPOS.personRepo }, [
