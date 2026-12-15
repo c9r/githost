@@ -1,6 +1,12 @@
 // The directory D1 in the test pool: its schema, applied once per test file, and rows a test adds.
 import type { D1Database } from "@cloudflare/workers-types";
-import schema from "../../../packages/directory/migrations/directory/0001-directory.sql";
+import m0001 from "../../../packages/directory/migrations/directory/0001-directory.sql";
+import m0002 from "../../../packages/directory/migrations/directory/0002-agents.sql";
+import m0003 from "../../../packages/directory/migrations/directory/0003-join-keys.sql";
+import m0004 from "../../../packages/directory/migrations/directory/0004-deleted-repos.sql";
+
+/** Every migration, in order (schema.ts DIRECTORY_MIGRATIONS), so tests see the schema D1 has. */
+const schema = [m0001, m0002, m0003, m0004].join(";\n");
 
 let applied: Promise<void> | undefined;
 
