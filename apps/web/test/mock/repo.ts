@@ -3277,8 +3277,9 @@ export class RepoDomain {
         milestones: { items: milestones, total: 1 },
       });
     }
-    // The viewer's watches in atlas (the repository keeps them): src/ on main, and none else; a
-    // put answers with one made (the page doesn't read it), a delete as done.
+    // The viewer's watches in atlas (the repository keeps them): src/ on main, and README.md on the
+    // default branch (a file page's Watch shows it); a put answers with one made (the page doesn't
+    // read it), a delete as done.
     if (request.method === "GET" && url.pathname === "/watches")
       return json({
         watches: [
@@ -3289,6 +3290,14 @@ export class RepoDomain {
             paths: ["src/**"],
             createdAt: now - 3 * H,
             updatedAt: now - 3 * H,
+          },
+          {
+            accountId: 1,
+            watchId: "w2",
+            ref: null,
+            paths: ["README.md"],
+            createdAt: now - 2 * H,
+            updatedAt: now - 2 * H,
           },
         ],
       });

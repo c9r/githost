@@ -15,13 +15,6 @@ export const GAPS = {
     closes:
       "plat-md: annotations stored with their check run (repo's ci aspect) and read at the pull's head",
   },
-  watches: {
-    missing: "the viewer's watches in one repository",
-    meanwhile:
-      "Watch shows as not watching on a file page even where the viewer already watches",
-    closes:
-      "web-collab: read the repository's own list (repo's watches-client listWatches, one call) on the file page",
-  },
   "code-search": {
     missing: "commit search in one repository (code search is served)",
     meanwhile:
