@@ -1,7 +1,8 @@
 ---
 /**
  * One project's changes in Latest changes, by author: the author's mark in a gutter, the name, then
- * their changes hanging under it. A run of merges reads as one row ("merged a, b, c").
+ * their changes hanging under it. A run of merges reads as one row ("merged a, b, c"). One change
+ * is one line, the change first ("seed · ada · 1 min ago"), not three lines for one commit.
  */
 import IdentityMark from "../IdentityMark.astro";
 import Time from "../Time.astro";
@@ -29,6 +30,12 @@ const merged = (rows: RecordActivity[]) =>
   {[...people].map(([, mine]) => (
     <li class="change-person">
       <IdentityMark name={whoName(mine[0].author)} kind={mine[0].author.kind === "unknown" ? undefined : mine[0].author.kind} size={20} />
+      {mine.length === 1 && !mine[0].merge ? (
+        <p class="change-body change-one">
+          <a href={commitPath(repo, mine[0].sha)}>{mine[0].subject || short(mine[0].sha)}</a>
+          <span class="small muted"> · <Who name={whoName(mine[0].author)} kind={mine[0].author.kind === "unknown" ? undefined : mine[0].author.kind} forWhom={mine[0].author.owner ?? undefined} link={false} mark={false} /> · <Time at={Date.parse(mine[0].date)} />{where(mine[0].branch) && <> · on {where(mine[0].branch)}</>}</span>
+        </p>
+      ) : (
       <div class="change-body">
       <Who name={whoName(mine[0].author)} kind={mine[0].author.kind === "unknown" ? undefined : mine[0].author.kind} forWhom={mine[0].author.owner ?? undefined} link={false} mark={false} />
       <ul class="change-rows">
@@ -46,6 +53,7 @@ const merged = (rows: RecordActivity[]) =>
         )}
       </ul>
       </div>
+      )}
     </li>
   ))}
 </ul>
@@ -55,5 +63,6 @@ const merged = (rows: RecordActivity[]) =>
   /* The mark is a gutter: the name, then its changes hanging under it. */
   .change-person { display: grid; grid-template-columns: 20px minmax(0, 1fr); column-gap: var(--space-2); align-items: baseline; }
   .change-body { min-width: 0; }
+  .change-one { margin: 0; overflow-wrap: anywhere; }
   .change-rows { margin: var(--space-1) 0 0; display: grid; gap: var(--space-1); overflow-wrap: anywhere; }
 </style>

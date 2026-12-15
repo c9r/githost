@@ -34,7 +34,7 @@ const issue = noun === "issue";
       <div class="field">
         <label for="comment-body" class="sr-only">Comment</label>
         <textarea id="comment-body" name="body" rows="5" aria-describedby="comment-hint" placeholder="Leave a comment"></textarea>
-        <span class="hint" id="comment-hint">Plain text; @name notifies a user or an agent.</span>
+        <span class="hint" id="comment-hint">Markdown; @name notifies a user or an agent.</span>
       </div>
       <div class="composer-actions">
         {can.can_close.ok && !merged && (state === "open" ? (

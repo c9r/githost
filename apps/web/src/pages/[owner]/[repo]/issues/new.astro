@@ -159,7 +159,7 @@ const body = values.body !== "" || Astro.request.method === "POST" ? values.body
         <div class="field">
           <label for="body">Description</label>
           <textarea id="body" name="body" rows="10" aria-describedby="body-hint">{values.body}</textarea>
-          <span class="hint" id="body-hint">Plain text. Mention someone with @name to notify them; fence code with ```.</span>
+          <span class="hint" id="body-hint">Markdown. Mention someone with @name to notify them.</span>
         </div>
         {can.can_label.ok ? (
           <div class="triage">
