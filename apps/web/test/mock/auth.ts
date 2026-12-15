@@ -316,6 +316,14 @@ async function agentRoutes(
     // ada's own (the Account itself), or the acceptance org's, which she owns.
     if (path === "/agents" || path.startsWith("/agents/"))
       if (at.name !== "a101" && at.name !== "a1") return forbidden();
+    // The agents one of them made (?creator=), for its Revoke confirm.
+    const creator = new URL(request.url).searchParams.get("creator");
+    if (method === "GET" && path === "/agents" && creator !== null)
+      return json(
+        JSON.stringify(
+          record(fixture.made)[creator] ?? { agents: [], next: null, total: 0 },
+        ),
+      );
     if (method === "GET" && path === "/agents")
       return json(JSON.stringify(page));
     if (method === "POST" && path === "/agents") {
@@ -376,7 +384,8 @@ const view = (
   type,
   name,
   bio: type === "User" ? "Compilers, mostly." : "",
-  createdAt: Date.UTC(2026, 10, 1),
+  // As the directory has them: people since January 5, agents since November 3.
+  createdAt: type === "User" ? Date.UTC(2026, 0, 5) : Date.UTC(2026, 10, 3),
   retiredAt: null,
   ownerId: more.ownerId ?? null,
   revokedAt: more.revokedAt ?? null,

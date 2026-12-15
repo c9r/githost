@@ -6,9 +6,9 @@
 // from the merged reads, as a person's are read.
 //
 // Bounds, in subrequests: personRead 2 (the directory's login, the Account), personRepos 1 (its
-// Tenant's directory), personRepoRows 3, actorActivity 3 (the merged reads, names, repositories);
-// agentProfile 13
-// at most (see there); the POSTs 2 (the directory's login, then the agent's Account).
+// Tenant's directory), personRepoRows 3 (4 on a refused key), actorActivity 3 (the merged reads,
+// names, repositories; 4 on a refused cursor), accountTokens 1; agentProfile 13 at most (see
+// there); the POSTs 2 (the directory's login, then the agent's Account).
 
 import * as AccountClient from "@githost/auth/account-client";
 import type * as Agents from "@githost/auth/agents";
@@ -94,6 +94,8 @@ export interface ProfileFeed {
   readonly events: readonly GitEvent[];
   /** The next, older page's cursor; null at the end. */
   readonly older: string | null;
+  /** Where its live tail follows from (the merged reads'); null off the newest page. */
+  readonly tail: string | null;
 }
 
 // ---- A person ----
@@ -158,8 +160,15 @@ export async function personRepos(
       next: null,
       after: read.next,
       last: null,
-      // The Tenant's count, where it's every repository the viewer reaches.
-      total: exactly(read.count?.of === "all" ? read.count.n : 0),
+      // The Tenant's count, where it's every repository the viewer reaches: all of them, or, signed
+      // out, the public ones, which is what a stranger sees.
+      total: exactly(
+        read.count === null
+          ? 0
+          : read.count.of === "all" || s.viewerId === null
+            ? read.count.n
+            : 0,
+      ),
     },
     next: read.next,
   };
@@ -167,7 +176,7 @@ export async function personRepos(
 
 /**
  * Someone's acts in the repositories the viewer reads, from the merged reads (`actorId`), a page
- * of PROFILE_EVENTS from `cursor`. A cursor the reads refuse reads as the newest page.
+ * of PROFILE_EVENTS from `cursor`. A cursor the reads refuse reads as the newest page: 4 calls.
  */
 export async function actorActivity(
   s: Services,
@@ -186,7 +195,11 @@ export async function actorActivity(
     cursor === null
       ? await ask(null)
       : await unlessBadCursor(ask(cursor), () => ask(null));
-  return { events: page.events, older: page.older };
+  return {
+    events: page.events,
+    older: page.older,
+    tail: cursor === null ? page.tail : null,
+  };
 }
 
 /**
@@ -195,7 +208,8 @@ export async function actorActivity(
  * elsewhere, each re-checked against what the viewer reads. Someone else signed in gets none of
  * their grants elsewhere (gap person-repos). A key the home refuses reads as the first page.
  *
- * Bounds, in subrequests: the home 1, the repositories' names 1, which the viewer reads 1.
+ * Bounds, in subrequests: the home 1 (2 for a key it refuses), the repositories' names 1, which
+ * the viewer reads 1.
  */
 export async function personRepoRows(
   s: Services,
@@ -249,16 +263,20 @@ const liveTokens = (
     )
     .map((t) => ({ id: t.tokenId, name: t.name, expiresAt: t.expiresAt }));
 
-/** The viewer's own live tokens, for their own profile's Credentials card. */
-export async function ownTokens(s: Services): Promise<ShownCredential[]> {
-  if (s.viewerId === null) return [];
-  const ref = { accountId: s.viewerId };
-  return liveTokens(
-    await onAccount(s, "auth tokens", (a) =>
-      CredentialClient.listTokens(a, ref),
+/**
+ * An account's live tokens, for its profile's Credentials card, where auth lists them to the
+ * viewer (the account itself, an administrator); null otherwise. One call.
+ */
+export async function accountTokens(
+  s: Services,
+  accountId: number,
+): Promise<ShownCredential[] | null> {
+  const list = await unlessRefused(
+    onAccount(s, "auth tokens", (a) =>
+      CredentialClient.listTokens(a, { accountId }),
     ),
-    Date.now(),
   );
+  return list === null ? null : liveTokens(list, Date.now());
 }
 
 // ---- An agent ----
@@ -273,7 +291,8 @@ export interface AgentRepoRow {
 
 /** Where the agent's chain capped a role it held, by name. */
 export interface Narrowed {
-  readonly repo: string;
+  /** Null for a repository the viewer doesn't read. */
+  readonly repo: string | null;
   readonly was: Agents.Role;
   readonly now: Agents.Role | null;
   readonly by: string;
@@ -329,7 +348,18 @@ export interface AgentProfile {
   readonly runners: readonly Runner[];
   /** Its live tokens, where the viewer may manage them; null otherwise. */
   readonly tokens: readonly ShownCredential[] | null;
+  /**
+   * The agents it made, for its Revoke confirm (asked for with `revoking`): the first few names and
+   * how many; null where its owner doesn't list them to the viewer, or nobody asked.
+   */
+  readonly made: {
+    readonly names: readonly string[];
+    readonly total: number;
+  } | null;
 }
+
+/** How many made agents a Revoke confirm names: past this, it counts the rest. */
+export const MADE_NAMED = 3;
 
 export type ProfileTab = "overview" | "repositories" | "activity" | "sessions";
 
@@ -418,15 +448,18 @@ async function readableOf(
  * is the Activity tab's cursor, or the Repositories tab's key.
  *
  * Bounds, in subrequests: the directory 1; its Account, tree, sessions, budget, tokens, its
- * owner's runners, its repositories and its activity at its home, together, 8 (the merged reads
- * instead, where the home refuses the viewer, 1 more; a refused cursor, 1 more); then the names
- * and the repositories, 2; then which of them the viewer reads, 1: 13 at most.
+ * owner's runners and its repositories, together, 7, and with them its activity: on the newest
+ * page its home's and the merged reads' (whose tail the page follows), 2, and, revoking, the agents
+ * it made 1; on an older page its home's 1, again from the newest for a cursor it refuses 1, or
+ * the merged reads instead where the home refuses the viewer 2. Then the names and the
+ * repositories 2, then which of them the viewer reads 1: 13 at most.
  */
 export async function agentProfile(
   s: Services,
   login: string,
   tab: ProfileTab,
   at: string | null,
+  revoking = false,
 ): Promise<AgentProfile> {
   const agent = await agentNamed(s, login);
   const ref = { accountId: agent.id };
@@ -453,7 +486,30 @@ export async function agentProfile(
       limit: PROFILE_EVENTS,
       actorId: agent.id,
     });
-  const [account, tree, list, budget, tokens, runners, repos, feedRead] =
+  /** Its activity: its home's where the home answers the viewer, the merged reads' otherwise. */
+  const feedOf = async (cursor: string | null): Promise<FeedRead> => {
+    if (cursor === null) {
+      // The newest page: both at once, the merged reads' for its tail.
+      const [h, m] = await Promise.all([
+        unlessRefused(homeActivity(null)),
+        mergedActivity(null),
+      ]);
+      return h !== null
+        ? { events: h.events, cursor: h.cursor, tail: m.tail, home: true }
+        : { events: m.events, cursor: m.cursor, tail: m.tail, home: false };
+    }
+    // An older page; a cursor its source refuses (edited, or stale) reads the newest of it.
+    const h = await unlessRefused(
+      unlessBadCursor(homeActivity(cursor), () => homeActivity(null)),
+    );
+    if (h !== null)
+      return { events: h.events, cursor: h.cursor, tail: null, home: true };
+    const m = await unlessBadCursor(mergedActivity(cursor), () =>
+      mergedActivity(null),
+    );
+    return { events: m.events, cursor: m.cursor, tail: null, home: false };
+  };
+  const [account, tree, list, budget, tokens, runners, repos, feedRead, made] =
     await Promise.all([
       onAccount(s, "auth account", (a) => AccountClient.getAccount(a, ref)),
       onAccount(s, "auth tree", (a) => AgentsClient.getTree(a, ref)),
@@ -504,28 +560,16 @@ export async function agentProfile(
             : unlessBadCursor(ask(after), () => ask(null));
         }),
       ),
-      wantsFeed
-        ? unlessBadCursor(
-            unlessRefused(homeActivity(feedAt)).then(async (h) =>
-              h !== null
-                ? { events: h.events, cursor: h.cursor, home: true }
-                : mergedActivity(feedAt).then((m) => ({
-                    events: m.events,
-                    cursor: m.cursor,
-                    home: false,
-                  })),
-            ),
-            // A cursor the read refuses (edited, or from the other source): the newest page.
-            () =>
-              unlessRefused(homeActivity(null)).then(async (h) =>
-                h !== null
-                  ? { events: h.events, cursor: h.cursor, home: true }
-                  : mergedActivity(null).then((m) => ({
-                      events: m.events,
-                      cursor: m.cursor,
-                      home: false,
-                    })),
+      wantsFeed ? feedOf(feedAt) : Promise.resolve(null),
+      tab === "overview" && revoking
+        ? unlessRefused(
+            onAccount(s, "auth agents it made", (a) =>
+              AgentsClient.listAgents(
+                a,
+                { accountId: agent.ownerId },
+                { after: null, limit: MADE_NAMED + 1, creator: agent.id },
               ),
+            ),
           )
         : Promise.resolve(null),
     ]);
@@ -570,9 +614,14 @@ export async function agentProfile(
   });
   // The merged reads only answer what the viewer reads; its home's copy is re-checked, as are its
   // repositories (a grant elsewhere can be in a repository the viewer doesn't read).
+  const narrowedNames = narrowed.flatMap((n) => {
+    const name = repo(n.repoId);
+    return name === undefined ? [] : [name];
+  });
   const readable = await readableOf(s, [
     ...(feedRead?.home === true ? rows.map((r) => r.repo) : []),
     ...repoRows.map((r) => r.name),
+    ...narrowedNames,
   ]);
   const reads = (n: string) => readable.has(n.toLowerCase());
   const shownRepos = repoRows.filter((r) => reads(r.name));
@@ -591,12 +640,15 @@ export async function agentProfile(
     stopped:
       tree.stopped === null ? null : { org: loginOf(tree.stopped.orgId) },
     cascade: tree.cascade,
-    narrowed: narrowed.map((n) => ({
-      repo: repo(n.repoId) ?? `repository ${String(n.repoId)}`,
-      was: n.was,
-      now: n.now,
-      by: loginOf(n.byId),
-    })),
+    narrowed: narrowed.map((n) => {
+      const name = repo(n.repoId);
+      return {
+        repo: name !== undefined && reads(name) ? name : null,
+        was: n.was,
+        now: n.now,
+        by: loginOf(n.byId),
+      };
+    }),
     repoCount: {
       n: shownRepos.length,
       more: repos === null ? false : repos.next !== null,
@@ -611,6 +663,7 @@ export async function agentProfile(
         : {
             events: feedRead.home ? rows.filter((r) => reads(r.repo)) : rows,
             older: feedRead.cursor,
+            tail: feedRead.tail,
           },
     sessions:
       list === null
@@ -635,7 +688,25 @@ export async function agentProfile(
           },
     runners,
     tokens: tokens === null ? null : liveTokens(tokens, Date.now()),
+    made:
+      made === null
+        ? null
+        : {
+            names: made.agents
+              .filter((m) => !m.key.revoked)
+              .slice(0, MADE_NAMED)
+              .map((m) => m.key.name),
+            total: made.total,
+          },
   };
+}
+
+/** An agent's activity as its page read it: from its home, or the merged reads. */
+interface FeedRead {
+  readonly events: ReadsClient.EventsAnswer["events"];
+  readonly cursor: string | null;
+  readonly tail: string | null;
+  readonly home: boolean;
 }
 
 /** What the agent's page asks of it, each one call at its Account. */
