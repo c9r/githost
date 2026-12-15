@@ -20,6 +20,7 @@ import { routeGitService } from "./git/git-service.ts";
 import { engineFromEnv, type EnginePort } from "./packs/engine-port.ts";
 import * as PackJobs from "./packs/jobs-queue.ts";
 import { routeReadsService } from "./reads/reads-service.ts";
+import { routeRankService } from "./rank/rank-service.ts";
 import { portsFromEnv } from "./repo/ports.ts";
 import { routeForksService } from "./forks/forks-service.ts";
 import { routeExportService } from "./export/export-service.ts";
@@ -62,6 +63,8 @@ async function routeService(
       return await routeGitService({ ...routing, path }, ports.engine);
     case "reads":
       return await routeReadsService({ ...routing, path }, ports);
+    case "rank":
+      return await routeRankService({ ...routing, path }, ports);
     case "repos":
       return await routeReposService({ ...routing, path }, ports.tenant);
     case "forks":
