@@ -1,0 +1,46 @@
+// The repo Worker's environment, named so it can't collide with another Worker's (backend-domain,
+// "Worker entrypoint files"). Binding names: PascalCase for DOs, services and queues, lowercase for
+// D1, R2 and KV, SCREAMING_SNAKE for secrets and vars. The config (cloudflare.config.ts) declares
+// exactly these, and the binding check holds the two equal.
+import type {
+  D1Database,
+  DurableObjectNamespace,
+  KVNamespace,
+  Queue,
+  R2Bucket,
+} from "@cloudflare/workers-types";
+
+interface RepoEnv {
+  /** The Domains this Worker defines. */
+  readonly RepoDomain: DurableObjectNamespace;
+  readonly TenantDomain: DurableObjectNamespace;
+  readonly InboxDomain: DurableObjectNamespace;
+  readonly RunnerQueueDomain: DurableObjectNamespace;
+  /** The engine Worker's Domains (repo → engine). */
+  readonly EngineDomain: DurableObjectNamespace;
+  readonly RunnerDomain: DurableObjectNamespace;
+  /** D1: repo writes `directory.repos` and reads `directory.accounts`; it's the only writer of `facts`. */
+  readonly directory: D1Database;
+  readonly facts: D1Database;
+  /** R2 (the engine's bucket): repo writes CI logs, artifacts and caches, release assets and exports. */
+  readonly packs: R2Bucket;
+  /** KV: rendered Markdown, keyed by source hash, renderer version and context. */
+  readonly rendered: KVNamespace;
+  /** Webhook deliveries, consumed by this Worker. */
+  readonly HookDeliveriesQueue: Queue;
+
+  /** repo's own Ed25519 ring (secrets.md): service claims, grants, job tokens. */
+  readonly SERVICE_KEYS: string;
+  /** Seals CI secrets and webhook secrets at rest, with rotation slots. */
+  readonly DATA_KEYS: string;
+  /** auth's principal public keys. */
+  readonly PRINCIPAL_PUBLIC_KEYS: string;
+  /** Every issuer's service public keys: `{ issuer: { kid: jwk } }`. */
+  readonly SERVICE_PUBLIC_KEYS: string;
+  /** The instance's public origin, for URLs in webhook bodies and job environments. */
+  readonly PUBLIC_ORIGIN: string;
+  /** The documented operator setting (docs/selfhost/deploy.md): private webhook targets allowed. */
+  readonly WEBHOOK_PRIVATE_TARGETS?: string | undefined;
+}
+
+export type { RepoEnv as Env };

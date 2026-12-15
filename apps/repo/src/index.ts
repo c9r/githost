@@ -5,11 +5,7 @@ import { DurableObject } from "cloudflare:workers";
 
 const NOT_PORTED = "githost-repo isn't ported yet\n";
 
-export class RepoDomain extends DurableObject {
-  override fetch(): Response {
-    return new Response(NOT_PORTED, { status: 503 });
-  }
-}
+export { RepoDomain } from "./repo/repo-domain";
 
 export class TenantDomain extends DurableObject {
   override fetch(): Response {

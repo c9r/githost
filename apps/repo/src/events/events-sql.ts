@@ -1,0 +1,104 @@
+// The events aspect's tables. Every aspect's write appends its events here, in its own transaction,
+// with `append`. Delivery (the ordered stream to the Tenant, and webhooks) reads from a cursor.
+import type { SqlStorage } from "@cloudflare/workers-types";
+import migration0001 from "../../migrations/events/0001-events.sql";
+import type { Migration } from "../lib/migrate";
+import type * as Events from "./events";
+
+const eventsMigrations: readonly Migration[] = [
+  { aspect: "events", version: 1, name: "events", sql: migration0001 },
+];
+
+type EventRow = {
+  readonly seq: number;
+  readonly type: string;
+  readonly actorId: number | null;
+  readonly actorOwnerId: number | null;
+  readonly subjectKind: string;
+  readonly subjectId: string;
+  readonly payload: string;
+  readonly mentions: string | null;
+  readonly at: number;
+};
+
+/** Append an event; its seq. Call inside the transaction of the write it records. */
+function appendEvent(
+  sql: SqlStorage,
+  event: Events.Def,
+  now: number,
+): number {
+  return sql
+    .exec<{ seq: number }>(
+      "INSERT INTO repo_events (type, actor_id, actor_owner_id, subject_kind, subject_id, payload, mentions, at) " +
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING seq",
+      event.type,
+      event.actor?.accountId ?? null,
+      event.actor?.ownerId ?? null,
+      event.subject.kind,
+      event.subject.id,
+      JSON.stringify(event.payload),
+      event.mentions === undefined || event.mentions.length === 0
+        ? null
+        : JSON.stringify(event.mentions),
+      now,
+    )
+    .one().seq;
+}
+
+function fromEventRow(row: EventRow): Events.Val {
+  const payload: unknown = JSON.parse(row.payload);
+  const mentions: unknown =
+    row.mentions === null ? [] : JSON.parse(row.mentions);
+  return {
+    seq: row.seq,
+    // Written by appendEvent from a typed Def, so the stored type has its dot.
+    type: row.type as Events.Def["type"],
+    actor:
+      row.actorId === null
+        ? null
+        : { accountId: row.actorId, ownerId: row.actorOwnerId },
+    subject: { kind: row.subjectKind, id: row.subjectId },
+    payload:
+      typeof payload === "object" && payload !== null && !Array.isArray(payload)
+        ? (payload as Events.Def["payload"])
+        : {},
+    mentions: Array.isArray(mentions)
+      ? mentions.filter((m): m is number => typeof m === "number")
+      : [],
+    at: row.at,
+  };
+}
+
+/** Events after `after`, oldest first, at most `limit`. */
+function selectEventsAfter(
+  sql: SqlStorage,
+  after: number,
+  limit: number,
+): Events.Val[] {
+  return sql
+    .exec<EventRow>(
+      "SELECT seq, type, actor_id AS actorId, actor_owner_id AS actorOwnerId, subject_kind AS subjectKind, " +
+        "subject_id AS subjectId, payload, mentions, at FROM repo_events WHERE seq > ? ORDER BY seq LIMIT ?",
+      after,
+      limit,
+    )
+    .toArray()
+    .map(fromEventRow);
+}
+
+/** The newest seq, or 0. */
+function selectLastSeq(sql: SqlStorage): number {
+  return (
+    sql
+      .exec<{ seq: number | null }>("SELECT MAX(seq) AS seq FROM repo_events")
+      .one().seq ?? 0
+  );
+}
+
+export type { EventRow as Row };
+export {
+  eventsMigrations as migrations,
+  appendEvent as append,
+  selectEventsAfter as selectAfter,
+  selectLastSeq as lastSeq,
+};
