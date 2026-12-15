@@ -25,6 +25,7 @@ import { exportRoute, restoreRoute } from "./rest/export-ops.ts";
 import { importsRoute } from "./rest/imports-ops.ts";
 import * as WebhooksOps from "./rest/webhooks-ops.ts";
 import * as WatchesOps from "./rest/watches-ops.ts";
+import * as DecisionsOps from "./rest/decisions-ops.ts";
 import * as ReleasesOps from "./rest/releases-ops.ts";
 import * as ReachOps from "./rest/reach-ops.ts";
 import * as CollaboratorOps from "./rest/collaborator-ops.ts";
@@ -393,6 +394,18 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
       tail[1] === "restore"
     )
       return await post(() => ReposOps.postRestoreArchived(call, b, c));
+    // Decisions and delegation (rest/decisions-ops.ts).
+    if (tail.length === 1 && tail[0] === "decisions") {
+      if (routing.request.method === "POST")
+        return await DecisionsOps.postDecision(call, b, c);
+      return await get(() => DecisionsOps.getDecisions(call, b, c));
+    }
+    if (tail.length === 2 && tail[0] === "decisions" && tail[1] !== undefined) {
+      const id = tail[1];
+      if (routing.request.method === "POST")
+        return await DecisionsOps.postDecisionAct(call, b, c, id);
+      return await get(() => DecisionsOps.getDecision(call, b, c, id));
+    }
     // The caller's subscription to the repository: their mute of it (rest/watches-ops.ts).
     if (tail.length === 1 && tail[0] === "subscription") {
       if (routing.request.method === "GET")
@@ -780,6 +793,16 @@ async function routeApi(routing: ApiRouting): Promise<Response> {
       request: routing.request,
       url: routing.url,
     });
+  // The decisions asked of the caller across repositories (rest/decisions-ops.ts).
+  if (v3 === "user" && routing.request.method === "GET") {
+    const [decisions, end] = nextPathSegment(rest);
+    if (decisions === "decisions" && isPathEnd(end))
+      return await DecisionsOps.getUserDecisions({
+        env: routing.env,
+        request: routing.request,
+        url: routing.url,
+      });
+  }
   const [admin, p1] = nextPathSegment(routing.path);
   const [signin, p2] = nextPathSegment(p1);
   const [links, path] = nextPathSegment(p2);

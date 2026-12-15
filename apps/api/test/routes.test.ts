@@ -20,6 +20,7 @@ import * as RecordRest from "@githost/rest/record";
 import * as Repos from "@githost/rest/repos";
 import * as Users from "@githost/rest/users";
 import * as Watches from "@githost/rest/watches";
+import * as DecisionsRest from "@githost/rest/decisions";
 import * as Collaborator from "../src/rest/collaborator-ops.ts";
 import * as Reach from "../src/rest/reach-ops.ts";
 import { nodeId } from "@githost/github-shapes/ids";
@@ -833,6 +834,57 @@ const CASES: readonly Case[] = [
       return w;
     },
   },
+  ...(
+    [
+      ["GET", "/api/v3/repos/:owner/:repo/decisions", "?for=mona", null],
+      [
+        "POST",
+        "/api/v3/repos/:owner/:repo/decisions",
+        "",
+        { kind: "merge", subject: 3, asked_of: "mona" },
+      ],
+      ["GET", "/api/v3/repos/:owner/:repo/decisions/:id", "/7", null],
+      [
+        "POST",
+        "/api/v3/repos/:owner/:repo/decisions/:id",
+        "/7",
+        { action: "delegate", to: "mona" },
+      ],
+    ] as const
+  ).map(([method, route, tail, body]) => ({
+    method,
+    route,
+    name: "a decision as the caller, its logins read and its users named",
+    exact: false,
+    async run() {
+      const w = fakeWorld();
+      await call(w, method, PIN_ + "/decisions" + tail, {
+        auth: "Bearer " + w.accounts.person.token,
+        ...(body === null ? {} : { body }),
+      });
+      return w;
+    },
+  })),
+  {
+    method: "GET",
+    route: "/api/user/decisions",
+    name: "the decisions asked of the caller, in repositories they read now",
+    exact: false,
+    async run() {
+      const w = fakeWorld({
+        inbox: (s) =>
+          s.path.startsWith("/decisions/repos")
+            ? { status: 200, body: { repoIds: [501], more: false } }
+            : s.path.startsWith("/decisions")
+              ? { status: 200, body: { decisions: [], total: 0 } }
+              : undefined,
+      });
+      await call(w, "GET", "/api/user/decisions", {
+        auth: "Bearer " + w.accounts.person.token,
+      });
+      return w;
+    },
+  },
   ...(["GET", "PUT", "DELETE"] as const).map((method) => ({
     method,
     route: "/api/v3/repos/:owner/:repo/subscription",
@@ -1010,6 +1062,10 @@ describe("each route's subrequest bound", () => {
         3 + Collaborator.BOUNDS.getCollaboratorPermission,
       "/api/v3/repos/:owner/:repo/subscription":
         3 + Watches.BOUNDS.getRepoSubscription,
+      "/api/v3/repos/:owner/:repo/decisions":
+        3 + DecisionsRest.BOUNDS.listDecisions,
+      "/api/v3/repos/:owner/:repo/decisions/:id":
+        3 + DecisionsRest.BOUNDS.getDecision,
       "/api/v3/users/:username/repos": 3 + Users.BOUNDS.userRepos,
       "/api/v3/user/repos": 3 + Users.BOUNDS.accountRepos,
       "/api/v3/user/orgs": 3 + Orgs.BOUNDS.userOrgs,
@@ -1208,6 +1264,7 @@ describe("each route's subrequest bound", () => {
       "POST /api/admin/pitr": 7,
       "POST /api/admin/signin/links": 4,
       "DELETE /api/admin/signin/links/:login": 4,
+      "GET /api/user/decisions": 3 + DecisionsRest.BOUNDS.userDecisions,
       "GET /api/repos/:owner/:repo/record": 3 + RecordRest.BOUNDS.getRecord,
       "GET /api/repos/:owner/:repo/projects": 3 + RecordRest.BOUNDS.getProjects,
       "POST /api/repos/:owner/:repo/projects":
