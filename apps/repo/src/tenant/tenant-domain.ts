@@ -346,30 +346,37 @@ class TenantDomain extends DurableObject<Env> {
   /**
    * `POST /`: the body must name this object (400 `wrong-tenant`). An organization's first owner,
    * a person, is its owner from the same transaction (422 `first-owner` without one, or for a
-   * person's Tenant with one). 409 `constructed` once it exists.
+   * person's Tenant with one), unless the body says `ownerless: true` for an organization with
+   * no first owner (the instance's own org). 409 `constructed` once it exists.
    */
   async construct(request: Request): Promise<Response> {
     const body = await readObject(request);
     if (
       !isInt(body.tenantId) ||
       !Tenant.isKind(body.kind) ||
-      !isIntOrNull(body.firstOwner)
+      !isIntOrNull(body.firstOwner) ||
+      (body.ownerless !== undefined && typeof body.ownerless !== "boolean")
     )
-      return contract("construct takes {tenantId, kind, firstOwner}");
+      return contract(
+        "construct takes {tenantId, kind, firstOwner, ownerless?}",
+      );
     const def: Tenant.Def = { tenantId: body.tenantId, kind: body.kind };
     const firstOwner = body.firstOwner;
+    const ownerless = body.ownerless === true;
     if (Tenant.objectName(def) !== this.self())
       throw new HttpError({
         status: 400,
         type: "wrong-tenant",
         message: "The body names another tenant.",
       });
-    if ((def.kind === "Organization") !== (firstOwner !== null))
+    const org = def.kind === "Organization";
+    if (ownerless ? !org || firstOwner !== null : org !== (firstOwner !== null))
       throw new HttpError({
         status: 422,
         type: "first-owner",
-        message:
-          "An organization is created with its first owner, and only an organization.",
+        message: ownerless
+          ? "Only an organization, with no first owner, is created ownerless."
+          : "An organization is created with its first owner, and only an organization.",
       });
     applyAspectMigrations(this.ctx.storage, MIGRATIONS);
     const storage = this.ctx.storage;
