@@ -2354,7 +2354,7 @@ export const area: Area = {
       system: "apps/auth/src/session/session-ops.ts:317",
       anchor: "AccountOps.requireFullCredential(access);",
       status: "different",
-      how: "The /api/v3 route isn't ported to apps/api (apps/api/src/routes.ts has no runners/sessions/budget rows); web and MCP reach the same Account DO op. Refused per op in the Account DO instead of the router: requireFullCredential in requireRunnerRole('owner') (runner-ops.ts:132), requireMayRun (session-ops.ts:317, every start/renew/stop/goal/role/wake) and requireFunder (budget-ops.ts:351). As strong: it sits on the op, so every front (web, MCP, a future REST route) is covered.",
+      how: "REST reaches the same ops on the caller's seal: runners through apps/api/src/rest/runners-ops.ts, sessions through apps/api/src/rest/sessions-ops.ts; the budget's /api/v3 route isn't ported (web and MCP reach it). api's own fine-grained write rule (refuseFineGrainedWrite) refuses first; then per op in the Account DO: requireFullCredential in requireRunnerRole('owner') (runner-ops.ts:132), requireMayRun (session-ops.ts:317, every start/renew/stop/goal/role/wake) and requireFunder (budget-ops.ts:351). As strong: it sits on the op, so every front (web, MCP, a future REST route) is covered.",
       owner: "plat-retire",
     },
     {
@@ -2401,7 +2401,7 @@ export const area: Area = {
       system: "apps/auth/src/runner/runner-ops.ts:118",
       anchor: "async function requireRunnerRole(",
       status: "different",
-      how: "The /api/v3 route isn't ported to apps/api (apps/api/src/routes.ts has no runners/sessions/budget rows); web and MCP reach the same Account DO op. requireRunnerRole: an agent holds and changes no runners; a person only on its own; an org's owners (whichMembers) for changes, members for reads. Stricter: no site-admin bypass, and connectors may not change runners (runner-ops.ts:129). As strong.",
+      how: "REST reaches it on the caller's seal through apps/api/src/rest/runners-ops.ts (/api/v3/user|orgs/:org/runners). requireRunnerRole: an agent holds and changes no runners; a person only on its own; an org's owners (whichMembers) for changes, members for reads. Stricter: no site-admin bypass, and connectors may not change runners (runner-ops.ts:129). As strong.",
       owner: "plat-retire",
     },
     {
@@ -2488,7 +2488,7 @@ export const area: Area = {
       anchor:
         "async function requireReader(access: Account.ContextAccess): Promise<void> {",
       status: "different",
-      how: "The /api/v3 route isn't ported to apps/api (apps/api/src/routes.ts has no runners/sessions/budget rows); web and MCP reach the same Account DO op. requireReader (sessions), transcript-ops.ts:229 and budget-ops.ts:135: the agent itself, its person owner, or its chain with org membership. Stricter: site admins no longer read.",
+      how: "REST reaches it on the caller's seal through GET /api/v3/users/:agent/sessions and …/:id/transcript (apps/api/src/rest/sessions-ops.ts); the budget's /api/v3 route isn't ported (web and MCP reach it). requireReader (sessions), transcript-ops.ts:229 and budget-ops.ts:135: the agent itself, its person owner, or its chain with org membership. Stricter: site admins no longer read.",
       owner: "plat-retire",
     },
     {
@@ -2556,11 +2556,12 @@ export const area: Area = {
       main: "apps/gateway/src/runners/sessions-routes.ts:242",
       check:
         "goal is {repo: owner/name, number>=1} or {repo, path 1..500 chars}, else 422 (start, renew, PATCH).",
-      system: "apps/auth/src/session/session.ts:488",
-      anchor: "function readGoal(value: unknown): SessionGoal | undefined {",
+      system: "apps/api/src/rest/sessions-ops.ts:237",
+      anchor:
+        "function goalOf(b: Record<string, unknown>): Session.Goal | null | undefined {",
       status: "same",
-      how: "",
-      owner: "plat-retire",
+      how: "POST /api/v3/users/:agent/sessions, …/:id/renew and PATCH …/:id (apps/api/src/rest/sessions-ops.ts goalOf) check main's rule before any call; auth checks it again on the op (readGoal, session.ts:488).",
+      owner: "plat-mainfix",
     },
     {
       id: "A-210",
@@ -2568,11 +2569,11 @@ export const area: Area = {
       main: "apps/gateway/src/runners/sessions-routes.ts:269",
       check:
         "message is text of at most MAX_MESSAGE (10,000) characters, else 422 (start, renew, PATCH goal).",
-      system: "apps/auth/src/session/session-ops.ts:83",
-      anchor: "function parseMessage(value: unknown): string | null {",
+      system: "apps/api/src/rest/sessions-ops.ts:268",
+      anchor: "function messageOf(b: Record<string, unknown>): string | null {",
       status: "same",
-      how: "",
-      owner: "plat-retire",
+      how: "The REST start, renew and PATCH (apps/api/src/rest/sessions-ops.ts messageOf) refuse it before any call; auth refuses it again on the op (parseMessage, session-ops.ts:83).",
+      owner: "plat-mainfix",
     },
     {
       id: "A-211",
@@ -2583,8 +2584,8 @@ export const area: Area = {
       system: "apps/auth/src/session/session-ops.ts:532",
       anchor: "function reposOf(",
       status: "different",
-      how: "The start body takes no repos at all (parseStartBody, session-ops.ts:111); the job clones only the goal's repository. No caller-supplied list exists to bound, so as strong.",
-      owner: "plat-retire",
+      how: "The start body takes no repos at all (parseStartBody, session-ops.ts:111); the job clones only the goal's repository. No caller-supplied list exists to bound, so as strong. POST /api/v3/users/:agent/sessions (apps/api/src/rest/sessions-ops.ts) passes no `repos` on.",
+      owner: "plat-mainfix",
     },
     {
       id: "A-212",
@@ -2617,8 +2618,8 @@ export const area: Area = {
       system: "apps/auth/src/transcript/transcript-ops.ts:270",
       anchor: "const limit = Math.min(",
       status: "different",
-      how: "The /api/v3 route isn't ported to apps/api (apps/api/src/routes.ts has no runners/sessions/budget rows); web and MCP reach the same Account DO op. offset/limit parsed as up to 15 digits and the returned slice is min(limit, PAGE_BYTES) from one part; an out-of-range offset reads empty. Bytes returned stay bounded by PAGE_BYTES, as strong.",
-      owner: "plat-retire",
+      how: "GET /api/v3/users/:agent/sessions/:id/transcript (apps/api/src/rest/sessions-ops.ts) refuses an offset that isn't up to 15 digits or a limit that isn't 1 to 8 digits (422) before any call, then this op: offset/limit parsed as up to 15 digits and the returned slice is min(limit, PAGE_BYTES) from one part; an out-of-range offset reads empty. Bytes returned stay bounded by PAGE_BYTES, as strong. The page answers Link and x-githost-transcript-complete as main did, not main's -bytes and -start headers, which the op doesn't carry.",
+      owner: "plat-mainfix",
     },
     {
       id: "A-215",
@@ -2629,8 +2630,8 @@ export const area: Area = {
       system: "apps/auth/src/usage/usage-ops.ts:126",
       anchor: "function requireReporter(",
       status: "different",
-      how: "Same self and session-token rules; stricter: the session must not be ended (usage-ops.ts:101).",
-      owner: "plat-retire",
+      how: "Same self and session-token rules; stricter: the session must not be ended (usage-ops.ts:101). Reached over REST by POST /api/v3/users/:agent/sessions/:id/usage and /api/v3/user/sessions/:id/usage (apps/api/src/rest/sessions-ops.ts), which put main's report in auth's terms and pass it to this op on the caller's seal.",
+      owner: "plat-mainfix",
     },
     {
       id: "A-216",
@@ -2641,8 +2642,8 @@ export const area: Area = {
       system: "apps/auth/src/usage/usage-ops.ts:25",
       anchor: "const MAX_MODEL = 100;",
       status: "same",
-      how: "",
-      owner: "plat-retire",
+      how: "Reached over REST by POST /api/v3/users/:agent/sessions/:id/usage and /api/v3/user/sessions/:id/usage (apps/api/src/rest/sessions-ops.ts), which put main's report in auth's terms and pass it to this op on the caller's seal.",
+      owner: "plat-mainfix",
     },
     {
       id: "A-217",
@@ -2666,7 +2667,7 @@ export const area: Area = {
       anchor:
         "async function requireFunder(access: Account.ContextAccess): Promise<number> {",
       status: "different",
-      how: "The /api/v3 route isn't ported to apps/api (apps/api/src/routes.ts has no runners/sessions/budget rows); web and MCP reach the same Account DO op. requireFunder: person owner, chain member (membership checked), site admin, or auth's own allotment for the creator; never itself; an agent only through its allotment (PUT /budget/children/:id). Stricter: org owners outside the chain no longer fund.",
+      how: "The budget's /api/v3 route (POST /users/:agent/budget) isn't ported to apps/api; web and MCP reach the same Account DO op. requireFunder: person owner, chain member (membership checked), site admin, or auth's own allotment for the creator; never itself; an agent only through its allotment (PUT /budget/children/:id). Stricter: org owners outside the chain no longer fund.",
       owner: "plat-retire",
     },
     {
@@ -5074,7 +5075,7 @@ export const area: Area = {
       main: "apps/gateway/src/issues/routes.ts:845",
       check:
         "Issue routes exposed on REST v3 under can(issues:read/write/triage): GET /issues, GET /issues/comments, GET/PATCH/DELETE /issues/comments/:id, comment reactions GET/DELETE, GET /issues/:n/comments, GET/POST/PUT/DELETE /issues/:n/labels, DELETE /issues/:n/labels/:name, POST/DELETE /issues/:n/assignees, GET /assignees, GET /assignees/:login, GET/DELETE /issues/:n/reactions, GET /issues/:n/timeline, GET /issues/:n/events, PUT/DELETE /issues/:n/lock, GET/PATCH/DELETE /labels/:name, GET /labels, GET /milestones, GET/PATCH/DELETE /milestones/:n.",
-      system: "apps/api/src/service.ts:1104",
+      system: "apps/api/src/service.ts:1124",
       anchor: "async function routeIssues(",
       status: "different",
       how: "Every route is served (api routeIssues, @githost/rest issues), each on the caller's seal to the Repo, whose issues-http.ts decides issues:read, issues:write or issues:triage (pulls:* for a pull request's issue) as main's action table did. The Repo gained GET /issues/comments, /issues/:n/events, /labels/:name and /milestones/:n. Different, and as strong: /assignees lists through the owner's Tenant's collaborator list, so it asks a signed-in caller where main let any reader list; /assignees/:login lets any reader ask, as main did. Reactions list their first per_page (Repo keys them by subject, person and content; a reaction's id carries its content).",
@@ -7101,7 +7102,7 @@ export const area: Area = {
       main: "apps/gateway/src/index.ts:613",
       check:
         "Every JSON API request, collab routes included, runs under an enforced subrequest budget in every mode (production too): past it the request throws instead of fanning out.",
-      system: "apps/api/src/service.ts:1589",
+      system: "apps/api/src/service.ts:1609",
       anchor: "env = budgeted(env, new Budget(apiMaxSubrequests()));",
       status: "same",
       how: "Every api request, REST, GraphQL, collab and admin routes alike, runs on bindings that count each call leaving the Worker (@githost/lib/subrequest-budget): Durable Object and service calls, D1 statements and batches, and rate limiter calls. The call past the most any route declares (apiMaxSubrequests) throws instead of being made, in every mode, production included. mcp does the same (apps/mcp/src/service.ts:85, mcpMaxSubrequests), and web counts its own (apps/web/src/lib/budget.ts). Each route is also held to its own declared bound by routes.test.",
@@ -7520,7 +7521,7 @@ export const area: Area = {
       main: "apps/gateway/src/index.ts:661",
       check:
         "Every successful JSON answer under /api/ to a request with no (readable) credential is scrubbed by forStranger (auth/strangers.ts): agent_owner, on_behalf_of, delegated_by, a user's creator/chain removed, a repository's grants/teams nulled — one rule for every route, so a new route can't forget it.",
-      system: "apps/api/src/service.ts:1594",
+      system: "apps/api/src/service.ts:1614",
       anchor: "await answerStranger(",
       status: "same",
       how: "",
@@ -7569,7 +7570,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3.ts:666",
       check:
         "An /api/v3 request that matches no route (404/405) still authenticates and is charged to the caller's meter (or its IP), and is refused 429 when over.",
-      system: "apps/api/src/service.ts:1466",
+      system: "apps/api/src/service.ts:1486",
       anchor: "? await RunnerOps.postJobLog(routing, id, jobId)",
       status: "same",
       how: "",

@@ -216,6 +216,8 @@ interface SessionDetail extends SessionView {
 interface SessionList {
   readonly sessions: readonly SessionDetail[];
   readonly next: number | null;
+  /** Retention let sessions started at or before this go (KEEP_SESSIONS); null while none has. */
+  readonly prunedBefore: number | null;
 }
 
 /** GET /session/token's answer, to the session's runner. */
