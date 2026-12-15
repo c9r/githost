@@ -292,6 +292,8 @@ describe("the merged reads", () => {
       kind: "issues.opened",
       payload: { n: seq },
       involved: [],
+      subject: null,
+      title: null,
     });
     const orgAts = [100, 300, 200, 500];
     await deliver(
@@ -384,6 +386,8 @@ describe("the merged reads", () => {
       kind: "issues.opened",
       payload: { n: seq },
       involved: [],
+      subject: null,
+      title: null,
     });
     await deliver(A.org, { kind: "repo", id: REPOS.orgRepo }, [
       feed(2, 100, REPOS.orgRepo, A.person),
@@ -646,6 +650,8 @@ describe("the merge", () => {
           actorId: null,
           kind: "k",
           payload: {},
+          subject: null,
+          title: null,
         }));
         return { tenantId, items };
       });
@@ -731,6 +737,8 @@ describe("the merge", () => {
           actorId: null,
           kind: "k",
           payload: {},
+          subject: null,
+          title: null,
         })),
       }));
       const pull = (tenantId: number, after: number, limit: number) => {

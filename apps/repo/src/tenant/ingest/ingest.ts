@@ -174,6 +174,16 @@ interface FeedEvent extends StreamEventBase {
   readonly payload: Readonly<Record<string, unknown>>;
   /** Accounts the event names directly (mentioned, assigned, requested), for notify. */
   readonly involved: readonly number[];
+  /** What the event is about; null from a Repo that didn't send it. */
+  readonly subject: FeedSubject | null;
+  /** An issue's or a pull request's title at the event; null otherwise. */
+  readonly title: string | null;
+}
+
+/** A feed event's subject: its kind (issue, pull, ref, run…) and its id within the repository. */
+interface FeedSubject {
+  readonly kind: string;
+  readonly id: string;
 }
 
 interface ReviewUpsertEvent extends StreamEventBase {
@@ -239,6 +249,7 @@ export type {
   RepoDeletedEvent,
   RepoRemovedEvent,
   FeedEvent,
+  FeedSubject as Subject,
   ReviewUpsertEvent,
   ReviewRemovedEvent,
   DeliverBody,
