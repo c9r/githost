@@ -1090,7 +1090,9 @@ export default {
             ? [{ asked: "acceptance/atlas", repo: atlasEntry }]
             : n.owner === "ada" && n.name === "notes"
               ? [{ asked: "ada/notes", repo: notesEntry }]
-              : [],
+              : n.owner === "grace" && n.name === "notes"
+                ? [{ asked: "grace/notes", repo: notesOfGrace }]
+                : [],
         ),
       });
     }

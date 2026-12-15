@@ -28,9 +28,9 @@ import { agentPath, loginParam, profilePath, repoPath, sessionPath, sessionsPath
 import { usd, usdExact, goalWords, goalInput, parseGoal, type Goal } from "../../lib/sessions";
 import { PROFILE_TABS, type ProfileTabKey } from "../../lib/nav";
 import { flash, load } from "../../lib/page";
-import { withParam } from "../../lib/paging";
+import { atLeast, exactly, withParam, type Tally } from "../../lib/paging";
 import { expiresSoon } from "../../lib/tokens";
-import { accountTokens, actorActivity, agentAct, agentProfile, MADE_NAMED, personCutOff, personRead, personRepoRows, type AgentProfile, type ProfileTab } from "../../lib/account/profile";
+import { accountTokens, actorActivity, agentAct, agentProfile, personCutOff, personRead, personRepoRows, type AgentProfile, type ProfileTab } from "../../lib/account/profile";
 
 const name = loginParam(Astro.params.name);
 const s = Astro.locals.services;
@@ -179,13 +179,14 @@ for (const e of events) {
 }
 const everywhere = (a?.siteAdmin ?? person?.siteAdmin) === true;
 // An agent's repositories, where its home lists them to the viewer (gap agent-repos), or a person's.
-const repoCount = a !== null ? (a.repos !== null ? `${a.repoCount.n}${a.repoCount.more ? "+" : ""}` : null) : person !== null ? `${person.first.rows.length}${person.first.next !== null ? "+" : ""}` : null;
+const repoTally: Tally | null = a !== null ? (a.repos !== null ? (a.repoCount.more ? atLeast(a.repoCount.n) : exactly(a.repoCount.n)) : null) : person !== null ? (person.first.next !== null ? atLeast(person.first.rows.length) : exactly(person.first.rows.length)) : null;
+const repoCount = repoTally === null ? null : `${repoTally.n}${repoTally.exact ? "" : "+"}`;
 // Only what the viewer reads is listed (a person's grants elsewhere: only to them, gap person-repos).
 const partial = a !== null ? a.repos === null : person?.first.partial === true;
 // The Repositories tab's page: an agent's, where its home lists them to the viewer, or a person's.
 const listed = a !== null ? a.repos : (person?.repos ?? null);
 const tabs = [
-  ...PROFILE_TABS.map((t) => ({ label: t.label, href: tabPath(t.key), icon: t.icon, current: t.key === tab, count: t.key === "repositories" && !everywhere ? repoCount : null })),
+  ...PROFILE_TABS.map((t) => ({ label: t.label, href: tabPath(t.key), icon: t.icon, current: t.key === tab, count: t.key === "repositories" && !everywhere ? repoTally : null })),
   ...(sess !== null ? [{ label: "Sessions", href: sessionsPath(name), icon: "history" as const, current: tab === "sessions", count: null }] : []),
 ];
 const revoked = a?.revoked === true;
@@ -279,7 +280,7 @@ const who = short;
             </Confirm>
           ) : confirm === "revoke" && a !== null && !isSelf && !revoked ? (
             <Confirm id="revoke" title={revokeTitle} action={here} value="revoke" confirm="Yes, revoke it" cancel={creds}>
-              {madeCount !== null && madeCount > 0 ? <>{madeNames}. Their tokens and sessions end at once; you can restore them from <a href={restoreAt ?? "/settings/agents"}>Settings › Agents</a>.</> : <>Its tokens and sessions end at once{madeCount === null ? ", and theirs" : ""}; you can restore {madeCount === null ? "them" : "it"} from <a href={restoreAt ?? "/settings/agents"}>Settings › Agents</a>.</>}
+              {madeCount !== null && madeCount > 0 ? <>{madeNames}. Their tokens and sessions end at once; you can restore them from <a class="nowrap" href={restoreAt ?? "/settings/agents"}>Settings › Agents</a>.</> : <>Its tokens and sessions end at once{madeCount === null ? ", and theirs" : ""}; you can restore {madeCount === null ? "them" : "it"} from <a class="nowrap" href={restoreAt ?? "/settings/agents"}>Settings › Agents</a>.</>}
             </Confirm>
           ) : (
             <ul class="pf-creds">
