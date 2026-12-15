@@ -79,12 +79,12 @@ export const GAPS = {
       'Branches says "No branches deleted in the last 90 days." and restores none',
     closes: "plat-actors (Repo: read kept tips, restore one, with a client)",
   },
-  "issue-search": {
+  "issue-search-body": {
     missing:
-      "issue and pull request search across the viewer's repositories, and in one repository",
+      "issue and pull request search over bodies and comments, its label:, assignee:, mentions: and review-requested: qualifiers, a total, and each result's labels",
     meanwhile:
-      "Involving you, and a repository's Issues and Pull requests search, say it isn't available yet and show no results",
-    closes: "notify-lead (per-repository issue and pull search in RepoDomain)",
+      "words match titles only, other qualifiers are ignored and the page says so, results have no count and no labels",
+    closes: "plat-git (body and comment search in the reviews read)",
   },
   "code-search": {
     missing: "code and commit search in one repository",
@@ -99,11 +99,13 @@ export const GAPS = {
       "results in the merged reads' order with Newest and Older, no count, and a hint and start text that name only names, without qualifiers",
     closes: "plat-fetch (@githost/rest searchRepositories over /reads/search)",
   },
-  "recent-repos": {
-    missing: "the viewer's repositories, most recently updated first",
+  "pull-checks": {
+    missing:
+      "each listed pull request's failing required checks, across repositories",
     meanwhile:
-      "Search's links to your recent repositories pick from the first 100 you read, by id",
-    closes: "plat-git (a sort on /reads/repos)",
+      "a pull request on Pull requests never reads as waiting on its author for a failing check",
+    closes:
+      "plat-actors (checks on the merged reviews, or CI's commit states for a page of heads)",
   },
   "cross-repo-titles": {
     missing:
@@ -146,6 +148,20 @@ export const GAPS = {
     meanwhile:
       "the reach line's choice isn't sent with a comment on a ported page, so runner's default applies",
     closes: "collab-port (reach on repo's comment write) with runner-server",
+  },
+  "issue-search-reach": {
+    missing:
+      "a repository's issue and pull request search for a stranger, or for a reader who reaches it only because it's public (the merged reviews read the viewer's own sources)",
+    meanwhile:
+      "a repository's Issues and Pull requests search say it isn't available here yet, and link the lists",
+    closes:
+      "plat-git (a public repository's reviews, read through its own Tenant)",
+  },
+  "org-description": {
+    missing: "an organization's description",
+    meanwhile: "an organization's page has no description under its name",
+    closes:
+      "plat-retire (a description on auth's Account profile, set by org owners)",
   },
 } as const satisfies Record<
   string,

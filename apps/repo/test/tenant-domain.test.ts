@@ -879,6 +879,54 @@ describe("membership", () => {
     expect(res.status).toBe(422);
   });
 
+  it("lets the person who owns an invited agent accept for it, as the directory names its owner", async () => {
+    // The agent as the directory has it: person's.
+    await addAccount(env.directory, { id: A.person, login: "mona" });
+    await env.directory
+      .prepare(
+        "INSERT OR IGNORE INTO agents (id, owner_id, name, name_lc) VALUES (?, ?, 'scout', 'scout')",
+      )
+      .bind(A.agent, A.person)
+      .run();
+    const made: unknown = await ok(
+      t(),
+      "POST",
+      "/reach/invitations",
+      as("person"),
+      {
+        kind: "repo",
+        repoId: REPOS.orgRepo,
+        inviteeId: A.agent,
+        role: "write",
+      },
+    );
+    const id = Number(Reflect.get(Object(made), "inviteId"));
+    const path = "/reach/invitations/" + String(id);
+    const stranger = await call(t(), "POST", path + "/accept", as("stranger"));
+    expect(stranger.status).toBe(403);
+    await stranger.text();
+    // Declining is for the invitee, its owner or an admin: to a stranger the private repository's
+    // invitation isn't there.
+    const declined = await call(t(), "DELETE", path, as("stranger"));
+    expect(declined.status).toBe(404);
+    await declined.text();
+    const accepted = await call(t(), "POST", path + "/accept", as("person"));
+    expect(accepted.status).toBe(204);
+    // The grant is the agent's, not the person's who answered.
+    expect(
+      await ok(
+        t(),
+        "GET",
+        "/reach/role?repoId=" +
+          String(REPOS.orgRepo) +
+          "&accountId=" +
+          String(A.agent) +
+          "&chain=",
+        repoSvc("authorize"),
+      ),
+    ).toMatchObject({ role: "write" });
+  });
+
   it("checks the route's callers before anything else", async () => {
     const anon = await call(t(), "GET", "/reach/members", {
       kind: "anonymous",
@@ -2085,7 +2133,7 @@ describe("the feed and reviews, as a reader sees them", () => {
     ).toEqual([1]);
   });
 
-  it("lists only pull requests or only issues, with a pull's own state and the reader's role", async () => {
+  it("lists only pull requests or only issues, with a pull's own state, the reader's verdict and role", async () => {
     const t = tenantName("org");
     const pull: Reviews.Pull = {
       baseRef: "main",
@@ -2096,6 +2144,11 @@ describe("the feed and reviews, as a reader sees them", () => {
       additions: 12,
       deletions: 3,
       changedFiles: 2,
+      revision: 2,
+      verdicts: [
+        { accountId: A.member, state: "changes_requested", revision: 2 },
+        { accountId: A.person, state: "approved", revision: 1 },
+      ],
     };
     await deliver(t, orgStream, [
       review(2, 1, { kind: "issue", comments: 4 }),
@@ -2104,15 +2157,56 @@ describe("the feed and reviews, as a reader sees them", () => {
     const pulls = reviewsOf(
       await ok(t, "GET", "/reviews?kind=pull", as("member")),
     );
+    // A reader sees their own verdict, not everyone's.
+    const { verdicts: _all, ...listed } = pull;
     expect(pulls.reviews).toEqual([
       expect.objectContaining({
         number: 2,
         kind: "pull",
         comments: 1,
-        pull,
+        pull: {
+          ...listed,
+          myVerdict: { state: "changes_requested", current: true },
+        },
         role: "read",
       }),
     ]);
+    const asPerson = reviewsOf(
+      await ok(t, "GET", "/reviews?kind=pull", as("person")),
+    );
+    expect(asPerson.reviews[0]?.pull?.myVerdict).toEqual({
+      state: "approved",
+      current: false,
+    });
+    const asStranger = reviewsOf(
+      await ok(t, "GET", "/reviews?kind=pull&filter=all", as("stranger")),
+    );
+    expect(asStranger.reviews.map((r) => r.pull?.myVerdict ?? null)).toEqual(
+      asStranger.reviews.map(() => null),
+    );
+    // A later entry carries 30 other reviewers' verdicts and a new revision: member's, given
+    // earlier, is still found, and no longer current.
+    await deliver(t, orgStream, [
+      review(4, 2, {
+        pull: {
+          ...pull,
+          revision: 3,
+          verdicts: Array.from({ length: 30 }, (_, i) => ({
+            accountId: 700_000 + i,
+            state: "approved" as const,
+            revision: 3,
+          })),
+        },
+        comments: 1,
+      }),
+    ]);
+    const later = reviewsOf(
+      await ok(t, "GET", "/reviews?kind=pull", as("member")),
+    );
+    expect(later.reviews[0]?.pull?.myVerdict).toEqual({
+      state: "changes_requested",
+      current: false,
+    });
     const issues = reviewsOf(
       await ok(t, "GET", "/reviews?kind=issue", as("member")),
     );
@@ -2193,6 +2287,117 @@ describe("the feed and reviews, as a reader sees them", () => {
         ),
       ).reviews.map((r) => r.number),
     ).toEqual([2]);
+  });
+
+  it("lists open pull requests the longest waiting first; a wait restarts only when whom it waits on changes", async () => {
+    const t = tenantName("org");
+    const pull = (
+      kind: Reviews.Pull["waitingOn"]["kind"],
+      accounts: number[],
+    ): Reviews.Pull => ({
+      baseRef: "main",
+      draft: false,
+      reviewState: "none",
+      mergeable: "clean",
+      waitingOn: { kind, accounts },
+      additions: 1,
+      deletions: 0,
+      changedFiles: 1,
+      revision: 1,
+      verdicts: [],
+    });
+    await deliver(t, orgStream, [
+      review(2, 1, { pull: pull("reviewers", [A.member]) }),
+      review(3, 2, { pull: pull("reviewers", [A.member]) }),
+      review(4, 3, { pull: pull("author", [A.person]) }),
+      review(5, 4, { kind: "issue" }),
+      // Pull 1 changes again but still waits on member: its wait goes on from seq 2.
+      review(6, 1, { pull: pull("reviewers", [A.member]), comments: 3 }),
+      // Pull 2 now waits on its author: its wait restarts at seq 7.
+      review(7, 2, { pull: pull("author", [A.person]) }),
+    ]);
+    const waiting = async (
+      path: string,
+    ): Promise<{
+      numbers: number[];
+      since: (number | null)[];
+      cursor: string | null;
+    }> => {
+      const a = reviewsOf(await ok(t, "GET", path, as("member")));
+      return {
+        numbers: a.reviews.map((r) => r.number),
+        since: a.reviews.map((r) => r.waitingSince),
+        cursor: a.cursor,
+      };
+    };
+    const all = await waiting("/reviews?sort=waiting");
+    expect(all.numbers).toEqual([1, 3, 2]);
+    expect(all.since).toEqual([T0 + 2, T0 + 4, T0 + 7]);
+    // A page at a time, in the same order; an update-order cursor isn't one of its.
+    const first = await waiting("/reviews?sort=waiting&limit=2");
+    expect(first.numbers).toEqual([1, 3]);
+    const rest = await waiting(
+      "/reviews?sort=waiting&limit=2&cursor=" +
+        encodeURIComponent(String(first.cursor)),
+    );
+    expect(rest.numbers).toEqual([2]);
+    const wrong = await call(
+      t,
+      "GET",
+      "/reviews?sort=waiting&cursor=" + encodeURIComponent(String(T0) + ".1.1"),
+      as("member"),
+    );
+    expect(wrong.status).toBe(400);
+    await wrong.text();
+    // The merge's pull reads the same order.
+    expect(
+      reviewsOf(
+        await ok(t, "GET", "/feed/pull?kind=waiting&filter=all", as("member")),
+      ).reviews.map((r) => r.number),
+    ).toEqual([1, 3, 2]);
+  });
+
+  it("searches bodies and comments too, as each update carries them, up to 16,000 characters", async () => {
+    const t = tenantName("org");
+    const withText = (
+      seq: number,
+      number: number,
+      text: string,
+      over: Partial<Reviews.Entry> = {},
+    ): Ingest.StreamEvent => {
+      const e = review(seq, number, over);
+      if (e.type !== "review/upsert") throw new Error("not a review");
+      return { ...e, text };
+    };
+    await deliver(t, orgStream, [
+      withText(2, 1, "The token expires\nSeen on staging too", {
+        kind: "issue",
+        title: "Login fails",
+      }),
+      withText(3, 2, "x ".repeat(8_000) + "zeppelin"),
+      // An older sender sends no text: its title alone is found.
+      review(4, 3, { title: "Quiet one" }),
+    ]);
+    const found = async (q: string): Promise<number[]> =>
+      reviewsOf(
+        await ok(
+          t,
+          "GET",
+          "/reviews?filter=all&state=all&q=" + encodeURIComponent(q),
+          as("member"),
+        ),
+      ).reviews.map((r) => r.number);
+    expect(await found("token")).toEqual([1]);
+    expect(await found("staging login")).toEqual([1]);
+    expect(await found("quiet")).toEqual([3]);
+    // Past 16,000 characters the text isn't kept.
+    expect(await found("zeppelin")).toEqual([]);
+    // A new comment arrives as the item's next update: its words replace the old text's.
+    await deliver(t, orgStream, [
+      withText(5, 1, "The token expires\nFixed by rotating keys"),
+    ]);
+    expect(await found("rotating")).toEqual([1]);
+    expect(await found("staging")).toEqual([]);
   });
 
   it("lists an invitee's own pending invitations at the org, and no one else's", async () => {

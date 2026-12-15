@@ -115,6 +115,7 @@ const PAGES: readonly (readonly [
   ["/orgs", "Your organizations"],
   ["/orgs/acceptance/people", "Acceptance"],
   ["/orgs/acceptance/teams", "Acceptance"],
+  ["/acceptance", "Acceptance"],
   ["/settings/runners", "Runners"],
   ["/settings/runners/r1", "laptop"],
   ["/orgs/acceptance/settings/runners", "Acceptance"],
@@ -703,6 +704,69 @@ void describe("server rendering", () => {
     assert.match(await long.text(), /at most 256 characters/);
   });
 
+  void test("/pulls lists pull requests across repositories, an agent for its owner", async () => {
+    const res = await fetch(`${base}/pulls`, {
+      headers: { cookie: `githost_session=${SESSION}` },
+    });
+    assert.equal(res.status, 200);
+    const page = await res.text();
+    assert.match(page, /href="\/acceptance\/atlas\/pull\/3"/);
+    assert.match(page, /Parse quoted fields/);
+    assert.match(page, />ada\/builder-1<[\s\S]{0,400}?for[\s\S]{0,300}?>ada</);
+    // A conflicting pull request: its chip, and whose move it is.
+    assert.match(page, /Stream large files[\s\S]{0,2000}?conflicts/);
+    assert.match(page, /needs to update the branch with main/);
+    assert.doesNotMatch(page, /Read headers/);
+    // identify, the unread count, the merged reviews, their people and their repositories.
+    assert.equal(res.headers.get("x-githost-web-subrequests"), "5");
+    const closed = await (
+      await fetch(`${base}/pulls?state=closed`, {
+        headers: { cookie: `githost_session=${SESSION}` },
+      })
+    ).text();
+    assert.match(closed, /Read headers/);
+    assert.doesNotMatch(closed, /Parse quoted fields/);
+  });
+
+  void test("Involving you searches titles across repositories, and says which qualifiers it ignored", async () => {
+    const res = await fetch(
+      `${base}/search?type=issues&q=${encodeURIComponent("quoted is:open label:bug")}`,
+      { headers: { cookie: `githost_session=${SESSION}` } },
+    );
+    assert.equal(res.status, 200);
+    const page = await res.text();
+    assert.match(page, /href="\/acceptance\/atlas\/pull\/3"/);
+    assert.match(page, /href="\/acceptance\/atlas\/issues\/5"/);
+    assert.match(page, /Searched without[\s\S]{0,200}?label:bug/);
+    // identify, the unread count, the merged reviews, their people and their repositories.
+    assert.equal(res.headers.get("x-githost-web-subrequests"), "5");
+    // With nothing typed: what's open and involves you.
+    const open = await (
+      await fetch(`${base}/search?type=issues`, {
+        headers: { cookie: `githost_session=${SESSION}` },
+      })
+    ).text();
+    assert.match(open, /Quoted newlines split rows/);
+    assert.doesNotMatch(open, /Read headers/);
+  });
+
+  void test("a repository's Issues and Pull requests search its titles, the tab deciding which", async () => {
+    const pulls = await (
+      await fetch(`${base}/acceptance/atlas/search?q=quoted&type=pulls`, {
+        headers: { cookie: `githost_session=${SESSION}` },
+      })
+    ).text();
+    assert.match(pulls, /Parse quoted fields/);
+    assert.doesNotMatch(pulls, /Quoted newlines split rows/);
+    const issues = await (
+      await fetch(`${base}/acceptance/atlas/search?q=quoted&type=issues`, {
+        headers: { cookie: `githost_session=${SESSION}` },
+      })
+    ).text();
+    assert.match(issues, /Quoted newlines split rows/);
+    assert.doesNotMatch(issues, /Parse quoted fields/);
+  });
+
   void test("a repository's search says what isn't searchable yet", async () => {
     const page = await (
       await fetch(`${base}/acceptance/atlas/search?q=parse&type=commits`, {
@@ -981,6 +1045,47 @@ void describe("server rendering", () => {
       headers: { cookie },
     });
     assert.equal(missing.status, 404);
+  });
+
+  void test("an org's page lists its repositories the viewer reaches, newest push first", async () => {
+    const res = await fetch(`${base}/acceptance`, {
+      headers: { cookie: `githost_session=${SESSION}` },
+    });
+    assert.equal(res.status, 200);
+    const page = await res.text();
+    assert.match(page, /href="\/acceptance\/atlas"[^>]*>atlas<\/a>/);
+    assert.match(page, /A CSV toolkit written by agents\./);
+    assert.match(page, /empty-repo/);
+    assert.match(page, />Owner</);
+    // A member reads the base role, and the Tenant's count of every repository.
+    assert.match(page, /base role<\/dt>\s*<dd[^>]*>Read</);
+    assert.match(page, /Repositories[\s\S]{0,200}?>2</);
+    // identify, the unread count, the org (3, and a member's base role), its repositories.
+    assert.equal(res.headers.get("x-githost-web-subrequests"), "7");
+    // An edited cursor is the first page, not an error.
+    const edited = await fetch(`${base}/acceptance?cursor=nope`, {
+      headers: { cookie: `githost_session=${SESSION}` },
+    });
+    assert.equal(edited.status, 200);
+    // No account at all is not found; a bare name that's an acceptance repository the viewer
+    // reads goes to it.
+    const nobody = await fetch(`${base}/no-such-login`, {
+      headers: { cookie: `githost_session=${SESSION}` },
+    });
+    assert.equal(nobody.status, 404);
+    const bare = await fetch(`${base}/atlas`, {
+      redirect: "manual",
+      headers: { cookie: `githost_session=${SESSION}` },
+    });
+    assert.equal(bare.status, 302);
+    assert.equal(bare.headers.get("location"), "/acceptance/atlas");
+    // Signed out: the org's public face, Overview its only tab, its public repositories only.
+    const stranger = await fetch(`${base}/acceptance`);
+    assert.equal(stranger.status, 200);
+    const face = await stranger.text();
+    assert.match(face, /empty-repo/);
+    assert.doesNotMatch(face, /href="\/acceptance\/atlas"/);
+    assert.doesNotMatch(face, /\/orgs\/acceptance\/people/);
   });
 
   void test("the runners pages read auth's runners and each runner's queue, and show a new credential once", async () => {

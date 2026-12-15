@@ -13,6 +13,7 @@ import { describe, expect, it } from "vitest";
 import { parseCommit } from "../src/commits/commits-http.ts";
 import * as CommitsOps from "../src/commits/commits-ops.ts";
 import type * as Commits from "../src/commits/commits.ts";
+import * as RecordProjects from "../src/record/record-projects.ts";
 import * as RefsSql from "../src/refs/refs-sql.ts";
 import type { Answer as CanAnswer } from "../src/repo/can.ts";
 import type * as Engine from "../src/repo/engine-port.ts";
@@ -429,5 +430,46 @@ describe("POST /commits", () => {
         edits: [{ path: "a", content: "x", delete: true }],
       }),
     ).toThrow(/exactly one/);
+  });
+});
+
+describe("POST /record/projects", () => {
+  it("names a project's folder from its name, accents and punctuation aside", () => {
+    expect(RecordProjects.projectSlug("Ünïcode Header: v2!")).toBe(
+      "unicode-header-v2",
+    );
+    expect(RecordProjects.projectSlug("—")).toBe("");
+    expect(RecordProjects.projectSlug("x".repeat(59) + " y")).toBe(
+      "x".repeat(59),
+    );
+  });
+
+  it("refuses an empty repository, then commits <parent>/<slug>/STATUS.md on the default branch's tip", async () => {
+    const out = await withCollab(async (base) => {
+      const w = world(base);
+      const empty = await refused(
+        RecordProjects.createProject(w.access, owner(), {
+          name: "Web header",
+          parent: "",
+        }),
+      );
+      const start = await first(w);
+      const made = await RecordProjects.createProject(w.access, owner(), {
+        name: "Web header",
+        parent: "projects",
+      });
+      const nameless = await refused(
+        RecordProjects.createProject(w.access, owner(), {
+          name: "!!",
+          parent: "",
+        }),
+      );
+      return { empty, start, made, tip: tipOf(w.access), nameless };
+    });
+    expect(out.empty.status).toBe(409);
+    expect(out.made.path).toBe("projects/web-header/STATUS.md");
+    expect(out.made.commit).not.toBe(out.start.commit);
+    expect(out.tip).toBe(out.made.commit);
+    expect(out.nameless.status).toBe(422);
   });
 });

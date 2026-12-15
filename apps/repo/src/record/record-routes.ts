@@ -34,6 +34,25 @@ const RECORD_ROUTES: readonly Route[] = [
   {
     aspect: "record",
     method: "GET",
+    path: "/record/projects",
+    accepts: read,
+    subrequests: 1,
+    summary:
+      "The projects (contents:read) at and below ?under=<path> (the root: every one, itself first), by path after ?after=<path>, ≤100, each with how many are below it; `next` the cursor, `truncated` when the pass stopped at its cap. 404 for an unknown `under`. Record.ProjectList.",
+  },
+  {
+    aspect: "record",
+    method: "POST",
+    path: "/record/projects",
+    // The fronts' writes (api's POST …/projects, the web's New project) on the caller's seal.
+    accepts: [principal, job, service(FRONTS, "collab")],
+    subrequests: 9,
+    summary:
+      "{name, parent?}: a new project, <parent>/<slug(name)>/<status file> holding \"# <name>\", one commit by the caller on the default branch's tip (commits-ops.ts commitFiles: contents:write there, path grants, the plan). 201 Record.ProjectMade; 409 no commits yet, or a status file already there; 422 the name, the parent, or status files turned off. can() 1, then commitFiles' own ≤8.",
+  },
+  {
+    aspect: "record",
+    method: "GET",
     path: "/record/file",
     accepts: read,
     subrequests: 1,

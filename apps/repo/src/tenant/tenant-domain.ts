@@ -485,6 +485,7 @@ class TenantDomain extends DurableObject<Env> {
               repoId: optionalId(url, "repoId"),
               kind: optionalKind(url, "kind"),
               q: optionalQuery(url),
+              sort: oneOf(url, "sort", ["updated", "waiting"]),
               cursor: cursorParam(url),
               limit: limitParam(url, PAGE_LIMIT),
             },
@@ -937,10 +938,14 @@ class TenantDomain extends DurableObject<Env> {
           201,
         );
       case "DELETE /reach/invitations/:inviteId":
-        ReachOps.removeInvitation(access, param(params, "inviteId"));
+        await ReachOps.removeInvitation(access, param(params, "inviteId"));
         return noContent();
       case "POST /reach/invitations/:inviteId/accept": {
-        const member = ReachOps.accept(access, param(params, "inviteId"), now);
+        const member = await ReachOps.accept(
+          access,
+          param(params, "inviteId"),
+          now,
+        );
         return member === null ? noContent() : json(member);
       }
       default:
@@ -1005,9 +1010,10 @@ class TenantDomain extends DurableObject<Env> {
           "repos",
           "recent",
           "reviews",
+          "waiting",
           "search",
         ]);
-        const reviews = kind === "reviews";
+        const reviews = kind === "reviews" || kind === "waiting";
         const filter = oneOf(url, "filter", ["all", "involved", "authored"]);
         const state = oneOf(url, "state", ["open", "closed", "all"]);
         return json(

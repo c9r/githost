@@ -213,6 +213,32 @@ function selectChildren(
   return { items, total };
 }
 
+/** Projects at and below `under` (the root: every one), by path after `after` (null: from the first), at most `limit`. */
+function selectProjects(
+  sql: SqlStorage,
+  under: string,
+  after: string | null,
+  limit: number,
+): Record_.ProjectPage[] {
+  const b = belowRange(under);
+  return sql
+    .exec<ProjectRow & { readonly below: number }>(
+      "SELECT body, doc, activity, " +
+        "(SELECT COUNT(*) FROM record_projects d WHERE CASE WHEN c.path = '' THEN d.path != '' " +
+        "ELSE d.path > c.path || '/' AND d.path < c.path || '0' END) AS below " +
+        "FROM record_projects c WHERE (c.path = ? OR (" +
+        b.where.replaceAll("path", "c.path") +
+        ")) AND (? IS NULL OR c.path > ?) ORDER BY c.path LIMIT ?",
+      under,
+      ...b.args,
+      after,
+      after,
+      limit,
+    )
+    .toArray()
+    .map((r) => ({ ...parseProject(r).project, below: r.below }));
+}
+
 /** How many projects are below `p`, at any depth (at most 500, record.rs MAX_PROJECTS). */
 function countBelow(sql: SqlStorage, p: string): number {
   const b = belowRange(p);
@@ -373,6 +399,94 @@ function selectFiles(sql: SqlStorage, q: Record_.FilesQuery): ListedRow[] {
     .toArray();
 }
 
+/** `f.project` is `project` or below it: the clause and its arguments (the root's is everything). */
+function underProject(project: string): {
+  readonly where: string;
+  readonly args: (string | number)[];
+} {
+  const under = project === "" ? "" : project + "/";
+  return {
+    where: "(f.project = ? OR substr(f.project, 1, ?) = ?)",
+    args: [project, under.length, under],
+  };
+}
+
+/** A decision is open while its `decided:` is empty (a list's first item read as its value). */
+const OPEN_DECISION =
+  "TRIM(COALESCE(json_extract(f.front, '$.decided[0]'), json_extract(f.front, '$.decided'), '')) = ''";
+
+/**
+ * Decisions in `project` and below, open or decided: open ones newest first, decided ones most
+ * recently decided first (unknown last). At most `limit`.
+ */
+function selectDecisions(
+  sql: SqlStorage,
+  project: string,
+  open: boolean,
+  limit: number,
+): ListedRow[] {
+  const u = underProject(project);
+  return sql
+    .exec<ListedRow & Record<string, SqlStorageValue>>(
+      LISTED +
+        " WHERE f.kind = 'decision' AND " +
+        u.where +
+        (open
+          ? " AND " +
+            OPEN_DECISION +
+            " ORDER BY f.changed_at IS NULL, f.changed_at DESC, f.path"
+          : " AND NOT " +
+            OPEN_DECISION +
+            " ORDER BY f.decided_at IS NULL, f.decided_at DESC, f.path") +
+        " LIMIT ?",
+      ...u.args,
+      limit,
+    )
+    .toArray();
+}
+
+/** How many decisions in `project` and below are open. */
+function countOpenDecisions(sql: SqlStorage, project: string): number {
+  const u = underProject(project);
+  return sql
+    .exec<{ n: number }>(
+      "SELECT count(*) AS n FROM record_files f WHERE f.kind = 'decision' AND " +
+        u.where +
+        " AND " +
+        OPEN_DECISION,
+      ...u.args,
+    )
+    .one().n;
+}
+
+/**
+ * Open issues in `project` and below that `assignees:` gives `login` (case aside, an "@" allowed),
+ * `state:` not `closed`: newest first, at most `limit`.
+ */
+function selectAssigned(
+  sql: SqlStorage,
+  project: string,
+  login: string,
+  closed: string,
+  limit: number,
+): ListedRow[] {
+  const u = underProject(project);
+  return sql
+    .exec<ListedRow & Record<string, SqlStorageValue>>(
+      LISTED +
+        " WHERE f.kind = 'issue' AND " +
+        u.where +
+        " AND COALESCE(f.state, '') != ? " +
+        "AND EXISTS (SELECT 1 FROM json_each(f.front, '$.assignees') a WHERE lower(ltrim(a.value, '@')) = ?) " +
+        "ORDER BY f.changed_at IS NULL, f.changed_at DESC, f.path LIMIT ?",
+      ...u.args,
+      closed,
+      login.toLowerCase(),
+      limit,
+    )
+    .toArray();
+}
+
 /** A file's comments, oldest first (then by path), at most `limit`. */
 function selectComments(
   sql: SqlStorage,
@@ -478,6 +592,7 @@ export {
   replaceProjects,
   selectProject,
   selectChildren,
+  selectProjects,
   countBelow,
   selectActivityBelow,
   putFile,
@@ -489,6 +604,9 @@ export {
   pruneHistory,
   selectListed,
   selectFiles,
+  selectDecisions,
+  countOpenDecisions,
+  selectAssigned,
   selectComments,
   commentId,
   insertHistory,
