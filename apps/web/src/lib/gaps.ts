@@ -98,14 +98,6 @@ export const GAPS = {
       "a running job's page shows its steps as they stand; reload for more",
     closes: "plat-actors (the live log tail on repo's CI client)",
   },
-  "decision-pusher": {
-    missing:
-      "who pushed the commit that set a decision file's `decided:` (DecisionFacts carries only its author)",
-    meanwhile:
-      'a decision reads "Decided by" the commit\'s author, with no word on who pushed it',
-    closes:
-      "collab-port (the deciding commit's first pusher on DecisionFacts, from plat-record's commit pushes)",
-  },
   "invitation-agent-owner": {
     missing:
       "an owner of the org that owns an agent answering the agent's invitations (only the org's Tenant knows its owners)",
