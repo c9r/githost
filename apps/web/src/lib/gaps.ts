@@ -100,13 +100,6 @@ export const GAPS = {
     closes:
       "plat-git (a count the directory keeps, or a bounded read of every home's)",
   },
-  "person-repos": {
-    missing:
-      "a person's direct grants at other Tenants, for a viewer other than the person: the home doesn't know whether that viewer reads those repositories",
-    meanwhile:
-      "a person's Repositories tab lists their grants elsewhere only to them and their agents; others see the ones at the person's own Tenant",
-    closes: "plat-git (person-repos)",
-  },
   "agent-repos": {
     missing:
       "on /agents, which repositories each of the owner's agents writes or reads (main named them); on an agent's page, its repositories for a viewer its home doesn't answer",

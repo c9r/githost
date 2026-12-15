@@ -9,6 +9,7 @@ import migration0003 from "../../../migrations/views/0003-received-limits.sql";
 import migration0004 from "../../../migrations/views/0004-received-grants.sql";
 import migration0005 from "../../../migrations/views/0005-actor-feed.sql";
 import migration0006 from "../../../migrations/views/0006-actor-kinds.sql";
+import migration0007 from "../../../migrations/views/0007-grants-public.sql";
 import type * as Feed from "../feed/feed.ts";
 import type * as Reach from "../reach/reach.ts";
 import type * as Views from "./views.ts";
@@ -20,6 +21,7 @@ const viewsMigrations: readonly Migration[] = [
   { aspect: "views", version: 4, name: "received-grants", sql: migration0004 },
   { aspect: "views", version: 5, name: "actor-feed", sql: migration0005 },
   { aspect: "views", version: 6, name: "actor-kinds", sql: migration0006 },
+  { aspect: "views", version: 7, name: "grants-public", sql: migration0007 },
 ];
 
 // ---- a home's sources ----
@@ -335,16 +337,18 @@ function putGrant(
   tenantId: number,
   repoId: number,
   role: Reach.Role,
+  isPublic: boolean,
 ): void {
   sql
     .exec(
-      "INSERT INTO received_grants (account_id, repo_id, tenant_id, role) VALUES (?, ?, ?, ?) " +
+      "INSERT INTO received_grants (account_id, repo_id, tenant_id, role, public) VALUES (?, ?, ?, ?, ?) " +
         "ON CONFLICT (account_id, repo_id) DO UPDATE SET tenant_id = excluded.tenant_id, " +
-        "role = excluded.role RETURNING repo_id",
+        "role = excluded.role, public = excluded.public RETURNING repo_id",
       accountId,
       repoId,
       tenantId,
       role,
+      isPublic ? 1 : 0,
     )
     .toArray();
 }
@@ -388,19 +392,24 @@ type GrantRow = {
   readonly role: Reach.Role;
 };
 
-/** The account's received grants on repositories in (after, through], by id, at most `limit`. */
+/**
+ * The account's received grants on repositories in (after, through], by id, at most `limit`: every
+ * one, or (`publicOnly`) those on repositories public at their Tenant.
+ */
 function selectGrants(
   sql: SqlStorage,
   accountId: number,
   after: number,
   through: number | null,
   limit: number,
+  publicOnly: boolean,
 ): GrantRow[] {
   return sql
     .exec<GrantRow>(
       "SELECT repo_id AS repoId, tenant_id AS tenantId, role FROM received_grants " +
         "WHERE account_id = ? AND repo_id > ?" +
         (through === null ? "" : " AND repo_id <= ?") +
+        (publicOnly ? " AND public = 1" : "") +
         " ORDER BY repo_id LIMIT ?",
       accountId,
       after,

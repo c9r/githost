@@ -44,6 +44,8 @@ type ViewItem =
       readonly accountId: number;
       readonly repoId: number;
       readonly role: Reach.Role;
+      /** The repository is public there: the home lists the grant to anyone signed in. */
+      readonly public: boolean;
     }
   | {
       /** The direct grant is gone: withdrawn, or its repository with it. */
