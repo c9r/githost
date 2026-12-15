@@ -123,6 +123,12 @@ pub fn handle(cfg: &Cfg, action: &str, body: &[u8]) -> Out {
             // CI's dispatch: a commit's workflow files, read here so the runner fetches nothing
             // for a push without any (LANDING #107).
             "workflows" => Out::Json(200, workflows(&g, o)?),
+            // Repo's reads and its merge, which the gateway sent to /repos/:r/ (api.rs) and the
+            // port sends here, as every other code action (EngineDomain's /code).
+            "tags" => Out::Json(200, super::tags::tags(&g, o)?),
+            "dirs" => super::mirror::dirs(&g, o)?,
+            "mergeability" => api::mergeability(g, o)?,
+            "merge" => api::merge(cfg, repo, g, o)?,
             _ => Out::Json(404, json!({"error": "unknown action"})),
         })
     })() {
@@ -1344,6 +1350,41 @@ fn base64(data: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Every action EngineDomain's typed clients name (`CodeActions` in apps/engine/src/engine.ts)
+    /// has an arm here: a missing one answers 404 "unknown action" to callers whose unit suites
+    /// see only a fake engine (dirs, mergeability, merge and tags once did).
+    #[test]
+    fn every_code_action_the_clients_name_has_an_arm() {
+        let ts = include_str!("../../../apps/engine/src/engine.ts");
+        let start = ts.find("export interface CodeActions {").expect("CodeActions in engine.ts");
+        let body = &ts[start..];
+        let body = &body[..body.find("\n}\n").expect("CodeActions' end")];
+        let names: Vec<&str> = body
+            .lines()
+            .filter_map(|l| l.strip_prefix("  ")?.strip_suffix(": {"))
+            .filter(|n| n.chars().all(|c| c.is_ascii_lowercase() || c == '-'))
+            .collect();
+        assert!(names.len() >= 10, "read CodeActions' names: {names:?}");
+        let cfg = Cfg {
+            data: std::env::temp_dir().join(format!("code-arms-{}", std::process::id())),
+            gateway: String::new(),
+            inbound: String::new(),
+            egress: String::new(),
+            grants: std::sync::Arc::default(),
+            fill: std::sync::Arc::default(),
+        };
+        // An empty repository and no params: each action may refuse its input, but none may be
+        // unknown.
+        let unknown = |n: &str| match handle(&cfg, n, br#"{"repo":"arms","packs":[]}"#) {
+            Out::Json(404, v) => v["error"] == "unknown action",
+            _ => false,
+        };
+        let missing: Vec<&&str> = names.iter().filter(|n| unknown(n)).collect();
+        assert!(unknown("no-such-action"), "the check itself sees an unknown action");
+        std::fs::remove_dir_all(&cfg.data).ok();
+        assert!(missing.is_empty(), "CodeActions with no arm in code::handle: {missing:?}");
+    }
 
     #[test]
     fn patch_hl_follows_both_sides() {

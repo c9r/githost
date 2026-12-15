@@ -480,7 +480,7 @@ pub(crate) fn diff_with(cfg: &Cfg, g: &gix::Repository, o: &Value, merge_base: &
 /// stored in R2 under `key`. `method` in: "merge" (default), "squash", "rebase" (see `merge.rs`).
 /// `method` out: "up-to-date" (theirs already in ours), "fast-forward", the method asked for, or
 /// "conflict" (with the paths, and for rebase the head-side commit that conflicted).
-fn merge(cfg: &Cfg, repo: &str, g: gix::Repository, o: &Value) -> Res<Out> {
+pub(crate) fn merge(cfg: &Cfg, repo: &str, g: gix::Repository, o: &Value) -> Res<Out> {
     use super::merge::{Method, Opts, Outcome, Who, run};
     let ours = oid(o, "ours")?;
     let theirs = oid(o, "theirs")?;
