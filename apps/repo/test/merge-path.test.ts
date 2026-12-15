@@ -41,9 +41,9 @@ type Mergeability = CodeActions["mergeability"]["answer"];
 type EngineMerge = CodeActions["merge"]["answer"];
 
 const CLEAN: Mergeability = {
-  merge: { state: "clean", conflicts: [] },
-  squash: { state: "clean", conflicts: [] },
-  rebase: { state: "clean", conflicts: [] },
+  merge: { state: "clean", conflicts: [], conflictsTotal: 0 },
+  squash: { state: "clean", conflicts: [], conflictsTotal: 0 },
+  rebase: { state: "clean", conflicts: [], conflictsTotal: 0 },
 };
 
 interface World {
@@ -175,6 +175,7 @@ const merged = (pack = true): Engine.Answer<EngineMerge> => ({
     method: "merge",
     oid: C,
     conflicts: [],
+    conflictsTotal: 0,
     rewritten: [],
     ...(pack ? { pack: { key: "k", objects: 3, bytes: 120 } } : {}),
   },
@@ -271,6 +272,7 @@ describe("MergePath", () => {
           method: "squash",
           oid: C,
           conflicts: [],
+          conflictsTotal: 0,
           rewritten: [],
           pack: { key: String(p["key"]), objects: 1, bytes: 10 },
         },
@@ -285,6 +287,67 @@ describe("MergePath", () => {
     expect(calls[1]?.params["message"]).toBe(
       "Wrap the header (#1)\n\nFixes the overlap.\n",
     );
+  });
+
+  it("records a rebase's commits as the merger's, each with its original's session and origin", async () => {
+    const S = "https://claude.ai/code/session_01Rebased";
+    const out = await withCollab(async (base) => {
+      const w = world(base, () => ({
+        ok: true,
+        value: {
+          method: "rebase",
+          oid: C,
+          conflicts: [],
+          conflictsTotal: 0,
+          rewritten: [[B, C]],
+          pack: { key: "k", objects: 3, bytes: 120 },
+        },
+      }));
+      const sql = w.access.context.sql;
+      sql.exec(
+        "INSERT INTO commit_pushes (oid, agent_id, seq, act, at, session, session_via) VALUES (?, ?, 1, 0, ?, ?, 'push')",
+        B,
+        AGENT,
+        T0,
+        S,
+      );
+      const n = openPull(w.access);
+      const done = await MergePath.merge(w.access, asOwner, n, {
+        method: "rebase",
+      });
+      return {
+        done,
+        rows: sql
+          .exec<{
+            oid: string;
+            agent_id: number | null;
+            session: string | null;
+            session_via: string | null;
+            origin: string | null;
+          }>(
+            "SELECT oid, agent_id, session, session_via, origin FROM commit_pushes ORDER BY oid",
+          )
+          .toArray()
+          .map((r) => ({ ...r })),
+      };
+    });
+    expect(out.done).toMatchObject({ ok: true, oid: C, method: "rebase" });
+    expect(out.rows).toEqual([
+      {
+        oid: B,
+        agent_id: AGENT,
+        session: S,
+        session_via: "push",
+        origin: null,
+      },
+      {
+        oid: C,
+        agent_id: OWNER,
+        session: S,
+        session_via: "rebase",
+        origin: B,
+      },
+    ]);
   });
 
   it("refuses a stale sha, a method the repository doesn't allow, and a merged pull, before the engine", async () => {
@@ -394,9 +457,17 @@ describe("MergePath", () => {
         base,
         () => ({ ok: false, status: 503, message: "no merge here" }),
         {
-          merge: { state: "conflict", conflicts: many },
-          squash: { state: "conflict", conflicts: many.slice(0, 3) },
-          rebase: { state: "clean", conflicts: [] },
+          merge: {
+            state: "conflict",
+            conflicts: many,
+            conflictsTotal: many.length,
+          },
+          squash: {
+            state: "conflict",
+            conflicts: many.slice(0, 3),
+            conflictsTotal: 3,
+          },
+          rebase: { state: "clean", conflicts: [], conflictsTotal: 0 },
         },
       );
       const n = openPull(w.access);
@@ -437,6 +508,7 @@ describe("MergePath", () => {
           method: "merge",
           oid: "",
           conflicts: ["README.md"],
+          conflictsTotal: 1,
           rewritten: [],
         },
       }));

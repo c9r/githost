@@ -35,6 +35,7 @@ import * as PacksActor from "../packs/packs-actor.ts";
 import * as PacksSql from "../packs/packs-sql.ts";
 import * as Protection from "../protection/protection.ts";
 import * as ProtectionSql from "../protection/protection-sql.ts";
+import * as ProvenanceSql from "../provenance/provenance-sql.ts";
 import { recordedSession } from "../provenance/session.ts";
 import { can, decidingClaims, subjectOf } from "../repo/can.ts";
 import { mintPacksGrant, REQUEST_GRANT_MS } from "../repo/mint.ts";
@@ -321,21 +322,26 @@ function commitReceive(access: Repo.ContextAccess, req: ReceiveCommit): Report {
       subject.accountId === null
         ? null
         : { accountId: subject.accountId, ownerId: subject.ownerId };
-    const results = RefsOps.apply(
-      access,
-      going,
-      {
-        by: actor,
-        kind: subject.kind === "agent" ? "agent" : "user",
-        reason: "push",
-        session,
-        chain: subject.chain,
-        login: subject.login,
-      },
-      now,
-      req.atomic,
-    );
+    const write: Refs.Write = {
+      by: actor,
+      kind: subject.kind === "agent" ? "agent" : "user",
+      reason: "push",
+      session,
+      chain: subject.chain,
+      login: subject.login,
+    };
+    const results = RefsOps.apply(access, going, write, now, req.atomic);
     const applied = going.filter((_, i) => results[i]?.ok === true);
+    // Provenance: the pack's commits are this push's (pushed_by), each first one kept, in the
+    // transaction that moved the refs naming them. A push that moved nothing attributes nothing.
+    if (applied.length > 0)
+      ProvenanceSql.recordCommits(
+        sql,
+        o.commits,
+        write,
+        RefsSql.lastLogSeq(sql),
+        now,
+      );
     // pushed_at first, so the recorders' facts carry it; each update then goes through the one
     // recorder, which feeds the payer's Tenant (the push feed and `pushed` order) and notify.
     if (applied.length > 0) RepoSql.setPushedAt(sql, now);

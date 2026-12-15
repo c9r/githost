@@ -113,18 +113,24 @@ interface BillingRedirect {
   readonly url: string;
 }
 
-/** POST /billing/stripe: the event, by pointer; the billing actor fetches it from Stripe. */
+/**
+ * POST /billing/stripe: a verified event, by pointer: enough to find and check it, nothing to
+ * trust. The billing actor re-reads the subscription from Stripe.
+ */
 interface BillingEventPointer {
   readonly id: string;
   readonly type: string;
-  readonly created: number;
+  /** The customer on the event's object. */
+  readonly customer: string | null;
+  readonly subscription: string | null;
 }
 
 /** POST /billing/stripe's answer. */
 type BillingAcceptance =
   | { readonly outcome: "queued" }
   | { readonly outcome: "duplicate" }
-  | { readonly outcome: "ignored"; readonly reason: string };
+  | { readonly outcome: "ignored"; readonly reason: string }
+  | { readonly outcome: "refused"; readonly reason: string };
 
 /** GET /notice: the account's current notice; null: none. */
 interface NoticeView {

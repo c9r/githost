@@ -106,6 +106,16 @@ function chainOf(body: Json): Inbox.Chain | string {
 
 /** A page of a list. */
 const PAGE = 100;
+/** The threads a page holds when the caller names no limit, as GitHub's notifications. */
+const THREADS_PAGE = 50;
+/** `limit` on GET /threads: THREADS_PAGE when absent, at most PAGE. */
+function threadsLimit(url: URL): number {
+  const n = intParam(url, "limit", THREADS_PAGE);
+  return n >= 1 && n <= PAGE ? n : contract("limit must be 1–" + String(PAGE));
+}
+
+/** Watches an Inbox holds at most. */
+const MAX_WATCHES = 1_000;
 /** A watch's id, as the caller names it. */
 const WATCH_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 /** A device's id, as the caller names it (web: a hash of the endpoint). */
@@ -598,22 +608,14 @@ class InboxDomain extends DurableObject<Env> {
           before: optionalInt(url, "before"),
           repoId: optionalInt(url, "repoId"),
           cursor: url.searchParams.get("cursor"),
-          limit: limitParam(url, PAGE),
+          limit: threadsLimit(url),
         };
-        const threads = ThreadsSql.list(
+        const answer: Inbox.ThreadsAnswer = ThreadsSql.list(
           sql,
           q,
           threadsCursor(url),
           access.scope,
         );
-        const last = threads.at(-1);
-        const answer: Inbox.ThreadsAnswer = {
-          threads,
-          next:
-            threads.length === q.limit && last !== undefined
-              ? String(last.updatedAt) + "." + String(last.threadId)
-              : null,
-        };
         return json(answer);
       }
       case "GET /threads/count": {
@@ -786,9 +788,18 @@ class InboxDomain extends DurableObject<Env> {
         const body = watchPutOf(await readObject(request));
         const now = context.ports.now();
         return json(
-          context.storage.transactionSync(() =>
-            WatchesSql.put(sql, watchId, body, now),
-          ),
+          context.storage.transactionSync(() => {
+            if (WatchesSql.countOthers(sql, watchId) >= MAX_WATCHES)
+              throw new HttpError({
+                status: 422,
+                type: "too-many-watches",
+                message:
+                  "At most " +
+                  String(MAX_WATCHES) +
+                  " watches at once; remove some first",
+              });
+            return WatchesSql.put(sql, watchId, body, now);
+          }),
         );
       }
       case "DELETE /watches/:watchId":
@@ -804,16 +815,26 @@ class InboxDomain extends DurableObject<Env> {
     const limit = limitParam(url, PAGE);
     switch (key) {
       case "GET /involved": {
+        // An offset reads past every row before it, so a search reaches InvolvedSql.REACH items.
         const offset = offsetCursor(url);
+        if (offset >= InvolvedSql.REACH)
+          return contract(
+            "a search reaches its first " +
+              String(InvolvedSql.REACH) +
+              " items; narrow it with more words",
+          );
         const items = InvolvedSql.search(
           sql,
           url.searchParams.get("q") ?? "",
           offset,
-          limit,
+          Math.min(limit, InvolvedSql.REACH - offset),
         );
         const answer: Inbox.InvolvedAnswer = {
           items,
-          next: nextOffset(offset, items.length, limit),
+          next:
+            offset + items.length >= InvolvedSql.REACH
+              ? null
+              : nextOffset(offset, items.length, limit),
         };
         return json(answer);
       }

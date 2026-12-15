@@ -21,6 +21,7 @@ import { routeCi } from "../ci/ci-http.ts";
 import { routeProtection } from "../protection/protection-http.ts";
 import { routeDecisions } from "../decisions/decisions-http.ts";
 import * as DecisionsSql from "../decisions/decisions-sql.ts";
+import { routeProvenance } from "../provenance/provenance-http.ts";
 import { routeRecord } from "../record/record-http.ts";
 import * as RecordSql from "../record/record-sql.ts";
 import { routeCode } from "../code/code-routes.ts";
@@ -114,6 +115,7 @@ const ASPECT_ROUTES: Readonly<Record<string, AspectRouter>> = {
   "merge-queue": routeMergeQueue,
   decisions: routeDecisions,
   record: routeRecord,
+  provenance: routeProvenance,
   // POST /commits is the commits aspect's; GET /commits/:oid/pulls is the pulls aspect's.
   commits: (access, routing) =>
     ownsCommitsPath(routing.request.method, routing.url.pathname)

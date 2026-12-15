@@ -22,6 +22,8 @@
     "./pulls": "./src/pulls/pulls.ts",
     "./pulls-client": "./src/pulls/pulls-client.ts",
     "./reads": "./src/reads/index.ts",
+    "./provenance": "./src/provenance/provenance.ts",
+    "./provenance-client": "./src/provenance/provenance-client.ts",
     "./record": "./src/record/record.ts",
     "./record-client": "./src/record/record-client.ts",
     "./refs": "./src/refs/refs.ts",

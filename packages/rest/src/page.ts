@@ -37,6 +37,7 @@ export type CursorKind =
   | "threads"
   | "mutes"
   | "watches"
+  | "invitations"
   | "deleted";
 
 const PREFIX: Readonly<Record<CursorKind, string>> = {
@@ -47,6 +48,7 @@ const PREFIX: Readonly<Record<CursorKind, string>> = {
   threads: "t",
   mutes: "m",
   watches: "w",
+  invitations: "v",
   deleted: "d",
 };
 

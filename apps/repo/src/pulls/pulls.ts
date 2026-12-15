@@ -265,7 +265,10 @@ interface ReviewThreadVal {
     readonly by: Repo.Actor;
   } | null;
   readonly outdated: boolean;
+  /** Its first live comments, at most the read's per-thread cap. */
   readonly comments: readonly ReviewCommentVal[];
+  /** The thread has more live comments than `comments` holds. */
+  readonly more: boolean;
 }
 
 /** A pending review as its author sees it: the review and its draft comments. */
@@ -282,8 +285,10 @@ interface PullViewer extends Issues.Viewer {
 }
 
 /** How many threads the pull page carries, each with at most this many comments. */
-const PAGE_THREADS = 50;
-const PAGE_THREAD_COMMENTS = 20;
+const PAGE_THREADS = 30;
+const PAGE_THREAD_COMMENTS = 10;
+/** The most comment bytes (bodies and hunks) one page of threads carries; it ends early past it. */
+const MAX_THREAD_BYTES = 4 * 1024 * 1024;
 
 /**
  * GET /pulls/:n/page: everything the conversation tab reads, in one call. The timeline is the issue
@@ -343,4 +348,5 @@ export {
   MAX_REQUESTED,
   PAGE_THREAD_COMMENTS,
   PAGE_THREADS,
+  MAX_THREAD_BYTES,
 };
