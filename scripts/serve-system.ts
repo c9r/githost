@@ -10,6 +10,7 @@
 //
 // Environment: PORT (default 8787), ACCEPTANCE_TOKEN (admin bearer token), GITHOST_STATE_DIR
 // (default: a fresh temporary directory per run, removed when serve stops),
+// PUBLIC_ORIGIN (default: http://127.0.0.1:$PORT; the origin its URLs name),
 // GITHOST_PREBUILT=<dir> (build nothing: start from what `node scripts/prebuild.ts <dir>` made),
 // GITHOST_COUNT_SUBREQUESTS=1 (record each invocation's subrequests for tests/system/subrequests.ts),
 // ADMIN_CLAIM and AUTH_* (sign-in's providers), GITHOST_PLANS and GITHOST_STRIPE_* (plans and billing).
@@ -233,7 +234,8 @@ log(`built (${since()})`);
 const keys = keysIn(join(state, "keys.json"));
 // Every var config fills with the local origin (PUBLIC_ORIGIN, mcp's MCP_ORIGIN) names the origin
 // this serve answers on, so the URLs the host hands out (a repository's clone url) reach it.
-const origin = `http://127.0.0.1:${String(port)}`;
+// PUBLIC_ORIGIN names another, for a real sign-in provider that refuses an address (docs/selfhost/signin.md).
+const origin = env("PUBLIC_ORIGIN") ?? `http://127.0.0.1:${String(port)}`;
 const vars: Partial<Record<Role, Readonly<Record<string, string>>>> = {};
 for (const role of systemRoles())
   for (const [name, value] of Object.entries(RESOURCES[role]("local").vars))

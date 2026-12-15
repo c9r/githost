@@ -13,6 +13,7 @@ import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
+import { env } from "./env.ts";
 import { claimIdp } from "../tests/signin/claim.ts";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -23,6 +24,13 @@ const base = `http://127.0.0.1:${String(port)}`;
 const claim = randomBytes(16).toString("hex");
 // ines, and the people she makes (seed-system's person()), who sign in by her one-time links.
 const idp = await claimIdp(base, ["ines", "rhea", "pat", "reviewer-sam"]);
+
+// Only on the state that story is in: without it, the serve starts empty and needs a seed.
+const state = env("GITHOST_STATE_DIR");
+const again =
+  existsSync(join(work, "seed.json")) &&
+  state !== undefined &&
+  existsSync(join(state, "keys.json"));
 
 const children: ChildProcess[] = [];
 const stop = () => {
@@ -46,7 +54,7 @@ await new Promise<void>((ready, fail) => {
   });
 });
 
-if (!existsSync(join(work, "seed.json"))) await seedStory(work);
+if (!again) await seedStory(work);
 console.log(
   `demo: ${base} is seeded (${join(work, "seed.json")}). Sign in with Orbit SSO as ines. TERM to stop.`,
 );
