@@ -26,6 +26,15 @@ interface TenantPort {
   settle(tenantId: Repo.AccountId, s: Usage.SettleBody): Promise<void>;
   /** `DELETE /directory/repos/:repoId`. 204 also when already gone. */
   unlist(tenantId: Repo.AccountId, repoId: number): Promise<void>;
+  /**
+   * `POST /reach/teams/which`: an org's team ids for at most 100 slugs (more is 422, never
+   * truncated). An unknown slug is left out, so an owner set naming it stays unmet (fail closed).
+   * merge/compute resolves CODEOWNERS' `org/team` entries through it.
+   */
+  teamIds(
+    orgId: Repo.AccountId,
+    slugs: readonly string[],
+  ): Promise<Reach.TeamsWhichAnswer["teams"]>;
 }
 
 export type { TenantReserved as Reserved, TenantPort as Port };

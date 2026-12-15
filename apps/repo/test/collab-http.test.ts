@@ -51,6 +51,7 @@ function fakes(
         settle: async (_t, s) => {
           calls.push(`settle ${s.id}`);
         },
+        teamIds: async () => [],
         unlist: async (_t, repoId) => {
           calls.push(`unlist ${String(repoId)}`);
         },

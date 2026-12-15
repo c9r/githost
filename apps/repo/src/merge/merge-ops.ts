@@ -82,7 +82,10 @@ function checkStatesAt(
 }
 
 /** Who the gate is asked for, from can()'s answer for the pulls:merge action. */
-function whoOf(acting: Issues.Acting | null, answer: CanAnswer | null): Merge.Who {
+function whoOf(
+  acting: Issues.Acting | null,
+  answer: CanAnswer | null,
+): Merge.Who {
   return { acting, bypass: answer?.bypass != null };
 }
 
@@ -411,7 +414,10 @@ function autoMergeRefused(
       access,
       null,
       number,
-      { event: "auto_merge_refused", reason: lines.join("\n") || null },
+      {
+        event: "auto_merge_refused",
+        reason: lines.length === 0 ? null : lines.join("\n"),
+      },
       "merge.auto_merge_refused",
       now,
     );
@@ -456,8 +462,7 @@ function mergeBox(
   number: number,
 ): Merge.MergeBox {
   const g = gate(access, who, number);
-  const writer =
-    who.acting !== null && IssuesOps.atLeast(who.acting, "write");
+  const writer = who.acting !== null && IssuesOps.atLeast(who.acting, "write");
   return {
     gate: g,
     allowed: allowedMethods(access.context.entity),

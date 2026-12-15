@@ -42,6 +42,7 @@ async function repo(failures = 0): Promise<{
         if (left-- > 0) throw new Error("tenant unavailable");
         settles.push(s);
       },
+      teamIds: async () => [],
       unlist: async () => {},
     },
     engine: noEngine,

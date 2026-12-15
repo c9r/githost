@@ -26,7 +26,9 @@ function engineAnswering(
       if (action !== "mergeability")
         return Promise.reject(new Error("unexpected engine call: " + action));
       // The one action this fake answers: its answer is mergeability's.
-      return Promise.resolve(answer as Engine.Answer<CodeActions[typeof action]["answer"]>);
+      return Promise.resolve(
+        answer as Engine.Answer<CodeActions[typeof action]["answer"]>,
+      );
     },
   };
 }

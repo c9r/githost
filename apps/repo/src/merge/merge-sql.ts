@@ -34,11 +34,99 @@ function selectCheck(sql: SqlStorage, number: number): Merge.Check | undefined {
     )
     .toArray()[0];
   if (row === undefined) return undefined;
-  // Written only by putCheck from typed values.
-  const methods: Merge.Methods = JSON.parse(row.methods);
-  const owners: Merge.Owners | null =
-    row.owners === null ? null : JSON.parse(row.owners);
+  const owners = row.owners === null ? null : ownersOf(row.owners);
+  const methods = methodsOf(row.methods);
   return { head: row.head, tip: row.tip, methods, owners, at: row.at };
+}
+
+// The JSON columns are written only by putCheck from typed values. Reading them back narrows
+// rather than casts, and a row this deploy can't read fails closed: a method reads as unavailable
+// and owners read as erroneous, so the gate blocks rather than passes.
+
+const METHOD_STATES: readonly Merge.MethodState["state"][] = [
+  "up-to-date",
+  "fast-forward",
+  "clean",
+  "conflict",
+  "unavailable",
+];
+
+const UNREADABLE = "the stored check couldn't be read";
+
+const strings = (v: unknown): string[] =>
+  Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [];
+
+const numbers = (v: unknown): number[] =>
+  Array.isArray(v) ? v.filter((x): x is number => typeof x === "number") : [];
+
+function methodStateOf(v: unknown): Merge.MethodState {
+  if (typeof v !== "object" || v === null)
+    return { state: "unavailable", reason: UNREADABLE, conflicts: [] };
+  const state: unknown = Reflect.get(v, "state");
+  const reason: unknown = Reflect.get(v, "reason");
+  const found = METHOD_STATES.find((s) => s === state);
+  if (found === undefined)
+    return { state: "unavailable", reason: UNREADABLE, conflicts: [] };
+  return {
+    state: found,
+    reason: typeof reason === "string" ? reason : null,
+    conflicts: strings(Reflect.get(v, "conflicts")),
+  };
+}
+
+function methodsOf(json: string): Merge.Methods {
+  const parsed: unknown = JSON.parse(json);
+  const at = (key: string): unknown =>
+    typeof parsed === "object" && parsed !== null
+      ? Reflect.get(parsed, key)
+      : null;
+  return {
+    merge: methodStateOf(at("merge")),
+    squash: methodStateOf(at("squash")),
+    rebase: methodStateOf(at("rebase")),
+  };
+}
+
+function ownerSetOf(v: unknown): Merge.OwnerSet | null {
+  if (typeof v !== "object" || v === null) return null;
+  const pattern: unknown = Reflect.get(v, "pattern");
+  const paths: unknown = Reflect.get(v, "paths");
+  if (typeof pattern !== "string" || typeof paths !== "number") return null;
+  return {
+    pattern,
+    accounts: numbers(Reflect.get(v, "accounts")),
+    teams: numbers(Reflect.get(v, "teams")),
+    unresolved: strings(Reflect.get(v, "unresolved")),
+    paths,
+  };
+}
+
+function ownersOf(json: string): Merge.Owners {
+  const parsed: unknown = JSON.parse(json);
+  const unreadable: Merge.Owners = {
+    file: null,
+    sets: [],
+    truncated: false,
+    error: UNREADABLE,
+  };
+  if (typeof parsed !== "object" || parsed === null) return unreadable;
+  const file: unknown = Reflect.get(parsed, "file");
+  const truncated: unknown = Reflect.get(parsed, "truncated");
+  const error: unknown = Reflect.get(parsed, "error");
+  const raw: unknown = Reflect.get(parsed, "sets");
+  if (!Array.isArray(raw) || typeof truncated !== "boolean") return unreadable;
+  const sets: Merge.OwnerSet[] = [];
+  for (const item of raw as unknown[]) {
+    const set = ownerSetOf(item);
+    if (set === null) return unreadable;
+    sets.push(set);
+  }
+  return {
+    file: typeof file === "string" ? file : null,
+    sets,
+    truncated,
+    error: typeof error === "string" ? error : null,
+  };
 }
 
 function putCheck(sql: SqlStorage, number: number, check: Merge.Check): void {
