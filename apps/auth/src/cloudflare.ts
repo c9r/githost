@@ -49,6 +49,8 @@ interface AuthEnv {
   readonly STRIPE_WEBHOOK_SECRET?: string | undefined;
   /** The instance's public origin. */
   readonly PUBLIC_ORIGIN: string;
+  /** mcp's origin: a connector token is for exactly `<MCP_ORIGIN>/mcp` (config/worker-config.ts). */
+  readonly MCP_ORIGIN: string;
   /** GitHub Enterprise Server's (or the local mock's) origins; "" is github.com. */
   readonly AUTH_GITHUB_URL: string;
   readonly AUTH_GITHUB_API_URL: string;
