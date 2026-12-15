@@ -1442,12 +1442,11 @@ export const area: Area = {
       main: "apps/gateway/src/signin/api.ts:56",
       check:
         "GET /api/instance (/api/signin) from outside is limited per client address (AnonLimiter), since it reads D1.",
-      system: "apps/web/src/middleware.ts:296",
-      anchor:
-        "read || (ctx.locals.me === null && signInRead(ctx.request.method, path));",
-      status: "different",
-      how: "There's no /api/instance; a stranger's GET of a sign-in page (/signin, /join/*), which reads auth's sign-in info, is charged to the client address's page-view limit (AnonLimiter), 429 with Retry-After past it, as main limited /api/instance, and a failing limiter refuses (identity.ts chargeAddress fails closed, as main's did). Signed in, the page view is charged to the account's web bucket at verify.",
-      owner: "plat-web",
+      system: "apps/api/src/rest/instance-ops.ts:29",
+      anchor: "!(await chargeAddress(",
+      status: "same",
+      how: "api's GET /api/instance (and /api/signin) charges the client address's limit (AnonLimiter) before it asks auth, 429 with Retry-After past it, failing closed (chargeAddress), whoever asks. The web's sign-in pages read auth's sign-in info themselves: a stranger's GET of one (/signin, /join/*) is charged to the same limit (apps/web/src/middleware.ts signInRead), and signed in, to the account's web bucket at verify.",
+      owner: "plat-fetch",
     },
     {
       id: "A-118",
@@ -7103,7 +7102,7 @@ export const area: Area = {
       main: "apps/gateway/src/index.ts:613",
       check:
         "Every JSON API request, collab routes included, runs under an enforced subrequest budget in every mode (production too): past it the request throws instead of fanning out.",
-      system: "apps/api/src/service.ts:1715",
+      system: "apps/api/src/service.ts:1669",
       anchor: "env = budgeted(env, new Budget(apiMaxSubrequests()));",
       status: "same",
       how: "Every api request, REST, GraphQL, collab and admin routes alike, runs on bindings that count each call leaving the Worker (@githost/lib/subrequest-budget): Durable Object and service calls, D1 statements and batches, and rate limiter calls. The call past the most any route declares (apiMaxSubrequests) throws instead of being made, in every mode, production included. mcp does the same (apps/mcp/src/service.ts:85, mcpMaxSubrequests), and web counts its own (apps/web/src/lib/budget.ts). Each route is also held to its own declared bound by routes.test.",
@@ -7523,7 +7522,7 @@ export const area: Area = {
       main: "apps/gateway/src/index.ts:661",
       check:
         "Every successful JSON answer under /api/ to a request with no (readable) credential is scrubbed by forStranger (auth/strangers.ts): agent_owner, on_behalf_of, delegated_by, a user's creator/chain removed, a repository's grants/teams nulled — one rule for every route, so a new route can't forget it.",
-      system: "apps/api/src/service.ts:1720",
+      system: "apps/api/src/service.ts:1674",
       anchor: "await answerStranger(",
       status: "same",
       how: "",

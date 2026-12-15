@@ -240,6 +240,24 @@ const ADMIN_ROUTES: readonly Route[] = [
   },
   {
     aspect: "admin",
+    method: "GET",
+    path: "/api/instance",
+    accepts: [raw, anonymous],
+    subrequests: 2,
+    summary:
+      "{name, join, providers, claim, plans}, main's: the instance as a signed-out client sees it, no credential read: the client address's limit (1), then auth's GET /service/signin/info on a stranger's claim (1) (rest/instance-ops.ts).",
+  },
+  {
+    aspect: "admin",
+    method: "GET",
+    path: "/api/signin",
+    accepts: [raw, anonymous],
+    subrequests: 2,
+    summary:
+      "{name, join, providers, claim, plans}, main's: the instance as a signed-out client sees it, no credential read: the client address's limit (1), then auth's GET /service/signin/info on a stranger's claim (1) (rest/instance-ops.ts).",
+  },
+  {
+    aspect: "admin",
     method: "PUT",
     path: "/api/admin/instance",
     accepts: [raw],

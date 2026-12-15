@@ -33,6 +33,7 @@ import * as WebhooksOps from "./rest/webhooks-ops.ts";
 import * as WatchesOps from "./rest/watches-ops.ts";
 import * as DecisionsOps from "./rest/decisions-ops.ts";
 import * as ReleasesOps from "./rest/releases-ops.ts";
+import * as InstanceOps from "./rest/instance-ops.ts";
 import * as PushHooksOps from "./rest/pushhooks-ops.ts";
 import * as ReachOps from "./rest/reach-ops.ts";
 import * as OrgPeopleOps from "./rest/org-people-ops.ts";
@@ -1653,6 +1654,11 @@ async function routeApi(routing: ApiRouting): Promise<Response> {
       throw error;
     }
   }
+  // The instance as a signed-out client sees it (rest/instance-ops.ts): main's two names for it.
+  if ((v3 === "instance" || v3 === "signin") && isPathEnd(rest))
+    return routing.request.method === "GET" || routing.request.method === "HEAD"
+      ? await InstanceOps.getInstance(routing.env, routing.request)
+      : notAllowed();
   if (v3 === "runner") return await routeRunner({ ...routing, path: rest });
   if (v3 === "orgs") return await routeOrgs({ ...routing, path: rest });
   if (v3 === "repos") return await routeRepos({ ...routing, path: rest });

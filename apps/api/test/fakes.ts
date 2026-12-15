@@ -593,6 +593,14 @@ async function fakeAuth(
         ],
       },
     };
+  if (s.method === "GET" && s.path === "/service/signin/info") {
+    const opened = await claimsOr(s, "auth", {
+      iss: ["web", "api"],
+      purpose: "sign-in",
+    });
+    if (isAnswer(opened)) return opened;
+    return { status: 200, body: SIGN_IN_INFO };
+  }
   if (
     s.path === "/service/signin/settings" ||
     s.path === "/service/signin/instance" ||
@@ -624,6 +632,16 @@ async function fakeAuth(
   }
   return { status: 404, body: { message: "Not Found" } };
 }
+
+/** What auth's fake answers for GET /service/signin/info: the instance as anyone sees it. */
+const SIGN_IN_INFO = {
+  name: "Acme",
+  join: "invite",
+  providers: [{ id: "github", name: "GitHub" }],
+  claimOpen: false,
+  plans: null,
+  billing: false,
+};
 
 /** The account auth's fake makes. */
 const MADE_ACCOUNT_ID = 701;

@@ -993,7 +993,7 @@ const SERVICE_ROUTES: readonly Route[] = [
     aspect: "signin",
     method: "GET",
     path: "/service/signin/info",
-    accepts: [service(["web"], "sign-in")],
+    accepts: [service(["web", "api"], "sign-in")],
     subrequests: 1,
     summary:
       "What the sign-in page shows: the instance's name, the join mode, the providers.",
