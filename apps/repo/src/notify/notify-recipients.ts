@@ -85,7 +85,8 @@ function notifies(type: Events.Type): boolean {
   );
 }
 
-function recipientsOf(input: RecipientsInput): Notify.Recipients {
+/** Whom the event names, before those who have no inbox are dropped. */
+function namedIn(input: RecipientsInput): Map<number, Inbox.Reason> {
   const authorReason = AUTHOR_REASON[input.type];
   const out = new Map<number, Inbox.Reason>();
   if (TELLS_BY_NAME.has(input.type)) {
@@ -106,6 +107,13 @@ function recipientsOf(input: RecipientsInput): Notify.Recipients {
   for (const m of input.teamMentions)
     if (!out.has(m)) out.set(m, "team_mention");
   if (input.actorId !== null) out.delete(input.actorId);
+  return out;
+}
+
+/** Who is told, and why. Only an account has an inbox: NOBODY and a job's token (JOB_ID) don't. */
+function recipientsOf(input: RecipientsInput): Notify.Recipients {
+  const out = namedIn(input);
+  for (const id of out.keys()) if (id <= 0) out.delete(id);
   return out;
 }
 

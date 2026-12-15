@@ -235,8 +235,8 @@ function record(
       at: event.at,
       delivery: { ...base, reason, state: stateOf(accountId, reason) },
     });
-  // The actor's own change is a look: their thread on the item is read up to it.
-  if (event.actor !== null)
+  // The actor's own change is a look: their thread on the item is read up to it. A job's token has no inbox.
+  if (event.actor !== null && event.actor.accountId > 0)
     outbox.put(Notify.inboxDest(event.actor.accountId), {
       type: "inbox/delivery",
       at: event.at,
