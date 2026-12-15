@@ -119,6 +119,8 @@ function parseRole(value: unknown): SessionRoleAsk | null {
 function parseStartBody(body: unknown): Session.StartBody {
   if (!Session.isRecord(body)) throw invalid("Expected an object");
   const { runner, goal, message, role, fresh, resume } = body;
+  const repos = Session.parseRepos(body.repos);
+  if (typeof repos === "string") throw invalid(repos);
   if (
     runner !== null &&
     (typeof runner !== "string" || !RUNNER_ID.test(runner))
@@ -131,6 +133,7 @@ function parseStartBody(body: unknown): Session.StartBody {
     goal: parseGoal(goal),
     message: parseMessage(message),
     role: parseRole(role),
+    repos,
     fresh,
     resume,
   };
@@ -533,14 +536,18 @@ function refusalOf(error: unknown): unknown {
   }
 }
 
-/** The repositories a job clones: the goal's, as this instance serves it. */
+/** The repositories a job clones, as this instance serves them: those named, else the goal's. */
 function reposOf(
+  named: readonly string[] | undefined,
   goal: Session.Goal | null,
   origin: string,
 ): RunnerQueue.JobSpec["repos"] {
-  return goal === null
+  const repos = named ?? (goal === null ? [] : [goal.repo]);
+  return repos.length === 0
     ? undefined
-    : [{ url: origin.replace(/\/+$/, "") + "/" + goal.repo + ".git" }];
+    : repos.map((r) => ({
+        url: origin.replace(/\/+$/, "") + "/" + r + ".git",
+      }));
 }
 
 /**
@@ -848,7 +855,7 @@ async function startSession(
     native_id: resumes?.nativeId ?? undefined,
     goal: goal ?? undefined,
     message: body.message ?? undefined,
-    repos: reposOf(goal, origin),
+    repos: reposOf(body.repos, goal, origin),
     // Off: the runner uploads none (and an append would be refused).
     ...(keepDays === 0 ? { transcripts: false as const } : {}),
   };

@@ -1894,6 +1894,7 @@ describe("the supervisor tools", () => {
       agent: "scout",
       goal: { repo: "mona/kiosk", number: 7 },
       role: "worker",
+      repos: ["mona/kiosk", "mona/tools"],
     });
     await callTool(w, token, "start_agent", { agent: "scout", fresh: true });
     await callTool(w, token, "renew_agent", {
@@ -1910,6 +1911,7 @@ describe("the supervisor tools", () => {
         goal: { repo: "mona/kiosk", number: 7 },
         message: null,
         role: { program: "mona/kiosk", role: "worker" },
+        repos: ["mona/kiosk", "mona/tools"],
         fresh: false,
         resume: true,
       },

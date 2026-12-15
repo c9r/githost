@@ -109,7 +109,8 @@ starts now or waits (`sessions` counts the owner's live sessions on it, this one
 owner with no runner at all is refused.
 
 `repos` (up to 10, each `"owner/name"`) names the repositories the runner clones into the agent's
-folder; left out, it's the goal's repository. The job says who asked for it (`by`), so the
+folder, on a start or a renew; left out, it's the goal's repository. Each goes in a folder of the
+repository's own name, so two with one name are a 422. The job says who asked for it (`by`), so the
 session hears whose words its first message is.
 
 **Resuming.** An agent whose last session was stopped resumes it: a start with no `fresh`

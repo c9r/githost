@@ -711,6 +711,55 @@ describe("a stop that never finishes", () => {
   });
 });
 
+describe("the repositories a start clones", () => {
+  it("those named, once each; left out, the goal's", async () => {
+    await world();
+    const cloned = async (): Promise<unknown> =>
+      field((await jobs()).at(-1), "spec", "repos");
+    const first = await started({
+      repos: ["mona/site", "mona/tools", "Mona/Tools"],
+    });
+    expect(await cloned()).toMatchObject([
+      { url: matching(/\/mona\/site\.git$/) },
+      { url: matching(/\/mona\/tools\.git$/) },
+    ]);
+    expect(await cloned()).toHaveLength(2);
+    await move(moveOf(first, 1, "running"));
+    await started({ fresh: true, goal: null });
+    expect(await cloned()).toMatchObject([
+      { url: matching(/\/mona\/site\.git$/) },
+    ]);
+  });
+
+  it("a list the runner couldn't clone whole is refused, saying why", async () => {
+    await world();
+    for (const [repos, says] of [
+      [["site"], /owner\/name/],
+      [["mona/../x"], /owner\/name/],
+      ["mona/site", /owner\/name/],
+      [
+        Array.from({ length: 11 }, (_, i) => `mona/r${String(i)}`),
+        /at most 10/,
+      ],
+      [["mona/site", "hubot/Site"], /one folder/],
+    ] as const) {
+      const answer = await call(
+        AGENT,
+        await seal("person"),
+        "POST",
+        "/session",
+        {
+          ...startBody(),
+          repos,
+        },
+      );
+      expect(answer.status, JSON.stringify(repos)).toBe(422);
+      expect(text(answer.body, "message")).toMatch(says);
+    }
+    expect(await jobs()).toEqual([]);
+  });
+});
+
 describe("goal and role", () => {
   const role = (name: string): { role: string; program: string } => ({
     role: name,
