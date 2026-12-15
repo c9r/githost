@@ -31,6 +31,7 @@ import * as PushHooksOps from "./rest/pushhooks-ops.ts";
 import * as ReachOps from "./rest/reach-ops.ts";
 import * as CollaboratorOps from "./rest/collaborator-ops.ts";
 import * as ReposOps from "./rest/repos-ops.ts";
+import * as RunnersOps from "./rest/runners-ops.ts";
 import * as RestOps from "./rest/rest-ops.ts";
 import {
   RateRefused,
@@ -323,6 +324,16 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
     return await get(() => ReachOps.getReach(call, b + "/" + c));
   if (s.length === 3 && a === "users" && b !== undefined && c === "repos")
     return await get(() => RestOps.getUserRepos(call, b));
+  // Runners (runners-ops.ts): a person's own, or an organization's.
+  if (a === "user" && b === "runners" && (s.length === 2 || s.length === 3))
+    return await RunnersOps.runnersRoute(call, { kind: "user" }, c);
+  if (
+    a === "orgs" &&
+    b !== undefined &&
+    c === "runners" &&
+    (s.length === 3 || s.length === 4)
+  )
+    return await RunnersOps.runnersRoute(call, { kind: "org", login: b }, s[3]);
   if (s.length === 2 && a === "user" && b === "repos") {
     if (routing.request.method === "POST")
       return await ReposOps.postUserRepo(call);

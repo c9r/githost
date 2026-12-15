@@ -1753,6 +1753,96 @@ const REST_ROUTES: readonly Route[] = [
 const PRINCIPAL_ROUTES: readonly Route[] = [
   {
     aspect: "principals",
+    method: "GET",
+    path: "/api/v3/user/runners",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "The owner's live runners: auth's GET /runners at the owner (1), the creators' names (1).",
+  },
+  {
+    aspect: "principals",
+    method: "POST",
+    path: "/api/v3/user/runners",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "{name, kind?, capacity?}: register a runner, its credential answered once: auth's POST /runners at the owner (1), which checks the body and who may, then its RunnerQueue constructed (1). 201.",
+  },
+  {
+    aspect: "principals",
+    method: "GET",
+    path: "/api/v3/user/runners/:runner_id",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 4,
+    summary:
+      "One runner with what it last reported: auth's runner and its RunnerQueue's view together (2), the names (1).",
+  },
+  {
+    aspect: "principals",
+    method: "PATCH",
+    path: "/api/v3/user/runners/:runner_id",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 4,
+    summary:
+      "{capacity}: auth's PUT /runners/:id/capacity (1), then the RunnerQueue's (1), so the queue leases no more than this; the creator's name (1).",
+  },
+  {
+    aspect: "principals",
+    method: "DELETE",
+    path: "/api/v3/user/runners/:runner_id",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "Remove: auth revokes the credential (1), then the RunnerQueue is revoked (1), so it takes nothing more. 204.",
+  },
+  {
+    aspect: "principals",
+    method: "GET",
+    path: "/api/v3/orgs/:org/runners",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "The owner's live runners: auth's GET /runners at the owner (1), an org's id from the directory (1), the creators' names (1).",
+  },
+  {
+    aspect: "principals",
+    method: "POST",
+    path: "/api/v3/orgs/:org/runners",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "{name, kind?, capacity?}: register a runner, its credential answered once: auth's POST /runners at the owner (1), an org's id from the directory (1), which checks the body and who may, then its RunnerQueue constructed (1). 201.",
+  },
+  {
+    aspect: "principals",
+    method: "GET",
+    path: "/api/v3/orgs/:org/runners/:runner_id",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 4,
+    summary:
+      "One runner with what it last reported: auth's runner and its RunnerQueue's view together (2), the names (1).",
+  },
+  {
+    aspect: "principals",
+    method: "PATCH",
+    path: "/api/v3/orgs/:org/runners/:runner_id",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 4,
+    summary:
+      "{capacity}: auth's PUT /runners/:id/capacity (1), an org's id from the directory (1), then the RunnerQueue's (1), so the queue leases no more than this; the creator's name (1).",
+  },
+  {
+    aspect: "principals",
+    method: "DELETE",
+    path: "/api/v3/orgs/:org/runners/:runner_id",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "Remove: auth revokes the credential (1), an org's id from the directory (1), then the RunnerQueue is revoked (1), so it takes nothing more. 204.",
+  },
+  {
+    aspect: "principals",
     method: "POST",
     path: "/api/v3/admin/users",
     accepts: [raw],

@@ -1248,6 +1248,40 @@ const CASES: readonly Case[] = [
       return w;
     },
   },
+  ...(
+    [
+      ["GET", "", undefined],
+      ["POST", "", { name: "box" }],
+      ["GET", "/:runner_id", undefined],
+      ["PATCH", "/:runner_id", { capacity: 2 }],
+      ["DELETE", "/:runner_id", undefined],
+    ] as const
+  ).flatMap(([method, suffix, body]) =>
+    (
+      [
+        ["/api/v3/user/runners", "/api/v3/user/runners"],
+        ["/api/v3/orgs/:org/runners", "/api/v3/orgs/acceptance/runners"],
+      ] as const
+    ).map(([base, path]): Case => ({
+      method,
+      route: base + suffix,
+      name: "a person's runner registration call",
+      exact: false,
+      async run() {
+        const w = fakeWorld();
+        await call(
+          w,
+          method,
+          path + (suffix === "" ? "" : "/0123456789abcdef"),
+          {
+            auth: "Bearer " + w.accounts.person.token,
+            ...(body === undefined ? {} : { body }),
+          },
+        );
+        return w;
+      },
+    })),
+  ),
   ...RUNNER_CALLS.map(([method, route, path, body, exact]): Case => ({
     method,
     route,
