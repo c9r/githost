@@ -17,6 +17,7 @@ import * as CiControlOps from "../src/ci/ci-control-ops.ts";
 import * as CiDispatchOps from "../src/ci/ci-dispatch-ops.ts";
 import * as CiDispatchSql from "../src/ci/ci-dispatch-sql.ts";
 import * as CiJobsOps from "../src/ci/ci-jobs-ops.ts";
+import type * as Issues from "../src/issues/issues.ts";
 import * as CiLogsOps from "../src/ci/ci-logs-ops.ts";
 import * as CiSql from "../src/ci/ci-sql.ts";
 import * as CiRunsSql from "../src/ci/ci-runs-sql.ts";
@@ -28,6 +29,8 @@ import { pathGate } from "../src/repo/path-gate.ts";
 import type { RepoDomain } from "../src/repo/repo-domain.ts";
 import type * as Repo from "../src/repo/repo.ts";
 import type * as Tenant from "../src/repo/tenant-port.ts";
+import type * as Reach from "../src/tenant/reach/reach.ts";
+import * as DecisionsSql from "../src/decisions/decisions-sql.ts";
 import { TEST_KEYS } from "./keys.ts";
 import { testSeal } from "./seal.ts";
 import { noEngine } from "./fixtures/engine-fake.ts";
@@ -45,6 +48,8 @@ interface World {
   readonly engineCalls: [string, unknown][];
   /** The engine's stored CI logs, by key, which its logRange reads as EngineService would. */
   readonly logs: Map<string, Uint8Array>;
+  /** The roles the payer's Tenant answers, by account; anyone else's read is a mistake here. */
+  readonly roles: Map<number, Reach.RoleAnswer["role"]>;
   readonly repoId: number;
   /** What the Runner answers next: taken unless set. */
   runner: Dispatch.Sent;
@@ -79,6 +84,7 @@ async function world(): Promise<World> {
     admits: [],
     engineCalls: [],
     logs: new Map(),
+    roles: new Map(),
     repoId,
     runner: { kind: "taken" },
     admit: { ok: true },
@@ -86,7 +92,18 @@ async function world(): Promise<World> {
   await runInDurableObject(stub, (instance: RepoDomain) => {
     instance.ports = {
       tenant: {
-        role: () => Promise.reject(new Error("no role reads here")),
+        role: (_t, q) =>
+          w.roles.has(q.accountId)
+            ? Promise.resolve({
+                role: w.roles.get(q.accountId) ?? null,
+                epoch: 1,
+                refs: [],
+                paths: [],
+                grantVersion: null,
+                grant: null,
+                teams: [],
+              })
+            : Promise.reject(new Error("no role reads here")),
         grant: () => Promise.reject(new Error("no grant reads here")),
         reserve: () => Promise.reject(new Error("no reserves here")),
         admitCi: (_t, body) => {
@@ -383,7 +400,7 @@ describe("ci/dispatch", () => {
     expect(await queued(w)).toEqual([]);
   });
 
-  it("makes a pull_request dispatch of a pull opened, reopened or pushed to, never a fork's", async () => {
+  it("makes a pull_request dispatch of a pull opened, reopened or pushed to, a fork's marked", async () => {
     const w = await world();
     const sent = await runInDurableObject(
       w.stub,
@@ -445,7 +462,7 @@ describe("ci/dispatch", () => {
         event("pulls.synchronized", mine);
         event("pulls.reopened", mine);
         event("pulls.edited", mine); // not a trigger
-        event("pulls.opened", fork); // a fork's head: not yet
+        event("pulls.opened", fork); // a fork's head: marked, for no secrets and an approval
         return state.storage.sql
           .exec<{ body: string }>(
             "SELECT body FROM ci_dispatches ORDER BY created_at, rowid",
@@ -467,7 +484,17 @@ describe("ci/dispatch", () => {
         title: "Fix the parser",
       },
     });
-    expect(sent).toEqual([pr("opened"), pr("synchronize"), pr("reopened")]);
+    expect(sent).toEqual([
+      pr("opened"),
+      pr("synchronize"),
+      pr("reopened"),
+      {
+        event: "pull_request",
+        sha: B,
+        ref: "refs/pull/2/head",
+        pr: { ...pr("opened").pr, number: 2, fork: true },
+      },
+    ]);
   });
 
   it("serves a sent dispatch's workflow files at its own commit, to that dispatch's claims only", async () => {
@@ -1430,5 +1457,201 @@ describe("job logs", () => {
     expect(cut(enc("a\u{1F600}").slice(0, 4))).toBe(1);
     expect(cut(enc("a\u{1F600}"))).toBe(5);
     expect(cut(enc("\u00e9").slice(0, 1))).toBe(1);
+  });
+});
+
+describe("a fork's runs", () => {
+  const STRANGER: Repo.Actor = { accountId: 77, ownerId: null };
+  const WRITER: Repo.Actor = { accountId: 78, ownerId: null };
+
+  /** A pull from another repository's `fix`, by `author`, opened: its dispatch sent. Its dispatch id. */
+  async function forkPull(w: World, author: Repo.Actor): Promise<string> {
+    await runInDurableObject(
+      w.stub,
+      (instance: RepoDomain, state: DurableObjectState) => {
+        const context = instance.context;
+        if (context === undefined) throw new Error("not constructed");
+        const sql = state.storage.sql;
+        state.storage.transactionSync(() => {
+          const number = IssuesSql.allocateNumber(sql, "pull", null, 1);
+          IssuesSql.insert(sql, {
+            repoId: w.repoId,
+            number,
+            title: "Fix from a fork",
+            body: "",
+            author,
+            isPull: true,
+            authorRelation: "none",
+            milestone: null,
+            createdAt: 1,
+          });
+          PullsSql.insert(sql, {
+            number,
+            head: { ref: "refs/heads/fix", oid: B, repoId: w.repoId + 1000 },
+            base: { ref: "refs/heads/main", oid: A, repoId: w.repoId },
+            draft: false,
+            maintainerCanModify: false,
+            waitingOn: { kind: "reviewers", accounts: [] },
+          });
+          RecordEvent.event(
+            context,
+            {
+              type: "pulls.opened",
+              actor: author,
+              subject: { kind: "pull", id: String(number) },
+              payload: {},
+            },
+            Date.now(),
+          );
+        });
+      },
+    );
+    await step(w);
+    return withAccess(
+      w,
+      (a) =>
+        a.context.sql
+          .exec<{ id: string }>(
+            "SELECT dispatch_id AS id FROM ci_dispatches ORDER BY created_at DESC, rowid DESC LIMIT 1",
+          )
+          .one().id,
+    );
+  }
+
+  const register = async (w: World, id: string, jobs: unknown) => {
+    const seal = await testSeal({
+      iss: "repo",
+      key: TEST_KEYS.repoPrivate,
+      sub: { kind: "dispatch", repoId: w.repoId, dispatch: id },
+    });
+    return w.stub.fetch("https://repo/ci/dispatches/" + id + "/runs", {
+      method: "POST",
+      headers: { authorization: "Bearer " + seal },
+      body: JSON.stringify({
+        workflowPath: ".github/workflows/ci.yml",
+        workflowName: "CI",
+        jobs,
+      }),
+    });
+  };
+
+  const acting = (actor: Repo.Actor): Issues.Acting => ({
+    actor,
+    role: "write",
+    relation: "collaborator",
+  });
+
+  it("holds a non-writer's run for approval, which the author can't give and a writer's starts read-only", async () => {
+    const w = await world();
+    w.roles.set(STRANGER.accountId, null);
+    const id = await forkPull(w, STRANGER);
+    const jobs = [
+      { key: "build", name: "build", permissions: { contents: "write" } },
+    ];
+    // Registered, and held: nothing to start, and the runner hears so.
+    const held = await register(w, id, jobs);
+    expect(held.status, await held.clone().text()).toBe(201);
+    const reg = await held.json<Dispatch.Registered>();
+    expect(reg).toMatchObject({ attempt: 1, jobs: [], cancelled: true });
+    expect(await runState(w, reg.runId)).toMatchObject({
+      status: "completed",
+      conclusion: "action_required",
+    });
+    const stand = await withAccess(w, (a) =>
+      CiRunsSql.selectJobs(a.context.sql, w.repoId, reg.runId, 1, 0, 10),
+    );
+    expect(stand.map((j) => [j.key, j.name, j.conclusion])).toEqual([
+      [CiDispatchOps.APPROVAL_JOB, "Approval required", "action_required"],
+    ]);
+    // The owner is asked.
+    const asked = await withAccess(w, (a) =>
+      DecisionsSql.selectOpen(a.context.sql, reg.runId, {
+        kinds: ["run_approval"],
+      }),
+    );
+    expect(asked.map((d) => d.holder)).toEqual([OWNER]);
+    // The same registration again: still held.
+    const again = await register(w, id, jobs);
+    expect(again.status).toBe(200);
+    expect(await again.json()).toMatchObject({ jobs: [], cancelled: true });
+    // A re-run isn't the way in, and the author can't approve their own run.
+    await expect(
+      withAccess(w, (a) =>
+        CiControlOps.rerun(
+          a,
+          ownerAnswer,
+          reg.runId,
+          { kind: "all" },
+          Date.now(),
+        ),
+      ),
+    ).rejects.toMatchObject({ status: 409 });
+    await expect(
+      withAccess(w, (a) =>
+        CiControlOps.approve(a, acting(STRANGER), reg.runId, Date.now()),
+      ),
+    ).rejects.toMatchObject({ status: 403 });
+
+    // The owner approves: recorded, the decision settled, and the next attempt dispatched.
+    const approved = await withAccess(w, (a) =>
+      CiControlOps.approve(a, acting(person), reg.runId, Date.now()),
+    );
+    expect(approved).toMatchObject({ runId: reg.runId, attempt: 2 });
+    expect(await runState(w, reg.runId)).toMatchObject({
+      approved: { by: person },
+    });
+    expect(
+      await withAccess(w, (a) =>
+        DecisionsSql.selectOpen(a.context.sql, reg.runId, {
+          kinds: ["run_approval"],
+        }),
+      ),
+    ).toEqual([]);
+    await expect(
+      withAccess(w, (a) =>
+        CiControlOps.approve(a, acting(person), reg.runId, Date.now()),
+      ),
+    ).rejects.toMatchObject({ status: 409 });
+
+    // Sent and registered: attempt 2 runs its jobs, with read-only tokens.
+    await step(w);
+    const started = await register(w, approved.dispatchId, jobs);
+    expect(started.status, await started.clone().text()).toBe(201);
+    const run2 = await started.json<Dispatch.Registered>();
+    expect(run2.attempt).toBe(2);
+    expect(run2.cancelled).toBeUndefined();
+    const job = run2.jobs[0];
+    if (job === undefined) throw new Error("one job");
+    expect(
+      await withAccess(w, (a) =>
+        CiRunsSql.selectJobPerms(a.context.sql, job.jobId),
+      ),
+    ).toEqual({ contents: "read" });
+  });
+
+  it("runs a writer's fork at once, still read-only, and asks no one", async () => {
+    const w = await world();
+    w.roles.set(WRITER.accountId, "write");
+    const id = await forkPull(w, WRITER);
+    const res = await register(w, id, [
+      { key: "build", name: "build", permissions: { contents: "write" } },
+    ]);
+    expect(res.status, await res.clone().text()).toBe(201);
+    const reg = await res.json<Dispatch.Registered>();
+    expect(reg.cancelled).toBeUndefined();
+    const job = reg.jobs[0];
+    if (job === undefined) throw new Error("one job");
+    expect(
+      await withAccess(w, (a) =>
+        CiRunsSql.selectJobPerms(a.context.sql, job.jobId),
+      ),
+    ).toEqual({ contents: "read" });
+    expect(
+      await withAccess(w, (a) =>
+        DecisionsSql.selectOpen(a.context.sql, reg.runId, {
+          kinds: ["run_approval"],
+        }),
+      ),
+    ).toEqual([]);
   });
 });

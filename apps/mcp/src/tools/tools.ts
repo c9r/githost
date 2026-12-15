@@ -44,6 +44,7 @@ import {
   transcript,
 } from "./supervisor-tools.ts";
 import type { Tool } from "./tool.ts";
+import { unwatch, watch } from "./watch-tools.ts";
 
 /** The agents' tools that are ported, in the gateway's AGENT_TOOLS order. */
 const AGENT_TOOLS: readonly Tool[] = [
@@ -63,6 +64,8 @@ const AGENT_TOOLS: readonly Tool[] = [
   reviewPullRequest,
   mergePullRequest,
   cancelMerge,
+  watch,
+  unwatch,
   watches,
   notifications,
   readNotification,

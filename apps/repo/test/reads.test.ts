@@ -306,6 +306,60 @@ describe("the merged reads", () => {
     expect(bad.status).toBe(400);
   });
 
+  it("pages across sources by last push, newest first, a repository never pushed last", async () => {
+    const pushed = async (
+      tenantId: number,
+      repoId: number,
+      pushedAt: number,
+    ): Promise<void> => {
+      await deliver(tenantId, { kind: "repo", id: repoId }, [
+        {
+          type: "repo/facts",
+          seq: 2,
+          at: pushedAt,
+          repoId,
+          description: null,
+          defaultBranch: "main",
+          parentId: null,
+          updatedAt: 1,
+          pushedAt,
+          lastPush: { accountId: A.member, ref: "refs/heads/main" },
+          refs: 1,
+          openPulls: 0,
+        },
+      ]);
+    };
+    await addRepo(A.member, 601, "notes", "public");
+    await addRepo(A.org, 602, "zeta", "private");
+    await pushed(A.member, 601, 700);
+    await pushed(A.org, 602, 400);
+    const seen: string[] = [];
+    let cursor: string | null = null;
+    for (let i = 0; i < 10; i++) {
+      const page = await readRepos(
+        "member",
+        "?sort=pushed&limit=1" + (cursor === null ? "" : "&cursor=" + cursor),
+      );
+      seen.push(...page.names);
+      cursor = page.cursor;
+      if (cursor === null) break;
+    }
+    // ledger was never pushed: last.
+    expect(seen).toEqual(["notes", "zeta", "ledger"]);
+    const all = await service(
+      "GET",
+      "/reads/repos?sort=pushed",
+      await readsClaim("member"),
+    );
+    const a = await all.json<Reads.ReposAnswer>();
+    expect(a.repos[0]).toMatchObject({
+      name: "notes",
+      pushedAt: 700,
+      lastPush: { accountId: A.member, ref: "refs/heads/main" },
+      refs: 1,
+    });
+  });
+
   it("reads only the home when the reader has no sources", async () => {
     expect((await readRepos("person", "")).names).toEqual(["kiosk"]);
   });

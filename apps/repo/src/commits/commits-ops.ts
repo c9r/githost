@@ -331,6 +331,13 @@ async function commitFiles(
               old: tip ?? ZERO_OID,
               new: out.commit,
               forced: false,
+              // The edited paths, whole (≤ MAX_EDITS); their blob ids aren't kept here.
+              changed: {
+                paths: req.edits.map((e) => e.path).toSorted(),
+                reverted: [],
+                oids: null,
+                truncated: false,
+              },
             },
           ],
           {

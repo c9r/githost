@@ -265,13 +265,14 @@ async function pull(
       );
       return { repos: page.repos, cursor: page.next, ...ranked };
     }
-    case "recent": {
+    case "recent":
+    case "pushed": {
       const page = DirectoryOps.listRepos(
         context,
         reader,
         {
           ownerId: null,
-          sort: "updated",
+          sort: q.kind === "pushed" ? "pushed" : "updated",
           direction: "desc",
           cursor: q.cursor,
           limit: q.limit,

@@ -46,7 +46,6 @@ import {
   intParam,
   isInt,
   isStr,
-  isStrs,
   limitParam,
   readObject,
   type Json,
@@ -113,11 +112,6 @@ function threadsLimit(url: URL): number {
   const n = intParam(url, "limit", THREADS_PAGE);
   return n >= 1 && n <= PAGE ? n : contract("limit must be 1–" + String(PAGE));
 }
-
-/** Watches an Inbox holds at most. */
-const MAX_WATCHES = 1_000;
-/** A watch's id, as the caller names it. */
-const WATCH_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 /** A device's id, as the caller names it (web: a hash of the endpoint). */
 const DEVICE_ID = /^[A-Za-z0-9._~-]{1,128}$/;
 /** A read marker's name. */
@@ -222,15 +216,6 @@ function idsParam(url: URL, name: string): readonly number[] {
     ids.every((n) => Number.isSafeInteger(n) && n > 0)
     ? ids
     : contract(name + " must be at most 100 comma-separated ids");
-}
-
-function watchPutOf(body: Json): Inbox.WatchPut {
-  if (!isInt(body.repoId)) return contract("repoId must be an id");
-  if (body.ref !== null && !isStr(body.ref))
-    return contract("ref must be a full ref or null");
-  if (!isStrs(body.paths) || body.paths.length > 20)
-    return contract("paths must be a list of at most 20 globs");
-  return { repoId: body.repoId, ref: body.ref, paths: body.paths };
 }
 
 function feedOf(body: Json): Inbox.FeedBody {
@@ -478,7 +463,7 @@ class InboxDomain extends DurableObject<Env> {
         return noContent();
       }
       case "watches":
-        return this.watches(context, key, url, params, request);
+        return this.watches(context, key, url);
       case "involved":
         return this.involved(context, key, url);
       case "mutes":
@@ -721,54 +706,28 @@ class InboxDomain extends DurableObject<Env> {
     return new Response(null, { status: 101, webSocket: client });
   }
 
-  async watches(
-    context: Ctx.Context,
-    key: string,
-    url: URL,
-    params: Readonly<Record<string, string>>,
-    request: Request,
-  ): Promise<Response> {
+  watches(context: Ctx.Context, key: string, url: URL): Response {
     const sql = context.sql;
     switch (key) {
       case "GET /watches": {
         const limit = limitParam(url, PAGE);
-        const watches = WatchesSql.list(
-          sql,
-          url.searchParams.get("cursor") ?? "",
-          limit,
-        );
+        const raw = url.searchParams.get("cursor");
+        const after =
+          raw === null || raw === ""
+            ? null
+            : (WatchesSql.cursorOf(raw) ??
+              contract("cursor is not one this list gave"));
+        const watches = WatchesSql.list(sql, after, limit);
         const last = watches.at(-1);
         const answer: Inbox.WatchesAnswer = {
           watches,
           next:
             watches.length === limit && last !== undefined
-              ? last.watchId
+              ? WatchesSql.cursorAfter(last)
               : null,
         };
         return json(answer);
       }
-      case "PUT /watches/:watchId": {
-        const watchId = idParam(params, "watchId", WATCH_ID);
-        const body = watchPutOf(await readObject(request));
-        const now = context.ports.now();
-        return json(
-          context.storage.transactionSync(() => {
-            if (WatchesSql.countOthers(sql, watchId) >= MAX_WATCHES)
-              throw new HttpError({
-                status: 422,
-                type: "too-many-watches",
-                message:
-                  "At most " +
-                  String(MAX_WATCHES) +
-                  " watches at once; remove some first",
-              });
-            return WatchesSql.put(sql, watchId, body, now);
-          }),
-        );
-      }
-      case "DELETE /watches/:watchId":
-        WatchesSql.delete(sql, idParam(params, "watchId", WATCH_ID));
-        return noContent();
       default:
         return notFound();
     }
