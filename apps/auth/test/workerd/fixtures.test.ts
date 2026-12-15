@@ -78,6 +78,7 @@ const PORTED = new Set([
   "POST /session/undo",
   "GET /session",
   "GET /session/list",
+  "GET /session/reach",
   "GET /session/token",
   "POST /session/moved",
   "POST /session/wake-check",

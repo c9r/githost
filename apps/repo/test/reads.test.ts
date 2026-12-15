@@ -258,6 +258,51 @@ describe("the merged reads", () => {
     expect(seen).toEqual(["abacus", "ledger", "notes", "zeta"]);
   });
 
+  it("pages across sources by last update, newest first, for a reader's recent repositories", async () => {
+    const updated = async (
+      tenantId: number,
+      repoId: number,
+      updatedAt: number,
+    ): Promise<void> => {
+      await deliver(tenantId, { kind: "repo", id: repoId }, [
+        {
+          type: "repo/facts",
+          seq: 2,
+          at: updatedAt,
+          repoId,
+          description: null,
+          defaultBranch: "main",
+          parentId: null,
+          updatedAt,
+          pushedAt: null,
+        },
+      ]);
+    };
+    await addRepo(A.member, 601, "notes", "public");
+    await addRepo(A.org, 602, "zeta", "private");
+    await updated(A.member, 601, 300);
+    await updated(A.org, 602, 500);
+    const seen: string[] = [];
+    let cursor: string | null = null;
+    for (let i = 0; i < 10; i++) {
+      const page = await readRepos(
+        "member",
+        "?sort=updated&limit=1" + (cursor === null ? "" : "&cursor=" + cursor),
+      );
+      seen.push(...page.names);
+      cursor = page.cursor;
+      if (cursor === null) break;
+    }
+    // ledger was never updated past its creation, so it's oldest.
+    expect(seen).toEqual(["zeta", "notes", "ledger"]);
+    const bad = await service(
+      "GET",
+      "/reads/repos?sort=stars",
+      await readsClaim("member"),
+    );
+    expect(bad.status).toBe(400);
+  });
+
   it("reads only the home when the reader has no sources", async () => {
     expect((await readRepos("person", "")).names).toEqual(["kiosk"]);
   });

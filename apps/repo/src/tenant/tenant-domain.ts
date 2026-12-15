@@ -16,6 +16,7 @@
 // - Every write runs in one transactionSync, so nothing interleaves inside a write.
 import { DurableObject } from "cloudflare:workers";
 import type { DurableObjectState } from "@cloudflare/workers-types";
+import { ALARM_BUDGETS } from "../routes.ts";
 import type { Env } from "../cloudflare.ts";
 import {
   checkGrantVersion,
@@ -363,9 +364,12 @@ class TenantDomain extends DurableObject<Env> {
     try {
       await QueueOps.drain<Tenant.Context, Messages.Message>(context, {
         entity: "tenant:t" + String(context.entity.tenantId),
-        receive: Messages.receive,
+        ...QueueOps.drainBudget<Tenant.Context, Messages.Message>(
+          ALARM_BUDGETS.TenantDomain,
+          Messages.policies,
+          Messages.receive,
+        ),
         policies: Messages.policies,
-        budgetLeft: () => Number.POSITIVE_INFINITY,
         retryAfter: (attempts, retry) =>
           Math.min(retry.baseMs * 2 ** Math.max(0, attempts - 1), retry.capMs),
       });
@@ -630,10 +634,14 @@ class TenantDomain extends DurableObject<Env> {
             type: "chain-too-long",
             message: "At most " + String(MAX_CHAIN) + " links",
           });
+        const accountId = requiredIntParam(url, "accountId");
+        // auth's wake check asks only about its agent.
+        if (access.opened?.iss === "auth")
+          ReachOps.requireOwnRole(access, accountId);
         return json(
           await ReachOps.role(context, {
             repoId: requiredIntParam(url, "repoId"),
-            accountId: requiredIntParam(url, "accountId"),
+            accountId,
             chain,
             homeId:
               homeId === null || homeId === ""
@@ -715,7 +723,13 @@ class TenantDomain extends DurableObject<Env> {
         const body = await readObject(request);
         if (!isIds(body.repos) || !isIds(body.accounts))
           return contract("repos and accounts must be lists of ids");
-        return json(ReachOps.roles(context, body.repos, body.accounts));
+        const answer = ReachOps.roles(context, body.repos, body.accounts);
+        // A front's reach read sees only what its viewer may (repo's authorize sees all).
+        return json(
+          access.opened?.iss === "api"
+            ? ReachOps.rolesSeen(answer, TenantAuth.principalOf(access).id)
+            : answer,
+        );
       }
       case "POST /reach/teams/which": {
         const body = await readObject(request);
@@ -928,6 +942,7 @@ class TenantDomain extends DurableObject<Env> {
         const kind = oneOf(url, "kind", [
           "events",
           "repos",
+          "recent",
           "reviews",
           "search",
         ]);

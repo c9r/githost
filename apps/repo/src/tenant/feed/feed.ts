@@ -21,7 +21,8 @@ interface FeedItem {
   readonly title: string | null;
 }
 
-type PullKind = "repos" | "reviews" | "events" | "search";
+/** `recent`: repositories by last update, newest first (a reader's recent repositories). */
+type PullKind = "repos" | "recent" | "reviews" | "events" | "search";
 
 interface PullQuery {
   readonly kind: PullKind;
