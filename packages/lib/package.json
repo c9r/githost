@@ -7,6 +7,7 @@
     "./bytes": "./src/bytes.ts",
     "./subrequest-budget": "./src/subrequest-budget.ts",
     "./front-matter": "./src/front-matter.ts",
+    "./git-identity": "./src/git-identity.ts",
     "./client-ip": "./src/client-ip.ts",
     "./http-error": "./src/http-error.ts",
     "./sliced": "./src/sliced.ts",
