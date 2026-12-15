@@ -235,13 +235,14 @@ export async function run(t: Helpers) {
         ...as(out),
         body: { body: `@${org}/docs hello` },
       });
-      // Wait until the author has the comment's notification, so the consumer has run.
+      // Wait until the author has the comment's notification: the notify consumer chose the
+      // event's recipients in one pass (events/notify.ts) and sent their deliveries together, so
+      // a team member it had chosen would have had theirs sent with the author's (overlap.ts).
       await poll(
         () => inbox(own),
         hasThread(other.number),
         "author notified of the outsider's comment",
       );
-      await new Promise((r) => setTimeout(r, 500));
       for (const u of [tm1, tm2])
         eq(
           threadOn(other.number)(await inbox(u)),
