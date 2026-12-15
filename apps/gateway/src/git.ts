@@ -1,6 +1,6 @@
 import { engineFetch } from "./budget";
 import { BYTES, OBJECTS } from "./engine-size";
-import { capped, isStrict, MAX_REQUEST_BODY, PUSH_TOO_LARGE } from "./limits";
+import { capped, MAX_REQUEST_BODY, PUSH_TOO_LARGE } from "./limits";
 // Git smart HTTP (protocol v0/v1): info/refs, git-upload-pack, git-receive-pack.
 import {
   type Env,
@@ -414,24 +414,20 @@ export async function receivePack(
   // The body goes to the engine untouched, a native pipe: the engine parses the command list
   // (crates/wire, natively) and returns it. Reading it here would put every chunk of the pack
   // through JS: git sends large pushes chunked in small pieces, and per-chunk cost dominated.
-  // Strict mode: the 100 MB request cap production enforces, for declared and chunked bodies.
-  const strict = isStrict(env);
+  // The 100 MB request cap production enforces, for declared and chunked bodies.
   const tooLarge = () =>
     new Response(PUSH_TOO_LARGE, {
       status: 413,
       headers: { "content-type": "text/plain" },
     });
-  if (
-    strict &&
-    Number(req.headers.get("content-length") ?? 0) > MAX_REQUEST_BODY
-  )
+  if (Number(req.headers.get("content-length") ?? 0) > MAX_REQUEST_BODY)
     return tooLarge();
   // A declared length is enforced by the runtime, so only a chunked body needs the counting
-  // cap (a JS transform on every chunk). git sends a large push chunked, so under STRICT=1 it is
+  // cap (a JS transform on every chunk). git sends a large push chunked, so it is
   // counted here, locally as in production (acceptance:serve has nothing in front of workerd).
   const raw = requestBody(req);
   const cap =
-    strict && req.headers.get("content-length") === null
+    req.headers.get("content-length") === null
       ? capped(raw, MAX_REQUEST_BODY, "push")
       : null;
   const whole = cap?.body ?? raw;

@@ -141,18 +141,18 @@ The first run takes a few minutes. A new custom domain needs a minute or two for
 
 `githost.config.jsonc` holds the instance's choices. Edit it and rerun `pnpm selfhost` to apply them.
 
-| Setting              | Flag                     | What it is                                                                                                                                                                                     |
-| -------------------- | ------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `host`               | `--host`                 | The hostname. Git URLs (`https://<host>/<owner>/<repo>.git`), the web UI and sign-in callbacks all derive from it.                                                                             |
-| `accountId`          | `--account`              | The Cloudflare account.                                                                                                                                                                        |
-| `prefix`             | `--prefix`               | The name prefix for Workers, D1, R2 and queues (default `githost`). A second instance in the same account, such as a staging one, needs its own prefix and its own config file (`--config`).   |
-| `signin`             |                          | Sign-in providers (below).                                                                                                                                                                     |
-| `push.subject`       |                          | A `mailto:` or `https:` address where the browser vendors' push services can reach whoever runs the instance ([Push notifications](push.md)). Default: the instance's origin.                  |
-| `acceptance`         | `--acceptance`           | Turns on the `/acceptance/*` administration interface used by githost's test battery, and prints its token once. Off by default. Without it, those routes answer 404.                          |
-| `rateLimitNamespace` | `--rate-limit-namespace` | The anonymous rate limiter's `namespace_id` (default 1001). It must be unique in the account.                                                                                                  |
-| `sourceRepo`         |                          | The repository the docs pages link to as their source and for "Suggest a change", such as your fork's `https://github.com/<you>/githost` (default githost's upstream).                         |
-| `vars`               |                          | The gateway's optional settings, such as `PLANS` ([Deploying](deploy.md#optional-settings)).                                                                                                   |
-| `eventShards`        |                          | No longer used: githost's queues aren't sharded. An instance that had it set drains its shard queues on the next deploy, then you remove it ([Upgrading](upgrading.md#event-shards)).          |
+| Setting              | Flag                     | What it is                                                                                                                                                                                   |
+| -------------------- | ------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `host`               | `--host`                 | The hostname. Git URLs (`https://<host>/<owner>/<repo>.git`), the web UI and sign-in callbacks all derive from it.                                                                           |
+| `accountId`          | `--account`              | The Cloudflare account.                                                                                                                                                                      |
+| `prefix`             | `--prefix`               | The name prefix for Workers, D1, R2 and queues (default `githost`). A second instance in the same account, such as a staging one, needs its own prefix and its own config file (`--config`). |
+| `signin`             |                          | Sign-in providers (below).                                                                                                                                                                   |
+| `push.subject`       |                          | A `mailto:` or `https:` address where the browser vendors' push services can reach whoever runs the instance ([Push notifications](push.md)). Default: the instance's origin.                |
+| `acceptance`         | `--acceptance`           | Turns on the `/acceptance/*` administration interface used by githost's test battery, and prints its token once. Off by default. Without it, those routes answer 404.                        |
+| `rateLimitNamespace` | `--rate-limit-namespace` | The anonymous rate limiter's `namespace_id` (default 1001). It must be unique in the account.                                                                                                |
+| `sourceRepo`         |                          | The repository the docs pages link to as their source and for "Suggest a change", such as your fork's `https://github.com/<you>/githost` (default githost's upstream).                       |
+| `vars`               |                          | The gateway's optional settings, such as `PLANS` ([Deploying](deploy.md#optional-settings)).                                                                                                 |
+| `eventShards`        |                          | No longer used: githost's queues aren't sharded. An instance that had it set drains its shard queues on the next deploy, then you remove it ([Upgrading](upgrading.md#event-shards)).        |
 
 ## Rotating secrets
 
@@ -302,10 +302,10 @@ export HOST=https://staging.example.com ACCEPTANCE_TOKEN=<ACCEPTANCE_TOKEN from 
 ```
 
 - **Health:** `curl -sS $HOST/healthz` answers `ok`.
-- **The battery:** githost's stand-in for the acceptance battery, run from the repository against the deployed URL. `BATTERY_STRICT=1` honors the 100 MB request cap of a Free or Pro zone (its one over-cap push is skipped, and the large repository arrives through the import API instead). `BATTERY_LOCK=0` skips a lock that only githost's own test machines use. It ends with every check passing.
+- **The battery:** githost's stand-in for the acceptance battery, run from the repository against the deployed URL. It honors the 100 MB request cap of a Free or Pro zone, as the host enforces it locally too: the large repository arrives through the import API. `BATTERY_LOCK=0` skips a lock that only githost's own test machines use. It ends with every check passing.
 
   ```sh
-  BATTERY_URL=$HOST BATTERY_STRICT=1 BATTERY_LOCK=0 node tests/battery/run.ts
+  BATTERY_URL=$HOST BATTERY_LOCK=0 node tests/battery/run.ts
   ```
 
   The owner's own battery takes the same URL and token.

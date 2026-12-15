@@ -10,7 +10,7 @@
 //                       [--no-battery] [--no-large]
 //
 // The checks (projects/selfhost first-deploy.md's table, the parts no browser is needed for):
-//   healthz; /internal/ closed; the battery (tests/battery/run.ts, strict); a small push, then
+//   healthz; /internal/ closed; the battery (tests/battery/run.ts); a small push, then
 //   x-githost-subrequests on a clone's refs, a push's refs and a page; a shallow clone (wakes an
 //   engine); a ~90 MB push (timed) and a ~110 MB one (413 expected); subrequests on the large
 //   repository; and last, since it spends this machine's anonymous allowance, the rate limiter:
@@ -299,7 +299,7 @@ try {
 
   if (flags.battery)
     await check(
-      "battery (tests/battery, strict)",
+      "battery (tests/battery)",
       () =>
         new Promise((resolve) => {
           execFile(
@@ -312,7 +312,6 @@ try {
                 ...process.env,
                 BATTERY_URL: base,
                 ACCEPTANCE_TOKEN: token,
-                BATTERY_STRICT: "1",
                 BATTERY_LOCK: "0",
               },
             },

@@ -1,8 +1,7 @@
-// The request-body cap (src/limits.ts MAX_REQUEST_BODY): with STRICT=1, a request that declares
-// a body over 100 MB is refused with 413 before any of it is read, as Cloudflare's edge refuses it
-// in production. Locally, acceptance:serve runs workerd on $PORT with no front, so this check in the
-// gateway is the only cap; without STRICT, local serve takes larger bodies (the battery's single
-// large push).
+// The request-body cap (src/limits.ts MAX_REQUEST_BODY): a request that declares a body over
+// 100 MB is refused with 413 before any of it is read, as Cloudflare's edge refuses it in
+// production. Locally, acceptance:serve runs workerd on $PORT with no front, so this check in the
+// gateway is the only cap, and it applies always: local serve refuses what production refuses.
 import type { IncomingRequestCfProperties } from "@cloudflare/workers-types";
 import { createExecutionContext, env, SELF } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
@@ -46,35 +45,17 @@ function declaring(path: string, length: number) {
 
 describe("request-body cap", () => {
   for (const path of ["/acceptance/demo.git/git-receive-pack", "/api/repos"])
-    it(`STRICT=1: ${path} over the cap is 413, its body never read`, async () => {
+    it(`${path} over the cap is 413, its body never read`, async () => {
       const { req, read } = declaring(path, MAX_REQUEST_BODY + 1);
-      const res = await worker.fetch(
-        req,
-        { ...env, STRICT: "1" },
-        createExecutionContext(),
-      );
+      const res = await worker.fetch(req, env, createExecutionContext());
       expect(res.status).toBe(413);
       expect(await res.text()).toContain(String(MAX_REQUEST_BODY));
       expect(read()).toBe(false);
     });
 
-  it("STRICT=1: a body at the cap is not refused for its size", async () => {
+  it("a body at the cap is not refused for its size", async () => {
     const { req } = declaring("/api/repos", MAX_REQUEST_BODY);
-    const res = await worker.fetch(
-      req,
-      { ...env, STRICT: "1" },
-      createExecutionContext(),
-    );
-    expect(res.status).not.toBe(413);
-  });
-
-  it("without STRICT, a body over the cap is not refused for its size", async () => {
-    const { req } = declaring("/api/repos", MAX_REQUEST_BODY + 1);
-    const res = await worker.fetch(
-      req,
-      { ...env, STRICT: "0" },
-      createExecutionContext(),
-    );
+    const res = await worker.fetch(req, env, createExecutionContext());
     expect(res.status).not.toBe(413);
   });
 });
@@ -115,7 +96,7 @@ const reading: {
 };
 
 describe("a chunked push over the cap (git's large pushes)", () => {
-  it("STRICT=1 (production's setting too): 413 with a message git shows", async () => {
+  it("413 with a message git shows", async () => {
     const name = "cap-writer";
     const made = await SELF.fetch("http://h/acceptance/agents", {
       method: "POST",
@@ -140,7 +121,7 @@ describe("a chunked push over the cap (git's large pushes)", () => {
         },
         body: chunked(MAX_REQUEST_BODY + (1 << 20)),
       }),
-      envWith({ STRICT: "1", EngineDomain: reading }),
+      envWith({ EngineDomain: reading }),
       createExecutionContext(),
     );
     expect(res.status).toBe(413);
