@@ -468,7 +468,14 @@ describe("RepoService POST /git/receive", () => {
       }),
       error: "missing necessary objects",
       stored: false,
+      forgotten: ["r0/old.pack"],
     }));
+    await sql(r.repoId, (s) =>
+      s.exec(
+        "INSERT INTO pack_work (name, due_at, cursor) VALUES ('forget', 0, ?)",
+        JSON.stringify(["r0/old.pack"]),
+      ),
+    );
     const main = [{ ref: "refs/heads/main", old: ZERO_OID, new: A }];
     expect(
       await push(await pushClaim(OWNER), r.name, main, unpack.engine),
@@ -491,6 +498,8 @@ describe("RepoService POST /git/receive", () => {
         refs: [{ ref: "refs/heads/main", error: "push again" }],
       },
     });
+    // A refused push still drops the keys the engine retired.
+    expect(await sql(r.repoId, (s) => PacksSql.selectForget(s))).toEqual([]);
     await drain(r.repoId);
     expect(r.tenant.settles.map((s) => s.bytes)).toEqual([0, 0]);
   });
@@ -660,6 +669,10 @@ describe("updateRefusal", () => {
     expect(updateRefusal(update, facts(true, false), [rule], [])).toContain(
       "force pushes are not allowed",
     );
+    // A caller can() lets bypass the rule may force-push, as can()'s own check allows.
+    expect(
+      updateRefusal(update, facts(true, false), [rule], [], true),
+    ).toBeNull();
     expect(updateRefusal(update, facts(false, true), [rule], [])).toContain(
       "merge commits are not allowed",
     );

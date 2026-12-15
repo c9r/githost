@@ -13,18 +13,23 @@ import { mostSpecific, normalizePattern } from "../repo/patterns.ts";
 import { ZERO_OID } from "../refs/refs.ts";
 import type { Command } from "../packs/packs.ts";
 
-/** Why `c` may not move its protected ref, or null. Creations and deletions are can()'s. */
+/**
+ * Why `c` may not move its protected ref, or null. Creations and deletions are can()'s. `bypass`:
+ * can() let this caller bypass the rule, which covers force pushes as can()'s own `force` check
+ * does (plat-actors); linear history holds for everyone.
+ */
 function protectedPush(
   c: Command,
   rule: Protection.Summary,
   check: ProtectCheck | undefined,
+  bypass = false,
 ): string | null {
   if (c.old === ZERO_OID || c.new === ZERO_OID) return null;
   // The engine checks every update within one budget per push; past it, a protected ref is
   // refused rather than moved unchecked.
   if (check === undefined)
     return "protected: too many updates in one push to check; push this branch on its own";
-  if (check.forced && !rule.forcePushes)
+  if (check.forced && !rule.forcePushes && !bypass)
     return "protected: force pushes are not allowed (allow_force_pushes); fetch it, rebase your work onto it, and push again";
   // Fails closed: anything but a definite "no merges" refuses.
   if (rule.linearHistory && check.merges !== false)
@@ -64,20 +69,22 @@ interface PushFacts {
 /**
  * Why `c` may not apply, given the engine's answer, or null: a branch must point to a commit, a
  * protected ref's force and merge rules hold, and a path-limited writer's branch stays in its
- * scopes. `rules`: the repository's protection rules, most specific wins.
+ * scopes. `rules`: the repository's protection rules, most specific wins. `bypass`: can()'s answer
+ * for this ref.
  */
 function updateRefusal(
   c: Command,
   facts: PushFacts,
   rules: readonly Protection.Summary[],
   scopes: readonly PathScope[],
+  bypass = false,
 ): string | null {
   const branch = c.ref.startsWith("refs/heads/");
   if (branch && c.new !== ZERO_OID && facts.tips.get(c.new)?.kind !== "commit")
     return "branch must point to a commit";
   const rule = mostSpecific(normalizePattern(c.ref), rules);
   if (rule !== null) {
-    const refused = protectedPush(c, rule, facts.protect.get(c.ref));
+    const refused = protectedPush(c, rule, facts.protect.get(c.ref), bypass);
     if (refused !== null) return refused;
   }
   if (scopes.length > 0 && branch && c.new !== ZERO_OID)
