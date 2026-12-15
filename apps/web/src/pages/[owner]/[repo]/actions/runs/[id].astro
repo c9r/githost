@@ -1,8 +1,9 @@
 ---
 // A workflow run: its state, what started it, its jobs as a graph of stages (a job waits for
 // the jobs it `needs`), and for writers re-run / re-run failed / cancel. Earlier attempts with
-// ?attempt=<n>. Three API calls (the repository for the caller's role, the run, its jobs), plus
-// one to act.
+// ?attempt=<n>. On repo's CI client (lib/ci/read.ts): the repository (2), the run and a page of
+// its jobs (2), the people they name (1). Re-running, canceling and approving aren't served yet
+// (the ci-control gap), nor its logs (ci-logs).
 import Button from "../../../../../components/Button.astro";
 import Flash from "../../../../../components/Flash.astro";
 import Icon from "../../../../../components/Icon.astro";
@@ -14,62 +15,42 @@ import { lookOf } from "../../../../../components/states";
 import Time from "../../../../../components/Time.astro";
 import Who from "../../../../../components/Who.astro";
 import Layout from "../../../../../layouts/Layout.astro";
-import { ApiError, type CiJob } from "../../../../../lib/api";
+import type { CiJob } from "../../../../../lib/api";
 import { actionsPath, ciApiPath, ciState, ciWord, settledSteps, commitPath, duration, jobPath, ms, runPath, took as tookOf, DIDNT_START, repoParam } from "../../../../../lib/format";
 import { viewerCan } from "../../../../../lib/can";
 import { flash, load } from "../../../../../lib/page";
-import Count from "../../../../../components/Count.astro";
 import Pagination from "../../../../../components/Pagination.astro";
-import { pageParam, withParam } from "../../../../../lib/paging";
+import { withParam } from "../../../../../lib/paging";
+import { gap } from "../../../../../lib/gaps";
+import { runPage } from "../../../../../lib/ci/read";
+import { repoPage } from "../../../../../lib/repo/page";
 
 const name = repoParam(Astro.params);
 const id = Astro.params.id!;
-const { api, me } = Astro.locals;
+const { me } = Astro.locals;
 const here = runPath(name, id);
 
-if (Astro.request.method === "POST") {
-  const form = await Astro.request.formData();
-  const action = String(form.get("action") ?? "");
-  let done = "";
-  try {
-    if (action === "rerun") {
-      await api.ci.rerun(name, id);
-      done = "Re-running every job. A new attempt has started.";
-    } else if (action === "rerun-failed") {
-      await api.ci.rerunFailed(name, id);
-      done = "Re-running the failed jobs and the jobs that need them.";
-    } else if (action === "cancel") {
-      await api.ci.cancel(name, id);
-      done = "Canceling. Running jobs stop within a few seconds.";
-    } else if (action === "approve") {
-      await api.ci.approve(name, id);
-      done = "Approved. The run starts as soon as a runner takes it.";
-    } else throw new ApiError(400, "Unknown action.");
-  } catch (e) {
-    if (!(e instanceof ApiError) || (e.status >= 500 && e.status !== 503)) throw e;
-    const msg = e.status === 403 ? `You aren't allowed to do that here (${e.message}).` : e.message;
-    return Astro.redirect(`${here}?${new URLSearchParams({ failed: msg })}`, 303);
-  }
-  return Astro.redirect(`${here}?${new URLSearchParams({ done })}`, 303);
-}
+if (Astro.request.method === "POST")
+  // Run control isn't served on repo's CI client yet: the page offers none, and a post says so.
+  return Astro.redirect(`${here}?${new URLSearchParams({ failed: gap("ci-control", "Re-running, canceling and approving runs aren't available yet.") })}`, 303);
 
+const runId = /^\d+$/.test(id) ? Number(id) : null;
+if (runId === null) return Astro.rewrite("/404");
+const found = await repoPage(Astro, name);
+if (found instanceof Response) return found;
+const repo = found.detail;
 const attemptQ = Number(Astro.url.searchParams.get("attempt")) || undefined;
-const data = await load(Astro, () => Promise.all([api.repo(name), api.ci.run(name, id)]));
+// A run's jobs, 100 a page: a run with more pages them by cursor (jobs_cursor), each page's
+// stages drawn from its jobs.
+const jobsCursor = Astro.url.searchParams.get("jobs_cursor") ?? undefined;
+const data = await load(Astro, () => runPage(Astro.locals.services, found.repoId, runId, attemptQ !== undefined && attemptQ >= 1 ? attemptQ : undefined, jobsCursor));
 if (data instanceof Response) return data;
-const [repo, run] = data;
+const { run, jobs } = data;
 const attempt = attemptQ && attemptQ >= 1 && attemptQ < run.run_attempt ? attemptQ : undefined;
-// A run's jobs, 100 a page: a run with more pages them by number (jobs_page), each page's stages
-// drawn from its jobs, the heading saying how many in all.
-const JOBS_PER = 100;
-const jobsPage = pageParam(Astro.url, "jobs_page");
-const jobsRes = await load(Astro, () => api.ci.jobs(name, id, attempt, jobsPage));
-if (jobsRes instanceof Response) return jobsRes;
-const jobs = jobsRes.jobs;
-const jobsLast = Math.max(1, Math.ceil(jobsRes.total_count / JOBS_PER));
 const note = flash(Astro.url);
 
 const st = ciState(run.status, run.conclusion);
-const writer = !!me && viewerCan(repo, "actions:write");
+const writer = gap("ci-control", false) && !!me && viewerCan(repo, "actions:write");
 const live = run.status !== "completed";
 const runTook = tookOf(run.run_started_at, run.updated_at, !live, run.conclusion);
 // A run from a fork whose author can't write here, waiting for someone who can (POST …/approve).
@@ -95,7 +76,7 @@ const started = ms(run.run_started_at);
 const fullName = ciApiPath(name).slice("/api/v3/repos/".length);
 const apiUrl = `${Astro.url.origin}${ciApiPath(name)}/actions/runs/${run.id}`;
 ---
-<Layout title={`${run.name} #${run.run_number} · Actions · ${name}`} repo={{ name, tab: "actions" }}>
+<Layout title={`${run.name} #${run.run_number} · Actions · ${name}`} repo={{ name, tab: "actions", detail: repo, openPulls: found.openPulls }}>
   <div class="stack-lg">
     <div class="stack">
       {note && <Flash variant={note.kind === "ok" ? "success" : "danger"} title={note.kind === "ok" ? "Done." : "Not done."} focus>{note.text}</Flash>}
@@ -141,12 +122,12 @@ const apiUrl = `${Astro.url.origin}${ciApiPath(name)}/actions/runs/${run.id}`;
       </dl>
       {run.waiting_for_runner && (
         <Flash variant="attention" title="No runner has picked this up yet.">
-          No runner has taken this run yet (tried {run.waiting_for_runner.tries} {run.waiting_for_runner.tries === 1 ? "time" : "times"}{run.waiting_for_runner.last_error ? `; last answer: ${run.waiting_for_runner.last_error}` : ""}). githost keeps trying{run.waiting_for_runner.next_try_at ? `, next in ${duration(Math.max(0, Date.parse(run.waiting_for_runner.next_try_at) - Date.now())) || "a moment"}` : ""}; it runs as soon as one is up.
+          No runner has taken this run yet (tried {`${run.waiting_for_runner.tries} ${run.waiting_for_runner.tries === 1 ? "time" : "times"}`}{run.waiting_for_runner.last_error ? `; last answer: ${run.waiting_for_runner.last_error}` : ""}). githost keeps trying{run.waiting_for_runner.next_try_at ? `, next in ${duration(Math.max(0, Date.parse(run.waiting_for_runner.next_try_at) - Date.now())) || "a moment"}` : ""}; it runs as soon as one is up.
         </Flash>
       )}
     </div>
     <section aria-labelledby="jobs-h" class="stack">
-      <h2 id="jobs-h">Jobs{jobsLast > 1 && <> <Count n={jobsRes.total_count} quiet /></>}</h2>
+      <h2 id="jobs-h">Jobs</h2>
       {jobs.length === 0 ? <p class="empty">No jobs yet: the runner is reading the workflow.</p> : (
         <ol class="stages">
           {stages.map((group, i) => (
@@ -176,14 +157,14 @@ const apiUrl = `${Astro.url.origin}${ciApiPath(name)}/actions/runs/${run.id}`;
           ))}
         </ol>
       )}
-      {jobsLast > 1 && <Pagination label="Job pages" page={jobsPage} last={jobsLast} next={jobsPage < jobsLast ? jobsPage + 1 : null} href={(p) => withParam(Astro.url, "jobs_page", p > 1 ? p : null, "jobs-h")} />}
+      {(jobsCursor !== undefined || data.next !== null) && <Pagination label="Job pages" newest={jobsCursor !== undefined ? withParam(Astro.url, "jobs_cursor", null, "jobs-h") : undefined} older={data.next !== null ? withParam(Astro.url, "jobs_cursor", data.next, "jobs-h") : undefined} />}
     </section>
     <section aria-labelledby="agents-h" class="for-agents panel">
       {/* The run's id is in the URL, the gh line and the API URL: a field holding one digit said it a fourth time. */}
       <h2 id="agents-h">API</h2>
       <div class="stack-sm agent-ids" data-copy-scope>
         <span class="input-group"><label for="run-api" class="sr-only">The run's API URL</label><input id="run-api" class="input mono run-api" type="text" readonly value={apiUrl} /><button type="button" class="btn btn-sm" data-copy="run-api" hidden><Icon name="copy" /><span class="sr-only">Copy the run's API URL</span></button></span>
-        <span class="small muted">For scripts: <code>gh run view {run.id} -R {fullName}</code>, or this URL with a token.{!live && <> <a href={`${ciApiPath(name)}/actions/runs/${run.id}/logs`} download>Download all logs (ZIP)</a>.</>}</span>
+        <span class="small muted">For scripts: <code>gh run view {run.id} -R {fullName}</code>, or this URL with a token.{!live && gap("ci-logs", false) && <> <a href={`${ciApiPath(name)}/actions/runs/${run.id}/logs`} download>Download all logs (ZIP)</a>.</>}</span>
         <span class="sr-only" role="status"><span class="copy-status"></span></span>
       </div>
     </section>

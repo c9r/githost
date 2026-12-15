@@ -249,6 +249,7 @@ function outcome(v: unknown): ReceiveOutcome {
     outside: outsides(v.outside),
     forgotten: strings(v.forgotten, "outcome.forgotten"),
     commits: oids(v.commits, "outcome.commits"),
+    sessions: strings(v.sessions, "outcome.sessions"),
   };
 }
 

@@ -6,6 +6,7 @@ import { MAX_PAGE } from "../repo/repo.ts";
 import type * as Repo from "../repo/repo.ts";
 import { MAX_MENTION_TEAMS } from "../tenant/reach/reach.ts";
 import * as Issues from "./issues.ts";
+import * as IssuesReach from "./issues-reach.ts";
 
 type Body = Readonly<Record<string, unknown>>;
 
@@ -149,6 +150,26 @@ function queryAfter(url: URL): number {
   return queryInt(url, "cursor") ?? 0;
 }
 
+/**
+ * A timeline cursor from `name` (`<at>.<c|e>.<id>.<offset>`, a previous read's `next` or
+ * `headNext`): undefined when absent, 400 when it isn't one.
+ */
+function timelineCursor(
+  url: URL,
+  name: string,
+): Issues.TimelineCursor | undefined {
+  const v = url.searchParams.get(name);
+  if (v === null) return undefined;
+  const c = Issues.parseTimelineCursor(v);
+  if (c === undefined)
+    throw new HttpError({
+      status: 400,
+      type: "contract",
+      message: name + ": not a timeline cursor (a previous read's next)",
+    });
+  return c;
+}
+
 /** `cursor` on a reactions page: `<at>.<account>.<content>`, a previous page's `next`; 400 otherwise. */
 function reactionsCursor(url: URL): Issues.ReactionCursor | undefined {
   const v = url.searchParams.get("cursor");
@@ -239,12 +260,15 @@ function parseLock(body: unknown): Issues.Lock {
 function parseText(body: unknown): {
   readonly body: string;
   readonly mentions: readonly Repo.AccountId[];
+  /** How mentioned agents hear it, as asked (judged by the ops: issues-reach.ts). */
+  readonly reach: Issues.ReachChoices;
   readonly teams: readonly string[];
 } {
   const b = record(body);
   return {
     body: str(b["body"], "body"),
     mentions: optIds(b["mentions"], "mentions") ?? [],
+    reach: IssuesReach.parseReach(b["reach"]),
     teams: teamSlugs(b),
   };
 }
@@ -365,6 +389,7 @@ export {
   ids,
   optIds,
   strs,
+  optStrs,
   oneOf,
   optOneOf,
   param,
@@ -374,6 +399,7 @@ export {
   queryOneOf,
   queryAfter,
   reactionsCursor,
+  timelineCursor,
   parseIssueOpen,
   parseIssuePatch,
   parseLock,
