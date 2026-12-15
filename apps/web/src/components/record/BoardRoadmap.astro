@@ -166,7 +166,7 @@ const unscheduled = allItems.filter((x) => x.span === null);
 ---
 <section class:list={["rm", `rm-z-${zoom}`]} aria-labelledby="rm-h" style={`--day:${w.px}px;--days:${w.days}`} data-rm data-start={isoOf(w.start)} data-at={at - w.start} data-px={w.px}>
   <div class="rm-head">
-    <h2 id="rm-h" class="rm-caption small"><span class="sr-only">Roadmap, showing </span>{caption}</h2>
+    <h2 id="rm-h" class="rm-caption small"><span class="sr-only">Roadmap, showing </span><span data-rm-shown>{caption}</span></h2>
     <div class="rm-nav">
       <a class="btn btn-sm" href={href({ at: undefined })} aria-current={Astro.props.at === undefined || at === today ? "true" : undefined}>Today</a>
       <span class="rm-step">
@@ -227,7 +227,7 @@ const unscheduled = allItems.filter((x) => x.span === null);
                         const inside = text.length * 6.4 + 24 <= c.n * w.px;
                         return (
                           <>
-                            <span class:list={["rm-gspan", { "rm-cut-s": c.cutStart, "rm-cut-e": c.cutEnd }]} style={`--s:${c.s};--n:${c.n}`}>{inside && <span class="rm-gspan-t">{rangeLabel(sp.s, sp.e, thisYear)}{label !== "" && <span class="muted"> · {label}</span>}</span>}</span>
+                            <span class:list={["rm-gspan", { "rm-cut-s": c.cutStart, "rm-cut-e": c.cutEnd }]} style={`--s:${c.s};--n:${c.n}`} data-title={`${g.name}: ${rangeLabel(sp.s, sp.e, thisYear)}`}>{inside && <span class="rm-gspan-t">{rangeLabel(sp.s, sp.e, thisYear)}{label !== "" && <span class="muted"> · {label}</span>}</span>}</span>
                             {!inside && <span class="rm-outlabel rm-goutlabel" style={`--s:${c.s + c.n + (ms !== undefined && ms.d > sp.e ? ms.d - sp.e + 1 : 0)}`}>{text}</span>}
                           </>
                         );
@@ -581,6 +581,8 @@ const unscheduled = allItems.filter((x) => x.span === null);
     const corner = rm.querySelector<HTMLElement>(".rm-corner");
     let queued = false;
     const wrap = rm.querySelector<HTMLElement>("[data-rm-wrap]");
+    const shown = rm.querySelector<HTMLElement>("[data-rm-shown]");
+    const start = Date.parse(`${rm.dataset.start}T00:00:00Z`);
     const peek = () => {
       queued = false;
       if (wrap) wrap.dataset.more = [frame.scrollLeft > 2 ? "start" : "", frame.scrollLeft + frame.clientWidth < frame.scrollWidth - 2 ? "end" : ""].join(" ").trim();
@@ -592,11 +594,21 @@ const unscheduled = allItems.filter((x) => x.span === null);
         label.style.visibility = band.left < left && band.right - left < label.offsetWidth ? "hidden" : "";
       }
       // Labels that start under the titles would show only their tail ("dpoint"); the bar's chip says it instead.
-      for (const label of rm.querySelectorAll<HTMLElement>(".rm-mile-t, .rm-outlabel")) {
+      for (const label of rm.querySelectorAll<HTMLElement>(".rm-mile-t, .rm-outlabel, .rm-tick")) {
         label.style.visibility = "";
         if (label.getBoundingClientRect().left < left) label.style.visibility = "hidden";
       }
-      for (const bar of rm.querySelectorAll<HTMLElement>(".rm-bar")) {
+      // The caption names the days on screen, not the window loaded around them; quietly, as the ruler does.
+      if (shown !== null) {
+        const day = (n: number) => new Date(start + Math.floor(n) * 864e5);
+        const first = day(frame.scrollLeft / px);
+        const last = day((frame.scrollLeft + frame.clientWidth - (corner?.offsetWidth ?? 0)) / px - 0.5);
+        const fmt = (d: Date, year: boolean) => d.toLocaleDateString("en-US", { month: "short", day: "numeric", ...(year ? { year: "numeric" } : {}), timeZone: "UTC" });
+        const same = first.getUTCFullYear() === last.getUTCFullYear();
+        shown.textContent = `${fmt(first, !same)} – ${fmt(last, true)}`;
+      }
+      // Bars, and a goal's own span, get a chip naming them once they're out of view.
+      for (const bar of rm.querySelectorAll<HTMLElement>(".rm-bar, .rm-gspan")) {
         const track = bar.parentElement!;
         let chip = track.querySelector<HTMLButtonElement>(":scope > .rm-peek");
         const r = bar.getBoundingClientRect();
