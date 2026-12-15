@@ -127,6 +127,27 @@ interface SessionRoleBody {
   readonly role: { readonly program: string; readonly role: string } | null;
 }
 
+/**
+ * GET /session/reach, at the agent: what a comment box needs of it, by id (a front resolves
+ * logins, the viewer's and the agent's roles on the comment's repository, and the goal's title).
+ */
+interface SessionReach {
+  readonly ownerId: number;
+  /** The account that made it (a person, an org's member, or an agent); null if unknown. */
+  readonly creatorId: number | null;
+  /** Its chain, creator first. */
+  readonly chain: readonly number[];
+  /** Its live session's state and goal; null when none is live. */
+  readonly session: {
+    readonly state: SessionState;
+    readonly goal: SessionGoal | null;
+  } | null;
+  /** Its budget is spent: nothing reaches it until it's funded. */
+  readonly exhausted: boolean;
+  /** The viewer is its person owner or in its chain: they may start and fund it. */
+  readonly manage: boolean;
+}
+
 /** POST /session/undo. */
 interface SessionUndoBody {
   readonly session: string;
@@ -632,6 +653,7 @@ export type {
   SessionGoalBody as GoalBody,
   SessionRoleBody as RoleBody,
   SessionUndoBody as UndoBody,
+  SessionReach as Reach,
   SessionList as List,
   SessionToken as Token,
   SessionMovedBody as MovedBody,

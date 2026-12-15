@@ -62,6 +62,8 @@ type FixtureCaller =
       readonly iss: Routes.Issuer;
       readonly purpose: string;
       readonly for: FixtureAccount | null;
+      /** A front acting on this account's own session seal (then `for` is null). */
+      readonly on?: FixtureAccount | undefined;
     };
 
 /** An error answer: lib's HttpError body. */

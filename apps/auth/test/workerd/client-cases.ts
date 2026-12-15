@@ -515,6 +515,14 @@ const RUNNER_CASES: Readonly<Record<keyof typeof RunnerF, Case>> = {
 };
 
 const SESSION_CASES: Readonly<Record<keyof typeof SessionF, Case>> = {
+  reach: {
+    f: SessionF.reach,
+    call: (sent) => CALLS["GET /session/reach"](SessionF.reach, sent),
+  },
+  reachStranger: {
+    f: SessionF.reachStranger,
+    call: (sent) => CALLS["GET /session/reach"](SessionF.reachStranger, sent),
+  },
   start: {
     f: SessionF.start,
     call: (sent) => CALLS["POST /session"](SessionF.start, sent),

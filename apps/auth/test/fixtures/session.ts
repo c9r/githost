@@ -402,7 +402,61 @@ const notice = {
   match: ["notice"],
 } satisfies Fixture<null, Plan.NoticeView>;
 
+const reach = {
+  name: "a front reads an agent for its person's comment box",
+  method: "GET",
+  route: "/session/reach",
+  path: "/session/reach",
+  account: "agent",
+  caller: {
+    kind: "service",
+    iss: "web",
+    purpose: "reach",
+    for: null,
+    on: "person",
+  },
+  body: null,
+  status: 200,
+  answer: {
+    ownerId: ACCOUNTS.person,
+    creatorId: ACCOUNTS.person,
+    chain: [ACCOUNTS.person],
+    session: null,
+    exhausted: false,
+    manage: true,
+  },
+  match: ["ownerId", "session", "exhausted", "manage"],
+} satisfies Fixture<null, Session.Reach>;
+
+const reachStranger = {
+  name: "a stranger's comment box sees the agent, and may not manage it",
+  method: "GET",
+  route: "/session/reach",
+  path: "/session/reach",
+  account: "agent",
+  caller: {
+    kind: "service",
+    iss: "api",
+    purpose: "reach",
+    for: null,
+    on: "stranger",
+  },
+  body: null,
+  status: 200,
+  answer: {
+    ownerId: ACCOUNTS.person,
+    creatorId: ACCOUNTS.person,
+    chain: [ACCOUNTS.person],
+    session: null,
+    exhausted: false,
+    manage: false,
+  },
+  match: ["ownerId", "manage"],
+} satisfies Fixture<null, Session.Reach>;
+
 const SESSION_FIXTURES = {
+  reach,
+  reachStranger,
   start,
   startStranger,
   moved,
