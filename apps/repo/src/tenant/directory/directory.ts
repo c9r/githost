@@ -9,6 +9,12 @@ type Visibility = "public" | "private" | "internal";
 type AccountKind = "User" | "Organization" | "Bot";
 
 /** A repository as a listing shows it. */
+/** A push as a repository's row shows it: the ref, and the account that pushed (null: none recorded). */
+interface LastPush {
+  readonly accountId: number | null;
+  readonly ref: string;
+}
+
 interface RepoEntry {
   readonly repoId: number;
   readonly name: string;
@@ -26,6 +32,12 @@ interface RepoEntry {
   readonly updatedAt: number;
   /** The last push to any ref; null before the first. */
   readonly pushedAt: number | null;
+  /** The latest push to a ref that isn't a review ref: the ref and who pushed it; null before the first. */
+  readonly lastPush: LastPush | null;
+  /** How many refs the repository has, leaving out review refs (refs/reviews/*). */
+  readonly refs: number;
+  /** How many of its pull requests are open. */
+  readonly openPulls: number;
   /**
    * The reader's role by the one rule: the lowest over the principal and each link of its chain,
    * before an agent's grant narrows what it may do. Null for a service reading every repository,
@@ -88,6 +100,18 @@ interface ListReposAnswer {
   readonly repos: readonly RepoEntry[];
   /** The cursor for the next page; null at the end. */
   readonly next: string | null;
+  /** One owner's list only (null for all of them): how many repositories it has, as the reader may count them. */
+  readonly count: RepoCount | null;
+}
+
+/**
+ * An owner's repository count, kept as repositories come and go (never a scan): `all` for a reader
+ * who sees every one of them (the owner, an org owner, a member under a base role, and their agents
+ * with no narrower grant or token), `public` for anyone else.
+ */
+interface RepoCount {
+  readonly n: number;
+  readonly of: "all" | "public";
 }
 
 const MAX_LIST_REPOS = 100;
@@ -128,9 +152,11 @@ export type {
   Visibility,
   AccountKind,
   RepoEntry,
+  LastPush,
   AccountEntry,
   ListReposQuery,
   ListReposAnswer,
+  RepoCount,
   RepoSort,
   Direction,
   Reader,

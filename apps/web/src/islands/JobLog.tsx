@@ -30,6 +30,8 @@ interface Props {
   next: number;
   /** What to say once the log is complete, if not "Log complete." (a log that ended early). */
   endNote?: string | undefined;
+  /** What a step without lines says, if not "No output." (a log that isn't served). */
+  emptyNote?: string | undefined;
 }
 
 const POLL_MS = 2000;
@@ -130,12 +132,14 @@ function Section({
   job,
   open,
   onToggle,
+  emptyNote,
 }: {
   s: LogSection;
   state: string;
   job: Props["job"];
   open: boolean;
   onToggle: (open: boolean) => void;
+  emptyNote: string;
 }) {
   const time =
     state === "skipped" || state === "queued"
@@ -160,9 +164,11 @@ function Section({
         <p className="step-empty muted small">
           {state === "skipped"
             ? "This step was skipped."
-            : state === "in_progress" || state === "queued"
-              ? "No output yet."
-              : "No output."}
+            : emptyNote !== ""
+              ? emptyNote
+              : state === "in_progress" || state === "queued"
+                ? "No output yet."
+                : "No output."}
         </p>
       ) : (
         <div
@@ -185,6 +191,7 @@ export default function JobLog({
   complete: initialComplete,
   next: initialNext,
   endNote = "",
+  emptyNote = "",
 }: Props) {
   const first = split(text);
   const [all, setAll] = useState<LogLine[]>(first.lines);
@@ -352,6 +359,7 @@ export default function JobLog({
               state={state}
               job={job}
               open={open}
+              emptyNote={emptyNote}
               onToggle={(o) =>
                 o !== open && setChosen((c) => ({ ...c, [s.key]: o }))
               }

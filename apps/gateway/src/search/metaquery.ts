@@ -1,4 +1,4 @@
-// Parsing repository, commit and issue search queries (`q`) into what the Repo DO (src/search/repo.ts) and DB_ACCOUNTS (src/search/repos.ts) run: free text
+// Parsing repository, commit and issue search queries (`q`) into what the Repo DO (src/search/repo.ts) and the accounts D1 (src/search/repos.ts) run: free text
 // (FTS5, each term quoted so user input can't inject FTS syntax) and typed filters.
 import { ownValue } from "../own";
 import { qualifierHandle } from "./names";

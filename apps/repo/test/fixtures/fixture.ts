@@ -50,6 +50,8 @@ type FixtureCaller =
       readonly iss: IssuerName;
       readonly purpose: string;
       readonly for: FixtureAccount | null;
+      /** A front acting on this account's own seal (then `for` is null). */
+      readonly on?: FixtureAccount | undefined;
     };
 
 /** An error answer: lib's HttpError body. */

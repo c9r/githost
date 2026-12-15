@@ -27,6 +27,7 @@ import {
   evict,
   KEEP,
   KEEP_DEFAULT,
+  lookup,
   openCache,
   untrusted,
 } from "../../scripts/bin-cache.ts";
@@ -176,6 +177,49 @@ void test("two processes at once: one builds, the other waits and reuses it", as
     0,
     "the lock is released",
   );
+});
+
+void test("a build that outlasts STALE_MS keeps its lock by its heartbeat: nobody builds alongside it", async () => {
+  const { o, out } = setup({
+    "githost-engine": "src-h",
+    "githost-runner": "src-i",
+  });
+  // A build ten times longer than a silent lock may last, as a cold engine build is under load.
+  const timing = { ...o, staleMs: 200, heartbeatMs: 40 };
+  const count = { n: 0 };
+  const first = cachedBuild(
+    timing,
+    fakeBuild(out, (name) => name, count, 2000),
+  );
+  await new Promise((r) => setTimeout(r, 100));
+  const second = await cachedBuild(
+    timing,
+    fakeBuild(out, (name) => name, count),
+  );
+  const built = await first;
+  assert.equal(count.n, 1, "one build");
+  assert.equal(built.built, true);
+  assert.equal(
+    second.built,
+    false,
+    "the waiter reused what the builder published",
+  );
+  assert.deepEqual(second.paths, built.paths);
+});
+
+void test("a lookup alone never builds: the paths on a hit, null on a miss", async () => {
+  const { o, out } = setup({
+    "githost-engine": "src-l",
+    "githost-runner": "src-m",
+  });
+  assert.equal(lookup(o), null);
+  const count = { n: 0 };
+  const r = await cachedBuild(
+    o,
+    fakeBuild(out, (name) => name, count),
+  );
+  assert.deepEqual(lookup(o), r.paths);
+  assert.equal(count.n, 1);
 });
 
 void test("a stale lock (its owner exited) is taken over", async () => {

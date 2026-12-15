@@ -79,7 +79,7 @@ export async function internal(
     if (secret === "" || !timingSafeEqual(cred, secret)) return forbidden();
     if (url.pathname.startsWith("/internal/ci/"))
       return ciInternal(req, env, url, undefined);
-    // The D1 read copies' writers, woken after a deploy or upgrade (src/mirror-sync.ts); the same
+    // The directory D1's migrations, run after a deploy or upgrade (src/mirror-sync.ts); the same
     // handler as the site administrator's POST /api/admin/mirror/sync, which production uses.
     if (url.pathname === "/internal/mirror/sync" && req.method === "POST")
       return mirrorSync(env);

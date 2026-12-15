@@ -14,7 +14,7 @@ export interface RepoMeta {
   visibility: "private" | "public";
   protected: string[];
   createdAt: number;
-  /** The owner's account id (Registry), kept here so reads needn't ask the Registry; null on rows from before. */
+  /** The owner's account id (directory), kept here so reads needn't ask the directory; null on rows from before. */
   ownerId?: number | null;
   /** The repository's tenant (the directory's repo_tenants), stamped on its events. */
   tenant?: number | undefined;
