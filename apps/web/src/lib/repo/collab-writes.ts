@@ -23,7 +23,7 @@ const refused = (message: string): HttpError =>
   new HttpError({ status: 422, type: "contract", message });
 
 /** Logins nobody goes by, in words: an agent's is its owner's and its own (`ada/builder-1`). */
-function noOne(logins: readonly string[]): string {
+export function noOne(logins: readonly string[]): string {
   const bare = logins.some((l) => !l.includes("/"));
   return `No one goes by ${logins.join(", ")}${bare ? ". Name an agent as owner/name, as on its page" : ""}`;
 }
