@@ -43,6 +43,8 @@ struct State {
     conc_groups: BTreeMap<(String, u64), String>,
     /// Every upload-pack request: its filter line, if any ("" for none).
     fetches: Vec<String>,
+    /// Every call made for one job by itself (path, bearer), and every fetch.
+    job_calls: Vec<(String, String)>,
 }
 
 /// The fake's concurrency answers, by group name: "wait…" is pending for two asks, then
@@ -165,6 +167,7 @@ fn status_of(v: &Value) -> JobStatus {
             })
             .collect(),
         annotations_dropped: 0,
+        outputs: v["outputs"].as_object().cloned(),
     }
 }
 
@@ -202,7 +205,7 @@ fn refused(v: &Value) -> Option<String> {
 }
 
 fn serve(st: &Arc<Mutex<State>>, repos: &Path, mut req: tiny_http::Request) {
-    let url = req.url().to_string();
+    let mut url = req.url().to_string();
     // The dispatch's token, as githost's dispatch claims do, names its repository and commit:
     // here `<SECRET> <owner/name> <sha>`.
     let token = req.headers().iter().find(|h| h.field.equiv("authorization")).and_then(|h| h.value.as_str().strip_prefix("Bearer ").map(str::to_string)).unwrap_or_default();
@@ -213,6 +216,19 @@ fn serve(st: &Arc<Mutex<State>>, repos: &Path, mut req: tiny_http::Request) {
         st.lock().unwrap().bad_auth += 1;
         req.respond(tiny_http::Response::from_string("forbidden").with_status_code(403)).ok();
         return;
+    }
+    // A job by itself calls for that job alone; what it calls is otherwise a dispatch's.
+    if url.starts_with("/api/runner/ci/jobs/") || url.ends_with("/git-upload-pack") {
+        st.lock().unwrap().job_calls.push((url.clone(), token.clone()));
+    }
+    if let Some(rest) = url.strip_prefix("/api/runner/ci/jobs/") {
+        let mut p = rest.splitn(3, '/');
+        let (_repo, job, what) = (p.next().unwrap(), p.next().unwrap(), p.next());
+        url = match what {
+            Some(w) if w.starts_with("runs/") || w.ends_with("/zip") => format!("/api/runner/ci/dispatches/d/{w}"),
+            Some(w) => format!("/api/runner/ci/dispatches/d/jobs/{job}/{w}"),
+            None => format!("/api/runner/ci/dispatches/d/jobs/{job}"),
+        };
     }
     let mut body = Vec::new();
     req.as_reader().read_to_end(&mut body).unwrap();
@@ -525,7 +541,7 @@ fn shared_with(fake: &Fake, data: &Path, actions_url: &str) -> Arc<Shared> {
         heartbeat: Duration::from_secs(1),
         concurrency_poll: Duration::from_millis(100),
     });
-    Arc::new(Shared { cfg, gw: Arc::new(Http::new(&fake.url, "")), slots: Slots::new(4), runs: Arc::default(), cancelled: Arc::default() })
+    Arc::new(Shared { cfg, gw: Arc::new(Http::new(&fake.url, "")), slots: Slots::new(4), runs: Arc::default(), jobs: Arc::default(), cancelled: Arc::default() })
 }
 
 fn push(repo: &str, sha: &str, before: Option<&str>) -> Dispatch {
@@ -1473,7 +1489,7 @@ fn no_sandbox_refuses_jobs_visibly() {
     let base = shared(&fake, &data);
     let c = &base.cfg;
     let cfg = Arc::new(Config { data: c.data.clone(), sandbox: sb, limits: c.limits, actions_url: c.actions_url.clone(), path: c.path.clone(), name: c.name.clone(), kill_grace: c.kill_grace, heartbeat: c.heartbeat, concurrency_poll: c.concurrency_poll });
-    let sh = Arc::new(Shared { cfg, gw: base.gw.clone(), slots: Slots::new(1), runs: Arc::default(), cancelled: Arc::default() });
+    let sh = Arc::new(Shared { cfg, gw: base.gw.clone(), slots: Slots::new(1), runs: Arc::default(), jobs: Arc::default(), cancelled: Arc::default() });
     dispatch::handle(&sh, push("acme/ns", &sha, None));
     if refused {
         assert_eq!(fake.conclusion("(workflow)"), "failure");
@@ -1709,6 +1725,130 @@ fn an_action_reads_no_secret_it_was_not_given() {
     std::fs::remove_dir_all(&root).ok();
 }
 
+/// `POST /job`: one job, planned and given what it may use, from the binary's door to its last report.
+#[test]
+fn one_job_by_itself() {
+    let root = tmp("one");
+    let repos = root.join("repos");
+    let fake = Fake::start(&repos);
+    let wf = r###"
+on: push
+jobs:
+  build: {runs-on: ubuntu-latest, steps: [{run: "echo never"}]}
+  test:
+    runs-on: ubuntu-latest
+    needs: build
+    strategy: {matrix: {n: [1, 2]}}
+    outputs:
+      both: "${{ matrix.n }}-${{ needs.build.outputs.v }}"
+      leak: ${{ secrets.ONLY }}
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0}
+      - run: cat src/x && git log --oneline | wc -l && echo "run=$GITHUB_RUN_ID in=${{ inputs.who }} var=${{ vars.V }} token=${#T}"
+        env: {T: "${{ github.token }}"}
+      - run: mkdir out && echo hi > out/a
+      - uses: actions/upload-artifact@v4
+        with: {name: a, path: out}
+      - uses: actions/download-artifact@v4
+        with: {name: a, path: back}
+      - run: cat back/a && echo done >> "$GITHUB_STEP_SUMMARY"
+  slow:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo started; sleep 60
+      - run: echo not-this
+      - if: always()
+        run: sleep 1; echo cleaned-up
+"###;
+    let sha = commit(&repos, "acme/one", &[(".github/workflows/w.yml", wf), ("src/x", "file-x\n")]);
+    commit(&repos, "acme/one", &[("later", "x")]);
+    for (id, key) in [(7, "test (2)"), (8, "slow"), (9, "gone")] {
+        let mut s = fake.state.lock().unwrap();
+        s.job_ids.insert(id, key.into());
+        s.job_run.insert(id, 5);
+    }
+    let mut child = Command::new(env!("CARGO_BIN_EXE_githost-runner"))
+        .args(["--listen", "127.0.0.1:0", "--data"])
+        .arg(root.join("data"))
+        .args(["--gateway", &fake.url])
+        .env_remove("GITHOST_INTERNAL_SECRET")
+        .env("GITHOST_RUNNER_SECRET", RUNNER_SECRET)
+        .env("GITHOST_RUNNER_ALLOW_UNISOLATED", "1")
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let mut line = String::new();
+    std::io::BufRead::read_line(&mut std::io::BufReader::new(child.stdout.take().unwrap()), &mut line).unwrap();
+    let base = format!("http://{}", line.trim().rsplit(' ').next().unwrap());
+    let post = |path: &str, v: &Value| ureq::post(format!("{base}{path}")).header("x-githost-secret", RUNNER_SECRET).config().http_status_as_error(false).build().send_json(v).unwrap();
+    let (report, read) = (format!("{SECRET} acme/one report"), format!("{SECRET} acme/one read"));
+    let job = |id: u64, job: &str, key: &str| {
+        json!({
+            "repoId": "r-1", "jobId": id, "repo": "acme/one", "sha": sha, "branch": "main", "reportToken": report,
+            "workflow": {"path": ".github/workflows/w.yml", "source": wf}, "job": job, "key": key, "name": key,
+            "matrix": {"n": 2}, "strategy": {"fail-fast": true, "job-index": 1, "job-total": 2},
+            "needs": {"build": {"result": "success", "outputs": {"v": "from-build"}}},
+            "github": {"run_id": "5", "actor": "nora", "repository": "acme/one", "event": {}, "ref": "refs/heads/main", "server_url": fake.url, "api_url": format!("{}/api/v3", fake.url)},
+            "inputs": {"who": "me"}, "vars": {"V": "plain"}, "secrets": {"ONLY": "sekrit-only-value"}, "allSecrets": true, "githubToken": read,
+        })
+    };
+    let wait = |key: &str| {
+        let t = Instant::now();
+        while !fake.state.lock().unwrap().statuses.iter().any(|(id, s)| s.status == "completed" && fake_key(&fake, *id, key)) {
+            assert!(t.elapsed() < Duration::from_secs(30), "{key} never ended");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    };
+    fn fake_key(_: &Fake, id: u64, key: &str) -> bool {
+        matches!((id, key), (7, "test (2)") | (8, "slow") | (9, "gone"))
+    }
+    assert_eq!(post("/job", &job(7, "test", "test (2)")).status(), 202);
+    let again = post("/job", &job(7, "test", "test (2)")).body_mut().read_json::<Value>().unwrap();
+    assert_eq!(again["duplicate"], true);
+    wait("test (2)");
+    let l = fake.log("test (2)");
+    assert_eq!(fake.conclusion("test (2)"), "success", "{l}");
+    for want in ["file-x", "run=5 in=me var=plain token=", "given every secret its run may have"] {
+        assert!(l.contains(want), "no {want:?} in:\n{l}");
+    }
+    assert!(!l.contains("sekrit-only-value") && !l.contains("never"), "{l}");
+    let end = fake.final_status("test (2)");
+    assert_eq!(Value::Object(end.outputs.unwrap()), json!({"both": "2-from-build"}), "the output with a secret in it isn't reported");
+    {
+        let s = fake.state.lock().unwrap();
+        assert!(s.runs.is_empty() && s.settled.is_empty() && s.conc.is_empty(), "a job registers and waits for nothing");
+        assert!(s.statuses.iter().filter(|(_, st)| st.outputs.is_some()).count() == 1);
+        assert!(s.job_calls.iter().all(|(u, t)| if u.ends_with("git-upload-pack") { *t == read } else { *t == report && u.starts_with("/api/runner/ci/jobs/r-1/7") }), "{:?}", s.job_calls);
+        assert_eq!(s.job_calls.last().unwrap().0, "/api/runner/ci/jobs/r-1/7", "the last report is the last call: it ends the credential");
+        assert_eq!(s.summaries.len(), 1);
+    }
+
+    // A canceled job stops what's running, then runs what asks to run anyway.
+    assert_eq!(post("/job", &job(8, "slow", "slow")).status(), 202);
+    std::thread::sleep(Duration::from_millis(1500));
+    let t = Instant::now();
+    assert_eq!(post("/cancel", &json!({"repoId": "r-1", "jobId": 8})).body_mut().read_json::<Value>().unwrap()["running"], true);
+    wait("slow");
+    assert!(t.elapsed() < Duration::from_secs(15));
+    let l = fake.log("slow");
+    assert_eq!(fake.conclusion("slow"), "cancelled", "{l}");
+    assert!(l.contains("cleaned-up\n") && !l.contains("Z not-this"), "{l}");
+
+    // One that can't start says why, where its reader looks.
+    assert_eq!(post("/job", &job(9, "nowhere", "gone")).status(), 202);
+    wait("gone");
+    assert_eq!(fake.conclusion("gone"), "failure");
+    assert!(fake.log("gone").contains("has no job nowhere"));
+    let mut bad = job(10, "test", "x");
+    bad["sha"] = json!("main");
+    assert_eq!(post("/job", &bad).status(), 400);
+    child.kill().ok();
+    child.wait().ok();
+    std::fs::remove_dir_all(&root).ok();
+}
+
 /// A runner as the image runs it: root, each job a user of its own, the sandbox it finds there.
 fn image_runner(fake: &Fake, data: &Path, sandbox: Option<Sandbox>) -> Arc<Shared> {
     assert!(githost_runner::exec::is_root(), "run this in the image: crates/runner/tests/image.sh");
@@ -1720,7 +1860,7 @@ fn image_runner(fake: &Fake, data: &Path, sandbox: Option<Sandbox>) -> Arc<Share
     let c = &sh.cfg;
     let found = || Sandbox::probe(githost_runner::exec::Fallback::Container, &data.join("probe"), vec![data.to_path_buf()], vec![], true).unwrap();
     let cfg = Arc::new(Config { data: c.data.clone(), sandbox: sandbox.unwrap_or_else(found), limits: c.limits, actions_url: c.actions_url.clone(), path: c.path.clone(), name: c.name.clone(), kill_grace: c.kill_grace, heartbeat: c.heartbeat, concurrency_poll: c.concurrency_poll });
-    Arc::new(Shared { cfg, gw: Arc::new(Http::new(&fake.url, "")), slots: Slots::new(4), runs: Arc::default(), cancelled: Arc::default() })
+    Arc::new(Shared { cfg, gw: Arc::new(Http::new(&fake.url, "")), slots: Slots::new(4), runs: Arc::default(), jobs: Arc::default(), cancelled: Arc::default() })
 }
 
 /// A workflow as someone brings it from GitHub, nothing in it changed.

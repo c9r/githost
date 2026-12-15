@@ -4,7 +4,8 @@
 //! workspace live under `--data` only while they run.
 //!
 //! - `POST /dispatch` (JSON [`Dispatch`]) → 202; the dispatch runs in the background.
-//! - `POST /cancel` `{runId}` → 200.
+//! - `POST /job` (JSON [`JobReq`]) → 202; that one job runs in the background (one.rs).
+//! - `POST /cancel` `{runId}`, or `{repoId, jobId}` → 200.
 //! - `GET /health` → 200.
 //!
 //! All but `/health` need `x-githost-secret`: GITHOST_RUNNER_SECRET, which RunnerDomain holds as
@@ -31,6 +32,7 @@ use githost_runner::dispatch::{self, Shared, Slots};
 use githost_runner::exec::{Fallback, Limits, Sandbox};
 use githost_runner::gateway::{Dispatch, Http};
 use githost_runner::job::Config;
+use githost_runner::one::{self, JobReq};
 use std::collections::VecDeque;
 use std::io::{Read, Write};
 use std::path::PathBuf;
@@ -144,11 +146,13 @@ fn main() {
         Some(u) => gw.public(&u),
         None => gw,
     };
+    let gw = Arc::new(gw);
     let shared = Arc::new(Shared {
         cfg,
-        gw: Arc::new(gw),
+        gw: gw.clone(),
         slots: Slots::new(jobs),
         runs: Arc::default(),
+        jobs: Arc::default(),
         cancelled: Arc::default(),
     });
     let server = tiny_http::Server::http(&listen).expect("listen");
@@ -156,8 +160,8 @@ fn main() {
     std::io::stdout().flush().ok();
     let seen: Arc<Mutex<VecDeque<String>>> = Arc::default();
     for req in server.incoming_requests() {
-        let (shared, secret, seen) = (shared.clone(), secret.clone(), seen.clone());
-        std::thread::spawn(move || handle(&shared, &secret, &seen, req));
+        let (shared, gw, secret, seen) = (shared.clone(), gw.clone(), secret.clone(), seen.clone());
+        std::thread::spawn(move || handle(&shared, &gw, &secret, &seen, req));
     }
 }
 
@@ -177,7 +181,23 @@ fn secret_eq(sent: &[u8], secret: &[u8]) -> bool {
     sent.len() == secret.len() && sent.iter().zip(secret).fold(0u8, |acc, (a, b)| acc | (a ^ b)) == 0
 }
 
-fn handle(sh: &Arc<Shared>, secret: &str, seen: &Mutex<VecDeque<String>>, mut req: tiny_http::Request) {
+/// The largest request taken: a job's comes with its workflow file, its event and what it needs of other jobs.
+const BODY_MAX: u64 = 32 << 20;
+
+/// Whether `id` is new here, remembering it: a request retried runs once.
+fn first_time(seen: &Mutex<VecDeque<String>>, id: String) -> bool {
+    let mut s = seen.lock().unwrap();
+    if s.contains(&id) {
+        return false;
+    }
+    s.push_back(id);
+    if s.len() > 1000 {
+        s.pop_front();
+    }
+    true
+}
+
+fn handle(sh: &Arc<Shared>, gw: &Http, secret: &str, seen: &Mutex<VecDeque<String>>, mut req: tiny_http::Request) {
     let url = req.url().split('?').next().unwrap_or("").to_string();
     if url == "/health" {
         req.respond(tiny_http::Response::from_string("ok")).ok();
@@ -188,7 +208,7 @@ fn handle(sh: &Arc<Shared>, secret: &str, seen: &Mutex<VecDeque<String>>, mut re
         return respond(req, 403, serde_json::json!({"error": "forbidden"}));
     }
     let mut body = Vec::new();
-    if req.as_reader().take(1 << 20).read_to_end(&mut body).is_err() {
+    if req.as_reader().take(BODY_MAX).read_to_end(&mut body).is_err() {
         return respond(req, 400, serde_json::json!({"error": "unreadable body"}));
     }
     match (req.method(), url.as_str()) {
@@ -205,28 +225,39 @@ fn handle(sh: &Arc<Shared>, secret: &str, seen: &Mutex<VecDeque<String>>, mut re
             if !matches!(d.event.as_str(), "push" | "pull_request" | "merge_group" | "workflow_dispatch") {
                 return respond(req, 400, serde_json::json!({"error": format!("event {:?} isn't one the runner handles", d.event)}));
             }
-            {
-                // The same dispatch twice (a retried request) runs once.
-                let mut s = seen.lock().unwrap();
-                if s.contains(&d.dispatch_id) {
-                    return respond(req, 202, serde_json::json!({"accepted": true, "duplicate": true}));
-                }
-                s.push_back(d.dispatch_id.clone());
-                if s.len() > 1000 {
-                    s.pop_front();
-                }
+            if !first_time(seen, d.dispatch_id.clone()) {
+                return respond(req, 202, serde_json::json!({"accepted": true, "duplicate": true}));
             }
             respond(req, 202, serde_json::json!({"accepted": true}));
             dispatch::handle(sh, d);
         }
+        (tiny_http::Method::Post, "/job") => {
+            let j: JobReq = match serde_json::from_slice(&body) {
+                Ok(j) => j,
+                Err(e) => return respond(req, 400, serde_json::json!({"error": format!("invalid job: {e}")})),
+            };
+            if let Err(e) = j.check() {
+                return respond(req, 400, serde_json::json!({"error": e}));
+            }
+            if !first_time(seen, format!("job {}", j.id())) {
+                return respond(req, 202, serde_json::json!({"accepted": true, "duplicate": true}));
+            }
+            respond(req, 202, serde_json::json!({"accepted": true}));
+            one::run(sh, gw, j);
+        }
         (tiny_http::Method::Post, "/cancel") => {
-            let run_id = serde_json::from_slice::<serde_json::Value>(&body).ok().and_then(|v| v["runId"].as_u64());
+            let what = serde_json::from_slice::<serde_json::Value>(&body).unwrap_or_default();
+            if let (Some(repo), Some(job)) = (what["repoId"].as_str(), what["jobId"].as_u64()) {
+                let running = one::cancel(sh, repo, job);
+                return respond(req, 200, serde_json::json!({"ok": true, "running": running}));
+            }
+            let run_id = what["runId"].as_u64();
             match run_id {
                 Some(id) => {
                     let running = sh.cancel(id);
                     respond(req, 200, serde_json::json!({"ok": true, "running": running}))
                 }
-                None => respond(req, 400, serde_json::json!({"error": "runId is required"})),
+                None => respond(req, 400, serde_json::json!({"error": "runId, or repoId and jobId, is required"})),
             }
         }
         _ => respond(req, 404, serde_json::json!({"error": "not found"})),

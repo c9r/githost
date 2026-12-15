@@ -28,7 +28,7 @@ impl Slots {
     }
     /// Take a slot, calling `waiting` every `every` while none is free: a job waiting its turn
     /// still reports, or the gateway ends its run as one whose runner went quiet (10 minutes).
-    fn take_reporting(&self, every: Duration, mut waiting: impl FnMut()) {
+    pub(crate) fn take_reporting(&self, every: Duration, mut waiting: impl FnMut()) {
         let mut f = self.free.lock().unwrap();
         let mut last = Instant::now();
         while *f == 0 {
@@ -42,7 +42,7 @@ impl Slots {
         }
         *f -= 1;
     }
-    fn give(&self) {
+    pub(crate) fn give(&self) {
         *self.free.lock().unwrap() += 1;
         self.cv.notify_one();
     }
@@ -55,6 +55,8 @@ pub struct Shared {
     pub slots: Arc<Slots>,
     /// Cancel flags of runs in progress, by run id (shared by every dispatch's view).
     pub runs: Arc<Mutex<HashMap<u64, Arc<AtomicBool>>>>,
+    /// Cancel flags of jobs run one at a time (one.rs), by `<repoId>/<jobId>`.
+    pub jobs: Arc<Mutex<HashMap<String, Arc<AtomicBool>>>>,
     /// Runs cancelled before (or while) they registered.
     pub cancelled: Arc<Mutex<HashSet<u64>>>,
 }
@@ -86,7 +88,7 @@ fn oid(s: &str) -> Option<ObjectId> {
 /// registered get their jobs failed with the reason.
 pub fn handle(sh: &Arc<Shared>, d: Dispatch) {
     // Everything this dispatch asks of the gateway carries its own token, never another's.
-    let sh = &Arc::new(Shared { cfg: sh.cfg.clone(), gw: sh.gw.scoped(&d.token, &d.dispatch_id), slots: sh.slots.clone(), runs: sh.runs.clone(), cancelled: sh.cancelled.clone() });
+    let sh = &Arc::new(Shared { cfg: sh.cfg.clone(), gw: sh.gw.scoped(&d.token, &d.dispatch_id), slots: sh.slots.clone(), jobs: sh.jobs.clone(), runs: sh.runs.clone(), cancelled: sh.cancelled.clone() });
     if let Err(e) = handle_inner(sh, &d) {
         report_failed(sh, &d, None, &e.to_string());
     }
@@ -354,7 +356,7 @@ fn failed_run(sh: &Arc<Shared>, d: &Dispatch, path: &str, name: &str, job_name: 
         eprintln!("runner: {e}");
     }
     sh.gw.log_whole(&d.repo, job_id, text.as_bytes()).ok();
-    let st = crate::gateway::JobStatus { status: "completed".into(), conclusion: Some("failure".into()), started_at: Some(now.clone()), completed_at: Some(now), steps: vec![], annotations: vec![why], annotations_dropped: 0 };
+    let st = crate::gateway::JobStatus { status: "completed".into(), conclusion: Some("failure".into()), started_at: Some(now.clone()), completed_at: Some(now), steps: vec![], annotations: vec![why], annotations_dropped: 0, outputs: None };
     sh.gw.job_status(&d.repo, job_id, &st)?;
     Ok(())
 }
@@ -582,7 +584,10 @@ fn run_workflow(sh: &Arc<Shared>, d: &Dispatch, store: Arc<git::Snapshot>, sha: 
         cfg: sh.cfg.clone(),
         gw: sh.gw.clone(),
         repo: d.repo.clone(),
-        store,
+        store: store.objects.clone(),
+        token: None,
+        reports_outputs: false,
+        all_secrets: false,
         sha,
         branch,
         workflow: Arc::new(wf),
@@ -782,7 +787,7 @@ fn start_in_group(
             }
         }
         sh.slots.take_reporting(sh.cfg.heartbeat, || {
-            let st = crate::gateway::JobStatus { status: "queued".into(), conclusion: None, started_at: None, completed_at: None, steps: vec![], annotations: vec![], annotations_dropped: 0 };
+            let st = crate::gateway::JobStatus { status: "queued".into(), conclusion: None, started_at: None, completed_at: None, steps: vec![], annotations: vec![], annotations_dropped: 0, outputs: None };
             if let Err(e) = env.gw.job_status(&env.repo, job_id, &st) {
                 eprintln!("runner: job {job_id}: {e}");
             }
@@ -809,7 +814,7 @@ fn complete_without_running(env: &RunEnv, p: &Plan, job_id: u64, conclusion: &st
             completed_at: None,
         })
         .collect();
-    let st = crate::gateway::JobStatus { status: "completed".into(), conclusion: Some(conclusion.into()), started_at: None, completed_at: Some(now), steps, annotations: vec![], annotations_dropped: 0 };
+    let st = crate::gateway::JobStatus { status: "completed".into(), conclusion: Some(conclusion.into()), started_at: None, completed_at: Some(now), steps, annotations: vec![], annotations_dropped: 0, outputs: None };
     if let Err(e) = env.gw.job_status(&env.repo, job_id, &st) {
         eprintln!("runner: job {job_id}: {e}");
     }

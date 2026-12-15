@@ -43,7 +43,13 @@ pub struct RunEnv {
     pub gw: Arc<dyn Gateway>,
     pub repo: String,
     /// The dispatch's objects; jobs check out from its full tree (fetched by the first that asks).
-    pub store: Arc<crate::git::Snapshot>,
+    pub store: Arc<crate::git::Objects>,
+    /// The job's GITHUB_TOKEN, where it came with the job (else the first report's answer has it).
+    pub token: Option<String>,
+    /// The last report carries the job's outputs: what comes next is decided where reports go.
+    pub reports_outputs: bool,
+    /// Whether `secrets` is everything the run may have, not only what the job's part of the file names.
+    pub all_secrets: bool,
     pub sha: gix::ObjectId,
     /// The branch checkout puts HEAD on (push to a branch), else detached.
     pub branch: Option<String>,
@@ -132,6 +138,11 @@ struct Runner<'a> {
     summary: String,
     steps_ctx: Map<String, Value>,
     failed: bool,
+    /// The job's outputs, for its last report (reports_outputs).
+    outputs: Option<Map<String, Value>>,
+    /// When what's left of a canceled job must be done: set as the cancel is first seen, which stops
+    /// the step then running. Steps and post steps that ask to run anyway (always()) have until then.
+    canceled_until: Option<Instant>,
     /// What steps left to do after the job's last one, in step order.
     posts: Vec<Post>,
     /// The `needs` context.
@@ -148,6 +159,10 @@ struct Runner<'a> {
     annotations_dropped: u32,
 }
 
+/// How long a canceled job's remaining steps may take in all, those that run anyway (GitHub's figure).
+const CANCEL_GRACE: Duration = Duration::from_secs(300);
+/// The largest all of a job's outputs may be together.
+const OUTPUTS_MAX: usize = 256 << 10;
 /// Annotations a job sends at most (the gateway stores up to its own cap and counts the rest).
 const MAX_ANNOTATIONS: usize = 1000;
 /// Pending annotations that make the runner report at once (the gateway's per-request batch).
@@ -206,6 +221,9 @@ pub fn run(env: &RunEnv, plan: &Plan, job_id: u64, needs: Value, cancel: Arc<Ato
     }
     // The dispatch's token never reaches a job, but if it ever showed in a log line, it's masked.
     masker.add(env.gw.secret());
+    if let Some(t) = &env.token {
+        masker.add(t);
+    }
     let sink = GwSink { gw: env.gw.clone(), repo: env.repo.clone(), job_id };
     let root = env.cfg.data.join("work").join(format!("{}-{job_id}-{}", sanitize(&env.repo), unique()));
     let mut r = Runner {
@@ -217,7 +235,7 @@ pub fn run(env: &RunEnv, plan: &Plan, job_id: u64, needs: Value, cancel: Arc<Ato
         steps: Vec::new(),
         started_at: now(),
         last_report: Instant::now(),
-        token: None,
+        token: env.token.clone(),
         cancel,
         workspace: root.join("workspace"),
         root,
@@ -231,6 +249,8 @@ pub fn run(env: &RunEnv, plan: &Plan, job_id: u64, needs: Value, cancel: Arc<Ato
         summary: String::new(),
         steps_ctx: Map::new(),
         failed: false,
+        outputs: None,
+        canceled_until: None,
         posts: Vec::new(),
         needs: needs.clone(),
         actions: BTreeMap::new(),
@@ -328,6 +348,14 @@ impl Runner<'_> {
         self.cancel.load(Ordering::Relaxed) || self.env.cancel.load(Ordering::Relaxed) || self.log.cancel_requested
     }
 
+    /// How long what runs next has: until `deadline`, or once the job is canceled, until its grace ends.
+    fn until(&mut self, deadline: Instant) -> Instant {
+        if self.canceled_until.is_none() && self.cancelled() {
+            self.canceled_until = Some(Instant::now() + CANCEL_GRACE);
+        }
+        self.canceled_until.map_or(deadline, |c| deadline.min(c))
+    }
+
     fn report(&mut self, status: &str, conclusion: Option<&str>) {
         let s = JobStatus {
             status: status.into(),
@@ -337,6 +365,7 @@ impl Runner<'_> {
             steps: self.steps.clone(),
             annotations: std::mem::take(&mut self.annotations),
             annotations_dropped: std::mem::take(&mut self.annotations_dropped),
+            outputs: self.outputs.take(),
         };
         match self.env.gw.job_status(&self.env.repo, self.job_id, &s) {
             Ok(r) => {
@@ -466,6 +495,9 @@ impl Runner<'_> {
         if matches!(self.env.cfg.sandbox.kind, crate::exec::Kind::Container(_)) {
             self.line(&format!("Isolation: this run's container is the boundary (no OS sandbox started in it); this job runs as user {}, apart from the runner and other jobs.", self.uid.unwrap_or_default()));
         }
+        if self.env.all_secrets {
+            self.line("Secrets: this job was given every secret its run may have, because the workflow doesn't say by name which it uses (toJSON(secrets), or a name worked out as it runs).");
+        }
         if !job.ignored.is_empty() {
             self.line(&format!("Ignored (not supported by githost): {}", job.ignored.join(", ")));
         }
@@ -529,6 +561,9 @@ impl Runner<'_> {
                 env_ctx.insert(k.clone(), json!(v));
             }
             let status = Status { failed: self.failed, cancelled: self.cancelled() || timed_out, blocked: false };
+            if status.cancelled {
+                self.until(deadline);
+            }
             let scope = self.scope(&env_ctx, &needs, status);
             let cond = step.cond.clone().unwrap_or_default();
             let run_it = match expr::parse_condition(&cond).and_then(|e| e.eval(&scope)) {
@@ -629,6 +664,12 @@ impl Runner<'_> {
                 Err(e) => self.line(&format!("##[warning]outputs.{name}: {e}")),
             }
         }
+        let size: usize = outputs.iter().map(|(k, v)| k.len() + v.as_str().map_or(0, str::len)).sum();
+        if size > OUTPUTS_MAX {
+            self.line(&format!("##[error]The job's outputs are {} KiB together; the most is {} KiB. Pass larger results as an artifact.", size.div_ceil(1024), OUTPUTS_MAX >> 10));
+            self.failed = true;
+            outputs = Map::new();
+        }
         self.store_summary();
         let conclusion = if self.cancelled() {
             "cancelled"
@@ -656,6 +697,9 @@ impl Runner<'_> {
         let whole = log.finish();
         if let Err(e) = self.env.gw.log_whole(&self.env.repo, self.job_id, &whole) {
             eprintln!("runner: job {}: {e}", self.job_id);
+        }
+        if self.env.reports_outputs {
+            self.outputs = Some(outputs.clone());
         }
         self.report("completed", Some(conclusion));
         let continue_on_error = self
@@ -946,6 +990,12 @@ impl Runner<'_> {
     }
 
     fn process(&mut self, argv: &[String], cwd: &Path, env: &[(String, String)], deadline: Instant) -> Result<Proc, String> {
+        // A cancel already seen has stopped its step; this one runs in the time that's left.
+        let cancel_seen = self.canceled_until.is_some();
+        let deadline = self.until(deadline);
+        if !cancel_seen && self.canceled_until.is_some() {
+            return Ok(Proc::Cancelled);
+        }
         let remaining = deadline.saturating_duration_since(Instant::now());
         let limits = Limits { cpu_secs: remaining.as_secs().max(1) + 60, ..self.env.cfg.limits };
         let mut child = exec::spawn(argv, cwd, env, limits, self.uid).map_err(|e| format!("could not start {}: {e}", argv[0]))?;
@@ -1004,7 +1054,8 @@ impl Runner<'_> {
                 } else if Instant::now() >= deadline {
                     exec::kill_group(&mut child, self.env.cfg.kill_grace);
                     exited = Some((Proc::TimedOut, Instant::now()));
-                } else if self.cancelled() {
+                } else if !cancel_seen && self.cancelled() {
+                    self.until(deadline);
                     exec::kill_group(&mut child, self.env.cfg.kill_grace);
                     exited = Some((Proc::Cancelled, Instant::now()));
                 }
@@ -1543,7 +1594,6 @@ impl Runner<'_> {
     fn checkout(&mut self, action: &str, with: &Value) -> Result<(), String> {
         self.line(&format!("##[group]Run {action} (githost builtin)"));
         let w = |k: &str| with.get(k).filter(|v| !v.is_null());
-        let repo = self.env.repo.clone();
         let rel = w("path").map(expr::to_string).unwrap_or_default();
         if rel.split('/').any(|p| p == "..") {
             self.line("##[endgroup]");
@@ -1568,7 +1618,9 @@ impl Runner<'_> {
             // A different depth (0 = all history): fetch it for this job.
             let dir = self.root.join("objects");
             self.line(&format!("Fetching {} with fetch-depth {depth}", self.env.sha));
-            crate::git::fetch(&self.env.gw.git_base(&repo), self.env.gw.secret(), &[self.env.sha], depth, &dir)
+            self.env
+                .store
+                .at_depth(&self.env.sha, depth, &dir)
                 .and_then(|s| s.checkout(&self.env.sha, &dest, self.env.branch.as_deref()))
                 .map_err(|e| e.to_string())
         };
