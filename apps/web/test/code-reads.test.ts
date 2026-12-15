@@ -85,8 +85,8 @@ function fakeJoins(
       calls.push(`people:${emails.join(",")}`);
       return Promise.resolve((e: string) => over.people?.[e] ?? null);
     },
-    pullsForHeads: (heads) => {
-      calls.push(`pulls:${heads.join(",")}`);
+    pullsForHeads: (repo, heads) => {
+      calls.push(`pulls:${repo}:${heads.join(",")}`);
       return Promise.resolve(over.pulls ?? []);
     },
     releasesForTags: (tags) => {
@@ -241,7 +241,7 @@ void describe("requests", () => {
     assert.equal(r.sent.length, 2);
     assert.deepEqual(joins.calls.slice(1).sort(), [
       "people:x@example.com,2+bot@noreply.githost.example",
-      "pulls:main,dev",
+      "pulls:acme/widgets:main,dev",
     ]);
     await r.code.tags("acme/widgets");
     assert.equal(r.sent.length, 3);

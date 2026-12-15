@@ -13,6 +13,8 @@ interface RecipientsInput {
   readonly authorId: number;
   readonly assignees: readonly number[];
   readonly mentions: readonly number[];
+  /** The members of the teams it mentions: told only where nothing else tells them. */
+  readonly teamMentions: readonly number[];
   /** The account the event names: an assigned account, or a requested reviewer. */
   readonly named: number | null;
   /** Whom an event tells by name, and why (a decision's holder, asker and delegators). */
@@ -82,6 +84,8 @@ function recipientsOf(input: RecipientsInput): Notify.Recipients {
   const namedReason = NAMED_REASON[input.type];
   if (input.named !== null && namedReason !== undefined)
     out.set(input.named, namedReason);
+  for (const m of input.teamMentions)
+    if (!out.has(m)) out.set(m, "team_mention");
   if (input.actorId !== null) out.delete(input.actorId);
   return out;
 }

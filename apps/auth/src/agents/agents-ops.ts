@@ -9,7 +9,11 @@ import { putAgent, takeIdBlock } from "@githost/directory/accounts";
 import * as AccountClient from "../account/account-client.ts";
 import * as AccountOps from "../account/account-ops.ts";
 import * as Account from "../account/account.ts";
-import { validAcceptanceLogin, validAgentName } from "../account/names.ts";
+import {
+  ACCEPTANCE_AGENTS,
+  validAcceptanceLogin,
+  validAgentName,
+} from "../account/names.ts";
 import * as CredentialClient from "../credential/credential-client.ts";
 import type * as Credential from "../credential/credential.ts";
 import { signService } from "../sign.ts";
@@ -368,14 +372,15 @@ async function createAgent(
   return await makeOwned(access, body, creatorId, now);
 }
 
-/** The built-in org that owns the acceptance interface's agents and repositories (directory id 1). */
+/** The built-in org that owns the acceptance interface's repositories (directory id 1). */
 const ACCEPTANCE_ORG_ID = 1;
 
-/** Is the caller auth's acceptance service, at the acceptance org? */
+/** Is the caller auth's acceptance service, at the account that holds the acceptance agents? */
 function isAcceptance(access: Account.ContextAccess): boolean {
   const { caller, context } = access;
   return (
-    context.entity.accountId === ACCEPTANCE_ORG_ID &&
+    context.entity.type === "User" &&
+    context.entity.login.toLowerCase() === ACCEPTANCE_AGENTS &&
     caller.kind === "claims" &&
     caller.opened.iss === "auth" &&
     caller.opened.claims.kind === "service" &&
@@ -394,9 +399,10 @@ function parseAcceptanceAgentBody(body: unknown): Agents.CreateBody {
 }
 
 /**
- * POST /acceptance/agents, at the acceptance org: an agent of the acceptance interface, owned by
- * the org, unrestricted by any grant (repo's roles decide), with its first token. The org is its
- * creator and the root of its chain.
+ * POST /acceptance/agents, at the holder (`acceptance-agents`): an agent of the acceptance
+ * interface, unrestricted by any grant (repo's roles decide, and the holder owns no repository, so
+ * only the battery's grants give it any), with its first token. The holder is its creator and the
+ * root of its chain.
  */
 async function createAcceptanceAgent(
   access: Account.ContextAccess,
@@ -404,7 +410,7 @@ async function createAcceptanceAgent(
   now: number,
 ): Promise<Agents.Created> {
   if (!isAcceptance(access)) throw forbidden();
-  return await makeOwned(access, body, ACCEPTANCE_ORG_ID, now);
+  return await makeOwned(access, body, access.context.entity.accountId, now);
 }
 
 /** Make an owned agent of this owner, made by `creatorId`, with its grant and its first token. */

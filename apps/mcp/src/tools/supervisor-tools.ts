@@ -1,0 +1,723 @@
+// A supervisor's tools (program design/mcp.md, "Supervising"; the gateway's supervise.ts): what a
+// lead does with its reports from its own session, onto the report's own Account in auth. Its
+// sessions (S(mcp, session)), its transcript, its budget (S(mcp, budget)), and the owner's list of
+// agents (S(mcp, agents)). Each Account decides whether the caller may: its person owner or its
+// chain, as the gateway did.
+//
+// A report is named by its login, `owner/name`, or by its name alone for the caller's own owner's
+// agent; one directory read finds its id.
+//
+// Not yet here: start_agent's `grant` (making the agent first, onto POST /agents), and
+// retire_agent, whose Account route takes a bare principal only.
+import type * as Budget from "@githost/auth/budget";
+import * as AgentsClient from "@githost/auth/agents-client";
+import * as BudgetClient from "@githost/auth/budget-client";
+import type * as Session from "@githost/auth/session";
+import * as SessionClient from "@githost/auth/session-client";
+import {
+  agentsByLogins,
+  namedByIds,
+  type Named,
+} from "@githost/directory/read";
+import { iso, loginOf } from "./collab-kit.ts";
+import { budgetView } from "./session-tools.ts";
+import {
+  READ,
+  badArguments,
+  object,
+  str,
+  toolResult,
+  type Tool,
+  type ToolArgs,
+  type ToolContext,
+  type ToolResult,
+} from "./tool.ts";
+
+const WRITE_ONCE = {
+  readOnlyHint: false,
+  destructiveHint: false,
+  idempotentHint: false,
+  openWorldHint: false,
+} as const;
+const DESTRUCTIVE = {
+  readOnlyHint: false,
+  destructiveHint: true,
+  idempotentHint: true,
+  openWorldHint: false,
+} as const;
+
+const AGENT = {
+  type: "string",
+  description:
+    "The agent's login (an owned agent's in full, `owner/name`): one you made, or one in your tree.",
+};
+const GOAL = {
+  type: ["object", "null"],
+  description:
+    'Its goal: an issue `{"repo": "owner/name", "number": 12}`, or an issue file `{"repo", "path": "issues/x.md"}`.',
+  properties: {
+    repo: { type: "string" },
+    number: { type: "integer", minimum: 1 },
+    path: { type: "string" },
+  },
+  required: ["repo"],
+  additionalProperties: false,
+};
+const MESSAGE = {
+  type: "string",
+  description:
+    "Your words to it, up to 10,000 characters: it hears them as yours, with the goal.",
+};
+const ROLE = {
+  type: "string",
+  description:
+    "Its role: the file roles/<role>.md in its program's repository, which it reads as its guide with the program's CLAUDE.md, at the commit it starts on.",
+};
+const PROGRAM = {
+  type: "string",
+  description:
+    "The program's repository (\"owner/name\") its role is read from. Default: the goal's repository.",
+};
+
+/** A login: bare, or an owned agent's `owner/name`. */
+const LOGIN =
+  /^[A-Za-z0-9][A-Za-z0-9._-]{0,98}(?:\/[A-Za-z0-9][A-Za-z0-9._-]{0,98})?$/;
+/** A repository's `owner/name`. */
+const REPO = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}\/[A-Za-z0-9._-]{1,100}$/;
+/** A session's id. */
+const SESSION_ID = /^[0-9a-f]{20}$/;
+/** Most a starter's words may be (the Account's MAX_MESSAGE). */
+const MAX_MESSAGE = 10_000;
+/** The agents one page lists. */
+const AGENTS_PAGE = 50;
+/** The sessions `agent` shows. */
+const SESSIONS_SHOWN = 5;
+/** The ledger rows one `budget` page shows. */
+const LEDGER_PAGE = 20;
+
+/** Micro-dollars from USD. */
+const micro = (usd: number): number => Math.round(usd * 1_000_000);
+
+/** A report, found: its id and login. */
+interface Report {
+  readonly id: number;
+  readonly login: string;
+}
+
+/** The owner whose agents the caller names by bare name: its own, or an agent's person owner. */
+function ownerLogin(ctx: ToolContext): string {
+  const login = ctx.principal.login;
+  const slash = login.indexOf("/");
+  return slash < 0 ? login : login.slice(0, slash);
+}
+
+/** `agent`, found in the directory (1 read), or the tool error saying why not. */
+async function reportOf(
+  ctx: ToolContext,
+  a: ToolArgs,
+): Promise<Report | ToolResult> {
+  const given = str(a, "agent");
+  if (given === undefined || !LOGIN.test(given))
+    return badArguments("agent is a login");
+  const login = given.includes("/") ? given : ownerLogin(ctx) + "/" + given;
+  const found = (await agentsByLogins(ctx.directory, [login])).get(
+    login.toLowerCase(),
+  );
+  if (found === undefined)
+    return toolResult(
+      true,
+      { error: "no agent " + login },
+      "no agent " + login + " you can see",
+    );
+  return { id: found.id, login: found.login };
+}
+
+const isReport = (r: Report | ToolResult): r is Report => "id" in r;
+
+/** The goal argument: undefined when absent, null to clear, or the message why it isn't one. */
+function goalOf(a: ToolArgs): Session.Goal | null | undefined | string {
+  const g = a.goal;
+  if (g === undefined || g === null) return g;
+  if (typeof g !== "object" || Array.isArray(g)) return "goal is an object";
+  const repo: unknown = Reflect.get(g, "repo");
+  const number: unknown = Reflect.get(g, "number");
+  const path: unknown = Reflect.get(g, "path");
+  if (typeof repo !== "string" || !REPO.test(repo))
+    return "goal.repo is owner/name";
+  if (number !== undefined && path !== undefined)
+    return "goal names a number or a path, not both";
+  if (typeof number === "number" && Number.isInteger(number) && number >= 1)
+    return { repo, number };
+  if (typeof path === "string" && path !== "") return { repo, path };
+  return "goal names an issue number or a file path";
+}
+
+/** The message argument: undefined when absent, or the message why it isn't one. */
+function messageOf(a: ToolArgs): string | undefined | { readonly bad: string } {
+  const m = a.message;
+  if (m === undefined) return undefined;
+  if (typeof m !== "string" || m.length > MAX_MESSAGE)
+    return { bad: "message is text, up to 10,000 characters" };
+  return m;
+}
+
+/** The role argument with its program: null for none given, or the message why it isn't one. */
+function roleOf(
+  a: ToolArgs,
+  goal: Session.Goal | null | undefined,
+): Session.StartBody["role"] | string {
+  const role = str(a, "role");
+  const program = str(a, "program") ?? goal?.repo;
+  if (role === undefined) {
+    return a.program === undefined ? null : "program goes with a role";
+  }
+  if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/.test(role))
+    return "role is a file name under roles/";
+  if (program === undefined || !REPO.test(program))
+    return "a role needs its program: owner/name, or a goal in it";
+  return { program, role };
+}
+
+/** The ids a session names. */
+const sessionIds = (s: Session.View): number[] => [
+  s.startedBy,
+  s.goalSetBy,
+  ...(s.endedBy === null ? [] : [s.endedBy]),
+];
+
+/** A session as a supervisor reads it: what it's doing and how it ended, not the runner's paths. */
+function sessionView(s: Session.View, named: Named): Record<string, unknown> {
+  return {
+    id: s.id,
+    state: s.state,
+    since: iso(s.since),
+    started_at: iso(s.startedAt),
+    started_by: loginOf(named, s.startedBy),
+    runner: s.runner,
+    goal: s.goal,
+    goal_set_by: loginOf(named, s.goalSetBy),
+    message: s.message,
+    ...(s.unheardAt !== null ? { unheard_since: iso(s.unheardAt) } : {}),
+    ...(s.state === "ended"
+      ? {
+          ended_at: iso(s.endedAt),
+          ended_why: s.endedWhy,
+          ended_by: loginOf(named, s.endedBy),
+          kept: s.kept,
+        }
+      : {}),
+    ...(s.guide !== null ? { role: s.guide.role } : {}),
+    ...(s.resumes !== null
+      ? { resumes: s.resumes, resumed: s.resumed, fresh_why: s.freshWhy }
+      : {}),
+  };
+}
+
+/** The Account access for a call: the report's Account, with the caller's claim as `token`. */
+const at = (ctx: ToolContext, token: string) => ({
+  AccountDomain: ctx.bindings.AccountDomain,
+  token,
+});
+
+// ---- agents, agent ----
+
+const agents: Tool = {
+  name: "agents",
+  title: "Your reports",
+  description:
+    "The agents you made (a person: all of yours), each with its session's state: `starting`, `running`, `asleep`, `unheard` (running, but its deliveries go untaken), `stopping`, or `none`, and since when. A page of 50 by name; `next` continues.",
+  inputSchema: object(
+    {
+      after: {
+        type: "string",
+        description: "Continue after this name (a page's `next`).",
+      },
+    },
+    [],
+  ),
+  annotations: { title: "Your reports", ...READ },
+  purpose: "agents",
+  // The owner's list, and its creators' names.
+  bound: 2,
+  write: false,
+  async handler(a, ctx) {
+    const after = str(a, "after") ?? null;
+    const p = ctx.principal;
+    // A person lists all of theirs; an agent, those it made, at its person owner.
+    const owner = p.kind === "agent" && p.owner !== null ? p.owner : p.id;
+    const creator = p.kind === "agent" ? p.id : null;
+    const page = await ctx.call("auth", (token) =>
+      AgentsClient.listAgents(
+        at(ctx, token),
+        { accountId: owner },
+        { after, limit: AGENTS_PAGE, creator },
+      ),
+    );
+    const named = await namedByIds(
+      ctx.directory,
+      page.agents.flatMap((g) => (g.creatorId === null ? [] : [g.creatorId])),
+    );
+    return toolResult(false, {
+      agents: page.agents.map((g) => ({
+        login: g.key.login,
+        name: g.displayName,
+        creator: loginOf(named, g.creatorId),
+        state: g.session.state,
+        since: iso(g.session.since),
+        ...(g.usage === null ? {} : { reported_usage: g.usage }),
+        ...(g.budget === null ? {} : { budget: budgetView(g.budget) }),
+      })),
+      next: page.next,
+      total: page.total,
+    });
+  },
+};
+
+const agent: Tool = {
+  name: "agent",
+  title: "One report",
+  description:
+    "How one of your reports stands: its state and live session, and its newest sessions (who started each, with what goal and words; how each ended, and what its runner kept of its work).",
+  inputSchema: object({ agent: AGENT }, ["agent"]),
+  annotations: { title: "One report", ...READ },
+  purpose: "session",
+  // The directory read, its sessions, their people's names.
+  bound: 3,
+  write: false,
+  async handler(a, ctx) {
+    const report = await reportOf(ctx, a);
+    if (!isReport(report)) return report;
+    const list = await ctx.call("auth", (token) =>
+      SessionClient.listSessions(
+        at(ctx, token),
+        { accountId: report.id },
+        { before: null, limit: SESSIONS_SHOWN },
+      ),
+    );
+    const named = await namedByIds(
+      ctx.directory,
+      list.sessions.flatMap(sessionIds),
+    );
+    const newest = list.sessions[0];
+    const live =
+      newest !== undefined && newest.state !== "ended" ? newest : undefined;
+    return toolResult(false, {
+      agent: report.login,
+      state: live?.state ?? "none",
+      since: live === undefined ? null : iso(live.since),
+      session: live?.id ?? null,
+      sessions: list.sessions.map((s) => sessionView(s, named)),
+    });
+  },
+};
+
+// ---- start, set_goal, stop, renew ----
+
+const startAgent: Tool = {
+  name: "start_agent",
+  title: "Start an agent",
+  description:
+    "Start one of your reports on a runner with a goal and your first words to it: a recorded act (started by you, with this goal, on this runner). Without `runner`, githost picks your person's runner: an online one with room, else the one seen last, where the start waits. A stopped report resumes its last conversation, with its memory, on the runner that holds its folder; `fresh: true` starts it fresh instead, from its record.",
+  inputSchema: object(
+    {
+      agent: AGENT,
+      goal: GOAL,
+      message: MESSAGE,
+      runner: {
+        type: "string",
+        description: "A runner's id, to choose it yourself.",
+      },
+      role: ROLE,
+      program: PROGRAM,
+      fresh: {
+        type: "boolean",
+        description:
+          "true: start it fresh from its record rather than resume its last conversation.",
+      },
+    },
+    ["agent"],
+  ),
+  annotations: { title: "Start an agent", ...WRITE_ONCE },
+  purpose: "session",
+  // The directory read, the start.
+  bound: 2,
+  write: true,
+  async handler(a, ctx) {
+    const goal = goalOf(a);
+    if (typeof goal === "string") return badArguments(goal);
+    const message = messageOf(a);
+    if (typeof message === "object") return badArguments(message.bad);
+    const role = roleOf(a, goal);
+    if (typeof role === "string") return badArguments(role);
+    const runner = str(a, "runner") ?? null;
+    if (a.fresh !== undefined && typeof a.fresh !== "boolean")
+      return badArguments("fresh is true or false");
+    const report = await reportOf(ctx, a);
+    if (!isReport(report)) return report;
+    const started = await ctx.call("auth", (token) =>
+      SessionClient.startSession(
+        at(ctx, token),
+        { accountId: report.id },
+        {
+          runner,
+          goal: goal ?? null,
+          message: message ?? null,
+          role,
+          fresh: false,
+          resume: a.fresh !== true,
+        },
+      ),
+    );
+    return toolResult(
+      false,
+      {
+        agent: report.login,
+        session: started.id,
+        state: started.state,
+        runner: started.runner,
+        resumes: started.resumes,
+      },
+      "Started " +
+        report.login +
+        " on runner " +
+        started.runner +
+        (started.state === "starting"
+          ? ": it starts when its runner takes it."
+          : "."),
+    );
+  },
+};
+
+const setGoal: Tool = {
+  name: "set_goal",
+  title: "Set an agent's goal",
+  description:
+    "Give a report's live session a new goal (null: none), with your words to go with it. A running session hears it at once; an asleep one is woken to it.",
+  inputSchema: object({ agent: AGENT, goal: GOAL, message: MESSAGE }, [
+    "agent",
+    "goal",
+  ]),
+  annotations: { title: "Set an agent's goal", ...WRITE_ONCE },
+  purpose: "session",
+  // The directory read, the goal.
+  bound: 2,
+  write: true,
+  async handler(a, ctx) {
+    const goal = goalOf(a);
+    if (typeof goal === "string") return badArguments(goal);
+    if (goal === undefined)
+      return badArguments("goal is required (null clears it)");
+    const message = messageOf(a);
+    if (typeof message === "object") return badArguments(message.bad);
+    const report = await reportOf(ctx, a);
+    if (!isReport(report)) return report;
+    const set = await ctx.call("auth", (token) =>
+      SessionClient.setSessionGoal(
+        at(ctx, token),
+        { accountId: report.id },
+        { goal, message: message ?? null },
+      ),
+    );
+    return toolResult(
+      false,
+      {
+        agent: report.login,
+        session: set.id,
+        state: set.state,
+        goal: set.goal,
+      },
+      set.state === "asleep"
+        ? "Goal set; it was asleep and is waking to it."
+        : "Goal set; it hears it now.",
+    );
+  },
+};
+
+const stopAgent: Tool = {
+  name: "stop_agent",
+  title: "Stop an agent",
+  description:
+    "Stop a report's live session, keeping its work: its runner pushes what's unpushed to an ended branch, and the session ends (`agent` then says where it kept it). The agent stays yours, to start again.",
+  inputSchema: object({ agent: AGENT }, ["agent"]),
+  annotations: { title: "Stop an agent", ...DESTRUCTIVE },
+  purpose: "session",
+  // The directory read, the stop.
+  bound: 2,
+  write: true,
+  async handler(a, ctx) {
+    const report = await reportOf(ctx, a);
+    if (!isReport(report)) return report;
+    await ctx.call("auth", (token) =>
+      SessionClient.stopSession(at(ctx, token), { accountId: report.id }),
+    );
+    return toolResult(
+      false,
+      { agent: report.login },
+      "Stopping: it ends when its runner answers.",
+    );
+  },
+};
+
+const renewAgent: Tool = {
+  name: "renew_agent",
+  title: "Renew an agent",
+  description:
+    "A fresh session for a report, in the same folder on the same runner, replacing its live one: a clean context with the work in place. Its goal and role carry over unless you give them; its role's guide is read again, as the program has it now.",
+  inputSchema: object(
+    {
+      agent: AGENT,
+      goal: GOAL,
+      message: MESSAGE,
+      role: ROLE,
+      program: PROGRAM,
+    },
+    ["agent"],
+  ),
+  annotations: { title: "Renew an agent", ...WRITE_ONCE },
+  purpose: "session",
+  // The directory read, the renew.
+  bound: 2,
+  write: true,
+  async handler(a, ctx) {
+    const goal = goalOf(a);
+    if (typeof goal === "string") return badArguments(goal);
+    const message = messageOf(a);
+    if (typeof message === "object") return badArguments(message.bad);
+    const role = roleOf(a, goal);
+    if (typeof role === "string") return badArguments(role);
+    const report = await reportOf(ctx, a);
+    if (!isReport(report)) return report;
+    const renewed = await ctx.call("auth", (token) =>
+      SessionClient.startSession(
+        at(ctx, token),
+        { accountId: report.id },
+        {
+          runner: null,
+          goal: goal ?? null,
+          message: message ?? null,
+          role,
+          fresh: true,
+          resume: false,
+        },
+      ),
+    );
+    return toolResult(
+      false,
+      {
+        agent: report.login,
+        session: renewed.id,
+        state: renewed.state,
+        renews: renewed.renews,
+      },
+      "Renewed " + report.login + " on runner " + renewed.runner + ".",
+    );
+  },
+};
+
+// ---- transcript ----
+
+const transcript: Tool = {
+  name: "transcript",
+  title: "A report's transcript",
+  description:
+    "Read a report's session transcript (its harness's log: one JSON object a line), a page from byte `offset`. Default: its newest session, from the start. Read on from `next` while it isn't null; on a live session, ask again from `next` later to follow it.",
+  inputSchema: object(
+    {
+      agent: AGENT,
+      session: {
+        type: "string",
+        description: "A session's id (from `agent`). Default: the newest.",
+      },
+      offset: {
+        type: "integer",
+        minimum: 0,
+        description: "The byte to read from (a read's `next`). Default 0.",
+      },
+    },
+    ["agent"],
+  ),
+  annotations: { title: "A report's transcript", ...READ },
+  purpose: "session",
+  // The directory read, the newest session when none is named, the page.
+  bound: 3,
+  write: false,
+  async handler(a, ctx) {
+    const named = str(a, "session");
+    if (
+      a.session !== undefined &&
+      (named === undefined || !SESSION_ID.test(named))
+    )
+      return badArguments("session is a session's id");
+    const offset = a.offset ?? 0;
+    if (typeof offset !== "number" || !Number.isInteger(offset) || offset < 0)
+      return badArguments("offset is a byte, 0 or more");
+    const report = await reportOf(ctx, a);
+    if (!isReport(report)) return report;
+    let session = named;
+    if (session === undefined) {
+      const list = await ctx.call("auth", (token) =>
+        SessionClient.listSessions(
+          at(ctx, token),
+          { accountId: report.id },
+          { before: null, limit: 1 },
+        ),
+      );
+      session = list.sessions[0]?.id;
+      if (session === undefined)
+        return toolResult(
+          true,
+          { error: "no sessions" },
+          "transcript: " + report.login + " has had no session",
+        );
+    }
+    const id = session;
+    const page = await ctx.call("auth", (token) =>
+      SessionClient.getTranscript(
+        at(ctx, token),
+        { accountId: report.id },
+        id,
+        { from: offset },
+      ),
+    );
+    return toolResult(false, {
+      agent: report.login,
+      session: id,
+      offset: page.from,
+      next: page.next,
+      complete: page.final && page.next === null,
+      text: page.text,
+    });
+  },
+};
+
+// ---- budget, fund ----
+
+/** A ledger row as a supervisor reads it: USD, and who acted. */
+function ledgerView(e: Budget.Entry, named: Named): Record<string, unknown> {
+  return {
+    id: e.id,
+    at: iso(e.at),
+    kind: e.kind,
+    amount_usd: e.amount / 1_000_000,
+    by: loginOf(named, e.by),
+    ...(e.other === null ? {} : { with: loginOf(named, e.other) }),
+    ...(e.session === null ? {} : { session: e.session }),
+  };
+}
+
+const budget: Tool = {
+  name: "budget",
+  title: "A budget and its ledger",
+  description:
+    "An agent's budget (yours, or a report's): what it may spend in US dollars at list prices, what its sessions reported spending, what it handed down to the agents it made, and its headroom; with its ledger, newest first: each change and the state after it.",
+  inputSchema: object(
+    {
+      agent: AGENT,
+      before: {
+        type: "integer",
+        minimum: 1,
+        description: "Older ledger rows: a page's `next`.",
+      },
+    },
+    ["agent"],
+  ),
+  annotations: { title: "A budget and its ledger", ...READ },
+  purpose: "budget",
+  // The directory read, the budget, the ledger's people.
+  bound: 3,
+  write: false,
+  async handler(a, ctx) {
+    const before = a.before ?? null;
+    if (
+      before !== null &&
+      (typeof before !== "number" || !Number.isInteger(before) || before < 1)
+    )
+      return badArguments("before is a page's `next`");
+    const report = await reportOf(ctx, a);
+    if (!isReport(report)) return report;
+    const view = await ctx.call("auth", (token) =>
+      BudgetClient.getBudget(
+        at(ctx, token),
+        { accountId: report.id },
+        { before, limit: LEDGER_PAGE },
+      ),
+    );
+    const named = await namedByIds(ctx.directory, [
+      view.spendsFrom,
+      ...view.ledger.flatMap((e) => [
+        ...(e.by === null ? [] : [e.by]),
+        ...(e.other === null ? [] : [e.other]),
+      ]),
+    ]);
+    return toolResult(false, {
+      agent: report.login,
+      ...budgetView(view.state),
+      spends_from: loginOf(named, view.spendsFrom),
+      ledger: view.ledger.map((e) => ledgerView(e, named)),
+      next: view.next,
+    });
+  },
+};
+
+const fund: Tool = {
+  name: "fund",
+  title: "Fund an agent",
+  description:
+    "Give a report more budget, in US dollars at list prices: out of your own headroom when you have a budget (an agent funds only the agents it made). One that had spent its budget goes on where it stopped, with its memory: its session is told.",
+  inputSchema: object(
+    {
+      agent: AGENT,
+      amount_usd: {
+        type: "number",
+        exclusiveMinimum: 0,
+        description: "US dollars to add.",
+      },
+    },
+    ["agent", "amount_usd"],
+  ),
+  annotations: { title: "Fund an agent", ...WRITE_ONCE },
+  purpose: "budget",
+  // The directory read, the fund.
+  bound: 2,
+  write: true,
+  async handler(a, ctx) {
+    const usd = a.amount_usd;
+    if (typeof usd !== "number" || !Number.isFinite(usd) || usd <= 0)
+      return badArguments("amount_usd is a positive number");
+    const amount = micro(usd);
+    if (amount < 1) return badArguments("amount_usd is too small to add");
+    const report = await reportOf(ctx, a);
+    if (!isReport(report)) return report;
+    const funded = await ctx.call("auth", (token) =>
+      BudgetClient.fundBudget(
+        at(ctx, token),
+        { accountId: report.id },
+        { amount },
+      ),
+    );
+    const view = budgetView(funded.state);
+    const headroom = view.headroom_usd;
+    return toolResult(
+      false,
+      { agent: report.login, ...view, resumed: funded.resumed },
+      "Funded " +
+        report.login +
+        (typeof headroom === "number"
+          ? ": $" + headroom.toFixed(2) + " to spend"
+          : "") +
+        (funded.resumed ? "; it goes on." : "."),
+    );
+  },
+};
+
+export {
+  agent,
+  agents,
+  budget,
+  fund,
+  renewAgent,
+  setGoal,
+  startAgent,
+  stopAgent,
+  transcript,
+};

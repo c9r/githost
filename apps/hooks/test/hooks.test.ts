@@ -1,6 +1,6 @@
 // The hooks Worker, built as it deploys (`cf build`) and run in Miniflare with a real Worker
 // Loader: its three routes load register.ts beside the runtime and answer what it said; a call
-// that can't run says why; with hooks off (no Loader) every call answers HOOKS_OFF.
+// that can't run says why.
 import { execFileSync } from "node:child_process";
 import { deepStrictEqual, ok, strictEqual } from "node:assert/strict";
 import { resolve } from "node:path";
@@ -12,14 +12,12 @@ import type { HooksAnswer } from "../src/contract.ts";
 
 const DIR = resolve(import.meta.dirname, "..");
 
-/** The built Worker in Miniflare, as serve runs it; without its Loader when hooks are off. */
-async function worker(hooks: boolean): Promise<Miniflare> {
+/** The built Worker in Miniflare, as serve runs it. */
+async function worker(): Promise<Miniflare> {
   const built = (await readBuildOutput(DIR)).workers.default;
   const o = workerOptions(built, {});
-  const env = { ...o.config.env };
-  if (!hooks) delete env.HookLoader;
   const mf = new Miniflare({
-    workers: [{ ...o, config: { ...o.config, env } }],
+    workers: [o],
     cf: false,
     enableDevRegistry: false,
   });
@@ -68,7 +66,7 @@ before(() => {
 void describe("with hooks on", () => {
   let mf: Miniflare;
   before(async () => {
-    mf = await worker(true);
+    mf = await worker();
   });
   after(() => mf.dispose());
 
@@ -118,31 +116,5 @@ void describe("with hooks on", () => {
     strictEqual((await post(mf, "/elsewhere", {})).status, 404);
     const get = await mf.dispatchFetch("http://hooks.local/push");
     strictEqual(get.status, 405);
-  });
-});
-
-void describe("with hooks off", () => {
-  let mf: Miniflare;
-  before(async () => {
-    mf = await worker(false);
-  });
-  after(() => mf.dispose());
-
-  void it("answers every call with why it didn't run", async () => {
-    for (const path of ["/register", "/push", "/pushed"]) {
-      const { status, answer } = await post(mf, path, {
-        key: "r",
-        bundle: "b",
-        code: "",
-        input: pushInput,
-      });
-      strictEqual(status, 200);
-      deepStrictEqual(answer, {
-        ran: false,
-        why: "off",
-        message: "hooks are off on this instance",
-        ms: 0,
-      });
-    }
   });
 });

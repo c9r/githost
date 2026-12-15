@@ -15,7 +15,11 @@ import * as AccountClient from "./account-client.ts";
 import * as AccountSql from "./account-sql.ts";
 import * as ConnectorSql from "../connector/connector-sql.ts";
 import { MAX_BIO, MAX_NAME } from "./account.ts";
-import { validAcceptanceLogin, validAccountLogin } from "./names.ts";
+import {
+  ACCEPTANCE_AGENTS,
+  validAcceptanceLogin,
+  validAccountLogin,
+} from "./names.ts";
 
 const FORBIDDEN_SELF = (): HttpError =>
   new HttpError({
@@ -227,9 +231,14 @@ function parseCreateBody(body: unknown): Account.CreateBody {
   const { creatorId, chain } = body;
   if (!isId(accountId)) throw invalid("accountId: a positive integer");
   // The directory claimed the login first (its rules); this is the shape check a forged body meets.
+  // The acceptance agents' holder takes its reserved login, which no one else may.
   if (
     typeof login !== "string" ||
-    !(validAccountLogin(login) || validAcceptanceLogin(login))
+    !(
+      validAccountLogin(login) ||
+      validAcceptanceLogin(login) ||
+      login.toLowerCase() === ACCEPTANCE_AGENTS
+    )
   )
     throw invalid("login");
   if (typeof name !== "string" || name.length > MAX_NAME)

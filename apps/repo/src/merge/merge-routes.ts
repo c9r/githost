@@ -13,8 +13,7 @@ import {
 } from "@githost/lib/route-table";
 
 const read = [anonymous, principal, job];
-const write = [principal, job];
-/** The fronts' merge (mcp's merge_pull_request, the web's merge button) on the caller's seal. */
+/** The fronts' merge (mcp's merge_pull_request and cancel_merge, the web's merge button) on the caller's seal. */
 const merging = [principal, job, service(FRONTS, "collab")];
 
 const MERGE_ROUTES: readonly Route[] = [
@@ -40,7 +39,7 @@ const MERGE_ROUTES: readonly Route[] = [
     aspect: "merge",
     method: "PUT",
     path: "/pulls/:number(\\d+)/auto-merge",
-    accepts: write,
+    accepts: merging,
     subrequests: 1,
     summary:
       "Turn on auto-merge (pulls:write; the repository allows it, the pull is open): {method, commitTitle?, commitMessage?}. It merges when the gate passes. 200 with Pulls.AutoMerge.",
@@ -49,7 +48,7 @@ const MERGE_ROUTES: readonly Route[] = [
     aspect: "merge",
     method: "DELETE",
     path: "/pulls/:number(\\d+)/auto-merge",
-    accepts: write,
+    accepts: merging,
     subrequests: 1,
     summary:
       "Turn off auto-merge (its enabler, or pulls:write). 204, also when it was off.",

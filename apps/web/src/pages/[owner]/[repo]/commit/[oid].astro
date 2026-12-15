@@ -1,5 +1,5 @@
 ---
-import type { CommitCheckState } from "../../../../lib/api";
+import type { CheckRun, CommitCheckState, CommitStatus } from "../../../../lib/api";
 import ChecksSummary from "../../../../components/ChecksSummary.astro";
 import Diff from "../../../../components/Diff.astro";
 import Oid from "../../../../components/Oid.astro";
@@ -9,31 +9,29 @@ import Icon from "../../../../components/Icon.astro";
 import Layout from "../../../../layouts/Layout.astro";
 import { bodyOf, commitPath, pullPath, short, subject, treePath, repoParam } from "../../../../lib/format";
 import { load } from "../../../../lib/page";
-import { moreWindow, pageParam, withParam } from "../../../../lib/paging";
+import { gap } from "../../../../lib/gaps";
+import { commitPulls } from "../../../../lib/repo/read";
+import { pageParam, withParam, type MoreWindow } from "../../../../lib/paging";
 
 const name = repoParam(Astro.params);
 const oid = Astro.params.oid!;
-const { api } = Astro.locals;
+const code = await Astro.locals.services.code();
 // The commit, its checks beside it, and the pull request it landed (three calls; the last two may
 // fail alone: no checks, or no link, shown then). Past 100 check runs, the checks are a window
 // (lib/paging.ts moreWindow, keyed: the first page and the slice Load more asked for, checks_page)
 // with the host's roll-up of them all: at most two more calls, whatever the count.
 const checksAt = pageParam(Astro.url, "checks_page");
-const data = await load(Astro, () =>
-  Promise.all([
-    api.commit(name, oid, { hl: 1 }),
-    moreWindow((p) => api.ci.checkRunsPage(name, oid, p), checksAt).catch(() => null),
-    api.ci.status(name, oid).catch(() => null),
-    api.commitPulls(name, oid).catch(() => []),
-  ]),
-);
-if (data instanceof Response) return data;
-const [c, checksWin, status, pulls] = data;
-const checksCut = checksWin !== null && (checksWin.more !== null || checksWin.chunk.length > 0);
-const rollup = checksCut ? ((await api.ci.commitStates(name, [oid]).catch((): Record<string, CommitCheckState> => ({})))[oid] ?? null) : null;
+const loaded = await load(Astro, () => Promise.all([code.commit(name, oid, { hl: 1 }), commitPulls(Astro.locals.services, name, oid)]));
+if (loaded instanceof Response) return loaded;
+const [c, pulls] = loaded;
+// Until CI's checks and commit states are served, the commit shows without them.
+void checksAt;
+const checksWin = gap("commit-checks", null as MoreWindow<CheckRun> | null);
+const status = gap("commit-checks", null as { statuses: CommitStatus[] } | null);
+const rollup = gap("commit-checks", null as CommitCheckState | null);
 const body = bodyOf(c.message);
 // The pull request this commit landed as (merge, squash or rebase), linked by the title.
-const mergedIn = pulls.find((p) => p.merged_at !== null)?.number;
+const mergedIn = pulls.find((p) => p.merged)?.number;
 // CommitWho leads with the author and adds "pushed by" only for someone else: the label says both then.
 const pusher = c.provenance?.pushed_by?.login ?? c.pushedBy?.agent;
 const pushedByOther = pusher !== undefined && pusher !== c.author.name;
