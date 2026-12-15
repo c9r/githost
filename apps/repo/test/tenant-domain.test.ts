@@ -2009,7 +2009,7 @@ describe("the feed and reviews, as a reader sees them", () => {
     });
   });
 
-  it("counts the owner's agents' events, for the owner only", async () => {
+  it("counts the owner's agents' events, pushes and grants, for the owner only", async () => {
     const t = tenantName("person");
     await deliver(t, { kind: "repo", id: REPOS.personRepo }, [
       {
@@ -2026,8 +2026,53 @@ describe("the feed and reviews, as a reader sees them", () => {
       },
     ]);
     expect(await ok(t, "GET", "/feed/agents", as("person"))).toEqual({
-      agents: [{ agentId: A.agent, events: 1, lastAt: T0 }],
+      agents: [
+        { agentId: A.agent, events: 1, lastAt: T0, lastPushAt: null, repos: 0 },
+      ],
     });
+    // A grant and a push show; asked for a page of ids, any that isn't the owner's agent is left out.
+    await ok(
+      t,
+      "PUT",
+      "/reach/access/" + String(REPOS.personRepo) + "/" + String(A.agent),
+      as("person"),
+      { role: "write" },
+    );
+    await deliver(t, { kind: "repo", id: REPOS.personRepo }, [
+      {
+        type: "feed/event",
+        seq: 3,
+        at: T0 + 5,
+        repoId: REPOS.personRepo,
+        actorId: A.agent,
+        kind: "refs.pushed",
+        payload: {},
+        involved: [],
+        subject: { kind: "ref", id: "refs/heads/main" },
+        title: null,
+      },
+    ]);
+    expect(
+      await ok(
+        t,
+        "GET",
+        "/feed/agents?ids=" + String(A.person) + "," + String(A.agent),
+        as("person"),
+      ),
+    ).toEqual({
+      agents: [
+        {
+          agentId: A.agent,
+          events: 2,
+          lastAt: T0 + 5,
+          lastPushAt: T0 + 5,
+          repos: 1,
+        },
+      ],
+    });
+    expect(
+      (await call(t, "GET", "/feed/agents?ids=x", as("person"))).status,
+    ).toBe(400);
     expect((await call(t, "GET", "/feed/agents", as("stranger"))).status).toBe(
       404,
     );

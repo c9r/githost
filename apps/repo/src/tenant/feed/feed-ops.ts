@@ -152,16 +152,23 @@ function head(context: Tenant.Context): Feed.Head {
 }
 
 /**
- * `GET /feed/agents`: the owner's agents this Tenant holds (≤ MAX_AGENTS), each with its events
- * counted to AGENT_EVENTS_CAP and its latest event's time.
+ * `GET /feed/agents`: the owner's agents this Tenant holds (≤ MAX_AGENTS), or those among `ids`
+ * (≤ MAX_AGENTS; any other account is left out), each with its events counted to AGENT_EVENTS_CAP,
+ * its latest event's and latest push's times, and the repositories here it holds a grant on.
  */
-function agents(context: Tenant.Context): Feed.AgentsAnswer {
+function agents(
+  context: Tenant.Context,
+  ids: readonly number[] | null,
+): Feed.AgentsAnswer {
+  const owner = context.entity.tenantId;
+  const rows =
+    ids === null
+      ? DirectorySql.selectAgentsOf(context.sql, owner, MAX_AGENTS)
+      : DirectorySql.selectAccounts(context.sql, ids).filter(
+          (a) => a.kind === "Bot" && a.ownerId === owner,
+        );
   return {
-    agents: DirectorySql.selectAgentsOf(
-      context.sql,
-      context.entity.tenantId,
-      MAX_AGENTS,
-    ).map((a) => ({
+    agents: rows.map((a) => ({
       agentId: a.accountId,
       ...FeedSql.agentActivity(context.sql, a.accountId, AGENT_EVENTS_CAP),
     })),
@@ -329,4 +336,4 @@ async function pull(
   }
 }
 
-export { agents, events, head, pull, signature, tail };
+export { MAX_AGENTS, agents, events, head, pull, signature, tail };
