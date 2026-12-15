@@ -16,6 +16,8 @@ interface ReviewEntry {
 interface ReviewsQuery {
   readonly filter: "involved" | "authored" | "all";
   readonly state: "open" | "closed" | "all";
+  /** One repository's; null: all. Ordered by updatedAt, newest first. */
+  readonly repoId: number | null;
   readonly cursor: string | null;
   readonly limit: number;
 }

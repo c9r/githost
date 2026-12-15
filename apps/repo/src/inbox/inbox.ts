@@ -297,8 +297,12 @@ type MuteKind = "repo" | "thread" | "subject";
 
 interface Mute {
   readonly kind: MuteKind;
+  /** The repository's id, the thread's id, or the subject's key. */
   readonly key: string;
+  /** The repository it's in (a repository mute's own id); null for an account notice's subject. */
+  readonly repoId: number | null;
   readonly until: number | null;
+  readonly createdAt: number;
 }
 
 interface DevicePut {
@@ -385,7 +389,23 @@ interface StatsAnswer {
   readonly hours: readonly StatsHour[];
 }
 
+/**
+ * `POST /messages`: a message from the sender (the principal) to this Inbox's owner, delivered as a
+ * Message thread. Mutes apply.
+ */
+interface MessageBody {
+  readonly text: string;
+  /** The repository it's about, if any. */
+  readonly repoId: number | null;
+}
+
+interface MessageAnswer {
+  readonly messageId: string;
+}
+
 export type {
+  MessageBody,
+  MessageAnswer,
   InboxDomainAccess as DomainAccess,
   PageQuery,
   DecisionsQuery,

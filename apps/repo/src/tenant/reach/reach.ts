@@ -75,9 +75,14 @@ interface MemberPut {
   readonly role: MemberRole;
 }
 
+/**
+ * A membership. PUT on an account that isn't a member yet invites it (GitHub's semantics): the
+ * answer is `pending` until the invitee accepts; on a member it changes the role (`active`).
+ */
 interface Member {
   readonly accountId: number;
   readonly role: MemberRole;
+  readonly state: "active" | "pending";
 }
 
 interface BasePut {
@@ -126,6 +131,9 @@ interface Person {
   readonly accountId: number;
   readonly role: Role;
   readonly via: readonly Via[];
+  /** A direct grant's narrowing, if it has one (null: every ref, every path). */
+  readonly refs: readonly string[] | null;
+  readonly paths: readonly string[] | null;
 }
 
 interface PeopleAnswer {
@@ -162,13 +170,35 @@ interface TeamsAnswer {
 
 interface PeopleQuery extends PageQuery {
   readonly repoId: number;
+  /** Only those reaching it this way (`direct`: outside collaborators and direct grants); null: all. */
+  readonly via: Via | null;
 }
 
 interface InvitationsAnswer {
   readonly invitations: readonly Invitation[];
 }
 
+/** `POST /reach/teams`: a new team; the Tenant picks its id. */
+interface TeamCreate {
+  readonly slug: string;
+  readonly name: string;
+}
+
+/** `GET /reach/teams/:teamId/members`. */
+interface TeamMembersAnswer {
+  readonly accountIds: readonly number[];
+  readonly next: number | null;
+}
+
+/** `GET /reach/repos/:repoId/teams`: the teams granted a repository, and their roles. */
+interface RepoTeamsAnswer {
+  readonly teams: readonly (Team & { readonly role: Role })[];
+}
+
 export type {
+  TeamCreate,
+  TeamMembersAnswer,
+  RepoTeamsAnswer,
   PageQuery,
   MembersAnswer,
   TeamsAnswer,

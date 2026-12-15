@@ -383,7 +383,7 @@ async function tenantPeople(
       ref,
       "GET",
       "/reach/people" +
-        query({ repoId: q.repoId, after: q.after, limit: q.limit }),
+        query({ repoId: q.repoId, via: q.via, after: q.after, limit: q.limit }),
     )
   ).json<Reach.PeopleAnswer>();
 }
@@ -536,7 +536,8 @@ async function tenantFeedEvents(
       access,
       ref,
       "GET",
-      "/feed/events" + query({ cursor: q.cursor, limit: q.limit }),
+      "/feed/events" +
+        query({ cursor: q.cursor, limit: q.limit, actorId: q.actorId }),
     )
   ).json<Feed.EventsAnswer>();
 }
@@ -568,6 +569,7 @@ async function tenantReviews(
         query({
           filter: q.filter,
           state: q.state,
+          repoId: q.repoId,
           cursor: q.cursor,
           limit: q.limit,
         }),
@@ -617,7 +619,68 @@ async function putTenantViewSource(
   await callTenant(access, ref, "PUT", "/views/sources/" + seg(sourceId), body);
 }
 
+/** `POST /reach/teams` (an org owner): the Tenant picks the id. */
+async function createTenantTeam(
+  access: Tenant.DomainAccess,
+  ref: Tenant.Ref,
+  body: Reach.TeamCreate,
+): Promise<Reach.Team> {
+  return (
+    await callTenant(access, ref, "POST", "/reach/teams", body)
+  ).json<Reach.Team>();
+}
+
+/** `GET /reach/teams/:teamId/members` (a principal). */
+async function listTenantTeamMembers(
+  access: Tenant.DomainAccess,
+  ref: Tenant.Ref,
+  teamId: number,
+  q: Reach.PageQuery,
+): Promise<Reach.TeamMembersAnswer> {
+  return (
+    await callTenant(
+      access,
+      ref,
+      "GET",
+      "/reach/teams/" +
+        seg(teamId) +
+        "/members" +
+        query({ after: q.after, limit: q.limit }),
+    )
+  ).json<Reach.TeamMembersAnswer>();
+}
+
+/** `GET /reach/repos/:repoId/teams` (a repository admin). */
+async function listTenantRepoTeams(
+  access: Tenant.DomainAccess,
+  ref: Tenant.Ref,
+  repoId: number,
+): Promise<Reach.RepoTeamsAnswer> {
+  return (
+    await callTenant(
+      access,
+      ref,
+      "GET",
+      "/reach/repos/" + seg(repoId) + "/teams",
+    )
+  ).json<Reach.RepoTeamsAnswer>();
+}
+
+/** `GET /views/invitations` (the home's principal): invitations received. */
+async function tenantReceivedInvitations(
+  access: Tenant.DomainAccess,
+  ref: Tenant.Ref,
+): Promise<Reach.InvitationsAnswer> {
+  return (
+    await callTenant(access, ref, "GET", "/views/invitations")
+  ).json<Reach.InvitationsAnswer>();
+}
+
 export {
+  createTenantTeam as createTeam,
+  listTenantTeamMembers as teamMembers,
+  listTenantRepoTeams as repoTeams,
+  tenantReceivedInvitations as receivedInvitations,
   acceptTenantInvitation as acceptInvitation,
   admitTenantCi as admitCi,
   chargeTenantCi as chargeCi,
