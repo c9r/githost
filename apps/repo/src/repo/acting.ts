@@ -62,6 +62,7 @@ function actingOf(
     role: answer.role,
     relation: relationOf(access, answer),
     chain: answer.subject.chain,
+    pushes: answer.pushes,
   };
 }
 

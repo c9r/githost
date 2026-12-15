@@ -141,13 +141,7 @@ async function pullView(
   return {
     pull: MergeQueueOps.pullVal(access, stored),
     reviews: PullsSql.selectReviews(sql, repoId, number, 0, Pulls.VIEW_PAGE),
-    comments: IssuesSql.selectComments(
-      sql,
-      repoId,
-      number,
-      0,
-      Pulls.VIEW_PAGE,
-    ),
+    comments: IssuesSql.selectComments(sql, repoId, number, 0, Pulls.VIEW_PAGE),
     commentsLast: IssuesSql.selectLastComments(
       sql,
       repoId,
@@ -279,7 +273,11 @@ async function routePulls(
         number(),
       );
       return json(
-        await pullView(access, PullsOps.mustPull(access, number()), checksCursor),
+        await pullView(
+          access,
+          PullsOps.mustPull(access, number()),
+          checksCursor,
+        ),
       );
     }
     case "GET /pulls/:number(\\d+)/page": {
@@ -489,7 +487,13 @@ async function routePulls(
     }
     case "PUT /pulls/:number(\\d+)/reviews/:reviewId(\\d+)/dismissals": {
       const message = PullsParse.parseDismissal(await readBody(request));
-      const acting = await writer(access, "pulls:write");
+      // Dismissing undoes a verdict, so it's judged as one: pulls:review on the base, inside the
+      // caller's ref scope (main's can(pulls:review, target)).
+      const base = PullsOps.mustPull(access, number()).base.ref;
+      const acting = actingOf(
+        access,
+        await can(access, "pulls:review", { ref: "refs/heads/" + base }),
+      );
       return json(
         tx(() => {
           const r = PullsOps.dismissReview(

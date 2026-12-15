@@ -13,7 +13,6 @@ const CEILING: readonly string[] = [
   "commit-checks",
   "watches",
   // web-collab's, raised with platform-lead (2026-12-14).
-  "issue-files",
   // main's reach line, which came with the sync from main (2026-12-15).
   // web-collab's, approved by platform-lead (2026-12-15).
   // Added with platform-lead's approval (2026-12-14), for web-home's pages.
