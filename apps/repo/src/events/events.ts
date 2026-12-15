@@ -22,6 +22,8 @@ type EventSubjectKind =
   | "ref"
   | "issue"
   | "issue-comment"
+  | "label"
+  | "milestone"
   | "pull"
   | "review"
   | "review-comment"
@@ -66,7 +68,78 @@ type ShellEventType =
   | "webhooks.edited"
   | "webhooks.deleted";
 
-type EventType = ShellEventType;
+/**
+ * collab's event types. An issue's and a pull request's shared actions carry each aspect's prefix,
+ * so `issues.labeled` is an issue's and `pulls.labeled` a pull request's (GitHub's issues and
+ * pull_request events); the subject kind says which comment or review a comment event is about.
+ */
+type CollabEventType =
+  | "issues.opened"
+  | "issues.edited"
+  | "issues.renamed"
+  | "issues.closed"
+  | "issues.reopened"
+  | "issues.labeled"
+  | "issues.unlabeled"
+  | "issues.assigned"
+  | "issues.unassigned"
+  | "issues.milestoned"
+  | "issues.demilestoned"
+  | "issues.locked"
+  | "issues.unlocked"
+  | "issues.restored"
+  | "issues.comment_created"
+  | "issues.comment_edited"
+  | "issues.comment_deleted"
+  | "issues.comment_restored"
+  | "issues.reaction_created"
+  | "issues.reaction_deleted"
+  | "issues.label_created"
+  | "issues.label_edited"
+  | "issues.label_deleted"
+  | "issues.label_restored"
+  | "issues.milestone_created"
+  | "issues.milestone_edited"
+  | "issues.milestone_closed"
+  | "issues.milestone_opened"
+  | "issues.milestone_deleted"
+  | "issues.milestone_restored"
+  | "pulls.opened"
+  | "pulls.edited"
+  | "pulls.renamed"
+  | "pulls.closed"
+  | "pulls.reopened"
+  | "pulls.labeled"
+  | "pulls.unlabeled"
+  | "pulls.assigned"
+  | "pulls.unassigned"
+  | "pulls.milestoned"
+  | "pulls.demilestoned"
+  | "pulls.locked"
+  | "pulls.unlocked"
+  | "pulls.restored"
+  | "pulls.synchronized"
+  | "pulls.ready_for_review"
+  | "pulls.converted_to_draft"
+  | "pulls.review_requested"
+  | "pulls.review_request_removed"
+  | "pulls.base_changed"
+  | "pulls.merged"
+  | "pulls.head_deleted"
+  | "pulls.review_submitted"
+  | "pulls.review_edited"
+  | "pulls.review_dismissed"
+  | "pulls.review_restored"
+  | "pulls.review_comment_created"
+  | "pulls.review_comment_edited"
+  | "pulls.review_comment_deleted"
+  | "pulls.review_comment_restored"
+  | "pulls.thread_resolved"
+  | "pulls.thread_unresolved"
+  | "pulls.pending_discarded"
+  | "pulls.pending_restored";
+
+type EventType = ShellEventType | CollabEventType;
 
 /** What the event is about. */
 interface EventSubject {

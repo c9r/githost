@@ -17,6 +17,8 @@ import { DurableObject } from "cloudflare:workers";
 import type { DurableObjectState } from "@cloudflare/workers-types";
 import type { Env } from "../cloudflare.ts";
 import * as EventsSql from "../events/events-sql.ts";
+import * as IssuesSql from "../issues/issues-sql.ts";
+import * as PullsSql from "../pulls/pulls-sql.ts";
 import * as RefsDomain from "../refs/refs-domain.ts";
 import * as ProtectionSql from "../protection/protection-sql.ts";
 import * as RefsSql from "../refs/refs-sql.ts";
@@ -47,6 +49,8 @@ const MIGRATIONS: readonly Migration[] = [
   ...EventsSql.migrations,
   ...RefsSql.migrations,
   ...ProtectionSql.migrations,
+  ...IssuesSql.migrations,
+  ...PullsSql.migrations,
 ];
 
 /** A contributing aspect's routes: the rest of the path after its segment. */
