@@ -27,7 +27,6 @@ const CEILING: readonly string[] = [
   // The parity record's, one per area (platform-lead, 2026-12-15: a switch condition).
   "parity-authority",
   "parity-git",
-  "parity-engine",
   // plat-record's backup area, asked for by platform-lead (2026-12-15).
   "parity-backup",
 ];
