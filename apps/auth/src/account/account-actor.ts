@@ -1,6 +1,7 @@
 // The Account Domain's actor queue, composed (backend-actor): every aspect's message union and
 // policies, and the receiver that dispatches by type prefix to the owning aspect.
 import type * as Queue from "@githost/lib/queue";
+import * as BillingActor from "../billing/billing-actor.ts";
 import * as CredentialActor from "../credential/credential-actor.ts";
 import * as SessionActor from "../session/session-actor.ts";
 import * as StreamActor from "../stream/stream-actor.ts";
@@ -9,6 +10,7 @@ import * as TreeActor from "../tree/tree-actor.ts";
 import type * as Account from "./account.ts";
 
 type AccountMessage =
+  | BillingActor.Message
   | CredentialActor.Message
   | SessionActor.Message
   | StreamActor.Message
@@ -16,6 +18,7 @@ type AccountMessage =
   | TreeActor.Message;
 
 const accountPolicies: Queue.Policies<AccountMessage> = {
+  ...BillingActor.policies,
   ...CredentialActor.policies,
   ...SessionActor.policies,
   ...StreamActor.policies,
@@ -28,6 +31,8 @@ async function receiveAccountMessage(
   message: AccountMessage,
 ): Promise<void> {
   switch (message.type) {
+    case "billing/stripe":
+      return await BillingActor.receive(access, message);
     case "credential/retention":
       return await CredentialActor.receive(access, message);
     case "session/listed":

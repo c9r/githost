@@ -47,6 +47,10 @@ interface AuthEnv {
   readonly ADMIN_CLAIM?: string | undefined;
   readonly STRIPE_SECRET_KEY?: string | undefined;
   readonly STRIPE_WEBHOOK_SECRET?: string | undefined;
+  /** Stripe's API origin; "" is https://api.stripe.com (a stand-in's in tests). */
+  readonly STRIPE_API_BASE: string;
+  /** A customer portal configuration (bpc_…); "" is the Stripe account's default. */
+  readonly STRIPE_PORTAL_CONFIGURATION: string;
   /** The operator's plans, JSON (plan/plan-config.ts); "" is off: nothing is limited. */
   readonly PLANS: string;
   /** The instance's public origin. */

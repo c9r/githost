@@ -36,7 +36,7 @@ const info = {
         },
       },
     ],
-    billing: false,
+    billing: true,
   },
   match: ["name", "join", "providers", "claimOpen", "plans", "billing"],
 } satisfies Fixture<null, Service.SignInInfo>;

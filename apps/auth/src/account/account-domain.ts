@@ -24,6 +24,8 @@ import type { Env } from "../cloudflare.ts";
 import * as AgentsDomain from "../agents/agents-domain.ts";
 import * as AgentsOps from "../agents/agents-ops.ts";
 import * as AgentsSql from "../agents/agents-sql.ts";
+import * as BillingOps from "../billing/billing-ops.ts";
+import * as BillingSql from "../billing/billing-sql.ts";
 import * as BudgetDomain from "../budget/budget-domain.ts";
 import * as LedgerSql from "../budget/ledger-sql.ts";
 import * as ConnectorDomain from "../connector/connector-domain.ts";
@@ -70,6 +72,7 @@ const MIGRATIONS: readonly Migration[] = [
   ...TranscriptSql.migrations,
   ...TreeSql.migrations,
   ...PlanSql.migrations,
+  ...BillingSql.migrations,
 ];
 
 const notFound = (): HttpError =>
@@ -340,6 +343,31 @@ class AccountDomain extends DurableObject<Env> {
           await PlanOps.setPlan(
             access,
             PlanOps.parseChange(await AccountOps.readJson(request), Date.now()),
+          ),
+        );
+      case "GET /billing":
+        return AccountOps.json(await BillingOps.view(access));
+      case "POST /billing/checkout":
+        return AccountOps.json(
+          await BillingOps.startCheckout(
+            access,
+            BillingOps.parseCheckout(await AccountOps.readJson(request)),
+          ),
+          201,
+        );
+      case "POST /billing/portal":
+        return AccountOps.json(
+          await BillingOps.startPortal(
+            access,
+            BillingOps.parsePortal(await AccountOps.readJson(request)),
+          ),
+          201,
+        );
+      case "POST /billing/stripe":
+        return AccountOps.json(
+          BillingOps.acceptEvent(
+            context,
+            BillingOps.parsePointer(await AccountOps.readJson(request)),
           ),
         );
       case "GET /whoami":
