@@ -3949,11 +3949,11 @@ describe("the feed and reviews, as a reader sees them", () => {
     const texts = async (who: Account, q: string): Promise<unknown> => {
       const page = await ok(home, "GET", "/statuses" + q, as(who));
       const list: unknown = Reflect.get(Object(page), "statuses");
+      if (!Array.isArray(list)) throw new Error("not a statuses answer");
+      const next: unknown = Reflect.get(Object(page), "next");
       return {
-        texts: Array.isArray(list)
-          ? list.map((x: unknown): unknown => Reflect.get(Object(x), "text"))
-          : [],
-        next: Reflect.get(Object(page), "next"),
+        texts: list.map((x): unknown => Reflect.get(Object(x), "text")),
+        next,
       };
     };
     const both = {
