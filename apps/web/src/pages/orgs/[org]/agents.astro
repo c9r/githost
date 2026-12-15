@@ -1,41 +1,37 @@
 ---
 // An org's agents (/orgs/<org>/agents): the org's Bot accounts, managed by its owners: list,
-// create (`?new=1`; its first token is shown once, in this response), revoke and restore, the same
-// panel as your own agents (AgentsPanel). Members see the list read-only; anyone else gets a 404.
-// On the org's Account's agents (auth, through lib/account/agents.ts), after readOrg (who you are
-// in it); auth decides who may manage them.
+// create (`?new=1`, then on to giving it a token), revoke and restore, the same panel as your own
+// agents (AgentsPanel). Members see the list read-only; anyone else gets a 404, as the API answers.
+// On /api/v3/orgs/:org/agents (lib/agents.ts). Two calls: the org (who you are in it) and the list.
 import AgentsPanel from "../../../components/AgentsPanel.astro";
 import Button from "../../../components/Button.astro";
 import Flash from "../../../components/Flash.astro";
 import ProfileLayout from "../../../layouts/ProfileLayout.astro";
-import { agentsAction, listOwned, type ShownToken } from "../../../lib/account/agents";
-import { readOrg } from "../../../lib/account/orgs";
-import { keyAt, keyLinks, keyQuery, nameKey } from "../../../lib/paging";
+import { agentsAction, listAgents } from "../../../lib/agents";
+import { pageParam } from "../../../lib/paging";
 import { orgAgentsPath, settingsPath } from "../../../lib/format";
 import { orgTabs } from "../../../lib/nav";
+import { loadOrg } from "../../../lib/orgs";
 import { flash } from "../../../lib/page";
 
-const { services } = Astro.locals;
-const o = await readOrg(services, Astro.params.org!);
-if (o === null || o.viewerRole === null) return Astro.rewrite("/404");
+const { api } = Astro.locals;
+const o = await loadOrg(api, Astro.params.org!);
+if (!o || o.viewerRole === null) return Astro.rewrite("/404");
 const owner = o.viewerRole === "owner";
 const here = orgAgentsPath(o.login);
 const tokensFor = (login: string, q: Record<string, string> = {}) => `${settingsPath("tokens")}?${new URLSearchParams({ for: login, ...q })}`;
 
 let formError: string | null = null;
-let shown: ShownToken | null = null;
 if (Astro.request.method === "POST") {
-  // Only owners manage the org's agents; auth refuses anyone else too.
+  // Only owners manage the org's agents; the API refuses anyone else too.
   if (!owner) return Astro.rewrite("/404");
-  const r = await agentsAction(services, await Astro.request.formData(), { owner: o, here });
-  if (r !== null && "redirect" in r) return Astro.redirect(r.redirect, 303);
-  if (r !== null && "formError" in r) formError = r.formError;
-  if (r !== null && "shown" in r) shown = r.shown;
+  const r = await agentsAction(api, await Astro.request.formData(), { org: o.login, here, tokensFor });
+  if (r && "redirect" in r) return Astro.redirect(r.redirect, 303);
+  if (r) formError = r.formError;
 }
 
-const at = keyAt(Astro.url, nameKey);
-const agents = await listOwned(services, o, at.after);
-const links = keyLinks(Astro.url, at, agents.next);
+const agents = await listAgents(api, o.login, pageParam(Astro.url));
+if (agents === null) return Astro.rewrite("/404");
 const q = Astro.url.searchParams;
 const showForm = owner && (q.get("new") === "1" || formError !== null);
 const note = flash(Astro.url);
@@ -49,16 +45,14 @@ const tabs = orgTabs(o.login, o.viewerRole).map((t) => ({ label: t.label, href: 
           ? <>Agents started in {o.login}. Each has its own login, tokens and history; it reaches only the repositories and teams you add it to. Owners of {o.login} manage them.</>
           : <>Agents started in {o.login}. Its owners create, revoke and restore them.</>}
       </p>
-      {owner && !showForm && shown === null && <Button variant="primary" href={`${here}?new=1`} icon="cpu">New agent</Button>}
+      {owner && !showForm && <Button variant="primary" href={`${here}?new=1`} icon="cpu">New agent</Button>}
     </div>
     {note && <Flash variant={note.kind === "ok" ? "success" : "danger"} title={note.kind === "ok" ? "Done." : "Not done."} focus>{note.text}</Flash>}
     <AgentsPanel
       agents={agents.items}
       total={agents.total}
-      previous={links.previous}
-      following={links.next}
-      at={keyQuery(at)}
-      shown={shown}
+      numbered={{ page: agents.page, last: agents.last, next: agents.next }}
+      at={agents.page > 1 ? { page: String(agents.page) } : {}}
       here={here}
       tokensFor={tokensFor}
       manage={owner}

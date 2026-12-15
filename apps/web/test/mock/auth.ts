@@ -129,7 +129,12 @@ const refused = (status: number, type: string, message: string): Response =>
     headers: { "content-type": "application/json" },
   });
 
-/** An agents answer, as auth's agents routes give it: the owner's (a101, a1), or an agent's own. */
+/**
+ * An agents answer, as auth's agents routes give it: the owner's, or an agent's own. The caller is
+ * always ada (101), and auth's checks hold: an owner's list and create only for the Account itself
+ * (requireOwnerReader, requireCreator: the org's a1 answers 403), revoke and restore only for the
+ * agent's person owner.
+ */
 async function agentRoutes(
   at: AccountDomain,
   method: string,
@@ -146,7 +151,10 @@ async function agentRoutes(
     token: "ghp_shownonce",
     view: { ...record(record(created.token).view), accountId },
   });
+  const forbidden = () => refused(403, "forbidden", "Forbidden");
   if (Object.keys(page).length > 0) {
+    if (path === "/agents" || path.startsWith("/agents/"))
+      if (at.name !== "a101") return forbidden();
     if (method === "GET" && path === "/agents")
       return json(JSON.stringify(page));
     if (method === "POST" && path === "/agents") {
@@ -184,6 +192,7 @@ async function agentRoutes(
   });
   const key = all.find((k) => k.accountId === id);
   if (key === undefined) return undefined;
+  if (key.ownerId !== 101) return forbidden();
   if (method === "POST" && path === "/revoke")
     return json(JSON.stringify({ accountId: id, revokedAt: Date.now() }));
   if (method === "POST" && path === "/restore")

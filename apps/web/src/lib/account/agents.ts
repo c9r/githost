@@ -103,8 +103,17 @@ async function agentKey(
   });
 }
 
-/** An agent's name within its owner: `owner/name`'s second part, or the whole when it has none. */
-const nameOf = (login: string): string => login.slice(login.indexOf("/") + 1);
+/**
+ * An agent's name within `owner`: `owner/name`'s second part, or the whole when it has none; null
+ * when it names another owner (a crafted post must not act on the viewer's own agent of that name).
+ */
+function nameOf(login: string, owner: AgentsOwner): string | null {
+  const slash = login.indexOf("/");
+  if (slash < 0) return login;
+  return login.slice(0, slash).toLowerCase() === owner.login.toLowerCase()
+    ? login.slice(slash + 1)
+    : null;
+}
 
 /**
  * The agents pages' POST (create, revoke, restore), for /settings/agents and /orgs/:org/agents:
@@ -152,7 +161,12 @@ export async function agentsAction(
       };
     }
     if (action === "revoke" || action === "restore") {
-      const key = await agentKey(s, at.owner, nameOf(login));
+      const name = nameOf(login, at.owner);
+      if (name === null)
+        return {
+          redirect: flash({ failed: `${login} isn't one of these agents.` }),
+        };
+      const key = await agentKey(s, at.owner, name);
       const ref = { accountId: key.accountId };
       if (action === "revoke") {
         await s.withSeal(async (on) => {

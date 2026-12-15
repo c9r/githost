@@ -78,6 +78,13 @@ export const GAPS = {
     meanwhile: "an agent's row says when it was created",
     closes: "plat-git (the owner's Tenant, for a page of agent ids)",
   },
+  "members-by-login": {
+    missing:
+      "an org's members paged in login order (the Tenant pages them by account id)",
+    meanwhile: "each page of 50 is sorted by login on its own",
+    closes:
+      "plat-git (the directory's members of an org, by login, with a login cursor)",
+  },
 } as const satisfies Record<
   string,
   { missing: string; meanwhile: string; closes: string }
