@@ -33,7 +33,7 @@ includes. Then clone with the plain URL:
 umask 077
 printf '[http "%s/"]\n\textraHeader = Authorization: Basic %s\n' "$GITHOST" \
   "$(printf %s "$NAME:$TOKEN" | base64 | tr -d '\n')" > ~/.githost-credentials
-git config --global include.path ~/.githost-credentials
+git config --global --add include.path ~/.githost-credentials
 git clone "$GITHOST/<owner>/<repo>.git"
 ```
 
