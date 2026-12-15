@@ -481,9 +481,30 @@ function enableAutoMerge(
 }
 
 /**
+ * Whether turning pull `number`'s auto-merge off is `acting`'s own to do: it's off, or they enabled
+ * it, or the pull is theirs (main's rule). Anyone else needs to be able to merge into its base,
+ * which the route asks can() (`mayMerge`).
+ */
+function autoMergeIsTheirs(
+  access: Repo.ContextAccess,
+  acting: Issues.Acting,
+  number: number,
+): boolean {
+  const { sql } = access.context;
+  const prior = MergeSql.selectAutoMerge(sql, number);
+  const me = acting.actor.accountId;
+  return (
+    prior === null ||
+    prior.enabledBy.accountId === me ||
+    IssuesSql.selectRow(sql, number)?.authorId === me
+  );
+}
+
+/**
  * DELETE /pulls/:n/auto-merge, or githost turning it off (`acting` null: the head moved under a
  * rule that dismisses, the pull closed, or its enabler was retired, `handedFrom`). Kept as a
- * version, so the page can offer it back. A no-op when it's off.
+ * version, so the page can offer it back. A no-op when it's off. A person turns it off when it's
+ * theirs (autoMergeIsTheirs) or when they may merge (`mayMerge`, can()'s pulls:merge on the base).
  */
 function disableAutoMerge(
   access: Repo.ContextAccess,
@@ -491,6 +512,7 @@ function disableAutoMerge(
   number: number,
   reason: string | null,
   now: number,
+  mayMerge = false,
 ): void {
   const { context } = access;
   context.storage.transactionSync(() => {
@@ -498,10 +520,12 @@ function disableAutoMerge(
     if (prior === null) return;
     if (
       acting !== null &&
-      prior.enabledBy.accountId !== acting.actor.accountId &&
-      !IssuesOps.atLeast(acting, "write")
+      !mayMerge &&
+      !autoMergeIsTheirs(access, acting, number)
     )
-      forbidden("auto-merge is its enabler's, or needs write access");
+      forbidden(
+        "only who enabled auto-merge, the author, or someone who may merge turns it off",
+      );
     keep(access, acting, number, prior, "disable", now);
     MergeSql.deleteAutoMerge(context.sql, number);
     timeline(
@@ -665,6 +689,7 @@ export {
   checksChanged,
   enableAutoMerge,
   disableAutoMerge,
+  autoMergeIsTheirs,
   autoMergeRefused,
   attemptDue,
   attemptQueued,

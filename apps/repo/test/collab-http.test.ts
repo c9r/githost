@@ -560,6 +560,39 @@ describe("pulls over HTTP", () => {
 });
 
 describe("merge over HTTP", () => {
+  it("turns auto-merge off for its enabler, the pull's author, or someone who may merge: no one else", async () => {
+    const { stub, repoId } = await repo(
+      "public",
+      fakes(new Map([[MEMBER, "read"]])),
+    );
+    await call(stub, OWNER, "PATCH", "/", { settings: { allowAutoMerge: true } });
+    const pullBy = async (who: number, ref: string): Promise<string> => {
+      const opened = await call(stub, who, "POST", "/pulls", {
+        title: "Wrap " + ref,
+        head: { ref, oid: B, repoId },
+        base: { ref: "main", oid: A, repoId },
+      });
+      expect(opened.status).toBe(201);
+      const n = String((opened.body as Pulls.Stored).issue.number);
+      const on = await call(stub, OWNER, "PUT", "/pulls/" + n + "/auto-merge", {
+        method: "squash",
+      });
+      expect(on.status).toBe(200);
+      return n;
+    };
+    const owners = await pullBy(OWNER, "wrap");
+    const others = await pullBy(OTHER, "theirs");
+    const off = (who: number, n: string) =>
+      call(stub, who, "DELETE", "/pulls/" + n + "/auto-merge");
+    // A reader who neither enabled it nor opened the pull may not merge, so may not stop it.
+    expect((await off(MEMBER, owners)).status).toBe(403);
+    // The pull's author may, reading only (main's rule).
+    expect((await off(OTHER, others)).status).toBe(204);
+    expect((await call(stub, null, "GET", "/pulls/" + others)).body).toMatchObject({
+      autoMerge: null,
+    });
+  });
+
   it("reads the merge box, turns auto-merge on where allowed, shows it on the pull, and closing turns it off", async () => {
     const { stub, repoId } = await repo("public", fakes(new Map()));
     const opened = await call(stub, OWNER, "POST", "/pulls", {
