@@ -180,28 +180,33 @@ describe("an import's updates get a push's checks", () => {
     }>();
 
     const asked: unknown[] = [];
+    // As engine-cache.test's: only what engineFetch calls of the namespace.
+    const ns: {
+      idFromName(name: string): unknown;
+      get(id: unknown): { fetch(req: Request): Promise<Response> };
+    } = {
+      idFromName: (n) => n,
+      get: () => ({
+        fetch: async (req: Request) => {
+          asked.push(await req.json());
+          return Response.json({
+            error: null,
+            stored: false,
+            objects: 0,
+            bytes: 0,
+            duplicates: 0,
+            tips: [{ oid: B, kind: "commit", peeled: null }],
+            commits: [],
+            refs: [],
+            protected: [
+              { ref: "refs/heads/main", forced: true, merges: false },
+            ],
+          });
+        },
+      }),
+    };
     const engine = envWith({
-      EngineDomain: {
-        idFromName: (n: string) => n,
-        get: () => ({
-          fetch: async (req: Request) => {
-            asked.push(await req.json());
-            return Response.json({
-              error: null,
-              stored: false,
-              objects: 0,
-              bytes: 0,
-              duplicates: 0,
-              tips: [{ oid: B, kind: "commit", peeled: null }],
-              commits: [],
-              refs: [],
-              protected: [
-                { ref: "refs/heads/main", forced: true, merges: false },
-              ],
-            });
-          },
-        }),
-      },
+      EngineDomain: ns,
       ENGINE_URL: "http://engine",
     });
     const req = new Request(
