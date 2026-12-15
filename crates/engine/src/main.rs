@@ -971,6 +971,25 @@ pub(crate) fn listed_index(cfg: &Cfg, repo: &str, key: &str) -> Res<(String, gix
 /// the swap names it, and its pushed-away objects must not come back into the cache, which serves
 /// every pack on disk. Such a request may then miss an object the rewrite kept, and fails.
 fn ensure_packs(cfg: &Cfg, repo: &str, keys: &[String]) -> Res<Using> {
+    ensure_packs_counted(cfg, repo, keys, &mut Filled::default())
+}
+
+/// What one ensure_packs did: time waiting on fill locks, and the packs it fetched from R2 (one
+/// streamed get each), with their time. Repack and rewrite log it beside their own work.
+#[derive(Default)]
+pub(crate) struct Filled {
+    pub(crate) waited: std::time::Duration,
+    pub(crate) fetched: usize,
+    pub(crate) fetching: std::time::Duration,
+}
+
+impl std::fmt::Display for Filled {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "fill: {:?} waiting, {} packs fetched in {:?}", self.waited, self.fetched, self.fetching)
+    }
+}
+
+pub(crate) fn ensure_packs_counted(cfg: &Cfg, repo: &str, keys: &[String], filled: &mut Filled) -> Res<Using> {
     let using = Using::new(cfg, repo);
     if keys.iter().all(|k| marker(cfg, repo, k).exists()) {
         return Ok(using);
@@ -980,7 +999,9 @@ fn ensure_packs(cfg: &Cfg, repo: &str, keys: &[String]) -> Res<Using> {
             continue;
         }
         let lock = fill_lock(cfg, repo, k);
+        let wait = std::time::Instant::now();
         let _g = lock.lock().unwrap_or_else(|e| e.into_inner());
+        filled.waited += wait.elapsed();
         if marker(cfg, repo, k).exists() || reclaim::tombstone(cfg, repo, k).exists() {
             continue;
         }
@@ -988,8 +1009,11 @@ fn ensure_packs(cfg: &Cfg, repo: &str, keys: &[String]) -> Res<Using> {
             continue;
         }
         if !forks::link_from_owner(cfg, repo, k)? {
+            let at = std::time::Instant::now();
             let o = fetch_and_index(cfg, repo, k)?;
             record(cfg, repo, k, &o)?;
+            filled.fetched += 1;
+            filled.fetching += at.elapsed();
         }
         // A forget that ran while this filled (reclaim.rs) found the key's lock held and left its
         // copy to this fill: the tombstone it wrote first is seen here, and the copy goes.
@@ -2259,7 +2283,9 @@ fn repack(cfg: &Cfg, repo: &str, body: &[u8]) -> Res<serde_json::Value> {
         return Err("invalid repack request".into());
     }
     let t = std::time::Instant::now();
-    let _using = ensure_packs(cfg, repo, &r.packs)?;
+    let mut filled = Filled::default();
+    let _using = ensure_packs_counted(cfg, repo, &r.packs, &mut filled)?;
+    let work = std::time::Instant::now();
     let pack_dir = objects_dir(cfg, repo).join("pack");
     // The merge cap (LANDING #124): the gateway's plan never merges more than it, so this
     // refuses only a misconfiguration (the gateway's cap above the engine's), before any work.
@@ -2285,12 +2311,20 @@ fn repack(cfg: &Cfg, repo: &str, body: &[u8]) -> Res<serde_json::Value> {
         drop_merged(cfg, repo, &r, None);
         return Ok(serde_json::json!({"key": r.key, "objects": 0, "bytes": 0}));
     }
+    let selected = work.elapsed();
     let db = odb(cfg, repo)?;
+    let at = std::time::Instant::now();
     let counts = count(&db, ids.into_iter().collect(), AsIs)?;
-    let (o, bytes) = store_counts(cfg, repo, &r.key, &db, counts)?;
+    let counted = at.elapsed();
+    let (o, bytes, stored) = store_counts(cfg, repo, &r.key, &db, counts)?;
     let new_name = o.index.data_hash.to_string();
     let freed = drop_merged(cfg, repo, &r, Some(&new_name));
-    eprintln!("repack {repo}: {} packs into {} objects, {bytes} bytes, in {:?}; {freed} cache bytes freed", r.merge.len(), o.index.num_objects, t.elapsed());
+    eprintln!(
+        "repack {repo}: {} packs into {} objects, {bytes} bytes, in {:?} ({filled}; select {selected:?}, count {counted:?}, {stored}); {freed} cache bytes freed",
+        r.merge.len(),
+        o.index.num_objects,
+        t.elapsed()
+    );
     Ok(serde_json::json!({"key": r.key, "objects": o.index.num_objects, "bytes": bytes}))
 }
 
@@ -2300,9 +2334,12 @@ fn repack(cfg: &Cfg, repo: &str, body: &[u8]) -> Res<serde_json::Value> {
 /// needs room for it once (engine-size.ts sizes each class's disk by that). Stored before its
 /// marker (drop_merged's invariant); when the upload fails, the files are removed unless another
 /// key's marker names the same pack. → the index outcome and the pack's bytes.
-fn store_counts(cfg: &Cfg, repo: &str, key: &str, db: &gix::odb::Handle, counts: Vec<gix_pack::data::output::Count>) -> Res<(gix_pack::bundle::write::Outcome, u64)> {
+fn store_counts(cfg: &Cfg, repo: &str, key: &str, db: &gix::odb::Handle, counts: Vec<gix_pack::data::output::Count>) -> Res<(gix_pack::bundle::write::Outcome, u64, Stored)> {
     let pack_dir = objects_dir(cfg, repo).join("pack");
+    let at = std::time::Instant::now();
     let o = index_streamed(&pack_dir, |w| write_counts(db, counts, w))?;
+    let written = at.elapsed();
+    let at = std::time::Instant::now();
     let name = o.index.data_hash.to_string();
     let pack = pack_dir.join(format!("pack-{name}.pack"));
     let bytes = std::fs::metadata(&pack)?.len();
@@ -2315,7 +2352,19 @@ fn store_counts(cfg: &Cfg, repo: &str, key: &str, db: &gix::odb::Handle, counts:
         return Err(e);
     }
     record(cfg, repo, key, &o)?;
-    Ok((o, bytes))
+    Ok((o, bytes, Stored { written, uploaded: at.elapsed() }))
+}
+
+/// A stored pack's time: written and indexed in the cache, then uploaded to R2.
+pub(crate) struct Stored {
+    written: std::time::Duration,
+    uploaded: std::time::Duration,
+}
+
+impl std::fmt::Display for Stored {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "write and index {:?}, upload {:?}", self.written, self.uploaded)
+    }
 }
 
 /// Drop the merged packs from this repository's cache once the repack output holds their
@@ -2521,31 +2570,53 @@ fn upload_pack(cfg: &Cfg, repo: &str, body: &[u8], v2: bool, tags: &str, not: Op
         return;
     }
 
-    // The pack goes to R2 (bounded bodies: a pack never crosses the Container boundary in a
-    // response); this response carries the protocol lines before it, and the pack's key and
-    // size in headers. The gateway streams the pack from R2 in side-band and deletes it. The
-    // pack streams to R2 in parts as it is written (`Upload`): no copy of it on disk, so
-    // concurrent clones cost the disk nothing and each holds at most one part in memory.
-    let key = format!("{repo}/fetch-{}.pack", unique_id());
-    let made = (|| -> Res<u64> {
-        let mut up = Upload::new(cfg, &format!("{}/internal/packs/{key}", cfg.gateway), &key);
-        write_pack(&db, &spec, shallow.as_ref(), &mut up)?;
-        up.finish()
-    })();
-    match made {
-        Ok(bytes) => {
-            let h = |n: &str, v: &str| tiny_http::Header::from_bytes(n, v).unwrap();
-            let res = tiny_http::Response::from_data(head)
-                .with_header(ctype)
-                .with_header(h("x-githost-pack-key", &key))
-                .with_header(h("x-githost-pack-bytes", &bytes.to_string()))
-                .with_header(h("x-githost-sideband", &max.to_string()));
-            req.respond(res).ok();
+    // The pack streams back in this response as it is written, after the protocol lines before it
+    // (`x-githost-pack-stream`: their length; the gateway frames the rest in side-band). Writing it
+    // to R2 first and answering only once it was all stored left git with no byte for as long as a
+    // large clone took to build: minutes, and a client that looked hung. The response is written
+    // here, chunk by chunk, so the protocol lines leave at once (tiny_http's own chunking holds
+    // 8 KiB before it sends any) and memory holds one 64 KiB chunk.
+    let head_len = head.len();
+    let mut socket = req.into_writer();
+    let started = write!(
+        socket,
+        "HTTP/1.1 200 OK\r\nContent-Type: application/x-git-upload-pack-result\r\nx-githost-pack-stream: {head_len}\r\nx-githost-sideband: {max}\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n"
+    );
+    let mut out = std::io::BufWriter::with_capacity(1 << 16, Chunked(socket));
+    let sent = started
+        .map_err(|e| -> Box<dyn std::error::Error + Send + Sync> { e.into() })
+        .and_then(|()| Ok(out.write_all(&head)?))
+        .and_then(|()| Ok(out.flush()?))
+        .and_then(|()| write_pack(&db, &spec, shallow.as_ref(), &mut out))
+        .and_then(|()| Ok(out.flush()?));
+    match sent {
+        // The last chunk: only a pack written whole ends the body, so a failure reads as one.
+        Ok(()) => {
+            if let Ok(mut c) = out.into_inner() {
+                c.0.write_all(b"0\r\n\r\n").and_then(|()| c.0.flush()).ok();
+            }
         }
-        Err(e) => {
-            eprintln!("engine: upload-pack: {e}");
-            fail(req, 500, e.to_string());
+        Err(e) => eprintln!("engine: upload-pack {repo}: {e}"),
+    }
+}
+
+/// HTTP/1.1 chunked transfer, each write one chunk, sent at once.
+struct Chunked<W: Write>(W);
+
+impl<W: Write> Write for Chunked<W> {
+    fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+        if b.is_empty() {
+            return Ok(0);
         }
+        write!(self.0, "{:x}\r\n", b.len())?;
+        self.0.write_all(b)?;
+        self.0.write_all(b"\r\n")?;
+        self.0.flush()?;
+        Ok(b.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.0.flush()
     }
 }
 

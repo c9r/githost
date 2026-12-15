@@ -36,7 +36,7 @@ use gix::ObjectId;
 use gix::objs::{Find, Kind};
 use gix_pack::data::output::count::objects::ObjectExpansion::{AsIs, TreeAdditionsComparedToAncestor, TreeContents};
 
-use crate::{Cfg, RepackReq, Res, count, drop_merged, ensure_packs, marker, objects_dir, odb, parse_oids, store_counts, valid_key};
+use crate::{Cfg, Filled, RepackReq, Res, count, drop_merged, ensure_packs, ensure_packs_counted, marker, objects_dir, odb, parse_oids, store_counts, valid_key};
 
 #[derive(serde::Deserialize)]
 struct ScanReq {
@@ -236,9 +236,12 @@ pub(crate) fn rewrite(cfg: &Cfg, repo: &str, body: &[u8]) -> Res<serde_json::Val
         return Err("invalid rewrite request".into());
     }
     let t = std::time::Instant::now();
-    let _using = ensure_packs(cfg, repo, &r.packs)?;
+    let mut filled = Filled::default();
+    let _using = ensure_packs_counted(cfg, repo, &r.packs, &mut filled)?;
     let db = odb(cfg, repo)?;
+    let at = std::time::Instant::now();
     let (reach, _) = reachable(&db, &parse_oids(&r.roots))?;
+    let walked = at.elapsed();
     let packs = listed(cfg, repo, &r.packs)?;
     let all = entries(&packs[i]);
     let keep: Vec<ObjectId> = all.iter().filter(|(id, _)| live(&packs, i, id, &reach)).map(|(id, _)| *id).collect();
@@ -253,11 +256,11 @@ pub(crate) fn rewrite(cfg: &Cfg, repo: &str, body: &[u8]) -> Res<serde_json::Val
     }
     let n = keep.len();
     let counts = count(&db, keep, AsIs)?;
-    let (o, bytes) = store_counts(cfg, repo, &r.key, &db, counts)?;
+    let (o, bytes, stored) = store_counts(cfg, repo, &r.key, &db, counts)?;
     drop(db);
     let freed = drop_merged(cfg, repo, &req, Some(&o.index.data_hash.to_string()));
     eprintln!(
-        "rewrite {repo}: kept {n} of {} objects, {} → {bytes} bytes, in {:?}; {freed} cache bytes freed",
+        "rewrite {repo}: kept {n} of {} objects, {} → {bytes} bytes, in {:?} ({filled}; walk {walked:?}, {stored}); {freed} cache bytes freed",
         all.len(),
         packs[i].bytes,
         t.elapsed()
