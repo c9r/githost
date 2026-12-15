@@ -3738,6 +3738,8 @@ try {
     name: "hale",
     admin: true,
   });
+  // A site administrator reads only what she's granted: hale administers atlas, as ada does.
+  await grant("atlas", hale, "admin");
   const hb = browser();
   await hb.post("/signin", { name: "hale", token: hale.token });
 
