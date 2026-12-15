@@ -413,6 +413,32 @@ interface IssueEdit {
   readonly body?: string | undefined;
 }
 
+/** POST /record/promote: issue file `path`'s unticked checklist item `item` made a child issue. */
+interface Promotion {
+  readonly path: string;
+  readonly item: string;
+  /** The child's title; the item's text when not given. */
+  readonly title: string;
+  readonly body: string;
+}
+
+/** POST and PATCH /record/board/columns: a column added (before `before`, else before the last), or renamed. */
+type ColumnChange =
+  | { readonly add: string; readonly before: string | null }
+  | { readonly from: string; readonly to: string };
+
+/** A columns change's answer: the schema file written, the columns now, and the issues moved. */
+interface ColumnsWritten {
+  readonly project: string;
+  readonly schema: string;
+  readonly columns: readonly string[];
+  readonly moved: number;
+  readonly commit: string;
+}
+
+/** Issues one column rename moves, at most: one commit, one engine read with the schema file. */
+const COLUMN_MOVES = 50;
+
 /** A write's answer: the file, the commit, and an issue file's number (null for others). */
 interface Written {
   readonly path: string;
@@ -490,9 +516,13 @@ export type {
   NewIssue,
   NewComment,
   IssueEdit,
+  Promotion,
+  ColumnChange,
+  ColumnsWritten,
   Written,
 };
 export {
+  COLUMN_MOVES,
   PAGE_CARDS,
   OUTSIDE_COLUMNS,
   SIMILAR_SCAN,
