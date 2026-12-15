@@ -1,4 +1,4 @@
-// The tool table (design/mcp.md, "Tools"): every tool declares a purpose and a bound of at most 4,
+// The tool table (design/mcp.md, "Tools"): every tool declares a purpose and a bound of at most MAX_TOOL_BOUND,
 // a call makes at most its bound in client calls (counted by the fakes), tools/list lists only the
 // registered tools a caller's kind sees, and each registered tool against fakes of its clients:
 // what it sends, with which claims, and what it answers.
@@ -237,7 +237,7 @@ function answerFor(s: Sent): Answer {
 }
 
 describe("the tool table", () => {
-  it("gives every tool a purpose and a bound of 1 to 4, and a unique name", () => {
+  it("gives every tool a purpose and a bound of 1 to MAX_TOOL_BOUND, and a unique name", () => {
     for (const t of ALL_TOOLS) {
       expect(t.purpose, t.name).toMatch(/^[a-z][a-z-]*$/);
       expect(t.bound, t.name).toBeGreaterThanOrEqual(1);
@@ -626,7 +626,7 @@ describe("send", () => {
       ],
     });
     const many = await callTool(w, w.accounts.agent.token, "send", {
-      to: ["a", "b", "c", "d"],
+      to: ["a", "b", "c", "d", "e", "f"],
       text: "hi",
     });
     expect(at(many.body, "result", "isError")).toBe(true);
