@@ -617,6 +617,26 @@ const NEW_REPO_ID = 601;
 
 /** repo's `POST /repos`: S(api, acceptance) for the acceptance org; `taken` 422, `deleted` 409. */
 async function fakeRepoService(s: Sent): Promise<Answer> {
+  // The merged reads' `readable`: acceptance/pin (501) is public, and every reader reads it.
+  if (s.method === "POST" && s.path === "/reads/readable") {
+    const ids = field(s.body, "ids");
+    const pin = {
+      repoId: 501,
+      name: "pin",
+      ownerId: 1,
+      ownerLogin: "acceptance",
+      visibility: "public",
+    };
+    return {
+      status: 200,
+      body: {
+        found:
+          Array.isArray(ids) && ids.includes(501)
+            ? [{ asked: "acceptance/pin", repo: pin }]
+            : [],
+      },
+    };
+  }
   // A job's log, on its dispatch's claims as repo opens them: the job, its log stored.
   const log = /^\/ci\/(\d+)\/dispatches\/([^/]+)\/jobs\/(\d+)\/log$/.exec(
     s.path,

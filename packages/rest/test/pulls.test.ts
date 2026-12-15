@@ -46,7 +46,23 @@ void describe("createPull", () => {
       head: { ref: "patch", repoId: WEB, oid: "f".repeat(40) },
       base: { ref: "main", repoId: KIOSK },
     });
-    within(counts, BOUNDS.createPull, 5);
+    within(counts, BOUNDS.createPull, 6);
+  });
+
+  void it("shows the base and a fork head private as the caller reads them: public, or not readable", async () => {
+    const seen = async (headRepo: string) => {
+      const { deps } = world(mona);
+      const p = await createPull(deps, "mona", "kiosk", {
+        title: "Patch",
+        head: "hubber:patch",
+        head_repo: headRepo,
+        base: "main",
+      });
+      return [p.base.repo.private, p.head.repo?.private];
+    };
+    // hubber/web is public; hubber/secret is one Mona can't read, so it reads private.
+    assert.deepEqual(await seen("hubber/web"), [false, false]);
+    assert.deepEqual(await seen("hubber/secret"), [false, true]);
   });
 
   void it("refuses a fork head with no such repository or branch, opening nothing (422)", async () => {
@@ -107,7 +123,7 @@ void describe("createPull", () => {
     assert.equal(p.head.ref, "trim-footer");
     assert.equal(p.base.ref, "main");
     assert.equal(p.url, ORIGIN + "/api/v3/repos/mona/kiosk/pulls/5");
-    within(counts, BOUNDS.createPull, 3);
+    within(counts, BOUNDS.createPull, 4);
   });
 
   void it("refuses a body without title, head or base, and a fork's head, before any call", async () => {
@@ -157,7 +173,7 @@ void describe("pulls: list, read, edit, merge", () => {
     assert.equal(page.items.length, 1);
     assert.equal(page.items[0]?.head.ref, "trim-footer");
     assert.notEqual(page.next, null);
-    within(counts, BOUNDS.listPulls, 3);
+    within(counts, BOUNDS.listPulls, 4);
     await assert.rejects(
       listPulls(deps, "mona", "kiosk", { state: "merged" }, {}),
       status(422),
@@ -185,7 +201,8 @@ void describe("pulls: list, read, edit, merge", () => {
       p.url,
       ORIGIN + "/api/v3/repos/mona/kiosk/pulls/" + String(p.number),
     );
-    within(counts, BOUNDS.getPull, 3);
+    assert.equal(p.base.repo.private, false);
+    within(counts, BOUNDS.getPull, 4);
     const e = await editPull(deps, "mona", "kiosk", 5, { body: "Shorter." });
     assert.equal(e.body, "Shorter.");
     await assert.rejects(

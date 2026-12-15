@@ -2217,7 +2217,7 @@ const rootValue = {
     return {
       clientMutationId: mutationId(i),
       // Its fields read its view (the plan charges it): the answer's shape is REST's.
-      pullRequest: new PullRequestNode(ctx, scope, made.number, {}),
+      pullRequest: new PullRequestNode(ctx, scope, made.issue.number, {}),
     };
   },
   async addPullRequestReview(
