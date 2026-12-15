@@ -30,6 +30,10 @@ const decider = (d: Decision) =>
         name: d.decided_by.author.login ?? d.decided_by.author.name,
         kind: d.decided_by.author.kind === "unknown" ? undefined : d.decided_by.author.kind,
       };
+// An owned agent's login names its owner ("ines/planner"), so it reads "planner for ines" as elsewhere.
+const ownerOf = (login: string) => (login.includes("/") ? login.slice(0, login.lastIndexOf("/")) : undefined);
+// Whose answer it is, when an agent wrote it down for them: whom the file asks.
+const whose = (d: Decision) => (d.reported && d.for.length > 0 ? d.for.join(" and ") : null);
 const asker = (d: Decision) => d.asked_by?.login ?? d.asked_by?.name ?? null;
 const lists = rest.length > 0 ? [head, rest] : [head];
 ---
@@ -47,9 +51,10 @@ const lists = rest.length > 0 ? [head, rest] : [head];
               <Icon name="law" />
               <div class="dd-main">
                 <a class="dd-t" href={decisionPath(repo, d.path)}>{d.title}</a>
-                <p class="dd-a"><strong>{d.decided}</strong></p>
                 <p class="small muted dd-by">
-                  {by !== null && <span>{d.reported ? "recorded by" : "by"} <Who name={by.name} kind={by.kind} link={false} size={16} /></span>}
+                  <strong class="dd-a">{d.decided}</strong>
+                  {whose(d) !== null && <span>{whose(d)}’s answer</span>}
+                  {by !== null && <span>{d.reported ? "recorded by" : "decided by"} <Who name={by.name} kind={by.kind} forWhom={by.kind === "agent" ? ownerOf(by.name) : undefined} link={false} size={16} /></span>}
                   {d.decided_by !== null && <Time at={Date.parse(d.decided_by.at)} />}
                   {from !== null && from !== by?.name && <span>asked by {from}</span>}
                 </p>
@@ -64,14 +69,14 @@ const lists = rest.length > 0 ? [head, rest] : [head];
 </section>
 <style>
   .lede { margin: 0; }
-  .dd-list { list-style: none; margin-inline: 0; margin-bottom: 0; padding: 0; }
+  .dd-list { list-style: none; padding: 0; }
   .dd { display: grid; grid-template-columns: 16px minmax(0, 1fr); column-gap: var(--space-3); align-items: start; }
   /* Outranks the one-line row's centered lead (components.css): the icon hangs on the title's line. */
   li.dd.box-row > :global(.octicon:first-child) { align-self: start; margin-block-start: calc((1lh - 16px) / 2); color: var(--fg-muted); }
   .dd-main { min-width: 0; overflow-wrap: anywhere; }
   .dd-t { min-block-size: 24px; display: inline-block; font-weight: var(--fw-semibold); }
-  .dd-a, .dd-by { margin: var(--space-1) 0 0; }
-  .dd-by { display: flex; flex-wrap: wrap; align-items: baseline; }
+  .dd-a { color: var(--fg-default); font-weight: var(--fw-semibold); }
+  .dd-by { margin: var(--space-1) 0 0; display: flex; flex-wrap: wrap; align-items: baseline; }
   .dd-by > :global(* + *)::before { content: "·"; margin-inline: var(--space-1); }
   .more > summary { cursor: pointer; color: var(--fg-muted); padding: var(--space-1) var(--head-inset); }
   .more > .dd-list { margin-top: var(--space-2); }
