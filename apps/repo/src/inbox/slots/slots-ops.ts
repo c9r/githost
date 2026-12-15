@@ -814,6 +814,7 @@ async function settle(
   const due = SlotsSql.due(sql, start, SETTLE_TURN);
   const self = context.entity.accountId;
   const chain = ChainSql.select(sql);
+  const maker = ChainSql.makerOf(chain);
   const checked = (r: SlotsSql.DueRow): Inbox.RepoRef | undefined => {
     const repo = stored(r.repo, repoRefOf);
     return repo !== undefined && repo.visibility !== "public" && r.admin === 0
@@ -837,7 +838,7 @@ async function settle(
     turn ??= {
       tenantId: repo.tenantId,
       repos: new Set(),
-      accounts: new Set([self]),
+      accounts: new Set(maker === undefined ? [self] : [self, maker]),
       roles: new Map(),
     };
     if (repo.tenantId !== turn.tenantId) continue;
@@ -910,6 +911,15 @@ async function settle(
         (repo === undefined || !writes(roles.get(pairKey(repo.repoId, self))))
       )
         SlotsSql.dropAskers(sql, r.key);
+      // Auth trusts everyone in the chain, and can't tell that its maker left: the wake leaves them
+      // out. Judged whoever the line's actor is, since they may be among those folded into it.
+      if (maker !== undefined)
+        SlotsSql.setMakerOut(
+          sql,
+          r.key,
+          repo !== undefined &&
+            whoOf(chain, self, maker, repo, roles).relation !== "person",
+        );
       const out = fireSlot(context, r.key, t, who);
       if (out !== undefined) fired.push(out);
     }

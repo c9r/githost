@@ -4,6 +4,7 @@ import type { SqlStorage } from "@cloudflare/workers-types";
 import migration0001 from "../../../migrations/slots/0001-slots.sql";
 import migration0002 from "../../../migrations/slots/0002-leased.sql";
 import migration0003 from "../../../migrations/slots/0003-reach.sql";
+import migration0004 from "../../../migrations/slots/0004-maker-out.sql";
 import type { Migration } from "@githost/lib/migrate";
 import { scopeTerm } from "../inbox-scope.ts";
 import type * as Inbox from "../inbox.ts";
@@ -15,6 +16,7 @@ const slotsMigrations: readonly Migration[] = [
   { aspect: "slots", version: 1, name: "slots", sql: migration0001 },
   { aspect: "slots", version: 2, name: "leased", sql: migration0002 },
   { aspect: "slots", version: 3, name: "reach", sql: migration0003 },
+  { aspect: "slots", version: 4, name: "maker-out", sql: migration0004 },
 ];
 
 /** slots/settle's mark. */
@@ -286,6 +288,18 @@ function dropAskers(sql: SqlStorage, key: string): void {
     .toArray();
 }
 
+/** Whether the agent's maker may have left its organization, as this settle judged it. */
+function setMakerOut(sql: SqlStorage, key: string, out: boolean): void {
+  sql
+    .exec(
+      "UPDATE slots SET maker_out = ? WHERE key = ? AND maker_out != ? RETURNING key",
+      Number(out),
+      key,
+      Number(out),
+    )
+    .toArray();
+}
+
 // ---- the agents' channel ----
 
 const READY =
@@ -450,6 +464,8 @@ type WaitingRow = {
   readonly askers: string;
   readonly by: string;
   readonly reason: string;
+  /** 1: the agent's maker may have left its organization, and their change is no cause. */
+  readonly makerOut: number;
 };
 
 /**
@@ -459,7 +475,7 @@ type WaitingRow = {
 function waitingSlots(sql: SqlStorage, limit: number): WaitingRow[] {
   return sql
     .exec<WaitingRow>(
-      "SELECT th.actor, s.askers, s.by, th.reason FROM slots s JOIN threads th ON th.key = s.key " +
+      "SELECT th.actor, s.askers, s.by, th.reason, s.maker_out AS makerOut FROM slots s JOIN threads th ON th.key = s.key " +
         "WHERE s.fired IS NOT NULL AND (s.delivered IS NULL OR s.delivered != s.fired) " +
         "AND th.unread = 1 AND th.done = 0 AND (s.reach IS NULL OR s.reach != 'send') ORDER BY th.updated_at LIMIT ?",
       limit,
@@ -519,6 +535,7 @@ export {
   settleFold,
   settleNothing,
   settleRing,
+  setMakerOut,
   slotsMigrations as migrations,
   updateSeen,
   upsertSlot as upsert,

@@ -2361,6 +2361,44 @@ describe("who's asking", () => {
     expect(wakes()).toEqual([[[A.member], []]]);
   });
 
+  it("doesn't count an organization's agent's maker as waking it once they may have left", async () => {
+    const name = await fresh("orgAgent");
+    await chainOf(
+      name,
+      { owner: A.org, chain: [A.member], version: 1 },
+      "orgAgent",
+    );
+    await ok(name, "POST", "/deliveries/take", as("orgAgent"));
+    const repo: Inbox.RepoRef = {
+      repoId: 888,
+      tenantId: A.org,
+      visibility: "public",
+    };
+    const other: Inbox.ActorRef = { ...member, accountId: A.stranger };
+    const say = (n: number, event: string, actor: Inbox.ActorRef, ms = 0) =>
+      deliver(
+        name,
+        delivery(n, { event, repo, actor, at: 1_700_000_000_000 + ms }),
+      );
+    // There: their comment is a cause, and still is when someone else's folds in after it.
+    fake.roles.set("888:" + String(A.member), "read");
+    fake.roles.set("888:" + String(A.stranger), null);
+    await say(1, "m1", member);
+    await say(1, "m2", other, 500);
+    await settle(name, 120_000);
+    await settle(name);
+    expect([...(wakes().at(-1)?.[0] ?? [])].toSorted((a, b) => a - b)).toEqual(
+      [A.member, A.stranger].toSorted((a, b) => a - b),
+    );
+    // Gone: the same two comments name only the other.
+    fake.roles.set("888:" + String(A.member), null);
+    await say(1, "m3", member, 1_000);
+    await say(1, "m4", other, 1_500);
+    await settle(name, 120_000);
+    await settle(name);
+    expect(wakes().at(-1)?.[0]).toEqual([A.stranger]);
+  });
+
   it("wakes no one for what was only sent, until something else waits with it", async () => {
     const name = await gone();
     await deliver(
