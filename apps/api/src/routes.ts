@@ -1520,6 +1520,33 @@ const REST_ROUTES: readonly Route[] = [
   },
   {
     aspect: "rest",
+    method: "POST",
+    path: "/api/repos/:owner/:repo/board/columns",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "?project=<path>, {value, before?}: a board column added before `before` (else before the closed one), one commit of the project's schema file by the caller: rest changeColumns (≤2), the Repo's POST /record/board/columns. 201 Record.ColumnsWritten; 401 anonymous; 403 no push there; 404 no project; 409 the record catching up; 422 a value taken or not a word. Also at /record/board/columns, main's older path.",
+  },
+  {
+    aspect: "rest",
+    method: "PATCH",
+    path: "/api/repos/:owner/:repo/board/columns/:value",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "?project=<path>, {value?, color?, description? (≤200), limit? (1 to 10,000)}, null clearing a detail: the column renamed (its issues moved, ≤50) and its details set, one commit by the caller: rest changeColumns (≤2). Record.ColumnsWritten; 404 no such column; 422 invalid details, or issues of the column on other branches. Also at /record/board/columns/:value.",
+  },
+  {
+    aspect: "rest",
+    method: "DELETE",
+    path: "/api/repos/:owner/:repo/board/columns/:value",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "?project=<path>: an empty column deleted, with its look, one commit by the caller: rest changeColumns (≤2). Record.ColumnsWritten; 404 no such column; 422 the last (closed) column, or an issue file in it on any branch. Also at /record/board/columns/:value.",
+  },
+  {
+    aspect: "rest",
     method: "GET",
     path: "/api/repos/:owner/:repo/projects",
     accepts: [raw, anonymous],

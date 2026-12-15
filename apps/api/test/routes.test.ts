@@ -693,6 +693,29 @@ const CASES: readonly Case[] = [
       return w;
     },
   },
+  ...(
+    [
+      ["POST", "/board/columns", "", { value: "review" }],
+      ["POST", "/record/board/columns", "", { value: "review" }],
+      ["PATCH", "/board/columns", "/doing", { limit: 3 }],
+      ["DELETE", "/board/columns", "/todo", undefined],
+    ] as const
+  ).map(
+    ([method, path, value, body]): Case => ({
+      method,
+      route: "/api/repos/:owner/:repo/board/columns" + (value === "" ? "" : "/:value"),
+      name: "a signed-in caller changes a board's columns: " + method + " " + path + value,
+      exact: false,
+      async run() {
+        const w = fakeWorld();
+        await call(w, method, "/api/repos/acceptance/pin" + path + value, {
+          auth: "Bearer " + w.accounts.person.token,
+          ...(body === undefined ? {} : { body }),
+        });
+        return w;
+      },
+    }),
+  ),
   ...[
     "/api/repos/acceptance/pin/projects",
     "/api/repos/acceptance/pin/projects?path=",
@@ -1186,6 +1209,10 @@ describe("each route's subrequest bound", () => {
       "/api/v3/search/code": 3 + Search.BOUNDS.searchCode,
       "/api/repos/:owner/:repo/record": 3 + RecordRest.BOUNDS.getRecord,
       "/api/repos/:owner/:repo/projects": 3 + RecordRest.BOUNDS.getProjects,
+      "/api/repos/:owner/:repo/board/columns":
+        3 + RecordRest.BOUNDS.changeColumns,
+      "/api/repos/:owner/:repo/board/columns/:value":
+        3 + RecordRest.BOUNDS.changeColumns,
     });
     const P = "/api/v3/repos/:owner/:repo";
     expect(
@@ -1412,6 +1439,12 @@ describe("each route's subrequest bound", () => {
       "GET /api/repos/:owner/:repo/projects": 3 + RecordRest.BOUNDS.getProjects,
       "POST /api/repos/:owner/:repo/projects":
         3 + RecordRest.BOUNDS.createProject,
+      "POST /api/repos/:owner/:repo/board/columns":
+        3 + RecordRest.BOUNDS.changeColumns,
+      "PATCH /api/repos/:owner/:repo/board/columns/:value":
+        3 + RecordRest.BOUNDS.changeColumns,
+      "DELETE /api/repos/:owner/:repo/board/columns/:value":
+        3 + RecordRest.BOUNDS.changeColumns,
       "POST /api/runner/ci/dispatches/:id/jobs/:jobId/log": 1,
       "POST /api/graphql": 10,
       ...Object.fromEntries(
