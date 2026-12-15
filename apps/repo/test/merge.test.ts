@@ -411,7 +411,7 @@ describe("merge: mergeability", () => {
     expect(calls).toEqual([
       {
         action: "mergeability",
-        params: { ours: A, theirs: B, owners: false, size: true },
+        params: { ours: A, theirs: B, owners: false, size: true, paths: 1000 },
       },
     ]);
     expect(out.check?.methods.rebase.state).toBe("conflict");

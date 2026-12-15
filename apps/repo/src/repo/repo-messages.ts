@@ -16,6 +16,7 @@ import * as RefsActor from "../refs/refs-actor.ts";
 import * as ReplicationActor from "../replication/replication-actor.ts";
 import * as StoredActor from "../stored/stored-actor.ts";
 import * as WatchesActor from "../watches/watches-actor.ts";
+import * as OverlapActor from "../overlap/overlap-actor.ts";
 import * as RepoActor from "./repo-actor.ts";
 import type * as Repo from "./repo.ts";
 import type * as RepoSql from "./repo-sql.ts";
@@ -34,7 +35,8 @@ type RepoDomainMessage =
   | DecisionsActor.Message
   | RecordActor.Message
   | ProtectionActor.Message
-  | WatchesActor.Message;
+  | WatchesActor.Message
+  | OverlapActor.Message;
 
 async function receiveRepoDomainMessage(
   access: Queue.ReceiveAccess<Repo.Context>,
@@ -78,6 +80,8 @@ async function receiveRepoDomainMessage(
       );
     case "watches":
       return WatchesActor.receive(access, message as WatchesActor.Message);
+    case "overlap":
+      return OverlapActor.receive(access, message as OverlapActor.Message);
     default:
       throw new Error("Unknown actor-queue prefix: " + message.type);
   }
@@ -97,6 +101,7 @@ const repoDomainPolicies: Queue.Policies<RepoDomainMessage> = {
   ...PacksActor.policies,
   ...ProtectionActor.policies,
   ...WatchesActor.policies,
+  ...OverlapActor.policies,
 };
 
 const contract = (message: string): never => {

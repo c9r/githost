@@ -42,6 +42,11 @@ interface RefCommand {
  */
 interface RefChanged {
   readonly paths: readonly string[];
+  /**
+   * Those of `paths` this update set back to the default branch's version (overlap.rs `reverted`):
+   * changed against the old tip (a watch hears them), but no longer the branch's own work.
+   */
+  readonly reverted: readonly string[];
   readonly oids: readonly (readonly [string, string])[] | null;
   readonly truncated: boolean;
 }

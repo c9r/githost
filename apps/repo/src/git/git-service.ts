@@ -272,8 +272,10 @@ function changedOf(t: TipPaths): Refs.Changed | null {
   const all = [...t.paths, ...(t.reverted ?? [])];
   const oids =
     t.oids !== undefined && t.oids.length === all.length ? t.oids : null;
+  const kept = new Set(all.slice(0, CHANGED_MAX));
   return {
     paths: all.slice(0, CHANGED_MAX),
+    reverted: (t.reverted ?? []).filter((p) => kept.has(p)),
     oids: oids === null ? null : oids.slice(0, CHANGED_MAX),
     // overlap.rs stops listing set-back paths at REVERTED_LISTED without saying so: at the cap,
     // some may be missing.

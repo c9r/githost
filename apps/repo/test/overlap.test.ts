@@ -1,0 +1,399 @@
+// The overlap aspect (program notebooks/overlap.md, watches-port.md; the gateway's overlap tests),
+// over real DO SQL: a ref update through RefsOps.apply arms overlap/fold; a step folds the push into
+// the path index and tells the agents on both sides of a new overlap once, on the outbox; a pull
+// request's measured paths replace its head's rows; one line of work is never an overlap; a closed
+// pull request, a deleted branch and a stale one leave the index; and the reads web and MCP use.
+import { actBy } from "./fixtures/acts.ts";
+import { describe, expect, it } from "vitest";
+import type * as Inbox from "../src/inbox/inbox.ts";
+import * as MergeActor from "../src/merge/merge-actor.ts";
+import * as IssuesOps from "../src/issues/issues-ops.ts";
+import * as IssuesSql from "../src/issues/issues-sql.ts";
+import * as Overlap from "../src/overlap/overlap.ts";
+import * as OverlapOps from "../src/overlap/overlap-ops.ts";
+import * as PullsOps from "../src/pulls/pulls-ops.ts";
+import * as RefsOps from "../src/refs/refs-ops.ts";
+import type * as Refs from "../src/refs/refs.ts";
+import { ZERO_OID } from "../src/refs/refs.ts";
+import type * as Repo from "../src/repo/repo.ts";
+import {
+  AGENT,
+  OTHER,
+  OWNER,
+  PERSON,
+  T0,
+  acting,
+  queued,
+  withCollab,
+} from "./fixtures/collab-world.ts";
+import { engineAnswering, type EngineCall } from "./fixtures/engine-fake.ts";
+
+const A = "a".repeat(40);
+const B = "b".repeat(40);
+const C = "c".repeat(40);
+const D = "d".repeat(40);
+/** A second agent, PERSON's. */
+const AGENT2 = 55;
+const HEADS = "refs/heads/";
+
+type By = { readonly accountId: number; readonly ownerId: number | null };
+const agent: By = { accountId: AGENT, ownerId: OWNER };
+const agent2: By = { accountId: AGENT2, ownerId: PERSON };
+const person: By = { accountId: OTHER, ownerId: null };
+
+const changed = (...p: string[]): Refs.Changed => ({
+  paths: p,
+  reverted: [],
+  oids: null,
+  truncated: false,
+});
+
+/** Move branch `name` to `next` as `by` (from where it was, or created), through the one door. */
+function push(
+  access: Repo.ContextAccess,
+  by: By,
+  name: string,
+  next: string,
+  what: Refs.Changed | null,
+): void {
+  const ref = name.startsWith("refs/") ? name : HEADS + name;
+  const old =
+    access.context.sql
+      .exec<{ oid: string }>("SELECT oid FROM refs WHERE name = ?", ref)
+      .toArray()[0]?.oid ?? ZERO_OID;
+  const [result] = access.context.storage.transactionSync(() =>
+    RefsOps.apply(
+      access,
+      [{ name: ref, old, new: next, forced: false, changed: what }],
+      { by, kind: "user", reason: "push", session: null, chain: [] },
+      T0,
+      true,
+    ),
+  );
+  if (result?.ok !== true)
+    throw new Error("the push was refused: " + JSON.stringify(result));
+}
+
+/** Run overlap/fold until nothing waits. */
+function foldAll(access: Repo.ContextAccess, now = T0 + 1): void {
+  while (OverlapOps.foldStep(access, now));
+}
+
+/** The overlap notices the outbox holds for `accountId`, in order. */
+function notices(
+  access: Repo.ContextAccess,
+  accountId: number,
+): Inbox.Delivery[] {
+  return access.context.sql
+    .exec<{ event: string }>(
+      "SELECT event FROM replication_out WHERE dest LIKE ? ORDER BY seq",
+      "inbox:" + String(accountId) + "@%",
+    )
+    .toArray()
+    .flatMap((r) => {
+      const v = JSON.parse(r.event) as {
+        type: string;
+        delivery?: Inbox.Delivery;
+      };
+      return v.type === "inbox/delivery" &&
+        v.delivery?.reason === "subscribed" &&
+        v.delivery.subject.type === "Commit"
+        ? [v.delivery]
+        : [];
+    });
+}
+
+const rowsOf = (access: Repo.ContextAccess, ref: string): string[] =>
+  access.context.sql
+    .exec<{ path: string }>(
+      "SELECT path FROM branch_paths WHERE ref = ? ORDER BY path",
+      HEADS + ref,
+    )
+    .toArray()
+    .map((r) => r.path);
+
+/** A pull request from `head` (at `oid`) onto main, by AGENT. */
+function openPull(
+  access: Repo.ContextAccess,
+  head: string,
+  oid: string,
+  base = "main",
+  baseOid = A,
+): number {
+  return PullsOps.openPull(
+    access,
+    acting(AGENT, "write", OWNER),
+    {
+      create: {
+        title: "Work on " + head,
+        head: { ref: head, oid, repoId: 1001 },
+        base: { ref: base, oid: baseOid, repoId: 1001 },
+      },
+      mentions: [],
+    },
+    T0,
+  ).number;
+}
+
+function seedMain(access: Repo.ContextAccess): void {
+  access.context.sql.exec(
+    "INSERT INTO refs (name, oid) VALUES ('refs/heads/main', ?) ON CONFLICT (name) DO NOTHING",
+    A,
+  );
+}
+
+describe("overlap: the index", () => {
+  it("takes branches other than the default and the merge queue's, and pull heads; a delete forgets", async () => {
+    await withCollab((access) => {
+      seedMain(access);
+      push(access, agent, "main", B, changed("x.ts"));
+      push(access, agent, "gh-readonly-queue/main/pr-1", B, changed("x.ts"));
+      expect(queued(access).filter((m) => m.type === "overlap/fold")).toEqual(
+        [],
+      );
+      push(access, agent, "feature", B, changed("x.ts", "y.ts"));
+      push(access, agent, "feature", C, changed("z.ts"));
+      // Two pushes, one message: the mark coalesces them.
+      expect(
+        queued(access).filter((m) => m.type === "overlap/fold"),
+      ).toHaveLength(1);
+      foldAll(access);
+      expect(rowsOf(access, "feature")).toEqual(["x.ts", "y.ts", "z.ts"]);
+      expect(
+        access.context.sql
+          .exec<{ fold: number | null }>("SELECT fold FROM overlap_marks")
+          .one().fold,
+      ).toBeNull();
+      push(access, agent, "feature", ZERO_OID, null);
+      expect(rowsOf(access, "feature")).toEqual([]);
+    });
+  });
+
+  it("paths set back to the default branch leave; a ref keeps at most REF_PATHS", async () => {
+    await withCollab((access) => {
+      push(access, agent, "feature", B, changed("x.ts", "y.ts"));
+      push(access, agent, "feature", C, {
+        paths: ["y.ts"],
+        reverted: ["x.ts"],
+        oids: null,
+        truncated: false,
+      });
+      foldAll(access);
+      expect(rowsOf(access, "feature")).toEqual(["y.ts"]);
+      const many = Array.from(
+        { length: Overlap.REF_PATHS + 10 },
+        (_, i) => "f/" + String(i).padStart(4, "0"),
+      );
+      push(access, agent, "feature", D, changed(...many));
+      foldAll(access);
+      expect(rowsOf(access, "feature")).toHaveLength(Overlap.REF_PATHS);
+    });
+  });
+});
+
+describe("overlap: notices", () => {
+  it("tells the agents on both sides of a new overlap once, in their own ref's thread", async () => {
+    await withCollab((access) => {
+      push(access, agent, "geo", B, changed("src/geo.ts", "src/map.ts"));
+      foldAll(access);
+      push(access, agent2, "maps", C, changed("src/map.ts", "README.md"));
+      foldAll(access);
+      const mine = notices(access, AGENT);
+      const theirs = notices(access, AGENT2);
+      expect(mine).toHaveLength(1);
+      expect(theirs).toHaveLength(1);
+      expect(mine[0]?.subject).toEqual({
+        type: "Commit",
+        title: "src/map.ts also changed on maps",
+        url: "/repos/1001/overlaps?ref=geo",
+      });
+      expect(mine[0]?.actor).toEqual({
+        accountId: AGENT2,
+        kind: "Bot",
+        ownerId: PERSON,
+      });
+      expect(theirs[0]?.subject).toEqual({
+        type: "Commit",
+        title: "src/map.ts also changed on geo",
+        url: "/repos/1001/overlaps?ref=maps",
+      });
+      expect(theirs[0]?.repo).toEqual({
+        repoId: 1001,
+        tenantId: 11,
+        visibility: "public",
+      });
+      expect(theirs[0]?.admin).toBe(false);
+      // Told once: the same overlap again says nothing; a new shared path does.
+      push(access, agent2, "maps", D, changed("src/map.ts"));
+      foldAll(access);
+      expect(notices(access, AGENT)).toHaveLength(1);
+      push(access, agent2, "maps", B, changed("src/geo.ts"));
+      foldAll(access);
+      expect(notices(access, AGENT)).toHaveLength(2);
+      expect(notices(access, AGENT)[1]?.subject.title).toBe(
+        "src/geo.ts and 1 more also changed on maps",
+      );
+    });
+  });
+
+  it("never tells a person, nor an agent overlapping only itself", async () => {
+    await withCollab((access) => {
+      push(access, agent, "one", B, changed("a.ts"));
+      push(access, agent, "two", C, changed("a.ts"));
+      foldAll(access);
+      expect(notices(access, AGENT)).toEqual([]);
+      push(access, person, "three", D, changed("a.ts"));
+      foldAll(access);
+      expect(notices(access, OTHER)).toEqual([]);
+      // The agent hears of the person's push, once, naming it from each of its refs.
+      expect(notices(access, AGENT).map((d) => d.subject.url)).toEqual([
+        "/repos/1001/overlaps?ref=one",
+        "/repos/1001/overlaps?ref=two",
+      ]);
+    });
+  });
+
+  it("one line of work isn't an overlap: a branch and its pull request's base", async () => {
+    await withCollab((access) => {
+      seedMain(access);
+      push(access, agent2, "base-work", B, changed("lib.ts"));
+      push(access, agent, "on-top", C, changed("lib.ts"));
+      openPull(access, "on-top", C, "base-work", B);
+      foldAll(access);
+      expect(notices(access, AGENT)).toEqual([]);
+      expect(notices(access, AGENT2)).toEqual([]);
+      expect(OverlapOps.byRef(access, "on-top", null).hits).toEqual([]);
+    });
+  });
+});
+
+describe("overlap: pull requests", () => {
+  it("merge/compute's measured paths replace the head's rows (+0 calls); a push of that commit adds nothing else", async () => {
+    const calls: EngineCall[] = [];
+    await withCollab(async (plain) => {
+      const access: Repo.ContextAccess = {
+        ...plain,
+        context: {
+          ...plain.context,
+          ports: {
+            ...plain.context.ports,
+            engine: engineAnswering(
+              {
+                ok: true,
+                value: {
+                  merge: { state: "clean", conflicts: [] },
+                  squash: { state: "clean", conflicts: [] },
+                  rebase: { state: "clean", conflicts: [] },
+                  paths: { paths: ["kept.ts", "new.ts"], truncated: false },
+                },
+              },
+              calls,
+            ),
+          },
+        },
+      };
+      seedMain(access);
+      push(access, agent, "feature", B, changed("kept.ts", "merged-in.ts"));
+      foldAll(access);
+      const n = openPull(access, "feature", B);
+      await MergeActor.receive(
+        { context: access.context },
+        { type: "merge/compute", number: n },
+      );
+      expect(calls).toHaveLength(1);
+      expect(calls[0]?.params).toMatchObject({ paths: Overlap.REF_PATHS });
+      expect(rowsOf(access, "feature")).toEqual(["kept.ts", "new.ts"]);
+      // The measured commit's push, folded late, keeps to the measure.
+      push(access, agent, "feature", B, changed("merged-in.ts", "kept.ts"));
+      foldAll(access);
+      expect(rowsOf(access, "feature")).toEqual(["kept.ts", "new.ts"]);
+      const groups = OverlapOps.forPull(access, n);
+      expect(groups).toEqual({ groups: [] });
+    });
+  });
+
+  it("a closed pull request's head leaves the index", async () => {
+    await withCollab((access) => {
+      seedMain(access);
+      push(access, agent, "feature", B, changed("x.ts"));
+      foldAll(access);
+      const n = openPull(access, "feature", B);
+      const row = IssuesSql.selectRow(access.context.sql, n);
+      if (row === undefined) throw new Error("no pull");
+      access.context.storage.transactionSync(() => {
+        IssuesOps.setState(
+          access,
+          acting(AGENT, "write", OWNER),
+          row,
+          { state: "closed", stateReason: null },
+          T0,
+        );
+      });
+      expect(rowsOf(access, "feature")).toEqual([]);
+    });
+  });
+});
+
+describe("overlap: reads", () => {
+  it("by ref, by path and for a pull: newest push first, its own line left out, `more` past API_ROWS", async () => {
+    await withCollab((access) => {
+      seedMain(access);
+      push(access, agent, "mine", B, changed("a.ts", "b.ts"));
+      foldAll(access, T0 + 1);
+      push(access, agent2, "theirs", C, changed("b.ts"));
+      foldAll(access, T0 + 2);
+      push(access, person, "later", D, changed("a.ts"));
+      foldAll(access, T0 + 3);
+      const n = openPull(access, "theirs", C);
+      const page = OverlapOps.byRef(access, "mine", null);
+      expect(page.more).toBe(false);
+      expect(page.hits.map((h) => [h.ref, h.path, h.pull])).toEqual(
+        expect.arrayContaining([
+          [HEADS + "later", "a.ts", null],
+          [HEADS + "theirs", "b.ts", n],
+        ]),
+      );
+      expect(OverlapOps.byRef(access, "mine", "a.ts").hits).toHaveLength(1);
+      expect(
+        OverlapOps.byPath(access, "a.ts")
+          .hits.map((h) => h.ref)
+          .toSorted(),
+      ).toEqual([HEADS + "later", HEADS + "mine"]);
+      expect(OverlapOps.forPull(access, n)).toEqual({
+        groups: [
+          {
+            ref: HEADS + "mine",
+            branch: "mine",
+            pull: null,
+            agentId: AGENT,
+            ownerId: OWNER,
+            pushedAt: T0,
+            paths: ["b.ts"],
+          },
+        ],
+      });
+      const many = Array.from(
+        { length: Overlap.API_ROWS + 5 },
+        (_, i) => "m/" + String(i),
+      );
+      push(access, agent, "wide-a", B, changed(...many));
+      push(access, agent2, "wide-b", C, changed(...many));
+      foldAll(access);
+      const wide = OverlapOps.byRef(access, "wide-a", null);
+      expect(wide.hits).toHaveLength(Overlap.API_ROWS);
+      expect(wide.more).toBe(true);
+    });
+  });
+
+  it("a branch with no push for STALE_MS is swept", async () => {
+    await withCollab((access) => {
+      push(access, agent, "old", B, changed("x.ts"));
+      foldAll(access);
+      expect(
+        queued(access).filter((m) => m.type === "overlap/sweep"),
+      ).toHaveLength(1);
+      expect(OverlapOps.sweep(access, T0 + Overlap.STALE_MS + 1)).toBeNull();
+      expect(rowsOf(access, "old")).toEqual([]);
+    });
+  });
+});
