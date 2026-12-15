@@ -179,6 +179,20 @@ async function reportUsage(
   return response.json<Session.UsageRecorded>();
 }
 
+/**
+ * `POST /usage/claude`: what one call to Claude used, counted at the engine's door, on the engine's
+ * claim for the agent's container (`access.token`). `body` goes as it came; the agent's object reads it.
+ */
+async function claudeUsed(
+  access: Client.AccountAccess,
+  ref: Account.Ref,
+  body: Readonly<Record<string, unknown>>,
+): Promise<void> {
+  await Client.callAccount(access, ref, "POST", "/usage/claude", {
+    json: body,
+  });
+}
+
 /** `GET /transcripts/:session`: a page of a session's transcript. */
 async function getTranscript(
   access: Client.AccountAccess,

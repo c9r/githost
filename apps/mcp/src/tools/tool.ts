@@ -7,14 +7,16 @@
 //
 // Tools return data, not HTML: the Domain's values as JSON text for the model and the same as
 // structured content, as the gateway's did.
+import type { AccountAccess } from "@githost/auth/client";
 import type { Reads } from "@githost/directory/read";
 import type { IssuerName, Principal } from "@githost/lib/claims";
 import type { DomainAccess as InboxAccess } from "@githost/repo/inbox";
 import type { CollabAccess } from "@githost/repo/issues-client";
 import type { Access as ReadsAccess } from "@githost/repo/reads";
 
-/** The bindings the registered tools' clients use: repo's Repo and Inbox namespaces and its service. */
+/** The bindings the registered tools' clients use: auth's Account namespace, repo's Repo and Inbox namespaces and its service. */
 interface ToolBindings {
+  readonly AccountDomain: AccountAccess["AccountDomain"];
   readonly RepoDomain: CollabAccess["RepoDomain"];
   readonly InboxDomain: InboxAccess["InboxDomain"];
   readonly RepoService: ReadsAccess["RepoService"];
