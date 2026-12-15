@@ -44,7 +44,7 @@ const href = (fullName: string, name: string) => repoPath(fullName.startsWith("a
               <a href={href(r.fullName, r.name)} class="org-repo">{r.name}</a>
               {r.description && <span class="muted small org-repo-desc">{r.description}</span>}
             </span>
-            <span class="box-row-side">
+            <span class="box-row-side org-repo-side">
               <Label size="sm">{r.private ? "Private" : "Public"}</Label>
               {r.pushedAt && <span class="muted small">Updated <Time at={r.pushedAt} /></span>}
             </span>
@@ -59,4 +59,6 @@ const href = (fullName: string, name: string) => repoPath(fullName.startsWith("a
 <style>
   .org-repo { font-weight: var(--fw-medium); }
   .org-repo-desc { display: block; }
+  /* Its visibility and when it was pushed, apart, on one line or wrapped (design-head). */
+  .org-repo-side { display: inline-flex; flex-wrap: wrap; align-items: baseline; justify-content: flex-end; gap: var(--space-1) var(--space-2); }
 </style>

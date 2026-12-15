@@ -23,7 +23,6 @@ import * as Tenant from "@githost/repo/tenant";
 import type { Org, OrgMember, OrgTeam } from "../orgs";
 import type { Services } from "../services/request";
 
-/** An org as the directory names it. */
 /**
  * Set the org's description, its Account's bio, as one of its owners (auth refuses anyone else,
  * and past 160 characters, 422); empty clears it. One call.
@@ -44,6 +43,7 @@ export async function saveOrgDescription(
   });
 }
 
+/** An org as the directory names it. */
 export interface OrgRef {
   readonly id: number;
   readonly login: string;
