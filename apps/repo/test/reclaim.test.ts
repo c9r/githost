@@ -11,6 +11,7 @@ import type { Job, JobRequest, PackJobReport } from "@githost/engine/contract";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
 import * as ForksSql from "../src/forks/forks-sql.ts";
+import { JOB_DEADLINE_MS } from "../src/packs/jobs.ts";
 import * as JobsOps from "../src/packs/jobs-ops.ts";
 import * as PacksSql from "../src/packs/packs-sql.ts";
 import { reclaimPick } from "../src/packs/plan.ts";
@@ -38,6 +39,17 @@ async function inRepo<T>(
   });
 }
 
+/** Each job's roots object as the fake engine stored it, by key. */
+const stored = new Map<string, string[]>();
+
+/** The roots a job was started with: its roots object, as stored before the start. */
+function rootsOf(job: Job): string[] {
+  if (job.kind === "repack") throw new Error("a repack has no roots");
+  const roots = stored.get(job.rootsKey);
+  if (roots === undefined) throw new Error(`${job.rootsKey} not stored`);
+  return roots;
+}
+
 /** An object id from a small number: distinct, and sorted as the number is. */
 const oid = (n: number): string => n.toString(16).padStart(40, "0");
 
@@ -56,6 +68,11 @@ async function repository(
       ...instance.portsOf(),
       engine: {
         ...noEngine,
+        async putRoots(_granted, key, roots, bytes) {
+          const text = await new Response(roots).text();
+          expect(text.length).toBe(bytes);
+          stored.set(key, text === "" ? [] : text.trimEnd().split("\n"));
+        },
         startJob(req) {
           started.push(req);
           return engine.down
@@ -166,9 +183,12 @@ function rewriteOf(
 const queued = (sql: SqlStorage, type: string): number =>
   sql.exec("SELECT 1 FROM actor_queue WHERE type = ?", type).toArray().length;
 
+/** The garbage packs, without the jobs' roots objects (each job's own, checked apart). */
 const garbage = (sql: SqlStorage): string[] =>
   sql
-    .exec<{ key: string }>("SELECT key FROM pack_garbage ORDER BY key")
+    .exec<{ key: string }>(
+      "SELECT key FROM pack_garbage WHERE key NOT LIKE '%.roots' ORDER BY key",
+    )
     .toArray()
     .map((r) => r.key);
 
@@ -201,7 +221,7 @@ describe("reclaim", () => {
     await inRepo(9201, (c) => ReclaimOps.reclaim(c));
     const scan = started[0];
     if (scan?.job.kind !== "scan") throw new Error("no scan started");
-    expect(scan.job.roots).toEqual([oid(1)]);
+    expect(rootsOf(scan.job)).toEqual([oid(1)]);
     expect(scan.scope.keys).toEqual(keys);
 
     // p1 holds unreachable bytes: the rewrite's pick, and due at once.
@@ -230,7 +250,7 @@ describe("reclaim", () => {
     });
     const rewrite = rewriteOf(started[1]);
     expect(rewrite.pack).toBe(p1);
-    expect(rewrite.roots).toEqual([oid(1)]);
+    expect(rootsOf(rewrite)).toEqual([oid(1)]);
     expect(rewrite.key.startsWith("r9201/")).toBe(true);
 
     const req = started[1];
@@ -267,6 +287,17 @@ describe("reclaim", () => {
       expect(PacksSql.selectCacheEpoch(c.sql)).toBe(1);
       expect(PacksSql.selectCollect(c.sql)).toBe(undefined);
       expect(PacksSql.selectJob(c.sql, req.job_id)?.state).toBe("swapped");
+      // Each job's roots object is garbage from its start, collected a grace after its deadline.
+      for (const j of [scan, req]) {
+        if (j.job.kind === "repack") throw new Error("not a reclaim job");
+        const [row] = c.sql
+          .exec<{ at: number }>(
+            "SELECT at FROM pack_garbage WHERE key = ?",
+            j.job.rootsKey,
+          )
+          .toArray();
+        expect(row?.at).toBeGreaterThan(Date.now() + JOB_DEADLINE_MS / 2);
+      }
     });
     // The next grant names the old pack in `forget`, so no engine serves it again.
     await step(9201);
@@ -332,7 +363,7 @@ describe("reclaim", () => {
     await step(9202);
     const first = rewriteOf(started[0]);
     expect(first.pack).toBe(pick);
-    expect(first.roots).toEqual(
+    expect(rootsOf(first)).toEqual(
       Array.from({ length: 12 }, (_, i) => oid(i + 1)),
     );
 
@@ -390,7 +421,7 @@ describe("reclaim", () => {
       });
       const again = rewriteOf(started.at(-1));
       expect(again.key, update).toBe(first.key);
-      expect(again.roots, update).toContain(moved);
+      expect(rootsOf(again), update).toContain(moved);
     }
 
     // Nothing moved this time: the swap goes ahead.

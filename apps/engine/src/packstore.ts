@@ -24,6 +24,17 @@ export const validPackKey = (key: string) =>
   /^[^/]+\/[A-Za-z0-9-]+\.pack$/.test(key) ||
   /^[^/]+\/archive-[0-9a-f]{40}-[0-9a-f]{16}\.(tar\.gz|zip)$/.test(key);
 
+/**
+ * A reclaim job's roots (engine.ts Job): `<repo>/<id>.roots`, stored beside the packs (`packs/<key>`)
+ * so the purge's listing and collect's delete cover it. Its bytes are object ids, each 40 hex
+ * digits and a newline (ROOT_LINE bytes).
+ */
+export const validRootsKey = (key: string) =>
+  /^[^/]+\/[A-Za-z0-9-]+\.roots$/.test(key);
+
+/** One root in a roots object: 40 hex digits and "\n". */
+export const ROOT_LINE = 41;
+
 /** Chunk size readPack emits. */
 const SLICE = 1 << 20;
 

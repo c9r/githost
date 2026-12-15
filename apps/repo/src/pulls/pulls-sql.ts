@@ -1879,22 +1879,16 @@ function selectMergedBy(
 /**
  * What the pull requests keep reachable (reclaim's roots, packs/reclaim-ops.ts): each one's head
  * and base, and the commit a merge made. A head from a fork is the base's only copy once merged.
+ * SELECTs of `oid` that reclaim runs inside its own SQL.
  */
-function selectRoots(sql: SqlStorage): string[] {
-  const oids = (q: string): string[] =>
-    sql
-      .exec<{ oid: string | null }>(q)
-      .toArray()
-      .flatMap((r) => (r.oid === null ? [] : [r.oid]));
-  return [
-    ...oids("SELECT head_oid AS oid FROM pulls"),
-    ...oids("SELECT base_oid AS oid FROM pulls"),
-    ...oids("SELECT merged_oid AS oid FROM pulls WHERE merged_oid IS NOT NULL"),
-  ];
-}
+const ROOTS: readonly string[] = [
+  "SELECT head_oid AS oid FROM pulls",
+  "SELECT base_oid AS oid FROM pulls",
+  "SELECT merged_oid AS oid FROM pulls WHERE merged_oid IS NOT NULL",
+];
 
 export {
-  selectRoots,
+  ROOTS,
   selectMergedBy,
   selectLatestVerdicts,
   selectRevision,
