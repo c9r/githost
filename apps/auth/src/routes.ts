@@ -261,7 +261,7 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     method: "POST",
     path: "/retire",
     accepts: [principal, service(FRONTS, "agents")],
-    subrequests: 3,
+    subrequests: 4,
     summary:
       "Retire an agent (202): its person owner, its chain (its creator first), an owner of its organization (1) or an administrator (1). Its credentials end and its grant version reaches its home Tenant (1) first; the `tree/step` saga frees its name, moves its children up to its creator and hands its repositories to its owner.",
   },
@@ -316,7 +316,7 @@ const ACCOUNT_ROUTES: readonly Route[] = [
       service(FRONTS, "tree"),
       service(["auth"], "inbox/wake"),
     ],
-    subrequests: 1,
+    subrequests: 2,
     summary:
       "The agent's place in its tree, by id: its creator, its chain, its owner, retirement, a cascade under way, a stop. Its grant and the roles its chain narrowed only to the near (itself, its chain, its person owner, a site administrator, which is 1).",
   },
@@ -429,7 +429,7 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     method: "POST",
     path: "/session",
     accepts: [principal, service(FRONTS, "session")],
-    subrequests: 3,
+    subrequests: 4,
     summary:
       "Start the agent's session (mayRun: its person owner or its chain, or an administrator, whose own Account says so, 1): the owner's /runners/pick when no runner is named and none is resumed or renewed, then RunnerQueue's enqueue. A refused enqueue is undone here.",
   },
@@ -438,7 +438,7 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     method: "DELETE",
     path: "/session",
     accepts: [principal, service(FRONTS, "session")],
-    subrequests: 3,
+    subrequests: 4,
     summary:
       "Stop it (mayRun, an administrator's check 1): RunnerQueue's stop job. Its grant version reaches its home Tenant (1) first, so the stop bites on the agent's next request.",
   },
@@ -447,7 +447,7 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     method: "PUT",
     path: "/session/goal",
     accepts: [principal, service(FRONTS, "session")],
-    subrequests: 2,
+    subrequests: 3,
     summary:
       "Set or clear its goal, with a message (mayRun, an administrator's check 1): an asleep session gets RunnerQueue's wake. The agent's Inbox hears it from the agent's queue afterwards (session/line), not here.",
   },
@@ -456,7 +456,7 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     method: "PUT",
     path: "/session/role",
     accepts: [principal, service(FRONTS, "session")],
-    subrequests: 2,
+    subrequests: 3,
     summary:
       "Set or clear its role (mayRun, an administrator's check 1): an asleep session gets RunnerQueue's wake. The agent's Inbox hears it from the agent's queue afterwards (session/line), not here.",
   },
@@ -465,7 +465,7 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     method: "POST",
     path: "/session/wake",
     accepts: [principal, service(FRONTS, "session")],
-    subrequests: 2,
+    subrequests: 3,
     summary:
       "Wake the agent's asleep session now (mayRun, an administrator's check 1): RunnerQueue's wake. Renew is POST /session with `fresh`.",
   },
@@ -482,7 +482,7 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     method: "GET",
     path: "/session",
     accepts: [principal, service(FRONTS, "session")],
-    subrequests: 0,
+    subrequests: 1,
     summary:
       "The agent's current session: the agent itself, its person owner or its chain (an administrator would cost a call, and reads make none).",
   },
@@ -500,7 +500,7 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     method: "GET",
     path: "/session/:id",
     accepts: [principal, service(FRONTS, "session")],
-    subrequests: 0,
+    subrequests: 1,
     summary:
       "One of the agent's sessions by id, with its usage and the session that renewed it (404 no-session): who may read GET /session.",
   },
@@ -509,7 +509,7 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     method: "GET",
     path: "/session/list",
     accepts: [principal, service(FRONTS, "session")],
-    subrequests: 0,
+    subrequests: 1,
     summary:
       "A page of the agent's sessions, newest first, each with its usage and the session that renewed it: who may read GET /session.",
   },
@@ -580,7 +580,7 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     method: "GET",
     path: "/transcripts/:session",
     accepts: [principal, service(FRONTS, "session")],
-    subrequests: 1,
+    subrequests: 2,
     summary: "A page of a session's transcript (R2).",
   },
   {
@@ -604,7 +604,7 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     method: "GET",
     path: "/budget",
     accepts: [principal, service(FRONTS, "budget")],
-    subrequests: 0,
+    subrequests: 1,
     summary:
       "The budget, its spend and its allotments, with a page of its ledger: the agent itself, its person owner or an account in its chain.",
   },
@@ -626,7 +626,7 @@ const ACCOUNT_ROUTES: readonly Route[] = [
       service(["auth"], "budget"),
       service(FRONTS, "budget"),
     ],
-    subrequests: 2,
+    subrequests: 3,
     summary:
       "Fund this agent: its person owner, a person in its chain, an administrator (the caller's Account says it is one, 1), or its creator's allotment (auth `budget`, for the creator). Never itself; an org owner comes with whichMembers. One exhausted until now is told on its own Inbox (1), so its session goes on. The owner's list hears the change from the agent's queue (session/listed).",
   },

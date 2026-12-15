@@ -81,17 +81,6 @@ function actingFor(
   return caller.opened.claims.acting.id;
 }
 
-/** Is the caller in this agent's chain (its creator, or one above)? */
-function isChainMember(access: Account.ContextAccess): boolean {
-  const principal = AccountOps.principalOf(access);
-  if (principal === undefined) return false;
-  const tree = AgentsSql.selectTree(
-    access.context.sql,
-    access.context.entity.accountId,
-  );
-  return tree !== undefined && tree.chain.includes(principal.id);
-}
-
 /**
  * Who may revoke this account: an agent's person owner, an owner of its organization (its Tenant,
  * 1), or a site administrator (asked of their own Account, 1), each asked only when nothing nearer
@@ -236,7 +225,11 @@ async function restore(
  * retiring the helpers it made is the usual case.
  */
 async function requireRetirer(access: Account.ContextAccess): Promise<void> {
-  if (AccountOps.isPersonOwner(access) || isChainMember(access)) return;
+  if (AccountOps.isPersonOwner(access)) return;
+  const chain =
+    AgentsSql.selectTree(access.context.sql, access.context.entity.accountId)
+      ?.chain ?? [];
+  if (await AccountOps.isChainMember(access, chain)) return;
   if (await AccountOps.isOrgOwner(access)) return;
   if (await AccountOps.isSiteAdmin(access)) return;
   throw forbidden(

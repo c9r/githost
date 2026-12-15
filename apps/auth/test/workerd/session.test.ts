@@ -43,6 +43,7 @@ import {
   runnerSeal,
   sentTo,
   serviceSeal,
+  setChain,
   stubOf,
   storeRunner,
 } from "./replay.ts";
@@ -1787,8 +1788,10 @@ async function counted(
 }
 
 describe("each route's calls, within its row", () => {
-  it("a site administrator's acts: its own Account's check, then the owner's pick, the home and the runner", async () => {
+  it("a site administrator in the chain, no longer a member: the owner's Tenant, its own Account's check, then the owner's pick, the home and the runner", async () => {
     await world();
+    // The worst a guard asks: the chain's membership (1), then the administrator's check (1).
+    await setChain("agent", ["admin", "person"]);
     const admin = await seal("admin");
     const self = "a" + String(ACCOUNTS.admin);
     const owner = "a" + String(ACCOUNTS.person);
@@ -1805,7 +1808,7 @@ describe("each route's calls, within its row", () => {
         async (a) => {
           id = (await SessionOps.startSession(a, startBody(), Date.now())).id;
         },
-        [self, owner, runner],
+        [home, self, owner, runner],
       ],
       [
         "PUT /session/goal",
@@ -1816,7 +1819,7 @@ describe("each route's calls, within its row", () => {
             Date.now(),
           );
         },
-        [self, runner],
+        [home, self, runner],
       ],
       [
         "PUT /session/role",
@@ -1827,13 +1830,17 @@ describe("each route's calls, within its row", () => {
             Date.now(),
           );
         },
-        [self, runner],
+        [home, self, runner],
       ],
-      ["POST /session/wake", (a) => SessionOps.wakeSession(a), [self, runner]],
+      [
+        "POST /session/wake",
+        (a) => SessionOps.wakeSession(a),
+        [home, self, runner],
+      ],
       [
         "DELETE /session",
         (a) => SessionOps.stopSession(a, Date.now()),
-        [self, home, runner],
+        [home, self, home, runner],
       ],
     ];
     for (const [key, run, expected] of runs) {
