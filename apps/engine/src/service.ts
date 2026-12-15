@@ -15,7 +15,6 @@ import { type Verified, verifyGranted } from "./grants.ts";
 import { storeLog } from "./logs.ts";
 import { ROOT_LINE, packKey, readEntries, validRootsKey } from "./packstore.ts";
 import { MAX_CONCAT } from "./routes.ts";
-import { PackConcat } from "./wire.ts";
 
 /** Most packs a streamed clone concatenates (the route table's, src/routes.ts). */
 export { MAX_CONCAT };
@@ -101,46 +100,66 @@ function concat(
   });
 }
 
-/** `keys`' entries under one header and trailer (the gateway's streamPacks, unframed). */
+/**
+ * `keys`' entries under one header and trailer (the gateway's streamPacks, unframed): a header with
+ * their summed count, each pack's entries (its own header and trailer left out), then a trailer
+ * hashed as the bytes pass. Each slice is hashed natively (crypto.DigestStream), never in wasm,
+ * which cost almost three times the CPU (engine.ts STREAM_CPU_MS_PER_GIB); repo keeps the packs'
+ * bytes under MAX_STREAM_BYTES, so the stream fits the Worker's CPU limit.
+ */
 function concatenated(
   packs: R2Bucket,
   keys: readonly string[],
   objects: number,
 ): ReadableStream<Uint8Array> {
-  const concat = new PackConcat(objects);
+  const hash = new crypto.DigestStream("SHA-1");
+  const hashing = hash.getWriter();
+  const header = packHeader(objects);
   let i = 0;
-  let cur: ReadableStreamDefaultReader<Uint8Array> | null = null;
+  let cur: ReadableStreamDefaultReader<Uint8Array> | undefined;
   return new ReadableStream<Uint8Array>(
     {
-      start(c) {
-        c.enqueue(concat.header);
+      async start(c) {
+        c.enqueue(header);
+        await hashing.write(header);
       },
       async pull(c) {
         for (;;) {
-          if (cur === null) {
+          if (cur === undefined) {
             const key = keys[i++];
             if (key === undefined) {
-              c.enqueue(concat.finish());
+              await hashing.close();
+              c.enqueue(new Uint8Array(await hash.digest));
               return c.close();
             }
             cur = readEntries(packs, key).getReader();
           }
           const { done, value } = await cur.read();
           if (done) {
-            cur = null;
+            cur = undefined;
             continue;
           }
-          concat.update(value);
+          // Hashed before it's handed on, so the hash never reads bytes the stream has let go of.
+          await hashing.write(value);
           c.enqueue(value);
           return;
         }
       },
-      async cancel() {
-        await cur?.cancel();
+      async cancel(reason) {
+        await cur?.cancel(reason);
+        await hashing.abort(reason).catch(() => undefined);
       },
     },
     { highWaterMark: 1 },
   );
+}
+
+/** A version 2 pack's header for `objects` entries. */
+function packHeader(objects: number): Uint8Array {
+  const h = new Uint8Array(12);
+  h.set([0x50, 0x41, 0x43, 0x4b, 0, 0, 0, 2]);
+  new DataView(h.buffer).setUint32(8, objects);
+  return h;
 }
 
 /** The prefix a collection grant may change: its write prefix, which must be its repository. */

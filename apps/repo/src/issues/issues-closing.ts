@@ -27,6 +27,9 @@ import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
 import { codeGrant } from "../code/code-ops.ts";
 import * as PullsSql from "../pulls/pulls-sql.ts";
+import type * as RecordActor from "../record/record-actor.ts";
+import * as Record_ from "../record/record.ts";
+import { recorded } from "../repo/acting.ts";
 import type * as Repo from "../repo/repo.ts";
 import * as IssuesOps from "./issues-ops.ts";
 import * as IssuesSql from "./issues-sql.ts";
@@ -167,6 +170,44 @@ function closeOne(
     now,
   );
   return true;
+}
+
+/**
+ * The issue files among one commit's references, closed as `act`: record/close jobs of at most
+ * CLOSE_BATCH, each one commit (RecordWrites.closeFiles). Nobody to commit as (a move with no
+ * account), and they stay open, logged.
+ */
+function closeFiles(
+  access: Repo.ContextAccess,
+  by: Repo.Actor | null,
+  numbers: readonly number[],
+  commit: Repo.Oid,
+  pull: number | null,
+): void {
+  if (numbers.length === 0) return;
+  if (Acts.actorOf(act) === null) {
+    console.error(
+      "issues/closes: nobody to close issue files " +
+        numbers.join(", ") +
+        " as; left open",
+    );
+    return;
+  }
+  const { sql } = access.context;
+  const id = ActsSql.put(sql, act);
+  for (let i = 0; i < numbers.length; i += Record_.CLOSE_BATCH)
+    QueueSql.enqueue(
+      sql,
+      {
+        type: "record/close",
+        numbers: numbers.slice(i, i + Record_.CLOSE_BATCH),
+        pull,
+        commit,
+        by,
+        tries: 0,
+      } satisfies RecordActor.CloseMessage,
+      { priority: Queue.PRIORITY_BACKGROUND },
+    );
 }
 
 /** A failed read: tried again later, backing off, or the range dropped once it has failed too long. */
@@ -326,14 +367,20 @@ async function closesStep(
     }
   }
   const moved = ActsSql.select(sql, range.act);
+  // The numbers issue files hold: closed by a commit as the closer, which the record aspect makes.
+  const files = IssuesSql.selectFileNumbers(
+    sql,
+    handled.flatMap((n) => n.refs.map((r) => r.number)),
+  );
   context.storage.transactionSync(() => {
     for (const n of handled) {
       const by: Repo.Actor | null =
         n.pull === undefined
           ? pusher
           : { accountId: n.pull.mergedById, ownerId: n.pull.mergedByOwnerId };
-      for (const ref of n.refs)
-        if (isLocal(ref, context, ownerLogin))
+      const local = n.refs.filter((ref) => isLocal(ref, context, ownerLogin));
+      for (const ref of local)
+        if (!files.has(ref.number))
           closeOne(
             access,
             act,
@@ -342,6 +389,13 @@ async function closesStep(
             n.pull?.number ?? null,
             now,
           );
+      closeFiles(
+        access,
+        by,
+        [...new Set(local.map((r) => r.number))].filter((x) => files.has(x)),
+        n.commit.oid,
+        n.pull?.number ?? null,
+      );
     }
     if (fit < named.length) {
       IssuesSql.partClosing(sql, range.id, range.done + fit);

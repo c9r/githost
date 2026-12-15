@@ -1,4 +1,5 @@
-// tests/gh: gh issue create / list / view / comment / close / reopen.
+// tests/gh: gh issue create / list / view / comment / close / reopen / edit, and their metadata
+// (labels, assignees, a milestone).
 import type { GhCtx } from "./types.ts";
 
 /** The fields of an issue these checks read. */
@@ -11,8 +12,17 @@ interface Issue {
   user: { login: string };
 }
 
+/** An issue's metadata, as REST shows it. */
+interface IssueMeta {
+  title: string;
+  body: string;
+  labels: { name: string }[];
+  assignees: { login: string }[];
+  milestone: { title: string } | null;
+}
+
 export default async function issue(t: GhCtx) {
-  const { R, admin, mkAgent, ghUser, check, eq } = t;
+  const { R, admin, mkAgent, ghUser, check, checkUnlessPending, eq } = t;
   const expect: GhCtx["expect"] = t.expect; // an assertion function must be called through an annotated name
   const gina = ghUser(await mkAgent("igina"));
   const olga = ghUser(await mkAgent("iolga"));
@@ -46,7 +56,7 @@ export default async function issue(t: GhCtx) {
       const j = await rest<Issue>(`repos/${full}/issues/${n}`);
       eq(
         [j.title, j.body, j.state, j.user.login],
-        ["First from gh", "Body from gh", "open", gina.agent.name],
+        ["First from gh", "Body from gh", "open", gina.agent.login],
         "issue",
       );
     },
@@ -139,7 +149,7 @@ export default async function issue(t: GhCtx) {
       );
       eq(
         cs.map((c) => [c.body, c.user.login]),
-        [["A comment from gh", gina.agent.name]],
+        [["A comment from gh", gina.agent.login]],
         "comments",
       );
     },
@@ -176,6 +186,162 @@ export default async function issue(t: GhCtx) {
     const j = await rest<Issue>(`repos/${full}/issues/${n}`);
     eq(j.state, "open", "reopened");
   });
+  const meta = async (number: number) => {
+    const j = await rest<IssueMeta>(`repos/${full}/issues/${number}`);
+    return [
+      j.labels.map((l) => l.name),
+      j.assignees.map((a) => a.login),
+      j.milestone?.title ?? null,
+    ];
+  };
+  await checkUnlessPending(
+    "issue:meta",
+    "gh issue create --label --assignee @me --milestone: the issue has all three",
+    async () => {
+      await gina.gh([
+        "api",
+        "-X",
+        "POST",
+        `repos/${full}/labels`,
+        "-f",
+        "name=bug",
+        "-f",
+        "color=ff0000",
+      ]);
+      await gina.gh([
+        "api",
+        "-X",
+        "POST",
+        `repos/${full}/milestones`,
+        "-f",
+        "title=m1",
+      ]);
+      const r = await gina.gh([
+        "issue",
+        "create",
+        "-R",
+        full,
+        "-t",
+        "With metadata",
+        "-b",
+        "x",
+        "--label",
+        "bug",
+        "--assignee",
+        "@me",
+        "--milestone",
+        "m1",
+      ]);
+      const m = /\/issues\/(\d+)\s*$/.exec(r.stdout.trim());
+      expect(m !== null, `no issue URL in: ${r.stdout}`);
+      eq(
+        await meta(Number(m[1])),
+        [["bug"], [gina.agent.login], "m1"],
+        "metadata",
+      );
+    },
+  );
+  await checkUnlessPending(
+    "issue:meta",
+    "gh issue edit: title and body, then labels, assignee and milestone added and removed",
+    async () => {
+      await gina.gh([
+        "issue",
+        "edit",
+        String(n),
+        "-R",
+        full,
+        "--title",
+        "Edited",
+        "--body",
+        "Edited body",
+      ]);
+      const j = await rest<IssueMeta>(`repos/${full}/issues/${n}`);
+      eq([j.title, j.body], ["Edited", "Edited body"], "title and body");
+      await gina.gh([
+        "issue",
+        "edit",
+        String(n),
+        "-R",
+        full,
+        "--add-label",
+        "bug",
+        "--add-assignee",
+        "@me",
+        "--milestone",
+        "m1",
+      ]);
+      eq(await meta(n), [["bug"], [gina.agent.login], "m1"], "added");
+      await gina.gh([
+        "issue",
+        "edit",
+        String(n),
+        "-R",
+        full,
+        "--remove-label",
+        "bug",
+        "--remove-assignee",
+        "@me",
+        "--remove-milestone",
+      ]);
+      eq(await meta(n), [[], [], null], "removed");
+    },
+  );
+  await checkUnlessPending(
+    "issue:meta",
+    "gh issue comment --edit-last, then --delete-last",
+    async () => {
+      await gina.gh([
+        "issue",
+        "comment",
+        String(n),
+        "-R",
+        full,
+        "--edit-last",
+        "-b",
+        "Edited comment",
+      ]);
+      const comments = async (): Promise<string[]> => {
+        const v: unknown = JSON.parse(
+          (
+            await gina.gh([
+              "issue",
+              "view",
+              String(n),
+              "-R",
+              full,
+              "--json",
+              "comments",
+            ])
+          ).stdout,
+        );
+        const list =
+          v !== null &&
+          typeof v === "object" &&
+          "comments" in v &&
+          Array.isArray(v.comments)
+            ? v.comments
+            : [];
+        return list.map((c: unknown) =>
+          c !== null && typeof c === "object" && "body" in c
+            ? String(c.body)
+            : "",
+        );
+      };
+      eq((await comments()).at(-1), "Edited comment", "edited");
+      const before = (await comments()).length;
+      await gina.gh([
+        "issue",
+        "comment",
+        String(n),
+        "-R",
+        full,
+        "--delete-last",
+        "--yes",
+      ]);
+      eq((await comments()).length, before - 1, "deleted");
+    },
+  );
   await check(
     "gh issue: an outsider can neither see nor open issues",
     async () => {

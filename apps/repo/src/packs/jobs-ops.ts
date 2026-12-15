@@ -32,6 +32,7 @@ import {
 } from "./jobs.ts";
 import * as RepoSql from "../repo/repo-sql.ts";
 import * as PacksSql from "./packs-sql.ts";
+import * as OrphansOps from "./orphans-ops.ts";
 import * as ReclaimOps from "./reclaim-ops.ts";
 import * as SearchOps from "../search/search-ops.ts";
 import {
@@ -129,6 +130,7 @@ async function repack(context: Repo.Context): Promise<void> {
       deadline: now + JOB_DEADLINE_MS,
     };
     PacksSql.insertJob(sql, job);
+    OrphansOps.noteWriter(sql, now);
     QueueSql.enqueue<SwapMessage>(
       sql,
       { type: "packs/swap", jobId: job.jobId },

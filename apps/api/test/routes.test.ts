@@ -14,10 +14,12 @@ import * as Webhooks from "@githost/rest/webhooks";
 import * as Pulls from "@githost/rest/pulls";
 import * as Releases from "@githost/rest/releases";
 import * as CommitsRest from "@githost/rest/commits";
+import * as Contents from "@githost/rest/contents";
 import * as ProvenanceRest from "@githost/rest/provenance";
 import * as RecordRest from "@githost/rest/record";
 import * as Repos from "@githost/rest/repos";
 import * as Users from "@githost/rest/users";
+import * as Collaborator from "../src/rest/collaborator-ops.ts";
 import * as Reach from "../src/rest/reach-ops.ts";
 import { nodeId } from "@githost/github-shapes/ids";
 import {
@@ -64,7 +66,7 @@ const pullsRoute = (path: string): boolean =>
 
 /** A write of the accounts and repositories area: its key is `METHOD path`. */
 const accountRoute = (key: string): boolean =>
-  /^(POST \/api\/v3\/(user|orgs\/:org)\/repos|PATCH \/api\/v3\/user|\w+ \/api\/v3\/users\/:username\/site_admin|(PUT|DELETE) \/api\/v3\/repos\/:owner\/:repo\/collaborators\/:username|GET \/api\/v3\/repos\/:owner\/:repo\/collaborators|\w+ \/api\/v3\/user\/repository_invitations(\/:invitation_id)?|GET \/api\/v3\/repos\/:owner\/:repo\/activity|\w+ \/api\/v3\/repos\/:owner\/:repo\/(forks|merge-upstream)|\w+ \/api\/v3\/repos\/:owner\/:repo\/archived-refs(\/restore)?|POST \/api\/v3\/repos\/:owner\/:repo\/provenance\/sessions|GET \/api\/v3\/repos\/:owner\/:repo\/(commits|provenance)\/:ref|POST \/api\/repos\/:owner\/:repo\/projects)$/.test(
+  /^(POST \/api\/v3\/(user|orgs\/:org)\/repos|(PATCH|DELETE) \/api\/v3\/repos\/:owner\/:repo|PATCH \/api\/v3\/user|\w+ \/api\/v3\/users\/:username\/site_admin|(PUT|DELETE) \/api\/v3\/repos\/:owner\/:repo\/collaborators\/:username|GET \/api\/v3\/repos\/:owner\/:repo\/collaborators|\w+ \/api\/v3\/user\/repository_invitations(\/:invitation_id)?|GET \/api\/v3\/repos\/:owner\/:repo\/activity|\w+ \/api\/v3\/repos\/:owner\/:repo\/(forks|merge-upstream)|\w+ \/api\/v3\/repos\/:owner\/:repo\/archived-refs(\/restore)?|POST \/api\/v3\/repos\/:owner\/:repo\/provenance\/sessions|GET \/api\/v3\/repos\/:owner\/:repo\/(commits|provenance)\/:ref|POST \/api\/v3\/repos\/:owner\/:repo\/files|(PUT|DELETE) \/api\/v3\/repos\/:owner\/:repo\/contents\/\*path|POST \/api\/repos\/:owner\/:repo\/projects)$/.test(
     key,
   );
 
@@ -74,6 +76,10 @@ const ciRoute = (path: string): boolean =>
 
 /** An import's route (src/rest/imports-ops.ts), in either name form. */
 const importsRoute = (path: string): boolean => /\/imports(\/|$)/.test(path);
+/** An export's route (src/rest/export-ops.ts), in either name form. */
+const exportRoute = (path: string): boolean =>
+  /\/(export|restore)(\/|$)/.test(path);
+const EXPORT_ID = "00000000-0000-4000-8000-000000000002";
 const IMPORT_ID = "00000000-0000-4000-8000-000000000001";
 
 /** A route of the releases area: releases and their assets. */
@@ -161,6 +167,8 @@ const ACCOUNT_CALLS: readonly (readonly [string, string, string, unknown])[] = [
     undefined,
   ],
   ["GET", R_ + "/collaborators", PIN_ + "/collaborators", undefined],
+  ["PATCH", R_, PIN_, { description: "Pins." }],
+  ["DELETE", R_, PIN_, undefined],
   ["GET", R_ + "/activity", PIN_ + "/activity?direction=asc", undefined],
   ["POST", R_ + "/forks", PIN_ + "/forks", { name: "pin-fork" }],
   ["GET", R_ + "/forks", PIN_ + "/forks?per_page=10", undefined],
@@ -208,6 +216,24 @@ const ACCOUNT_CALLS: readonly (readonly [string, string, string, unknown])[] = [
   ],
   ["GET", R_ + "/commits/:ref", PIN_ + "/commits/main?per_page=10", undefined],
   ["GET", R_ + "/provenance/:ref", PIN_ + "/provenance/feature/x", undefined],
+  [
+    "POST",
+    R_ + "/files",
+    PIN_ + "/files",
+    { message: "x", edits: [{ path: "a.md", content: "a\n", base: null }] },
+  ],
+  [
+    "PUT",
+    R_ + "/contents/*path",
+    PIN_ + "/contents/docs/a.md",
+    { message: "x", content: "YQo=" },
+  ],
+  [
+    "DELETE",
+    R_ + "/contents/*path",
+    PIN_ + "/contents/docs/a.md",
+    { message: "x", sha: SHA_ },
+  ],
 ];
 
 /** The CI and protection area's routes, each called by a person. */
@@ -293,6 +319,12 @@ const CI_CALLS: readonly (readonly [string, string, string, unknown])[] = [
     R_ + "/check-runs",
     PIN_ + "/check-runs",
     { name: "gate", head_sha: SHA_ },
+  ],
+  [
+    "GET",
+    R_ + "/check-runs/:check_run_id/annotations",
+    PIN_ + "/check-runs/3/annotations",
+    undefined,
   ],
   [
     "POST",
@@ -467,6 +499,81 @@ const REST_PATHS: readonly (readonly [string, string])[] = [
 ];
 
 const CASES: readonly Case[] = [
+  ...(
+    [
+      ["/api/repos/:owner/:repo/export", "/api/repos/acme/pin/export"],
+      ["/api/repos/:repo/export", "/api/repos/acme%2Fpin/export"],
+    ] as const
+  ).flatMap(([route, base]): Case[] =>
+    (
+      [
+        ["POST", ""],
+        ["GET", "/:id"],
+        ["DELETE", "/:id"],
+        ["GET", "/:id/tables/:table"],
+        ["GET", "/:id/objects"],
+        ["GET", "/:id/object"],
+      ] as const
+    ).map(([method, suffix]): Case => ({
+      method,
+      route: route + suffix,
+      name: "an admin's export call",
+      exact: false,
+      async run() {
+        const w = fakeWorld();
+        await call(
+          w,
+          method,
+          base +
+            suffix.replace(":id", EXPORT_ID).replace(":table", "refs") +
+            (suffix.endsWith("/object")
+              ? "?path=packs%2F%7Bkey%7D%2F1.pack"
+              : ""),
+          { auth: "Bearer " + w.accounts.person.token },
+        );
+        return w;
+      },
+    })),
+  ),
+  ...(
+    [
+      ["/api/repos/:owner/:repo/restore", "/api/repos/acme/pin/restore"],
+      ["/api/repos/:repo/restore", "/api/repos/acme%2Fpin/restore"],
+    ] as const
+  ).flatMap(([route, base]): Case[] =>
+    (
+      [
+        ["POST", ""],
+        ["DELETE", "/:id"],
+        ["POST", "/:id/tables/:table"],
+        ["POST", "/:id/commit"],
+        ["PUT", "/:id/object"],
+        ["POST", "/:id/uploads"],
+        ["PUT", "/:id/uploads/:upload/parts/:n"],
+        ["POST", "/:id/uploads/:upload/complete"],
+      ] as const
+    ).map(([method, suffix]): Case => ({
+      method,
+      route: route + suffix,
+      name: "an admin's restore call",
+      exact: false,
+      async run() {
+        const w = fakeWorld();
+        await call(
+          w,
+          method,
+          base +
+            suffix
+              .replace(":id", EXPORT_ID)
+              .replace(":table", "refs")
+              .replace(":upload", EXPORT_ID)
+              .replace(":n", "1"),
+          { auth: "Bearer " + w.accounts.person.token },
+        );
+        return w;
+      },
+    })),
+  ),
   ...(
     [
       ["/api/repos/:owner/:repo/imports", "/api/repos/acceptance/pin/imports"],
@@ -711,6 +818,34 @@ const CASES: readonly Case[] = [
       return w;
     },
   },
+  ...(
+    [
+      "/api/v3/repos/:owner/:repo/collaborators/:username",
+      "/api/v3/repos/:owner/:repo/collaborators/:username/permission",
+    ] as const
+  ).map((route) => ({
+    method: "GET",
+    route,
+    name: "an agent's role, its chain from its Account (the worst case)",
+    exact: false,
+    async run() {
+      const w = fakeWorld({
+        reach: {
+          session: null,
+          exhausted: false,
+          roles: { 101: "admin", [SCOUT_ID]: "write" },
+        },
+      });
+      await call(
+        w,
+        "GET",
+        "/api/v3/repos/acceptance/pin/collaborators/mona%2Fscout" +
+          (route.endsWith("/permission") ? "/permission" : ""),
+        { auth: "Bearer " + w.accounts.admin.token },
+      );
+      return w;
+    },
+  })),
   {
     method: "POST",
     route: "/api/runner/ci/dispatches/:id/jobs/:jobId/log",
@@ -833,12 +968,17 @@ describe("each route's subrequest bound", () => {
             !releasesRoute(r.path) &&
             !hooksRoute(r.path) &&
             !importsRoute(r.path) &&
+            !exportRoute(r.path) &&
             !accountRoute(r.method + " " + r.path),
         ).map((r) => [r.path, r.subrequests]),
       ),
     ).toEqual({
       "/api/v3/users/:username": 3 + Users.BOUNDS.getUser,
       "/api/v3/users/:agent/reach": 3 + Reach.BOUNDS.getReach,
+      "/api/v3/repos/:owner/:repo/collaborators/:username":
+        3 + Collaborator.BOUNDS.getCollaborator,
+      "/api/v3/repos/:owner/:repo/collaborators/:username/permission":
+        3 + Collaborator.BOUNDS.getCollaboratorPermission,
       "/api/v3/users/:username/repos": 3 + Users.BOUNDS.userRepos,
       "/api/v3/user/repos": 3 + Users.BOUNDS.accountRepos,
       "/api/v3/user/orgs": 3 + Orgs.BOUNDS.userOrgs,
@@ -888,6 +1028,8 @@ describe("each route's subrequest bound", () => {
       "GET /actions/permissions/artifact-and-log-retention": 3 + 2,
       "PUT /actions/permissions/artifact-and-log-retention": 3 + 2,
       "POST /check-runs": 3 + Ci.BOUNDS.createCheckRun,
+      "GET /check-runs/:check_run_id/annotations":
+        3 + Ci.BOUNDS.listCheckRunAnnotations,
       "POST /statuses/:sha": 3 + Ci.BOUNDS.createStatus,
       "PUT /branches/:branch/protection": 3 + Protection.BOUNDS.putProtection,
       "GET /branches/:branch/protection": 3 + Protection.BOUNDS.getProtection,
@@ -954,6 +1096,8 @@ describe("each route's subrequest bound", () => {
         3 + Collaborators.BOUNDS.putCollaborator,
       "DELETE /api/v3/repos/:owner/:repo/collaborators/:username":
         3 + Collaborators.BOUNDS.deleteCollaborator,
+      "PATCH /api/v3/repos/:owner/:repo": 3 + Repos.BOUNDS.editRepo,
+      "DELETE /api/v3/repos/:owner/:repo": 3 + Repos.BOUNDS.deleteRepo,
       "GET /api/v3/repos/:owner/:repo/collaborators":
         3 + Collaborators.BOUNDS.listCollaborators,
       "GET /api/v3/repos/:owner/:repo/activity":
@@ -980,6 +1124,11 @@ describe("each route's subrequest bound", () => {
         3 + CommitsRest.BOUNDS.getProvenance,
       "POST /api/repos/:owner/:repo/projects":
         3 + RecordRest.BOUNDS.createProject,
+      "POST /api/v3/repos/:owner/:repo/files": 3 + Contents.BOUNDS.postFiles,
+      "PUT /api/v3/repos/:owner/:repo/contents/*path":
+        3 + Contents.BOUNDS.putContents,
+      "DELETE /api/v3/repos/:owner/:repo/contents/*path":
+        3 + Contents.BOUNDS.deleteContents,
     });
     expect(
       Object.fromEntries(
@@ -1039,6 +1188,36 @@ describe("each route's subrequest bound", () => {
             ["PUT " + p + "/:id/parts/:n", 3 + 1],
             ["POST " + p + "/:id/complete", 3 + 1],
           ],
+        ),
+      ),
+      ...Object.fromEntries(
+        ["/api/repos/:owner/:repo/export", "/api/repos/:repo/export"].flatMap(
+          (p) => [
+            ["POST " + p, 3 + 1],
+            ["GET " + p + "/:id", 3 + 1],
+            ["DELETE " + p + "/:id", 3 + 1],
+            ["GET " + p + "/:id/tables/:table", 3 + 1],
+            ["GET " + p + "/:id/objects", 3 + 1],
+            ["GET " + p + "/:id/object", 3 + 1],
+          ],
+        ),
+      ),
+      ...Object.fromEntries(
+        ["/api/repos/:owner/:repo/restore", "/api/repos/:repo/restore"].flatMap(
+          (p) =>
+            [
+              "POST ",
+              "DELETE /:id",
+              "POST /:id/tables/:table",
+              "POST /:id/commit",
+              "PUT /:id/object",
+              "POST /:id/uploads",
+              "PUT /:id/uploads/:upload/parts/:n",
+              "POST /:id/uploads/:upload/complete",
+            ].map((r) => {
+              const [m = "", suffix = ""] = r.split(" ");
+              return [m + " " + p + suffix, 3 + 1];
+            }),
         ),
       ),
     });

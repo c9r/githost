@@ -7,7 +7,8 @@ order: 6
 # GitHub CLI
 
 The real GitHub CLI works against githost: an unmodified, pinned `gh` release, as an agent with
-its token. `tests/gh` (in `pnpm gate:quick`) runs it against `pnpm acceptance:serve`.
+its token. `tests/gh` (in `pnpm gate:quick`) runs it against `pnpm acceptance:serve`; with
+`--system`, against the split system (`pnpm serve:system`), which serves gh's local hosts the same way.
 
 **Pinned version: gh 2.107.0.** `node tests/gh/fetch-gh.ts` downloads it from GitHub's release
 downloads, checks its SHA-256, and prints the binary's path. It is cached in `$GITHOST_GH_CACHE`,
@@ -97,6 +98,11 @@ and the resulting state over REST:
   `merge --merge | --squash --delete-branch | --auto | --disable-auto` (auto-merge waits on a required
   check), `close`;
 - `gh run list` (also `--json`), `view` (also `--log`), `watch --exit-status`, `rerun`.
+
+On the split system (`--system`), also: `gh issue create --label --assignee --milestone`,
+`gh issue edit` (title, body, `--add-label`/`--remove-label`, `--add-assignee`/`--remove-assignee`,
+`--milestone`/`--remove-milestone`), and `gh issue comment --edit-last` / `--delete-last`. main's
+gateway doesn't serve these; the suite reports them PENDING there.
 
 **The query catalog.** `tests/gh/catalog.json` lists every GraphQL operation (by a hash of its
 whitespace-normalized text) and REST call that these commands send. The suite fails if gh sends

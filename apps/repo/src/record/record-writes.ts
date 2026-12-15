@@ -590,7 +590,11 @@ async function changeColumns(
     );
   const values = schema.state.values;
   let next: string[];
-  let moving: { readonly path: string; readonly project: string }[] = [];
+  let moving: {
+    readonly path: string;
+    readonly project: string;
+    readonly branch: string | null;
+  }[] = [];
   if ("add" in change) {
     if (values.includes(change.add))
       fail(422, "validation", `${change.add} is already a column`);
@@ -636,6 +640,21 @@ async function changeColumns(
       }
       return g;
     });
+    // The column's issues on other branches: the default branch's commit can't move them, and a
+    // rename here would leave them in a column that no longer exists. Refused, naming where.
+    const elsewhere = moving.filter((f) => f.branch !== null);
+    if (elsewhere.length > 0) {
+      const branches = [...new Set(elsewhere.map((f) => f.branch))];
+      const n = elsewhere.length;
+      const one = n === 1;
+      const others =
+        branches.length > 3 ? ` and ${String(branches.length - 3)} more` : "";
+      fail(
+        422,
+        "validation",
+        `${String(n)} ${one ? "issue" : "issues"} in ${change.from} ${one ? "is" : "are"} on ${branches.slice(0, 3).join(", ")}${others}: a rename here would leave ${one ? "it" : "them"} in ${change.from}. Rename it there too, or with git`,
+      );
+    }
     if (moving.length > Record_.COLUMN_MOVES)
       fail(
         422,
@@ -751,6 +770,97 @@ async function deleteComment(
   return { path, commit: committed.commit, number: null };
 }
 
+/**
+ * "Closes #n" for issue files (issues-closing.ts queues it as record/close): the open issue files
+ * on the default branch that hold `job`'s numbers, set to their schema's closed value in one commit
+ * as `answer`'s account (the pusher, or the pull's merger). One engine read and one commit; a file
+ * changed meanwhile (409) is read again once. Answers how many it closed. A number no file holds
+ * here (a database issue, an issue file on another branch) is left alone.
+ */
+async function closeFiles(
+  access: Repo.ContextAccess,
+  answer: CanAnswer,
+  job: Record_.CloseFiles,
+  now: number,
+): Promise<number> {
+  const { context } = access;
+  const { sql } = context;
+  const folder = RecordOps.issuesFolderOf(sql);
+  if (folder === null) return 0;
+  const rows = RecordSql.selectNumberedIssues(
+    sql,
+    job.numbers.slice(0, Record_.CLOSE_BATCH),
+  ).flatMap((r) => {
+    const { state } = RecordSchema.effectiveSchema(sql, r.project, folder);
+    return state.closed === null
+      ? []
+      : [{ ...r, key: state.key, closed: state.closed }];
+  });
+  if (rows.length === 0) return 0;
+  const caller = await callerOf(context, answer);
+  const by =
+    job.pull !== null
+      ? `#${String(job.pull)}`
+      : `commit ${job.commit.slice(0, 12)}`;
+  for (let tries = 0; ; tries++) {
+    const read = await readFiles(
+      access,
+      answer,
+      rows.map((r) => r.path),
+    );
+    const closing = rows.flatMap((r, i) => {
+      const f = read[i];
+      if (f === undefined || f.oid === null || f.text === null) return [];
+      if (RecordText.frontFirst(f.text, r.key) === r.closed) return [];
+      return [
+        {
+          ...r,
+          oid: f.oid,
+          text: RecordText.withFront(f.text, { [r.key]: r.closed }),
+        },
+      ];
+    });
+    if (closing.length === 0) return 0;
+    const [one] = closing;
+    const head =
+      closing.length === 1 && one !== undefined
+        ? `Close ${one.title}`
+        : `Close ${String(closing.length)} issues`;
+    const message = `${head}\n\nClosed by ${by}.\n${closing.map((f) => `\n- ${f.path}`).join("")}\n`;
+    try {
+      const committed = await commit(
+        access,
+        answer,
+        message,
+        closing.map((f) => ({
+          path: f.path,
+          content: encoder.encode(f.text),
+          base: f.oid,
+        })),
+      );
+      note(
+        context,
+        caller,
+        committed,
+        head,
+        closing.map((f) => ({
+          path: f.path,
+          project: f.project,
+          kind: "issue" as const,
+          text: f.text,
+          added: false,
+        })),
+        now,
+      );
+      return closing.length;
+    } catch (error) {
+      // A file changed since it was read: read them again at the new tip, once.
+      if (tries > 0 || !(error instanceof HttpError) || error.status !== 409)
+        throw error;
+    }
+  }
+}
+
 export {
   note,
   branchOf,
@@ -764,5 +874,6 @@ export {
   editIssue,
   promote,
   changeColumns,
+  closeFiles,
   deleteComment,
 };

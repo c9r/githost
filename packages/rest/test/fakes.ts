@@ -876,6 +876,32 @@ function ci(
       createdAt: 0,
       updatedAt: 0,
     };
+  // Check run 3's one annotation; any other check run isn't there.
+  if (method === "GET" && path === "/ci/checks/3/annotations")
+    return {
+      items: [
+        {
+          repoId: KIOSK,
+          checkId: 3,
+          annotationId: 12,
+          path: "src/main.ts",
+          startLine: 2,
+          endLine: 5,
+          startColumn: null,
+          endColumn: null,
+          level: "failure",
+          title: null,
+          message: "Type error",
+          rawDetails: "TS2322",
+        },
+      ],
+      next: "12",
+      headOid: "e".repeat(40),
+      total: 2,
+      dropped: 0,
+    };
+  if (method === "GET" && /^\/ci\/checks\/\d+\/annotations$/.test(path))
+    throw notFound();
   if (method === "POST" && path.startsWith("/ci/statuses/"))
     return {
       repoId: KIOSK,
@@ -930,6 +956,10 @@ function collabHandler(calls: CollabCall[]): Handler {
       body,
     });
     const asked = (body ?? {}) as Record<string, unknown>;
+    // The repository itself: an edit answers the row as edited; a delete, nothing.
+    if (url.pathname === "/" && method === "PATCH")
+      return { ...repoFixture, ...asked };
+    if (url.pathname === "/" && method === "DELETE") return null;
     // The caller's watches: one, `agents`, on the default branch; `none` isn't one.
     if (url.pathname === "/watches" && method === "GET")
       return { watches: [REPO_WATCH] };

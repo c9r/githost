@@ -1864,6 +1864,35 @@ function ciAnswer(url: URL): Response | undefined {
       ],
       next: null,
     });
+  // Pull 3's head: lint warns on the line it adds to src/parse.ts (Files changed draws it under
+  // line 3); every other commit has none.
+  const notes = /^\/ci\/commits\/([0-9a-f]{40})\/annotations$/.exec(p);
+  if (notes !== null) {
+    const items =
+      notes[1] === oid(0xa3)
+        ? [
+            {
+              repoId: 7,
+              checkId: 30,
+              annotationId: 1,
+              path: "src/parse.ts",
+              startLine: 3,
+              endLine: 3,
+              startColumn: null,
+              endColumn: null,
+              level: "warning",
+              title: "Undefined name",
+              message: "fields is not defined",
+              rawDetails: null,
+              checkName: "lint",
+              kind: "check",
+              runId: null,
+              conclusion: "neutral",
+            },
+          ]
+        : [];
+    return json({ oid: notes[1], items, total: items.length, dropped: 0 });
+  }
   const job = /^\/ci\/(jobs|checks)\/(\d+)$/.exec(p);
   if (job !== null) {
     const id = Number(job[2]);
@@ -2131,6 +2160,7 @@ export class RepoDomain {
       });
       return json({
         gate: {
+          requiredChecks: [],
           methods: {
             merge: method("conflict"),
             squash: method("conflict"),
@@ -2245,6 +2275,7 @@ export class RepoDomain {
                 ]
               : [],
           failing: [],
+          requiredChecks: [],
           mergeableState: conflict ? "dirty" : "clean",
           methods: { merge: clean, squash: clean, rebase: clean },
         },
@@ -2285,6 +2316,7 @@ export class RepoDomain {
             enqueuedAt: now - H,
             head: oid(0xa2),
             group: null,
+            checks: null,
           },
         ],
       });
@@ -2500,11 +2532,22 @@ export class RepoDomain {
           edited: false,
         };
       });
-      const closed = all.filter((f) => f.state === "done");
-      const open = all.filter((f) => f.state !== "done");
+      // The filters as repo matches them: no card carries a label or an assignee, and Ada (101)
+      // opened them all.
+      const label = url.searchParams.get("label");
+      const assignee = url.searchParams.get("assignee");
+      const author = url.searchParams.get("author");
+      const kept = all.filter(
+        (f) =>
+          label === null &&
+          (assignee === null || assignee === "none") &&
+          (author === null || author === String(f.added.author.accountId)),
+      );
+      const closed = kept.filter((f) => f.state === "done");
+      const open = kept.filter((f) => f.state !== "done");
       return json({
         items: [
-          ...(is === "closed" ? closed : is === "open" ? open : all),
+          ...(is === "closed" ? closed : is === "open" ? open : kept),
         ].sort((a, b) => a.path.localeCompare(b.path)),
         next: null,
         counts: { open: open.length, closed: closed.length },
@@ -3263,8 +3306,9 @@ export class RepoDomain {
         milestones: { items: milestones, total: 1 },
       });
     }
-    // The viewer's watches in atlas (the repository keeps them): src/ on main, and none else; a
-    // put answers with one made (the page doesn't read it), a delete as done.
+    // The viewer's watches in atlas (the repository keeps them): src/ on main, and README.md on the
+    // default branch (a file page's Watch shows it); a put answers with one made (the page doesn't
+    // read it), a delete as done.
     if (request.method === "GET" && url.pathname === "/watches")
       return json({
         watches: [
@@ -3275,6 +3319,14 @@ export class RepoDomain {
             paths: ["src/**"],
             createdAt: now - 3 * H,
             updatedAt: now - 3 * H,
+          },
+          {
+            accountId: 1,
+            watchId: "w2",
+            ref: null,
+            paths: ["README.md"],
+            createdAt: now - 2 * H,
+            updatedAt: now - 2 * H,
           },
         ],
       });
@@ -3389,6 +3441,7 @@ export class RepoDomain {
                     enqueuedAt: now - H,
                     head: oid(0xa2),
                     group: null,
+                    checks: null,
                   },
                   // Only #2: see the merge box's divergence note above.
                   queueRequired: true,

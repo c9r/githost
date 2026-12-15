@@ -27,32 +27,35 @@ import type * as MergeQueue from "@githost/repo/merge-queue";
 import type * as Overlap from "@githost/repo/overlap";
 import type * as Decisions from "@githost/repo/decisions";
 import type * as Repo from "@githost/repo/repo";
-import type {
-  Ability,
-  CommitProvenance,
-  PullCommit,
-  Issue,
-  IssueEvent,
-  Label,
-  Milestone,
-  PendingReview,
-  Pull,
-  PullFile,
-  PullOverlap,
-  PullProvenance,
-  PullReview,
-  QueueEntry,
-  Reactions,
-  ReviewComment,
-  User,
-  Viewer,
-  WaitingOn,
+import {
+  RUNNER_APP_ID,
+  type Ability,
+  type CommitProvenance,
+  type PullCommit,
+  type CheckSource,
+  type GroupCheck,
+  type Issue,
+  type IssueEvent,
+  type Label,
+  type Milestone,
+  type PendingReview,
+  type Pull,
+  type PullFile,
+  type PullOverlap,
+  type PullProvenance,
+  type PullReview,
+  type QueueEntry,
+  type Reactions,
+  type RequiredCheck,
+  type ReviewComment,
+  type User,
+  type Viewer,
+  type WaitingOn,
 } from "../collab";
-import type { Decision, DiffFile } from "../api";
+import type { CheckRun, CommitStatus, Decision, DiffFile } from "../api";
 import { pullPath, sessionPath } from "../format";
 import type { Commented, TimelineEntry, TimelineWindow } from "../timeline";
 import type { Subject } from "../conversations-model";
-import { gap } from "../gaps";
 import type { Services } from "../services/request";
 
 /**
@@ -208,8 +211,94 @@ function mergeableStateOf(p: Pulls.Stored): Pull["mergeable_state"] {
   return "unknown";
 }
 
+/**
+ * A listed pull's checks as its row draws them: rolled up, and the failing ones, required first;
+ * null for a pull read alone (its page reads its head's checks itself) or a caller without
+ * checks:read.
+ */
+function listedChecksOf(
+  p: Pulls.Stored | Pulls.Listed,
+): NonNullable<Pull["checks"]> | null {
+  if (!("checks" in p) || p.checks === null || p.checks.state === null)
+    return null;
+  const { state, failing } = p.checks;
+  return {
+    state:
+      state === "failure"
+        ? "failing"
+        : state === "pending"
+          ? "pending"
+          : "passing",
+    failing: failing.map((f) => ({
+      name: f.context,
+      required: f.required,
+      url: null,
+    })),
+  };
+}
+
+/**
+ * The base's required checks as the gate read them at the head (MergeClient's merge box). A check
+ * githost must run that only a report answers names its reporter, from the head's checks the page
+ * read (`head`: its check runs and statuses), so the merge box can say who reported it.
+ */
+export function requiredChecksOf(
+  checks: readonly Merge.RequiredCheck[],
+  head: {
+    readonly runs: readonly CheckRun[];
+    readonly statuses: readonly CommitStatus[];
+  } | null,
+): RequiredCheck[] {
+  const sourceOf = (context: string): CheckSource | null => {
+    const run = head?.runs.find(
+      (r) => r.name === context && r.workflow_run_id === null,
+    );
+    if (run !== undefined)
+      return {
+        type: "check_run",
+        id: run.id,
+        app_id: null,
+        login: run.creator.login,
+        run_id: null,
+        url: run.details_url,
+      };
+    const st = head?.statuses.find((x) => x.context === context);
+    return st === undefined
+      ? null
+      : {
+          type: "status",
+          id: st.id,
+          app_id: null,
+          login: st.creator.login,
+          run_id: null,
+          url: st.target_url,
+        };
+  };
+  return checks.map((c) => ({
+    context: c.context,
+    app_id: c.runner ? RUNNER_APP_ID : null,
+    // Nothing reported yet reads as pending at the gate, as on main.
+    state: c.state,
+    satisfied_by: null,
+    reported_by: c.state === "reported" ? sourceOf(c.context) : null,
+  }));
+}
+
+/** A merge group's required check as the queue page and merge box draw it. */
+function groupCheckOf(c: Merge.RequiredCheck): GroupCheck {
+  return {
+    name: c.context,
+    state: c.state,
+    check_run_id: null,
+    workflow: false,
+    url: null,
+    app_id: c.runner ? RUNNER_APP_ID : null,
+    reported_by: null,
+  };
+}
+
 /** A pull as the pages draw it (lib/collab.ts Pull). */
-export function pullOf(p: Pulls.Stored, who: People): Pull {
+export function pullOf(p: Pulls.Stored | Pulls.Listed, who: People): Pull {
   const i = p.issue;
   return {
     number: p.number,
@@ -227,7 +316,7 @@ export function pullOf(p: Pulls.Stored, who: People): Pull {
     merged: p.merged !== null,
     mergeable: p.mergeable === "unknown" ? null : p.mergeable === "clean",
     mergeable_state: mergeableStateOf(p),
-    checks: gap("commit-checks", null),
+    checks: listedChecksOf(p),
     merged_at: p.merged === null ? null : iso(p.merged.at),
     merged_by: p.merged === null ? null : who(p.merged.by.accountId),
     merge_commit_sha: p.merged?.oid ?? null,
@@ -667,7 +756,13 @@ export function queueEntryOf(
     // The pull's title and who opened it; null when its row is gone.
     title: e.title,
     user: e.author === null ? null : who(e.author.accountId),
-    checks: gap("commit-checks", null),
+    checks:
+      e.checks === null
+        ? null
+        : {
+            state: e.checks.state,
+            contexts: e.checks.contexts.map(groupCheckOf),
+          },
   };
 }
 

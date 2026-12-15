@@ -1,0 +1,384 @@
+// Every RepoDomain table, classified for export (design/export-restore.md, point 3): exported, with
+// the columns that hold ids another instance doesn't share, or left out with why. The export refuses
+// to start while a table is in neither (export-sql.ts), and export-tables.test.ts holds the same for
+// every table the migrations make, so none is exported or left out by accident. The `?` comments are
+// the doubts the restore settles (plat-d1, 2026-12-15).
+import type { IdKind } from "./export.ts";
+
+/** Tables an export carries, and the columns in each that hold ids another instance doesn't share. */
+const EXPORTED: Readonly<Record<string, Readonly<Record<string, IdKind>>>> = {
+  // The repository's row. repo_id, owner_id and tenant_id are the target's: restore keeps the row the
+  // target's create made and takes only the content (description, homepage, default branch, settings).
+  // The restore stands alone, so parent_id is null on the target.
+  repo: {
+    repo_id: "repo",
+    owner_id: "account",
+    tenant_id: "account", // the payer, an account id
+    parent_id: "repo",
+  },
+
+  // Refs: the refs, their attributed log, kept tips (undo), and each commit's provenance.
+  refs: {},
+  ref_log: { agent_id: "account", agent_owner_id: "account" },
+  kept_tips: {},
+  commit_pushes: { agent_id: "account", owner_id: "account" },
+
+  // Events: the repository's own log, read by GET /events. Nothing prunes it, so it's history, not an
+  // outbox. Restored rows are inserted directly, not through recordEvent, so replication, notify and CI
+  // don't see them and nothing is delivered again.
+  // ? Its seqs are kept, but the target's create already appended its own repo.created at seq 1, so
+  //   "restore with the primary key" clashes here. The commit must drop the target's own rows (as main
+  //   replaced the table) or renumber, and the Tenant's stream must not see seqs go backwards.
+  repo_events: {
+    actor_id: "account",
+    actor_owner_id: "account",
+    subject_id: "repo", // ? only where subject_kind = 'repo' (else a number, ref, sha or local id)
+  },
+
+  // Issues: one number sequence for issues, pulls and issue files, the issues and their labels,
+  // milestones, assignees, mentions, comments, reactions, timeline and prior versions.
+  issue_numbers: {},
+  issues: {
+    author_id: "account",
+    author_owner_id: "account",
+    closed_by_id: "account",
+    closed_by_owner_id: "account",
+  },
+  labels: {},
+  issue_labels: {},
+  milestones: { creator_id: "account", creator_owner_id: "account" },
+  issue_assignees: { account_id: "account" },
+  issue_mentions: { account_id: "account" },
+  issue_comments: {
+    author_id: "account",
+    author_owner_id: "account",
+    deleted_by: "account",
+  },
+  reactions: { account_id: "account" },
+  issue_events: { actor_id: "account", actor_owner_id: "account" },
+  issues_versions: { actor: "account" },
+
+  // Pulls: the pull part, revisions, requested reviewers, reviews, line comments and threads, drafts,
+  // sessions and the review id sequences.
+  pulls: {
+    head_repo_id: "repo", // ? a fork's head names a repository the target doesn't have: the target's own id, or null?
+    merged_by_id: "account",
+    merged_by_owner_id: "account",
+  },
+  pull_revisions: { by_id: "account", by_owner_id: "account" },
+  pull_reviewers: {
+    reviewer_id: "account", // ? a team id where kind = 'team': IdKind has no "team"
+    requested_by: "account",
+  },
+  reviews: { author_id: "account", author_owner_id: "account" },
+  review_comments: {
+    author_id: "account",
+    author_owner_id: "account",
+    deleted_by: "account",
+  },
+  review_threads: {
+    resolved_by_id: "account",
+    resolved_by_owner_id: "account",
+  },
+  // ? Drafts only their author sees: exported so nobody loses a review they were writing.
+  pending_reviews: { author_id: "account", author_owner_id: "account" },
+  pending_comments: {},
+  pull_sessions: { agent_id: "account" },
+  // ? The design lists it as derived, but its migration (refs/0006) says it counts the sessions
+  //   pull_sessions dropped (it keeps the newest 20), so it can't be rebuilt from pull_sessions.
+  pull_session_counts: {},
+  // The ids a pending review and its comments take: restore must not hand them out again.
+  pull_sequences: {},
+  pulls_versions: { actor: "account" },
+
+  // Merge: auto-merge settings, and their prior versions.
+  // ? A setting on the pull, but it acts: once the target's checks run, the pull merges as its enabler.
+  //   Alternatively leave it out as work in flight, and say so in the pull's timeline.
+  auto_merge: { enabled_by_id: "account", enabled_by_owner_id: "account" },
+  merge_versions: { actor: "account" },
+
+  // Decisions: questions put to accounts, their hand-offs and prior versions.
+  decisions: {
+    asked_by_id: "account",
+    asked_by_owner_id: "account",
+    asked_of_id: "account",
+    holder_id: "account",
+    author_id: "account",
+    author_owner_id: "account",
+    decided_by_id: "account",
+    decided_by_owner_id: "account",
+  },
+  decision_hops: { from_id: "account", to_id: "account" },
+  decisions_versions: { actor: "account" },
+
+  // CI: workflows, runs, suites, check runs and jobs, statuses (history; logs travel as R2 objects).
+  ci_workflows: {},
+  // The repository's log retention, in days: a setting.
+  ci_retention: {},
+  // ? Runs still queued or in progress stay so forever on the target: restore should mark them
+  //   cancelled, or their jobs' and suites' statuses with them.
+  ci_runs: {
+    actor_id: "account",
+    actor_owner_id: "account",
+    triggering_actor_id: "account",
+    triggering_actor_owner_id: "account",
+    approved_by_id: "account",
+    approved_by_owner_id: "account",
+  },
+  ci_suites: { creator_id: "account", creator_owner_id: "account" },
+  ci_checks: { creator_id: "account", creator_owner_id: "account" },
+  // A check run's annotations: history, keyed by its check run here; no account ids.
+  ci_annotations: {},
+  ci_statuses: { creator_id: "account", creator_owner_id: "account" },
+
+  // Releases and their assets (the bytes travel as R2 objects at releases/<repo id>/<asset id>).
+  releases: {
+    repo_id: "repo",
+    author_id: "account",
+    author_owner_id: "account",
+  },
+  // ? Rows still `uploading` have no object: restore should drop them.
+  release_assets: {
+    repo_id: "repo",
+    uploader_id: "account",
+    uploader_owner_id: "account",
+  },
+
+  // Protection: the protected patterns and their rules. Read in rowid order, so rowids matter.
+  protection: { updated_by: "account" },
+
+  // Watches: who watches which paths, and prior versions.
+  watches: { account_id: "account" },
+  watches_versions: { actor: "account" },
+
+  // Record: the state the record keeps that a rebuild from git doesn't recover.
+  record_history: {},
+  record_comment_ids: {},
+  record_renames: {},
+  record_assigned: { assigned_by: "account" },
+
+  // Packs: the pack index. The objects travel as R2 objects.
+  // ? Exported (as main did) rather than rebuilt by listing the restored objects: its counts and cuts
+  //   (bottom, heads, duplicates) aren't in R2. Its keys are rewritten to the target's prefix.
+  packs: {},
+};
+
+/** Tables an export leaves out, each with why (as main's NOT_EXPORTED). */
+const NOT_EXPORTED: Readonly<Record<string, string>> = {
+  // Internal: the runtime's, the migrator's, the actor queue's and SQLite's.
+  _cf_METADATA: "the Durable Object runtime's own table: per instance",
+  _migrations:
+    "recorded in the manifest (each aspect's version), checked against the target's",
+  actor_queue:
+    "the actor queue: work in flight; a restore must not run the source's messages",
+  // The export's own: a snapshot in progress.
+  exports: "an export in progress: the snapshot itself",
+  export_pins: "an export in progress: the packs it keeps from collection",
+  export_people:
+    "an export in progress: whom its rows name, exported as its people page",
+
+  // Repository state that is the source's alone: its delete, restore and transfer sagas.
+  repo_deletion: "a deletion in progress",
+  repo_restore: "a restore of a deleted repository in progress",
+  repo_transfer: "a transfer in progress",
+  stored:
+    "stored-bytes accounting with the payer: the restore reserves and counts its own",
+
+  // Refs: derived and in flight.
+  ref_facts:
+    "derived: kept by triggers on refs and ref_log as the rows are restored",
+  kept_expiry:
+    "the expiry pass's mark: restore arms it again for the kept tips it restores",
+
+  // Events: delivery.
+  repo_event_cursor:
+    "how far the source's Tenant acked the stream: the target's starts its own",
+
+  // Replication: delivery to the payer's Tenant and to Inboxes.
+  replication_cursor:
+    "replication cursors: the target's destinations start their own",
+  replication_out: "events in flight to the source's Tenant and Inboxes",
+
+  // Forks: the fork ledger. A restore is a repository of its own.
+  fork_network: "a fork network's id: a restore is a repository of its own",
+  forks: "a fork network's members: a restore is a repository of its own",
+  fork_outgoing:
+    "a fork's pulls into other repositories of its network: a restore is a repository of its own",
+  pull_outgoing:
+    "a fork's pulls into other repositories of its network: a restore is a repository of its own",
+
+  // Imports and packs: work in flight, and derived pack state.
+  imports: "imports in flight",
+  receives: "pushes in flight",
+  pack_jobs: "pack jobs in flight",
+  pack_job_roots: "the running rewrite's roots: pack jobs in flight",
+  pack_work: "the pack aspect's marks and cursors: restore arms its own",
+  pack_garbage: "packs awaiting deletion",
+  pack_live:
+    "the reclaim scan's findings: the next scan records them again from the restored packs",
+
+  // Search: derived.
+  code_index: "code search manifest: its segments are rebuilt from git",
+
+  // Issues: marks, work in flight, derived counts.
+  issues_sweep:
+    "the retention sweep's mark: restore arms it for the versions and tombstones it restores",
+  issue_closing:
+    "closing-keyword ranges in flight: a restore must not close issues again",
+  open_pulls: "derived: kept by triggers on issues as the rows are restored",
+
+  // Pulls: marks and derived.
+  pulls_sweep:
+    "the retention sweep's mark: restore arms it for the versions and tombstones it restores",
+  review_verdicts: "derived: rebuilt from reviews with pulls/0006's query",
+
+  // Merge: computed facts, marks, and the queue (work in flight).
+  merge_checks:
+    "derived: mergeability and code owners, computed again by merge/compute",
+  merge_open: "derived: the open pulls by base, rebuilt from pulls and issues",
+  merge_compute: "merge/compute's mark: work in flight",
+  merge_attempt: "merge/auto's mark: work in flight",
+  merge_sweep:
+    "the retention sweep's mark: restore arms it for the versions it restores",
+  merge_queue_entries:
+    "the merge queue: work in flight (groups built on the source); the pulls stay open and leave the queue",
+  merge_queue_ticks: "the merge queue's marks: work in flight",
+
+  // Decisions: marks and what Inboxes were told.
+  decisions_sweep:
+    "the retention sweep's mark: restore arms it for the versions it restores",
+  decisions_feed_told:
+    "what the source's Inboxes were told: restore tells each open decision's holder afresh",
+
+  // CI: derived, caches and work in flight.
+  ci_check_latest:
+    "derived: the newest check per (head, name), rebuilt from ci_checks",
+  ci_status_latest:
+    "derived: the newest status per (oid, context), rebuilt from ci_statuses",
+  ci_run_counts:
+    "derived: kept by triggers on ci_runs as the rows are restored",
+  ci_logs_zips: "CI log ZIPs: a cache, built again on the next download",
+  ci_prune_armed:
+    "work in flight: the one queued log prune; a restore arms its own for the logs it restores",
+  ci_dispatch_armed: "CI work in flight: the dispatcher's mark",
+  ci_dispatches: "CI work in flight: a restore must not start runs",
+  ci_registrations: "CI work in flight",
+
+  // Overlap: derived from pushes (its migration: nothing here is exported).
+  branch_paths: "derived: rebuilt from the next push of each branch",
+  overlap_pending: "derived: overlap folds in flight",
+  overlap_measured: "derived: rebuilt from the next push of each branch",
+  overlap_seen:
+    "derived: overlap notices already sent; at worst one is sent again",
+  overlap_marks: "the overlap aspect's marks: work in flight",
+
+  // Watches: the watches are exported; their index, pushes in flight and marks are not.
+  watch_globs: "derived: rebuilt from watches.paths, as a watch's write does",
+  watch_pending: "watch notices in flight: a restore must not send them again",
+  watches_marks:
+    "the watches aspect's marks: restore arms the sweep for the versions it restores",
+
+  // Webhooks (plat-webhooks, 2026-12-15): neither travels. A hook's secret is sealed under this
+  // instance's DATA_KEYS and bound to this repository's id, so it opens nowhere else; and a restore
+  // must not start sending the repository's events to outside URLs on its own. Hooks are set again
+  // on the target by its admins.
+  webhooks:
+    "hooks send events outside: a restore must not start them, and each secret is sealed to this instance and repository",
+  webhook_deliveries:
+    "the source's delivery log: what it sent, from it, past 30 days not kept anyway",
+
+  // Record: a derived index of the Markdown record, rebuilt from git, and its feed.
+  record_meta:
+    "the record pass's bookkeeping: the first pass after the restore is a rebuild",
+  record_summary: "derived: computed again from git after the restore",
+  record_projects: "derived: computed again from git after the restore",
+  record_files: "derived: rebuilt from git by the next record pass",
+  record_files_next:
+    "derived: a rebuild in progress, started over after the restore",
+  record_noted:
+    "read-your-writes notes in flight: the rebuild reads the commits themselves",
+  record_feed_told:
+    "what the source's Inboxes were told: the next record pass tells every account its open decisions again",
+  record_feed_pending:
+    "feed changes in flight: the next record pass sends decisions again",
+};
+
+/** Columns holding JSON that names ids (account/repo/network) inside it: restore must rewrite them. */
+const JSON_IDS: Readonly<Record<string, Readonly<Record<string, string>>>> = {
+  acts: {
+    chain: "array of account ids (an agent's chain, its maker first)",
+  },
+  commit_pushes: {
+    chain: "array of account ids (an agent's chain, creator first), or null",
+  },
+  // ? Payloads differ by type and are untyped (Events.Def payload). Known: {askedBy, holder, from}
+  //   on decisions.*, {assignee, handedFrom: {accountId, ownerId}} on *.assigned, {reviewer, team}
+  //   on *.review_requested, {sourceRepoId} (repo) on cross-references, {parentId} (repo) on
+  //   repo.created, {from, to} (accounts) on repo.transferred, {forkId (repo), ownerId} on
+  //   repo.forked, {other: {agentId, ownerId}} on overlap.found, accountId on record.file_changed.
+  //   A test should walk every emit site.
+  repo_events: {
+    payload:
+      "per type: account ids (askedBy, holder, from, assignee, reviewer, handedFrom.{accountId, ownerId}, ownerId, other.{agentId, ownerId}, accountId), repo ids (sourceRepoId, parentId, forkId)",
+    mentions: "array of account ids, or null",
+  },
+  // ? sourceRepoId names the source's repository (this one, or another the target may not have):
+  //   this one maps to the target's id, others can't be resolved. `team` is a team id.
+  issue_events: {
+    data: "per event: assignee (account) and handedFrom {accountId, ownerId} on assigned/unassigned; reviewer (account), team (team id) and handedFrom on review_requested/review_request_removed; handedFrom on auto_merge_disabled; holder and from (accounts) on decision; sourceRepoId (repo) on cross-referenced",
+  },
+  issue_comments: {
+    reach:
+      'object keyed by account id: {"<account id>": "now" | "send"}, or null',
+  },
+  issues_versions: {
+    prior:
+      "by thing_id: issue/<n>/assignees an array of account ids; issue/<n>/state {closedById, closedByOwnerId}; others (title, body, labels, milestone, lock, comment, label, milestone) hold none",
+  },
+  pulls: {
+    waiting_on: "{kind, accounts: array of account ids}",
+  },
+  // ? teams holds team ids, which IdKind doesn't cover (teams are the owner org's, by slug on the target).
+  reviews: {
+    teams: "array of team ids (the reviewer's teams, for code owners)",
+    delegated_by: "array of account ids (who delegated it through a decision)",
+    reach:
+      'object keyed by account id: {"<account id>": "now" | "send"}, or null',
+  },
+  review_comments: {
+    reach:
+      'object keyed by account id: {"<account id>": "now" | "send"}, or null',
+  },
+  pulls_versions: {
+    prior:
+      "by thing_id: pull/<n>/reviewers {accounts: account ids, teams: team ids}; thread/<root> {resolvedById, resolvedByOwnerId}; review/, review-comment/, pending/ (body, comments), base, draft hold none",
+  },
+  merge_versions: {
+    prior:
+      "pull/<n>/automerge: {enabledBy: {accountId, ownerId}, method, commitTitle, commitMessage}, or null",
+  },
+  decisions_versions: {
+    prior:
+      "{holder (account), chain: [{from, to (accounts), …}], decidedBy: {accountId, ownerId} | null, …}",
+  },
+  watches_versions: {
+    // ? Not JSON: thing_id is text with the account id in it, and it's the primary key.
+    thing_id: "text 'watch/<account id>/<watch id>'",
+  },
+  // ? bypassTeams holds team ids (with their slugs, which could re-resolve them on the target).
+  protection: {
+    rule: "{bypass: array of account ids, bypassTeams: [{id (team id), slug}], …}, or null",
+  },
+  record_history: { author: "{accountId (account, or null), name}" },
+  record_comment_ids: {
+    reach:
+      'object keyed by account id: {"<account id>": "now" | "send"}, or null',
+  },
+  // ? Not JSON: storage keys that name a repository, rewritten to the target's prefix as main did.
+  packs: {
+    key: "text 'r<repo id>/<name>.pack' (a fork's borrowed pack names its owner's repo id)",
+    merged: "comma-separated keys as in `key`, or null",
+  },
+};
+
+export { EXPORTED, JSON_IDS, NOT_EXPORTED };

@@ -162,6 +162,11 @@ export interface WorkerResources {
    */
   readonly subrequests: number;
   /**
+   * CPU one invocation may use (`limits.cpuMs`): STREAM_CPU_MS on a Worker a streamed fetch passes
+   * through in JS, whose CPU grows with the bytes it carries. Absent: the platform's default, 30 s.
+   */
+  readonly cpuMs?: number | undefined;
+  /**
    * The schedules its scheduled() handler runs on (Cloudflare cron triggers). Absent: none. Locally
    * nothing fires them; tests call the handler, and serve can through Miniflare's scheduled route.
    */
@@ -186,6 +191,15 @@ export type ResourcesOf = (mode: Mode) => WorkerResources;
 export function subrequestLimit(bound: number): number {
   return bound + Math.max(2, Math.ceil(bound / 4));
 }
+
+/**
+ * CPU one invocation of a Worker on a streamed fetch's path may use: the Workers Paid maximum,
+ * where the default is 30 s. A stream is one invocation of each Worker it passes, and its CPU grows
+ * with its bytes; the most bytes one carries (apps/engine/src/engine.ts MAX_STREAM_BYTES) is held
+ * within this (apps/engine/test/stream-cost.test.ts). Raising it only allows more: an invocation is
+ * billed for the CPU it uses, not for this.
+ */
+export const STREAM_CPU_MS = 300_000;
 
 /** No resources, to spread under a Worker's own: every Worker still declares its `subrequests`. */
 export const NONE: Omit<WorkerResources, "subrequests"> = {
@@ -308,7 +322,9 @@ export function gitStartLimiter(mode: Mode): RateLimitResource {
 /**
  * Each presented credential, shed in front of the Durable Objects (program
  * rate-limit-binding.md): far above any rate GitHub's limits allow, so only a runaway loop meets
- * it. Shed once per request, by the public Worker it arrives at (the router for githost.ai's host,
+ * it. GitHub lets a token burst to its secondary limits, 900 REST points and 2,000 GraphQL points a
+ * minute (about 480 in 10 s together), and gh driven back to back does burst: 500 in 10 s stays
+ * above that, where 50 shed the real gh suite (tests/gh --system) mid-run. Shed once per request, by the public Worker it arrives at (the router for githost.ai's host,
  * api and mcp on theirs), never again behind it, or a request would count twice.
  *
  * It keys the credential as presented, before anyone verifies it, so a client sending a fresh
@@ -321,7 +337,7 @@ export function credentialLimiter(mode: Mode): RateLimitResource {
   return {
     binding: "CredentialLimiter",
     namespaceId: localNamespace(mode, "1002"),
-    limit: 50,
+    limit: 500,
     period: 10,
   };
 }

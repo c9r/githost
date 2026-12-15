@@ -238,6 +238,24 @@ const REST_ROUTES: readonly Route[] = [
   },
   {
     aspect: "rest",
+    method: "PATCH",
+    path: "/api/v3/repos/:owner/:repo",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 4,
+    summary:
+      "{name?, description?, homepage?, private?, visibility?, default_branch?}: the Repo edits it on the caller's seal (members:admin; an existing default branch, a fork's visibility and the acceptance org's privacy are its), answered as GitHub's repository; another field 422: rest editRepo (≤4).",
+  },
+  {
+    aspect: "rest",
+    method: "DELETE",
+    path: "/api/v3/repos/:owner/:repo",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "204: the Repo deletes it on the caller's seal (members:admin), restorable for 90 days: rest deleteRepo (≤2).",
+  },
+  {
+    aspect: "rest",
     method: "GET",
     path: "/api/v3/repositories/:id",
     accepts: [raw, anonymous],
@@ -324,6 +342,24 @@ const REST_ROUTES: readonly Route[] = [
     subrequests: CALLER_CALLS + 3,
     summary:
       "?affiliation=all|direct|outside&per_page=: who holds a role, by login, each with role_name, permissions, ref_patterns, paths and its sources (a team by slug), Link-paged; X-Githost-Members: trimmed outside the owning org; 403 for a public-only reader: rest listCollaborators (≤3).",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/repos/:owner/:repo/collaborators/:username",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "204 when the login holds a role on the repository by a grant, a membership or a team (an agent's the lowest over its chain), else 404; another's needs the caller's push access (403): the directory (1), an agent's chain from its Account (1), the owner's Tenant's roles on S(repo, reach) (1).",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/repos/:owner/:repo/collaborators/:username/permission",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "GitHub's {permission, role_name, user} for the login, as the collaborator read judges it (none when they hold no role): ≤3 past the caller.",
   },
   {
     aspect: "rest",
@@ -565,7 +601,16 @@ const REST_ROUTES: readonly Route[] = [
     accepts: [raw],
     subrequests: CALLER_CALLS + 3,
     summary:
-      "{name, head_sha, status?, conclusion?, details_url?, external_id?, started_at?, completed_at?, output?}: a check run at a commit, its creator the caller: rest createCheckRun (≤3). 201 with Location; 422 for annotations (not stored yet).",
+      "{name, head_sha, status?, conclusion?, details_url?, external_id?, started_at?, completed_at?, output?}: a check run at a commit, its creator the caller: rest createCheckRun (≤3). 201 with Location. output.annotations (at most 50, else 422) go on to the Repo, which stores up to 1000 a check run and counts the rest.",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/repos/:owner/:repo/check-runs/:check_run_id/annotations",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "GitHub's annotations of a check run in the order they were made, Link-paged on the Repo's id (per_page at most 100): the repository (1), the Repo's GET /ci/checks/:id/annotations (checks:read) (1) (rest listCheckRunAnnotations). 404 for no such check run.",
   },
   {
     aspect: "rest",
@@ -801,6 +846,33 @@ const REST_ROUTES: readonly Route[] = [
   },
   {
     aspect: "rest",
+    method: "POST",
+    path: "/api/v3/repos/:owner/:repo/files",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "{branch?, from?, expect?, message?, edits: [{path, content | content_base64 | delete: true, mode?, base?}]}: one commit by the caller, made by the Repo object on the caller's seal, which decides contents:write on the branch with its protection and path grants (rest postFiles: the repository's row 1, the commit 1). Body at most 2 MiB. 201 {commit, old, files}; 401 for anonymous; 404 no repository or branch; 409 the tip moved or a file changed since its base (named); 413 past MAX_BYTES; 422 the body.",
+  },
+  {
+    aspect: "rest",
+    method: "PUT",
+    path: "/api/v3/repos/:owner/:repo/contents/*path",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "GitHub's create or update file contents, {message, content (Base64), sha?, branch?}: one commit by the caller, as POST /files with one edit based on sha (rest putContents: the repository's row 1, the commit 1). 201 created or 200 updated, {content, commit}; 401 for anonymous; 404 no repository or branch; 409 another file than sha there; 422 no message or content, or sha left out for a file that exists.",
+  },
+  {
+    aspect: "rest",
+    method: "DELETE",
+    path: "/api/v3/repos/:owner/:repo/contents/*path",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "GitHub's delete a file, {message, sha, branch?}: one commit by the caller removing the file at sha (rest deleteContents: the repository's row 1, the commit 1). 200 {content: null, commit}; 401 for anonymous; 404 no repository, branch or file; 409 another file than sha there; 422 no message or sha.",
+  },
+  {
+    aspect: "rest",
     method: "GET",
     path: "/api/v3/repos/:owner/:repo/commits/:ref",
     accepts: [raw, anonymous],
@@ -897,6 +969,258 @@ const REST_ROUTES: readonly Route[] = [
     subrequests: CALLER_CALLS + 1,
     summary:
       "{parts, updates?}: the import checked by the engine and applied like a push, all or nothing: RepoService (1). 200; 409 a refusal; 422 the engine rejected it. (an acceptance repository's flat name)",
+  },
+  {
+    aspect: "rest",
+    method: "POST",
+    path: "/api/repos/:owner/:repo/export",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 1,
+    summary:
+      "A snapshot of the repository started (its admins only): RepoService /export on S(api, export) (1), the directory and the Repo (2 there). 201 the manifest; 401 anonymous; 404 for anyone else.",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/repos/:owner/:repo/export/:id",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 1,
+    summary:
+      "The open snapshot's manifest: RepoService (1). 404 when it's gone.",
+  },
+  {
+    aspect: "rest",
+    method: "DELETE",
+    path: "/api/repos/:owner/:repo/export/:id",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 1,
+    summary:
+      "The snapshot ended, its pins and saved rows dropped: RepoService (1). 204.",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/repos/:owner/:repo/export/:id/tables/:table",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 1,
+    summary:
+      "A page of a table at the moment, after ?after= (a row number): RepoService (1), and for `people` one directory read there. 400 a bad after; 404 a table not in the export; 409 githost upgraded meanwhile.",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/repos/:owner/:repo/export/:id/objects",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 1,
+    summary:
+      "A page of at most 1000 objects under the manifest's ?prefix= (its index), from ?cursor=: RepoService (1), one R2 list there. 400 a prefix not the manifest's.",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/repos/:owner/:repo/export/:id/object",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 1,
+    summary:
+      "One object by ?path=, streamed: RepoService (1), one R2 get there. 400 a path outside the export's packs and prefixes.",
+  },
+  {
+    aspect: "rest",
+    method: "POST",
+    path: "/api/repos/:repo/export",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 1,
+    summary:
+      "A snapshot of the repository started (its admins only): RepoService /export on S(api, export) (1), the directory and the Repo (2 there). 201 the manifest; 401 anonymous; 404 for anyone else. (the repository as owner%2Fname, as backup.ts names it)",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/repos/:repo/export/:id",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 1,
+    summary:
+      "The open snapshot's manifest: RepoService (1). 404 when it's gone. (the repository as owner%2Fname, as backup.ts names it)",
+  },
+  {
+    aspect: "rest",
+    method: "DELETE",
+    path: "/api/repos/:repo/export/:id",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 1,
+    summary:
+      "The snapshot ended, its pins and saved rows dropped: RepoService (1). 204. (the repository as owner%2Fname, as backup.ts names it)",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/repos/:repo/export/:id/tables/:table",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 1,
+    summary:
+      "A page of a table at the moment, after ?after= (a row number): RepoService (1), and for `people` one directory read there. 400 a bad after; 404 a table not in the export; 409 githost upgraded meanwhile. (the repository as owner%2Fname, as backup.ts names it)",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/repos/:repo/export/:id/objects",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 1,
+    summary:
+      "A page of at most 1000 objects under the manifest's ?prefix= (its index), from ?cursor=: RepoService (1), one R2 list there. 400 a prefix not the manifest's. (the repository as owner%2Fname, as backup.ts names it)",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/repos/:repo/export/:id/object",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 1,
+    summary:
+      "One object by ?path=, streamed: RepoService (1), one R2 get there. 400 a path outside the export's packs and prefixes. (the repository as owner%2Fname, as backup.ts names it)",
+  },
+  {
+    aspect: "rest",
+    method: "POST",
+    path: "/api/repos/:owner/:repo/restore",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 1,
+    summary:
+      "{manifest}, at most 4 MiB: a restore begun into the repository, which must be empty (its admins only): RepoService /restore on S(api, export) (1), the directory and the Repo (2 there). 201 {id}; 400 not an export's manifest of this format; 409 a newer or row-rewritten export, or a repository not empty; 413 too large.",
+  },
+  {
+    aspect: "rest",
+    method: "DELETE",
+    path: "/api/repos/:owner/:repo/restore/:id",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 1,
+    summary:
+      "The restore abandoned, its staging dropped: RepoService (1). 204.",
+  },
+  {
+    aspect: "rest",
+    method: "POST",
+    path: "/api/repos/:owner/:repo/restore/:id/tables/:table",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 1,
+    summary:
+      "{columns, rows}, at most twice the export's page: a page staged, its account and repository ids rewritten for this instance (`people` resolves its logins in one directory batch): RepoService (1). 400 a malformed page; 404 a table not in the manifest; 413 too large.",
+  },
+  {
+    aspect: "rest",
+    method: "POST",
+    path: "/api/repos/:owner/:repo/restore/:id/commit",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 1,
+    summary:
+      "The staged rows made the repository's in one transaction, the bytes stored reserved at its payer first: RepoService (1), the Repo and one Tenant call there. 403 over a limit; 409 the repository isn't empty any more.",
+  },
+  {
+    aspect: "rest",
+    method: "PUT",
+    path: "/api/repos/:owner/:repo/restore/:id/object",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 1,
+    summary:
+      "One object by ?path=, whole, at most 64 MiB with a Content-Length, streamed to R2: RepoService (1), the Repo twice and one R2 put there. 400 a path outside the export's; 413 larger (send it in parts).",
+  },
+  {
+    aspect: "rest",
+    method: "POST",
+    path: "/api/repos/:owner/:repo/restore/:id/uploads",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 1,
+    summary:
+      "An object by ?path= begun in parts: RepoService (1), the Repo there, which starts the upload. 201 {upload, partSize}; 400 a path outside the export's.",
+  },
+  {
+    aspect: "rest",
+    method: "PUT",
+    path: "/api/repos/:owner/:repo/restore/:id/uploads/:upload/parts/:n",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 1,
+    summary:
+      "A part, 1 to 10000, at most 64 MiB with a Content-Length, streamed to R2: RepoService (1), the Repo and one R2 call there. 400 a bad part number; 404 an upload this restore didn't start; 413 too large.",
+  },
+  {
+    aspect: "rest",
+    method: "POST",
+    path: "/api/repos/:owner/:repo/restore/:id/uploads/:upload/complete",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 1,
+    summary:
+      "{parts: [{partNumber, etag}]}: the upload completed: RepoService (1), the Repo and one R2 call there. 400 malformed or incomplete parts; 404 an upload this restore didn't start.",
+  },
+  {
+    aspect: "rest",
+    method: "POST",
+    path: "/api/repos/:repo/restore",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 1,
+    summary:
+      "{manifest}, at most 4 MiB: a restore begun into the repository, which must be empty (its admins only): RepoService /restore on S(api, export) (1), the directory and the Repo (2 there). 201 {id}; 400 not an export's manifest of this format; 409 a newer or row-rewritten export, or a repository not empty; 413 too large. (the repository as owner%2Fname, as backup.ts names it)",
+  },
+  {
+    aspect: "rest",
+    method: "DELETE",
+    path: "/api/repos/:repo/restore/:id",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 1,
+    summary:
+      "The restore abandoned, its staging dropped: RepoService (1). 204. (the repository as owner%2Fname, as backup.ts names it)",
+  },
+  {
+    aspect: "rest",
+    method: "POST",
+    path: "/api/repos/:repo/restore/:id/tables/:table",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 1,
+    summary:
+      "{columns, rows}, at most twice the export's page: a page staged, its account and repository ids rewritten for this instance (`people` resolves its logins in one directory batch): RepoService (1). 400 a malformed page; 404 a table not in the manifest; 413 too large. (the repository as owner%2Fname, as backup.ts names it)",
+  },
+  {
+    aspect: "rest",
+    method: "POST",
+    path: "/api/repos/:repo/restore/:id/commit",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 1,
+    summary:
+      "The staged rows made the repository's in one transaction, the bytes stored reserved at its payer first: RepoService (1), the Repo and one Tenant call there. 403 over a limit; 409 the repository isn't empty any more. (the repository as owner%2Fname, as backup.ts names it)",
+  },
+  {
+    aspect: "rest",
+    method: "PUT",
+    path: "/api/repos/:repo/restore/:id/object",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 1,
+    summary:
+      "One object by ?path=, whole, at most 64 MiB with a Content-Length, streamed to R2: RepoService (1), the Repo twice and one R2 put there. 400 a path outside the export's; 413 larger (send it in parts). (the repository as owner%2Fname, as backup.ts names it)",
+  },
+  {
+    aspect: "rest",
+    method: "POST",
+    path: "/api/repos/:repo/restore/:id/uploads",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 1,
+    summary:
+      "An object by ?path= begun in parts: RepoService (1), the Repo there, which starts the upload. 201 {upload, partSize}; 400 a path outside the export's. (the repository as owner%2Fname, as backup.ts names it)",
+  },
+  {
+    aspect: "rest",
+    method: "PUT",
+    path: "/api/repos/:repo/restore/:id/uploads/:upload/parts/:n",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 1,
+    summary:
+      "A part, 1 to 10000, at most 64 MiB with a Content-Length, streamed to R2: RepoService (1), the Repo and one R2 call there. 400 a bad part number; 404 an upload this restore didn't start; 413 too large. (the repository as owner%2Fname, as backup.ts names it)",
+  },
+  {
+    aspect: "rest",
+    method: "POST",
+    path: "/api/repos/:repo/restore/:id/uploads/:upload/complete",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 1,
+    summary:
+      "{parts: [{partNumber, etag}]}: the upload completed: RepoService (1), the Repo and one R2 call there. 400 malformed or incomplete parts; 404 an upload this restore didn't start. (the repository as owner%2Fname, as backup.ts names it)",
   },
   {
     aspect: "rest",

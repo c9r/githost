@@ -91,10 +91,32 @@ const API_STATE: Readonly<
   locked: "LOCKED",
 };
 
+/**
+ * The group's required checks at its head (null before it's built): each of the rule's contexts
+ * read exactly (CiSql.checkStates, one probe per context), and the verdict settle lands on.
+ */
+function groupChecksOf(
+  sql: Repo.Context["sql"],
+  e: MergeQueue.Entry,
+  q: QueueRule | null,
+): MergeQueue.GroupChecks | null {
+  if (e.groupHead === null || q === null) return null;
+  const required = new Set(q.contexts);
+  const runner = new Set(q.runner);
+  const states = CiSql.checkStates(sql, e.groupHead, q.contexts, q.runner);
+  return {
+    state: verdictOf(q.contexts, states),
+    contexts: states
+      .filter((c) => required.has(c.context))
+      .map((c) => ({ ...c, runner: runner.has(c.context) })),
+  };
+}
+
 function valOf(
   e: MergeQueue.Entry,
   position: number,
   headline: { readonly title: string; readonly author: Repo.Actor } | undefined,
+  checks: MergeQueue.GroupChecks | null,
 ): MergeQueue.EntryVal {
   return {
     number: e.number,
@@ -111,6 +133,7 @@ function valOf(
       e.groupBase !== null && e.groupHead !== null && e.groupRef !== null
         ? { base: e.groupBase, head: e.groupHead, ref: e.groupRef }
         : null,
+    checks,
   };
 }
 
@@ -130,6 +153,7 @@ function entryVal(
     e,
     position,
     IssuesSql.selectHeadlines(sql, [number]).get(number),
+    groupChecksOf(sql, e, queueOf(sql, e.base)),
   );
 }
 
@@ -205,7 +229,10 @@ function readQueue(
     base,
     configuration:
       q === null ? null : { ...q.config, requiredChecks: q.contexts },
-    entries: entries.map((e, i) => valOf(e, i + 1, headlines.get(e.number))),
+    // Each built group's required checks: one probe per context, at most MAX_ENTRIES groups.
+    entries: entries.map((e, i) =>
+      valOf(e, i + 1, headlines.get(e.number), groupChecksOf(sql, e, q)),
+    ),
   };
 }
 

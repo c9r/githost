@@ -126,6 +126,11 @@ interface RolesBody {
   readonly assignable?: boolean | undefined;
   /** Only the pairs whose account is a person or an agent (an organization is never asked anything). */
   readonly people?: boolean | undefined;
+  /**
+   * Roles held by a grant, a membership or a team only, not a public repository's openness: who is
+   * a collaborator, as GitHub's `GET /repos/:o/:r/collaborators/:username` asks.
+   */
+  readonly granted?: boolean | undefined;
 }
 
 const MAX_ROLES_REPOS = 20;

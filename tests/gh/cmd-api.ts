@@ -99,7 +99,11 @@ export default async function api(t: GhCtx) {
     },
   );
   await check("gh api: a bad token gets 401", async () => {
-    const bad = ghUser({ name: `bad-${R}`, token: "not-a-token" });
+    const bad = ghUser({
+      name: `bad-${R}`,
+      token: "not-a-token",
+      login: `bad-${R}`,
+    });
     const r = await bad.gh(["api", "user"], { ok: false });
     expect(
       r.code !== 0 && /HTTP 401/.test(r.stderr),

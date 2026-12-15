@@ -806,7 +806,8 @@ export interface CodeActions {
    */
   diff: {
     params: {
-      head: string;
+      /** Absent with the body's `pull` (and no base): Repo reads the pull's own sides. */
+      head?: string;
       base?: string;
       page?: number;
       perPage?: number;
@@ -819,13 +820,16 @@ export interface CodeActions {
       totalFiles: number;
       additions?: number;
       deletions?: number;
+      /** Repo's, for a pull's files (the body's `pull`, no base or head): past 3000, empty pages. */
+      truncated?: boolean;
     };
   };
   /** Commits oldest first, a page at a time; files on page 1 only. 422 CodeTimeout. */
   compare: {
     params: {
-      base: string;
-      head: string;
+      /** Both absent with the body's `pull`: Repo reads the pull's own sides. */
+      base?: string;
+      head?: string;
       page?: number;
       perPage?: number;
       files?: boolean;
@@ -848,6 +852,8 @@ export interface CodeActions {
       files: CodeDiffFile[] | null;
       filesTruncated: boolean;
       totalFiles: number | null;
+      /** Repo's, for a pull's commits (the body's `pull`, no base or head): past 250, empty pages. */
+      truncated?: boolean;
     };
   };
   /** 404 "file not found"; 400 for bad ranges; 422 CodeTimeout. */
@@ -1086,6 +1092,11 @@ export interface CodeOwners {
 export interface CodeStreams {
   blob: { ref?: string; oid?: string; path: string; head?: number };
   archive: { ref?: string; format: "zip" | "tar.gz"; head?: boolean };
+  /**
+   * A pull request as text (with the body's `pull`): its diff or its commits as patches, at most
+   * 300 files and 3 MiB, else 406 `{error: "too_large", files, maxFiles, maxBytes}`.
+   */
+  rawdiff: { format: "diff" | "patch" };
 }
 
 /** A Container job: repo's pack maintenance, reported by queue (PackJobReport). */
@@ -1241,6 +1252,28 @@ export interface AdoptResult extends Forgotten {
  * until then at most (restart.ts `restartAt`).
  */
 export const JOB_DEADLINE_MS = 30 * 60_000;
+
+/**
+ * Most bytes one POST /packs/concat carries; repo's stream plans send a larger fetch to the
+ * engine (packs/plan.ts). A concat is one invocation of EngineService, of RepoService that pipes
+ * it, and of git that frames it, so its CPU grows with its bytes in each, and past a Worker's CPU
+ * limit the runtime cuts the pack off mid-stream: the client reads "early EOF". MAX_STREAM_PACKS
+ * full packs at the default merge cap fit, and the bytes' CPU, at STREAM_CPU_MS_PER_GIB times
+ * STREAM_CPU_MARGIN, fits each of those Workers' `cpuMs` (test/stream-cost.test.ts).
+ */
+export const MAX_STREAM_BYTES = 32 * 2 ** 30;
+
+/**
+ * CPU a streamed fetch spends per GiB it carries (ms), measured on the gateway over 1 MiB slices:
+ * native SHA-1 for the trailer, as crypto.DigestStream hashes (0.57 s), and side-band framing
+ * (0.17 s), in V8 on Apple silicon, 2026-12-15 (program projects/platform/notebooks/mainfix.md).
+ * The system splits that work, hashing in EngineService and framing in git, so each Worker
+ * spends a part of it; the whole is held against each. Hashing in wasm cost 2.1 s.
+ */
+export const STREAM_CPU_MS_PER_GIB = 750;
+
+/** How much more a production core, and R2 handing over the bytes, may cost than measured. */
+export const STREAM_CPU_MARGIN = 4;
 
 /** POST /jobs: start one; the engine answers 202 once it has it, and reports by queue. */
 export interface JobRequest extends Granted, Sizing {

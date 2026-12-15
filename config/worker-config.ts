@@ -228,8 +228,12 @@ export function workerConfig(
           triggers.scheduled({ schedule: c.schedule }),
         ),
       ],
-      // Its worst invocation's declared subrequests (resources.ts `subrequests`), plus the margin.
-      limits: { subrequests: subrequestLimit(own.subrequests) },
+      // Its worst invocation's declared subrequests (resources.ts `subrequests`), plus the margin;
+      // and its CPU, where it declares more than the default (`cpuMs`).
+      limits: {
+        subrequests: subrequestLimit(own.subrequests),
+        ...(own.cpuMs !== undefined ? { cpuMs: own.cpuMs } : {}),
+      },
       ...(production
         ? {
             ...(host !== undefined

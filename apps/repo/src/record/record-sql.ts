@@ -482,6 +482,34 @@ function selectListed(sql: SqlStorage, path: string): ListedRow | undefined {
 }
 
 /** Files of a kind in `project` and below (all of them for the root ""), by path after `after`. */
+/**
+ * The files' filters as one clause (an issues list's label, assignee and opener) and its arguments.
+ * A value matches in any case and with or without a leading `@`, as front matter writes logins.
+ */
+type FileFilter = Pick<Record_.FilesQuery, "label" | "assignee" | "author">;
+
+const FILTERED =
+  " AND (? IS NULL OR EXISTS (SELECT 1 FROM json_each(f.front, '$.labels') l WHERE lower(ltrim(l.value, '@')) = lower(ltrim(?, '@'))))" +
+  " AND (? IS NULL" +
+  " OR (? = 'none' AND NOT EXISTS (SELECT 1 FROM json_each(f.front, '$.assignees')))" +
+  " OR (? = '*' AND EXISTS (SELECT 1 FROM json_each(f.front, '$.assignees')))" +
+  " OR (? NOT IN ('none', '*') AND EXISTS (SELECT 1 FROM json_each(f.front, '$.assignees') a WHERE lower(ltrim(a.value, '@')) = lower(ltrim(?, '@')))))" +
+  " AND (? IS NULL OR json_extract(f.added_by, '$.accountId') = ?)";
+
+function filterArgs(q: FileFilter): (string | number | null)[] {
+  return [
+    q.label,
+    q.label,
+    q.assignee,
+    q.assignee,
+    q.assignee,
+    q.assignee,
+    q.assignee,
+    q.author,
+    q.author,
+  ];
+}
+
 function selectFiles(
   sql: SqlStorage,
   q: Record_.FilesQuery,
@@ -493,7 +521,9 @@ function selectFiles(
       LISTED +
         " WHERE f.kind = ? AND (f.project = ? OR substr(f.project, 1, ?) = ?) AND f.path > ? " +
         "AND (? IS NULL OR f.state = ?) " +
-        "AND (? IS NULL OR (? = 'closed') = (COALESCE(f.state, '') = ?)) ORDER BY f.path LIMIT ?",
+        "AND (? IS NULL OR (? = 'closed') = (COALESCE(f.state, '') = ?))" +
+        FILTERED +
+        " ORDER BY f.path LIMIT ?",
       q.kind,
       q.project,
       under.length,
@@ -504,6 +534,7 @@ function selectFiles(
       q.is,
       q.is,
       closed,
+      ...filterArgs(q),
       q.limit,
     )
     .toArray();
@@ -515,17 +546,20 @@ function countFiles(
   kind: "issue" | "decision",
   project: string,
   closed: string,
+  filter: FileFilter = { label: null, assignee: null, author: null },
 ): { readonly open: number; readonly closed: number } {
   const u = underProject(project);
   const row = sql
     .exec<{ open: number; closed: number }>(
       "SELECT COALESCE(SUM(COALESCE(f.state, '') != ?), 0) AS open, " +
         "COALESCE(SUM(COALESCE(f.state, '') = ?), 0) AS closed FROM record_files f WHERE f.kind = ? AND " +
-        u.where,
+        u.where +
+        FILTERED,
       closed,
       closed,
       kind,
       ...u.args,
+      ...filterArgs(filter),
     )
     .one();
   return { open: row.open, closed: row.closed };
@@ -653,6 +687,26 @@ function deleteRenamesFrom(sql: SqlStorage, path: string): void {
     .exec(
       "DELETE FROM record_renames WHERE old_path = ? RETURNING old_path",
       path,
+    )
+    .toArray();
+}
+
+/** The issue files on the default branch holding `numbers`, by number: what "Closes #n" closes. */
+function selectNumberedIssues(
+  sql: SqlStorage,
+  numbers: readonly number[],
+): {
+  readonly number: number;
+  readonly path: string;
+  readonly project: string;
+  readonly title: string;
+}[] {
+  return sql
+    .exec<{ number: number; path: string; project: string; title: string }>(
+      "SELECT n.number, f.path, f.project, f.title FROM issue_numbers n " +
+        "JOIN record_files f ON f.path = n.path AND f.kind = 'issue' AND f.branch IS NULL " +
+        "WHERE n.kind = 'file' AND n.number IN (SELECT value FROM json_each(?)) ORDER BY n.number",
+      JSON.stringify(numbers),
     )
     .toArray();
 }
@@ -1114,6 +1168,7 @@ function pruneAssignedBy(sql: SqlStorage): void {
 
 export {
   selectIssueChanges,
+  selectNumberedIssues,
   settleParents,
   countComments,
   selectAssignedBy,

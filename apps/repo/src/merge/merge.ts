@@ -128,8 +128,15 @@ interface Gate {
   readonly blockers: readonly Blocker[];
   /** Checks that aren't required failing at the head (GitHub's `unstable`). */
   readonly failing: readonly string[];
+  /** The rule's required checks at the head, in its order, each as the gate read it. */
+  readonly requiredChecks: readonly RequiredCheck[];
   readonly mergeableState: MergeableState;
   readonly methods: Methods | null;
+}
+
+/** A required check at the head: its context, whether githost's runner must run it, and its state. */
+interface RequiredCheck extends CheckState {
+  readonly runner: boolean;
 }
 
 /** A check's state at a head, as the ci aspect reads it (CiSql.checkStates). */
@@ -224,6 +231,7 @@ export type {
   Who,
   Gate,
   CheckState,
+  RequiredCheck,
   AutoMergeEnable,
   MergeBox,
 };

@@ -1792,7 +1792,13 @@ function files(
   return {
     items,
     next: rows.length > q.limit ? (items.at(-1)?.path ?? null) : null,
-    counts: RecordSql.countFiles(sql, q.kind, q.project, Record_.CLOSED_STATE),
+    counts: RecordSql.countFiles(
+      sql,
+      q.kind,
+      q.project,
+      Record_.CLOSED_STATE,
+      q,
+    ),
   };
 }
 

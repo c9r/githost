@@ -8,6 +8,7 @@ import * as ProtectionSql from "../protection/protection-sql.ts";
 import type * as Protection from "../protection/protection.ts";
 import { mostSpecific } from "../repo/patterns.ts";
 import type * as Repo from "../repo/repo.ts";
+import type * as Pulls from "./pulls.ts";
 import { MAX_FAILING_REQUIRED } from "../tenant/reviews/reviews.ts";
 
 /** Where a pull stands: its base branch and its head commit. */
@@ -42,5 +43,52 @@ function failingRequired(sql: SqlStorage, pull: PullAt): string[] {
     .slice(0, MAX_FAILING_REQUIRED);
 }
 
+/** The most failing checks a list row names, required ones first (the row says "and N more"). */
+const MAX_ROW_FAILING = 10;
+
+/**
+ * Each listed pull's checks at its head: the rolled-up state of every check run and status
+ * (CiSql.commitStates, two index ranges a commit), and the failing ones, required first, each
+ * marked. One protection read for the page, then per pull one probe per required context and two
+ * index walks: bounded by the page and the rule, never by how many reported.
+ */
+function listedChecks(
+  sql: SqlStorage,
+  pulls: readonly PullAt[],
+): Pulls.ListedChecks[] {
+  const rules = ProtectionSql.list(sql);
+  const states = CiSql.commitStates(
+    sql,
+    pulls.map((p) => p.headOid),
+  );
+  return pulls.map((p, i) => {
+    const base = p.baseRef.startsWith("refs/")
+      ? p.baseRef
+      : "refs/heads/" + p.baseRef;
+    const rule = mostSpecific(base, rules)?.rule.checks ?? null;
+    const contexts = rule?.contexts ?? [];
+    const required = new Set(contexts);
+    const rolled = states[i];
+    const failing = CiSql.checkStates(
+      sql,
+      p.headOid,
+      contexts,
+      rule?.runner ?? [],
+    )
+      .filter((c) => c.state === "failure")
+      .slice(0, MAX_ROW_FAILING)
+      .map((c) => ({ context: c.context, required: required.has(c.context) }));
+    return {
+      state:
+        rolled === undefined || rolled.state === null
+          ? null
+          : rolled.state === "error"
+            ? "failure"
+            : rolled.state,
+      failing,
+    };
+  });
+}
+
 export type { PullAt };
-export { failingRequired, requiredContexts };
+export { MAX_ROW_FAILING, failingRequired, listedChecks, requiredContexts };

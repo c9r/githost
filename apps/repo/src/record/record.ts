@@ -421,6 +421,12 @@ interface FilesQuery {
   readonly state: string | null;
   /** Open or closed by CLOSED_STATE (an issue whose `state:` is it is closed); null for both. */
   readonly is: "open" | "closed" | null;
+  /** Only files whose front matter's `labels` holds this label (any case); null for any. */
+  readonly label: string | null;
+  /** Only files assigned this login (any case), `none` for no one, `*` for anyone; null for any. */
+  readonly assignee: string | null;
+  /** Only files the account opened (its first commit's author); null for any. */
+  readonly author: Repo.AccountId | null;
   readonly after: string;
   readonly limit: number;
 }
@@ -428,7 +434,7 @@ interface FilesQuery {
 interface FilesPage {
   readonly items: readonly RecordFile[];
   readonly next: string | null;
-  /** How many of the kind in the project and below are open and closed, whatever `state` and `is` ask. */
+  /** How many of the kind in the project and below are open and closed, by the label, assignee and author asked, whatever `state` and `is` ask. */
   readonly counts: { readonly open: number; readonly closed: number };
 }
 
@@ -649,6 +655,18 @@ interface ColumnsWritten {
 /** Issues one column rename moves, at most: one commit, one engine read with the schema file. */
 const COLUMN_MOVES = 50;
 
+/** Issue files one "Closes #n" job closes, at most (the gateway's CLOSE_BATCH): one read, one commit. */
+const CLOSE_BATCH = 20;
+
+/** A "Closes #n" job for issue files: the numbers, and what closed them. */
+interface CloseFiles {
+  readonly numbers: readonly number[];
+  /** The pull request whose merge closes them; null for a commit pushed straight to the branch. */
+  readonly pull: number | null;
+  /** The commit that reached the default branch. */
+  readonly commit: string;
+}
+
 /** A card in a board's list layout (`?layout=list`): one flat list, dated first. */
 interface ListCard {
   readonly path: string;
@@ -854,9 +872,11 @@ export type {
   BoardList,
   ListCard,
   ColumnsWritten,
+  CloseFiles,
   Written,
 };
 export {
+  CLOSE_BATCH,
   CHILDREN,
   LATE,
   SUBTREE_ROWS,

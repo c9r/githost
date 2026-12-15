@@ -29,6 +29,7 @@ import {
   RELEASES_SERVICE_ROUTES,
 } from "./releases/releases-routes.ts";
 import { READS_ROUTES } from "./reads/reads-routes.ts";
+import { RANK_ROUTES } from "./rank/rank-routes.ts";
 import { REPO_ROUTES, REPO_SERVICE_ROUTES } from "./repo/repo-routes.ts";
 import { INBOX_ROUTES } from "./inbox/inbox-routes.ts";
 import { RUNNER_QUEUE_ROUTES } from "./runner-queue/runner-queue-routes.ts";
@@ -73,6 +74,7 @@ const OBJECT_ROUTES: Readonly<Record<string, readonly Route[]>> = {
 /** The Worker's service-scope routes (no Domain entered). */
 const SERVICE_ROUTES: readonly Route[] = [
   ...READS_ROUTES,
+  ...RANK_ROUTES,
   ...REPO_SERVICE_ROUTES,
   ...RELEASES_SERVICE_ROUTES,
   ...GIT_SERVICE_ROUTES,

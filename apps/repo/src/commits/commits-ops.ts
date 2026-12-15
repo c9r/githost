@@ -289,13 +289,15 @@ async function commitFiles(
         },
         req.edits.map((e) => e.content),
       );
-      if ("conflicts" in built)
-        fail(
-          409,
-          "conflict",
-          "changed since you read it: " +
-            built.conflicts.map((c) => c.path).join(", "),
-        );
+      // Typed apart from a moved tip or a lost race (`conflict`): `gone` when none of the files is
+      // there now (a delete of a missing file is a 404 to GitHub's contents API), `changed` when
+      // any has a blob other than its base.
+      if ("conflicts" in built) {
+        const named = built.conflicts.map((c) => c.path).join(", ");
+        if (built.conflicts.every((c) => c.blob === null))
+          fail(409, "gone", "no file there now: " + named);
+        fail(409, "changed", "changed since you read it: " + named);
+      }
       if ("refused" in built) fail(422, "validation", built.refused);
       const { out, pack } = built;
       const key =

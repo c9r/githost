@@ -1,7 +1,13 @@
 // A fetch streamed from stored packs is one Worker request, whose CPU grows with its bytes: past
 // MAX_STREAM_BYTES the plan answers undefined and the engine builds the pack instead.
 import { describe, expect, it } from "vitest";
-import { MAX_STREAM_BYTES, planClone, planStream } from "../src/packs/plan.ts";
+import { MAX_STREAM_BYTES } from "@githost/engine/contract";
+import {
+  MAX_STREAM_PACKS,
+  REPACK_MAX_BYTES,
+  planClone,
+  planStream,
+} from "../src/packs/plan.ts";
 import type * as PacksSql from "../src/packs/packs-sql.ts";
 
 const A = "a".repeat(40);
@@ -27,6 +33,14 @@ function pack(
 
 describe("stream plans", () => {
   const half = MAX_STREAM_BYTES / 2;
+
+  it("every pack a stream may read, each at the merge cap, fits the byte cap", () => {
+    // At the defaults a clone streams rather than going to the engine. Raising a cap has to keep
+    // this, and the byte cap's CPU within the stream Workers' limit (the engine's stream-cost test).
+    expect(MAX_STREAM_PACKS * REPACK_MAX_BYTES).toBeLessThanOrEqual(
+      MAX_STREAM_BYTES,
+    );
+  });
 
   it("a clone of packs up to MAX_STREAM_BYTES streams", () => {
     const packs = [pack("r/1", half, A, B), pack("r/2", half, B, C)];

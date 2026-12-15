@@ -120,6 +120,8 @@ pub fn handle(cfg: &Cfg, action: &str, body: &[u8], max_objects: Option<u64>) ->
             "blame" => blame(cfg, repo, &g, o)?,
             "compare" => compare(cfg, &g, o)?,
             "archive" => archive(cfg, repo, &g, o)?,
+            // A pull request as text (GET /pulls/:n as diff or patch), under the caps Repo's params fix.
+            "rawdiff" => super::rawdiff::rawdiff(&g, o)?,
             // code-lead's syntax highlighting (highlight.rs; cached by blob).
             "highlight" => api::highlight(cfg, &g, o)?,
             "readme" => readme(&g, o)?,
@@ -1423,7 +1425,6 @@ mod tests {
     const NOT_HERE: &[(&str, &str)] = &[
         ("search", "its own route, /repos/:r/search/:op (main.rs)"),
         ("suggest", "writes a commit: the same as merge"),
-        ("rawdiff", "no caller in the new system yet: the gateway's /repos/:r/ only"),
         ("hunks", "no caller in the new system yet: the gateway's /repos/:r/ only"),
         ("tree-delta", "the mirror's, served by api::handle only"),
         ("push-hooks", "receive-pack's, served by api::handle only"),

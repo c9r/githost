@@ -18,6 +18,7 @@ import { describe, expect, it } from "vitest";
 import * as PullsOps from "../src/pulls/pulls-ops.ts";
 import * as PullsSql from "../src/pulls/pulls-sql.ts";
 import * as PullsSuggest from "../src/pulls/pulls-suggest.ts";
+import * as RecordActor from "../src/record/record-actor.ts";
 import * as RecordOps from "../src/record/record-ops.ts";
 import * as RecordSchema from "../src/record/record-schema.ts";
 import * as RecordSql from "../src/record/record-sql.ts";
@@ -34,6 +35,7 @@ import { pathGate } from "../src/repo/path-gate.ts";
 import type * as Repo from "../src/repo/repo.ts";
 import { noEngine } from "./fixtures/engine-fake.ts";
 import {
+  OTHER,
   OWNER,
   T0,
   acting,
@@ -141,6 +143,12 @@ function withFake(base: Repo.ContextAccess, fake: Fake): Repo.ContextAccess {
         // bob is account 9.
         directory: {
           ...context.ports.directory,
+          logins: (ids) =>
+            Promise.resolve(
+              new Map(
+                ids.filter((id) => id === OWNER).map((id) => [id, "octo"]),
+              ),
+            ),
           codeOwners: (_owner, names) =>
             Promise.resolve({
               owner: null,
@@ -151,6 +159,18 @@ function withFake(base: Repo.ContextAccess, fake: Fake): Repo.ContextAccess {
         },
         tenant: {
           ...context.ports.tenant,
+          // Anyone but the owner is a stranger here: no role.
+          role: () =>
+            Promise.resolve({
+              role: null,
+              epoch: 1,
+              refs: [],
+              paths: [],
+              hooks: false,
+              grantVersion: null,
+              grant: null,
+              teams: [],
+            }),
           reserve: () =>
             Promise.resolve({
               ok: true,
@@ -174,6 +194,7 @@ function owner(): CanAnswer {
       kind: "user",
       chain: [],
     },
+    pushes: true,
     bypass: null,
     paths: pathGate([], "admin", (ref) => ref === "refs/heads/main", false),
   };
@@ -367,6 +388,9 @@ describe("record: writes", () => {
         project: "",
         state: null,
         is: null,
+        label: null,
+        assignee: null,
+        author: null,
         after: "",
         limit: 30,
       });
@@ -582,7 +606,13 @@ describe("record: writes", () => {
           ),
         ),
         remove: await refused(
-          RecordWrites.deleteComment(access, limited, said.path, base, T0 + 2_400),
+          RecordWrites.deleteComment(
+            access,
+            limited,
+            said.path,
+            base,
+            T0 + 2_400,
+          ),
         ),
       };
     });
@@ -862,6 +892,9 @@ describe("record: writes", () => {
           project: "",
           state: null,
           is: null,
+          label: null,
+          assignee: null,
+          author: null,
           after: "",
           limit: 30,
         }).items.find((f) => f.path === path)?.state;
@@ -900,6 +933,156 @@ describe("record: writes", () => {
       "put",
     ]);
     expect(out.states).toEqual(["active", "active", "todo"]);
+  });
+
+  it("refuses a rename while issue files in the column live on other branches, naming them", async () => {
+    const fake: Fake = {
+      files: new Map([
+        ["STATUS.md", { text: "# Web\n", oid: await blobOid("# Web\n") }],
+      ]),
+      records: [first()],
+      calls: [],
+    };
+    const out = await withCollab(async (plain) => {
+      const access = withFake(plain, fake);
+      await started(access);
+      const w = await RecordWrites.openIssue(
+        access,
+        owner(),
+        {
+          project: "",
+          title: "Wrap the header",
+          body: "",
+          state: "doing",
+          parent: null,
+          assignees: [],
+          labels: [],
+        },
+        T0 + 2_000,
+      );
+      await keep(
+        fake,
+        w.path,
+        RecordText.issueText("Wrap the header", "", { state: "doing" }),
+      );
+      await caughtUp(access, fake, T0 + 2_100);
+      // The index has it on a branch of its own: the default branch's commit can't move it.
+      access.context.sql.exec(
+        "UPDATE record_files SET branch = 'feature' WHERE path = ?",
+        w.path,
+      );
+      fake.calls.length = 0;
+      try {
+        await RecordWrites.changeColumns(
+          access,
+          owner(),
+          "",
+          { from: "doing", to: "active" },
+          T0 + 2_200,
+        );
+      } catch (error) {
+        if (!(error instanceof HttpError)) throw error;
+        return {
+          status: error.status,
+          message: error.message,
+          calls: [...fake.calls],
+        };
+      }
+      throw new Error("expected a refusal");
+    });
+    expect(out.status).toBe(422);
+    expect(out.message).toBe(
+      "1 issue in doing is on feature: a rename here would leave it in doing. Rename it there too, or with git",
+    );
+    expect(out.calls).not.toContain("put");
+  });
+
+  it("closes the issue files a push names in one commit as the closer, skipping what's closed, dropping a stranger's, retrying a failure", async () => {
+    const fake: Fake = {
+      files: new Map([
+        ["STATUS.md", { text: "# Web\n", oid: await blobOid("# Web\n") }],
+      ]),
+      records: [first()],
+      calls: [],
+    };
+    const out = await withCollab(async (plain) => {
+      const access = withFake(plain, fake);
+      await started(access);
+      const open = async (title: string, state: string, at: number) => {
+        const w = await RecordWrites.openIssue(
+          access,
+          owner(),
+          {
+            project: "",
+            title,
+            body: "",
+            state,
+            parent: null,
+            assignees: [],
+            labels: [],
+          },
+          at,
+        );
+        await keep(fake, w.path, RecordText.issueText(title, "", { state }));
+        return w;
+      };
+      const wrap = await open("Wrap the header", "doing", T0 + 2_000);
+      const done = await open("Shrink the logo", "done", T0 + 2_100);
+      await caughtUp(access, fake, T0 + 2_200);
+      const numbers = [wrap.number, done.number].map((n) => {
+        if (n === null) throw new Error("unnumbered");
+        return n;
+      });
+      const job = (by: Acts.Def): RecordActor.CloseMessage => ({
+        type: "record/close",
+        numbers,
+        pull: 7,
+        commit: "c".repeat(40),
+        act: ActsSql.put(access.context.sql, by),
+        tries: 0,
+      });
+      const queued = () =>
+        access.context.sql
+          .exec<{ payload: string }>(
+            "SELECT payload FROM actor_queue WHERE type = 'record/close'",
+          )
+          .toArray()
+          .map((r) => JSON.parse(r.payload) as RecordActor.CloseMessage);
+      // Someone who can't write here: dropped, nothing committed, nothing queued again.
+      fake.calls.length = 0;
+      await RecordActor.receive({ context: access.context }, job(actOf(OTHER)));
+      const stranger = { calls: [...fake.calls], queued: queued().length };
+      // The engine failing: tried again later by a copy, its failure counted.
+      fake.onBlobs = () => {
+        throw new Error("engine down");
+      };
+      await RecordActor.receive({ context: access.context }, job(actOf(OWNER)));
+      fake.onBlobs = undefined;
+      const retried = queued().map((m) => m.tries);
+      // The closer: one read, one commit, only the open one.
+      fake.calls.length = 0;
+      await RecordActor.receive({ context: access.context }, job(actOf(OWNER)));
+      const state = (path: string) =>
+        RecordSql.selectFileRow(access.context.sql, "record_files", path);
+      return {
+        stranger,
+        retried,
+        calls: [...fake.calls],
+        wrap: state(wrap.path),
+        done: state(done.path),
+      };
+    });
+    expect(out.stranger).toEqual({ calls: [], queued: 0 });
+    expect(out.retried).toEqual([1]);
+    expect(out.calls).toEqual(["blobs", "dirs", "put"]);
+    // In the index at once, as the commit left it, credited to the closer.
+    expect(JSON.parse(out.wrap?.front ?? "{}")).toMatchObject({
+      state: "done",
+    });
+    expect(JSON.parse(out.wrap?.changed_by ?? "{}")).toMatchObject({
+      accountId: OWNER,
+    });
+    expect(out.done?.changed_sha).toBe(out.done?.added_sha);
   });
 
   it("refuses a column change when the branch moves while it reads, or the index was cut short", async () => {
