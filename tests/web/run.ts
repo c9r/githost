@@ -5137,14 +5137,18 @@ try {
       await git(bw, "add", ".");
       await git(bw, "commit", "-qm", "File four issues");
       await git(bw, "push", "-q", bremote, "main");
-      for (let i = 0; i < 80; i++) {
-        const s = await api<{ pending: boolean; columns: unknown[] }>(
-          "GET",
-          "/api/repos/brd/record/board?project=launch",
-        ).catch(() => null);
-        if (s !== null && !s.pending && s.columns.length > 0) break;
-        await new Promise((ok) => setTimeout(ok, 250));
-      }
+      // A git push is indexed by the record pass, after the push returns: the board reads
+      // pending until the pass has built the pushed commit. Once it hasn't, every read below
+      // (the page, the project's record) is of that pass: nothing else writes to brd meanwhile.
+      await until(
+        () =>
+          api<{ pending: boolean; columns: unknown[] }>(
+            "GET",
+            "/api/repos/brd/record/board?project=launch",
+          ),
+        (s) => !s.pending && s.columns.length > 0,
+        "the board built from the push",
+      );
       const page = "/acceptance/brd/projects/launch/board";
       const r = await b.get(page);
       expect(r.status === 200, `the board: ${r.status}`);
@@ -5483,11 +5487,9 @@ try {
         markdown: "Landed the start page; timed it **twice**.",
         action: "close",
       });
-      let c = await b.get(closed.location ?? issue);
-      for (let i = 0; i < 40 && !c.html.includes("The assignee"); i++) {
-        await new Promise((ok) => setTimeout(ok, 250));
-        c = await b.get(issue);
-      }
+      const c = await b.get(closed.location ?? issue);
+      // githost indexes its own commit in the call that makes it (noteCommitted): the page the
+      // Close comes back to already reads the issue closed, with the comment as its assignee's.
       expect(
         closed.status === 303 &&
           c.html.includes("Landed the start page") &&
