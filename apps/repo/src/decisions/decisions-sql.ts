@@ -541,19 +541,14 @@ function putFeedTold(sql: SqlStorage, id: number, told: FeedTold): void {
 export type { FeedTold };
 /**
  * What open decisions keep reachable (reclaim's roots, packs/reclaim-ops.ts): the head each one
- * asks about, until it's decided.
+ * asks about, until it's decided. A SELECT of `oid` that reclaim runs inside its own SQL.
  */
-function selectRoots(sql: SqlStorage): string[] {
-  return sql
-    .exec<{ oid: string | null }>(
-      "SELECT head AS oid FROM decisions WHERE state = 'open' AND head IS NOT NULL",
-    )
-    .toArray()
-    .flatMap((r) => (r.oid === null ? [] : [r.oid]));
-}
+const ROOTS: readonly string[] = [
+  "SELECT head AS oid FROM decisions WHERE state = 'open' AND head IS NOT NULL",
+];
 
 export {
-  selectRoots,
+  ROOTS,
   selectFeedTold,
   putFeedTold,
   migrations,
