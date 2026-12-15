@@ -287,20 +287,24 @@ export interface AgentName {
 /**
  * Copy an owned agent's name into the display index (design/directory.md, "Agents' names"): an
  * upsert, so a retried create, or a rename, writes it again. Its retirement is left as it is.
- * One subrequest.
+ * One subrequest. The row as written.
  */
-export async function putAgent(w: Writer, a: AgentName): Promise<void> {
+export async function putAgent(w: Writer, a: AgentName): Promise<AgentName> {
   if (a.id < AGENT_IDS)
     throw new RangeError("not an owned agent's id: " + String(a.id));
-  await write(w, [
-    statement<never[]>({
+  const [[row]] = await write(w, [
+    statement<{ id: number; owner_id: number; name: string }[]>({
       sql:
         "INSERT INTO agents (id, owner_id, name, name_lc) VALUES (?, ?, ?, ?) " +
         "ON CONFLICT (id) DO UPDATE SET owner_id = excluded.owner_id, name = excluded.name, " +
-        "name_lc = excluded.name_lc",
+        "name_lc = excluded.name_lc " +
+        "RETURNING id, owner_id, name",
       params: [a.id, a.ownerId, a.name, lc(a.name)],
     }),
   ]);
+  if (row === undefined)
+    throw new Error("putAgent: the upsert returned no row");
+  return { id: row.id, ownerId: row.owner_id, name: row.name };
 }
 
 /**
