@@ -121,7 +121,7 @@
       // after 2, 10, then 30 s; one that still fails goes to githost-dead, which logs it.
       {
         "queue": "githost-wake",
-        "max_batch_size": 3,
+        "max_batch_size": 2,
         "max_batch_timeout": 0,
         "max_retries": 3,
         "dead_letter_queue": "githost-dead",

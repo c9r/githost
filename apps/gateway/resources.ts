@@ -96,7 +96,7 @@ const CONSUMERS: readonly (readonly [
   ["githost-notify", 10, 6, 10, DEAD],
   ["githost-notify-deliver", 10, 10, 10, DEAD],
   // Wakes are worth nothing late: no dead letters.
-  ["githost-wake", 3, 3, 3, undefined],
+  ["githost-wake", 2, 2, 3, undefined],
   ["githost-hooks", 5, 5, 10, DEAD],
   ["githost-hook-deliveries", 4, 4, 10, DEAD],
   ["githost-search", 2, 2, 10, undefined],
