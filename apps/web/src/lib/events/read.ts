@@ -10,12 +10,11 @@
 // Bounds, in subrequests: eventsPage 3 (the merged reads' root, the people it names, the
 // repositories), 1 when the page is empty.
 
-import { reposByIds } from "@githost/directory/read";
 import * as ReadsClient from "@githost/repo/reads";
 import type { GitEvent } from "../api";
 import { gap } from "../gaps";
 import { people, type People } from "../repo/collab";
-import { namedOf } from "../reviews/read";
+import { namedOf, repoNames, type RepoNames } from "../reviews/read";
 import type { Services } from "../services/request";
 
 export type MergedEvent = ReadsClient.EventsAnswer["events"][number];
@@ -49,49 +48,63 @@ const SHOWN = new Set([
   "issues.comment_created",
 ]);
 
+/** The merged reads' answer: one call. */
+export function readEvents(
+  s: Services,
+  ask: EventsAsk,
+): Promise<ReadsClient.EventsAnswer> {
+  return s.withSeal(async (on) => {
+    const { reads } = await s.rest(on);
+    s.budget.spend("repo reads events");
+    return ReadsClient.events(reads, { ...ask, repoId: null, actorId: null });
+  });
+}
+
+/** The events of an answer Activity shows, oldest first (the tail answers so; a page newest first). */
+export function shownEvents(
+  answer: ReadsClient.EventsAnswer,
+  ask: EventsAsk,
+): MergedEvent[] {
+  const ordered =
+    ask.after === null ? [...answer.events].reverse() : [...answer.events];
+  return ordered.filter((e) => SHOWN.has(e.kind) && e.actorId !== null);
+}
+
+/** The accounts events name: their actors. */
+export const eventIds = (events: readonly MergedEvent[]): number[] =>
+  events.flatMap((e) => (e.actorId === null ? [] : [e.actorId]));
+
+/** Events as feed rows; one whose repository the directory no longer has is left out. */
+export function eventRows(
+  events: readonly MergedEvent[],
+  who: People,
+  repo: RepoNames,
+): GitEvent[] {
+  return events.flatMap((e) => {
+    const r = repo(e.repoId);
+    if (r === undefined || e.actorId === null) return [];
+    const shown = gitEvent(e, r, who, e.actorId);
+    return shown === null ? [] : [shown];
+  });
+}
+
 /** Merged events as the feed draws them, oldest first. */
 export async function eventsPage(
   s: Services,
   ask: EventsAsk,
 ): Promise<EventsPage> {
-  const answer = await s.withSeal(async (on) => {
-    const { reads } = await s.rest(on);
-    s.budget.spend("repo reads events");
-    return ReadsClient.events(reads, {
-      ...ask,
-      repoId: null,
-      actorId: null,
-    });
-  });
-  // The tail answers oldest first, a page newest first: the feed takes them oldest first.
-  const ordered =
-    ask.after === null ? [...answer.events].reverse() : [...answer.events];
-  const kept = ordered.filter((e) => SHOWN.has(e.kind) && e.actorId !== null);
+  const answer = await readEvents(s, ask);
+  const kept = shownEvents(answer, ask);
   const page = { older: answer.cursor, tail: answer.tail };
   if (kept.length === 0) return { events: [], ...page };
-  const [who, repos] = await Promise.all([
-    people(
+  const [who, repo] = await Promise.all([
+    people(s, eventIds(kept)),
+    repoNames(
       s,
-      kept.flatMap((e) => (e.actorId === null ? [] : [e.actorId])),
+      kept.map((e) => e.repoId),
     ),
-    (async () => {
-      s.budget.spend("directory repos by id");
-      return reposByIds(
-        await s.directory(),
-        kept.map((e) => e.repoId),
-      );
-    })(),
   ]);
-  return {
-    // An event whose repository the directory no longer has (deleted since) is left out.
-    events: kept.flatMap((e) => {
-      const r = repos.get(e.repoId);
-      if (r === undefined || e.actorId === null) return [];
-      const shown = gitEvent(e, `${r.owner}/${r.name}`, who, e.actorId);
-      return shown === null ? [] : [shown];
-    }),
-    ...page,
-  };
+  return { events: eventRows(kept, who, repo), ...page };
 }
 
 const str = (v: unknown): string | null => (typeof v === "string" ? v : null);

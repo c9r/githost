@@ -180,6 +180,26 @@ export const GAPS = {
     closes:
       "plat-git (a public repository's reviews, read through its own Tenant)",
   },
+  "decisions-feed": {
+    missing:
+      "the decisions asked of the viewer: nothing feeds the Inbox's decisions yet",
+    meanwhile: "Home lists no decisions under Open questions",
+    closes:
+      "collab-port (the record posting decision cards to the Inbox's feed)",
+  },
+  "review-my-verdict": {
+    missing: "the viewer's own verdict at a pull request's current head",
+    meanwhile:
+      "Home has no Ready to merge, and a pull request the viewer rejected still asks for their review",
+    closes: "plat-git (the viewer's verdict on the merged reviews)",
+  },
+  "review-order": {
+    missing:
+      "open pull requests longest waiting first (the merged reviews order by last update)",
+    meanwhile:
+      "Home lists the most recently updated pull requests, not those waiting longest",
+    closes: "plat-git (a waiting order on the merged reviews)",
+  },
   "feed-payloads": {
     missing:
       "in the feed's payloads: comment and review bodies, a merge's method and base, and why a ref moved",

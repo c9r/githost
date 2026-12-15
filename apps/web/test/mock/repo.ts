@@ -953,6 +953,28 @@ export class RepoDomain {
         protectedRefs: ["refs/heads/main"],
         openPulls: 2,
       });
+    // #4's merge box: it conflicts in two of 102 paths kept and counted.
+    if (request.method === "GET" && url.pathname === "/pulls/4/merge") {
+      const method = (state: string) => ({
+        state,
+        reason: null,
+        conflicts: ["src/read.ts", "src/stream.ts"],
+        conflictCount: 102,
+      });
+      return json({
+        gate: {
+          methods: {
+            merge: method("conflict"),
+            squash: method("conflict"),
+            rebase: method("conflict"),
+          },
+        },
+        allowed: ["merge", "squash", "rebase"],
+        autoMerge: null,
+        canMerge: false,
+        canAutoMerge: false,
+      });
+    }
     // The pull requests a commit landed in: a1… merged as #3.
     const landed = /^\/commits\/([0-9a-f]{40})\/pulls$/.exec(url.pathname)?.[1];
     if (landed !== undefined)

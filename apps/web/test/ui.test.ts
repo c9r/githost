@@ -313,26 +313,28 @@ async function skipPending(t: TestContext, path: string): Promise<boolean> {
 void describe("server rendering", () => {
   void test("the front page sorts pull requests into ready to merge, open questions and in progress, each with its act", async (t) => {
     if (await skipPending(t, "/")) return;
-    const html = await (
-      await fetch(`${base}/`, {
-        headers: { cookie: `githost_session=${SESSION}` },
-      })
-    ).text();
+    const res = await fetch(`${base}/`, {
+      headers: { cookie: `githost_session=${SESSION}` },
+    });
+    const html = await res.text();
+    // identify, the unread count; the merged reviews and events, the feed marker; their people and
+    // repositories; the conflicting pull request's merge box.
+    assert.equal(res.headers.get("x-githost-web-subrequests"), "8");
     const section = (id: string) =>
       html.split(`id="${id}"`)[1]?.split("</section>")[0] ?? "";
-    assert.match(
-      section("ready-h"),
-      /Document the parse API[\s\S]*Merge<span class="sr-only"[^>]*> Document the parse API/,
-    );
+    // Ready to merge waits on the viewer's own verdict (gap review-my-verdict).
+    assert.equal(section("ready-h"), "");
     assert.match(
       section("await-h"),
-      /Speed up quoting[\s\S]*Review<span class="sr-only"[^>]*> on Speed up quoting/,
+      /Parse quoted fields[\s\S]*Review<span class="sr-only"[^>]*> on Parse quoted fields/,
     );
+    // A conflict's paths come from its merge box: the first kept, and how many more.
     assert.match(
       section("blocked-h"),
-      /Quote-aware CSV parsing[\s\S]*src\/parse\.ts[\s\S]*Ask to rebase/,
+      /Stream large files[\s\S]*src\/read\.ts, src\/stream\.ts and 100 more[\s\S]*Ask to rebase/,
     );
-    assert.match(section("since-h"), /builder-1/);
+    assert.match(section("since-h"), />ada\/builder-1<[\s\S]{0,400}?for[\s\S]{0,300}?>ada</);
+    assert.match(section("since-h"), /1 push, 1 pull request opened/);
   });
 
   void test("tokens: rotate and revoke only after a confirmation step; a new token is shown once, never in a URL", async (t) => {
