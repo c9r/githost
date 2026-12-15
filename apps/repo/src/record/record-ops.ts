@@ -37,7 +37,11 @@ import * as IssuesReach from "../issues/issues-reach.ts";
 import * as IssuesSql from "../issues/issues-sql.ts";
 import type * as Repo from "../repo/repo.ts";
 import * as RecordBoard from "./record-board.ts";
-import { configOf } from "./record-config.ts";
+import {
+  configOf,
+  settingWarnings,
+  transcriptDaysOf,
+} from "./record-config.ts";
 import * as RecordFeed from "./record-feed.ts";
 import * as RecordList from "./record-list.ts";
 import * as RecordPeople from "./record-people.ts";
@@ -274,10 +278,14 @@ function shape(
   return {
     body: {
       config: configOf(parsed),
+      transcriptDays: transcriptDaysOf(parsed),
       ref: raw.ref,
       builtFrom: raw.built_from,
       configError: "error" in parsed ? parsed.error : null,
-      configWarnings: "error" in parsed ? [] : parsed.warnings,
+      configWarnings:
+        "error" in parsed
+          ? []
+          : [...parsed.warnings, ...settingWarnings(parsed)],
       status: raw.status === null ? null : docOf(raw.status, who),
       plan: raw.plan,
       projectsTruncated: raw.projects_truncated,
@@ -1832,6 +1840,20 @@ const NO_CONFIG: Record_.Config = {
 };
 
 /**
+ * GET /record/transcripts: how the sessions working toward this repository's goals keep their
+ * transcripts, as the last pass read `.githost/config` (a moment after the push that changed it).
+ */
+function transcripts(access: Repo.ContextAccess): Record_.Transcripts {
+  const row = RecordSql.selectSummary(access.context.sql);
+  const stored =
+    row === undefined ? null : (JSON.parse(row.body) as Record_.Stored | null);
+  return {
+    days: stored?.transcriptDays ?? null,
+    error: stored?.configError ?? null,
+  };
+}
+
+/**
  * GET /record (?project=): the root's page or a project's. The for-you lines are an owner's to read
  * (a repository admin's, `viewer.owner`); everyone else's page has none.
  */
@@ -2278,6 +2300,7 @@ export {
   refsMoved,
   compute,
   summary,
+  transcripts,
   projects,
   files,
   conversation,

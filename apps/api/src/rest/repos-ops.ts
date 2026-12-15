@@ -202,17 +202,20 @@ async function putCollaborator(
 ): Promise<Response> {
   const deps = await writer(call);
   const body = await bodyOf(call.request);
-  const invitation = await Collaborators.putCollaborator(
+  const put = await Collaborators.putCollaborator(
     deps,
     owner,
     name,
     username,
     body,
   );
-  // GitHub: 201 with the invitation, 204 when the account was added at once.
-  return invitation === undefined
+  // GitHub: 201 with the invitation, 204 when the account was added at once. Ours: 200 with the
+  // limits its writes are held to, when it has any, since a 204 couldn't say so.
+  if ("invited" in put) return json(put.invited, 201);
+  const { role, refs, paths } = put.granted;
+  return refs === null && paths === null
     ? new Response(null, { status: 204 })
-    : json(invitation, 201);
+    : json({ role_name: role, ref_patterns: refs, paths });
 }
 
 /** @route DELETE /api/v3/repos/:owner/:repo/collaborators/:username */

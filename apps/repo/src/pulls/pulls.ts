@@ -124,10 +124,11 @@ interface PullFacts {
   readonly mergeable: PullMergeable;
   /** null: not computed. */
   readonly rebaseable: boolean | null;
-  readonly commits: number;
-  readonly additions: number;
-  readonly deletions: number;
-  readonly changedFiles: number;
+  /** The size, each null until it's known: never 0 for a count nobody made. */
+  readonly commits: number | null;
+  readonly additions: number | null;
+  readonly deletions: number | null;
+  readonly changedFiles: number | null;
 }
 
 interface PullRef extends Repo.Ref {
@@ -154,10 +155,11 @@ interface PullStored extends PullDef, Repo.Versioned {
   readonly requestedTeams: readonly number[];
   /** The author's relation when the pull was opened (its issue part's). */
   readonly authorRelation: Issues.AuthorRelation;
-  readonly commits: number;
-  readonly additions: number;
-  readonly deletions: number;
-  readonly changedFiles: number;
+  /** The size against the base, null until the engine has counted this head. */
+  readonly commits: number | null;
+  readonly additions: number | null;
+  readonly deletions: number | null;
+  readonly changedFiles: number | null;
   readonly reviewComments: number;
   /** 1 at opening, one more each time the head moves ("revision N"). */
   readonly revision: number;
@@ -185,10 +187,16 @@ interface PullListedChecks {
   readonly failing: readonly PullFailingCheck[];
 }
 
-/** A failing check a list row names: its context, and whether the base's rule requires it. */
+/**
+ * A failing check a list row names: its context, whether the base's rule requires it, and what to
+ * link it to: its check run (and a job's run), or a status's target URL.
+ */
 interface PullFailingCheck {
   readonly context: string;
   readonly required: boolean;
+  readonly checkId: number | null;
+  readonly runId: number | null;
+  readonly url: string | null;
 }
 
 /** The whole pull: its stored part, and its auto-merge and queue entry (the merge aspect's). */

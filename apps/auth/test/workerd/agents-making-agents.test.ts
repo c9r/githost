@@ -1,0 +1,697 @@
+// Agents that make agents, end to end in workerd: POST /agents at the owner's Account, asked with the
+// making agent's own credentials as auth verifies them (a full token, its session's, a fine-grained
+// one), down to the child's own Account and back up (a revoke, a half-made creation, a budget).
+import {
+  env,
+  runDurableObjectAlarm,
+  runInDurableObject,
+} from "cloudflare:test";
+import { describe, expect, it } from "vitest";
+import * as Account from "../../src/account/account.ts";
+import { AccountDomain } from "../../src/account/account-domain.ts";
+import * as AgentsSql from "../../src/agents/agents-sql.ts";
+import type * as Agents from "../../src/agents/agents.ts";
+import * as BudgetMoneyOps from "../../src/budget/budget-money-ops.ts";
+import * as Ledger from "../../src/budget/ledger.ts";
+import * as LedgerSql from "../../src/budget/ledger-sql.ts";
+import * as SessionSql from "../../src/session/session-sql.ts";
+import * as TreeSql from "../../src/tree/tree-sql.ts";
+import { AGENTS_FIXTURES } from "../fixtures/agents.ts";
+import { ACCOUNTS } from "../fixtures/fixture.ts";
+import {
+  construct,
+  makeWorld,
+  principalSeal,
+  runnerSeal,
+  serviceSeal,
+  stubOf,
+} from "./replay.ts";
+
+const GRANT: Agents.Grant = {
+  scopes: { contents: "write", issues: "write" },
+  repos: [501, 502],
+  refs: null,
+  paths: null,
+  expiresAt: null,
+};
+const READ: Agents.Grant = {
+  ...GRANT,
+  scopes: { contents: "read" },
+  repos: [501],
+};
+
+const stub = (id: number) =>
+  env.AccountDomain.getByName(Account.objectName({ accountId: id }));
+
+function field(value: unknown, ...path: string[]): unknown {
+  let at: unknown = value;
+  for (const key of path) at = Reflect.get(Object(at), key);
+  return at;
+}
+
+interface Answer {
+  readonly status: number;
+  readonly body: unknown;
+}
+
+async function send(
+  id: number,
+  bearer: string,
+  method: string,
+  path: string,
+  body: unknown = null,
+): Promise<Answer> {
+  const response = await stub(id).fetch("https://auth" + path, {
+    method,
+    headers: {
+      Authorization: "Bearer " + bearer,
+      ...(body === null ? {} : { "Content-Type": "application/json" }),
+    },
+    ...(body === null ? {} : { body: JSON.stringify(body) }),
+  });
+  const text = await response.text();
+  return {
+    status: response.status,
+    body: text === "" ? null : JSON.parse(text),
+  };
+}
+
+function within<R>(
+  id: number,
+  run: (context: Account.Context) => R,
+): Promise<R> {
+  return runInDurableObject(stub(id), (instance) => {
+    if (!(instance instanceof AccountDomain)) throw new Error("not an Account");
+    const context = instance.initContext();
+    if (context === undefined) throw new Error("not constructed");
+    return run(context);
+  });
+}
+
+interface Agent {
+  readonly id: number;
+  readonly token: string;
+}
+
+function madeOf(answer: Answer): Agent {
+  expect([answer.status, field(answer.body, "message")]).toEqual([
+    201,
+    undefined,
+  ]);
+  const id = field(answer.body, "agent", "accountId");
+  const token = field(answer.body, "token", "token");
+  if (typeof id !== "number" || typeof token !== "string")
+    throw new Error("no agent");
+  return { id, token };
+}
+
+/** The seal auth gives for `token` at its own Account. */
+async function verified(id: number, token: string): Promise<string> {
+  const answer = await send(id, token, "POST", "/verify", {
+    aud: ["auth"],
+    rid: "t",
+    meter: null,
+  });
+  const seal = field(answer.body, "seal");
+  if (typeof seal !== "string")
+    throw new Error("not verified: " + JSON.stringify(answer));
+  return seal;
+}
+
+const body = (
+  name: string,
+  grant: Agents.Grant | null,
+  budget: number | null = null,
+): Agents.CreateBody => ({ name, displayName: null, budget, grant });
+
+/** The person makes an agent. */
+const lead = async (
+  grant: Agents.Grant | null = GRANT,
+  budget: number | null = null,
+): Promise<Agent> =>
+  madeOf(
+    await send(
+      ACCOUNTS.person,
+      await principalSeal("person", "session"),
+      "POST",
+      "/agents",
+      body("lead", grant, budget),
+    ),
+  );
+
+/** `maker` makes an agent at `owner`, on its full token. */
+const makes = async (
+  maker: Agent,
+  asked: Agents.CreateBody,
+  owner: number = ACCOUNTS.person,
+): Promise<Answer> =>
+  await send(
+    owner,
+    await verified(maker.id, maker.token),
+    "POST",
+    "/agents",
+    asked,
+  );
+
+const world = () => makeWorld(AGENTS_FIXTURES.create);
+
+describe("an agent makes an agent", () => {
+  it("on its full token: its owner's, under it, with the grant it gave", async () => {
+    await world();
+    const maker = await lead();
+    const answer = await makes(maker, body("worker", READ));
+    const worker = madeOf(answer);
+    expect(answer.body).toMatchObject({
+      agent: { login: "mona/worker", ownerId: ACCOUNTS.person },
+      chain: [maker.id, ACCOUNTS.person],
+    });
+    expect(
+      await within(worker.id, (c) => ({
+        tree: AgentsSql.selectTree(c.sql, worker.id),
+        grant: AgentsSql.selectGrant(c.sql, worker.id)?.grant,
+      })),
+    ).toEqual({
+      tree: { creatorId: maker.id, chain: [maker.id, ACCOUNTS.person] },
+      grant: READ,
+    });
+    // Its own token works, and it can make one below it, no wider than itself.
+    const third = await makes(worker, body("helper", READ));
+    expect(field(third.body, "chain")).toEqual([
+      worker.id,
+      maker.id,
+      ACCOUNTS.person,
+    ]);
+    const wide = await makes(worker, body("wide", GRANT));
+    expect(wide.status).toBe(422);
+  });
+
+  it("on its session's token, as a lead on a runner does", async () => {
+    await world();
+    const maker = await lead();
+    await within(maker.id, (c) => {
+      SessionSql.insert(
+        c.sql,
+        {
+          accountId: maker.id,
+          id: "s1",
+          runner: "r1",
+          runnerOwnerId: ACCOUNTS.person,
+          startedBy: ACCOUNTS.person,
+          goal: null,
+          message: null,
+          renews: null,
+          resumes: null,
+          metered: false,
+        },
+        Date.now(),
+      );
+      c.sql.exec("UPDATE Session SET state = 'running' WHERE id = 's1'");
+    });
+    const minted = await send(
+      maker.id,
+      await runnerSeal("r1", "person"),
+      "GET",
+      "/session/token?session=s1",
+    );
+    const token = field(minted.body, "token");
+    if (typeof token !== "string")
+      throw new Error("no session token: " + JSON.stringify(minted));
+    madeOf(await makes({ id: maker.id, token }, body("worker", READ)));
+  });
+
+  it("not on a fine-grained token, nor for another owner, nor without a grant", async () => {
+    await world();
+    const maker = await lead();
+    const fine = await send(
+      maker.id,
+      await principalSeal("person", "session"),
+      "POST",
+      "/tokens",
+      {
+        name: "ci",
+        full: false,
+        agentsOrg: null,
+        permissions: { contents: "read" },
+        repositories: "all",
+        refs: null,
+        paths: null,
+        expires: { kind: "default" },
+      },
+    );
+    const token = field(fine.body, "token");
+    if (typeof token !== "string") throw new Error(JSON.stringify(fine));
+    const narrow = await makes({ id: maker.id, token }, body("a", READ));
+    expect(narrow.status).toBe(403);
+
+    for (const other of ["org", "stranger"] as const) {
+      expect((await construct(other)).status).toBe(201);
+      const answer = await makes(maker, body("b", READ), ACCOUNTS[other]);
+      expect([answer.status, field(answer.body, "message")]).toEqual([
+        403,
+        "An agent makes agents for its own owner only",
+      ]);
+    }
+    const none = await makes(maker, body("c", null));
+    expect([none.status, field(none.body, "message")]).toEqual([
+      422,
+      "an agent making an agent gives it a grant: {permissions, repositories, refs?, paths?, expires_at?} within its own",
+    ]);
+  });
+
+  it("refused, it leaves nothing behind: the name is free for its person", async () => {
+    await world();
+    const maker = await lead(READ);
+    const wide = await makes(maker, body("worker", GRANT));
+    expect(wide.status).toBe(422);
+    const person = await send(
+      ACCOUNTS.person,
+      await principalSeal("person", "session"),
+      "POST",
+      "/agents",
+      body("worker", null),
+    );
+    madeOf(person);
+    expect(
+      await within(maker.id, (c) => TreeSql.pageChildren(c.sql, 0, 10)),
+    ).toEqual([]);
+  });
+
+  it("revoking it takes everything below it", async () => {
+    await world();
+    const maker = await lead();
+    const worker = madeOf(await makes(maker, body("worker", READ)));
+    const helper = madeOf(await makes(worker, body("helper", READ)));
+    const revoked = await send(
+      maker.id,
+      await principalSeal("person", "session"),
+      "POST",
+      "/revoke",
+    );
+    expect(revoked.status).toBe(200);
+    for (const id of [maker.id, worker.id])
+      await runDurableObjectAlarm(stub(id));
+    for (const { id, token } of [worker, helper])
+      expect(
+        (
+          await send(id, token, "POST", "/verify", {
+            aud: ["auth"],
+            rid: "t",
+            meter: null,
+          })
+        ).status,
+      ).toBe(401);
+    // Revoked, it makes none, even on a seal signed before.
+    const late = await send(
+      ACCOUNTS.person,
+      await principalSeal("person", "session"),
+      "GET",
+      "/agents/lead",
+    );
+    expect(field(late.body, "revoked")).toBe(true);
+  });
+});
+
+describe("narrowing an agent that made agents", () => {
+  const NARROW: Agents.Grant = {
+    ...GRANT,
+    scopes: { contents: "read" },
+    repos: [502],
+  };
+  const grantOf = (id: number) =>
+    within(id, (c) => AgentsSql.selectGrant(c.sql, id));
+  /** Their person sets its grant, on the version it has. */
+  const narrowTo = async (id: number, grant: Agents.Grant | null) =>
+    await send(id, await principalSeal("person", "session"), "PUT", "/grant", {
+      grant,
+      version: (await grantOf(id))?.version,
+    });
+
+  it("reaches its child and grandchild, each keeping only what lies within it", async () => {
+    await world();
+    const maker = await lead();
+    const worker = madeOf(await makes(maker, body("worker", GRANT)));
+    const helper = madeOf(await makes(worker, body("helper", READ)));
+    expect((await narrowTo(maker.id, NARROW)).status).toBe(200);
+    await runDurableObjectAlarm(stub(maker.id));
+    expect(await grantOf(worker.id)).toEqual({ version: 1, grant: NARROW });
+    await runDurableObjectAlarm(stub(worker.id));
+    // The helper had 501 alone, which its lead no longer reaches.
+    expect(await grantOf(helper.id)).toEqual({
+      version: 1,
+      grant: { ...READ, repos: [] },
+    });
+    // Nothing is left to do: the same grant again leaves them as they are.
+    expect((await narrowTo(maker.id, NARROW)).status).toBe(200);
+    await runDurableObjectAlarm(stub(maker.id));
+    expect((await grantOf(worker.id))?.version).toBe(1);
+  });
+
+  it("keeps the narrower of two folders, whichever has it", async () => {
+    await world();
+    const maker = await lead({ ...GRANT, paths: ["src/", "docs/"] });
+    const worker = madeOf(
+      await makes(
+        maker,
+        body("worker", { ...GRANT, paths: ["src/", "docs/api/"] }),
+      ),
+    );
+    expect(
+      (await narrowTo(maker.id, { ...GRANT, paths: ["src/web/", "docs/"] }))
+        .status,
+    ).toBe(200);
+    await runDurableObjectAlarm(stub(maker.id));
+    expect((await grantOf(worker.id))?.grant?.paths?.toSorted()).toEqual([
+      "docs/api/",
+      "src/web/",
+    ]);
+  });
+
+  it("leaves no access, never every path, when no path is left", async () => {
+    await world();
+    const both = { ...GRANT, paths: ["src/", "docs/"] };
+    const maker = await lead(both);
+    const worker = madeOf(
+      await makes(maker, body("worker", { ...GRANT, paths: ["src/"] })),
+    );
+    expect(
+      (await narrowTo(maker.id, { ...GRANT, paths: ["docs/"] })).status,
+    ).toBe(200);
+    await runDurableObjectAlarm(stub(maker.id));
+    expect((await grantOf(worker.id))?.grant).toMatchObject({
+      scopes: {},
+      repos: [],
+    });
+  });
+
+  /** Retire `agent`, its maker's, then run every object's queue until none has work. */
+  const retireAndSettle = async (
+    agent: Agent,
+    all: readonly Agent[],
+  ): Promise<void> => {
+    const answer = await send(
+      agent.id,
+      await principalSeal("person", "session"),
+      "POST",
+      "/retire",
+      { reason: null },
+    );
+    expect(answer.status).toBe(202);
+    for (let i = 0; i < 12; i++) {
+      let ran = false;
+      for (const { id } of all)
+        ran = (await runDurableObjectAlarm(stub(id))) || ran;
+      if (!ran) return;
+    }
+    throw new Error("never settled");
+  };
+  const creatorOf = (id: number) =>
+    within(id, (c) => AgentsSql.selectTree(c.sql, id)?.creatorId);
+
+  it("reaches a grandchild whose own maker retired before passing it on", async () => {
+    await world();
+    const maker = await lead();
+    const worker = madeOf(await makes(maker, body("worker", GRANT)));
+    const helper = madeOf(await makes(worker, body("helper", GRANT)));
+    expect((await narrowTo(maker.id, NARROW)).status).toBe(200);
+    await runDurableObjectAlarm(stub(maker.id));
+    expect((await grantOf(worker.id))?.grant).toEqual(NARROW);
+    expect((await grantOf(helper.id))?.grant).toEqual(GRANT);
+    await retireAndSettle(worker, [worker, maker, helper]);
+    expect(await creatorOf(helper.id)).toBe(maker.id);
+    expect((await grantOf(helper.id))?.grant).toEqual(NARROW);
+  });
+
+  it("holds a retiring agent's children to its own grant too, before they move up", async () => {
+    await world();
+    const maker = await lead();
+    const worker = madeOf(await makes(maker, body("worker", GRANT)));
+    const helper = madeOf(await makes(worker, body("helper", GRANT)));
+    expect((await narrowTo(worker.id, NARROW)).status).toBe(200);
+    await retireAndSettle(worker, [worker, maker, helper]);
+    expect(await creatorOf(helper.id)).toBe(maker.id);
+    expect((await grantOf(helper.id))?.grant).toEqual(NARROW);
+  });
+
+  it("reaches a child that moved up after its new creator had told its children", async () => {
+    await world();
+    const maker = await lead();
+    const worker = madeOf(await makes(maker, body("worker", GRANT)));
+    const helper = madeOf(await makes(worker, body("helper", GRANT)));
+    // As if the narrowing ran while the helper was moving: refused, since it wasn't the lead's yet.
+    await within(maker.id, (c) =>
+      AgentsSql.upsertGrant(c.sql, maker.id, { version: 1, grant: NARROW }),
+    );
+    await retireAndSettle(worker, [worker, maker, helper]);
+    expect(await creatorOf(helper.id)).toBe(maker.id);
+    expect((await grantOf(helper.id))?.grant).toEqual(NARROW);
+  });
+
+  it("leaves no access when the paths they share are more than a grant can hold", async () => {
+    // One holds a/ and folders in b/, the other b/ and folders in a/: they share every folder in both.
+    const wideAnd = (wide: string, inside: string, n: number) => [
+      wide,
+      ...Array.from({ length: n }, (_, i) => inside + String(i) + "/"),
+    ];
+    const keeps = async (
+      n: number,
+    ): Promise<Agents.Grant | null | undefined> => {
+      await world();
+      const maker = await lead();
+      const worker = madeOf(
+        await makes(
+          maker,
+          body("worker", { ...GRANT, paths: wideAnd("a/", "b/", n) }),
+        ),
+      );
+      const above = { ...GRANT, paths: wideAnd("b/", "a/", n) };
+      expect((await narrowTo(maker.id, above)).status).toBe(200);
+      await runDurableObjectAlarm(stub(maker.id));
+      return (await grantOf(worker.id))?.grant;
+    };
+    expect((await keeps(32))?.paths).toHaveLength(64);
+    expect(await keeps(33)).toMatchObject({ scopes: {}, repos: [] });
+  });
+
+  it("reaches a child whose grant was checked before the narrowing and arrived after", async () => {
+    await world();
+    const maker = await lead();
+    const worker = madeOf(await makes(maker, body("worker", GRANT)));
+    // As if the narrowing ran, and found no account, while the worker was being made.
+    await within(maker.id, (c) =>
+      AgentsSql.upsertGrant(c.sql, maker.id, { version: 1, grant: NARROW }),
+    );
+    const told = async (grantVersion: number) =>
+      (
+        await send(
+          maker.id,
+          await serviceSeal("auth", "tree", { for: maker.id }),
+          "POST",
+          "/tree/children",
+          { childId: worker.id, tokenId: null, grantVersion },
+        )
+      ).status;
+    expect(await told(1)).toBe(204);
+    await runDurableObjectAlarm(stub(maker.id));
+    expect((await grantOf(worker.id))?.grant).toEqual(GRANT);
+    expect(await told(0)).toBe(204);
+    await runDurableObjectAlarm(stub(maker.id));
+    expect((await grantOf(worker.id))?.grant).toEqual(NARROW);
+  });
+});
+
+describe("setting the grant of an agent an agent made", () => {
+  const set = async (id: number, grant: Agents.Grant | null, version: number) =>
+    await send(id, await principalSeal("person", "session"), "PUT", "/grant", {
+      grant,
+      version,
+    });
+  const grantOf = (id: number) =>
+    within(id, (c) => AgentsSql.selectGrant(c.sql, id));
+
+  it("widens up to its maker's, and no further", async () => {
+    await world();
+    const maker = await lead();
+    const worker = madeOf(await makes(maker, body("worker", READ)));
+    const wider = await set(
+      worker.id,
+      { ...GRANT, scopes: { ...GRANT.scopes, actions: "read" } },
+      0,
+    );
+    expect([wider.status, field(wider.body, "message")]).toEqual([
+      422,
+      "grant: exceeds its creator's (actions: read)",
+    ]);
+    expect((await set(worker.id, null, 0)).status).toBe(422);
+    expect((await set(worker.id, GRANT, 0)).status).toBe(200);
+    expect(await grantOf(worker.id)).toEqual({ version: 1, grant: GRANT });
+    // Its maker's removed, nothing bounds it; nor does its maker's next one, until it's told.
+    expect((await set(maker.id, null, 0)).status).toBe(200);
+    expect((await set(worker.id, null, 1)).status).toBe(200);
+  });
+
+  it("never ends wider than its maker, whichever of the two changes reaches it first", async () => {
+    await world();
+    const maker = await lead();
+    const worker = madeOf(await makes(maker, body("worker", READ)));
+    const tell = async (grant: Agents.Grant, version: number) =>
+      (
+        await send(
+          worker.id,
+          await serviceSeal("auth", "tree", { for: maker.id }),
+          "POST",
+          "/tree/narrow",
+          { grant, version },
+        )
+      ).status;
+    // Told its maker's version 3 before a widening that read version 0 is written: it's refused,
+    // though what it was told left its own grant as it was.
+    expect(await tell(READ, 3)).toBe(204);
+    expect(await grantOf(worker.id)).toEqual({ version: 0, grant: READ });
+    const late = await set(worker.id, GRANT, 0);
+    expect([late.status, field(late.body, "type")]).toEqual([
+      409,
+      "grant-changed",
+    ]);
+    // Its maker at version 3 as it was told, it widens; told an older one late, it stays.
+    await within(maker.id, (c) =>
+      AgentsSql.upsertGrant(c.sql, maker.id, { version: 3, grant: GRANT }),
+    );
+    expect((await set(worker.id, GRANT, 0)).status).toBe(200);
+    expect(await tell(READ, 2)).toBe(204);
+    expect((await grantOf(worker.id))?.grant).toEqual(GRANT);
+    // Told after it's written, it narrows.
+    expect(await tell(READ, 4)).toBe(204);
+    expect((await grantOf(worker.id))?.grant).toEqual(READ);
+  });
+});
+
+/** How an agent's own budget stands. */
+const stateOf = (id: number) =>
+  within(id, (c) => Ledger.stateOf(LedgerSql.booksOf(c)));
+
+describe("the budget an agent is made with", () => {
+  it("a person gives one from the start; an agent's comes out of its own", async () => {
+    await world();
+    const maker = await lead(GRANT, 5_000_000);
+    expect(await stateOf(maker.id)).toMatchObject({
+      budget: 5_000_000,
+      spent: 0,
+      allotted: 0,
+    });
+    const worker = madeOf(await makes(maker, body("worker", READ, 2_000_000)));
+    expect(await stateOf(worker.id)).toMatchObject({
+      budget: 2_000_000,
+    });
+    expect(await stateOf(maker.id)).toMatchObject({
+      budget: 5_000_000,
+      allotted: 2_000_000,
+    });
+    for (const [budget, said] of [
+      [null, "what it has left ($3.00)"],
+      [4_000_000, "more than this agent has left ($3.00)"],
+    ] as const) {
+      const answer = await makes(maker, body("more", READ, budget));
+      expect(answer.status).toBe(422);
+      expect(String(field(answer.body, "message"))).toContain(said);
+    }
+  });
+
+  it("a half-made agent is finished with the same budget, allotted once, and refused with another", async () => {
+    await world();
+    const maker = await lead(GRANT, 5_000_000);
+    const worker = madeOf(await makes(maker, body("worker", READ, 2_000_000)));
+    const halfMade = (id: number) =>
+      runInDurableObject(stubOf("person"), (_instance, state) => {
+        state.storage.sql.exec(
+          "UPDATE OwnedAgent SET made = 0 WHERE accountId = ?",
+          id,
+        );
+      });
+    await halfMade(worker.id);
+    for (const budget of [1_000_000, undefined])
+      expect((await makes(maker, body("worker", READ, budget))).status).toBe(
+        422,
+      );
+    const again = madeOf(await makes(maker, body("worker", READ, 2_000_000)));
+    expect(again.id).toBe(worker.id);
+    expect(await stateOf(maker.id)).toMatchObject({
+      allotted: 2_000_000,
+    });
+    // A person's, too: the budget it was made with is the one asked for.
+    await halfMade(maker.id);
+    const asPerson = async (budget: number) =>
+      await send(
+        ACCOUNTS.person,
+        await principalSeal("person", "session"),
+        "POST",
+        "/agents",
+        body("lead", GRANT, budget),
+      );
+    expect((await asPerson(9_000_000)).status).toBe(422);
+    expect((await asPerson(5_000_000)).status).toBe(201);
+  });
+
+  it("comes back when it's retired, each agent it made keeping its own, down to the last", async () => {
+    await world();
+    const maker = await lead(GRANT, 5_000_000);
+    const worker = madeOf(await makes(maker, body("worker", READ, 3_000_000)));
+    const helper = madeOf(await makes(worker, body("helper", READ, 1_000_000)));
+    await within(worker.id, (c) => {
+      c.storage.transactionSync(() =>
+        LedgerSql.append(c, {
+          ...Ledger.moneyEntry({
+            id: "call:1",
+            kind: "open",
+            at: Date.now(),
+            microUsd: -500_000,
+            agentId: worker.id,
+          }),
+          kind: "spend",
+          session: "s1",
+          model: "claude-opus-5-5",
+        }),
+      );
+    });
+    const retires = async (agent: Agent) => {
+      const answer = await send(
+        agent.id,
+        await verified(maker.id, maker.token),
+        "POST",
+        "/retire",
+        { reason: null },
+      );
+      expect(answer.status).toBe(202);
+      for (let i = 0; i < 8; i++)
+        if (!(await runDurableObjectAlarm(stub(agent.id)))) break;
+    };
+    await retires(worker);
+    // $1.50 came back, and the helper, the lead's now, has its dollar.
+    expect(await stateOf(maker.id)).toMatchObject({
+      budget: 5_000_000,
+      spent: 1_500_000,
+      allotted: 0,
+    });
+    expect(
+      await within(helper.id, (c) => ({
+        creatorId: AgentsSql.selectTree(c.sql, helper.id)?.creatorId,
+        budget: Ledger.stateOf(LedgerSql.booksOf(c)).budget,
+      })),
+    ).toEqual({ creatorId: maker.id, budget: 1_000_000 });
+    await retires(helper);
+    // The helper's dollar comes back to the lead's budget, where it began.
+    expect(await stateOf(maker.id)).toMatchObject({
+      budget: 5_000_000,
+      spent: 500_000,
+      allotted: 0,
+    });
+    expect(
+      await within(
+        maker.id,
+        (c) =>
+          Ledger.linesOf(LedgerSql.booksOf(c)).filter(
+            (e) => e.kind === "returned",
+          ).length,
+      ),
+    ).toBe(2);
+  });
+});

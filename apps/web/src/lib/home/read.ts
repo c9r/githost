@@ -14,14 +14,7 @@ import { HttpError } from "@githost/lib/http-error";
 import type * as Merge from "@githost/repo/merge";
 import * as MergeClient from "@githost/repo/merge-client";
 import * as ReadsClient from "@githost/repo/reads";
-import type {
-  AskedDecisions,
-  GitEvent,
-  Kind,
-  Mergeable,
-  Review,
-  ReviewState,
-} from "../api";
+import type { AskedDecisions, GitEvent, Kind } from "../api";
 import { listOwned } from "../account/agents";
 import {
   eventIds,
@@ -31,6 +24,7 @@ import {
   type EventsAsk,
 } from "../events/read";
 import { HOME_EVENTS, feedSince } from "./feed";
+import { homeRow, type HomeRow } from "./row";
 import {
   cardOf,
   decisionsAsked,
@@ -49,7 +43,6 @@ import {
   type Named,
   type RepoNames,
   reviewRows,
-  type ReviewRow,
 } from "../reviews/read";
 import type { Services } from "../services/request";
 
@@ -61,37 +54,6 @@ const FEED_SPARE = 1;
 export const CONFLICTS_LISTED = 5;
 /** The repositories a first-run check reads: one page. */
 const FIRST_RUN_REPOS = 100;
-
-/** An open pull request as Home's sections draw it. */
-export interface HomeRow {
-  readonly repo: string;
-  readonly repoId: number;
-  readonly id: number;
-  readonly title: string;
-  /** Its author's full login, and an agent's owner. */
-  readonly author: string;
-  readonly authorKind: Kind;
-  readonly authorOwner: string | undefined;
-  /** The branch it merges into. */
-  readonly target: string;
-  readonly state: ReviewState;
-  readonly mergeable: Mergeable;
-  /** The first conflicting paths, for the first CONFLICTS_LISTED that conflict; null unread. */
-  readonly conflicts: readonly string[] | null;
-  /** How many paths conflict, past `conflicts`. */
-  readonly conflictCount: number;
-  readonly revision: number;
-  /** The viewer's verdict at the current head, if any. */
-  readonly myVerdict: "approve" | "reject" | undefined;
-  readonly size: { files: number; adds: number; dels: number };
-  readonly checks: Review["checks"];
-  readonly waitingOn: Review["waitingOn"];
-  readonly draft: boolean;
-  readonly updatedAt: number;
-  readonly commentCount: number;
-  /** The viewer may review it: write, maintain or admin where it lives. */
-  readonly canReview: boolean;
-}
 
 export interface Home {
   readonly rows: readonly HomeRow[];
@@ -108,88 +70,6 @@ export interface Home {
   readonly omitted: number;
   /** The decisions asked of the viewer, oldest asked first, and how many are open. */
   readonly asked: AskedDecisions;
-}
-
-const STATE: Record<
-  "none" | "commented" | "approved" | "changes_requested",
-  ReviewState
-> = {
-  none: "open",
-  commented: "open",
-  approved: "approved",
-  changes_requested: "rejected",
-};
-const MERGEABLE: Record<"clean" | "conflicting" | "unknown", Mergeable> = {
-  clean: "clean",
-  conflicting: "conflict",
-  unknown: "unknown",
-};
-
-/** A check's URL as a link may carry it: http(s) only (a CI names it, so never javascript:). */
-function webUrl(url: string | null): string | null {
-  if (url === null) return null;
-  try {
-    const u = new URL(url);
-    return u.protocol === "https:" || u.protocol === "http:" ? u.href : null;
-  } catch {
-    return null;
-  }
-}
-
-function homeRow(r: ReviewRow): HomeRow | null {
-  const { entry } = r;
-  const pull = entry.pull;
-  if (pull === null) return null;
-  return {
-    repo: r.repo,
-    repoId: entry.repoId,
-    id: entry.number,
-    title: entry.title,
-    author: r.author.name,
-    authorKind: r.author.kind,
-    authorOwner: r.author.forWhom,
-    target: pull.baseRef,
-    state: STATE[pull.reviewState],
-    mergeable: MERGEABLE[pull.mergeable],
-    conflicts: null,
-    conflictCount: 0,
-    revision: pull.revision,
-    // Only a verdict at the current head counts: a push since asks for the viewer's review again.
-    myVerdict:
-      pull.myVerdict === null || !pull.myVerdict.current
-        ? undefined
-        : pull.myVerdict.state === "approved"
-          ? "approve"
-          : pull.myVerdict.state === "changes_requested"
-            ? "reject"
-            : undefined,
-    size: {
-      files: pull.changedFiles,
-      adds: pull.additions,
-      dels: pull.deletions,
-    },
-    // The head's failing required checks, kept on the review entry by repo: they put it on its
-    // author. A head with none shows no state (the overall roll-up isn't on the entry).
-    checks:
-      pull.failingRequired.length === 0
-        ? null
-        : {
-            state: "failing",
-            failing: pull.failingRequired.map((name, i) => ({
-              name,
-              required: true,
-              url: webUrl(pull.failingUrls[i] ?? null),
-            })),
-          },
-    waitingOn: r.waitingOn,
-    draft: pull.draft,
-    updatedAt: entry.updatedAt,
-    commentCount: entry.comments,
-    canReview:
-      entry.role === "write" ||
-      entry.role === "maintain" ||
-      entry.role === "admin",
-  };
 }
 
 /** Home's pull requests, feed and marker: 5 calls, and a merge box per listed conflict. */

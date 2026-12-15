@@ -773,6 +773,29 @@ export async function namedByIds(
 }
 
 /**
+ * namedByIds, and ready repositories by id (at most MAX_LOOKUP) with their owners' names, in the same
+ * one batch: what a webhook's body names, a pull request from a fork included.
+ */
+export async function namedByIdsWithRepos(
+  r: Reads,
+  ids: readonly number[],
+  repoIds: readonly number[],
+): Promise<Named & { readonly repos: Map<number, DirectoryRepo> }> {
+  const unique = [...new Set(ids)];
+  if (unique.length > MAX_NAMED) throw new TooMany(unique.length);
+  const [a, g, found] = await batch(r, [
+    accountsIn(unique.filter((id) => !isAgentId(id))),
+    agentsIn(unique.filter(isAgentId)),
+    reposByIdsQuery([...new Set(repoIds)]),
+  ] as const);
+  return {
+    accounts: new Map(a.map((x) => [x.id, account(x)])),
+    agents: new Map(g.map((x) => [x.id, agent(x)])),
+    repos: new Map(found.map((x) => [x.id, repo(x)])),
+  };
+}
+
+/**
  * Owned agents by `owner/name` login, any case: one query, for display (a mention's link). The
  * owner goes by its login or an old one; an agent's current name only. Retired agents are left
  * out: a new mention names a live agent. Resolving a name for anything but display goes to the

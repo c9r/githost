@@ -290,7 +290,7 @@ export async function orgTeams(
  */
 export async function myOrgs(
   s: Services,
-): Promise<{ org: string; role: "owner" | "member" }[]> {
+): Promise<{ id: number; org: string; role: "owner" | "member" }[]> {
   const viewer = s.viewerId;
   if (viewer === null || isAgentId(viewer)) return [];
   const { sources } = await s.withSeal(async (on) => {
@@ -305,11 +305,15 @@ export async function myOrgs(
     await s.directory(),
     listed.map((x) => x.sourceId),
   );
-  const out: { org: string; role: "owner" | "member" }[] = [];
+  const out: { id: number; org: string; role: "owner" | "member" }[] = [];
   for (const x of listed) {
     const a = names.get(x.sourceId);
     if (a?.type === "Organization")
-      out.push({ org: a.login, role: x.role === "owner" ? "owner" : "member" });
+      out.push({
+        id: x.sourceId,
+        org: a.login,
+        role: x.role === "owner" ? "owner" : "member",
+      });
   }
   return out.sort((a, b) => (a.org < b.org ? -1 : a.org > b.org ? 1 : 0));
 }
