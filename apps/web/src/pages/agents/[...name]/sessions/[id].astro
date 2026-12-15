@@ -55,6 +55,8 @@ const here = sessionPath(name, id);
 const acts = sessionActs(feed.events, { id, start: s.startedAt, end: s.endedAt, url: here });
 // The line each act follows, where the first page reaches it (the island places the rest).
 const lineOf = new Map<string, number>();
+// A session that sent no transcript, and won't: its acts have no line to link to.
+const noTranscript = page.text === "" && page.next === null && !isLive;
 if (offset === 0) for (const [n, as] of anchor(parse(page.text).rows, acts)) for (const a of as) lineOf.set(a.key, n);
 const title = s.goal !== null ? goalWords(s.goal) : (s.message?.split("\n")[0] ?? "Session");
 const goalHref = s.goal === null ? null : "number" in s.goal ? issuePath(s.goal.repo, s.goal.number) : issueFilePath(s.goal.repo, s.goal.path);
@@ -109,7 +111,7 @@ const iso = (t: number | null) => (t === null ? null : new Date(t).toISOString()
             <li class="ss-act">
               <span class="disc tone-done" aria-hidden="true"><Icon name={a.icon} size={14} /></span>
               <span class="ss-act-what">{a.verb} <a href={a.href}>{a.what}{a.code !== undefined && <> <span class="mono">{a.code}</span></>}</a></span>
-              <span class="ss-act-meta"><a class="ss-act-line" href={`#${a.code !== undefined ? `c-${a.code}` : `act-${a.key}`}`}>{lineOf.has(a.key) ? `after line ${lineOf.get(a.key)}` : "in the transcript"}</a> <span class="ss-act-when"><Time at={a.at} /></span></span>
+              <span class="ss-act-meta">{(lineOf.has(a.key) || !noTranscript) && <a class="ss-act-line" href={`#${a.code !== undefined ? `c-${a.code}` : `act-${a.key}`}`}>{lineOf.has(a.key) ? `after line ${lineOf.get(a.key)}` : "in the transcript"}</a>} <span class="ss-act-when"><Time at={a.at} /></span></span>
             </li>
           ))}
         </ul>
