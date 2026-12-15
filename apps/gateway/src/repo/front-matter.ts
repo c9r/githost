@@ -164,7 +164,8 @@ export function withKeys(
   }
   for (const k of keys) {
     const v = values[k];
-    if (!set.has(k) && v !== null && v !== undefined) lines.push(`${k}: ${valueOf(v)}`);
+    if (!set.has(k) && v !== null && v !== undefined)
+      lines.push(`${k}: ${valueOf(v)}`);
   }
   return `${text.slice(0, front.open)}${lines.join("\n")}\n${text.slice(front.end)}`;
 }

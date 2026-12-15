@@ -819,7 +819,9 @@ async function main() {
         const over = await sh("git", ["push", remote(F, alice), ...specs], w);
         expect(
           over.code !== 0 &&
-            /this host accepts at most 20 refs\/for refs in one push/.test(over.stderr),
+            /this host accepts at most 20 refs\/for refs in one push/.test(
+              over.stderr,
+            ),
           `21 refs/for refs: ${over.stderr}`,
         );
         eq((await pulls()).length, 0, "nothing opened by the refused push");

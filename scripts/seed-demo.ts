@@ -1616,7 +1616,14 @@ const ISSUES = {
     "The 2019 import still runs nightly and nothing reads it.\n\nDone when: the job and its table are gone.",
   ),
   flicker: issue(
-    { state: "done", rank: 8, assignees: ["builder-7"], labels: ["bug"], start: day(-20), due: day(-15) },
+    {
+      state: "done",
+      rank: 8,
+      assignees: ["builder-7"],
+      labels: ["bug"],
+      start: day(-20),
+      due: day(-15),
+    },
     "Street labels flicker on zoom",
     "Labels redrew twice between zoom levels.\n\nDone when: one draw per level.",
     [
@@ -2011,13 +2018,23 @@ await clock(12 * D);
 await api(
   "POST",
   "/api/v3/user/tokens",
-  { name: "old laptop", permissions: { contents: "read", metadata: "read" }, repositories: "all", expires_at: ago(11 * D) },
+  {
+    name: "old laptop",
+    permissions: { contents: "read", metadata: "read" },
+    repositories: "all",
+    expires_at: ago(11 * D),
+  },
   ines.token,
 );
 const deploy = await api<{ id: number }>(
   "POST",
   "/api/v3/user/tokens",
-  { name: "deploy script", permissions: { contents: "write", metadata: "read" }, repositories: "all", expires_at: ago(-78 * D) },
+  {
+    name: "deploy script",
+    permissions: { contents: "write", metadata: "read" },
+    repositories: "all",
+    expires_at: ago(-78 * D),
+  },
   ines.token,
 );
 await clock(2 * D);

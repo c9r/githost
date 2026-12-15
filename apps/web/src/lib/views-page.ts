@@ -35,7 +35,15 @@ export type Arrangement = {
 };
 
 /** A setting the URL changed: the dot's words. */
-export type Change = "layout" | "group" | "sort" | "fields" | "hide" | "cardhide" | "query" | "zoom";
+export type Change =
+  | "layout"
+  | "group"
+  | "sort"
+  | "fields"
+  | "hide"
+  | "cardhide"
+  | "query"
+  | "zoom";
 
 /** `sort=` as the URL writes it (table-fields.ts's sortParam): "" for priority. */
 const sortText = (s: Arrangement["sort"]) =>
@@ -188,10 +196,16 @@ export function settingsToSave(
   // priority, the roadmap by goal and start at month zoom. `at` is where you are, never saved.
   const group =
     a.view === "board"
-      ? a.lanes !== "none" ? a.lanes : undefined
+      ? a.lanes !== "none"
+        ? a.lanes
+        : undefined
       : a.view === "list"
-        ? a.group !== "state" ? a.group : undefined
-        : a.group !== "parent" ? a.group : undefined;
+        ? a.group !== "state"
+          ? a.group
+          : undefined
+        : a.group !== "parent"
+          ? a.group
+          : undefined;
   if (group !== undefined) out.group = group;
   const sort = sortText(a.sort);
   if (a.view === "list" && sort !== "") out.sort = sort;
@@ -200,7 +214,8 @@ export function settingsToSave(
   if (a.hide.length > 0) out.hide = a.hide;
   if (a.cardHide.length > 0) out.cardhide = a.cardHide;
   if (a.view === "roadmap" && a.zoom !== "month") out.zoom = a.zoom;
-  else if (a.view !== "roadmap" && view.zoom !== undefined) out.zoom = view.zoom;
+  else if (a.view !== "roadmap" && view.zoom !== undefined)
+    out.zoom = view.zoom;
   return out;
 }
 
