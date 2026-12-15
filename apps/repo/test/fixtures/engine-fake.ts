@@ -38,6 +38,9 @@ const noEngine: Engine.Port = {
   logRange() {
     return unexpected("logRange");
   },
+  deleteLogs() {
+    return unexpected("deleteLogs");
+  },
 };
 
 /**

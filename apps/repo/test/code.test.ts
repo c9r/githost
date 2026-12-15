@@ -101,6 +101,7 @@ async function repository(
         adopt: () => Promise.reject(new Error("not a code read")),
         searchCode: () => Promise.reject(new Error("not a code read")),
         logRange: () => Promise.reject(new Error("not a code read")),
+        deleteLogs: () => Promise.reject(new Error("not a code read")),
       },
     };
   });

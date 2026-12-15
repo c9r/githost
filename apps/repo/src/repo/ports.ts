@@ -372,6 +372,13 @@ function enginePort(env: Env): Engine.Port {
         { ...granted, key, from, length },
       );
     },
+    async deleteLogs(granted, keys) {
+      const { deleted } = await engineService.logsDelete(
+        { EngineService: env.EngineService },
+        { ...granted, keys: [...keys] },
+      );
+      return deleted;
+    },
     async code<T>(
       granted: Granted,
       action: CodeAction,

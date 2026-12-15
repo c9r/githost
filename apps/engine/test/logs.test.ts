@@ -1,6 +1,7 @@
 // A CI job's log (src/logs.ts; service.ts reads the framed head first, in workerd): stored whole at the one key its log grant names, and read back a
-// bounded range at a time. A Map stands in for R2, and a pass-through stream for workerd's
-// FixedLengthStream, which checks the length the head declared.
+// bounded range at a time; expired logs and ZIPs deleted in one batch, exactly the keys the grant
+// names. A Map stands in for R2, and a pass-through stream for workerd's FixedLengthStream, which
+// checks the length the head declared.
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import type { Packs } from "@githost/lib/claims";
@@ -12,8 +13,10 @@ import type { GrantScope, Purpose } from "../src/engine.ts";
 import { scopeDigest } from "../src/grants.ts";
 import {
   LOG_SIZE_HEADER,
+  logDeleteRoute,
   logGetRoute,
   logRangeRoute,
+  MAX_LOG_DELETE,
   MAX_LOG_RANGE,
   type LogStore,
   type SizedStream,
@@ -53,10 +56,23 @@ const streamOf = (bytes: Uint8Array): ReadableStream<Uint8Array> =>
     },
   });
 
-/** R2 as the routes use it: put a stream, and get a range (refused past the end, as R2 does). */
-function bucket(): { packs: LogStore; stored: Map<string, Uint8Array> } {
+/**
+ * R2 as the routes use it: put a stream, get a range (refused past the end, as R2 does), and delete
+ * a batch, each delete's keys kept in `deletes`.
+ */
+function bucket(): {
+  packs: LogStore;
+  stored: Map<string, Uint8Array>;
+  deletes: string[][];
+} {
   const stored = new Map<string, Uint8Array>();
+  const deletes: string[][] = [];
   const fake: LogStore = {
+    delete(keys: string[]) {
+      deletes.push([...keys]);
+      for (const k of keys) stored.delete(k);
+      return Promise.resolve();
+    },
     async put(key: string, body: ReadableStream<Uint8Array>) {
       const bytes = new Uint8Array(await new Response(body).arrayBuffer());
       stored.set(key, bytes);
@@ -83,7 +99,7 @@ function bucket(): { packs: LogStore; stored: Map<string, Uint8Array> } {
       });
     },
   };
-  return { packs: fake, stored };
+  return { packs: fake, stored, deletes };
 }
 
 async function grant(
@@ -359,5 +375,100 @@ void describe("a run's logs ZIP", () => {
       refusal(() => zipOf(verified([...LOGS, KEY]), { key: KEY, jobs })),
       400,
     );
+  });
+});
+
+void describe("expired logs' delete", () => {
+  const ZIP = `ci/${REPO}/logs-zip/5/2`;
+  const KEYS = [KEY, `ci/${REPO}/logs/43`, ZIP];
+  const scopeOfAll = (keys: string[]): GrantScope => ({
+    read: [REPO],
+    keys,
+    forget: [],
+  });
+
+  void it("deletes exactly the grant's logs and ZIPs, in one call", async () => {
+    const r2 = bucket();
+    for (const k of [...KEYS, `ci/${REPO}/logs/44`])
+      r2.stored.set(k, new Uint8Array([1]));
+    const ctx = { packs: r2.packs, keys: issuer };
+    const scope = scopeOfAll(KEYS);
+    const res = await logDeleteRoute(
+      { grant: await grant("log", scope, REPO), scope, keys: KEYS },
+      ctx,
+    );
+    assert.deepEqual(await res.json(), { deleted: 3 });
+    assert.deepEqual(r2.deletes, [KEYS]);
+    assert.deepEqual([...r2.stored.keys()], [`ci/${REPO}/logs/44`]);
+    // A key already gone is no error: R2's delete isn't.
+    const again = await logDeleteRoute(
+      { grant: await grant("log", scope, REPO), scope, keys: KEYS },
+      ctx,
+    );
+    assert.equal(again.status, 200);
+  });
+
+  void it("refuses keys the grant doesn't name, another repository's, and a grant that doesn't write", async () => {
+    const r2 = bucket();
+    const ctx = { packs: r2.packs, keys: issuer };
+    const del = async (
+      scope: GrantScope,
+      keys: unknown,
+      opts: { purpose?: Purpose; write?: string | null } = {},
+    ): Promise<number> =>
+      statusOf(
+        logDeleteRoute(
+          {
+            grant: await grant(
+              opts.purpose ?? "log",
+              scope,
+              opts.write === undefined ? REPO : opts.write,
+            ),
+            scope,
+            keys,
+          },
+          ctx,
+        ),
+      );
+    const scope = scopeOfAll(KEYS);
+    // A key the grant doesn't name; one it names left out; one twice.
+    assert.equal(
+      await del(scope, [...KEYS.slice(0, 2), `ci/${REPO}/logs/7`]),
+      403,
+    );
+    assert.equal(await del(scope, KEYS.slice(0, 2)), 403);
+    assert.equal(await del(scope, [...KEYS, KEY]), 403);
+    // Another repository's log, even named by the grant; a pack; not a key.
+    const theirs = scopeOfAll(["ci/r8/logs/1"]);
+    assert.equal(await del(theirs, ["ci/r8/logs/1"]), 400);
+    const pack = scopeOfAll([`${REPO}/1-a.pack`]);
+    assert.equal(await del(pack, [`${REPO}/1-a.pack`]), 400);
+    assert.equal(await del(scope, [...KEYS.slice(0, 2), 7]), 400);
+    // None, or more than one R2 call takes.
+    assert.equal(await del(scopeOfAll([]), []), 400);
+    const many = Array.from(
+      { length: MAX_LOG_DELETE + 1 },
+      (_, i) => `ci/${REPO}/logs/${String(i + 1)}`,
+    );
+    assert.equal(await del(scopeOfAll(many), many), 400);
+    // A grant that writes nothing, writes elsewhere, or is for something else.
+    assert.equal(await del(scope, KEYS, { write: null }), 403);
+    assert.equal(await del(scope, KEYS, { write: "r8" }), 403);
+    assert.equal(await del(scope, KEYS, { purpose: "job" }), 403);
+    // A scope changed after sealing.
+    assert.equal(
+      await statusOf(
+        logDeleteRoute(
+          {
+            grant: await grant("log", scope, REPO),
+            scope: scopeOfAll([KEY]),
+            keys: [KEY],
+          },
+          ctx,
+        ),
+      ),
+      401,
+    );
+    assert.deepEqual(r2.deletes, []);
   });
 });

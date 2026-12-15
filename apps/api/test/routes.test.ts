@@ -226,6 +226,18 @@ const CI_CALLS: readonly (readonly [string, string, string, unknown])[] = [
     undefined,
   ],
   [
+    "GET",
+    R_ + "/actions/permissions/artifact-and-log-retention",
+    PIN_ + "/actions/permissions/artifact-and-log-retention",
+    undefined,
+  ],
+  [
+    "PUT",
+    R_ + "/actions/permissions/artifact-and-log-retention",
+    PIN_ + "/actions/permissions/artifact-and-log-retention",
+    { days: 30 },
+  ],
+  [
     "POST",
     R_ + "/check-runs",
     PIN_ + "/check-runs",
@@ -796,6 +808,8 @@ describe("each route's subrequest bound", () => {
       "GET /actions/jobs/:job_id/logs": 3 + 2,
       "GET /actions/runs/:run_id/logs": 3 + 2,
       "GET /actions/runs/:run_id/attempts/:attempt_number/logs": 3 + 2,
+      "GET /actions/permissions/artifact-and-log-retention": 3 + 2,
+      "PUT /actions/permissions/artifact-and-log-retention": 3 + 2,
       "POST /check-runs": 3 + Ci.BOUNDS.createCheckRun,
       "POST /statuses/:sha": 3 + Ci.BOUNDS.createStatus,
       "PUT /branches/:branch/protection": 3 + Protection.BOUNDS.putProtection,

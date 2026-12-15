@@ -1031,7 +1031,7 @@ async function fakeRepo(
   return await fakeLog(s, log);
 }
 
-/** A Repo's check runs, statuses and protection rules, its writer the person. */
+/** A Repo's check runs, statuses, protection rules and CI log retention, its writer the person. */
 function fakeCi(s: Sent): Answer | undefined {
   const asked = (s.body ?? {}) as Record<string, unknown>;
   const creator = { accountId: 101, ownerId: null };
@@ -1089,6 +1089,15 @@ function fakeCi(s: Sent): Answer | undefined {
         creator,
         createdAt: 0,
         updatedAt: 0,
+      },
+    };
+  // The CI log retention: 30 days set; a PUT answers the days asked, as the Repo would.
+  if (s.path === "/ci/retention")
+    return {
+      status: 200,
+      body: {
+        days: s.method === "PUT" ? asked["days"] : 30,
+        maxDays: 90,
       },
     };
   if (s.path.startsWith("/protection/")) {

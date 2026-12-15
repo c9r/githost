@@ -1,16 +1,24 @@
 // The ci aspect's messages. ci/dispatch: send the due dispatches to the engine's Runner, a few a step
 // (ci-dispatch-ops.ts). One is queued at a time (ci_dispatch_armed), so a burst of pushes is one step.
 // ci/charge: a finished run attempt's CI minutes, to the payer's Tenant (ci-charge-ops.ts).
+// ci/prune: expired CI logs and logs ZIPs deleted from the engine's bucket, a batch a step
+// (ci-retention-ops.ts). One is queued at a time (ci_prune_armed), at most daily unless a step found
+// a full batch or the retention was shortened.
 import type * as Queue from "@githost/lib/queue";
 import type * as Repo from "../repo/repo.ts";
 import * as CiChargeOps from "./ci-charge-ops.ts";
 import * as CiDispatchOps from "./ci-dispatch-ops.ts";
+import * as CiRetentionOps from "./ci-retention-ops.ts";
 
 interface CiDispatchMessage {
   readonly type: "ci/dispatch";
 }
 
-type CiMessage = CiDispatchMessage | CiChargeOps.ChargeMessage;
+interface CiPruneMessage {
+  readonly type: "ci/prune";
+}
+
+type CiMessage = CiDispatchMessage | CiPruneMessage | CiChargeOps.ChargeMessage;
 
 function receiveCiMessage(
   access: Queue.ReceiveAccess<Repo.Context>,
@@ -21,6 +29,8 @@ function receiveCiMessage(
       return CiDispatchOps.sendDue(access.context, Date.now());
     case "ci/charge":
       return CiChargeOps.sendCharge(access.context, message);
+    case "ci/prune":
+      return CiRetentionOps.prune(access.context, Date.now());
   }
 }
 
@@ -37,7 +47,17 @@ const ciPolicies: Queue.Policies<CiMessage> = {
     // The Tenant's charge.
     cost: 1,
   },
+  "ci/prune": {
+    kind: "must-not-be-lost",
+    why: "It is the only deleter of expired CI logs and logs ZIPs: lost, the armed mark stays set, nothing arms another, and expired bytes stay in R2 for good. It's queued because it's scheduled: for the oldest kept log's expiry, at most daily unless a step found a full batch. Its receiver never throws: a failed delete arms its own retry.",
+    // One EngineService /logs/delete of at most PRUNE_BATCH keys.
+    cost: 1,
+  },
 };
 
-export type { CiMessage as Message, CiDispatchMessage as DispatchMessage };
+export type {
+  CiMessage as Message,
+  CiDispatchMessage as DispatchMessage,
+  CiPruneMessage as PruneMessage,
+};
 export { receiveCiMessage as receive, ciPolicies as policies };

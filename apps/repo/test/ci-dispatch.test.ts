@@ -1766,7 +1766,9 @@ describe("job logs", () => {
         withAccess(w, (a) => CiLogsOps.readLog(a, r.build, 0, later)),
       ),
     ).toBe(410);
-    expect(CiSql.logOf(job.updatedAt, later).log).toBe("expired");
+    expect(
+      CiSql.logOf(job.updatedAt, null, CiSql.LOG_RETENTION_MS, later).log,
+    ).toBe("expired");
   });
 
   it("cuts a range only before a character it ends inside", () => {
