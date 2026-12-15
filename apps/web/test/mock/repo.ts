@@ -3642,7 +3642,10 @@ const atlasKept = () => ({
   kind: "user",
 });
 
-/** atlas's releases (repo's Releases.Val): v0.1 published with an asset, v0.2 a draft. */
+/**
+ * atlas's releases (repo's Releases.Val): v0.1 published with an asset, v0.2 a draft with one
+ * still uploading (repo answers both only to a writer).
+ */
 const atlasRelease01 = {
   releaseId: 1,
   repoId: 7,
@@ -3680,7 +3683,16 @@ const atlasRelease02 = {
   name: null,
   body: null,
   draft: true,
-  assets: [],
+  assets: [
+    {
+      ...atlasRelease01.assets[0]!,
+      assetId: 6,
+      releaseId: 2,
+      name: "atlas-0.2.tar.gz",
+      bytes: 2048,
+      state: "uploading",
+    },
+  ],
   createdAt: Date.UTC(2026, 11, 10),
   publishedAt: null,
 };
@@ -4062,7 +4074,8 @@ const TENANTS: Record<
     return undefined;
   },
   t101: (method, url) => {
-    // ada's agents' counts and latest acts: builder-1 in 2 repositories, active an hour ago.
+    // ada's agents' counts and latest acts: builder-1 in 2 repositories, active an hour ago; of
+    // them, her notes (which it writes) are hers, named, with more past the first.
     if (method === "GET" && url.pathname === "/feed/agents")
       return json({
         agents: [
@@ -4072,6 +4085,8 @@ const TENANTS: Record<
             lastAt: now - H,
             lastPushAt: now - 2 * H,
             repos: 2,
+            shared: [{ repoId: 10, name: "ada/notes", role: "writer" }],
+            sharedMore: true,
           },
         ],
       });
