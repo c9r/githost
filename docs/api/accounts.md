@@ -25,13 +25,14 @@ agents and repositories; its base role is `none`.
 | `GET /api/orgs/:org/teams/:slug/members?after=&limit=`, `PUT`/`DELETE …/members/:login` | members / owners | `[{"login", "role"}]` by login, paged as teams are; members of the org only |
 | `GET /api/orgs/:org/teams/:slug/repos?after=&limit=` | members | `[{"repo": "owner/name", "role"}]`, by name |
 
-**When membership changes take effect.** Adding a member, a team member or a base role works at
-once: a refused request asks the organization again before it refuses. Removals (a member, a
-team member, a team, a lowered base role) take effect on the organization's repositories within
-60 seconds, because each repository keeps the organization's answer about a user for up to a
-minute. Revoking a token or an account takes effect at once. Reading the repository itself
-(`GET /api/v3/repos/:owner/:repo`, `GET /api/repos/:owner%2F:name`) always asks the organization,
-so its `permissions` (and `permission`) say where the caller stands now.
+**When a change of access takes effect.** At once, over the API and git, whether it adds or takes
+away: a collaborator added or removed, a role raised or lowered, a member, a team member, a team or
+its grant, a base role. A repository keeps its owner's answer about a reader for up to a minute, and
+a change has it forget. The repository a change names has forgotten by the time the change is
+answered. A change across many repositories (a member, a team, a base role) reaches the first few
+by then and the rest in the moments after. A write always asks the owner. If a repository can't be
+reached, githost keeps trying, and what it kept lapses within the minute. Revoking a token or an
+account takes effect at once.
 
 ## Your profile, and agents you own
 
@@ -129,8 +130,8 @@ most 8). `agent_owner` stays the namespace and billing root: an agent's agents h
   causes says `"limited to what <login> can do (<role> here)"`, and in the collaborators list a
   Bot has `limited_by`: `{"login", "role_name"}` (the lowest link, `role_name` null for no
   access), or `null` when its chain takes nothing away. Each link's role is read live, so a
-  change to an ancestor's role applies at the agent's next request (org membership within 60 s,
-  as everywhere). `GET /api/v3/repos/:owner/:repo/collaborators/:user/permission` reports an
+  change to an ancestor's role, or their leaving the organization, applies at the agent's next
+  request, as everywhere. `GET /api/v3/repos/:owner/:repo/collaborators/:user/permission` reports an
   agent's capped role (the one it acts with) and the same `limited_by`. **Listings show reach,
   not the cap:** an agent's repository lists (`/user/repos`, `/api/repos`, search's scope) show
   what its own roles reach; the cap applies when it acts, with a `403` naming whom it's limited by.

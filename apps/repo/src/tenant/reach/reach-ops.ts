@@ -22,12 +22,12 @@ import { inside as covers } from "../../repo/paths.ts";
 import * as DirectorySql from "../directory/directory-sql.ts";
 import * as TenantClient from "../tenant-client.ts";
 import * as TenantAuth from "../tenant-auth.ts";
-import * as TenantSql from "../tenant-sql.ts";
 import type * as Tenant from "../tenant.ts";
 import * as ViewsOps from "../views/views-ops.ts";
 import { storedGrant } from "./reach-grant.ts";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
+import * as ReachAskersOps from "./reach-askers-ops.ts";
 import * as ReachLoginsOps from "./reach-logins-ops.ts";
 import * as ReachSql from "./reach-sql.ts";
 import {
@@ -140,6 +140,9 @@ async function role(
     if (p !== null)
       paths.push({ accountId: id, login: loginOf(context, id), patterns: p });
   }
+  const { epoch } = context.entity;
+  // Before the await below, with the rows just read: a change during it is one to tell.
+  if (lowest > 0) ReachAskersOps.asked(context, q.repoId, Date.now());
   const home =
     q.homeId === null
       ? null
@@ -147,7 +150,7 @@ async function role(
   return {
     role: ReachSql.roleAt(lowest),
     inside,
-    epoch: context.entity.epoch,
+    epoch,
     refs,
     paths,
     hooks,
@@ -350,10 +353,7 @@ function grantWhole(
   }
   // Their logins, for the people list's order.
   ReachLoginsOps.joined(context, now);
-  context.entity = {
-    ...context.entity,
-    epoch: TenantSql.bumpEpoch(context.sql),
-  };
+  ReachAskersOps.changed(context);
 }
 
 /**
@@ -505,10 +505,7 @@ function putMember(
     const row = ReachSql.putMember(context.sql, accountId, memberRole);
     let home: number | null = null;
     if (current.role !== memberRole) {
-      context.entity = {
-        ...context.entity,
-        epoch: TenantSql.bumpEpoch(context.sql),
-      };
+      ReachAskersOps.changed(context);
       home = ViewsOps.standingChanged(context, accountId, now);
     }
     const member: Member = {
@@ -555,10 +552,7 @@ function restoreMember(
     const row = ReachSql.putMember(context.sql, accountId, memberRole);
     let home: number | null = null;
     if (current?.role !== memberRole) {
-      context.entity = {
-        ...context.entity,
-        epoch: TenantSql.bumpEpoch(context.sql),
-      };
+      ReachAskersOps.changed(context);
       home = ViewsOps.standingChanged(context, accountId, now);
       if (current === undefined) ReachLoginsOps.joined(context, now);
     }
@@ -594,10 +588,7 @@ function removeMember(
       { type: "reach/member-left", memberId: accountId, at: now },
       { priority: Queue.PRIORITY_BACKGROUND, scheduled: now },
     );
-    context.entity = {
-      ...context.entity,
-      epoch: TenantSql.bumpEpoch(context.sql),
-    };
+    ReachAskersOps.changed(context);
     return ViewsOps.standingChanged(context, accountId, now);
   });
 }
@@ -608,10 +599,7 @@ function putBase(access: Tenant.ContextAccess, base: Role | null): void {
   TenantAuth.requireOwner(access, "write");
   context.storage.transactionSync(() => {
     ReachSql.putBase(context.sql, base);
-    context.entity = {
-      ...context.entity,
-      epoch: TenantSql.bumpEpoch(context.sql),
-    };
+    ReachAskersOps.changed(context);
   });
 }
 
@@ -624,10 +612,7 @@ function restoreBase(context: Tenant.Context, base: Role | null): void {
   requireOrg(context);
   context.storage.transactionSync(() => {
     ReachSql.putBase(context.sql, base);
-    context.entity = {
-      ...context.entity,
-      epoch: TenantSql.bumpEpoch(context.sql),
-    };
+    ReachAskersOps.changed(context);
   });
 }
 
@@ -703,10 +688,7 @@ function removeTeam(access: Tenant.ContextAccess, teamId: number): void {
   TenantAuth.requireOwner(access, "write");
   context.storage.transactionSync(() => {
     if (ReachSql.removeTeam(context.sql, teamId) !== undefined)
-      context.entity = {
-        ...context.entity,
-        epoch: TenantSql.bumpEpoch(context.sql),
-      };
+      ReachAskersOps.changed(context);
   });
 }
 
@@ -727,10 +709,7 @@ function putTeamMember(
         "not-a-member",
         "A team member must be the organization's member",
       );
-    context.entity = {
-      ...context.entity,
-      epoch: TenantSql.bumpEpoch(context.sql),
-    };
+    ReachAskersOps.changed(context);
   });
 }
 
@@ -749,10 +728,7 @@ function removeTeamMember(
   TenantAuth.requireOwner(access, "write");
   context.storage.transactionSync(() => {
     if (ReachSql.removeTeamMember(context.sql, teamId, accountId))
-      context.entity = {
-        ...context.entity,
-        epoch: TenantSql.bumpEpoch(context.sql),
-      };
+      ReachAskersOps.changed(context);
   });
 }
 
@@ -780,10 +756,7 @@ function putTeamGrant(
     if (ReachSql.selectTeam(context.sql, teamId) === undefined)
       refuse(404, "not-found", "No such team");
     ReachSql.putTeamGrant(context.sql, repoId, teamId, grantRole);
-    context.entity = {
-      ...context.entity,
-      epoch: TenantSql.bumpEpoch(context.sql),
-    };
+    ReachAskersOps.changed(context);
   });
 }
 
@@ -826,10 +799,7 @@ function removeTeamGrant(
   TenantAuth.requireOwner(access, "write");
   context.storage.transactionSync(() => {
     if (ReachSql.removeTeamGrant(context.sql, repoId, teamId))
-      context.entity = {
-        ...context.entity,
-        epoch: TenantSql.bumpEpoch(context.sql),
-      };
+      ReachAskersOps.changed(context);
   });
 }
 
@@ -980,10 +950,7 @@ function writeAccess(
   context.storage.transactionSync(() => {
     if (home !== null) ReachSql.putAgentHome(sql, accountId, home);
     ReachSql.putAccess(sql, repoId, accountId, grant);
-    context.entity = {
-      ...context.entity,
-      epoch: TenantSql.bumpEpoch(context.sql),
-    };
+    ReachAskersOps.changed(context);
     ViewsOps.standingChanged(context, accountId, now);
     ViewsOps.grantChanged(context, repoId, accountId, grant.role, now);
     ReachLoginsOps.joined(context, now);
@@ -1026,10 +993,7 @@ function removeAccess(
   return context.storage.transactionSync((): number | null => {
     if (ReachSql.removeAccess(context.sql, repoId, accountId) === undefined)
       return null;
-    context.entity = {
-      ...context.entity,
-      epoch: TenantSql.bumpEpoch(context.sql),
-    };
+    ReachAskersOps.changed(context);
     const now = Date.now();
     ViewsOps.grantChanged(context, repoId, accountId, null, now);
     return ViewsOps.standingChanged(context, accountId, now);
@@ -1838,10 +1802,7 @@ async function accept(
     }
     ReachSql.removeInvitation(context.sql, inviteId);
     ViewsOps.uninvited(context, row.inviteeId, inviteId, now);
-    context.entity = {
-      ...context.entity,
-      epoch: TenantSql.bumpEpoch(context.sql),
-    };
+    ReachAskersOps.changed(context);
     if (row.kind === "org") {
       const memberRole: MemberRole = row.role === "owner" ? "owner" : "member";
       const m = ReachSql.putMember(context.sql, p.id, memberRole);

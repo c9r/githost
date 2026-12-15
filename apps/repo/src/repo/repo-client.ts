@@ -81,7 +81,16 @@ async function restartRepo(
   await callRepo(access, repoId, "POST", "/pitr/restart");
 }
 
+/** `POST /roles/forget` (S(repo, roles)): the owner's Tenant's answers it holds go. No subrequest. */
+async function forgetRoles(
+  access: CollabAccess,
+  repoId: number,
+): Promise<void> {
+  await callRepo(access, repoId, "POST", "/roles/forget");
+}
+
 export {
+  forgetRoles,
   getRepo as get,
   pitrRepo as pitr,
   restartRepo as restart,

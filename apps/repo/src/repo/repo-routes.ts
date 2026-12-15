@@ -56,6 +56,15 @@ const REPO_ROUTES: readonly Route[] = [
   },
   {
     aspect: "repo",
+    method: "POST",
+    path: "/roles/forget",
+    accepts: [service(["repo"], "roles")],
+    subrequests: 0,
+    summary:
+      "The owner's Tenant, when a role there changes: the answers held from it go, so a removal or a lowered role holds on the next read. 204.",
+  },
+  {
+    aspect: "repo",
     method: "GET",
     path: "/",
     accepts: [anonymous, principal, job, COLLAB],
