@@ -68,7 +68,9 @@ Inside an object, each area of the product is a folder that owns its own tables:
 2. That Worker passes the statement on inside its own signature, so repo knows both who is asking and which Worker is calling.
 3. repo decides what they may do. The repository's object asks the owner's Tenant, which holds memberships, roles and agents' limits.
 
-The statement never carries a role or a membership, so access is never as old as the statement. Every write asks the Tenant afresh. For reads, a repository may keep the answer for up to a minute, and the Tenant tells it to forget as soon as a role changes. A revoked token can keep working for up to 60 seconds.
+The statement never carries a role or a membership, so access is never as old as the statement. Every write asks the Tenant afresh. For reads, a repository may keep the answer for up to a minute, and the Tenant tells it to forget as soon as a role changes.
+
+A person's revoked token can keep working for up to 60 seconds. Revoking an agent, or narrowing what it may do, takes effect on its next request, except that it may go on reading another owner's repository for up to a minute.
 
 ## A push
 
