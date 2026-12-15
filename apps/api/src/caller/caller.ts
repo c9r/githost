@@ -36,10 +36,14 @@ type CallerOutcome =
  */
 const VERIFY_AUD: readonly IssuerName[] = ["api", "auth", "repo"];
 
-/** The bearer of an Authorization header, or undefined for none or another scheme. */
+/**
+ * The credential of an Authorization header, `Bearer <credential>` or GitHub's older
+ * `token <credential>` (what gh sends, as main's gateway reads it), or undefined for none or
+ * another scheme.
+ */
 function bearerOf(authorization: string | null): string | undefined {
   if (authorization === null) return undefined;
-  return /^Bearer\s+(\S+)$/i.exec(authorization.trim())?.[1];
+  return /^(?:Bearer|token)\s+(\S+)$/i.exec(authorization.trim())?.[1];
 }
 
 export type { Caller, CallerOutcome };

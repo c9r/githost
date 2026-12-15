@@ -12,6 +12,7 @@
 // modules itself: the Build Output's manifest, as @cloudflare/build-output-utils resolves it, is
 // the module graph.
 import { readFileSync } from "node:fs";
+import { stripTypeScriptTypes } from "node:module";
 import { join } from "node:path";
 import {
   type BuildOutputWorker,
@@ -237,4 +238,43 @@ class LineLog extends Log {
   override log(message: string): void {
     for (const l of message.split("\n")) this.#onLog(l);
   }
+}
+
+/**
+ * gh's local hosts (scripts/gh-local.ts) as a Worker of a serve's own, never deployed: Miniflare
+ * routes github.localhost and api.github.localhost to it, and it rewrites their paths to the ones
+ * production serves. `GATEWAY` names the Worker that takes the rest; `API`, where given, the one
+ * that takes /api/* (the split system's api, which Miniflare's routes reach only from its entry,
+ * not from a service binding). Give it after the Worker that takes the port's other requests.
+ */
+export function ghLocalWorker(services: {
+  GATEWAY: string;
+  API: string | undefined;
+}): WorkerOptions {
+  const source = readFileSync(join(import.meta.dirname, "gh-local.ts"), "utf8");
+  return {
+    config: {
+      name: "githost-gh-local",
+      compatibilityDate: "2026-12-01",
+      triggers: [
+        { type: "fetch", pattern: "github.localhost/*" },
+        { type: "fetch", pattern: "api.github.localhost/*" },
+      ],
+      env: {
+        GATEWAY: { type: "worker", worker: services.GATEWAY },
+        ...(services.API === undefined
+          ? {}
+          : { API: { type: "worker" as const, worker: services.API } }),
+      },
+      manifest: {
+        mainModule: "gh-local.js",
+        modules: {
+          "gh-local.js": {
+            type: "esm",
+            contents: stripTypeScriptTypes(source),
+          },
+        },
+      },
+    },
+  };
 }
