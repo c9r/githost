@@ -2,8 +2,8 @@
 // pull_reviewers, reviews, revisions, verdicts, review_threads, pending_reviews,
 // pending_comments. A pull's title, body, labels and comments are its issue part (the issues
 // aspect, same number).
-import type * as Issues from "../issues/issues.ts";
-import type * as Repo from "../repo/repo.ts";
+import type * as Issues from "../issues/issues";
+import type * as Repo from "../repo/repo";
 
 type PullMergeMethod = "merge" | "squash" | "rebase";
 
