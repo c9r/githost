@@ -8,6 +8,7 @@
 import { reads } from "@githost/directory/d1";
 import {
   MAX_RESULTS,
+  EMPTY,
   combine,
   leafSearch,
   termsOf,
@@ -26,16 +27,18 @@ import { nextPathSegment, type Routing } from "@githost/lib/routing";
 import type { Env } from "../cloudflare.ts";
 import { mintRepoSeal } from "../repo/mint.ts";
 import * as RankClient from "./rank-client.ts";
-import { FANOUT, STORES, storeOf, type SearchBody } from "./rank.ts";
+import type { FactStores } from "../fact-stores.ts";
+import { FANOUT, type SearchBody } from "./rank.ts";
 
 /** The longest search a tree takes, as the merged reads' (reads-service.ts MAX_QUERY). */
 const MAX_QUERY = 256;
 /** The longest owner login a narrowing takes (directory-narrow.ts MAX_OWNER). */
 const MAX_OWNER = 100;
 
-/** What a node calls beyond env: this Worker's own entrypoint, for its children. */
+/** What a node calls beyond env: this Worker's own entrypoint, for its children, and the stores. */
 interface RankPorts {
   readonly self: DomainStub;
+  readonly stores: FactStores;
 }
 
 const json = (body: unknown): Response =>
@@ -62,10 +65,14 @@ async function searchStores(
   body: SearchBody,
 ): Promise<RankAnswer> {
   const { query, from, to } = body;
+  // No terms, no matches: nothing to ask a store or a child.
+  if (termsOf(query.q).length === 0) return EMPTY;
   const answers: Promise<RankAnswer>[] = [];
   if (to - from <= FANOUT)
     for (let i = from; i < to; i++)
-      answers.push(leafSearch(reads(storeOf(env, i)), query));
+      answers.push(
+        (async () => leafSearch(reads(ports.stores.store(i)), query))(),
+      );
   else {
     const per = Math.ceil((to - from) / FANOUT);
     for (let start = from; start < to; start += per) {
@@ -99,13 +106,17 @@ async function searchStores(
   return failed ? { ...answer, incomplete: true } : answer;
 }
 
-/** The whole tree's answer to `query`, from the root: every store. */
+/** The whole tree's answer to `query`, from the root: every store. 400 contract for a query that isn't one. */
 async function searchFacts(
   env: Env,
   ports: RankPorts,
   query: RankQuery,
 ): Promise<RankAnswer> {
-  return searchStores(env, ports, { query, from: 0, to: STORES });
+  return searchStores(
+    env,
+    ports,
+    searchBodyOf({ query, from: 0, to: ports.stores.count }, ports.stores),
+  );
 }
 
 const isObject = (v: unknown): v is Record<string, unknown> =>
@@ -142,7 +153,7 @@ function narrowOf(v: unknown): RankNarrow {
 }
 
 /** A `/rank/search` body; 400 contract for one that isn't. */
-function searchBodyOf(v: unknown): SearchBody {
+function searchBodyOf(v: unknown, stores: FactStores): SearchBody {
   if (!isObject(v) || !isObject(v["query"]))
     return contract("A search body has a query");
   const q = v["query"];
@@ -163,7 +174,7 @@ function searchBodyOf(v: unknown): SearchBody {
     return contract("sort must be best or updated");
   const from = v["from"];
   const to = v["to"];
-  if (!isInt(from) || !isInt(to) || from < 0 || to > STORES || from >= to)
+  if (!isInt(from) || !isInt(to) || from < 0 || to > stores.count || from >= to)
     return contract("from and to must name stores, from < to");
   return {
     query: { q: text, narrow: narrowOf(q["narrow"]), k, sort },
@@ -188,9 +199,13 @@ async function routeRankService(
     iss: ["repo"],
     purpose: "rank",
   });
-  return json(
-    await searchStores(env, ports, searchBodyOf(await request.json())),
-  );
+  let body: unknown;
+  try {
+    body = await request.json();
+  } catch {
+    return contract("The body must be JSON");
+  }
+  return json(await searchStores(env, ports, searchBodyOf(body, ports.stores)));
 }
 
 export { routeRankService, searchFacts };
