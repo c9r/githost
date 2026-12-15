@@ -2195,6 +2195,148 @@ const REST_ROUTES: readonly Route[] = [
   },
   {
     aspect: "rest",
+    method: "POST",
+    path: "/api/v3/repos/:owner/:repo/pulls/:number/reviews/:review_id/events",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 5,
+    summary:
+      "{event, body?, reach?}: the caller's pending review sent with its verdict; 200 with the review. 422 for one already submitted: rest submitReview (≤5).",
+  },
+  {
+    aspect: "rest",
+    method: "PUT",
+    path: "/api/v3/repos/:owner/:repo/pulls/:number/reviews/:review_id",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary: "{body}: a review's summary, by its author: rest editReview (≤3).",
+  },
+  {
+    aspect: "rest",
+    method: "DELETE",
+    path: "/api/v3/repos/:owner/:repo/pulls/:number/reviews/:review_id",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 4,
+    summary:
+      "The caller's pending review discarded; 200 with it as it was, 422 for a submitted one: rest discardReview (≤4).",
+  },
+  {
+    aspect: "rest",
+    method: "PUT",
+    path: "/api/v3/repos/:owner/:repo/pulls/:number/reviews/:review_id/dismissals",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "{message, event?}: a submitted review dismissed: rest dismissReview (≤3).",
+  },
+  {
+    aspect: "rest",
+    method: "POST",
+    path: "/api/v3/repos/:owner/:repo/pulls/:number/reviews/:review_id/comments",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 5,
+    summary:
+      "Ours: a line comment or reply added to the caller's pending review: rest addReviewComment (≤5). 201 with Location.",
+  },
+  {
+    aspect: "rest",
+    method: "PATCH",
+    path: "/api/v3/repos/:owner/:repo/pulls/comments/:comment_id",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "{body}: a line comment, or the caller's own draft, edited: rest editReviewComment (≤3).",
+  },
+  {
+    aspect: "rest",
+    method: "DELETE",
+    path: "/api/v3/repos/:owner/:repo/pulls/comments/:comment_id",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "A line comment, or the caller's own draft, deleted; 204: rest deleteReviewComment (≤2).",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/repos/:owner/:repo/pulls/comments/:comment_id/reactions",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "A line comment's reactions, the first per_page, newest first: rest listCommentReactions (≤3).",
+  },
+  {
+    aspect: "rest",
+    method: "POST",
+    path: "/api/v3/repos/:owner/:repo/pulls/comments/:comment_id/reactions",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "{content}: the caller's reaction to a line comment; 201: rest createCommentReaction (≤3).",
+  },
+  {
+    aspect: "rest",
+    method: "DELETE",
+    path: "/api/v3/repos/:owner/:repo/pulls/comments/:comment_id/reactions/:reaction_id",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "The caller's reaction taken back; 204: rest deleteCommentReaction (≤2).",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/repos/:owner/:repo/pulls/:number/threads",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "Ours: a page of review threads with their comments, oldest first: rest listThreads (≤3). Link rel=next.",
+  },
+  {
+    aspect: "rest",
+    method: "PUT",
+    path: "/api/v3/repos/:owner/:repo/pulls/:number/threads/:thread_id/resolution",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 5,
+    summary:
+      "Ours: a review thread resolved; 200 with it: rest setResolution (≤5).",
+  },
+  {
+    aspect: "rest",
+    method: "DELETE",
+    path: "/api/v3/repos/:owner/:repo/pulls/:number/threads/:thread_id/resolution",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 5,
+    summary:
+      "Ours: a review thread unresolved; 200 with it: rest setResolution (≤5).",
+  },
+  {
+    aspect: "rest",
+    method: "POST",
+    path: "/api/v3/repos/:owner/:repo/pulls/:number/suggestions",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "Ours: {comments, commit_message?}: those comments' suggestions as one commit on the head; 201 {sha, applied, revision}: rest applySuggestions (≤2).",
+  },
+  {
+    aspect: "rest",
+    method: "PUT",
+    path: "/api/v3/repos/:owner/:repo/pulls/:number/auto-merge",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 7,
+    summary:
+      "Ours: {merge_method?, commit_title?, commit_message?}: merged when nothing blocks it; 200 with the pull request: rest setAutoMerge (≤7).",
+  },
+  {
+    aspect: "rest",
+    method: "DELETE",
+    path: "/api/v3/repos/:owner/:repo/pulls/:number/auto-merge",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary: "Ours: auto-merge off; 204: rest clearAutoMerge (≤2).",
+  },
+  {
+    aspect: "rest",
     method: "PUT",
     path: "/api/v3/repos/:owner/:repo/pulls/:number/merge",
     accepts: [raw],
@@ -2207,9 +2349,9 @@ const REST_ROUTES: readonly Route[] = [
     method: "GET",
     path: "/api/v3/repos/:owner/:repo/pulls/:number/reviews",
     accepts: [raw, anonymous],
-    subrequests: CALLER_CALLS + 3,
+    subrequests: CALLER_CALLS + 4,
     summary:
-      "A page of submitted reviews, oldest first: rest listReviews (≤3). Link rel=next.",
+      "A page of submitted reviews, oldest first, the caller's own pending one last: rest listReviews (≤4). Link rel=next.",
   },
   {
     aspect: "rest",
