@@ -468,6 +468,8 @@ function applyEvent(
       // For good, so it leaves the organization's members and teams.
       if (ReachSql.removeMember(sql, e.accountId) !== undefined)
         ReachAskersOps.changed(context);
+      // And every other organization's that counts it as a member.
+      ViewsOps.retired(context, e.accountId, Date.now());
       return true;
     case "account/chain":
       // An unreadable chain is kept as none: only the agent and the home's owners read its pages.

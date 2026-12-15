@@ -8,6 +8,7 @@ import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
 import { mintRepoSeal } from "../../repo/mint.ts";
 import * as DirectorySql from "../directory/directory-sql.ts";
+import * as ReachAskersOps from "../reach/reach-askers-ops.ts";
 import * as ReachSql from "../reach/reach-sql.ts";
 import type * as Feed from "../feed/feed.ts";
 import * as Reach from "../reach/reach.ts";
@@ -73,6 +74,33 @@ function standingChanged(
   ViewsSql.append(context.sql, home, item);
   scheduleDelivery(context, home, now, 0);
   return home;
+}
+
+/**
+ * An agent homed here retired: each organization it's a member of is told, in the caller's
+ * transaction, so none of them lists it any more. Only its home hears of a retirement itself.
+ */
+function retired(
+  context: Tenant.Context,
+  accountId: number,
+  now: number,
+): void {
+  for (const org of ViewsSql.selectMemberSources(context.sql, accountId)) {
+    ViewsSql.append(context.sql, org, { kind: "retired", accountId });
+    scheduleDelivery(context, org, now, 0);
+  }
+}
+
+/** A member agent's home says it retired: it leaves the members and teams here. */
+function leftByRetiring(
+  context: Tenant.Context,
+  accountId: number,
+  from: number,
+): void {
+  if (!isAgentId(accountId) || homeOf(context, accountId) !== from) return;
+  if (ReachSql.removeMember(context.sql, accountId) === undefined) return;
+  ReachAskersOps.changed(context);
+  standingChanged(context, accountId, Date.now());
 }
 
 /**
@@ -267,6 +295,7 @@ function parseItem(v: unknown): Views.Item | null {
   if (!isInt(accountId)) return null;
   switch (kind) {
     case "unsource":
+    case "retired":
       return { kind, accountId };
     case "source": {
       const role: unknown = Reflect.get(v, "role");
@@ -516,6 +545,9 @@ function receive(
           ViewsSql.removeSource(sql, item.accountId, body.from);
           // No reach there at all: no grant there either.
           ViewsSql.removeGrantsFrom(sql, item.accountId, body.from);
+          break;
+        case "retired":
+          leftByRetiring(context, item.accountId, body.from);
           break;
         case "invited":
           ViewsSql.putReceived(sql, item.accountId, body.from, item.invitation);
@@ -858,6 +890,7 @@ export {
   received,
   repoGone,
   sources,
+  retired,
   standingChanged,
   uninvited,
   visibilityChanged,
