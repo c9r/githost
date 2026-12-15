@@ -13,6 +13,6 @@
     "erasableSyntaxOnly": true,
     "allowImportingTsExtensions": true
   },
-  "include": ["scripts", "tests", "plugins"],
+  "include": ["scripts", "tests", "plugins", "config", "apps/*/resources.ts"],
   "exclude": ["tests/ui"]
 }

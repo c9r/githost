@@ -1,0 +1,206 @@
+// One Worker's cloudflare.config.ts, built from data: its entry in config/workers.ts (what it
+// defines and binds), its own resources.ts, and, for a deploy, its entry in the instance file
+// (GITHOST_INSTANCE, scripts/selfhost/instance.ts). Every Worker's config is the same function of
+// those, so they can't drift apart in shape, and `pnpm check:workers` reads what each produced.
+//
+// Each apps/<role>/cloudflare.config.ts is three lines:
+//   export default defineConfig(({ mode }) => workerConfig("repo", entrypoint, mode));
+import {
+  bindings,
+  defineContainer,
+  exports,
+  triggers,
+  type ContainerDefinition,
+  type WorkerConfig,
+} from "cf/config";
+import { readInstance, type Instance } from "../scripts/selfhost/instance.ts";
+import { RESOURCES } from "./all-resources.ts";
+import type { WorkerResources } from "./resources.ts";
+import {
+  edgesIn,
+  serviceBinding,
+  workerSpec,
+  type Mode,
+  type Role,
+} from "./workers.ts";
+
+/** What a Worker's cloudflare.config.ts default-exports through defineConfig. */
+export interface BuiltConfig {
+  readonly worker: WorkerConfig;
+  readonly containers: ContainerDefinition[];
+}
+
+/** A Worker's bindings, by name, as cf's WorkerConfig takes them. */
+type WorkerEnv = NonNullable<WorkerConfig["env"]>;
+
+/** The date every Worker runs at: one, so no two Workers differ in runtime behavior. */
+export const COMPATIBILITY_DATE = "2026-12-01";
+
+/** A Worker's deployed name: the instance's, or `githost-<role>` locally. */
+export function workerName(role: Role, instance: Instance | undefined): string {
+  return instance?.workers?.[role]?.name ?? `githost-${role}`;
+}
+
+/** A Worker's resources in `mode`: the instance's, resolved by selfhost, or its own. */
+export function resourcesOf(
+  role: Role,
+  mode: Mode,
+  instance: Instance | undefined,
+): WorkerResources {
+  return instance?.workers?.[role]?.resources ?? RESOURCES[role](mode);
+}
+
+/** `cf build`'s mode as ours: anything but "production" is local (cf's default differs by bundler). */
+export function modeOf(mode: string | undefined): Mode {
+  return mode === "production" ? "production" : "local";
+}
+
+export function workerConfig(
+  role: Role,
+  entrypoint: NonNullable<WorkerConfig["entrypoint"]>,
+  cfMode: string | undefined,
+): BuiltConfig {
+  const mode = modeOf(cfMode);
+  const production = mode === "production";
+  const instance = readInstance();
+  const spec = workerSpec(role);
+  const own = resourcesOf(role, mode, instance);
+  const name = workerName(role, instance);
+  const env: WorkerEnv = {};
+
+  // The Workers it calls: each one's service, and the Durable Object classes it calls directly.
+  for (const e of edgesIn(spec, mode)) {
+    const to = workerName(e.to, instance);
+    env[serviceBinding(e.to)] = bindings.worker({ worker: to });
+    for (const c of e.classes)
+      env[c] = bindings.durableObject({ worker: to, exportName: c });
+  }
+  // Its own classes, bound by their names as callers bind them.
+  for (const c of spec.defines)
+    env[c] = bindings.durableObject({ worker: name, exportName: c });
+
+  for (const d of own.d1)
+    env[d.binding] = bindings.d1({
+      name: d.name,
+      ...(d.id !== undefined ? { id: d.id } : {}),
+    });
+  for (const b of own.r2) env[b.binding] = bindings.r2({ name: b.name });
+  for (const k of own.kv)
+    env[k.binding] = bindings.kv(k.id !== undefined ? { id: k.id } : {});
+  for (const u of own.uses) {
+    const owner = resourcesOf(u.owner, mode, instance);
+    if (u.kind === "d1") {
+      const d = owner.d1.find((x) => x.binding === u.binding);
+      if (d === undefined) throw missing(role, u.owner, "d1", u.binding);
+      env[d.binding] = bindings.d1({
+        name: d.name,
+        ...(d.id !== undefined ? { id: d.id } : {}),
+      });
+    } else if (u.kind === "r2") {
+      const b = owner.r2.find((x) => x.binding === u.binding);
+      if (b === undefined) throw missing(role, u.owner, "r2", u.binding);
+      env[b.binding] = bindings.r2({ name: b.name });
+    } else {
+      const k = owner.kv.find((x) => x.binding === u.binding);
+      if (k === undefined) throw missing(role, u.owner, "kv", u.binding);
+      env[k.binding] = bindings.kv(k.id !== undefined ? { id: k.id } : {});
+    }
+  }
+  for (const q of own.queues.producers)
+    env[q.binding] = bindings.queue({ name: q.queue });
+  for (const l of own.ratelimits)
+    env[l.binding] = bindings.rateLimit({
+      namespace: l.namespaceId,
+      simple: { limit: l.limit, period: l.period },
+    });
+  // Push hooks run in the hooks Worker's Loader, on unless the instance turns them off
+  // (githost.config.jsonc "hooks"). Off, the hooks Worker still answers, with the reason.
+  if (role === "hooks" && instance?.hooks !== false)
+    env.HookLoader = bindings.workerLoader();
+
+  for (const [k, v] of Object.entries(own.vars)) env[k] = bindings.text(v);
+  if (production) {
+    for (const [k, v] of Object.entries(instance?.workers?.[role]?.vars ?? {}))
+      env[k] = bindings.text(v);
+    for (const s of own.secrets) env[s] = bindings.secret();
+  } else {
+    // Locally a secret is a var serve fills in; empty, the code refuses at use.
+    for (const s of own.secrets) env[s] = bindings.text("");
+  }
+
+  const containers = production
+    ? own.containers.map((c) => ({
+        className: c.className,
+        definition: defineContainer({
+          name: c.name,
+          schedulingPolicy: "durable-object",
+          images: {
+            [c.key]:
+              c.image !== undefined
+                ? { reference: c.image }
+                : { dockerfile: c.dockerfile, buildContext: c.buildContext },
+          },
+        }),
+      }))
+    : [];
+  const withContainer = new Map(
+    containers.map((c) => [c.className, c.definition]),
+  );
+  const host = instance?.workers?.[role]?.host;
+
+  return {
+    worker: {
+      name,
+      entrypoint,
+      compatibilityDate: COMPATIBILITY_DATE,
+      compatibilityFlags: ["nodejs_compat"],
+      exports: Object.fromEntries(
+        spec.defines.map((c) => {
+          const container = withContainer.get(c);
+          return [
+            c,
+            exports.durableObject(
+              container !== undefined
+                ? { storage: "sqlite", container }
+                : { storage: "sqlite" },
+            ),
+          ];
+        }),
+      ),
+      env,
+      triggers: own.queues.consumers.map((q) =>
+        triggers.queue({
+          name: q.queue,
+          maxBatchSize: q.maxBatchSize,
+          maxBatchTimeout: q.maxBatchTimeout,
+          maxRetries: q.maxRetries,
+          ...(q.deadLetterQueue !== undefined
+            ? { deadLetterQueue: q.deadLetterQueue }
+            : {}),
+        }),
+      ),
+      // Each Worker's subrequest and CPU limits come from its routes' declared bounds (plat-record).
+      limits: {},
+      ...(production
+        ? {
+            ...(host !== undefined ? { domains: [host] } : {}),
+            workersDev: false,
+            previewUrls: false,
+            observability: { enabled: true },
+          }
+        : {}),
+    },
+    containers: containers.map((c) => c.definition),
+  };
+}
+
+function missing(
+  role: Role,
+  owner: Role,
+  kind: string,
+  binding: string,
+): Error {
+  return new Error(
+    `${role} uses ${owner}'s ${kind} ${binding}, which ${owner}'s resources.ts doesn't declare`,
+  );
+}
