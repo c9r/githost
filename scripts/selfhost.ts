@@ -53,8 +53,9 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, relative } from "node:path";
+import { join, relative, resolve } from "node:path";
 import { WORKERS, edgesIn, workerSpec, type Role } from "../config/workers.ts";
+import type { WorkerResources } from "../config/resources.ts";
 import { parseArgs } from "node:util";
 import {
   DEFAULTS,
@@ -210,6 +211,8 @@ const { values: flags } = parseArgs({
     "new-claim": { type: "boolean", default: false },
     rotate: { type: "string", multiple: true, default: [] },
     config: { type: "string", default: join(root, "githost.config.jsonc") },
+    // A dry run only (tests): Workers' resources as JSON, by role, in place of their resources.ts.
+    resources: { type: "string" },
     state: {
       type: "string",
       default: join(root, ".cloudflare/selfhost-dry-run.json"),
@@ -316,7 +319,17 @@ if (pushSubject !== "" && !validPushSubject(pushSubject))
   );
 if (cfg.hooks !== undefined && typeof cfg.hooks !== "boolean")
   fail(`hooks must be true or false, not ${JSON.stringify(cfg.hooks)}.`);
-const prod = productionResources();
+const resourcesFlag = given(flags.resources);
+if (resourcesFlag !== undefined && !dryRun)
+  fail("--resources is for dry runs: a deploy uses the Workers' own resources.ts.");
+const prod: Record<Role, WorkerResources> = {
+  ...productionResources(),
+  ...(resourcesFlag !== undefined
+    ? (JSON.parse(readFileSync(resourcesFlag, "utf8")) as Partial<
+        Record<Role, WorkerResources>
+      >)
+    : {}),
+};
 const varsWrong = varsRefusal(
   cfg.vars,
   new Set(Object.values(prod).flatMap((r) => r.secrets)),
@@ -1211,7 +1224,8 @@ try {
   step("D1 migrations");
   for (const d of prov.d1) {
     const name = rn(d.name);
-    const dir = join(dirOf(d.role), d.migrationsDir);
+    // Relative to the declaring Worker's package (absolute in tests).
+    const dir = resolve(dirOf(d.role), d.migrationsDir);
     if (!existsSync(dir)) {
       say(`  ${name}: none (${relative(root, dir)} doesn't exist)`);
       continue;
