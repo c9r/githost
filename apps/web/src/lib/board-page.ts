@@ -33,7 +33,7 @@ import { failure } from "./collab-forms";
 import { withKeys } from "../../../gateway/src/repo/front-matter";
 import { repoParam } from "./format";
 import {
-  DEFAULT_FIELDS,
+  defaultFields,
   fieldsOf,
   sameFields,
   sortOf,
@@ -70,7 +70,8 @@ export type Arrangement = {
   lanes: Lanes;
   group: Group;
   sort: SortBy;
-  fields: FieldKey[];
+  /** The table's columns as chosen; null: the defaults for its grouping (shownFields). */
+  fields: FieldKey[] | null;
   filters: Filters;
 };
 
@@ -132,7 +133,7 @@ export function arrangementParams(a: Arrangement): [string, string][] {
   if (a.view === "list" && a.group !== "state") q.push(["group", a.group]);
   const sort = sortParam(a.sort);
   if (a.view === "list" && sort !== null) q.push(["sort", sort]);
-  if (a.view === "list" && !sameFields(a.fields, DEFAULT_FIELDS))
+  if (a.view === "list" && a.fields !== null && !sameFields(a.fields, defaultFields(a.group)))
     q.push(["fields", a.fields.join(",")]);
   if (a.filters.assignee !== null) q.push(["assignee", a.filters.assignee]);
   if (a.filters.label !== null) q.push(["label", a.filters.label]);
@@ -141,6 +142,9 @@ export function arrangementParams(a: Arrangement): [string, string][] {
   if (a.filters.due !== undefined) q.push(["due", a.filters.due]);
   return q;
 }
+
+/** The table's columns: as chosen, else the defaults for its grouping. */
+export const shownFields = (a: Arrangement): FieldKey[] => a.fields ?? defaultFields(a.group);
 
 export const filtering = (f: Filters) =>
   f.assignee !== null ||

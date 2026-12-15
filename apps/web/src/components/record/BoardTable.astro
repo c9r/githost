@@ -25,9 +25,9 @@ import Time from "../Time.astro";
 import Due from "./Due.astro";
 import { repoPath } from "../../lib/format";
 import { closedOf, inOrder, titleOf } from "../../lib/board-order";
-import { issueFilePath, shortRef, type Board, type Card } from "../../lib/record";
+import { issueFilePath, type Board, type Card } from "../../lib/record";
 import type { BoardPage, Group } from "../../lib/board-page";
-import { fieldOf, sortCards, type FieldKey, type SortBy } from "../../lib/table-fields";
+import { fieldOf, sortCards, sortWords, type FieldKey, type SortBy } from "../../lib/table-fields";
 
 interface Props {
   repo: string;
@@ -85,6 +85,13 @@ const addHref = (g: G): string | null => {
   if (group === "parent" && g.value !== null) q.set("parent", g.value);
   return `${repoPath(repo)}/issues/new?${q}`;
 };
+/**
+ * Where an added issue really starts, while New issue can't yet set a state or a goal (it opens in
+ * the schema's first state, part of nothing): said beside Add item wherever that isn't the group.
+ */
+const first = board.columns[0]?.value ?? null;
+const startsElsewhere = (g: G): string | null =>
+  group === "state" && g.value !== first && first !== null ? `starts in ${titleOf(first)}` : group === "parent" && g.value !== null ? "starts outside this goal" : null;
 const moved = (k: FieldKey, by: -1 | 1): FieldKey[] => {
   const i = fields.indexOf(k);
   const j = i + by;
@@ -93,7 +100,6 @@ const moved = (k: FieldKey, by: -1 | 1): FieldKey[] => {
   [next[i], next[j]] = [next[j]!, next[i]!];
   return next;
 };
-const sortLabel = (k: FieldKey, desc: boolean) => (k === "due" || k === "updated" ? (desc ? "Latest first" : "Earliest first") : k === "progress" ? (desc ? "Most done first" : "Least done first") : k === "state" ? (desc ? "Last state first" : "Board order") : desc ? "Z to A" : "A to Z");
 let n = 0;
 ---
 <div class="btable-wrap" data-board={draggable ? "" : undefined} data-action={draggable ? steer?.action : undefined}>
@@ -111,8 +117,8 @@ let n = 0;
                 <Menu label={`${f.label}${on ? (sort.desc ? ", sorted descending" : ", sorted ascending") : ""}: column options`} summaryClass="bt-head-b" align={i === fields.length - 1 ? "end" : "start"}>
                   <span slot="summary" class="bt-head-in">{f.label}{on && <Icon name={sort.desc ? "arrow-down" : "arrow-up"} class="bt-sorted" />}</span>
                   <ul class="menu-list">
-                    {f.sort !== undefined && <li><a href={href({ sort: { key: k, desc: false } })} aria-current={on && !sort.desc ? "true" : undefined}><Icon name="sort-asc" />Sort {sortLabel(k, false).replace(/^./, (c) => c.toLowerCase())}</a></li>}
-                    {f.sort !== undefined && <li><a href={href({ sort: { key: k, desc: true } })} aria-current={on && sort.desc ? "true" : undefined}><Icon name="sort-desc" />Sort {sortLabel(k, true).replace(/^./, (c) => c.toLowerCase())}</a></li>}
+                    {f.sort !== undefined && <li><a href={href({ sort: { key: k, desc: false } })} aria-current={on && !sort.desc ? "true" : undefined}><Icon name="sort-asc" />Sort {sortWords(k, false).replace(/^./, (c) => c.toLowerCase())}</a></li>}
+                    {f.sort !== undefined && <li><a href={href({ sort: { key: k, desc: true } })} aria-current={on && sort.desc ? "true" : undefined}><Icon name="sort-desc" />Sort {sortWords(k, true).replace(/^./, (c) => c.toLowerCase())}</a></li>}
                     {on && <li><a href={href({ sort: { key: "priority", desc: false } })}><Icon name="x" />Back to priority order</a></li>}
                     {f.group !== undefined && <li><a href={href({ group: f.group })} aria-current={group === f.group ? "true" : undefined}><Icon name="rows" />Group by {f.label.toLowerCase()}</a></li>}
                     {k !== "title" && i > 1 && <li><a href={href({ fields: moved(k, -1) })}><Icon name="arrow-left" />Move left</a></li>}
@@ -144,7 +150,6 @@ let n = 0;
             {g.cards.map((k) => {
               n += 1;
               const people = k.assignees.map((a) => a.replace(/^@/, ""));
-              const branch = k.branch !== null ? shortRef(k.branch) : null;
               const at = k.updated === null ? Number.NaN : Date.parse(k.updated);
               const movable = draggable && k.movable;
               return (
@@ -181,7 +186,7 @@ let n = 0;
                     if (f === "due") return <td class="bt-c bt-due small muted">{k.due !== null && <Due date={k.due} past={k.past_due} />}</td>;
                     if (f === "project") return (
                       <td class="bt-c bt-project small muted">
-                        <span class="bt-proj-in">{k.project.split("/").at(-1) || rootName}{branch !== null && <span class="bt-branch" title={`Read from its branch, ${branch}`}><Icon name="git-branch" /><span class="sr-only">read from {branch}</span></span>}</span>
+                        {k.project.split("/").at(-1) || rootName}
                       </td>
                     );
                     if (f === "parent") return <td class="bt-c bt-goal small">{k.parent !== null && (k.parent.title ?? <code>{k.parent.path}</code>)}</td>;
@@ -192,7 +197,7 @@ let n = 0;
             })}
             {add !== null ? (
               <tr class="bt-add" data-list-end>
-                <td colspan={span}><a href={add} class="bt-add-a"><Icon name="plus" />Add item<span class="sr-only">{g.name !== "" ? ` to ${g.name}` : ""}</span></a></td>
+                <td colspan={span}><a href={add} class="bt-add-a"><Icon name="plus" />Add item<span class="sr-only">{g.name !== "" ? ` to ${g.name}` : ""}</span>{startsElsewhere(g) !== null && <span class="bt-add-note small">· {startsElsewhere(g)}</span>}</a></td>
               </tr>
             ) : draggable && g.cards.length === 0 && (
               <tr class="bt-add bt-empty" data-list-end><td colspan={span}></td></tr>
@@ -227,7 +232,6 @@ let n = 0;
   .btable thead :global(.bt-head-b:hover) { background: var(--bg-hover-subtle, var(--bg-muted)); color: var(--fg-default); }
   .bt-head-in { display: inline-flex; align-items: center; gap: var(--space-1); }
   .bt-head-in :global(.bt-sorted) { color: var(--fg-accent); }
-  .btable thead .bt-num :global(.bt-head-b) { justify-content: end; }
   /* The number column: the row's place, and its grip where it drags. */
   .bt-n { width: 3rem; text-align: end !important; color: var(--fg-subtle); font-variant-numeric: tabular-nums; white-space: nowrap; position: relative; }
   .bt-grip { display: none; color: var(--fg-muted); }
@@ -260,19 +264,18 @@ let n = 0;
   .bt-who { display: flex; gap: var(--space-2); align-items: center; white-space: nowrap; }
   .bt-person { display: inline-flex; align-items: center; gap: var(--space-1); }
   .bt-labels-in { display: flex; flex-wrap: wrap; gap: var(--space-1); }
-  .bt-proj-in { display: inline-flex; align-items: center; gap: var(--space-1); }
-  .bt-branch { display: inline-flex; }
   .bt-prog { display: inline-flex; align-items: center; gap: var(--space-2); font-variant-numeric: tabular-nums; white-space: nowrap; }
   .bt-prog-bar { display: inline-block; width: 3rem; height: 6px; border: 1px solid var(--border-default); border-radius: 3px; overflow: clip; }
   .bt-prog-bar > span { display: block; height: 100%; background: var(--fg-success, var(--fg-accent)); }
   .bt-num { text-align: end; }
-  /* The last column ends where the table's content does. */
-  .btable tr > :last-child:not([colspan]) { text-align: end; }
-  .btable thead tr > th:last-child :global(.bt-head-b) { justify-content: end; }
+  /* Figures and times align right, their heads with them; words align left. */
+  .btable :is(td, th).bt-updated, .btable :is(td, th).bt-num { text-align: end; }
+  .btable thead :is(.bt-updated, .bt-num) :global(.bt-head-b) { justify-content: end; }
   /* Add item: the group's last row, quiet until pointed at. */
   .bt-add td { padding: 0; }
   /* Its + centered under the groups' fold chevrons. */
   .bt-add-a { display: flex; align-items: center; gap: var(--space-2); min-height: 36px; padding: 0 var(--space-3) 0 calc(var(--space-2) + 6px); color: var(--fg-muted); text-decoration: none; }
+  .bt-add-note { color: var(--fg-subtle); }
   .bt-add-a:hover { background: var(--bg-hover-subtle, var(--bg-subtle)); color: var(--fg-default); }
   .bt-empty td { height: 2.5rem; }
   .bt-row.landed { box-shadow: inset 3px 0 0 var(--fg-accent); animation: bt-land 2.4s ease-out 0.6s forwards; }

@@ -5403,7 +5403,7 @@ try {
         table.status === 200 &&
           table.html.includes('<table class="btable"') &&
           heads(table.html).join(",") ===
-            "Title,State,Assignees,Labels,Progress,Due,Project,Updated" &&
+            "Title,Assignees,Labels,Progress,Due,Project,Updated" &&
           table.html.includes('scope="rowgroup"') &&
           /class="bt-add-a"[^>]*>[\s\S]*?Add item/.test(table.html) &&
           table.html.includes("issues/new?kind=file"),
@@ -5420,6 +5420,17 @@ try {
           picked.html.includes("sort=due") &&
           picked.html.includes("fields=title"),
         `fields and sort from the URL: ${picked.status}, heads ${heads(picked.html).join(",")}`,
+      );
+      // Grouped by a field, its column hides until chosen; grouping by another brings it back.
+      const byPerson = await b.get(`${page}?view=list&group=assignee`);
+      expect(
+        byPerson.status === 200 &&
+          heads(byPerson.html).join(",") ===
+            "Title,State,Labels,Progress,Due,Project,Updated" &&
+          heads(
+            (await b.get(`${page}?view=list&fields=title,state`)).html,
+          ).join(",") === "Title,State",
+        `the grouped-by field's column: ${heads(byPerson.html).join(",")}`,
       );
       const tablev = await audit(`${page}?view=list`, table.html);
       expect(tablev.length === 0, tablev.join("\n    "));

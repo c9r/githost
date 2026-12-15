@@ -94,9 +94,16 @@ export const DEFAULT_FIELDS: readonly FieldKey[] = [
   "updated",
 ];
 
-/** `fields=`: known keys, each once, title always first (a row needs its name). */
-export function fieldsOf(raw: string | null): FieldKey[] {
-  if (raw === null || raw.trim() === "") return [...DEFAULT_FIELDS];
+/**
+ * The columns a view shows when it hasn't chosen: the defaults, less the field it's grouped by (each
+ * group's head already says it). Choosing (Display › Fields, or `fields=`) shows it again.
+ */
+export const defaultFields = (group: string): FieldKey[] =>
+  DEFAULT_FIELDS.filter((k) => fieldOf(k)?.group === undefined || fieldOf(k)?.group !== group);
+
+/** `fields=`: known keys, each once, title always first (a row needs its name); null when unset. */
+export function fieldsOf(raw: string | null): FieldKey[] | null {
+  if (raw === null || raw.trim() === "") return null;
   const seen = new Set<FieldKey>(["title"]);
   for (const k of raw.split(",")) {
     const f = fieldOf(k.trim());
@@ -117,6 +124,15 @@ export function sortOf(raw: string | null): SortBy {
     ? { key: f.key, desc }
     : { key: "priority", desc: false };
 }
+/** How a field's sort reads, either way: dates earliest or latest first, words A to Z. */
+export const sortWords = (k: FieldKey, desc: boolean): string =>
+  k === "due" || k === "updated"
+    ? desc ? "Latest first" : "Earliest first"
+    : k === "progress"
+      ? desc ? "Most done first" : "Least done first"
+      : k === "state"
+        ? desc ? "Last state first" : "Board order"
+        : desc ? "Z to A" : "A to Z";
 export const sortParam = (s: SortBy): string | null =>
   s.key === "priority" ? null : `${s.desc ? "-" : ""}${s.key}`;
 

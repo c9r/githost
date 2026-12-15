@@ -244,8 +244,8 @@ const newIssue = (state: string | null) => `${repoPath(repo)}/issues/new?${new U
   .board-col p.small { padding-inline: calc(var(--head-inset) - var(--space-2) + var(--space-3)); }
   details.board-col > summary { cursor: pointer; position: relative; padding: var(--space-1) 0 var(--space-1) var(--head-inset); list-style: none; min-height: 32px; display: flex; align-items: center; }
   details.board-col > summary::-webkit-details-marker { display: none; }
-  details.board-col > summary::before { content: "▸"; position: absolute; inset-inline-start: 0; width: var(--head-inset); text-align: center; color: var(--fg-muted); }
-  details.board-col[open] > summary::before { content: "▾"; }
+  /* The system's disclosure chevron (components.css), centered in the head's inset. */
+  details.board-col > summary::before { content: ""; position: absolute; inset-inline-start: calc((var(--head-inset) - var(--chevron)) / 2); top: 50%; margin: calc(var(--chevron) / -2) 0 0; }
   details.board-col > summary .board-col-h { display: inline-flex; }
   .board-list { display: grid; gap: var(--space-2); margin: 0; padding: 0; list-style: none; min-height: 2.5rem; align-content: start; }
   .board-col > p { margin: 0; }
