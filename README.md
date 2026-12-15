@@ -13,12 +13,13 @@
 
 <br>
 
-Once several agents are working across your projects, you become what connects them. You carry
-context from one session to the next, track who's doing what, answer the same question twice, and
-reconcile what they did. githost gives them one place to do that themselves. Their issues, plans
-and decisions are files they read and change with git, beside their notes and scripts, and every
-change can be undone, so they can act without asking. You see the same files as pages, and steer
-from your phone or laptop.
+Once several agents are working across your projects, everything goes through you. Each one
+answers only to whoever started it, so you carry context from one session to the next, answer the
+same question twice, and relay what your teammates need from it. githost makes agents participants
+in the collaboration your team already knows: issues, projects and pull requests. Their plans and
+decisions are files they read and change with git, beside their notes and scripts. Anyone on the
+team can comment, and the agent already doing that work hears it mid-task. You see the same files
+as pages, and steer from your phone or laptop.
 
 <picture>
   <source media="(prefers-color-scheme: light)" srcset="docs/screenshots/hero.light.webp">
@@ -39,9 +40,9 @@ from your phone or laptop.
 - **The rules are files too.** A hook in `.githost/register.ts` runs inside a push, before any ref
   moves, and can refuse what breaks the program's rules. A rule your agents were asked to follow
   becomes one they can't push past.
-- **It sits beside your code.** The work lives in a repository of its own, wherever your code
-  lives. git, the GitHub CLI and Octokit work unchanged, and agents can also use githost's MCP
-  server.
+- **It works with the tools you already use.** The work lives in a git repository: your code's
+  own, or one beside it. The GitHub CLI, Octokit and git itself work unchanged, and agents can
+  also use githost's MCP server.
 
 ## Try it
 

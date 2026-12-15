@@ -16,6 +16,7 @@ import type { Message, MessageBatch } from "@cloudflare/workers-types";
 import { cutText } from "../text-cut";
 import { JOB_ACTOR } from "../auth/jobtoken";
 import { type Env, repoStub } from "../env";
+import { isNamed } from "../crossed";
 import { fullName, repoDoName, splitRepo } from "./names";
 import type { Dispatch } from "./store";
 
@@ -314,6 +315,11 @@ export async function ciConsumer(
         ),
       });
     } catch (e) {
+      // No such repository (src/construct.ts): nothing to dispatch, so retrying would never succeed.
+      if (isNamed(e, "NotFound")) {
+        for (const it of items) it.msg.ack();
+        continue;
+      }
       console.error(`ci trigger: ${doName}: ${(e as Error).message}`);
       for (const it of items) it.msg.retry({ delaySeconds: RETRY_S });
       continue;

@@ -139,9 +139,12 @@ const LOOPBACK = /^(127\.\d+\.\d+\.\d+|localhost|\[::1\])$/;
 /**
  * Who may call: a request from a browser page must come from githost's own origin (the spec's
  * Origin rule), and the Host must be githost's (a DNS-rebinding page on a local instance can't
- * borrow it). Servers and CLIs send no Origin.
+ * borrow it). Servers and CLIs send no Origin. A githost whose public origin is itself loopback
+ * (http://localhost:7800) also answers its other loopback names on the same port
+ * (127.0.0.1:7800, [::1]:7800): a rebinding page arrives under its own hostname, never a
+ * loopback one, so the guard holds, and a client configured with either name works.
  */
-function refusedOrigin(req: Request, env: Env, url: URL): string | null {
+export function refusedOrigin(req: Request, env: Env, url: URL): string | null {
   const origin = req.headers.get("origin");
   if (origin !== null && origin !== publicOrigin(env, url))
     return "this origin may not call githost's MCP server";
@@ -149,13 +152,15 @@ function refusedOrigin(req: Request, env: Env, url: URL): string | null {
     env.PUBLIC_ORIGIN !== undefined && env.PUBLIC_ORIGIN !== ""
       ? new URL(env.PUBLIC_ORIGIN)
       : null;
-  if (
+  const ours =
     pub !== null
-      ? url.host !== pub.host
-      : !LOOPBACK.test(url.hostname) &&
-        url.hostname !== new URL(publicOrigin(env, url)).hostname
-  )
-    return "wrong host";
+      ? url.host === pub.host ||
+        (LOOPBACK.test(pub.hostname) &&
+          LOOPBACK.test(url.hostname) &&
+          url.port === pub.port)
+      : LOOPBACK.test(url.hostname) ||
+        url.hostname === new URL(publicOrigin(env, url)).hostname;
+  if (!ours) return "wrong host";
   return null;
 }
 
