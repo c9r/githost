@@ -9,6 +9,7 @@ import {
   agentsByIdsQuery,
   batch,
   isAgentId,
+  repoAndLogins,
   repoByName,
   reposByIdsQuery,
   type DirectoryAccount,
@@ -16,6 +17,7 @@ import {
 } from "@githost/directory/read";
 import type { Account } from "@githost/github-shapes/users";
 import { HttpError } from "@githost/lib/http-error";
+import { invalid } from "./body.ts";
 import type { Deps, Viewer } from "./deps.ts";
 
 /** rest's own 404, with the error contract's type (design/api.md), as a Domain would answer it. */
@@ -160,4 +162,29 @@ export function splitAgentLogin(
     return undefined;
   if (owner === "" || name === "") return undefined;
   return { owner, name };
+}
+
+/**
+ * The repository and the account ids of `logins` (people, organizations, owned agents as
+ * `owner/name`), in one directory batch. 404 for no repository; 422 for a login nobody has.
+ */
+export async function writeNames(
+  deps: Deps,
+  owner: string,
+  name: string,
+  logins: readonly string[],
+): Promise<{
+  readonly repo: DirectoryRepo;
+  readonly ids: Map<string, number>;
+}> {
+  const found = await repoAndLogins(deps.directory, owner, name, logins);
+  if (found.repo === undefined) throw notFound();
+  const ids = new Map<string, number>();
+  for (const l of logins) {
+    const k = l.toLowerCase();
+    const id = found.accounts.get(k)?.id ?? found.agents.get(k)?.id;
+    if (id === undefined) throw invalid("no such account: " + l);
+    ids.set(k, id);
+  }
+  return { repo: found.repo, ids };
 }
