@@ -114,7 +114,7 @@ async function createProject(
   ).json<Record_.Written>();
 }
 
-/** `POST /record/issues`: state, assignees and labels optional. */
+/** `POST /record/issues`: state, parent, assignees and labels optional. */
 async function openIssueFile(
   access: CollabAccess,
   repoId: number,

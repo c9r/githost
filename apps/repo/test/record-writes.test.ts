@@ -18,6 +18,7 @@ import { describe, expect, it } from "vitest";
 import * as RecordOps from "../src/record/record-ops.ts";
 import * as RecordSchema from "../src/record/record-schema.ts";
 import * as RecordSql from "../src/record/record-sql.ts";
+import type * as Record_ from "../src/record/record.ts";
 import * as RecordText from "../src/record/record-text.ts";
 import * as RecordViews from "../src/record/record-views.ts";
 import * as ViewsFile from "../src/record/record-views-file.ts";
@@ -178,40 +179,40 @@ function first(
     next: null,
     truncated: false,
   },
+  projects: string[] = [""],
 ): CodeRecordAnswer {
+  const project = (path: string) => ({
+    path,
+    name: path,
+    parent: path === "" ? null : "",
+    status_path: path === "" ? "STATUS.md" : path + "/STATUS.md",
+    status_line: "Going well.",
+    plan: null,
+    last: {
+      sha: A,
+      subject: "Start",
+      at: SECOND,
+      author: { name: "Octo", email: "1+octo@noreply.127.0.0.1" },
+    },
+    authors: [],
+    branch: null,
+    activity: [],
+    status: null,
+  });
   return {
     githost: true,
     config: { tree: null, parsed: { keys: {}, warnings: [] } },
     places: {
       from: builtFrom,
       sig: "places",
-      projects: [""],
+      projects,
       truncated: false,
     },
     built_from: builtFrom,
     ref: "refs/heads/main",
     status: null,
     plan: null,
-    projects: [
-      {
-        path: "",
-        name: "",
-        parent: null,
-        status_path: "STATUS.md",
-        status_line: "Going well.",
-        plan: null,
-        last: {
-          sha: A,
-          subject: "Start",
-          at: SECOND,
-          author: { name: "Octo", email: "1+octo@noreply.127.0.0.1" },
-        },
-        authors: [],
-        branch: null,
-        activity: [],
-        status: null,
-      },
-    ],
+    projects: projects.map(project),
     projects_truncated: false,
     notes: [],
     branches: [],
@@ -293,7 +294,8 @@ describe("record: writes", () => {
         project: "",
         title: "Wrap the header",
         body: "It overflows.",
-        state: "open",
+        state: "todo",
+        parent: null,
         assignees: ["bob"],
         labels: [],
       };
@@ -304,7 +306,7 @@ describe("record: writes", () => {
         T0 + 2_000,
       );
       const text = RecordText.issueText(input.title, input.body, {
-        state: "open",
+        state: "todo",
         assignees: ["bob"],
         labels: [],
       });
@@ -388,7 +390,7 @@ describe("record: writes", () => {
     expect(out.calls.filter((c) => c === "put")).toHaveLength(4);
     expect(out.calls.filter((c) => c === "blobs")).toHaveLength(2);
     expect(out.listed).toEqual([
-      { path: out.two.path, state: "open", number: out.two.number },
+      { path: out.two.path, state: "todo", number: out.two.number },
       { path: out.one.path, state: "closed", number: out.one.number },
     ]);
     expect(out.comments).toEqual([out.said.path]);
@@ -424,6 +426,7 @@ describe("record: writes", () => {
           title: "Wrap the header",
           body: parentText.slice(parentText.indexOf("\n- [x]") + 1),
           state: "doing",
+          parent: null,
           assignees: [],
           labels: [],
         },
@@ -438,6 +441,7 @@ describe("record: writes", () => {
           title: "Unstated",
           body: "",
           state: null,
+          parent: null,
           assignees: [],
           labels: [],
         },
@@ -497,6 +501,76 @@ describe("record: writes", () => {
     expect(JSON.parse(out.unstated ?? "{}")).toEqual({ state: "todo" });
   });
 
+  it("opens an issue in a given column under a given parent, and refuses a state or parent that isn't one", async () => {
+    const fake: Fake = {
+      files: new Map([
+        ["STATUS.md", { text: "# Web\n", oid: await blobOid("# Web\n") }],
+      ]),
+      records: [first(A, undefined, ["", "web"])],
+      calls: [],
+    };
+    const out = await withCollab(async (plain) => {
+      const access = withFake(plain, fake);
+      await started(access);
+      const input: Record_.NewIssue = {
+        project: "",
+        title: "Wrap the header",
+        body: "",
+        state: null,
+        parent: null,
+        assignees: [],
+        labels: [],
+      };
+      const open = (
+        over: Partial<typeof input> & { title: string },
+        at: number,
+      ) => RecordWrites.openIssue(access, owner(), { ...input, ...over }, at);
+      const far = await open(
+        { project: "web", title: "Ship the site" },
+        T0 + 2_000,
+      );
+      const near = await open({ title: "Wrap the header" }, T0 + 2_100);
+      const nearChild = await open(
+        { title: "Shrink the logo", state: "doing", parent: near.path },
+        T0 + 2_200,
+      );
+      const farChild = await open(
+        { title: "Write the copy", parent: far.path },
+        T0 + 2_300,
+      );
+      const front = (path: string) =>
+        JSON.parse(
+          RecordSql.selectFileRow(access.context.sql, "record_files", path)
+            ?.front ?? "{}",
+        ) as unknown;
+      return {
+        far: far.path,
+        nearChild: front(nearChild.path),
+        farChild: front(farChild.path),
+        badState: await refused(
+          open({ title: "Odd", state: "blocked" }, T0 + 2_400),
+        ),
+        noParent: await refused(
+          open({ title: "Odd", parent: "issues/nope.md" }, T0 + 2_400),
+        ),
+        notIssue: await refused(
+          open({ title: "Odd", parent: "STATUS.md" }, T0 + 2_400),
+        ),
+      };
+    });
+    expect(out.far).toBe("web/issues/ship-the-site.md");
+    expect(out.nearChild).toEqual({
+      state: "doing",
+      parent: "wrap-the-header.md",
+    });
+    // A parent in another folder is linked from the root.
+    expect(out.farChild).toEqual({
+      state: "todo",
+      parent: "/web/issues/ship-the-site.md",
+    });
+    expect([out.badState, out.noParent, out.notIssue]).toEqual([422, 422, 422]);
+  });
+
   it("adds a board column to a new schema file, and renames one with its issues, in one commit each", async () => {
     const fake: Fake = {
       files: new Map([
@@ -512,7 +586,15 @@ describe("record: writes", () => {
         const w = await RecordWrites.openIssue(
           access,
           owner(),
-          { project: "", title, body: "", state, assignees: [], labels: [] },
+          {
+            project: "",
+            title,
+            body: "",
+            state,
+            parent: null,
+            assignees: [],
+            labels: [],
+          },
           at,
         );
         await keep(fake, w.path, RecordText.issueText(title, "", { state }));
@@ -772,7 +854,8 @@ describe("record: writes", () => {
           project: "",
           title: "Wrap the header",
           body: "It overflows. @bob",
-          state: "open",
+          state: "todo",
+          parent: null,
           assignees: [],
           labels: [],
         },
@@ -823,7 +906,7 @@ describe("record: writes", () => {
               project: "",
               kind: "issue",
               title: "Wrap the header",
-              front: { state: "open" },
+              front: { state: "todo" },
               body: "It overflows. @bob",
               body_truncated: false,
               added_by: at,

@@ -314,7 +314,10 @@ interface NewIssue {
   readonly project: string;
   readonly title: string;
   readonly body: string;
+  /** One of the schema's states; null its first. */
   readonly state: string | null;
+  /** An issue file's path in this repository, written under the schema's parent key; null for none. */
+  readonly parent: string | null;
   readonly assignees: readonly string[];
   readonly labels: readonly string[];
 }
