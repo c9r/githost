@@ -793,7 +793,7 @@ export const area: Area = {
       main: "apps/gateway/src/api.ts:1959",
       check:
         "A repository in the acceptance org is always private (public refused, 422).",
-      system: "apps/api/src/acceptance/acceptance-ops.ts:167",
+      system: "apps/api/src/acceptance/acceptance-ops.ts:177",
       anchor: 'visibility: "private",',
       status: "different",
       how: "Only the acceptance endpoint creates there and always sets private; the acceptance org has no owner, so mayCreate (reach-ops.ts:1106) refuses everyone else's create under it.",
@@ -3378,7 +3378,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3-repos.ts:704",
       check:
         "hideRemoved on direct-collaborator removal (DELETE /repos/:o/:r/collaborators/:u): the owner's Tenant revokes the grant and the person's home hides that repo's fed copies (views, feed, reviews) in the request.",
-      system: "apps/repo/src/tenant/tenant-domain.ts:984",
+      system: "apps/repo/src/tenant/tenant-domain.ts:988",
       anchor:
         "if (home !== null) await ViewsOps.deliver(access.context, home);",
       status: "same",
