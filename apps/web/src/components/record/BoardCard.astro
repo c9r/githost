@@ -18,7 +18,7 @@ import IdentityMark from "../IdentityMark.astro";
 import Menu from "../Menu.astro";
 import Due from "./Due.astro";
 import Label from "../Label.astro";
-import { titleOf } from "../../lib/board-order";
+import { markOf, titleOf } from "../../lib/board-order";
 import { blobPath } from "../../lib/format";
 import { issueFilePath, shortRef, type Card } from "../../lib/record";
 import type { CardField } from "../../lib/board-page";
@@ -106,7 +106,7 @@ const facts = due !== null || progress !== null || labels.length > 0 || people.l
       {people.length > 0 && (
         <p class="board-people" title={people.join(", ")}>
           <span class="sr-only">Assigned to {people.join(", ")}</span>
-          {people.slice(0, 3).map((a) => <IdentityMark name={a} size={20} />)}
+          {people.slice(0, 3).map((a) => <IdentityMark {...markOf(a, card.assignee_accounts?.[a])} size={20} />)}
           {people.length > 3 && <span class="small muted" aria-hidden="true">+{people.length - 3}</span>}
         </p>
       )}
@@ -162,7 +162,7 @@ const facts = due !== null || progress !== null || labels.length > 0 || people.l
   .board-saving { margin: 0; }
   /* Steering: the Move menu at the top right, above the stretched link; with a fine pointer it shows
      when the card is hovered or holds focus (so Tab still reaches it); on touch, always. */
-  .board-card.steer { padding-right: calc(var(--space-3) + 2rem); }
+  .board-card.steer :is(.board-card-top, .board-card-t) { padding-right: 2rem; }
   .board-card :global(.board-move) { position: absolute; top: var(--space-2); right: var(--space-2); z-index: 2; }
   .board-card :global(.board-move-b) { padding-inline: var(--space-1); color: var(--fg-muted); }
   @media (pointer: fine) {

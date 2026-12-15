@@ -5851,7 +5851,7 @@ try {
           .html;
         const line = /Written by[\s\S]{0,8000}?<\/p>/.exec(html)?.[0] ?? "";
         const said =
-          /<a href="\/acceptance\/brd\/projects\/launch">(\d+) cards? changed since<\/a>/.exec(
+          /<a href="\/acceptance\/brd\/projects\/launch"[^>]*>(\d+) cards? changed since<\/a>/.exec(
             line,
           );
         const since = said === null ? 0 : Number(said[1]);
@@ -5924,16 +5924,22 @@ try {
         /Part of\s*<a href="\/acceptance\/brd\/issues\/launch\/issues\/goal\.md"[^>]*>Ship the docs<\/a>/.test(
           kid.html,
         ) &&
-          /launch\/issues\/gone\.md<\/code>\s*<span[^>]*>\(not found\)/.test(
+          />gone\.md<\/code>\s*<span[^>]*>\(not found\)/.test(
             stray.html,
           ),
-        "a child names the issue it's part of; a parent that isn't there reads as its path, not found",
+        "a child names the issue it's part of; a parent that isn't there reads as written, not found",
       );
       const gv = await audit(issue, g.html);
       expect(gv.length === 0, gv.join("\n    "));
+      // Each write below carries the blob its form on the page shows, as a browser posts it.
+      const baseIn = (html: string, from: string) =>
+        /name="base" value="([0-9a-f]+)"/.exec(
+          html.slice(Math.max(0, html.indexOf(from))),
+        )?.[1] ?? "";
       const closed = await b.post(issue, {
         markdown: "Landed the start page; timed it **twice**.",
         action: "close",
+        base: baseIn(g.html, ">Children</h2>"),
       });
       const c = await b.get(closed.location ?? issue);
       // githost indexes its own commit in the call that makes it (noteCommitted): the page the
@@ -5974,6 +5980,7 @@ try {
       const saved = await b.post(issue, {
         action: "edit-comment",
         entry,
+        base: baseIn(ed.html, 'class="comment-edit"'),
         markdown: "Landed the start page; timed it three times.",
       });
       const afterEdit = await b.get(saved.location ?? issue);
@@ -5993,7 +6000,11 @@ try {
       );
       const dv = await audit(`${issue}?delete-comment`, del.html);
       expect(dv.length === 0, dv.join("\n    "));
-      const gone = await b.post(issue, { action: "delete-comment", entry });
+      const gone = await b.post(issue, {
+        action: "delete-comment",
+        entry,
+        base: baseIn(del.html, "Delete this comment?"),
+      });
       const afterDelete = await b.get(gone.location ?? issue);
       expect(
         gone.status === 303 &&
@@ -6009,7 +6020,7 @@ try {
         "a card on the board opens its issue page",
       );
       // On the board, a card names the goal it's part of under its title, and a goal says how
-      // many of its children are done; a parent that isn't there reads as its path, not found.
+      // many of its children are done; a parent that isn't there reads as written, not found.
       const goalCard = fromBoard.html.slice(
         fromBoard.html.indexOf(">Ship the docs</a>"),
       );
@@ -6018,7 +6029,7 @@ try {
           /1 of 2<span[^>]*> done/.test(
             goalCard.slice(0, goalCard.indexOf("</li>")),
           ) &&
-          /Part of <code[^>]*>launch\/issues\/gone\.md<\/code> \(not found\)/.test(
+          /Part of <code[^>]*>gone\.md<\/code> \(not found\)/.test(
             fromBoard.html,
           ),
         `cards name their parent and a goal its progress: ${/<span class="board-progress[\s\S]*?<\/span><\/span>/.exec(fromBoard.html)?.[0].replace(/<[^>]*>/g, "") ?? "no progress"}`,
@@ -6179,9 +6190,15 @@ try {
         !outsider.html.includes("Convert to issue"),
         "someone signed out gets no Convert to issue",
       );
+      // As the form posts it: with the blob the page showed, which the page refuses to do without.
+      const base = /<form[^>]*class="convert"[^>]*>[\s\S]*?name="base" value="([0-9a-f]+)"/.exec(
+        r.html,
+      )?.[1];
+      expect(base !== undefined, "the form carries the blob the page showed");
       const made = await b.post(page, {
         action: "promote",
         item: "Write the copy",
+        base: base ?? "",
       });
       const back = await b.get(made.location ?? page);
       expect(
