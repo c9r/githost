@@ -3,11 +3,15 @@
 // transaction re-reads the kept tip and the ref and moves it with RefsSql.apply. What the restore
 // replaces is kept in turn, so a restore is undone the same way.
 import { HttpError } from "@githost/lib/http-error";
+import * as MergeOps from "../merge/merge-ops.ts";
 import { can, decidingClaims } from "../repo/can.ts";
 import type * as Repo from "../repo/repo.ts";
 import type * as Refs from "./refs.ts";
 import { isRefName, ZERO_OID } from "./refs.ts";
 import * as RefsSql from "./refs-sql.ts";
+
+const HEADS = "refs/heads/";
+const QUEUE_REFS = "refs/heads/gh-readonly-queue/";
 
 /**
  * Every ref write's one door, inside the caller's transaction (synchronous, no await): RefsSql.apply,
@@ -29,8 +33,11 @@ function applyRefs(
     now,
     atomic,
   );
-  // The merge aspect (collab-port/3) adds MergeOps.baseMoved here for each refs/heads/* that moved
-  // outside refs/heads/gh-readonly-queue/.
+  // A branch that moved (or was deleted) recomputes its pulls' mergeability (MergeOps.baseMoved,
+  // one queued merge/base step each); the merge queue's own refs aren't bases.
+  for (const r of results)
+    if (r.ok && r.name.startsWith(HEADS) && !r.name.startsWith(QUEUE_REFS))
+      MergeOps.baseMoved(access, r.name.slice(HEADS.length), now);
   return results;
 }
 

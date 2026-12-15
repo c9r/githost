@@ -111,6 +111,20 @@ interface RolesBody {
 }
 
 const MAX_ROLES_REPOS = 20;
+
+/**
+ * `POST /reach/access/:repoId` (api `acceptance`): direct grants for accounts whose home is
+ * this Tenant (the org's own agents), at once, in one transaction: no invitations and no word to a
+ * home elsewhere. At most MAX_BULK_GRANTS; more is 422, never truncated. Idempotent.
+ */
+interface BulkAccessBody {
+  readonly grants: readonly {
+    readonly id: number;
+    readonly role: "write" | "read";
+  }[];
+}
+
+const MAX_BULK_GRANTS = 100;
 const MAX_ROLES_ACCOUNTS = 64;
 
 /** Each (repository, account) pair with a role by the one rule; a pair without one is left out. */
@@ -298,6 +312,7 @@ export type {
   TeamsWhichAnswer,
   RolesBody,
   RolesAnswer,
+  BulkAccessBody,
   MemberPut,
   Member,
   BasePut,
@@ -313,6 +328,7 @@ export type {
   Refusal,
 };
 export {
+  MAX_BULK_GRANTS,
   MAX_CHAIN,
   MAX_ROLES_ACCOUNTS,
   MAX_ROLES_REPOS,

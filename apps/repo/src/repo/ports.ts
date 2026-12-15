@@ -3,6 +3,8 @@
 // directory/repos-d1 moves into this Worker; the Port interface stays as it is).
 import type { Env } from "../cloudflare.ts";
 import { HttpError } from "@githost/lib/http-error";
+import * as DirectoryRead from "@githost/directory/read";
+import type * as Engine from "./engine-port.ts";
 import * as InboxClient from "../inbox/inbox-client.ts";
 import * as TenantClient from "../tenant/tenant-client.ts";
 import type * as TenantTypes from "../tenant/tenant.ts";
@@ -73,6 +75,15 @@ function tenantPort(env: Env): Tenant.Port {
         repoId,
       );
     },
+    async teamIds(orgId, slugs) {
+      const ref = { tenantId: orgId };
+      const answer = await TenantClient.teamsWhich(
+        await tenantAccess(env, ref, "teams"),
+        ref,
+        { slugs },
+      );
+      return answer.teams;
+    },
   };
 }
 
@@ -115,6 +126,32 @@ function directoryPort(env: Env): Directory.Port {
         env.directory.prepare("DELETE FROM repos WHERE id = ?").bind(repoId),
       ]);
     },
+    async codeOwners(ownerId, names) {
+      const logins = names.filter((n) => !n.includes("/"));
+      const agents = names.filter((n) => n.includes("/"));
+      const [accountRows, agentRows, ownerRows] = await DirectoryRead.batch(
+        DirectoryRead.reads(env.directory),
+        [
+          DirectoryRead.accountsByLoginsQuery(logins),
+          DirectoryRead.agentsByLoginsQuery(agents),
+          DirectoryRead.accountsByIdsQuery([ownerId]),
+        ],
+      );
+      const ids = new Map<string, number>();
+      for (const r of accountRows) ids.set(r.asked, r.id);
+      for (const r of agentRows) ids.set(r.asked, r.id);
+      const owner = ownerRows[0];
+      return {
+        owner:
+          owner === undefined
+            ? null
+            : {
+                login: owner.login,
+                organization: owner.type === "Organization",
+              },
+        ids,
+      };
+    },
     async move(repoId, ownerId, tenantId) {
       await env.directory.batch([
         env.directory
@@ -128,10 +165,30 @@ function directoryPort(env: Env): Directory.Port {
   };
 }
 
+/**
+ * The engine, until EngineDomainClient and the pack grant's minting land (engine-client.ts): every
+ * call answers a 503 refusal, so merge/compute records the pull as unknown and nothing reads as
+ * mergeable.
+ */
+function enginePort(): Engine.Port {
+  return {
+    code() {
+      // A refusal, not a throw: a throw would hold the drain's head through its retries for every
+      // pull opened. merge/compute records it as unavailable, which the gate reads as unknown.
+      return Promise.resolve({
+        ok: false,
+        status: 503,
+        message: "the engine isn't connected yet",
+      });
+    },
+  };
+}
+
 function portsFromEnv(env: Env): Repo.Ports {
   return {
     tenant: tenantPort(env),
     directory: directoryPort(env),
+    engine: enginePort(),
     inbox: inboxPort(env),
   };
 }

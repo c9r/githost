@@ -536,6 +536,17 @@ const CALLS = {
     const access = service(f, sent);
     return ServiceClient.deleteInvite(access, arg(f, 0));
   },
+  "POST /service/signin/links": (
+    f: Fixture<Service.SignInLinkBody, unknown>,
+    sent: Sent[],
+  ) => {
+    const access = service(f, sent);
+    return ServiceClient.createSignInLink(access, f.body);
+  },
+  "DELETE /service/signin/links/:login": (f: AnyFixture, sent: Sent[]) => {
+    const access = service(f, sent);
+    return ServiceClient.deleteSignInLink(access, arg(f, 0));
+  },
   "GET /service/signin/identities": (f: AnyFixture, sent: Sent[]) => {
     const access = service(f, sent);
     return ServiceClient.listIdentities(access);

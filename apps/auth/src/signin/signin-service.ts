@@ -3,6 +3,7 @@
 // The fronts call them with a service claim naming the person (`for`); an administrator's route
 // asks that person's own Account whether they're one (the seal never says), then reads or writes D1.
 import { Conflict, Refused, reads } from "@githost/directory/d1";
+import { accountByLogin, type DirectoryAccount } from "@githost/directory/read";
 import { HttpError } from "@githost/lib/http-error";
 import * as AccountClient from "../account/account-client.ts";
 import * as AccountOps from "../account/account-ops.ts";
@@ -10,6 +11,7 @@ import type { Env } from "../cloudflare.ts";
 import type { Caller } from "../route-guard.ts";
 import type * as Service from "../service/service.ts";
 import { signService } from "../sign.ts";
+import { randomToken, sha256b64url } from "./seal.ts";
 import * as SignInOps from "./signin-ops.ts";
 import * as Providers from "./providers.ts";
 
@@ -164,6 +166,73 @@ async function deleteInvite(
   return new Response(null, { status: 204 });
 }
 
+/** A person who can sign in, by login (1 subrequest): 404 for an agent, an org or nobody. */
+async function personByLogin(
+  access: SignInAccess,
+  login: string,
+): Promise<DirectoryAccount> {
+  const account = await accountByLogin(reads(access.env.directory), login);
+  if (
+    account === undefined ||
+    account.type !== "User" ||
+    account.revoked ||
+    account.retiredAt !== undefined
+  )
+    throw new HttpError({
+      status: 404,
+      type: "not-found",
+      message: "No person signs in here as " + login,
+    });
+  return account;
+}
+
+/**
+ * POST /service/signin/links: a one-time sign-in link for an existing person, replacing any they
+ * had. The code is the link's only secret: in the URL answered once, kept only as its hash.
+ */
+async function postLink(
+  access: SignInAccess,
+  request: Request,
+): Promise<Response> {
+  const admin = await requireSiteAdmin(access);
+  const body = SignInOps.parseLinkBody(await AccountOps.readJson(request));
+  const person = await personByLogin(access, body.login);
+  const code = randomToken();
+  const now = Date.now();
+  const link = await SignInOps.issueLink(reads(access.env.signin), {
+    hash: await sha256b64url(code),
+    account_id: person.id,
+    created_by: admin,
+    created_at: now,
+    expires_at: now + body.hours * 3_600_000,
+  });
+  const answer: Service.SignInLink = {
+    login: person.login,
+    url:
+      access.env.PUBLIC_ORIGIN.replace(/\/+$/, "") +
+      "/signin/link?code=" +
+      code,
+    expiresAt: new Date(link.expires_at).toISOString(),
+  };
+  return AccountOps.json(answer, 201);
+}
+
+/** DELETE /service/signin/links/:login: revoke a person's sign-in link. */
+async function deleteLink(
+  access: SignInAccess,
+  login: string,
+): Promise<Response> {
+  await requireSiteAdmin(access);
+  const person = await personByLogin(access, login);
+  if (!(await SignInOps.revokeLink(reads(access.env.signin), person.id)))
+    throw new HttpError({
+      status: 404,
+      type: "not-found",
+      message: "No sign-in link for " + person.login,
+    });
+  return new Response(null, { status: 204 });
+}
+
 /** GET /service/signin/identities: the person's linked identities. */
 async function getIdentities(access: SignInAccess): Promise<Response> {
   const accountId = forOf(access.caller);
@@ -206,6 +275,8 @@ export type { SignInAccess };
 export {
   deleteIdentity,
   deleteInvite,
+  deleteLink,
+  postLink,
   enabledIssuers,
   getIdentities,
   getInfo,
