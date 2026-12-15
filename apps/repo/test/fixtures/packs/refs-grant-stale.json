@@ -1,0 +1,20 @@
+{
+  "call": "RepoService POST /git/refs",
+  "claim": "git's service claim with a principal seal older than auth's",
+  "request": {
+    "repo": {
+      "owner": "acme",
+      "name": "widgets"
+    },
+    "service": "upload-pack",
+    "protocol": 2,
+    "symrefs": true,
+    "peel": true,
+    "unborn": true
+  },
+  "response": {
+    "refused": "grant-stale",
+    "message": "the principal's seal is out of date"
+  },
+  "git": "a fresh seal from auth, then once more; a second grant-stale: 401"
+}
