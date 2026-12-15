@@ -5,16 +5,27 @@
 //
 // Bounds, in subrequests: runsPage 3 (the workflows, a page of runs, the people they name), 4 with
 // an actor (its login looked up first);
-// runPage 3 (the run, a page of its jobs, the people); jobPage 3 (the job, its run, the people).
+// runPage 3 (the run, a page of its jobs, the people); jobPage 3 (the job, its run, the people);
+// commitChecks 3 to 5 (a page of check runs and the combined status, then the people; +1 the slice
+// Load more opened, +1 the roll-up past one page); commitMarks 1 (a page of commits' states).
 // Each carries the viewer's seal (lib/repo/collab.ts onRepo).
 
 import { accountByLogin, agentsByLogins } from "@githost/directory/read";
 import type * as Ci from "@githost/repo/ci";
 import { HttpError } from "@githost/lib/http-error";
 import * as CiClient from "@githost/repo/ci-client";
-import type { CiJob, CiRun, CiUser, CiWorkflow } from "../api";
+import type {
+  CheckRun,
+  CiJob,
+  CiRun,
+  CiUser,
+  CiWorkflow,
+  CommitCheckState,
+  CommitStatus,
+} from "../api";
 import type { CiConclusion } from "../ci";
 import { gap } from "../gaps";
+import { exactly, type Tally } from "../paging";
 import { namedOf } from "../reviews/read";
 import { onRepo, people, type People } from "../repo/collab";
 import type { Services } from "../services/request";
@@ -295,6 +306,147 @@ export async function jobPage(
   );
   const who = await people(s, runIds(run));
   return { job: jobOf(job), run: runOf(run, who) };
+}
+
+/** repo's check run as a commit's checks draw it; a workflow job's carries its run. */
+export function checkRunOf(c: Ci.CheckVal, who: People): CheckRun {
+  return {
+    id: c.checkId,
+    name: c.name,
+    status: c.status,
+    conclusion: conclusionOf(c.conclusion),
+    started_at: isoOrNull(c.startedAt),
+    completed_at: isoOrNull(c.completedAt),
+    details_url: c.detailsUrl,
+    output: { title: c.output.title, summary: c.output.summary },
+    creator: userOf(who, c.creator.accountId),
+    workflow_run_id: c.kind === "job" ? c.runId : null,
+  };
+}
+
+/** repo's commit status as a commit's checks draw it. */
+export function statusOf(st: Ci.StatusVal, who: People): CommitStatus {
+  return {
+    id: st.statusId,
+    context: st.context,
+    state: st.state,
+    description: st.description,
+    target_url: st.targetUrl,
+    creator: userOf(who, st.creator.accountId),
+    updated_at: iso(st.updatedAt),
+  };
+}
+
+/** repo's roll-up of a commit as its mark draws it: null where nothing reported; an error fails. */
+export function commitStateOf(c: Ci.CommitState): CommitCheckState | null {
+  if (c.state === null) return null;
+  return {
+    state: c.state === "error" ? "failure" : c.state,
+    total: c.total,
+    failing: c.failing,
+    pending: c.pending,
+  };
+}
+
+/** How many check runs a commit's page reads at once (repo's page at most). */
+export const CHECKS_LISTED = 100;
+
+/** A commit's checks as its page draws them (ChecksSummary). */
+export interface CommitChecks {
+  /** The first page of check runs, failing first. */
+  readonly head: CheckRun[];
+  /** The slice Load more opened (`after`), following the first page's. */
+  readonly chunk: CheckRun[];
+  /** Past what's shown: how many more (when the roll-up says), and the cursor that reads them. */
+  readonly more: { n: Tally | null; after: string } | null;
+  /** The newest status per context, failing first. */
+  readonly statuses: CommitStatus[];
+  /** Every check and status rolled up, read only when one page doesn't hold them. */
+  readonly rollup: CommitCheckState | null;
+}
+
+/**
+ * A commit's checks: the first page of its check runs (failing first) and its combined status
+ * together, with the slice at `after` (Load more's cursor) beside them; then the people they name
+ * and, when a page doesn't hold them all, repo's roll-up of every one. At most five calls,
+ * whatever the count.
+ */
+export async function commitChecks(
+  s: Services,
+  repoId: number,
+  oid: string,
+  after: string | undefined,
+): Promise<CommitChecks> {
+  const checks = (cursor: string | undefined) =>
+    onRepo(s, "repo ci checks", (a) =>
+      CiClient.listChecks(a, repoId, oid, {
+        cursor,
+        limit: CHECKS_LISTED,
+        order: "state",
+      }),
+    );
+  const [first, slice, combined] = await Promise.all([
+    checks(undefined),
+    // A cursor that no longer reads (a stale link) shows the first page alone.
+    after === undefined ? null : checks(after).catch(() => null),
+    onRepo(s, "repo ci status", (a) => CiClient.combinedStatus(a, repoId, oid)),
+  ]);
+  const chunk = first.next === null ? [] : (slice?.items ?? []);
+  const next = first.next === null ? null : (slice ?? first).next;
+  const cut =
+    first.next !== null || combined.totalCount > combined.statuses.length;
+  const [who, states] = await Promise.all([
+    people(s, [
+      ...first.items.map((c) => c.creator.accountId),
+      ...chunk.map((c) => c.creator.accountId),
+      ...combined.statuses.map((st) => st.creator.accountId),
+    ]),
+    cut
+      ? onRepo(s, "repo ci states", (a) =>
+          CiClient.commitStates(a, repoId, [oid]),
+        )
+      : null,
+  ]);
+  const rollup = states?.[0] === undefined ? null : commitStateOf(states[0]);
+  // The roll-up counts statuses too: the check runs are the rest.
+  const hidden =
+    rollup === null
+      ? null
+      : rollup.total - combined.totalCount - first.items.length - chunk.length;
+  return {
+    head: first.items.map((c) => checkRunOf(c, who)),
+    chunk: chunk.map((c) => checkRunOf(c, who)),
+    more:
+      next === null
+        ? null
+        : {
+            n: hidden === null ? null : exactly(Math.max(0, hidden)),
+            after: next,
+          },
+    statuses: combined.statuses.map((st) => statusOf(st, who)),
+    rollup,
+  };
+}
+
+/**
+ * Each listed commit's checks, rolled up, by oid (one call, at most 100 commits): a commit nothing
+ * reported on has no entry.
+ */
+export async function commitMarks(
+  s: Services,
+  repoId: number,
+  oids: readonly string[],
+): Promise<Record<string, CommitCheckState>> {
+  if (oids.length === 0) return {};
+  const states = await onRepo(s, "repo ci states", (a) =>
+    CiClient.commitStates(a, repoId, oids.slice(0, 100)),
+  );
+  const out: Record<string, CommitCheckState> = {};
+  for (const c of states) {
+    const st = commitStateOf(c);
+    if (st !== null) out[c.oid] = st;
+  }
+  return out;
 }
 
 /**

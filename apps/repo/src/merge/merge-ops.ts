@@ -370,7 +370,10 @@ function requestAttempt(
     );
 }
 
-/** A check finished at `head`: the pulls with auto-merge there are reconsidered. */
+/**
+ * A check changed at `head`: the pulls with auto-merge there are reconsidered, and the open pulls
+ * there have their waiting-on refreshed (a failing required check waits on the author).
+ */
 function checksChanged(
   access: Repo.ContextAccess,
   head: Repo.Oid,
@@ -382,6 +385,7 @@ function checksChanged(
     AUTO_AT_HEAD,
   ))
     requestAttempt(access, n, now);
+  PullsOps.checksChanged(access, head, now);
 }
 
 /** Keep auto-merge's prior setting for `number` (null when it was off), and arm the sweep. */

@@ -15,6 +15,9 @@ import * as Overlap from "../src/overlap/overlap.ts";
 import * as PullsOps from "../src/pulls/pulls-ops.ts";
 import * as PullsSql from "../src/pulls/pulls-sql.ts";
 import * as RefsOps from "../src/refs/refs-ops.ts";
+import * as ReplicationTranslate from "../src/replication/replication-translate.ts";
+import { NONE_ADDED } from "../src/replication/replication-translate.ts";
+import type * as Reviews from "../src/tenant/reviews/reviews.ts";
 import * as ProtectionSql from "../src/protection/protection-sql.ts";
 import * as Protection from "../src/protection/protection.ts";
 import type * as Repo from "../src/repo/repo.ts";
@@ -748,4 +751,71 @@ describe("merge: auto-merge", () => {
     );
     expect(out.failing).toEqual(["lint"]);
   });
+
+  it("a failing required check makes the pull wait on its author, named on its Tenant entry, until it passes", async () => {
+    const out = await withCollab((access) => {
+      const n = openPull(access);
+      const { sql } = access.context;
+      const repoId = access.context.entity.repoId;
+      ProtectionSql.put(
+        sql,
+        "main",
+        {
+          ...Protection.MIGRATED,
+          reviews: null,
+          checks: { strict: false, contexts: ["ci/test"], runner: [] },
+        },
+        OWNER,
+        T0,
+      );
+      const agent = acting(AGENT, "write", OWNER);
+      const now = () => ({
+        waiting: PullsSql.select(sql, repoId, n)?.waitingOn.kind,
+        failing: entryPull(
+          ReplicationTranslate.review(sql, repoId, n, NONE_ADDED),
+        )?.failingRequired,
+      });
+      const before = now();
+      // A check that isn't required fails: still not the author's move.
+      CiOps.createCheck(
+        access,
+        agent,
+        { name: "lint", headOid: B, conclusion: "failure" },
+        T0,
+      );
+      const optional = now();
+      CiOps.createCheck(
+        access,
+        agent,
+        { name: "ci/test", headOid: B, conclusion: "failure" },
+        T0 + 1,
+      );
+      const failed = now();
+      CiOps.createStatus(
+        access,
+        agent,
+        B,
+        { state: "success", context: "other" },
+        T0 + 2,
+      );
+      CiOps.createCheck(
+        access,
+        agent,
+        { name: "ci/test", headOid: B, conclusion: "success" },
+        T0 + 3,
+      );
+      return { before, optional, failed, passed: now() };
+    });
+    expect(out.before).toEqual({ waiting: "reviewers", failing: [] });
+    expect(out.optional).toEqual({ waiting: "reviewers", failing: [] });
+    expect(out.failed).toEqual({ waiting: "author", failing: ["ci/test"] });
+    expect(out.passed).toEqual({ waiting: "reviewers", failing: [] });
+  });
 });
+
+/** The pull part of a review upsert, if it carries one. */
+function entryPull(
+  o: ReturnType<typeof ReplicationTranslate.review>,
+): Reviews.Pull | null {
+  return o.type === "review/upsert" ? o.entry.pull : null;
+}
