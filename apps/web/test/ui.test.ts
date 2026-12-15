@@ -26,6 +26,7 @@ import {
   LIMITED_SESSION,
   SESSION,
   TOKEN,
+  TOKEN_SESSION,
   mockAuth,
 } from "./mock/auth-worker.ts";
 import { mockRepo, seedDirectory } from "./mock/repo-worker.ts";
@@ -4372,6 +4373,13 @@ void describe("server rendering", () => {
     ).text();
     assert.match(methods, /ada@example\.com/);
     assert.match(methods, /Your only sign-in method/);
+    // Signed in with a token, she's told why she can't make one (tests/signin: nor link a provider).
+    const byToken = { cookie: `githost_session=${TOKEN_SESSION}` };
+    const noForm = await (
+      await fetch(`${base}/settings/tokens?new=1`, { headers: byToken })
+    ).text();
+    assert.doesNotMatch(noForm, /id="token-name"/);
+    assert.match(noForm, /You signed in with a token/);
     const instance = await (
       await fetch(`${base}/settings/instance/sign-in?claimed=1`, {
         headers: { cookie },
@@ -4390,6 +4398,26 @@ void describe("server rendering", () => {
     });
     assert.equal(renamed.status, 303);
     assert.match(renamed.headers.get("location") ?? "", /done=Saved/);
+    // A sign-in link is shown once, in the response that makes it.
+    const links = (form: Record<string, string>) =>
+      fetch(`${base}/settings/instance/sign-in`, {
+        method: "POST",
+        body: new URLSearchParams(form),
+        headers: {
+          cookie,
+          origin: base,
+          "content-type": "application/x-www-form-urlencoded",
+        },
+        redirect: "manual",
+      });
+    const link = await links({ action: "link", login: "grace", hours: "1" });
+    assert.equal(link.status, 200);
+    assert.match(link.headers.get("cache-control") ?? "", /no-store/);
+    assert.match(await link.text(), /signin\/link\?code=onceonly/);
+    const nobody = await links({ action: "link", login: "zed", hours: "24" });
+    assert.match(nobody.headers.get("location") ?? "", /failed=.*No\+such/);
+    const ended = await links({ action: "unlink", login: "grace" });
+    assert.match(ended.headers.get("location") ?? "", /done=Revoked\+the/);
   });
 
   void test("sign-in never redirects off-site", async () => {
