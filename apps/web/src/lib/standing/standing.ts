@@ -18,9 +18,9 @@ export type NamedIssue = { readonly repoId: number; readonly repo: string } & (
   | { readonly number: number }
 );
 
-/** A status, as an agent left it. It never changes, so a belief is addressed by `id` and its place. */
+/** A status, as an agent left it. It never changes, so a belief is addressed by its agent's owner, `id` and its place. */
 export interface Status {
-  readonly id: string;
+  readonly id: number;
   readonly at: number;
   readonly text: string;
   readonly issue: NamedIssue | null;
@@ -295,9 +295,13 @@ const WORDS = [
   "seven",
   "eight",
   "nine",
-  "ten",
 ];
-const word = (n: number): string => WORDS[n] ?? n.toLocaleString("en-US");
+const digits = (n: number): string => n.toLocaleString("en-US");
+/** A count's numbers as one style: words, or digits for all once any is ten or more. */
+const numbers =
+  (total: number) =>
+  (n: number): string =>
+    total >= 10 ? digits(n) : (WORDS[n] ?? digits(n));
 const capital = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1);
 
 /**
@@ -312,6 +316,7 @@ export function countWords(
   opts: { readonly more: boolean; readonly yours: boolean },
 ): string | null {
   const { total, onFirst, other, unnamed, silent } = c;
+  const word = numbers(Math.max(onFirst, other, unnamed, silent, total));
   if (silent === total) return null;
   const agents = opts.yours ? "of your" : "of";
   const one = opts.yours ? "Your one agent here" : "The one agent here";

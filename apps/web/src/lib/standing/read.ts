@@ -3,9 +3,9 @@
 // the viewer. ./standing.ts puts them together; this reads and names them.
 //
 // Bounds, in subrequests, after the repository's own two (lib/repo/page.ts): the board, the record
-// summary, the open pull requests and the agents' statuses together (4); the first card's
+// summary, the open pull requests and the agents' statuses together (4, or 5 when the repository isn't the viewer's own); the first card's
 // history (1), for who put it first; which other repositories a status names the viewer may read
-// (1, only when one does); and everyone named (1). At most 7, whatever the repository holds.
+// (1, only when one does); and everyone named (1). At most 8, whatever the repository holds.
 
 import { HttpError } from "@githost/lib/http-error";
 import type * as Record_ from "@githost/repo/record";
@@ -21,6 +21,7 @@ import type { FoundRepo } from "../repo/page";
 import { readReviews, reviewIds, type Listed } from "../reviews/read";
 import type { Services } from "../services/request";
 import { agentsNow } from "./agents";
+import { assumedFor } from "./assumed";
 import { countWords, putFirst, standingOf, type Standing } from "./standing";
 
 /** The open pull requests read to find those ready for the viewer. */
@@ -32,7 +33,8 @@ export interface ReadyPull {
   readonly title: string;
   readonly author: User;
   readonly updatedAt: number;
-  /** What its author's newest status says it's assuming: merging this may settle it. */
+  /** What its author was assuming, as ./assumed.ts ties it to this pull request. Read from its newest
+   *  status alone, so it can leave one out (the pull request's own page reads them all). */
   readonly assuming: readonly string[];
 }
 
@@ -113,7 +115,7 @@ export async function readStanding(
       limit: PULLS_READ,
       sort: "waiting",
     }),
-    agentsNow(s, repoId),
+    agentsNow(s, repoId, found.view.repo.tenantId),
   ]);
   const open = openCards(board);
   const firsts = firstsOf(inRankOrder(open));
@@ -192,9 +194,12 @@ export async function readStanding(
       title: e.title,
       author: who(e.authorId),
       updatedAt: e.updatedAt,
-      assuming:
-        said.agents.find((a) => a.agentId === e.authorId)?.status?.assuming ??
-        [],
+      assuming: assumedFor(
+        said.agents.flatMap((a) =>
+          a.agentId === e.authorId && a.status !== null ? [a.status] : [],
+        ),
+        { repoId, number: e.number, openedAt: e.createdAt },
+      ).map((a) => a.text),
     })),
     who,
     named,

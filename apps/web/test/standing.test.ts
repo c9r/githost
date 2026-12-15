@@ -2,6 +2,7 @@
 // line says. The page is acted on without checking, so each case here is one it must not get wrong.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { assumedFor } from "../src/lib/standing/assumed.ts";
 import { inRankOrder } from "../src/lib/board-order.ts";
 import {
   countWords,
@@ -51,7 +52,7 @@ const agent = (
     said === null
       ? null
       : {
-          id: `s${agentId}`,
+          id: agentId,
           at: NOW - (said.ago ?? MIN),
           text: `agent ${agentId}`,
           issue: said.issue ?? null,
@@ -243,7 +244,7 @@ test("the first line's words", () => {
   // Nobody has said so, which isn't the same as nobody being on it.
   assert.equal(
     say({ total: 12, other: 1, otherOnBoard: false, silent: 11 }, true),
-    "Nobody has said they're on it yet. Of at least 12 agents, one is on other work and there's no word yet from 11.",
+    "Nobody has said they're on it yet. Of at least 12 agents, 1 is on other work and there's no word yet from 11.",
   );
   assert.equal(
     say({ total: 3, onFirst: 2, silent: 1 }, false, true),
@@ -292,4 +293,42 @@ test("two projects' own first cards are a tie, not somebody's choice; the root's
   const s = stand([pay, maps, root], []);
   assert.equal(s.first?.path, "z");
   assert.deepEqual(s.tied, []);
+});
+
+test("a pull request shows what its author assumed opening it, and said about it since, and no more", () => {
+  let id = 0;
+  const said = (
+    when: number,
+    issue: NamedIssue | null,
+    ...assuming: string[]
+  ) => ({ id: ++id, at: when, text: "", issue, assuming });
+  const pull = { repoId: HERE, number: 7, openedAt: 100 };
+  const job = at("job");
+  const statuses = [
+    said(140, at("other"), "about other work"),
+    said(130, { repoId: HERE, repo: "ada/maps", number: 7 }, "about the pull"),
+    said(120, null, "about nobody knows what"),
+    said(110, job, "found since", "nobody outside calls it"),
+    said(90, job, "nobody outside calls it"),
+    said(80, job, "first thought"),
+    said(70, at("before"), "the last piece of work"),
+  ];
+  assert.deepEqual(assumedFor(statuses, pull), [
+    { text: "about the pull", at: 130 },
+    { text: "found since", at: 110 },
+    { text: "nobody outside calls it", at: 110 },
+    { text: "first thought", at: 80 },
+  ]);
+  // Merged since: only what it was merged on.
+  assert.deepEqual(
+    assumedFor(statuses, { ...pull, mergedAt: 115 }).map((a) => a.at),
+    [110, 110, 80],
+  );
+  // Named no issue as it opened: only that one status, whatever came before.
+  assert.deepEqual(
+    assumedFor([said(90, null, "a"), said(80, job, "b")], pull),
+    [{ text: "a", at: 90 }],
+  );
+  // Everything it said came later, about nothing tied to this: nothing is claimed.
+  assert.deepEqual(assumedFor([said(120, null, "late")], pull), []);
 });
