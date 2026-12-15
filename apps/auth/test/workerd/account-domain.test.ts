@@ -1,39 +1,13 @@
-// The account aspect against its contract fixtures, in workerd: each fixture whose route is ported
-// runs in a fresh world and answers its status, with the fields it names exactly as the fixture
-// has them. The fakes of repo's Domains show what construction sent them.
+// Construction, beyond its fixtures (fixtures.test.ts): the fakes of repo's Domains show what it
+// sent them, a retry finishes what a crash left, and an Account never made stays empty.
 import { runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import * as Account from "../../src/account/account.ts";
 import { ACCOUNT_FIXTURES } from "../fixtures/account.ts";
 import { ACCOUNTS } from "../fixtures/fixture.ts";
-import {
-  makeWorld,
-  matched,
-  resetWorld,
-  send,
-  type AnyFixture,
-} from "./replay.ts";
+import { makeWorld, matched, resetWorld, send } from "./replay.ts";
 import type { Sent } from "./worker.ts";
-
-/** The routes this suite replays: the account aspect's, as far as they're ported. */
-const PORTED = new Set([
-  "POST /",
-  "GET /",
-  "PATCH /",
-  "GET /site-admin",
-  "GET /whoami",
-]);
-
-/** A fixture waiting on another aspect's port, by name, with why. */
-const WAITING: Readonly<Record<string, string>> = {
-  "an agent asks who it is: its account, session and budget":
-    "an agent's session and budget come with their aspects",
-};
-
-const replayed: AnyFixture[] = Object.values(ACCOUNT_FIXTURES).filter(
-  (f) => PORTED.has(f.method + " " + f.route) && WAITING[f.name] === undefined,
-);
 
 async function sentTo(
   namespace: DurableObjectNamespace,
@@ -44,18 +18,6 @@ async function sentTo(
     async (_instance, state) => (await state.storage.get<Sent[]>("sent")) ?? [],
   );
 }
-
-describe("the account aspect's fixtures", () => {
-  for (const f of replayed)
-    it(f.name, async () => {
-      await makeWorld(f);
-      const { status, body } = await send(f);
-      expect({ status, body: matched(body, f.match) }).toEqual({
-        status: f.status,
-        body: matched(f.answer, f.match),
-      });
-    });
-});
 
 describe("construction", () => {
   it("makes an organization's Tenant with its first owner, then its Inbox, before its row", async () => {

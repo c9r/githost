@@ -2,9 +2,9 @@
 // the credential it stands for, signed with this run's keys (vitest.config.ts provides the rings),
 // and its world is made first through auth's own construction route.
 //
-// The world: the Account a fixture calls exists, unless the fixture constructs it (201) or shows
-// it was never made (404); and `admin` exists as a site administrator, since an administrator's
-// check reads the caller's own Account.
+// The world: the Account a fixture calls exists, and so does every account its caller is or acts
+// for (an administrator's check reads the caller's own Account), unless the fixture constructs it
+// (201) or shows it was never made (404); and `admin` exists as a site administrator.
 import type { Principal } from "@githost/lib/claims";
 import { importSigningKey, signClaims } from "@githost/lib/claims-sign";
 import { env, runInDurableObject } from "cloudflare:test";
@@ -207,15 +207,21 @@ async function makeWorld(f: AnyFixture): Promise<void> {
       siteAdmin: true,
     });
   });
-  if (
-    f.account !== null &&
-    f.account !== "admin" &&
-    f.status !== 201 &&
-    f.status !== 404
-  ) {
-    const called = await construct(f.account);
-    if (called.status !== 201)
-      throw new Error(f.account + ": " + (await called.text()));
+  const accounts = new Set<FixtureAccount>();
+  if (f.account !== null && f.status !== 201 && f.status !== 404)
+    accounts.add(f.account);
+  if (f.caller.kind === "seal" || f.caller.kind === "raw")
+    accounts.add(f.caller.as);
+  if (f.caller.kind === "service" && f.caller.for !== null)
+    accounts.add(f.caller.for);
+  // A construction's own target, and a never-made account, stay unmade.
+  if (f.account !== null && (f.status === 201 || f.status === 404))
+    accounts.delete(f.account);
+  accounts.delete("admin");
+  for (const account of accounts) {
+    const made = await construct(account);
+    if (made.status !== 201)
+      throw new Error(account + ": " + (await made.text()));
   }
 }
 

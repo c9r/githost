@@ -160,17 +160,18 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     method: "GET",
     path: "/rate",
     accepts: [principal],
-    subrequests: 0,
-    summary: "The caps and buckets: an administrator.",
+    subrequests: 1,
+    summary:
+      "The caps and buckets: an administrator (the caller's Account says it is one, 1).",
   },
   {
     aspect: "ratelimit",
     method: "PUT",
     path: "/rate",
     accepts: [principal],
-    subrequests: 0,
+    subrequests: 1,
     summary:
-      "Set the caps: an administrator any; an agent's person owner core and graphql, up to the defaults.",
+      "Set the caps: an administrator any (the caller's Account says it is one, 1); an agent's person owner core and graphql, up to the defaults.",
   },
   {
     aspect: "agents",
