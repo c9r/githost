@@ -96,6 +96,71 @@ describe("agents", () => {
     ).toBe(404);
   });
 
+  it("gives either kind the grant asked for, its repositories as the caller reads them", async () => {
+    for (const path of ["/user/agents", "/orgs/acceptance/agents"]) {
+      const w = fakeWorld();
+      const r = await call(w, "POST", "/api/v3" + path, {
+        auth: "Bearer " + w.accounts.person.token,
+        body: {
+          name: "reader",
+          grant: {
+            permissions: { contents: "read" },
+            repositories: ["acceptance/pin"],
+            refs: ["main"],
+            expires_at: "2030-01-01T00:00:00Z",
+          },
+        },
+      });
+      expect(r.status, JSON.stringify(r.body)).toBe(201);
+      expect(
+        w.sent.find((s) => s.to === "account" && s.path === "/agents")?.body,
+      ).toEqual({
+        name: "reader",
+        displayName: null,
+        budget: null,
+        grant: {
+          scopes: { contents: "read" },
+          repos: [501],
+          refs: ["main"],
+          paths: null,
+          expiresAt: Date.parse("2030-01-01T00:00:00Z"),
+        },
+      });
+    }
+  });
+
+  it("refuses what it wouldn't do, making nothing: a budget, an unknown field, a half-said grant", async () => {
+    const w = fakeWorld();
+    const grant = { permissions: { contents: "read" }, repositories: "all" };
+    for (const [body, said] of [
+      [{ budget_usd: 5 }, "budget_usd"],
+      [{ grant: { ...grant, budget_usd: 5 } }, "grant.budget_usd"],
+      [{ login: "reader" }, "login"],
+      [{ permissions: { contents: "read" } }, "permissions"],
+      [{ grant: { ...grant, scopes: {} } }, "grant.scopes"],
+      [{ grant: "read" }, "grant"],
+      [{ grant: { permissions: {} } }, "grant.repositories"],
+      [{ grant: { repositories: "all" } }, "permissions"],
+      [
+        { grant: { ...grant, repositories: ["nobody/secret"] } },
+        "nobody/secret",
+      ],
+    ] as const)
+      for (const path of ["/user/agents", "/orgs/acceptance/agents"]) {
+        const r = await call(w, "POST", "/api/v3" + path, {
+          auth: "Bearer " + w.accounts.person.token,
+          body: { name: "reader", ...body },
+        });
+        expect(r.status, JSON.stringify(body)).toBe(422);
+        expect(r.body).toMatchObject({
+          message: expect.stringContaining(said) as unknown,
+        });
+      }
+    expect(w.sent.some((s) => s.to === "account" && s.path === "/agents")).toBe(
+      false,
+    );
+  });
+
   it("revokes and restores an agent at its own object; a restore answers a new token", async () => {
     const w = fakeWorld();
     const auth = "Bearer " + w.accounts.person.token;

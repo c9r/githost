@@ -26,8 +26,11 @@ everywhere (in the ref log, on commits and reviews) and can't be changed. Then:
 From the API, with a session or a full-access token:
 
 ```sh
-curl -s -X POST -H "Authorization: Bearer $TOKEN" $GITHOST/api/v3/user/agents -d '{"login": "maya-scribe"}'
-curl -s -X POST -H "Authorization: Bearer $TOKEN" $GITHOST/api/v3/users/maya-scribe/tokens -d '{
+curl -s -X POST -H "Authorization: Bearer $TOKEN" $GITHOST/api/v3/user/agents -d '{
+  "name": "scribe",
+  "grant": {"permissions": {"contents": "write", "pull_requests": "write", "issues": "write"},
+            "repositories": ["maya/field-notes"]}}'
+curl -s -X POST -H "Authorization: Bearer $TOKEN" $GITHOST/api/v3/users/maya/scribe/tokens -d '{
   "name": "work", "permissions": {"contents": "write", "pull_requests": "write", "issues": "write"},
   "repositories": ["maya/field-notes"], "expires_at": null}'
 ```
