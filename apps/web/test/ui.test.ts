@@ -1045,7 +1045,10 @@ void describe("server rendering", () => {
     assert.match(held, /not yet approved/);
     assert.match(held, /Approve and run/);
     // It waits on someone, so it reads as attention; it hasn't started, so no Took, and no jobs.
-    assert.match(held, /label-attention[^"]*"[^>]*>[\s\S]{0,400}not yet approved/);
+    assert.match(
+      held,
+      /label-attention[^"]*"[^>]*>[\s\S]{0,400}not yet approved/,
+    );
     assert.match(held, /someone who can write to it approves them/);
     assert.match(held, /<dt[^>]*>Queued<\/dt>/);
     assert.doesNotMatch(held, /<dt[^>]*>Took<\/dt>/);
@@ -2210,8 +2213,11 @@ void describe("server rendering", () => {
     });
     const tick = (await (
       await get("/-/read/session?agent=ada/builder-1&session=s2")
-    ).json()) as { state: string };
+    ).json()) as { state: string; events: { repo: string }[] };
     assert.equal(tick.state, "running");
+    // Its acts from its home, kept where the viewer still reads them: atlas's.
+    assert.ok(tick.events.length > 0);
+    assert.ok(tick.events.every((e) => e.repo === "acceptance/atlas"));
     assert.equal(
       (await get("/-/read/transcript?agent=ada/builder-1&session=s9&from=0"))
         .status,

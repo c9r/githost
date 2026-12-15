@@ -13,8 +13,16 @@ import {
 } from "@githost/directory/read";
 import { HttpError } from "@githost/lib/http-error";
 import type { GitEvent } from "../api";
-import { eventsPage } from "../events/read";
-import { gap } from "../gaps";
+import {
+  eventIds,
+  eventRows,
+  shownEvents,
+  type EventsAsk,
+} from "../events/read";
+import * as ReadsClient from "@githost/repo/reads";
+import * as Tenant from "@githost/repo/tenant";
+import { people } from "../repo/collab";
+import { repoNames } from "../reviews/read";
 import {
   shownState,
   type AgentSession,
@@ -250,14 +258,8 @@ export async function sessionPage(
           throw e;
         },
       ),
-      // Its acts, from the viewer's own sources (gap agent-feed: not the Tenants past them).
-      eventsPage(s, {
-        cursor: null,
-        after: null,
-        wait: 0,
-        limit: 50,
-        actorId: gap("agent-feed", agent.id),
-      }),
+      // Its acts, wherever it acted, in repositories the viewer reads.
+      agentActivity(s, agent, null, 50),
     ],
   );
   const followed = d.resumes === d.renews ? older : resumed;
@@ -329,13 +331,7 @@ export async function sessionTick(
     onAccount(s, "auth budget", (a) =>
       BudgetClient.getBudget(a, ref, { before: null, limit: 1 }),
     ),
-    eventsPage(s, {
-      cursor: null,
-      after: null,
-      wait: 0,
-      limit: 30,
-      actorId: gap("agent-feed", agent.id),
-    }),
+    agentActivity(s, agent, null, 30),
   ]);
   // Names aren't shown here: the state reads none.
   const session = sessionFrom(d, agent.login, () => "");
@@ -345,5 +341,71 @@ export async function sessionTick(
       d.state === "ended" ? null : budgetFrom(budget.state),
     ),
     events: feed.events,
+  };
+}
+
+/** A page of an agent's activity, as its pages show it. */
+export interface AgentActivity {
+  /** Oldest first, only in repositories the viewer still reads. */
+  readonly events: readonly GitEvent[];
+  /** The next, older page's cursor; null at the end of what's kept. A thinned page keeps it. */
+  readonly cursor: string | null;
+  /** What's kept starts here: "activity from the last 90 days". */
+  readonly retainedSince: number;
+}
+
+/**
+ * Agent `agent`'s activity across the Tenants it acts in, from its home (Tenant.agentActivity),
+ * a page of `limit` after `cursor`; each page's repositories re-checked against what the viewer
+ * reads now, as the reads would (POST /reads/readable).
+ *
+ * Bounds, in subrequests: the home 1, names 1, repositories 1, readable 1.
+ */
+export async function agentActivity(
+  s: Services,
+  agent: DirectoryAgent,
+  cursor: string | null,
+  limit: number,
+): Promise<AgentActivity> {
+  const answer = await s.withSeal(async (on) => {
+    s.budget.spend("tenant agent activity");
+    return Tenant.agentActivity(
+      { TenantDomain: (await s.env()).TenantDomain, token: on ?? undefined },
+      { tenantId: agent.ownerId },
+      { accountId: agent.id, cursor, limit },
+    );
+  });
+  const asked: EventsAsk = { cursor, after: null, wait: 0, limit };
+  const kept = shownEvents(
+    { events: answer.events, cursor: answer.cursor, tail: null },
+    asked,
+  );
+  const [who, repo] = await Promise.all([
+    people(s, eventIds(kept)),
+    repoNames(
+      s,
+      kept.map((e) => e.repoId),
+    ),
+  ]);
+  const rows = eventRows(kept, who, repo);
+  const names = [...new Set(rows.map((r) => r.repo))].flatMap((n) => {
+    const slash = n.indexOf("/");
+    return slash < 0
+      ? []
+      : [{ owner: n.slice(0, slash), name: n.slice(slash + 1) }];
+  });
+  const readable =
+    names.length === 0
+      ? new Set<string>()
+      : await s.withSeal(async (on) => {
+          s.budget.spend("repo reads readable");
+          const { reads } = await s.rest(on);
+          const found = await ReadsClient.readable(reads, { names });
+          return new Set(found.found.map((f) => f.asked.toLowerCase()));
+        });
+  return {
+    events: rows.filter((r) => readable.has(r.repo.toLowerCase())),
+    cursor: answer.cursor,
+    retainedSince: answer.retainedSince,
   };
 }

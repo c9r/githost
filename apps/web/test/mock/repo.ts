@@ -969,6 +969,17 @@ export default {
         ...(after === null || after === "" ? { omitted: 1 } : {}),
       });
     }
+    // Which names the reader reads: atlas, of what's asked.
+    if (request.method === "POST" && url.pathname === "/reads/readable") {
+      const body = (await request.json()) as {
+        names: { owner: string; name: string }[];
+      };
+      return json({
+        found: body.names
+          .filter((n) => n.owner === "acceptance" && n.name === "atlas")
+          .map(() => ({ asked: "acceptance/atlas", repo: atlasEntry })),
+      });
+    }
     const action = /^\/code\/([a-z]+)$/.exec(url.pathname)?.[1];
     if (request.method !== "POST" || action === undefined)
       return json({ message: "Not Found" }, 404);
@@ -2739,6 +2750,18 @@ const TENANTS: Record<
     if (method === "GET" && url.pathname === "/views/sources")
       return json({
         sources: [{ sourceId: 1, sig: null, epoch: 0, role: "owner" }],
+      });
+    // builder-1's activity, kept at ada's (its home): its push to atlas, wherever atlas's feed has
+    // it; the feed keeps 90 days.
+    if (method === "GET" && url.pathname === "/views/activity")
+      return json({
+        events: feedEvents
+          .filter(
+            (e) => String(e.actorId) === url.searchParams.get("accountId"),
+          )
+          .map((e) => ({ ...e, tenantId: 1 })),
+        cursor: null,
+        retainedSince: Date.UTC(2026, 8, 10),
       });
     // The people in ada's repositories: grace on two, her own agent (on her Agents list already),
     // and acceptance's agent scout on one. After `102.grace`, a short page with more to follow, as
