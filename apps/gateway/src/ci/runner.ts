@@ -11,7 +11,7 @@
 // that dispatch alone, and the runner's own door takes a derived secret.
 
 import type { Container, Fetcher } from "@cloudflare/workers-types";
-import { StartOnce, type StartPlan } from "../container-start";
+import { readyOrRefused, StartOnce, type StartPlan } from "../container-start";
 import { CEILINGS } from "../ceilings";
 import {
   budgetEntryPoints,
@@ -290,8 +290,14 @@ export class Runner extends CountedDurableObject<Env> {
   }
 
   override async fetch(req: Request): Promise<Response> {
-    // One start, however many calls arrive while the runner comes up (container-start.ts).
-    await this.starts.ready(this.container(), this.plan(this.dispatchOf(req)));
+    // One start, however many calls arrive while the runner comes up (container-start.ts). A start
+    // the platform refuses is a 503, which trySend retries: the run stays queued.
+    const refused = await readyOrRefused(
+      this.starts,
+      this.container(),
+      this.plan(this.dispatchOf(req)),
+    );
+    if (refused !== undefined) return refused;
     return this.container().getTcpPort(PORT).fetch(req);
   }
 }

@@ -132,9 +132,15 @@ export async function searchApi(
     incomplete_results: false,
     items: [],
   };
-  {
-    // Always asked, even with nothing indexed, so an unreadable query is a 422 either way.
-    const at = manifests[0]?.key ?? "r0";
+  // Nothing indexed: nothing to search, and no engine to ask. (This once asked a fixed engine,
+  // `r0`, to parse the query, which sent every tenant's unindexed searches to one Container:
+  // notebooks/choke-points.md.) The answer says which repositories aren't indexed yet; a query the
+  // engine can't read is a 422 once there's something to read it against.
+  const [first] = manifests;
+  if (first !== undefined) {
+    // The engine of the first repository asked for: the query reads every named repository's
+    // segments there (≤ 100, each named, so its load follows traffic about that repository).
+    const at = first.key;
     const res = await engineFetch(
       env,
       `${env.ENGINE_URL}/repos/${encodeURIComponent(at)}/search/query`,
