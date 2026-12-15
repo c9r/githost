@@ -233,7 +233,9 @@ fn entry_at(commit: &gix::Commit<'_>, path: &str) -> Res<EntryId> {
 
 /// History, optionally limited to a path, newest first by commit time.
 ///
-/// `{start: [oid], path?, limit?, skip?, cursor?, maxScan?}` → `{commits, next, scanned}`.
+/// `{start: [oid], hide?: [oid], path?, limit?, skip?, cursor?, maxScan?}` → `{commits, next, scanned}`.
+/// With `hide`, only commits those don't reach: what moving a branch from one to the other brought.
+/// More of them than `maxScan` answers none, with `next` "" (no cursor goes on from it).
 /// With a path, a commit is listed if the path's entry differs from every parent's; when it
 /// matches some parent's (TREESAME), only that parent is followed (git's default history
 /// simplification). At most `maxScan` commits are walked per request; `next` is an opaque
@@ -251,13 +253,28 @@ fn history(g: &gix::Repository, o: &Value) -> Res<Value> {
         Some(_) => return Ok(json!({"commits": [], "next": null, "scanned": 0})),
         None => api::oids(o, "start")?,
     };
+    // `hide`: only commits these don't reach, so a landing's own (old..new).
+    let inside: Option<HashSet<ObjectId>> = match o.get("hide") {
+        None | Some(Value::Null) => None,
+        Some(_) => {
+            let mut s = HashSet::new();
+            for info in g.rev_walk(start.iter().copied()).with_hidden(api::oids(o, "hide")?).all()? {
+                if s.len() >= max_scan {
+                    return Ok(json!({"commits": [], "next": "", "scanned": s.len(), "skipped": skip}));
+                }
+                s.insert(info?.id);
+            }
+            Some(s)
+        }
+    };
+    let walks = |id: &ObjectId| inside.as_ref().is_none_or(|s| s.contains(id));
     // Newest first; equal times leave in the order they were queued (git's commit_list_insert_by_date).
     let mut queue: BinaryHeap<(i64, Reverse<u64>, ObjectId)> = BinaryHeap::new();
     let mut seq = 0u64;
     let mut seen: HashSet<ObjectId> = HashSet::new();
     let mut entries: HashMap<ObjectId, EntryId> = HashMap::new();
     for id in start {
-        if seen.insert(id) {
+        if walks(&id) && seen.insert(id) {
             let c = g.find_commit(id)?;
             queue.push((commit_time(&c), Reverse(seq), id));
             seq += 1;
@@ -306,7 +323,7 @@ fn history(g: &gix::Repository, o: &Value) -> Res<Value> {
             }
         };
         for p in follow {
-            if seen.insert(p) {
+            if walks(&p) && seen.insert(p) {
                 let pc = g.find_commit(p)?;
                 queue.push((commit_time(&pc), Reverse(seq), p));
                 seq += 1;

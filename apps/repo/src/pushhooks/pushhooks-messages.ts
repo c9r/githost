@@ -2,6 +2,7 @@
 // `contract`. RepoService built it from the leaf's answers, already checked (pushhooks-check.ts);
 // this holds the shape, so a stored registration is always one judge() can read.
 import { HttpError } from "@githost/lib/http-error";
+import { EVENTS } from "@githost/hooks/types";
 import type {
   Builtins,
   HookEvent,
@@ -28,15 +29,20 @@ const nullableStr = (v: unknown, at: string): string | null =>
 const bool = (v: unknown, at: string): boolean =>
   typeof v === "boolean" ? v : contract(at + " must be a boolean");
 
-const list = <T>(v: unknown, at: string, f: (x: unknown, at: string) => T): T[] =>
-  Array.isArray(v) ? v.map((x, i) => f(x, `${at}[${String(i)}]`)) : contract(at + " must be a list");
+const list = <T>(
+  v: unknown,
+  at: string,
+  f: (x: unknown, at: string) => T,
+): T[] =>
+  Array.isArray(v)
+    ? v.map((x, i) => f(x, `${at}[${String(i)}]`))
+    : contract(at + " must be a list");
 
 const strings = (v: unknown, at: string): string[] => list(v, at, str);
 
 const nullableStrings = (v: unknown, at: string): string[] | null =>
   v === null ? null : strings(v, at);
 
-const EVENTS: readonly HookEvent[] = ["push", "pushed"];
 const OUTCOMES: readonly Outcome[] = [
   "pass",
   "refuse",
@@ -48,7 +54,10 @@ const OUTCOMES: readonly Outcome[] = [
 ];
 
 function event(v: unknown, at: string): HookEvent {
-  return EVENTS.find((e) => e === v) ?? contract(at + " must be push or pushed");
+  return (
+    EVENTS.find((e) => e === v) ??
+    contract(at + " must be an event a hook can have")
+  );
 }
 
 function hook(v: unknown, at: string): RegisteredHook {
@@ -62,6 +71,7 @@ function hook(v: unknown, at: string): RegisteredHook {
     content: bool(v.content, at + ".content"),
     partial: bool(v.partial, at + ".partial"),
     catches: bool(v.catches, at + ".catches"),
+    from: v.from === "anyone" ? "anyone" : null,
   };
 }
 
@@ -85,7 +95,9 @@ function registrationWrite(v: unknown, at: string): RegistrationWrite {
   return {
     ref: str(v.ref, at + ".ref"),
     registration:
-      v.registration === null ? null : registration(v.registration, at + ".registration"),
+      v.registration === null
+        ? null
+        : registration(v.registration, at + ".registration"),
     code: nullableStr(v.code, at + ".code"),
   };
 }
@@ -100,7 +112,8 @@ function run(v: unknown, at: string): Run {
     hook: str(v.hook, at + ".hook"),
     event: event(v.event, at + ".event"),
     outcome:
-      OUTCOMES.find((o) => o === v.outcome) ?? contract(at + ".outcome is not an outcome"),
+      OUTCOMES.find((o) => o === v.outcome) ??
+      contract(at + ".outcome is not an outcome"),
     message: nullableStr(v.message, at + ".message"),
     ms:
       typeof ms === "number" && Number.isFinite(ms) && ms >= 0
@@ -120,7 +133,10 @@ function parseVerdict(v: unknown): Verdict | null {
       by === null
         ? null
         : isRecord(by)
-          ? { tree: str(by.tree, "hooks.judgedBy.tree"), bundle: nullableStr(by.bundle, "hooks.judgedBy.bundle") }
+          ? {
+              tree: str(by.tree, "hooks.judgedBy.tree"),
+              bundle: nullableStr(by.bundle, "hooks.judgedBy.bundle"),
+            }
           : contract("hooks.judgedBy must be an object or null"),
     refused: list(v.refused, "hooks.refused", (x, at) =>
       Array.isArray(x) && x.length === 2
@@ -130,7 +146,9 @@ function parseVerdict(v: unknown): Verdict | null {
     lines: strings(v.lines, "hooks.lines"),
     runs: list(v.runs, "hooks.runs", run),
     registration:
-      v.registration === null ? null : registrationWrite(v.registration, "hooks.registration"),
+      v.registration === null
+        ? null
+        : registrationWrite(v.registration, "hooks.registration"),
     registered: bool(v.registered, "hooks.registered"),
   };
 }

@@ -51,6 +51,7 @@ import type * as Repo from "../repo/repo.ts";
 import type * as Refs from "../refs/refs.ts";
 import * as PullsOps from "../pulls/pulls-ops.ts";
 import * as PushHooksJudge from "../pushhooks/pushhooks-judge.ts";
+import * as PushHooksLanding from "../pushhooks/pushhooks-landing.ts";
 import * as PushHooksOps from "../pushhooks/pushhooks-ops.ts";
 import * as PullsSql from "../pulls/pulls-sql.ts";
 import * as Pulls from "../pulls/pulls.ts";
@@ -611,14 +612,18 @@ function applyReceive(
         : RefsOps.apply(access, going, write, now, req.atomic);
     const applied = going.filter((_, i) => results[i]?.ok === true);
     // The registration this push makes, only with its default branch's update (main's applied(ref)).
-    if (hooked !== null)
+    if (hooked !== null) {
+      const registered = applied.find(
+        (u) => u.name === hooked.registration?.ref,
+      );
       PushHooksOps.registerIfApplied(
         sql,
         hooked,
-        (ref) => applied.some((u) => u.name === ref),
+        (ref) => ref === registered?.name,
         subject.login ?? "anonymous",
         now,
       );
+    }
     // An atomic push whose update failed applies nothing, its proposals included (main's).
     const proposed = proposeAll(
       access,

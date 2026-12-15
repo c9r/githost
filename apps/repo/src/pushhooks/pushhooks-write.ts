@@ -25,7 +25,13 @@ import { registrationProblem } from "./pushhooks-check.ts";
 import * as PushHooksJudge from "./pushhooks-judge.ts";
 import * as PushHooksOps from "./pushhooks-ops.ts";
 import * as PushHooksSql from "./pushhooks-sql.ts";
-import { BUILTIN, HOOKS_ADMIN_ONLY, type Verdict } from "./pushhooks.ts";
+import {
+  BUILTIN,
+  HOOKS_ADMIN_ONLY,
+  type Carried,
+  type Landing,
+  type Verdict,
+} from "./pushhooks.ts";
 
 const GITHOST_DIR = ".githost";
 
@@ -48,7 +54,9 @@ interface Write {
   /** The write's own pack, stored and not yet listed: the engine reads it. */
   readonly pack?: string | null;
   /** The engine's push-hooks answer, when the call that made the commit carried it (a merge's). */
-  readonly given?: (HookChanges & { readonly error?: string | undefined }) | null;
+  readonly given?:
+    | (HookChanges & { readonly error?: string | undefined })
+    | null;
 }
 
 type WriteJudged =
@@ -163,15 +171,27 @@ async function judgeWrite(
   return { refused: [...verdict.lines, ...why].join("\n") };
 }
 
+/** The update a judged write made, and who made it. */
+interface Landed {
+  readonly write: Pick<Refs.Write, "by" | "login" | "chain">;
+  readonly ref: string;
+  readonly old: string;
+  readonly new: string;
+  /** The pull request it merged. */
+  readonly pull?: Landing["pull"];
+  /** What its credential carried, for a write made later than it was asked for; else the caller's. */
+  readonly carried?: Carried | null;
+}
+
 /**
  * The judged write's record, inside the caller's transaction (after RefsOps.apply): its runs, and
- * the registration if `applied`. A registration another write changed since judging is a 409, which
+ * the registration its update makes. A registration another write changed since judging is a 409, which
  * rolls the caller's transaction back.
  */
 function commitWrite(
   access: Repo.ContextAccess,
   verdict: Verdict | null,
-  applied: boolean,
+  landing: Landing,
   now: number,
 ): void {
   if (verdict === null) return;
@@ -182,11 +202,14 @@ function commitWrite(
       type: "conflict",
       message: "the repository's push hooks changed meanwhile; try again",
     });
-  const agent = subjectOf(access).login ?? "anonymous";
-  PushHooksOps.recordVerdict(sql, verdict, agent, now);
-  PushHooksOps.registerIfApplied(sql, verdict, () => applied, agent, now);
+  PushHooksOps.recordVerdict(
+    sql,
+    verdict,
+    landing.act.login ?? "anonymous",
+    now,
+  );
   PushHooksOps.registerIfApplied(sql, verdict, landing, now);
 }
 
-export type { Write, WriteJudged };
+export type { Landed, Write, WriteJudged };
 export { commitWrite, judgeWrite, writeJudged };

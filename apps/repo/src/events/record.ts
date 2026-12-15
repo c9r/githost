@@ -5,6 +5,7 @@
 // synchronous, and delivery is queued.
 import * as CiDispatchOps from "../ci/ci-dispatch-ops.ts";
 import * as NotifyRecord from "../notify/notify-record.ts";
+import * as PushHooksOps from "../pushhooks/pushhooks-ops.ts";
 import * as ReplicationOps from "../replication/replication-ops.ts";
 import * as RepoSql from "../repo/repo-sql.ts";
 import * as WebhooksOps from "../webhooks/webhooks-ops.ts";
@@ -31,6 +32,8 @@ function recordEvent(
   CiDispatchOps.record(context, repo.repoId, { ...event, seq }, now);
   // Webhooks: a fan-out queued when an active hook subscribes to what it is on GitHub.
   WebhooksOps.recorded(context, seq, event, now);
+  // register.ts's `issues` hooks: a reaction queued when one reacts to it.
+  PushHooksOps.recorded(context.sql, seq, event, now);
   return seq;
 }
 

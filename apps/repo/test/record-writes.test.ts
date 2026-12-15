@@ -29,6 +29,7 @@ import * as RecordViews from "../src/record/record-views.ts";
 import * as ViewsFile from "../src/record/record-views-file.ts";
 import * as RecordWrites from "../src/record/record-writes.ts";
 import * as PushHooksActor from "../src/pushhooks/pushhooks-actor.ts";
+import type * as PushHooksEffects from "../src/pushhooks/pushhooks-effects.ts";
 import * as PushHooksSql from "../src/pushhooks/pushhooks-sql.ts";
 import type { HooksService } from "@githost/hooks/client";
 import * as RefsOps from "../src/refs/refs-ops.ts";
@@ -1712,6 +1713,7 @@ describe("record: a pushed hook's comment on an issue file", () => {
                   content: false,
                   partial: false,
                   catches: false,
+                  from: null,
                 },
               ],
               builtins: { "keep-comments": null },
@@ -1729,7 +1731,7 @@ describe("record: a pushed hook's comment on an issue file", () => {
           )
           .toArray()
           .map(
-            (r) => JSON.parse(r.payload) as PushHooksActor.CommentFileMessage,
+            (r) => JSON.parse(r.payload) as PushHooksEffects.CommentFileMessage,
           );
       const pushedBefore = queued("pushhooks/pushed").length;
       const tip = RefsSql.select(sql, "refs/heads/main")?.oid ?? A;
@@ -1750,7 +1752,7 @@ describe("record: a pushed hook's comment on an issue file", () => {
       await PushHooksActor.receiveCommentFile(access, mine);
       await PushHooksActor.receiveCommentFile(access, {
         ...theirs,
-        pusher: { name: "bob", kind: "user", accountId: 9, ownerId: null },
+        writer: { accountId: 9, ownerId: null, grantVersion: null },
       });
       const loops = queued("pushhooks/pushed").length - pushedBefore;
       const count = () =>
@@ -1758,25 +1760,15 @@ describe("record: a pushed hook's comment on an issue file", () => {
       const before = count();
       // An agent's: refused once its grant moved on since it pushed, or where its version wasn't
       // kept; made at the version it pushed with.
-      const byAgent = async (grantVersion: number | undefined) => {
+      const byAgent = async (grantVersion: number | null) => {
         await PushHooksActor.receiveCommentFile(access, {
           ...theirs,
           run: null,
-          pusher: {
-            name: "octo/helper",
-            kind: "agent",
-            accountId: AGENT,
-            ownerId: OWNER,
-            grantVersion,
-          },
+          writer: { accountId: AGENT, ownerId: OWNER, grantVersion },
         });
         return count() - before;
       };
-      const agents = [
-        await byAgent(2),
-        await byAgent(undefined),
-        await byAgent(3),
-      ];
+      const agents = [await byAgent(2), await byAgent(null), await byAgent(3)];
       // The push itself keeps that version, from the seal it was made with.
       sql.exec("DELETE FROM actor_queue WHERE type = 'pushhooks/pushed'");
       const sealed: Repo.ContextAccess = {
@@ -1809,9 +1801,16 @@ describe("record: a pushed hook's comment on an issue file", () => {
           true,
         ),
       );
-      const armed = queued("pushhooks/pushed").map(
-        (m) => m.pusher.grantVersion,
-      );
+      const armed = sql
+        .exec<{ payload: string }>(
+          "SELECT payload FROM actor_queue WHERE type = 'pushhooks/pushed'",
+        )
+        .toArray()
+        .map(
+          (r) =>
+            (JSON.parse(r.payload) as PushHooksActor.PushedMessage).pusher
+              .grantVersion,
+        );
       sql.exec("DELETE FROM actor_queue WHERE type = 'pushhooks/pushed'");
       return {
         files: files.map((f) => [f.hook, f.number, f.path, f.body]),

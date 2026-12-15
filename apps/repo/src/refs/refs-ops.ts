@@ -229,6 +229,14 @@ async function restoreKept(
         ? null
         : { accountId: subject.accountId, ownerId: subject.ownerId };
     const reason = answer.bypass !== null ? "bypass" : "restore";
+    const write: Refs.Write = {
+      by,
+      kind: subject.kind === "agent" ? "agent" : "user",
+      reason,
+      session,
+      chain: subject.chain,
+      login: subject.login,
+    };
     const [result] = applyRefs(
       access,
       [
@@ -240,14 +248,7 @@ async function restoreKept(
           forced: true,
         },
       ],
-      {
-        by,
-        kind: subject.kind === "agent" ? "agent" : "user",
-        reason,
-        session,
-        chain: subject.chain,
-        login: subject.login,
-      },
+      write,
       now,
       true,
     );
@@ -257,7 +258,12 @@ async function restoreKept(
         type: "conflict",
         message: `${target} moved while restoring`,
       });
-    PushHooksWrite.commitWrite(access, hooks, true, now);
+    PushHooksWrite.commitWrite(
+      access,
+      hooks,
+      { write, ref: target, old: now2, new: kept.oid },
+      now,
+    );
     RecordEvent.event(
       context,
       {
@@ -420,17 +426,18 @@ async function deleteRef(
         ? null
         : { accountId: subject.accountId, ownerId: subject.ownerId };
     const reason = answer.bypass !== null ? "bypass" : "push";
+    const write: Refs.Write = {
+      by,
+      kind: subject.kind === "agent" ? "agent" : "user",
+      reason,
+      session,
+      chain: subject.chain,
+      login: subject.login,
+    };
     const [result] = applyRefs(
       access,
       [{ name: ref, old: current.oid, new: ZERO_OID, forced: false }],
-      {
-        by,
-        kind: subject.kind === "agent" ? "agent" : "user",
-        reason,
-        session,
-        chain: subject.chain,
-        login: subject.login,
-      },
+      write,
       now,
       true,
     );
@@ -440,7 +447,12 @@ async function deleteRef(
         type: "conflict",
         message: `${ref} moved while deleting`,
       });
-    PushHooksWrite.commitWrite(access, hooks, true, now);
+    PushHooksWrite.commitWrite(
+      access,
+      hooks,
+      { write, ref, old: current.oid, new: ZERO_OID },
+      now,
+    );
     RecordEvent.event(
       context,
       {
