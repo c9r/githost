@@ -370,6 +370,14 @@ const SERVICE_CASES: Readonly<Record<keyof typeof ServiceF, Case>> = {
 };
 
 const AGENTS_CASES: Readonly<Record<keyof typeof AgentsF, Case>> = {
+  treeNear: {
+    f: AgentsF.treeNear,
+    call: (sent) => CALLS["GET /tree"](AgentsF.treeNear, sent),
+  },
+  treeFar: {
+    f: AgentsF.treeFar,
+    call: (sent) => CALLS["GET /tree"](AgentsF.treeFar, sent),
+  },
   narrowGrant: {
     f: AgentsF.narrowGrant,
     call: (sent) => CALLS["PUT /grant"](AgentsF.narrowGrant, sent),

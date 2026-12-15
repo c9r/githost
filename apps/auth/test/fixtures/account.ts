@@ -136,6 +136,7 @@ const ACCOUNT_FIXTURES = {
       type: "Bot",
       name: "helper",
       ownerId: ACCOUNTS.person,
+      grant: null,
     },
     status: 201,
     answer: {
