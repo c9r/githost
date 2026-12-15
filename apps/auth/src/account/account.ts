@@ -103,6 +103,39 @@ interface AccountProfileChange {
 /** GET /: everything for the account itself, its person owner or an administrator; else the public view. */
 type AccountView = AccountVal | AccountPublicView;
 
+/** The SQL row: siteAdmin as 0 or 1. */
+type AccountRow = {
+  readonly accountId: number;
+  readonly login: string;
+  readonly type: AccountType;
+  readonly name: string;
+  readonly bio: string;
+  readonly siteAdmin: number;
+  readonly ownerId: number | null;
+  readonly createdAt: number;
+  readonly revokedAt: number | null;
+  readonly retiredAt: number | null;
+};
+
+function fromAccountRow(row: AccountRow): AccountVal {
+  const base = {
+    accountId: row.accountId,
+    login: row.login,
+    name: row.name,
+    bio: row.bio,
+    siteAdmin: row.siteAdmin !== 0,
+    createdAt: row.createdAt,
+    revokedAt: row.revokedAt,
+    retiredAt: row.retiredAt,
+  };
+  // The table's CHECK ties ownerId to Bot; a row that breaks it is a bug, not a kind.
+  if (row.type === "Bot" && row.ownerId !== null)
+    return { ...base, type: "Bot", ownerId: row.ownerId };
+  if (row.type !== "Bot" && row.ownerId === null)
+    return { ...base, type: row.type, ownerId: null };
+  throw new Error("account: a row whose owner doesn't match its kind");
+}
+
 /** The prefix of an Account object's name, and of its entry in a seal's `aud`. */
 const ACCOUNT_NAME_PREFIX = "a";
 
@@ -116,6 +149,7 @@ const MAX_NAME = 255;
 const MAX_BIO = 160;
 
 export type {
+  AccountRow as Row,
   AccountRef as Ref,
   AccountType as Type,
   AccountDef as Def,
@@ -130,6 +164,7 @@ export type {
   AccountView as View,
 };
 export {
+  fromAccountRow as fromRow,
   ACCOUNT_NAME_PREFIX as NAME_PREFIX,
   accountObjectName as objectName,
   MAX_NAME,
