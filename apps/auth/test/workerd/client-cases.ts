@@ -240,6 +240,11 @@ const CREDENTIAL_CASES: Readonly<Record<keyof typeof CredentialF, Case>> = {
         sent,
       ),
   },
+  aPersonSignsOutEverywhere: {
+    f: CredentialF.aPersonSignsOutEverywhere,
+    call: (sent) =>
+      CALLS["DELETE /credentials"](CredentialF.aPersonSignsOutEverywhere, sent),
+  },
 };
 
 const RATELIMIT_CASES: Readonly<Record<keyof typeof RatelimitF, Case>> = {

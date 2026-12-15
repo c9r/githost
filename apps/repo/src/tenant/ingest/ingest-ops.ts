@@ -18,7 +18,7 @@ import * as UsageOps from "../usage/usage-ops.ts";
 import { isAgentId } from "@githost/directory/read";
 import * as ViewsOps from "../views/views-ops.ts";
 import type * as Directory from "../directory/directory.ts";
-import type * as Reviews from "../reviews/reviews.ts";
+import * as Reviews from "../reviews/reviews.ts";
 import type * as Usage from "../usage/usage.ts";
 import * as IngestSql from "./ingest-sql.ts";
 import {
@@ -99,6 +99,8 @@ function parseReview(v: unknown): Reviews.Entry | null {
     !isIds(v.involved) ||
     !isIds(v.assignees) ||
     !isIds(v.requested) ||
+    !isIds(v.labelIds) ||
+    v.labelIds.length > Reviews.MAX_LABELS ||
     !isInt(v.updatedAt)
   )
     return null;
@@ -114,10 +116,29 @@ function parseReview(v: unknown): Reviews.Entry | null {
     involved: v.involved,
     assignees: v.assignees,
     requested: v.requested,
+    labelIds: v.labelIds,
     updatedAt: v.updatedAt,
     comments: isInt(v.comments) ? v.comments : 0,
     pull,
   };
+}
+
+/** A repository's label: a name, six hex digits of color, and whether it's deleted. */
+function labelOf(v: unknown): Reviews.Label | null {
+  return isObject(v) &&
+    isInt(v.labelId) &&
+    isStr(v.name) &&
+    v.name !== "" &&
+    isStr(v.color) &&
+    /^[0-9a-f]{6}$/.test(v.color) &&
+    typeof v.deleted === "boolean"
+    ? {
+        labelId: v.labelId,
+        name: v.name,
+        color: v.color,
+        deleted: v.deleted,
+      }
+    : null;
 }
 
 /** Who a review/upsert adds: its mentions, at most the Repo's 50 a text, and a comment's author. */
@@ -255,6 +276,12 @@ function parseEvent(v: unknown): StreamEvent | null {
             openPulls: v.openPulls,
           }
         : null;
+    case "repo/label": {
+      const label = labelOf(v.label);
+      return isInt(v.repoId) && label !== null
+        ? { ...base, type: v.type, repoId: v.repoId, label }
+        : null;
+    }
     case "repo/deleted":
     case "repo/removed":
       return isInt(v.repoId)
@@ -365,6 +392,7 @@ function applyEvent(
     case "repo/renamed":
     case "repo/visibility":
     case "repo/facts":
+    case "repo/label":
     case "repo/deleted":
     case "repo/removed":
     case "feed/event":
@@ -451,6 +479,9 @@ function applyEvent(
         refs: e.refs,
         openPulls: e.openPulls,
       });
+      return true;
+    case "repo/label":
+      ReviewsSql.putLabel(sql, e.repoId, e.label);
       return true;
     case "repo/deleted":
       // Only the listing row: what a restore needs stays (ingest.ts RepoDeletedEvent).

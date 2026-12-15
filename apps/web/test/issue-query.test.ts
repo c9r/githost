@@ -18,6 +18,8 @@ void test("words go to the titles; nothing typed searches nothing", () => {
     mentions: null,
     commenter: null,
     involves: null,
+    labels: [],
+    noLabel: false,
     repo: null,
     merged: undefined,
     draft: undefined,
@@ -123,15 +125,33 @@ void test("review-requested:, mentions:, commenter:, involves: and no:assignee n
       .filter,
     "all",
   );
-  assert.deepEqual(issueQuery("mentions:-x no:label", involved).ignored, [
+  assert.deepEqual(issueQuery("mentions:-x no:milestone", involved).ignored, [
     "mentions:-x",
-    "no:label",
+    "no:milestone",
   ]);
 });
 
+void test("label: is a name, quoted with spaces, or any of several; each one more the item must carry", () => {
+  const q = issueQuery(
+    'label:bug label:"good first issue",Docs fix no:label',
+    involved,
+  );
+  assert.deepEqual(q.labels, [["bug"], ["good first issue", "Docs"]]);
+  assert.equal(q.noLabel, true);
+  assert.equal(q.words, "fix");
+  // A blank name doesn't read, and past ten the rest are searched without.
+  assert.deepEqual(issueQuery("label:a,,b", involved).ignored, ["label:a,,b"]);
+  const many = issueQuery(
+    Array.from({ length: 11 }, (_, i) => "label:l" + String(i)).join(" "),
+    involved,
+  );
+  assert.equal(many.labels.length, 10);
+  assert.deepEqual(many.ignored, ["label:l10"]);
+});
+
 void test("other qualifiers are searched without, as typed", () => {
-  const q = issueQuery("label:bug quoted", involved);
-  assert.deepEqual(q.ignored, ["label:bug"]);
+  const q = issueQuery("milestone:v1 quoted", involved);
+  assert.deepEqual(q.ignored, ["milestone:v1"]);
   assert.equal(q.words, "quoted");
   assert.equal(q.filter, "involved");
 });
