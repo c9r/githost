@@ -140,7 +140,9 @@ export type Move =
   | { column: string };
 
 /** Why a drop can't be placed as asked: what it depended on changed since the page was drawn. */
-export type Refused = { refused: "card" | "after" | "column" | "room" | "same" };
+export type Refused = {
+  refused: "card" | "after" | "column" | "room" | "same";
+};
 
 /**
  * A drop worked out: the card goes into `into`, right after `after` among the numbered cards (null:
@@ -158,7 +160,8 @@ export function placeAt(
   const card = from?.cards.find((k) => k.path === path);
   if (from === undefined || card === undefined) return { refused: "card" };
   const target = board.columns.find((c) => c.value === into);
-  if (target === undefined || (into === null && card.column !== null)) return { refused: "column" };
+  if (target === undefined || (into === null && card.column !== null))
+    return { refused: "column" };
   if (after === path) return { refused: "same" };
   const rest = target.cards.filter((k) => k.path !== path);
   const others = numberedOf(rest);
@@ -172,10 +175,15 @@ export function placeAt(
   if (!moving) {
     // Where it is now, as `to` counts: the same place is no move.
     const mine = rankNumber(card.rank) !== undefined;
-    const at = mine ? numberedOf(from.cards).findIndex((k) => k.path === path) : others.length;
+    const at = mine
+      ? numberedOf(from.cards).findIndex((k) => k.path === path)
+      : others.length;
     if (to === at && mine) return { refused: "same" };
   }
-  const room = slot(others.map((k) => rankNumber(k.rank) ?? 0), to);
+  const room = slot(
+    others.map((k) => rankNumber(k.rank) ?? 0),
+    to,
+  );
   if (room === undefined) return { refused: "room" };
   const before = numberedOf(from.cards).findIndex((k) => k.path === path);
   const said = moving

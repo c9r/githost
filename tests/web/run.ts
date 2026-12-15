@@ -75,7 +75,10 @@ let failures = 0;
 
 // WEB_ONLY=a,b: run only the checks whose name contains one of these (a change's own checks, when
 // the whole suite won't finish in the time there is). Unset: every check.
-const only = (process.env.WEB_ONLY ?? "").split(",").map((s) => s.trim()).filter((s) => s !== "");
+const only = (process.env.WEB_ONLY ?? "")
+  .split(",")
+  .map((s) => s.trim())
+  .filter((s) => s !== "");
 async function check(name: string, fn: () => void | Promise<void>) {
   if (only.length > 0 && !only.some((s) => name.includes(s))) return;
   const t = Date.now();
@@ -4445,7 +4448,11 @@ try {
         form.html.includes("Start project"),
         "no Start project form for a writer",
       );
-      const r = await wb.post(page, { op: "start", name: "Field notes", parent: "" });
+      const r = await wb.post(page, {
+        op: "start",
+        name: "Field notes",
+        parent: "",
+      });
       expect(
         r.status === 303 &&
           (r.location ?? "").includes("made=field-notes%2FSTATUS.md"),
@@ -4462,7 +4469,11 @@ try {
       );
       const v = await audit(page, after.html);
       expect(v.length === 0, v.join("\n    "));
-      const again = await wb.post(page, { op: "start", name: "Field notes", parent: "" });
+      const again = await wb.post(page, {
+        op: "start",
+        name: "Field notes",
+        parent: "",
+      });
       expect(
         again.status === 200 &&
           again.html.includes("Not started.") &&
@@ -4743,7 +4754,10 @@ try {
           p.html.includes("Prefetch along routes is in review."),
         `the project's page, with its branch's status: ${p.status}`,
       );
-      const pv = await audit("/acceptance/rec/projects/projects/maps/overview", p.html);
+      const pv = await audit(
+        "/acceptance/rec/projects/projects/maps/overview",
+        p.html,
+      );
       expect(pv.length === 0, pv.join("\n    "));
       const missing = await b.get("/acceptance/rec/projects/projects/nowhere");
       expect(
@@ -5414,7 +5428,8 @@ try {
           .filter(
             (k) => k.updated !== null && Date.parse(k.updated) > statusAt,
           ).length;
-        const html = (await b.get("/acceptance/brd/projects/launch/overview")).html;
+        const html = (await b.get("/acceptance/brd/projects/launch/overview"))
+          .html;
         const line = /Written by[\s\S]{0,8000}?<\/p>/.exec(html)?.[0] ?? "";
         const ok = Number.isFinite(statusAt)
           ? /(just now|ago)<\/time>/.test(line) &&
@@ -5577,7 +5592,9 @@ try {
       );
       expect(
         /Part of Ship the docs<\/span>/.test(fromBoard.html) &&
-          /1 of 2<span[^>]*> done/.test(goalCard.slice(0, goalCard.indexOf("</li>"))) &&
+          /1 of 2<span[^>]*> done/.test(
+            goalCard.slice(0, goalCard.indexOf("</li>")),
+          ) &&
           /Part of <code[^>]*>launch\/issues\/gone\.md<\/code> \(not found\)/.test(
             fromBoard.html,
           ),

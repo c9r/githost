@@ -344,7 +344,9 @@ const reserved = (project: string) => /(^|\/)(board|overview)$/.test(project);
  * (/projects/<path>/board when the folder itself is named board or overview).
  */
 export const boardPath = (repo: string, project = "") =>
-  project === "" ? `${repoPath(repo)}/projects` : `${repoPath(repo)}/projects/${segs(project)}${reserved(project) ? "/board" : ""}`;
+  project === ""
+    ? `${repoPath(repo)}/projects`
+    : `${repoPath(repo)}/projects/${segs(project)}${reserved(project) ? "/board" : ""}`;
 /** The Projects tab: every project's board. */
 export const projectsPath = (repo: string) => `${repoPath(repo)}/projects`;
 /** GET /api/repos/:repo/decisions/<path>. */
@@ -453,18 +455,27 @@ export function projectLine(p: RecordProject): string | null {
  * `overview`'s, is /projects/<its path>/overview. projectOf reads either back.
  */
 export const recordPath = (repo: string, project = ""): string =>
-  project === "" ? repoPath(repo) : `${repoPath(repo)}/projects/${segs(project)}/overview`;
+  project === ""
+    ? repoPath(repo)
+    : `${repoPath(repo)}/projects/${segs(project)}/overview`;
 /**
  * What a /projects/<path> page is: a project's overview (its path then `/overview`), or its board
  * (its path, or its path then `/board`, the older address). `canonical` is false where the address
  * is an older one boardPath no longer writes.
  */
-export const projectRoute = (path: string): { page: "board" | "overview"; project: string; canonical: boolean } => {
+export const projectRoute = (
+  path: string,
+): { page: "board" | "overview"; project: string; canonical: boolean } => {
   const m = /^(?:(.*)\/)?(overview|board)$/.exec(path);
   if (m === null) return { page: "board", project: path, canonical: true };
   const project = m[1] ?? "";
-  if (m[2] === "overview") return { page: "overview", project, canonical: true };
-  return { page: "board", project, canonical: project !== "" && reserved(project) };
+  if (m[2] === "overview")
+    return { page: "overview", project, canonical: true };
+  return {
+    page: "board",
+    project,
+    canonical: project !== "" && reserved(project),
+  };
 };
 /**
  * What to call a plan or status file: its heading, unless that's only a generic word ("Plan",

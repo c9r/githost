@@ -583,8 +583,27 @@ export function individual(
           "noglow",
         )
       : o.hung === true
-        ? idFor("individual", name, kind, mode, size, o.ground, o.morph, o.tint, "hung")
-        : idFor("individual", name, kind, mode, size, o.ground, o.morph, o.tint));
+        ? idFor(
+            "individual",
+            name,
+            kind,
+            mode,
+            size,
+            o.ground,
+            o.morph,
+            o.tint,
+            "hung",
+          )
+        : idFor(
+            "individual",
+            name,
+            kind,
+            mode,
+            size,
+            o.ground,
+            o.morph,
+            o.tint,
+          ));
   const glow = !day && o.glow !== false;
   // a second stream for the traits that tell neighbors apart (form, light count and place); it never disturbs the first
   const v = rng(hash(name + "/" + kind + "/traits"));
