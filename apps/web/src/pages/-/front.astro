@@ -240,11 +240,9 @@ const HOOK = '<span class="c">// .githost/register.ts</span>\n<span class="k">ex
           </div>
           <p class="hero-sub">{HERO.sub}</p>
           <div class="hero-cta">
+            {/* One way in: someone coming back has Sign in in the header, which opens the same page. */}
             {canJoin ? (
-              <>
-                <Button variant="primary" size="lg" href="/signin?join=1">Get started</Button>
-                <a class="link-brand" href="/signin">Sign in</a>
-              </>
+              <Button variant="primary" size="lg" href="/signin?join=1">Get started</Button>
             ) : (
               <Button variant="primary" size="lg" href="/signin">Sign in</Button>
             )}
