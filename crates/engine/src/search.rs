@@ -996,7 +996,7 @@ pub fn index_in_background(cfg: &Cfg, repo: &str, r: IndexReq) -> Res<IndexRes> 
         res.stats["wait_ms"] = json!(wait.as_millis() as u64);
         res.stats["cpu_ms"] = json!(cpu.as_millis() as u64);
         res.stats["git_overlap"] = json!(overlap);
-        eprintln!(
+        timing!(
             "search index {repo}: wall {:?}, cpu {:?}, waited {:?}, overlapped git: {overlap}",
             t1.elapsed(),
             cpu,
@@ -1077,7 +1077,7 @@ pub fn index(cfg: &Cfg, repo: &str, r: IndexReq) -> Res<IndexRes> {
     old.push(SegRef { key, docs: seg.docs.len() as u64, bytes });
     let ms = t0.elapsed().as_millis() as u64;
     let (ndocs, skipped) = (b.docs, b.skipped);
-    eprintln!(
+    timing!(
         "search index {repo}: {ndocs} docs ({skipped} path-only), {} deleted, built {:?}, segment {bytes} bytes (merged {merged}), {ms} ms",
         b.deleted, t_build
     );

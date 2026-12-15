@@ -194,9 +194,21 @@ pub fn record(g: &gix::Repository, o: &Value) -> Res<Value> {
         has_parts = has_parts || r.entry_path(Some(root), d)?.is_some_and(|e| e.0.is_tree());
     }
     let config = json!({"tree": githost_tree.map(|t| t.to_string()), "parsed": parsed, "status": status_names, "plan": plan_names});
+    // A project's issues are read from its branch when it has one, as its status is.
+    let sources: issues::Sources = detected
+        .iter()
+        .filter(|p| !p.is_empty())
+        .filter_map(|p| {
+            let b = branch_pattern.as_ref()?.replace("{name}", p.rsplit('/').next().unwrap_or(""));
+            let tip = tips.iter().find(|t| t.0 == format!("refs/heads/{b}"))?.1;
+            Some((p.clone(), (b, tip)))
+        })
+        .collect();
     if !has_parts {
+        // No issue file yet: an empty index (record/issues.rs empty_index), so the first one is a diff.
+        let issues = if index.is_empty() { Value::Null } else { r.empty_index(head, &index, &detected, &sources)? };
         return Ok(json!({"githost": true, "config": config, "places": places_memo, "markdown_version": markdown::VERSION, "built_from": head.to_string(), "ref": head_name, "status": null, "plan": null,
-            "issues": null, "projects": [], "projects_truncated": false, "notes": [], "branches": [], "branches_total": tips.len(), "activity": [], "for_you": []}));
+            "issues": issues, "projects": [], "projects_truncated": false, "notes": [], "branches": [], "branches_total": tips.len(), "activity": [], "for_you": []}));
     }
     let places = Places { status: root_status, status_names: status_names.clone(), projects: detected.clone(), index: index.clone() };
     // The issue index (record/issues.rs): asked for with every pass, so it costs no engine call of
@@ -206,16 +218,6 @@ pub fn record(g: &gix::Repository, o: &Value) -> Res<Value> {
     } else {
         let ask = o.get("issues").cloned().unwrap_or(Value::Null);
         let from = ask.get("from").and_then(Value::as_str).and_then(|h| ObjectId::from_hex(h.as_bytes()).ok());
-        // A project's issues are read from its branch when it has one, as its status is.
-        let sources: issues::Sources = detected
-            .iter()
-            .filter(|p| !p.is_empty())
-            .filter_map(|p| {
-                let b = branch_pattern.as_ref()?.replace("{name}", p.rsplit('/').next().unwrap_or(""));
-                let tip = tips.iter().find(|t| t.0 == format!("refs/heads/{b}"))?.1;
-                Some((p.clone(), (b, tip)))
-            })
-            .collect();
         let prev_sources: HashMap<String, ObjectId> = ask
             .get("sources")
             .and_then(Value::as_object)
@@ -1655,6 +1657,26 @@ mod tests {
     }
 
     #[test]
+    fn a_repository_with_no_parts_has_an_empty_index_so_its_first_issue_is_a_diff() {
+        let r = Repo::new("record-first-issue");
+        r.commit("README.md", "# Hello\n", "one");
+        let ask = |v: Value| {
+            let g = open(&r);
+            let tips = json!([["refs/heads/main", r.git(&["rev-parse", "main"]).trim()]]);
+            record(&g, &json!({"head": "refs/heads/main", "tips": tips, "issues": v})).unwrap()["issues"].clone()
+        };
+        // Nothing to summarize, and still an index: empty, finished, with where it was built from.
+        let i = ask(Value::Null);
+        assert_eq!((i["mode"].clone(), i["files"].clone(), i["next"].clone()), (json!("page"), json!([]), Value::Null));
+        assert_eq!(i["built_from"], json!(r.git(&["rev-parse", "main"]).trim()));
+        // The first issue file makes the folder: a diff from there, so the Repo DO tells of it.
+        r.commit("issues/a.md", "---\nassignees: [bo]\n---\n# First\n", "first issue");
+        let i = ask(json!({"from": i["built_from"], "sig": i["sig"], "sources": i["sources"]}));
+        assert_eq!(i["mode"], "diff");
+        assert_eq!(i["files"].as_array().map(|f| f.iter().map(|x| x["path"].clone()).collect::<Vec<_>>()), Some(vec![json!("issues/a.md")]));
+    }
+
+    #[test]
     fn an_issue_folders_schema_file_is_indexed_beside_its_issues() {
         let r = Repo::new("record-schema-file");
         r.write(".githost/config", "status: STATUS.md\nissues: issues/\ndecisions: decisions/\n");
@@ -2160,7 +2182,9 @@ mod tests {
         r.commit("README.md", "# Code\n", "one");
         let v = run(&r, "refs/heads/main", &[]);
         assert_eq!(v["githost"], true);
-        assert_eq!((v["status"].clone(), v["plan"].clone(), v["issues"].clone()), (Value::Null, Value::Null, Value::Null));
+        assert_eq!((v["status"].clone(), v["plan"].clone()), (Value::Null, Value::Null));
+        // Its issue index is empty and finished, so the first issue file is a diff (empty_index).
+        assert_eq!((v["issues"]["mode"].clone(), v["issues"]["files"].clone(), v["issues"]["next"].clone()), (json!("page"), json!([]), Value::Null));
         for k in ["projects", "notes", "branches", "activity", "for_you"] {
             assert_eq!(v[k], json!([]), "{k}");
         }

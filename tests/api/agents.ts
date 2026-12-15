@@ -502,16 +502,43 @@ export async function agentsChecks(h: Helpers) {
         422,
         "a team can't take an agent's name",
       );
-      eq(
-        (
-          await call("POST", v3(`/users/${encodeURIComponent(bot)}/tokens`), {
-            auth: bearer(own),
-            body: { name: "t", permissions: { metadata: "read" } },
-          })
-        ).status,
-        201,
-        "org owner mints",
+      const minted = await call<{ token: string }>(
+        "POST",
+        v3(`/users/${encodeURIComponent(bot)}/tokens`),
+        {
+          auth: bearer(own),
+          body: { name: "t", permissions: { metadata: "read" } },
+        },
       );
+      eq(minted.status, 201, "org owner mints");
+      // The org's agent lives in the org's tenant: as a member it reads the org's repositories by
+      // the base role, and once removed its very next read lacks them (the removal reaches that
+      // tenant in the removing request, not when the queue gets there).
+      const asBot = { auth: `Bearer ${minted.json.token}` };
+      await ok("POST", "/api/repos", {
+        auth: bearer(own),
+        body: { owner: org, name: "inner" },
+      });
+      await ok("PUT", `/api/orgs/${org}/members/${encodeURIComponent(bot)}`, {
+        auth: bearer(own),
+        body: { role: "member" },
+      });
+      const listed = () =>
+        ok<{ full_name: string }[]>("GET", "/api/v3/user/repos", asBot).then(
+          (l) => l.map((r) => r.full_name).filter((n) => n === `${org}/inner`),
+        );
+      // The add reaches the index on the queue: wait for it, the positive state, before removing.
+      eq(
+        await until(listed, (l) => l.length === 1, "the member's index"),
+        [`${org}/inner`],
+        "a member reads the org's repository",
+      );
+      await ok(
+        "DELETE",
+        `/api/orgs/${org}/members/${encodeURIComponent(bot)}`,
+        { auth: bearer(own) },
+      );
+      eq(await listed(), [], "removed, its next read lacks it");
       eq(
         (
           await call(

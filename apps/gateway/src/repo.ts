@@ -428,6 +428,13 @@ export type ReviewState =
 /** How a review reached its target: the engine's answer for the method asked for. */
 export type MergeMethod = pulls.MergeMethod;
 
+/** The event an access change appends (accessChange). */
+type AccessEvent = {
+  type: string;
+  action: string;
+  payload: Record<string, unknown>;
+};
+
 export type ReviewRow = {
   id: number;
   title: string;
@@ -546,6 +553,8 @@ export const reviewRef = pulls.reviewRef;
 const PACK_GRACE_MS = 15 * 60_000;
 /** The reclaim scan runs at most this often, and only after a deletion or a forced update. */
 const RECLAIM_EVERY_MS = 24 * 3600_000;
+/** The pause before the swap's forget is tried a second time (reclaim). */
+const FORGET_RETRY_PAUSE_MS = 500;
 /** A rewrite refused because a root moved, or failed, is tried again after this. */
 const RECLAIM_RETRY_MS = 10 * 60_000;
 /**
@@ -1110,27 +1119,34 @@ export class Repo extends CountedDurableObject<Env> {
   private async accessChange<T>(
     by: Actor,
     fn: () => T,
-    ev: (out: T) => {
-      type: string;
-      action: string;
-      payload: Record<string, unknown>;
-    } | null,
+    ev: (out: T) => AccessEvent | null,
   ): Promise<T> {
-    const out = this.ctx.storage.transactionSync(() => {
+    return (await this.accessChangeAt(by, fn, ev)).out;
+  }
+
+  /** accessChange, with its event's seq (null when the change made none). */
+  private async accessChangeAt<T>(
+    by: Actor,
+    fn: () => T,
+    ev: (out: T) => AccessEvent | null,
+  ): Promise<{ out: T; seq: number | null }> {
+    const done = this.ctx.storage.transactionSync(() => {
       const out = fn();
       const e = ev(out);
-      if (e !== null)
-        this.emit(
-          { ...by, repo: this.meta("name") ?? by.repo },
-          e.type,
-          e.payload,
-          Date.now(),
-          { action: e.action === "" ? null : e.action },
-        );
-      return out;
+      const seq =
+        e === null
+          ? null
+          : this.emit(
+              { ...by, repo: this.meta("name") ?? by.repo },
+              e.type,
+              e.payload,
+              Date.now(),
+              { action: e.action === "" ? null : e.action },
+            );
+      return { out, seq };
     });
     await this.flush();
-    return out;
+    return done;
   }
 
   /** `restore`: an administrator's restore of a backup (PUT /api/admin/repos/:repo/grants/:login); its event says so. */
@@ -1204,8 +1220,16 @@ export class Repo extends CountedDurableObject<Env> {
     };
   }
 
-  removeCollaborator(login: string, by: Actor): Promise<Role | null> {
-    return this.accessChange(
+  /**
+   * Remove a direct collaborator: the role they held and the seq of the `member removed` event
+   * (events/tenant-reads.ts hideRemoved applies it to their home's index at once), or null when
+   * they weren't one.
+   */
+  async removeCollaborator(
+    login: string,
+    by: Actor,
+  ): Promise<{ role: Role; seq: number } | null> {
+    const { out, seq } = await this.accessChangeAt(
       by,
       () => removeCollaborator(this.sql, login),
       (prev) =>
@@ -1217,6 +1241,7 @@ export class Repo extends CountedDurableObject<Env> {
             }
           : null,
     );
+    return out === null || seq === null ? null : { role: out, seq };
   }
 
   /**
@@ -1602,7 +1627,7 @@ export class Repo extends CountedDurableObject<Env> {
     payload: Record<string, unknown>,
     at = Date.now(),
     extra: Partial<NewEvent> = {},
-  ): void {
+  ): number {
     // An actor without a repository (`repo: ""`) names none.
     if (a.repo !== "" && repoIdentity(this.sql) === undefined)
       setRepoIdentity(this.sql, {
@@ -1643,7 +1668,7 @@ export class Repo extends CountedDurableObject<Env> {
         },
       };
     }
-    emit(this.sql, {
+    return emit(this.sql, {
       type,
       action: (action as string | undefined) ?? null,
       actor: actorOf(a.name, a.kind, a.id ?? null),
@@ -3051,24 +3076,42 @@ export class Repo extends CountedDurableObject<Env> {
       .toArray();
   }
 
-  /** When the next reclaim step is due, or null when none is. */
   /**
-   * Packs a rewrite replaced, whose engine copies are still to be deleted (meta reclaim_forget).
-   * `due` once none is waiting in pack_garbage: with R2's copy gone, no fetch can bring one back.
+   * Packs a rewrite replaced whose forget step failed right after the swap (meta reclaim_forget):
+   * due at once, so the next turn tries again (or after RECLAIM_RETRY_MS once one failed there).
    */
   private reclaimForget(): { keys: string[]; due: number } | undefined {
     const keys = JSON.parse(this.meta("reclaim_forget") ?? "[]") as string[];
     if (keys.length === 0) return undefined;
-    let due = 0;
-    for (const k of keys) {
-      const at = this.sql
-        .exec<{ at: number }>("SELECT at FROM pack_garbage WHERE key = ?", k)
-        .toArray()[0]?.at;
-      if (at !== undefined) due = Math.max(due, at + PACK_GRACE_MS + 1000);
-    }
-    return { keys, due };
+    return { keys, due: 0 };
   }
 
+  /**
+   * The forget step: the engine deletes its copies of `keys` and never fetches them again
+   * (reclaim.rs `forget`), and they leave reclaim_forget. Throws on the engine's failure.
+   */
+  private async forgetReplaced(
+    keys: string[],
+    call: (action: string, body: unknown) => Promise<Response>,
+  ): Promise<void> {
+    const res = await call("forget", {
+      keys,
+      packs: this.packList().map((p) => p.key),
+    });
+    if (!res.ok)
+      throw new Error(`forget: engine ${res.status}: ${await res.text()}`);
+    const done = new Set(keys);
+    this.setMeta(
+      "reclaim_forget",
+      JSON.stringify(
+        (JSON.parse(this.meta("reclaim_forget") ?? "[]") as string[]).filter(
+          (k) => !done.has(k),
+        ),
+      ),
+    );
+  }
+
+  /** When the next reclaim step is due, or null when none is. */
   private reclaimNext(): number | null {
     const retry = Number(this.meta("reclaim_retry") ?? 0);
     const forget = this.reclaimForget();
@@ -3105,13 +3148,14 @@ export class Repo extends CountedDurableObject<Env> {
   }
 
   /**
-   * One reclaim step, at most one engine call: forget the engine's copies of packs a rewrite
-   * replaced once R2's are gone (reclaimForget), else rewrite the pack the last scan picked
-   * (reclaimPick), else scan if one is due. The rewrite's output replaces its pack in place (same
-   * position in the list), and only if every root now was a root the engine walked from: a push
-   * that landed meanwhile could need an object the copy dropped. The old pack goes to
-   * pack_garbage and leaves R2 with the merged packs (collectPacks). A failure is logged and
-   * retried after RECLAIM_RETRY_MS, so a repository that can't be scanned costs one call then.
+   * One reclaim step, at most two engine calls: retry a forget step that failed (reclaimForget),
+   * else rewrite the pack the last scan picked (reclaimPick), else scan if one is due. The
+   * rewrite's output replaces its pack in place (same position in the list), and only if every
+   * root now was a root the engine walked from: a push that landed meanwhile could need an object
+   * the copy dropped. The swap is followed at once by the forget step, before any request reads
+   * the new list. The old pack goes to pack_garbage and leaves R2 with the merged packs
+   * (collectPacks). A failure is logged and retried after RECLAIM_RETRY_MS, so a repository that
+   * can't be scanned costs one call then.
    */
   private async reclaim(): Promise<boolean> {
     const repo = this.meta("key");
@@ -3142,20 +3186,7 @@ export class Repo extends CountedDurableObject<Env> {
     try {
       const roots = this.reclaimRoots();
       if (forget !== undefined) {
-        // A read that raced the swap may have fetched the old pack back into the engine's cache,
-        // which serves every object on its disk: the old pack's copy goes, now that R2's has.
-        const res = await call("forget", { keys: forget.keys, packs: keys });
-        if (!res.ok)
-          throw new Error(`forget: engine ${res.status}: ${await res.text()}`);
-        const done = new Set(forget.keys);
-        this.setMeta(
-          "reclaim_forget",
-          JSON.stringify(
-            (
-              JSON.parse(this.meta("reclaim_forget") ?? "[]") as string[]
-            ).filter((k) => !done.has(k)),
-          ),
-        );
+        await this.forgetReplaced(forget.keys, call);
       } else if (pick === undefined) {
         // A deletion or forced update while the scan runs sets it due again.
         this.setMeta("reclaim_due", "");
@@ -3247,6 +3278,34 @@ export class Repo extends CountedDurableObject<Env> {
           );
         if (!swapped)
           this.setMeta("reclaim_retry", String(now + RECLAIM_RETRY_MS));
+        else {
+          // The engine serves every pack on its disk, and a read that raced the swap, still naming
+          // the old pack, may have fetched it back from R2. Its copy goes, and the engine never
+          // fetches it again, before any request here reads the new list. A transient failure is
+          // tried once more after FORGET_RETRY_PAUSE_MS, in the same block (≤ 2 engine calls); a
+          // second one is left in reclaim_forget for the next alarm turn, a minute on (the target
+          // closes even that window: the engine is told of pending forgets on every call,
+          // design/repo-packs.md). blockConcurrencyWhile resets the object if its callback
+          // throws, so failures are caught.
+          const failed = await this.ctx.blockConcurrencyWhile(async () => {
+            let last: string | undefined;
+            for (let attempt = 0; attempt < 2; attempt++) {
+              if (attempt > 0)
+                await new Promise((r) => setTimeout(r, FORGET_RETRY_PAUSE_MS));
+              try {
+                await this.forgetReplaced([pick], call);
+                return undefined;
+              } catch (e) {
+                last = (e as Error).message;
+              }
+            }
+            return last;
+          });
+          if (failed !== undefined) {
+            console.error(`reclaim ${repo}: ${failed}`);
+            await this.alarmBy(Date.now() + ALARM_RETRY_MS);
+          }
+        }
         console.log(
           `reclaim ${repo}: ${pick} → ${out.objects > 0 ? key : "nothing"} (${out.bytes} bytes)${swapped ? "" : ", refused: a root moved"}`,
         );

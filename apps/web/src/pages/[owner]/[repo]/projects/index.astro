@@ -14,6 +14,7 @@ import Flash from "../../../../components/Flash.astro";
 import ProjectRow from "../../../../components/record/ProjectRow.astro";
 import StartProject from "../../../../components/record/StartProject.astro";
 import { viewerCan } from "../../../../lib/can";
+import { ApiError } from "../../../../lib/api";
 import { failure } from "../../../../lib/collab-forms";
 import { blobPath, repoParam } from "../../../../lib/format";
 import { load } from "../../../../lib/page";
@@ -22,6 +23,8 @@ import { boardPath, loadRecord, projectsPath, shortRef, type Record } from "../.
 const name = repoParam(Astro.params);
 const { api } = Astro.locals;
 let error: string | null = null;
+// Refused because the folder already holds a project: its status file, to go to instead.
+let taken: string | null = null;
 let values = { name: "", parent: "" };
 if (Astro.request.method === "POST") {
   const form = await Astro.request.formData();
@@ -36,6 +39,9 @@ if (Astro.request.method === "POST") {
       const made = await api.newProject(name, { name: values.name, ...(values.parent !== "" ? { parent: values.parent } : {}) });
       return Astro.redirect(`${projectsPath(name)}?${new URLSearchParams({ made: made.path, as: values.name })}`, 303);
     } catch (e) {
+      // POST …/projects says "<folder> already holds a status file (<path>)" when there's one.
+      const held = e instanceof ApiError && e.status === 409 ? /already holds a status file \(([^()]+)\)$/.exec(e.message)?.[1] : undefined;
+      if (held !== undefined) taken = held;
       error = failure(e);
     }
   }
@@ -74,11 +80,11 @@ const madeListed = made !== null && projects.some((p) => p.status_path === made)
       )}
       {projects.map((p) => <ProjectRow repo={name} base={base} project={p} />)}
     </ul>}
-    {error !== null && projects.length === 0 && <Flash variant="danger" title="Not started." focus>{error}</Flash>}
+    {error !== null && projects.length === 0 && <Flash variant="danger" title="Not started." focus>{taken !== null ? <>There's a project there already: <a href={blobPath(name, base, taken)}><code>{taken}</code></a>.</> : error}</Flash>}
     {/* Just started and not listed yet: the line above says so; "No projects yet" would contradict it. */}
     {projects.length === 0 && (made === null || madeListed) && (
       <Blankslate icon="table" title="No projects yet" level={2}>
-        A project is a folder with a <code>STATUS.md</code> that says where its work stands. Write one in any folder, the top one included, and it appears here with who's working in it{canStart ? ", or name one here" : ""}.
+        A project is a folder with a <code>STATUS.md</code> that says where its work stands. {canStart ? <>Name one here, or write a <code>STATUS.md</code> in any folder.</> : <>Write a <code>STATUS.md</code> in any folder, the top one included, and it shows here.</>}
         {canStart && <StartProject slot="action" short={short} folders={[]} base={base} values={values} />}
       </Blankslate>
     )}
@@ -86,7 +92,7 @@ const madeListed = made !== null && projects.some((p) => p.status_path === made)
     {canStart && projects.length > 0 && (
       <section class="box start" aria-labelledby="start-h">
         <h2 id="start-h" class="start-h">Start a project</h2>
-        {error !== null && <Flash variant="danger" title="Not started." focus>{error}</Flash>}
+        {error !== null && <Flash variant="danger" title="Not started." focus>{taken !== null ? <>There's a project there already: <a href={blobPath(name, base, taken)}><code>{taken}</code></a>.</> : error}</Flash>}
         <StartProject short={short} folders={projects.map((p) => p.path).filter((f) => f !== "")} base={base} values={values} />
       </section>
     )}

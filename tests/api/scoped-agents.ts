@@ -16,6 +16,7 @@ import {
 import { Octokit } from "@octokit/rest";
 import { findGh, run as runCmd } from "./v3.ts";
 import type { Helpers } from "./types.ts";
+import { NOTIFIED_MS } from "./waits.ts";
 
 interface Agent {
   login: string;
@@ -29,7 +30,7 @@ interface Repo {
 interface Thread {
   reason: string;
   repository: { full_name: string };
-  subject: { url: string };
+  subject: { url: string; title: string; type: string };
 }
 
 export async function run(t: Helpers): Promise<void> {
@@ -196,6 +197,18 @@ export async function run(t: Helpers): Promise<void> {
         (await git(dir, "rev-parse", "HEAD")).trim(),
         "the push landed",
       );
+      // The repository's first record pass, a build of its index, tells no one (docs/api/issues.md):
+      // the issue the mentions check opens must come after it, as a change the pass tells of.
+      await until(
+        () =>
+          call<{ built_from: string | null }>(
+            "GET",
+            `/api/repos/${encodeURIComponent(repo)}/projects?path=`,
+            { auth: `Bearer ${revToken}` },
+          ),
+        (x) => x.status === 200 && x.json.built_from === branch.commit.sha,
+        "the repository's first record",
+      );
     },
   );
 
@@ -255,20 +268,29 @@ export async function run(t: Helpers): Promise<void> {
       } finally {
         await c.close();
       }
-      const issues = await ok<{ number: number; user: { login: string } }[]>(
-        "GET",
-        `/api/v3/repos/${repo}/issues`,
+      // An issue file: the record pass numbers it after the commit (docs/api/issues.md), as the
+      // pusher's, which is the agent that opened it.
+      const issues = await until(
+        () =>
+          ok<{ number: number; title: string; user: { login: string } }[]>(
+            "GET",
+            `/api/v3/repos/${repo}/issues`,
+          ),
+        (l) => l.some((i) => i.title === "Mentions"),
+        "the opened issue, numbered",
       );
-      const issue = issues.find((i) => i.user.login === rev);
+      const issue = issues.find(
+        (i) => i.title === "Mentions" && i.user.login === rev,
+      );
       expect(
         issue !== undefined,
         `opened as ${rev}: ${JSON.stringify(issues)}`,
       );
+      // The issue file's thread: its subject is the file (type File), not a number.
       const on = (l: Thread[]) =>
         l.find(
           (x) =>
-            x.repository.full_name === repo &&
-            x.subject.url.endsWith(`/${issue.number}`),
+            x.repository.full_name === repo && x.subject.title === "Mentions",
         );
       // The bare name is owner's agent here, not the person of that name.
       const kinInbox = await until(
@@ -278,6 +300,7 @@ export async function run(t: Helpers): Promise<void> {
           }),
         (l) => on(l) !== undefined,
         "the owner's agent of the bare name hears of it",
+        NOTIFIED_MS,
       );
       eq(on(kinInbox)?.reason, "mention", "as a mention");
       const person = await ok<Thread[]>(
@@ -307,6 +330,7 @@ export async function run(t: Helpers): Promise<void> {
               x.subject.url.endsWith(`/${byOwner.number}`),
           ),
         "@owner/name reaches the agent",
+        NOTIFIED_MS,
       );
       eq(
         revInbox.find((x) => x.subject.url.endsWith(`/${byOwner.number}`))
