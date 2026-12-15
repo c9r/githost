@@ -131,6 +131,8 @@ export async function openIssue(
   repo: { readonly repoId: number; readonly full: string },
   o: IssueOpening,
 ): Promise<number> {
+  if (o.assignees.length > MAX_ASSIGNEES)
+    throw refused(`At most ${MAX_ASSIGNEES} people can be assigned`);
   const mentioned = candidates(o.body, repo.full).logins;
   const asked = [...new Set([...o.assignees, ...mentioned])];
   const ids =
