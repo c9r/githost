@@ -439,10 +439,12 @@ export {
   listFiles,
   listPulls,
   listReviews,
+  numberOf,
   patchPull,
   postComment,
   postReply,
   postReview,
   putMerge,
   putQueue,
+  writing,
 };

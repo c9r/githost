@@ -18,6 +18,7 @@
     "./decisions": "./src/decisions.ts",
     "./deleted": "./src/deleted.ts",
     "./pulls": "./src/pulls.ts",
+    "./reviews": "./src/reviews.ts",
     "./issues": "./src/issues.ts",
     "./actions": "./src/actions.ts",
     "./ci": "./src/ci.ts",
