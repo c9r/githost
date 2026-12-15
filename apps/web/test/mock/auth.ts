@@ -581,6 +581,7 @@ function sessionRoutes(
           (a, b) => Number(record(b).startedAt) - Number(record(a).startedAt),
         ),
         next: null,
+        prunedBefore: null,
       }),
     );
   if (method === "GET" && path.startsWith("/session/")) {
