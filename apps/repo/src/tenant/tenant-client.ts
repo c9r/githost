@@ -587,6 +587,7 @@ async function pullTenantFeed(
           limit: q.limit,
           filter: q.filter,
           state: q.state,
+          after: q.after,
         }),
     )
   ).json<Feed.PullAnswer>();

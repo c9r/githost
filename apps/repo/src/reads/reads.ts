@@ -47,10 +47,17 @@ interface ReviewsAnswer {
   readonly cursor: string | null;
 }
 
-/** Newest first, a page at a time (the tail and its `wait` come with the long-poll). */
+/**
+ * Newest first a page at a time (`cursor`), or the tail (`after`, from an answer's `tail`): what
+ * arrived since, oldest first, waiting up to `wait` seconds for something when nothing has.
+ */
 interface EventsQuery {
   readonly cursor: string | null;
   readonly limit: number;
+  /** The tail's position; when set, `cursor` is unused. */
+  readonly after: string | null;
+  /** The tail only: seconds to wait when nothing's new (0 to MAX_WAIT_S). */
+  readonly wait: number;
 }
 
 /** An event in the merge, with the Tenant whose feed it's from (the merge orders by at, tenant, seq). */
@@ -60,8 +67,13 @@ interface MergedEvent extends Feed.Item {
 
 interface EventsAnswer {
   readonly events: readonly MergedEvent[];
-  /** The next page, older; null once every source is done. */
+  /** The next page, older; null once every source is done, and always for the tail. */
   readonly cursor: string | null;
+  /**
+   * Where the tail resumes (`after=`): from a first page, every source's newest; from the tail,
+   * past what it answered. Null when a source didn't answer, so the reader asks again.
+   */
+  readonly tail: string | null;
 }
 
 interface SearchQuery {
