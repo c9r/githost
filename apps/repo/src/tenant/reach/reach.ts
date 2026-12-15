@@ -50,6 +50,8 @@ interface RoleAnswer {
    * route (one Tenant → Tenant call). Null for a person.
    */
   readonly grantVersion: number | null;
+  /** The principal's teams in the org that owns the repository (protection's team bypass); empty otherwise. */
+  readonly teams: readonly number[];
 }
 
 /** `GET /reach/grants/:accountId`: an agent homed here, its latest grant version. 404 for any other account. */

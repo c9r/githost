@@ -161,7 +161,14 @@ const TENANT_FIXTURES = {
     },
     body: null,
     status: 200,
-    answer: { role: "read", epoch: 1, refs: [], paths: [], grantVersion: null },
+    answer: {
+      role: "read",
+      epoch: 1,
+      refs: [],
+      paths: [],
+      grantVersion: null,
+      teams: [],
+    },
     match: ["role"],
   } satisfies Fixture<null, Reach.RoleAnswer>,
   aStrangerReachesNothingPrivate: {
@@ -183,7 +190,14 @@ const TENANT_FIXTURES = {
     },
     body: null,
     status: 200,
-    answer: { role: null, epoch: 1, refs: [], paths: [], grantVersion: null },
+    answer: {
+      role: null,
+      epoch: 1,
+      refs: [],
+      paths: [],
+      grantVersion: null,
+      teams: [],
+    },
     match: ["role"],
   } satisfies Fixture<null, Reach.RoleAnswer>,
   anAgentsRoleIsCappedBy: {
@@ -208,7 +222,14 @@ const TENANT_FIXTURES = {
     },
     body: null,
     status: 200,
-    answer: { role: null, epoch: 1, refs: [], paths: [], grantVersion: 3 },
+    answer: {
+      role: null,
+      epoch: 1,
+      refs: [],
+      paths: [],
+      grantVersion: 3,
+      teams: [],
+    },
     match: ["role"],
   } satisfies Fixture<null, Reach.RoleAnswer>,
   repoReadsAnAgentsGrantVersion: {

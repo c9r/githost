@@ -40,6 +40,7 @@ function fakes(
             refs: [],
             paths: [],
             grantVersion: null,
+            teams: [],
           };
         },
         reserve: async () => ({ ok: true, reservationId: "res-1" }),
