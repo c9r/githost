@@ -22,6 +22,7 @@ import type { RepoDomain } from "../src/repo/repo-domain.ts";
 import type * as Repo from "../src/repo/repo.ts";
 import * as SearchOps from "../src/search/search-ops.ts";
 import * as SearchSql from "../src/search/search-sql.ts";
+import { listPack } from "./fixtures/packs.ts";
 import { noEngine } from "./fixtures/engine-fake.ts";
 import { TEST_KEYS } from "./keys.ts";
 import { testSeal } from "./seal.ts";
@@ -115,7 +116,7 @@ async function repository(repoId: number): Promise<Engine> {
   expect(made.status).toBe(201);
   await inRepo(repoId, (c) => {
     c.storage.transactionSync(() => {
-      PacksSql.insert(
+      listPack(
         c.sql,
         {
           key: `r${String(repoId)}/1-p.pack`,
@@ -126,7 +127,6 @@ async function repository(repoId: number): Promise<Engine> {
           cut: null,
           merged: null,
         },
-        null,
         1,
       );
     });

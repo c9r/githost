@@ -3503,18 +3503,18 @@ const PRINCIPAL_ROUTES: readonly Route[] = [
     method: "GET",
     path: "/api/v3/user/tokens",
     accepts: [raw],
-    subrequests: CALLER_CALLS + 2,
+    subrequests: CALLER_CALLS + 3,
     summary:
-      "The caller's fine-grained tokens, never the secrets: auth's GET /tokens at its own Account on its seal (1), which refuses a fine-grained or session credential, and the repositories' names from the directory (1). x-githost-truncated when ended ones were cut.",
+      "The caller's fine-grained tokens, never the secrets: auth's GET /tokens at its own Account on its seal (1), which refuses a fine-grained or session credential, and the repositories' and organizations' names from the directory (2). x-githost-truncated when ended ones were cut.",
   },
   {
     aspect: "principals",
     method: "POST",
     path: "/api/v3/user/tokens",
     accepts: [raw],
-    subrequests: CALLER_CALLS + 2,
+    subrequests: CALLER_CALLS + 3,
     summary:
-      "{name, permissions, repositories, refs?, paths?, expires_at?}: mint one, its text answered once: the repositories as the caller reads them (repo's readable, 1), then auth's POST /tokens (1), which checks the rest. 201.",
+      "{name, permissions, repositories, organization?, refs?, paths?, expires_at?}: mint one, its text answered once, from a session the person signed in to (403 for a token): the repositories as the caller reads them (repo's readable, 1), the organization by login (1), then auth's POST /tokens (1), which checks the rest. 201.",
   },
   {
     aspect: "principals",
@@ -3528,20 +3528,29 @@ const PRINCIPAL_ROUTES: readonly Route[] = [
   {
     aspect: "principals",
     method: "GET",
+    path: "/api/v3/user/tokens/:token_id/agents",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "The agents one of the caller's tokens made or issued a token for, revoked or not, by id (?after=&limit=, ≤100 a page): auth's GET /tokens/:id/agents (1), which takes a full credential, and their names (1). 200 {agents: [{login, id, at}], next}.",
+  },
+  {
+    aspect: "principals",
+    method: "GET",
     path: "/api/v3/users/:login/tokens",
     accepts: [raw],
-    subrequests: CALLER_CALLS + 3,
+    subrequests: CALLER_CALLS + 4,
     summary:
-      "Another account's tokens (an agent's by its owner, chain or org owner; auth decides): the account by login (1), auth's GET /tokens (1), the repositories' names (1).",
+      "Another account's tokens (an agent's by its owner, chain or org owner; auth decides): the account by login (1), auth's GET /tokens (1), the repositories' and organizations' names (2).",
   },
   {
     aspect: "principals",
     method: "POST",
     path: "/api/v3/users/:login/tokens",
     accepts: [raw],
-    subrequests: CALLER_CALLS + 3,
+    subrequests: CALLER_CALLS + 4,
     summary:
-      "Mint one for another account (an agent's by its owner, chain or org owner; auth decides): the account by login (1), the repositories as the caller reads them (1), auth's POST /tokens (1). 201.",
+      "Mint one for another account (an agent's by its owner, chain or org owner; auth decides): the account by login (1), the repositories as the caller reads them (1), the organization (1), auth's POST /tokens (1). 201.",
   },
   {
     aspect: "principals",
@@ -3629,18 +3638,18 @@ const PRINCIPAL_ROUTES: readonly Route[] = [
     method: "POST",
     path: "/api/v3/user/agents",
     accepts: [raw],
-    subrequests: CALLER_CALLS + 1,
+    subrequests: CALLER_CALLS + 2,
     summary:
-      "{name, display_name?}: an agent of the caller's, its token answered once: the caller's Account POST /agents (1). 201.",
+      "{name, display_name?, grant?}: an agent of the caller's, its token answered once: the grant's repositories as the caller reads them (1), the caller's Account POST /agents (1). Any other field is 422. 201.",
   },
   {
     aspect: "principals",
     method: "POST",
     path: "/api/v3/orgs/:org/agents",
     accepts: [raw],
-    subrequests: CALLER_CALLS + 2,
+    subrequests: CALLER_CALLS + 3,
     summary:
-      "{name, display_name?}: an agent of the organization's: the org by login (1), its Account POST /agents on the caller's seal (1). 201.",
+      "{name, display_name?, grant?}: an agent of the organization's, by an owner's full credential or their token with agents: write for it (then grant is required, inside the token): the org by login (1), the grant's repositories as the caller reads them (1), its Account POST /agents on the caller's seal (1). 201.",
   },
   {
     aspect: "rest",
@@ -3668,6 +3677,15 @@ const PRINCIPAL_ROUTES: readonly Route[] = [
     subrequests: CALLER_CALLS + 3,
     summary:
       "Restore a revoked agent with a new token, answered once: the owner (1), the agent (1), its POST /restore (1).",
+  },
+  {
+    aspect: "principals",
+    method: "POST",
+    path: "/api/v3/agents/:owner/:name/token",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "One new token, answered once, in place of every one the agent had; the agents it made, its roles and grant stay. Its owner's full credential, or their token with agents: write for the org: the owner (1), the agent (1), its POST /tokens/replace (1). 201; 409 for a revoked or retired agent.",
   },
 ];
 
@@ -3702,6 +3720,15 @@ const RUNNER_ROUTES: readonly Route[] = [
     subrequests: 1,
     summary:
       "The workflows the runner starts of the dispatch's, {workflows: [path…]}, told the Repo (1), whose queued placeholders for the rest go: {dropped}.",
+  },
+  {
+    aspect: "runner",
+    method: "POST",
+    path: "/api/runner/ci/dispatches/:id/failed",
+    accepts: [dispatch],
+    subrequests: 1,
+    summary:
+      "Why the runner can't go on, {workflow?, reason}, told the Repo (1): that workflow's run, or everything the dispatch left unfinished, ends failed saying so: {failed}.",
   },
   {
     aspect: "runner",

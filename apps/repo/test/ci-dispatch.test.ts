@@ -138,6 +138,9 @@ async function world(): Promise<World> {
                 role: q.chain.some((id) => w.roles.get(id) === null)
                   ? null
                   : (w.roles.get(q.accountId) ?? null),
+                inside:
+                  w.roles.get(q.accountId) != null &&
+                  q.chain.every((id) => w.roles.get(id) !== null),
                 epoch: 1,
                 refs: [],
                 paths: [],
@@ -2067,6 +2070,7 @@ describe("job logs", () => {
           chain: [],
           token: null,
           grantVersion: null,
+          credential: { kind: "signed-in" },
           session: null,
         },
       }));
@@ -2722,6 +2726,7 @@ describe("the dependency cache", () => {
         chain: [],
         token: null,
         grantVersion: null,
+        credential: { kind: "signed-in" },
         session: null,
       },
     }));
@@ -2920,6 +2925,7 @@ describe("artifacts", () => {
         chain: [],
         token: null,
         grantVersion: null,
+        credential: { kind: "signed-in" },
         session: null,
       },
     });
@@ -3763,5 +3769,174 @@ describe("CI uploads: none left open", () => {
       await env.packs.head(failed.key),
       await env.packs.head(abandoned.key),
     ]).toEqual([null, null]);
+  });
+});
+
+describe("a workflow that can't run", () => {
+  const CI = ".github/workflows/ci.yml";
+  const LINT = ".github/workflows/lint.yml";
+
+  /** A push's dispatch, sent, and its runner's POSTs. */
+  async function sent(w: World) {
+    await pushed(w, "refs/heads/main", ZERO, A);
+    await step(w);
+    return runnerOf(w, await dispatchId(w));
+  }
+  async function runnerOf(w: World, id: string) {
+    const seal = await testSeal({
+      iss: "repo",
+      key: TEST_KEYS.repoPrivate,
+      sub: { kind: "dispatch", repoId: w.repoId, dispatch: id },
+    });
+    return (path: string, body: unknown, token: string | null = seal) =>
+      w.stub.fetch("https://repo/ci/dispatches/" + id + path, {
+        method: "POST",
+        headers: token === null ? {} : { authorization: "Bearer " + token },
+        body: JSON.stringify(body),
+      });
+  }
+  const why = (w: World, runId: number) =>
+    runInDurableObject(w.stub, (_i: RepoDomain, state: DurableObjectState) =>
+      state.storage.sql
+        .exec<{ message: string }>(
+          "SELECT a.message FROM ci_annotations a JOIN ci_checks c ON c.check_id = a.check_id WHERE c.run_id = ?",
+          runId,
+        )
+        .toArray()
+        .map((r) => r.message),
+    );
+
+  it("takes the keys and text the runner sends: a matrix's, its own, a long subject", async () => {
+    const w = await world();
+    const post = await sent(w);
+    const made = await post("/runs", {
+      workflowPath: CI,
+      workflowName: "CI",
+      title: "x".repeat(256),
+      jobs: [
+        { key: "build (linux, 1)", name: "n".repeat(300) },
+        { key: "(workflow)", name: "x", needs: ["build (linux, 1)"] },
+      ],
+    });
+    expect(made.status, await made.clone().text()).toBe(201);
+    const { runId } = await made.json<Dispatch.Registered>();
+    expect((await runState(w, runId))?.title).toHaveLength(255);
+    // All of a commit's files together past the engine's caps: the directory's run.
+    const big = await post("/runs", {
+      workflowPath: ".github/workflows",
+      workflowName: ".github/workflows",
+      jobs: [{ key: "(workflow)", name: "Invalid workflow file" }],
+    });
+    expect(big.status).toBe(201);
+    for (const key of ["", "(approval)", "k".repeat(1025)])
+      expect(
+        (
+          await post("/runs", {
+            workflowPath: LINT,
+            workflowName: "Lint",
+            jobs: [{ key, name: "x" }],
+          })
+        ).status,
+        key.slice(0, 12),
+      ).toBe(400);
+  });
+
+  it("ends one workflow's run failed with the runner's reason, the rest untouched, then the dispatch", async () => {
+    const w = await world();
+    w.files = [
+      { path: CI, content: "on: push" },
+      { path: LINT, content: "on: push" },
+    ];
+    const post = await sent(w);
+    const held = await placeholders(w);
+    expect((await post("/failed", { reason: "x" }, null)).status).toBe(401);
+    expect((await post("/failed", { workflow: CI })).status).toBe(400);
+    const told = { workflow: CI, reason: "githost answered 400: too many" };
+    expect(await (await post("/failed", told)).json()).toEqual({ failed: 1 });
+    // A retry ends nothing more.
+    expect(await (await post("/failed", told)).json()).toEqual({ failed: 0 });
+    const [ci, lint] = held;
+    if (ci === undefined || lint === undefined) throw new Error("two runs");
+    expect(await runState(w, ci.runId)).toMatchObject({
+      status: "completed",
+      conclusion: "failure",
+    });
+    expect(await why(w, ci.runId)).toEqual([told.reason]);
+    expect((await runState(w, lint.runId))?.status).toBe("queued");
+    expect(await rows(w)).toMatchObject([{ state: "sent" }]);
+    // The whole dispatch: what's left ends too, and the dispatch is failed with the reason.
+    expect(await (await post("/failed", { reason: "no disk" })).json()).toEqual(
+      { failed: 1 },
+    );
+    expect(await why(w, lint.runId)).toEqual(["no disk"]);
+    expect(await rows(w)).toMatchObject([
+      { state: "failed", error: "no disk" },
+    ]);
+    expect(await allRuns(w)).toHaveLength(2);
+  });
+
+  it("makes the run when the dispatch had no placeholder for it", async () => {
+    const w = await world();
+    w.files = null;
+    const post = await sent(w);
+    expect(await allRuns(w)).toEqual([]);
+    await post("/failed", { workflow: CI, reason: "refused" });
+    const [run] = await allRuns(w);
+    expect(run).toMatchObject({ conclusion: "failure", headOid: A });
+    expect(await why(w, run?.runId ?? 0)).toEqual(["refused"]);
+  });
+
+  it("says why on a run no runner took, too", async () => {
+    const w = await world();
+    w.runner = { kind: "refused", error: "bad event" };
+    await pushed(w, "refs/heads/main", ZERO, A);
+    await step(w);
+    const [run] = await allRuns(w);
+    expect((await why(w, run?.runId ?? 0))[0]).toMatch(/bad event/);
+  });
+
+  it("re-runs the whole workflow after one that couldn't start, and never passes jobs that didn't run", async () => {
+    const w = await world();
+    const post = await sent(w);
+    await post("/failed", { workflow: CI, reason: "refused" });
+    const runId = (await allRuns(w))[0]?.runId ?? 0;
+    const again = async (kind: "failed") => {
+      const { dispatchId: id } = await withAccess(w, (a) =>
+        CiControlOps.rerun(a, ownerAnswer, runId, { kind }, Date.now()),
+      );
+      await step(w);
+      return runnerOf(w, id);
+    };
+    const jobs = [{ key: "build", name: "build" }];
+    const second = await again("failed");
+    const real = await second("/runs", {
+      workflowPath: CI,
+      workflowName: "CI",
+      jobs,
+    });
+    expect(real.status, await real.clone().text()).toBe(201);
+    expect(await jobsOf(w, runId)).toEqual({ build: ["queued", null] });
+    const build = (await real.json<Dispatch.Registered>()).jobs[0]?.jobId ?? 0;
+    await second("/jobs/" + String(build), {
+      status: "completed",
+      conclusion: "failure",
+    });
+    // The failed job re-run where the workflow can't run at all: that failure, not a pass.
+    const third = await again("failed");
+    await third("/runs", {
+      workflowPath: CI,
+      workflowName: "CI",
+      jobs: [{ key: "(workflow)", name: "No sandbox on this runner" }],
+    });
+    expect(await jobsOf(w, runId)).toEqual({ "(workflow)": ["queued", null] });
+    // A re-run githost refuses: the re-run's dispatch fails, the run as it was.
+    await third("/failed", { workflow: CI, reason: "gone" });
+    expect((await runState(w, runId))?.conclusion).toBe("failure");
+    const fourth = await again("failed");
+    await fourth("/failed", { workflow: CI, reason: "refused again" });
+    expect(await runState(w, runId)).toMatchObject({
+      attempt: 3,
+      dispatch: { state: "failed", error: "refused again" },
+    });
   });
 });

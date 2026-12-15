@@ -68,7 +68,7 @@ const ROOTS_PAGE = 4_096;
  * What everything live is reachable from, each a SELECT of `oid` from the aspect that owns it: the
  * refs and kept tips (with peeled targets), the pull requests' heads, bases and merge commits, the
  * merge queue's heads and groups, open decisions' heads, and draft releases' commit targets. Run inside packs' SQL
- * (PacksSql.fillJobRoots, selectRootMoved), so no list of them is held, however many.
+ * (PacksSql.copyRootsPage, selectRootMoved), so no list of them is held, however many.
  */
 const ROOT_QUERIES: readonly string[] = [
   ...RefsSql.ROOTS,
@@ -77,6 +77,46 @@ const ROOT_QUERIES: readonly string[] = [
   ...DecisionsSql.ROOTS,
   ...ReleasesSql.ROOTS,
 ];
+
+/** Rows a page of the copy into pack_job_roots reads: what a request may wait behind. */
+const COPY_PAGE = 4_096;
+
+/**
+ * Copy every root into pack_job_roots for the job about to start, a page at a time, letting the
+ * requests that arrived meanwhile run between pages: copied in one statement, 200,000 roots held
+ * the object for 0.4 s. Called only while no rewrite runs, whose swap reads the table.
+ *
+ * One copy at a time for an object: a caller that finds one under way joins it. Two at once would
+ * clear and fill the one table under each other, and a job started from part of the roots would
+ * drop what the rest reach. Of the callers that joined, one starts its job (each start's
+ * transaction looks for a running one).
+ *
+ * The roots may move between pages. The caller reads the pack list after the copy, in the
+ * transaction that starts the job, so each root copied has its objects in a pack the job is given.
+ * A root that a page missed is still a root at the rewrite's swap, which finds it (selectRootMoved)
+ * and collects again; one that has since gone only keeps its objects for longer.
+ */
+function copyRoots(context: Repo.Context): Promise<void> {
+  const under = copies.get(context);
+  if (under !== undefined) return under;
+  const copy = copyPages(context.sql).finally(() => copies.delete(context));
+  copies.set(context, copy);
+  return copy;
+}
+
+/** The copy under way for each object, if one is. */
+const copies = new WeakMap<Repo.Context, Promise<void>>();
+
+async function copyPages(sql: SqlStorage): Promise<void> {
+  PacksSql.clearJobRoots(sql);
+  for (const query of ROOT_QUERIES) {
+    let after: number | undefined = 0;
+    while (after !== undefined) {
+      after = PacksSql.copyRootsPage(sql, query, after, COPY_PAGE);
+      if (after !== undefined) await scheduler.wait(0);
+    }
+  }
+}
 
 /**
  * The job's roots (pack_job_roots), as its roots object's bytes: each an object id and a newline,
@@ -205,7 +245,13 @@ const newKey = (repoId: number, now: number): string =>
  */
 async function reclaim(context: Repo.Context): Promise<void> {
   const { sql } = context;
+  const wanted = PacksSql.selectWork(sql, "reclaim");
+  if (wanted === undefined || wanted > Date.now()) return;
+  // Before the copy: a running rewrite's swap reads the roots it was started with.
+  if (PacksSql.selectJobRunning(sql)) return;
+  if (context.entity.state === "live") await copyRoots(context);
   const now = Date.now();
+  // Decided again: a check may have been asked for, or the repository deleted, during the copy.
   const started = context.storage.transactionSync(() => {
     const due = PacksSql.selectWork(sql, "reclaim");
     if (due === undefined || due > now) return undefined;
@@ -213,7 +259,7 @@ async function reclaim(context: Repo.Context): Promise<void> {
     if (PacksSql.selectJobRunning(sql)) return undefined;
     PacksSql.clearWork(sql, "reclaim");
     if (context.entity.state !== "live") return undefined;
-    const count = PacksSql.fillJobRoots(sql, ROOT_QUERIES);
+    const count = PacksSql.countJobRoots(sql);
     if (count > MAX_ROOTS) {
       console.warn(
         `packs: r${String(context.entity.repoId)} has ${String(count)} roots, more than a job takes (${String(MAX_ROOTS)}): not reclaimed`,
@@ -400,12 +446,16 @@ function swapRewrite(
         key: x.key,
         objects: x.objects,
         bytes: x.bytes,
-        duplicates: 0,
         agent: "githost",
         cut: null,
         merged: [pick],
       },
-      null,
+      // Only what the old pack alone held.
+      {
+        kind: "counted",
+        duplicates: 0,
+        against: PacksSql.select(sql).map((p) => p.key),
+      },
       now,
     );
   PacksSql.insertGarbage(sql, pick, "rewritten", now);
@@ -479,6 +529,7 @@ export {
   RECLAIM_EVERY_MS,
   RECLAIM_RETRY_MS,
   afterJob,
+  copyRoots,
   markReclaim,
   noteReclaim,
   reclaim,

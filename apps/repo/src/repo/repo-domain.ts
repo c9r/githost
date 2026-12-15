@@ -405,13 +405,15 @@ class RepoDomain extends DurableObject<Env> {
       requireService(opened, CONSTRUCT);
       applyAspectMigrations(this.ctx.storage, MIGRATIONS);
       const body = await readJson(routing.request);
-      const { def, reservationId, fork, by } = Messages.parseConstruct(body);
+      const { def, reservationId, fork, by, makers } =
+        Messages.parseConstruct(body);
       const made = RepoOps.constructRepo(
         { storage: this.ctx.storage, sql: this.ctx.storage.sql },
         def,
         reservationId,
         now,
         fork === null ? null : { init: fork, act },
+        makers,
       );
       const context = this.initContext();
       // The owner's Tenant learns the repository now (1), not on the alarm: until it does, it

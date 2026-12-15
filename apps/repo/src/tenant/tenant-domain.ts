@@ -341,7 +341,20 @@ function reserveOf(body: Json): Usage.ReserveBody {
     use: body.use,
     repo: body.repo,
     creator: body.creator,
+    agent: body.agent === undefined ? undefined : makingAgentOf(body.agent),
   };
+}
+
+function makingAgentOf(v: unknown): Usage.MakingAgent {
+  if (
+    !isObject(v) ||
+    !isInt(v.id) ||
+    (v.grantVersion !== null && !isInt(v.grantVersion)) ||
+    !Array.isArray(v.chain) ||
+    !v.chain.every(isInt)
+  )
+    return contract("agent must be {id, grantVersion, chain}");
+  return { id: v.id, grantVersion: v.grantVersion, chain: v.chain };
 }
 
 function settleOf(body: Json): Usage.SettleBody {
@@ -1348,6 +1361,8 @@ class TenantDomain extends DurableObject<Env> {
             type: "forbidden",
             message: "You can't create repositories under this account",
           });
+        if (body.agent !== undefined)
+          ReachOps.requireMayMake(access.context, body.agent, now);
         return json(
           storage.transactionSync(() => {
             UsageOps.prune(sql, now);

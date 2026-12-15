@@ -143,9 +143,8 @@ async function mergeUpstream(
   const carry = context.entity.visibility !== "public";
   const borrowed = carry ? upstream.keys : [];
   const listed = new Set(PacksSql.select(context.sql).map((p) => p.key));
-  const fresh = carry
-    ? []
-    : (upstream.packs ?? []).filter((p) => !listed.has(p.key));
+  const theirPacks = upstream.packs ?? [];
+  const fresh = carry ? [] : theirPacks.filter((p) => !listed.has(p.key));
   if (fresh.length > 0) {
     await context.ports.forks.borrow(
       networkId,
@@ -153,7 +152,7 @@ async function mergeUpstream(
       fresh.map((p) => p.key),
     );
     context.storage.transactionSync(() =>
-      ForksOps.addPacks(context.sql, fresh, now),
+      ForksOps.addPacks(context.sql, theirPacks, now),
     );
   }
 
@@ -371,6 +370,7 @@ function land(
         "push",
         ref,
       );
+    RefsOps.recordPushed(access, { ref, old: ours, new: out.oid }, write, now);
   }
   const pack = out.pack;
   if (pack === undefined || pack.objects === 0) {
@@ -383,13 +383,12 @@ function land(
         key: receive.packKey,
         objects: pack.objects,
         bytes: pack.bytes,
-        // Its objects may repeat the packs it was merged from: counted as duplicating.
-        duplicates: 1,
-        agent: write.by === null ? "fork" : String(write.by.accountId),
+        agent: String(Acts.actorOf(write.act)?.accountId ?? "fork"),
         cut: null,
         merged: null,
       },
-      null,
+      // Its objects may repeat the packs it was merged from.
+      PacksSql.UNCOUNTED,
       now,
     );
     JobsOps.noteInsert(sql, now);

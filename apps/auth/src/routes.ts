@@ -162,7 +162,16 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     accepts: [principal, service(["auth"], "issue")],
     subrequests: 2,
     summary:
-      "Make a fine-grained token, shown once: the account itself, its person owner, an owner of its organization (1), an administrator (the caller's Account says it is one, 1), or auth's own issue (an agent's first token, the one full token made here). An organization holds none (422).",
+      "Make a fine-grained token, shown once. A person's: themselves or an administrator, in a session they signed in to (403 for any token, a session a token opened, or a connector). An agent's: itself, its person owner, an owner of its organization (1), an administrator (the caller's Account says it is one, 1), or auth's own issue (an agent's first token, the one full token made here). An organization holds none (422).",
+  },
+  {
+    aspect: "credential",
+    method: "GET",
+    path: "/tokens/:tokenId/agents",
+    accepts: [principal],
+    subrequests: 0,
+    summary:
+      "The agents a personal token (or a session it opened) made or issued a token for, by id (?after=&limit=, ≤100 a page), live or revoked token: the account itself, on a full credential.",
   },
   {
     aspect: "credential",
@@ -172,6 +181,24 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     subrequests: 0,
     summary:
       "A person's full-access token, shown once, on their web session's own text: {name, expires}. 403 for any token, and for a session a token opened; it always ends (422 for never).",
+  },
+  {
+    aspect: "credential",
+    method: "POST",
+    path: "/tokens/:tokenId/agents",
+    accepts: [service(["auth"], "tree")],
+    subrequests: 0,
+    summary:
+      "auth, for this account, records {agentId} under the token that is about to issue that agent a token. A repeat changes nothing. 204.",
+  },
+  {
+    aspect: "agents",
+    method: "POST",
+    path: "/tokens/replace",
+    accepts: [principal],
+    subrequests: 3,
+    summary:
+      "At an agent: one new full token, shown once, in place of its every personal token, the web sessions they opened and its connected apps; its children, roles and grant stay, and so does a session its runner holds. Its person owner or an owner of its organization (its Tenant says, 1), on a full credential or a token with agents: write for that organization when the agent's grant fits inside it. 409 revoked or retired: it never restores. Recorded under the caller's token (their Account, 1); its new grant version goes to its home Tenant (1), and the token is answered even if that's queued.",
   },
   {
     aspect: "credential",
@@ -189,7 +216,7 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     accepts: [principal],
     subrequests: 3,
     summary:
-      "Rotate a token, but a person's full-access one (403; the account itself, its person owner, an owner of its organization, 1, or an administrator, 1): a new one in its place, shown once, and the old one and every session it opened end. An agent's: its grant version goes up and is delivered to its home Tenant (1); the new token is answered even if that delivery is queued, and the agent waits (grant-pending) until it lands.",
+      "Rotate a token (the account itself, its person owner, an owner of its organization, 1, or an administrator, 1; a person's fine-grained one, only in a session they signed in to, and their full-access one never, 403): a new one in its place, shown once, and the old one and every session it opened end. An agent's: its grant version goes up and is delivered to its home Tenant (1); the new token is answered even if that delivery is queued, and the agent waits (grant-pending) until it lands.",
   },
   {
     aspect: "ratelimit",
@@ -282,16 +309,16 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     ],
     subrequests: 3,
     summary:
-      "Revoke this account and the agents it made: an agent's person owner, an owner of its organization (its Tenant says so, 1) or a site administrator (whose own Account says so, 1), or auth's cascade for the agent's creator. Its credentials end at once; an agent's grant version reaches its home Tenant (1) before this answers. The `tree/step` saga tells the listing (the owner's, or the directory's for a person) and revokes the children, 8 a run.",
+      "Revoke this account and the agents it made: an agent's person owner, an owner of its organization (its Tenant says so, 1) or a site administrator (whose own Account says so, 1), or auth's cascade for the agent's creator. An owner of its organization may use a token with agents: write for it when the agent's grant fits inside the token. Its credentials end at once; an agent's grant version reaches its home Tenant (1) before this answers. The `tree/step` saga tells the listing (the owner's, or the directory's for a person) and revokes the children, 8 a run.",
   },
   {
     aspect: "tree",
     method: "POST",
     path: "/restore",
     accepts: [principal, service(FRONTS, "agents")],
-    subrequests: 3,
+    subrequests: 4,
     summary:
-      "Restore a revoked agent, that agent only, with a new token shown once: its person owner, its chain, an owner of its organization (1) or a site administrator (1). Its grant version reaches its home Tenant (1) before this answers; the `tree/step` saga tells its owner's list.",
+      "Restore a revoked agent, that agent only, with a new token shown once: its person owner, its chain, an owner of its organization (1) or a site administrator (1). Recorded under the caller's personal token when one was used (their Account, 1). Its grant version reaches its home Tenant (1) before this answers; the `tree/step` saga tells its owner's list.",
   },
   {
     aspect: "tree",
@@ -381,27 +408,27 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     method: "POST",
     path: "/acceptance/agents",
     accepts: [service(["auth"], "acceptance")],
-    subrequests: 4,
+    subrequests: 5,
     summary:
-      "At the holder `acceptance-agents` only: an agent of the acceptance interface (its name rule), owned by the holder, which owns no repository, with no grant and its first token: D1's takeIdBlock once per 1,024 agents, its POST /, its name in the directory's index, its token.",
+      "At the holder `acceptance-agents` only: an agent of the acceptance interface (its name rule), owned by the holder, which owns no repository, with no grant and its first token: D1's takeIdBlock once per 1,024 agents, its POST /, its name in the directory's index, its token; and a half-made agent's GET /grant when a retry finishes it.",
   },
   {
     aspect: "agents",
     method: "POST",
     path: "/agents",
     accepts: [principal, service(FRONTS, "agents")],
-    subrequests: 7,
+    subrequests: 8,
     summary:
-      "Create an owned agent: a person's own, or an organization's by one of its owners (its Tenant says, 1), who is its creator, under a name none of the org's teams has (its Tenant says, 1) and no retired agent had. Its POST /, its name in the directory's display index (D1), its first token, the child record at a creator who isn't the owner; and D1's takeIdBlock once per 1,024 agents.",
+      "Create an owned agent: a person's own, or an organization's by one of its owners (its Tenant says, 1), who is its creator, on a full credential or a token with agents: write for it (then a grant that fits inside the token is required), under a name none of the org's teams has (its Tenant says, 1) and no retired agent had. Its POST /, its name in the directory's display index (D1), its first token, the child record at a creator who isn't the owner; D1's takeIdBlock once per 1,024 agents; and a half-made agent's GET /grant when a retry finishes it (422 when that isn't the grant asked for).",
   },
   {
     aspect: "agents",
     method: "POST",
     path: "/agents/restore",
     accepts: [service(["api"], "admin")],
-    subrequests: 7,
+    subrequests: 8,
     summary:
-      "At the owner, a site administrator's restore of an agent from a backup (api asked auth first), no wider than it was: its creator by login, the owner itself, a person here (an organization's: the directory, 1) or another of the owner's agents, whose chain this owner's list gives; else the person owner, or the organization as its root. An unresolved creator, or a grant pending or empty, leaves it no access until a site administrator sets its grant once. Then as POST /agents: a name no team has (1), takeIdBlock (≤1), its POST / (1), the directory's index (1), its first token only when asked (≤1), the child record at a creator who isn't the owner (≤1).",
+      "At the owner, a site administrator's restore of an agent from a backup (api asked auth first), no wider than it was: its creator by login, the owner itself, a person here (an organization's: the directory, 1) or another of the owner's agents, whose chain this owner's list gives; else the person owner, or the organization as its root. An unresolved creator, or a grant pending or empty, leaves it no access until a site administrator sets its grant once. Then as POST /agents: a name no team has (1), takeIdBlock (≤1), its POST / (1), the directory's index (1), its first token only when asked (≤1), the child record at a creator who isn't the owner (≤1), and a half-made agent's GET /grant when a retry finishes it (≤1).",
   },
   {
     aspect: "agents",
@@ -801,6 +828,7 @@ const NARROWING: readonly {
   { method: "DELETE", path: "/tokens/:tokenId" },
   { method: "POST", path: "/tokens/:tokenId/rotate" },
   { method: "POST", path: "/tokens/made-by" },
+  { method: "POST", path: "/tokens/replace" },
   { method: "DELETE", path: "/session" },
   { method: "POST", path: "/revoke" },
   { method: "POST", path: "/retire" },
@@ -870,6 +898,7 @@ interface AuthPublic {
   /** The public path; `:name` is a segment parameter. */
   readonly path: string;
   readonly shed: AuthShed;
+  /** The most one request makes: its shedding's one limiter call, and the calls its summary counts. */
   readonly subrequests: number;
   readonly redirects: readonly string[];
   readonly summary: string;
@@ -880,7 +909,7 @@ const PUBLIC_ROUTES: readonly AuthPublic[] = [
     method: "POST",
     path: "/signin/:provider",
     shed: "address",
-    subrequests: 2,
+    subrequests: 3,
     redirects: ["/signin", "/settings/sign-in", "/join/claim", "/join/link"],
     summary:
       "Start a sign-in (github, google, oidc; web's sign-in page posts here with `next`), a link (`intent=link`, from /settings/sign-in, signed in: the session at its account, 1), a claim (`intent=claim` with `code`, from /join/claim: a sealed claim cookie lets someone new past the join policy, and the browser comes back to /join/claim), or a sign-in link's (`intent=account`, from /join/link, with its cookie): OIDC discovery when not cached (1), the flow state sealed in a cookie, and the browser to the provider, or to /signin?error=<code>. A browser signed in already (the session, 1, only when it has a cookie) goes to /signin, unless it's linking; one that started at another address of the instance goes to /signin?error=host at the public one. A provider that's off answers 404.",
@@ -889,7 +918,7 @@ const PUBLIC_ROUTES: readonly AuthPublic[] = [
     method: "GET",
     path: "/signin/:provider/callback",
     shed: "address",
-    subrequests: 7,
+    subrequests: 8,
     redirects: [
       "/signin",
       "/join",
@@ -904,7 +933,7 @@ const PUBLIC_ROUTES: readonly AuthPublic[] = [
     method: "POST",
     path: "/signin/join",
     shed: "address",
-    subrequests: 7,
+    subrequests: 8,
     redirects: ["/join", "/join/refused", "/signin"],
     summary:
       "web's join page posts the chosen login with the pending-join cookie: a signed-in browser (the session, 1, only when it has a cookie) goes to /signin; else the admission again (signin, 1), the directory claim (D1), the identity and invite (one signin batch), the account's POST /, the session. Sets the session cookie and redirects to `next`, or back to /join?error=<code>. A join that stopped after the identity is finished by the next attempt; one that stopped after the claim is taken over by the same identity's next join (takeJoinClaim, 1).",
@@ -913,7 +942,7 @@ const PUBLIC_ROUTES: readonly AuthPublic[] = [
     method: "GET",
     path: "/signin/link",
     shed: "address",
-    subrequests: 2,
+    subrequests: 3,
     redirects: ["/join/link"],
     summary:
       "An administrator's one-time sign-in link (`?code=`): the link checked in signin (1) and its person named from the directory (1); the code's hash sealed into a 30-minute cookie, and the browser on to /join/link?for=<login>, or /join/link?error=link.",
@@ -922,7 +951,7 @@ const PUBLIC_ROUTES: readonly AuthPublic[] = [
     method: "POST",
     path: "/signin/claim",
     shed: "credential",
-    subrequests: 3,
+    subrequests: 4,
     redirects: ["/join/claim", "/settings/instance/sign-in"],
     summary:
       "The first administrator's claim, from web's claim page, signed in, with the claim code typed (`code`) or proven at the start (`intent=claim`'s sealed cookie): the session at its account (1), the claim in signin's settings (1), the account's PUT /site-admin (1). Redirects to /settings/instance/sign-in?claimed=1, or back to /join/claim?error=<code>. The same person's claim again finishes one that stopped.",
@@ -931,7 +960,7 @@ const PUBLIC_ROUTES: readonly AuthPublic[] = [
     method: "POST",
     path: "/signin/out",
     shed: "credential",
-    subrequests: 1,
+    subrequests: 2,
     redirects: [],
     summary:
       "Sign out: the session's account ends it (DELETE /sessions/current), the cookie is cleared, and the browser goes to `next` or /.",
@@ -940,7 +969,7 @@ const PUBLIC_ROUTES: readonly AuthPublic[] = [
     method: "GET",
     path: "/oauth/authorize",
     shed: "address",
-    subrequests: 1,
+    subrequests: 2,
     redirects: ["/connect"],
     summary:
       "An OAuth client's authorization request: its metadata document, fetched once (public addresses only, 16 KiB, cached per isolate); then web's consent page, /connect?req=<sealed request>. A client or redirect it can't trust goes to /connect?error=invalid_client or invalid_request; any later error goes back on the client's redirect.",
@@ -949,7 +978,7 @@ const PUBLIC_ROUTES: readonly AuthPublic[] = [
     method: "POST",
     path: "/oauth/token",
     shed: "credential",
-    subrequests: 1,
+    subrequests: 2,
     redirects: [],
     summary:
       "A code or refresh token to an access token, JSON: the account its tail names (/connector/token).",
@@ -958,7 +987,7 @@ const PUBLIC_ROUTES: readonly AuthPublic[] = [
     method: "GET",
     path: "/.well-known/oauth-authorization-server",
     shed: "address",
-    subrequests: 0,
+    subrequests: 1,
     redirects: [],
     summary:
       "The authorization server's metadata. The protected resources' metadata is mcp's and api's, on their hosts.",
@@ -967,7 +996,7 @@ const PUBLIC_ROUTES: readonly AuthPublic[] = [
     method: "POST",
     path: "/billing/webhook",
     shed: "address",
-    subrequests: 1,
+    subrequests: 2,
     redirects: [],
     summary:
       "Stripe's events, signature checked before anything else (404 without Stripe configured): the account by the id githost put in the event's metadata, then its POST /billing/stripe (1), which checks the customer it recorded.",

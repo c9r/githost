@@ -16,6 +16,7 @@ import { processBatch } from "../src/packs/jobs-queue.ts";
 import * as PacksSql from "../src/packs/packs-sql.ts";
 import type { RepoDomain } from "../src/repo/repo-domain.ts";
 import type * as Repo from "../src/repo/repo.ts";
+import { listPack } from "./fixtures/packs.ts";
 import { noEngine } from "./fixtures/engine-fake.ts";
 import { TEST_KEYS } from "./keys.ts";
 import { testSeal } from "./seal.ts";
@@ -84,7 +85,7 @@ async function repository(
   await inRepo(repoId, (context) => {
     context.storage.transactionSync(() => {
       for (const key of keys) {
-        PacksSql.insert(
+        listPack(
           context.sql,
           {
             key,
@@ -95,7 +96,6 @@ async function repository(
             cut: null,
             merged: null,
           },
-          null,
           1,
         );
         JobsOps.noteInsert(context.sql, 1);
@@ -395,7 +395,7 @@ describe("pack jobs", () => {
     await inRepo(9105, async (c) => {
       c.storage.transactionSync(() => {
         for (let i = 0; i < 9; i++) {
-          PacksSql.insert(
+          listPack(
             c.sql,
             {
               key: `r9100/${String(1700000000000 + i)}-lent${String(i)}.pack`,
@@ -406,7 +406,6 @@ describe("pack jobs", () => {
               cut: null,
               merged: null,
             },
-            null,
             1,
           );
           JobsOps.noteInsert(c.sql, 1);

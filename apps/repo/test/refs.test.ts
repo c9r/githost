@@ -39,6 +39,7 @@ async function owner(): Promise<Record<string, string>> {
       chain: [],
       token: null,
       grantVersion: null,
+      credential: { kind: "signed-in" },
       session: null,
     },
   });
@@ -948,7 +949,13 @@ describe("refs", () => {
             },
             code: "export default 1;",
           },
-          "octo",
+          {
+            act: actOf(11, null, { login: "octo" }),
+            ref: "refs/heads/main",
+            old: ZERO_OID,
+            new: A,
+            pull: null,
+          },
           1,
         );
       },

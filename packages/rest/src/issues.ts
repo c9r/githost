@@ -420,6 +420,7 @@ export async function listIssues(
     sort,
     direction,
     pulls: true,
+    files: true,
   });
   const s = await shaping(deps, repo, list.items.flatMap(issueIds));
   return {

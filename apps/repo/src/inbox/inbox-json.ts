@@ -173,7 +173,8 @@ function slotStateOf(v: unknown): Inbox.SlotState | undefined {
 }
 
 const EDITED_FIELDS = ["title", "body", "labels", "milestone"] as const;
-const STATES = ["open", "closed", "decided"] as const;
+const STATES = ["open", "closed", "decided", "merged"] as const;
+const VERDICTS = ["approved", "changes_requested", "commented"] as const;
 
 function changeOf(v: unknown): Inbox.Change | undefined {
   if (!isObject(v)) return undefined;
@@ -182,6 +183,7 @@ function changeOf(v: unknown): Inbox.Change | undefined {
     case "assigned":
     case "review_requested":
     case "asked":
+    case "draft":
     case "next":
       return on === undefined ? undefined : { kind: v.kind, on };
     case "comments":
@@ -201,6 +203,10 @@ function changeOf(v: unknown): Inbox.Change | undefined {
     case "state": {
       const to = oneOf(STATES, v.to);
       return to === undefined ? undefined : { kind: "state", to };
+    }
+    case "reviewed": {
+      const verdict = oneOf(VERDICTS, v.verdict);
+      return verdict === undefined ? undefined : { kind: "reviewed", verdict };
     }
     case "head": {
       const commits = optional(v.commits, isInt);

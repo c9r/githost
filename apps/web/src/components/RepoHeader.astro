@@ -39,7 +39,7 @@ const visibility = detail?.visibility ?? "private";
 const role = detail?.role ?? null;
 // A role is shown only to someone who holds one: the gateway hides the grants (null) from a viewer
 // reading only because the repository is public, who holds none ("Public" says why they can read).
-const holdsRole = detail !== undefined && detail.grants !== null;
+const holdsRole = detail?.inside === true;
 const tabs = repoTabs({ name, role, permissions: detail?.permissions, openPulls });
 const Title = primary ? "h1" : "p";
 // Plans: one line, and only once the owner is over what its plan includes (100%): the header is

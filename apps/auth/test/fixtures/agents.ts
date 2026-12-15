@@ -41,6 +41,7 @@ const create = {
         repositories: "all",
         refs: null,
         paths: null,
+        agentsOrg: null,
         expiresAt: null,
         lastUsedAt: null,
         revokedAt: null,
@@ -118,6 +119,29 @@ const retire = {
   match: [],
 } satisfies Fixture<Agents.RetireBody, null>;
 
+const replaceTokens = {
+  name: "an agent's person owner replaces its every token with one",
+  method: "POST",
+  route: "/tokens/replace",
+  path: "/tokens/replace",
+  account: "agent",
+  caller: { kind: "seal", as: "person", token: "session" },
+  body: null,
+  status: 201,
+  answer: {
+    agent: agentKey,
+    token: {
+      token: "ghp_",
+      view: {
+        ...create.answer.token.view,
+        accountId: ACCOUNTS.agent,
+        name: "replacement",
+      },
+    },
+  },
+  match: ["agent"],
+} satisfies Fixture<null, Agents.Replaced>;
+
 const child = {
   name: "auth records a child at its creator",
   method: "POST",
@@ -125,7 +149,7 @@ const child = {
   path: "/tree/children",
   account: "person",
   caller: { kind: "service", iss: "auth", purpose: "tree", for: "person" },
-  body: { childId: ACCOUNTS.agent },
+  body: { childId: ACCOUNTS.agent, tokenId: null },
   status: 204,
   answer: null,
   match: [],
@@ -341,6 +365,7 @@ const rebuild = {
 } satisfies Fixture<Agents.RebuildBody, Agents.Rebuilt>;
 
 const AGENTS_FIXTURES = {
+  replaceTokens,
   adopt,
   memberLeft,
   treeNear,

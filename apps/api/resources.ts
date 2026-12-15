@@ -19,6 +19,7 @@ export const resources: ResourcesOf = (mode) => ({
   // IMAGE_PROXY_KEYS: api signs image-proxy URLs in what it renders; web alone verifies
   // (design/secrets.md).
   secrets: ["SERVICE_KEYS", "ACCEPTANCE_TOKEN", "IMAGE_PROXY_KEYS"],
+  required: ["SERVICE_KEYS", "IMAGE_PROXY_KEYS"],
   // Its route table's largest bound (src/routes.ts).
   subrequests: apiMaxSubrequests(),
   // VAPID_PUBLIC_KEY: the key browsers subscribe to Web Push with (GET /user/push), the public half

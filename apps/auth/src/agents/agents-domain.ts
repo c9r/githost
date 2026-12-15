@@ -24,6 +24,16 @@ async function putGrant(
   return AccountOps.json(await AgentsOps.setGrant(access, body, now));
 }
 
+/** POST /tokens/replace: at an agent, one new token in place of every one it had. */
+async function postTokensReplace(
+  access: Account.ContextAccess,
+): Promise<Response> {
+  return AccountOps.json(
+    await AgentsOps.replaceTokens(access, Date.now()),
+    201,
+  );
+}
+
 /** GET /tree: the agent's place in its tree; its grant to the near. */
 async function getTree(access: Account.ContextAccess): Promise<Response> {
   return AccountOps.json(await AgentsOps.getTree(access));
@@ -125,6 +135,7 @@ export {
   getTree,
   postAcceptanceAgents,
   postAgents,
+  postTokensReplace,
   putGrant,
   putListed,
 };

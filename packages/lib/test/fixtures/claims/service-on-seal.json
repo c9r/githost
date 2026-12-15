@@ -3,7 +3,7 @@
   "description": "git calling repo to fetch, on the principal's seal (nested verbatim, addressed to repo)",
   "self": "repo",
   "headers": {
-    "Authorization": "Bearer v2.eyJhdWQiOlsicmVwbyJdLCJleHAiOjE4MDAwMDAwNjAwMDAsImlzcyI6ImdpdCIsImtpZCI6ImsxIiwicmlkIjoiZml4dHVyZS0xIiwic3ViIjp7ImtpbmQiOiJzZXJ2aWNlIiwib24iOiJ2Mi5leUpoZFdRaU9sc2ljbVZ3YnlKZExDSmxlSEFpT2pFNE1EQXdNREF3TmpBd01EQXNJbWx6Y3lJNkltRjFkR2dpTENKcmFXUWlPaUpyTWlJc0luSnBaQ0k2SW1acGVIUjFjbVV0TVNJc0luTjFZaUk2ZXlKamFHRnBiaUk2VzEwc0ltZHlZVzUwVm1WeWMybHZiaUk2Ym5Wc2JDd2lhV1FpT2pFc0ltdHBibVFpT2lKMWMyVnlJaXdpYkc5bmFXNGlPaUp5YjI5MElpd2liM2R1WlhJaU9tNTFiR3dzSW5ObGMzTnBiMjRpT201MWJHd3NJblJ2YTJWdUlqcHVkV3hzZlN3aWRpSTZNbjAuMXF1ZThXelA4RWplVlNqamVuc0xLQUh3b2JWeDVSakdSMExGREgyYlhsV2hPYnBWRVNSaHNaNm1ma2gwWnVVV2NxYnc3Qy0wS3J6MWpEdHVkSkhNQUEiLCJwdXJwb3NlIjoiZmV0Y2gifSwidiI6Mn0.a25EIrsRK8dsKDqfwsK231yo1ggikSKGkNpJZYmOKgvMpAGVjnWb2SsYRDzKztYpn367Sc0y2vOHdiqGjObnDA"
+    "Authorization": "Bearer v2.eyJhdWQiOlsicmVwbyJdLCJleHAiOjE4MDAwMDAwNjAwMDAsImlzcyI6ImdpdCIsImtpZCI6ImsxIiwicmlkIjoiZml4dHVyZS0xIiwic3ViIjp7ImtpbmQiOiJzZXJ2aWNlIiwib24iOiJ2Mi5leUpoZFdRaU9sc2ljbVZ3YnlKZExDSmxlSEFpT2pFNE1EQXdNREF3TmpBd01EQXNJbWx6Y3lJNkltRjFkR2dpTENKcmFXUWlPaUpyTWlJc0luSnBaQ0k2SW1acGVIUjFjbVV0TVNJc0luTjFZaUk2ZXlKamFHRnBiaUk2VzEwc0ltTnlaV1JsYm5ScFlXd2lPbnNpYTJsdVpDSTZJbk5wWjI1bFpDMXBiaUo5TENKbmNtRnVkRlpsY25OcGIyNGlPbTUxYkd3c0ltbGtJam94TENKcmFXNWtJam9pZFhObGNpSXNJbXh2WjJsdUlqb2ljbTl2ZENJc0ltOTNibVZ5SWpwdWRXeHNMQ0p6WlhOemFXOXVJanB1ZFd4c0xDSjBiMnRsYmlJNmJuVnNiSDBzSW5ZaU9qSjkuN3hYOU11b243RVBkeEkyVEpRT19icFQ1NG1MdkR1N0J1dVdpbVAtM1Y1OEh1emNldnV4Sl9DTjVLdFZDazc3RTllVUZBTEt4cmY5WUFpdlhTSWJlREEiLCJwdXJwb3NlIjoiZmV0Y2gifSwidiI6Mn0.1tU_uNaEWPQM1IWuLd2haN3XRn4uhiSuvb_v3ze8PTxsuCnRhpmQs9UZ2KxO2r7Ka7A8V3Zstu7XSdkjt0VpAA"
   },
   "expect": {
     "outcome": "opened",
@@ -20,10 +20,13 @@
           "owner": null,
           "chain": [],
           "token": null,
+          "credential": {
+            "kind": "signed-in"
+          },
           "session": null,
           "grantVersion": null
         },
-        "seal": "v2.eyJhdWQiOlsicmVwbyJdLCJleHAiOjE4MDAwMDAwNjAwMDAsImlzcyI6ImF1dGgiLCJraWQiOiJrMiIsInJpZCI6ImZpeHR1cmUtMSIsInN1YiI6eyJjaGFpbiI6W10sImdyYW50VmVyc2lvbiI6bnVsbCwiaWQiOjEsImtpbmQiOiJ1c2VyIiwibG9naW4iOiJyb290Iiwib3duZXIiOm51bGwsInNlc3Npb24iOm51bGwsInRva2VuIjpudWxsfSwidiI6Mn0.1que8WzP8EjeVSjjensLKAHwobVx5RjGR0LFDH2bXlWhObpVESRhsZ6mfkh0ZuUWcqbw7C-0Krz1jDtudJHMAA"
+        "seal": "v2.eyJhdWQiOlsicmVwbyJdLCJleHAiOjE4MDAwMDAwNjAwMDAsImlzcyI6ImF1dGgiLCJraWQiOiJrMiIsInJpZCI6ImZpeHR1cmUtMSIsInN1YiI6eyJjaGFpbiI6W10sImNyZWRlbnRpYWwiOnsia2luZCI6InNpZ25lZC1pbiJ9LCJncmFudFZlcnNpb24iOm51bGwsImlkIjoxLCJraW5kIjoidXNlciIsImxvZ2luIjoicm9vdCIsIm93bmVyIjpudWxsLCJzZXNzaW9uIjpudWxsLCJ0b2tlbiI6bnVsbH0sInYiOjJ9.7xX9Muon7EPdxI2TJQO_bpT54mLvDu7BuuWimP-3V58HuzcevuxJ_CN5KtVCk77E9eUFALKxrf9YAivXSIbeDA"
       }
     }
   }

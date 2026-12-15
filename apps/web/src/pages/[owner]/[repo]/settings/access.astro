@@ -1,6 +1,6 @@
 ---
 // Repository settings, access: direct collaborators (people and agents), each with a role and,
-// for writers, the refs their pushes are limited to (the agent scoping), the invitations waiting
+// for writers, the refs and folders their pushes are limited to (the agent scoping), the invitations waiting
 // on people, and the teams granted it. Repository admins (viewerCan "members:admin") add, change
 // and remove; removal goes through Confirm. On the owner's Tenant with the viewer's seal
 // (lib/repo/access.ts). The repository's teams are its admins' to read for now (gap repo-people):
@@ -18,7 +18,7 @@ import SettingsLayout from "../../../../layouts/SettingsLayout.astro";
 import { HttpError } from "@githost/lib/http-error";
 import { viewerCan } from "../../../../lib/can";
 import { flash } from "../../../../lib/page";
-import { PERMISSIONS, parsePatterns, permissionLabel, refLimitWords, toPermission, type Permission } from "../../../../lib/access";
+import { PERMISSIONS, parsePaths, parsePatterns, permissionLabel, refLimitWords, toPermission, type Permission } from "../../../../lib/access";
 import { accessView, cancelInvitation, grantAccess, grantTeam, removeAccess, removeTeam } from "../../../../lib/repo/access";
 import { repoPage } from "../../../../lib/repo/page";
 import { peopleKey } from "../../../../lib/repo/people";
@@ -43,23 +43,23 @@ const owner = repo.owner ?? name.slice(0, name.indexOf("/"));
 
 let formError: string | null = null;
 let failed = "";
-let typed = { login: "", permission: "push" as Permission, patterns: "" };
+let typed = { login: "", permission: "push" as Permission, patterns: "", paths: "" };
 if (Astro.request.method === "POST" && manage) {
   const form = await Astro.request.formData();
   const action = String(form.get("action") ?? "");
   const login = String(form.get("login") ?? "").trim();
   const permission = toPermission(String(form.get("permission") ?? "push"));
   const patterns = String(form.get("patterns") ?? "");
-  typed = { login, permission, patterns };
+  const paths = String(form.get("paths") ?? "");
+  typed = { login, permission, patterns, paths };
   failed = action;
   try {
     if (action === "add" || action === "change") {
       if (!login) formError = "Name the user or agent.";
       else {
-        const limits = parsePatterns(patterns);
+        const limits = { refs: parsePatterns(patterns), paths: parsePaths(paths) };
         const how = await grantAccess(services, found, login, permission, limits, action === "change");
-        // An invitation carries no ref limits: they're set with Change once the person accepts.
-        if (how === "invited") return Astro.redirect(withQ({ done: `${login} is invited as ${permissionLabel(permission)}. They can reach the repository once they accept.${limits !== null ? " Limit their pushes with Change… once they have." : ""}` }), 303);
+        if (how === "invited") return Astro.redirect(withQ({ done: `${login} is invited as ${permissionLabel(permission)}. They can reach the repository once they accept.${limits.refs !== null || limits.paths !== null ? " Their pushes are limited from then." : ""}` }), 303);
         return Astro.redirect(withQ({ done: action === "add" ? `${login} can now reach the repository as ${permissionLabel(permission)}.` : `${login} is now ${permissionLabel(permission)}.` }), 303);
       }
     } else if (action === "cancel-invite") {
@@ -105,7 +105,7 @@ const removing = manage && q.get("confirm") === "remove" ? collaborators.find((c
 const canceling = manage && q.get("confirm") === "cancel-invite" ? invites.find((i) => String(i.id) === q.get("id")) : undefined;
 const removingTeam = ownsOrg && q.get("confirm") === "remove-team" ? teams.find((t) => t.slug === q.get("team")) : undefined;
 const formFor = editing ?? (adding ? null : undefined);
-const values = editing && !formError ? { login: editing.login, permission: editing.permission, patterns: editing.refPatterns?.join("\n") ?? "" } : typed;
+const values = editing && !formError ? { login: editing.login, permission: editing.permission, patterns: editing.refPatterns?.join("\n") ?? "", paths: editing.paths?.join("\n") ?? "" } : typed;
 const note = flash(Astro.url);
 const writes = (p: Permission) => order[p] <= order.push;
 ---
@@ -145,6 +145,11 @@ const writes = (p: Permission) => order[p] <= order.push;
               <textarea id="grant-patterns" name="patterns" class="mono" rows="2" placeholder="refs/heads/agent/*" aria-describedby="grant-patterns-hint">{values.patterns}</textarea>
               <span class="hint" id="grant-patterns-hint">One pattern per line, for Write and above: how an agent is kept to its own branches. Empty: every ref.</span>
             </div>
+            <div class="field">
+              <label for="grant-paths">Limit changes to folders and files</label>
+              <textarea id="grant-paths" name="paths" class="mono" rows="2" placeholder="docs/" aria-describedby="grant-paths-hint">{values.paths}</textarea>
+              <span class="hint" id="grant-paths-hint">One per line, for Write and above: a folder ends with a slash (<code>docs/</code>), a file doesn't (<code>AGENTS.md</code>). A push that changes anything else is refused. Empty: everything.</span>
+            </div>
           </div>
           <div class="set-foot">
             <Button href={here}>Cancel</Button>
@@ -181,6 +186,7 @@ const writes = (p: Permission) => order[p] <= order.push;
                         {c.refPatterns?.length ? (
                           <>limited to {c.refPatterns.map((p, i) => <>{i > 0 && ", "}<span title={p}>{refLimitWords(p)}</span></>)}</>
                         ) : writes(c.permission) ? "pushes to any branch" : PERMISSIONS.find((p) => p.key === c.permission)?.hint}
+                        {c.paths?.length && writes(c.permission) ? <>, changing only {c.paths.map((p, i) => <>{i > 0 && ", "}<code>{p}</code></>)}</> : null}
                       </p>
                       {c.limitedBy && c.limitedBy.permission !== null && (
                         <p class="set-row-d ac-limited">

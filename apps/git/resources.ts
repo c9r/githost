@@ -23,6 +23,7 @@ export const resources: ResourcesOf = (mode) => ({
     gitStartLimiter(mode),
   ],
   secrets: ["SERVICE_KEYS"],
+  required: ["SERVICE_KEYS"],
   // Its route table's largest bound (src/routes.ts).
   subrequests: maxSubrequests(),
   // A streamed fetch's pack passes through, framed in side-band as it goes.
