@@ -80,8 +80,23 @@ struct Cfg {
     /// This request's read grants (`x-githost-egress-grants`, or a JSON body's `egress_grants`):
     /// one per other storage prefix it may read, sent back on each read as `x-githost-grant`.
     grants: Arc<HashMap<String, String>>,
-    /// Serializes cache fills so two requests don't download the same pack.
-    fill: Arc<Mutex<()>>,
+    /// One lock per pack key being filled into the cache (`fill_lock`): two requests that need the
+    /// same key download it once, and fills of different keys never wait on each other. A
+    /// process-wide lock here made every fetch, push and repack wait behind one rewrite's
+    /// minutes-long fill.
+    fill: Arc<Fills>,
+}
+
+/// The fill locks by marker path; an entry no fill holds is dropped as others are added.
+#[derive(Default)]
+pub(crate) struct Fills(Mutex<HashMap<PathBuf, Arc<Mutex<()>>>>);
+
+/// The fill lock of one repository's pack key.
+pub(crate) fn fill_lock(cfg: &Cfg, repo: &str, key: &str) -> Arc<Mutex<()>> {
+    let mut m = cfg.fill.0.lock().unwrap_or_else(|e| e.into_inner());
+    // Held only by this map: no fill of that key is running or waiting.
+    m.retain(|_, l| Arc::strong_count(l) > 1);
+    m.entry(marker(cfg, repo, key)).or_default().clone()
 }
 
 /// The request's grants with a JSON body's `egress_grants` added (the gateway sends them there when
@@ -960,8 +975,12 @@ fn ensure_packs(cfg: &Cfg, repo: &str, keys: &[String]) -> Res<Using> {
     if keys.iter().all(|k| marker(cfg, repo, k).exists()) {
         return Ok(using);
     }
-    let _g = cfg.fill.lock().unwrap_or_else(|e| e.into_inner());
     for k in keys {
+        if marker(cfg, repo, k).exists() || reclaim::tombstone(cfg, repo, k).exists() {
+            continue;
+        }
+        let lock = fill_lock(cfg, repo, k);
+        let _g = lock.lock().unwrap_or_else(|e| e.into_inner());
         if marker(cfg, repo, k).exists() || reclaim::tombstone(cfg, repo, k).exists() {
             continue;
         }
@@ -971,6 +990,16 @@ fn ensure_packs(cfg: &Cfg, repo: &str, keys: &[String]) -> Res<Using> {
         if !forks::link_from_owner(cfg, repo, k)? {
             let o = fetch_and_index(cfg, repo, k)?;
             record(cfg, repo, k, &o)?;
+        }
+        // A forget that ran while this filled (reclaim.rs) found the key's lock held and left its
+        // copy to this fill: the tombstone it wrote first is seen here, and the copy goes.
+        if reclaim::tombstone(cfg, repo, k).exists() {
+            let m = marker(cfg, repo, k);
+            if let Some(n) = std::fs::read_to_string(&m).ok().map(|n| n.trim().to_owned())
+                && unmark(cfg, repo, &m, &n)
+            {
+                retire_pack(cfg, repo, &n);
+            }
         }
     }
     Ok(using)
@@ -2607,6 +2636,32 @@ mod drop_merged_tests {
         let m = marker(cfg, repo, key);
         std::fs::create_dir_all(m.parent().unwrap()).unwrap();
         std::fs::write(m, name).unwrap();
+    }
+
+    /// Fills lock one key each, and a forget never waits on a fill: the Repo DO holds every fetch
+    /// and push while its forget runs, and one process-wide fill lock held through a rewrite's
+    /// minutes-long fill stalled them all. Here the fill of `old` is in flight (its lock held, on
+    /// this thread: had anything waited on it, the test would hang).
+    #[test]
+    fn a_forget_never_waits_on_a_fill_and_fills_of_other_keys_never_wait() {
+        let data = std::env::temp_dir().join(format!("fill-locks-{}", std::process::id()));
+        let cfg = Cfg { data: data.clone(), gateway: String::new(), inbound: String::new(), egress: String::new(), grants: Arc::default(), fill: Arc::default() };
+        let (r, k) = ("r", |n: &str| format!("r/{n}.pack"));
+        put(&cfg, r, &k("kept"), "aaaa");
+        put(&cfg, r, &k("old"), "bbbb");
+        let filling = fill_lock(&cfg, r, &k("old"));
+        let held = filling.lock().unwrap();
+        assert!(Arc::ptr_eq(&filling, &fill_lock(&cfg, r, &k("old"))), "one lock per key");
+        let other = fill_lock(&cfg, r, &k("kept"));
+        assert!(other.try_lock().is_ok(), "another key's fill doesn't wait");
+        let forget = || reclaim::forget(&cfg, r, br#"{"keys": ["r/old.pack"], "packs": ["r/kept.pack"]}"#).unwrap();
+        assert_eq!(forget()["forgotten"], 0, "the copy being filled is left to its fill");
+        assert!(reclaim::tombstone(&cfg, r, &k("old")).exists(), "no later fill brings it back");
+        assert!(marker(&cfg, r, &k("old")).exists());
+        drop(held);
+        assert_eq!(forget()["forgotten"], 1, "with no fill running, the forget retires it");
+        assert!(!marker(&cfg, r, &k("old")).exists() && marker(&cfg, r, &k("kept")).exists());
+        std::fs::remove_dir_all(data).ok();
     }
 
     #[test]
