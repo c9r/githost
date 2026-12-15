@@ -344,6 +344,69 @@ describe("pulls: reviews", () => {
   });
 });
 
+describe("pulls: a pending review's draft comments", () => {
+  it("edits and removes a draft by its id, the author's alone, and submits what's left", async () => {
+    const out = await withCollab((access) => {
+      const n = open(access).number;
+      PullsOps.submitReview(
+        access,
+        owner,
+        n,
+        {
+          comments: [
+            { path: "a.ts", line: 3, body: "Hmm." },
+            { path: "b.ts", line: 7, body: "Typo." },
+          ],
+        },
+        T0 + 1,
+      );
+      const ids = (
+        PullsOps.pendingReview(access, owner, n)?.comments ?? []
+      ).map((c) => c.commentId);
+      const [first = 0, second = 0] = ids;
+      const stranger = thrown(() =>
+        PullsOps.changePendingComment(
+          access,
+          reader,
+          n,
+          first,
+          "Mine?",
+          T0 + 2,
+        ),
+      ).status;
+      const missing = thrown(() =>
+        PullsOps.changePendingComment(access, owner, n, 999_999, "x", T0 + 2),
+      ).status;
+      PullsOps.changePendingComment(
+        access,
+        owner,
+        n,
+        first,
+        "Hmm, why?",
+        T0 + 2,
+      );
+      PullsOps.changePendingComment(access, owner, n, second, null, T0 + 3);
+      const left = PullsOps.pendingReview(access, owner, n)?.comments;
+      PullsOps.submitPending(access, owner, n, "COMMENT", "", T0 + 4);
+      const lines = PullsSql.selectReviewComments(
+        access.context.sql,
+        1001,
+        n,
+        0,
+        10,
+      ).items.map((c) => [c.commentId, c.path, c.body]);
+      return { ids, stranger, missing, left, lines };
+    });
+    expect(out.ids).toHaveLength(2);
+    expect(out.stranger).toBe(404);
+    expect(out.missing).toBe(404);
+    expect(out.left?.map((c) => [c.commentId, c.path, c.body])).toEqual([
+      [out.ids[0], "a.ts", "Hmm, why?"],
+    ]);
+    expect(out.lines).toEqual([[out.ids[0], "a.ts", "Hmm, why?"]]);
+  });
+});
+
 describe("pulls: threads and merging", () => {
   it("resolves a thread, outdates its line on a push, and closes the issue part on merge", async () => {
     const out = await withCollab((access) => {

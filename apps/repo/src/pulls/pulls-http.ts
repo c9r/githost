@@ -247,6 +247,26 @@ async function routePulls(
         201,
       );
     }
+    case "PATCH /pulls/:number(\\d+)/reviews/pending/comments/:commentId(\\d+)":
+    case "DELETE /pulls/:number(\\d+)/reviews/pending/comments/:commentId(\\d+)": {
+      const body =
+        request.method === "PATCH"
+          ? Parse.parseText(await readBody(request)).body
+          : null;
+      const acting = await writer(access, "pulls:review");
+      PullsOps.changePendingComment(
+        access,
+        acting,
+        number(),
+        commentId(),
+        body,
+        now,
+      );
+      return json(
+        PullsOps.pendingReview(access, acting, number()) ??
+          notFound("no pending review"),
+      );
+    }
     case "POST /pulls/:number(\\d+)/reviews/pending/events": {
       const { event, body, mentions, reach } = PullsParse.parseSubmit(
         await readBody(request),

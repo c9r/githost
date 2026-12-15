@@ -202,6 +202,42 @@ async function addPendingComment(
   ).json<Pulls.PendingReviewVal>();
 }
 
+/** `PATCH /pulls/:n/reviews/pending/comments/:id`: a draft comment's new body. */
+async function editPendingComment(
+  access: CollabAccess,
+  repoId: number,
+  number: number,
+  commentId: number,
+  body: string,
+): Promise<Pulls.PendingReviewVal> {
+  return (
+    await callRepo(
+      access,
+      repoId,
+      "PATCH",
+      pullPath(number) + "/reviews/pending/comments/" + String(commentId),
+      { body },
+    )
+  ).json<Pulls.PendingReviewVal>();
+}
+
+/** `DELETE /pulls/:n/reviews/pending/comments/:id`: remove a draft comment. */
+async function deletePendingComment(
+  access: CollabAccess,
+  repoId: number,
+  number: number,
+  commentId: number,
+): Promise<Pulls.PendingReviewVal> {
+  return (
+    await callRepo(
+      access,
+      repoId,
+      "DELETE",
+      pullPath(number) + "/reviews/pending/comments/" + String(commentId),
+    )
+  ).json<Pulls.PendingReviewVal>();
+}
+
 /** `POST /pulls/:n/reviews/pending/events`: submit the pending review. */
 async function submitPending(
   access: CollabAccess,
@@ -487,6 +523,8 @@ export {
   submitReview,
   pendingReview,
   addPendingComment,
+  editPendingComment,
+  deletePendingComment,
   submitPending,
   discardPending,
   editReview,

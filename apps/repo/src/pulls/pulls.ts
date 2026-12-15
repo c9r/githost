@@ -274,9 +274,14 @@ interface ReviewThreadVal {
 }
 
 /** A pending review as its author sees it: the review and its draft comments. */
+/** A draft comment in a pending review: what was asked, and its id (kept when the review is submitted). */
+interface PendingCommentVal extends ReviewCommentCreate {
+  readonly commentId: number;
+}
+
 interface PendingReviewVal {
   readonly review: ReviewVal;
-  readonly comments: readonly ReviewCommentCreate[];
+  readonly comments: readonly PendingCommentVal[];
 }
 
 /** What a caller may do with a pull's reviews, beside the issue part's `Issues.Viewer`. */
@@ -338,6 +343,7 @@ export type {
   ReviewCommentVal,
   ReviewThreadVal,
   PendingReviewVal,
+  PendingCommentVal,
   PullViewerAction as ViewerAction,
   PullViewer as Viewer,
   PullPageRead as PageRead,

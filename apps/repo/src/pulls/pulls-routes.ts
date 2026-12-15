@@ -138,6 +138,24 @@ const PULLS_ROUTES: readonly Route[] = [
   },
   {
     aspect: "pulls",
+    method: "PATCH",
+    path: "/pulls/:number(\\d+)/reviews/pending/comments/:commentId(\\d+)",
+    accepts: [principal, COLLAB],
+    subrequests: 1,
+    summary:
+      "Change a draft comment's body ({body}) in the caller's pending review; 404 for one that isn't in it. Pulls.PendingReviewVal.",
+  },
+  {
+    aspect: "pulls",
+    method: "DELETE",
+    path: "/pulls/:number(\\d+)/reviews/pending/comments/:commentId(\\d+)",
+    accepts: [principal, COLLAB],
+    subrequests: 1,
+    summary:
+      "Remove a draft comment from the caller's pending review; 404 for one that isn't in it. Pulls.PendingReviewVal.",
+  },
+  {
+    aspect: "pulls",
     method: "POST",
     path: "/pulls/:number(\\d+)/reviews/pending/events",
     accepts: [principal, COLLAB],
