@@ -1,0 +1,13 @@
+{
+  "now": 1800000000000,
+  "description": "Job claims signed by auth's service key: only repo's states them",
+  "self": "api",
+  "headers": {
+    "Authorization": "Bearer v2.eyJhdWQiOlsiYXBpIl0sImV4cCI6MTgwMDAwMDA2MDAwMCwiaXNzIjoiYXV0aCIsImtpZCI6ImsxIiwicmlkIjoiZml4dHVyZS0xIiwic3ViIjp7ImF0dGVtcHQiOjEsImpvYiI6NCwia2luZCI6ImpvYiIsInBlcm1zIjp7ImNvbnRlbnRzIjoicmVhZCIsImlzc3VlcyI6IndyaXRlIn0sInJlcG9JZCI6NywicnVuIjozfSwidiI6Mn0.ASUEYAFsIvwWnPsHjaKoaND8mPBPHmade9T2VJ7NpG6kM6g22TZBsHGJ0vxW4Yg8nwRjeqDcgUziFAzs6_0uAw"
+  },
+  "expect": {
+    "outcome": "refused",
+    "status": 401,
+    "type": "claims-issuer"
+  }
+}

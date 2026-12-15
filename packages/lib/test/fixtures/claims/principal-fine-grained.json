@@ -1,0 +1,37 @@
+{
+  "now": 1800000000000,
+  "description": "A connector with a fine-grained token: every narrowing stated",
+  "self": "repo",
+  "headers": {
+    "Authorization": "Bearer v2.eyJhdWQiOlsicmVwbyJdLCJleHAiOjE4MDAwMDAwNjAwMDAsImlzcyI6ImF1dGgiLCJraWQiOiJrMiIsInJpZCI6ImZpeHR1cmUtMSIsInN1YiI6eyJjaGFpbiI6W10sImlkIjo1LCJraW5kIjoiY29ubmVjdG9yIiwibG9naW4iOiJhbmEiLCJvd25lciI6bnVsbCwic2Vzc2lvbiI6bnVsbCwidG9rZW4iOnsiaWQiOiJ0b2stMiIsInBhdGhzIjpbImRvY3MvIl0sInJlZnMiOlsicmVmcy9oZWFkcy9tYWluIl0sInJlcG9zIjpbNyw5XSwic2NvcGVzIjp7ImNvbnRlbnRzIjoid3JpdGUiLCJpc3N1ZXMiOiJyZWFkIn19fSwidiI6Mn0.HpLG7yISbQN511ULIXzf--zCqyxJEb4FTyX7XJPxL8R8nfDW3GhoOqGCQ7cwefJyyz-OJXdO0D3NxhEzP4sCAQ"
+  },
+  "expect": {
+    "outcome": "opened",
+    "iss": "auth",
+    "claims": {
+      "kind": "connector",
+      "id": 5,
+      "login": "ana",
+      "owner": null,
+      "chain": [],
+      "token": {
+        "id": "tok-2",
+        "scopes": {
+          "contents": "write",
+          "issues": "read"
+        },
+        "repos": [
+          7,
+          9
+        ],
+        "refs": [
+          "refs/heads/main"
+        ],
+        "paths": [
+          "docs/"
+        ]
+      },
+      "session": null
+    }
+  }
+}

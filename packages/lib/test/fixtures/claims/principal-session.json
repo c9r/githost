@@ -1,0 +1,21 @@
+{
+  "now": 1800000000000,
+  "description": "A user signed in with a session: a full credential, so token null. No authority rides in it",
+  "self": "repo",
+  "headers": {
+    "Authorization": "Bearer v2.eyJhdWQiOlsicmVwbyJdLCJleHAiOjE4MDAwMDAwNjAwMDAsImlzcyI6ImF1dGgiLCJraWQiOiJrMiIsInJpZCI6ImZpeHR1cmUtMSIsInN1YiI6eyJjaGFpbiI6W10sImlkIjoxLCJraW5kIjoidXNlciIsImxvZ2luIjoicm9vdCIsIm93bmVyIjpudWxsLCJzZXNzaW9uIjpudWxsLCJ0b2tlbiI6bnVsbH0sInYiOjJ9.hSWROssEsBL8IfXDAif0fsAowkE9FPjhIWwEzHuYU3ncx4do3WRD3D-enswCjJEV58y5SGW6gprBlNRc8feXBw"
+  },
+  "expect": {
+    "outcome": "opened",
+    "iss": "auth",
+    "claims": {
+      "kind": "user",
+      "id": 1,
+      "login": "root",
+      "owner": null,
+      "chain": [],
+      "token": null,
+      "session": null
+    }
+  }
+}
