@@ -1,22 +1,18 @@
 // Where a webhook may deliver. A hook's URL is anyone's to set (a repository admin's), and the
 // delivery log shows the response, so a hook aimed inside the operator's network would read it.
-// Refused by default on every instance: loopback, private, link-local and other non-public
-// address literals, and names that only mean something locally. An operator whose hooks must
-// reach a private network (an internal CI server) sets WEBHOOK_PRIVATE_TARGETS=allow.
+// Refused on every instance, with no setting to turn it off: loopback, private, link-local and
+// other non-public address literals, and names that only mean something locally. Tests reach their
+// local receivers through serve's own routing of a public-looking test name (scripts/serve.ts),
+// never through a switch here.
 //
 // Checked when a hook is saved and again before each delivery (the URL may have been saved
 // before this check, or the setting changed). On Cloudflare, fetch() can't reach private
 // addresses at all; where the gateway runs as a process (wrangler dev, serve) it can, and a name
 // that resolves to a private address isn't caught here: put such a host behind an egress filter.
 
-import type { Env } from "../env";
-
 /** Why `url` isn't a target a webhook may deliver to, or null. */
-export function hookTargetRefusal(
-  url: URL,
-  env: Pick<Env, "WEBHOOK_PRIVATE_TARGETS">,
-): string | null {
-  return targetRefusal(url, env.WEBHOOK_PRIVATE_TARGETS === "allow");
+export function hookTargetRefusal(url: URL): string | null {
+  return targetRefusal(url, false);
 }
 
 /** Why `url` isn't a public http(s) target, or null; `allowPrivate` lets private addresses through. */
