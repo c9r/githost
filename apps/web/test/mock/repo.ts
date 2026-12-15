@@ -2316,6 +2316,27 @@ export class RepoDomain {
         truncated: false,
         pending: false,
       });
+    // An issue file filed: its path from its title, under the project's issue folder. Each
+    // assignee once, as the form sends them.
+    if (request.method === "POST" && url.pathname === "/record/issues") {
+      const b: unknown = await request.json();
+      const field = (k: string): unknown =>
+        typeof b === "object" && b !== null ? Reflect.get(b, k) : undefined;
+      const title = String(field("title"));
+      const assignees = field("assignees");
+      if (
+        field("project") !== "csv" ||
+        !Array.isArray(assignees) ||
+        assignees.length !== 1 ||
+        JSON.stringify(field("labels")) !== JSON.stringify(["bug", "parser"])
+      )
+        return json({ type: "validation", message: "unexpected filing" }, 422);
+      const slug = title.toLowerCase().replace(/[^a-z0-9]+/g, "-");
+      return json(
+        { path: `issues/csv/${slug}.md`, commit: oid(0xe3), number: null },
+        201,
+      );
+    }
     if (request.method === "POST" && url.pathname === "/record/projects")
       return json({ path: "parsers/status.md", commit: oid(0xe2) }, 201);
     if (url.pathname === "/record/board/columns")
