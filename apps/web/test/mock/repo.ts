@@ -265,7 +265,8 @@ function code(action: string, p: Record<string, unknown>): Response {
             total: entries.length,
           });
     }
-    // An issue file rendered: its title, text and checklist, as the engine renders Markdown.
+    // An issue file rendered: its title, text and checklist, as the engine renders Markdown (each
+    // box in its item's label, as markdown.rs writes it and the sanitizer keeps it).
     case "readme":
       if (path === "issues/csv/quoting.md")
         return answered({
@@ -276,7 +277,7 @@ function code(action: string, p: Record<string, unknown>): Response {
           oid: oid(0xc1),
           size: 120,
           markup: "markdown",
-          html: '<h1>Quote-aware fields</h1>\n<p>Commas inside quotes stay in their field.</p>\n<ul class="contains-task-list">\n<li class="task-list-item"><input type="checkbox" disabled> Doubled quotes</li>\n</ul>\n',
+          html: '<h1>Quote-aware fields</h1>\n<p>Commas inside quotes stay in their field.</p>\n<ul class="contains-task-list">\n<li class="task-list-item"><label><input type="checkbox" disabled=""> Doubled quotes</label></li>\n</ul>\n',
           truncated: false,
         });
       return answered({
