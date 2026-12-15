@@ -264,6 +264,44 @@ describe("code search's index", () => {
     });
   });
 
+  it("takes an index job's report over POST /packs/jobs/:id, as the pack-jobs consumer sends it", async () => {
+    const engine = await repository(9307);
+    await inRepo(9307, async (c) => {
+      moveMain(c, ZERO_OID, oid(1), Date.now());
+      dueNow(c);
+      await SearchOps.index(c);
+    });
+    const { req } = indexJob(engine.started[0]);
+    const token = await testSeal({
+      iss: "repo",
+      key: TEST_KEYS.repoPrivate,
+      sub: { kind: "service", purpose: "pack-jobs", anonymous: true },
+    });
+    const value: IndexResult = {
+      indexed: oid(1),
+      segments: [seg(9307, "a")],
+      drop: [],
+      stats: {},
+    };
+    const r = await stub(9307).fetch(`https://repo/packs/jobs/${req.job_id}`, {
+      method: "POST",
+      headers: {
+        authorization: "Bearer " + token,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({
+        repo: "r9307",
+        job_id: req.job_id,
+        kind: "index",
+        result: { ok: true, kind: "index", value },
+      }),
+    });
+    expect(r.status).toBe(200);
+    await inRepo(9307, (c) => {
+      expect(PacksSql.selectJob(c.sql, req.job_id)?.state).toBe("reported");
+    });
+  });
+
   it("drops a build whose base moved, and marks the next when the branch moved on", async () => {
     const engine = await repository(9302);
     await inRepo(9302, async (c) => {

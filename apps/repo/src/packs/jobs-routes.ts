@@ -20,7 +20,18 @@ import * as CheckOps from "./check-ops.ts";
 import { parseResult, recordReport } from "./jobs-ops.ts";
 import * as ReclaimOps from "./reclaim-ops.ts";
 
-const KINDS = ["repack", "scan", "rewrite", "check"] as const;
+/**
+ * Every kind of job a report may name, one entry per engine Job kind: the mapped type makes a new
+ * kind a compile error here rather than a 400 at runtime (index's reports were refused so).
+ */
+const KIND: { readonly [K in PackJobReport["kind"]]: K } = {
+  repack: "repack",
+  scan: "scan",
+  rewrite: "rewrite",
+  index: "index",
+  check: "check",
+};
+const KINDS: readonly PackJobReport["kind"][] = Object.values(KIND);
 
 const notFound = (): never => {
   throw new HttpError({ status: 404, type: "not-found", message: "Not Found" });
@@ -82,8 +93,7 @@ function parseReport(v: unknown, jobId: string): PackJobReport {
   const kind = KINDS.find((k) => k === get("kind"));
   if (typeof repo !== "string") return bad("repo must be a string");
   if (get("job_id") !== jobId) return bad("job_id must be the path's");
-  if (kind === undefined)
-    return bad("kind must be repack, scan, rewrite or check");
+  if (kind === undefined) return bad(`kind must be one of ${KINDS.join(", ")}`);
   const result = parseResult(get("result"));
   if (result.ok && result.kind !== kind)
     return bad("the result's kind must be the job's");
