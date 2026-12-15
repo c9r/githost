@@ -35,7 +35,7 @@ Agents don't sign in this way. They use tokens that users create for them ([Agen
   - **Email domains**: anyone with a verified address at a listed domain.
   - **Open**: anyone who signs in with an enabled provider.
 
-  Anyone who already has an account can always sign in. The policy decides only who may join. To keep someone out, revoke their account.
+  Anyone who already has an account can always sign in. The policy decides only who may join. To keep someone out, revoke their account. Someone with an account but no linked provider (an account an administrator made, or one that signed in only with a token) is a stranger to the provider. The refusal page tells them how to get in: a sign-in link from an administrator ([Recovery](#recovery)), or their token, then connect the provider.
 
 - **Strangers.** Any instance can have strangers on it, so every sign-in start is rate-limited per address, and so is the claim.
 - **The first administrator** is whoever follows the setup command's one-time claim link, `https://<your host>/signin/claim?code=<ADMIN_CLAIM>`, and signs in. That works exactly once; after it, the link does nothing. Nobody becomes administrator by being first to sign up.
@@ -149,12 +149,15 @@ Any provider that publishes `/.well-known/openid-configuration`, issues authoriz
 
 ## Recovery
 
-- **Lost access to every linked provider?** An administrator issues the user a token (`POST /api/principals/<login>/token`, [Authentication](../api/auth.md)), and the user signs in with **Sign in with a token**, then links a provider again under Settings → Sign-in methods.
-- **Lost the only administrator?** With the acceptance token (`ACCEPTANCE_TOKEN`, an administrator credential), create a new administrator (`POST /api/principals` with `"kind": "user", "admin": true`, [Authentication](../api/auth.md)), who signs in with the token it returns and links a provider.
+- **Lost access to every linked provider, or have an account with none linked yet?** An administrator issues the user a one-time sign-in link (`POST /api/admin/signin/links` with `{"login"}`, [Authentication](../api/auth.md)) and sends it to them. The user opens it and continues with any enabled provider. That identity is connected to their account and they're signed in, whatever the join policy. The link works once, for 24 hours unless the administrator chose otherwise. This is also how an administrator lets in an account they made themselves, and how `pnpm selfhost`'s or the dogfood's first owner gets in without pasting a token.
+- **Lost the only administrator?** With the acceptance token (`ACCEPTANCE_TOKEN`, an administrator credential), create a new administrator if needed (`POST /api/principals` with `"kind": "user", "admin": true`), then issue them a sign-in link as above.
+- **Signed in already?** There is nothing to sign in to: `/signin` says who you are and offers **Settings → Sign-in methods**, the only place a provider is connected to an account. That includes someone signed in with a token, so a token is always enough to add a provider. A sign-in that comes back from a provider to a browser already signed in (started in another tab, say) changes nothing.
+- **"That sign-in started at another address for this instance."** githost builds its callbacks from its public address (`PUBLIC_ORIGIN`), and the browser keeps the sign-in's cookie per address, so a sign-in started at `http://127.0.0.1:7800` can't finish at `http://localhost:7800`. githost notices and sends the browser to its own address to start again. Bookmark that address.
+- **"That sign-in didn't finish."** The sign-in took over ten minutes, started in another browser, or the Back button returned to a provider that had already answered. Start again.
 
 ## What's proven where
 
-`tests/signin/run.ts` runs every flow on this page end to end against a local identity provider (`tests/signin/mock-idp.ts`). The mock speaks real OIDC (discovery, JWKS, RS256-signed ID tokens) and GitHub's OAuth endpoints, and enforces exact redirect URIs, PKCE and single-use codes. It covers the claim, joining under each policy, linking and unlinking, and refusing a bad or missing state, a replayed code, a wrong nonce, an expired or forged ID token, an unverified email, a disallowed domain, a cross-site start and someone else's identity.
+`tests/signin/run.ts` runs every flow on this page end to end against a local identity provider (`tests/signin/mock-idp.ts`). The mock speaks real OIDC (discovery, JWKS, RS256-signed ID tokens) and GitHub's OAuth endpoints, and enforces exact redirect URIs, PKCE and single-use codes. It covers the claim, sign-in links (followed, linked, refused when used, replaced, revoked or expired), joining under each policy, linking and unlinking (from a token sign-in too, and only from Settings), no second sign-in while signed in, Back after a refusal in Chromium and WebKit, and refusing a bad or missing state, a replayed code, a wrong nonce, an expired or forged ID token, an unverified email, a disallowed domain, a cross-site start and someone else's identity.
 
 The mock can't stand in for the real providers' consent screens, Google's and Entra's issuer quirks, or GitHub's PKCE support on github.com, so sign in once with each provider you configure.
 

@@ -100,6 +100,43 @@ const idp = await startMockIdp({
       login: "mallory",
       email: "mallory@acme.test",
     },
+    // People an administrator made with a token, who then sign in with a provider (sign-in links).
+    owen: {
+      sub: "00u-owen",
+      login: "owen-gh",
+      githubId: 520,
+      email: "owen@acme.test",
+    },
+    pat: {
+      sub: "00u-pat",
+      login: "pat-gh",
+      githubId: 521,
+      email: "pat@acme.test",
+    },
+    tess: {
+      sub: "00u-tess",
+      login: "tess-gh",
+      githubId: 522,
+      email: "tess@acme.test",
+    },
+    ivy: {
+      sub: "00u-ivy",
+      login: "ivy-gh",
+      githubId: 523,
+      email: "ivy@acme.test",
+    },
+    kim: {
+      sub: "00u-kim",
+      login: "kim-gh",
+      githubId: 524,
+      email: "kim@acme.test",
+    },
+    lee: {
+      sub: "00u-lee",
+      login: "lee-gh",
+      githubId: 525,
+      email: "lee@acme.test",
+    },
     eve: {
       sub: "00u-eve",
       login: "eve",
@@ -142,6 +179,8 @@ async function serve(): Promise<ChildProcess> {
       PORT: String(PORT),
       ACCEPTANCE_TOKEN: TOKEN,
       ADMIN_CLAIM: CLAIM,
+      // A sign-in link's expiry is checked by moving the clock (PUT /api/dev/clock).
+      GITHOST_DEV_CLOCK: "1",
       ...idp.env(),
     },
     stdio: ["ignore", "pipe", "pipe"],
@@ -157,8 +196,15 @@ async function serve(): Promise<ChildProcess> {
         resolve();
       }
     });
+    // The temp dir goes when this exits, so the log's tail goes with the error.
     child.on("exit", (c) =>
-      reject(new Error(`serve exited ${c}; see ${join(tmp, "serve.log")}`)),
+      log.end(() =>
+        reject(
+          new Error(
+            `serve exited ${c}:\n${readFileSync(join(tmp, "serve.log"), "utf8").split("\n").slice(-40).join("\n")}`,
+          ),
+        ),
+      ),
     );
   });
   return child;
@@ -245,6 +291,7 @@ interface ApiBody {
   email?: string;
   invites?: { email: string; usedBy?: string }[];
   verifiedEmail?: boolean;
+  url?: string;
 }
 const api = async (
   method: string,
@@ -846,6 +893,326 @@ try {
       expect(s.status === 403, `an agent has no identities: ${s.status}`);
     },
   );
+  /** A person an administrator made, with a token and no linked identity; its token. */
+  const person = async (name: string): Promise<string> => {
+    const r = await api("POST", "/api/principals", { name, kind: "user" });
+    expect(r.status === 201, `create ${name}: ${r.status}`);
+    return r.body.token!;
+  };
+  /** An administrator's sign-in link for `login`: its path (with the code). */
+  const issueLink = async (login: string, o: object = {}): Promise<string> => {
+    const r = await api("POST", "/api/admin/signin/links", { login, ...o });
+    expect(
+      r.status === 201,
+      `link for ${login}: ${r.status} ${JSON.stringify(r.body)}`,
+    );
+    const u = new URL(r.body.url!);
+    expect(
+      u.origin === BASE && u.pathname === "/signin/link",
+      `link url ${r.body.url}`,
+    );
+    return u.pathname + u.search;
+  };
+  /** Follow a sign-in link: where it sends the browser. */
+  const follow = async (jar: Jar, path: string) => {
+    const r = await req("GET", path, { jar });
+    expect(r.status === 303, `link: ${r.status}`);
+    expect(
+      r.headers.get("referrer-policy") === "no-referrer",
+      "link's referrer-policy",
+    );
+    return loc(r);
+  };
+
+  await check(
+    "sign-in link: an administrator's link signs an existing person in with a provider, under invite only",
+    async () => {
+      expect(
+        (await api("GET", "/api/admin/signin")).body.join === "invite",
+        "not invite only",
+      );
+      const token = await person("owen");
+      const path = await issueLink("OWEN");
+      const jar = new Jar();
+      expect(
+        (await follow(jar, path)) === "/signin/link?for=owen",
+        "link page",
+      );
+      expect(jar.m.has("githost_link"), "no link cookie");
+      const page = await req("GET", "/signin/link?for=owen", { jar });
+      const html = await page.text();
+      expect(
+        page.status === 200 &&
+          html.includes("Sign in as owen") &&
+          !html.includes(path.split("=")[1]!),
+        "link page shows the code or not the account",
+      );
+      const f = await signIn("github", "owen", { jar, intent: "account" });
+      expect(
+        f.to === "/settings/sign-in?linked=github",
+        `after the link: ${f.to}`,
+      );
+      expect((await me(jar))?.name === "owen", "not signed in as owen");
+      const ids = await api(
+        "GET",
+        "/api/me/identities",
+        undefined,
+        `Bearer ${token}`,
+      );
+      expect(
+        (ids.body as unknown as Identity[]).some(
+          (i) => i.provider === "github",
+        ),
+        "github not linked",
+      );
+      // Used: the same link again does nothing.
+      expect(
+        (await follow(new Jar(), path)) === "/signin/link?error=link",
+        "a used link still works",
+      );
+      // And from now on GitHub alone signs owen in.
+      expect(
+        (await signIn("github", "owen")).to === "/",
+        "github doesn't sign owen in",
+      );
+    },
+  );
+
+  await check(
+    "sign-in link: refused when replaced, revoked, expired, or for no person; someone else's identity leaves it unused",
+    async () => {
+      await person("pat");
+      const first = await issueLink("pat");
+      const second = await issueLink("pat");
+      expect(
+        (await follow(new Jar(), first)) === "/signin/link?error=link",
+        "a replaced link still works",
+      );
+      // ada's Acme identity is ada's: the link refuses it and stays usable.
+      const jar = new Jar();
+      await follow(jar, second);
+      const f = await signIn("oidc", "ada", { jar, intent: "account" });
+      expect(
+        f.to === "/signin/link?error=linked_other",
+        `someone else's identity: ${f.to}`,
+      );
+      expect(
+        (await follow(new Jar(), second)) === "/signin/link?for=pat",
+        "unused link was spent",
+      );
+      expect(
+        (await api("DELETE", "/api/admin/signin/links/pat")).status === 204,
+        "revoke",
+      );
+      expect(
+        (await follow(new Jar(), second)) === "/signin/link?error=link",
+        "a revoked link works",
+      );
+      const third = await issueLink("pat", { hours: 1 });
+      const later = new Date(Date.now() + 2 * 3600_000).toISOString();
+      expect(
+        (await api("PUT", "/api/dev/clock", { at: later })).status === 200,
+        "dev clock",
+      );
+      try {
+        expect(
+          (await follow(new Jar(), third)) === "/signin/link?error=link",
+          "an expired link works",
+        );
+      } finally {
+        await api("PUT", "/api/dev/clock", { at: null });
+      }
+      expect(
+        (await api("POST", "/api/admin/signin/links", { login: "nobody-here" }))
+          .status === 404,
+        "a link for nobody",
+      );
+      expect(
+        (
+          await api("POST", "/api/admin/signin/links", {
+            login: "pat",
+            hours: 1000,
+          })
+        ).status === 400,
+        "a month-long link",
+      );
+      const tok = await person("pat2");
+      expect(
+        (
+          await api(
+            "POST",
+            "/api/admin/signin/links",
+            { login: "pat" },
+            `Bearer ${tok}`,
+          )
+        ).status === 403,
+        "a non-administrator issued a link",
+      );
+      const page = await req("GET", "/signin/link?error=link");
+      expect(
+        page.status === 410 &&
+          (await page.text()).includes("It has expired, it was already used"),
+        "the dead-link page",
+      );
+    },
+  );
+
+  await check(
+    "signed in, nobody signs in again and nothing links by accident: only Settings connects a provider",
+    async () => {
+      const token = await person("tess");
+      const tokenIn = async (jar: Jar) => {
+        const s = await req("POST", "/api/session", {
+          jar,
+          json: { name: "tess", token },
+        });
+        expect(s.status === 201, `token sign-in: ${s.status}`);
+      };
+      const ids = async (jar: Jar) =>
+        (await (
+          await req("GET", "/api/me/identities", { jar })
+        ).json()) as Identity[];
+      const jar = new Jar();
+      await tokenIn(jar);
+      // A start for a signed-in browser never reaches the provider: /signin says who they are.
+      for (const intent of ["signin", "account", "claim"]) {
+        const r = await req("POST", "/signin/github", {
+          jar,
+          form: { intent },
+        });
+        expect(
+          r.status === 303 && loc(r) === "/signin",
+          `${intent} start while signed in: ${r.status} ${loc(r)}`,
+        );
+      }
+      const page = await req("GET", "/signin", { jar });
+      const html = await page.text();
+      expect(
+        page.status === 200 &&
+          html.includes("already signed in") &&
+          html.includes("<strong>tess</strong>") &&
+          html.includes('href="/settings/sign-in"') &&
+          !html.includes('name="token"'),
+        `/signin while signed in: who, Settings, and no sign-in form (${page.status} ${JSON.stringify([html.includes("already signed in"), html.includes("<strong>tess</strong>"), html.includes('href="/settings/sign-in"'), !html.includes('name="token"')])}: ${(html.split("<main")[1] ?? "").replace(/<svg[\s\S]*?<\/svg>/g, "").slice(0, 1200)})`,
+      );
+      // A flow begun signed out that answers after signing in (another tab) changes nothing.
+      const f = await toCallback("github", "tess");
+      await tokenIn(f.jar);
+      const late = await req("GET", f.callback, { jar: f.jar });
+      expect(
+        late.status === 303 && loc(late) === "/signin",
+        `a sign-in answered while signed in: ${late.status} ${loc(late)}`,
+      );
+      // So does a sign-in link's, and the link stays unused.
+      const path = await issueLink("tess");
+      const lj = new Jar();
+      expect(
+        (await follow(lj, path)) === "/signin/link?for=tess",
+        "the link's page",
+      );
+      const lf = await toCallback("github", "tess", {
+        jar: lj,
+        intent: "account",
+      });
+      await tokenIn(lf.jar);
+      const lr = await req("GET", lf.callback, { jar: lf.jar });
+      expect(
+        lr.status === 303 && loc(lr) === "/signin",
+        `a link's answer while signed in: ${lr.status} ${loc(lr)}`,
+      );
+      expect(
+        (await follow(new Jar(), path)) === "/signin/link?for=tess",
+        "the ignored answer used the link up",
+      );
+      expect((await ids(jar)).length === 0, "something was linked to tess");
+      expect(
+        (await signIn("github", "tess")).to.startsWith("/signin/refused"),
+        "GitHub signs tess in without having been connected",
+      );
+      // Settings → Sign-in methods (intent link) is how it's connected.
+      expect(
+        (await signIn("github", "tess", { jar, intent: "link" })).to ===
+          "/settings/sign-in?linked=github",
+        "Settings' link",
+      );
+      expect(
+        (await ids(jar)).some((i) => i.provider === "github"),
+        "GitHub isn't connected after Settings' link",
+      );
+      expect(
+        (await signIn("github", "tess")).to === "/",
+        "GitHub doesn't sign tess in once connected",
+      );
+      await req("DELETE", `/api/admin/signin/links/tess`, {
+        auth: `Bearer ${TOKEN}`,
+      });
+      // A refusal page reached while signed in (Back, a stale tab) sends them home.
+      const r = await req(
+        "GET",
+        "/signin/refused?reason=invite&provider=github&as=tess%40acme.test",
+        { jar },
+      );
+      expect(
+        r.status === 303 && loc(r) === "/",
+        `refusal while signed in: ${r.status} ${loc(r)}`,
+      );
+    },
+  );
+
+  await check(
+    "the invite-only refusal tells someone with an account how to get in",
+    async () => {
+      const f = await signIn("github", "ivy");
+      refused(f.to, "invite", "github");
+      const html = await (await req("GET", f.to)).text();
+      expect(
+        html.includes("Already have an account here?") &&
+          html.includes("sign-in link"),
+        "no word for existing accounts",
+      );
+    },
+  );
+
+  await check(
+    "a sign-in started at another address for the instance is sent to its own, before the provider",
+    async () => {
+      const other = BASE.replace("127.0.0.1", "localhost");
+      // The browser is at the other address, so its Origin is that address's, and so is the URL.
+      const r = await fetch(`${other}/signin/github`, {
+        method: "POST",
+        redirect: "manual",
+        headers: {
+          origin: other,
+          "content-type": "application/x-www-form-urlencoded",
+        },
+        body: "",
+      });
+      const to = r.headers.get("location") ?? "";
+      expect(
+        r.status === 303 && to === `${BASE}/signin?error=host`,
+        `${r.status} ${to}`,
+      );
+    },
+  );
+
+  // The owner's path (2026-12-14), in Chrome's engine and Safari's: refused by invite only, Back,
+  // a token sign-in, /signin while signed in, Back, then GitHub connected from Settings. GitHub answers at once for an app already authorized.
+  const engines: [string, string, string][] = [
+    ["chromium", PROGRAM_BROWSER, "kim"],
+    ["webkit", process.env.PROGRAM_WEBKIT ?? "", "lee"],
+  ];
+  for (const [engine, endpoint, who] of engines) {
+    if (endpoint === "") {
+      console.log(`SKIP ${engine}: no endpoint`);
+      continue;
+    }
+    const token = await person(who);
+    await check(
+      `browser (${engine}): refused, Back, a token sign-in; signed in, /signin offers no sign-in; GitHub connected from Settings; never refused again`,
+      () => ownerPath(engine, endpoint, who, token),
+    );
+  }
+
   // Last: it uses up this address's sign-up allowance for the next minute.
   await check(
     "sign-ups are limited per address: past the limit, 429 with the username page saying so",
@@ -884,6 +1251,93 @@ try {
 console.log(failures > 0 ? `${failures} FAILED` : "all passed");
 process.exit(failures > 0 ? 1 : 0);
 
+/** The owner's path in one engine (see its check). */
+async function ownerPath(
+  engine: string,
+  endpoint: string,
+  who: string,
+  token: string,
+) {
+  const pw = createRequire(join(root, "package.json"))(
+    "playwright-core",
+  ) as typeof Playwright;
+  const browser =
+    engine === "webkit"
+      ? await pw.webkit.connect(endpoint, { timeout: 180_000 })
+      : await pw.chromium.connectOverCDP(endpoint, { timeout: 180_000 });
+  const seen: string[] = [];
+  try {
+    const ctx = await browser.newContext();
+    const page = await ctx.newPage();
+    page.on("framenavigated", (f) => {
+      if (f === page.mainFrame()) seen.push(f.url().replace(BASE, ""));
+    });
+    const at = () => page.url().replace(BASE, "");
+    const settle = () => page.waitForLoadState("load").catch(() => {});
+    idp.remember("github", who);
+    await page.goto(`${BASE}/signin`);
+    await page.getByRole("button", { name: "Continue with GitHub" }).click();
+    await page.waitForURL(/\/signin\/refused/, { timeout: 15_000 });
+    await page.getByText("Already have an account here?").waitFor();
+    // Back: through GitHub's redirect again, with this flow's cookie spent.
+    await page.goBack().catch(() => {});
+    await settle();
+    const afterBack = at();
+    // Sign in with the token, wherever Back left the sign-in page.
+    if (!afterBack.startsWith("/signin?") && afterBack !== "/signin")
+      await page.goto(`${BASE}/signin`);
+    await page.getByLabel("Name").fill(who);
+    await page.getByLabel("Token").fill(token);
+    await page.getByRole("button", { name: "Sign in", exact: true }).click();
+    await page.waitForURL((u) => !u.pathname.startsWith("/signin"), {
+      timeout: 15_000,
+    });
+    expect(
+      !at().startsWith("/signin/refused"),
+      `after the token sign-in: ${at()}`,
+    );
+    // /signin again, signed in: who they are and the way to Settings, never a sign-in to do.
+    await page.goto(`${BASE}/signin`);
+    await page.getByText("You're already signed in").waitFor();
+    expect(
+      (await page
+        .getByRole("button", { name: "Continue with GitHub" })
+        .count()) === 0 && (await page.getByLabel("Token").count()) === 0,
+      "/signin offers a sign-in to someone signed in",
+    );
+    // Back and forward through all of it: never a refusal while signed in.
+    for (let i = 0; i < 4; i++) {
+      await page.goBack().catch(() => {});
+      await settle();
+      expect(
+        !at().startsWith("/signin/refused"),
+        `Back ${i + 1} showed a refusal: ${at()}`,
+      );
+    }
+    // Connecting GitHub is Settings → Sign-in methods, on purpose.
+    await page.goto(`${BASE}/signin`);
+    await page.getByRole("link", { name: "Sign-in methods" }).click();
+    await page.waitForURL(/\/settings\/sign-in$/, { timeout: 15_000 });
+    await page.getByRole("button", { name: "Link GitHub" }).click();
+    await page.waitForURL(/\/settings\/sign-in\?linked=github/, {
+      timeout: 15_000,
+    });
+    // Signed out, GitHub alone signs them in now.
+    await ctx.clearCookies();
+    await page.goto(`${BASE}/signin`);
+    await page.getByRole("button", { name: "Continue with GitHub" }).click();
+    await page.waitForURL((u) => u.pathname === "/", { timeout: 15_000 });
+    await ctx.close();
+  } catch (e) {
+    throw new Error(
+      `${(e as Error).message.split("\n")[0]} (pages: ${seen.join(" → ")})`,
+    );
+  } finally {
+    idp.remember("github", undefined);
+    await browser.close().catch(() => {});
+  }
+}
+
 // ---- The real browser: claim, choose a username, set the policy; then a person joins and links.
 var adaJar: Jar | undefined;
 var bobJar: Jar | undefined;
@@ -906,7 +1360,7 @@ async function browserFlows(cdp: string) {
     require.resolve("axe-core/axe.min.js"),
     "utf8",
   );
-  const browser = await chromium.connectOverCDP(cdp);
+  const browser = await chromium.connectOverCDP(cdp, { timeout: 180_000 });
   // On a failed wait, say where the page is and what it shows.
   const where = async (page: Page) =>
     `at ${page.url()}: ${(
