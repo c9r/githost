@@ -7221,7 +7221,7 @@ try {
         `restore: ${rs.status} ${rs.location}`,
       );
       expect(
-        !row((await b.get(page)).html).includes(">revoked<"),
+        !row((await b.get(page)).html).includes(">Revoked<"),
         "still revoked after a restore",
       );
       const prof = "/settings/profile";
@@ -7321,7 +7321,7 @@ try {
       );
       const revoked = row((await b.get(page)).html);
       expect(
-        revoked.includes(">revoked<") &&
+        revoked.includes(">Revoked<") &&
           revoked.includes("until it's restored") &&
           revoked.includes("confirm=restore"),
         "not shown as revoked, with why and Restore",
@@ -7335,7 +7335,7 @@ try {
         `restore: ${rs.status} ${rs.location}`,
       );
       expect(
-        !row((await b.get(page)).html).includes(">revoked<"),
+        !row((await b.get(page)).html).includes(">Revoked<"),
         "still revoked after a restore",
       );
       // A member sees the list, read-only, and can't change it.

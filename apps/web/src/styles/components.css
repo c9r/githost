@@ -1423,6 +1423,11 @@ dl.summary dd::before {
     align-items: baseline;
     gap: var(--space-3);
   }
+  /* The strut lines up values across columns; here the grid lines each value up with its label,
+     and a strut would stay alone on the first line while a long value wrapped to the next. */
+  dl.summary dd::before {
+    content: none;
+  }
 }
 
 /* ---- Live indicator */
