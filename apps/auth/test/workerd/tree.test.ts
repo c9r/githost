@@ -791,7 +791,7 @@ describe("an organization's agent's tokens", () => {
       repositories: "all",
       refs: null,
       paths: null,
-      expiresAt: null,
+      expires: { kind: "default" },
     });
     expect(full.status).toBe(403);
     const token = await call(agentStub(id), "person", "POST", "/tokens", {
@@ -801,9 +801,29 @@ describe("an organization's agent's tokens", () => {
       repositories: "all",
       refs: null,
       paths: null,
-      expiresAt: null,
+      expires: { kind: "default" },
     });
     expect(token.status).toBe(201);
+    // An agent's token may last until it's revoked, as main's did; its first one does.
+    const lasting = await call(agentStub(id), "person", "POST", "/tokens", {
+      name: "supervisor",
+      full: false,
+      permissions: {},
+      repositories: "all",
+      refs: null,
+      paths: null,
+      expires: { kind: "never" },
+    });
+    expect(lasting.status).toBe(201);
+    expect(field(lasting.body, "view", "expiresAt")).toBeNull();
+    const all = await call(agentStub(id), "person", "GET", "/tokens");
+    const tokens = field(all.body, "tokens");
+    const listedTokens: readonly unknown[] = Array.isArray(tokens)
+      ? tokens
+      : [];
+    const first = listedTokens.find((t) => field(t, "name") === "first");
+    expect(first).toBeDefined();
+    expect(field(first, "expiresAt")).toBeNull();
     const tokenId = field(token.body, "view", "tokenId");
     expect(
       (
@@ -883,7 +903,7 @@ describe("a member who left an organization", () => {
       repositories: "all",
       refs: null,
       paths: null,
-      expiresAt: null,
+      expires: { kind: "default" },
     };
     const mintAs = async (as: "person" | "stranger"): Promise<string> => {
       const minted = await call(agentStub(id), as, "POST", "/tokens", body);

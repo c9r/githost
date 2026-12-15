@@ -144,7 +144,7 @@ async function postImpersonationToken(
       repositories: "all",
       refs: null,
       paths: null,
-      expiresAt: null,
+      expires: { kind: "default" },
     },
   );
   const at = new Date(made.view.createdAt).toISOString();

@@ -349,7 +349,7 @@ async function postPrincipal(call: RestCall): Promise<Response> {
             repositories: "all",
             refs: null,
             paths: null,
-            expiresAt: null,
+            expires: { kind: "default" },
           })
         ).token
       : null;

@@ -321,7 +321,7 @@ describe("a fine-grained token", () => {
     repositories: "all",
     refs: null,
     paths: null,
-    expiresAt: null,
+    expires: { kind: "default" },
   };
 
   it("makes no token for its own account, nor rotates nor revokes one; a full one does", async () => {
@@ -413,5 +413,20 @@ describe("a fine-grained token", () => {
     expect(await mint({ paths: Array(65).fill("docs/") })).toBe(422);
     expect(await mint({ name: "n".repeat(200) })).toBe(201);
     expect(await mint({ name: "n".repeat(201) })).toBe(422);
+    // When it ends: a time within a year, the default, never only for an agent's (a person's
+    // always ends), and nothing else.
+    const year = 366 * 24 * 3600 * 1000;
+    expect(
+      await mint({ expires: { kind: "at", at: Date.now() + year - 60_000 } }),
+    ).toBe(201);
+    expect(
+      await mint({ expires: { kind: "at", at: Date.now() + year + 60_000 } }),
+    ).toBe(422);
+    expect(await mint({ expires: { kind: "at", at: Date.now() - 1 } })).toBe(
+      422,
+    );
+    expect(await mint({ expires: { kind: "never" } })).toBe(422);
+    expect(await mint({ expires: null })).toBe(422);
+    expect(await mint({ expires: "never" })).toBe(422);
   });
 });

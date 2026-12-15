@@ -393,7 +393,7 @@ const CREDENTIAL_FIXTURES = {
       repositories: [7],
       refs: null,
       paths: null,
-      expiresAt: null,
+      expires: { kind: "default" },
     },
     status: 201,
     answer: {

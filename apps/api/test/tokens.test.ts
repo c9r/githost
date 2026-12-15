@@ -64,8 +64,26 @@ describe("REST v3 tokens", () => {
       repositories: [501],
       refs: null,
       paths: null,
-      expiresAt: Date.parse("2030-01-01T00:00:00Z"),
+      expires: { kind: "at", at: Date.parse("2030-01-01T00:00:00Z") },
     });
+  });
+
+  it("an agent's token without expires_at never expires, as main's; a person's takes auth's default", async () => {
+    const w = world();
+    const body = { name: "s", permissions: {} };
+    await call(w, "POST", "/api/v3/users/mona/scout/tokens", {
+      auth: "Bearer " + w.accounts.person.token,
+      body,
+    });
+    await call(w, "POST", "/api/v3/user/tokens", {
+      auth: "Bearer " + w.accounts.person.token,
+      body: { ...body, expires_at: null },
+    });
+    expect(
+      w.sent
+        .filter((s) => s.path === "/tokens" && s.method === "POST")
+        .map((s): unknown => Reflect.get(Object(s.body), "expires")),
+    ).toEqual([{ kind: "never" }, { kind: "default" }]);
   });
 
   it("refuses a repository the caller can't read before minting", async () => {

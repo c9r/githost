@@ -340,7 +340,17 @@ interface CredentialSessionOpened {
   readonly account: Account.PublicView;
 }
 
-/** POST /tokens: a new token. `expiresAt` null takes the default (90 days); a year at most. */
+/**
+ * When a new token stops working: auth's default (DEFAULT_TOKEN_MS, 90 days), a time within a
+ * year (MAX_TOKEN_MS), or never, which only an agent's token may be (main's: an agent supervisor
+ * runs for months on one token; a person's always ends).
+ */
+type TokenExpiry =
+  | { readonly kind: "default" }
+  | { readonly kind: "at"; readonly at: number }
+  | { readonly kind: "never" };
+
+/** POST /tokens: a new token. */
 interface CredentialTokenCreateBody {
   readonly name: string;
   readonly full: boolean;
@@ -348,7 +358,7 @@ interface CredentialTokenCreateBody {
   readonly repositories: "all" | readonly number[];
   readonly refs: readonly string[] | null;
   readonly paths: readonly string[] | null;
-  readonly expiresAt: number | null;
+  readonly expires: TokenExpiry;
 }
 
 /** POST /tokens' answer: the token's text, shown once, and the token. */
@@ -406,6 +416,7 @@ export type {
   CredentialVerified as Verified,
   CredentialSessionOpened as SessionOpened,
   CredentialTokenCreateBody as TokenCreateBody,
+  TokenExpiry as Expiry,
   CredentialTokenCreated as TokenCreated,
   CredentialTokenRotated as TokenRotated,
   CredentialEnded as Ended,
