@@ -34,6 +34,9 @@ export async function viewerAccount(s: Services): Promise<Account.View> {
   });
 }
 
+/** Whether a view of an Account is the whole of it (Val), as the account itself reads it. */
+export const isWhole = (v: Account.View): v is Account.Val => "siteAdmin" in v;
+
 /** The login of an account's owner (an agent's person or organization); null when it has none. */
 export async function ownerLogin(
   s: Services,

@@ -9,11 +9,11 @@ import Label from "../../components/Label.astro";
 import PageHeader from "../../components/PageHeader.astro";
 import Time from "../../components/Time.astro";
 import SettingsLayout from "../../layouts/SettingsLayout.astro";
-import { ownerLogin, saveProfile, viewerAccount } from "../../lib/account/read";
+import { isWhole, ownerLogin, saveProfile, viewerAccount } from "../../lib/account/read";
 import { orgPath, profilePath, settingsPath } from "../../lib/format";
 import { flash } from "../../lib/page";
 
-const { services, me } = Astro.locals;
+const { services } = Astro.locals;
 const here = settingsPath("profile");
 if (Astro.request.method === "POST") {
   const form = await Astro.request.formData();
@@ -27,11 +27,11 @@ if (Astro.request.method === "POST") {
 }
 const u = await viewerAccount(services);
 const owner = await ownerLogin(services, u.ownerId);
-const login = me?.name ?? u.login;
+const login = u.login;
 const name = u.name !== "" ? u.name : null;
 const bio = u.bio !== "" ? u.bio : null;
 const isBot = u.type === "Bot";
-const kind = isBot ? "Agent" : "siteAdmin" in u && u.siteAdmin ? "Administrator" : "User";
+const kind = isBot ? "Agent" : isWhole(u) && u.siteAdmin ? "Administrator" : "User";
 const since = u.createdAt;
 const note = flash(Astro.url);
 ---
