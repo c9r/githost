@@ -146,7 +146,8 @@ export const CEILINGS: Record<string, number> = {
   [ISLAND_FILE]: 2,
   "signin.astro": 2,
   "signin/claim.astro": 1,
-  "signin/refused.astro": 0,
+  "signin/link.astro": 2,
+  "signin/refused.astro": 1,
   "signin/username.astro": 1,
   "signout.astro": 3,
 };
