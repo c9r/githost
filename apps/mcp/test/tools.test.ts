@@ -76,6 +76,12 @@ const VALID_ARGS: Readonly<Record<string, Readonly<Record<string, unknown>>>> =
     transcript: { agent: "scout" },
     budget: { agent: "scout" },
     fund: { agent: "scout", amount_usd: 2 },
+    read_file: { repo: "mona/kiosk", path: "README.md" },
+    list_tree: { repo: "mona/kiosk", path: "src", limit: 10 },
+    log: { repo: "mona/kiosk", path: "src", limit: 5 },
+    compare: { repo: "mona/kiosk", base: "main", head: "fix" },
+    search: { repo: "mona/kiosk", query: "kiosk" },
+    pull_files: { repo: "mona/kiosk", number: 7 },
   };
 
 const SCOUT = DIRECTORY.agents[0].id;
@@ -629,6 +635,8 @@ function repoAnswer(s: Sent): Answer {
 
 /** Answers a Domain gives each tool's call, as its client decodes them. */
 function answerFor(s: Sent): Answer {
+  const code = /^\/code\/(\w+)$/.exec(s.path)?.[1];
+  if (code !== undefined) return codeAnswer(code);
   if (s.path.startsWith("/reads/repos"))
     return {
       status: 200,
@@ -665,6 +673,87 @@ function answerFor(s: Sent): Answer {
   return { status: 204, body: null };
 }
 
+/** A diff's file, its patch over main's 8,000 characters. */
+const LONG_FILE = {
+  path: "src/a.ts",
+  oldPath: null,
+  status: "modified",
+  additions: 9000,
+  deletions: 0,
+  changes: 9000,
+  binary: false,
+  patch: "+".repeat(9000),
+  sha: "b".repeat(40),
+  hl: [],
+};
+
+/** RepoService's code surface, by action, for mona/kiosk. */
+function codeAnswer(action: string): Answer {
+  const ok = (value: unknown): Answer => ({
+    status: 200,
+    body: { ok: true, status: 200, value },
+  });
+  switch (action) {
+    case "blob":
+      return {
+        status: 200,
+        body: "# kiosk",
+        headers: { "x-githost-oid": "c".repeat(40), "x-githost-size": "9" },
+      };
+    case "tree":
+      return ok({
+        ref: "main",
+        commit: "a".repeat(40),
+        path: "src",
+        entries: [],
+        truncated: false,
+        total: 0,
+      });
+    case "history":
+      return ok({ commits: [], next: "k2", scanned: 3 });
+    case "log":
+      return ok([]);
+    case "compare":
+    case "diff":
+      return ok({
+        base: "a",
+        head: "b",
+        mergeBase: null,
+        files: [LONG_FILE],
+        totalFiles: 1,
+        commits: [],
+        filesTruncated: false,
+      });
+    case "search":
+      return ok({
+        total_count: 1,
+        incomplete_results: false,
+        items: [
+          {
+            repo: "mona/kiosk",
+            path: "src/a.ts",
+            sha: "d".repeat(40),
+            language: "TypeScript",
+            score: 1,
+            matches: Array.from({ length: 7 }, (_, i) => ({
+              line: i + 1,
+              text: "kiosk ".repeat(100),
+              ranges: [[0, 5]],
+            })),
+            match_lines: 7,
+          },
+        ],
+        indexed: "a".repeat(40),
+        behind: false,
+      });
+    default:
+      return {
+        status: 200,
+        body: { refused: "not-found", message: "Not Found" },
+      };
+  }
+}
+
 describe("the tool table", () => {
   it("gives every tool a purpose and a bound of 1 to MAX_TOOL_BOUND, and a unique name", () => {
     for (const t of ALL_TOOLS) {
@@ -697,11 +786,10 @@ describe("the tool table", () => {
       expect(calls.length, t.name).toBeLessThanOrEqual(t.bound);
       for (const c of calls.filter((x) => x.to !== "directory")) {
         const claim = await claimAt(c, c.to === "account" ? "auth" : "repo");
-        expect([claim.iss, claim.purpose, claim.on.id], t.name).toEqual([
-          "mcp",
-          t.purpose,
-          PERSON.id,
-        ]);
+        expect([claim.iss, claim.on.id], t.name).toEqual(["mcp", PERSON.id]);
+        expect([t.purpose, ...(t.otherPurposes ?? [])], t.name).toContain(
+          claim.purpose,
+        );
       }
     }
   });
@@ -1594,3 +1682,119 @@ describe("report_usage", () => {
     expect(w.repoCalls()).toHaveLength(1);
   });
 });
+
+describe("the code tools", () => {
+  const code = (w: ReturnType<typeof fakeWorld>) =>
+    w.repoCalls().filter((s) => s.to === "reads");
+
+  it("read_file reads the blob as the caller, a part at a time, and needs a path", async () => {
+    const w = fakeWorld({ reads: answerFor });
+    const r = await callTool(w, w.accounts.person.token, "read_file", {
+      repo: "mona/kiosk",
+      path: "/docs//README.md/",
+      ref: "main",
+    });
+    const [c] = code(w);
+    if (c === undefined) throw new Error("no code read");
+    expect([c.path, c.body]).toEqual([
+      "/code/blob",
+      {
+        repo: { owner: "mona", name: "kiosk" },
+        params: { path: "docs/README.md", ref: "main" },
+      },
+    ]);
+    expect(await claimAt(c, "repo")).toMatchObject({ purpose: "code" });
+    const out = at(r.body, "result", "structuredContent");
+    expect(at(out, "content")).toBe('"# kiosk"');
+    expect(at(out, "binary")).toBe(false);
+    expect(at(out, "truncated")).toBe(false);
+    const none = await callTool(w, w.accounts.person.token, "read_file", {
+      repo: "mona/kiosk",
+      path: "/",
+    });
+    expect(at(none.body, "result", "isError")).toBe(true);
+  });
+
+  it("list_tree and log send main's limits; log with a path reads its history and gives its cursor", async () => {
+    const w = fakeWorld({ reads: answerFor });
+    await callTool(w, w.accounts.person.token, "list_tree", {
+      repo: "mona/kiosk",
+      path: "src",
+      limit: 10,
+    });
+    const r = await callTool(w, w.accounts.person.token, "log", {
+      repo: "mona/kiosk",
+      path: "src",
+      limit: 5,
+    });
+    await callTool(w, w.accounts.person.token, "log", {
+      repo: "mona/kiosk",
+      after: "a".repeat(40),
+    });
+    expect(code(w).map((s) => [s.path, at(s.body, "params")])).toEqual([
+      ["/code/tree", { path: "src", recursive: false, limit: 10 }],
+      ["/code/history", { path: "src", limit: 5 }],
+      ["/code/log", { limit: 30, after: "a".repeat(40) }],
+    ]);
+    expect(at(r.body, "result", "structuredContent", "cursor")).toBe("k2");
+    const over = await callTool(w, w.accounts.person.token, "list_tree", {
+      repo: "mona/kiosk",
+      limit: 2001,
+    });
+    expect(at(over.body, "result", "isError")).toBe(true);
+  });
+
+  it("compare and pull_files cut long patches at 8,000 characters and drop highlighting", async () => {
+    const w = fakeWorld({ reads: answerFor, repo: repoAnswer });
+    const c = await callTool(w, w.accounts.person.token, "compare", {
+      repo: "mona/kiosk",
+      base: "main",
+      head: "fix",
+    });
+    const [file] = arrayAt(at(c.body, "result", "structuredContent", "files"));
+    expect(at(file, "patchCut")).toBe(true);
+    expect(String(at(file, "patch"))).toHaveLength(
+      8000 + "\n… (cut at 8000 characters)".length,
+    );
+    expect(at(file, "hl")).toBeUndefined();
+    const p = await callTool(w, w.accounts.person.token, "pull_files", {
+      repo: "mona/kiosk",
+      number: 7,
+    });
+    const diff = code(w).at(-1);
+    if (diff === undefined) throw new Error("no diff read");
+    // The pull's head and base, on its page (a fork's head reads), signed for the code surface.
+    expect(diff.body).toEqual({
+      repo: { owner: "mona", name: "kiosk" },
+      params: { base: BASE, head: HEAD, page: 1, perPage: 30 },
+      pull: 7,
+    });
+    expect(await claimAt(diff, "repo")).toMatchObject({ purpose: "code" });
+    expect(at(p.body, "result", "structuredContent", "more")).toBe(false);
+  });
+
+  it("search refuses a query naming its own repository before any read, and caps the matches", async () => {
+    const w = fakeWorld({ reads: answerFor });
+    const refused = await callTool(w, w.accounts.person.token, "search", {
+      repo: "mona/kiosk",
+      query: "secret repo:mona/other",
+    });
+    expect(at(refused.body, "result", "isError")).toBe(true);
+    expect(code(w)).toEqual([]);
+    const r = await callTool(w, w.accounts.person.token, "search", {
+      repo: "mona/kiosk",
+      query: "kiosk",
+    });
+    const out = at(r.body, "result", "structuredContent");
+    const [item] = arrayAt(at(out, "items"));
+    const matches = arrayAt(at(item, "matches"));
+    expect(matches).toHaveLength(5);
+    expect(String(at(matches[0], "fragment"))).toHaveLength(300);
+    expect(at(out, "matches_truncated")).toBe(true);
+  });
+});
+
+/** `v` as an array; [] when it isn't one. */
+function arrayAt(v: unknown): unknown[] {
+  return Array.isArray(v) ? v : [];
+}
