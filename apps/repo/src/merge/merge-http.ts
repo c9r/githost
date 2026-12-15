@@ -12,6 +12,9 @@ import {
   writer,
 } from "../issues/issues-http.ts";
 import * as Parse from "../issues/issues-parse.ts";
+import { MAX_TITLE } from "../issues/issues.ts";
+import * as MergeArranged from "../merge-queue/merge-arranged.ts";
+import * as MergeQueuePath from "../merge-queue/merge-queue-path.ts";
 import { actingOf, readerOf } from "../repo/acting.ts";
 import * as PullsSql from "../pulls/pulls-sql.ts";
 import { allows, can } from "../repo/can.ts";
@@ -29,8 +32,16 @@ function parseAutoMerge(body: unknown): Merge.AutoMergeEnable {
   const b = Parse.record(body);
   return {
     method: Parse.oneOf(METHODS, b["method"], "method"),
-    commitTitle: Parse.optStr(b["commitTitle"], "commitTitle"),
-    commitMessage: Parse.optStr(b["commitMessage"], "commitMessage"),
+    commitTitle: Parse.within(
+      Parse.optStr(b["commitTitle"], "commitTitle"),
+      "commitTitle",
+      MAX_TITLE,
+    ),
+    commitMessage: Parse.within(
+      Parse.optStr(b["commitMessage"], "commitMessage"),
+      "commitMessage",
+      Parse.MAX_TEXT,
+    ),
   };
 }
 
@@ -49,8 +60,16 @@ function parseMerge(body: unknown): Merge.Request {
       b["method"] === undefined
         ? "merge"
         : Parse.oneOf(METHODS, b["method"], "method"),
-    commitTitle: Parse.optStr(b["commitTitle"], "commitTitle"),
-    commitMessage: Parse.optStr(b["commitMessage"], "commitMessage"),
+    commitTitle: Parse.within(
+      Parse.optStr(b["commitTitle"], "commitTitle"),
+      "commitTitle",
+      MAX_TITLE,
+    ),
+    commitMessage: Parse.within(
+      Parse.optStr(b["commitMessage"], "commitMessage"),
+      "commitMessage",
+      Parse.MAX_TEXT,
+    ),
     sha,
   };
 }

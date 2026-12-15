@@ -192,9 +192,9 @@ function oid(v: unknown, field: string): string {
   return s;
 }
 
-/** A list of names, or null (removes the key), or absent. */
+/** A list of names (≤100 of ≤100 characters), or null (removes the key), or absent. */
 function names(v: unknown, field: string): string[] | null | undefined {
-  return v === null ? null : Parse.optStrs(v, field);
+  return v === null ? null : Parse.names(Parse.optStrs(v, field), field);
 }
 
 function parseIssueEdit(body: unknown): Record_.IssueEdit {
@@ -205,7 +205,7 @@ function parseIssueEdit(body: unknown): Record_.IssueEdit {
     state: Parse.nullableStr(b["state"], "state"),
     assignees: names(b["assignees"], "assignees"),
     labels: names(b["labels"], "labels"),
-    body: Parse.optStr(b["body"], "body"),
+    body: Parse.within(Parse.optStr(b["body"], "body"), "body", Parse.MAX_TEXT),
   };
 }
 
@@ -377,12 +377,17 @@ async function routeWrite(
               /^\/+|\/+$/g,
               "",
             ),
-            title: Parse.str(b["title"], "title"),
-            body: Parse.optStr(b["body"], "body") ?? "",
+            // As main's new conversation: a title of at most 256 characters.
+            title: Parse.within(Parse.str(b["title"], "title"), "title", 256),
+            body: Parse.within(
+              Parse.optStr(b["body"], "body") ?? "",
+              "body",
+              Parse.MAX_TEXT,
+            ),
             state: Parse.nullableStr(b["state"], "state") ?? null,
             parent: issuePath(Parse.nullableStr(b["parent"], "parent")),
-            assignees: Parse.optStrs(b["assignees"], "assignees") ?? [],
-            labels: Parse.optStrs(b["labels"], "labels") ?? [],
+            assignees: names(b["assignees"], "assignees") ?? [],
+            labels: names(b["labels"], "labels") ?? [],
           },
           now,
         ),
@@ -397,7 +402,11 @@ async function routeWrite(
           answer,
           {
             issue: Parse.str(b["issue"], "issue"),
-            body: Parse.str(b["body"], "body"),
+            body: Parse.within(
+              Parse.str(b["body"], "body"),
+              "body",
+              Parse.MAX_TEXT,
+            ),
             mentions: Parse.mentionIds(b["mentions"], "mentions") ?? [],
             reach: IssuesReach.parseReach(b["reach"]),
           },
@@ -470,7 +479,11 @@ async function routeWrite(
             base: Parse.str(b["base"], "base"),
             item,
             title,
-            body: Parse.optStr(b["body"], "body") ?? "",
+            body: Parse.within(
+              Parse.optStr(b["body"], "body") ?? "",
+              "body",
+              Parse.MAX_TEXT,
+            ),
           },
           now,
         ),

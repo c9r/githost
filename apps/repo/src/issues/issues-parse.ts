@@ -35,6 +35,39 @@ function nullableStr(v: unknown, field: string): string | null | undefined {
   return v === null ? null : optStr(v, field);
 }
 
+/** Main's caps on collab strings (gateway issues/http.ts str): past one, 422 before anything is stored. */
+const MAX_TEXT = 65_536;
+const MAX_PATH = 4096;
+const MAX_NAME = 100;
+const MAX_LIST = 100;
+
+function within<T extends string | null | undefined>(
+  v: T,
+  field: string,
+  max: number,
+): T {
+  if (typeof v === "string" && v.length > max)
+    throw new HttpError({
+      status: 422,
+      type: "validation",
+      message: `${field} is at most ${String(max)} characters`,
+    });
+  return v;
+}
+
+/** A list of short strings (assignees' logins, labels): at most MAX_LIST of at most MAX_NAME each. */
+function names(v: string[] | undefined, field: string): string[] | undefined {
+  if (v === undefined) return v;
+  if (v.length > MAX_LIST)
+    throw new HttpError({
+      status: 422,
+      type: "validation",
+      message: `${field} has at most ${String(MAX_LIST)} entries`,
+    });
+  v.forEach((x, i) => within(x, `${field}[${String(i)}]`, MAX_NAME));
+  return v;
+}
+
 function bool(v: unknown, field: string): boolean {
   return typeof v === "boolean" ? v : contract(field + " must be a boolean");
 }
@@ -317,10 +350,14 @@ function reactionParam(
 function parseLabelSave(name: string, body: unknown): Issues.LabelSave {
   const b = record(body);
   return {
-    name,
-    newName: optStr(b["newName"], "newName"),
+    name: within(name, "name", MAX_NAME),
+    newName: within(optStr(b["newName"], "newName"), "newName", MAX_NAME),
     color: optStr(b["color"], "color"),
-    description: nullableStr(b["description"], "description"),
+    description: within(
+      nullableStr(b["description"], "description"),
+      "description",
+      MAX_NAME,
+    ),
   };
 }
 
@@ -333,8 +370,12 @@ function parseMilestoneSave(
   const due = b["dueOn"];
   return {
     number,
-    title: optStr(b["title"], "title"),
-    description: nullableStr(b["description"], "description"),
+    title: within(optStr(b["title"], "title"), "title", 255),
+    description: within(
+      nullableStr(b["description"], "description"),
+      "description",
+      MAX_TEXT,
+    ),
     dueOn:
       due === null
         ? null
@@ -398,6 +439,11 @@ function parseLinkNumbers(url: URL): number[] {
 
 export type { Body };
 export {
+  MAX_TEXT,
+  MAX_PATH,
+  MAX_NAME,
+  within,
+  names,
   teamSlugs,
   contract,
   record,
