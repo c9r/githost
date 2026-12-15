@@ -12,6 +12,7 @@ import migration0001 from "../../../migrations/reach/0001-reach.sql";
 import migration0002 from "../../../migrations/reach/0002-agent-grants.sql";
 import migration0003 from "../../../migrations/reach/0003-lists.sql";
 import migration0004 from "../../../migrations/reach/0004-counts.sql";
+import migration0005 from "../../../migrations/reach/0005-member-logins.sql";
 import type { Migration } from "@githost/lib/migrate";
 import type * as Reach from "./reach.ts";
 
@@ -20,6 +21,7 @@ const reachMigrations: readonly Migration[] = [
   { aspect: "reach", version: 2, name: "agent-grants", sql: migration0002 },
   { aspect: "reach", version: 3, name: "lists", sql: migration0003 },
   { aspect: "reach", version: 4, name: "counts", sql: migration0004 },
+  { aspect: "reach", version: 5, name: "member-logins", sql: migration0005 },
 ];
 
 const RANKED: readonly Reach.Role[] = [
@@ -267,6 +269,100 @@ function listMembers(
         "ORDER BY account_id LIMIT ?",
       after,
       limit,
+    )
+    .toArray();
+}
+
+/**
+ * Members by login, case-insensitive, after `after` (the lowered login and account id of the last
+ * one read, null from the start): member_logins' own index, joined to members for the role.
+ */
+function listMembersByLogin(
+  sql: SqlStorage,
+  after: { readonly login: string; readonly accountId: number } | null,
+  limit: number,
+  role: Reach.MemberRole | null,
+): (MemberRow & { readonly loginLc: string })[] {
+  const where: string[] = [];
+  const args: (string | number)[] = [];
+  if (after !== null) {
+    where.push("(ifnull(l.login_lc, ''), l.account_id) > (?, ?)");
+    args.push(after.login, after.accountId);
+  }
+  if (role !== null) {
+    where.push("m.role = ?");
+    args.push(role);
+  }
+  return sql
+    .exec<MemberRow & { readonly loginLc: string }>(
+      "SELECT m.account_id AS accountId, m.role, ifnull(l.login_lc, '') AS loginLc " +
+        "FROM member_logins AS l JOIN members AS m ON m.account_id = l.account_id" +
+        (where.length === 0 ? "" : " WHERE " + where.join(" AND ")) +
+        " ORDER BY ifnull(l.login_lc, ''), l.account_id LIMIT ?",
+      ...args,
+      limit,
+    )
+    .toArray();
+}
+
+/** The members whose login is oldest (unfilled first), at most `limit`, refreshed before `before`. */
+function staleMemberLogins(
+  sql: SqlStorage,
+  before: number,
+  limit: number,
+): number[] {
+  return sql
+    .exec<{ readonly accountId: number }>(
+      "SELECT account_id AS accountId FROM member_logins WHERE refreshed_at < ? " +
+        "ORDER BY refreshed_at, account_id LIMIT ?",
+      before,
+      limit,
+    )
+    .toArray()
+    .map((r) => r.accountId);
+}
+
+/** A member's login as the directory has it now (null: the directory doesn't know it). */
+function setMemberLogin(
+  sql: SqlStorage,
+  accountId: number,
+  login: string | null,
+  now: number,
+): void {
+  sql
+    .exec(
+      "UPDATE member_logins SET login_lc = ?, refreshed_at = ? WHERE account_id = ? RETURNING account_id",
+      login === null ? null : login.toLowerCase(),
+      now,
+      accountId,
+    )
+    .toArray();
+}
+
+/** The oldest refresh among members (null: no members). */
+function oldestMemberLogin(sql: SqlStorage): number | null {
+  return (
+    sql
+      .exec<{ readonly at: number }>(
+        "SELECT refreshed_at AS at FROM member_logins ORDER BY refreshed_at LIMIT 1",
+      )
+      .toArray()[0]?.at ?? null
+  );
+}
+
+function selectLoginsDue(sql: SqlStorage): number | null {
+  return sql
+    .exec<{ readonly dueAt: number | null }>(
+      "SELECT due_at AS dueAt FROM member_logins_state WHERE id = 1",
+    )
+    .one().dueAt;
+}
+
+function setLoginsDue(sql: SqlStorage, at: number | null): void {
+  sql
+    .exec(
+      "UPDATE member_logins_state SET due_at = ? WHERE id = 1 RETURNING id",
+      at,
     )
     .toArray();
 }
@@ -894,6 +990,12 @@ export {
   selectMember,
   countOwners,
   listMembers,
+  listMembersByLogin,
+  oldestMemberLogin,
+  selectLoginsDue,
+  setLoginsDue,
+  setMemberLogin,
+  staleMemberLogins,
   lowestRank,
   PUBLIC_RANK,
   selectBase,
