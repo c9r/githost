@@ -11,8 +11,19 @@
 //   GET    /api/repos/:r/export/:id/object?path=             → the bytes
 //   DELETE /api/repos/:r/export/:id                          → 204
 //
+// A restore into an empty repository, the same way (restoreRoute):
+//
+//   POST   /api/repos/:r/restore {manifest}                          → 201 {id}
+//   POST   /api/repos/:r/restore/:id/tables/:table {columns, rows}   → {staged}
+//   PUT    /api/repos/:r/restore/:id/object?path=                    → {path, size}
+//   POST   /api/repos/:r/restore/:id/uploads?path=                   → 201 {upload, partSize}
+//   PUT    /api/repos/:r/restore/:id/uploads/:u/parts/:n?path=       → {partNumber, etag}
+//   POST   /api/repos/:r/restore/:id/uploads/:u/complete?path=       → {path, size}
+//   POST   /api/repos/:r/restore/:id/commit                          → {rows}
+//   DELETE /api/repos/:r/restore/:id                                 → 204
+//
 // `:r` is `owner%2Fname`, as backup.ts names it, or `:owner/:repo`.
-import { HttpError } from "@githost/lib/http-error";
+import { fromHttpErrorResponse, HttpError } from "@githost/lib/http-error";
 import * as ExportClient from "@githost/repo/export-client";
 import { serviceClaim } from "../claims/service-claims.ts";
 import { json } from "./rest-http.ts";
@@ -123,4 +134,31 @@ async function exportRoute(
   throw notFound();
 }
 
-export { exportRoute };
+/**
+ * `rest`: the segments after `restore`. Carried to RepoService as it came, the body streamed with
+ * its length (an object's bytes don't stop here); RepoService checks each route's shape and bound.
+ */
+async function restoreRoute(
+  call: RestCall,
+  owner: string,
+  name: string,
+  rest: readonly string[],
+): Promise<Response> {
+  const res = await ExportClient.restore(
+    await access(call),
+    owner,
+    name,
+    rest,
+    call.url.search,
+    {
+      method: call.request.method,
+      body: call.request.body,
+      length: call.request.headers.get("Content-Length"),
+    },
+  );
+  if (!res.ok) throw await fromHttpErrorResponse(res);
+  if (res.status === 204) return new Response(null, { status: 204 });
+  return json(await res.json(), res.status);
+}
+
+export { exportRoute, restoreRoute };
