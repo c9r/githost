@@ -129,6 +129,9 @@ const PAGES: readonly (readonly [
   ["/notifications", "Notifications"],
   ["/notifications?view=all", "Notifications"],
   ["/notifications/42", "Message from grace"],
+  ["/search?q=atlas", "Search"],
+  ["/search?type=issues", "Search"],
+  ["/acceptance/atlas/search?q=parse", "Search atlas"],
   ["/agents/builder-1?confirm=rotate", "builder-1"],
   ["/agents/builder-1?confirm=revoke", "builder-1"],
   ["/agents/old-bot", "old-bot"],
@@ -564,6 +567,49 @@ void describe("server rendering", () => {
     );
     // identify, the unread count, and the Inbox's mark.
     assert.equal(res.headers.get("x-githost-web-subrequests"), "3");
+  });
+
+  void test("search finds the repositories the viewer reads, by name, in one call", async () => {
+    const res = await fetch(`${base}/search?q=atl`, {
+      headers: { cookie: `githost_session=${SESSION}` },
+    });
+    assert.equal(res.status, 200);
+    const page = await res.text();
+    assert.match(page, /href="\/acceptance\/atlas"/);
+    assert.match(page, /A CSV toolkit written by agents\./);
+    // identify, the unread count, and the merged reads' search.
+    assert.equal(res.headers.get("x-githost-web-subrequests"), "3");
+    const none = await (
+      await fetch(`${base}/search?q=zzz`, {
+        headers: { cookie: `githost_session=${SESSION}` },
+      })
+    ).text();
+    assert.match(none, /No results/);
+    // A cursor the reads didn't give is the first page; an over-long query says so, not a 500.
+    for (const c of ["", "edited"]) {
+      const first = await fetch(`${base}/search?q=atl&cursor=${c}`, {
+        headers: { cookie: `githost_session=${SESSION}` },
+      });
+      assert.equal(first.status, 200);
+      assert.doesNotMatch(await first.text(), />\s*Newest\s*</);
+    }
+    const long = await fetch(`${base}/search?q=${"a".repeat(300)}`, {
+      headers: { cookie: `githost_session=${SESSION}` },
+    });
+    assert.equal(long.status, 200);
+    assert.match(await long.text(), /at most 256 characters/);
+  });
+
+  void test("a repository's search says what isn't searchable yet", async () => {
+    const page = await (
+      await fetch(`${base}/acceptance/atlas/search?q=parse&type=commits`, {
+        headers: { cookie: `githost_session=${SESSION}` },
+      })
+    ).text();
+    assert.match(
+      page,
+      /Searching code and commits isn(?:'|&#39;)t available yet/,
+    );
   });
 
   void test("signed out, / is the front page, in the instance's name", async () => {

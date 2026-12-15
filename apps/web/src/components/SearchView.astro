@@ -12,6 +12,7 @@ import Flash from "./Flash.astro";
 import Icon from "./Icon.astro";
 import Label from "./Label.astro";
 import Oid from "./Oid.astro";
+import Pagination from "./Pagination.astro";
 import Ref from "./Ref.astro";
 import ListState from "./ListState.astro";
 import Time from "./Time.astro";
@@ -40,6 +41,11 @@ interface Props {
   pageHref: (n: number) => string;
   pageNo: number;
   perPage: number;
+  /**
+   * A result read by cursor, with no total (repo's merged search): its pages are Newest and Older,
+   * and the heading counts nothing it doesn't know. Absent: numbered pages from `total_count`.
+   */
+  cursor?: { newest: string | undefined; older: string | undefined } | undefined;
   code?: CodeSearch | null;
   repos?: SearchPage<SearchRepo> | null;
   commits?: SearchPage<SearchCommit> | null;
@@ -52,10 +58,12 @@ interface Props {
   within?: string | null;
   /** What the empty sheet says before a query. */
   start: { title: string; text: string };
+  /** This type can't be searched yet: the sheet says `start` whatever the query, shows no results, and the form offers no hint. */
+  unavailable?: boolean;
   /** The field's visible label. */
   label: string;
 }
-const { kinds, type, q, action, hidden = {}, tabHref, pageHref, pageNo, perPage, code = null, repos = null, commits = null, issues = null, error = null, scopeHint = null, scopeLinks = [], within = null, start, label } = Astro.props;
+const { kinds, type, q, action, hidden = {}, tabHref, pageHref, pageNo, perPage, cursor, code = null, repos = null, commits = null, issues = null, error = null, scopeHint = null, scopeLinks = [], within = null, start, label, unavailable = false } = Astro.props;
 // The engine's regex errors come as a parser's report over several lines ("regex parse error:",
 // the pattern with a caret, "error: unclosed character class"): its last line says what's wrong.
 const errorWords = (e: string) => {
@@ -94,12 +102,13 @@ const many = !within || /(^|\s)repo:/.test(q);
     <div class="sr-row">
       <span class="sr-field">
         <Icon name="search" />
-        <input id="q" type="search" name="q" value={q} aria-describedby="q-hint" autofocus={!q} placeholder={K.placeholder} />
+        <input id="q" type="search" name="q" value={q} aria-describedby={unavailable ? undefined : "q-hint"} autofocus={!q} placeholder={K.placeholder} />
       </span>
       {Object.entries({ type, ...hidden }).map(([k, v]) => <input type="hidden" name={k} value={v} />)}
       <Button variant="primary" type="submit" size="lg">Search</Button>
     </div>
-    <p id="q-hint" class="sr-hint">{K.hint}</p>
+    {/* No hint for a search that isn't served: its qualifiers would do nothing. */}
+    {!unavailable && <p id="q-hint" class="sr-hint">{K.hint}</p>}
     <slot name="scope" />
   </form>
 
@@ -108,8 +117,12 @@ const many = !within || /(^|\s)repo:/.test(q);
       <ListState label="Search type" items={kinds.map((k) => ({ label: k.label, href: tabHref(k.key), icon: k.icon, current: k.key === K.key }))} />
       {result && (
         <div class="sr-count">
-          <h2 id="results-h" aria-live="polite">{total === 0 ? "No results" : `${total.toLocaleString("en")} ${total === 1 ? K.noun[0] : K.noun[1]}`}</h2>
-          {lastPage > 1 && <span class="sr-page">page {pageNo} of {lastPage}</span>}
+          {cursor !== undefined ? (
+            <h2 id="results-h" aria-live="polite" class:list={{ "sr-only": result.items.length > 0 }}>{result.items.length === 0 ? "No results" : K.label}</h2>
+          ) : (
+            <h2 id="results-h" aria-live="polite">{total === 0 ? "No results" : `${total.toLocaleString("en")} ${total === 1 ? K.noun[0] : K.noun[1]}`}</h2>
+          )}
+          {cursor === undefined && lastPage > 1 && <span class="sr-page">page {pageNo} of {lastPage}</span>}
         </div>
       )}
       {!result && <h2 id="results-h" class="sr-only">Results</h2>}
@@ -137,11 +150,12 @@ const many = !within || /(^|\s)repo:/.test(q);
     )}
     <slot name="lines" />
 
-    {!q && !error && !result && (
+    {(!q || unavailable) && !error && !result && (
       <div class="sr-start">
         <Icon name="search" size={24} />
         <p class="sr-start-h">{start.title}</p>
         <p class="sr-start-t">{start.text}</p>
+        <slot name="start" />
       </div>
     )}
 
@@ -244,7 +258,8 @@ const many = !within || /(^|\s)repo:/.test(q);
     )}
   </section>
 
-  {result && lastPage > 1 && (
+  {result && cursor !== undefined && <Pagination label="Result pages" newest={cursor.newest} older={cursor.older} />}
+  {result && cursor === undefined && lastPage > 1 && (
     <nav class="pager" aria-label="Result pages">
       <Button href={pageNo > 1 ? pageHref(pageNo - 1) : undefined} disabled={pageNo <= 1}>Previous</Button>
       <Button href={pageNo < lastPage ? pageHref(pageNo + 1) : undefined} disabled={pageNo >= lastPage}>Next</Button>

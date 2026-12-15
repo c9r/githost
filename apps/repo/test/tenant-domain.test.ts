@@ -105,9 +105,17 @@ async function sealFor(caller: Caller): Promise<string | null> {
         sub: {
           kind: "service",
           purpose: caller.purpose,
-          ...(caller.for === null
-            ? { anonymous: true as const }
-            : { for: A[caller.for] }),
+          ...(caller.on !== undefined
+            ? {
+                on: await testSeal({
+                  iss: "auth",
+                  key: TEST_KEYS.authPrivate,
+                  sub: principal(caller.on),
+                }),
+              }
+            : caller.for === null
+              ? { anonymous: true as const }
+              : { for: A[caller.for] }),
         },
       });
     }

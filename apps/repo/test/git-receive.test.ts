@@ -40,6 +40,7 @@ import { addRepo } from "./directory.ts";
 import { TEST_KEYS } from "./keys.ts";
 import { testSeal } from "./seal.ts";
 import { noEngine } from "./fixtures/engine-fake.ts";
+import { NO_RUNNER } from "./fixtures/runner-fake.ts";
 
 const A = "a".repeat(40);
 const B = "b".repeat(40);
@@ -90,6 +91,7 @@ async function repository(
   const stub = domain(repoId);
   await runInDurableObject(stub, (instance: RepoDomain) => {
     instance.ports = {
+      runner: NO_RUNNER,
       tenant: {
         role: async () => ({
           role: tenant.role,
@@ -117,6 +119,7 @@ async function repository(
                 message: "acme is over its storage limit",
               }
             : { ok: true, reservationId: "res-" + String(repoId) },
+        admitCi: () => Promise.resolve({ ok: true as const }),
         settle: async (_t, s) => {
           tenant.settles.push({
             id: s.id,

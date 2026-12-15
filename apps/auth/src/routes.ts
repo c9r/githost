@@ -480,6 +480,15 @@ const ACCOUNT_ROUTES: readonly Route[] = [
   {
     aspect: "session",
     method: "GET",
+    path: "/session/reach",
+    accepts: [service(FRONTS, "reach")],
+    subrequests: 6,
+    summary:
+      "The agent as a comment box sees it, for a front on a viewer's seal: owner, creator and chain by id, its live session's state and goal, whether its budget is spent, and manage (the viewer is its person or in its chain). The front judges the repository. 404 retired, revoked or no viewer.",
+  },
+  {
+    aspect: "session",
+    method: "GET",
     path: "/session/list",
     accepts: [principal, service(FRONTS, "session")],
     subrequests: 0,
