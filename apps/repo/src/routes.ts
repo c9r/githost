@@ -11,6 +11,7 @@ import { GIT_OBJECT_ROUTES, GIT_SERVICE_ROUTES } from "./git/git-table.ts";
 import { ISSUES_ROUTES } from "./issues/issues-routes.ts";
 import { DECISIONS_ROUTES } from "./decisions/decisions-routes.ts";
 import { MERGE_ROUTES } from "./merge/merge-routes.ts";
+import { PACKS_CONSUMERS, PACKS_OBJECT_ROUTES } from "./packs/jobs-table.ts";
 import { MERGE_QUEUE_ROUTES } from "./merge-queue/merge-queue-routes.ts";
 import { PROTECTION_ROUTES } from "./protection/protection-routes.ts";
 import { PULLS_ROUTES } from "./pulls/pulls-routes.ts";
@@ -32,6 +33,7 @@ const OBJECT_ROUTES: Readonly<Record<string, readonly Route[]>> = {
     ...MERGE_QUEUE_ROUTES,
     ...DECISIONS_ROUTES,
     ...CI_ROUTES,
+    ...PACKS_OBJECT_ROUTES,
     ...PROTECTION_ROUTES,
     ...COMMITS_ROUTES,
   ],
@@ -49,7 +51,7 @@ const SERVICE_ROUTES: readonly Route[] = [
 ];
 
 /** The queues the Worker consumes. */
-const CONSUMERS: readonly Consumer[] = [];
+const CONSUMERS: readonly Consumer[] = [...PACKS_CONSUMERS];
 
 /** The production subrequest limit every invocation stays comfortably within (charter). */
 const SUBREQUEST_CEILING = 16;

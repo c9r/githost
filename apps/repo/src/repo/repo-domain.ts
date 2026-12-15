@@ -21,6 +21,7 @@ import { routeProtection } from "../protection/protection-http.ts";
 import { routeDecisions } from "../decisions/decisions-http.ts";
 import * as DecisionsSql from "../decisions/decisions-sql.ts";
 import { routeCode } from "../code/code-routes.ts";
+import { routePacks } from "../packs/jobs-routes.ts";
 import { ownsCommitsPath, routeCommits } from "../commits/commits-http.ts";
 import * as CiSql from "../ci/ci-sql.ts";
 import * as EventsSql from "../events/events-sql.ts";
@@ -115,6 +116,7 @@ const ASPECT_ROUTES: Readonly<Record<string, AspectRouter>> = {
   git: GitRoutes.routeGit,
   code: routeCode,
   ci: routeCi,
+  packs: routePacks,
   protection: routeProtection,
 };
 

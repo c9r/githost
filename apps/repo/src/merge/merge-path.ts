@@ -23,6 +23,7 @@ import * as QueueSql from "@githost/lib/queue-sql";
 import { codeGrant } from "../code/code-ops.ts";
 import { storageKey } from "../git/git-fetch.ts";
 import type * as Issues from "../issues/issues.ts";
+import * as JobsOps from "../packs/jobs-ops.ts";
 import * as PacksActor from "../packs/packs-actor.ts";
 import * as PacksSql from "../packs/packs-sql.ts";
 import * as PullsOps from "../pulls/pulls-ops.ts";
@@ -432,6 +433,7 @@ function apply(
         null,
         now,
       );
+      JobsOps.noteInsert(sql, now);
       PacksActor.enqueueSettle(context, receive, made.pack.bytes);
     }
     const merged: Pulls.Merged = {
