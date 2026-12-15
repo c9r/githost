@@ -255,6 +255,51 @@ function str(a: ToolArgs, k: string): string | undefined {
   return typeof v === "string" && v !== "" ? v : undefined;
 }
 
+const isObject = (v: unknown): v is Readonly<Record<string, unknown>> =>
+  typeof v === "object" && v !== null && !Array.isArray(v);
+
+/** What a text is called: the issue tools say `markdown`, the pull requests' `body`, as GitHub does. */
+const WORDS = [
+  ["markdown", "body"],
+  ["body", "markdown"],
+] as const;
+
+/**
+ * The arguments as `schema` names them: a text is taken as `markdown` or `body`, whichever the tool
+ * calls it, in the items of a list too. The message when one is given both, saying different things.
+ */
+function named(
+  schema: Readonly<Record<string, unknown>>,
+  args: ToolArgs,
+): ToolArgs | string {
+  const properties = schema["properties"];
+  if (!isObject(properties)) return args;
+  let out = args;
+  for (const [ours, other] of WORDS) {
+    if (!(ours in properties) || other in properties || !(other in args))
+      continue;
+    const { [other]: given, ...rest } = out;
+    if (rest[ours] !== undefined && rest[ours] !== given)
+      return `${ours} and ${other} are the same thing: give one`;
+    out = { ...rest, [ours]: given };
+  }
+  for (const [key, property] of Object.entries(properties)) {
+    const list = out[key];
+    if (!isObject(property) || !isObject(property["items"])) continue;
+    if (!Array.isArray(list)) continue;
+    const items: unknown[] = [];
+    for (const item of list) {
+      const read: unknown = isObject(item)
+        ? named(property["items"], item)
+        : item;
+      if (isObject(item) && typeof read === "string") return read;
+      items.push(read);
+    }
+    out = { ...out, [key]: items };
+  }
+  return out;
+}
+
 /** An integer argument in [lo, hi]; the message when it's out of range; undefined when absent. */
 function int(
   a: ToolArgs,
@@ -281,6 +326,7 @@ export {
   MAX_TEXT,
   READ,
   badArguments,
+  named,
   failed,
   fitResult,
   int,

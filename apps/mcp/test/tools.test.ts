@@ -11,6 +11,7 @@ import {
   SUPERVISOR_TOOLS,
   VIEW_TOOLS,
 } from "../src/tools/tools.ts";
+import { named } from "../src/tools/tool.ts";
 import type * as Account from "@githost/auth/account";
 import type * as Session from "@githost/auth/session";
 import type * as Inbox from "@githost/repo/inbox";
@@ -1536,6 +1537,55 @@ describe("the issue tools", () => {
       reach: { "mona/scout": "soon" },
     });
     expect(at(bad.body, "result", "isError")).toBe(true);
+  });
+
+  it("takes a text as markdown or body, whichever the tool names it, and refuses two different ones", async () => {
+    const w = fakeWorld({ repo: repoAnswer });
+    const at7 = { repo: "mona/kiosk", number: 7 };
+    const call = (tool: string, args: Readonly<Record<string, unknown>>) =>
+      callTool(w, w.accounts.person.token, tool, args);
+    await call("comment", { ...at7, body: "on it" });
+    await call("edit_comment", {
+      repo: "mona/kiosk",
+      comment: 9,
+      body: "done",
+    });
+    await call("review_pull_request", {
+      repo: "mona/kiosk",
+      number: 8,
+      event: "COMMENT",
+      markdown: "looks right",
+    });
+    await call("comment", { ...at7, body: "same", markdown: "same" });
+    expect(
+      w
+        .repoCalls()
+        .filter((s) => s.to === "repo")
+        .map((s) => at(s.body, "body")),
+    ).toEqual(["on it", "done", "looks right", "same"]);
+    const two = await call("comment", { ...at7, body: "one", markdown: "two" });
+    expect(at(two.body, "result", "isError")).toBe(true);
+    const none = await call("comment", at7);
+    expect(at(none.body, "result", "isError")).toBe(true);
+  });
+
+  it("names a text in each item of a list too", () => {
+    const schema = {
+      properties: {
+        title: {},
+        markdown: {},
+        issues: { items: { properties: { title: {}, markdown: {} } } },
+      },
+    };
+    expect(
+      named(schema, { issues: [{ title: "A", body: "a" }, { title: "B" }] }),
+    ).toEqual({ issues: [{ title: "A", markdown: "a" }, { title: "B" }] });
+    expect(
+      typeof named(schema, { issues: [{ body: "a", markdown: "b" }] }),
+    ).toBe("string");
+    // A tool that has no text to take leaves it as it is.
+    const other = { properties: { repo: {} } };
+    expect(named(other, { body: "a" })).toEqual({ body: "a" });
   });
 
   it("refuses names the directory doesn't know before calling the Repo", async () => {
