@@ -2,21 +2,118 @@
 /**
  * An issue file's page, under Issues at the file's own path: /issues/<path>.md (IssueFile), so an
  * issue's link is its path. A database issue is /issues/<n> ([n].astro, which a single segment
- * reaches first). Its form posts back here: a comment, a close or a reopen, as a commit by the
- * caller on the issue's branch.
+ * reaches first). Its forms post back here: a comment, a close or a reopen, a comment's edit or
+ * delete, or a checklist line made an issue, each a commit by the caller through repo's record.
+ *
+ * Reads: the repository (2), the file's conversation from repo's record (1), the people it names
+ * (1), its comments' bodies as HTML (at most 3), and the file rendered (1). At most 8.
+ * A post: the people a comment names (1), the conversation (1, a close or reopen, for its schema),
+ * and at most two writes (a comment, then the close or reopen). Each write carries the blob the page
+ * showed, so a change made since is refused (409), never overwritten.
  */
+import * as RecordClient from "@githost/repo/record-client";
+import type * as Issues from "@githost/repo/issues";
+import { candidates } from "@githost/rest/bodies";
 import Layout from "../../../../layouts/Layout.astro";
 import IssueFile from "../../../../components/record/IssueFile.astro";
+import { after, failure } from "../../../../lib/collab-forms";
 import { repoParam } from "../../../../lib/format";
-import { flash } from "../../../../lib/page";
-import { issueView } from "../../../../lib/record-views";
+import { flash, load } from "../../../../lib/page";
+import { reachChoices } from "../../../../lib/reach";
+import { issueFilePath } from "../../../../lib/record";
+import { accountIds, bodies, onRepo, people } from "../../../../lib/repo/collab";
+import { issueFileOf, issueFilePeople } from "../../../../lib/repo/issue-file";
+import { repoPage } from "../../../../lib/repo/page";
 
 const name = repoParam(Astro.params);
 const path = (Astro.params.path ?? "").replace(/^\/+|\/+$/g, "");
 if (!path.endsWith(".md")) return Astro.rewrite("/404");
-const view = await issueView(Astro, name, path);
-if (view instanceof Response) return view;
+const found = await repoPage(Astro, name);
+if (found instanceof Response) return found;
+const repo = found.detail;
+const s = Astro.locals.services;
+const code = await s.code();
+const here = issueFilePath(name, path);
+const place = { repoId: found.repoId, full: name };
+// Record writes commit on the default branch.
+const branch = (repo.defaultBranch ?? "refs/heads/main").replace(/^refs\/heads\//, "");
+const readConversation = () => onRepo(s, "repo record file", (a) => RecordClient.readRecordFile(a, found.repoId, path));
+
+if (Astro.request.method === "POST") {
+  const form = await Astro.request.formData().catch(() => null);
+  const field = (key: string): string => {
+    const v = form?.get(key);
+    return typeof v === "string" ? v : "";
+  };
+  const text = field("markdown").trim();
+  const act = field("action");
+  const shown = field("base");
+  // The blob a write is based on: the one the page showed.
+  const based = /^[0-9a-f]{40,64}$/.test(shown) ? shown : undefined;
+  const older = "That form is from an older page. Reload to see the issue as it is.";
+  const back = (r: { done?: string; failed?: string; anchor?: string }) => Astro.redirect(after(here, r), 303);
+  try {
+    if (form !== null && (act === "edit-comment" || act === "delete-comment")) {
+      const entry = field("entry");
+      const anchor = `c-${entry.split("/").pop()?.replace(/\.md$/, "") ?? ""}`;
+      if (act === "edit-comment" && text === "") return back({ failed: "A comment needs some text.", anchor });
+      const base = based;
+      if (base === undefined) return back({ failed: older, anchor });
+      if (act === "edit-comment") {
+        await onRepo(s, "repo record edit", (a) => RecordClient.editIssueFile(a, found.repoId, { path: entry, base, body: text }));
+        return back({ done: "Comment updated.", anchor });
+      }
+      await onRepo(s, "repo record delete", (a) => RecordClient.deleteCommentFile(a, found.repoId, entry, base));
+      return back({ done: "Comment deleted." });
+    }
+    // Convert to issue: a checklist line made a child issue, the line a link to it.
+    if (form !== null && act === "promote") {
+      const item = field("item").trim();
+      await onRepo(s, "repo record promote", (a) => RecordClient.promoteItem(a, found.repoId, { path, item }));
+      return back({ done: `Made an issue: ${item}` });
+    }
+    const state = act === "close" ? "closed" : act === "reopen" ? "open" : undefined;
+    if (form === null || (text === "" && state === undefined)) return back({ failed: "Write a comment, or close or reopen the issue." });
+    // The comment first, so "Close with comment" reads as the comment, then the close.
+    if (text !== "") {
+      const logins = candidates(text, name).logins;
+      const ids = logins.length === 0 ? new Map<string, number>() : await accountIds(s, logins);
+      const reach = Object.fromEntries(
+        Object.entries(reachChoices(form)).flatMap(([login, choice]): [string, Issues.ReachChoice][] => {
+          const id = ids.get(login.toLowerCase());
+          return id === undefined ? [] : [[String(id), choice]];
+        }),
+      );
+      await onRepo(s, "repo record comment", (a) => RecordClient.commentOnFile(a, found.repoId, { issue: path, body: text, mentions: [...ids.values()], reach }));
+    }
+    if (state !== undefined) {
+      const c = await readConversation();
+      if (c.schema === null) return back({ failed: "That file isn't an issue." });
+      const base = based;
+      if (base === undefined) return back({ failed: older });
+      const to = state === "closed" ? c.schema.state.closed : null;
+      await onRepo(s, "repo record state", (a) => RecordClient.editIssueFile(a, found.repoId, { path, base, state: to }));
+    }
+    return back({ done: state === "closed" ? "Closed." : state === "open" ? "Reopened." : "Commented." });
+  } catch (e) {
+    return back({ failed: failure(e) });
+  }
+}
+
+const data = await load(Astro, async () => {
+  const c = await readConversation();
+  const [who, html, doc] = await Promise.all([
+    people(s, issueFilePeople(c)),
+    bodies(s, place, c.comments.map((x) => x.body)),
+    // The file rendered from the branch it's read on.
+    code.readme(name, { ref: (c.file.branch ?? branch).replace(/^refs\/heads\//, ""), path }).catch(() => null),
+  ]);
+  return { conv: issueFileOf(c, who, html), doc, oids: new Map([c.file, ...c.comments].map((f): [string, string | null] => [f.path, f.oid])) };
+});
+if (data instanceof Response) return data;
+// A file that isn't an issue file has no issue page.
+if (data.conv === null) return Astro.rewrite("/404");
 ---
-<Layout title={`${view.conv.subject.title} · ${view.repo.name}`} repo={{ name, tab: "issues", detail: view.repo }}>
-  <IssueFile name={name} repo={view.repo} conv={view.conv} doc={view.doc} note={flash(Astro.url)} />
+<Layout title={`${data.conv.subject.title} · ${repo.name}`} repo={{ name, tab: "issues", detail: repo, openPulls: found.openPulls }}>
+  <IssueFile name={name} repo={repo} conv={data.conv} doc={data.doc} oids={data.oids} note={flash(Astro.url)} />
 </Layout>
