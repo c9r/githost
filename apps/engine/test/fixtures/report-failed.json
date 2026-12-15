@@ -1,0 +1,13 @@
+{
+  "route": "githost-pack-jobs (queue message)",
+  "request": {
+    "repo": "acme/9f2c",
+    "job_id": "j-02",
+    "kind": "rewrite",
+    "result": {
+      "ok": false,
+      "error": "engine: out of disk"
+    }
+  },
+  "response": null
+}

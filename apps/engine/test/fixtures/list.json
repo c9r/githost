@@ -1,0 +1,27 @@
+{
+  "route": "POST /packs/list (EngineService)",
+  "request": {
+    "grant": "v2.fixture.job",
+    "scope": {
+      "read": [
+        "acme/9f2c"
+      ],
+      "keys": [
+        "acme/9f2c/1700000000000-a1.pack",
+        "acme/9f2c/1700000100000-b2.pack"
+      ],
+      "forget": []
+    },
+    "cursor": null
+  },
+  "response": {
+    "objects": [
+      {
+        "key": "acme/9f2c/1699000000000-z9.pack",
+        "uploaded": 1699000000000,
+        "size": 4096
+      }
+    ],
+    "cursor": null
+  }
+}
