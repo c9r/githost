@@ -22,6 +22,7 @@ import { EVENTS, ISSUE_ACTIONS } from "@githost/hooks/types";
 import type { Account } from "@githost/github-shapes/users";
 import { webhookEvents } from "@githost/github-shapes/webhooks";
 import type { Sub } from "@githost/lib/claims";
+import type * as Inbox from "../src/inbox/inbox.ts";
 import * as IssuesOps from "../src/issues/issues-ops.ts";
 import type * as Issues from "../src/issues/issues.ts";
 import * as IssuesSql from "../src/issues/issues-sql.ts";
@@ -69,6 +70,7 @@ type Register = (
 interface Dollar {
   comment(on: { readonly issue: number }, body: string): void;
   log(...parts: unknown[]): void;
+  notify(to: string | readonly string[], text: string): void;
 }
 interface LabeledEvent {
   readonly event: string;
@@ -173,6 +175,12 @@ async function inWorld<T>(
           hooks,
           directory: {
             ...base.ports.directory,
+            ids: async (logins) =>
+              new Map(
+                [...PEOPLE.values()].flatMap((a) =>
+                  logins.includes(a.login) ? [[a.login, a.id] as const] : [],
+                ),
+              ),
             logins: async (ids) => {
               log.push("logins");
               return new Map(
@@ -185,6 +193,12 @@ async function inWorld<T>(
           },
           tenant: {
             ...base.ports.tenant,
+            roles: async (_t, q) => ({
+              roles: q.accounts.flatMap((accountId) => {
+                const role = roles.get(accountId) ?? null;
+                return role === null ? [] : [{ repoId, accountId, role }];
+              }),
+            }),
             role: async (_t, q) => {
               log.push("role " + String(q.accountId));
               const role = roles.get(q.accountId) ?? null;
@@ -250,7 +264,7 @@ async function inWorld<T>(
 
 const acting = (accountId: number): Issues.Acting => ({
   actor: { accountId, ownerId: null },
-  role: "write",
+  role: accountId === STRANGER ? "read" : "write",
   relation: "none",
 });
 
@@ -306,7 +320,7 @@ async function land(
   );
 }
 
-/** Open an issue, and label it `bug`, as `who`. */
+/** Open an issue as `who`, and label it `bug` if they may (a stranger may not). */
 function bug(w: World, who: number): void {
   const now = Date.now();
   const issue = IssuesOps.openIssue(
@@ -315,6 +329,7 @@ function bug(w: World, who: number): void {
     { create: { title: "It breaks" }, mentions: [] },
     now,
   );
+  if (who === STRANGER) return;
   IssuesOps.editIssue(
     w.access,
     acting(who),
@@ -389,8 +404,8 @@ describe("a hook on an issue", () => {
         },
       },
     ]);
-    // Who labeled it, the payload's names, the leaf, whoever it writes as.
-    expect(got.calls).toEqual(["role 33", "names", "leaf", "role 44"]);
+    // The payload's names, the leaf, whoever it writes as.
+    expect(got.calls).toEqual(["names", "leaf", "role 44"]);
     expect(got.again).toEqual([]);
   });
 
@@ -410,8 +425,8 @@ describe("a hook on an issue", () => {
       ["issues.labeled", "watch: issues.labeled labeled wren"],
       ["issues.opened", "watch: issues.opened opened wren"],
     ]);
-    // A hook that writes nothing asks about no one's access but whoever set it off.
-    expect(got.log).not.toContain("role 44");
+    // A hook that writes nothing asks about no one's access.
+    expect(got.log.filter((l) => l.startsWith("role"))).toEqual([]);
   });
 
   it("hears a stranger only when it says from: anyone; told so once", async () => {
@@ -446,6 +461,36 @@ describe("a hook on an issue", () => {
     expect(got.comments.map((c) => c.by)).toEqual([ADMIN, ADMIN]);
   });
 
+  it("tells who it names, but whoever did it, in words that wake no agent", async () => {
+    const tells: Register = (on) => {
+      on("issues.opened", function tell($: Dollar, e: LabeledEvent) {
+        $.notify(["ada", "wren", "sam"], "look at #" + String(e.issue.number));
+      });
+    };
+    const got = await inWorld(tells, async (w) => {
+      await land(w, tells);
+      bug(w, WRITER);
+      await react(w);
+      return w.access.context.sql
+        .exec<{ dest: string; event: string }>(
+          "SELECT dest, event FROM replication_out WHERE dest LIKE 'inbox:%' AND event LIKE '%look at%'",
+        )
+        .toArray()
+        .map((r) => ({
+          to: r.dest.split("@")[0],
+          delivery: (JSON.parse(r.event) as { delivery: Inbox.Delivery })
+            .delivery,
+        }));
+    });
+    // wren opened it, and sam can't read here.
+    expect(got.map((d) => d.to)).toEqual([`inbox:${String(ADMIN)}`]);
+    expect(got[0]?.delivery).toMatchObject({
+      reason: "hook",
+      actor: { accountId: WRITER },
+      reach: "send",
+    });
+  });
+
   it("isn't set off by githost itself or a CI job, even with from: anyone", async () => {
     const any: Register = (on) => {
       on("issues", { from: "anyone" }, function watch() {});
@@ -457,7 +502,7 @@ describe("a hook on an issue", () => {
       bug(w, STRANGER);
       return [before, queued(w, "pushhooks/event").length];
     });
-    expect(got).toEqual([0, 2]);
+    expect(got).toEqual([0, 1]);
   });
 
   it("never sets another off with its comment", async () => {

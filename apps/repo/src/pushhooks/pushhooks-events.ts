@@ -41,6 +41,8 @@ interface EventMessage {
   readonly type: "pushhooks/event";
   /** The event, in the repository's log. */
   readonly seq: number;
+  /** Whoever did it could write here as they did it: an agent's makers counted, as its seal had them. */
+  readonly writer: boolean;
   /** This try, from 1. */
   readonly attempt: number;
 }
@@ -186,19 +188,8 @@ async function receiveEvent(
   };
   const nameOf = (i: number): string => reg.hooks[i]?.name ?? `#${String(i)}`;
   try {
-    // Who did it decides which hooks hear of it; asked only when one of them cares.
     const open = matched.filter((i) => reg.hooks[i]?.from === "anyone");
-    const writes =
-      open.length === matched.length ||
-      !(
-        "refused" in
-        (await PushHooksLanding.mayNow(
-          access,
-          { ...e.by, login: null, chain: [] },
-          "contents:write",
-        ))
-      );
-    const hooks = writes ? matched : open;
+    const hooks = m.writer ? matched : open;
     const facts = {
       type: e.ev.type,
       actor: e.ev.actor,

@@ -163,7 +163,8 @@ it, and it can't refuse anything. "Try it locally" has one. It acts through `$`:
 - **`$.notify(to, text, {key?})`** tells people, in their inbox, with the reason `hook`. `to` is a
   login or a list of logins. The notice names the hook and the pusher, and its title is `text`.
   Notices from one hook with one `key` (by default the ref) gather in one thread. The pusher isn't
-  told about their own push, and no one who can't read the repository is told anything.
+  told about their own push, and no one who can't read the repository is told anything. An agent
+  hears a notice when it next pauses or starts: a hook's notice never wakes a sleeping one.
 - **`$.comment({pull: n} | {issue: n}, body)`** comments on a pull request or an issue as the
   pusher, who could have written it themselves. The comment ends with a line naming the hook and
   the pusher. On an issue file (an issue that's a file in the repository, numbered as GitHub's
@@ -201,7 +202,7 @@ export function register(on) {
   });
   // Anyone who can read the repository may open an issue: hear of theirs too.
   on("issues.opened", { from: "anyone" }, function tellAna($, e) {
-    $.notify("ana", `${e.sender.login} opened #${e.issue.number}`);
+    $.notify("ana", `${e.sender.login} opened #${e.issue.number}`, { key: "opened" });
   });
 }
 ```
@@ -219,7 +220,9 @@ export function register(on) {
   runs. What githost itself or a CI job does sets no hook off.
 - **`$`** is the one a `pushed` hook has, with the same caps, and the same promises: all or nothing,
   run at least once, applied once, and no loops. A notice goes to everyone named but whoever set the
-  hook off, and links to the issue.
+  hook off, and links to the issue. Its default `key` is the issue's number, so each issue is a
+  thread of its own. Give one `key` to gather them, above all with `from: "anyone"`: a hundred issues
+  are then one thread, not a hundred.
 - **An issue's text is whoever wrote it, not whoever set the hook off.** When a writer labels a
   stranger's issue, the hook runs, and `e.issue.title` and `e.issue.body` are still the stranger's.
   Match on them, but don't repeat them as if they were yours.

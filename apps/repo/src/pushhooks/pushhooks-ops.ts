@@ -8,6 +8,7 @@ import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
 import { webhookEvents } from "@githost/github-shapes/webhooks";
 import { reactsTo } from "@githost/hooks/types";
+import { rank, type Role } from "../repo/actions.ts";
 import type * as Events from "../events/events.ts";
 import type * as PushHooksEvents from "./pushhooks-events.ts";
 import {
@@ -107,6 +108,7 @@ function recorded(
   sql: SqlStorage,
   seq: number,
   event: Events.Def,
+  role: Role | null,
   now: number,
 ): void {
   if (event.subject.kind !== "issue" || event.actor === null) return;
@@ -117,7 +119,12 @@ function recorded(
   if (reg === null || !reg.hooks.some((h) => reactsTo(h, `issues.${action}`))) return;
   QueueSql.enqueue<PushHooksEvents.EventMessage>(
     sql,
-    { type: "pushhooks/event", seq, attempt: 1 },
+    {
+      type: "pushhooks/event",
+      seq,
+      writer: rank(role) >= rank("write"),
+      attempt: 1,
+    },
     { priority: Queue.PRIORITY_BACKGROUND, scheduled: now },
   );
 }

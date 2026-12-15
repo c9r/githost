@@ -7,16 +7,21 @@ import * as CiDispatchOps from "../ci/ci-dispatch-ops.ts";
 import * as NotifyRecord from "../notify/notify-record.ts";
 import * as PushHooksOps from "../pushhooks/pushhooks-ops.ts";
 import * as ReplicationOps from "../replication/replication-ops.ts";
+import type { Role } from "../repo/actions.ts";
 import * as RepoSql from "../repo/repo-sql.ts";
 import * as WebhooksOps from "../webhooks/webhooks-ops.ts";
 import * as EventsSql from "./events-sql.ts";
 import type * as Events from "./events.ts";
 
-/** Record `event`: its seq in the repository's log. */
+/**
+ * Record `event`: its seq in the repository's log. `role`: its actor's here as they did it, when the
+ * caller has it, for register.ts's hooks (which hear only writers unless they say otherwise).
+ */
 function recordEvent(
   context: ReplicationOps.Recording,
   event: Events.Def,
   now: number,
+  role: Role | null = null,
 ): number {
   const seq = EventsSql.append(context.sql, event, now);
   // The repository's row as the change left it (a rename, a transfer): what the recorders report.
@@ -33,7 +38,7 @@ function recordEvent(
   // Webhooks: a fan-out queued when an active hook subscribes to what it is on GitHub.
   WebhooksOps.recorded(context, seq, event, now);
   // register.ts's `issues` hooks: a reaction queued when one reacts to it.
-  PushHooksOps.recorded(context.sql, seq, event, now);
+  PushHooksOps.recorded(context.sql, seq, event, role, now);
   return seq;
 }
 
