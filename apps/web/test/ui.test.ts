@@ -1550,6 +1550,24 @@ void describe("server rendering", () => {
       })
     ).text();
     assert.match(page, /href="\/acceptance\/atlas\/pull\/3"[^>]*>#3/);
+    // Deleted branches, from repo's kept tips: ada's old-idea, with its restore.
+    const deleted = page.slice(page.indexOf("old-idea"));
+    assert.ok(page.includes("old-idea"));
+    assert.match(deleted, />ada</);
+    assert.match(
+      page,
+      /archive=refs%2Farchive%2Fheads%2Fold-idea%2F\d{8}T\d{6}Z-40|archive=refs\/archive\/heads\/old-idea\/\d{8}T\d{6}Z-40/,
+    );
+  });
+
+  void test("Tags names each tag's published release", async () => {
+    const page = await (
+      await fetch(`${base}/acceptance/atlas/tags`, {
+        headers: { cookie: `githost_session=${SESSION}` },
+      })
+    ).text();
+    assert.match(page, /href="\/acceptance\/atlas\/releases\/tag\/v0\.1"/);
+    assert.match(page, /First cut/);
   });
 
   void test("every code page's header names the owner, the viewer's role and the open pulls", async () => {
