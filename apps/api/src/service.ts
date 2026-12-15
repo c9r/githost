@@ -334,6 +334,8 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
     }
     if (tail.length === 1 && tail[0] === "activity")
       return await get(() => ReposOps.getActivity(call, b, c));
+    if (tail.length === 1 && tail[0] === "events")
+      return await get(() => ReposOps.getEvents(call, b, c));
     if (tail.length === 2 && tail[0] === "provenance" && tail[1] === "sessions")
       return routing.request.method === "POST"
         ? await ProvenanceOps.postSessions(call, b, c)

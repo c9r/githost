@@ -525,6 +525,15 @@ const REST_ROUTES: readonly Route[] = [
   {
     aspect: "rest",
     method: "GET",
+    path: "/api/v3/repos/:owner/:repo/events",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 4,
+    summary:
+      "A page of the repository's events as GitHub's (PushEvent, CreateEvent, PullRequestEvent, IssuesEvent…), newest first, none older than 90 days, Link's next: directory repoByName (1), Repo's GET /, which decides who may read it (1), repo's merged reads of the owner's feed (1), the actors' names (1) (rest listRepoEvents).",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
     path: "/api/v3/repos/:owner/:repo/activity",
     accepts: [raw, anonymous],
     subrequests: CALLER_CALLS + 3,

@@ -618,6 +618,52 @@ const NEW_REPO_ID = 601;
 
 /** repo's `POST /repos`: S(api, acceptance) for the acceptance org; `taken` 422, `deleted` 409. */
 async function fakeRepoService(s: Sent): Promise<Answer> {
+  // The merged reads' events for acceptance/pin (501), newest first: a push, a branch made, a pull
+  // request opened, a thread resolved (no GitHub event), and one past GitHub's 90 days.
+  if (s.method === "GET" && s.path.startsWith("/reads/events?")) {
+    const day = 24 * 60 * 60 * 1000;
+    const at = Date.now();
+    const event = (
+      seq: number,
+      ago: number,
+      kind: string,
+      payload: Record<string, unknown>,
+      subject: { kind: string; id: string } | null = null,
+      title: string | null = null,
+    ) => ({
+      tenantId: 1,
+      seq,
+      at: at - ago * day,
+      repoId: 501,
+      actorId: 101,
+      kind,
+      payload,
+      subject,
+      title,
+    });
+    return {
+      status: 200,
+      body: {
+        events: [
+          event(5, 1, "refs.pushed", {
+            ref: "refs/heads/main",
+            old: "a".repeat(40),
+            new: "b".repeat(40),
+          }),
+          event(4, 2, "refs.pushed", {
+            ref: "refs/heads/topic",
+            old: "0".repeat(40),
+            new: "c".repeat(40),
+          }),
+          event(3, 3, "pulls.opened", {}, { kind: "pull", id: "5" }, "Pins"),
+          event(2, 4, "pulls.thread_resolved", { pull: 5 }),
+          event(1, 100, "issues.opened", {}, { kind: "issue", id: "1" }, "Old"),
+        ],
+        cursor: "older",
+        tail: null,
+      },
+    };
+  }
   // The merged reads' `readable`: acceptance/pin (501) is public, and every reader reads it.
   if (s.method === "POST" && s.path === "/reads/readable") {
     const ids = field(s.body, "ids");
