@@ -516,7 +516,9 @@ export function windowOf(
       const e = eventOf(t.event, who, places);
       return e === undefined ? [] : [e];
     });
-  const whole = w.middle === null && w.tail.length === 0;
+  // Whole only when the head and tail hold every item: repo's byte budget can cut a short
+  // timeline's head too, and then the gap shows from headEnd.
+  const whole = w.middle === null && w.head.length + w.tail.length === w.total;
   return {
     head: entries(w.head),
     slice: entries(w.middle?.items ?? []),
