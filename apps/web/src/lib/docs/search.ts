@@ -3,8 +3,9 @@
 // words each match as a word's start (so "tok" finds "token", "self-host" finds "selfhost" and
 // "self-hosting"); simple endings are dropped ("refused" finds "refuses" and "refusal"). Every
 // word must match somewhere in a section (its page title, heading or text); if none does, the
-// sections matching the most words are shown. Matches in a page's title weigh most, then the
-// heading, then the text.
+// sections matching the most words are shown. A query of three words or more that few sections
+// match whole goes on to those missing one word, after the full matches. Matches in a page's
+// title weigh most, then the heading, then the text.
 import type { IndexRecord, SearchIndex } from "./index-build.ts";
 
 export interface Hit {
@@ -109,6 +110,11 @@ function holding(index: SearchIndex, prefix: string): Set<number> {
 }
 const folded = new WeakMap<SearchIndex, (Folded | undefined)[]>();
 
+/** A query of at least this many words, matched whole by fewer than NEAR_BELOW sections, goes on to
+ *  sections that miss one of them. */
+const NEAR_WORDS = 3;
+const NEAR_BELOW = 3;
+
 export function search(index: SearchIndex, q: string, limit = 20): Result {
   const ws = words(q);
   if (ws.length === 0) return { hits: [], total: 0, partial: false };
@@ -166,9 +172,17 @@ export function search(index: SearchIndex, q: string, limit = 20): Result {
   }
   const best = scored.reduce((m, s) => Math.max(m, s.matched), 0);
   const partial = best < ws.length;
-  const pool = scored
-    .filter((s) => s.matched === best)
-    .sort((a, b) => (b.score !== a.score ? b.score - a.score : a.i - b.i));
+  const byScore = (a: Scored, b: Scored) =>
+    b.score !== a.score ? b.score - a.score : a.i - b.i;
+  const full = scored.filter((s) => s.matched === best).sort(byScore);
+  // A longer query whose every word few sections hold ("413 push too large", when a heading reads
+  // "a push request over 100 MB") goes on to the sections missing one word, after every full match:
+  // the reader's words are rarely the docs' own, and one stray word shouldn't hide the page.
+  const near =
+    ws.length >= NEAR_WORDS && full.length < NEAR_BELOW
+      ? scored.filter((s) => s.matched === best - 1).sort(byScore)
+      : [];
+  const pool = [...full, ...near];
   // At most three sections of one page, so one long page doesn't fill the list.
   const perPage = new Map<number, number>();
   const hits: Hit[] = [];
