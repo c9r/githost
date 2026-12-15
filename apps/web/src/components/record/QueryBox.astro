@@ -179,7 +179,8 @@ const suggest = JSON.stringify({ keys: ["is", "assignee", "label", "state", "pro
       else if (e.key === "Tab" && options.length === 1) (e.preventDefault(), take(0));
       else if (e.key === "Escape") (e.preventDefault(), close());
     });
-    input.addEventListener("blur", () => setTimeout(close, 120));
+    // Closes when focus moves elsewhere in the page, not when the window loses it.
+    input.addEventListener("blur", () => setTimeout(() => { if (document.hasFocus() && document.activeElement !== input) close(); }, 120));
     list.addEventListener("mousedown", (e) => {
       const li = (e.target as HTMLElement).closest("li");
       if (li === null) return;
