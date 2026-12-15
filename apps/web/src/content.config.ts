@@ -34,7 +34,7 @@ const docs = defineCollection({
         ? {
             title: "Architecture",
             description:
-              "Modules, routes, Durable Objects and storage: how githost is built, and where the Worker and Container line falls.",
+              "How githost works: its eight Workers, who owns which data, how a push, a clone, a CI run and a notification travel, and what runs in a Container.",
             order: 1,
           }
         : {},
