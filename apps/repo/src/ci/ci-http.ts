@@ -15,6 +15,7 @@ import * as CiDispatchOps from "./ci-dispatch-ops.ts";
 import * as CiJobsOps from "./ci-jobs-ops.ts";
 import * as CiLogsOps from "./ci-logs-ops.ts";
 import * as CiOps from "./ci-ops.ts";
+import * as CiRetentionOps from "./ci-retention-ops.ts";
 import { CI_ROUTES } from "./ci-routes.ts";
 import * as CiRunsSql from "./ci-runs-sql.ts";
 import * as CiSql from "./ci-sql.ts";
@@ -374,6 +375,15 @@ async function routeCi(
         settle,
       );
       return new Response(null, { status: 204 });
+    }
+    case "GET /ci/retention": {
+      await can(access, "members:admin");
+      return json(CiRetentionOps.retention(access.context));
+    }
+    case "PUT /ci/retention": {
+      await can(access, "members:admin");
+      const set = CiRetentionOps.parseRetentionSet(await readBody(request));
+      return json(CiRetentionOps.setRetention(access.context, set, now));
     }
     case "POST /ci/checks": {
       const write = parseCheckWrite(await readBody(request));

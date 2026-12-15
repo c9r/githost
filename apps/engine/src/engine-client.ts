@@ -31,6 +31,7 @@ import type {
   LogPutRequest,
   LogRange,
   LogRangeRequest,
+  LogsDeleteRequest,
   LogsZipRequest,
   LogsZipResult,
   PutRequest,
@@ -484,6 +485,7 @@ export const engineService: Pick<
   | "logPut"
   | "logRange"
   | "logGet"
+  | "logsDelete"
 > = {
   async concat(access, req: ConcatRequest) {
     return streamOf(
@@ -578,6 +580,16 @@ export const engineService: Pick<
       });
     }
     return { body, size };
+  },
+  async logsDelete(access: ServiceAccess, req: LogsDeleteRequest) {
+    const res = await post(
+      access.EngineService,
+      "/logs/delete",
+      JSON.stringify(req),
+    );
+    if (!res.ok) throw await fromHttpErrorResponse(res);
+    const v: unknown = await res.json();
+    return { deleted: isRecord(v) ? count(v.deleted) : 0 };
   },
 };
 

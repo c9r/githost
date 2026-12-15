@@ -90,6 +90,42 @@ describe("REST v3 CI and branch protection", () => {
   });
 });
 
+describe("the CI log retention", () => {
+  const PATH = PIN + "/actions/permissions/artifact-and-log-retention";
+
+  it("reads GitHub's {days, maximum_allowed_days} from the Repo", async () => {
+    const w = fakeWorld();
+    const r = await call(w, "GET", PATH, {
+      auth: "Bearer " + w.accounts.person.token,
+    });
+    expect(r.status).toBe(200);
+    expect(r.body).toEqual({ days: 30, maximum_allowed_days: 90 });
+    expect(
+      w.sent
+        .filter((s) => s.to === "repo")
+        .map((s) => [s.method, s.path, s.name]),
+    ).toEqual([["GET", "/ci/retention", "r501"]]);
+  });
+
+  it("sets {days} on the Repo and answers 204; refuses a stranger and a body that isn't one", async () => {
+    const w = fakeWorld();
+    const auth = "Bearer " + w.accounts.person.token;
+    const r = await call(w, "PUT", PATH, { auth, body: { days: 7 } });
+    expect(r.status).toBe(204);
+    const sent = w.sent.filter((s) => s.to === "repo");
+    expect(sent.map((s) => [s.method, s.path, s.body])).toEqual([
+      ["PUT", "/ci/retention", { days: 7 }],
+    ]);
+    expect((await call(w, "PUT", PATH, { body: { days: 7 } })).status).toBe(
+      401,
+    );
+    for (const body of [{ days: "7" }, { days: 1.5 }, {}])
+      expect((await call(w, "PUT", PATH, { auth, body })).status).toBe(422);
+    expect((await call(w, "POST", PATH, { auth, body: {} })).status).toBe(405);
+    expect(w.sent.filter((s) => s.to === "repo")).toHaveLength(1);
+  });
+});
+
 describe("the runner's job log", () => {
   const path = "/api/runner/ci/dispatches/d-1/jobs/7/log";
 

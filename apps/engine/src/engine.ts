@@ -1338,6 +1338,16 @@ export interface LogGetRequest extends Granted {
   key: string;
 }
 
+/**
+ * POST /logs/delete: expired CI logs and logs ZIPs deleted in one batched R2 call, under a `log`
+ * grant that writes the repository, whose scope's keys are exactly `keys` (logs.ts logDeleteRoute):
+ * 1 to logs.ts MAX_LOG_DELETE (1000), each `ci/<repo>/logs/<job id>` or
+ * `ci/<repo>/logs-zip/<run>/<attempt>`.
+ */
+export interface LogsDeleteRequest extends Granted {
+  keys: string[];
+}
+
 /** A whole log: its bytes as a stream, and its size (the stream's length). */
 export interface LogBody {
   body: ReadableStream<Uint8Array>;
@@ -1519,4 +1529,9 @@ export interface EngineServiceClient {
   logRange(access: ServiceAccess, req: LogRangeRequest): Promise<LogRange>;
   /** POST /logs/get: the whole stored log, streamed, and its size. */
   logGet(access: ServiceAccess, req: LogGetRequest): Promise<LogBody>;
+  /** POST /logs/delete: the grant's logs and logs ZIPs deleted; how many keys it took. */
+  logsDelete(
+    access: ServiceAccess,
+    req: LogsDeleteRequest,
+  ): Promise<{ deleted: number }>;
 }
