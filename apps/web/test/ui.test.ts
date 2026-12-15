@@ -1423,6 +1423,8 @@ void describe("server rendering", () => {
     // The org's: Team, subscribed; a checkout goes to the portal, where the plan changes.
     const org = await get("/orgs/acceptance/settings");
     assert.match(org, /Team plan/);
+    // A team's page is about the team.
+    assert.doesNotMatch(await get("/orgs/acceptance/settings?team=core"), /Team plan/);
     const orgCheckout = await post("/orgs/acceptance/settings", {
       action: "billing-checkout",
       plan: "team",
