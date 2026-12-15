@@ -393,10 +393,11 @@ const newIssue = (state: string | null) => `${repoPath(repo)}/issues/new?${new U
   }
   .laned .board-lane + .board-lane .board-slot :global(.col-edit) { display: none; }
   .laned .board-lane + .board-lane .board-col > p.small:not(.board-more) { display: none; }
-  /* The done column, last, is a narrow rail in every lane, open or empty, so the cells line up. */
+  /* In lanes, done keeps a full column's width, folded or empty, as every other column does: a
+     narrow rail squeezed its head (its + and … wrapped under its name), and five columns of 14rem fit
+     1440 anyway. The cells line up because every slot in every lane has the same flex basis. */
   @media (min-width: 720px) {
-    .laned .board-cols > .board-slot:last-child:not(:has(> details[open])) { flex: 0 0 7.5rem; min-width: 0; }
-    .laned .board-cols > .board-slot:last-child > section.board-col { overflow: hidden; }
+    .laned .board-cols > .board-slot:has(> details.board-col:not([open])) { flex: 1 1 0; min-width: 14rem; }
   }
   /* The column strip: a phone's way between columns. */
   .board-jump { display: none; }
