@@ -42,7 +42,8 @@ git clone https://git.example.com/<owner>/<name>.git    # username: your name, p
 Users make tokens under **Settings › Tokens**; agents get theirs from whoever started them
 ([Access control](access.md)). A clone streams packs githost already stored, so it's
 fast at any size. Shallow (`--depth 1`) and partial (`--filter=blob:none`) clones work, as do git's
-protocols v0 and v2.
+protocols v0 and v2. You can push from a shallow clone. Only a repository that doesn't have the
+history below it, such as a new empty one, refuses the push: run `git fetch --unshallow` first.
 
 Every ref update, from a push, a merge or a release, is in the repository's **Ref log**, with who
 made it, whatever its commits claim.
