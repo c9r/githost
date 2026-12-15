@@ -12,14 +12,18 @@ import { repoByName, type DirectoryRepo } from "@githost/directory/read";
 import {
   annotationShape,
   checkRunShape,
+  checkSuiteList,
+  checkSuiteShape,
   jobShape,
   statusShape,
 } from "@githost/github-shapes/ci";
 import type { Shaping } from "@githost/github-shapes/people";
 import type { Account } from "@githost/github-shapes/users";
 import {
+  commitSuites,
   createCheck,
   createStatus,
+  getSuite,
   getJob as repoJob,
   listCheckAnnotations,
   liveLog,
@@ -50,6 +54,8 @@ export const BOUNDS = {
   createStatus: 3,
   listCheckRunAnnotations: 2,
   getJob: 2,
+  getCheckSuite: 3,
+  listCommitCheckSuites: 3,
   getJobLogsLive: 3,
 } as const;
 
@@ -231,6 +237,65 @@ export async function listCheckRunAnnotations(
     next: Number.isSafeInteger(next) ? cursorOf("id", next) : null,
     total: page.total,
   };
+}
+
+/** The shaping for check suites: their creators' names, one directory read. */
+async function suiteShaping(
+  deps: Deps,
+  d: DirectoryRepo,
+  suites: readonly Ci.SuiteVal[],
+): Promise<Shaping> {
+  const ids = new Set<number>();
+  for (const x of suites) {
+    ids.add(x.creator.accountId);
+    if (x.creator.ownerId !== null) ids.add(x.creator.ownerId);
+  }
+  const names = await namesOf(deps, [], [...ids]);
+  return {
+    origin: deps.origin,
+    repo: { id: d.id, owner: d.owner, name: d.name },
+    people: (id: number): Account =>
+      names.accounts.get(id) ?? { id, login: "ghost", type: "User" },
+  };
+}
+
+/**
+ * `GET /repos/:owner/:repo/check-suites/:check_suite_id`: one check suite, its state from its newest
+ * checks. Calls: directory repoByName (1), the Repo's suite (1; checks:read), its creator's name (1).
+ */
+export async function getCheckSuite(
+  deps: Deps,
+  owner: string,
+  name: string,
+  suiteId: string,
+) {
+  const id = Number(suiteId);
+  if (!/^[1-9]\d{0,15}$/.test(suiteId) || !Number.isSafeInteger(id))
+    throw notFound();
+  const d = await repoNamed(deps, owner, name);
+  const suite = await getSuite(deps.collab, d.id, id);
+  return checkSuiteShape(await suiteShaping(deps, d, [suite]), suite);
+}
+
+/**
+ * `GET /repos/:owner/:repo/commits/:sha/check-suites`: a commit's check suites (at most 100),
+ * GitHub's {total_count, check_suites}. The commit is a full sha (a branch name is refused 422).
+ * Calls: directory repoByName (1), the Repo's suites (1; checks:read), their creators' names (1).
+ */
+export async function listCommitCheckSuites(
+  deps: Deps,
+  owner: string,
+  name: string,
+  sha: string,
+) {
+  const oid = oidOf(sha, "ref");
+  const d = await repoNamed(deps, owner, name);
+  const suites = await commitSuites(deps.collab, d.id, oid);
+  return checkSuiteList(
+    await suiteShaping(deps, d, suites),
+    suites.length,
+    suites,
+  );
 }
 
 /** A job's id as a path names it, else 404. */

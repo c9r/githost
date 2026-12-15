@@ -1022,7 +1022,121 @@ export type {
   JobPlace,
   RollupCursor,
 };
+/**
+ * A suite's conclusion from its checks', GitHub's precedence: the first of these any check
+ * concluded, else success (a suite of skipped and neutral checks reads success, as GitHub's does
+ * once one passed; one of skipped checks only reads skipped).
+ */
+const SUITE_PRECEDENCE: readonly Ci.Conclusion[] = [
+  "action_required",
+  "startup_failure",
+  "cancelled",
+  "timed_out",
+  "failure",
+  "stale",
+];
+
+type SuiteRow = {
+  readonly suiteId: number;
+  readonly headOid: string;
+  readonly headBranch: string | null;
+  readonly creatorId: number;
+  readonly creatorOwnerId: number | null;
+  readonly runId: number | null;
+  readonly createdAt: number;
+  readonly updatedAt: number;
+  readonly checks: number;
+  readonly open: number;
+  readonly running: number;
+  readonly conclusions: string | null;
+};
+
+function fromSuiteRow(repoId: number, r: SuiteRow): Ci.SuiteVal {
+  const seen = new Set(
+    (r.conclusions ?? "").split(",").filter((c) => c !== ""),
+  );
+  const status: Ci.Status =
+    r.checks === 0 || r.open > 0
+      ? r.running > 0
+        ? "in_progress"
+        : "queued"
+      : "completed";
+  const conclusion: Ci.Conclusion | null =
+    status !== "completed"
+      ? null
+      : (SUITE_PRECEDENCE.find((c) => seen.has(c)) ??
+        (seen.has("success") || seen.has("neutral")
+          ? "success"
+          : seen.has("skipped")
+            ? "skipped"
+            : "neutral"));
+  return {
+    repoId,
+    suiteId: r.suiteId,
+    headOid: r.headOid,
+    headBranch: r.headBranch,
+    creator: { accountId: r.creatorId, ownerId: r.creatorOwnerId },
+    runId: r.runId,
+    status,
+    conclusion,
+    checks: r.checks,
+    createdAt: r.createdAt,
+    updatedAt: r.updatedAt,
+  };
+}
+
+/**
+ * A suite's columns and its checks' counts, the newest per name only (ci_check_latest), as GitHub's
+ * latest_check_runs_count: one group over ci_checks_suite's range per suite.
+ */
+const SUITE_SELECT =
+  "SELECT s.suite_id AS suiteId, s.head_oid AS headOid, s.head_branch AS headBranch, " +
+  "s.creator_id AS creatorId, s.creator_owner_id AS creatorOwnerId, s.run_id AS runId, " +
+  "s.created_at AS createdAt, s.updated_at AS updatedAt, COUNT(c.check_id) AS checks, " +
+  "COALESCE(SUM(c.status != 'completed'), 0) AS open, COALESCE(SUM(c.status = 'in_progress'), 0) AS running, " +
+  "group_concat(DISTINCT c.conclusion) AS conclusions " +
+  "FROM ci_suites s LEFT JOIN (ci_checks c JOIN ci_check_latest l ON l.check_id = c.check_id) " +
+  "ON c.suite_id = s.suite_id ";
+
+/** Suite `suiteId`, with its status, conclusion and check count from its checks; undefined if none. */
+function selectSuite(
+  sql: SqlStorage,
+  repoId: number,
+  suiteId: number,
+): Ci.SuiteVal | undefined {
+  const row = sql
+    .exec<SuiteRow>(
+      SUITE_SELECT + "WHERE s.suite_id = ? GROUP BY s.suite_id",
+      suiteId,
+    )
+    .toArray()[0];
+  return row === undefined ? undefined : fromSuiteRow(repoId, row);
+}
+
+/** Most suites one commit's read answers (GitHub's page). */
+const MAX_COMMIT_SUITES = 100;
+
+/** The suites at commit `oid`, oldest first, at most MAX_COMMIT_SUITES (ci_suites_head's range). */
+function selectCommitSuites(
+  sql: SqlStorage,
+  repoId: number,
+  oid: Repo.Oid,
+): Ci.SuiteVal[] {
+  return sql
+    .exec<SuiteRow>(
+      SUITE_SELECT +
+        "WHERE s.head_oid = ? GROUP BY s.suite_id ORDER BY s.suite_id LIMIT ?",
+      oid,
+      MAX_COMMIT_SUITES,
+    )
+    .toArray()
+    .map((r) => fromSuiteRow(repoId, r));
+}
+
 export {
+  selectCommitSuites,
+  selectSuite,
+  MAX_COMMIT_SUITES,
   DAY_MS,
   DEFAULT_RETENTION_DAYS,
   MIN_RETENTION_DAYS,

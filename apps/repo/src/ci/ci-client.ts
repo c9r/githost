@@ -37,6 +37,28 @@ async function getCheck(
   ).json<Ci.CheckVal>();
 }
 
+/** `GET /ci/suites/:id`: one check suite, its state from its checks. */
+async function getSuite(
+  access: CollabAccess,
+  repoId: number,
+  suiteId: number,
+): Promise<Ci.SuiteVal> {
+  return (
+    await callRepo(access, repoId, "GET", "/ci/suites/" + seg(suiteId))
+  ).json<Ci.SuiteVal>();
+}
+
+/** `GET /ci/commits/:oid/suites`: a commit's check suites, at most 100. */
+async function commitSuites(
+  access: CollabAccess,
+  repoId: number,
+  oid: string,
+): Promise<Ci.SuiteVal[]> {
+  return (
+    await callRepo(access, repoId, "GET", "/ci/commits/" + seg(oid) + "/suites")
+  ).json<Ci.SuiteVal[]>();
+}
+
 /** `GET /ci/checks/:id/annotations`: a page of a check run's stored annotations, as made. */
 async function listCheckAnnotations(
   access: CollabAccess,
@@ -596,6 +618,8 @@ interface JobListParams extends Repo.PageParams {
 
 export type { CheckListParams, JobListParams, RerunWhich };
 export {
+  commitSuites,
+  getSuite,
   getRetention,
   setRetention,
   approveRun,

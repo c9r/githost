@@ -174,6 +174,52 @@ describe("ci checks and statuses", () => {
     ).toBe(422);
   });
 
+  it("reads a check suite and a commit's suites, their state from their checks", async () => {
+    const stub = await fresh("ci-suites");
+    const built = await (
+      await post(stub, "/ci/checks", {
+        name: "build",
+        headOid: HEAD,
+        status: "in_progress",
+      })
+    ).json<Ci.CheckVal>();
+    const suiteOf = async (id: number) =>
+      (
+        await stub.fetch("https://repo/ci/suites/" + String(id))
+      ).json<Ci.SuiteVal>();
+    expect(await suiteOf(built.suiteId)).toMatchObject({
+      suiteId: built.suiteId,
+      headOid: HEAD,
+      status: "in_progress",
+      conclusion: null,
+      checks: 1,
+      runId: null,
+    });
+    // Both done: failure outranks success, as GitHub's precedence has it.
+    await post(stub, "/ci/checks", {
+      name: "lint",
+      headOid: HEAD,
+      conclusion: "failure",
+    });
+    await post(stub, "/ci/checks", {
+      name: "build",
+      headOid: HEAD,
+      conclusion: "success",
+    });
+    const done = await suiteOf(built.suiteId);
+    expect(done).toMatchObject({ status: "completed", conclusion: "failure" });
+    const listed = await (
+      await stub.fetch("https://repo/ci/commits/" + HEAD + "/suites")
+    ).json<Ci.SuiteVal[]>();
+    expect(listed.map((x) => x.suiteId)).toEqual([built.suiteId]);
+    expect(
+      await (
+        await stub.fetch("https://repo/ci/commits/" + OTHER_HEAD + "/suites")
+      ).json(),
+    ).toEqual([]);
+    expect((await stub.fetch("https://repo/ci/suites/999")).status).toBe(404);
+  });
+
   it("pages check runs by cursor, by name or failing first", async () => {
     const stub = await fresh("ci-check-pages");
     const report = async (name: string, conclusion: string | null) =>

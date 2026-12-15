@@ -243,6 +243,41 @@ describe("REST v3 CI and branch protection", () => {
   });
 });
 
+describe("check suites", () => {
+  it("reads a suite and a commit's suites in GitHub's shape; a branch name is refused", async () => {
+    const w = fakeWorld();
+    const auth = "Bearer " + w.accounts.person.token;
+    const R = "/api/v3/repos/acceptance/pin";
+    const one = await call(w, "GET", R + "/check-suites/5", { auth });
+    expect(one.status, JSON.stringify(one.body)).toBe(200);
+    expect(one.body).toMatchObject({
+      id: 5,
+      head_sha: "a".repeat(40),
+      head_branch: "main",
+      status: "completed",
+      conclusion: "failure",
+      latest_check_runs_count: 2,
+      url: ORIGIN + R + "/check-suites/5",
+    });
+    const list = await call(
+      w,
+      "GET",
+      R + "/commits/" + "a".repeat(40) + "/check-suites",
+      { auth },
+    );
+    expect(list.body).toMatchObject({
+      total_count: 1,
+      check_suites: [{ id: 5 }],
+    });
+    expect(
+      (await call(w, "GET", R + "/commits/main/check-suites", { auth })).status,
+    ).toBe(422);
+    expect((await call(w, "GET", R + "/check-suites/x", { auth })).status).toBe(
+      404,
+    );
+  });
+});
+
 describe("a workflow job and its live log", () => {
   it("reads a job in GitHub's shape with ours, and its live log a page at a time", async () => {
     const w = fakeWorld();
