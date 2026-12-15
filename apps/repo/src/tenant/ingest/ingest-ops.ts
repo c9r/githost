@@ -14,6 +14,7 @@ import * as RetentionOps from "../retention/retention-ops.ts";
 import * as TenantSql from "../tenant-sql.ts";
 import type * as Tenant from "../tenant.ts";
 import * as UsageOps from "../usage/usage-ops.ts";
+import * as ViewsOps from "../views/views-ops.ts";
 import type * as Directory from "../directory/directory.ts";
 import type * as Reviews from "../reviews/reviews.ts";
 import type * as Usage from "../usage/usage.ts";
@@ -386,6 +387,7 @@ function applyEvent(
       TenantSql.bumpEpoch(sql);
       return true;
     case "repo/removed":
+      ViewsOps.repoGone(context, e.repoId, Date.now());
       DirectorySql.removeRepo(sql, e.repoId);
       FeedSql.removeRepoEvents(sql, e.repoId);
       ReviewsSql.removeRepoReviews(sql, e.repoId);

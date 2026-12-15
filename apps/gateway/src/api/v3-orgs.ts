@@ -23,7 +23,7 @@ import type { Role } from "../auth/actions";
 import { tokenScope } from "../auth/can";
 import { repoStub, accountStub } from "../env";
 import { actorOf, type EventActor } from "../events/emit";
-import type { AccountRef } from "../registry";
+import type { AccountRef } from "../directory/directory";
 import { orgShape, orgView, teamShape } from "./v3-accounts";
 import { inviteMemberOrAdd } from "./v3-invitations";
 import { repoShape, simpleUser, textOrNull } from "./shapes";
@@ -42,7 +42,8 @@ import {
   type V3Ctx,
 } from "./v3";
 import { param } from "./param";
-import { accountsForWrite, lookupAccounts } from "../registry-client";
+import { accountsForWrite } from "../directory/accounts-d1";
+import { lookupAccounts } from "../registry-client";
 import { tenantStub } from "../env";
 import { ownValue } from "../own";
 
@@ -86,7 +87,7 @@ const login = (c: V3Ctx) => {
     : ghFail(404, "Not Found");
 };
 
-/** A user or agent by login (not an org), or 404. 1 call: D1, or the Registry DO for a write's check. */
+/** A user or agent by login (not an org), or 404. 1 call: D1 (a write's check reads it too). */
 async function person(
   c: V3Ctx,
   name: string,
@@ -520,7 +521,7 @@ async function createBody(
   };
 }
 
-/** Create the repository and answer it, 201. Registry 1–2, the Repo DO 1 (2 with a description). */
+/** Create the repository and answer it, 201. D1 1–2, the Repo DO 1 (2 with a description). */
 async function create(
   c: V3Ctx,
   owner: AccountInfo | AccountRef,

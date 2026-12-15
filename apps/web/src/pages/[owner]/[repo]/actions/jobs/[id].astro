@@ -101,9 +101,10 @@ const steps = settledSteps(job);
     padding-block: max(var(--space-2), calc((2.5rem - 1lh) / 2));
   }
   .job-log summary > :global(.state-icon) { align-self: center; } /* a box among words: centered on them */
-  /* A chevron says the row opens (GitHub's job view has one): right when closed, down when open. */
-  .job-log summary::before { content: ""; flex: none; align-self: center; width: 0.4rem; height: 0.4rem; margin: 0 var(--space-1) 0 2px; border-right: 1.5px solid var(--fg-muted); border-bottom: 1.5px solid var(--fg-muted); transform: rotate(-45deg); }
-  .job-log details[open] > summary::before { transform: rotate(45deg); }
+  /* A chevron says the row opens (GitHub's job view has one): the system's disclosure chevron
+     (components.css "Disclosure"), right when closed, down when open. A flex item here, so it sits
+     on the words' baseline and drops to put its middle on their x-height's, as it does inline. */
+  .job-log summary::before { flex: none; align-self: baseline; position: relative; top: calc(var(--chevron) / 2 - 0.5ex); }
   .job-log summary::-webkit-details-marker { display: none; } /* Safari's own triangle: the chevron replaces it */
   .job-log summary:hover { background: color-mix(in oklab, var(--bg-subtle) 70%, transparent); }
   .job-log details[open] > summary { border-bottom: 1px solid var(--border-muted); background: var(--bg-subtle); }

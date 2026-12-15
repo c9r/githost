@@ -4,7 +4,7 @@
 // the network's ledger so neither side's repack deletes what the other still lists. The ledger
 // names repositories by storage key (`r<id>`), which renames don't change. Creating a fork is a
 // fixed number of subrequests: authorize (3), the owner check (≤1), the parent snapshot, the
-// Registry claim and the new Repo DO (createRepo, 2), the ledger, and the fork's init: ≤10.
+// directory claim, the new Repo DO and the settle (createRepo, 3), the ledger, and the fork's init: ≤11.
 import { parseJson, isJsonObject, type JsonObject } from "../json";
 import {
   type Env,
@@ -131,7 +131,7 @@ async function createFork(c: V3Ctx): Promise<Response> {
         : c.repo.name;
   if (!validRepoName(name)) return invalid("name");
   const full = `${owner}/${name}`;
-  // Claim the name first (Registry, then the new Repo DO), so a taken name records nothing.
+  // Claim the name first (the directory, then the new Repo DO), so a taken name records nothing.
   // The forker administers a fork made into an org; in their own namespace they own it already.
   const grants: NewGrant[] =
     login !== undefined && owner.toLowerCase() !== login.toLowerCase()

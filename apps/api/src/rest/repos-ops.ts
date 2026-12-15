@@ -1,0 +1,152 @@
+// REST v3's repository writes (docs/api/v3.md): a repository under the caller's account, its
+// collaborators, the caller's profile and (GitHub Enterprise's) site administrators. Each is one
+// @githost/rest function on the caller's seal; repo's service, the owner's Tenant and auth decide.
+// api adds GitHub's status codes, and the one claim only a front can sign: S(api, create) for
+// repo's POST /repos.
+//
+// Subrequests: the caller (CALLER_CALLS), then the rest function's own bound, each route's sum in
+// routes.ts.
+import { HttpError } from "@githost/lib/http-error";
+import { createRepo } from "@githost/repo/repo-service-client";
+import * as Archived from "@githost/rest/archived";
+import * as Collaborators from "@githost/rest/collaborators";
+import type { Deps } from "@githost/rest/deps";
+import * as Repos from "@githost/rest/repos";
+import * as Users from "@githost/rest/users";
+import { serviceClaim } from "../claims/service-claims.ts";
+import { json, pageQueryOf, pageResponse } from "./rest-http.ts";
+import {
+  READ_METER,
+  WRITE_METER,
+  bodyOf,
+  callerOf,
+  depsFor,
+  depsOf,
+  type RestCall,
+} from "./rest-ops.ts";
+
+const unauthenticated = (): HttpError =>
+  new HttpError({
+    status: 401,
+    type: "unauthenticated",
+    message: "Requires authentication",
+  });
+
+/** A write's deps: 401 for a stranger, before anything else. */
+async function writer(call: RestCall): Promise<Deps> {
+  const caller = await callerOf(call, WRITE_METER);
+  if (caller.seal === undefined) throw unauthenticated();
+  return await depsFor(call, caller);
+}
+
+/** @route POST /api/v3/user/repos */
+async function postUserRepo(call: RestCall): Promise<Response> {
+  const caller = await callerOf(call, WRITE_METER);
+  const seal = caller.seal;
+  if (seal === undefined) throw unauthenticated();
+  const body = await bodyOf(call.request);
+  const deps = await depsFor(call, caller);
+  const token = await serviceClaim(
+    call.env.SERVICE_KEYS,
+    {
+      callee: "repo",
+      purpose: "create",
+      acting: { kind: "on", seal },
+      rid: caller.rid,
+    },
+    caller.now,
+  );
+  const made = await Repos.createUserRepo(
+    deps,
+    async (create) =>
+      await createRepo({ RepoService: call.env.RepoService, token }, create),
+    body,
+  );
+  return json(made.repository, 201, { Location: made.repository.url });
+}
+
+/** @route PUT /api/v3/repos/:owner/:repo/collaborators/:username */
+async function putCollaborator(
+  call: RestCall,
+  owner: string,
+  name: string,
+  username: string,
+): Promise<Response> {
+  const deps = await writer(call);
+  const body = await bodyOf(call.request);
+  const invitation = await Collaborators.putCollaborator(
+    deps,
+    owner,
+    name,
+    username,
+    body,
+  );
+  // GitHub: 201 with the invitation, 204 when the account was added at once.
+  return invitation === undefined
+    ? new Response(null, { status: 204 })
+    : json(invitation, 201);
+}
+
+/** @route PATCH /api/v3/user */
+async function patchUser(call: RestCall): Promise<Response> {
+  const deps = await writer(call);
+  return json(await Users.updateViewer(deps, await bodyOf(call.request)));
+}
+
+/**
+ * @route PUT /api/v3/users/:username/site_admin
+ * @route DELETE /api/v3/users/:username/site_admin
+ */
+async function putSiteAdmin(
+  call: RestCall,
+  username: string,
+  on: boolean,
+): Promise<Response> {
+  const deps = await writer(call);
+  await Users.putSiteAdmin(deps, username, on);
+  return new Response(null, { status: 204 });
+}
+
+/** @route GET /api/v3/repos/:owner/:repo/archived-refs */
+async function getArchivedRefs(
+  call: RestCall,
+  owner: string,
+  name: string,
+): Promise<Response> {
+  const deps = await depsOf(call, READ_METER);
+  const p = call.url.searchParams;
+  const page = await Archived.archivedRefs(
+    deps,
+    owner,
+    name,
+    { ref: p.get("ref") ?? undefined, deleted: p.get("deleted") === "1" },
+    pageQueryOf(call.url),
+  );
+  return pageResponse(deps.origin, call.url, page);
+}
+
+/** @route POST /api/v3/repos/:owner/:repo/archived-refs/restore */
+async function postRestoreArchived(
+  call: RestCall,
+  owner: string,
+  name: string,
+): Promise<Response> {
+  const deps = await writer(call);
+  return json(
+    await Archived.restoreArchived(
+      deps,
+      owner,
+      name,
+      await bodyOf(call.request),
+    ),
+  );
+}
+
+export {
+  getArchivedRefs,
+  patchUser,
+  postRestoreArchived,
+  postUserRepo,
+  putCollaborator,
+  putSiteAdmin,
+};

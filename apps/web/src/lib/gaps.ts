@@ -72,6 +72,13 @@ export const GAPS = {
     closes:
       "plat-git (Tenant's collaborators of a repository; then the directory's assignable)",
   },
+  "kept-tips": {
+    missing:
+      "the deleted branches whose tips repo still keeps, and restoring one (main's restore)",
+    meanwhile:
+      'Branches says "No branches deleted in the last 90 days." and restores none',
+    closes: "plat-actors (Repo: read kept tips, restore one, with a client)",
+  },
   "issue-search-body": {
     missing:
       "issue and pull request search over bodies and comments, its label:, assignee:, mentions: and review-requested: qualifiers, a total, and each result's labels",
@@ -144,6 +151,40 @@ export const GAPS = {
     meanwhile:
       "a running job's page shows its steps as they stand; reload for more",
     closes: "plat-actors (the live log tail on repo's CI client)",
+  },
+  "agent-activity": {
+    missing:
+      "each agent's repositories count, last push and last activity, in its owner's list",
+    meanwhile: "an agent's row says when it was created",
+    closes: "plat-git (the owner's Tenant, for a page of agent ids)",
+  },
+  "members-by-login": {
+    missing:
+      "an org's members paged in login order (the Tenant pages them by account id)",
+    meanwhile: "each page of 50 is sorted by login on its own",
+    closes:
+      "plat-git (the directory's members of an org, by login, with a login cursor)",
+  },
+  "comment-reach": {
+    missing:
+      "a comment's reach: how each agent it mentions hears it (main's reach line, interrupt or wake)",
+    meanwhile:
+      "the reach line's choice isn't sent with a comment on a ported page, so runner's default applies",
+    closes: "collab-port (reach on repo's comment write) with runner-server",
+  },
+  "issue-search-reach": {
+    missing:
+      "a repository's issue and pull request search for a stranger, or for a reader who reaches it only because it's public (the merged reviews read the viewer's own sources)",
+    meanwhile:
+      "a repository's Issues and Pull requests search say it isn't available here yet, and link the lists",
+    closes:
+      "plat-git (a public repository's reviews, read through its own Tenant)",
+  },
+  "org-description": {
+    missing: "an organization's description",
+    meanwhile: "an organization's page has no description under its name",
+    closes:
+      "plat-retire (a description on auth's Account profile, set by org owners)",
   },
 } as const satisfies Record<
   string,

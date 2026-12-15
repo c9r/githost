@@ -1,6 +1,6 @@
 // The code stream's JSON API for the UI and agents: `/api/repos/:repo/{commits,compare,tree,blob,
 // raw,blame,archive}` (docs/api/pulls.md, "Code"). api.ts has already authenticated the caller and
-// checked it can read the repository. Each request: Registry 1 (access) + Repo 1 (state) +
+// checked it can read the repository. Each request: D1 1 (access) + Repo 1 (state) +
 // engine 1, plus Repo 1 for pushedBy where commits are listed, plus R2 1 for archives.
 import { provenanceJson } from "../provenance/shape";
 import { MAX_JOIN } from "../provenance/store";
@@ -343,6 +343,35 @@ async function route(
     });
   }
 
+  // The Code page's file list: each row's last commit, in one bounded engine walk (code.rs
+  // tree_commits). Rows past the walk's cap are absent and `complete` is false; each of them last
+  // changed before `before` (ms).
+  if (a === "tree" && b === "commits") {
+    const s = await c.state([q.get("ref")]);
+    const { ref, oid } = resolve(s, q.get("ref"));
+    const names = q.getAll("name");
+    const t = await codeJson<{
+      entries: Record<string, string>;
+      commits: Record<string, Commit>;
+      complete: boolean;
+      scanned: number;
+      before: number | null;
+    }>(env, key, "tree-commits", s.packs, {
+      commit: oid,
+      path: q.get("path") ?? "",
+      ...(names.length > 0 ? { names } : {}),
+    });
+    const commits = await withPushedBy(c, Object.values(t.commits));
+    return json({
+      ref,
+      commit: oid,
+      entries: t.entries,
+      commits: Object.fromEntries(commits.map((x) => [x.oid, x])),
+      complete: t.complete,
+      before: t.before,
+    });
+  }
+
   if ((a === "tree" || a === "blob" || a === "raw") && b === undefined) {
     const s = await c.state([q.get("ref")]);
     const { ref, oid } = resolve(s, q.get("ref"));
@@ -422,8 +451,8 @@ async function route(
       path,
       ranges: parseRanges(q.get("ranges")),
     });
-    // Each commit's author account where its email names one (noreply addresses): one Registry
-    // call, none when no email does. A claim, as on GitHub; provenance is the verified field
+    // Each commit's author account where its email names one (noreply addresses): one D1
+    // query, none when no email does. A claim, as on GitHub; provenance is the verified field
     // (one Repo DO call, beside it).
     const [person, joined] = await Promise.all([
       commitPeople(
@@ -445,7 +474,7 @@ async function route(
     // A page of branches (the default first, then the most recently committed) with ahead/behind
     // against the default, the tip's author, protection, and the open pull request from each:
     // Repo state 1, engine 1, Repo pulls 1 (the 100 most recently updated open pull requests),
-    // Registry 1 for the tip authors' accounts (none when no email is a noreply address).
+    // D1 1 for the tip authors' accounts (none when no email is a noreply address).
     const s = await c.state();
     const perPage = intParam(q.get("per_page"), 30, 100);
     const page = intParam(q.get("page"), 1, 100_000);

@@ -56,9 +56,18 @@ export interface WakeMessage {
   /**
    * Authors of what waits who can write to its repository where the agent can too (teammates,
    * program design.md "Who may reach whose agent"): any one wakes it. A "send" line's author is in
-   * neither list. Absent from a producer that doesn't judge it yet.
+   * neither list. Absent when no line asked for now.
+   *
+   * Filled from what collab already judged: the authors of the "now" lines waiting in `repo` (a
+   * commenter's "now" stands only where they can write, issues/reach.ts), never the agent. The
+   * consumer checks the rest, that the agent can write in `repo` too, with one fixed call.
    */
   writers?: string[] | undefined;
+  /**
+   * The repository (`owner/name`) of the newest waiting "now" line, whose authors are `writers`.
+   * Only one is named, so the consumer's check is one call whatever waits.
+   */
+  repo?: string | undefined;
 }
 
 /** The agent took after a wake was said: it's listening again. */
@@ -146,17 +155,21 @@ const lower = (causedBy: (string | undefined)[]): string[] => [
 
 /**
  * What waits unacknowledged in the agent's channel (events/slots.ts: fired, not delivered at that
- * token, its thread unread), leased or not: its authors and reasons. DO-local.
+ * token, its thread unread), leased or not: its authors and reasons. A line its commenter only
+ * sent (reach `send`) isn't among them: it waits for the agent's next pause and never wakes it,
+ * so it never spends the owner's budget by itself. DO-local.
  */
 export function waiting(sql: SqlStorage): {
   authors: string[];
   reasons: string[];
+  /** The newest waiting "now" line's repository and the authors of its "now" lines. */
+  asked?: { repo: string; writers: string[] } | undefined;
 } {
   const rows = sql
     .exec<{ actor: string | null; by: string; reason: string }>(
       `SELECT th.actor, s.by, th.reason FROM slots s JOIN threads th ON th.key = s.key
        WHERE s.fired IS NOT NULL AND (s.delivered IS NULL OR s.delivered != s.fired)
-         AND th.unread = 1 AND th.done = 0
+         AND th.unread = 1 AND th.done = 0 AND (s.reach IS NULL OR s.reach != 'send')
        ORDER BY th.updated_at LIMIT ?`,
       CAUSE_ROWS,
     )
@@ -170,9 +183,32 @@ export function waiting(sql: SqlStorage): {
       change: { by: JSON.parse(r.by) as string[] },
     }),
   );
+  const now = sql
+    .exec<{ repo_name: string; actor: string | null }>(
+      `SELECT th.repo_name, th.actor FROM slots s JOIN threads th ON th.key = s.key
+       WHERE s.fired IS NOT NULL AND (s.delivered IS NULL OR s.delivered != s.fired)
+         AND th.unread = 1 AND th.done = 0 AND s.reach = 'now' AND th.repo_name != ''
+       ORDER BY th.updated_at DESC LIMIT ?`,
+      CAUSE_ROWS,
+    )
+    .toArray();
+  const repo = now[0]?.repo_name;
+  const writers =
+    repo === undefined
+      ? []
+      : lower(
+          now
+            .filter((r) => r.repo_name === repo && r.actor !== null)
+            .map(
+              (r) => (JSON.parse(r.actor ?? "{}") as { login?: string }).login,
+            ),
+        );
   return {
     authors: lower(causes),
     reasons: [...new Set(rows.map((r) => r.reason))].sort(),
+    ...(repo !== undefined && writers.length > 0
+      ? { asked: { repo, writers } }
+      : {}),
   };
 }
 
@@ -249,6 +285,8 @@ export function checkWake(
     ]),
   ];
   const tries = row.tries + 1;
+  const self = agent.toLowerCase();
+  const writers = w.asked?.writers.filter((x) => x !== self) ?? [];
   sql.exec(
     "UPDATE wake SET login = ?, sent_at = ?, tries = ?, said = ? WHERE k = 1",
     agent,
@@ -261,6 +299,9 @@ export function checkWake(
       agent: agent.toLowerCase(),
       authors: w.authors.slice(0, WAKE_AUTHORS),
       reasons: w.reasons,
+      ...(w.asked !== undefined && writers.length > 0
+        ? { writers: writers.slice(0, WAKE_AUTHORS), repo: w.asked.repo }
+        : {}),
       at,
     },
     said: {

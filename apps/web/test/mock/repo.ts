@@ -1167,15 +1167,29 @@ export class TenantDomain {
     this.name = state.id.name ?? "";
   }
   async fetch(request: Request): Promise<Response> {
-    if (request.headers.get("authorization") === null)
+    const url = new URL(request.url);
+    // A stranger lists an owner's public repositories, and nothing else.
+    if (request.headers.get("authorization") === null) {
+      if (this.name === "t1" && url.pathname === "/directory/repos")
+        return json({
+          repos: [
+            {
+              ...atlasEntry,
+              repoId: 8,
+              name: "empty-repo",
+              description: null,
+              visibility: "public",
+              pushedAt: null,
+            },
+          ],
+          next: null,
+          count: { n: 1, of: "public" },
+        });
       return json({ type: "not-found", message: "Not Found" }, 404);
+    }
     const body: unknown =
       request.method === "POST" ? await request.json() : null;
-    const answer = TENANTS[this.name]?.(
-      request.method,
-      new URL(request.url),
-      body,
-    );
+    const answer = TENANTS[this.name]?.(request.method, url, body);
     return answer ?? json({ type: "not-found", message: "Not Found" }, 404);
   }
 }
