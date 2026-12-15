@@ -1235,6 +1235,13 @@ export interface AdoptResult extends Forgotten {
   fastForward: boolean;
 }
 
+/**
+ * A job not reported by then is refused at repo's swap (packs/swap, scheduled at it), and its
+ * output, if one comes later, is garbage. The engine holds a memory restart for a running job
+ * until then at most (restart.ts `restartAt`).
+ */
+export const JOB_DEADLINE_MS = 30 * 60_000;
+
 /** POST /jobs: start one; the engine answers 202 once it has it, and reports by queue. */
 export interface JobRequest extends Granted, Sizing {
   /** repo's pack_jobs row: echoed in the report, which repo checks against the row. */
