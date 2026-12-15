@@ -175,6 +175,18 @@ function agentIdsOf(url: URL): number[] | null {
   return ids;
 }
 
+/** A search's words (`q`, at most MAX_QUERY characters); null when absent. */
+function optionalQuery(url: URL): string | null {
+  const q = url.searchParams.get("q");
+  if (q === null) return null;
+  return q.length <= MAX_QUERY
+    ? q
+    : contract("q is at most " + String(MAX_QUERY) + " characters");
+}
+
+/** The longest search a list takes. */
+const MAX_QUERY = 256;
+
 /** An optional id in the query; null when absent. */
 function optionalId(url: URL, name: string): number | null {
   const v = url.searchParams.get(name);
@@ -459,6 +471,7 @@ class TenantDomain extends DurableObject<Env> {
               state: oneOf(url, "state", ["open", "closed", "all"]),
               repoId: optionalId(url, "repoId"),
               kind: optionalKind(url, "kind"),
+              q: optionalQuery(url),
               cursor: cursorParam(url),
               limit: limitParam(url, PAGE_LIMIT),
             },
@@ -942,6 +955,7 @@ class TenantDomain extends DurableObject<Env> {
         const kind = oneOf(url, "kind", [
           "events",
           "repos",
+          "recent",
           "reviews",
           "search",
         ]);
@@ -959,7 +973,12 @@ class TenantDomain extends DurableObject<Env> {
               filter: reviews ? filter : null,
               state: reviews ? state : null,
               after: kind === "events" ? optionalSeq(url, "after") : null,
-              q: kind === "search" ? (url.searchParams.get("q") ?? "") : null,
+              q:
+                kind === "search"
+                  ? (optionalQuery(url) ?? "")
+                  : reviews
+                    ? optionalQuery(url)
+                    : null,
               reviewKind: reviews ? optionalKind(url, "reviewKind") : null,
               repoId:
                 kind === "events" || reviews ? optionalId(url, "repoId") : null,

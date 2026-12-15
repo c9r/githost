@@ -94,17 +94,22 @@ async function callerOf(
     SESSION_ACCEPT,
   );
   const { acting } = service;
-  if (
-    acting.kind !== "on" ||
-    acting.claims.kind === "runner" ||
-    acting.claims.kind === "job"
-  )
-    throw new HttpError({
-      status: 403,
-      type: "service-refused",
-      message: "A session is read on a principal's seal",
-    });
-  return acting.claims;
+  if (acting.kind === "on")
+    switch (acting.claims.kind) {
+      case "user":
+      case "agent":
+      case "connector":
+        return acting.claims;
+      case "runner":
+      case "job":
+      case "dispatch":
+        break;
+    }
+  throw new HttpError({
+    status: 403,
+    type: "service-refused",
+    message: "A session is read on a principal's seal",
+  });
 }
 
 function readObject(text: string): Record<string, unknown> {
