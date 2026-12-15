@@ -130,13 +130,41 @@ function dispatchJob(
   return job;
 }
 
+/**
+ * The job `jobId`, if its log may be written now: the dispatch's own (dispatchJob), of its run's
+ * current attempt (a re-run supersedes it), and, for a new upload, with no log stored yet. Else
+ * 409, main's {cancel: true}: the runner stores nothing.
+ */
+function writableLogJob(
+  context: Repo.Context,
+  ref: Dispatch.Ref,
+  jobId: number,
+  upload: boolean,
+): Ci.CheckVal {
+  const job = dispatchJob(context, ref, jobId);
+  const run =
+    job.runId === null
+      ? undefined
+      : CiRunsSql.selectRun(context.sql, context.entity.repoId, job.runId);
+  const superseded = run === undefined || run.attempt !== job.attempt;
+  if (superseded || (upload && job.log !== "none"))
+    throw new HttpError({
+      status: 409,
+      type: "conflict",
+      message: superseded
+        ? "job " + String(jobId) + "'s run attempt has been superseded"
+        : "job " + String(jobId) + " has its log already",
+    });
+  return job;
+}
+
 /** POST /ci/dispatches/:id/jobs/:jobId/log: the grant the runner uploads the job's log under. */
 async function logUpload(
   access: Repo.ContextAccess,
   ref: Dispatch.Ref,
   jobId: number,
 ): Promise<Ci.LogUpload> {
-  dispatchJob(access.context, ref, jobId);
+  writableLogJob(access.context, ref, jobId, true);
   const { grant, scope, key } = await logGrant(access.context, jobId, true);
   return { grant, scope, key, maxBytes: LOG_MAX_BYTES };
 }
@@ -171,7 +199,7 @@ function logStored(
 ): Ci.CheckVal {
   const { context } = access;
   return context.storage.transactionSync(() => {
-    dispatchJob(context, ref, jobId);
+    writableLogJob(context, ref, jobId, false);
     CiRunsSql.setJobLog(context.sql, jobId, stored.bytes, now);
     armPrune(context.sql, now + PRUNE_EVERY_MS);
     return (

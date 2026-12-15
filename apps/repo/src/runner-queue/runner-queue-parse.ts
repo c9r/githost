@@ -32,25 +32,50 @@ const isRunnerKind = (v: unknown): v is RunnerKind =>
   typeof v === "string" && (RUNNER_KINDS as readonly string[]).includes(v);
 
 /**
- * Every string on the runner's wire is at most MAX_TEXT characters, as main's runner checks bounded
- * them: a body's own cap bounds the whole, and this keeps any one field from taking all of it into
- * a row. An id, a size or a pid is a non-negative integer.
+ * Every string on the runner's wire has a cap, so no one field takes a body into a row. The fields
+ * main's runner API bounded keep main's numbers (runner-api.ts's str): an identifier past its cap
+ * is refused; free text the runner reports (an error, a why, a note, a command) is cut to its cap,
+ * as main kept a result whose text ran long, so a long error never costs the job its answer. Fields
+ * main didn't bound are at most MAX_TEXT. An id, a size or a pid is a non-negative integer.
  */
 const MAX_TEXT = 4096;
+/** main's default cap (str's max = 200): a native id. */
+const MAX_ID = 200;
+const MAX_SESSION = 64;
+const MAX_AGENT = 100;
+const MAX_SHA = 64;
+const MAX_REPO = 300;
+const MAX_PATH = 1000;
+const MAX_ERROR = 2000;
+const MAX_WHY = 500;
+const MAX_COMMAND = 500;
+const MAX_NOTE = 300;
+const MAX_NOTES = 3;
+const MAX_KEPT = 50;
+const MAX_SWEPT = 50;
 const isText = (v: unknown): v is string => isStr(v) && v.length <= MAX_TEXT;
+const upTo =
+  (max: number) =>
+  (v: unknown): v is string =>
+    isStr(v) && v.length <= max;
 const isCount = (v: unknown): v is number => isInt(v) && v >= 0;
 
-function optStr(body: Json, field: string): string | undefined {
+function optStr(body: Json, field: string, max = MAX_TEXT): string | undefined {
   const v = body[field];
   if (v === undefined) return undefined;
-  return isText(v)
+  return isStr(v) && v.length <= max
     ? v
     : contract(
-        field +
-          " must be a string of at most " +
-          String(MAX_TEXT) +
-          " characters",
+        field + " must be a string of at most " + String(max) + " characters",
       );
+}
+
+/** Free text the runner reports: a string cut to `max`, else absent. */
+function cutStr(body: Json, field: string, max: number): string | undefined {
+  const v = body[field];
+  if (v === undefined) return undefined;
+  if (!isStr(v)) return contract(field + " must be a string");
+  return v.slice(0, max);
 }
 
 function capacityOf(v: unknown): number {
@@ -146,10 +171,10 @@ function parseEnqueue(body: Json): EnqueueBody {
 
 function keptOf(v: unknown): readonly KeptWork[] | undefined {
   if (v === undefined) return undefined;
-  if (!Array.isArray(v) || v.length > 100)
-    return contract("kept must be at most 100");
+  if (!Array.isArray(v) || v.length > MAX_KEPT)
+    return contract("kept must be at most " + String(MAX_KEPT));
   return v.map((k: unknown) => {
-    if (!isObject(k) || !isText(k.repo))
+    if (!isObject(k) || !upTo(MAX_REPO)(k.repo))
       return contract("each kept entry must name its repo");
     const result = k.result;
     if (
@@ -162,15 +187,19 @@ function keptOf(v: unknown): readonly KeptWork[] | undefined {
     const notes = k.notes;
     if (
       notes !== undefined &&
-      (!Array.isArray(notes) || notes.length > 20 || !notes.every(isText))
+      (!Array.isArray(notes) || notes.length > 20 || !notes.every(isStr))
     )
       return contract("kept.notes must be at most 20 strings");
     return {
       repo: k.repo,
-      ref: optStr(k, "ref"),
-      sha: optStr(k, "sha"),
+      ref: optStr(k, "ref", MAX_REPO),
+      sha: optStr(k, "sha", MAX_SHA),
       result,
-      notes: notes === undefined ? undefined : notes.filter(isText),
+      // main kept the first MAX_NOTES, each cut to MAX_NOTE.
+      notes:
+        notes === undefined
+          ? undefined
+          : notes.slice(0, MAX_NOTES).map((n: string) => n.slice(0, MAX_NOTE)),
     };
   });
 }
@@ -184,39 +213,45 @@ function parseResult(body: Json): JobResult {
   if (
     swept !== undefined &&
     (!Array.isArray(swept) ||
-      swept.length > 100 ||
+      swept.length > MAX_SWEPT ||
       !swept.every(
-        (s: unknown) => isObject(s) && isCount(s.pid) && isText(s.command),
+        (s: unknown) => isObject(s) && isCount(s.pid) && isStr(s.command),
       ))
   )
-    return contract("swept must be at most 100 {pid, command}");
+    return contract(
+      "swept must be at most " + String(MAX_SWEPT) + " {pid, command}",
+    );
   const reclaimed = body.reclaimed;
   if (
     reclaimed !== undefined &&
-    !(isObject(reclaimed) && isCount(reclaimed.bytes) && isText(reclaimed.path))
+    !(
+      isObject(reclaimed) &&
+      isCount(reclaimed.bytes) &&
+      upTo(MAX_PATH)(reclaimed.path)
+    )
   )
     return contract("reclaimed must be {bytes, path}");
   return {
     ok: body.ok,
-    native_id: optStr(body, "native_id"),
-    workdir: optStr(body, "workdir"),
-    error: optStr(body, "error"),
+    native_id: optStr(body, "native_id", MAX_ID),
+    workdir: optStr(body, "workdir", MAX_PATH),
+    error: cutStr(body, "error", MAX_ERROR),
     resumed: body.resumed === undefined ? undefined : body.resumed === true,
-    why: optStr(body, "why"),
+    why: cutStr(body, "why", MAX_WHY),
     kept: keptOf(body.kept),
     swept:
       swept === undefined
         ? undefined
         : swept.flatMap((s: unknown) =>
-            isObject(s) && isCount(s.pid) && isText(s.command)
-              ? [{ pid: s.pid, command: s.command }]
+            isObject(s) && isCount(s.pid) && isStr(s.command)
+              ? [{ pid: s.pid, command: s.command.slice(0, MAX_COMMAND) }]
               : [],
           ),
     reclaimed:
       reclaimed !== undefined &&
       isObject(reclaimed) &&
       isCount(reclaimed.bytes) &&
-      isText(reclaimed.path)
+      upTo(MAX_PATH)(reclaimed.path)
         ? { bytes: reclaimed.bytes, path: reclaimed.path }
         : undefined,
   };
@@ -251,20 +286,24 @@ function parseReport(body: Json): Report {
     return contract("disk_free must be a non-negative integer");
   return {
     sessions: sessions.map((s: unknown) => {
-      if (!isObject(s) || !isText(s.session) || !isText(s.agent))
+      if (
+        !isObject(s) ||
+        !upTo(MAX_SESSION)(s.session) ||
+        !upTo(MAX_AGENT)(s.agent)
+      )
         return contract("each session must carry session and agent");
       if (s.state !== "running" && s.state !== "asleep" && s.state !== "ended")
         return contract("a session's state must be running, asleep or ended");
       return {
         session: s.session,
         agent: s.agent,
-        native_id: optStr(s, "native_id"),
+        native_id: optStr(s, "native_id", MAX_ID),
         state: s.state,
-        why: optStr(s, "why"),
+        why: cutStr(s, "why", MAX_WHY),
       };
     }),
     folders: folders.map((f: unknown) => {
-      if (!isObject(f) || !isText(f.agent) || !isCount(f.bytes))
+      if (!isObject(f) || !upTo(MAX_AGENT)(f.agent) || !isCount(f.bytes))
         return contract("each folder must carry agent and non-negative bytes");
       return { agent: f.agent, bytes: f.bytes };
     }),

@@ -93,7 +93,10 @@ describe("ci checks and statuses", () => {
     const done = await post(
       stub,
       "/ci/checks/" + String(first.checkId),
-      { conclusion: "failure", output: { title: "2 tests failed" } },
+      {
+        conclusion: "failure",
+        output: { title: "2 tests failed", summary: "build and lint passed" },
+      },
       "PATCH",
     );
     expect(await done.json()).toMatchObject({
@@ -422,10 +425,25 @@ describe("ci checks and statuses", () => {
         await post(stub, "/ci/checks", {
           name: "build",
           headOid: HEAD,
-          externalId: long(1025),
+          externalId: long(256),
         })
       ).status,
     ).toBe(422);
+    // An output carries its title (at most 1024) and its summary, as main's and GitHub's do.
+    for (const output of [
+      { title: long(1025), summary: "s" },
+      { title: "t" },
+      { summary: "s" },
+    ])
+      expect(
+        (
+          await post(stub, "/ci/checks", {
+            name: "build",
+            headOid: HEAD,
+            output,
+          })
+        ).status,
+      ).toBe(422);
     expect(
       (
         await post(stub, "/ci/statuses/" + HEAD, {
@@ -459,10 +477,29 @@ describe("ci checks and statuses", () => {
           name: "build",
           headOid: HEAD,
           detailsUrl: "https://ci.example/run/1",
-          externalId: "1",
+          externalId: long(255),
         })
       ).status,
     ).toBe(201);
+    // A commit takes MAX_STATUSES_PER_COMMIT statuses, every context together (main's 1000).
+    await runInDurableObject(
+      stub,
+      (_i: RepoDomain, state: DurableObjectState) => {
+        state.storage.sql.exec(
+          "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?) INSERT INTO ci_statuses (oid, context, state, creator_id, created_at) SELECT ?, 'c' || i, 'success', 1, 0 FROM n",
+          CiOps.MAX_STATUSES_PER_COMMIT,
+          HEAD,
+        );
+      },
+    );
+    expect(
+      (
+        await post(stub, "/ci/statuses/" + HEAD, {
+          state: "success",
+          context: "one-more",
+        })
+      ).status,
+    ).toBe(422);
   });
 
   it("answers the merge gate's states: each required context exactly, then the failing others", async () => {

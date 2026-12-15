@@ -13,6 +13,7 @@ import type { DurableObjectState } from "@cloudflare/workers-types";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { Principal } from "@githost/lib/claims";
 import * as JobsSql from "../src/runner-queue/jobs/jobs-sql.ts";
+import * as RunnerQueueParse from "../src/runner-queue/runner-queue-parse.ts";
 import type * as Ctx from "../src/runner-queue/runner-queue-context.ts";
 import type { RunnerQueueDomain } from "../src/runner-queue/runner-queue-domain.ts";
 import type * as RunnerQueue from "../src/runner-queue/runner-queue.ts";
@@ -618,10 +619,38 @@ describe("sessions", () => {
     });
     expect(negative.status).toBe(400);
     const long = await call(RN1, "POST", "/report", runnerSeal, {
-      sessions: [{ session: "s".repeat(4097), agent: "a", state: "running" }],
+      sessions: [{ session: "s".repeat(65), agent: "a", state: "running" }],
       folders: [],
     });
     expect(long.status).toBe(400);
+    const agent = await call(RN1, "POST", "/report", runnerSeal, {
+      sessions: [],
+      folders: [{ agent: "a".repeat(101), bytes: 1 }],
+    });
+    expect(agent.status).toBe(400);
+  });
+
+  it("holds an ack's fields to main's caps: identifiers refused, reported text cut", () => {
+    const result = RunnerQueueParse.parseResult({
+      ok: false,
+      error: "e".repeat(5000),
+      why: "w".repeat(600),
+      kept: [{ repo: "r", notes: ["n".repeat(400), "b", "c", "d"] }],
+      swept: [{ pid: 1, command: "c".repeat(600) }],
+    });
+    expect(result.error?.length).toBe(2000);
+    expect(result.why?.length).toBe(500);
+    expect(result.kept?.[0]?.notes).toEqual(["n".repeat(300), "b", "c"]);
+    expect(result.swept?.[0]?.command.length).toBe(500);
+    for (const body of [
+      { ok: true, workdir: "/".repeat(1001) },
+      { ok: true, native_id: "i".repeat(201) },
+      { ok: true, kept: [{ repo: "r".repeat(301) }] },
+      { ok: true, kept: [{ repo: "r", sha: "0".repeat(65) }] },
+      { ok: true, kept: Array.from({ length: 51 }, () => ({ repo: "r" })) },
+      { ok: true, reclaimed: { bytes: 1, path: "/".repeat(1001) } },
+    ])
+      expect(() => RunnerQueueParse.parseResult(body)).toThrow();
   });
 });
 
