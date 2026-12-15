@@ -256,7 +256,7 @@ async function pull(
   };
   switch (q.kind) {
     case "repos": {
-      const page = DirectoryOps.listRepos(
+      const page = await DirectoryOps.listRepos(
         context,
         reader,
         {
@@ -272,7 +272,7 @@ async function pull(
     }
     case "recent":
     case "pushed": {
-      const page = DirectoryOps.listRepos(
+      const page = await DirectoryOps.listRepos(
         context,
         reader,
         {

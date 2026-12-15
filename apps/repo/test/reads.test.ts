@@ -260,6 +260,43 @@ describe("the merged reads", () => {
     expect(seen).toEqual(["abacus", "ledger", "notes", "zeta"]);
   });
 
+  it("carries a source's sealed cursor past rows the reader can't see, and never their names", async () => {
+    const person = await principalSeal("person");
+    await tenant(A.org, "PUT", "/reach/base", person, { base: null });
+    await addRepo(A.org, 602, "zz-open", "public");
+    // 2,100 private repositories member can't see, between ledger and zz-open by name: the org's
+    // scan stops among them.
+    await runInDurableObject(
+      env.TenantDomain.getByName("t" + String(A.org)),
+      (_instance: TenantDomain, state: DurableObjectState) => {
+        state.storage.sql.exec(
+          "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 2100) " +
+            "INSERT INTO repos (repo_id, name, owner_id, visibility, created_at, updated_at) " +
+            "SELECT 10000 + i, 'hidden-' || printf('%04d', i), ?, 'private', 0, 0 FROM n",
+          A.org,
+        );
+      },
+    );
+    const first = await readRepos("member", "?limit=30");
+    expect(first.names).toEqual([]);
+    expect(first.cursor).not.toBeNull();
+    const cursor = first.cursor ?? "";
+    const positions = atob(
+      cursor.slice(3).replaceAll("-", "+").replaceAll("_", "/"),
+    );
+    expect(positions).toContain("s1.");
+    expect(positions).not.toContain("hidden");
+    expect(positions).not.toMatch(/1[01]\d{3}/);
+    const next = await readRepos("member", "?limit=30&cursor=" + cursor);
+    expect(next.names).toEqual(["zz-open"]);
+    expect(next.cursor).toBeNull();
+    // Another reader can't resume from member's cursor: the org refuses it, and the merge reads
+    // on without that source, as it would one that failed.
+    const theirs = await readRepos("person", "?limit=30&cursor=" + cursor);
+    expect(theirs.names.filter((n) => n.startsWith("hidden-"))).toEqual([]);
+    expect(theirs.names).not.toContain("zz-open");
+  });
+
   it("pages across sources by last update, newest first, for a reader's recent repositories", async () => {
     const updated = async (
       tenantId: number,
@@ -1126,9 +1163,9 @@ describe("the merged reads", () => {
     expect((await search("q=ZETA%20%20ledger")).ids).toEqual([614]);
     expect((await search("q=ledger%20zeta&in=name")).ids).toEqual([]);
     expect((await search("q=50%25")).ids).toEqual([]);
-    expect((await search("q=ledger&owner=" + LOGINS.org.toUpperCase())).ids).toEqual(
-      [REPOS.orgRepo, 613, 612, 614],
-    );
+    expect(
+      (await search("q=ledger&owner=" + LOGINS.org.toUpperCase())).ids,
+    ).toEqual([REPOS.orgRepo, 613, 612, 614]);
     expect((await search("q=ledger&pushed=150..250")).ids).toEqual([613]);
     expect((await search("q=&pushed=1..&count=1")).total).toEqual({
       count: 3,

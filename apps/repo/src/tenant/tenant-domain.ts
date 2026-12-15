@@ -624,7 +624,7 @@ class TenantDomain extends DurableObject<Env> {
         if (direction !== null && direction !== "asc" && direction !== "desc")
           return contract("direction must be asc or desc");
         return json(
-          DirectoryOps.listRepos(
+          await DirectoryOps.listRepos(
             context,
             reader,
             {
