@@ -234,13 +234,14 @@ export async function grantAccess(
       return "granted";
     }
     s.budget.spend("tenant create invitation");
-    // An invitation carries no ref limits yet: Change sets them once the person accepts.
-    gap("repo-access-limits", undefined);
+    // The invitation carries the ref limits, which the grant takes on accepting.
     await Tenant.createInvitation(t, tenantOf(r), {
       kind: "repo",
       repoId: r.repoId,
       inviteeId: id,
       role,
+      refs,
+      paths: null,
     });
     return "invited";
   });
