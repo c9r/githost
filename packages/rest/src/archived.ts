@@ -6,7 +6,12 @@
 
 import { repoByName, type DirectoryRepo } from "@githost/directory/read";
 import { simpleUser, type Account } from "@githost/github-shapes/users";
-import { listDeleted, listKept, restoreKept } from "@githost/repo/refs-client";
+import {
+  deleteRef,
+  listDeleted,
+  listKept,
+  restoreKept,
+} from "@githost/repo/refs-client";
 import type * as Refs from "@githost/repo/refs";
 import { invalid, text, type Body } from "./body.ts";
 import type { Deps } from "./deps.ts";
@@ -23,6 +28,7 @@ import {
 export const BOUNDS = {
   archivedRefs: 3,
   restoreArchived: 2,
+  deleteGitRef: 2,
 } as const;
 
 export type { Body } from "./body.ts";
@@ -158,4 +164,22 @@ export async function restoreArchived(
     ref: ref ?? kept.ref,
   });
   return { ref: done.ref, sha: done.oid };
+}
+
+/**
+ * GitHub's `DELETE /repos/:owner/:repo/git/refs/:ref` (`heads/<branch>` or `tags/<tag>`, as gh's
+ * `pr merge --delete-branch` sends it): the Repo deletes it as a push of its deletion would be
+ * (contents:write on the ref, protection's allow_deletions), and keeps its tip, so
+ * archived-refs/restore undoes it. 422 "Reference does not exist" as GitHub answers, and for the
+ * default branch. Calls: directory repoByName (1), the Repo's delete (1).
+ */
+export async function deleteGitRef(
+  deps: Deps,
+  owner: string,
+  name: string,
+  ref: string,
+): Promise<void> {
+  const full = ref.startsWith("refs/") ? ref : "refs/" + ref;
+  const d = await repoNamed(deps, owner, name);
+  await deleteRef(deps.collab, d.id, full);
 }

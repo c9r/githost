@@ -159,6 +159,15 @@ const REPO_ROUTES: readonly Route[] = [
   },
   {
     aspect: "refs",
+    method: "DELETE",
+    path: "/refs",
+    accepts: [principal, COLLAB],
+    subrequests: 1,
+    summary:
+      "Delete `?ref=` (contents:write, checked as a push of its deletion: protection's allow_deletions). 422 for the default branch and for a ref that doesn't exist; 409 when it moved meanwhile. The tip is kept, so POST /refs/kept/:seq/restore undoes it. 200 `{ref, oid, kept}`.",
+  },
+  {
+    aspect: "refs",
     method: "GET",
     path: "/refs/counts",
     accepts: [anonymous, principal, job, COLLAB],
