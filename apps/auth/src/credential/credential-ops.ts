@@ -23,6 +23,7 @@ import * as AgentsOps from "../agents/agents-ops.ts";
 import * as AgentsSql from "../agents/agents-sql.ts";
 import * as AccountOps from "../account/account-ops.ts";
 import * as AccountSql from "../account/account-sql.ts";
+import * as ConnectorOps from "../connector/connector-ops.ts";
 import * as RateLimitOps from "../ratelimit/ratelimit-ops.ts";
 import * as Credential from "./credential.ts";
 import * as CredentialSql from "./credential-sql.ts";
@@ -173,6 +174,8 @@ async function verify(
   context: Account.Context,
   params: CredentialVerifyParams,
 ): Promise<Credential.Verified> {
+  if (Credential.verifiable(params.credential)?.kind === "u")
+    return await verifyConnector(context, params);
   const token = await liveToken(context, params.credential, params.now);
   const entity = context.entity;
   // Before anything is charged: an agent whose grant has expired is refused, never sealed.
@@ -218,6 +221,94 @@ async function verify(
     key,
     {
       sub: principalOf(entity, token, grantVersion, chain),
+      aud: params.aud,
+      exp: params.now + CLAIMS_MS,
+      rid: params.rid,
+    },
+    params.now,
+  );
+  return { seal, ...answer };
+}
+
+/** mcp's canonical URL: the one resource a connector token is for. */
+function mcpResource(env: Account.Context["env"]): string {
+  return env.PUBLIC_ORIGIN.replace(/\/+$/, "") + "/mcp";
+}
+
+/**
+ * A connector's access token (`ghu_`, mcp's OAuth clients): the person it acts as, sealed for mcp
+ * only, while its grant stands (connector-ops.ts standing). It acts as its person with their own
+ * reach, as a session would, but under kind `connector`, so a route can tell. Refusals are the one 401.
+ */
+async function verifyConnector(
+  context: Account.Context,
+  params: CredentialVerifyParams,
+): Promise<Credential.Verified> {
+  const parsed = Credential.verifiable(params.credential);
+  if (
+    parsed === null ||
+    parsed.kind !== "u" ||
+    parsed.accountId !== context.entity.accountId ||
+    params.aud.length !== 1 ||
+    params.aud[0] !== "mcp"
+  )
+    throw badCredentials();
+  const hash = await Credential.hash(params.credential);
+  const entity = refreshEntity(context);
+  if (
+    entity.type !== "User" ||
+    entity.revokedAt !== null ||
+    entity.retiredAt !== null
+  )
+    throw badCredentials();
+  const stands = ConnectorOps.standing(
+    context,
+    hash,
+    mcpResource(context.env),
+    params.now,
+  );
+  if (stands === undefined) throw badCredentials();
+  const rate =
+    params.meter === null
+      ? null
+      : RateLimitOps.charge(context.sql, {
+          accountId: entity.accountId,
+          meter: params.meter,
+          tokenId: "connector:" + stands.grant.id,
+          now: params.now,
+        });
+  const answer = {
+    principal: {
+      accountId: entity.accountId,
+      login: entity.login,
+      type: entity.type,
+      ownerId: entity.ownerId,
+    },
+    kind: parsed.kind,
+    limits: null,
+    scopes: stands.grant.scope.split(" ").filter((s) => s !== ""),
+    expiresAt: stands.expiresAt,
+    rate,
+    viewer: null,
+  };
+  if (rate !== null && rate.refused !== null) return { seal: null, ...answer };
+  const key = await importSigningKey(context.env.PRINCIPAL_KEYS, {
+    iss: "auth",
+    ring: "principal",
+  });
+  const seal = await signClaims(
+    key,
+    {
+      sub: {
+        kind: "connector",
+        id: entity.accountId,
+        login: entity.login,
+        owner: null,
+        chain: [],
+        token: null,
+        session: null,
+        grantVersion: null,
+      },
       aud: params.aud,
       exp: params.now + CLAIMS_MS,
       rid: params.rid,
