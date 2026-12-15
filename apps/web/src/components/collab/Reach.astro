@@ -32,7 +32,7 @@ const viewer = Astro.locals.me?.name ?? "";
 <script>
   import { critter } from "../../lib/critters";
   import { agentPath } from "../../lib/format";
-  import { MAX_READS, MAX_ROWS, buttonWords, checkLabel, mentions, moreWords, nowWords, reachUrl, sendWords, statePieces, type Choice, type ReachHere, type ReachRead } from "../../lib/reach";
+  import { MAX_READS, MAX_ROWS, mayChoose, buttonWords, checkLabel, mentions, moreWords, nowWords, reachUrl, sendWords, statePieces, type Choice, type ReachHere, type ReachRead } from "../../lib/reach";
 
   let ids = 0;
   /** An element with a class and, optionally, text. */
@@ -58,7 +58,7 @@ const viewer = Astro.locals.me?.name ?? "";
   /** One agent's row: its state, then (with the role) the box and what it means. */
   function row(login: string, r: ReachRead, here: ReachHere, viewer: string): HTMLElement {
     const id = `reach-${login}-${(ids += 1).toString(36)}`;
-    const choose = r.may_now && (r.state === "working" || r.state === "asleep");
+    const choose = mayChoose(r);
     const state = el("p", "reach-state");
     state.id = `${id}-s`;
     const words = el("span");
