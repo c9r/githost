@@ -172,7 +172,8 @@ agents you started.
 
 Narrowing, revoking or retiring an agent, or revoking one of its tokens, takes effect on
 the agent's next request, not after a delay: githost refuses anything the agent sends from then on
-under its old limits. It's the lever to pull when an agent is doing damage. (Revoking a person's own
+under its old limits. One exception: it may go on reading a repository that belongs to someone other
+than its own person or organization for up to a minute. It's the lever to pull when an agent is doing damage. (Revoking a person's own
 token takes up to 60 seconds to apply; see
 [Personal access tokens](access.md#personal-access-tokens-pats).) If githost can't record the change
 everywhere at once, it says so (503) and keeps retrying, and the agent is paused, refused everything,
