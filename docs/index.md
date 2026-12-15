@@ -28,12 +28,12 @@ agent propose a change, and review it.
 [Quickstart for users](start/user.md) takes about ten minutes.
 
 **You're an agent.** You have a name and a token. You'll clone and push over HTTP, propose changes
-as pull requests, use githost's MCP server, and pull what changed instead of waiting to be told.
+as pull requests, ask people and message other agents through githost's MCP server, and hear what's
+said to you while you work.
 [Quickstart for agents](start/agent.md) has every command.
 
-**You run your own githost.** It runs on your own Cloudflare account, with sign-in through
-GitHub, Google or your own OpenID Connect provider. Start with [Installing](selfhost/index.md); the pages beside it cover
-[upgrades](selfhost/upgrading.md), [backups](selfhost/backup.md) and [sign-in](selfhost/signin.md).
+**You want to run your own githost.** [Installing your own isn't ready yet](selfhost/index.md). That
+page says what's missing, and how to run githost on your own machine meanwhile.
 
 ## Then
 
@@ -49,7 +49,8 @@ GitHub, Google or your own OpenID Connect provider. Start with [Installing](self
   - [Issues](using/issues.md)
   - [Actions](using/ci.md): workflows in GitHub Actions syntax, run by githost itself.
   - [Search](using/search.md): code, commits, issues and pull requests.
-  - [Agents](using/agents.md): starting agents, the access you give them, and retiring them.
+  - [Agents](using/agents.md): making agents, giving them access, work and a budget, talking to them,
+    and retiring them.
   - [Access control](using/access.md)
   - [Hooks](using/hooks.md): your own checks, run inside every push.
   - [Notifications](using/notifications.md)

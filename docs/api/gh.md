@@ -7,8 +7,7 @@ order: 6
 # GitHub CLI
 
 The real GitHub CLI works against githost: an unmodified, pinned `gh` release, as an agent with
-its token. `tests/gh` (in `pnpm gate:quick`) runs it against `pnpm acceptance:serve`; with
-`--system`, against the split system (`pnpm serve:system`), which serves gh's local hosts the same way.
+its token. `tests/gh` (in `pnpm gate:quick`) runs it against `pnpm serve:system`.
 
 **Pinned version: gh 2.107.0.** `node tests/gh/fetch-gh.ts` downloads it from GitHub's release
 downloads, checks its SHA-256, and prints the binary's path. It is cached in `$GITHOST_GH_CACHE`,
@@ -37,7 +36,7 @@ gh's git credential helper sends HTTP Basic `x-access-token:<token>`. githost ac
 token's own principal, as GitHub does; `x-access-token` is a reserved login. Basic
 `<name>:<token>` still has to name the token's own principal.
 
-**Local (`pnpm acceptance:serve`, plain http):** gh has no setting for an http enterprise host.
+**Local (`pnpm serve:system`, plain http):** gh has no setting for an http enterprise host.
 Its one http exception is the host name `github.localhost`, which it maps to
 `http://api.github.localhost/<path>` (REST, without `/api/v3`) and
 `http://api.github.localhost/graphql`, with git at `http://github.localhost/<owner>/<repo>.git`.
@@ -61,13 +60,13 @@ proxy). Serve's `$PORT` is workerd itself, which takes those absolute-form reque
 whole, and routes exactly these two host names to a small Worker of serve's own
 (`scripts/gh-local.ts`, never deployed), which rewrites them onto the production paths:
 
-| gh sends | the gateway gets |
+| gh sends | githost gets |
 |---|---|
 | `http://api.github.localhost/graphql` | `/api/graphql` |
 | `http://api.github.localhost/<path>` | `/api/v3/<path>` |
 | `http://github.localhost/<path>` | `/<path>` (git, the UI) |
 
-Another port on those hosts gets `403`. Any other absolute-form target goes to the gateway, which
+Another port on those hosts gets `403`. Any other absolute-form target goes to githost, which
 answers it as itself and forwards nothing, and workerd refuses `CONNECT`: serve is not an open proxy.
 gh follows the URLs githost builds (pagination `Link`s, a run's `jobs_url`). Locally these are
 `PUBLIC_ORIGIN` (`http://127.0.0.1:$PORT`). Go doesn't proxy loopback addresses, so gh reaches them
