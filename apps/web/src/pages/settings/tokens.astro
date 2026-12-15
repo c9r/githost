@@ -36,6 +36,8 @@ const mayFull = agent === null && Astro.locals.me?.kind === "user";
 const mayMake = !mayFull || Astro.locals.me?.signedIn === true;
 const DAYS = [7, 30, 90, 365] as const;
 const NEVER = "never";
+/** What no expiration means for whoever keeps the token, beside the choice and where it's checked. */
+const NEVER_MEANS = "It works until you revoke it, for anyone who can read it where you keep it. Revoke it here when you stop using it, or the machine it's on.";
 
 let owner;
 try {
@@ -208,7 +210,7 @@ const now = Date.now();
               <dt>Permissions</dt>
               <dd><ul>{TOKEN_PERMISSIONS.filter((p) => typed.permissions[p.key]).map((p) => <li>{p.label}: {typed.permissions[p.key]}</li>)}</ul></dd>
               <dt>Expiration</dt>
-              <dd>{typed.expires === NEVER ? "Never. It works until you revoke it." : `In ${typed.expires} days`}</dd>
+              <dd>{typed.expires === NEVER ? `Never. ${NEVER_MEANS}` : `In ${typed.expires} days`}</dd>
             </dl>
             {typed.permissions.metadata === undefined && <p class="token-full-note"><Icon name="alert" /> <span>Without Metadata: read, it can't give an agent a role on a repository.</span></p>}
           </div>
@@ -257,6 +259,7 @@ const now = Date.now();
                 </select>
               </div>
             </div>
+            <p class="token-full-note token-never"><Icon name="alert" /> <span><strong>No expiration.</strong> {NEVER_MEANS}</span></p>
             {mayFull && (
               <fieldset class="token-set">
                 <legend>What it can do</legend>
@@ -384,7 +387,8 @@ const now = Date.now();
   .token-set:not(:has(input[name="repositories"][value="selected"]:checked)) .token-repos { display: none; }
   /* Full access has no repositories or permissions to choose, and says what it means instead. */
   form:has(input[name="access"][value="full"]:checked) .token-fine,
-  form:not(:has(input[name="access"][value="full"]:checked)) .token-full-note { display: none; }
+  form:not(:has(input[name="access"][value="full"]:checked)) .token-set .token-full-note,
+  form:not(:has(#token-expires option[value="never"]:checked)) .token-never { display: none; }
   .token-full-note {
     display: flex;
     gap: var(--space-2);
