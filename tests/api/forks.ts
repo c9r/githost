@@ -36,7 +36,7 @@ interface Ref {
 }
 
 export async function run(t: Helpers) {
-  const { check, eq, ok, call, git, sh, tmp, mk, bearer, remote, R } = t;
+  const { check, eq, ok, call, git, sh, tmp, mk, bearer, remote, R, until } = t;
   const expect: Helpers["expect"] = t.expect;
   const alice = await mk("fk-alice"); // parent's writer
   const rita = await mk("fk-rita"); // parent's reader, forks it
@@ -306,13 +306,22 @@ export async function run(t: Helpers) {
   await check(
     "forks: many pushes repack the fork (borrowed packs merged), clones stay whole",
     async () => {
+      const packs = async () =>
+        (await ok<{ packs: string[] }>("GET", `${V(fork)}/forks/network`))
+          .packs;
+      const borrowed = await packs();
       for (let i = 0; i < 10; i++) {
         await commit(fdir, `n${i}.txt`, `${i}\n`, `fork push ${i}`);
         await git(fdir, "push", "-q", "origin", "main");
       }
       const head = await git(fdir, "rev-parse", "HEAD");
-      // The repack runs in the Repo DO's alarm; give it a moment, then clone and check.
-      await new Promise((r) => setTimeout(r, 1500));
+      // The repack runs in the Repo DO's alarm: wait until it has merged the borrowed packs.
+      await until(
+        packs,
+        (now) => !borrowed.some((k) => now.includes(k)),
+        "the fork's repack to merge its borrowed packs",
+        60_000,
+      );
       const d = join(tmp, "fk-clone5");
       await git(tmp, "clone", "-q", remote(fork, rita), d);
       eq(await git(d, "rev-parse", "HEAD"), head, "head");

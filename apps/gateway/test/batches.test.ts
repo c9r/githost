@@ -4,7 +4,7 @@
 // Here: production's config, and a self-hosted instance's render of it, hand each consumer that
 // batch, and 100 tenants' events, delivered in production's batches, go through the router, the
 // index and notify with no message retried, so none can reach the dead-letter queue however
-// Cloudflare counts a retry. Local development (wrangler.jsonc) keeps larger batches on purpose:
+// Cloudflare counts a retry. A local build (resources("local")) keeps larger batches on purpose:
 // Miniflare drains one batch at a time per queue (program projects/platform/notebooks/events.md).
 import type { MessageBatch } from "@cloudflare/workers-types";
 import { env, runInDurableObject } from "cloudflare:test";
@@ -17,34 +17,7 @@ import { indexConsumer, Q, ROUTES, router } from "../src/events/queue";
 import { notifyConsumer } from "../src/events/notify";
 import { fakeBatch, fakeMessage, type FakeMessage } from "./batch";
 import { envWith, sink } from "./env-with";
-import local from "../wrangler.jsonc?raw";
-import production from "../wrangler.production.jsonc?raw";
-
-type Consumers = {
-  queues?: { consumers?: { queue: string; max_batch_size?: number }[] };
-};
-
-/** JSONC as JSON: comments out (outside strings), then trailing commas. */
-function jsonc(text: string): unknown {
-  let out = "";
-  for (let i = 0; i < text.length; i++) {
-    const c = text[i];
-    if (c === '"') {
-      const end = /"(?:[^"\\]|\\.)*"/y;
-      end.lastIndex = i;
-      const m = end.exec(text);
-      if (m === null) throw new Error(`unterminated string at ${i}`);
-      out += m[0];
-      i += m[0].length - 1;
-    } else if (c === "/" && text[i + 1] === "/") {
-      while (i < text.length && text[i] !== "\n") i++;
-      out += "\n";
-    } else if (c === "/" && text[i + 1] === "*") {
-      i = text.indexOf("*/", i + 2) + 1;
-    } else out += c;
-  }
-  return JSON.parse(out.replace(/,(\s*[}\]])/g, "$1"));
-}
+import { resources, type Mode } from "../resources";
 
 const N = 100;
 const T0 = 610_000;
@@ -84,21 +57,18 @@ const retried = <T>(ms: FakeMessage<T>[]) =>
 describe("batches: each consumer takes its configured batch whole", () => {
   it("production gives each consumer its batch; local batches are no smaller", () => {
     expect(Object.keys(BATCHES).sort()).toEqual(Object.keys(CONSUMERS).sort());
-    const sizes = (t: Consumers) =>
+    const sizes = (m: Mode): Record<string, number> =>
       Object.fromEntries(
-        (t.queues?.consumers ?? []).map((c) => [c.queue, c.max_batch_size]),
+        resources(m).queues.consumers.map((c) => [c.queue, c.maxBatchSize]),
       );
-    expect(
-      sizes(jsonc(production) as Consumers),
-      "wrangler.production.jsonc",
-    ).toEqual(BATCHES);
+    expect(sizes("production"), "production").toEqual(BATCHES);
     // A self-hosted instance renders production's sizes: tests/selfhost checks the render.
-    const dev = sizes(jsonc(local) as Consumers);
-    expect(Object.keys(dev).sort(), "wrangler.jsonc").toEqual(
+    const dev = sizes("local");
+    expect(Object.keys(dev).sort(), "local").toEqual(
       Object.keys(BATCHES).sort(),
     );
     for (const [q, n] of Object.entries(BATCHES))
-      expect(dev[q], `wrangler.jsonc ${q}`).toBeGreaterThanOrEqual(n);
+      expect(dev[q], `local ${q}`).toBeGreaterThanOrEqual(n);
   });
 
   it("100 tenants' events through the router, the index and notify, in configured batches: none retried, all delivered", async () => {

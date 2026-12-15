@@ -4,10 +4,11 @@
 // route, and answer errors as lib's HttpError bodies. A route whose body isn't ported answers 501.
 import { importIssuerKeys } from "@githost/lib/claims";
 import { HttpError } from "@githost/lib/http-error";
-import { toHttpErrorResponse } from "@githost/lib/http-error-response";
+import { errorResponse } from "./error-response.ts";
 import type { Env } from "./cloudflare.ts";
 import * as AgentsService from "./agents/agents-service.ts";
 import * as CredentialService from "./credential/credential-service.ts";
+import * as OAuthService from "./oauth/oauth-service.ts";
 import { matchRoute, readCaller, requireAccepted } from "./route-guard.ts";
 import * as SignInService from "./signin/signin-service.ts";
 import { SERVICE_ROUTES } from "./routes.ts";
@@ -31,6 +32,14 @@ async function route(request: Request, env: Env): Promise<Response> {
   switch (route.method + " " + route.path) {
     case "POST /service/credentials/verify":
       return await CredentialService.postServiceVerify(env, request);
+    case "GET /service/oauth/request":
+      return await OAuthService.getRequest(signin, request);
+    case "POST /service/oauth/consent":
+      return await OAuthService.postConsent(signin, request);
+    case "GET /service/connections":
+      return await OAuthService.getConnections(signin);
+    case "DELETE /service/connections/:id":
+      return await OAuthService.deleteConnection(signin, param("id"));
     case "POST /service/acceptance/agents":
       return await AgentsService.postAcceptanceAgent(env, request, rid);
     case "GET /service/signin/info":
@@ -45,6 +54,10 @@ async function route(request: Request, env: Env): Promise<Response> {
       return await SignInService.postInvite(signin, request);
     case "DELETE /service/signin/invites/:email":
       return await SignInService.deleteInvite(signin, param("email"));
+    case "POST /service/signin/links":
+      return await SignInService.postLink(signin, request);
+    case "DELETE /service/signin/links/:login":
+      return await SignInService.deleteLink(signin, param("login"));
     case "GET /service/signin/identities":
       return await SignInService.getIdentities(signin);
     case "DELETE /service/signin/identities/:provider/:subject":
@@ -67,9 +80,7 @@ async function fetchService(request: Request, env: Env): Promise<Response> {
   try {
     return await route(request, env);
   } catch (error) {
-    if (!(error instanceof HttpError) || error.status === 500)
-      console.error(error);
-    return toHttpErrorResponse(error);
+    return errorResponse(error);
   } finally {
     if (!request.bodyUsed) await request.body?.pipeTo(new WritableStream());
   }

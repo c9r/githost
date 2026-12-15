@@ -16,7 +16,7 @@ import { DurableObject } from "cloudflare:workers";
 import type { DurableObjectState } from "@cloudflare/workers-types";
 import { importIssuerKeys } from "@githost/lib/claims";
 import { HttpError } from "@githost/lib/http-error";
-import { toHttpErrorResponse } from "@githost/lib/http-error-response";
+import { errorResponse } from "../error-response.ts";
 import { applyAspectMigrations, type Migration } from "@githost/lib/migrate";
 import * as QueueOps from "@githost/lib/queue-ops";
 import * as QueueSql from "@githost/lib/queue-sql";
@@ -26,6 +26,8 @@ import * as AgentsOps from "../agents/agents-ops.ts";
 import * as AgentsSql from "../agents/agents-sql.ts";
 import * as BudgetDomain from "../budget/budget-domain.ts";
 import * as LedgerSql from "../budget/ledger-sql.ts";
+import * as ConnectorDomain from "../connector/connector-domain.ts";
+import * as ConnectorSql from "../connector/connector-sql.ts";
 import * as CredentialDomain from "../credential/credential-domain.ts";
 import * as CredentialSql from "../credential/credential-sql.ts";
 import * as RateLimitDomain from "../ratelimit/ratelimit-domain.ts";
@@ -58,6 +60,7 @@ const MIGRATIONS: readonly Migration[] = [
   ...AgentsSql.migrations,
   ...LedgerSql.migrations,
   ...RunnerSql.migrations,
+  ...ConnectorSql.migrations,
   ...SessionSql.migrations,
   ...TranscriptSql.migrations,
 ];
@@ -85,9 +88,7 @@ class AccountDomain extends DurableObject<Env> {
     try {
       return await this.route(request);
     } catch (error) {
-      if (!(error instanceof HttpError) || error.status === 500)
-        console.error(error);
-      return toHttpErrorResponse(error);
+      return errorResponse(error);
     } finally {
       if (!request.bodyUsed) await request.body?.pipeTo(new WritableStream());
       if (this.context !== undefined)
@@ -289,6 +290,14 @@ class AccountDomain extends DurableObject<Env> {
         return await BudgetDomain.putChild(access, params["id"] ?? "", request);
       case "POST /budget/fund":
         return await BudgetDomain.postFund(access, request);
+      case "POST /connector/codes":
+        return await ConnectorDomain.postCodes(access, request);
+      case "POST /connector/token":
+        return await ConnectorDomain.postToken(access, request);
+      case "GET /connector/grants":
+        return ConnectorDomain.getGrants(access);
+      case "DELETE /connector/grants/:id":
+        return ConnectorDomain.deleteGrant(access, params["id"] ?? "");
       case "GET /site-admin":
         return AccountOps.json({ siteAdmin: context.entity.siteAdmin });
       case "PUT /site-admin":

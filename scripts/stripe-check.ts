@@ -27,7 +27,6 @@ import { fileURLToPath } from "node:url";
 import { randomBytes } from "node:crypto";
 import { servePort } from "../tests/port.ts";
 import { toolPath } from "../tests/billing/fetch-pinned.ts";
-import { serveSlot } from "./serve-slots.ts";
 
 /** What this script reads of Stripe's responses. */
 interface StripeObject {
@@ -196,7 +195,6 @@ await must(
   "githost serving with billing on (pnpm acceptance:serve)",
   async () => {
     const log = createWriteStream(join(tmp, "serve.log"));
-    await serveSlot();
     const child = spawn("pnpm", ["acceptance:serve"], {
       cwd: root,
       env: {

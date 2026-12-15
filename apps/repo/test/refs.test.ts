@@ -152,6 +152,78 @@ describe("refs", () => {
     );
   });
 
+  it("streams the whole log as the acceptance interface's array, past a page, naming agents as their seals did", async () => {
+    const stub = await fresh("refs-log-stream");
+    const updates = 2_345;
+    await runInDurableObject(
+      stub,
+      (_instance: RepoDomain, state: DurableObjectState) => {
+        const sql = state.storage.sql;
+        let old = ZERO_OID;
+        for (let i = 0; i < updates; i++) {
+          const next = (i + 1).toString(16).padStart(40, "0");
+          // An acceptance agent (owned by the org, id 1), a person, and no one, in turn.
+          const write: Refs.Write =
+            i % 3 === 0
+              ? pushBy(1_100_000_000_000, 1, "acceptance/writer")
+              : i % 3 === 1
+                ? pushBy(11, null, "u11")
+                : { ...pushBy(11, null), act: Acts.nobody };
+          RefsSql.apply(
+            sql,
+            [{ name: "refs/heads/main", old, new: next }],
+            write,
+            i + 1,
+            true,
+          );
+          old = next;
+        }
+      },
+    );
+    const acceptance = await testSeal({
+      iss: "api",
+      key: TEST_KEYS.apiPrivate,
+      sub: { kind: "service", purpose: "acceptance", anonymous: true },
+    });
+    const res = await stub.fetch("https://repo/log?format=acceptance", {
+      headers: { authorization: "Bearer " + acceptance },
+    });
+    expect(res.status).toBe(200);
+    const log = await res.json<Refs.AcceptanceLogEntry[]>();
+    expect(log).toHaveLength(updates);
+    expect(log[0]).toEqual({
+      agent: "writer",
+      ref: "refs/heads/main",
+      old: ZERO_OID,
+      new: "1".padStart(40, "0"),
+    });
+    expect(log[1]?.agent).toBe("u11");
+    expect(log[2]?.agent).toBe("");
+    expect(log.at(-1)?.new).toBe(updates.toString(16).padStart(40, "0"));
+    for (let i = 1; i < log.length; i++)
+      expect(log[i]?.old).toBe(log[i - 1]?.new);
+
+    // Only the acceptance interface reads it so.
+    const person = await stub.fetch("https://repo/log?format=acceptance", {
+      headers: await owner(),
+    });
+    expect(person.status).toBe(403);
+  });
+
+  it("streams an empty log as an empty array", async () => {
+    const stub = await fresh("refs-log-empty");
+    const acceptance = await testSeal({
+      iss: "api",
+      key: TEST_KEYS.apiPrivate,
+      sub: { kind: "service", purpose: "acceptance", anonymous: true },
+    });
+    const res = await stub.fetch("https://repo/log?format=acceptance", {
+      headers: { authorization: "Bearer " + acceptance },
+    });
+    expect(res.status).toBe(200);
+    expect(await res.text()).toBe("[]");
+  });
+
   it("logs every update in order with its agent, for api's acceptance seal only", async () => {
     const stub = await fresh("refs-log");
     await runInDurableObject(
@@ -593,5 +665,52 @@ describe("refs", () => {
     expect(refused.status).toBe(403);
     const body = await refused.json<{ message: string }>();
     expect(body.message).toContain("force pushes are not allowed");
+  });
+
+  it("takes a front's collab claim on the caller's seal, deciding as that caller", async () => {
+    const stub = await fresh("refs-front");
+    await runInDurableObject(
+      stub,
+      (_instance: RepoDomain, state: DurableObjectState) => {
+        const sql = state.storage.sql;
+        RefsSql.apply(
+          sql,
+          [{ name: "refs/heads/main", old: ZERO_OID, new: A }],
+          pushBy(7, 11),
+          1,
+          true,
+        );
+      },
+    );
+    const sealed = (await owner())["authorization"]?.slice("Bearer ".length);
+    const front = async (purpose: string): Promise<Record<string, string>> => ({
+      authorization:
+        "Bearer " +
+        (await testSeal({
+          iss: "api",
+          key: TEST_KEYS.apiPrivate,
+          sub: { kind: "service", purpose, on: sealed ?? "" },
+        })),
+    });
+    const ok = await stub.fetch("https://repo/refs", {
+      headers: await front("collab"),
+    });
+    expect(ok.status).toBe(200);
+    expect((await ok.json<RefPage>()).items.map((r) => r.name)).toEqual([
+      "refs/heads/main",
+    ]);
+    // A route that takes no anonymous caller: another purpose is refused at the edge.
+    const other = await stub.fetch("https://repo/refs/kept/1/restore", {
+      method: "POST",
+      headers: await front("reads"),
+      body: "{}",
+    });
+    expect(other.status).toBe(401);
+    const kept = await stub.fetch("https://repo/refs/kept/1/restore", {
+      method: "POST",
+      headers: await front("collab"),
+      body: "{}",
+    });
+    expect(kept.status).toBe(404);
   });
 });

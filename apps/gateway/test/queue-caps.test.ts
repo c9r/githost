@@ -1,6 +1,7 @@
 // Queue consumers hold their batch bounds in code, not only in wrangler's max_batch_size (issue
 // queue-batch-caps-in-code): a batch larger than configured is worked up to the bound and the rest
 // retried, so an invocation's subrequests stay fixed whatever the runtime hands it.
+import { constructed } from "./construct";
 import { env, runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { Budget, budgeted, runWith } from "../src/budget";
@@ -94,12 +95,15 @@ describe("queue consumers bound their batches in code", () => {
 
   it("a fork branch's pull requests past FORK_PULLS_FOLLOWED go on as one more fork_sync naming only them", async () => {
     const head = "c".repeat(40);
-    await runInDurableObject(repoStub(env, "qc-org/fork5"), async (r: Repo) => {
-      r["sql"].exec(
-        "INSERT OR REPLACE INTO refs (name, oid) VALUES ('refs/heads/fx', ?)",
-        head,
-      );
-    });
+    await runInDurableObject(
+      await constructed(repoStub(env, "qc-org/fork5")),
+      async (r: Repo) => {
+        r["sql"].exec(
+          "INSERT OR REPLACE INTO refs (name, oid) VALUES ('refs/heads/fx', ?)",
+          head,
+        );
+      },
+    );
     const sent: QueueBody[] = [];
     const queue: { send(body: QueueBody): Promise<unknown> } = {
       send: async (b) => void sent.push(b),

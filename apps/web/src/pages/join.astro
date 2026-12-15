@@ -1,0 +1,47 @@
+---
+// A new person's first sign-in: choose a username. The provider's answer waits in a sealed,
+// short-lived cookie auth set (its signin-flow.ts); the form posts to auth's /signin/join.
+import AuthSheet from "../components/AuthSheet.astro";
+import Button from "../components/Button.astro";
+import Flash from "../components/Flash.astro";
+import { JOIN_ERRORS, claimInProgress, noSignInInfo, shownAs } from "../lib/signin";
+
+const q = Astro.url.searchParams;
+const login = (q.get("login") ?? "").slice(0, 39);
+// The first administrator joining: auth's claim cookie is there (only its presence is read here).
+const claim = claimInProgress(Astro.cookies);
+const info = await Astro.locals.services.signInInfo().catch(() => noSignInInfo);
+const via = info.providers.find((p) => p.id === q.get("provider"))?.name ?? "your provider";
+const as = shownAs(q.get("as"));
+const instance = info.name || "githost";
+const error = JOIN_ERRORS[q.get("error") ?? ""] ?? null;
+---
+<AuthSheet title={claim ? "Set up your administrator account" : `Welcome to ${instance}`} pageTitle="Choose your username">
+  <Fragment slot="sub">You signed in with {via}{as ? <> as <strong class="auth-as">{as}</strong></> : null}.</Fragment>
+  {error && <div id="username-error"><Flash variant="danger" title="Couldn't save." focus>{error}</Flash></div>}
+  <p>Choose the username people and agents will see on your work here. It's permanent, so pick one you'll keep.</p>
+  <form method="post" action="/signin/join">
+    <div class="field">
+      <label for="login">Username</label>
+      <input
+        id="login"
+        name="login"
+        type="text"
+        class="mono"
+        required
+        maxlength="39"
+        pattern="[A-Za-z0-9][A-Za-z0-9._\-]{0,38}"
+        value={login}
+        autocomplete="username"
+        spellcheck="false"
+        autocapitalize="none"
+        autofocus
+        aria-describedby={`login-hint${error ? " username-error" : ""}`}
+        aria-invalid={error ? "true" : undefined}
+      />
+      <span class="hint" id="login-hint">Letters, digits, dots, hyphens and underscores; up to 39.</span>
+    </div>
+    <Button variant="primary" type="submit" size="lg" block>{claim ? "Create account and claim this instance" : "Create account"}</Button>
+  </form>
+  <p slot="foot">Not you? <a href="/signin">Start over</a>.</p>
+</AuthSheet>

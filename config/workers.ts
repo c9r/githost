@@ -206,9 +206,7 @@ export const QUEUES: Readonly<
  * there: the check reads them from the data alone, and the system serve leaves them out. The list
  * may only shrink.
  */
-export const PENDING: ReadonlyMap<Role, string> = new Map([
-  ["web", "the web port moves apps/web's Astro config onto workerConfig"],
-]);
+export const PENDING: ReadonlyMap<Role, string> = new Map<Role, string>([]);
 
 /** Pages that stay web's whatever else routes on the host (VizMode keeps them off auth too). */
 export const WEB_ONLY: readonly string[] = ["/privacy", "/terms"];

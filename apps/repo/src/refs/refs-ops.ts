@@ -3,11 +3,43 @@
 // transaction re-reads the kept tip and the ref and moves it with RefsSql.apply. What the restore
 // replaces is kept in turn, so a restore is undone the same way.
 import { HttpError } from "@githost/lib/http-error";
+import * as MergeOps from "../merge/merge-ops.ts";
 import { can, decidingClaims } from "../repo/can.ts";
 import type * as Repo from "../repo/repo.ts";
 import type * as Refs from "./refs.ts";
 import { isRefName, ZERO_OID } from "./refs.ts";
 import * as RefsSql from "./refs-sql.ts";
+
+const HEADS = "refs/heads/";
+const QUEUE_REFS = "refs/heads/gh-readonly-queue/";
+
+/**
+ * Every ref write's one door, inside the caller's transaction (synchronous, no await): RefsSql.apply,
+ * then what follows a moved ref in this Domain. The push (/git/receive/commit), a restore, a merge
+ * and the merge queue's group refs all write through here, so what a moved branch sets off (the
+ * merge aspect's baseMoved: mergeability, the queue, auto-merge) can't be missed by one of them.
+ */
+function applyRefs(
+  access: Repo.ContextAccess,
+  commands: readonly Refs.Command[],
+  write: Refs.Write,
+  now: number,
+  atomic: boolean,
+): Refs.Result[] {
+  const results = RefsSql.apply(
+    access.context.sql,
+    commands,
+    write,
+    now,
+    atomic,
+  );
+  // A branch that moved (or was deleted) recomputes its pulls' mergeability (MergeOps.baseMoved,
+  // one queued merge/base step each); the merge queue's own refs aren't bases.
+  for (const r of results)
+    if (r.ok && r.name.startsWith(HEADS) && !r.name.startsWith(QUEUE_REFS))
+      MergeOps.baseMoved(access, r.name.slice(HEADS.length), now);
+  return results;
+}
 
 const notKept = (): never => {
   throw new HttpError({
@@ -68,8 +100,8 @@ async function restoreKept(
         type: "conflict",
         message: `${target} moved while restoring: it's at ${now2} now`,
       });
-    const [result] = RefsSql.apply(
-      context.sql,
+    const [result] = applyRefs(
+      access,
       [
         {
           name: target,
@@ -88,6 +120,7 @@ async function restoreKept(
         reason: answer.bypass !== null ? "bypass" : "restore",
         session,
         chain: subject.chain,
+        login: subject.login,
       },
       now,
       true,
@@ -102,4 +135,4 @@ async function restoreKept(
   });
 }
 
-export { restoreKept };
+export { applyRefs as apply, restoreKept };

@@ -1,0 +1,82 @@
+// Engine fakes for the Repo Domain's ports: `noEngine` for tests that never reach the engine (a
+// call fails the test), and `engineAnswering` for those that do, recording each call.
+import type { CodeActions } from "@githost/engine/contract";
+import type * as Engine from "../../src/repo/engine-port.ts";
+
+const unexpected = (what: string): Promise<never> =>
+  Promise.reject(new Error("unexpected engine call: " + what));
+
+const noEngine: Engine.Port = {
+  code(action) {
+    return unexpected(action);
+  },
+  listPacks() {
+    return unexpected("listPacks");
+  },
+  deletePacks() {
+    return unexpected("deletePacks");
+  },
+};
+
+/**
+ * A fake engine's R2: the keys stored, listed `page` at a time, and deleted, each call recorded
+ * in `calls` (`list` or `delete`).
+ */
+function enginePacks(
+  stored: Set<string>,
+  calls: string[],
+  page = 1000,
+): Engine.Port {
+  return {
+    ...noEngine,
+    listPacks(repo, cursor) {
+      calls.push("list");
+      const all = [...stored].filter((k) => k.startsWith(`${repo}/`)).sort();
+      const from = cursor === null ? 0 : Number(cursor);
+      const objects = all
+        .slice(from, from + page)
+        .map((key) => ({ key, uploaded: 0, size: 1 }));
+      return Promise.resolve({
+        objects,
+        cursor: from + page < all.length ? String(from + page) : null,
+      });
+    },
+    deletePacks(repo, keys) {
+      calls.push("delete");
+      for (const k of keys) {
+        if (!k.startsWith(`${repo}/`))
+          return Promise.reject(new Error(`${k} isn't ${repo}'s`));
+        stored.delete(k);
+      }
+      return Promise.resolve(keys.length);
+    },
+  };
+}
+
+interface EngineCall {
+  readonly action: keyof CodeActions;
+  readonly params: unknown;
+  readonly purpose: "code" | "push";
+}
+
+/** A fake answering `mergeability` with `answer`, recording calls in `calls`. */
+function engineAnswering(
+  answer: Engine.Answer<CodeActions["mergeability"]["answer"]>,
+  calls: EngineCall[],
+): Engine.Port {
+  return {
+    ...noEngine,
+    code(action, params, purpose) {
+      calls.push({ action, params, purpose });
+      if (action !== "mergeability")
+        return Promise.reject(new Error("unexpected engine call: " + action));
+      // The one action this fake answers: its answer is mergeability's.
+      return Promise.resolve(
+        answer as Engine.Answer<CodeActions[typeof action]["answer"]>,
+      );
+    },
+  };
+}
+
+export type { EngineCall };
+export { noEngine, engineAnswering, enginePacks };

@@ -16,6 +16,7 @@ import type * as Service from "../service/service.ts";
 const SIGNIN_MIGRATIONS: readonly string[] = [
   "0001-signin.sql",
   "0002-joins.sql",
+  "0003-links.sql",
 ];
 
 /** Most identities one person may link, and most invites listed. */
@@ -303,6 +304,130 @@ function deleteJoinQuery(ref: IdentityRef): Query<{ join_key: string }[]> {
   };
 }
 
+// ---- sign-in links
+
+type LinkRow = {
+  hash: string;
+  account_id: number;
+  created_by: number;
+  created_at: number;
+  expires_at: number;
+};
+
+const LINK_COLUMNS = "hash, account_id, created_by, created_at, expires_at";
+
+/** A person's sign-in link, replacing any they had: one statement each, in one batch. */
+function issueLinkQueries(
+  link: LinkRow,
+): readonly [Query<LinkRow[]>, Query<LinkRow[]>] {
+  return [
+    {
+      sql: "DELETE FROM links WHERE account_id = ? RETURNING " + LINK_COLUMNS,
+      params: [link.account_id],
+    },
+    {
+      sql:
+        "INSERT INTO links (" +
+        LINK_COLUMNS +
+        ") VALUES (?, ?, ?, ?, ?) RETURNING " +
+        LINK_COLUMNS,
+      params: [
+        link.hash,
+        link.account_id,
+        link.created_by,
+        link.created_at,
+        link.expires_at,
+      ],
+    },
+  ];
+}
+
+/** A link that's still good, by its code's hash. */
+function liveLinkQuery(hash: string, now: number): Query<LinkRow[]> {
+  return {
+    sql:
+      "SELECT " +
+      LINK_COLUMNS +
+      " FROM links WHERE hash = ? AND expires_at > ?",
+    params: [hash, now],
+  };
+}
+
+/** Revoke a person's link. */
+function revokeLinkQuery(accountId: number): Query<LinkRow[]> {
+  return {
+    sql: "DELETE FROM links WHERE account_id = ? RETURNING " + LINK_COLUMNS,
+    params: [accountId],
+  };
+}
+
+/**
+ * Follow a sign-in link with the identity a provider vouched for, in one batch: refused ("stale")
+ * unless the link is good, and ("admission") when its account has MAX_IDENTITIES; the identity
+ * linked to the link's account unless it's someone's already; then whose it is now; and the link
+ * used up only when the identity is its account's, so one linked elsewhere leaves it usable.
+ */
+function useLinkQueries(
+  hash: string,
+  identity: Omit<IdentityVal, "accountId">,
+  now: number,
+): readonly [
+  Query<{ reason: string }[]>,
+  Query<{ reason: string }[]>,
+  Query<IdentityRow[]>,
+  Query<IdentityRow[]>,
+  Query<LinkRow[]>,
+] {
+  const ofLink = "(SELECT account_id FROM links WHERE hash = ?)";
+  return [
+    refuse(
+      "stale",
+      "NOT EXISTS (SELECT 1 FROM links WHERE hash = ? AND expires_at > ?)",
+      [hash, now],
+    ),
+    refuse(
+      "admission",
+      "(SELECT count(*) FROM identities WHERE account_id = " +
+        ofLink +
+        ") >= ? AND NOT EXISTS (SELECT 1 FROM identities " +
+        "WHERE provider = ? AND issuer = ? AND subject = ?)",
+      [
+        hash,
+        MAX_IDENTITIES,
+        identity.provider,
+        identity.issuer,
+        identity.subject,
+      ],
+    ),
+    {
+      sql:
+        "INSERT INTO identities (" +
+        IDENTITY_COLUMNS +
+        ") SELECT ?, ?, ?, account_id, ?, ?, ? FROM links WHERE hash = ? " +
+        "ON CONFLICT (provider, issuer, subject) DO NOTHING RETURNING " +
+        IDENTITY_COLUMNS,
+      params: [
+        identity.provider,
+        identity.issuer,
+        identity.subject,
+        identity.email,
+        identity.createdAt,
+        identity.lastUsedAt,
+        hash,
+      ],
+    },
+    identityQuery(identity),
+    {
+      sql:
+        "DELETE FROM links WHERE hash = ? AND account_id = " +
+        "(SELECT account_id FROM identities WHERE provider = ? AND issuer = ? AND subject = ?) " +
+        "RETURNING " +
+        LINK_COLUMNS,
+      params: [hash, identity.provider, identity.issuer, identity.subject],
+    },
+  ];
+}
+
 // ---- invites
 
 type InviteRow = {
@@ -409,8 +534,12 @@ function deleteAdminQuery(accountId: number): Query<{ account_id: number }[]> {
   };
 }
 
-export type { IdentityRef, IdentityRow, IdentityVal, InviteRow };
+export type { IdentityRef, IdentityRow, IdentityVal, InviteRow, LinkRow };
 export {
+  issueLinkQueries,
+  liveLinkQuery,
+  revokeLinkQuery,
+  useLinkQueries,
   deleteJoinQuery,
   joinKeyQuery,
   takeStaleJoinsQuery,

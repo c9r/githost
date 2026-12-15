@@ -311,7 +311,7 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     aspect: "agents",
     method: "POST",
     path: "/agents",
-    accepts: [principal],
+    accepts: [principal, service(FRONTS, "agents")],
     subrequests: 5,
     summary:
       "Create an owned agent: its POST /, its name in the directory's display index (D1), its first token, the creator's child record; and D1's takeIdBlock once per 1,024 agents.",
@@ -732,36 +732,51 @@ const PUBLIC_ROUTES: readonly AuthPublic[] = [
     path: "/signin/:provider",
     shed: "address",
     subrequests: 2,
-    redirects: ["/signin", "/settings/sign-in", "/join/claim"],
+    redirects: ["/signin", "/settings/sign-in", "/join/claim", "/join/link"],
     summary:
-      "Start a sign-in (github, google, oidc; web's sign-in page posts here with `next`), a link (`intent=link`, from /settings/sign-in, signed in: the session at its account, 1), or a claim (`intent=claim` with `code`, from /join/claim: a sealed claim cookie lets someone new past the join policy, and the browser comes back to /join/claim): OIDC discovery when not cached (1), the flow state sealed in a cookie, and the browser to the provider, or to /signin?error=<code>. A provider that's off answers 404.",
+      "Start a sign-in (github, google, oidc; web's sign-in page posts here with `next`), a link (`intent=link`, from /settings/sign-in, signed in: the session at its account, 1), a claim (`intent=claim` with `code`, from /join/claim: a sealed claim cookie lets someone new past the join policy, and the browser comes back to /join/claim), or a sign-in link's (`intent=account`, from /join/link, with its cookie): OIDC discovery when not cached (1), the flow state sealed in a cookie, and the browser to the provider, or to /signin?error=<code>. A browser signed in already (the session, 1, only when it has a cookie) goes to /signin, unless it's linking; one that started at another address of the instance goes to /signin?error=host at the public one. A provider that's off answers 404.",
   },
   {
     method: "GET",
     path: "/signin/:provider/callback",
     shed: "address",
-    subrequests: 6,
-    redirects: ["/signin", "/join", "/join/refused", "/settings/sign-in"],
+    subrequests: 7,
+    redirects: [
+      "/signin",
+      "/join",
+      "/join/refused",
+      "/join/link",
+      "/settings/sign-in",
+    ],
     summary:
-      "The provider's return: the code exchange and the user (≤ 4: GitHub's token, user and emails; OIDC's token, discovery and JWKS), the identity in signin (1), the account's session (1). Sets the session cookie and redirects to `next`; someone new goes to /join with a sealed pending-join cookie; refused by the join policy, /join/refused; a link adds the identity (the session, 1; signin, 1) and goes back to /settings/sign-in; a failure, /signin?error=<code>.",
+      "The provider's return: the session, when the browser has a cookie (1: a signed-in browser goes to /signin, unless it's linking), the code exchange and the user (≤ 4: GitHub's token, user and emails; OIDC's token, discovery and JWKS), the identity in signin (1), the account's session (1). Sets the session cookie and redirects to `next`; someone new goes to /join with a sealed pending-join cookie; refused by the join policy, /join/refused; a link adds the identity and goes back to /settings/sign-in; a sign-in link links the identity to its account and uses the link (signin, 1), then the session; a failure, /signin?error=<code>.",
   },
   {
     method: "POST",
     path: "/signin/join",
     shed: "address",
-    subrequests: 6,
+    subrequests: 7,
     redirects: ["/join", "/join/refused", "/signin"],
     summary:
-      "web's join page posts the chosen login with the pending-join cookie: the admission again (signin, 1), the directory claim (D1), the identity and invite (one signin batch), the account's POST /, the session. Sets the session cookie and redirects to `next`, or back to /join?error=<code>. A join that stopped after the identity is finished by the next attempt; one that stopped after the claim is taken over by the same identity's next join (takeJoinClaim, 1).",
+      "web's join page posts the chosen login with the pending-join cookie: a signed-in browser (the session, 1, only when it has a cookie) goes to /signin; else the admission again (signin, 1), the directory claim (D1), the identity and invite (one signin batch), the account's POST /, the session. Sets the session cookie and redirects to `next`, or back to /join?error=<code>. A join that stopped after the identity is finished by the next attempt; one that stopped after the claim is taken over by the same identity's next join (takeJoinClaim, 1).",
+  },
+  {
+    method: "GET",
+    path: "/signin/link",
+    shed: "address",
+    subrequests: 2,
+    redirects: ["/join/link"],
+    summary:
+      "An administrator's one-time sign-in link (`?code=`): the link checked in signin (1) and its person named from the directory (1); the code's hash sealed into a 30-minute cookie, and the browser on to /join/link?for=<login>, or /join/link?error=link.",
   },
   {
     method: "POST",
     path: "/signin/claim",
     shed: "credential",
     subrequests: 3,
-    redirects: ["/join/claim", "/settings/instance"],
+    redirects: ["/join/claim", "/settings/instance/sign-in"],
     summary:
-      "The first administrator's claim, from web's claim page, signed in, with the claim code typed (`code`) or proven at the start (`intent=claim`'s sealed cookie): the session at its account (1), the claim in signin's settings (1), the account's PUT /site-admin (1). Redirects to /settings/instance, or back to /join/claim?error=<code>. The same person's claim again finishes one that stopped.",
+      "The first administrator's claim, from web's claim page, signed in, with the claim code typed (`code`) or proven at the start (`intent=claim`'s sealed cookie): the session at its account (1), the claim in signin's settings (1), the account's PUT /site-admin (1). Redirects to /settings/instance/sign-in?claimed=1, or back to /join/claim?error=<code>. The same person's claim again finishes one that stopped.",
   },
   {
     method: "POST",
@@ -779,7 +794,7 @@ const PUBLIC_ROUTES: readonly AuthPublic[] = [
     subrequests: 1,
     redirects: ["/connect"],
     summary:
-      "An OAuth client's authorization request: its metadata document, fetched once; then web's consent page, /connect?req=<signed request>, or the client's redirect with an error.",
+      "An OAuth client's authorization request: its metadata document, fetched once (public addresses only, 16 KiB, cached per isolate); then web's consent page, /connect?req=<sealed request>. A client or redirect it can't trust goes to /connect?error=invalid_client or invalid_request; any later error goes back on the client's redirect.",
   },
   {
     method: "POST",
@@ -873,6 +888,24 @@ const SERVICE_ROUTES: readonly Route[] = [
     accepts: [service(["web", "api"], "admin")],
     subrequests: 2,
     summary: "Withdraw an unused invitation: administrators.",
+  },
+  {
+    aspect: "signin",
+    method: "POST",
+    path: "/service/signin/links",
+    accepts: [service(["web", "api"], "admin")],
+    subrequests: 3,
+    summary:
+      "A one-time sign-in link for an existing person (`{login, hours?}`), replacing any they had: administrators (1), the person in the directory (1), the link's hash in signin (1). Its URL is shown once.",
+  },
+  {
+    aspect: "signin",
+    method: "DELETE",
+    path: "/service/signin/links/:login",
+    accepts: [service(["web", "api"], "admin")],
+    subrequests: 3,
+    summary:
+      "Revoke a person's sign-in link (404 when they have none): administrators (1), the directory (1), signin (1).",
   },
   {
     aspect: "signin",

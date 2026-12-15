@@ -1,0 +1,517 @@
+// The ci aspect's checks and statuses (migrations/ci). Only this module writes them. Every write
+// keeps the newest per (head, name) and per (oid, context) in ci_check_latest and ci_status_latest,
+// with its rank, so every read here is an index walk of what counts, however often a check reran.
+import type { SqlStorage } from "@cloudflare/workers-types";
+import type { Migration } from "@githost/lib/migrate";
+import migration0001 from "../../migrations/ci/0001-checks.sql";
+import type * as Merge from "../merge/merge.ts";
+import type * as Repo from "../repo/repo.ts";
+import type * as Ci from "./ci.ts";
+
+const ciMigrations: readonly Migration[] = [
+  { aspect: "ci", version: 1, name: "checks", sql: migration0001 },
+];
+
+/** The most failing contexts besides the required ones that one read reports (GitHub's checks box). */
+const MAX_FAILING = 50;
+/** The most statuses a combined status carries (GitHub's 100). */
+const MAX_COMBINED = 100;
+
+/** 0 failing, 1 pending, 2 passing: the failing come first. */
+type Rank = 0 | 1 | 2;
+
+const PASSING: readonly (Ci.Conclusion | null)[] = [
+  "success",
+  "neutral",
+  "skipped",
+];
+
+function checkRank(status: Ci.Status, conclusion: Ci.Conclusion | null): Rank {
+  if (status !== "completed") return 1;
+  return PASSING.includes(conclusion) ? 2 : 0;
+}
+
+function statusRank(state: Ci.StatusState): Rank {
+  return state === "pending" ? 1 : state === "success" ? 2 : 0;
+}
+
+const STATE_OF: readonly Merge.CheckState["state"][] = [
+  "failure",
+  "pending",
+  "success",
+];
+
+type CheckRow = {
+  readonly checkId: number;
+  readonly kind: "job" | "check";
+  readonly runId: number | null;
+  readonly attempt: number | null;
+  readonly jobKey: string | null;
+  readonly needs: string | null;
+  readonly suiteId: number;
+  readonly headOid: string;
+  readonly headBranch: string | null;
+  readonly name: string;
+  readonly status: Ci.Status;
+  readonly conclusion: Ci.Conclusion | null;
+  readonly steps: string | null;
+  readonly startedAt: number | null;
+  readonly completedAt: number | null;
+  readonly creatorId: number;
+  readonly creatorOwnerId: number | null;
+  readonly detailsUrl: string | null;
+  readonly externalId: string | null;
+  readonly outputTitle: string | null;
+  readonly outputSummary: string | null;
+  readonly outputText: string | null;
+  readonly annotations: number;
+  readonly annotationsDropped: number;
+  readonly version: number;
+  readonly createdAt: number;
+  readonly updatedAt: number;
+};
+
+const CHECK_COLUMNS =
+  "c.check_id AS checkId, c.kind AS kind, c.run_id AS runId, c.attempt AS attempt, c.job_key AS jobKey, " +
+  "c.needs AS needs, c.suite_id AS suiteId, c.head_oid AS headOid, c.head_branch AS headBranch, " +
+  "c.name AS name, c.status AS status, c.conclusion AS conclusion, c.steps AS steps, " +
+  "c.started_at AS startedAt, c.completed_at AS completedAt, c.creator_id AS creatorId, " +
+  "c.creator_owner_id AS creatorOwnerId, c.details_url AS detailsUrl, c.external_id AS externalId, " +
+  "c.output_title AS outputTitle, c.output_summary AS outputSummary, c.output_text AS outputText, " +
+  "c.annotations AS annotations, c.annotations_dropped AS annotationsDropped, c.version AS version, " +
+  "c.created_at AS createdAt, c.updated_at AS updatedAt";
+
+const strings = (json: string | null): string[] => {
+  const v: unknown = json === null ? [] : JSON.parse(json);
+  return Array.isArray(v)
+    ? v.filter((x): x is string => typeof x === "string")
+    : [];
+};
+
+const steps = (json: string | null): Ci.Step[] => {
+  const v: unknown = json === null ? [] : JSON.parse(json);
+  return Array.isArray(v) ? (v as Ci.Step[]) : [];
+};
+
+function fromCheckRow(repoId: number, r: CheckRow): Ci.CheckVal {
+  return {
+    repoId,
+    checkId: r.checkId,
+    version: String(r.version),
+    kind: r.kind,
+    runId: r.runId,
+    attempt: r.attempt,
+    suiteId: r.suiteId,
+    key: r.jobKey,
+    needs: strings(r.needs),
+    headOid: r.headOid,
+    headBranch: r.headBranch,
+    name: r.name,
+    status: r.status,
+    conclusion: r.conclusion,
+    steps: steps(r.steps),
+    startedAt: r.startedAt,
+    completedAt: r.completedAt,
+    creator: { accountId: r.creatorId, ownerId: r.creatorOwnerId },
+    detailsUrl: r.detailsUrl,
+    externalId: r.externalId,
+    output: {
+      title: r.outputTitle,
+      summary: r.outputSummary,
+      text: r.outputText,
+      annotations: r.annotations,
+      annotationsDropped: r.annotationsDropped,
+    },
+    log: "none",
+    logExpiresAt: null,
+    workflowName: null,
+    runEvent: null,
+    summaryBytes: null,
+    createdAt: r.createdAt,
+    updatedAt: r.updatedAt,
+  };
+}
+
+/** The suite of `creator` at `head`: its own, made on its first check there. */
+function suiteFor(
+  sql: SqlStorage,
+  head: Repo.Oid,
+  branch: string | null,
+  creator: Repo.Actor,
+  now: number,
+): number {
+  const found = sql
+    .exec<{ suiteId: number }>(
+      "SELECT suite_id AS suiteId FROM ci_suites WHERE head_oid = ? AND creator_id = ? AND run_id IS NULL " +
+        "ORDER BY suite_id LIMIT 1",
+      head,
+      creator.accountId,
+    )
+    .toArray()[0];
+  if (found !== undefined) return found.suiteId;
+  return sql
+    .exec<{ suiteId: number }>(
+      "INSERT INTO ci_suites (head_oid, head_branch, creator_id, creator_owner_id, created_at, updated_at) " +
+        "VALUES (?, ?, ?, ?, ?, ?) RETURNING suite_id AS suiteId",
+      head,
+      branch,
+      creator.accountId,
+      creator.ownerId,
+      now,
+      now,
+    )
+    .one().suiteId;
+}
+
+/** Keep `(head, name)`'s newest check run and its rank. */
+function keepCheckLatest(
+  sql: SqlStorage,
+  head: string,
+  name: string,
+  checkId: number,
+  rank: Rank,
+): void {
+  sql.exec(
+    "INSERT INTO ci_check_latest (head_oid, name, check_id, rank) VALUES (?, ?, ?, ?) " +
+      "ON CONFLICT (head_oid, name) DO UPDATE SET check_id = excluded.check_id, rank = excluded.rank " +
+      "WHERE excluded.check_id >= ci_check_latest.check_id",
+    head,
+    name,
+    checkId,
+    rank,
+  );
+}
+
+/** What a new check run is: its head, name and creator, and what it reports so far. */
+interface CheckInsert {
+  readonly kind: "job" | "check";
+  readonly headOid: Repo.Oid;
+  readonly headBranch: string | null;
+  readonly name: string;
+  readonly creator: Repo.Actor;
+  readonly status: Ci.Status;
+  readonly conclusion: Ci.Conclusion | null;
+  readonly detailsUrl: string | null;
+  readonly externalId: string | null;
+  readonly startedAt: number | null;
+  readonly completedAt: number | null;
+  readonly output: Ci.CheckOutput | null;
+}
+
+function insertCheck(
+  sql: SqlStorage,
+  repoId: number,
+  c: CheckInsert,
+  now: number,
+): Ci.CheckVal {
+  const suiteId = suiteFor(sql, c.headOid, c.headBranch, c.creator, now);
+  const { checkId } = sql
+    .exec<{ checkId: number }>(
+      "INSERT INTO ci_checks (kind, suite_id, head_oid, head_branch, name, status, conclusion, started_at, " +
+        "completed_at, creator_id, creator_owner_id, details_url, external_id, output_title, output_summary, " +
+        "output_text, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) " +
+        "RETURNING check_id AS checkId",
+      c.kind,
+      suiteId,
+      c.headOid,
+      c.headBranch,
+      c.name,
+      c.status,
+      c.conclusion,
+      c.startedAt,
+      c.completedAt,
+      c.creator.accountId,
+      c.creator.ownerId,
+      c.detailsUrl,
+      c.externalId,
+      c.output?.title ?? null,
+      c.output?.summary ?? null,
+      c.output?.text ?? null,
+      now,
+      now,
+    )
+    .one();
+  keepCheckLatest(
+    sql,
+    c.headOid,
+    c.name,
+    checkId,
+    checkRank(c.status, c.conclusion),
+  );
+  sql.exec(
+    "UPDATE ci_suites SET updated_at = ? WHERE suite_id = ?",
+    now,
+    suiteId,
+  );
+  const made = selectCheck(sql, repoId, checkId);
+  if (made === undefined) throw new Error("check missing after insert");
+  return made;
+}
+
+function selectCheck(
+  sql: SqlStorage,
+  repoId: number,
+  checkId: number,
+): Ci.CheckVal | undefined {
+  const row = sql
+    .exec<CheckRow>(
+      `SELECT ${CHECK_COLUMNS} FROM ci_checks c WHERE c.check_id = ?`,
+      checkId,
+    )
+    .toArray()[0];
+  return row === undefined ? undefined : fromCheckRow(repoId, row);
+}
+
+/** What a check run's update sets: its state, its links and its output (name and head stay). */
+interface CheckUpdate {
+  readonly status: Ci.Status;
+  readonly conclusion: Ci.Conclusion | null;
+  readonly detailsUrl: string | null;
+  readonly externalId: string | null;
+  readonly startedAt: number | null;
+  readonly completedAt: number | null;
+  readonly output: Ci.CheckOutput;
+}
+
+function updateCheck(
+  sql: SqlStorage,
+  repoId: number,
+  before: Ci.CheckVal,
+  u: CheckUpdate,
+  now: number,
+): Ci.CheckVal {
+  sql.exec(
+    "UPDATE ci_checks SET status = ?, conclusion = ?, details_url = ?, external_id = ?, started_at = ?, " +
+      "completed_at = ?, output_title = ?, output_summary = ?, output_text = ?, version = version + 1, " +
+      "updated_at = ? WHERE check_id = ?",
+    u.status,
+    u.conclusion,
+    u.detailsUrl,
+    u.externalId,
+    u.startedAt,
+    u.completedAt,
+    u.output.title,
+    u.output.summary,
+    u.output.text,
+    now,
+    before.checkId,
+  );
+  // Its rank moves only while it's the newest at its name; an older one's update changes nothing
+  // that counts.
+  sql.exec(
+    "UPDATE ci_check_latest SET rank = ? WHERE head_oid = ? AND name = ? AND check_id = ?",
+    checkRank(u.status, u.conclusion),
+    before.headOid,
+    before.name,
+    before.checkId,
+  );
+  const after = selectCheck(sql, repoId, before.checkId);
+  if (after === undefined) throw new Error("check missing after update");
+  return after;
+}
+
+/** The newest check run per name at `head`, by name after `after`, at most `limit`. */
+function selectChecksAt(
+  sql: SqlStorage,
+  repoId: number,
+  head: Repo.Oid,
+  after: string,
+  limit: number,
+): Ci.CheckVal[] {
+  return sql
+    .exec<CheckRow>(
+      `SELECT ${CHECK_COLUMNS} FROM ci_check_latest l JOIN ci_checks c ON c.check_id = l.check_id ` +
+        "WHERE l.head_oid = ? AND l.name > ? ORDER BY l.name LIMIT ?",
+      head,
+      after,
+      limit,
+    )
+    .toArray()
+    .map((r) => fromCheckRow(repoId, r));
+}
+
+type StatusRow = {
+  readonly statusId: number;
+  readonly oid: string;
+  readonly context: string;
+  readonly state: Ci.StatusState;
+  readonly description: string | null;
+  readonly targetUrl: string | null;
+  readonly creatorId: number;
+  readonly creatorOwnerId: number | null;
+  readonly createdAt: number;
+};
+
+const STATUS_COLUMNS =
+  "s.status_id AS statusId, s.oid AS oid, s.context AS context, s.state AS state, " +
+  "s.description AS description, s.target_url AS targetUrl, s.creator_id AS creatorId, " +
+  "s.creator_owner_id AS creatorOwnerId, s.created_at AS createdAt";
+
+function fromStatusRow(repoId: number, r: StatusRow): Ci.StatusVal {
+  return {
+    repoId,
+    statusId: r.statusId,
+    oid: r.oid,
+    context: r.context,
+    state: r.state,
+    description: r.description,
+    targetUrl: r.targetUrl,
+    creator: { accountId: r.creatorId, ownerId: r.creatorOwnerId },
+    createdAt: r.createdAt,
+    updatedAt: r.createdAt,
+  };
+}
+
+/** What a new status is: its commit, context and state, and who posted it. */
+interface StatusInsert {
+  readonly oid: Repo.Oid;
+  readonly context: string;
+  readonly state: Ci.StatusState;
+  readonly description: string | null;
+  readonly targetUrl: string | null;
+  readonly creator: Repo.Actor;
+}
+
+function insertStatus(
+  sql: SqlStorage,
+  repoId: number,
+  s: StatusInsert,
+  now: number,
+): Ci.StatusVal {
+  const row = sql
+    .exec<StatusRow>(
+      "INSERT INTO ci_statuses (oid, context, state, description, target_url, creator_id, creator_owner_id, " +
+        "created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING status_id AS statusId, oid, context, state, " +
+        "description, target_url AS targetUrl, creator_id AS creatorId, creator_owner_id AS creatorOwnerId, " +
+        "created_at AS createdAt",
+      s.oid,
+      s.context,
+      s.state,
+      s.description,
+      s.targetUrl,
+      s.creator.accountId,
+      s.creator.ownerId,
+      now,
+    )
+    .one();
+  sql.exec(
+    "INSERT INTO ci_status_latest (oid, context, status_id, rank) VALUES (?, ?, ?, ?) " +
+      "ON CONFLICT (oid, context) DO UPDATE SET status_id = excluded.status_id, rank = excluded.rank",
+    s.oid,
+    s.context,
+    row.statusId,
+    statusRank(s.state),
+  );
+  return fromStatusRow(repoId, row);
+}
+
+/** The newest status per context at `oid`, by context after `after`, at most `limit`. */
+function selectStatusesAt(
+  sql: SqlStorage,
+  repoId: number,
+  oid: Repo.Oid,
+  after: string,
+  limit: number,
+): Ci.StatusVal[] {
+  return sql
+    .exec<StatusRow>(
+      `SELECT ${STATUS_COLUMNS} FROM ci_status_latest l JOIN ci_statuses s ON s.status_id = l.status_id ` +
+        "WHERE l.oid = ? AND l.context > ? ORDER BY l.context LIMIT ?",
+      oid,
+      after,
+      limit,
+    )
+    .toArray()
+    .map((r) => fromStatusRow(repoId, r));
+}
+
+/**
+ * The combined status at `oid` (GitHub's): failure if any context failed or errored, else pending if
+ * any is pending or none reported, else success. Its state reads the ranks, so it's right however
+ * many contexts there are; its list is the first MAX_COMBINED, failing first.
+ */
+function combinedStatus(
+  sql: SqlStorage,
+  repoId: number,
+  oid: Repo.Oid,
+): Ci.CombinedStatus {
+  const rows = sql
+    .exec<StatusRow>(
+      `SELECT ${STATUS_COLUMNS} FROM ci_status_latest l JOIN ci_statuses s ON s.status_id = l.status_id ` +
+        "WHERE l.oid = ? ORDER BY l.rank, l.context LIMIT ?",
+      oid,
+      MAX_COMBINED,
+    )
+    .toArray();
+  const statuses = rows.map((r) => fromStatusRow(repoId, r));
+  const worst = sql
+    .exec<{ rank: number | null }>(
+      "SELECT MIN(rank) AS rank FROM ci_status_latest WHERE oid = ?",
+      oid,
+    )
+    .one().rank;
+  const state: Ci.StatusState =
+    worst === 0 ? "failure" : worst === 2 ? "success" : "pending";
+  const newest = statuses.reduce((n, s) => Math.max(n, s.statusId), 0);
+  return { oid, state, statuses, version: String(newest) };
+}
+
+/**
+ * The states the merge gate reads at `head`: each of `required` (its check run's and its status's,
+ * the worse of the two; pending when neither reported), then up to MAX_FAILING other failing
+ * contexts. One primary-key probe per required context and two index walks: bounded by the rule's
+ * contexts, never by how many reported.
+ */
+function checkStates(
+  sql: SqlStorage,
+  head: Repo.Oid,
+  required: readonly string[],
+): Merge.CheckState[] {
+  const out: Merge.CheckState[] = [];
+  const seen = new Set<string>();
+  for (const context of required) {
+    if (seen.has(context)) continue;
+    seen.add(context);
+    const ranks = sql
+      .exec<{ rank: number }>(
+        "SELECT rank FROM ci_check_latest WHERE head_oid = ?1 AND name = ?2 " +
+          "UNION ALL SELECT rank FROM ci_status_latest WHERE oid = ?1 AND context = ?2",
+        head,
+        context,
+      )
+      .toArray()
+      .map((r) => r.rank);
+    const rank = ranks.length === 0 ? 1 : Math.min(...ranks);
+    out.push({ context, state: STATE_OF[rank] ?? "pending" });
+  }
+  const failing = sql
+    .exec<{ context: string }>(
+      "SELECT name AS context FROM ci_check_latest WHERE head_oid = ?1 AND rank = 0 " +
+        "UNION SELECT context FROM ci_status_latest WHERE oid = ?1 AND rank = 0 ORDER BY context LIMIT ?2",
+      head,
+      MAX_FAILING + required.length,
+    )
+    .toArray();
+  for (const { context } of failing) {
+    if (seen.has(context) || out.length >= required.length + MAX_FAILING)
+      continue;
+    seen.add(context);
+    out.push({ context, state: "failure" });
+  }
+  return out;
+}
+
+export type { CheckInsert, CheckUpdate, StatusInsert, CheckRow };
+export {
+  ciMigrations as migrations,
+  MAX_FAILING,
+  checkRank,
+  insertCheck,
+  selectCheck,
+  updateCheck,
+  selectChecksAt,
+  insertStatus,
+  selectStatusesAt,
+  combinedStatus,
+  checkStates,
+};

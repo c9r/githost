@@ -1,4 +1,5 @@
 // Code owners in the Repo DO (src/pulls/owners.ts): which owner sets still lack an approval.
+import { constructed } from "./construct";
 import { env, runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { repoStub } from "../src/env";
@@ -17,7 +18,9 @@ const TIP = "b".repeat(40);
 
 /** A Repo DO with pull request 1 by `alice` at HEAD onto main at TIP, owners noted for (HEAD, tip). */
 async function setup(owners: Owners, tip = TIP) {
-  const stub = repoStub(env, `owners-unit-${++k}-${Date.now()}`);
+  const stub = await constructed(
+    repoStub(env, `owners-unit-${++k}-${Date.now()}`),
+  );
   await stub.state(); // schema
   await runInDurableObject(stub, (_: Repo, s) => {
     const sql = s.storage.sql;

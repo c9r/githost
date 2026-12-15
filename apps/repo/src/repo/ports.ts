@@ -3,12 +3,16 @@
 // directory/repos-d1 moves into this Worker; the Port interface stays as it is).
 import type { Env } from "../cloudflare.ts";
 import { HttpError } from "@githost/lib/http-error";
+import * as DirectoryRead from "@githost/directory/read";
+import type * as Engine from "./engine-port.ts";
 import * as InboxClient from "../inbox/inbox-client.ts";
 import * as TenantClient from "../tenant/tenant-client.ts";
 import type * as TenantTypes from "../tenant/tenant.ts";
 import type * as Directory from "./directory-port.ts";
 import type * as Inbox from "./inbox-port.ts";
-import { mintRepoSeal } from "./mint.ts";
+import { engineService } from "@githost/engine/client";
+import type { GrantScope } from "@githost/engine/contract";
+import { mintPacksGrant, mintRepoSeal } from "./mint.ts";
 import type * as Repo from "./repo.ts";
 import type * as Tenant from "./tenant-port.ts";
 
@@ -73,6 +77,15 @@ function tenantPort(env: Env): Tenant.Port {
         repoId,
       );
     },
+    async teamIds(orgId, slugs) {
+      const ref = { tenantId: orgId };
+      const answer = await TenantClient.teamsWhich(
+        await tenantAccess(env, ref, "teams"),
+        ref,
+        { slugs },
+      );
+      return answer.teams;
+    },
   };
 }
 
@@ -96,10 +109,19 @@ function inboxPort(env: Env): Inbox.Port {
 /** directory.repos (design/directory.md): repo is its single writer. Each statement is idempotent. */
 function directoryPort(env: Env): Directory.Port {
   return {
-    async markDeleting(repoId) {
+    // packages/directory's markDeleted and restoreRepo, statement for statement.
+    async markDeleted(repoId) {
       await env.directory
         .prepare(
-          "UPDATE repos SET state = 'deleting', at = ? WHERE id = ? AND state != 'deleting'",
+          "UPDATE repos SET state = 'deleted', at = ? WHERE id = ? AND state = 'ready'",
+        )
+        .bind(Date.now(), repoId)
+        .run();
+    },
+    async restore(repoId) {
+      await env.directory
+        .prepare(
+          "UPDATE repos SET state = 'ready', at = ? WHERE id = ? AND state = 'deleted'",
         )
         .bind(Date.now(), repoId)
         .run();
@@ -115,6 +137,42 @@ function directoryPort(env: Env): Directory.Port {
         env.directory.prepare("DELETE FROM repos WHERE id = ?").bind(repoId),
       ]);
     },
+    async codeOwners(ownerId, names) {
+      const logins = names.filter((n) => !n.includes("/"));
+      const agents = names.filter((n) => n.includes("/"));
+      const [accountRows, agentRows, ownerRows] = await DirectoryRead.batch(
+        DirectoryRead.reads(env.directory),
+        [
+          DirectoryRead.accountsByLoginsQuery(logins),
+          DirectoryRead.agentsByLoginsQuery(agents),
+          DirectoryRead.accountsByIdsQuery([ownerId]),
+        ],
+      );
+      const ids = new Map<string, number>();
+      for (const r of accountRows) ids.set(r.asked, r.id);
+      for (const r of agentRows) ids.set(r.asked, r.id);
+      const owner = ownerRows[0];
+      return {
+        owner:
+          owner === undefined
+            ? null
+            : {
+                login: owner.login,
+                organization: owner.type === "Organization",
+              },
+        ids,
+      };
+    },
+    async logins(ids) {
+      const named = await DirectoryRead.namedByIds(
+        DirectoryRead.reads(env.directory),
+        ids,
+      );
+      const out = new Map<number, string>();
+      for (const [id, a] of named.accounts) out.set(id, a.login);
+      for (const [id, g] of named.agents) out.set(id, g.login);
+      return out;
+    },
     async move(repoId, ownerId, tenantId) {
       await env.directory.batch([
         env.directory
@@ -128,10 +186,60 @@ function directoryPort(env: Env): Directory.Port {
   };
 }
 
+/**
+ * The engine, until EngineDomainClient and the pack grant's minting land (engine-client.ts): every
+ * call answers a 503 refusal, so merge/compute records the pull as unknown and nothing reads as
+ * mergeable.
+ */
+/** A job grant for collection under `repo`'s own prefix: it reads and writes that prefix only. */
+async function collectAccess(
+  env: Env,
+  repo: string,
+): Promise<{ grant: string; scope: GrantScope }> {
+  const scope: GrantScope = { read: [repo], keys: [], forget: [] };
+  const grant = await mintPacksGrant(env.SERVICE_KEYS, {
+    purpose: "job",
+    for: null,
+    repo,
+    write: repo,
+    scope,
+    rid: crypto.randomUUID(),
+  });
+  return { grant, scope };
+}
+
+function enginePort(env: Env): Engine.Port {
+  return {
+    async listPacks(repo, cursor) {
+      return engineService.list(
+        { EngineService: env.EngineService },
+        { ...(await collectAccess(env, repo)), cursor },
+      );
+    },
+    async deletePacks(repo, keys) {
+      const { deleted } = await engineService.deleteKeys(
+        { EngineService: env.EngineService },
+        { ...(await collectAccess(env, repo)), keys: [...keys] },
+      );
+      return deleted;
+    },
+    code() {
+      // A refusal, not a throw: a throw would hold the drain's head through its retries for every
+      // pull opened. merge/compute records it as unavailable, which the gate reads as unknown.
+      return Promise.resolve({
+        ok: false,
+        status: 503,
+        message: "the engine isn't connected yet",
+      });
+    },
+  };
+}
+
 function portsFromEnv(env: Env): Repo.Ports {
   return {
     tenant: tenantPort(env),
     directory: directoryPort(env),
+    engine: enginePort(env),
     inbox: inboxPort(env),
   };
 }

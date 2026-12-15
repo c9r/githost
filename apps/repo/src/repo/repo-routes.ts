@@ -8,11 +8,31 @@
 // message per pass, each within its own bound (repo-actor.ts).
 import {
   anonymous,
+  FRONTS,
   job,
   principal,
   service,
   type Route,
 } from "@githost/lib/route-table";
+
+/** A front (api, mcp, web) calling for the caller on its seal: S(front, "collab"). */
+const COLLAB = service(FRONTS, "collab");
+
+/** RepoService's `/repos`: no Domain addressed until the repository exists. */
+const REPO_SERVICE_ROUTES: readonly Route[] = [
+  {
+    aspect: "repo",
+    method: "POST",
+    path: "/repos",
+    accepts: [
+      service(["api", "mcp", "web"], "create"),
+      service(["api"], "acceptance"),
+    ],
+    subrequests: 4,
+    summary:
+      "Create ({owner: {id}, name, visibility?, description?} → 201 {repoId, name, owner}): D1 claims the name, the payer's Tenant reserves the slot, RepoDomain constructs (and queues the slot's settle), D1 settles the row. 422 name taken, 409 a deleted repository holds it (restorable_until), 403 not the caller's account or over the limit, 404 no such owner.",
+  },
+];
 
 const REPO_ROUTES: readonly Route[] = [
   // repo
@@ -50,7 +70,25 @@ const REPO_ROUTES: readonly Route[] = [
     accepts: [principal],
     subrequests: 1,
     summary:
-      "Delete (admin): 204 at once; the delete saga settles, unlists and releases from the alarm.",
+      "Delete (admin): 204 at once. Restorable for 90 days (POST /restore), then purged; the name stays held meanwhile.",
+  },
+  {
+    aspect: "repo",
+    method: "POST",
+    path: "/restore",
+    accepts: [principal],
+    subrequests: 2,
+    summary:
+      "Restore a deleted repository within its window (admin: its owner, or an organization's admin): the payer reserves its slot, then it's live again. 409 while the delete is still settling; 404 once purged.",
+  },
+  {
+    aspect: "repo",
+    method: "POST",
+    path: "/purge",
+    accepts: [principal, service(["api"], "purge")],
+    subrequests: 1,
+    summary:
+      "Purge a deleted repository before its window ends (its admin, or a site admin through api's `purge` seal): 202, recorded as repo.purged; its name is freed when the purge's parts finish.",
   },
   {
     aspect: "repo",
@@ -78,16 +116,16 @@ const REPO_ROUTES: readonly Route[] = [
     aspect: "refs",
     method: "GET",
     path: "/log",
-    accepts: [anonymous, principal, service(["api"], "acceptance")],
+    accepts: [anonymous, principal, service(["api"], "acceptance"), COLLAB],
     subrequests: 1,
     summary:
-      "The ref log: `?before=` newest first (contents:read), or `?after=` oldest first (acceptance's record).",
+      "The ref log: `?before=` newest first (contents:read), `?after=` oldest first, or `?format=acceptance` (api's acceptance claim only): the whole log as the acceptance interface's JSON array, streamed in pages, whatever its size.",
   },
   {
     aspect: "refs",
     method: "GET",
     path: "/refs",
-    accepts: [anonymous, principal, job],
+    accepts: [anonymous, principal, job, COLLAB],
     subrequests: 1,
     summary: "Refs under `prefix`, by name, paged by `after` (contents:read).",
   },
@@ -95,7 +133,7 @@ const REPO_ROUTES: readonly Route[] = [
     aspect: "refs",
     method: "GET",
     path: "/refs/counts",
-    accepts: [anonymous, principal, job],
+    accepts: [anonymous, principal, job, COLLAB],
     subrequests: 1,
     summary: "How many branches and tags (contents:read).",
   },
@@ -103,7 +141,7 @@ const REPO_ROUTES: readonly Route[] = [
     aspect: "refs",
     method: "GET",
     path: "/refs/kept",
-    accepts: [anonymous, principal],
+    accepts: [anonymous, principal, COLLAB],
     subrequests: 1,
     summary:
       "Kept tips, newest first: what deletions and force pushes replaced, for 90 days. `?ref=` one ref's, `?deleted=1` deleted refs only; paged by `before` (contents:read).",
@@ -112,11 +150,11 @@ const REPO_ROUTES: readonly Route[] = [
     aspect: "refs",
     method: "POST",
     path: "/refs/kept/:seq(\\d+)/restore",
-    accepts: [principal],
+    accepts: [principal, COLLAB],
     subrequests: 1,
     summary:
       "Put a kept tip back at its ref (replacing what's there), or at a new `ref` (contents:write, checked as a push).",
   },
 ];
 
-export { REPO_ROUTES };
+export { REPO_ROUTES, REPO_SERVICE_ROUTES };

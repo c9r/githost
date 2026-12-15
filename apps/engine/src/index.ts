@@ -2,9 +2,13 @@
 // each repository's Container; EngineEgress, the Container's only way out; and the default entry,
 // EngineService, which repo calls for streams and storage. It binds nothing in the platform.
 import { DurableObject, WorkerEntrypoint } from "cloudflare:workers";
+import { importIssuerKeys } from "@githost/lib/claims";
+import { HttpError } from "@githost/lib/http-error";
+import { toHttpErrorResponse } from "@githost/lib/http-error-response";
 import type { EngineEnv } from "./cloudflare.ts";
 import { egress } from "./egress.ts";
 import { engineSecrets } from "./engine-domain.ts";
+import { packsRoute } from "./service.ts";
 
 export { EngineDomain } from "./engine-domain.ts";
 
@@ -34,9 +38,25 @@ export class EngineEgress extends WorkerEntrypoint<EngineEnv, EgressProps> {
   }
 }
 
-/** EngineService: streams and storage for repo (concat, tmp, delete, list, imports). */
+/** EngineService: streams and storage for repo (service.ts: concat, tmp, delete, list; imports to come). */
 export default class EngineService extends WorkerEntrypoint<EngineEnv> {
-  override fetch(): Response {
-    return new Response(NOT_PORTED, { status: 503 });
+  override async fetch(req: Request): Promise<Response> {
+    try {
+      const [, first, route] = new URL(req.url).pathname.split("/");
+      if (first !== "packs" || route === undefined)
+        throw new HttpError({ status: 404, message: "Not found" });
+      if (req.method !== "POST")
+        throw new HttpError({ status: 405, message: "POST only" });
+      const keys = await importIssuerKeys(
+        this.env.PRINCIPAL_PUBLIC_KEYS,
+        this.env.SERVICE_PUBLIC_KEYS,
+      );
+      return await packsRoute(route, await req.json(), {
+        packs: this.env.packs,
+        keys,
+      });
+    } catch (e) {
+      return toHttpErrorResponse(e);
+    }
   }
 }

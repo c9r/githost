@@ -1,0 +1,284 @@
+// `pnpm serve:system`: the split system as acceptance:serve will start it at the switch (program
+// design/worker-config.md). Every Worker in config/workers.ts (less the pending ones) in one
+// Miniflare (scripts/system.ts, scripts/workers.ts) on 127.0.0.1:$PORT, the router first, with the
+// native engine standing in for the engine's Container: EngineDomain forwards to it at ENGINE_URL,
+// and it reaches R2 back through the engine Worker's EngineEgress entrypoint on a direct socket
+// (as apps/engine/test/engine-domain.test.ts wires it). Prints a line containing "ready" once the
+// router answers.
+//
+// Environment: PORT (default 8787), ACCEPTANCE_TOKEN (admin bearer token), GITHOST_STATE_DIR
+// (default: a fresh temporary directory per run, removed when serve stops).
+//
+// RunnerDomain is still a placeholder, so no runner stands in yet.
+import { type ChildProcess, spawn } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { createServer } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createInterface } from "node:readline";
+import type { Readable } from "node:stream";
+import type { Miniflare } from "miniflare";
+import { makeKeys } from "../config/keys.ts";
+// By path, as config/keys.ts imports lib: the root package doesn't depend on @githost/lib.
+import { readPrivateRing } from "../packages/lib/src/claims-sign.ts";
+import {
+  engineInbound,
+  engineProxyKey,
+} from "../apps/engine/src/egress-auth.ts";
+import {
+  buildNative,
+  buildWasm,
+  lock,
+  staleBinary,
+  stopBuilds,
+} from "./build.ts";
+import { env } from "./env.ts";
+import { buildSystem, systemProjects } from "./system.ts";
+import { startWorkers } from "./workers.ts";
+
+const port = Number(env("PORT") ?? 8787);
+const token = process.env.ACCEPTANCE_TOKEN ?? "";
+if (token === "")
+  console.error(
+    "warning: ACCEPTANCE_TOKEN is not set; /acceptance/* will refuse every request",
+  );
+const givenState = env("GITHOST_STATE_DIR");
+const state = givenState ?? mkdtempSync(join(tmpdir(), "githost-system-"));
+mkdirSync(state, { recursive: true });
+const log = (s: string): void => {
+  process.stderr.write(`[serve] ${s}\n`);
+};
+const t0 = performance.now();
+const since = (): string => `${((performance.now() - t0) / 1000).toFixed(1)}s`;
+
+// ---- stopping: workerd first, then each child's whole group, then the state ----
+
+const children: ChildProcess[] = [];
+let miniflare: Miniflare | undefined;
+let stopping = false;
+
+const killGroup = (c: ChildProcess, sig: NodeJS.Signals): void => {
+  if (c.pid === undefined) return;
+  try {
+    process.kill(-c.pid, sig);
+  } catch {
+    // already gone
+  }
+};
+const groupAlive = (c: ChildProcess): boolean => {
+  if (c.pid === undefined) return false;
+  try {
+    process.kill(-c.pid, 0);
+    return true;
+  } catch (e) {
+    return e instanceof Error && "code" in e && e.code === "EPERM";
+  }
+};
+const anyAlive = (): boolean => children.some(groupAlive);
+const removeState = (): void => {
+  if (givenState !== undefined) return;
+  try {
+    rmSync(state, {
+      recursive: true,
+      force: true,
+      maxRetries: 10,
+      retryDelay: 50,
+    });
+  } catch (e) {
+    log(`could not remove ${state}: ${String(e)}`);
+  }
+};
+
+async function shutdown(code: number): Promise<void> {
+  if (stopping) return;
+  stopping = true;
+  stopBuilds();
+  await miniflare
+    ?.dispose()
+    .catch((e: unknown) => log(`stopping the Workers: ${String(e)}`));
+  for (const c of children) killGroup(c, "SIGTERM");
+  for (let i = 0; i < 100 && anyAlive(); i++)
+    await new Promise((r) => setTimeout(r, 50));
+  for (const c of children) killGroup(c, "SIGKILL");
+  removeState();
+  process.exit(code);
+}
+process.on("SIGINT", () => void shutdown(130));
+process.on("SIGTERM", () => void shutdown(143));
+process.on("SIGHUP", () => void shutdown(129));
+process.on("exit", () => {
+  stopBuilds();
+  for (const c of children) killGroup(c, "SIGKILL");
+  removeState();
+});
+for (const s of [process.stdout, process.stderr]) s.on("error", () => {});
+
+/** A child's output on stderr, never saying "ready" before serve does. */
+function forward(stream: Readable, prefix: string): void {
+  createInterface({ input: stream }).on("line", (l) => {
+    process.stderr.write(`${prefix} ${l.replace(/ready/gi, "up")}\n`);
+  });
+}
+
+// ---- ports: $PORT must be free (else a stranger would answer the probe), and two of our own ----
+
+async function freePort(at = 0): Promise<number> {
+  return await new Promise((resolve, reject) => {
+    const s = createServer();
+    s.once("error", reject);
+    s.listen(at, "127.0.0.1", () => {
+      const a = s.address();
+      const p = typeof a === "object" && a !== null ? a.port : 0;
+      s.close(() => {
+        resolve(p);
+      });
+    });
+  });
+}
+try {
+  await freePort(port);
+} catch (e) {
+  console.error(
+    `error: 127.0.0.1:${String(port)} is not available (${String(e)})`,
+  );
+  process.exit(1);
+}
+const enginePort = await freePort();
+const egressPort = await freePort();
+
+// ---- build: wire.wasm, every Worker, and the native engine ----
+
+log(`building (state in ${state})`);
+const unlock = await lock();
+let engineBin: string | undefined;
+try {
+  await buildWasm();
+  await Promise.all([
+    buildNative({
+      onBinary: (name, path) => {
+        if (name === "githost-engine") engineBin = path;
+      },
+    }),
+    Promise.resolve().then(() => {
+      buildSystem();
+    }),
+  ]);
+} catch (e) {
+  log(`build failed: ${String(e)}`);
+  unlock();
+  await shutdown(1);
+}
+unlock();
+if (engineBin === undefined) {
+  log("cargo built no githost-engine");
+  await shutdown(1);
+  process.exit(1);
+}
+const stale = staleBinary("githost-engine", engineBin);
+if (stale !== null) {
+  log(stale);
+  await shutdown(1);
+}
+log(`built (${since()})`);
+
+// ---- the Workers, router first, and the engine Worker's egress socket ----
+
+const keys = makeKeys();
+const projects = systemProjects({
+  acceptanceToken: token,
+  keys,
+  vars: { engine: { ENGINE_URL: `http://127.0.0.1:${String(enginePort)}` } },
+}).map((p) =>
+  p.dir.endsWith("/apps/engine")
+    ? {
+        ...p,
+        dev: {
+          unsafeDirectSockets: [
+            { host: "127.0.0.1", port: egressPort, entrypoint: "EngineEgress" },
+          ],
+        },
+      }
+    : p,
+);
+try {
+  miniflare = await startWorkers({
+    workers: projects,
+    port,
+    persist: join(state, "workers"),
+    onLog: (l) => {
+      process.stderr.write(`[workers] ${l.replace(/ready/gi, "up")}\n`);
+    },
+  });
+} catch (e) {
+  log(`the Workers didn't start: ${String(e)}`);
+  await shutdown(1);
+}
+log(`Workers up (${since()})`);
+
+// ---- the native engine, standing in for the Container ----
+
+const engineRing = keys.service.engine;
+if (engineRing === undefined) throw new Error("no engine service ring");
+// The secrets the Container's credentials derive from, as EngineDomain derives them. Derived here,
+// not imported: engineSecrets lives in engine-domain.ts, which imports cloudflare:workers, so Node
+// can't load it.
+const secrets = readPrivateRing("SERVICE_KEYS", engineRing).map(
+  (e) => `${e.kid}:${e.d}`,
+);
+const engine = spawn(
+  engineBin,
+  [
+    "--listen",
+    `127.0.0.1:${String(enginePort)}`,
+    "--data",
+    join(state, "engine"),
+    "--gateway",
+    `http://127.0.0.1:${String(egressPort)}`,
+  ],
+  {
+    env: {
+      ...process.env,
+      GITHOST_ENGINE_SECRET: await engineInbound(secrets),
+      GITHOST_PROXY_KEY: await engineProxyKey(secrets),
+    },
+    stdio: ["ignore", "pipe", "pipe"],
+    detached: true,
+  },
+);
+children.push(engine);
+forward(engine.stdout, "[engine]");
+forward(engine.stderr, "[engine]");
+engine.on("exit", (code, sig) => {
+  if (stopping) return;
+  log(`engine exited (${String(sig ?? code)})`);
+  void shutdown(1);
+});
+
+const until = async (
+  what: string,
+  probe: () => Promise<boolean>,
+): Promise<void> => {
+  const deadline = Date.now() + 120_000;
+  for (;;) {
+    try {
+      if (await probe()) return;
+    } catch {
+      // not answering yet
+    }
+    if (Date.now() > deadline) {
+      log(`${what} didn't answer in 120 s`);
+      await shutdown(1);
+    }
+    await new Promise((r) => setTimeout(r, 100));
+  }
+};
+await until(
+  "the engine",
+  async () => (await fetch(`http://127.0.0.1:${String(enginePort)}/health`)).ok,
+);
+log(`engine on 127.0.0.1:${String(enginePort)} (${since()})`);
+await until(
+  "the router",
+  async () => (await fetch(`http://127.0.0.1:${String(port)}/healthz`)).ok,
+);
+console.log(`githost ready on http://127.0.0.1:${String(port)}`);

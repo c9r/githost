@@ -50,18 +50,22 @@ CREATE TABLE id_blocks (
 CREATE INDEX id_blocks_owner ON id_blocks (owner_id);
 
 -- Repositories: by owner id and lower-cased name. pending until the Repo DO is set up, deleting
--- until it's gone; the sweep settles what a create or delete left past 5 minutes.
+-- until it's gone; the sweep settles what a create or delete left past 5 minutes. deleted: in its
+-- restore window (repo's), its name held and hidden from every read but its owner's deleted list;
+-- not the sweep's, since repo's own purge ends it (releaseRepo).
 CREATE TABLE repos (
   id INTEGER PRIMARY KEY AUTOINCREMENT CHECK (id < 1099511627776),
   owner_id INTEGER NOT NULL,
   name TEXT NOT NULL,
   name_lc TEXT NOT NULL,
   created_at INTEGER NOT NULL,
-  state TEXT NOT NULL DEFAULT 'pending' CHECK (state IN ('pending', 'ready', 'deleting')),
+  state TEXT NOT NULL DEFAULT 'pending' CHECK (state IN ('pending', 'ready', 'deleting', 'deleted')),
   at INTEGER NOT NULL
 );
 CREATE UNIQUE INDEX repos_owner_name ON repos (owner_id, name_lc);
-CREATE INDEX repos_unsettled ON repos (state, at) WHERE state != 'ready';
+CREATE INDEX repos_unsettled ON repos (state, at) WHERE state IN ('pending', 'deleting');
+-- An owner's deleted repositories, newest first (deletedRepos).
+CREATE INDEX repos_deleted ON repos (owner_id, at DESC, id DESC) WHERE state = 'deleted';
 
 -- A repository's old name, while it still redirects; a create at that name ends it.
 CREATE TABLE repo_redirects (

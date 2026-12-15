@@ -1,5 +1,5 @@
 // A harness for collab's aspects (issues, pulls) over real DO SQL: each case borrows a fresh
-// RepoDomain's storage (never constructed), applies only the queue, events, issues, pulls, stored, repo and replication migrations,
+// RepoDomain's storage (never constructed), applies only the queue, events, issues, pulls, stored, repo, replication, ci and packs migrations,
 // and builds a Context around the repository fixture. Ops take the route's can() answer as
 // Issues.Acting, so no claims or ports are exercised here.
 import { runInDurableObject } from "cloudflare:test";
@@ -16,6 +16,10 @@ import * as IssuesSql from "../../src/issues/issues-sql.ts";
 import { HttpError } from "@githost/lib/http-error";
 import * as StoredSql from "../../src/stored/stored-sql.ts";
 import * as PullsSql from "../../src/pulls/pulls-sql.ts";
+import * as CiSql from "../../src/ci/ci-sql.ts";
+import * as MergeSql from "../../src/merge/merge-sql.ts";
+import * as PacksSql from "../../src/packs/packs-sql.ts";
+import * as ProtectionSql from "../../src/protection/protection-sql.ts";
 import * as RefsSql from "../../src/refs/refs-sql.ts";
 import * as ReplicationSql from "../../src/replication/replication-sql.ts";
 import * as RepoSql from "../../src/repo/repo-sql.ts";
@@ -23,6 +27,7 @@ import type { Role } from "../../src/repo/actions.ts";
 import type { RepoDomain } from "../../src/repo/repo-domain.ts";
 import type * as Repo from "../../src/repo/repo.ts";
 import { repo } from "./repo-values.ts";
+import { noEngine } from "./engine-fake.ts";
 
 const T0 = Date.UTC(2026, 11, 14, 12);
 const OWNER = 11;
@@ -62,15 +67,20 @@ const ports: Repo.Ports = {
     role: () => Promise.reject(new Error("collab ops never ask the Tenant")),
     reserve: () => Promise.reject(new Error("collab ops never reserve")),
     settle: () => Promise.reject(new Error("collab ops never settle")),
+    teamIds: () => Promise.resolve([]),
     deliver: () => Promise.reject(new Error("collab ops never deliver")),
     unlist: () => Promise.reject(new Error("collab ops never unlist")),
   },
+  engine: noEngine,
   inbox: {
     deliver: () => Promise.reject(new Error("collab ops never deliver")),
   },
   directory: {
-    markDeleting: () => Promise.reject(new Error("unused")),
+    markDeleted: () => Promise.reject(new Error("unused")),
+    restore: () => Promise.reject(new Error("unused")),
     release: () => Promise.reject(new Error("unused")),
+    codeOwners: () => Promise.resolve({ owner: null, ids: new Map() }),
+    logins: async () => new Map(),
     move: () => Promise.reject(new Error("unused")),
   },
 };
@@ -97,6 +107,10 @@ async function withCollab<T>(
         ...RefsSql.migrations,
         ...RepoSql.migrations,
         ...ReplicationSql.migrations,
+        ...CiSql.migrations,
+        ...MergeSql.migrations,
+        ...ProtectionSql.migrations,
+        ...PacksSql.migrations,
       ]);
       // The repository's row, as construction leaves it: replication reads it when collab records.
       RepoSql.insert(state.storage.sql, repo, repo.createdAt);

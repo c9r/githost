@@ -35,6 +35,7 @@ import { handleRepoService } from "../src/service.ts";
 import { addRepo } from "./directory.ts";
 import { TEST_KEYS } from "./keys.ts";
 import { testSeal } from "./seal.ts";
+import { noEngine } from "./fixtures/engine-fake.ts";
 
 const A = "a".repeat(40);
 const B = "b".repeat(40);
@@ -126,7 +127,9 @@ async function repository(
           refused: [],
         }),
         unlist: async () => {},
+        teamIds: async () => [],
       },
+      engine: noEngine,
       inbox: {
         deliver: async (_a, b) => ({
           acked: b.events.at(-1)?.seq ?? 0,
@@ -134,9 +137,12 @@ async function repository(
         }),
       },
       directory: {
-        markDeleting: async () => {},
+        restore: async () => {},
+        markDeleted: async () => {},
         release: async () => {},
         move: async () => {},
+        codeOwners: async () => ({ owner: null, ids: new Map() }),
+        logins: async () => new Map(),
       },
     };
   });
@@ -305,7 +311,7 @@ async function push(
       body: await new Response(body).arrayBuffer(),
     }),
     env,
-    engine,
+    { engine },
   );
   expect(res.status).toBe(200);
   const lines = new TextDecoder()
@@ -369,8 +375,13 @@ describe("RepoService POST /git/receive", () => {
       packs: PacksSql.select(s).map((p) => [p.key, p.objects, p.cut]),
       receives: s.exec("SELECT id FROM receives").toArray().length,
       log: s
-        .exec<{ ref: string; agent_id: number; reason: string }>(
-          "SELECT ref, agent_id, reason FROM ref_log",
+        .exec<{
+          ref: string;
+          agent_id: number;
+          reason: string;
+          login: string | null;
+        }>(
+          "SELECT l.ref, l.agent_id, l.reason, a.login FROM ref_log l JOIN acts a ON a.id = l.act",
         )
         .toArray(),
       events: s
@@ -382,7 +393,14 @@ describe("RepoService POST /git/receive", () => {
       main: A,
       packs: [[call.head.key, 3, { bottom: [], heads: [A] }]],
       receives: 0,
-      log: [{ ref: "refs/heads/main", agent_id: OWNER_ID, reason: "push" }],
+      log: [
+        {
+          ref: "refs/heads/main",
+          agent_id: OWNER_ID,
+          reason: "push",
+          login: "acme",
+        },
+      ],
       events: after.events,
     });
     expect(after.events).toContain("refs.pushed");

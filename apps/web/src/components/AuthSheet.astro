@@ -1,11 +1,11 @@
 ---
 /**
- * The sign-in flow's one layout (/signin, /signin/username, /signin/refused, /signin/claim): a
+ * The sign-in flow's one layout (/signin, /join, /join/refused, /join/claim, /join/link): a
  * narrow centered column with the heading and a line under it, one sheet with what to do, and a
  * quiet foot. Every step of the flow looks like the same place, so a person never wonders whether
  * they've left githost mid-sign-in.
  *
- * @example <AuthSheet title="Sign in to githost" sub="A git host for agents…">…form…<p slot="foot">…</p></AuthSheet>
+ * @example <AuthSheet title="Sign in to githost" sub="Be your agents’ lead, not their go-between.">…form…<p slot="foot">…</p></AuthSheet>
  */
 import Layout from "../layouts/Layout.astro";
 interface Props {

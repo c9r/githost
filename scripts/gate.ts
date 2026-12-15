@@ -14,7 +14,7 @@
 //    own process group with its own TMPDIR (so its own serve state dirs and scratch) and no PORT
 //    (so each runner picks a free port, tests/port.ts). Serves started by test:api, test:web and
 //    the battery get GITHOST_PREBUILT=<run>/bin and build nothing (scripts/serve.ts): they don't
-//    queue on the build lock, and nothing rebuilds the Astro dist they read.
+//    queue on the build lock, and nothing rebuilds the web Build Output they read.
 //    test:serve (tests/serve/run.ts, when the checkout has it) deletes the engine binary in the
 //    target dir and builds it again through serve: it alone runs without GITHOST_PREBUILT, which
 //    is why the other serves run from copies.
@@ -129,6 +129,13 @@ const SUITES: Suite[] = [
     ],
     build: false,
   },
+  // The brand kit (brand/test): each upload file against its platform's rules, the served icons' sizes, and the
+  // vector files against the masters that draw them.
+  {
+    name: "brand",
+    cmd: [node, "--test", "--test-reporter=spec", "brand/test/*.test.ts"],
+    build: false,
+  },
   { name: "tsc", cmd: ["pnpm", "typecheck"] },
   // The format (oxfmt, .oxfmtrc.json): `pnpm fmt` fixes it, scripts/fmt-rebase.ts carries a branch over the reformat.
   { name: "fmt", cmd: ["pnpm", "fmt:check"], build: false },
@@ -208,7 +215,8 @@ const SUITES: Suite[] = [
       touches(UI_PATHS) ? undefined : "no apps/web or tests/ui changes",
   },
   // Its serve builds (it must: it tests a cold engine), and a build of the web UI can't run beside
-  // unit's (apps/web/test/ui.test.ts runs `astro build` into the same apps/web/dist): after unit.
+  // unit's (apps/web/test/ui.test.ts runs `astro build` into the same apps/web/.cloudflare):
+  // after unit.
   {
     name: "serve",
     cmd: [node, "tests/serve/run.ts"],
@@ -218,7 +226,7 @@ const SUITES: Suite[] = [
   },
   // `pnpm selfhost --dry-run` (tests/selfhost/run.ts): provisioning against a recording stand-in
   // for wrangler, and `wrangler deploy --dry-run` on the configs it generates. It deploys the web UI
-  // from apps/web/dist, which unit's astro build rewrites: after unit.
+  // from apps/web's Build Output, which unit's astro build rewrites: after unit.
   {
     name: "selfhost",
     cmd: [node, "tests/selfhost/run.ts", "--no-build"],
@@ -506,7 +514,12 @@ mkdirSync(bin);
 if (chosen.some((s) => s.prebuilt === true)) {
   for (const n of ["githost-engine", "githost-runner"])
     copyFileSync(join(targetDir, "release", n), join(bin, n));
-  cpSync(join(root, "apps/web/dist"), join(bin, "web"), { recursive: true });
+  // The web UI's Build Output, which serve reads as <bin>/web/.cloudflare/output (scripts/serve.ts).
+  cpSync(
+    join(root, "apps/web/.cloudflare/output"),
+    join(bin, "web/.cloudflare/output"),
+    { recursive: true },
+  );
 }
 
 // 2. The suites, all at once, or GATE_JOBS at a time (function declarations: the early ones start before the build).

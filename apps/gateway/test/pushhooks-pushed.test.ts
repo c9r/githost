@@ -2,6 +2,7 @@
 // What comes out of the isolate is checked in the gateway (check.ts checkPushed); caps are errors,
 // never cuts; each hook's reaction to an event applies once (store.ts takePushed). End to end with
 // git and the queue: tests/api/pushhooks.ts.
+import { constructed } from "./construct";
 import type { WorkerLoader } from "@cloudflare/workers-types";
 import { env, runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
@@ -371,7 +372,7 @@ describe("pushed reactions", () => {
 
   it("a hook's reaction to an event is taken once", async () => {
     await runInDurableObject(
-      repoStub(env, "pushed-test/once"),
+      await constructed(repoStub(env, "pushed-test/once")),
       (_: Repo, state) => {
         const sql = state.storage.sql;
         const now = Date.now();

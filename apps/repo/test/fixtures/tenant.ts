@@ -6,8 +6,10 @@
 // agent is unrestricted at version 0, and stranger holds invitation 1 to org. test/tenant-domain.test.ts builds it through the routes.
 
 import type * as Directory from "../../src/tenant/directory/directory.ts";
+import type * as Feed from "../../src/tenant/feed/feed.ts";
 import type * as Ingest from "../../src/tenant/ingest/ingest.ts";
 import type * as Reach from "../../src/tenant/reach/reach.ts";
+import type * as Reviews from "../../src/tenant/reviews/reviews.ts";
 import type * as Tenant from "../../src/tenant/tenant.ts";
 import type * as Usage from "../../src/tenant/usage/usage.ts";
 import { ACCOUNTS, REPOS, type Fixture } from "./fixture.ts";
@@ -209,6 +211,99 @@ const TENANT_FIXTURES = {
     },
     match: ["roles"],
   } satisfies Fixture<Reach.RolesBody, Reach.RolesAnswer>,
+  acceptanceGrantsWritersAndReaders: {
+    name: "acceptance grants a repository's writers and readers at once",
+    method: "POST",
+    route: "/reach/access/:repoId",
+    path: "/reach/access/" + String(REPOS.orgRepo),
+    object: tenant("org"),
+    caller: { kind: "service", iss: "api", purpose: "acceptance", for: null },
+    body: {
+      grants: [
+        { id: ACCOUNTS.orgAgent, role: "write" },
+        { id: ACCOUNTS.stranger, role: "read" },
+      ],
+    },
+    status: 204,
+    answer: null,
+    match: [],
+  } satisfies Fixture<Reach.BulkAccessBody, null>,
+  aMemberReadsTheOrgsFeed: {
+    name: "a member reads the org's feed, newest first",
+    method: "GET",
+    route: "/feed/events",
+    path: "/feed/events?limit=10",
+    object: tenant("org"),
+    caller: { kind: "seal", as: "member" },
+    body: null,
+    status: 200,
+    answer: { events: [], cursor: null },
+    match: ["events", "cursor"],
+  } satisfies Fixture<null, Feed.EventsAnswer>,
+  aMemberPullsTheOrgsRepositories: {
+    name: "the merge pulls a member's page of the org's repositories, with their signature",
+    method: "GET",
+    route: "/feed/pull",
+    path: "/feed/pull?kind=repos&limit=30",
+    object: tenant("org"),
+    caller: { kind: "seal", as: "member" },
+    body: null,
+    status: 200,
+    answer: {
+      repos: [
+        {
+          repoId: REPOS.orgRepo,
+          name: "vault",
+          ownerId: ACCOUNTS.org,
+          ownerLogin: "octo-org",
+          visibility: "private",
+          createdAt: 0,
+          role: "read",
+        },
+      ],
+      cursor: null,
+      sig: "s1",
+      epoch: 1,
+    },
+    // The signature is a hash, and the epoch counts the world's setup: the merge only carries them.
+    match: ["repos", "cursor"],
+  } satisfies Fixture<null, Feed.PullAnswer>,
+  theMergeReadsTheHead: {
+    name: "the merge reads a Tenant's head",
+    method: "GET",
+    route: "/feed/head",
+    path: "/feed/head",
+    object: tenant("org"),
+    caller: { kind: "service", iss: "repo", purpose: "head", for: null },
+    body: null,
+    status: 200,
+    answer: { seq: 0, at: 0, epoch: 1 },
+    match: ["seq", "at"],
+  } satisfies Fixture<null, Feed.Head>,
+  theOwnerReadsItsAgentsActivity: {
+    name: "the owner reads its agents' activity",
+    method: "GET",
+    route: "/feed/agents",
+    path: "/feed/agents",
+    object: tenant("person"),
+    caller: { kind: "seal", as: "person" },
+    body: null,
+    status: 200,
+    answer: { agents: [{ agentId: ACCOUNTS.agent, events: 0, lastAt: null }] },
+    match: ["agents"],
+  } satisfies Fixture<null, Feed.AgentsAnswer>,
+  aMemberReadsOpenReviews: {
+    name: "a member reads the org's open reviews",
+    method: "GET",
+    route: "/reviews",
+    path: "/reviews?filter=all&state=open&limit=10",
+    object: tenant("org"),
+    caller: { kind: "seal", as: "member" },
+    body: null,
+    status: 200,
+    answer: { reviews: [], cursor: null },
+    match: ["reviews", "cursor"],
+  } satisfies Fixture<null, Reviews.ReviewsAnswer>,
   repoResolvesTeamSlugs: {
     name: "Repo resolves code owners' team slugs to ids, leaving out what the org hasn't",
     method: "POST",

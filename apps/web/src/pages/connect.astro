@@ -1,0 +1,126 @@
+---
+// Connect an app to githost as you (the owner's connector). auth's /oauth/authorize checked the
+// app's request against its own metadata document and sent the browser here with the request
+// sealed (?req=), or with ?error=invalid_client|invalid_request when the app's document or redirect
+// couldn't be trusted; the middleware signed you in first. auth reads the request back for this
+// page (GET /service/oauth/request, web's "consent" claim acting for you) and takes the answer
+// (POST /service/oauth/consent), which is where to send the browser. The app's name comes from its
+// document, which nobody vouches for, so the page says so and renders it as text. Approving gives
+// a code the app exchanges for tokens that act as you at githost's MCP server only.
+//
+// The form posts here (Astro's origin check guards it), and the answer is a redirect to the app. A
+// browser checks a form's redirect against the page's CSP form-action, so this page, and only this
+// page, allows the one origin the request returns to.
+import * as ServiceClient from "@githost/auth/service-client";
+import type * as Service from "@githost/auth/service";
+import { HttpError } from "@githost/lib/http-error";
+import AuthSheet from "../components/AuthSheet.astro";
+import Button from "../components/Button.astro";
+import Flash from "../components/Flash.astro";
+import Label from "../components/Label.astro";
+import { settingsPath } from "../lib/format";
+
+const { services, me } = Astro.locals;
+const q = Astro.url.searchParams;
+const req = q.get("req") ?? "";
+const refused = q.get("error");
+let error: string | undefined;
+
+/** auth's service routes for this page, acting for the signed-in person. */
+const consent = async () => ({
+  AuthService: (await services.env()).AuthService,
+  token: await services.claim("auth", "consent"),
+});
+/** What a refusal says: an expired request asks to start again; the rest say what auth said. */
+const said = (e: unknown): string => {
+  if (!(e instanceof HttpError) || e.status >= 500) throw e;
+  Astro.response.status = e.status;
+  return e.status === 410
+    ? "This request expired. Start connecting again from the app."
+    : e.message;
+};
+
+if (Astro.request.method === "POST") {
+  const form = await Astro.request.formData();
+  const sealed = String(form.get("req") ?? "");
+  const approve = String(form.get("action") ?? "") === "approve";
+  try {
+    services.budget.spend("auth consent");
+    const out = await ServiceClient.consentOAuth(await consent(), { request: sealed, approve });
+    return Astro.redirect(out.location, 303);
+  } catch (e) {
+    error = said(e);
+  }
+}
+
+let request: Service.OAuthRequest | undefined;
+if (refused === "invalid_client" || refused === "invalid_request") {
+  error ??=
+    refused === "invalid_client"
+      ? "The app's description of itself couldn't be read or trusted, so githost can't connect it. Tell the app's makers."
+      : "The app asked in a way githost can't trust, such as a return address its description doesn't list. Start connecting again from the app; if it happens again, tell its makers.";
+  Astro.response.status = 400;
+} else if (req === "") {
+  error ??= "This page opens when an app asks to connect to githost as you. Start connecting from the app's own settings.";
+  Astro.response.status = 400;
+} else
+  try {
+    services.budget.spend("auth consent request");
+    request = await ServiceClient.getOAuthRequest(await consent(), { req });
+  } catch (e) {
+    error ??= said(e);
+  }
+/** A URL's host, or the text itself when it isn't one. */
+const hostOf = (u: string): string => {
+  try {
+    return new URL(u).host;
+  } catch {
+    return u;
+  }
+};
+const returnOrigin = request !== undefined ? new URL(request.redirectUri).origin : undefined;
+// The form may go to githost and the client alone: a directive in the page's own policy (Astro's
+// security.csp, astro.config.ts), which a header set here would be replaced by.
+if (returnOrigin !== undefined) {
+  // Always set: astro.config.ts turns security.csp on, and without it the form couldn't post.
+  if (Astro.csp === undefined) throw new Error("security.csp is off: the consent form needs its form-action directive");
+  Astro.csp.insertDirective(`form-action 'self' ${returnOrigin}`);
+}
+Astro.response.headers.set("cache-control", "no-store");
+const login = me?.name ?? "you";
+---
+<AuthSheet title={request !== undefined ? `Connect ${request.clientName}?` : req === "" && refused === null ? "No connection request" : "Can't connect this app"} pageTitle="Connect an app">
+  {request === undefined ? (
+    <>
+      <p>{error}</p>
+      <Button href={settingsPath("connections")} size="lg" block>Your connected apps</Button>
+    </>
+  ) : error !== undefined && <Flash variant="danger" title="Not connected." focus>{error}</Flash>}
+  {request !== undefined && (
+    <form method="post" class="consent">
+      <p class="consent-app">
+        <strong>{request.clientName}</strong> <Label size="sm" variant="attention" title="Its name comes from its own metadata document; githost hasn't checked who runs it.">Unverified</Label>
+      </p>
+      <p class="consent-from">From <code>{hostOf(request.clientId)}</code>. When you answer, you go back to <code>{hostOf(request.redirectUri)}</code>.</p>
+      <p>It will act as <strong>{login}</strong>, at githost's MCP server only:</p>
+      <ul class="consent-what">
+        <li>It reads what you can read.</li>
+        <li>What it does is yours, labeled as made through this app.</li>
+        <li>It can't use the API or git, and you can end it any time in <a href={settingsPath("connections")}>Settings → Connections</a>.</li>
+      </ul>
+      <input type="hidden" name="req" value={req} />
+      <div class="consent-foot">
+        <Button type="submit" name="action" value="decline">Cancel</Button>
+        <Button type="submit" variant="primary" name="action" value="approve">Connect</Button>
+      </div>
+    </form>
+  )}
+  {request !== undefined && <p slot="foot">Only connect an app you started connecting yourself.</p>}
+</AuthSheet>
+<style>
+  .consent { display: grid; gap: var(--space-3); }
+  .consent p { margin: 0; }
+  .consent-app { font-size: var(--text-lg, 1.125rem); }
+  .consent-what { margin: 0; padding-left: var(--space-5, 1.25rem); display: grid; gap: var(--space-1); }
+  .consent-foot { display: flex; gap: var(--space-2); justify-content: flex-end; margin-top: var(--space-2); }
+</style>

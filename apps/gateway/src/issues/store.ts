@@ -12,6 +12,7 @@ import {
 } from "./refs";
 import type { Kind } from "../registry";
 import type { Actor } from "../repo";
+import { turnAt } from "../pulls/turns";
 import type { FacetChange } from "../events/emit";
 
 export interface Db {
@@ -453,7 +454,7 @@ export function teamMentions(text: string | null | undefined): string[] {
   return [...out].slice(0, MAX_TEAM_MENTIONS);
 }
 /** People mentioned in text: `@login`, but not the org half of an `@org/team`. */
-function peopleMentions(text: string | null | undefined): string[] {
+export function peopleMentions(text: string | null | undefined): string[] {
   return mentions(
     (text ?? "").replace(TEAM_MENTION, (m) => m.slice(0, m.indexOf("@"))),
   );
@@ -1382,7 +1383,7 @@ export function addComment(
     ...authorCols(a),
     body,
     revision,
-    now,
+    issue.pull === 1 ? turnAt(db.sql, n, now) : now,
   );
   const id = db.sql
     .exec<{ id: number }>("SELECT last_insert_rowid() AS id")
@@ -1406,7 +1407,9 @@ export function editComment(
 ): void {
   const c = commentById(db.sql, id) ?? refuse(404, "comment not found");
   db.sql.exec(
-    "UPDATE comments SET body = ?, updated_at = ? WHERE id = ?",
+    // After it was written, though the clock isn't (turnAt may stamp a turn ahead of it): an
+    // edit always reads as one (updated_at > at).
+    "UPDATE comments SET body = ?, updated_at = MAX(?, at + 1) WHERE id = ?",
     body,
     now,
     id,
