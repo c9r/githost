@@ -3339,7 +3339,7 @@ const REST: readonly Row[] = [
     anchor:
       "if (malformedAuthorization(authorization)) throw badCredentials();",
     status: "different",
-    how: "[G-rest-2] As strong: a header that's there but presents no token api reads (another scheme, a blank bearer) is 401 Bad credentials, never a stranger. Different: api reads Bearer and GitHub's `token` scheme; HTTP Basic, which main read for the API too, is refused 401 rather than read (git's Basic is the git Worker's).",
+    how: "[G-rest-2] As strong: a header that's there but presents no token api reads (another scheme, a blank bearer, Basic that isn't base64 `login:token` or has no password) is 401 Bad credentials, never a stranger. Different: api reads Bearer, GitHub's `token` scheme and HTTP Basic's password as the token, as GitHub does (`curl -u login:token` keeps working), but doesn't hold Basic's login to the token's as main did (main also took `x-access-token`); the token alone says who is asking, so a mismatched login grants nothing it wouldn't.",
     owner: "plat-fetch",
   },
   {
