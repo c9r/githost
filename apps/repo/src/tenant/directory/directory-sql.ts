@@ -175,6 +175,16 @@ function selectRepo(sql: SqlStorage, repoId: number): RepoRow | undefined {
     .toArray()[0];
 }
 
+/** A repository with its facts (search's writer reads them); undefined when it isn't listed here. */
+function selectRepoFull(sql: SqlStorage, repoId: number): RepoFull | undefined {
+  return sql
+    .exec<RepoFull>(
+      "SELECT " + REPO_COLUMNS + " FROM repos AS r WHERE r.repo_id = ?",
+      repoId,
+    )
+    .toArray()[0];
+}
+
 /** Where a page of a repository list starts: after this row's key and id, in the list's order. */
 interface RepoKeyset {
   /** The sort's key: the lowercased name, or a time column. */
@@ -413,6 +423,7 @@ export type {
   RepoPageQuery,
 };
 export {
+  selectRepoFull,
   setChain,
   selectChain,
   setFacts,

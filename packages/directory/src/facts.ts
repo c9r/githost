@@ -3,9 +3,10 @@
 // run. Set-based (json_each), so a batch's statements don't grow with its changes. The store is
 // derived: a lost write is redone by the next run, and a Tenant can rebuild its rows.
 //
-// Each repository's row moves forward only: its facts by state_v (the Repo's state version), its
-// visibility by vis_seq (its publicized/privatized event's seq), so a late or repeated write can't
-// move it back. A privatized repository keeps its row, with public = 0 and no description, branch
+// Each repository's row moves forward only: its facts by state_v, its visibility by vis_seq, so a
+// late or repeated write can't move it back. The Tenant's writer sends one version for both, its
+// Repo stream's epoch × 2³² + seq at the change, which is why one number orders facts and visibility
+// alike, across a transfer too. A privatized repository keeps its row, with public = 0 and no description, branch
 // or push time, as the mark that stops an older publicize; searches read public = 1 only.
 
 import { write, type Query, type Writer } from "./d1.ts";
@@ -18,9 +19,9 @@ export interface RepoFacts {
   readonly owner: string;
   readonly name: string;
   readonly createdAt: number;
-  /** The Repo's state version these facts are from (1 and up). */
+  /** The version these facts are from (the writer sends its stream version, epoch × 2³² + seq). */
   readonly stateV: number;
-  /** The seq of its newest publicized or privatized event (0 before any). */
+  /** The version its visibility is from: the same stream version as stateV, from the writer. */
   readonly visSeq: number;
   readonly public: boolean;
   readonly description?: string | undefined;
