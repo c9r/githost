@@ -713,6 +713,15 @@ const REST_ROUTES: readonly Route[] = [
   },
   {
     aspect: "rest",
+    method: "POST",
+    path: "/api/v3/repos/:owner/:repo/actions/workflows/:workflow_id/dispatches",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "{ref, inputs?}: run a workflow by its workflow_dispatch trigger (actions:write). The workflow is its id, file name or path; the ref a branch or tag, never a sha; at most 25 inputs, 65,535 bytes (422). 204: directory repoByName (1), the Repo's POST /ci/workflows/dispatches (1); the runner reads the workflow when the dispatch is sent.",
+  },
+  {
+    aspect: "rest",
     method: "PUT",
     path: "/api/v3/repos/:owner/:repo/actions/permissions/artifact-and-log-retention",
     accepts: [raw],

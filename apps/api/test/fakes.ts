@@ -1843,6 +1843,17 @@ function fakeCi(s: Sent): Answer | undefined {
         updatedAt: 0,
       },
     };
+  // A workflow_dispatch: taken, at the branch asked.
+  if (s.path === "/ci/workflows/dispatches" && s.method === "POST")
+    return {
+      status: 201,
+      body: {
+        dispatchId: "d-wd",
+        workflow: ".github/workflows/ci.yml",
+        ref: "refs/heads/main",
+        sha: "a".repeat(40),
+      },
+    };
   // The CI log retention: 30 days set; a PUT answers the days asked, as the Repo would.
   if (s.path === "/ci/retention")
     return {
