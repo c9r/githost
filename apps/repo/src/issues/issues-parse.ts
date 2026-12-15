@@ -67,6 +67,17 @@ function optIds(v: unknown, field: string): number[] | undefined {
   return v === undefined ? undefined : ids(v, field);
 }
 
+/** Mentions a text's notifications count, at most: the rest are ignored, as GitHub does. */
+const MENTIONS_MAX = 50;
+
+/** A text's mentions: account ids, each once, the first MENTIONS_MAX of them. */
+function mentionIds(v: unknown, field: string): number[] | undefined {
+  const all = optIds(v, field);
+  return all === undefined
+    ? undefined
+    : [...new Set(all)].slice(0, MENTIONS_MAX);
+}
+
 function strs(v: unknown, field: string): string[] {
   if (!Array.isArray(v)) return contract(field + " must be an array");
   return v.map((x: unknown, i) => str(x, field + "[" + String(i) + "]"));
@@ -219,7 +230,7 @@ function parseIssueOpen(body: unknown): {
       assignees: optIds(b["assignees"], "assignees"),
       milestone: milestone === null ? null : optId(milestone, "milestone"),
     },
-    mentions: optIds(b["mentions"], "mentions") ?? [],
+    mentions: mentionIds(b["mentions"], "mentions") ?? [],
     teams: teamSlugs(b),
   };
 }
@@ -243,7 +254,7 @@ function parseIssuePatch(body: unknown): {
       assignees: optIds(b["assignees"], "assignees"),
       milestone: milestone === null ? null : optId(milestone, "milestone"),
     },
-    mentions: optIds(b["mentions"], "mentions") ?? [],
+    mentions: mentionIds(b["mentions"], "mentions") ?? [],
   };
 }
 
@@ -267,7 +278,7 @@ function parseText(body: unknown): {
   const b = record(body);
   return {
     body: str(b["body"], "body"),
-    mentions: optIds(b["mentions"], "mentions") ?? [],
+    mentions: mentionIds(b["mentions"], "mentions") ?? [],
     reach: IssuesReach.parseReach(b["reach"]),
     teams: teamSlugs(b),
   };
@@ -388,6 +399,8 @@ export {
   optId,
   ids,
   optIds,
+  mentionIds,
+  MENTIONS_MAX,
   strs,
   optStrs,
   oneOf,

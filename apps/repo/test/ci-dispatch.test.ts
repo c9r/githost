@@ -10,8 +10,10 @@ import type {
   DurableObjectStub,
 } from "@cloudflare/workers-types";
 import { importIssuerKeys, openClaims } from "@githost/lib/claims";
+import { HttpError } from "@githost/lib/http-error";
 import { describe, expect, it } from "vitest";
 import type * as Dispatch from "../src/ci/ci-dispatch.ts";
+import * as CiControlOps from "../src/ci/ci-control-ops.ts";
 import * as CiDispatchOps from "../src/ci/ci-dispatch-ops.ts";
 import * as CiDispatchSql from "../src/ci/ci-dispatch-sql.ts";
 import * as CiJobsOps from "../src/ci/ci-jobs-ops.ts";
@@ -19,6 +21,8 @@ import * as CiRunsSql from "../src/ci/ci-runs-sql.ts";
 import * as RecordEvent from "../src/events/record.ts";
 import * as IssuesSql from "../src/issues/issues-sql.ts";
 import * as PullsSql from "../src/pulls/pulls-sql.ts";
+import type { Answer as CanAnswer } from "../src/repo/can.ts";
+import { pathGate } from "../src/repo/path-gate.ts";
 import type { RepoDomain } from "../src/repo/repo-domain.ts";
 import type * as Repo from "../src/repo/repo.ts";
 import type * as Tenant from "../src/repo/tenant-port.ts";
@@ -937,5 +941,315 @@ describe("a job's reports", () => {
         CiRunsSql.selectJob(state.storage.sql, w.repoId, r.test),
     );
     expect(test?.status).toBe("queued");
+  });
+});
+
+/** can()'s answer for the owner writing: what run control is asked with. */
+const ownerAnswer: CanAnswer = {
+  role: "admin",
+  subject: {
+    accountId: OWNER,
+    ownerId: null,
+    login: null,
+    kind: "user",
+    chain: [],
+  },
+  bypass: null,
+  paths: pathGate([], "admin", () => false),
+};
+
+/** Run `fn` over the constructed object's ContextAccess. */
+const withAccess = <T>(w: World, fn: (access: Repo.ContextAccess) => T) =>
+  runInDurableObject(w.stub, (instance: RepoDomain) => {
+    const context = instance.context;
+    if (context === undefined) throw new Error("not constructed");
+    return fn({ context, claims: undefined, iss: undefined });
+  });
+
+/** The status an op's HttpError carries, or "ok". */
+const statusOf = (fn: () => unknown): number | "ok" => {
+  try {
+    fn();
+    return "ok";
+  } catch (e) {
+    if (e instanceof HttpError) return e.status;
+    throw e;
+  }
+};
+
+/** Register `jobs` for dispatch `id` as its runner would, with that dispatch's claims. */
+async function registerAs(
+  w: World,
+  id: string,
+  jobs: readonly { key: string; name: string; needs?: string[] }[],
+): Promise<Dispatch.Registered> {
+  const seal = await testSeal({
+    iss: "repo",
+    key: TEST_KEYS.repoPrivate,
+    sub: { kind: "dispatch", repoId: w.repoId, dispatch: id },
+  });
+  const made = await w.stub.fetch(
+    "https://repo/ci/dispatches/" + id + "/runs",
+    {
+      method: "POST",
+      headers: { authorization: "Bearer " + seal },
+      body: JSON.stringify({
+        workflowPath: ".github/workflows/ci.yml",
+        workflowName: "CI",
+        jobs,
+      }),
+    },
+  );
+  expect(made.status, await made.clone().text()).toBe(201);
+  return made.json<Dispatch.Registered>();
+}
+
+const JOBS = [
+  { key: "build", name: "build" },
+  { key: "test", name: "test", needs: ["build"] },
+  { key: "lint", name: "lint" },
+];
+
+/** A job's state in the run's latest attempt, by key. */
+const jobsOf = (w: World, runId: number) =>
+  withAccess(w, (access) => {
+    const run = CiRunsSql.selectRun(access.context.sql, w.repoId, runId);
+    const out: Record<string, readonly [string, string | null]> = {};
+    for (const j of CiRunsSql.selectJobs(
+      access.context.sql,
+      w.repoId,
+      runId,
+      run?.attempt ?? 1,
+      0,
+      100,
+    ))
+      out[j.key ?? ""] = [j.status, j.conclusion];
+    return out;
+  });
+
+describe("run control", () => {
+  it("re-runs a finished run's failed jobs as its next attempt, through a dispatch, the rest carried over", async () => {
+    const w = await world();
+    await pushed(w, "refs/heads/main", ZERO, A);
+    await step(w);
+    const first = (await rows(w))[0];
+    const id0 = await withAccess(
+      w,
+      (a) =>
+        a.context.sql
+          .exec<{ id: string }>("SELECT dispatch_id AS id FROM ci_dispatches")
+          .one().id,
+    );
+    expect(first?.state).toBe("sent");
+    const reg = await registerAs(w, id0, JOBS);
+    expect(reg.attempt).toBe(1);
+    const seal0 = await testSeal({
+      iss: "repo",
+      key: TEST_KEYS.repoPrivate,
+      sub: { kind: "dispatch", repoId: w.repoId, dispatch: id0 },
+    });
+    const jobId = (key: string, r: Dispatch.Registered) =>
+      r.jobs.find((j) => j.key === key)?.jobId ?? -1;
+    // Still going: no re-run.
+    expect(
+      await withAccess(w, (a) =>
+        statusOf(() =>
+          CiControlOps.rerun(
+            a,
+            ownerAnswer,
+            reg.runId,
+            { kind: "all" },
+            Date.now(),
+          ),
+        ),
+      ),
+    ).toBe(409);
+    for (const [key, conclusion] of [
+      ["build", "failure"],
+      ["test", "skipped"],
+      ["lint", "success"],
+    ] as const)
+      expect(
+        (
+          await report(
+            w,
+            id0,
+            jobId(key, reg),
+            { status: "completed", conclusion },
+            seal0,
+          )
+        ).status,
+      ).toBe(200);
+    expect((await runState(w, reg.runId))?.conclusion).toBe("failure");
+    // Re-run the failed: build, and test, which needs it. Lint keeps its success.
+    const asked = await withAccess(w, (a) =>
+      CiControlOps.rerun(
+        a,
+        ownerAnswer,
+        reg.runId,
+        { kind: "failed" },
+        Date.now(),
+      ),
+    );
+    expect(asked.attempt).toBe(2);
+    expect((await runState(w, reg.runId))?.dispatch?.state).toBe("pending");
+    // One waits at a time.
+    expect(
+      await withAccess(w, (a) =>
+        statusOf(() =>
+          CiControlOps.rerun(
+            a,
+            ownerAnswer,
+            reg.runId,
+            { kind: "all" },
+            Date.now(),
+          ),
+        ),
+      ),
+    ).toBe(409);
+    await step(w);
+    const sent = w.sent.at(-1);
+    expect(sent?.dispatchId).toBe(asked.dispatchId);
+    expect(sent?.rerun).toEqual({ runId: reg.runId, jobs: ["build"] });
+    expect(sent?.workflow).toBe(".github/workflows/ci.yml");
+    expect(sent?.sha).toBe(A);
+    expect(sent?.actor).toBe("acme");
+    const reg2 = await registerAs(w, asked.dispatchId, JOBS);
+    expect(reg2).toMatchObject({ runId: reg.runId, attempt: 2 });
+    const run2 = await runState(w, reg.runId);
+    expect(run2).toMatchObject({
+      attempt: 2,
+      status: "queued",
+      conclusion: null,
+      dispatch: null,
+    });
+    expect(await jobsOf(w, reg.runId)).toEqual({
+      build: ["queued", null],
+      test: ["queued", null],
+      lint: ["completed", "success"],
+    });
+    // The first attempt's runner is told to stop; the new one's reports land.
+    expect(
+      await (
+        await report(
+          w,
+          id0,
+          jobId("build", reg),
+          { status: "in_progress" },
+          seal0,
+        )
+      ).json(),
+    ).toEqual({ cancel: true });
+  });
+
+  it("re-runs one job and what needs it; cancels a running run and a re-run still waiting", async () => {
+    const w = await world();
+    await pushed(w, "refs/heads/main", ZERO, A);
+    await step(w);
+    const id0 = await withAccess(
+      w,
+      (a) =>
+        a.context.sql
+          .exec<{ id: string }>("SELECT dispatch_id AS id FROM ci_dispatches")
+          .one().id,
+    );
+    const reg = await registerAs(w, id0, JOBS);
+    const seal0 = await testSeal({
+      iss: "repo",
+      key: TEST_KEYS.repoPrivate,
+      sub: { kind: "dispatch", repoId: w.repoId, dispatch: id0 },
+    });
+    const jobId = (key: string) =>
+      reg.jobs.find((j) => j.key === key)?.jobId ?? -1;
+    // Cancel while it runs: marked, and the runner hears it.
+    const cancelled = await withAccess(w, (a) =>
+      CiControlOps.cancel(a, reg.runId, Date.now()),
+    );
+    expect(cancelled.cancelRequested).toBe(true);
+    expect(
+      await (
+        await report(w, id0, jobId("build"), { status: "in_progress" }, seal0)
+      ).json(),
+    ).toEqual({ cancel: true });
+    // Its runner stops each job; then the run is done, and a cancel is a 409.
+    await withAccess(w, (a) =>
+      a.context.sql.exec(
+        "UPDATE ci_runs SET status = 'completed', conclusion = 'cancelled' WHERE run_id = ?",
+        reg.runId,
+      ),
+    );
+    await withAccess(w, (a) =>
+      a.context.sql.exec(
+        "UPDATE ci_checks SET status = 'completed', conclusion = 'success' WHERE run_id = ?",
+        reg.runId,
+      ),
+    );
+    expect(
+      await withAccess(w, (a) =>
+        statusOf(() => CiControlOps.cancel(a, reg.runId, Date.now())),
+      ),
+    ).toBe(409);
+    // One job: build, and test, which needs it.
+    const asked = await withAccess(w, (a) =>
+      CiControlOps.rerun(
+        a,
+        ownerAnswer,
+        reg.runId,
+        { kind: "job", jobId: jobId("build") },
+        Date.now(),
+      ),
+    );
+    // Cancelled before a runner took it: the dispatch is dropped, the run as it was.
+    const dropped = await withAccess(w, (a) =>
+      CiControlOps.cancel(a, reg.runId, Date.now()),
+    );
+    expect(dropped).toMatchObject({ attempt: 1, dispatch: null });
+    expect((await rows(w)).map((r) => r.state)).toEqual(["sent", "cancelled"]);
+    expect(asked.attempt).toBe(2);
+    // A job of no run here, and a run with nothing failed.
+    expect(
+      await withAccess(w, (a) =>
+        statusOf(() =>
+          CiControlOps.rerun(
+            a,
+            ownerAnswer,
+            reg.runId,
+            { kind: "job", jobId: 999_999 },
+            Date.now(),
+          ),
+        ),
+      ),
+    ).toBe(404);
+    expect(
+      await withAccess(w, (a) =>
+        statusOf(() =>
+          CiControlOps.rerun(
+            a,
+            ownerAnswer,
+            reg.runId,
+            { kind: "failed" },
+            Date.now(),
+          ),
+        ),
+      ),
+    ).toBe(422);
+    // Asked again and registered: only test's dependents and itself run.
+    const again = await withAccess(w, (a) =>
+      CiControlOps.rerun(
+        a,
+        ownerAnswer,
+        reg.runId,
+        { kind: "job", jobId: jobId("test") },
+        Date.now(),
+      ),
+    );
+    await step(w);
+    expect(w.sent.at(-1)?.rerun).toEqual({ runId: reg.runId, jobs: ["test"] });
+    await registerAs(w, again.dispatchId, JOBS);
+    expect(await jobsOf(w, reg.runId)).toEqual({
+      build: ["completed", "success"],
+      test: ["queued", null],
+      lint: ["completed", "success"],
+    });
   });
 });

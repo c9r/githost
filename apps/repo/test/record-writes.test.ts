@@ -15,10 +15,16 @@ import type {
 } from "@githost/engine/contract";
 import { HttpError } from "@githost/lib/http-error";
 import { describe, expect, it } from "vitest";
+import * as PullsOps from "../src/pulls/pulls-ops.ts";
+import * as PullsSql from "../src/pulls/pulls-sql.ts";
+import * as PullsSuggest from "../src/pulls/pulls-suggest.ts";
 import * as RecordOps from "../src/record/record-ops.ts";
 import * as RecordSchema from "../src/record/record-schema.ts";
 import * as RecordSql from "../src/record/record-sql.ts";
+import type * as Record_ from "../src/record/record.ts";
 import * as RecordText from "../src/record/record-text.ts";
+import * as RecordViews from "../src/record/record-views.ts";
+import * as ViewsFile from "../src/record/record-views-file.ts";
 import * as RecordWrites from "../src/record/record-writes.ts";
 import * as RefsOps from "../src/refs/refs-ops.ts";
 import * as RefsSql from "../src/refs/refs-sql.ts";
@@ -27,7 +33,13 @@ import type * as Engine from "../src/repo/engine-port.ts";
 import { pathGate } from "../src/repo/path-gate.ts";
 import type * as Repo from "../src/repo/repo.ts";
 import { noEngine } from "./fixtures/engine-fake.ts";
-import { OWNER, T0, eventTypes, withCollab } from "./fixtures/collab-world.ts";
+import {
+  OWNER,
+  T0,
+  acting,
+  eventTypes,
+  withCollab,
+} from "./fixtures/collab-world.ts";
 
 const ZERO = "0".repeat(40);
 const A = "a".repeat(40);
@@ -179,40 +191,40 @@ function first(
     next: null,
     truncated: false,
   },
+  projects: string[] = [""],
 ): CodeRecordAnswer {
+  const project = (path: string) => ({
+    path,
+    name: path,
+    parent: path === "" ? null : "",
+    status_path: path === "" ? "STATUS.md" : path + "/STATUS.md",
+    status_line: "Going well.",
+    plan: null,
+    last: {
+      sha: A,
+      subject: "Start",
+      at: SECOND,
+      author: { name: "Octo", email: "1+octo@noreply.127.0.0.1" },
+    },
+    authors: [],
+    branch: null,
+    activity: [],
+    status: null,
+  });
   return {
     githost: true,
     config: { tree: null, parsed: { keys: {}, warnings: [] } },
     places: {
       from: builtFrom,
       sig: "places",
-      projects: [""],
+      projects,
       truncated: false,
     },
     built_from: builtFrom,
     ref: "refs/heads/main",
     status: null,
     plan: null,
-    projects: [
-      {
-        path: "",
-        name: "",
-        parent: null,
-        status_path: "STATUS.md",
-        status_line: "Going well.",
-        plan: null,
-        last: {
-          sha: A,
-          subject: "Start",
-          at: SECOND,
-          author: { name: "Octo", email: "1+octo@noreply.127.0.0.1" },
-        },
-        authors: [],
-        branch: null,
-        activity: [],
-        status: null,
-      },
-    ],
+    projects: projects.map(project),
     projects_truncated: false,
     notes: [],
     branches: [],
@@ -294,7 +306,8 @@ describe("record: writes", () => {
         project: "",
         title: "Wrap the header",
         body: "It overflows.",
-        state: "open",
+        state: "todo",
+        parent: null,
         assignees: ["bob"],
         labels: [],
       };
@@ -305,7 +318,7 @@ describe("record: writes", () => {
         T0 + 2_000,
       );
       const text = RecordText.issueText(input.title, input.body, {
-        state: "open",
+        state: "todo",
         assignees: ["bob"],
         labels: [],
       });
@@ -389,7 +402,7 @@ describe("record: writes", () => {
     expect(out.calls.filter((c) => c === "put")).toHaveLength(4);
     expect(out.calls.filter((c) => c === "blobs")).toHaveLength(2);
     expect(out.listed).toEqual([
-      { path: out.two.path, state: "open", number: out.two.number },
+      { path: out.two.path, state: "todo", number: out.two.number },
       { path: out.one.path, state: "closed", number: out.one.number },
     ]);
     expect(out.comments).toEqual([out.said.path]);
@@ -399,6 +412,117 @@ describe("record: writes", () => {
         .sort()
         .map((path) => ({ path, was: null })),
     );
+  });
+
+  it("edits a comment file's body only, and an issue's state under its schema's key", async () => {
+    const schemaBody =
+      "type: object\nx-githost:\n  state: stage\nproperties:\n  stage:\n    enum: [todo, doing, done]\n";
+    const fake: Fake = {
+      files: new Map([
+        ["STATUS.md", { text: "# Web\n", oid: await blobOid("# Web\n") }],
+      ]),
+      records: [
+        first(A, {
+          sig: "sig-1",
+          built_from: A,
+          sources: {},
+          at: SECOND,
+          files: [
+            {
+              path: "issues/schema.yaml",
+              project: "",
+              kind: "issue_schema",
+              title: "",
+              front: {},
+              body: schemaBody,
+              body_truncated: false,
+            },
+          ],
+          mode: "page",
+          next: null,
+          truncated: false,
+        }),
+      ],
+      calls: [],
+    };
+    const out = await withCollab(async (plain) => {
+      const access = withFake(plain, fake);
+      await started(access);
+      const issue = await RecordWrites.openIssue(
+        access,
+        owner(),
+        {
+          project: "",
+          title: "Wrap the header",
+          body: "",
+          state: "doing",
+          parent: null,
+          assignees: [],
+          labels: [],
+        },
+        T0 + 2_000,
+      );
+      const written = RecordText.issueText("Wrap the header", "", {
+        stage: "doing",
+      });
+      await keep(fake, issue.path, written);
+      const closed = await RecordWrites.editIssue(
+        access,
+        owner(),
+        {
+          path: issue.path,
+          base: fake.files.get(issue.path)?.oid ?? "",
+          state: "done",
+        },
+        T0 + 2_100,
+      );
+      const said = await RecordWrites.comment(
+        access,
+        owner(),
+        { issue: issue.path, body: "First.", mentions: [], reach: new Map() },
+        T0 + 2_200,
+      );
+      await keep(fake, said.path, RecordText.commentText("First."));
+      const base = fake.files.get(said.path)?.oid ?? "";
+      const notState = await refused(
+        RecordWrites.editIssue(
+          access,
+          owner(),
+          { path: said.path, base, state: "done" },
+          T0 + 2_300,
+        ),
+      );
+      const empty = await refused(
+        RecordWrites.editIssue(
+          access,
+          owner(),
+          { path: said.path, base, body: "  " },
+          T0 + 2_300,
+        ),
+      );
+      const edited = await RecordWrites.editIssue(
+        access,
+        owner(),
+        { path: said.path, base, body: "First, and second." },
+        T0 + 2_400,
+      );
+      const row = (path: string) =>
+        RecordSql.selectFileRow(access.context.sql, "record_files", path);
+      return {
+        closed,
+        front: JSON.parse(row(issue.path)?.front ?? "{}") as unknown,
+        notState,
+        empty,
+        edited,
+        comment: row(said.path),
+      };
+    });
+    expect(out.front).toMatchObject({ stage: "done" });
+    expect(out.front).not.toHaveProperty("state");
+    expect(out.notState).toBe(422);
+    expect(out.empty).toBe(422);
+    expect(out.edited.path).toMatch(/^issues\/wrap-the-header\//);
+    expect(out.comment?.body).toBe("First, and second.\n");
   });
 
   it("promotes a checklist item to a child issue in one commit, the item a link to it", async () => {
@@ -425,6 +549,7 @@ describe("record: writes", () => {
           title: "Wrap the header",
           body: parentText.slice(parentText.indexOf("\n- [x]") + 1),
           state: "doing",
+          parent: null,
           assignees: [],
           labels: [],
         },
@@ -439,6 +564,7 @@ describe("record: writes", () => {
           title: "Unstated",
           body: "",
           state: null,
+          parent: null,
           assignees: [],
           labels: [],
         },
@@ -498,6 +624,76 @@ describe("record: writes", () => {
     expect(JSON.parse(out.unstated ?? "{}")).toEqual({ state: "todo" });
   });
 
+  it("opens an issue in a given column under a given parent, and refuses a state or parent that isn't one", async () => {
+    const fake: Fake = {
+      files: new Map([
+        ["STATUS.md", { text: "# Web\n", oid: await blobOid("# Web\n") }],
+      ]),
+      records: [first(A, undefined, ["", "web"])],
+      calls: [],
+    };
+    const out = await withCollab(async (plain) => {
+      const access = withFake(plain, fake);
+      await started(access);
+      const input: Record_.NewIssue = {
+        project: "",
+        title: "Wrap the header",
+        body: "",
+        state: null,
+        parent: null,
+        assignees: [],
+        labels: [],
+      };
+      const open = (
+        over: Partial<typeof input> & { title: string },
+        at: number,
+      ) => RecordWrites.openIssue(access, owner(), { ...input, ...over }, at);
+      const far = await open(
+        { project: "web", title: "Ship the site" },
+        T0 + 2_000,
+      );
+      const near = await open({ title: "Wrap the header" }, T0 + 2_100);
+      const nearChild = await open(
+        { title: "Shrink the logo", state: "doing", parent: near.path },
+        T0 + 2_200,
+      );
+      const farChild = await open(
+        { title: "Write the copy", parent: far.path },
+        T0 + 2_300,
+      );
+      const front = (path: string) =>
+        JSON.parse(
+          RecordSql.selectFileRow(access.context.sql, "record_files", path)
+            ?.front ?? "{}",
+        ) as unknown;
+      return {
+        far: far.path,
+        nearChild: front(nearChild.path),
+        farChild: front(farChild.path),
+        badState: await refused(
+          open({ title: "Odd", state: "blocked" }, T0 + 2_400),
+        ),
+        noParent: await refused(
+          open({ title: "Odd", parent: "issues/nope.md" }, T0 + 2_400),
+        ),
+        notIssue: await refused(
+          open({ title: "Odd", parent: "STATUS.md" }, T0 + 2_400),
+        ),
+      };
+    });
+    expect(out.far).toBe("web/issues/ship-the-site.md");
+    expect(out.nearChild).toEqual({
+      state: "doing",
+      parent: "wrap-the-header.md",
+    });
+    // A parent in another folder is linked from the root.
+    expect(out.farChild).toEqual({
+      state: "todo",
+      parent: "/web/issues/ship-the-site.md",
+    });
+    expect([out.badState, out.noParent, out.notIssue]).toEqual([422, 422, 422]);
+  });
+
   it("adds a board column to a new schema file, and renames one with its issues, in one commit each", async () => {
     const fake: Fake = {
       files: new Map([
@@ -513,7 +709,15 @@ describe("record: writes", () => {
         const w = await RecordWrites.openIssue(
           access,
           owner(),
-          { project: "", title, body: "", state, assignees: [], labels: [] },
+          {
+            project: "",
+            title,
+            body: "",
+            state,
+            parent: null,
+            assignees: [],
+            labels: [],
+          },
           at,
         );
         await keep(fake, w.path, RecordText.issueText(title, "", { state }));
@@ -726,6 +930,108 @@ describe("record: writes", () => {
     expect(status).toBe(422);
   });
 
+  it("reads and changes a project's saved views, one commit each, refusing a save over someone else's", async () => {
+    const fake: Fake = {
+      files: new Map([
+        ["STATUS.md", { text: "# Web\n", oid: await blobOid("# Web\n") }],
+      ]),
+      records: [first()],
+      calls: [],
+    };
+    const out = await withCollab(async (plain) => {
+      const access = withFake(plain, fake);
+      await started(access);
+      const none = await RecordViews.readViews(access, owner(), "");
+      const triage = {
+        layout: "table" as const,
+        query: "is:open label:bug no:assignee",
+      };
+      const add: ViewsFile.ViewOp = {
+        op: "add",
+        view: { name: "Bug triage", ...triage },
+        after: null,
+      };
+      const added = await RecordViews.changeViews(access, owner(), "", add);
+      // What the commit wrote, as the engine will read it next.
+      const written = ViewsFile.writeViews(null, add);
+      if ("refused" in written) throw new Error(written.refused);
+      await keep(fake, added.path, written.text);
+      const read = await RecordViews.readViews(access, owner(), "");
+      // Someone saved it meanwhile: a save from the older read is refused.
+      const stale = await refused(
+        RecordViews.changeViews(access, owner(), "", {
+          op: "save",
+          name: "Bug triage",
+          was: { layout: "board", query: "" },
+          view: { layout: "board", query: "is:open" },
+        }),
+      );
+      const last = await refused(
+        RecordViews.changeViews(access, owner(), "", {
+          op: "delete",
+          name: "Bug triage",
+        }),
+      );
+      return { none, added, read, stale, last };
+    });
+    expect(out.none).toEqual({
+      project: "",
+      source: null,
+      own: "issues/views.yaml",
+      views: [],
+      warnings: [],
+    });
+    expect(out.added).toMatchObject({
+      path: "issues/views.yaml",
+      slug: "bug-triage",
+    });
+    expect(out.read.source).toBe("issues/views.yaml");
+    expect(out.read.views).toEqual([
+      {
+        name: "Bug triage",
+        slug: "bug-triage",
+        layout: "table",
+        query: "is:open label:bug no:assignee",
+      },
+    ]);
+    expect(out.stale).toBe(409);
+    // A project keeps at least one view.
+    expect(out.last).toBe(422);
+  });
+
+  it.each([
+    ["not YAML", "views:\n  - name: [unclosed\n"],
+    ["views: not a list", "views: just a sentence\n"],
+    ["a list of what aren't views", "- 1\n- 2\n"],
+  ])(
+    "won't start a project's views from a parent's views.yaml it can't read (%s)",
+    async (_, broken) => {
+      const fake: Fake = {
+        files: new Map([
+          ["STATUS.md", { text: "# Web\n", oid: await blobOid("# Web\n") }],
+          ["issues/views.yaml", { text: broken, oid: await blobOid(broken) }],
+        ]),
+        records: [first(A, undefined, ["", "web"])],
+        calls: [],
+      };
+      const out = await withCollab(async (plain) => {
+        const access = withFake(plain, fake);
+        await started(access);
+        fake.calls.length = 0;
+        const status = await refused(
+          RecordViews.changeViews(access, owner(), "web", {
+            op: "add",
+            view: { name: "Mine", layout: "board", query: "assignee:@me" },
+            after: null,
+          }),
+        );
+        return { status, calls: [...fake.calls] };
+      });
+      expect(out.status).toBe(422);
+      expect(out.calls).not.toContain("put");
+    },
+  );
+
   it("writes a schema's columns in place: YAML keeps its comments, JSON is rewritten", () => {
     const yaml =
       "# Ours.\ntype: object\nproperties:\n  state:\n    # The board.\n    enum: [todo, done]\n";
@@ -771,7 +1077,8 @@ describe("record: writes", () => {
           project: "",
           title: "Wrap the header",
           body: "It overflows. @bob",
-          state: "open",
+          state: "todo",
+          parent: null,
           assignees: [],
           labels: [],
         },
@@ -822,7 +1129,7 @@ describe("record: writes", () => {
               project: "",
               kind: "issue",
               title: "Wrap the header",
-              front: { state: "open" },
+              front: { state: "todo" },
               body: "It overflows. @bob",
               body_truncated: false,
               added_by: at,
@@ -869,5 +1176,213 @@ describe("record: writes", () => {
       [{ accountId: 9, reason: "mention", reach: "now" }],
     ]);
     expect(out.left).toBe(0);
+  });
+});
+
+// Suggestions commit through the same commit path these fakes serve (commits-ops.ts commitFiles).
+describe("pulls: applying suggestions", () => {
+  it("splices a suggestion's lines, last first, keeping the final newline, and refuses overlaps", () => {
+    const text = "one\ntwo\nthree\nfour\n";
+    expect(
+      PullsSuggest.spliced("a.ts", text, [
+        { id: 1, start: 2, end: 2, lines: ["TWO"] },
+        { id: 2, start: 3, end: 4, lines: ["3", "4", "five"] },
+      ]),
+    ).toBe("one\nTWO\n3\n4\nfive\n");
+    // A blank line suggested is a blank line; an empty block deletes the lines.
+    expect(
+      PullsSuggest.spliced("a.ts", "a\nb", [
+        { id: 1, start: 1, end: 1, lines: [""] },
+      ]),
+    ).toBe("\nb");
+    expect(
+      PullsSuggest.spliced("a.ts", text, [
+        { id: 1, start: 2, end: 3, lines: [] },
+      ]),
+    ).toBe("one\nfour\n");
+    // A CRLF file stays CRLF, its new lines too.
+    expect(
+      PullsSuggest.spliced("a.ts", "one\r\ntwo\r\nthree\r\n", [
+        { id: 1, start: 2, end: 2, lines: ["2", "two"] },
+      ]),
+    ).toBe("one\r\n2\r\ntwo\r\nthree\r\n");
+    expect(() =>
+      PullsSuggest.spliced("a.ts", text, [
+        { id: 1, start: 2, end: 3, lines: ["x"] },
+        { id: 2, start: 3, end: 3, lines: ["y"] },
+      ]),
+    ).toThrow(/overlap/);
+    expect(() =>
+      PullsSuggest.spliced("a.ts", text, [
+        { id: 1, start: 9, end: 9, lines: ["x"] },
+      ]),
+    ).toThrow(/no longer has/);
+    expect(
+      PullsSuggest.suggestionOf("Try:\n```suggestion\nconst a = 1;\n```\n"),
+    ).toEqual(["const a = 1;"]);
+    expect(PullsSuggest.suggestionOf("Drop:\n```suggestion\n```")).toEqual([]);
+    expect(PullsSuggest.suggestionOf("Blank:\n```suggestion\n\n```")).toEqual([
+      "",
+    ]);
+    expect(PullsSuggest.suggestionOf("No block here.")).toBeNull();
+  });
+
+  it("commits the suggestions on the head branch, which the pull follows, and refuses what it can't apply", async () => {
+    const a = "one\ntwo\nthree\n";
+    const fake: Fake = {
+      files: new Map([
+        ["STATUS.md", { text: "# Web\n", oid: await blobOid("# Web\n") }],
+        ["a.ts", { text: a, oid: await blobOid(a) }],
+      ]),
+      records: [first()],
+      calls: [],
+    };
+    const B = "b".repeat(40);
+    const out = await withCollab(async (plain) => {
+      const access = withFake(plain, fake);
+      await started(access);
+      const admin = acting(OWNER, "admin");
+      access.context.storage.transactionSync(() =>
+        RefsOps.apply(
+          access,
+          [{ name: "refs/heads/wrap", old: "0".repeat(40), new: B }],
+          {
+            act: actOf(OWNER),
+            reason: "push",
+            session: null,
+            chain: [],
+          },
+          T0 + 10,
+          true,
+        ),
+      );
+      const n = PullsOps.openPull(
+        access,
+        admin,
+        {
+          create: {
+            title: "Wrap the header",
+            head: { ref: "wrap", oid: B, repoId: access.context.entity.repoId },
+            base: { ref: "main", oid: A, repoId: access.context.entity.repoId },
+          },
+          mentions: [],
+        },
+        T0 + 20,
+      ).issue.number;
+      const say = (line: number, body: string) =>
+        PullsOps.commentOnLine(
+          access,
+          admin,
+          n,
+          { path: "a.ts", line, body },
+          T0 + 30,
+        ).commentId;
+      const good = say(2, "Better:\n```suggestion\nTWO\n```");
+      const plainNote = say(3, "No block.");
+      const fromLeft = PullsOps.commentOnLine(
+        access,
+        admin,
+        n,
+        {
+          path: "a.ts",
+          line: 3,
+          startLine: 1,
+          startSide: "LEFT",
+          body: "```suggestion\nx\n```",
+        },
+        T0 + 30,
+      ).commentId;
+      const leftStart = await refused(
+        PullsSuggest.applySuggestions(access, owner(), n, { ids: [fromLeft] }),
+      );
+      const longMessage = await refused(
+        PullsSuggest.applySuggestions(access, owner(), n, {
+          ids: [good],
+          message: "x".repeat(PullsSuggest.SUGGEST_MESSAGE_MAX + 1),
+        }),
+      );
+      // A push lands on the head while the apply reads its files: the apply is refused, not
+      // committed onto a head its applier never saw.
+      const pushed = "c".repeat(40);
+      fake.onBlobs = () => {
+        fake.onBlobs = undefined;
+        access.context.storage.transactionSync(() =>
+          RefsOps.apply(
+            access,
+            [{ name: "refs/heads/wrap", old: B, new: pushed }],
+            {
+              act: actOf(OWNER),
+              reason: "push",
+              session: null,
+              chain: [],
+            },
+            T0 + 40,
+            true,
+          ),
+        );
+      };
+      const raced = await refused(
+        PullsSuggest.applySuggestions(access, owner(), n, { ids: [good] }),
+      );
+      const racedHead = access.context.storage.transactionSync(
+        () => RefsSql.select(access.context.sql, "refs/heads/wrap")?.oid,
+      );
+      // Back to the head the comments are on, for the apply that lands.
+      access.context.storage.transactionSync(() =>
+        RefsOps.apply(
+          access,
+          [{ name: "refs/heads/wrap", old: pushed, new: B }],
+          {
+            act: actOf(OWNER),
+            reason: "push",
+            session: null,
+            chain: [],
+          },
+          T0 + 50,
+          true,
+        ),
+      );
+      const before = PullsSql.selectRow(access.context.sql, n)?.revision ?? 0;
+      const none = await refused(
+        PullsSuggest.applySuggestions(access, owner(), n, { ids: [plainNote] }),
+      );
+      const missing = await refused(
+        PullsSuggest.applySuggestions(access, owner(), n, { ids: [999_999] }),
+      );
+      fake.calls.length = 0;
+      const applied = await PullsSuggest.applySuggestions(access, owner(), n, {
+        ids: [good],
+      });
+      const sql = access.context.sql;
+      return {
+        none,
+        missing,
+        leftStart,
+        longMessage,
+        raced,
+        racedHead,
+        pushed,
+        before,
+        revision: PullsSql.selectRow(sql, n)?.revision,
+        applied,
+        good,
+        calls: [...fake.calls],
+        head: RefsSql.select(sql, "refs/heads/wrap")?.oid,
+        pullHead: PullsSql.selectRow(sql, n)?.headOid,
+      };
+    });
+    expect(out.none).toBe(422);
+    expect(out.missing).toBe(404);
+    expect(out.leftStart).toBe(422);
+    expect(out.longMessage).toBe(422);
+    expect(out.raced).toBe(409);
+    expect(out.racedHead).toBe(out.pushed);
+    // One apply, one new revision: the pull follows the commit once, as a push.
+    expect(out.revision).toBe(out.before + 1);
+    expect(out.applied.revision).toBe(out.before + 1);
+    expect(out.applied.applied).toEqual([out.good]);
+    expect(out.head).toBe(out.applied.sha);
+    expect(out.pullHead).toBe(out.applied.sha);
+    expect(out.calls).toEqual(["blobs", "dirs", "put"]);
   });
 });

@@ -447,13 +447,16 @@ async function history(call: CodeCall, p: Params): Answer<"history"> {
 
 /** A commit against its first parent; `hl` adds highlighting tokens to its files. */
 async function commit(call: CodeCall, p: Params): Answer<"commit"> {
-  const oid = needString(p, "oid");
-  if (!HEX40.test(oid)) return fail(404, "unknown commit");
+  // A branch or tag name too (REST's /commits/:ref), resolved here as every other read's.
+  const { oid } = resolve(call.context, needString(p, "oid"));
   const c = await engine<
     Omit<CodeActions["commit"]["answer"], "pushedBy" | "provenance"> &
       CodeEngineCommit
   >(call, "commit", { oid, hl: optBool(p, "hl") });
-  return joinCommits(call, [c])[0] ?? fail(404, "unknown commit");
+  const [joined] = joinCommits(call, [c]);
+  return joined === undefined
+    ? fail(404, "unknown commit")
+    : { ...joined, tree: c.tree };
 }
 
 async function compare(call: CodeCall, p: Params): Answer<"compare"> {

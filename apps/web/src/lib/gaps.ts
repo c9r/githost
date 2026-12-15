@@ -187,13 +187,6 @@ export const GAPS = {
     closes:
       "plat-git (a public repository's reviews, read through its own Tenant)",
   },
-  "decisions-feed": {
-    missing:
-      "the decisions asked of the viewer: nothing feeds the Inbox's decisions yet",
-    meanwhile: "Home lists no decisions under Open questions",
-    closes:
-      "collab-port (the record posting decision cards to the Inbox's feed)",
-  },
   "feed-depth": {
     missing:
       "what happened since the viewer last looked, past the merged reads' 100-event page (a tally since a time, or a deeper page)",
