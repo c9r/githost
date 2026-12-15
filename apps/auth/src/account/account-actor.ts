@@ -4,17 +4,20 @@ import type * as Queue from "@githost/lib/queue";
 import * as CredentialActor from "../credential/credential-actor.ts";
 import * as SessionActor from "../session/session-actor.ts";
 import * as StreamActor from "../stream/stream-actor.ts";
+import * as TranscriptActor from "../transcript/transcript-actor.ts";
 import type * as Account from "./account.ts";
 
 type AccountMessage =
   | CredentialActor.Message
   | SessionActor.Message
-  | StreamActor.Message;
+  | StreamActor.Message
+  | TranscriptActor.Message;
 
 const accountPolicies: Queue.Policies<AccountMessage> = {
   ...CredentialActor.policies,
   ...SessionActor.policies,
   ...StreamActor.policies,
+  ...TranscriptActor.policies,
 };
 
 async function receiveAccountMessage(
@@ -28,6 +31,8 @@ async function receiveAccountMessage(
       return await SessionActor.receive(access, message);
     case "stream/deliver":
       return await StreamActor.receive(access, message);
+    case "transcript/retention":
+      return await TranscriptActor.receive(access, message);
   }
 }
 

@@ -78,6 +78,9 @@ const PORTED = new Set([
   "POST /session/heard",
   "PUT /session/listed",
   "POST /session/usage",
+  "GET /transcripts/:session",
+  "PUT /transcripts/:session",
+  "POST /transcripts/:session",
   "GET /budget",
   "PUT /budget/children/:id",
   "POST /budget/fund",
@@ -203,6 +206,7 @@ const SETUP: Readonly<Record<string, () => Promise<void>>> = {
   "an agent tells its owner its compact state": personsRunner,
   "the session-moved consumer applies a move": agentsSession,
   "an agent reports a turn's usage": agentsSession,
+  "a runner asks where a transcript part starts": agentsSession,
   "an administrator reads the sign-in settings": async () => {
     await seedSignIn(
       "INSERT INTO settings (key, value) VALUES ('verifiedEmail', 'true'), ('claimed', ?)",

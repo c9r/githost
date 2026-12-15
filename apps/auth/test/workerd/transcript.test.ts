@@ -1,0 +1,435 @@
+// Transcripts beyond their fixtures: a runner appends by offset, so a retry repeats nothing and a
+// closed one takes no more; only the session's runner appends; a reader pages through it, the part
+// holding `from` at a time; a pruned session's transcript and an expired one are let go, their R2
+// objects deleted a grace later; and each route's calls counted against its row in routes.ts.
+import type { R2Bucket } from "@cloudflare/workers-types";
+import { getAuthClaims, importIssuerKeys } from "@githost/lib/claims";
+import { env, runInDurableObject } from "cloudflare:test";
+import { describe, expect, it } from "vitest";
+import * as Account from "../../src/account/account.ts";
+import { AccountDomain } from "../../src/account/account-domain.ts";
+import type { Env } from "../../src/cloudflare.ts";
+import type { Caller } from "../../src/route-guard.ts";
+import { ACCOUNT_ROUTES } from "../../src/routes.ts";
+import * as SessionSql from "../../src/session/session-sql.ts";
+import * as Session from "../../src/session/session.ts";
+import * as Transcript from "../../src/transcript/transcript.ts";
+import * as TranscriptOps from "../../src/transcript/transcript-ops.ts";
+import * as TranscriptSql from "../../src/transcript/transcript-sql.ts";
+import { SESSION_FIXTURES } from "../fixtures/session.ts";
+import { ACCOUNTS } from "../fixtures/fixture.ts";
+import { makeWorld, principalSeal, runnerSeal, storeRunner } from "./replay.ts";
+
+const AGENT = ACCOUNTS.agent;
+
+function inAgent<R>(
+  run: (context: Account.Context) => R | Promise<R>,
+): Promise<R> {
+  return runInDurableObject(
+    env.AccountDomain.getByName(Account.objectName({ accountId: AGENT })),
+    async (instance) => {
+      if (!(instance instanceof AccountDomain))
+        throw new Error("not an Account");
+      const context = instance.initContext();
+      if (context === undefined) throw new Error("not constructed");
+      return await run(context);
+    },
+  );
+}
+
+/** The agent's session `id` on the person's runner r1, running. */
+function seedSession(context: Account.Context, id: string, at: number): void {
+  const ref = { accountId: AGENT, id };
+  SessionSql.insert(
+    context.sql,
+    {
+      ...ref,
+      runner: "r1",
+      runnerOwnerId: ACCOUNTS.person,
+      startedBy: ACCOUNTS.person,
+      goal: null,
+      message: null,
+      renews: null,
+      resumes: null,
+      metered: false,
+    },
+    at,
+  );
+  SessionSql.move(context.sql, ref, "running", at, {});
+}
+
+/** The world: the agent with session s1 on its person owner's runner r1. */
+async function world(): Promise<void> {
+  await makeWorld(SESSION_FIXTURES.start);
+  await storeRunner("person", false);
+  await inAgent((c) => {
+    seedSession(c, "s1", Date.now());
+  });
+}
+
+async function call(
+  bearer: string,
+  method: string,
+  path: string,
+  body: string | null,
+): Promise<{ status: number; body: unknown }> {
+  const response = await env.AccountDomain.getByName(
+    Account.objectName({ accountId: AGENT }),
+  ).fetch("https://auth" + path, {
+    method,
+    headers: { Authorization: "Bearer " + bearer },
+    ...(body === null ? {} : { body }),
+  });
+  const text = await response.text();
+  return {
+    status: response.status,
+    body: text === "" ? null : JSON.parse(text),
+  };
+}
+
+const r1 = (): Promise<string> => runnerSeal("r1", "person");
+
+async function append(
+  start: number,
+  text: string,
+  final = false,
+  bearer?: string,
+): Promise<unknown> {
+  const answer = await call(
+    bearer ?? (await r1()),
+    "POST",
+    "/transcripts/s1?start=" + String(start) + (final ? "&final=true" : ""),
+    text,
+  );
+  expect(answer.status, JSON.stringify(answer.body)).toBe(200);
+  return answer.body;
+}
+
+async function read(
+  from: number,
+  as: "person" | "agent" | "stranger" = "person",
+) {
+  return await call(
+    await principalSeal(as, "session"),
+    "GET",
+    "/transcripts/s1?from=" + String(from),
+    null,
+  );
+}
+
+/** The R2 keys under the agent's transcripts. */
+async function objects(): Promise<string[]> {
+  const listed = await env.transcripts.list({
+    prefix: "transcripts/" + String(AGENT) + "/",
+  });
+  return listed.objects.map((o) => o.key);
+}
+
+async function emptyBucket(): Promise<void> {
+  const keys = await objects();
+  if (keys.length > 0) await env.transcripts.delete(keys);
+}
+
+const LINE1 = '{"type":"user","n":1}\n';
+const LINE2 = '{"type":"assistant","n":2}\n';
+
+describe("appending", () => {
+  it("goes at the end only, so a retry repeats nothing, and a closed transcript takes no more", async () => {
+    await world();
+    await emptyBucket();
+    const check = await call(
+      await r1(),
+      "PUT",
+      "/transcripts/s1",
+      JSON.stringify({ start: 0, length: LINE1.length }),
+    );
+    expect(check.body).toEqual({ ok: true });
+    expect(await append(0, LINE1)).toEqual({
+      bytes: LINE1.length,
+      final: false,
+    });
+    // The retry: already there.
+    expect(await append(0, LINE1)).toEqual({ have: LINE1.length });
+    expect(await append(LINE1.length, LINE2, true)).toEqual({
+      bytes: LINE1.length + LINE2.length,
+      final: true,
+    });
+    expect(await append(LINE1.length + LINE2.length, LINE1)).toEqual({
+      refused: "closed",
+    });
+    // One object per part that counted; the refused retry's went nowhere (the check came first).
+    expect(await objects()).toHaveLength(2);
+  });
+
+  it("only from the runner that holds the session, a piece at most MAX_PIECE", async () => {
+    await world();
+    expect(
+      await append(0, LINE1, false, await runnerSeal("r2", "person")),
+    ).toEqual({ refused: "no-session" });
+    expect(
+      await append(0, LINE1, false, await runnerSeal("r1", "stranger")),
+    ).toEqual({ refused: "no-session" });
+    const person = await call(
+      await principalSeal("person", "session"),
+      "POST",
+      "/transcripts/s1?start=0",
+      LINE1,
+    );
+    expect(person.status).toBe(403);
+    const big = await call(
+      await r1(),
+      "POST",
+      "/transcripts/s1?start=0",
+      "x".repeat(Transcript.MAX_PIECE + 1),
+    );
+    expect(big.status).toBe(413);
+    // A day after its session ended, closed.
+    await inAgent((c) => {
+      SessionSql.move(
+        c.sql,
+        { accountId: AGENT, id: "s1" },
+        "ended",
+        Date.now() - Transcript.OPEN_AFTER_END_MS - 1,
+        { why: "stopped" },
+      );
+    });
+    expect(await append(0, LINE1)).toEqual({ refused: "closed" });
+  });
+});
+
+describe("reading", () => {
+  it("pages a part at a time, from where it's asked; the agent reads its own, a stranger nothing", async () => {
+    await world();
+    await append(0, LINE1);
+    await append(LINE1.length, LINE2, true);
+    const first = await read(0);
+    expect(first.body).toEqual({
+      from: 0,
+      text: LINE1,
+      next: LINE1.length,
+      final: true,
+    });
+    const second = await read(LINE1.length);
+    expect(second.body).toEqual({
+      from: LINE1.length,
+      text: LINE2,
+      next: null,
+      final: true,
+    });
+    // From within a part: the rest of it.
+    expect((await read(5)).body).toMatchObject({
+      from: 5,
+      text: LINE1.slice(5),
+    });
+    expect((await read(1000)).body).toEqual({
+      from: 1000,
+      text: "",
+      next: null,
+      final: true,
+    });
+    expect((await read(0, "agent")).status).toBe(200);
+    expect((await read(0, "stranger")).status).toBe(404);
+    const none = await call(
+      await principalSeal("person", "session"),
+      "GET",
+      "/transcripts/s9",
+      null,
+    );
+    expect(none.status).toBe(404);
+  });
+});
+
+describe("retention", () => {
+  it("lets go of a pruned session's transcript, and deletes its objects a grace later", async () => {
+    await world();
+    await emptyBucket();
+    await append(0, LINE1);
+    expect(await objects()).toHaveLength(1);
+    const now = Date.now();
+    // The record lets the session go, as a start's prune does.
+    await inAgent((c) => {
+      SessionSql.move(c.sql, { accountId: AGENT, id: "s1" }, "ended", now, {
+        why: "stopped",
+      });
+      for (let i = 0; i < Session.KEEP_SESSIONS; i++)
+        seedEnded(c, "k" + String(i), now + 1 + i);
+      c.storage.transactionSync(() => {
+        const pruned = SessionSql.prune(c.sql, AGENT);
+        expect(pruned.ids).toEqual(["s1"]);
+        TranscriptOps.scheduleAfterChange(c);
+      });
+    });
+    const pass = (at: number): Promise<void> =>
+      inAgent(async (c) => {
+        const mark = TranscriptSql.selectRetention(c.sql, AGENT);
+        expect(mark).toBeDefined();
+        await TranscriptOps.retain(c, mark?.generation ?? 0, at);
+      });
+    await pass(now);
+    // Gone from the record, its object kept for the grace.
+    expect(
+      await inAgent((c) =>
+        TranscriptSql.select(c.sql, { accountId: AGENT, session: "s1" }),
+      ),
+    ).toBeUndefined();
+    expect(await objects()).toHaveLength(1);
+    expect(
+      await inAgent((c) => TranscriptSql.selectRetention(c.sql, AGENT)?.dueAt),
+    ).toBe(now + Transcript.GONE_GRACE_MS);
+    await pass(now + Transcript.GONE_GRACE_MS);
+    expect(await objects()).toEqual([]);
+    expect(
+      await inAgent((c) => TranscriptSql.selectRetention(c.sql, AGENT)),
+    ).toBeUndefined();
+  });
+
+  it("keeps an ended session's transcript its days, then lets it go; a stale pass does nothing", async () => {
+    await world();
+    await emptyBucket();
+    await append(0, LINE1, true);
+    const ended = Date.now();
+    await inAgent((c) => {
+      c.storage.transactionSync(() => {
+        SessionSql.move(c.sql, { accountId: AGENT, id: "s1" }, "ended", ended, {
+          why: "stopped",
+        });
+        TranscriptOps.scheduleAfterChange(c);
+      });
+    });
+    const days = Transcript.TRANSCRIPT_DAYS * Transcript.DAY_MS;
+    const mark = await inAgent((c) =>
+      TranscriptSql.selectRetention(c.sql, AGENT),
+    );
+    expect(mark?.dueAt).toBe(ended + days);
+    await inAgent(async (c) => {
+      // Stale: another generation.
+      await TranscriptOps.retain(c, (mark?.generation ?? 0) + 1, ended + days);
+      expect(
+        TranscriptSql.select(c.sql, { accountId: AGENT, session: "s1" }),
+      ).toBeDefined();
+      await TranscriptOps.retain(c, mark?.generation ?? 0, ended + days);
+      expect(
+        TranscriptSql.select(c.sql, { accountId: AGENT, session: "s1" }),
+      ).toBeUndefined();
+      const next = TranscriptSql.selectRetention(c.sql, AGENT);
+      await TranscriptOps.retain(
+        c,
+        next?.generation ?? 0,
+        ended + days + Transcript.GONE_GRACE_MS,
+      );
+    });
+    expect(await objects()).toEqual([]);
+  });
+});
+
+/** An ended session in the record. */
+function seedEnded(context: Account.Context, id: string, at: number): void {
+  seedSession(context, id, at);
+  SessionSql.move(context.sql, { accountId: AGENT, id }, "ended", at, {
+    why: "stopped",
+  });
+}
+
+// ---- Each route's calls, counted at the bucket, against its row's `subrequests`.
+
+function ceiling(key: string): number {
+  const route = ACCOUNT_ROUTES.find((r) => r.method + " " + r.path === key);
+  if (route === undefined) throw new Error("no route " + key);
+  return route.subrequests;
+}
+
+/** A bucket that counts each call. */
+function countingBucket(bucket: R2Bucket, calls: string[]): R2Bucket {
+  return new Proxy(bucket, {
+    get(target, prop): unknown {
+      const value: unknown = Reflect.get(target, prop);
+      if (typeof value !== "function") return value;
+      return (...args: unknown[]): unknown => {
+        calls.push(String(prop));
+        return Reflect.apply(value, target, args);
+      };
+    },
+  });
+}
+
+async function counted(
+  bearer: string,
+  run: (access: Account.ContextAccess) => unknown,
+): Promise<string[]> {
+  const calls: string[] = [];
+  const keys = await importIssuerKeys(
+    env.PRINCIPAL_PUBLIC_KEYS,
+    env.SERVICE_PUBLIC_KEYS,
+  );
+  const opened = await getAuthClaims(
+    new Request("https://x/", {
+      headers: { Authorization: "Bearer " + bearer },
+    }),
+    { keys, self: "auth" },
+  );
+  if (opened === undefined) throw new Error("the seal didn't open");
+  const caller: Caller = { kind: "claims", opened };
+  await inAgent(async (context) => {
+    const countedEnv: Env = {
+      ...context.env,
+      transcripts: countingBucket(context.env.transcripts, calls),
+    };
+    await run({
+      context: { ...context, env: countedEnv },
+      caller,
+      rid: "test",
+    });
+  });
+  return calls;
+}
+
+describe("each route's calls, within its row", () => {
+  it("PUT none; POST one put; GET one get", async () => {
+    await world();
+    const runner = await r1();
+    const bytes = new TextEncoder().encode(LINE1).buffer;
+    const runs: readonly [
+      string,
+      string,
+      (a: Account.ContextAccess) => unknown,
+      string[],
+    ][] = [
+      [
+        "PUT /transcripts/:session",
+        runner,
+        (a) =>
+          TranscriptOps.checkTranscript(
+            a,
+            "s1",
+            { start: 0, length: LINE1.length },
+            Date.now(),
+          ),
+        [],
+      ],
+      [
+        "POST /transcripts/:session",
+        runner,
+        (a) =>
+          TranscriptOps.appendTranscript(
+            a,
+            "s1",
+            new URLSearchParams("start=0"),
+            bytes,
+            Date.now(),
+          ),
+        ["put"],
+      ],
+      [
+        "GET /transcripts/:session",
+        await principalSeal("person", "session"),
+        (a) => TranscriptOps.readTranscript(a, "s1", new URLSearchParams()),
+        ["get"],
+      ],
+    ];
+    for (const [key, bearer, run, expected] of runs) {
+      const calls = await counted(bearer, run);
+      expect(calls, key).toEqual(expected);
+      expect(calls.length, key).toBe(ceiling(key));
+    }
+  });
+});

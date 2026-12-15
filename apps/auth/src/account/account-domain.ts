@@ -35,6 +35,8 @@ import * as RunnerSql from "../runner/runner-sql.ts";
 import * as SessionDomain from "../session/session-domain.ts";
 import * as SessionOps from "../session/session-ops.ts";
 import * as SessionSql from "../session/session-sql.ts";
+import * as TranscriptDomain from "../transcript/transcript-domain.ts";
+import * as TranscriptSql from "../transcript/transcript-sql.ts";
 import * as BudgetOps from "../budget/budget-ops.ts";
 import * as StreamOps from "../stream/stream-ops.ts";
 import * as StreamSql from "../stream/stream-sql.ts";
@@ -57,6 +59,7 @@ const MIGRATIONS: readonly Migration[] = [
   ...LedgerSql.migrations,
   ...RunnerSql.migrations,
   ...SessionSql.migrations,
+  ...TranscriptSql.migrations,
 ];
 
 const notFound = (): HttpError =>
@@ -259,6 +262,25 @@ class AccountDomain extends DurableObject<Env> {
         return await SessionDomain.postHeard(access, request);
       case "PUT /session/listed":
         return await SessionDomain.putListed(access, request);
+      case "GET /transcripts/:session":
+        return await TranscriptDomain.getTranscript(
+          access,
+          params["session"] ?? "",
+          url,
+        );
+      case "PUT /transcripts/:session":
+        return await TranscriptDomain.putTranscript(
+          access,
+          params["session"] ?? "",
+          request,
+        );
+      case "POST /transcripts/:session":
+        return await TranscriptDomain.postTranscript(
+          access,
+          params["session"] ?? "",
+          url,
+          request,
+        );
       case "POST /session/usage":
         return await UsageDomain.postUsage(access, request);
       case "GET /budget":
