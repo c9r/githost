@@ -32,6 +32,7 @@ import {
   actorOf,
   isIdList,
   parseText,
+  reachOf,
   repoRefOf,
   stored,
   subjectOf,
@@ -213,6 +214,19 @@ const tokenOf = (now: Held): string =>
       .map((k) => [k, now[k]?.[0] ?? ""]),
   );
 
+/**
+ * How a slot's pending change asks to be heard once `next` folds in: `now` wins, then no choice, so
+ * it's `send` only when every change since the subject was last heard was only sent.
+ */
+function foldReach(
+  pending: Inbox.ReachChoice | null | undefined,
+  next: Inbox.ReachChoice | null,
+): Inbox.ReachChoice | null {
+  if (pending === undefined) return next;
+  if (pending === "now" || next === "now") return "now";
+  return pending === "send" && next === "send" ? "send" : null;
+}
+
 /** Two matches of one watch as one: the first's start, the latest's end, the paths together. */
 function widen(old: Inbox.WatchMatch, w: Inbox.WatchMatch): Inbox.WatchMatch {
   const named = [...new Set([...old.paths, ...w.paths])].toSorted();
@@ -242,6 +256,7 @@ function deliverSlot(
   const row = SlotsSql.select(sql, key);
   const seen: Held = row === undefined ? {} : SlotsSql.heldOf(row.seen);
   const now: Held = row === undefined ? {} : SlotsSql.heldOf(row.now);
+  const waiting = row !== undefined && differing(seen, now).length > 0;
   let moved = false;
   let earlier = false;
   for (const [k, value] of Object.entries(st.now)) {
@@ -285,6 +300,17 @@ function deliverSlot(
     row === undefined ? [] : [...(stored(row.by, idsOf) ?? [])];
   if (d.actor !== null && !by.includes(d.actor.accountId) && by.length < 5)
     by.push(d.actor.accountId);
+  const next = d.reach ?? null;
+  const askers: number[] = waiting
+    ? [...(stored(row.askers, idsOf) ?? [])]
+    : [];
+  if (
+    next === "now" &&
+    d.actor !== null &&
+    !askers.includes(d.actor.accountId) &&
+    askers.length < 5
+  )
+    askers.push(d.actor.accountId);
   let watch: Inbox.WatchMatch | null = null;
   if (d.watch !== null) {
     const old = row === undefined ? undefined : stored(row.watch, watchMatchOf);
@@ -303,6 +329,8 @@ function deliverSlot(
     watch: watch === null ? null : JSON.stringify(watch),
     retiredMentionId: d.retiredMentionId,
     admin: d.admin,
+    reach: foldReach(waiting ? (reachOf(row.reach) ?? null) : undefined, next),
+    askers,
     firstAt,
     due,
     at: d.at,
@@ -879,6 +907,9 @@ async function settle(
         continue;
       }
       const who = whoOf(chain, self, actorIdOf(r), repo, roles);
+      // Asked to look now where it isn't known to write itself: only its tree may wake it.
+      if (repo === undefined || !writes(roles.get(pairKey(repo.repoId, self))))
+        SlotsSql.dropAskers(sql, r.key);
       const out = fireSlot(context, r.key, t, who);
       if (out !== undefined) fired.push(out);
     }

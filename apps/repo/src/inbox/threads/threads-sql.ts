@@ -10,6 +10,7 @@ import {
   actorOf,
   netChangeOf,
   parseText,
+  reachOf,
   repoRefOf,
   stored,
   subjectOf,
@@ -51,6 +52,7 @@ type ThreadRow = {
   readonly role: string | null;
   readonly retiredMentionId: number | null;
   readonly watch: string | null;
+  readonly reach: string | null;
   readonly change: string | null;
   readonly text: string | null;
 };
@@ -60,7 +62,7 @@ type ThreadRow = {
 const COLUMNS =
   "t.thread_id AS threadId, t.repo, t.subject, t.reason, t.unread, t.updated_at AS updatedAt, " +
   "t.last_read_at AS lastReadAt, t.actor, t.relation, t.role, t.retired_mention_id AS retiredMentionId, t.watch, " +
-  "s.change, CASE WHEN t.repo_id IS NULL THEN json_extract(s.now_facets, '$.message[0]') END AS text " +
+  "s.reach, s.change, CASE WHEN t.repo_id IS NULL THEN json_extract(s.now_facets, '$.message[0]') END AS text " +
   "FROM threads t LEFT JOIN slots s ON s.key = t.key";
 
 const RELATIONS: readonly Inbox.Relation[] = [
@@ -95,6 +97,7 @@ function threadOf(r: ThreadRow): Inbox.Thread | undefined {
     role: roleOf(r.role),
     retiredMentionId: r.retiredMentionId,
     watch: stored(r.watch, watchMatchOf) ?? null,
+    reach: unread ? (reachOf(r.reach) ?? null) : null,
     change: unread ? (stored(r.change, netChangeOf) ?? null) : null,
     text: typeof r.text === "string" ? r.text : null,
   };

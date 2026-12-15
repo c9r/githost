@@ -800,6 +800,50 @@ mod tests {
         std::fs::remove_dir_all(&root).ok();
     }
 
+    /// A repack drops the packs it merged from the cache while requests that still list them fetch
+    /// them again, under the same file names: none may be left a marker whose files went.
+    #[test]
+    fn a_fill_beside_a_repacks_drop_keeps_its_files() {
+        let root = scratch("fillrace");
+        let (_, pack, _) = repository(&root, 1, &[]);
+        let (url, _, _) = gateway(HashMap::from([("r/p.pack".to_owned(), std::fs::read(&pack).unwrap())]));
+        let cfg = Cfg { data: root.join("data"), ..crate::upload_tests::cfg(&url) };
+        let keys = ["r/p.pack".to_owned()];
+        let done = std::sync::atomic::AtomicBool::new(false);
+        let failed = Mutex::new(Vec::new());
+        std::thread::scope(|s| {
+            let fills: Vec<_> = (0..8)
+                .map(|_| {
+                    s.spawn(|| {
+                        for _ in 0..1000 {
+                            let _using = crate::ensure_packs(&cfg, "r", &keys).unwrap();
+                            if let Err(e) = listed_index(&cfg, "r", &keys[0]) {
+                                lock(&failed).push(e.to_string());
+                            }
+                        }
+                    })
+                })
+                .collect();
+            s.spawn(|| {
+                while !done.load(Ordering::Relaxed) {
+                    let m = crate::marker(&cfg, "r", &keys[0]);
+                    if let Ok(n) = std::fs::read_to_string(&m)
+                        && crate::unmark(&cfg, "r", &m, n.trim())
+                    {
+                        crate::retire_pack(&cfg, "r", n.trim());
+                    }
+                }
+            });
+            for f in fills {
+                f.join().unwrap();
+            }
+            done.store(true, Ordering::Relaxed);
+        });
+        let failed = failed.into_inner().unwrap();
+        assert!(failed.is_empty(), "{} of 8000: {:?}", failed.len(), failed.first());
+        std::fs::remove_dir_all(&root).ok();
+    }
+
     /// A repack on a cold cache fetches what it merges, and of the pack it keeps only the index,
     /// leaving out what that pack holds.
     #[test]

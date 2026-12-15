@@ -968,7 +968,7 @@ function fakeAccount(s: Sent): Answer {
         status: 409,
         body: {
           type: "grant-set",
-          message: "This agent's grant is set; its creator makes a new agent",
+          message: "This agent's grant is set; its owner changes it",
         },
       };
     return { status: 200, body: { version: 1, grant: field(s.body, "grant") } };
@@ -1095,6 +1095,20 @@ function fakeCode(s: Sent): Answer | undefined {
           mode: "100644",
           size: 8,
           content: btoa("# Kiosk\n"),
+          ref: "refs/heads/main",
+          commit: "c".repeat(40),
+        },
+      },
+    };
+  if (action === "readme")
+    return {
+      status: 200,
+      body: {
+        ok: true,
+        value: {
+          html: "<h1>Kiosk</h1>",
+          truncated: false,
+          path: "README.md",
           ref: "refs/heads/main",
           commit: "c".repeat(40),
         },
@@ -1789,7 +1803,15 @@ async function fakeTenant(
               "A person gains access to a repository by accepting an invitation: invite them",
           },
         }
-      : { status: 204, body: null };
+      : {
+          status: 200,
+          // One already granted holds a limit on refs, which a change leaving it out keeps.
+          body: {
+            refs: granted.includes(id) ? ["refs/heads/bot/**"] : null,
+            paths: null,
+            ...(s.body as object),
+          },
+        };
   }
   if (s.method === "DELETE" && grant !== null)
     return { status: 204, body: null };
@@ -2830,7 +2852,13 @@ function fakePulls(s: Sent): Answer | undefined {
   if (/^\/pulls\/\d+$/.test(path))
     return {
       status: 200,
-      body: { ...pull, autoMerge: null, queue: null, queueRequired: false },
+      body: {
+        ...pull,
+        autoMerge: null,
+        queue: null,
+        queueEntry: null,
+        queueRequired: false,
+      },
     };
   // The merge box: an unprotected base, nothing in the way.
   if (s.method === "GET" && /^\/pulls\/\d+\/merge$/.test(path))
@@ -2931,6 +2959,7 @@ function fakePulls(s: Sent): Answer | undefined {
     base: "refs/heads/main",
     position: 1,
     state: "QUEUED",
+    checks: null,
     enqueuer: person,
     jump: false,
     enqueuedAt: 0,

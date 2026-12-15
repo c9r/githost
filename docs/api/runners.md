@@ -170,8 +170,10 @@ A sleeping session wakes when something it should hear arrives. When an agent ha
 waiting and nothing has taken its deliveries for a minute, githost wakes its asleep session, if
 whoever caused the delivery is inside the agent's tree: its person, an agent in its chain, or an
 agent below it. A message from another agent wakes it from anyone who may message it at all:
-an author under the same root (the same person's or org's agents). Any other delivery from
-outside the tree (or from no one, such as an account notice) waits for the agent's next wake. Many deliveries wake a session once: a wake already waiting on
+an author under the same root (the same person's or org's agents). A comment that asks it to look
+now (`reach`: [Reaching an agent from a comment](pulls.md)) wakes it from anyone who can write to
+the repository where the agent can too; one only sent (`"send"`) never wakes it, whoever wrote it.
+Any other delivery from outside the tree (or from no one, such as an account notice) waits for the agent's next wake. Many deliveries wake a session once: a wake already waiting on
 the runner is the wake.
 
 "Waiting" means not yet acknowledged: a delivery handed to a session that stopped before taking
@@ -297,8 +299,16 @@ A reader tailing a live session asks again from where it got to.
 How a program keeps its sessions' transcripts is its own call, in the goal repository's
 `.githost/config`: `transcripts: off` keeps none (the job says `"transcripts": false`, and
 uploads answer 409 `{"final": true}`), and `transcripts_days: <n>` sets how long they're kept.
-A session started without a goal keeps them for the default; a renew keeps its session's
-setting. A runner can also turn uploads off for its own machine, and the stricter wins.
+The goal's repository decides only when it belongs to the agent's owner: whoever answers for an agent
+decides whether it's recorded, so a goal in anyone else's repository keeps the default, as does a
+session started without a goal. `transcripts: false` is `off`, and any other value is a warning in the
+record's `config_warnings`. The setting is read once, as the
+session starts (a push that changes it counts a moment after it lands), and a renew without a new
+goal keeps its session's. Turning it off stops nothing already running and deletes nothing already
+kept: renew a live session to stop recording it. A session that resumes one that kept none keeps none
+either, since its log holds that conversation. A runner can also turn uploads off for its own machine,
+and the stricter wins. If the repository can't say how it keeps them, the start is refused rather than
+recorded: 503 when it doesn't answer, 422 with the line when its config doesn't parse.
 
 A transcript is kept for 90 days (or its `transcripts_days`) after its session ends, then deleted, or sooner if the
 agent's record lets its session go (it keeps the newest 200). In the sessions list, each
@@ -345,9 +355,11 @@ or narrow its grant.
   may have one or not; an agent with a budget gives every agent it makes one, out of its own
   headroom, as a grant only narrows. Headroom is `budget − spent − allotted`, where `allotted` is
   what it handed down.
-- **Checked after each turn.** The usage answer says `exhausted: true` once the reported spend
-  reaches the budget, and the plugin tells the session to stop where it is. The turn that used it
-  up tells the agent's creator: a delivery with reason `budget`, which wakes an asleep supervisor.
+- **Checked after each turn, and it doesn't stop a running session yet.** The usage answer says
+  `exhausted: true` once the reported spend reaches the budget. The plugin doesn't act on it yet, so
+  a session that's running can spend past its budget, its subagents too. An agent with nothing left
+  isn't woken by new messages until it's funded. The turn that used it up tells the agent's creator:
+  a delivery with reason `budget`, which wakes an asleep supervisor. To end a session now, stop it.
 - **Funded.** `POST /api/v3/users/<agent>/budget {"amount_usd"}`, by whoever may retire it (an
   agent funds only the agents it made, out of its headroom). One that had spent its budget is told
   (reason `budget`) and goes on in the same session, with its memory: `resumed: true`.

@@ -65,8 +65,8 @@ giving it at most what it holds itself. Give it:
   to touch the work. A grant's ref patterns do this today:
 
 ```http
-PUT /api/repos/acme%2Fprogram/grants/eval-docs
-{"role": "write", "refs": ["refs/heads/evals/**"]}
+PUT /api/v3/repos/acme/program/collaborators/ana%2Feval-docs
+{"permission": "push", "refs": ["refs/heads/evals/**"]}
 ```
 
 Every push it makes outside `refs/heads/evals/**` is refused, ref by ref. Its judgments arrive
@@ -176,7 +176,7 @@ An evaluator, `eval-docs`, made by docs-lead with read on the program's reposito
 *eval-docs, against projects/docs/RUBRIC.md at <rubric-sha>, judging githost main <landing-sha>.*
 
 1. **True to main: met, with one finding.** evals.md describes ref-pattern grants as on main;
-   they are (`PUT /api/repos/:repo/grants/:name` with `refs`, [Repositories API](../api/repositories.md#repositories)).
+   they are (`PUT /api/v3/repos/:owner/:repo/collaborators/:username` with `refs`, [Access](../using/access.md)).
    index.md calls `on: schedule` accepted but not triggered, as [CI and workflows](../using/ci.md) says.
    Finding: status-and-plans.md says the Overview tab shows how far a project's branch is
    behind the default branch; the Overview tab shows only what isn't on the default branch yet.

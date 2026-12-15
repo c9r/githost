@@ -196,6 +196,8 @@ function contentsResponse(
     return new Response(out.html, {
       headers: {
         "Content-Type": "text/html; charset=utf-8",
+        // On the origin that holds people's sessions: opened as a page, it runs nothing.
+        "Content-Security-Policy": "sandbox",
         ...(out.truncated ? { "x-githost-truncated": "512 KiB" } : {}),
       },
     });

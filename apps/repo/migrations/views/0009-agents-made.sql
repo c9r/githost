@@ -1,4 +1,4 @@
--- An agent made by an agent reaches what the agent above it does (reach 0012), so its count is
+-- An agent made by an agent reaches what the agent above it does (reach 0013), so its count is
 -- marked when how it was made changes, when its grant does, and when it's shut out or let back in.
 -- The writer marks those below an agent whose own grants changed (agent-reach-ops.ts).
 -- Not INSERT OR IGNORE: the conflict rule of the statement that fires a trigger replaces the

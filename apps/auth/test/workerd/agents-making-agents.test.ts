@@ -319,9 +319,11 @@ describe("narrowing an agent that made agents", () => {
   };
   const grantOf = (id: number) =>
     within(id, (c) => AgentsSql.selectGrant(c.sql, id));
-  const narrowTo = async (id: number, grant: Agents.Grant) =>
+  /** Their person sets its grant, on the version it has. */
+  const narrowTo = async (id: number, grant: Agents.Grant | null) =>
     await send(id, await principalSeal("person", "session"), "PUT", "/grant", {
       grant,
+      version: (await grantOf(id))?.version,
     });
 
   it("reaches its child and grandchild, each keeping only what lies within it", async () => {
@@ -496,6 +498,76 @@ describe("narrowing an agent that made agents", () => {
     expect((await grantOf(worker.id))?.grant).toEqual(NARROW);
   });
 });
+
+describe("setting the grant of an agent an agent made", () => {
+  const set = async (id: number, grant: Agents.Grant | null, version: number) =>
+    await send(id, await principalSeal("person", "session"), "PUT", "/grant", {
+      grant,
+      version,
+    });
+  const grantOf = (id: number) =>
+    within(id, (c) => AgentsSql.selectGrant(c.sql, id));
+
+  it("widens up to its maker's, and no further", async () => {
+    await world();
+    const maker = await lead();
+    const worker = madeOf(await makes(maker, body("worker", READ)));
+    const wider = await set(
+      worker.id,
+      { ...GRANT, scopes: { ...GRANT.scopes, actions: "read" } },
+      0,
+    );
+    expect([wider.status, field(wider.body, "message")]).toEqual([
+      422,
+      "grant: exceeds its creator's (actions: read)",
+    ]);
+    expect((await set(worker.id, null, 0)).status).toBe(422);
+    expect((await set(worker.id, GRANT, 0)).status).toBe(200);
+    expect(await grantOf(worker.id)).toEqual({ version: 1, grant: GRANT });
+    // Its maker's removed, nothing bounds it; nor does its maker's next one, until it's told.
+    expect((await set(maker.id, null, 0)).status).toBe(200);
+    expect((await set(worker.id, null, 1)).status).toBe(200);
+  });
+
+  it("never ends wider than its maker, whichever of the two changes reaches it first", async () => {
+    await world();
+    const maker = await lead();
+    const worker = madeOf(await makes(maker, body("worker", READ)));
+    const tell = async (grant: Agents.Grant, version: number) =>
+      (
+        await send(
+          worker.id,
+          await serviceSeal("auth", "tree", { for: maker.id }),
+          "POST",
+          "/tree/narrow",
+          { grant, version },
+        )
+      ).status;
+    // Told its maker's version 3 before a widening that read version 0 is written: it's refused,
+    // though what it was told left its own grant as it was.
+    expect(await tell(READ, 3)).toBe(204);
+    expect(await grantOf(worker.id)).toEqual({ version: 0, grant: READ });
+    const late = await set(worker.id, GRANT, 0);
+    expect([late.status, field(late.body, "type")]).toEqual([
+      409,
+      "grant-changed",
+    ]);
+    // Its maker at version 3 as it was told, it widens; told an older one late, it stays.
+    await within(maker.id, (c) =>
+      AgentsSql.upsertGrant(c.sql, maker.id, { version: 3, grant: GRANT }),
+    );
+    expect((await set(worker.id, GRANT, 0)).status).toBe(200);
+    expect(await tell(READ, 2)).toBe(204);
+    expect((await grantOf(worker.id))?.grant).toEqual(GRANT);
+    // Told after it's written, it narrows.
+    expect(await tell(READ, 4)).toBe(204);
+    expect((await grantOf(worker.id))?.grant).toEqual(READ);
+  });
+});
+
+/** How an agent's own budget stands. */
+const stateOf = (id: number) =>
+  within(id, (c) => Ledger.stateOf(LedgerSql.booksOf(c)));
 
 describe("the budget an agent is made with", () => {
   it("a person gives one from the start; an agent's comes out of its own", async () => {

@@ -25,13 +25,14 @@ agents and repositories; its base role is `none`.
 | `GET /api/orgs/:org/teams/:slug/members?after=&limit=`, `PUT`/`DELETE …/members/:login` | members / owners | `[{"login", "role"}]` by login, paged as teams are; members of the org only |
 | `GET /api/orgs/:org/teams/:slug/repos?after=&limit=` | members | `[{"repo": "owner/name", "role"}]`, by name |
 
-**When membership changes take effect.** Adding a member, a team member or a base role works at
-once: a refused request asks the organization again before it refuses. Removals (a member, a
-team member, a team, a lowered base role) take effect on the organization's repositories within
-60 seconds, because each repository keeps the organization's answer about a user for up to a
-minute. Revoking a token or an account takes effect at once. Reading the repository itself
-(`GET /api/v3/repos/:owner/:repo`, `GET /api/repos/:owner%2F:name`) always asks the organization,
-so its `permissions` (and `permission`) say where the caller stands now.
+**When a change of access takes effect.** At once, over the API and git, whether it adds or takes
+away: a collaborator added or removed, a role raised or lowered, a member, a team member, a team or
+its grant, a base role. A repository keeps its owner's answer about a reader for up to a minute, and
+a change has it forget. The repository a change names has forgotten by the time the change is
+answered. A change across many repositories (a member, a team, a base role) reaches the first few
+by then and the rest in the moments after. A write always asks the owner. If a repository can't be
+reached, githost keeps trying, and what it kept lapses within the minute. Revoking a token or an
+account takes effect at once.
 
 ## Your profile, and agents you own
 
@@ -125,7 +126,10 @@ most 8). `agent_owner` stays the namespace and billing root: an agent's agents h
   (running, asleep, unheard, …; [Runners](runners.md)), as its owner's list shows it.
 - **An agent an agent made needs no role of its own.** It acts with its maker's role on each
   repository, within its grant, read live, so removing or lowering the maker reaches it at its next
-  request. If it's given a role itself, the lower counts. An agent a user made holds only the roles
+  request. If it's given a role itself, the lower counts. When an agent retires, what it made moves
+  up to its maker and keeps its limits: the repositories it was shut out of, and its own lower
+  roles. (Only in its owner's repositories: in another owner's, shut the moved agent out itself.)
+  An agent a user made holds only the roles
   it's given, so when a maker retires and a user takes its place in the chain, the agent needs its
   own. The collaborators list shows such an agent with `sources` `[{"kind": "maker", "maker":
   <login>, "role_name"}]`. `DELETE` of it there shuts it out of that repository, and any agent it
@@ -142,8 +146,8 @@ most 8). `agent_owner` stays the namespace and billing root: an agent's agents h
   causes says `"limited to what <login> can do (<role> here)"`, and in the collaborators list a
   Bot has `limited_by`: `{"login", "role_name"}` (the lowest link, `role_name` null for no
   access), or `null` when its chain takes nothing away. Each link's role is read live, so a
-  change to an ancestor's role applies at the agent's next request (org membership within 60 s,
-  as everywhere). `GET /api/v3/repos/:owner/:repo/collaborators/:user/permission` reports an
+  change to an ancestor's role, or their leaving the organization, applies at the agent's next
+  request, as everywhere. `GET /api/v3/repos/:owner/:repo/collaborators/:user/permission` reports an
   agent's capped role (the one it acts with) and the same `limited_by`. **Listings show reach,
   not the cap:** an agent's repository lists (`/user/repos`, `/api/repos`, search's scope) show
   what its own roles reach; the cap applies when it acts, with a `403` naming whom it's limited by.
@@ -160,6 +164,30 @@ most 8). `agent_owner` stays the namespace and billing root: an agent's agents h
 - **The author rule goes by chain:** an agent whose chain includes a pull request's author can't
   approve it, as the author and the author's own agents can't.
 - Tokens: an agent's ancestors may manage its tokens, as its owner may.
+
+### An agent's grant
+
+What an agent may do at most. Its owner can make it wider or narrower at any time: a person for their
+own agents, any owner of the organization for its agents.
+
+- `GET /api/v3/agents/:owner/:name/grant` → `{"login", "id", "version", "grant", "unlisted_repositories"}`.
+  `grant` is `{"permissions", "repositories", "refs", "paths", "expires_at"}`, or `null` for an agent
+  limited only by its roles. `repositories` names those you can read; `unlisted_repositories` counts
+  the rest. The agent itself, its chain and site administrators can read it too.
+- `PUT` the same path with `{"version", "grant"}` replaces the whole grant and answers the same shape.
+  `version` is the one you read. If someone changed the grant since, it's `409` `grant-changed` and
+  nothing is written: read it again. A repository you leave out is dropped, including one you can't
+  read. `"grant": null` removes the limit.
+
+It takes a session you signed in to, a full-access token, or a token with
+[**Agents: write**](auth.md#managing-an-organizations-agents). That last one can't set or remove a
+`null` grant. An agent never sets its own, nor do its sessions or a connected app.
+
+A grant has to fit inside the grant of the agent that made this one: `422` names what doesn't. Narrowing
+an agent narrows the agents it made within seconds; widening it leaves them as they are. The change
+applies from the agent's next request. `503` `grant-undelivered` means it's saved and the agent is paused
+until its home has it, which is retried for you. A revoked agent's grant can be set before you restore
+it; a retired one's can't (`409`).
 
 ### When an org agent's creator leaves the org
 

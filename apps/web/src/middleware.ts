@@ -292,6 +292,7 @@ export const onRequest = defineMiddleware(async (ctx, next) => {
         name: id.viewer.name,
         kind: id.viewer.kind,
         admin: id.viewer.admin,
+        signedIn: id.viewer.signedIn,
       };
       // Their unread count for the header's dot. A missing or failing count only means no dot.
       budget.spend("inbox unread");

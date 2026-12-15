@@ -6,6 +6,7 @@ import { isAgentId } from "@githost/directory/read";
 import type * as Tenant from "../tenant.ts";
 import * as MadeSql from "./made-sql.ts";
 import { storedGrant } from "./reach-grant.ts";
+import * as ReachAskersOps from "./reach-askers-ops.ts";
 import * as ReachLoginsOps from "./reach-logins-ops.ts";
 import * as ReachSql from "./reach-sql.ts";
 import type { HomeGrant } from "../tenant-auth.ts";
@@ -112,13 +113,26 @@ function rankOn(
   );
 }
 
-/** account/chain at its home: kept when an agent made it, and forgotten otherwise. */
+/**
+ * account/chain at its home: kept when an agent made it, and forgotten otherwise. An agent that
+ * left the chain (it retired, and what it made moved up) limited this one by its own roles and
+ * where it was shut out: those limits stay, so nobody's reach here grows by someone retiring.
+ */
 function chained(
   context: Tenant.Context,
   accountId: number,
   chain: readonly number[] | null,
 ): void {
   const anchorId = agentsAbove(chain ?? []).at(-1);
+  const kept = MadeSql.select(context.sql, accountId);
+  if (chain !== null && kept !== undefined) {
+    const left = agentsAbove(ids(kept.chain)).filter(
+      (id) => !chain.includes(id),
+    );
+    for (const id of left)
+      MadeSql.keepLimits(context.sql, id, accountId, anchorId !== undefined);
+    if (left.length > 0) ReachAskersOps.changed(context);
+  }
   if (chain === null || anchorId === undefined) {
     MadeSql.remove(context.sql, accountId);
     return;

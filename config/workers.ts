@@ -103,17 +103,12 @@ export const WORKERS: readonly WorkerSpec[] = [
     role: "api",
     dir: "apps/api",
     defines: [],
-    // On the instance's own host: gh, which calls <host>/api/v3 and <host>/api/graphql for any host
-    // but github.com; and the CI runner, which reports to the address it clones from.
-    apex: ["/api/v3", "/api/v3/*", "/api/graphql", "/api/runner/*"],
-    // api.<host> in production; the acceptance interface is the local serve's alone.
-    local: [
-      "/api",
-      "/api/*",
-      "/acceptance/agents",
-      "/acceptance/repos",
-      "/acceptance/repos/*",
-    ],
+    // api.<host> in production, and /api on the instance's own host: gh calls <host>/api/v3 and
+    // <host>/api/graphql for any host but github.com, the CI runner reports to the address it
+    // clones from, and the docs give /api paths alone. api reads no cookie (rest.test.ts).
+    apex: ["/api", "/api/*"],
+    // The acceptance interface is the local serve's alone.
+    local: ["/acceptance/agents", "/acceptance/repos", "/acceptance/repos/*"],
     binds: [
       edge("auth", ["AccountDomain"]),
       edge("repo", REPO_DOMAINS),

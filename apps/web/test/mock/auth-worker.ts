@@ -137,6 +137,17 @@ function tokens(): {
             // In its last two weeks: its row warns.
             expiresAt: Date.now() + 6 * 86_400_000,
           },
+          // Manages the acceptance org's agents (a1), and never ends.
+          {
+            ...made.view,
+            accountId: 101,
+            tokenId: "t3",
+            name: "enroll",
+            agentsOrg: 1,
+            repositories: [7],
+            createdAt: at,
+            expiresAt: null,
+          },
           {
             ...full,
             accountId: 101,

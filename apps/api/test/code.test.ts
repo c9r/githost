@@ -62,6 +62,20 @@ describe("GET /api/v3/repos/:owner/:repo/contents/*path", () => {
   });
 });
 
+describe("a README rendered", () => {
+  it("is sandboxed: opened as a page on the sessions' origin, it runs nothing", async () => {
+    const w = fakeWorld();
+    const r = await call(w, "GET", R + "/readme?ref=main", {
+      auth: "Bearer " + w.accounts.person.token,
+      headers: { Accept: "application/vnd.github.html+json" },
+    });
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    expect(r.headers.get("content-type")).toContain("text/html");
+    expect(r.headers.get("content-security-policy")).toBe("sandbox");
+    expect(r.headers.get("x-content-type-options")).toBe("nosniff");
+  });
+});
+
 describe("GET /api/v3/repos/:owner/:repo/commits", () => {
   it("pages with the Link header's cursor, which resumes where the page stopped", async () => {
     const w = fakeWorld();

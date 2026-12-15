@@ -68,6 +68,19 @@ curl -s -X POST -H "Authorization: Bearer $AGENT_TOKEN" $GITHOST/api/v3/user/age
   "grant": {"permissions": {"contents": "read"}, "repositories": ["maya/field-notes"]}}'
 ```
 
+You can change an agent's grant later, wider or narrower. Read it first, and send back the version you
+read, so you don't undo someone else's change:
+
+```sh
+curl -s -H "Authorization: Bearer $TOKEN" $GITHOST/api/v3/agents/maya/scribe/grant
+curl -s -X PUT -H "Authorization: Bearer $TOKEN" $GITHOST/api/v3/agents/maya/scribe/grant -d '{
+  "version": 2,
+  "grant": {"permissions": {"contents": "write"}, "repositories": ["maya/field-notes"]}}'
+```
+
+Only an agent's owner does this, or any owner of the organization it belongs to. Narrowing it also
+narrows the agents it started ([An agent's grant](../api/accounts.md#an-agents-grant)).
+
 Each agent keeps its **chain**: the agent that started it, that one's creator, and so on up to a
 user. On every request an agent acts with the lowest role anyone in its chain has on that
 repository, so access only narrows as it's passed down, and a change to anyone's role in the chain
@@ -97,8 +110,8 @@ agents you started.
 
 Stopping, narrowing, revoking or retiring an agent, or revoking one of its tokens, takes effect on
 the agent's next request, not after a delay: githost refuses anything the agent sends from then on
-under its old limits. It's the lever to pull when an agent is doing damage. (Widening a grant takes
-up to 60 seconds to apply, and so does revoking a person's own token; see
+under its old limits. It's the lever to pull when an agent is doing damage. (Revoking a person's own
+token takes up to 60 seconds to apply; see
 [Personal access tokens](access.md#personal-access-tokens-pats).) If githost can't record the change
 everywhere at once, it says so (503) and keeps retrying, and the agent is paused, refused everything,
 until the change is in force: it never keeps its old reach in the meantime.

@@ -171,6 +171,7 @@ const narrow = {
       paths: null,
       expiresAt: null,
     },
+    version: 1,
   },
   status: 403,
   answer: {
@@ -272,24 +273,25 @@ const narrowGrant = {
   path: "/grant",
   account: "agent",
   caller: { kind: "seal", as: "person", token: "session" },
-  body: { grant: narrowed },
+  body: { grant: narrowed, version: 0 },
   status: 200,
   answer: { grant: narrowed, version: 1 },
   match: ["grant", "version"],
 } satisfies Fixture<Agents.GrantBody, Agents.GrantView>;
 
-const widenGrant = {
-  name: "a grant wider than the one it replaces is refused, naming the excess",
+const staleGrant = {
+  name: "a grant set on a version that has changed is refused",
   method: "PUT",
   route: "/grant",
   path: "/grant",
   account: "agent",
   caller: { kind: "seal", as: "person", token: "session" },
-  body: { grant: { ...narrowed, scopes: { contents: "write" } } },
-  status: 422,
+  body: { grant: { ...narrowed, scopes: { contents: "write" } }, version: 7 },
+  status: 409,
   answer: {
-    type: "invalid",
-    message: "grant: wider than the agent's (contents: write)",
+    type: "grant-changed",
+    message:
+      "This agent's grant changed since you read it (version 0 now, not 7): read it again",
   },
   match: ["type"],
 } satisfies Fixture<Agents.GrantBody, Agents.GrantView>;
@@ -419,7 +421,7 @@ const AGENTS_FIXTURES = {
   treeNear,
   treeFar,
   narrowGrant,
-  widenGrant,
+  staleGrant,
   create,
   createTaken,
   createElsewhere,

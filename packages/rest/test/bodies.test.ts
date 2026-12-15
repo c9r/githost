@@ -58,7 +58,8 @@ void describe("what a body might link", () => {
       ),
       {
         numbers: [3, 4],
-        logins: ["mona", "Mona", "mona/helper", "hubber/mona", "hubber/Mona"],
+        // `@Mona/Helper` names the agent, not its owner.
+        logins: ["mona", "mona/helper", "hubber/mona"],
         teams: [],
         shas: ["abcdef1"],
       },

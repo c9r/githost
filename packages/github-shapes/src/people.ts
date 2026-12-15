@@ -26,6 +26,26 @@ export interface ActorFacts {
   readonly ownerId: number | null;
 }
 
+/** Issues.ReachMark: an agent a comment or review asked to look now. */
+export interface ReachFacts {
+  readonly accountId: number;
+  readonly act: "now";
+}
+
+/** Ours: the agents a comment or review asked to look now, left out when it asked none. */
+export const reachShape = (
+  s: Shaping,
+  marks: readonly ReachFacts[] | undefined,
+) =>
+  marks === undefined || marks.length === 0
+    ? {}
+    : {
+        reach: marks.map((m) => ({
+          agent: s.people(m.accountId).login,
+          act: m.act,
+        })),
+      };
+
 /** The repository's REST URL, `<origin>/api/v3/repos/<owner>/<name>`. */
 export const repoApiUrl = (origin: string, r: RepoNaming): string =>
   `${origin}/api/v3/repos/${encodeURIComponent(r.owner)}/${encodeURIComponent(r.name)}`;

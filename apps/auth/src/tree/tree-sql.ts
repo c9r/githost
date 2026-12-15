@@ -7,6 +7,7 @@ import migration0002 from "../../migrations/tree/0002-retire.sql";
 import migration0003 from "../../migrations/tree/0003-revoked-by-admin.sql";
 import migration0004 from "../../migrations/tree/0004-rechain.sql";
 import migration0005 from "../../migrations/tree/0005-narrow.sql";
+import migration0006 from "../../migrations/tree/0006-heard.sql";
 
 /** The tree aspect's migrations, spread into the Domain's list. Append only. */
 const treeMigrations: readonly Migration[] = [
@@ -15,6 +16,7 @@ const treeMigrations: readonly Migration[] = [
   { aspect: "tree", version: 3, name: "revoked-by-admin", sql: migration0003 },
   { aspect: "tree", version: 4, name: "rechain", sql: migration0004 },
   { aspect: "tree", version: 5, name: "narrow", sql: migration0005 },
+  { aspect: "tree", version: 6, name: "heard", sql: migration0006 },
 ];
 
 const STATE_COLUMNS =
@@ -195,6 +197,26 @@ function advanceNarrow(sql: SqlStorage, gen: number, after: number): void {
       "UPDATE TreeState SET narrowAfter = ? WHERE id = 1 AND narrowGen = ? RETURNING id",
       more ? after : null,
       gen,
+    )
+    .toArray();
+}
+
+/** The newest version of `creatorId`'s grant this agent has heard; undefined: none of that creator's. */
+function selectHeard(sql: SqlStorage, creatorId: number): number | undefined {
+  return sql
+    .exec<{ heardVersion: number }>(
+      "SELECT heardVersion FROM TreeState WHERE id = 1 AND heardFrom = ?",
+      creatorId,
+    )
+    .toArray()[0]?.heardVersion;
+}
+
+function setHeard(sql: SqlStorage, creatorId: number, version: number): void {
+  sql
+    .exec(
+      "UPDATE TreeState SET heardFrom = ?, heardVersion = ? WHERE id = 1 RETURNING id",
+      creatorId,
+      version,
     )
     .toArray();
 }
@@ -389,7 +411,9 @@ export {
   pageChildren,
   rewindCascade,
   rewindRetire,
+  selectHeard,
   selectState,
+  setHeard,
   setQueued,
   setRevokedByAdmin,
   advanceNarrow,

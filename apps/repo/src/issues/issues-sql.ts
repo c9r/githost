@@ -1305,6 +1305,18 @@ function selectComment(
   const row = selectCommentRow(sql, commentId);
   return row === undefined || row.deletedAt !== null
     ? undefined
+    : selectKeptComment(sql, repoId, commentId);
+}
+
+/** A comment, live or deleted and still kept: a webhook for its deletion says what it was. */
+function selectKeptComment(
+  sql: SqlStorage,
+  repoId: number,
+  commentId: number,
+): Issues.CommentVal | undefined {
+  const row = selectCommentRow(sql, commentId);
+  return row === undefined
+    ? undefined
     : fromCommentRow(
         repoId,
         row,
@@ -2323,6 +2335,7 @@ export {
   insertComment,
   selectCommentRow,
   selectComment,
+  selectKeptComment,
   selectComments,
   selectLastComments,
   updateCommentBody,

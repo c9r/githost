@@ -286,7 +286,7 @@ class AccountDomain extends DurableObject<Env> {
       case "PUT /agents/listed":
         return await AgentsDomain.putListed(access, request);
       case "GET /grant":
-        return AgentsDomain.getGrant(access);
+        return await AgentsDomain.getGrant(access);
       case "PUT /grant":
         return await AgentsDomain.putGrant(access, request);
       case "POST /runners":
