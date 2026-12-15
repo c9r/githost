@@ -19,6 +19,7 @@ import migration0008 from "../../../migrations/reach/0008-agent-homes.sql";
 import migration0009 from "../../../migrations/reach/0009-users.sql";
 import migration0010 from "../../../migrations/reach/0010-team-ids.sql";
 import migration0011 from "../../../migrations/reach/0011-invitations-made.sql";
+import migration0012 from "../../../migrations/reach/0012-role-askers.sql";
 import type { Migration } from "@githost/lib/migrate";
 import type * as Reach from "./reach.ts";
 
@@ -44,6 +45,7 @@ const reachMigrations: readonly Migration[] = [
     name: "invitations-made",
     sql: migration0011,
   },
+  { aspect: "reach", version: 12, name: "role-askers", sql: migration0012 },
 ];
 
 const RANKED: readonly Reach.Role[] = [
@@ -952,6 +954,32 @@ function selectAccess(
     .toArray()[0];
 }
 
+/**
+ * The limits someone's access to a repository stands at: a live invitation's, which a new one
+ * or a grant replaces; else their direct grant's; else none.
+ */
+function limitsInForce(
+  sql: SqlStorage,
+  repoId: number,
+  accountId: number,
+  now: number,
+): Pick<Reach.GrantPut, "refs" | "paths"> {
+  const pending = sql
+    .exec<Pick<AccessRow, "refs" | "paths">>(
+      "SELECT refs, paths FROM invitations WHERE invitee_id = ? AND kind = 'repo' " +
+        "AND repo_id = ? AND expires_at > ?",
+      accountId,
+      repoId,
+      now,
+    )
+    .toArray()[0];
+  const row = pending ?? selectAccess(sql, repoId, accountId);
+  return {
+    refs: patterns(row?.refs ?? null),
+    paths: patterns(row?.paths ?? null),
+  };
+}
+
 /** A stored JSON list of patterns, or null for every one. */
 function patterns(stored: string | null): readonly string[] | null {
   if (stored === null) return null;
@@ -1357,6 +1385,74 @@ function noteInvitationMade(sql: SqlStorage, scope: number, now: number): void {
   );
 }
 
+/** The epoch a repository last asked a role at, and when nothing it holds is left. */
+interface AskerRow {
+  readonly [column: string]: number;
+  readonly epoch: number;
+  readonly until: number;
+}
+
+function selectAsker(sql: SqlStorage, repoId: number): AskerRow | undefined {
+  return sql
+    .exec<AskerRow>(
+      "SELECT epoch, until FROM role_askers WHERE repo_id = ?",
+      repoId,
+    )
+    .toArray()[0];
+}
+
+function putAsker(
+  sql: SqlStorage,
+  repoId: number,
+  epoch: number,
+  until: number,
+): void {
+  sql.exec(
+    "INSERT INTO role_askers (repo_id, epoch, until) VALUES (?, ?, ?) " +
+      "ON CONFLICT (repo_id) DO UPDATE SET epoch = excluded.epoch, until = excluded.until",
+    repoId,
+    epoch,
+    until,
+  );
+}
+
+/** The repositories that last asked before `epoch` and may still hold the answer, `first` first. */
+function selectUntold(
+  sql: SqlStorage,
+  epoch: number,
+  now: number,
+  first: number | null,
+  limit: number,
+): readonly number[] {
+  return sql
+    .exec<{ readonly repoId: number }>(
+      "SELECT repo_id AS repoId FROM role_askers WHERE epoch < ? AND until > ? " +
+        "ORDER BY repo_id IS NOT ?, repo_id LIMIT ?",
+      epoch,
+      now,
+      first,
+      limit,
+    )
+    .toArray()
+    .map((r) => r.repoId);
+}
+
+/** `repoIds` were told of `epoch` (one that asked again since stays), and the lapsed go too. */
+function dropAskers(
+  sql: SqlStorage,
+  repoIds: readonly number[],
+  epoch: number,
+  now: number,
+): void {
+  sql.exec(
+    "DELETE FROM role_askers WHERE until <= ? OR " +
+      "(epoch < ? AND repo_id IN (SELECT value FROM json_each(?)))",
+    now,
+    epoch,
+    JSON.stringify(repoIds),
+  );
+}
+
 function selectInvitation(
   sql: SqlStorage,
   inviteId: number,
@@ -1404,6 +1500,22 @@ function removeOrgInvitationOf(
     .exec<{ readonly inviteId: number }>(
       "DELETE FROM invitations WHERE invitee_id = ? AND kind = 'org' RETURNING invite_id AS inviteId",
       inviteeId,
+    )
+    .toArray()[0]?.inviteId;
+}
+
+/** Remove `inviteeId`'s invitation to a repository, if any, live or expired: its id. */
+function removeRepoInvitationOf(
+  sql: SqlStorage,
+  repoId: number,
+  inviteeId: number,
+): number | undefined {
+  return sql
+    .exec<{ readonly inviteId: number }>(
+      "DELETE FROM invitations WHERE invitee_id = ? AND kind = 'repo' AND repo_id = ? " +
+        "RETURNING invite_id AS inviteId",
+      inviteeId,
+      repoId,
     )
     .toArray()[0]?.inviteId;
 }
@@ -1495,7 +1607,12 @@ export type {
   TeamRow,
 };
 export {
+  limitsInForce,
   reachMigrations as migrations,
+  selectAsker,
+  putAsker,
+  selectUntold,
+  dropAskers,
   selectAgentHome,
   repoWindowEnd,
   rankedRepos,
@@ -1561,6 +1678,7 @@ export {
   selectInvitation,
   removeInvitation,
   removeOrgInvitationOf,
+  removeRepoInvitationOf,
   selectRepoInvitations,
   listInvitations,
   putGrant,

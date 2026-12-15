@@ -544,6 +544,16 @@ describe("an administrator's restored grant (PUT /api/admin/repos/:r/grants/:log
     );
   });
 
+  it("refuses a field it would ignore, and grants nothing", async () => {
+    const w = fakeWorld();
+    const r = await call(w, "PUT", PIN + "/grants/mona", {
+      auth: "Bearer " + w.accounts.admin.token,
+      body: { role: "write", ref_patterns: ["main"] },
+    });
+    expect(r.status).toBe(400);
+    expect(w.sent.some((s) => s.to === "tenant")).toBe(false);
+  });
+
   it("answers 404 for a name that doesn't parse, no such repository, an organization or no one", async () => {
     const w = fakeWorld();
     const auth = "Bearer " + w.accounts.admin.token;
@@ -1072,6 +1082,7 @@ describe("an administrator's restored agent grant (PUT /api/admin/accounts/:logi
         paths: ["docs/"],
         expiresAt: Date.parse("2099-01-01T00:00:00.000Z"),
       },
+      version: null,
     });
     expect(await claimAt(set, "auth")).toEqual({
       iss: "api",
@@ -1122,6 +1133,7 @@ describe("an administrator's restored agent grant (PUT /api/admin/accounts/:logi
       { grant: { permissions: {}, paths: ["../x"] } },
       { grant: { permissions: {}, expires_at: "2000-01-01" } },
       { grant: { ...GRANT, repositories: ["acceptance/gone"] } },
+      { grant: { ...GRANT, ref_patterns: ["main"] } },
     ])
       expect(
         (await call(w, "PUT", W, { auth, body })).status,
@@ -1190,8 +1202,25 @@ describe("an account as a backup carries it (B-17..B-20)", () => {
       type: "Bot",
       owner: "mona",
       creator: "mona",
-      grant: { scopes: { contents: "write" }, repos: ["acceptance/pin"] },
+      grant: {
+        permissions: { contents: "write" },
+        repositories: ["acceptance/pin"],
+      },
     });
+    // What the export carries, its restore takes as it is.
+    const { grant } = r.body as { grant: unknown };
+    const back = await call(
+      w,
+      "PUT",
+      "/api/admin/accounts/" +
+        encodeURIComponent("acceptance-agents/w") +
+        "/grant",
+      { auth: "Bearer " + w.accounts.admin.token, body: { grant } },
+    );
+    expect([back.status, back.body]).toEqual([
+      200,
+      { login: "acceptance-agents/w", grant },
+    ]);
   });
 
   it("refuses someone not an administrator: 403, and 404 on the plan routes as GitHub's admin routes", async () => {

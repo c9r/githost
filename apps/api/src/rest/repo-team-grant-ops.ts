@@ -15,6 +15,7 @@
 import { primary, reads, repoByNameQuery } from "@githost/directory/read";
 import { HttpError } from "@githost/lib/http-error";
 import * as TenantClient from "@githost/repo/tenant";
+import { onlyFields } from "@githost/rest/body";
 import { requireStanding, standingOf, teamIdOf } from "./org-people-ops.ts";
 import { WRITE_METER, bodyOf, callerOf, type RestCall } from "./rest-ops.ts";
 
@@ -57,7 +58,9 @@ async function putRepoTeamGrant(
   slug: string,
 ): Promise<Response> {
   const caller = await callerOf(call, WRITE_METER);
-  const role = roleOf((await bodyOf(call.request))["role"]);
+  const body = await bodyOf(call.request);
+  onlyFields(body, ["role"]);
+  const role = roleOf(body["role"]);
   const [rows] = await primary(reads(call.env.directory), [
     repoByNameQuery(owner, name),
   ] as const);

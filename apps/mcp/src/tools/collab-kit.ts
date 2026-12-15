@@ -66,6 +66,12 @@ const S = {
     maxItems: MAX_ASSIGNEES,
     description: what + ": logins (an owned agent as owner/name).",
   }),
+  reach: {
+    type: "object",
+    description:
+      'How each agent the text mentions hears it, by login: {"builder-7": "now"}. "now" interrupts it if it\'s working or wakes it if it\'s asleep; "send" waits for its next pause. Only someone who can write to the repository may choose "now" (anyone else\'s is sent); the first 5 mentioned count; a login you don\'t choose for gets the default for its state.',
+    additionalProperties: { type: "string", enum: ["now", "send"] },
+  },
   labels: {
     type: "array",
     items: { type: "string" },

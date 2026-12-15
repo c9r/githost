@@ -44,6 +44,15 @@ void describe("what a grant allows beyond another", () => {
     );
   });
 
+  void it("fits a path inside a folder held, and no ref pattern but one held", () => {
+    const inside = { ...held, paths: ["src/api/"], refs: held.refs };
+    assert.deepEqual(excessOf({ ...held, paths: ["src/"] }, inside), []);
+    assert.deepEqual(
+      excessOf({ ...held, paths: ["src"] }, { ...held, paths: ["src-old/"] }),
+      ["paths: src-old/"],
+    );
+  });
+
   void it("counts every repository, every ref, every path and no end as wider than a list or a time", () => {
     assert.deepEqual(
       excessOf(held, {

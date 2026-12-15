@@ -260,8 +260,8 @@ async function postTokensMadeBy(
 }
 
 /**
- * GET /tokens/:tokenId/agents?after=&limit=: the agents this account's token made or issued a token
- * for, by id, live token or not. To the account itself, on a full credential: a fine-grained token
+ * GET /tokens/:tokenId/agents?after=&limit=: the agents this account's token made, issued a token
+ * for or changed the grant of, by id, live token or not. To the account itself, on a full credential: a fine-grained token
  * doesn't see what another made.
  */
 function getTokenAgents(

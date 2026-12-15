@@ -33,6 +33,7 @@ pub fn link_from_owner(cfg: &Cfg, repo: &str, key: &str) -> Res<bool> {
     let from = objects_dir(cfg, owner).join("pack");
     let to = objects_dir(cfg, repo).join("pack");
     std::fs::create_dir_all(&to)?;
+    let _files = crate::pack_files();
     // .pack before .idx, so a reader never sees an index without its pack.
     for ext in ["pack", "idx"] {
         let f = format!("pack-{name}.{ext}");
@@ -44,7 +45,7 @@ pub fn link_from_owner(cfg: &Cfg, repo: &str, key: &str) -> Res<bool> {
     }
     let m = marker(cfg, repo, key);
     std::fs::create_dir_all(m.parent().ok_or("bad marker")?)?;
-    std::fs::write(m, name)?;
+    crate::write_marker(cfg, repo, &m, name)?;
     Ok(true)
 }
 

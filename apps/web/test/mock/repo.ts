@@ -2046,10 +2046,12 @@ const EARLIER = 60;
  * atlas's ref log, newest first, timed from the clock so a push stays recent: ada's new branch
  * topic/000 an hour ago, with no pull request (Compare & pull request offers it); builder-1's force
  * push to agents/builder-1/csv, the head of #3, whose replaced tip is kept, and #3's own ref; then
- * main's merge, the tag and main; and before them EARLIER of ada's pushes to main, days old.
+ * main's merge, the tag and main; and before them EARLIER of ada's pushes to main, days old. Timed
+ * once, at the first read: an update keeps its time, and a kept tip's name holds it to the second.
  */
+let logAt: number | undefined;
 function atlasLog() {
-  const t = Date.now();
+  const t = (logAt ??= Date.now());
   const zero = "0".repeat(40);
   const s = EARLIER;
   return [
@@ -4353,6 +4355,7 @@ const thread = (
   role: null,
   retiredMentionId: null,
   watch: null,
+  reach: null,
   change: null,
   text: t.text ?? null,
 });

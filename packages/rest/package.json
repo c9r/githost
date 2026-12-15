@@ -14,6 +14,7 @@
     "./watches": "./src/watches.ts",
     "./overlaps": "./src/overlaps.ts",
     "./bodies": "./src/bodies.ts",
+    "./body": "./src/body.ts",
     "./decisions": "./src/decisions.ts",
     "./deleted": "./src/deleted.ts",
     "./pulls": "./src/pulls.ts",

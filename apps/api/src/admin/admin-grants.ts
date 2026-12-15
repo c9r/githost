@@ -32,6 +32,7 @@ import { HttpError } from "@githost/lib/http-error";
 import { parsePaths } from "@githost/repo/paths";
 import { normalizePattern, validPattern } from "@githost/repo/patterns";
 import * as TenantClient from "@githost/repo/tenant";
+import { unknownFields } from "@githost/rest/body";
 import { serviceClaim } from "../claims/service-claims.ts";
 import { siteAdmin, type AdminCall } from "./admin-ops.ts";
 
@@ -94,6 +95,8 @@ async function readGrant(
     return badRequest("body must be a JSON object");
   }
   if (!isRecord(v)) return badRequest("body must be a JSON object");
+  const unknown = unknownFields(v, ["role", "refs", "paths"]);
+  if (unknown !== undefined) return badRequest(unknown);
   return {
     role: roleOf(v["role"]),
     refs: refsOf(v["refs"]),

@@ -167,6 +167,91 @@ const notFound = (jobId: number): never => {
 };
 
 /**
+ * Run `run` is asked for, in its caller's transaction: GitHub's workflow_run `requested`, once an
+ * attempt, when it's sure to be a run (registered, held, or ended before a runner took it). Not
+ * when its placeholder is made: one the runner doesn't start goes without a trace.
+ */
+function recordRequested(
+  context: Repo.Context,
+  run: Ci.RunVal,
+  now: number,
+): void {
+  recordRun(context, "runs.requested", run, run.triggeringActor, now);
+}
+
+/** An event of run `run` as it stands, by `actor`, in its caller's transaction. */
+function recordRun(
+  context: Repo.Context,
+  type: "runs.requested" | "runs.approved",
+  run: Ci.RunVal,
+  actor: Repo.Actor,
+  now: number,
+): void {
+  RecordEvent.event(
+    context,
+    {
+      type,
+      actor,
+      subject: { kind: "run", id: String(run.runId) },
+      payload: {
+        workflowId: run.workflowId,
+        runNumber: run.runNumber,
+        attempt: run.attempt,
+        headOid: run.headOid,
+        status: run.status,
+        conclusion: run.conclusion,
+      },
+    },
+    now,
+  );
+}
+
+/**
+ * Job `job` of `run` is made, queued, in its caller's transaction: GitHub's workflow_job `queued`
+ * and, since a job is its check run, check_run `created`. Not for a job a re-run carries over.
+ */
+function recordQueued(
+  context: Repo.Context,
+  run: Ci.RunVal,
+  job: Ci.CheckVal,
+  now: number,
+): void {
+  const actor = run.triggeringActor;
+  const id = String(job.checkId);
+  RecordEvent.event(
+    context,
+    {
+      type: "jobs.queued",
+      actor,
+      subject: { kind: "job", id },
+      payload: {
+        runId: run.runId,
+        attempt: run.attempt,
+        name: job.name,
+        status: job.status,
+        conclusion: job.conclusion,
+      },
+    },
+    now,
+  );
+  RecordEvent.event(
+    context,
+    {
+      type: "checks.created",
+      actor,
+      subject: { kind: "check", id },
+      payload: {
+        name: job.name,
+        headOid: job.headOid,
+        status: job.status,
+        conclusion: job.conclusion,
+      },
+    },
+    now,
+  );
+}
+
+/**
  * A job's new state, in its caller's transaction: the job, its events, its rank at its head (the
  * merge aspects told when what counts there moved), and its run's rollup and the run's events. The
  * job as it is now.
@@ -204,7 +289,8 @@ function writeJob(
   // The job is its check run: its annotations are the check's, kept as far as a check keeps them.
   if (report.annotations !== undefined)
     CiSql.appendAnnotations(sql, jobId, report.annotations);
-  const actor = run.actor;
+  // Who asked for this attempt: the re-runner on a re-run, as GitHub's sender.
+  const actor = run.triggeringActor;
   if (after.status !== before.status) {
     RecordEvent.event(
       context,
@@ -360,9 +446,13 @@ async function reportJob(
 
 export type { JobMint };
 export {
+  CONCLUSIONS,
   DEFAULT_JOB_PERMS,
   MAX_STEPS,
   parseJobReport,
+  recordQueued,
+  recordRequested,
+  recordRun,
   rollup,
   applyJobReport,
   reportJob,

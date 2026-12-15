@@ -351,6 +351,27 @@ const CALLS = {
     const ref = refOf(f);
     return AgentsClient.addChild(access, ref, f.body);
   },
+  "POST /tree/making": (
+    f: Fixture<Agents.MakingBody, unknown>,
+    sent: Sent[],
+  ) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+    return AgentsClient.startMaking(access, ref, f.body);
+  },
+  "POST /tree/narrow": (
+    f: Fixture<Agents.NarrowBody, unknown>,
+    sent: Sent[],
+  ) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+    return AgentsClient.narrowAgent(access, ref, f.body);
+  },
+  "DELETE /tree/making/:id": (f: AnyFixture, sent: Sent[]) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+    return AgentsClient.cancelMaking(access, ref, arg(f, 0));
+  },
   "POST /tree/rechain": (
     f: Fixture<Agents.RechainBody, unknown>,
     sent: Sent[],

@@ -26,6 +26,7 @@ import type {
   CodeRecordProject,
 } from "@githost/engine/contract";
 import { HttpError } from "@githost/lib/http-error";
+import * as NotifyState from "../notify/notify-state.ts";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
 import { codeGrant } from "../code/code-ops.ts";
@@ -36,7 +37,11 @@ import * as IssuesReach from "../issues/issues-reach.ts";
 import * as IssuesSql from "../issues/issues-sql.ts";
 import type * as Repo from "../repo/repo.ts";
 import * as RecordBoard from "./record-board.ts";
-import { configOf } from "./record-config.ts";
+import {
+  configOf,
+  settingWarnings,
+  transcriptDaysOf,
+} from "./record-config.ts";
 import * as RecordFeed from "./record-feed.ts";
 import * as RecordList from "./record-list.ts";
 import * as RecordPeople from "./record-people.ts";
@@ -273,10 +278,14 @@ function shape(
   return {
     body: {
       config: configOf(parsed),
+      transcriptDays: transcriptDaysOf(parsed),
       ref: raw.ref,
       builtFrom: raw.built_from,
       configError: "error" in parsed ? parsed.error : null,
-      configWarnings: "error" in parsed ? [] : parsed.warnings,
+      configWarnings:
+        "error" in parsed
+          ? []
+          : [...parsed.warnings, ...settingWarnings(parsed)],
       status: raw.status === null ? null : docOf(raw.status, who),
       plan: raw.plan,
       projectsTruncated: raw.projects_truncated,
@@ -842,9 +851,25 @@ function namesOf(
       for (const n of assigneesOf(frontOf(c.front))) out.add(n);
   for (const f of i.files) {
     if (!("deleted" in f) && f.kind === "decision")
-      for (const n of forOf(f.front)) out.add(n);
-    if ("deleted" in f || (f.kind !== "issue" && f.kind !== "comment"))
+      for (const n of [
+        ...forOf(f.front),
+        // And whom it asked before, who may be asked no longer.
+        ...forOf(frontOf(priorOf(sql, f.path)?.front)),
+      ])
+        out.add(n);
+    if ("deleted" in f) {
+      // A comment taken back tells its issue's assignees.
+      const was = priorOf(sql, f.path);
+      if (was?.kind === "comment" && was.issue !== null)
+        for (const n of assigneesOf(
+          frontOf(
+            RecordSql.selectFileRow(sql, "record_files", was.issue)?.front,
+          ),
+        ))
+          out.add(n);
       continue;
+    }
+    if (f.kind !== "issue" && f.kind !== "comment") continue;
     for (const n of mentionsOf(f.body)) out.add(n);
     for (const n of assigneesOf(f.front)) out.add(n);
     // A closed or reopened issue may tell its parent's first assignee (its confirmer): a state
@@ -852,6 +877,8 @@ function namesOf(
     if (f.kind === "issue") {
       const k = schemaOf(f.project);
       const was = frontOf(priorOf(sql, f.path)?.front);
+      // Whom it no longer names: told they're off it.
+      for (const n of assigneesOf(was)) out.add(n);
       const written = f.front[k.parent];
       const parent =
         typeof written === "string"
@@ -931,6 +958,20 @@ interface Told {
   readonly reach?: Issues.ReachChoice;
 }
 
+/** Whom one file's event tells, and what it changed, as facets (notify-state.ts). */
+interface FileTells {
+  readonly actor: Repo.AccountId | null;
+  readonly tell: readonly Told[];
+  /** Comments added less those deleted: its count before is the count after, less this. */
+  readonly comments: number;
+  /** The file's own changes, for everyone told: its body, open or closed, decided, feedback. */
+  readonly change: NotifyState.Change;
+  /** Each account's own: assigned, asked to decide, at the top of its column. */
+  readonly own: ReadonlyMap<Repo.AccountId, NotifyState.Change>;
+  /** The actor was among them: never told, but it saw what it did, so its thread moves past it. */
+  readonly look: boolean;
+}
+
 /** The most accounts one file's event tells (notify reads no more of a `tell`). */
 const TELL_MAX = 20;
 
@@ -946,6 +987,8 @@ const TELL_MAX = 20;
  * - on a close nobody holds, the filer (goal_closed): the goal was theirs, and with no assignee no
  *   confirmer would hear it;
  * - on a reopen, each assignee (state_change): the work is back with them.
+ * A description edited tells its assignees, whose work it describes; an assignee taken off, or a
+ * decision no longer asked, tells that account, so one undone before it's read is never heard of.
  * The first reason given an account is its own; the commit's author (the actor) is never told, so
  * whoever closed or reopened it hears nothing of their own act. Read before the diff is applied:
  * the live rows are what the files were.
@@ -957,15 +1000,31 @@ function tellsOf(
   moved: ReadonlyMap<string, string>,
   people: RecordPeople.People,
   schemaOf: (project: string) => PassKeys,
-): Map<string, { actor: Repo.AccountId | null; tell: Told[] }> {
-  const out = new Map<
-    string,
-    {
-      actor: Repo.AccountId | null;
-      tell: Map<number, Inbox.Reason>;
-      reach: Map<number, Issues.ReachChoice>;
-    }
-  >();
+): Map<string, FileTells> {
+  interface Entry {
+    readonly actor: Repo.AccountId | null;
+    readonly tell: Map<number, Inbox.Reason>;
+    readonly reach: Map<number, Issues.ReachChoice>;
+    readonly own: Map<number, NotifyState.Change>;
+    comments: number;
+    change: NotifyState.Change;
+  }
+  const out = new Map<string, Entry>();
+  const entryOf = (path: string, actor: Repo.AccountId | null): Entry => {
+    const had = out.get(path);
+    if (had !== undefined) return had;
+    const entry: Entry = {
+      actor,
+      tell: new Map(),
+      reach: new Map(),
+      own: new Map(),
+      comments: 0,
+      change: NotifyState.UNCHANGED,
+    };
+    out.set(path, entry);
+    return entry;
+  };
+  const gone = new Set(files.flatMap((f) => ("deleted" in f ? [f.path] : [])));
   const live = (path: string) =>
     RecordSql.selectFileRow(sql, "record_files", path);
   const prior = (path: string) => priorOf(sql, moved.get(path) ?? path);
@@ -986,42 +1045,76 @@ function tellsOf(
       // someone else's feedback grew (never the one who did it).
       const was = prior(f.path);
       const by = f.changed_by ?? f.asked_by ?? null;
-      const tell = new Map<number, Inbox.Reason>();
+      const entry = entryOf(
+        f.path,
+        by === null ? null : people.who(by.author).accountId,
+      );
+      const { tell, own } = entry;
+      const named = forOf(f.front);
       const had = new Set(forOf(frontOf(was?.front)));
-      for (const id of accounts(forOf(f.front).filter((n) => !had.has(n))))
-        if (!tell.has(id)) tell.set(id, "decision");
+      const [isDecided, wasDecided] = [
+        decidedOf(f.front),
+        decidedOf(frontOf(was?.front)),
+      ];
+      for (const name of new Set([...named, ...had])) {
+        const id = people.account(name);
+        if (id === null) continue;
+        const asked = named.includes(name) && !isDecided;
+        const before = had.has(name) && !wasDecided;
+        if (asked !== before)
+          own.set(id, NotifyState.flag("asked", before, asked));
+        if (asked !== before || !had.has(name)) tell.set(id, "decision");
+      }
       const asker =
         (f.asked_by === undefined || f.asked_by === null
           ? parseWho(was?.added_by ?? null)
           : people.who(f.asked_by.author)
         )?.accountId ?? null;
+      if (was !== undefined && isDecided !== wasDecided)
+        entry.change = NotifyState.facet(
+          "state",
+          wasDecided ? "decided" : "open",
+          isDecided ? "decided" : "open",
+        );
+      if (f.feedback_added === true)
+        entry.change = NotifyState.both(
+          entry.change,
+          NotifyState.facet("feedback", "", f.changed_by?.sha ?? "added"),
+        );
       if (asker !== null && !tell.has(asker)) {
         // Decided by the file itself (`decided:`), not by whether the walk found the commit: one
         // it didn't (known: false) and finds later isn't a new decision.
-        if (decidedOf(f.front) && !decidedOf(frontOf(was?.front)))
+        if (isDecided !== wasDecided && (isDecided || was !== undefined))
           tell.set(asker, "state_change");
         else if (f.feedback_added === true) tell.set(asker, "comment");
       }
-      out.set(f.path, {
-        actor: by === null ? null : people.who(by.author).accountId,
-        tell,
-        reach: new Map(),
-      });
       continue;
     }
-    if ("deleted" in f || (f.kind !== "issue" && f.kind !== "comment"))
+    if ("deleted" in f) {
+      // A comment taken back: its issue's people hear nothing of one they hadn't heard.
+      const was = prior(f.path);
+      const on = was?.kind === "comment" ? was.issue : null;
+      if (on === null || gone.has(on)) continue;
+      const row = live(on);
+      if (row === undefined) continue;
+      const entry = entryOf(on, null);
+      entry.comments -= 1;
+      const filer = parseWho(row.added_by)?.accountId ?? null;
+      for (const id of [
+        ...accounts(assigneesOf(frontOf(row.front))),
+        ...(filer === null ? [] : [filer]),
+      ])
+        if (!entry.tell.has(id)) entry.tell.set(id, "comment");
       continue;
+    }
+    if (f.kind !== "issue" && f.kind !== "comment") continue;
     const subject = f.kind === "issue" ? f.path : f.issue;
     if (subject === undefined) continue;
     const actor =
       f.changed_by === undefined || f.changed_by === null
         ? null
         : people.who(f.changed_by.author).accountId;
-    let entry = out.get(subject);
-    if (entry === undefined) {
-      entry = { actor, tell: new Map(), reach: new Map() };
-      out.set(subject, entry);
-    }
+    const entry = entryOf(subject, actor);
     const tell = (ids: readonly number[], reason: Inbox.Reason) => {
       for (const id of ids) if (!entry.tell.has(id)) entry.tell.set(id, reason);
     };
@@ -1034,7 +1127,22 @@ function tellsOf(
     const holders = accounts(assigneesOf(issueFront));
     if (f.kind === "issue") {
       const had = new Set(assigneesOf(frontOf(was?.front)));
-      tell(accounts(assigneesOf(f.front).filter((n) => !had.has(n))), "assign");
+      const assigned = accounts(
+        assigneesOf(f.front).filter((n) => !had.has(n)),
+      );
+      const dropped = accounts([...had]).filter((id) => !holders.includes(id));
+      tell([...assigned, ...dropped], "assign");
+      for (const id of assigned)
+        entry.own.set(id, NotifyState.flag("assigned", false, true));
+      for (const id of dropped)
+        entry.own.set(id, NotifyState.flag("assigned", true, false));
+      if (was !== undefined && was.body !== f.body) {
+        entry.change = NotifyState.both(
+          entry.change,
+          NotifyState.textFacet("body", was.body, f.body),
+        );
+        tell(holders, "assign");
+      }
       const k = schemaOf(f.project);
       const closedOf = (front: Record_.Front | undefined) =>
         k.closed !== null &&
@@ -1045,6 +1153,14 @@ function tellsOf(
         closedOf(frontOf(was?.front)),
       ];
       if (was !== undefined && isClosed !== wasClosed) {
+        entry.change = NotifyState.both(
+          entry.change,
+          NotifyState.facet(
+            "state",
+            wasClosed ? "closed" : "open",
+            isClosed ? "closed" : "open",
+          ),
+        );
         const written = firstOf(f.front[k.parent]);
         const parentPath =
           written === null ? null : parentIn(sql, f.path, written);
@@ -1072,6 +1188,8 @@ function tellsOf(
         if (!isClosed) tell(holders, "state_change");
       }
     } else if (was === undefined) {
+      // A moved issue's comments come with it: no one wrote them now.
+      if (!moved.has(subject)) entry.comments += 1;
       tell([...holders, ...(filer === null ? [] : [filer])], "comment");
       // A comment githost wrote: how each agent it mentions hears it, as judged then.
       for (const [id, c] of IssuesReach.choicesOf(
@@ -1080,19 +1198,24 @@ function tellsOf(
         entry.reach.set(id, c);
     }
   }
-  const result = new Map<
-    string,
-    { actor: Repo.AccountId | null; tell: Told[] }
-  >();
+  const result = new Map<string, FileTells>();
   for (const [path, e] of out) {
-    if (e.actor !== null) e.tell.delete(e.actor);
+    const look = e.actor !== null && e.tell.delete(e.actor);
     const tell = [...e.tell].slice(0, TELL_MAX).map(([accountId, reason]) => {
       const reach = e.reach.get(accountId);
       return reach === undefined
         ? { accountId, reason }
         : { accountId, reason, reach };
     });
-    if (tell.length > 0) result.set(path, { actor: e.actor, tell });
+    if (tell.length > 0 || look)
+      result.set(path, {
+        actor: e.actor,
+        tell,
+        comments: e.comments,
+        change: e.change,
+        own: e.own,
+        look,
+      });
   }
   return result;
 }
@@ -1105,7 +1228,7 @@ function tellsOf(
  */
 function nextTells(
   sql: SqlStorage,
-  tells: Map<string, { actor: Repo.AccountId | null; tell: Told[] }>,
+  tells: Map<string, FileTells>,
   before: ReadonlyMap<string, readonly { readonly path: string }[]>,
   after: ReadonlyMap<
     string,
@@ -1126,21 +1249,46 @@ function nextTells(
       actor = people.who(f.changed_by.author).accountId;
       break;
     }
-  const add = (path: string) => {
+  const add = (path: string, top: boolean) => {
     const row = RecordSql.selectFileRow(sql, "record_files", path);
     if (row === undefined || row.kind !== "issue") return;
     const ids = assigneesOf(frontOf(row.front)).flatMap((n) => {
       const a = people.account(n);
-      return a === null || a === actor ? [] : [a];
+      return a === null ? [] : [a];
     });
     if (ids.length === 0) return;
-    const e = tells.get(path) ?? { actor, tell: [] };
+    const e: FileTells = tells.get(path) ?? {
+      actor,
+      tell: [],
+      comments: 0,
+      change: NotifyState.UNCHANGED,
+      own: new Map(),
+      look: false,
+    };
+    const own = new Map(e.own);
+    // A card that led one column and leads another now led all along.
+    for (const id of ids) {
+      const mine = own.get(id) ?? NotifyState.UNCHANGED;
+      own.set(
+        id,
+        NotifyState.both(
+          mine,
+          NotifyState.flag(
+            "top",
+            !top || mine.was.top === "1",
+            top || mine.now.top === "1",
+          ),
+        ),
+      );
+    }
     const had = new Set(e.tell.map((t) => t.accountId));
     const more = ids
-      .filter((id) => !had.has(id))
+      .filter((id) => !had.has(id) && id !== e.actor && id !== actor)
       .map((accountId) => ({ accountId, reason: "next" as const }));
     tells.set(path, {
-      actor: e.actor,
+      ...e,
+      own,
+      look: e.look || (e.actor !== null && ids.includes(e.actor)),
       tell: [...e.tell, ...more].slice(0, TELL_MAX),
     });
   };
@@ -1152,8 +1300,8 @@ function nextTells(
     // already tells.
     if (is !== undefined && was !== undefined && moved.get(is) === was)
       continue;
-    if (is !== undefined) add(is);
-    if (was !== undefined) add(was);
+    if (is !== undefined) add(is, true);
+    if (was !== undefined) add(was, false);
   }
 }
 
@@ -1241,6 +1389,19 @@ function applyIssues(
       const number = IssuesSql.selectFileNumber(sql, path) ?? null;
       const title =
         RecordSql.selectFileRow(sql, "record_files", path)?.title ?? path;
+      const count = t.comments === 0 ? 0 : RecordSql.countComments(sql, path);
+      const change =
+        t.comments === 0
+          ? t.change
+          : NotifyState.both(
+              t.change,
+              NotifyState.facet(
+                "comments",
+                String(count - t.comments),
+                String(count),
+              ),
+            );
+      const told = new Set(t.tell.map((x) => x.accountId));
       RecordEvent.event(
         context,
         {
@@ -1258,6 +1419,14 @@ function applyIssues(
               reason: x.reason,
               ...(x.reach === undefined ? {} : { reach: x.reach }),
             })),
+            // What it changed, for notify's lines (notify-state.ts changesOf).
+            change: NotifyState.payloadOf(change),
+            own: Object.fromEntries(
+              [...t.own]
+                .filter(([id]) => told.has(id) || id === t.actor)
+                .map(([id, c]) => [String(id), NotifyState.payloadOf(c)]),
+            ),
+            look: t.look,
           },
         },
         now,
@@ -1669,6 +1838,20 @@ const NO_CONFIG: Record_.Config = {
   issues: null,
   decisions: null,
 };
+
+/**
+ * GET /record/transcripts: how the sessions working toward this repository's goals keep their
+ * transcripts, as the last pass read `.githost/config` (a moment after the push that changed it).
+ */
+function transcripts(access: Repo.ContextAccess): Record_.Transcripts {
+  const row = RecordSql.selectSummary(access.context.sql);
+  const stored =
+    row === undefined ? null : (JSON.parse(row.body) as Record_.Stored | null);
+  return {
+    days: stored?.transcriptDays ?? null,
+    error: stored?.configError ?? null,
+  };
+}
 
 /**
  * GET /record (?project=): the root's page or a project's. The for-you lines are an owner's to read
@@ -2117,6 +2300,7 @@ export {
   refsMoved,
   compute,
   summary,
+  transcripts,
   projects,
   files,
   conversation,

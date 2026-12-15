@@ -15,6 +15,7 @@ import * as InboxClient from "@githost/repo/inbox";
 import type * as Pulls from "@githost/repo/pulls";
 import * as PullsClient from "@githost/repo/pulls-client";
 import * as RefsClient from "@githost/repo/refs-client";
+import { mentionsAmong, reachAsked } from "@githost/rest/names";
 import {
   COLLAB_PURPOSE,
   INBOX_PURPOSE,
@@ -371,6 +372,7 @@ const reviewPullRequest: Tool = {
         description:
           "The head commit you reviewed (pull_request's head.sha). Default: the current head.",
       },
+      reach: S.reach,
     },
     ["repo", "number", "event"],
   ),
@@ -393,7 +395,14 @@ const reviewPullRequest: Tool = {
     const commit = str(a, "commit_id");
     if (commit !== undefined && !OID.test(commit))
       return badArguments("commit_id must be a full commit id");
-    const names = await resolve(ctx, r.owner, r.name, []);
+    const reach = reachAsked(a.reach);
+    const full = r.owner + "/" + r.name;
+    const names = await resolve(
+      ctx,
+      r.owner,
+      r.name,
+      mentionLogins(body, full),
+    );
     if (isResult(names)) return names;
     const repoId = names.repo.id;
     const review = await ctx.call("repo", (token) =>
@@ -401,6 +410,7 @@ const reviewPullRequest: Tool = {
         event,
         body,
         commitOid: commit,
+        ...mentionsAmong(names, body, full, reach),
       }),
     );
     return toolResult(

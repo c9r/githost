@@ -5,7 +5,7 @@
 //   POST   /api/v3/user/tokens               mint one: {name, permissions, repositories, organization?, refs?,
 //                                            paths?, expires_at?}; a person's only from a session they signed in to
 //   DELETE /api/v3/user/tokens/:id           revoke it; the next request's verify sees it
-//   GET    /api/v3/user/tokens/:id/agents    the agents it made or issued a token for, revoked or not
+//   GET    /api/v3/user/tokens/:id/agents    the agents it made, issued a token for or changed the grant of, revoked or not
 //   GET    /api/v3/user/tokens/:id/runners   the runners it registered, removed since or not
 //   …      /api/v3/users/:login/tokens[/:id] the same for another account: an agent by its owner,
 //                                            its chain, or an owner of the org that owns it
@@ -31,6 +31,7 @@ import {
   reposByIds,
 } from "@githost/directory/read";
 import { HttpError } from "@githost/lib/http-error";
+import { onlyFields } from "@githost/rest/body";
 import { idsOf, parseLimits } from "@githost/rest/limits";
 import { readableBy } from "./limits.ts";
 import { json } from "./rest-http.ts";
@@ -190,8 +191,20 @@ function organizationOf(v: unknown): string | null {
   return login;
 }
 
+/** What a mint takes; anything else is refused, so no limit is dropped without a word. */
+const TOKEN_FIELDS = [
+  "name",
+  "permissions",
+  "repositories",
+  "refs",
+  "paths",
+  "expires_at",
+  "organization",
+] as const;
+
 async function create(call: RestCall, holder: Holder): Promise<Response> {
   const b = await bodyOf(call.request);
+  onlyFields(b, TOKEN_FIELDS);
   const now = Date.now();
   const name = b["name"] ?? "";
   if (typeof name !== "string") throw fail(422, "name must be text");
@@ -287,7 +300,7 @@ function countOf(call: RestCall, key: string): number | null {
 
 /**
  * @route GET /api/v3/user/tokens/:token_id/agents
- * The agents the caller's token made or issued a token for, by id, `?after=&limit=` (100 at most):
+ * The agents the caller's token made, issued a token for or changed the grant of, by id, `?after=&limit=` (100 at most):
  * what to look at once it has leaked. An agent the directory no longer names keeps its id.
  */
 async function getTokenAgents(call: RestCall, id: string): Promise<Response> {

@@ -381,7 +381,7 @@ interface CredentialFullTokenBody {
   readonly expires: TokenExpiry;
 }
 
-/** An agent a token made or issued a token for, and when it first did. A type, so it is a row. */
+/** An agent a token made, issued a token for or changed the grant of, and when it first did. A type, so it is a row. */
 type CredentialTokenAgent = {
   readonly agentId: number;
   readonly at: number;
@@ -393,7 +393,7 @@ interface CredentialTokenAgents {
   readonly next: number | null;
 }
 
-/** POST /tokens/:tokenId/agents: the agent the token made or issued a token for. */
+/** POST /tokens/:tokenId/agents: the agent the token made, issued a token for or changed the grant of. */
 interface CredentialTokenAgentBody {
   readonly agentId: number;
 }

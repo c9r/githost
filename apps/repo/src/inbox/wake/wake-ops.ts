@@ -69,7 +69,10 @@ function armJudge(context: Ctx.Context, at: number): void {
   );
 }
 
-/** What waits unacked: who caused it (actors and changers, ≤ WAKE_AUTHORS) and its reasons. */
+/**
+ * What waits unacked, but for what was only sent: who caused it (actors and changers, ≤
+ * WAKE_AUTHORS), who of them asked it to look now, and its reasons.
+ */
 function waiting(context: Ctx.Context): {
   readonly authors: number[];
   readonly writers: number[];
@@ -81,11 +84,8 @@ function waiting(context: Ctx.Context): {
   for (const r of rows) {
     const actor = stored(r.actor, actorOf);
     if (actor !== undefined) authors.add(actor.accountId);
-    if (
-      actor !== undefined &&
-      (r.role === "write" || r.role === "maintain" || r.role === "admin")
-    )
-      writers.add(actor.accountId);
+    const asked = parseText(r.askers);
+    if (isIdList(asked)) for (const id of asked) writers.add(id);
     const by = parseText(r.by);
     if (isIdList(by)) for (const id of by) authors.add(id);
   }
@@ -98,9 +98,11 @@ function waiting(context: Ctx.Context): {
 
 const keysOf = (w: {
   readonly authors: readonly number[];
+  readonly writers: readonly number[];
   readonly reasons: readonly string[];
 }): string[] => [
   ...w.authors.map((a) => "a:" + String(a)),
+  ...w.writers.map((a) => "w:" + String(a)),
   ...w.reasons.map((r) => "r:" + r),
 ];
 

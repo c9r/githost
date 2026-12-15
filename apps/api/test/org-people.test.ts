@@ -246,6 +246,11 @@ describe("a team's grant on an org's repository (B-13)", () => {
       await put("/api/repos/acceptance%2Fnone/teams/core", admin, "read"),
     ).toBe(404);
     expect(await put(GRANT, admin, "owner")).toBe(400);
+    const limited = await call(w, "PUT", GRANT, {
+      auth: admin,
+      body: { role: "write", refs: ["main"] },
+    });
+    expect(limited.status).toBe(422);
     expect(
       w.sent.some((s) => s.method === "PUT" && s.path.includes("/grants/")),
     ).toBe(false);
