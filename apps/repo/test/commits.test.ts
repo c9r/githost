@@ -1,7 +1,14 @@
 // POST /commits (commits-ops.ts): file edits made into one commit by commit.wasm, its pack stored
 // through the engine, and the branch moved through RefsOps.apply in one transaction. Each refusal
 // ends what it held (the reservation released, a stored pack garbage). The world is collab-world's.
-import type { CodeActions } from "@githost/engine/contract";
+import * as Acts from "../src/acts/acts.ts";
+import * as ActsSql from "../src/acts/acts-sql.ts";
+import { actOf } from "./fixtures/acts.ts";
+import type {
+  CodeAction,
+  CodeActions,
+  Granted,
+} from "@githost/engine/contract";
 import { describe, expect, it } from "vitest";
 import { parseCommit } from "../src/commits/commits-http.ts";
 import * as CommitsOps from "../src/commits/commits-ops.ts";
@@ -35,12 +42,14 @@ function world(
   const roots = new Map<string, Rows>();
   const engine: Engine.Port = {
     ...noEngine,
-    code(action, params) {
+    code<T>(_granted: Granted, action: CodeAction, params: Engine.Params) {
       if (action !== "dirs")
         return Promise.reject(new Error("unexpected engine call: " + action));
-      const p = params as CodeActions["dirs"]["params"];
-      calls.push("dirs " + p.commit);
-      const root = roots.get(p.commit);
+      const commit = String(params["commit"]);
+      const asked = params["dirs"];
+      const dirs = Array.isArray(asked) ? asked.map(String) : [];
+      calls.push("dirs " + commit);
+      const root = roots.get(commit);
       const answer: Engine.Answer<CodeActions["dirs"]["answer"]> =
         root === undefined
           ? { ok: false, status: 404, message: "commit not found" }
@@ -48,15 +57,14 @@ function world(
               ok: true,
               value: {
                 dirs: Object.fromEntries(
-                  p.dirs.map((d) => [d, d === "" ? root : null]),
+                  dirs.map((d) => [d, d === "" ? root : null]),
                 ),
               },
             };
-      return Promise.resolve(
-        answer as Engine.Answer<CodeActions[typeof action]["answer"]>,
-      );
+      // The fake's answer is the engine's JSON for dirs, which the caller types.
+      return Promise.resolve(answer as Engine.Answer<T>);
     },
-    putPack(key) {
+    putPack(_granted, key) {
       calls.push("put " + key);
       onPut(key);
       return Promise.resolve();
