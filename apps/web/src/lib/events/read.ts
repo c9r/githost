@@ -26,6 +26,8 @@ export interface EventsPage {
   readonly older: string | null;
   /** Where the tail resumes; null when a source didn't answer (ask again from the same place). */
   readonly tail: string | null;
+  /** Owners' feeds the merged reads left out, past their 16 sources: their events aren't here. */
+  readonly omitted: number;
 }
 
 export interface EventsAsk {
@@ -95,7 +97,11 @@ export async function eventsPage(
 ): Promise<EventsPage> {
   const answer = await readEvents(s, ask);
   const kept = shownEvents(answer, ask);
-  const page = { older: answer.cursor, tail: answer.tail };
+  const page = {
+    older: answer.cursor,
+    tail: answer.tail,
+    omitted: answer.omitted ?? 0,
+  };
   if (kept.length === 0) return { events: [], ...page };
   const [who, repo] = await Promise.all([
     people(s, eventIds(kept)),

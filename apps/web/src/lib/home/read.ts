@@ -7,6 +7,7 @@
 // CONFLICTS_LISTED merge boxes, plus 2 on a first run (the viewer's repositories and agents), asked
 // only when nothing waits on them.
 
+import { HttpError } from "@githost/lib/http-error";
 import type * as Merge from "@githost/repo/merge";
 import * as MergeClient from "@githost/repo/merge-client";
 import * as ReadsClient from "@githost/repo/reads";
@@ -79,6 +80,11 @@ export interface Home {
   readonly events: readonly GitEvent[];
   /** Where the viewer's feed marker stands; undefined when never set. */
   readonly seen: number | undefined;
+  /** The feed holds more than this page read, which reaches back to `oldest` (before filtering). */
+  readonly feedMore: boolean;
+  readonly oldest: number | null;
+  /** Owners' repositories the merged reads left out (past their 16 sources), in either read. */
+  readonly omitted: number;
 }
 
 const STATE: Record<
@@ -146,7 +152,8 @@ export async function readHome(s: Services): Promise<Home> {
     cursor: null,
     after: null,
     wait: 0,
-    limit: HOME_EVENTS,
+    // Main read 500 since the marker (200 without one); the merged reads page 100 at most.
+    limit: gap("feed-depth", HOME_EVENTS),
   };
   const [reviews, feed, seen] = await Promise.all([
     readReviews(s, {
@@ -177,6 +184,12 @@ export async function readHome(s: Services): Promise<Home> {
   return {
     rows: await withConflicts(s, rows),
     truncated: reviews.cursor !== null,
+    feedMore: feed.cursor !== null,
+    oldest: feed.events.reduce<number | null>(
+      (n, e) => (n === null || e.at < n ? e.at : n),
+      null,
+    ),
+    omitted: Math.max(reviews.omitted ?? 0, feed.omitted ?? 0),
     events: eventRows(kept, who, repo),
     seen,
   };
@@ -193,10 +206,14 @@ async function withConflicts(
   const found = new Map(
     await Promise.all(
       listed.map(async (r): Promise<[string, Merge.MethodState | null]> => {
-        // A merge box that fails leaves its row saying the files aren't listed.
         const box = await onRepo(s, "repo merge box", (a) =>
           MergeClient.readMergeBox(a, r.repoId, r.id),
-        ).catch((): null => null);
+        ).catch((e: unknown): null => {
+          // Gone or not readable since the list: its row says the files aren't listed.
+          if (e instanceof HttpError && (e.status === 403 || e.status === 404))
+            return null;
+          throw e;
+        });
         return [`${r.repoId}#${r.id}`, box?.gate.methods?.merge ?? null];
       }),
     ),

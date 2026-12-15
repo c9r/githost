@@ -20,11 +20,12 @@ import IdentityMark from "../components/IdentityMark.astro";
 import Layout from "../layouts/Layout.astro";
 import type { AskedDecisions, GitEvent, Kind } from "../lib/api";
 import { gap } from "../lib/gaps";
-import { CONFLICTS_LISTED, HOME_EVENTS, HOME_PULLS, firstRunOf, readHome, type HomeRow } from "../lib/home/read";
+import { HOME_PULLS, firstRunOf, readHome, type HomeRow } from "../lib/home/read";
 import { accountPath, commitPath, plural, pullPath, pullsPath, refName, repoPath, reviewPath } from "../lib/format";
 import { queueRef, tally } from "../lib/feed";
 import { flash } from "../lib/page";
 import { decisionPath } from "../lib/record";
+import { leftOut } from "../lib/reviews/read";
 
 const { me, services } = Astro.locals;
 const note = flash(Astro.url);
@@ -45,9 +46,9 @@ const size = (r: Row) => r.size;
 // among conflicts to rebase, ready to merge or asking for review (its waitingOn says author).
 const drafts = rows.filter((r) => r.draft);
 const conflicting = rows.filter((r) => !r.draft && r.mergeable === "conflict");
-// The first few show their paths (one merge box each); past them, the list of conflicts.
-const blocked = conflicting.slice(0, CONFLICTS_LISTED);
-const moreBlocked = conflicting.length - blocked.length;
+// Every one is listed; the first CONFLICTS_LISTED name their paths (one merge box each), the rest
+// say their files aren't listed, as a row without them always has.
+const blocked = conflicting;
 // A failing required check blocks the merge whatever the verdicts.
 const failingRequired = (r: Row) => r.checks?.failing.filter((c) => c.required) ?? [];
 const merges = (r: Row) => r.mergeable === "clean" || r.mergeable === "fast-forward";
@@ -65,7 +66,6 @@ const motion = conflicting.length + onAuthor.length + drafts.length;
 // Since you last looked: the person's own read marker (FEED_MARK), kept in their Inbox so a phone
 // and a laptop share one place; a marker never set is undefined. The feed is the newest page, those
 // after the marker shown; with no marker, all of it.
-const FEED_LAST = HOME_EVENTS;
 // Decisions asked of the viewer, in every repository they read, oldest asked first.
 const asked: AskedDecisions = gap("decisions-feed", { items: [], total: 0 });
 const seen = home.seen;
@@ -74,8 +74,10 @@ const feed = { events: seen !== undefined ? recent.events.filter((e) => e.at > s
 const newest = Math.max(0, ...recent.events.map((e) => e.at));
 // The feed reads its newest page: when the marker is older than all of it, more happened since
 // than was read, so each tally is a lower bound ("12+ pushes"), never a wrong exact number.
-const oldest = Math.min(...recent.events.map((e) => e.at));
-const cut = seen !== undefined && recent.events.length >= FEED_LAST && oldest > seen;
+// Measured on the page as read, before rows Home doesn't count were left out. The feed reads its
+// newest HOME_EVENTS (gap feed-depth: main read 500 since the marker, 200 without one).
+const cut = seen !== undefined && home.feedMore && home.oldest !== null && home.oldest > seen;
+
 const byAgent = new Map<string, { kind: string; events: GitEvent[] }>();
 for (const e of feed.events) {
   // The merge queue's temporary branches move on the enqueuer's behalf, not as their pushes;
@@ -154,6 +156,7 @@ const cloneCommand = `git clone ${Astro.url.protocol}//${Astro.url.host}/${me?.n
   <header class="ov-head">
     <h1>Home</h1>
     {!firstRun && !(fresh && asks.length === 0) && <p class="ov-lede">{lede}</p>}
+    {!firstRun && leftOut(home.omitted) !== null && <p class="hint">{leftOut(home.omitted)}</p>}
   </header>
   {note && <div class:list={["notice", note.kind, "flash"]} role={note.kind === "bad" ? "alert" : "status"} tabindex="-1" data-focus-on-load><strong>{note.kind === "ok" ? "Done." : "Not done."}</strong> {note.text}</div>}
   {firstRun ? (
@@ -239,7 +242,6 @@ const cloneCommand = `git clone ${Astro.url.protocol}//${Astro.url.host}/${me?.n
                     </li>
                   ))}
                 </ul>
-                {moreBlocked > 0 && <p class="hint">And {plural(moreBlocked, "more pull request", "more pull requests")} with conflicts. <a href={pullsPath()}>See all pull requests</a>.</p>}
               </section>
             )}
             {onAuthor.length > 0 && (

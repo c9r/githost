@@ -440,6 +440,7 @@ const reviewEntries = [
 
 // The feed's tail, as the merged reads encode one (`c1.` and base64url).
 const FEED_TAIL = "c1.W1sxLCI5Il1d";
+const FEED_GONE = "c1.Z29uZQ";
 const feedEvent = (
   seq: number,
   actorId: number,
@@ -547,6 +548,13 @@ export default {
     // The merged feed: atlas's five events newest first, and a tail with nothing new since.
     if (request.method === "GET" && url.pathname === "/reads/events") {
       const after = url.searchParams.get("after");
+      const before = url.searchParams.get("cursor");
+      // A cursor past the feed's window.
+      if (after === FEED_GONE || before === FEED_GONE)
+        return json(
+          { type: "cursor-gone", message: "cursor is past the window" },
+          410,
+        );
       if (after !== null && after !== "" && after !== FEED_TAIL)
         return json(
           { type: "contract", message: "cursor is not one this read gave" },
@@ -556,6 +564,8 @@ export default {
         events: after === null || after === "" ? feedEvents : [],
         cursor: null,
         tail: FEED_TAIL,
+        // One owner's feed past the reads' 16 sources.
+        ...(after === null || after === "" ? { omitted: 1 } : {}),
       });
     }
     const action = /^\/code\/([a-z]+)$/.exec(url.pathname)?.[1];
@@ -935,7 +945,15 @@ function ciAnswer(url: URL): Response | undefined {
       return json({ type: "not-found", message: "Not Found" }, 404);
     return run[2] === undefined
       ? json(r)
-      : json({ items: r.runId === 11 ? ciJobs : [], next: null });
+      : json({
+          // An attempt the run never had has no jobs.
+          items:
+            r.runId === 11 &&
+            Number(url.searchParams.get("attempt") ?? r.attempt) <= r.attempt
+              ? ciJobs
+              : [],
+          next: null,
+        });
   }
   const job = /^\/ci\/(jobs|checks)\/(\d+)$/.exec(p);
   if (job !== null) {

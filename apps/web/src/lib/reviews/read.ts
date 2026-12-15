@@ -36,6 +36,8 @@ export interface ReviewsPage {
   readonly rows: readonly ReviewRow[];
   /** The next page's cursor; null on the last. */
   readonly next: string | null;
+  /** Owners' reviews the merged reads left out, past their 16 sources: their entries aren't here. */
+  readonly omitted: number;
 }
 
 export interface ReviewsAsk {
@@ -129,7 +131,8 @@ export async function reviewsPage(
 ): Promise<ReviewsPage> {
   const answer = await readReviews(s, ask);
   const entries = answer.reviews;
-  if (entries.length === 0) return { rows: [], next: answer.cursor };
+  const omitted = answer.omitted ?? 0;
+  if (entries.length === 0) return { rows: [], next: answer.cursor, omitted };
   const [who, repo] = await Promise.all([
     people(s, reviewIds(entries)),
     repoNames(
@@ -137,7 +140,11 @@ export async function reviewsPage(
       entries.map((e) => e.repoId),
     ),
   ]);
-  return { rows: reviewRows(entries, who, repo), next: answer.cursor };
+  return {
+    rows: reviewRows(entries, who, repo),
+    next: answer.cursor,
+    omitted,
+  };
 }
 
 function waitingOf(entry: Listed, who: People): WaitingOn {
@@ -147,3 +154,12 @@ function waitingOf(entry: Listed, who: People): WaitingOn {
     logins: entry.pull.waitingOn.accounts.map((id) => namedOf(who(id)).name),
   };
 }
+
+/**
+ * What a cross-repository page says when the merged reads left owners out (past their 16 sources),
+ * or null when nothing was: no cut goes unsaid.
+ */
+export const leftOut = (omitted: number): string | null =>
+  omitted > 0
+    ? `Repositories under ${omitted === 1 ? "1 more account aren't" : `${omitted} more accounts aren't`} included here.`
+    : null;

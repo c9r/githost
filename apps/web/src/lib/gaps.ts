@@ -187,6 +187,14 @@ export const GAPS = {
     closes:
       "collab-port (the record posting decision cards to the Inbox's feed)",
   },
+  "feed-depth": {
+    missing:
+      "what happened since the viewer last looked, past the merged reads' 100-event page (a tally since a time, or a deeper page)",
+    meanwhile:
+      'Home reads the newest 100 events, where main read 500 since the marker and 200 without one; past them its counts say "N+"',
+    closes:
+      "plat-git (a deeper events read, or counts since a time, on the merged reads)",
+  },
   "feed-payloads": {
     missing:
       "in the feed's payloads: comment and review bodies, a merge's method and base, and why a ref moved",
