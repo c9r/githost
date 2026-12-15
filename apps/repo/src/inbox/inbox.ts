@@ -1,0 +1,379 @@
+// The Inbox Domain's contract (program design/inbox.md, ../inbox-domain.md): one per principal,
+// named `i<accountId>`, holding its notification threads, the slots that settle them, the wake,
+// watches, open decisions, involvement search, mutes and push devices. The shapes are the
+// gateway's (apps/gateway/src/events/inbox.ts, slots.ts, emit.ts), keyed by account and
+// repository ids instead of logins. A front shows names by resolving the ids in one directory read.
+
+/** The address of an Inbox: its principal's account id (a person or an agent). */
+interface InboxRef {
+  readonly accountId: number;
+}
+
+interface InboxVal extends InboxRef {
+  readonly createdAt: number;
+}
+
+function inboxObjectName(ref: InboxRef): string {
+  return "i" + String(ref.accountId);
+}
+
+/** A repository, as a thread names it. */
+interface RepoRef {
+  readonly repoId: number;
+  readonly tenantId: number;
+  readonly visibility: "public" | "private" | "internal";
+  readonly ownerType: "User" | "Organization";
+}
+
+/** Who caused something: an account, and for an agent, its owner. */
+interface ActorRef {
+  readonly accountId: number;
+  readonly kind: "User" | "Bot";
+  readonly ownerId: number | null;
+}
+
+type SubjectType =
+  | "Issue"
+  | "PullRequest"
+  | "Commit"
+  | "Release"
+  | "CheckSuite"
+  | "Discussion"
+  | "File"
+  | "AccountNotice"
+  | "Session"
+  | "Message"
+  | "RepositoryInvitation"
+  | "OrganizationInvitation"
+  | "Hook";
+
+interface Subject {
+  readonly type: SubjectType;
+  readonly number?: number | undefined;
+  /** A File subject's path in the repository. */
+  readonly path?: string | undefined;
+  /** A Message subject's id: its thread is keyed by it. */
+  readonly id?: string | undefined;
+  readonly title: string;
+  readonly url: string;
+}
+
+type Reason =
+  | "author"
+  | "assign"
+  | "comment"
+  | "mention"
+  | "review_requested"
+  | "team_mention"
+  | "state_change"
+  | "ci_activity"
+  | "manual"
+  | "delegated"
+  | "account"
+  | "invitation"
+  | "subscribed"
+  | "watch"
+  | "hook"
+  | "next"
+  | "goal_closed"
+  | "decision"
+  | "goal"
+  | "message"
+  | "budget";
+
+/** What a watch's notification covers. */
+interface WatchMatch {
+  readonly watchId: string;
+  readonly ref: string;
+  readonly before: string;
+  readonly after: string;
+  readonly paths: readonly string[];
+  readonly total: number;
+}
+
+type Facets = Readonly<Record<string, string>>;
+
+/** A subject's state after an event, and before it where the emitter knows (slots). */
+interface SlotState {
+  readonly v: number;
+  readonly now: Facets;
+  readonly was: Facets;
+}
+
+type Change =
+  | { readonly kind: "assigned"; readonly on: boolean }
+  | { readonly kind: "review_requested"; readonly on: boolean }
+  | { readonly kind: "comments"; readonly count: number }
+  | { readonly kind: "mentioned" }
+  | { readonly kind: "goal"; readonly to: string }
+  | { readonly kind: "message"; readonly text: string }
+  | {
+      readonly kind: "edited";
+      readonly field: "title" | "body" | "labels" | "milestone";
+    }
+  | { readonly kind: "state"; readonly to: "open" | "closed" | "decided" }
+  | { readonly kind: "asked"; readonly on: boolean }
+  | { readonly kind: "feedback" }
+  | {
+      readonly kind: "head";
+      readonly from: string;
+      readonly to: string;
+      readonly commits?: number | undefined;
+    }
+  | {
+      readonly kind: "range";
+      readonly from: string;
+      readonly to: string;
+      readonly paths: readonly string[];
+      readonly total: number;
+      readonly globs?: readonly string[] | undefined;
+    }
+  | { readonly kind: "next"; readonly on: boolean }
+  | { readonly kind: "said"; readonly hook: string; readonly text: string }
+  | { readonly kind: "event"; readonly reason: string };
+
+/** What changed since the principal last saw a subject, as its slot settled it. */
+interface NetChange {
+  /** Who made the changes (≤ 5). */
+  readonly by: readonly number[];
+  readonly items: readonly Change[];
+  /** The changes as one plain line, for agents. */
+  readonly text: string;
+}
+
+/** The item's snapshot for involvement search. */
+interface Involved {
+  readonly kind: "issue" | "pull" | "commit" | "file" | "session";
+  readonly key: string;
+  readonly title: string;
+  readonly body: string;
+  readonly authorId: number | null;
+  readonly updatedAt: number;
+}
+
+/** `POST /deliver`: a notification arriving, from the notify-deliver consumer (repo) or an account notice (auth). */
+interface Delivery {
+  /** The event's id: a thread ignores an event it already has (queues are at-least-once). */
+  readonly event: string;
+  /** Null for an account notice. */
+  readonly repo: RepoRef | null;
+  readonly subject: Subject;
+  /** Null when the delivery only carries `involved`. */
+  readonly reason: Reason | null;
+  readonly involved: Involved | null;
+  readonly actor: ActorRef | null;
+  /** A mention of this retired agent, delivered to its nearest active ancestor. */
+  readonly retiredMentionId: number | null;
+  readonly watch: WatchMatch | null;
+  readonly state: SlotState | null;
+  /** The actor's own change: a look at the subject, never a notification. */
+  readonly look: boolean;
+  /** The recipient reads the repository as a site administrator. */
+  readonly admin: boolean;
+  readonly at: number;
+}
+
+interface Thread {
+  readonly threadId: number;
+  readonly repo: RepoRef | null;
+  readonly subject: Subject;
+  readonly reason: string;
+  readonly unread: boolean;
+  readonly updatedAt: number;
+  readonly lastReadAt: number | null;
+  readonly actor: ActorRef | null;
+  readonly retiredMentionId: number | null;
+  readonly watch: WatchMatch | null;
+  /** Null once read. */
+  readonly change: NetChange | null;
+  /** A message's whole text. */
+  readonly text: string | null;
+}
+
+interface ThreadsQuery {
+  readonly all: boolean;
+  readonly participating: boolean;
+  readonly since: number | null;
+  readonly before: number | null;
+  readonly repoId: number | null;
+  readonly cursor: string | null;
+  /** 1–100. */
+  readonly limit: number;
+}
+
+interface ThreadsAnswer {
+  readonly threads: readonly Thread[];
+  readonly next: string | null;
+}
+
+interface CountAnswer {
+  readonly unread: number;
+}
+
+/** Mark read: everything up to `lastReadAt`, optionally in one repository. */
+interface ReadBody {
+  readonly lastReadAt: number;
+  readonly repoId: number | null;
+}
+
+interface SubjectsReadBody {
+  readonly subjects: readonly {
+    readonly repoId: number;
+    readonly type: SubjectType;
+    readonly number: number | null;
+    readonly path: string | null;
+  }[];
+}
+
+/** A takeable delivery: the agents' channel sends it, and the agent acks it over HTTP. */
+interface Takeable {
+  readonly deliveryId: string;
+  readonly thread: Thread;
+  /** The lease's end: unacked past it, it's takeable again. */
+  readonly leaseUntil: number;
+}
+
+/** A frame on `GET /channel`'s WebSocket. Taking stays idempotent and leased in `slots`. */
+type ChannelFrame =
+  | { readonly kind: "ready"; readonly deliveries: readonly Takeable[] }
+  | { readonly kind: "hello"; readonly pending: number };
+
+interface AsleepBody {
+  readonly sessionId: string;
+  readonly at: number;
+}
+
+interface WatchPut {
+  readonly repoId: number;
+  readonly ref: string | null;
+  readonly paths: readonly string[];
+}
+
+interface Watch extends WatchPut {
+  readonly watchId: string;
+  readonly createdAt: number;
+  readonly updatedAt: number;
+  readonly lastRangAt: number | null;
+}
+
+/** `POST /feed`: open decisions asked of the principal, from Repo's record (versioned per path). */
+interface DecisionEntry {
+  readonly repoId: number;
+  readonly path: string;
+  readonly v: number;
+  readonly open: boolean;
+  readonly askedAt: number;
+  readonly card: Readonly<Record<string, unknown>>;
+}
+
+interface FeedBody {
+  readonly decisions: readonly DecisionEntry[];
+}
+
+interface DecisionsAnswer {
+  readonly decisions: readonly DecisionEntry[];
+  readonly total: number;
+}
+
+interface DecisionReposAnswer {
+  readonly repoIds: readonly number[];
+  readonly more: boolean;
+}
+
+interface InvolvedQuery {
+  readonly q: string;
+  readonly cursor: string | null;
+  readonly limit: number;
+}
+
+interface InvolvedAnswer {
+  readonly items: readonly (Involved & { readonly repoId: number })[];
+  readonly next: string | null;
+}
+
+type MuteKind = "repo" | "thread" | "subject";
+
+interface Mute {
+  readonly kind: MuteKind;
+  readonly key: string;
+  readonly until: number | null;
+}
+
+interface DevicePut {
+  readonly endpoint: string;
+  readonly keys: { readonly p256dh: string; readonly auth: string };
+  readonly name: string;
+}
+
+interface Device {
+  readonly deviceId: string;
+  readonly name: string;
+  readonly enabled: boolean;
+  readonly createdAt: number;
+  readonly lastUsedAt: number | null;
+}
+
+interface ViewingBody {
+  readonly threadId: number | null;
+  readonly until: number;
+}
+
+interface StatsHour {
+  readonly hour: number;
+  readonly delivered: number;
+  readonly pushed: number;
+  readonly taken: number;
+}
+
+/** The wake queue's messages (auth consumes them; apps/auth's isWakeQueueMessage until lib holds it). */
+type WakeMessage =
+  | {
+      readonly kind: "wake";
+      readonly agentId: number;
+      /** ≤ 100 ids. */
+      readonly authors: readonly number[];
+      readonly reasons: readonly string[];
+      readonly at: number;
+    }
+  | { readonly kind: "took"; readonly agentId: number; readonly at: number };
+
+export type {
+  InboxRef as Ref,
+  InboxVal as Val,
+  RepoRef,
+  ActorRef,
+  SubjectType,
+  Subject,
+  Reason,
+  WatchMatch,
+  SlotState,
+  Change,
+  NetChange,
+  Involved,
+  Delivery,
+  Thread,
+  ThreadsQuery,
+  ThreadsAnswer,
+  CountAnswer,
+  ReadBody,
+  SubjectsReadBody,
+  Takeable,
+  ChannelFrame,
+  AsleepBody,
+  WatchPut,
+  Watch,
+  DecisionEntry,
+  FeedBody,
+  DecisionsAnswer,
+  DecisionReposAnswer,
+  InvolvedQuery,
+  InvolvedAnswer,
+  MuteKind,
+  Mute,
+  DevicePut,
+  Device,
+  ViewingBody,
+  StatsHour,
+  WakeMessage,
+};
+export { inboxObjectName as objectName };
