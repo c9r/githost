@@ -2816,13 +2816,25 @@ void describe("server rendering", () => {
       org.slice(org.indexOf('id="people-h"')),
       />grace<[\s\S]*?Writes every repository in acceptance · administers <a href="\/acceptance\/atlas"/,
     );
-    // A site administrator's own: every person by login, with how many repositories each owns, as
-    // main had it; her own agents above them.
+    // A site administrator's own: every agent in the directory by owner/name and every person by
+    // login, with how many repositories each person owns, as main had it.
     const admin = await getAs("/agents", SESSION);
     const everyone = admin.slice(admin.indexOf('id="people-h"'));
-    assert.match(admin, /href="\/agents\/ada\/builder-1"/);
-    // Each of her agents counted, from her Tenant (/feed/agents); which ones are on its page.
-    assert.match(admin, />builder-1<[\s\S]*?In 2 repositories/);
+    const agentsList = admin.slice(0, admin.indexOf('id="people-h"'));
+    assert.match(
+      agentsList,
+      /href="\/agents\/acceptance\/scout"[\s\S]*?href="\/agents\/ada\/builder-1"/,
+    );
+    // An agent's count is its home's, not the directory's: its row has none.
+    assert.doesNotMatch(agentsList, /In \d+ repositor/);
+    // A page at a time by owner/name; a key that isn't one reads from the start.
+    const after = await getAs("/agents?aafter=acceptance/scout", SESSION);
+    assert.doesNotMatch(after, /href="\/agents\/acceptance\/scout"/);
+    assert.match(after, /href="\/agents\/ada\/builder-1"/);
+    assert.match(
+      await getAs("/agents?aafter=" + encodeURIComponent("<x>"), SESSION),
+      /href="\/agents\/acceptance\/scout"/,
+    );
     assert.match(
       everyone,
       />ada<[\s\S]*?>grace<[\s\S]*?In 1 repository[\s\S]*?>hopper<[\s\S]*?administrator/,

@@ -127,14 +127,6 @@ export const GAPS = {
       "a person's Repositories tab lists their grants elsewhere only to them and their agents; others see the ones at the person's own Tenant",
     closes: "plat-git (person-repos)",
   },
-  "admin-principals": {
-    missing:
-      "every agent in the directory on a site administrator's /agents, by login, with how many repositories each reaches",
-    meanwhile:
-      "a site administrator's /agents lists every person, with their counts, and only the administrator's own agents",
-    closes:
-      "plat-git (a directory page of agents with their repository counts)",
-  },
   "agent-repos": {
     missing:
       "on /agents, which repositories each of the owner's agents writes or reads (main named them); on an agent's page, its repositories for a viewer its home doesn't answer",

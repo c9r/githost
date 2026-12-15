@@ -5,19 +5,19 @@
 // role it has on every repository and the repositories a grant gives more on, and the site
 // administrators among them. The owner's agents page by name; the Users list, by login.
 //
-// A site administrator's own /agents lists every person in the directory instead, by login, with
-// how many repositories each owns, as main did.
+// A site administrator's own /agents lists every agent and every person in the directory instead,
+// as main did: agents by owner/name, people by login with how many repositories each owns.
 //
 // Bounds, in subrequests: auth agents 1, the Tenant's Users 1, then its agents' counts 1 (the
 // Tenant's /feed/agents) and the directory 1 (names, the site administrators in the page's logins,
-// and the repositories, in one batch); a site administrator's: auth agents 1, their counts 1, the
-// directory 1.
+// and the repositories, in one batch); a site administrator's: the directory 1.
 import * as AgentsClient from "@githost/auth/agents-client";
 import type * as Agents from "@githost/auth/agents";
 import {
   accountsByIdsQuery,
   accountsPageQuery,
   agentsByIdsQuery,
+  agentsPageQuery,
   batch,
   isAgentId,
   MAX_LOOKUP,
@@ -178,7 +178,7 @@ export async function peopleIndex(
   usersAfter: string | null,
   opts: { readonly everyone: boolean } = { everyone: false },
 ): Promise<PeopleIndex> {
-  if (opts.everyone) return everyoneIndex(s, owner, agentsAfter, usersAfter);
+  if (opts.everyone) return everyoneIndex(s, usersAfter, agentsAfter);
   const [agents, read] = await s.withSeal(async (on) => {
     s.budget.spend("auth agents");
     s.budget.spend("tenant users");
@@ -365,49 +365,55 @@ function ownAgentRows(
   return { rows, next: agents.next, total: agents.total };
 }
 
+/** A key of the administrators' agents list: `<owner login>/<agent name>`, lowered. */
+export const agentKey = (k: string): boolean =>
+  /^[a-z0-9-]{1,39}\/[a-z0-9._-]{1,100}$/.test(k);
+
 /**
- * A site administrator's own /agents: their agents, and every person in the directory by login
- * after `usersAfter`'s, each with how many repositories they own (the directory's count), the
- * administrators marked. Bounds: auth agents 1, the directory 1.
+ * A site administrator's own /agents: every agent in the directory by owner/name after
+ * `agentsAfter` (an agentKey), a retired one as revoked; and every person by login after
+ * `usersAfter`'s, each with how many repositories they own (the directory's count), the
+ * administrators marked. A repository count of an agent is its home's, not the directory's, so its
+ * row has none: its page lists them. Bounds: the directory 1.
  */
 async function everyoneIndex(
   s: Services,
-  owner: AgentsOwner,
-  agentsAfter: string | null,
   usersAfter: string | null,
+  agentsAfter: string | null,
 ): Promise<PeopleIndex> {
   const from = usersAfter === null ? "" : loginOfKey(usersAfter);
-  const agents = await s.withSeal(async (on) => {
-    s.budget.spend("auth agents");
-    return unlessRefused(
-      AgentsClient.listAgents(
-        await accountAccess(s, on),
-        { accountId: owner.id },
-        { after: agentsAfter, limit: INDEX_PAGE, creator: null },
-      ),
-    );
-  });
-  s.budget.spend("directory people and administrators");
+  s.budget.spend("directory agents, people and administrators");
   // One more than a page says whether there's another; the administrators among them, by login.
-  const [people, adminRows] = await batch(await s.directory(), [
+  const [agentRows, people, adminRows] = await batch(await s.directory(), [
+    agentsPageQuery(agentsAfter ?? "", INDEX_PAGE),
     accountsPageQuery(from, INDEX_PAGE + 1, "User"),
     siteAdminsBetweenQuery(from, null, INDEX_PAGE),
   ] as const);
+  const ownerOf = new Map<string, string>();
+  const agentsShown = agentRows.slice(0, INDEX_PAGE);
+  const lastAgent = agentsShown.at(-1);
   const admins = new Set(adminRows.map((a) => a.id));
   const shown = people.slice(0, INDEX_PAGE);
   const last = shown.at(-1);
-  const sessions = new Map<string, ShownCompact>();
-  const ownerOf = new Map<string, string>();
   return {
-    agents: ownAgentRows(
-      agents,
-      owner,
-      sessions,
-      ownerOf,
-      await agentCounts(s, owner, agents),
-    ),
-    // Main listed every agent in the directory here too.
-    others: gap("admin-principals", []),
+    agents: {
+      rows: agentsShown.map((a): Principal => {
+        const login = `${a.owner}/${a.name}`;
+        ownerOf.set(login, a.owner);
+        return {
+          name: login,
+          kind: "agent",
+          createdAt: null,
+          ...(a.retired_at === null ? {} : { revoked: true }),
+        };
+      }),
+      next:
+        agentRows.length > INDEX_PAGE && lastAgent !== undefined
+          ? `${lastAgent.owner}/${lastAgent.name}`.toLowerCase()
+          : null,
+      total: null,
+    },
+    others: [],
     users: {
       rows: shown.map((a): Principal => ({
         name: a.login,
@@ -422,7 +428,7 @@ async function everyoneIndex(
           : null,
       total: null,
     },
-    sessions,
+    sessions: new Map(),
     ownerOf,
   };
 }
