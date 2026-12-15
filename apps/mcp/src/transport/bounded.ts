@@ -34,24 +34,23 @@ async function boundedResponse(res: Response, max: number): Promise<Response> {
   }
   if (res.body === null)
     return new Response(null, { status: res.status, headers: res.headers });
-  const reader = res.body.getReader();
-  const chunks: Uint8Array[] = [];
   let size = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    size += value.byteLength;
-    if (size > max) {
-      await reader.cancel();
-      throw tooLarge();
-    }
-    chunks.push(value);
-  }
-  const bytes = new Uint8Array(size);
-  let at = 0;
-  for (const c of chunks) {
-    bytes.set(c, at);
-    at += c.byteLength;
+  const seen = { over: false };
+  const count = new TransformStream<Uint8Array, Uint8Array>({
+    transform(chunk, controller) {
+      size += chunk.byteLength;
+      if (size > max) {
+        seen.over = true;
+        controller.error(tooLarge());
+      } else controller.enqueue(chunk);
+    },
+  });
+  let bytes: ArrayBuffer;
+  try {
+    bytes = await new Response(res.body.pipeThrough(count)).arrayBuffer();
+  } catch (error) {
+    if (seen.over) throw tooLarge();
+    throw error;
   }
   return new Response(bytes, { status: res.status, headers: res.headers });
 }
