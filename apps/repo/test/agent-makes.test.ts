@@ -14,6 +14,7 @@ import { testSeal } from "./seal.ts";
 
 const PERSON = 4401;
 const ORG = 4402;
+const OTHER = 4403;
 const AGENT = 2 ** 40 + 4401;
 const CHILD = 2 ** 40 + 4402;
 const ORG_AGENT = 2 ** 40 + 4403;
@@ -85,6 +86,52 @@ async function fromAuth(
   );
   const text = await res.text();
   if (res.status >= 300) throw new Error(path + ": " + text);
+}
+
+/** A call to a Tenant on `who`'s own seal, which must succeed. */
+async function asPerson(
+  who: Principal,
+  tenantId: number,
+  method: string,
+  path: string,
+  body: unknown,
+): Promise<unknown> {
+  const res = await env.TenantDomain.getByName("t" + String(tenantId)).fetch(
+    "https://tenant.local" + path,
+    {
+      method,
+      headers: {
+        Authorization: "Bearer " + (await sealOf(who)),
+        ...(body === null ? {} : { "Content-Type": "application/json" }),
+      },
+      ...(body === null ? {} : { body: JSON.stringify(body) }),
+    },
+  );
+  const text = await res.text();
+  if (res.status >= 300) throw new Error(path + ": " + text);
+  return text === "" ? null : JSON.parse(text);
+}
+
+const asOwner = (tenantId: number, path: string, body: unknown) =>
+  asPerson(person, tenantId, "PUT", path, body);
+
+/** `id` becomes ORG's member: an owner invites, they accept. */
+async function joinOrg(id: number): Promise<void> {
+  const invited = await asPerson(person, ORG, "POST", "/reach/invitations", {
+    kind: "org",
+    repoId: null,
+    inviteeId: id,
+    role: "member",
+  });
+  await asPerson(
+    { ...person, id, login: "other" },
+    ORG,
+    "POST",
+    "/reach/invitations/" +
+      String(Reflect.get(Object(invited), "inviteId")) +
+      "/accept",
+    null,
+  );
 }
 
 /** An agent as auth's Account stream delivers it at its construction: the account, then its grant. */
@@ -231,6 +278,36 @@ describe("an agent that makes a repository", () => {
       expect(await roleOn(made.repoId, bot)).toBe("admin");
     },
   );
+
+  it("creates no more in its organization once its creator is no longer an owner", async () => {
+    const bot = agent(ORG_AGENT, ORG, [OTHER]);
+    const create = (name: string) =>
+      make(bot, "/repos", {
+        owner: { id: ORG },
+        name,
+        visibility: "private",
+      });
+    const setRole = (role: "owner" | "member") =>
+      asOwner(ORG, "/reach/members/" + String(OTHER), { role });
+    // OTHER joins as people do, by accepting an owner's invitation.
+    await joinOrg(OTHER);
+    await setRole("owner");
+    const made = await create("while-an-owner");
+    expect(made.status).toBe(201);
+    expect(await roleOn(made.repoId, bot)).toBe("admin");
+    await setRole("member");
+    expect(await create("after")).toMatchObject({
+      status: 403,
+      type: "forbidden",
+    });
+    // Nothing was made: the name is the owner's to take.
+    const owner = await make(person, "/repos", {
+      owner: { id: ORG },
+      name: "after",
+      visibility: "private",
+    });
+    expect(owner.status).toBe(201);
+  });
 
   it("is the admin of a private repository's fork", async () => {
     const parent = await make(scout, "/repos", {

@@ -334,10 +334,12 @@ function makingAgentOf(v: unknown): Usage.MakingAgent {
   if (
     !isObject(v) ||
     !isInt(v.id) ||
-    (v.grantVersion !== null && !isInt(v.grantVersion))
+    (v.grantVersion !== null && !isInt(v.grantVersion)) ||
+    !Array.isArray(v.chain) ||
+    !v.chain.every(isInt)
   )
-    return contract("agent must be {id, grantVersion}");
-  return { id: v.id, grantVersion: v.grantVersion };
+    return contract("agent must be {id, grantVersion, chain}");
+  return { id: v.id, grantVersion: v.grantVersion, chain: v.chain };
 }
 
 function settleOf(body: Json): Usage.SettleBody {

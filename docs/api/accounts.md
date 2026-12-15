@@ -83,7 +83,9 @@ creates in its owner's account (a person's, or the organization's), the agent it
 each agent in its chain, since its role is the lowest over them; a fork the same. An agent with a
 grant may create only where the grant has `"repositories": "all"` and `administration: write`: a new
 repository is in no list a grant names, so any other would make one it then couldn't read. `403`
-otherwise, and nothing is created. Agents an administrator makes (`/acceptance/agents`,
+otherwise, and nothing is created. An organization's agent creates only while the person who made it is
+one of its owners, since an agent does at most what its creator can: after that, `403`, until an owner
+adopts it. Agents an administrator makes (`/acceptance/agents`,
 `/api/principals`) keep a bare login, with or without `owner`, unless the name is given in full as
 `owner/name` (its owner part matching `owner`). A retired agent's name stays
 taken.

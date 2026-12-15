@@ -1387,6 +1387,19 @@ function requireMayMake(
       message:
         "this agent's grant has changed: fetch a fresh seal and retry once",
     });
+  // An agent does at most what each of its chain may: an organization's agent whose creator is no
+  // longer an owner creates no more, as its creator can't. Agents in it make what it makes (made).
+  const barred = agent.chain.find(
+    (id) => !isAgentId(id) && !mayCreate(context, id),
+  );
+  if (barred !== undefined)
+    refuse(
+      403,
+      "forbidden",
+      "limited to what " +
+        loginOf(context, barred) +
+        " can do, who can't create repositories under this account",
+    );
   if (grant === null) return;
   if (grant.expiresAt !== null && grant.expiresAt <= now)
     throw new HttpError({

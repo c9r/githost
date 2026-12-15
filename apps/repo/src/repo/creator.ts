@@ -28,7 +28,7 @@ function requireCreateRepository(token: ClaimsToken | null): void {
 interface Making {
   /** Whom the Tenant lets in only where it may create (an org's owner); undefined: no one to check. */
   readonly creator: number | undefined;
-  /** An owned agent creating under its owner, whose own grant the Tenant checks. */
+  /** An owned agent creating under its owner, whose grant and chain the Tenant checks. */
   readonly agent: Usage.MakingAgent | undefined;
   /** The agents the new repository's Tenant makes its admins as it lists it: the maker, then its chain's. */
   readonly makers: readonly number[];
@@ -62,7 +62,11 @@ function makingUnder(
   if (caller.owner === ownerId)
     return {
       creator: undefined,
-      agent: { id: caller.id, grantVersion: caller.grantVersion },
+      agent: {
+        id: caller.id,
+        grantVersion: caller.grantVersion,
+        chain: caller.chain,
+      },
       makers: [caller.id, ...caller.chain.filter(isAgentId)],
     };
   return { creator: caller.id, agent: undefined, makers: [] };

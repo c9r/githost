@@ -39,8 +39,8 @@ interface ReserveBody {
    */
   readonly creator?: number | undefined;
   /**
-   * A create by the owner's own agent: refused unless its grant, held here at its home, lets it
-   * make repositories (ReachOps.requireMayMake).
+   * A create by the owner's own agent: refused unless its grant, held here at its home, and
+   * the people in its chain let it make repositories (ReachOps.requireMayMake).
    */
   readonly agent?: MakingAgent | undefined;
 }
@@ -49,6 +49,8 @@ interface ReserveBody {
 interface MakingAgent {
   readonly id: number;
   readonly grantVersion: number | null;
+  /** Its chain: each person in it must be one who may create here. */
+  readonly chain: readonly number[];
 }
 
 /** 403 `over-limit` refuses, with the readable text (it names the largest repositories). */
