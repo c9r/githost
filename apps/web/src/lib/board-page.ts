@@ -419,10 +419,16 @@ export async function boardPage(
   const written: Written[] =
     read !== null ? unread(read, writtenOf(Astro.url.searchParams)) : [];
   const drawn = read !== null ? withWritten(read, written) : null;
-  const carry = (now: Written[]) => writtenParams([...written.filter((w) => !now.some((n) => n.path === w.path)), ...now]);
-  const canSteer = me !== undefined && read !== null && viewerCan(repo, "contents:write");
+  const carry = (now: Written[]) =>
+    writtenParams([
+      ...written.filter((w) => !now.some((n) => n.path === w.path)),
+      ...now,
+    ]);
+  const canSteer =
+    me !== undefined && read !== null && viewerCan(repo, "contents:write");
   const canColumns = canSteer && read.columns_editable;
-  const canStart = viewerCan(repo, "contents:write") && repo.defaultBranch !== null;
+  const canStart =
+    viewerCan(repo, "contents:write") && repo.defaultBranch !== null;
 
   let error: BoardPage["error"];
   let columnForm: ColumnForm | undefined;
