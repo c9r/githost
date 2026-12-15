@@ -172,6 +172,7 @@ function withFake(base: Repo.ContextAccess, fake: Fake): Repo.ContextAccess {
           role: (_t, q) =>
             Promise.resolve({
               role: q.accountId === AGENT ? "write" : null,
+              inside: q.accountId === AGENT,
               epoch: 1,
               refs: [],
               paths: [],

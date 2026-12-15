@@ -509,6 +509,7 @@ describe("forks", () => {
           ...ports.tenant,
           role: async () => ({
             role: "write",
+            inside: true,
             epoch: 1,
             refs: [],
             paths: [],
@@ -530,6 +531,7 @@ describe("forks", () => {
           ...ports.tenant,
           role: async () => ({
             role: null,
+            inside: false,
             epoch: 1,
             refs: [],
             paths: [],
@@ -1135,6 +1137,7 @@ describe("forks", () => {
             ...tenant,
             role: async (_t, q) => ({
               role: granted.has(q.accountId) ? "write" : null,
+              inside: granted.has(q.accountId),
               epoch: 1,
               refs: [],
               paths: [],

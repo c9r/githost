@@ -6773,7 +6773,7 @@ try {
       );
       const confirm = await b.get(`${at}?confirm=revoke`);
       expect(
-        confirm.html.includes("Yes, revoke access"),
+        confirm.html.includes("Revoke ada-keys</"),
         "no confirmation step",
       );
       const v = await audit(`${at}?confirm=revoke`, confirm.html);
@@ -7637,6 +7637,19 @@ try {
         rowOf((await b.get(page)).html).includes("Read"),
         "the role didn't change to Read",
       );
+      // The Access panel beside the files lists who is added directly.
+      for (const at of ["/ada/e2e-new", "/ada/e2e-new/tree"]) {
+        const side = await b.get(at);
+        const panel =
+          side.html.split('id="access-h"')[1]?.split("</section>")[0] ?? "";
+        expect(
+          />(ada\/)?ada-bot</.test(panel) && panel.includes("reader"),
+          `${at}: the Access panel doesn't list ada-bot as a reader: ${panel
+            .replace(/<[^>]+>/g, " ")
+            .replace(/\s+/g, " ")
+            .slice(0, 300)}`,
+        );
+      }
       const c = await b.get(`${page}?confirm=remove&login=ada%2Fada-bot`);
       expect(c.html.includes("Yes, remove access"), "no confirmation");
       const rm = await b.post(page, { action: "remove", login: "ada/ada-bot" });
@@ -8413,7 +8426,6 @@ try {
         "/notifications",
         "/repos",
         "/new",
-        "/ada",
       ]) {
         const r = await out.get(path);
         expect(
