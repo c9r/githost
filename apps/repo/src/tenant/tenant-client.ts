@@ -322,6 +322,27 @@ async function putTenantMember(
   ).json<Reach.Member>();
 }
 
+/**
+ * `PUT /reach/members/:accountId/restore` (S(api, admin)): a member restored from a backup, with
+ * no invitation. 409 `last-owner`, 422 `not-a-user`.
+ */
+async function restoreTenantMember(
+  access: Tenant.DomainAccess,
+  ref: Tenant.Ref,
+  accountId: number,
+  body: Reach.MemberPut,
+): Promise<Reach.Member> {
+  return (
+    await callTenant(
+      access,
+      ref,
+      "PUT",
+      "/reach/members/" + seg(accountId) + "/restore",
+      body,
+    )
+  ).json<Reach.Member>();
+}
+
 /** `DELETE /reach/members/:accountId` (an org owner, or the member leaving). 409 `last-owner`. */
 async function deleteTenantMember(
   access: Tenant.DomainAccess,
@@ -944,6 +965,7 @@ export {
   pullTenantFeed as pull,
   putTenantAccess as putAccess,
   restoreTenantAccess as restoreAccess,
+  restoreTenantMember as restoreMember,
   putTenantBase as putBase,
   putTenantMember as putMember,
   putTenantTeam as putTeam,

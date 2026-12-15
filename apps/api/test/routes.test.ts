@@ -27,6 +27,7 @@ import * as Search from "@githost/rest/search";
 import * as Users from "@githost/rest/users";
 import * as Collaborator from "../src/rest/collaborator-ops.ts";
 import * as Reach from "../src/rest/reach-ops.ts";
+import * as OrgPeople from "../src/rest/org-people-ops.ts";
 import { nodeId } from "@githost/github-shapes/ids";
 import {
   API_ROUTES,
@@ -729,7 +730,63 @@ const REST_PATHS: readonly (readonly [string, string])[] = [
   ],
 ];
 
+/** The org routes at main's paths (rest/org-people-ops.ts), each as a site administrator outside the org asks it. */
+const ORG_PEOPLE_CASES: readonly Case[] = (
+  [
+    [
+      "GET",
+      "/api/orgs/:org/members",
+      "/api/orgs/acceptance/members",
+      undefined,
+    ],
+    [
+      "GET",
+      "/api/orgs/:org/teams",
+      "/api/orgs/acceptance/teams?after=core",
+      undefined,
+    ],
+    [
+      "GET",
+      "/api/orgs/:org/teams/:slug/members",
+      "/api/orgs/acceptance/teams/core/members?after=mona",
+      undefined,
+    ],
+    [
+      "POST",
+      "/api/orgs/:org/teams",
+      "/api/orgs/acceptance/teams",
+      { name: "Core" },
+    ],
+    [
+      "PUT",
+      "/api/orgs/:org/teams/:slug/members/:login",
+      "/api/orgs/acceptance/teams/core/members/mona",
+      undefined,
+    ],
+    [
+      "PUT",
+      "/api/admin/orgs/:org/members/:login",
+      "/api/admin/orgs/acceptance/members/mona",
+      { role: "member" },
+    ],
+  ] as const
+).map(([method, route, path, body]): Case => ({
+  method,
+  route,
+  name: "a site administrator outside the org",
+  exact: false,
+  async run() {
+    const w = fakeWorld();
+    await call(w, method, path, {
+      auth: "Bearer " + w.accounts.admin.token,
+      body,
+    });
+    return w;
+  },
+}));
+
 const CASES: readonly Case[] = [
+  ...ORG_PEOPLE_CASES,
   ...(
     [
       ["/api/repos/:owner/:repo/export", "/api/repos/acme/pin/export"],
@@ -1366,6 +1423,7 @@ describe("each route's subrequest bound", () => {
             !hooksRoute(r.path) &&
             !importsRoute(r.path) &&
             !exportRoute(r.path) &&
+            !r.path.startsWith("/api/orgs/") &&
             !accountRoute(r.method + " " + r.path),
         ).map((r) => [r.path, r.subrequests]),
       ),
@@ -1677,6 +1735,15 @@ describe("each route's subrequest bound", () => {
       "GET /api/admin/repos/:repo/reclaim": 6,
       "GET /api/admin/repos/:repo/check": 6,
       "PUT /api/admin/repos/:repo/grants/:login": 7,
+      "PUT /api/admin/orgs/:org/members/:login":
+        3 + OrgPeople.ROUTE_CALLS.restoreMember,
+      "GET /api/orgs/:org/members": 3 + OrgPeople.ROUTE_CALLS.members,
+      "GET /api/orgs/:org/teams": 3 + OrgPeople.ROUTE_CALLS.teams,
+      "POST /api/orgs/:org/teams": 3 + OrgPeople.ROUTE_CALLS.createTeam,
+      "GET /api/orgs/:org/teams/:slug/members":
+        3 + OrgPeople.ROUTE_CALLS.teamMembers,
+      "PUT /api/orgs/:org/teams/:slug/members/:login":
+        3 + OrgPeople.ROUTE_CALLS.addTeamMember,
       "POST /api/admin/accounts/:login/identities": 4,
       "POST /api/admin/pitr": 7,
       "POST /api/admin/signin/links": 4,

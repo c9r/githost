@@ -1131,6 +1131,85 @@ async function fakeRepoService(s: Sent): Promise<Answer> {
   };
 }
 
+/**
+ * An org's people and teams (rest/org-people-ops.ts): hubot (102) is the org's member, mona (101,
+ * the site administrator) outside it, so membersWhich answers 404 for her as the Tenant does; the
+ * org has one team, `core` (7), whose member is mona. Undefined for any other route.
+ */
+function fakeOrgPeople(s: Sent): Answer | undefined {
+  if (s.method === "POST" && s.path === "/reach/members/which") {
+    const ids = field(s.body, "ids");
+    return Array.isArray(ids) && ids.includes(102)
+      ? { status: 200, body: { members: [102], owners: [] } }
+      : NOT_FOUND;
+  }
+  if (s.method === "GET" && s.path.startsWith("/reach/members?"))
+    return {
+      status: 200,
+      body: {
+        members: [{ accountId: 101, role: "owner", state: "active" }],
+        next: null,
+        cursor: null,
+        total: 1,
+      },
+    };
+  const restored = /^\/reach\/members\/(\d+)\/restore$/.exec(s.path);
+  if (s.method === "PUT" && restored !== null)
+    return {
+      status: 200,
+      body: {
+        accountId: Number(restored[1]),
+        role: field(s.body, "role"),
+        state: "active",
+      },
+    };
+  if (s.method === "GET" && s.path.startsWith("/reach/teams?"))
+    return {
+      status: 200,
+      body: {
+        teams: [{ teamId: 7, slug: "core", name: "Core", members: 1 }],
+        next: null,
+        total: 1,
+      },
+    };
+  if (s.method === "POST" && s.path === "/reach/teams/which") {
+    const slugs = field(s.body, "slugs");
+    return {
+      status: 200,
+      body: {
+        teams:
+          Array.isArray(slugs) && slugs.includes("core")
+            ? [{ slug: "core", teamId: 7 }]
+            : [],
+      },
+    };
+  }
+  if (s.method === "POST" && s.path === "/reach/teams")
+    return {
+      status: 201,
+      body: {
+        teamId: 8,
+        slug: field(s.body, "slug"),
+        name: field(s.body, "name"),
+        members: 0,
+      },
+    };
+  if (s.method === "GET" && s.path.startsWith("/reach/teams/7/members"))
+    return { status: 200, body: { accountIds: [101], next: null } };
+  const member = /^\/reach\/teams\/7\/members\/(\d+)$/.exec(s.path);
+  if (s.method === "PUT" && member !== null)
+    return Number(member[1]) === 101
+      ? { status: 204, body: null }
+      : {
+          status: 422,
+          body: {
+            type: "not-a-member",
+            message: "A team member must be the organization's member",
+          },
+        };
+  return undefined;
+}
+
 /** A Tenant's `POST /reach/access/:repoId`: S(api, acceptance). */
 async function fakeTenant(
   s: Sent,
@@ -1194,6 +1273,8 @@ async function fakeTenant(
   // A site administrator's restored grant (S(api, admin)).
   if (s.method === "PUT" && s.path.startsWith("/reach/restore/"))
     return { status: 204, body: null };
+  const people = fakeOrgPeople(s);
+  if (people !== undefined) return people;
   if (s.method === "POST" && s.path === "/reach/invitations")
     return {
       status: 201,
