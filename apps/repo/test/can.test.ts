@@ -905,7 +905,7 @@ describe("can: a credential never sees less than a visitor with none", () => {
     perms: { contents: "write" },
     ...over,
   });
-  const admin: Partial<Reach.RoleAnswer> = { role: "admin", grantVersion: 1 };
+  const admin: Partial<Reach.RoleAnswer> = { role: "admin", inside: true, grantVersion: 1 };
   /** Every credential that leaves repository 1 out, the owner's own among them. */
   const outside: readonly (readonly [string, Claims])[] = [
     ["the owner's token", person(OWNER, token())],
