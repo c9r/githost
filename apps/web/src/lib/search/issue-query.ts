@@ -18,6 +18,13 @@ export interface IssueQuery {
   readonly author: string | null;
   /** assignee: a login, or "@me"; null for none. */
   readonly assignee: string | null;
+  /** no:assignee: none assigned. */
+  readonly noAssignee: boolean;
+  /** review-requested:, mentions:, commenter: and involves: a login, or "@me"; null for none. */
+  readonly requested: string | null;
+  readonly mentions: string | null;
+  readonly commenter: string | null;
+  readonly involves: string | null;
   /** repo: `owner/name`; null for none. */
   readonly repo: string | null;
   /** is:merged (true) or is:unmerged (false); undefined for either. */
@@ -35,7 +42,8 @@ const DAY = 86_400_000;
 
 /**
  * `q` as repo's reviews read takes it: is:open, is:closed, is:merged, is:unmerged, is:issue,
- * is:pr and is:draft, author: and assignee: (a login or @me), involves:@me, repo:, draft:,
+ * is:pr and is:draft, author:, assignee:, review-requested:, mentions:, commenter: and involves:
+ * (a login or @me; author:@me is `filter`), no:assignee, repo:, draft:,
  * comments: and updated: (GitHub's ranges: >n, >=n, <n, <=n, a..b with * for open, or n; a bare
  * date is its whole day, in UTC) narrow the read; any other qualifier, or one whose value doesn't
  * read, is ignored (and said so). `base` is the page's own narrowing: Involving you starts from
@@ -48,6 +56,11 @@ export function issueQuery(
   let { state, kind, filter } = base;
   let author: string | null = null;
   let assignee: string | null = null;
+  let noAssignee = false;
+  let requested: string | null = null;
+  let mentions: string | null = null;
+  let commenter: string | null = null;
+  let involves: string | null = null;
   let repo: string | null = null;
   let merged: boolean | undefined;
   let draft: boolean | undefined;
@@ -78,7 +91,15 @@ export function issueQuery(
     else if (k === "author" && LOGIN.test(raw)) author = raw;
     else if (k === "assignee" && (v === "@me" || LOGIN.test(raw)))
       assignee = raw;
-    else if (k === "involves" && v === "@me") filter = "involved";
+    else if (k === "no" && v === "assignee") noAssignee = true;
+    else if (k === "review-requested" && (v === "@me" || LOGIN.test(raw)))
+      requested = raw;
+    else if (k === "mentions" && (v === "@me" || LOGIN.test(raw)))
+      mentions = raw;
+    else if (k === "commenter" && (v === "@me" || LOGIN.test(raw)))
+      commenter = raw;
+    else if (k === "involves" && (v === "@me" || LOGIN.test(raw)))
+      involves = raw;
     else if (k === "repo" && /^[\w.-]+\/[\w.-]+$/.test(raw)) repo = raw;
     else if (k === "comments" && rangeOf(raw, countOf) !== undefined)
       comments = rangeOf(raw, countOf);
@@ -93,6 +114,11 @@ export function issueQuery(
     filter,
     author,
     assignee,
+    noAssignee,
+    requested,
+    mentions,
+    commenter,
+    involves,
     repo,
     merged,
     draft,

@@ -97,6 +97,8 @@ function parseReview(v: unknown): Reviews.Entry | null {
     !isStr(v.title) ||
     !isInt(v.authorId) ||
     !isIds(v.involved) ||
+    !isIds(v.assignees) ||
+    !isIds(v.requested) ||
     !isInt(v.updatedAt)
   )
     return null;
@@ -110,11 +112,26 @@ function parseReview(v: unknown): Reviews.Entry | null {
     title: v.title,
     authorId: v.authorId,
     involved: v.involved,
+    assignees: v.assignees,
+    requested: v.requested,
     updatedAt: v.updatedAt,
     comments: isInt(v.comments) ? v.comments : 0,
     pull,
   };
 }
+
+/** Who a review/upsert adds: its mentions, at most the Repo's 50 a text, and a comment's author. */
+function addedOf(v: unknown): Reviews.PeopleAdded | null {
+  return isObject(v) &&
+    isIds(v.mentioned) &&
+    v.mentioned.length <= MAX_ADDED_MENTIONS &&
+    isIntOrNull(v.commenter)
+    ? { mentioned: v.mentioned, commenter: v.commenter }
+    : null;
+}
+
+/** The most mentions one event adds: the Repo's 50 a text (issues-parse.ts MENTIONS_MAX). */
+const MAX_ADDED_MENTIONS = 50;
 
 /** One event, or null when it isn't one this version knows how to apply. */
 function parseEvent(v: unknown): StreamEvent | null {
@@ -265,16 +282,18 @@ function parseEvent(v: unknown): StreamEvent | null {
         : null;
     case "review/upsert": {
       const entry = parseReview(v.entry);
-      if (entry === null) return null;
+      const added = addedOf(v.added);
+      if (entry === null || added === null) return null;
       // Bounded here too: what a sender sends is never more than the index keeps.
       return isStr(v.text)
         ? {
             ...base,
             type: v.type,
             entry,
+            added,
             text: v.text.slice(0, SEARCH_TEXT),
           }
-        : { ...base, type: v.type, entry };
+        : { ...base, type: v.type, entry, added };
     }
     case "review/removed":
       return isInt(v.repoId) && isInt(v.number)
@@ -472,6 +491,7 @@ function applyEvent(
     }
     case "review/upsert":
       ReviewsSql.upsertReview(sql, e.entry, e.text ?? "", e.at);
+      ReviewsSql.addedPeople(sql, e.entry.repoId, e.entry.number, e.added);
       RetentionOps.written(context, Date.now());
       return true;
     case "review/removed":
