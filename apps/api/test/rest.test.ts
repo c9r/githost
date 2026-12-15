@@ -47,6 +47,21 @@ describe("GET /api/v3/repos/:owner/:repo", () => {
     ).toEqual([true, true]);
   });
 
+  it("takes a session cookie alone for no one: it shares the origin that sets it", async () => {
+    const w = fakeWorld();
+    const cookie = "githost_session=" + w.accounts.person.token;
+    const me = await call(w, "GET", "/api/v3/user", { headers: { cookie } });
+    expect(me.status).toBe(401);
+    expect(me.headers.get("x-content-type-options")).toBe("nosniff");
+    const read = await call(w, "GET", "/api/v3/repos/acceptance/pin", {
+      headers: { cookie },
+    });
+    expect(read.status).toBe(200);
+    expect(read.headers.get("x-content-type-options")).toBe("nosniff");
+    const repo = w.sent.filter((s) => s.to === "repo");
+    expect(repo.map((s) => s.authorization)).toEqual([null]);
+  });
+
   it("answers a stranger, charged to its address, with the repository and its ETag", async () => {
     const w = fakeWorld();
     const r = await call(w, "GET", "/api/v3/repos/acceptance/pin");

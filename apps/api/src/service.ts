@@ -2055,7 +2055,23 @@ async function routeApiService(routing: ApiRouting): Promise<Response> {
 }
 
 /** One request to api's host, `env` its bindings: what the entrypoint runs, and what tests call. */
+/**
+ * One request, answered. The API shares the instance's own origin with people's sessions
+ * (config/workers.ts `apex`), so no answer may be read as a type it doesn't name.
+ */
 async function handleApiRequest(
+  request: Request,
+  env: Bindings,
+  after: (work: Promise<void>) => void,
+): Promise<Response> {
+  const answer = await answerApiRequest(request, env, after);
+  // A copy: a response passed on from another Worker has headers that can't be set.
+  const out = new Response(answer.body, answer);
+  out.headers.set("X-Content-Type-Options", "nosniff");
+  return out;
+}
+
+async function answerApiRequest(
   request: Request,
   env: Bindings,
   after: (work: Promise<void>) => void,
