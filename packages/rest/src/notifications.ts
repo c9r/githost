@@ -1,0 +1,291 @@
+// Notifications (docs/api/v3.md): GitHub's `/notifications`, `/notifications/threads/:id`, its
+// subscription, and `/repos/:owner/:repo/notifications`, ported from the gateway's
+// events/notifications.ts and api/v3-mutes.ts. Each is the caller's own Inbox (repo's Inbox
+// Domain), which answers ids; a page's repositories and people resolve in one directory batch.
+// An anonymous caller has no Inbox: 401, before any call.
+
+import {
+  threadShape,
+  threadSubscriptionShape,
+} from "@githost/github-shapes/notifications";
+import { repoListShape } from "@githost/github-shapes/repos";
+import { HttpError } from "@githost/lib/http-error";
+import {
+  deleteMute,
+  markRead,
+  markThreadDone as inboxMarkThreadDone,
+  markThreadRead as inboxMarkThreadRead,
+  putMute,
+  thread as inboxThread,
+  threads as inboxThreads,
+  type Ref as InboxRef,
+  type Thread,
+} from "@githost/repo/inbox";
+import type { Deps } from "./deps.ts";
+import {
+  cloneUrl,
+  namesOf,
+  notFound,
+  readableRepo,
+  signedIn,
+  type Names,
+} from "./names.ts";
+import { cursorOf, keyOf, limitOf, type Page, type PageQuery } from "./page.ts";
+
+/** Each function's subrequests at most: directory queries and Domain calls together. */
+export const BOUNDS = {
+  listNotifications: 2,
+  repoNotifications: 4,
+  getThread: 2,
+  markThreadRead: 1,
+  markThreadDone: 1,
+  markAllRead: 1,
+  markRepoRead: 3,
+  setThreadSubscription: 2,
+  deleteThreadSubscription: 2,
+} as const;
+
+/** GitHub's default page of notifications (the gateway's too), not the usual 30. */
+export const NOTIFICATIONS_LIMIT = 50;
+
+/** The Inbox's longest mute label. */
+const LABEL_MAX = 300;
+
+/** `?all=&participating=&since=&before=`, times in ms (api parses GitHub's ISO 8601). */
+export interface NotificationsQuery extends PageQuery {
+  /** Read threads too. */
+  readonly all?: boolean | undefined;
+  /** Only threads the caller takes part in. */
+  readonly participating?: boolean | undefined;
+  /** Updated at or after. */
+  readonly since?: number | undefined;
+  /** Updated before. */
+  readonly before?: number | undefined;
+}
+
+export type NotificationThread = ReturnType<
+  typeof threadShape<ReturnType<typeof repoListShape>>
+>;
+
+/** The caller's Inbox. */
+const inboxOf = (deps: Deps): InboxRef => ({
+  accountId: signedIn(deps).accountId,
+});
+
+/** A thread id as a path names it; 404 for one that can't be (no call made). */
+function threadIdOf(id: number): number {
+  if (!Number.isSafeInteger(id) || id <= 0) throw notFound();
+  return id;
+}
+
+/** Every account id a thread names: its actor, the actor's owner, a retired mention, the change's authors. */
+function peopleOf(t: Thread): number[] {
+  const ids: number[] = [...(t.change?.by ?? [])];
+  if (t.actor !== null) {
+    ids.push(t.actor.accountId);
+    if (t.actor.ownerId !== null) ids.push(t.actor.ownerId);
+  }
+  if (t.retiredMentionId !== null) ids.push(t.retiredMentionId);
+  return ids;
+}
+
+/** A thread shaped with the names found; undefined when its repository is no longer in the directory. */
+function shapeThread(
+  deps: Deps,
+  t: Thread,
+  names: Names,
+): NotificationThread | undefined {
+  let repository: ReturnType<typeof repoListShape> | null = null;
+  if (t.repo !== null) {
+    const d = names.repos.get(t.repo.repoId);
+    if (d === undefined) return undefined;
+    repository = repoListShape(
+      { repoId: d.id, name: d.name, visibility: t.repo.visibility },
+      {
+        origin: deps.origin,
+        owner: { id: d.ownerId, login: d.owner, type: d.ownerType },
+        cloneUrl: cloneUrl(deps.origin, d.owner, d.name),
+      },
+    );
+  }
+  return threadShape(t, {
+    origin: deps.origin,
+    repository,
+    people: (id) => names.accounts.get(id),
+  });
+}
+
+/** A page of the Inbox's threads, shaped. Inbox threads, then the directory batch (2). */
+async function threadPage(
+  deps: Deps,
+  q: NotificationsQuery,
+  repoId: number | null,
+): Promise<Page<NotificationThread>> {
+  const ref = inboxOf(deps);
+  const limit = limitOf({ limit: q.limit ?? NOTIFICATIONS_LIMIT });
+  const cursor = keyOf(q, "threads");
+  const answer = await inboxThreads(deps.inbox, ref, {
+    all: q.all === true,
+    participating: q.participating === true,
+    since: q.since ?? null,
+    before: q.before ?? null,
+    repoId,
+    cursor: cursor ?? null,
+    limit,
+  });
+  const names = await namesOf(
+    deps,
+    answer.threads.flatMap((t) => (t.repo === null ? [] : [t.repo.repoId])),
+    answer.threads.flatMap(peopleOf),
+  );
+  return {
+    // A thread whose repository has left the directory (a deletion in flight) is left out.
+    items: answer.threads.flatMap((t) => shapeThread(deps, t, names) ?? []),
+    next: answer.next === null ? null : cursorOf("threads", answer.next),
+  };
+}
+
+/**
+ * `GET /notifications`: the caller's threads, newest first; unread only unless `all`. 401 for an
+ * anonymous caller. Calls: Inbox threads, then the directory batch of the page's names (2).
+ */
+export async function listNotifications(
+  deps: Deps,
+  q: NotificationsQuery,
+): Promise<Page<NotificationThread>> {
+  return threadPage(deps, q, null);
+}
+
+/**
+ * `GET /repos/:owner/:repo/notifications`: the caller's threads in one repository they read.
+ * Calls: directory repoByName, the Repo's GET /, Inbox threads, the directory batch (4).
+ */
+export async function repoNotifications(
+  deps: Deps,
+  owner: string,
+  name: string,
+  q: NotificationsQuery,
+): Promise<Page<NotificationThread>> {
+  signedIn(deps);
+  const d = await readableRepo(deps, owner, name);
+  return threadPage(deps, q, d.id);
+}
+
+/**
+ * `GET /notifications/threads/:id`. 404 for a thread the Inbox hasn't, or whose repository has
+ * left the directory. Calls: Inbox thread, then the directory batch (2).
+ */
+export async function getThread(
+  deps: Deps,
+  threadId: number,
+): Promise<NotificationThread> {
+  const ref = inboxOf(deps);
+  const t = await inboxThread(deps.inbox, ref, threadIdOf(threadId));
+  const names = await namesOf(
+    deps,
+    t.repo === null ? [] : [t.repo.repoId],
+    peopleOf(t),
+  );
+  const shaped = shapeThread(deps, t, names);
+  if (shaped === undefined) throw notFound();
+  return shaped;
+}
+
+/** `PATCH /notifications/threads/:id` (api answers 205). The Inbox's 404 passes. Calls: Inbox read (1). */
+export async function markThreadRead(
+  deps: Deps,
+  threadId: number,
+): Promise<void> {
+  const ref = inboxOf(deps);
+  await inboxMarkThreadRead(deps.inbox, ref, threadIdOf(threadId));
+}
+
+/**
+ * `DELETE /notifications/threads/:id` (api answers 204): done. As the gateway, a thread already
+ * gone is done too, so the Inbox's 404 is swallowed. Calls: Inbox done (1).
+ */
+export async function markThreadDone(
+  deps: Deps,
+  threadId: number,
+): Promise<void> {
+  const ref = inboxOf(deps);
+  const id = threadIdOf(threadId);
+  try {
+    await inboxMarkThreadDone(deps.inbox, ref, id);
+  } catch (e) {
+    if (!(e instanceof HttpError) || e.status !== 404) throw e;
+  }
+}
+
+/** `PUT /notifications`'s body: read up to `lastReadAt` (ms), now when absent. */
+export interface MarkReadBody {
+  readonly lastReadAt?: number | undefined;
+}
+
+/** `PUT /notifications` (api answers 202, "Notifications marked as read."). Calls: Inbox read (1). */
+export async function markAllRead(
+  deps: Deps,
+  body: MarkReadBody,
+): Promise<void> {
+  const ref = inboxOf(deps);
+  await markRead(deps.inbox, ref, {
+    lastReadAt: body.lastReadAt ?? Date.now(),
+    repoId: null,
+  });
+}
+
+/**
+ * `PUT /repos/:owner/:repo/notifications` (202): one repository the caller reads. Calls: directory
+ * repoByName, the Repo's GET /, Inbox read (3).
+ */
+export async function markRepoRead(
+  deps: Deps,
+  owner: string,
+  name: string,
+  body: MarkReadBody,
+): Promise<void> {
+  const ref = inboxOf(deps);
+  const d = await readableRepo(deps, owner, name);
+  await markRead(deps.inbox, ref, {
+    lastReadAt: body.lastReadAt ?? Date.now(),
+    repoId: d.id,
+  });
+}
+
+/**
+ * `PUT /notifications/threads/:id/subscription` `{ignored}`: ignored mutes the thread (labeled
+ * with its subject's title), not ignored unmutes it. 404 for a thread the Inbox hasn't.
+ * Calls: Inbox thread, then Inbox putMute or deleteMute (2).
+ */
+export async function setThreadSubscription(
+  deps: Deps,
+  threadId: number,
+  ignored: boolean,
+): Promise<ReturnType<typeof threadSubscriptionShape>> {
+  const ref = inboxOf(deps);
+  const id = threadIdOf(threadId);
+  const t = await inboxThread(deps.inbox, ref, id);
+  if (!ignored) {
+    await deleteMute(deps.inbox, ref, "thread", String(id));
+    return threadSubscriptionShape(deps.origin, id, undefined);
+  }
+  const mute = await putMute(deps.inbox, ref, "thread", String(id), {
+    label: t.subject.title.slice(0, LABEL_MAX),
+    until: null,
+  });
+  return threadSubscriptionShape(deps.origin, id, mute);
+}
+
+/**
+ * `DELETE /notifications/threads/:id/subscription` (204): unmutes it. 404 for a thread the Inbox
+ * hasn't. Calls: Inbox thread, Inbox deleteMute (2).
+ */
+export async function deleteThreadSubscription(
+  deps: Deps,
+  threadId: number,
+): Promise<void> {
+  const ref = inboxOf(deps);
+  const id = threadIdOf(threadId);
+  await inboxThread(deps.inbox, ref, id);
+  await deleteMute(deps.inbox, ref, "thread", String(id));
+}
