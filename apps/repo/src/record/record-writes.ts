@@ -519,7 +519,8 @@ async function changeColumns(
   if (
     tip === undefined ||
     RecordSql.metaGet(sql, "issues_from") !== tip ||
-    RecordSql.metaGet(sql, "issues_cursor") !== undefined
+    RecordSql.metaGet(sql, "issues_cursor") !== undefined ||
+    RecordSql.metaGet(sql, "issues_build_truncated") !== undefined
   )
     fail(
       409,
@@ -626,9 +627,9 @@ async function changeColumns(
       "validation",
       `${path} doesn't read as a schema: fix it with git first`,
     );
-  const edits: Commits.Edit[] = [
-    { path, content: encoder.encode(text), base: file.oid },
-  ];
+  // No bases: the commit expects the tip the plan was read at, which commitFiles checks only for
+  // edits without one (a based edit re-plans onto a newer tip). An unmoved tip means unmoved blobs.
+  const edits: Commits.Edit[] = [{ path, content: encoder.encode(text) }];
   const noted: Noted[] = [];
   if ("from" in change)
     moved.forEach((f, i) => {
@@ -645,7 +646,7 @@ async function changeColumns(
       const after = RecordText.withFront(was, {
         [schema.state.key]: change.to,
       });
-      edits.push({ path: f.path, content: encoder.encode(after), base: f.oid });
+      edits.push({ path: f.path, content: encoder.encode(after) });
       noted.push({
         path: f.path,
         project: moving[i]?.project ?? project,
