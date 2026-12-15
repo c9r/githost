@@ -1,0 +1,129 @@
+// Kept tips (docs/api/archived-refs.md): every tip a force push or deletion replaces is kept for
+// RESTORE_WINDOW_DAYS, and anyone who may push the branch can put it back. The ref log (a branch's
+// history of tips) and the branches page (its deleted branches) offer the restore; this is what
+// they share: the window, the post, and each refusal as a sentence with the next step.
+import type { Api } from "./api.ts";
+import { formText } from "./form.ts";
+import { longDate, refName, short } from "./format.ts";
+
+/** How long a replaced tip is kept: the gateway's RESTORE_WINDOW_DAYS (apps/gateway/src/repo.ts),
+ *  until @githost/lib carries the one constant both read. */
+export const RESTORE_WINDOW_DAYS = 90;
+const DAY_MS = 86_400_000;
+
+/** A kept tip's name: refs/archive/<ref without refs/>/<yyyymmddThhmmssZ>[-n]. */
+const KEPT = /^refs\/archive\/(.+)\/(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z(?:-\d+)?$/;
+
+/** The ref a kept tip was on, when it was replaced and until when it can be restored (ms), or null. */
+export function keptTip(name: string): { ref: string; at: number; until: number } | null {
+  const m = KEPT.exec(name);
+  if (m === null) return null;
+  const n = (i: number) => Number(m[i]);
+  const at = Date.UTC(n(2), n(3) - 1, n(4), n(5), n(6), n(7));
+  return { ref: `refs/${m[1]}`, at, until: at + RESTORE_WINDOW_DAYS * DAY_MS };
+}
+
+/** A name for a tip restored beside its branch: `<branch>-restored-<sha>`. */
+export function restoredName(ref: string, sha: string): string {
+  return `${ref.replace(/^refs\/(heads|tags)\//, "")}-restored-${short(sha, 7)}`;
+}
+
+/** Why a restore didn't happen, in words, and what the page offers next. */
+export interface Refusal {
+  status: number;
+  text: string;
+  /** The archive and branch name to offer restoring to a new branch (422, and 403 to a writer). */
+  offer?: { archive: string; branch: string };
+}
+
+export type RestoreResult = { redirect: string } | { refusal: Refusal };
+
+/**
+ * The restore form's post: `archive`, `to` ("here" or "new") and `branch` (the new branch's name).
+ * Success goes to the restored ref's history with a note; a refusal stays on the page, said plainly.
+ * `canWrite`: whether the viewer may write the repository at all (an offer of a new branch only
+ * helps someone who may push one).
+ */
+export async function restoreAction(
+  api: Api,
+  repo: string,
+  form: FormData,
+  done: (ref: string, note: string) => string,
+  canWrite: boolean,
+): Promise<RestoreResult> {
+  const archive = formText(form, "archive");
+  const kept = keptTip(archive);
+  if (kept === null) return { refusal: gone(archive) };
+  const toNew = formText(form, "to") === "new";
+  const typed = formText(form, "branch").trim().replace(/^refs\/heads\//, "");
+  const sha = formText(form, "sha");
+  const offer = { archive, branch: restoredName(kept.ref, sha) };
+  if (toNew && typed === "")
+    return { refusal: { status: 422, text: "Name the new branch to restore this tip to.", offer } };
+  const target = toNew ? `refs/heads/${typed}` : kept.ref;
+  const b = refName(target);
+  try {
+    const r = await api.restoreArchived(repo, toNew ? { archive, ref: target } : { archive });
+    return {
+      redirect: done(
+        r.ref,
+        `Restored. ${refName(r.ref)} points at ${short(r.sha)}${toNew ? "" : " again"}. Whatever tip it replaced is kept for ${RESTORE_WINDOW_DAYS} days, so this can be undone the same way.`,
+      ),
+    };
+  } catch (e) {
+    // An ApiError (lib/api.ts), read by its shape: this module stays importable without the client.
+    if (!(e instanceof Error) || typeof (e as { status?: unknown }).status !== "number") throw e;
+    const { status, body = {} } = e as Error & { status: number; body?: Record<string, unknown> };
+    switch (status) {
+      case 403:
+        return {
+          refusal: {
+            status: 403,
+            text: canWrite && !toNew
+              ? `Restoring a tip is a push, and you can't push to ${b}. Restore it to a new branch instead, or ask someone who can push to ${b}.`
+              : `Restoring a tip is a push, and you can't push to ${b}. Someone with write access to it can restore this tip.`,
+            ...(canWrite && !toNew ? { offer } : {}),
+          },
+        };
+      case 422:
+        if (typeof body["hint"] === "string" || /protect/i.test(e.message))
+          return {
+            refusal: {
+              status: 422,
+              text: `${b} is protected and its rule doesn't allow force pushes, so its tip can't be replaced. Restore this tip to a new branch, then open a pull request into ${b}.`,
+              offer,
+            },
+          };
+        return {
+          refusal: {
+            status: 422,
+            text: `“${typed}” can't be a branch name. Pick a name without spaces, “..” or a trailing slash, and restore again.`,
+            offer: { archive, branch: typed },
+          },
+        };
+      case 404:
+        return { refusal: gone(archive) };
+      case 409:
+        return {
+          refusal: {
+            status: 409,
+            text: `${b} changed while this restore was being made, so nothing was restored. Its latest update is at the top of the list; if this tip is still the one you want, restore it again.`,
+          },
+        };
+      default:
+        throw e;
+    }
+  }
+}
+
+/** A kept tip that isn't there: expired (its window is over) or never kept. */
+function gone(archive: string): Refusal {
+  const k = keptTip(archive);
+  return {
+    status: 404,
+    text:
+      k !== null && k.until <= Date.now()
+        ? `This tip was kept until ${longDate(k.until)} and has expired, so it can't be restored. Its commits are gone unless another branch or tag still reaches them.`
+        : `This tip isn't kept any more, so it can't be restored. Tips are kept for ${RESTORE_WINDOW_DAYS} days after they're replaced; the list shows the ones kept now.`,
+  };
+}

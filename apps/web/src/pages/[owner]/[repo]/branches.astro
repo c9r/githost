@@ -2,9 +2,15 @@
 /**
  * Code → Branches: a page of branches (the default first, then the most recently committed), each
  * with its tip's author and age, ahead/behind against the default, the open pull request from it,
- * and whether it merges only by pull request. One API call (GET /api/repos/:repo/branches).
+ * and whether it merges only by pull request. Then the branches deleted in the last 90 days, whose
+ * tips are still kept (docs/api/archived-refs.md): who deleted each and when, until when it can be
+ * restored, its history, and Restore… (`?confirm=restore&archive=`, posting here; lib/restore.ts).
+ * Three calls: the repository, a page of branches, a page of deleted branches (`?deleted_before=`).
  */
 import Button from "../../../components/Button.astro";
+import Flash from "../../../components/Flash.astro";
+import Icon from "../../../components/Icon.astro";
+import RestoreConfirm from "../../../components/RestoreConfirm.astro";
 import DataTable from "../../../components/DataTable.astro";
 import Label from "../../../components/Label.astro";
 import Oid from "../../../components/Oid.astro";
@@ -14,15 +20,48 @@ import StateLabel from "../../../components/StateLabel.astro";
 import Time from "../../../components/Time.astro";
 import Who from "../../../components/Who.astro";
 import Layout from "../../../layouts/Layout.astro";
-import { branchesPath, cloneUrl, commitPath, commitsPath, comparePath, plural, pullPath, refName, repoParam, treePath } from "../../../lib/format";
-import { load } from "../../../lib/page";
+import { branchesPath, cloneUrl, commitPath, commitsPath, comparePath, longDate, plural, pullPath, refLogPath, refName, repoParam, treePath } from "../../../lib/format";
+import { viewerCan } from "../../../lib/can";
+import { flash, load } from "../../../lib/page";
+import { keptTip, restoreAction, RESTORE_WINDOW_DAYS, type Refusal } from "../../../lib/restore";
+import type { ArchivedRef, Kind } from "../../../lib/api";
 
 const name = repoParam(Astro.params);
 const { api } = Astro.locals;
-const pageNo = Math.max(1, Number.parseInt(Astro.url.searchParams.get("page") ?? "1", 10) || 1);
-const data = await load(Astro, () => Promise.all([api.repo(name), api.branches(name, { page: pageNo })]));
+const q = Astro.url.searchParams;
+const pageNo = Math.max(1, Number.parseInt(q.get("page") ?? "1", 10) || 1);
+const deletedBefore = q.get("deleted_before") ?? undefined;
+const DELETED_PAGE = 10;
+
+
+const data = await load(Astro, () => Promise.all([api.repo(name), api.branches(name, { page: pageNo }), api.archivedRefs(name, { deleted: 1, per_page: DELETED_PAGE, before: deletedBefore })]));
 if (data instanceof Response) return data;
-const [repo, list] = data;
+const [repo, list, deleted] = data;
+const canWrite = viewerCan(repo, "contents:write");
+let refusal: Refusal | null = null;
+if (Astro.request.method === "POST") {
+  if (!canWrite) return Astro.rewrite("/404");
+  const r = await restoreAction(api, name, await Astro.request.formData(), (_to, note) => `${branchesPath(name)}?${new URLSearchParams({ done: note })}`, canWrite);
+  if ("redirect" in r) return Astro.redirect(r.redirect, 303);
+  refusal = r.refusal;
+}
+const here = (extra: Record<string, string> = {}) => {
+  const p = new URLSearchParams();
+  if (pageNo > 1) p.set("page", String(pageNo));
+  if (deletedBefore) p.set("deleted_before", deletedBefore);
+  for (const [k, v] of Object.entries(extra)) {
+    if (v === "") p.delete(k);
+    else p.set(k, v);
+  }
+  const s = p.toString();
+  return `${branchesPath(name)}${s ? `?${s}` : ""}`;
+};
+const kindOf = (a: ArchivedRef): Kind => (a.archived_by?.type === "Bot" ? "agent" : "user");
+const now = Date.now();
+const deletedRows = deleted.items.filter((a) => a.ref.startsWith("refs/heads/") && Date.parse(a.expires_at) > now);
+const note = refusal === null ? flash(Astro.url) : null;
+const asked = refusal?.offer?.archive ?? (refusal === null && q.get("confirm") === "restore" ? q.get("archive") : null);
+const confirming = canWrite && asked ? deletedRows.find((a) => a.name === asked) : undefined;
 const { branches, total, perPage } = list;
 const pages = Math.max(1, Math.ceil(total / perPage));
 const at = (p: number) => (p === 1 ? branchesPath(name) : `${branchesPath(name)}?page=${p}`);
@@ -30,8 +69,22 @@ const url = cloneUrl(repo.url, Astro.url.origin);
 const base = list.default ? refName(list.default) : null;
 const count = (n: number, capped: boolean) => `${n}${capped ? "+" : ""}`;
 ---
-<Layout title={`Branches · ${name}`} repo={{ name, tab: "code", code: "branches" }}>
+<Layout title={`Branches · ${name}`} repo={{ name, tab: "code", code: "branches", detail: repo }}>
   <PageHeader title="Branches" named><Fragment slot="description">{plural(total, "branch", "branches")}{base && <> · default <span class="ref"><span class="ref-t">{base}</span></span></>}{pages > 1 && ` · page ${pageNo} of ${pages}`}</Fragment></PageHeader>
+  {note && <Flash variant={note.kind === "ok" ? "success" : "danger"} title={note.kind === "ok" ? undefined : "Not restored."} focus>{note.text}</Flash>}
+  {refusal && <Flash variant="danger" title="Not restored." focus={refusal.offer === undefined}>{refusal.text}</Flash>}
+  {confirming && (
+    <RestoreConfirm
+      repo={name}
+      archive={confirming.name}
+      sha={confirming.sha}
+      who={confirming.archived_by ? { name: confirming.archived_by.login, kind: kindOf(confirming) } : undefined}
+      deleted
+      action={here()}
+      cancel={here()}
+      newBranch={refusal?.offer?.branch}
+    />
+  )}
   {total === 0 ? (
     <div class="empty stack"><p>No branches yet. A writer creates the first one by pushing:</p><pre class="cmd"><code>git push {url} HEAD:main</code></pre></div>
   ) : (
@@ -85,8 +138,56 @@ const count = (n: number, capped: boolean) => `${n}${capped ? "+" : ""}`;
       <Pagination label="Branch pages" newest={pageNo > 2 ? at(1) : undefined} newer={pageNo > 1 ? at(pageNo - 1) : undefined} older={pageNo < pages ? at(pageNo + 1) : undefined} />
     </>
   )}
+  {(deletedRows.length > 0 || deletedBefore) ? (
+    <section class="deleted" aria-labelledby="deleted-h">
+      <div class="sec-head"><h2 id="deleted-h">Deleted branches</h2></div>
+      <p class="sec-sub">Kept for {RESTORE_WINDOW_DAYS} days after they're deleted{canWrite ? "; restore one to bring it back as it was" : ""}.</p>
+      {deletedRows.length === 0 ? (
+        <p class="blankslate inline">No more deleted branches.</p>
+      ) : (
+        <div class="sheet">
+          <ul class="sheet-rows">
+            {deletedRows.map((a) => {
+              const k = keptTip(a.name);
+              return (
+                <li class="item-row">
+                  <span class="disc lg" aria-hidden="true"><Icon name="git-branch" /></span>
+                  <div class="item-main">
+                    <a class="item-title ref-title" href={refLogPath(name, a.ref)} title={`Updates to ${refName(a.ref)}`}><span class="ref"><span class="ref-t">{refName(a.ref)}</span></span></a>
+                    <p class="meta-line ink-links dmeta">
+                      <span>Deleted{a.archived_by && <> by <Who name={a.archived_by.login} kind={kindOf(a)} size={16} /></>} <Time at={k?.at ?? Date.parse(a.archived_at)} /></span>
+                      <span>was <Oid oid={a.sha} href={commitPath(name, a.sha)} /></span>
+                      <span>kept until {longDate(Date.parse(a.expires_at))}</span>
+                    </p>
+                  </div>
+                  {canWrite && (
+                    <p class="item-act">
+                      <Button size="sm" href={`${here({ confirm: "restore", archive: a.name })}#restore`} aria-label={`Restore ${refName(a.ref)}`}>Restore…</Button>
+                    </p>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        </div>
+      )}
+      <Pagination label="Deleted branch pages" newest={deletedBefore ? here({ deleted_before: "" }) : undefined} older={deleted.next ? here({ deleted_before: deleted.next }) : undefined} />
+    </section>
+  ) : (
+    <section class="deleted" aria-labelledby="deleted-h">
+      <div class="sec-head"><h2 id="deleted-h">Deleted branches</h2></div>
+      <p class="blankslate inline">No branches deleted in the last {RESTORE_WINDOW_DAYS} days.</p>
+    </section>
+  )}
 </Layout>
 <style>
+  .deleted { margin-block-start: var(--gap-section); }
+  /* The meta line's parts wrap whole; each "·" belongs to the part after it and is clipped where that
+     part starts a line (CommitWho's pattern: clip-path, never overflow, for Safari's baseline). */
+  .dmeta { --dm-gap: calc(var(--space-2) * 2 + 0.35em); display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--dm-gap); clip-path: inset(-3px); }
+  .dmeta > * { position: relative; }
+  .dmeta > *::before { content: "·"; position: absolute; right: 100%; width: var(--dm-gap); text-align: center; color: var(--fg-subtle); }
+  .ref-title { align-self: start; }
   .ab { font-variant-numeric: tabular-nums; }
   /* The tip, its author and age on one line: a long author name ends in an ellipsis, the age stays. */
   .last { display: inline-flex; align-items: baseline; vertical-align: baseline; gap: var(--space-2, 0.5rem); min-width: 0; max-width: 100%; }

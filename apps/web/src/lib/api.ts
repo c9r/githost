@@ -250,10 +250,32 @@ export interface LogEntry {
     | "release"
     | "fork"
     | "suggestion"
-    | "bypass";
+    | "bypass"
+    | "restore"
+    | "expired";
   pull_request?: number;
+  /** The kept tip this update made of its old tip (a force push or deletion), while it's kept
+   *  (docs/api/archived-refs.md); null or absent otherwise. */
+  archived?: string | null;
   /** Whom the agent acted for (provenance), or null. */
   on_behalf_of?: { login: string; id: number | null } | null;
+}
+/** A kept tip (`GET /api/v3/repos/{o}/{r}/archived-refs`, docs/api/archived-refs.md). */
+export interface ArchivedRef {
+  /** refs/archive/<ref without refs/>/<yyyymmddThhmmssZ>[-n] */
+  name: string;
+  ref: string;
+  sha: string;
+  archived_at: string;
+  expires_at: string;
+  /** Who made the update that replaced it, from its ref log row. */
+  archived_by?: { login: string; type: "User" | "Bot"; agent_owner?: string | null } | null;
+  reason?: "force_push" | "deletion" | "restore";
+}
+/** A page of kept tips, and the `before` cursor of the next page (from the Link header), or null. */
+export interface ArchivedRefs {
+  items: ArchivedRef[];
+  next: string | null;
 }
 export interface Signature {
   name: string;
@@ -1625,8 +1647,45 @@ export function api(
     refs: (r: string) => call<Ref[]>("GET", `${repo(r)}/refs`),
     log: (
       r: string,
-      q: { limit?: number | undefined; before?: number | undefined } = {},
+      q: {
+        limit?: number | undefined;
+        before?: number | undefined;
+        /** One ref's updates only (refs/heads/x): a branch's history of tips. */
+        ref?: string | undefined;
+      } = {},
     ) => call<LogEntry[]>("GET", `${repo(r)}/log`, q),
+    /** A page of kept tips (`ref=` one ref's, newest first; `deleted=1`: each deleted ref's latest).
+     *  One call; `next` is the next page's `before`. */
+    archivedRefs: async (
+      r: string,
+      q: {
+        ref?: string | undefined;
+        deleted?: 1 | undefined;
+        before?: string | undefined;
+        per_page?: number | undefined;
+      } = {},
+    ): Promise<ArchivedRefs> => {
+      const { data, headers } = await send<ArchivedRef[] | null>(
+        "GET",
+        `${v3(r)}/archived-refs`,
+        q,
+      );
+      const m = /<([^>]*)>; rel="next"/.exec(headers.get("link") ?? "");
+      const next =
+        m !== null
+          ? new URL(m[1]!, "http://x").searchParams.get("before")
+          : null;
+      return { items: data ?? [], next };
+    },
+    /** Put a kept tip back at its ref, or at `ref` (a new branch). 403: the viewer can't push it;
+     *  422: a protected tip whose rule refuses force pushes; 404: unknown or expired; 409: stale. */
+    restoreArchived: (r: string, body: { archive: string; ref?: string }) =>
+      call<{ ref: string; sha: string }>(
+        "POST",
+        `${v3(r)}/archived-refs/restore`,
+        undefined,
+        body,
+      ),
     commits: (
       r: string,
       q: {
