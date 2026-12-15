@@ -309,6 +309,38 @@ function takeReceive(sql: SqlStorage, id: string): ReceiveVal | undefined {
 }
 
 /** The keys every grant must name in `forget` until the engine echoes them. */
+/** The packs rewrites replaced most recently, at most REWRITTEN_KEPT (pack_work 'rewritten'). */
+const REWRITTEN_KEPT = 32;
+
+/**
+ * The packs rewrites replaced most recently (the gateway's reclaim_gone): a push the engine checked
+ * against one of them may rely on an object the rewrite dropped as unreachable, so git-receive
+ * refuses it as stale (rev-engine's E3).
+ */
+function selectRewritten(sql: SqlStorage): Set<string> {
+  const [row] = sql
+    .exec<{ cursor: string | null }>(
+      "SELECT cursor FROM pack_work WHERE name = 'rewritten'",
+    )
+    .toArray();
+  const keys: unknown =
+    row?.cursor === null || row?.cursor === undefined
+      ? []
+      : JSON.parse(row.cursor);
+  return new Set(
+    Array.isArray(keys) ? keys.filter((k) => typeof k === "string") : [],
+  );
+}
+
+/** A rewrite replaced `key`: kept among the last REWRITTEN_KEPT. In the swap's transaction. */
+function addRewritten(sql: SqlStorage, key: string): void {
+  const keys = [...selectRewritten(sql), key].slice(-REWRITTEN_KEPT);
+  sql.exec(
+    "INSERT INTO pack_work (name, due_at, cursor) VALUES ('rewritten', NULL, ?) ON CONFLICT (name) DO UPDATE SET cursor = excluded.cursor",
+    JSON.stringify(keys),
+  );
+}
+
 function selectForget(sql: SqlStorage): string[] {
   const [row] = sql
     .exec<{ cursor: string | null }>(
@@ -825,6 +857,8 @@ export {
   COLLECT_GRACE_MS,
   REPACKED,
   selectRepacked,
+  selectRewritten,
+  addRewritten,
   selectCollectable,
   selectGarbageOldest,
   deleteGarbage,
