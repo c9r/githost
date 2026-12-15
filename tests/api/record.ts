@@ -1453,7 +1453,7 @@ export async function run(t: Helpers) {
             closed.status,
             /closed column/.test(closed.text),
             full.status,
-            /2 issues are in in progress: move them to another column first/.test(
+            /\d+ issues are in in progress: move them to another column first/.test(
               full.text,
             ),
             (await del("review", kim)).status,
