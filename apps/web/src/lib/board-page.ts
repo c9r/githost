@@ -42,10 +42,7 @@ import { viewerCan } from "./can";
 import { isDate, ZOOMS, type Zoom } from "./roadmap";
 import { failure } from "./collab-forms";
 import { withKeys } from "@githost/lib/front-matter";
-import type {
-  SavedView,
-  ViewOp,
-} from "@githost/repo/record-views-file";
+import type { SavedView, ViewOp } from "@githost/repo/record-views-file";
 import {
   hasQualifier,
   matcher,
@@ -749,6 +746,22 @@ export async function boardPage(
       op === "view-add" || op === "view-rename"
         ? { op, name: form("to") }
         : undefined;
+    // What the person asked for, for the flash's words, whatever the repo is sent.
+    const asked = change;
+    // No views.yaml anywhere: the tab is the page's built-in view, which no file holds, so the repo
+    // can't save or rename it. Either starts the file with that one view, saved (as old main did).
+    if (viewsRead.source === null && change.op === "save")
+      change = {
+        op: "add",
+        view: { ...change.view, name: cur.name },
+        after: null,
+      };
+    else if (viewsRead.source === null && change.op === "rename")
+      change = {
+        op: "add",
+        view: { ...settingsOf(cur), name: change.to },
+        after: null,
+      };
     // One call: the repo applies the change to the views.yaml it reads (a project's first file
     // starts from the views it inherits), commits against that blob, and refuses a save of a view
     // changed since `was` (409) or a change the file can't take (422), saying why.
@@ -760,26 +773,37 @@ export async function boardPage(
     } catch (e) {
       if (!(e instanceof HttpError)) throw e;
       if (e.status !== 409) return said(e.message, "danger", formBack);
+      // The repo's 409 says why: the view changed since it was opened (yours is still here), or
+      // it's gone or the file changed shape (its own words); else the commit raced another.
       return said(
-        op === "view-save"
+        e.message.endsWith("since you opened it.")
           ? `Someone else changed ${target} after you opened it. ${keepYours}`
-          : "Someone else changed the views at the same moment. Here they are as they stand now.",
+          : e.message.includes("since you looked")
+            ? e.message
+            : op === "view-save"
+              ? `Someone else changed the views as you saved. ${keepYours}`
+              : "Someone else changed the views at the same moment. Here they are as they stand now.",
         "attention",
         formBack,
       );
     }
     // The commit's message, as the repo writes it (record-views-file), for the page's flash.
     const message =
-      change.op === "save"
-        ? `Save view: ${change.name}`
-        : change.op === "add"
-          ? `Add view: ${change.view.name}`
-          : change.op === "rename"
-            ? `Rename view: ${change.name} to ${change.to}`
-            : change.op === "move"
-              ? `Move view ${change.by < 0 ? "left" : "right"}: ${change.name}`
-              : `Delete view: ${change.name}`;
-    const to = slugHref(w.slug, viewsFile.views[0]?.slug === w.slug && change.op !== "move" && change.op !== "delete");
+      asked.op === "save"
+        ? `Save view: ${asked.name}`
+        : asked.op === "add"
+          ? `Add view: ${asked.view.name}`
+          : asked.op === "rename"
+            ? `Rename view: ${asked.name} to ${asked.to}`
+            : asked.op === "move"
+              ? `Move view ${asked.by < 0 ? "left" : "right"}: ${asked.name}`
+              : `Delete view: ${asked.name}`;
+    const to = slugHref(
+      w.slug,
+      viewsFile.views[0]?.slug === w.slug &&
+        change.op !== "move" &&
+        change.op !== "delete",
+    );
     return Astro.redirect(
       `${to}${to.includes("?") ? "&" : "?"}${new URLSearchParams({ vsaid: message })}`,
       303,
@@ -915,11 +939,12 @@ export async function boardPage(
           if (op === "delete" || op === "limit" || detailsChanged)
             throw new HttpError({
               status: 501,
-              message: op === "delete"
-                ? "Deleting a column isn't on this host yet: remove its state from the schema file."
-                : op === "limit"
-                  ? "A column's limit isn't on this host yet: set it in the schema file's x-githost.columns."
-                  : "A column's color and description aren't on this host yet: set them in the schema file's x-githost.columns.",
+              message:
+                op === "delete"
+                  ? "Deleting a column isn't on this host yet: remove its state from the schema file."
+                  : op === "limit"
+                    ? "A column's limit isn't on this host yet: set it in the schema file's x-githost.columns."
+                    : "A column's color and description aren't on this host yet: set them in the schema file's x-githost.columns.",
             });
           const done = await onRepo(s, "repo rename column", (a) =>
             RecordClient.renameBoardColumn(a, repoId, project, {
