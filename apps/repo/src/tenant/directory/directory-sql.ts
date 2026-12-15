@@ -431,9 +431,13 @@ function selectAgentsOf(
     .toArray();
 }
 
-/** An owner's agents that haven't retired, by id, past one: accounts_working's range. */
+/**
+ * An owner's agents that haven't retired, by id, past one: accounts_working's range, named because
+ * SQLite would take accounts_owner's, which holds the retired too.
+ */
 const AGENTS_OF =
-  "SELECT account_id AS id FROM accounts WHERE kind = 'Bot' AND retired_at IS NULL " +
+  "SELECT account_id AS id FROM accounts INDEXED BY accounts_working " +
+  "WHERE kind = 'Bot' AND retired_at IS NULL " +
   "AND owner_id = ? AND account_id > ? ORDER BY account_id LIMIT ?";
 /**
  * The agents one account made (the first link of an agent's chain) that haven't retired, by id, past
