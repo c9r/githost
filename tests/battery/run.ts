@@ -309,11 +309,16 @@ async function commitFile(
 
 // ---------------------------------------------------------------- admin API
 
-async function admin(method: string, p: string, body?: unknown, token = TOKEN) {
+async function admin(
+  method: string,
+  p: string,
+  body?: unknown,
+  token: string | null = TOKEN,
+) {
   const res = await fetch(BASE + p, {
     method,
     headers: {
-      authorization: `Bearer ${token}`,
+      ...(token === null ? {} : { authorization: `Bearer ${token}` }),
       "content-type": "application/json",
     },
     body: body === undefined ? null : JSON.stringify(body),
@@ -846,11 +851,79 @@ async function refusalPhase(S: State, tmp: string) {
     await check(name, async () => {
       const res = await git(["clone", "-q", u, dest]);
       expect(res.code !== 0, "clone succeeded");
+      notServerError(res.stderr);
     });
   }
+
+  // Pushes the host must refuse: from an agent with no grant, and with no credentials. Each is a
+  // refusal, not a server error, and leaves no ref behind.
+  const wUrl = authUrl(url, writer.name, writer.token);
+  const P = path.join(tmp, "refused-push");
+  const pushes: [string, string][] = [
+    [
+      "outsider: push refused, no ref created",
+      authUrl(url, outsider.name, outsider.token),
+    ],
+    ["no credentials: push refused, no ref created", authUrl(url)],
+  ];
+  let j = 0;
+  for (const [name, u] of pushes) {
+    const ref = `refs/heads/refused-${j++}`;
+    await check(name, async () => {
+      if (!existsSync(P)) {
+        await gitOk(["clone", "-q", wUrl, P]);
+        await commitFile(P, "refused.txt", "refused\n", "refused");
+      }
+      const res = await git(["push", u, `HEAD:${ref}`], { cwd: P });
+      expect(res.code !== 0, "push succeeded");
+      notServerError(res.stderr);
+      expect(
+        !(ref in (await lsRemote(wUrl))),
+        `${ref} exists after a refused push`,
+      );
+    });
+  }
+
+  // Administration without the token, or with a wrong one, is refused on every endpoint.
+  await check(
+    "admin: no token and a wrong token are refused on every endpoint",
+    async () => {
+      const calls: [string, string, unknown][] = [
+        ["POST", "/acceptance/agents", { name: `intruder2-${RUN}` }],
+        [
+          "POST",
+          "/acceptance/repos",
+          { name: `intruder-${RUN}`, writers: [outsider.name], readers: [] },
+        ],
+        [
+          "GET",
+          `/acceptance/repos/${need(S.repos.main, "main repo").name}/log`,
+          undefined,
+        ],
+      ];
+      const bad: string[] = [];
+      for (const [method, p, body] of calls)
+        for (const token of [null, `${TOKEN}x`]) {
+          const r = await admin(method, p, body, token);
+          if (r.status !== 401 && r.status !== 403)
+            bad.push(
+              `${method} ${p} ${token === null ? "without a token" : "with a wrong token"}: HTTP ${r.status}`,
+            );
+        }
+      expect(bad.length === 0, bad.join("; "));
+    },
+  );
 }
 
-async function logPhase(S: State) {
+/** A refusal is an answer, not a failure: git's stderr must not show a 5xx from the host. */
+function notServerError(stderr: string) {
+  expect(
+    !/\b(?:error|returned error):? 5\d\d\b|HTTP 5\d\d/.test(stderr),
+    `refused with a server error: ${oneLine(stderr)}`,
+  );
+}
+
+async function logPhase(S: State, tmp: string) {
   const repo = need(S.repos.main, "main repo");
   const w = need(S.agents.writer, "writer agent");
   const sh = need(S.mainShas, "writer shas");
@@ -869,6 +942,36 @@ async function logPhase(S: State) {
         "log",
       );
       checkChain(log, await lsRemote(authUrl(repo.url, w.name, w.token)));
+    },
+  );
+  await check(
+    "log: a push is attributed to its pusher, not the commit's author or committer",
+    async () => {
+      const d = path.join(tmp, "attributed");
+      const other = need(S.agents.outsider, "outsider agent").name;
+      const reader = need(S.agents.reader, "reader agent").name;
+      await gitOk(["clone", "-q", authUrl(repo.url, w.name, w.token), d]);
+      writeFileSync(path.join(d, "attributed.txt"), "someone else's\n");
+      await gitOk(["add", "-A"], { cwd: d });
+      await gitOk(["commit", "-q", "-m", "written by someone else"], {
+        cwd: d,
+        env: {
+          GIT_AUTHOR_NAME: other,
+          GIT_AUTHOR_EMAIL: `${other}@localhost.invalid`,
+          GIT_COMMITTER_NAME: reader,
+          GIT_COMMITTER_EMAIL: `${reader}@localhost.invalid`,
+        },
+      });
+      const sha = await rev(d, "HEAD");
+      await gitOk(["push", "-q", "origin", "HEAD:refs/heads/attributed"], {
+        cwd: d,
+      });
+      const log = await getLog(repo.name);
+      expectJson(
+        normLog(log.slice(-1)),
+        [[w.name, "refs/heads/attributed", Z, sha]],
+        "last log entry",
+      );
     },
   );
 }
@@ -1881,7 +1984,7 @@ async function main() {
     await phase("protocol, shallow, filter", () => cheapClonePhase(S, tmp));
     await phase("reader", () => readerPhase(S, tmp));
     await phase("refusals", () => refusalPhase(S, tmp));
-    await phase("log", () => logPhase(S));
+    await phase("log", () => logPhase(S, tmp));
     await phase("concurrency", () => concurrencyPhase(S, tmp));
     await phase("duplicates", () => duplicatesPhase(S, tmp));
     await phase("many pushes", () => manyPushesPhase(S, tmp));
