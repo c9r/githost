@@ -88,7 +88,10 @@ const CI_FIXTURES = {
     path: "/ci/checks/1",
     object: personRepo,
     caller: { kind: "seal", as: "agent" },
-    body: { conclusion: "success", output: { title: "All 212 tests pass" } },
+    body: {
+      conclusion: "success",
+      output: { title: "All 212 tests pass", summary: "212 passed in 41 s" },
+    },
     status: 200,
     answer: {
       ...build,
@@ -96,7 +99,11 @@ const CI_FIXTURES = {
       status: "completed",
       conclusion: "success",
       completedAt: AT,
-      output: { ...build.output, title: "All 212 tests pass" },
+      output: {
+        ...build.output,
+        title: "All 212 tests pass",
+        summary: "212 passed in 41 s",
+      },
     },
     match: ["status", "conclusion", "version"],
   } satisfies Fixture<Ci.CheckWrite, Ci.CheckVal>,
