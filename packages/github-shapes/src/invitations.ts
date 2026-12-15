@@ -5,8 +5,50 @@ import { repoNamedShape } from "./repos.ts";
 import { iso } from "./time.ts";
 import { simpleUser, type Account } from "./users.ts";
 
+/**
+ * An invitation's id on the wire. The Tenant numbers its invitations itself, so GitHub's one number
+ * carries both: the inviting Tenant's id (an account's, below 2^31) times 2^22, plus the
+ * invitation's (below 2^22, about four million an owner), inside 2^53. The invitee's PATCH and
+ * DELETE /user/repository_invitations/:id go straight to that Tenant with it.
+ */
+const TENANT_SHIFT = 2 ** 22;
+const TENANT_LIMIT = 2 ** 31;
+
+export function invitationId(tenantId: number, inviteId: number): number {
+  if (
+    !Number.isSafeInteger(tenantId) ||
+    tenantId < 1 ||
+    tenantId >= TENANT_LIMIT ||
+    !Number.isSafeInteger(inviteId) ||
+    inviteId < 1 ||
+    inviteId >= TENANT_SHIFT
+  )
+    throw new RangeError(
+      "invitation " +
+        String(inviteId) +
+        " at " +
+        String(tenantId) +
+        " has no wire id",
+    );
+  return tenantId * TENANT_SHIFT + inviteId;
+}
+
+/** The Tenant and its invitation a wire id names; undefined for a number no invitation has. */
+export function invitationRef(
+  id: number,
+): { readonly tenantId: number; readonly inviteId: number } | undefined {
+  if (!Number.isSafeInteger(id) || id < 1) return undefined;
+  const tenantId = Math.floor(id / TENANT_SHIFT);
+  const inviteId = id % TENANT_SHIFT;
+  return tenantId < 1 || tenantId >= TENANT_LIMIT || inviteId < 1
+    ? undefined
+    : { tenantId, inviteId };
+}
+
 /** The parts of the Tenant's invitation the shape reads. */
 export interface InvitationFacts {
+  /** The inviting Tenant: the repository owner's. */
+  readonly tenantId: number;
   readonly inviteId: number;
   readonly role: string;
   readonly createdAt: number;
@@ -27,8 +69,9 @@ export interface InvitationShaping {
 
 export function invitationShape(s: InvitationShaping, v: InvitationFacts) {
   const repository = repoNamedShape(s.repo, s);
+  const id = invitationId(v.tenantId, v.inviteId);
   return {
-    id: v.inviteId,
+    id,
     node_id: nodeId(
       "RepositoryInvitation",
       { id: s.repo.repoId, owner: s.owner.login, name: s.repo.name },
@@ -41,7 +84,7 @@ export function invitationShape(s: InvitationShaping, v: InvitationFacts) {
     permissions: v.role,
     created_at: iso(v.createdAt),
     expired: v.expiresAt <= s.now,
-    url: s.origin + "/api/v3/user/repository_invitations/" + String(v.inviteId),
+    url: s.origin + "/api/v3/user/repository_invitations/" + String(id),
     html_url: repository.html_url + "/invitations",
   };
 }

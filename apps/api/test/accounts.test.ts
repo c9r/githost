@@ -72,7 +72,10 @@ describe("REST v3 repository and account writes", () => {
       },
     );
     expect(person.status).toBe(201);
-    expect(person.body).toMatchObject({ id: 12, permissions: "read" });
+    expect(person.body).toMatchObject({
+      id: 2 ** 22 + 12,
+      permissions: "read",
+    });
     const agent = await call(
       w,
       "PUT",
@@ -80,12 +83,20 @@ describe("REST v3 repository and account writes", () => {
       { auth, body: { permission: "push" } },
     );
     expect(agent.status).toBe(204);
+    const twoSegments = await call(
+      w,
+      "PUT",
+      "/api/v3/repos/acceptance/pin/collaborators/mona/scout",
+      { auth, body: { permission: "push" } },
+    );
+    expect(twoSegments.status).toBe(204);
     expect(
       w.sent
         .filter((s) => s.to === "tenant")
         .map((s) => s.method + " " + s.path),
     ).toEqual([
       "POST /reach/invitations",
+      "PUT /reach/access/501/" + String(2 ** 40 + 1025),
       "PUT /reach/access/501/" + String(2 ** 40 + 1025),
     ]);
   });
@@ -156,5 +167,85 @@ describe("REST v3 repository and account writes", () => {
       "GET /refs/kept?ref=refs%2Fheads%2Ftopic&limit=30",
       "POST /refs/kept/41/restore",
     ]);
+  });
+});
+
+describe("REST v3 received invitations", () => {
+  it("lists the caller's invitations, and accepts and declines one at its Tenant", async () => {
+    const w = fakeWorld();
+    const auth = "Bearer " + w.accounts.person.token;
+    const list = await call(w, "GET", "/api/v3/user/repository_invitations", {
+      auth,
+    });
+    expect(list.status).toBe(200);
+    expect(list.body).toMatchObject([
+      {
+        id: 2 ** 22 + 12,
+        permissions: "read",
+        repository: { full_name: "acceptance/pin" },
+      },
+    ]);
+    const path = "/api/v3/user/repository_invitations/" + String(2 ** 22 + 12);
+    expect((await call(w, "PATCH", path, { auth })).status).toBe(204);
+    expect((await call(w, "DELETE", path, { auth })).status).toBe(204);
+    expect(
+      w.sent
+        .filter((s) => s.to === "tenant")
+        .map((s) => s.method + " " + s.path),
+    ).toEqual([
+      "GET /views/invitations",
+      "POST /reach/invitations/12/accept",
+      "DELETE /reach/invitations/12",
+    ]);
+  });
+
+  it("answers 404 for a number that's no invitation and 401 signed out, asking no Tenant", async () => {
+    const w = fakeWorld();
+    const auth = "Bearer " + w.accounts.person.token;
+    for (const id of ["12", "nope", "0"])
+      expect(
+        (
+          await call(w, "PATCH", "/api/v3/user/repository_invitations/" + id, {
+            auth,
+          })
+        ).status,
+      ).toBe(404);
+    expect(
+      (
+        await call(
+          w,
+          "PATCH",
+          "/api/v3/user/repository_invitations/" + String(2 ** 22 + 12),
+          {},
+        )
+      ).status,
+    ).toBe(401);
+    expect(w.sent.filter((s) => s.to === "tenant")).toEqual([]);
+  });
+});
+
+describe("REST v3 repository activity", () => {
+  it("answers the ref log as GitHub's activities, with Link's next and per_page held to 100", async () => {
+    const w = fakeWorld();
+    const r = await call(
+      w,
+      "GET",
+      "/api/v3/repos/acceptance/pin/activity?direction=asc&per_page=500",
+      { auth: "Bearer " + w.accounts.person.token },
+    );
+    expect(r.status).toBe(200);
+    expect(r.body).toMatchObject([
+      {
+        id: 6,
+        ref: "refs/heads/main",
+        activity_type: "branch_creation",
+        actor: { login: "mona" },
+      },
+    ]);
+    expect(r.headers.get("link")).toMatch(/rel="next"/);
+    const log = w.sent.find(
+      (s) => s.to === "repo" && s.path.startsWith("/log"),
+    );
+    expect(log?.path).toBe("/log?after=0&limit=100");
   });
 });

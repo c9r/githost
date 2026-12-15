@@ -4,7 +4,9 @@ import { describe, expect, it } from "vitest";
 import * as Orgs from "@githost/rest/orgs";
 import * as Archived from "@githost/rest/archived";
 import * as Ci from "@githost/rest/ci";
+import * as Activity from "@githost/rest/activity";
 import * as Collaborators from "@githost/rest/collaborators";
+import * as Invitations from "@githost/rest/invitations";
 import * as Issues from "@githost/rest/issues";
 import * as Protection from "@githost/rest/protection";
 import * as Pulls from "@githost/rest/pulls";
@@ -45,7 +47,7 @@ const pullsRoute = (path: string): boolean =>
 
 /** A write of the accounts and repositories area: its key is `METHOD path`. */
 const accountRoute = (key: string): boolean =>
-  /^(POST \/api\/v3\/(user|orgs\/:org)\/repos|PATCH \/api\/v3\/user|\w+ \/api\/v3\/users\/:username\/site_admin|PUT \/api\/v3\/repos\/:owner\/:repo\/collaborators\/:username|\w+ \/api\/v3\/repos\/:owner\/:repo\/archived-refs(\/restore)?)$/.test(
+  /^(POST \/api\/v3\/(user|orgs\/:org)\/repos|PATCH \/api\/v3\/user|\w+ \/api\/v3\/users\/:username\/site_admin|PUT \/api\/v3\/repos\/:owner\/:repo\/collaborators\/:username|\w+ \/api\/v3\/user\/repository_invitations(\/:invitation_id)?|GET \/api\/v3\/repos\/:owner\/:repo\/activity|\w+ \/api\/v3\/repos\/:owner\/:repo\/archived-refs(\/restore)?)$/.test(
     key,
   );
 
@@ -82,6 +84,25 @@ const ACCOUNT_CALLS: readonly (readonly [string, string, string, unknown])[] = [
     R_ + "/collaborators/:username",
     PIN_ + "/collaborators/mona",
     { permission: "pull" },
+  ],
+  ["GET", R_ + "/activity", PIN_ + "/activity?direction=asc", undefined],
+  [
+    "GET",
+    "/api/v3/user/repository_invitations",
+    "/api/v3/user/repository_invitations",
+    undefined,
+  ],
+  [
+    "PATCH",
+    "/api/v3/user/repository_invitations/:invitation_id",
+    "/api/v3/user/repository_invitations/" + String(2 ** 22 + 12),
+    undefined,
+  ],
+  [
+    "DELETE",
+    "/api/v3/user/repository_invitations/:invitation_id",
+    "/api/v3/user/repository_invitations/" + String(2 ** 22 + 12),
+    undefined,
   ],
   [
     "GET",
@@ -541,6 +562,14 @@ describe("each route's subrequest bound", () => {
         3 + Users.BOUNDS.putSiteAdmin,
       "PUT /api/v3/repos/:owner/:repo/collaborators/:username":
         3 + Collaborators.BOUNDS.putCollaborator,
+      "GET /api/v3/repos/:owner/:repo/activity":
+        3 + Activity.BOUNDS.listActivity,
+      "GET /api/v3/user/repository_invitations":
+        3 + Invitations.BOUNDS.listReceivedInvitations,
+      "PATCH /api/v3/user/repository_invitations/:invitation_id":
+        3 + Invitations.BOUNDS.acceptReceivedInvitation,
+      "DELETE /api/v3/user/repository_invitations/:invitation_id":
+        3 + Invitations.BOUNDS.declineReceivedInvitation,
       "GET /api/v3/repos/:owner/:repo/archived-refs":
         3 + Archived.BOUNDS.archivedRefs,
       "POST /api/v3/repos/:owner/:repo/archived-refs/restore":

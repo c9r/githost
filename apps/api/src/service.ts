@@ -213,6 +213,19 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
       return await ReposOps.putSiteAdmin(call, b, m === "PUT");
     return notAllowed();
   }
+  if (s.length === 2 && a === "user" && b === "repository_invitations")
+    return await get(() => ReposOps.getReceivedInvitations(call));
+  if (
+    s.length === 3 &&
+    a === "user" &&
+    b === "repository_invitations" &&
+    c !== undefined
+  ) {
+    const m = routing.request.method;
+    if (m === "PATCH" || m === "DELETE")
+      return await ReposOps.answerInvitation(call, c, m === "PATCH");
+    return notAllowed();
+  }
   if (s.length === 2 && a === "user" && b === "orgs")
     return await get(() => RestOps.getViewerOrgs(call));
   if (a === "orgs" && b !== undefined) {
@@ -234,6 +247,8 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
     const tail = s.slice(3);
     if (tail[0] === "pulls" || tail[0] === "merge-queue")
       return await routePulls(call, routing.request.method, b, c, tail);
+    if (tail.length === 1 && tail[0] === "activity")
+      return await get(() => ReposOps.getActivity(call, b, c));
     if (tail.length === 1 && tail[0] === "archived-refs")
       return await get(() => ReposOps.getArchivedRefs(call, b, c));
     if (
@@ -242,12 +257,13 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
       tail[1] === "restore"
     )
       return await post(() => ReposOps.postRestoreArchived(call, b, c));
+    // An agent's `owner/name` is one segment (%2F) or two, as GitHub's clients send it either way.
     if (
-      tail.length === 2 &&
+      (tail.length === 2 || tail.length === 3) &&
       tail[0] === "collaborators" &&
       tail[1] !== undefined
     ) {
-      const who = tail[1];
+      const who = tail.slice(1).join("/");
       return routing.request.method === "PUT"
         ? await ReposOps.putCollaborator(call, b, c, who)
         : notAllowed();
