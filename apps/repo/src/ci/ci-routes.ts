@@ -223,6 +223,15 @@ const CI_ROUTES: readonly Route[] = [
   {
     aspect: "ci",
     method: "POST",
+    path: "/ci/dispatches/:id/settled",
+    accepts: runner,
+    subrequests: 0,
+    summary:
+      "The runner read the dispatch's workflows (that dispatch's claims only): {workflows: [path…]}, those it starts. The dispatch's queued placeholders for any other workflow go (a `paths:` filter the Repo couldn't judge). 200 {dropped}.",
+  },
+  {
+    aspect: "ci",
+    method: "POST",
     path: "/ci/dispatches/:id/runs/:runId(\\d+)/concurrency",
     accepts: runner,
     subrequests: 0,

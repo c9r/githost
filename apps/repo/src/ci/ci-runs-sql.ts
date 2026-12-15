@@ -8,6 +8,7 @@ import { capPerms, type JobPerms } from "@githost/lib/claims";
 import type * as Repo from "../repo/repo.ts";
 import type * as Ci from "./ci.ts";
 import * as CiDispatchSql from "./ci-dispatch-sql.ts";
+import * as CiPlaceholderSql from "./ci-placeholder-sql.ts";
 import * as CiSql from "./ci-sql.ts";
 
 /** The most index entries one runs page walks when it filters by more than one key. */
@@ -185,7 +186,7 @@ function fromRunRow(repoId: number, r: RunRow): Ci.RunVal {
             by: { accountId: r.approvedById, ownerId: r.approvedByOwnerId },
             at: r.approvedAt,
           },
-    // A single run's read fills it (selectRun); a list leaves it out.
+    // A single run's read fills it (selectRun); a list fills a placeholder's (selectRuns).
     dispatch: null,
     pulls: numbers(r.pulls),
     createdAt: r.createdAt,
@@ -273,7 +274,12 @@ function selectRun(
   const run = fromRunRow(repoId, row);
   // A re-run that hasn't started: waiting for a runner, or refused (the payer's CI minutes).
   const waiting = CiDispatchSql.rerunWaiting(sql, runId);
-  return waiting === undefined || waiting.state === "cancelled"
+  if (waiting === undefined) {
+    // A placeholder whose dispatch no runner has taken yet.
+    const placeheld = CiPlaceholderSql.waiting(sql, [runId]).get(runId);
+    return placeheld === undefined ? run : { ...run, dispatch: placeheld };
+  }
+  return waiting.state === "cancelled"
     ? run
     : {
         ...run,
@@ -380,7 +386,16 @@ function selectRuns(
       limit,
     )
     .toArray();
-  const items = rows.map((r) => fromRunRow(repoId, r));
+  // A placeholder whose dispatch no runner has taken yet says so (one read for the page).
+  const placeheld = CiPlaceholderSql.waiting(
+    sql,
+    rows.map((r) => r.runId),
+  );
+  const items = rows.map((r) => {
+    const run = fromRunRow(repoId, r);
+    const d = placeheld.get(run.runId);
+    return d === undefined ? run : { ...run, dispatch: d };
+  });
   const last = items.at(-1);
   if (items.length === limit && last !== undefined)
     return { items, next: String(last.runId) };

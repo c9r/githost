@@ -18,6 +18,7 @@
 //     → RepoService's summary upload (1), which notes it at the Repo and puts it to R2. 201.
 //   GET  /api/runner/ci/dispatches/:id/workflows                     → the Repo (1): the files at its commit
 //   POST /api/runner/ci/dispatches/:id/runs                          → the Repo (1): a run registered
+//   POST /api/runner/ci/dispatches/:id/settled                       → the Repo (1): the workflows it starts
 //   POST /api/runner/ci/dispatches/:id/jobs/:jobId                   → the Repo (1): a job's report
 //   POST /api/runner/ci/dispatches/:id/(runs|jobs)/:n/concurrency    → the Repo (1): its group
 //     JSON both ways, at most MAX_ASK bytes in; the Repo checks the body whole and answers it.
@@ -362,6 +363,10 @@ const getWorkflows = (call: RunnerCall, dispatchId: string) =>
 const postRun = (call: RunnerCall, dispatchId: string) =>
   askRepo(call, dispatchId, (body) => ({ kind: "register", body }));
 
+/** POST …/dispatches/:id/settled: the workflows the runner starts; the other placeholders go. */
+const postSettled = (call: RunnerCall, dispatchId: string) =>
+  askRepo(call, dispatchId, (body) => ({ kind: "settled", body }));
+
 /** POST …/dispatches/:id/jobs/:jobId: a job's report; the answer says whether to stop, and its token. */
 const postJobReport = (call: RunnerCall, dispatchId: string, jobId: string) => {
   const id = idOf(jobId, "job");
@@ -414,4 +419,5 @@ export {
   postConcurrency,
   postJobReport,
   postRun,
+  postSettled,
 };

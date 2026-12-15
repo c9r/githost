@@ -1835,41 +1835,53 @@ try {
   await check(
     "Actions: a run no runner has taken yet says so, and is axe-clean",
     async () => {
+      // Down until the page is read: the Repo sends from its queue, after the POST answers, and
+      // tries again once a runner is up.
       runner.down = true;
       try {
         await api("POST", `${V3}/actions/workflows/deploy.yml/dispatches`, {
           auth: `Bearer ${ada.token}`,
           body: { ref: "main" },
         });
-      } finally {
-        runner.down = false;
-      }
-      const runs = await api<{
-        workflow_runs: {
+        type Listed = {
           id: number;
           path: string;
           waiting_for_runner?: { tries: number } | null;
-        }[];
-      }>("GET", `${V3}/actions/runs?status=queued`, {
-        auth: `Bearer ${ada.token}`,
-      });
-      const run = runs.workflow_runs.find(
-        (r) => r.path === ".github/workflows/deploy.yml",
-      );
-      expect(
-        run?.waiting_for_runner?.tries === 1,
-        `no waiting run: ${JSON.stringify(runs.workflow_runs.map((r) => [r.path, r.waiting_for_runner]))}`,
-      );
-      const path = `/acceptance/atlas/actions/runs/${run.id}`;
-      const r = await b.get(path);
-      expect(
-        r.status === 200 &&
-          r.html.includes("No runner has picked this up yet.") &&
-          r.html.includes("answered 503"),
-        "no waiting note",
-      );
-      const v = await audit(path, r.html);
-      expect(v.length === 0, v.join("\n    "));
+        };
+        let runs: Listed[] = [];
+        let run: Listed | undefined;
+        for (let i = 0; i < 60 && run === undefined; i++) {
+          if (i > 0) await new Promise((r) => setTimeout(r, 250));
+          runs = (
+            await api<{ workflow_runs: Listed[] }>(
+              "GET",
+              `${V3}/actions/runs?status=queued`,
+              { auth: `Bearer ${ada.token}` },
+            )
+          ).workflow_runs;
+          run = runs.find(
+            (r) =>
+              r.path === ".github/workflows/deploy.yml" &&
+              (r.waiting_for_runner?.tries ?? 0) >= 1,
+          );
+        }
+        expect(
+          run !== undefined,
+          `no waiting run: ${JSON.stringify(runs.map((r) => [r.path, r.waiting_for_runner]))}`,
+        );
+        const path = `/acceptance/atlas/actions/runs/${run.id}`;
+        const r = await b.get(path);
+        expect(
+          r.status === 200 &&
+            r.html.includes("No runner has picked this up yet.") &&
+            r.html.includes("answered 503"),
+          "no waiting note",
+        );
+        const v = await audit(path, r.html);
+        expect(v.length === 0, v.join("\n    "));
+      } finally {
+        runner.down = false;
+      }
     },
   );
 
