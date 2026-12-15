@@ -155,8 +155,7 @@ export const GAPS = {
       "collab-port (ids on PendingReviewVal's comments, and their edit and delete)",
   },
   "ci-log-download": {
-    missing:
-      'a run\'s logs as one ZIP (main\'s "Download all logs (ZIP)")',
+    missing: "a run's logs as one ZIP (main's \"Download all logs (ZIP)\")",
     meanwhile:
       "a run's page has no ZIP link; each job's page links its raw log",
     closes:
@@ -232,12 +231,10 @@ export const GAPS = {
       "plat-git (a deeper events read, or counts since a time, on the merged reads)",
   },
   "feed-payloads": {
-    missing:
-      "in the feed's payloads: comment and review bodies, a merge's method and base, and why a ref moved",
+    missing: "in the feed's payloads: why a ref moved (a revert, a force-push)",
     meanwhile:
-      "Activity shows no excerpt under a comment or review, says a merge was a merge, and shows a merge's branch move as a push",
-    closes:
-      "collab-port (bodies, merge method and base on the events), plat-git (a reason on refs.pushed)",
+      "Activity shows a branch move as a push, unless it's a pull request's own ref or a merge read with it",
+    closes: "plat-git (a reason on refs.pushed)",
   },
   "org-description": {
     missing: "an organization's description",
