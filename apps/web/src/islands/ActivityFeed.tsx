@@ -13,6 +13,7 @@ import type { EventPage, GitEvent } from "../lib/api";
 import {
   absolute,
   accountPath,
+  agentShown,
   commitPath,
   describeUpdate,
   issuePath,
@@ -400,8 +401,15 @@ function Row({ e, run, at, fresh, showWho, showRepo, owner }: RowProps) {
         <p className="fe-line">
           {showWho && (
             <>
-              <a className="fe-name" href={accountPath(e.agent, e.kind)}>
-                {e.agent}
+              {/* An agent by its bare name where "for <owner>" follows (design-head), its login in the title. */}
+              <a
+                className="fe-name"
+                href={accountPath(e.agent, e.kind)}
+                title={
+                  agentShown(e.agent, owner) !== e.agent ? e.agent : undefined
+                }
+              >
+                {agentShown(e.agent, owner)}
               </a>
               {e.kind === "agent" && <span className="sr-only"> (agent)</span>}
               {owner !== undefined && owner !== "" && (
