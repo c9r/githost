@@ -18,6 +18,7 @@ import {
   type IssuerKeys,
   type IssuerName,
   type Job,
+  JOB_PERMISSIONS,
   KIND_KEYS,
   MAX_CLAIMS_CHAIN,
   MAX_CLAIMS_NAME,
@@ -38,6 +39,7 @@ import {
   type Packs,
   type Principal,
   PRINCIPAL_CLAIM_KEYS,
+  requireJobFor,
   requireService,
   type Runner,
   SEAL_PREFIX,
@@ -671,7 +673,7 @@ void describe("service claims nest the principal", () => {
     );
   });
 
-  void it("refuses an inner seal that's expired, addressed elsewhere, not auth's, or tampered", async () => {
+  void it("refuses an inner seal that's expired, addressed elsewhere, not one that may ride in on, or tampered", async () => {
     at(T0);
     const auth = await principalKey();
     const git = await serviceKey("git");
@@ -694,7 +696,7 @@ void describe("service claims nest the principal", () => {
       status: 401,
       type: "claims-audience",
     });
-    // A service claim, or a job, where a principal seal goes.
+    // A service claim, or a pack grant, where a principal's, runner's or job's seal goes.
     const service = await sign(await serviceKey("web"), {
       kind: "service",
       purpose: "fetch",
@@ -704,9 +706,12 @@ void describe("service claims nest the principal", () => {
       await refusalOf(open(await sign(git, on(service)))),
       wrongIssuer,
     );
-    const jobSeal = await sign(await serviceKey("repo"), job);
+    const grant = await signRaw(
+      await serviceKey("repo"),
+      payloadOf(await serviceKey("repo"), packs, { aud: ["repo"] }),
+    );
     assert.deepEqual(
-      await refusalOf(open(await sign(git, on(jobSeal)))),
+      await refusalOf(open(await sign(git, on(grant)))),
       wrongIssuer,
     );
     // Tampered: another principal's id under auth's signature.
@@ -835,6 +840,176 @@ type Same<A, B> =
 
 /** Holds only when its argument type is `true`: a failed check doesn't compile. */
 const holds = <T extends true>(): T | undefined => undefined;
+
+void describe("a job's claims ride in on", () => {
+  /** What repo mints a job token for: every Worker a runner presents it at. */
+  const JOB_AUD: readonly IssuerName[] = ["git", "api", "repo"];
+  const on = (seal: string): Sub => ({
+    kind: "service",
+    purpose: "fetch",
+    on: seal,
+  });
+
+  void it("opens a job token at a front, and nested on that front's service claim at repo", async () => {
+    at(T0);
+    const repo = await serviceKey("repo");
+    const git = await serviceKey("git");
+    const token = await sign(repo, job, { aud: JOB_AUD });
+    assert.deepEqual(await open(token, "git"), job);
+    assert.deepEqual(await open(await sign(git, on(token))), {
+      kind: "service",
+      purpose: "fetch",
+      acting: { kind: "on", claims: job, seal: token },
+    });
+  });
+
+  void it("holds a nested job to the kind table: repo's ring, 24 h, the callee in its aud", async () => {
+    at(T0);
+    const repo = await serviceKey("repo");
+    const git = await serviceKey("git");
+    // From auth's principal ring, or a service ring other than repo's.
+    for (const key of [await principalKey(), await serviceKey("git")])
+      assert.deepEqual(
+        await refusalOf(
+          open(
+            await sign(
+              git,
+              on(await signRaw(key, payloadOf(key, job, { aud: JOB_AUD }))),
+            ),
+          ),
+        ),
+        wrongIssuer,
+        key.iss + " " + key.ring,
+      );
+    // Past its exp: a job lives a day, and this one ended.
+    at(T0 - MAX_JOB_CLAIMS_MS - CLAIMS_SKEW_MS - 1);
+    const ended = await sign(repo, job, { aud: JOB_AUD });
+    at(T0);
+    assert.deepEqual(await refusalOf(open(await sign(git, on(ended)))), {
+      status: 401,
+      type: "claims-expired",
+    });
+    // Further ahead than a day.
+    const tooLong = await signRaw(
+      repo,
+      payloadOf(repo, job, {
+        aud: JOB_AUD,
+        exp: T0 + MAX_JOB_CLAIMS_MS + CLAIMS_SKEW_MS + 1,
+      }),
+    );
+    assert.deepEqual(
+      await refusalOf(open(await sign(git, on(tooLong)))),
+      invalid,
+    );
+    // Addressed to api alone: not to repo, the callee, whoever nests it.
+    const forApi = await sign(repo, job, { aud: ["api"] });
+    assert.deepEqual(await refusalOf(open(await sign(git, on(forApi)))), {
+      status: 401,
+      type: "claims-audience",
+    });
+    // Addressed to repo alone: a front doesn't take it either.
+    assert.deepEqual(
+      await refusalOf(open(await sign(repo, job, { aud: ["repo"] }), "git")),
+      { status: 401, type: "claims-audience" },
+    );
+  });
+
+  void it("requireJobFor takes the job for the repository resolved, and nothing else", async () => {
+    at(T0);
+    const repo = await serviceKey("repo");
+    const git = await serviceKey("git");
+    const k = await keys();
+    const token = await sign(repo, job, { aud: JOB_AUD });
+    const atGit = await getAuthClaims(requestWith(token), {
+      keys: k,
+      self: "git",
+    });
+    const atRepo = await getAuthClaims(
+      requestWith(await sign(git, on(token))),
+      { keys: k, self: "repo" },
+    );
+    assert.deepEqual(requireJobFor(atGit, 7), job);
+    assert.deepEqual(requireJobFor(atRepo, 7), job);
+    const refusal = (f: () => unknown): Refusal => {
+      try {
+        f();
+      } catch (error) {
+        if (error instanceof HttpError)
+          return { status: error.status, type: error.type };
+        throw error;
+      }
+      throw new Error("expected a refusal");
+    };
+    for (const opened of [atGit, atRepo])
+      assert.deepEqual(
+        refusal(() => requireJobFor(opened, 9)),
+        {
+          status: 403,
+          type: "job-repo",
+        },
+      );
+    assert.deepEqual(
+      refusal(() => requireJobFor(undefined, 7)),
+      {
+        status: 401,
+        type: "claims-missing",
+      },
+    );
+    // A principal, a service claim on one, anonymous or for an id: known callers, not jobs.
+    const auth = await principalKey();
+    const seal = await sign(auth, user);
+    for (const sealed of [
+      seal,
+      await sign(git, on(seal)),
+      await sign(git, { kind: "service", purpose: "fetch", anonymous: true }),
+      await sign(git, { kind: "service", purpose: "fetch", for: 7 }),
+    ]) {
+      const opened = await getAuthClaims(requestWith(sealed), {
+        keys: k,
+        self: "repo",
+      });
+      assert.deepEqual(
+        refusal(() => requireJobFor(opened, 7)),
+        {
+          status: 403,
+          type: "job-required",
+        },
+      );
+    }
+  });
+
+  void it("signs a job at every field's longest within the principal seal's bound, as on holds it", async () => {
+    at(T0);
+    const repo = await serviceKey("repo");
+    const longest: Job = {
+      kind: "job",
+      repoId: Number.MAX_SAFE_INTEGER,
+      run: Number.MAX_SAFE_INTEGER,
+      job: Number.MAX_SAFE_INTEGER,
+      attempt: Number.MAX_SAFE_INTEGER,
+      perms: Object.fromEntries(
+        JOB_PERMISSIONS.map((name) => [name, "write"] as const),
+      ),
+    };
+    const token = await sign(repo, longest, {
+      aud: ISSUER_NAMES,
+      rid: "€".repeat(MAX_CLAIMS_NAME),
+    });
+    // Far under: a job can't make a service claim longer than one on the longest principal seal.
+    assert.ok(
+      token.length < MAX_PRINCIPAL_SEAL_BYTES / 10,
+      String(token.length),
+    );
+    assert.deepEqual(
+      await open(await sign(await serviceKey("git"), on(token))),
+      {
+        kind: "service",
+        purpose: "fetch",
+        acting: { kind: "on", claims: longest, seal: token },
+      },
+    );
+  });
+});
 
 void describe("a principal seal carries no authority", () => {
   void it("has exactly the identity keys, at compile time and in the parser", () => {

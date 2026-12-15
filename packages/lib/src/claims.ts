@@ -12,10 +12,12 @@
 // and which issuers is one table here (KIND_KEYS), read on every open and every signing, so a seal
 // can't pass for a service claim nor a service claim for a seal: they're under different keys.
 //
-// A service claim nests the principal: its `on` is the principal seal, verbatim, and the verifier
-// opens both, so a seal lifted from one call can't be replayed by another Worker or for another
-// purpose. Or it says `anonymous` (a signed-out caller), or `for` a principal's id (background work,
-// whose authority the callee checks now).
+// A service claim nests the principal: its `on` is the principal seal, a runner's, or a CI job's
+// claims, verbatim, and the verifier opens both, so a seal lifted from one call can't be replayed by
+// another Worker or for another purpose. Or it says `anonymous` (a signed-out caller), or `for` a
+// principal's id (background work, whose authority the callee checks now). A job rides in `on`
+// because a front opens a runner's GITHUB_TOKEN itself (repo mints it addressed to git, api and
+// repo) and passes it on without a call to auth; the kind table holds it to repo's ring and 24 h.
 //
 // `aud` names Workers by role, never objects (system-design.md): a front can't know an object's id
 // before it resolves a name, and authority comes from the callee's own rows anyway.
@@ -298,14 +300,16 @@ const MAX_PRINCIPAL_JSON =
 /**
  * The longest principal seal signed or opened: a principal at every cap. Every list and string in a
  * seal is capped, so a good seal never reaches it. Lists always ride inline, never as a token id to
- * look up, so the bound has to cover them. Runner seals name a few short names and fall far below it.
+ * look up, so the bound has to cover them. Runner seals name a few short names and fall far below it,
+ * and so do job claims (four ids and at most six permissions); signing holds both to it, so it bounds
+ * whatever rides in a service claim's `on`.
  */
 const MAX_PRINCIPAL_SEAL_BYTES = sealBytesOf(MAX_PRINCIPAL_JSON);
 
 /**
  * The longest service claim's JSON payload: one `on` the longest principal seal (base64url and
- * dots, so no escapes), with its purpose. A job claim or an anonymous or `for` service claim is far
- * smaller.
+ * dots, so no escapes), with its purpose. One on a job's claims, or an anonymous or `for` service
+ * claim, is far smaller.
  */
 const MAX_SERVICE_JSON =
   PAYLOAD_JSON +
@@ -422,10 +426,23 @@ interface ClaimsPacks {
   readonly digest: string;
 }
 
-/** What the principal seals of the principal ring state. */
-type ClaimsSealed = ClaimsPrincipal | ClaimsRunner;
+/**
+ * What may ride in a service claim's `on`: auth's principal seal (a principal or a runner) or repo's
+ * job claims. Each is verified by its own row of KIND_KEYS, so a job nested there is still repo's
+ * service ring's alone and lives at most MAX_JOB_CLAIMS_MS.
+ */
+type ClaimsSealed = ClaimsPrincipal | ClaimsRunner | ClaimsJob;
 
-/** A service claim acting on a principal's seal, as signed: the seal, verbatim. */
+/** The kinds of ClaimsSealed: what a service claim's `on` may be. */
+const SEALED_KINDS: readonly ClaimsSealed["kind"][] = [
+  "user",
+  "agent",
+  "connector",
+  "runner",
+  "job",
+];
+
+/** A service claim acting on a principal's seal or a job's claims, as signed: verbatim. */
 interface ClaimsServiceOnSub {
   readonly kind: "service";
   readonly purpose: string;
@@ -452,11 +469,14 @@ type ClaimsServiceSub =
   | ClaimsServiceAnonymousSub
   | ClaimsServiceForSub;
 
-/** Who a service claim acts for, opened: a principal by its verified seal, no one, or an id. */
+/** Who a service claim acts for, opened: a principal or job by its verified seal, no one, or an id. */
 type ClaimsActing =
   | {
       readonly kind: "on";
-      /** The inner seal's claims, verified against the principal ring. */
+      /**
+       * The inner seal's claims, verified by its kind's row of KIND_KEYS: a principal or runner
+       * against auth's principal ring, a job against repo's service ring.
+       */
       readonly claims: ClaimsSealed;
       /** The seal, verbatim, so the callee can pass it on in its own service claims. */
       readonly seal: string;
@@ -872,6 +892,7 @@ function parseService(
     SERVICE_ACTING_KEYS.filter((key) => key in value).length !== 1
   )
     return undefined;
+  // Whatever kind rides in `on`, signing held it to the principal seal's bound (job claims included).
   if (
     typeof value.on === "string" &&
     isSeal(value.on) &&
@@ -1010,13 +1031,13 @@ function unverifiedKind(
 
 /**
  * `token` verified: its signature against the key its kind's ring and its `iss` and `kid` name,
- * its shape, lifetime, expiry and audience; a service claim's `on` not yet opened. `ring` limits
- * the kinds taken to one ring's (an inner seal must be the principal ring's).
+ * its shape, lifetime, expiry and audience; a service claim's `on` not yet opened. `nested` limits
+ * the kinds taken to SEALED_KINDS, what may ride in a service claim's `on`.
  */
 async function verifySeal(
   token: string,
   params: ClaimsOpenParams,
-  ring: ClaimsRing | undefined,
+  nested: boolean,
 ): Promise<ClaimsSealPayload> {
   const { encoded, signature, payload } = readUnverified(token);
   const { iss, kid } = payload;
@@ -1026,10 +1047,17 @@ async function verifySeal(
   const row = keysOf(kind);
   if (!isIssuerName(iss) || typeof kid !== "string")
     throw refused("claims-issuer", "The seal names no issuer or key");
+  if (nested && !SEALED_KINDS.some((k) => k === kind))
+    throw refused(
+      "claims-issuer",
+      "A service claim acts on a principal's, a runner's or a job's seal, not " +
+        kind +
+        " claims",
+    );
   // Which ring and issuer may state this kind decides which key is looked for: a principal is
   // never checked against a service ring, so one signed with any service key fails here or at the
   // signature, whatever its kid.
-  if ((ring !== undefined && row.ring !== ring) || !row.iss.includes(iss))
+  if (!row.iss.includes(iss))
     throw refused("claims-issuer", iss + " may not state " + kind + " claims");
   const key =
     row.ring === "principal"
@@ -1064,16 +1092,20 @@ async function verifySeal(
   return opened;
 }
 
-/** The principal ring's claims, if `sub` is one (verifySeal's `ring` already held it so). */
+/** `sub` as what a service claim's `on` may be (verifySeal's `nested` already held it so). */
 function sealedOf(sub: ClaimsSub): ClaimsSealed {
   switch (sub.kind) {
     case "user":
     case "agent":
     case "connector":
     case "runner":
+    case "job":
       return sub;
     default:
-      throw refused("claims-issuer", "A service claim's seal isn't auth's");
+      throw refused(
+        "claims-issuer",
+        "A service claim's seal isn't a principal's, a runner's or a job's",
+      );
   }
 }
 
@@ -1088,8 +1120,9 @@ function sealedOf(sub: ClaimsSub): ClaimsSealed {
  *   doesn't list;
  * - `claims-expired`: past its `exp` and the skew;
  * - `claims-audience`: not addressed to `self`.
- * A service claim's `on` is opened the same way against the principal ring, so it too must be
- * unexpired and addressed to `self`, and its refusal is the claim's. It assumes nothing of where
+ * A service claim's `on` is opened the same way, by its own kind's row (a principal or runner
+ * auth's principal ring's, a job repo's service ring's), so it too must be unexpired and addressed
+ * to `self`, and its refusal is the claim's; any other kind there is `claims-issuer`. It assumes nothing of where
  * the token came from: a header (getAuthClaims) or a JSON body (a pack grant), whose route bounds
  * its size. Pure: no calls and no state, so what interleaves at its crypto awaits can't change its
  * answer.
@@ -1098,12 +1131,12 @@ async function openClaims(
   token: string,
   params: ClaimsOpenParams,
 ): Promise<ClaimsOpened> {
-  const opened = await verifySeal(token, params, undefined);
+  const opened = await verifySeal(token, params, false);
   const { iss, sub } = opened;
   if (sub.kind !== "service") return { iss, claims: sub };
   const base = { kind: "service", purpose: sub.purpose } as const;
   if ("on" in sub) {
-    const inner = await verifySeal(sub.on, params, "principal");
+    const inner = await verifySeal(sub.on, params, true);
     return {
       iss,
       claims: {
@@ -1176,12 +1209,54 @@ function requireService(
 }
 
 /**
+ * The job `opened` states, if it names repository `repoId`: a job token opened at a front (its
+ * claims a job) or a service claim acting `on` one (at repo). The callee resolved `repoId` itself,
+ * so a job for another repository is refused here, before its permissions are read:
+ * - no claims at all: 401 `claims-missing`, as requireService;
+ * - claims, but not a job's: 403 `job-required` (the caller is known, and isn't a job);
+ * - a job for another repository: 403 `job-repo`.
+ * It checks neither the job's state (repo's rows: an ended job is refused there) nor which Worker
+ * stated a service claim (requireService).
+ */
+function requireJobFor(
+  opened: ClaimsOpened | undefined,
+  repoId: number,
+): ClaimsJob {
+  if (opened === undefined)
+    throw refused("claims-missing", "This endpoint takes a job's claims");
+  const { claims } = opened;
+  const job =
+    claims.kind === "service"
+      ? claims.acting.kind === "on"
+        ? claims.acting.claims
+        : undefined
+      : claims;
+  if (job === undefined || job.kind !== "job")
+    throw new HttpError({
+      status: 403,
+      type: "job-required",
+      message: "This endpoint takes a job's claims",
+    });
+  if (job.repoId !== repoId)
+    throw new HttpError({
+      status: 403,
+      type: "job-repo",
+      message:
+        "This job's token is for repository " +
+        String(job.repoId) +
+        ", not " +
+        String(repoId),
+    });
+  return job;
+}
+
+/**
  * Refuse an agent's seal whose grant version is older than `current`, the version the agent's home
  * Tenant answered (system-design.md, "An agent's grant is read from rows"): 401 `grant-stale`. A
  * front that gets it drops its cached seal (claims-cache.ts `forget`) and asks auth for a fresh one,
  * once. A seal newer than `current` passes: the Tenant lags auth only while a widening is on its way.
  * A service claim acting `on` a seal is checked by that seal; everything else (people, connectors,
- * runners, jobs, anonymous and `for` work) has no grant, and passes.
+ * runners, jobs, nested or not, anonymous and `for` work) has no grant, and passes.
  */
 function checkGrantVersion(claims: Claims, current: number): void {
   if (!isGrantVersion(current))
@@ -1388,6 +1463,7 @@ export {
   PACKS_PURPOSES,
   PATTERN_SHORT_PREFIX,
   PRINCIPAL_KEYS as PRINCIPAL_CLAIM_KEYS,
+  SEALED_KINDS,
   SEAL_PREFIX,
   SEAL_VERSION,
   TOKEN_PERMISSIONS,
@@ -1403,6 +1479,7 @@ export {
   lifetimeOf,
   mayState,
   openClaims,
+  requireJobFor,
   requireService,
   sealExpiry,
   sealSigningInput,

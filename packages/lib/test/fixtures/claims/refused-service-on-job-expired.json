@@ -1,0 +1,13 @@
+{
+  "now": 1800000000000,
+  "description": "A fresh claim from git to repo on a job token past its exp: the job ended",
+  "self": "repo",
+  "headers": {
+    "Authorization": "Bearer v2.eyJhdWQiOlsicmVwbyJdLCJleHAiOjE4MDAwMDAwNjAwMDAsImlzcyI6ImdpdCIsImtpZCI6ImsxIiwicmlkIjoiZml4dHVyZS0xIiwic3ViIjp7ImtpbmQiOiJzZXJ2aWNlIiwib24iOiJ2Mi5leUpoZFdRaU9sc2laMmwwSWl3aVlYQnBJaXdpY21Wd2J5SmRMQ0psZUhBaU9qRTNPVGs1T1RrNU5EQXdNREFzSW1semN5STZJbkpsY0c4aUxDSnJhV1FpT2lKck1TSXNJbkpwWkNJNkltWnBlSFIxY21VdE1TSXNJbk4xWWlJNmV5SmhkSFJsYlhCMElqb3hMQ0pxYjJJaU9qUXNJbXRwYm1RaU9pSnFiMklpTENKd1pYSnRjeUk2ZXlKamIyNTBaVzUwY3lJNkluSmxZV1FpTENKcGMzTjFaWE1pT2lKM2NtbDBaU0o5TENKeVpYQnZTV1FpT2pjc0luSjFiaUk2TTMwc0luWWlPako5Ll9MMkVBYzA2bjl6NUp3dkkwNFFnekNjQ1lhaXpuLTRpWUI5eFFWbHZ3bGZKRUVxbThlLXRaaWFONENtaVZvVVloRFBwWEY2UVhnd0RoRWJ5Nm1VN0NnIiwicHVycG9zZSI6ImZldGNoIn0sInYiOjJ9.4VJNfe59eLlsEhIdT1LfoJg0LGJh87eDtQ_4uXtbCotZy6vHLGejn_nLw9_Icqyouv3RH0BUP8pMoJuae_lnAA"
+  },
+  "expect": {
+    "outcome": "refused",
+    "status": 401,
+    "type": "claims-expired"
+  }
+}

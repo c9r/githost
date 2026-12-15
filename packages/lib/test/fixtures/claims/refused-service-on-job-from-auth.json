@@ -1,0 +1,13 @@
+{
+  "now": 1800000000000,
+  "description": "Job claims signed by auth's principal ring, nested on git's claim to repo: only repo's service ring states them",
+  "self": "repo",
+  "headers": {
+    "Authorization": "Bearer v2.eyJhdWQiOlsicmVwbyJdLCJleHAiOjE4MDAwMDAwNjAwMDAsImlzcyI6ImdpdCIsImtpZCI6ImsxIiwicmlkIjoiZml4dHVyZS0xIiwic3ViIjp7ImtpbmQiOiJzZXJ2aWNlIiwib24iOiJ2Mi5leUpoZFdRaU9sc2laMmwwSWl3aVlYQnBJaXdpY21Wd2J5SmRMQ0psZUhBaU9qRTRNREF3TURNMk1EQXdNREFzSW1semN5STZJbUYxZEdnaUxDSnJhV1FpT2lKck1pSXNJbkpwWkNJNkltWnBlSFIxY21VdE1TSXNJbk4xWWlJNmV5SmhkSFJsYlhCMElqb3hMQ0pxYjJJaU9qUXNJbXRwYm1RaU9pSnFiMklpTENKd1pYSnRjeUk2ZXlKamIyNTBaVzUwY3lJNkluSmxZV1FpTENKcGMzTjFaWE1pT2lKM2NtbDBaU0o5TENKeVpYQnZTV1FpT2pjc0luSjFiaUk2TTMwc0luWWlPako5LnoybHZqZXpIUnJUNzNXZy04R0FkMk5NRnFKOERLQUdoTzZ5UFBiMnBsbEszbHdDeWFBbXNTUXZfYUNGYmhVQ0Q2Q01TSWpMRzg5ckt4eEdQSlZySERnIiwicHVycG9zZSI6ImZldGNoIn0sInYiOjJ9.k8jluJrPWanih92mZICABaibw7lWMplLflr59Sik1W-eG9OG4H_VpSQe1qYKecOknH6sdlFzs5DV5kSTZ3QgBA"
+  },
+  "expect": {
+    "outcome": "refused",
+    "status": 401,
+    "type": "claims-issuer"
+  }
+}
