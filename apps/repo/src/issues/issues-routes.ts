@@ -15,13 +15,18 @@
 // `/issues/comments/…` can't fall into `/issues/:number`.
 import {
   anonymous,
+  FRONTS,
   job,
   principal,
+  service,
   type Route,
 } from "@githost/lib/route-table";
 
-const read = [anonymous, principal, job];
-const write = [principal, job];
+/** A front (api, mcp, web) calling for the caller on its seal: S(front, "collab"). */
+const COLLAB = service(FRONTS, "collab");
+
+const read = [anonymous, principal, job, COLLAB];
+const write = [principal, job, COLLAB];
 
 const ISSUES_ROUTES: readonly Route[] = [
   {
@@ -301,7 +306,7 @@ const ISSUES_ROUTES: readonly Route[] = [
     aspect: "issues",
     method: "GET",
     path: "/issues/versions",
-    accepts: [principal],
+    accepts: [principal, COLLAB],
     subrequests: 1,
     summary:
       "A thing's prior versions, newest first (`thing`, e.g. issue/12/body or comment/40; `before`, `limit`): the ⋯ menu's history. Shown to whoever may read the thing.",
@@ -310,7 +315,7 @@ const ISSUES_ROUTES: readonly Route[] = [
     aspect: "issues",
     method: "POST",
     path: "/issues/versions/restore",
-    accepts: [principal],
+    accepts: [principal, COLLAB],
     subrequests: 1,
     summary:
       "Restore `{thingId, version}` as the current value, under the same rules as the change it undoes. The restore is a new version; history is never rewritten.",

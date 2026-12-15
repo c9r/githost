@@ -594,4 +594,51 @@ describe("refs", () => {
     const body = await refused.json<{ message: string }>();
     expect(body.message).toContain("force pushes are not allowed");
   });
+
+  it("takes a front's collab claim on the caller's seal, deciding as that caller", async () => {
+    const stub = await fresh("refs-front");
+    await runInDurableObject(
+      stub,
+      (_instance: RepoDomain, state: DurableObjectState) => {
+        const sql = state.storage.sql;
+        RefsSql.apply(
+          sql,
+          [{ name: "refs/heads/main", old: ZERO_OID, new: A }],
+          pushBy(7, 11),
+          1,
+          true,
+        );
+      },
+    );
+    const sealed = (await owner())["authorization"]?.slice("Bearer ".length);
+    const front = async (purpose: string): Promise<Record<string, string>> => ({
+      authorization:
+        "Bearer " +
+        (await testSeal({
+          iss: "api",
+          key: TEST_KEYS.apiPrivate,
+          sub: { kind: "service", purpose, on: sealed ?? "" },
+        })),
+    });
+    const ok = await stub.fetch("https://repo/refs", {
+      headers: await front("collab"),
+    });
+    expect(ok.status).toBe(200);
+    expect((await ok.json<RefPage>()).items.map((r) => r.name)).toEqual([
+      "refs/heads/main",
+    ]);
+    // A route that takes no anonymous caller: another purpose is refused at the edge.
+    const other = await stub.fetch("https://repo/refs/kept/1/restore", {
+      method: "POST",
+      headers: await front("reads"),
+      body: "{}",
+    });
+    expect(other.status).toBe(401);
+    const kept = await stub.fetch("https://repo/refs/kept/1/restore", {
+      method: "POST",
+      headers: await front("collab"),
+      body: "{}",
+    });
+    expect(kept.status).toBe(404);
+  });
 });
