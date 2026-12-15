@@ -4,7 +4,7 @@ import { requireDispatchFor } from "@githost/lib/claims";
 import { HttpError } from "@githost/lib/http-error";
 import type { Routing } from "@githost/lib/routing";
 import type { Env } from "../cloudflare.ts";
-import { json, openedOf, writer } from "../issues/issues-http.ts";
+import { json, openedOf, writer, writerOrJob } from "../issues/issues-http.ts";
 import * as Parse from "../issues/issues-parse.ts";
 import type * as Repo from "../repo/repo.ts";
 import { MAX_PAGE } from "../repo/repo.ts";
@@ -890,7 +890,7 @@ async function routeCi(
     }
     case "POST /ci/checks": {
       const write = parseCheckWrite(await readBody(request));
-      const acting = await writer(access, "checks:write");
+      const acting = await writerOrJob(access, "checks:write");
       return json(CiOps.createCheck(access, acting, write, now), 201);
     }
     case "GET /ci/suites/:id(\\d+)": {
@@ -946,7 +946,7 @@ async function routeCi(
     }
     case "PATCH /ci/checks/:id(\\d+)": {
       const write = parseCheckWrite(await readBody(request));
-      const acting = await writer(access, "checks:write");
+      const acting = await writerOrJob(access, "checks:write");
       const id = Parse.numberParam(params, "id");
       return json(CiOps.updateCheck(access, acting, id, write, now));
     }
@@ -1021,7 +1021,7 @@ async function routeCi(
     }
     case "POST /ci/statuses/:oid": {
       const create = parseStatusCreate(await readBody(request));
-      const acting = await writer(access, "checks:write");
+      const acting = await writerOrJob(access, "checks:write");
       return json(
         CiOps.createStatus(
           access,

@@ -3,7 +3,7 @@
 // Worker gives webhooksPortFromEnv.
 import type { D1Database, Queue } from "@cloudflare/workers-types";
 import * as DirectoryRead from "@githost/directory/read";
-import type { Account } from "@githost/github-shapes/users";
+import { JOB_USER, type Account } from "@githost/github-shapes/users";
 import type * as Webhooks from "./webhooks.ts";
 
 /** At most this many messages go in one send (Workers Queue's sendBatch limit). */
@@ -36,7 +36,12 @@ function webhooksPortFromEnv(env: {
       );
       const out = new Map<number, Account>();
       for (const [id, a] of named.accounts)
-        out.set(id, { id, login: a.login, type: a.type });
+        out.set(
+          id,
+          id === DirectoryRead.JOB_ID
+            ? JOB_USER
+            : { id, login: a.login, type: a.type },
+        );
       for (const [id, g] of named.agents)
         out.set(id, {
           id,

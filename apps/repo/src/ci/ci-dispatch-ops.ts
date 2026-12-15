@@ -4,6 +4,7 @@
 // minutes is refused before a runner starts. A dispatch no runner takes is tried again with backoff,
 // and fails at DISPATCH_HORIZON_MS. The runner reads the workflow files at the commit and decides
 // which run: Repo never reads trees here.
+import { JOB_ID } from "@githost/directory/read";
 import { capPerms } from "@githost/lib/claims";
 import * as Queue from "@githost/lib/queue";
 import { HttpError } from "@githost/lib/http-error";
@@ -272,7 +273,8 @@ function recordDispatch(
   event: Events.Def & { readonly seq: number },
   now: number,
 ): void {
-  if (event.actor === null) return;
+  // What a job's own token does starts no run, as on GitHub: a workflow can't set itself off.
+  if (event.actor === null || event.actor.accountId === JOB_ID) return;
   const body =
     dispatchFor(event) ?? pullDispatchFor(context.sql, repoId, event);
   if (body === undefined) return;

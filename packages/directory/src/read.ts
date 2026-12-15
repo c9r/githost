@@ -715,9 +715,34 @@ function agentsIn(ids: readonly number[]): Query<AgentRow[]> {
   };
 }
 
+/**
+ * Who a CI job's token (its GITHUB_TOKEN) writes as, wherever a row names its author by id. No
+ * account has this id, so it holds no role, joins nothing and is told nothing: it's only a name to
+ * show. Repo alone writes it, for a caller that is a job (repo's acting.ts).
+ */
+export const JOB_ID = -1;
+/** Its name, as GitHub's: workflows and actions look for it. */
+export const JOB_LOGIN = "github-actions[bot]";
+
+/** What an id that isn't an owned agent's names: an account, or a CI job's token (JOB_ID), a Bot. */
+export interface NamedAccount extends Omit<DirectoryAccount, "type"> {
+  readonly type: AccountType | "Bot";
+}
+
+const jobAccount: NamedAccount = {
+  id: JOB_ID,
+  login: JOB_LOGIN,
+  type: "Bot",
+  createdAt: 0,
+  creatorId: undefined,
+  revoked: false,
+  retiredAt: undefined,
+  loginV: 0,
+};
+
 /** Who a page's ids name: directory accounts and owned agents. */
 export interface Named {
-  readonly accounts: Map<number, DirectoryAccount>;
+  readonly accounts: Map<number, NamedAccount>;
   readonly agents: Map<number, DirectoryAgent>;
 }
 
@@ -735,12 +760,19 @@ export async function namedByIds(
 ): Promise<Named> {
   const unique = [...new Set(ids)];
   if (unique.length > MAX_NAMED) throw new TooMany(unique.length);
-  const people = unique.filter((id) => !isAgentId(id));
+  const people = unique.filter((id) => !isAgentId(id) && id !== JOB_ID);
   const owned = unique.filter(isAgentId);
-  if (unique.length === 0) return { accounts: new Map(), agents: new Map() };
+  const job: [number, NamedAccount][] = unique.includes(JOB_ID)
+    ? [[JOB_ID, jobAccount]]
+    : [];
+  if (people.length === 0 && owned.length === 0)
+    return { accounts: new Map(job), agents: new Map() };
   const [a, g] = await batch(r, [accountsIn(people), agentsIn(owned)] as const);
   return {
-    accounts: new Map(a.map((x) => [x.id, account(x)])),
+    accounts: new Map([
+      ...job,
+      ...a.map((x): [number, NamedAccount] => [x.id, account(x)]),
+    ]),
     agents: new Map(g.map((x) => [x.id, agent(x)])),
   };
 }
