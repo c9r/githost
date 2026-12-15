@@ -506,10 +506,47 @@ function frontOf(json: string | undefined): Record_.Front | undefined {
   return json === undefined ? undefined : (JSON.parse(json) as Record_.Front);
 }
 
+/** Projects one pass compares column tops in, for `next`, at most (each one bounded board query). */
+const NEXT_PROJECTS = 20;
+/** Cards per column whose assignees are looked up before a pass: the top and those that may rise. */
+const NEXT_NAMES = 3;
+
+/** The projects a diff's issue files are on boards of (their own), ≤ NEXT_PROJECTS. */
+function boardsOf(sql: SqlStorage, files: readonly CodeRecordFile[]): string[] {
+  const out = new Set<string>();
+  for (const f of files) {
+    if (out.size >= NEXT_PROJECTS) break;
+    if ("deleted" in f) {
+      const was = RecordSql.selectFileRow(sql, "record_files", f.path);
+      if (was !== undefined && was.kind === "issue") out.add(was.project);
+    } else if (f.kind === "issue") out.add(f.project);
+  }
+  return [...out];
+}
+
+/** Each board's column tops (≤ `n` cards each), keyed `project|value`. */
+function topsOf(
+  sql: SqlStorage,
+  projects: readonly string[],
+  n: number,
+): Map<string, { readonly path: string; readonly front: string }[]> {
+  const folder = issuesFolderOf(sql);
+  const out = new Map<string, { path: string; front: string }[]>();
+  if (folder === null) return out;
+  for (const p of projects)
+    for (const [value, cards] of RecordBoard.columnTops(sql, p, folder, n))
+      out.set(p + "|" + value, cards);
+  return out;
+}
+
 /** Every name a diff's issue and comment files mention or assign, for the directory batch. */
 function namesOf(sql: SqlStorage, i: CodeRecordIssues | null): string[] {
   if (i === null || i.mode !== "diff") return [];
   const out = new Set<string>();
+  // `next`: the assignees of the cards at or near each touched column's top.
+  for (const cards of topsOf(sql, boardsOf(sql, i.files), NEXT_NAMES).values())
+    for (const c of cards)
+      for (const n of assigneesOf(frontOf(c.front))) out.add(n);
   for (const f of i.files) {
     if (!("deleted" in f) && f.kind === "decision")
       for (const n of forOf(f.front)) out.add(n);
@@ -517,6 +554,38 @@ function namesOf(sql: SqlStorage, i: CodeRecordIssues | null): string[] {
       continue;
     for (const n of mentionsOf(f.body)) out.add(n);
     for (const n of assigneesOf(f.front)) out.add(n);
+    // A closed or reopened issue may tell its parent's first assignee (its confirmer): a state
+    // changed reads the parent's row, one indexed read.
+    if (f.kind === "issue") {
+      const folder = issuesFolderOf(sql);
+      const k =
+        folder === null
+          ? null
+          : RecordSchema.effectiveSchema(sql, f.project, folder);
+      const was = frontOf(
+        RecordSql.selectFileRow(sql, "record_files", f.path)?.front,
+      );
+      const written = k === null ? undefined : f.front[k.parent];
+      const parent =
+        typeof written === "string"
+          ? written
+          : Array.isArray(written)
+            ? written[0]
+            : undefined;
+      if (
+        k !== null &&
+        typeof parent === "string" &&
+        JSON.stringify(was?.[k.state.key]) !==
+          JSON.stringify(f.front[k.state.key])
+      ) {
+        const path = RecordList.resolveParent(f.path, parent);
+        if (path !== null)
+          for (const n of assigneesOf(
+            frontOf(RecordSql.selectFileRow(sql, "record_files", path)?.front),
+          ))
+            out.add(n);
+      }
+    }
     // A new comment tells its issue's assignees.
     if (f.kind === "comment" && f.issue !== undefined)
       for (const n of assigneesOf(
@@ -540,7 +609,10 @@ const TELL_MAX = 20;
 /**
  * Whom a diff tells, by issue file: each @name its body or a comment's names that it didn't before
  * (mention: an edit tells only whom it adds), each assignee added (assign), a new comment's issue's
- * assignees and filer (comment), and a close or reopen's assignees and filer (state_change). The
+ * assignees and filer (comment), and a close or reopen to each assignee's confirmer: whoever filed
+ * the issue, else its parent's first assignee, never that assignee (goal_closed on a close,
+ * state_change on a reopen; the gateway's record-notify rule, assigned_by aside until the record
+ * knows who assigned). Closed is the issue's project's schema's closed value. The
  * first reason given an account is its own; the commit's author (the actor) is never told. Read
  * before the diff is applied: the live rows are what the files were.
  */
@@ -570,6 +642,33 @@ function tellsOf(
       const a = people.account(n);
       return a === null ? [] : [a];
     });
+  // Each project's state key and closed value, read once per diff.
+  const folder = issuesFolderOf(sql);
+  const schemas = new Map<
+    string,
+    { key: string; closed: string | null; parent: string }
+  >();
+  const schemaOf = (project: string) => {
+    let s = schemas.get(project);
+    if (s === undefined) {
+      const e =
+        folder === null
+          ? null
+          : RecordSchema.effectiveSchema(sql, project, folder);
+      s =
+        e === null
+          ? { key: "state", closed: null, parent: "parent" }
+          : { key: e.state.key, closed: e.state.closed, parent: e.parent };
+      schemas.set(project, s);
+    }
+    return s;
+  };
+  const firstOf = (v: unknown): string | null =>
+    typeof v === "string"
+      ? v
+      : Array.isArray(v) && typeof v[0] === "string"
+        ? v[0]
+        : null;
   for (const f of files) {
     if (!("deleted" in f) && f.kind === "decision") {
       // A decision file: whom `for:` newly names (decision), and its asker when it's decided or
@@ -625,9 +724,32 @@ function tellsOf(
     if (f.kind === "issue") {
       const had = new Set(assigneesOf(frontOf(was?.front)));
       tell(accounts(assigneesOf(f.front).filter((n) => !had.has(n))), "assign");
-      const state = f.front["state"];
-      if (was !== undefined && typeof state === "string" && was.state !== state)
-        tell([...holders, ...(filer === null ? [] : [filer])], "state_change");
+      const k = schemaOf(f.project);
+      const closedOf = (front: Record_.Front | undefined) =>
+        k.closed !== null &&
+        front !== undefined &&
+        firstOf(front[k.key]) === k.closed;
+      const [isClosed, wasClosed] = [
+        closedOf(f.front),
+        closedOf(frontOf(was?.front)),
+      ];
+      if (was !== undefined && isClosed !== wasClosed) {
+        const written = firstOf(f.front[k.parent]);
+        const parentPath =
+          written === null ? null : RecordList.resolveParent(f.path, written);
+        const parentAssignees =
+          parentPath === null
+            ? []
+            : accounts(assigneesOf(frontOf(live(parentPath)?.front)));
+        for (const a of holders) {
+          const confirmer =
+            filer !== null && filer !== a
+              ? filer
+              : parentAssignees.find((p) => p !== a);
+          if (confirmer !== undefined)
+            tell([confirmer], isClosed ? "goal_closed" : "state_change");
+        }
+      }
     } else if (was === undefined) {
       tell([...holders, ...(filer === null ? [] : [filer])], "comment");
       // A comment githost wrote: how each agent it mentions hears it, as judged then.
@@ -652,6 +774,59 @@ function tellsOf(
     if (tell.length > 0) result.set(path, { actor: e.actor, tell });
   }
   return result;
+}
+
+/**
+ * `next`: a column whose top card changed tells the new top's assignees and the old top's (if it's
+ * still an issue), each under that card's own subject, after whatever else its event tells. The
+ * actor is the diff's first author; never told. Bounded by NEXT_PROJECTS boards.
+ */
+function nextTells(
+  sql: SqlStorage,
+  tells: Map<string, { actor: Repo.AccountId | null; tell: Told[] }>,
+  before: ReadonlyMap<string, readonly { readonly path: string }[]>,
+  after: ReadonlyMap<
+    string,
+    readonly { readonly path: string; readonly front: string }[]
+  >,
+  files: readonly CodeRecordFile[],
+  people: RecordPeople.People,
+): void {
+  let actor: Repo.AccountId | null = null;
+  for (const f of files)
+    if (
+      !("deleted" in f) &&
+      f.changed_by !== undefined &&
+      f.changed_by !== null
+    ) {
+      actor = people.who(f.changed_by.author).accountId;
+      break;
+    }
+  const add = (path: string) => {
+    const row = RecordSql.selectFileRow(sql, "record_files", path);
+    if (row === undefined || row.kind !== "issue") return;
+    const ids = assigneesOf(frontOf(row.front)).flatMap((n) => {
+      const a = people.account(n);
+      return a === null || a === actor ? [] : [a];
+    });
+    if (ids.length === 0) return;
+    const e = tells.get(path) ?? { actor, tell: [] };
+    const had = new Set(e.tell.map((t) => t.accountId));
+    const more = ids
+      .filter((id) => !had.has(id))
+      .map((accountId) => ({ accountId, reason: "next" as const }));
+    tells.set(path, {
+      actor: e.actor,
+      tell: [...e.tell, ...more].slice(0, TELL_MAX),
+    });
+  };
+  for (const key of new Set([...before.keys(), ...after.keys()])) {
+    const was = before.get(key)?.[0]?.path;
+    const is = after.get(key)?.[0]?.path;
+    if (was === is) continue;
+    if (is !== undefined) add(is);
+    if (was !== undefined) add(was);
+  }
 }
 
 function finishIndex(sql: SqlStorage, i: CodeRecordIssues): void {
@@ -684,10 +859,14 @@ function applyIssues(
   if (i.mode === "diff") {
     // Who is told, read before the rows change: what each file names that it didn't.
     const tells = tellsOf(sql, i.files, people);
+    // `next`: each touched board's column tops, before and after the diff.
+    const boards = boardsOf(sql, i.files);
+    const topBefore = topsOf(sql, boards, 1);
     for (const f of i.files) {
       if ("deleted" in f) RecordSql.deleteFile(sql, f.path);
       else put(sql, "record_files", f, i.built_from, who, now);
     }
+    nextTells(sql, tells, topBefore, topsOf(sql, boards, 1), i.files, people);
     // The engine walks newest first; history is kept in the order it happened.
     for (const e of [...(i.history?.entries ?? [])].reverse())
       RecordSql.insertHistory(sql, e.subject, {

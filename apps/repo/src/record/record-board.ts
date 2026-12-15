@@ -761,8 +761,58 @@ function columnIssues(
   return { issues, truncated };
 }
 
+/**
+ * The first `n` cards of each open column of `project`'s board, as the board orders them (rank as
+ * a number, then path): who is on top, for `next` (record-ops). The closed value and "no state"
+ * aside. One bounded query (BOARD_SCAN rows).
+ */
+function columnTops(
+  sql: SqlStorage,
+  project: string,
+  issuesFolder: string,
+  n: number,
+): Map<string, { readonly path: string; readonly front: string }[]> {
+  const schema = RecordSchema.effectiveSchema(sql, project, issuesFolder);
+  const column = keyOr(schema.state.key, "state");
+  const order = keyOr(schema.rank, "rank");
+  const dueKey = keyOr(schema.due, "due");
+  const open = schema.state.values.filter((v) => v !== schema.state.closed);
+  const under = project === "" ? "" : project + "/";
+  const rows = sql
+    .exec<CardRow & Record<string, SqlStorageValue>>(
+      BOARD_CARDS,
+      pathOf(column),
+      pathOf(column),
+      pathOf(order),
+      pathOf(order),
+      pathOf(dueKey),
+      pathOf(dueKey),
+      under,
+      project === "" ? PATH_END : project + "0",
+      project,
+      under.length,
+      under,
+      Record_.BOARD_SCAN,
+      JSON.stringify(open),
+      null,
+      null,
+      JSON.stringify([]),
+      n,
+    )
+    .toArray();
+  const out = new Map<string, { path: string; front: string }[]>();
+  for (const r of rows)
+    if (r.place !== null)
+      out.set(r.place, [
+        ...(out.get(r.place) ?? []),
+        { path: r.path, front: r.front },
+      ]);
+  return out;
+}
+
 export type { ItemKeys };
 export {
+  columnTops,
   DATE,
   PATH_END,
   BOARD_ALL,
