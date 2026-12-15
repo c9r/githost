@@ -105,6 +105,7 @@ describe("Repo: the rewrite job", () => {
         pick: `${key}/old.pack`,
         key: `${key}/out.pack`,
         extras: [],
+        older: [],
       };
       sql.exec(
         "INSERT OR REPLACE INTO meta (k, v) VALUES ('reclaim_job', ?)",
@@ -173,6 +174,7 @@ describe("Repo: the rewrite job", () => {
         pick: `${key}/old.pack`,
         key: `${key}/out.pack`,
         extras: [],
+        older: [],
       };
       sql.exec(
         "INSERT OR REPLACE INTO meta (k, v) VALUES ('reclaim_job', ?)",
@@ -259,6 +261,137 @@ describe("Repo: the rewrite job", () => {
       expect(
         sql.exec("SELECT 1 FROM meta WHERE k = 'reclaim_job'").toArray(),
       ).toEqual([]);
+    });
+  });
+
+  // rev-engine's E1: the rewrite leaves to an older pack what it holds; a repack that merged that
+  // older pack (unfrozen, so a merge may take it while the frozen pick stays) left out what the
+  // pick still held. Both swapped, the object was in no pack.
+  it("no repack runs while a rewrite is under way, and a rewrite whose older pack left the list is dropped", async () => {
+    const { stub, key } = await freshRepo();
+    await runInDurableObject(stub, async (inst: Repo, state) => {
+      const sql = state.storage.sql;
+      const meta = (k: string) =>
+        sql
+          .exec<{ v: string }>("SELECT v FROM meta WHERE k = ?", k)
+          .toArray()[0]?.v;
+      const listed = () =>
+        sql
+          .exec<{ key: string }>("SELECT key FROM packs ORDER BY seq")
+          .toArray()
+          .map((r) => r.key);
+      const [older, pick, a, b] = ["older", "pick", "a", "b"].map(
+        (n) => `${key}/${n}.pack`,
+      );
+      // An unfrozen older pack, the frozen pick (over half the merge cap), and two newer ones, the
+      // last overlapping: a repack is due, and its plan takes `older` but not the pick.
+      sql.exec(
+        "INSERT INTO packs (key, objects, bytes, duplicates, agent, at) VALUES (?, 5, 100, 0, 'a', ?), (?, 9, 9000000000000, 3, 'a', ?), (?, 1, 100, 0, 'a', ?), (?, 1, 100, 1, 'a', ?)",
+        older,
+        Date.now(),
+        pick,
+        Date.now(),
+        a,
+        Date.now(),
+        b,
+        Date.now(),
+      );
+      sql.exec(
+        "INSERT INTO refs (name, oid) VALUES ('refs/heads/main', ?)",
+        "a".repeat(40),
+      );
+      const job = { pick, key: `${key}/out.pack`, extras: [], older: [older] };
+      sql.exec(
+        "INSERT OR REPLACE INTO meta (k, v) VALUES ('reclaim_job', ?)",
+        JSON.stringify(job),
+      );
+      const rewrites: Sent[] = [];
+      const repacks: unknown[] = [];
+      let answer: () => Response = () =>
+        Response.json({ running: true }, { status: 202 });
+      patchEnv(inst, {
+        EngineDomain: {
+          idFromName: (name: string) => name,
+          get: () => ({
+            fetch: async (req: Request) => {
+              if (req.url.endsWith("/rewrite")) {
+                rewrites.push(await req.json<Sent>());
+                return answer();
+              }
+              if (req.url.endsWith("/repack")) {
+                repacks.push(await req.json());
+                return Response.json({ objects: 7, bytes: 300 });
+              }
+              if (req.url.endsWith("/forget"))
+                return Response.json({ forgotten: 1 });
+              return new Response("not in this test", { status: 503 });
+            },
+          }),
+        },
+      });
+
+      // While the rewrite runs, the alarm collects it and repacks nothing.
+      await inst.alarm();
+      expect(repacks, "no repack while a rewrite is under way").toEqual([]);
+      expect(rewrites.length).toBe(1);
+      expect(meta("reclaim_job")).toBeDefined();
+
+      // The older pack leaves the list while the call is out (a repack that ran before this
+      // guard, or any other way): the answer is refused, and its output and extras are garbage.
+      answer = () => {
+        sql.exec("DELETE FROM packs WHERE key = ?", older);
+        return done([{ key: `${key}/x.pack`, objects: 1, bytes: 10 }]);
+      };
+      sql.exec("UPDATE meta SET v = '0' WHERE k = 'reclaim_retry'");
+      await inst.alarm();
+      expect(rewrites.length).toBe(2);
+      expect(meta("reclaim_job"), "dropped").toBeUndefined();
+      expect(listed(), "the pick stays, not replaced").toEqual([pick, a, b]);
+      const garbage = sql
+        .exec<{ key: string }>("SELECT key FROM pack_garbage ORDER BY key")
+        .toArray()
+        .map((r) => r.key);
+      expect(garbage).toContain(job.key);
+      expect(garbage).toContain(`${key}/x.pack`);
+      expect(garbage).not.toContain(pick);
+
+      // Once no rewrite is under way, the repack goes.
+      await inst.alarm();
+      expect(repacks.length).toBe(1);
+    });
+  });
+
+  it("a rewrite job begun before older packs were kept is dropped, never swapped", async () => {
+    const { stub, key } = await freshRepo();
+    await runInDurableObject(stub, async (inst: Repo, state) => {
+      const sql = state.storage.sql;
+      sql.exec(
+        "INSERT INTO packs (key, objects, bytes, duplicates, agent, at) VALUES (?, 9, 900, 0, 'a', ?)",
+        `${key}/old.pack`,
+        Date.now(),
+      );
+      const job = {
+        pick: `${key}/old.pack`,
+        key: `${key}/out.pack`,
+        extras: [],
+      };
+      sql.exec(
+        "INSERT OR REPLACE INTO meta (k, v) VALUES ('reclaim_job', ?)",
+        JSON.stringify(job),
+      );
+      const calls: Sent[] = [];
+      patchEnv(inst, { EngineDomain: engine(calls, [], () => done([])) });
+      await inst.alarm();
+      expect(calls.length, "no engine call").toBe(0);
+      expect(
+        sql.exec("SELECT 1 FROM meta WHERE k = 'reclaim_job'").toArray(),
+      ).toEqual([]);
+      expect(
+        sql
+          .exec<{ key: string }>("SELECT key FROM packs")
+          .toArray()
+          .map((r) => r.key),
+      ).toEqual([`${key}/old.pack`]);
     });
   });
 });
