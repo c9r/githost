@@ -43,6 +43,15 @@ const READS_ROUTES: readonly Route[] = [
   },
   {
     aspect: "reads",
+    method: "GET",
+    path: "/reads/assignable",
+    accepts: [service(FRONTS, "reads")],
+    subrequests: 4,
+    summary:
+      "A repository's assignee picker (?owner=&name=&q=&limit=): the directory's repository (and an agent owner's person), its Tenant's ids, the directory's names.",
+  },
+  {
+    aspect: "reads",
     method: "POST",
     path: "/reads/sources",
     accepts: [service(["repo"], "sources")],

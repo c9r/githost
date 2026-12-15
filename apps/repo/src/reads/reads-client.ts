@@ -100,6 +100,21 @@ async function readSearch(
   ).json<Reads.SearchAnswer>();
 }
 
+/** `GET /reads/assignable` (a front's `reads`): 404 when the reader can't see the repository. */
+async function readAssignable(
+  access: Reads.Access,
+  q: Reads.AssignableQuery,
+): Promise<Reads.AssignableAnswer> {
+  return (
+    await callReads(
+      access,
+      "GET",
+      "/reads/assignable" +
+        query({ owner: q.owner, name: q.name, q: q.q, limit: q.limit }),
+    )
+  ).json<Reads.AssignableAnswer>();
+}
+
 /** `POST /reads/sources` (repo `sources`): the merge's child. */
 async function readSources(
   access: Reads.Access,
@@ -111,6 +126,7 @@ async function readSources(
 }
 
 export {
+  readAssignable as assignable,
   readEvents as events,
   readRepos as repos,
   readReviews as reviews,

@@ -255,6 +255,22 @@ async function expandTenantTeams(
   ).json<Reach.TeamsExpandAnswer>();
 }
 
+/** `GET /reach/assignable` (a reader of the repository, or repo `reads` on its seal): ids only. */
+async function tenantAssignable(
+  access: Tenant.DomainAccess,
+  ref: Tenant.Ref,
+  repoId: number,
+): Promise<Reach.AssignableAnswer> {
+  return (
+    await callTenant(
+      access,
+      ref,
+      "GET",
+      "/reach/assignable" + query({ repoId }),
+    )
+  ).json<Reach.AssignableAnswer>();
+}
+
 /** `GET /reach/members` (a principal inside): with `role`, only owners or only members. */
 async function listTenantMembers(
   access: Tenant.DomainAccess,
@@ -797,6 +813,7 @@ export {
   tenantGrant as grant,
   tenantMembersWhich as membersWhich,
   tenantTeamsWhich as teamsWhich,
+  tenantAssignable as assignable,
   expandTenantTeams as expandTeams,
   tenantPeople as people,
   tenantReposByName as reposByName,
