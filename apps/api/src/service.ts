@@ -50,6 +50,7 @@ import * as MessagesOps from "./rest/messages-ops.ts";
 import * as SessionsOps from "./rest/sessions-ops.ts";
 import * as TokensOps from "./rest/tokens-ops.ts";
 import * as RestOps from "./rest/rest-ops.ts";
+import { tagged } from "./rest/rest-http.ts";
 import {
   RateRefused,
   rateOf,
@@ -2094,10 +2095,14 @@ async function answerApiRequest(
     // A stranger's JSON leaves out what's about people (rest/strangers.ts), for every route.
     return settleRate(
       request,
-      await answerStranger(
+      await tagged(
         request,
         url,
-        await routeApiService({ env, url, path: url.pathname, request }),
+        await answerStranger(
+          request,
+          url,
+          await routeApiService({ env, url, path: url.pathname, request }),
+        ),
       ),
       after,
     );

@@ -35,11 +35,8 @@ import {
   MAX_BODY_BYTES,
   bodyTooLarge,
   boundedText,
-  etagOf,
   json,
   movedResponse,
-  notModified,
-  notModifiedResponse,
   pageQueryOf,
   pageResponse,
 } from "./rest-http.ts";
@@ -461,9 +458,7 @@ async function getRepo(
 ): Promise<Response> {
   const found = await Repos.getRepo(await depsOf(call), owner, name);
   if (found.redirected) return movedResponse(found.url);
-  const etag = etagOf(found.version);
-  if (notModified(call.request, etag)) return notModifiedResponse(etag);
-  return json(found.repository, 200, { ETag: etag });
+  return json(found.repository);
 }
 
 /**
@@ -531,9 +526,7 @@ async function getRepoById(call: RestCall, id: string): Promise<Response> {
       message: "Not Found",
     });
   const found = await Repos.getRepoById(await depsOf(call), n);
-  const etag = etagOf(found.version);
-  if (notModified(call.request, etag)) return notModifiedResponse(etag);
-  return json(found.repository, 200, { ETag: etag });
+  return json(found.repository);
 }
 
 export type { RestCall, RestCaller };

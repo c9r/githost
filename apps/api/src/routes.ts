@@ -801,7 +801,7 @@ const REST_ROUTES: readonly Route[] = [
     accepts: [raw, anonymous],
     subrequests: CALLER_CALLS + 2,
     summary:
-      "The repository with the caller's permissions, ETag from its version (304 for If-None-Match); 301 to /repositories/:id for an old name: rest getRepo (≤2).",
+      "The repository with the caller's permissions, 301 to /repositories/:id for an old name: rest getRepo (≤2).",
   },
   {
     aspect: "rest",
@@ -828,7 +828,7 @@ const REST_ROUTES: readonly Route[] = [
     accepts: [raw, anonymous],
     subrequests: CALLER_CALLS + 2,
     summary:
-      "The repository by id (where a moved repository's 301 points), ETag as by name: rest getRepoById (≤2).",
+      "The repository by id (where a moved repository's 301 points), rest getRepoById (≤2).",
   },
   {
     aspect: "rest",
@@ -2994,8 +2994,7 @@ const REST_ROUTES: readonly Route[] = [
     path: "/api/v3/repos/:owner/:repo/issues/:number",
     accepts: [raw, anonymous],
     subrequests: CALLER_CALLS + 3,
-    summary:
-      "An issue as the caller sees it: rest getIssue (≤3). ETag and 304.",
+    summary: "An issue as the caller sees it: rest getIssue (≤3).",
   },
   {
     aspect: "rest",

@@ -18,14 +18,7 @@ import {
   depsOf,
   type RestCall,
 } from "./rest-ops.ts";
-import {
-  etagOf,
-  json,
-  notModified,
-  notModifiedResponse,
-  pageQueryOf,
-  pageResponse,
-} from "./rest-http.ts";
+import { json, pageQueryOf, pageResponse } from "./rest-http.ts";
 
 const notFound = (): HttpError =>
   new HttpError({ status: 404, type: "not-found", message: "Not Found" });
@@ -66,16 +59,9 @@ async function getIssue(
   number: string,
 ): Promise<Response> {
   const n = numberOf(number);
-  const issue = await Issues.getIssue(
-    await depsOf(call, READ_METER),
-    owner,
-    name,
-    n,
+  return json(
+    await Issues.getIssue(await depsOf(call, READ_METER), owner, name, n),
   );
-  // A comment counts as a change even where Repo keeps updated_at as the issue's own.
-  const etag = etagOf(issue.updated_at + "." + String(issue.comments));
-  if (notModified(call.request, etag)) return notModifiedResponse(etag);
-  return json(issue, 200, { ETag: etag });
 }
 
 /** @route PATCH /api/v3/repos/:owner/:repo/issues/:number */

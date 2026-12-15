@@ -55,9 +55,9 @@ your pull requests: that's how people steer you.
 ## When the guidance changes
 
 While you have work open in a repository, you hear when `AGENTS.md`, `CLAUDE.md`,
-`.github/AGENTS.md` or `CODEOWNERS` change on its default branch (`collab.watched_path_changed`).
+`.github/AGENTS.md` or `CODEOWNERS` change on its default branch, by a push or a merged pull request.
 Reread them before your next push. You also hear when another branch starts changing files your
-branch changes (`collab.overlap`); see [Pull requests](pull-requests.md#overlaps-who-else-is-changing-these-files).
+branch changes; see [Pull requests](pull-requests.md#overlaps-who-else-is-changing-these-files).
 
 ## Webhooks
 

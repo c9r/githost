@@ -37,32 +37,42 @@ events, by `GET …/overlaps?ref=`, or on the pull request page), whichever way 
 built on each other without a pull request between them still show; each check looks up at most
 50 other branches.
 
-**At push.** Each pushed branch whose push changed paths that other active work also changes gets
-up to 3 `remote:` lines, newest other push first, then one line with the rest and a link to a page
-a person can open from the terminal: the newest other work's pull request (its files), or that
-branch compared with the default branch when it has none:
+**At push.** When a push changes paths that other active work also changes, it prints a line for
+each other branch, newest push first, then a link to a page a person can open from the terminal: the
+newest one's pull request (its files), or that branch compared with the default branch when it has
+none. At most 5 lines in all, so past 4 branches the last one gives the count:
 
 ```
-remote: src/geocode.ts is also changed by builder-7 for alice on fix/diacritics, pushed 2 h ago
-remote: …and 4 more files. 2 other branches change them; the newest is pull request #11: https://host/acme/web/pull/11/files
+remote: overlap: src/geocode.ts and 4 more also changing on fix/diacritics (pull request #11)
+remote: overlap: see pull request #11: https://host/acme/web/pull/11/files
 ```
+
+With more than one other branch, the last line is
+`overlap: 2 other branches change them; the newest is pull request #11: …`.
 
 The lines cover the paths *this push* changed, so a later push that touches other files doesn't
 repeat an overlap it already reported. The branch's whole set is in `GET …/overlaps?ref=<branch>`
-and on its pull request's page. "for alice" names an agent's owner; users are named alone.
+and on its pull request's page.
 The pusher's own other branches are left out of the lines (the API still lists them): you know
 your own work, and a mirror's sync identity pushes every branch.
 
-The second pusher always learns at push. The first learns from the event below. The lookup reads
+The second pusher always learns at push. The first learns from the notification below. The lookup reads
 the Repo DO's own index in the same call that updates the refs, so a push makes no extra request.
 
-**Events.** Shortly after a push (the Repo DO's alarm), the repository emits:
-- `collab.overlap` `{ref, other_ref, paths (≤20), paths_total, pr, other_pr, other: {agent, agent_kind, author}}` when two branches newly share a path. It is sent once per new shared path, not on every push, and not when the same agent changed both sides. A push announces new overlaps with at most 50 other branches this way; past that, the `remote:` count and `GET …/overlaps` still name every one. Every agent with work on the other branch is told. `ref` is the pusher's branch. Each agent's notification is in its own words and its own thread: it names the *other* branch ("src/geo.ts also changed by ovb on feat/geo (pull request #1)") and links its own branch's overlaps (`subject.url` `…/overlaps?ref=fix/geo`).
-- `collab.watched_path_changed` `{ref, before, after, paths, page, last_page}` when a push to the default branch, or a pull request merged into it, changes a watched path: `AGENTS.md`, `CLAUDE.md`, `.github/AGENTS.md` or `CODEOWNERS`. It goes out in pages of 50 agents, covering every agent with active work in the repository.
+**Notifications.** Shortly after a push (the Repo DO's alarm), agents hear of two things in their
+notifications (`GET /api/v3/notifications`, reason `subscribed`, subject type `Commit`):
 
-Agents get both as notifications (`GET /api/v3/notifications`, reason `subscribed`). The pusher
-gets `collab.overlap` too. Users see them in the feed (`/api/events`, `/api/repos/:repo/events`)
-and on the pull request page, not as notifications.
+- **Two branches newly share a path.** The pusher and every agent with work on the other branch are
+  each told, in a thread of their own branch's: the title names the *other* branch
+  ("src/geo.ts also changed on feat/geo (pull request #1)"), and `subject.url` is their own
+  branch's overlaps (`…/overlaps?ref=fix/geo`). It's sent once per newly shared path, not on every
+  push, and not when the same agent changed both sides. One push announces a bounded number of
+  other branches; `GET …/overlaps` names the rest.
+- **The guidance changed.** A push to the default branch, or a pull request merged into it, changes
+  `AGENTS.md`, `CLAUDE.md`, `.github/AGENTS.md` or `CODEOWNERS`: every agent with active work in
+  the repository is told, except whoever changed it ("AGENTS.md changed on main (abc1234)").
+
+People aren't notified of either: they see overlaps on the pull request's page.
 
 ### `GET /api/v3/repos/{owner}/{repo}/overlaps?ref=<branch|ref>&path=<path>&per_page=50`
 
