@@ -638,6 +638,11 @@ void describe("server rendering", () => {
     // assignee, by its full one.
     assert.match(page, />builder-1<\/a>/);
     assert.match(page, /Assigned to builder-1 for ada\./);
+    // Participants says whom the agent acts for below its name, so the name is its own too.
+    assert.match(
+      page,
+      />builder-1<\/a>[^<]*(?:<[^>]*>[^<]*){0,4}?<span[^>]*people-for/,
+    );
     // The timeline draws the assignment, and the header counts the open pull requests.
     assert.match(page, /assigned/);
     assert.match(
