@@ -276,3 +276,47 @@ export async function exportAccounts(
     next: rows.length > n ? page.at(-1)?.login_lc : undefined,
   };
 }
+
+/** An owned agent's name, as its owner's object holds it. */
+export interface AgentName {
+  readonly id: number;
+  readonly ownerId: number;
+  readonly name: string;
+}
+
+/**
+ * Copy an owned agent's name into the display index (design/directory.md, "Agents' names"): an
+ * upsert, so a retried create, or a rename, writes it again. Its retirement is left as it is.
+ * One subrequest.
+ */
+export async function putAgent(w: Writer, a: AgentName): Promise<void> {
+  if (a.id < AGENT_IDS)
+    throw new RangeError("not an owned agent's id: " + String(a.id));
+  await write(w, [
+    statement<never[]>({
+      sql:
+        "INSERT INTO agents (id, owner_id, name, name_lc) VALUES (?, ?, ?, ?) " +
+        "ON CONFLICT (id) DO UPDATE SET owner_id = excluded.owner_id, name = excluded.name, " +
+        "name_lc = excluded.name_lc",
+      params: [a.id, a.ownerId, a.name, lc(a.name)],
+    }),
+  ]);
+}
+
+/**
+ * Mark an owned agent retired in the display index; its row stays, so history still names it.
+ * Never undone. One subrequest. Whether it changed (false when already retired or absent).
+ */
+export async function retireAgent(
+  w: Writer,
+  id: number,
+  at = Date.now(),
+): Promise<boolean> {
+  const [rows] = await write(w, [
+    statement<{ id: number }[]>({
+      sql: "UPDATE agents SET retired_at = ? WHERE id = ? AND retired_at IS NULL RETURNING id",
+      params: [at, id],
+    }),
+  ]);
+  return rows.length > 0;
+}
