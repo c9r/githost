@@ -1162,7 +1162,7 @@ try {
   const printOnce = () => {
     if (claim !== undefined)
       say(
-        `\n  Claim the first administrator account (one use; anyone with this link can claim it):\n  ${origin}/signin/claim?code=${claim}`,
+        `\n  Claim the first administrator account (one use; anyone with this link can claim it):\n  ${origin}/join/claim?code=${claim}`,
       );
     if (acceptanceToken !== undefined)
       say(
@@ -1235,7 +1235,7 @@ try {
     say(
       `\n  Claim the first administrator account (one use; anyone with this link can claim it):`,
     );
-    say(`  ${origin}/signin/claim?code=${claim}`);
+    say(`  ${origin}/join/claim?code=${claim}`);
   } else if (claimed?.claim === true)
     say(
       "\n  The instance is unclaimed, and its claim link was printed by an earlier run. `pnpm selfhost --new-claim` issues a new one.",

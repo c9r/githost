@@ -1,19 +1,21 @@
 ---
-// Sign in: with a provider this instance has enabled (GitHub, Google, its own OIDC; the gateway's
-// src/signin/flow.ts runs the flow), or with a name and token (agents, and people's recovery path).
+// Sign in: with a provider this instance has enabled (GitHub, Google, its own OIDC; auth's
+// /signin/<provider> runs the flow), or with a name and token (agents, and people's recovery path),
+// which auth exchanges for a web session (lib/services/token-signin.ts).
 import AuthSheet from "../components/AuthSheet.astro";
 import Button from "../components/Button.astro";
 import Flash from "../components/Flash.astro";
 import ProviderButton from "../components/ProviderButton.astro";
-import { ApiError, type Me, type SignInInfo } from "../lib/api";
-import { errorText, safeNext } from "../lib/signin";
+import { errorText, noSignInInfo, safeNext } from "../lib/signin";
+import { ANON_PERIOD_S } from "../lib/services/identity";
+import { signInWithToken } from "../lib/services/token-signin";
 import { COPY } from "../lib/brand-copy";
-import { sessionCookieName } from "../middleware";
+import { sessionCookieName } from "../lib/session-cookie";
 
 const next = safeNext(Astro.url.searchParams.get("next"));
 // Signed in already: no second sign-in (the owner, 2026-12-14), with a token or a provider. Say who,
 // and where connecting a provider happens: Settings → Sign-in methods, never a sign-in here.
-const me: Me | null = Astro.locals.session !== null ? await Astro.locals.api.me().catch(() => null) : null;
+const me = Astro.locals.me;
 let error: string | null = errorText(Astro.url.searchParams.get("error"));
 let name = "";
 let tokenOpen = false;
@@ -26,31 +28,39 @@ if (me === null && Astro.request.method === "POST") {
   if (!name || !token) {
     error = "Enter your name and your token.";
   } else {
+    const services = Astro.locals.services;
     try {
-      const s = await Astro.locals.api.signIn(name, token);
-      Astro.cookies.set(sessionCookieName(Astro.url.protocol === "https:"), s.session, {
-        path: "/",
-        httpOnly: true,
-        sameSite: "lax",
-        secure: Astro.url.protocol === "https:",
-        expires: new Date(s.expiresAt),
+      const s = await signInWithToken(name, token, {
+        AccountDomain: (await services.env()).AccountDomain,
+        spend: (what) => services.budget.spend(what),
+        chargeAddress: () => services.chargeAddress(),
       });
-      return Astro.redirect(next, 303);
+      if (s.kind === "session") {
+        Astro.cookies.set(sessionCookieName(Astro.url.protocol === "https:"), s.session, {
+          path: "/",
+          httpOnly: true,
+          sameSite: "lax",
+          secure: Astro.url.protocol === "https:",
+          expires: new Date(s.expiresAt),
+        });
+        return Astro.redirect(next, 303);
+      }
+      if (s.kind === "limited") {
+        Astro.locals.retryAfter = ANON_PERIOD_S;
+        Astro.locals.retryPath = "/signin";
+        return Astro.rewrite("/429");
+      }
+      error = "That name and token don't match an identity here.";
+      Astro.response.status = 401;
     } catch (e) {
-      if (e instanceof ApiError && (e.status === 401 || e.status === 403 || e.status === 400)) error = "That name and token don't match an identity here.";
-      else if (e instanceof ApiError && e.status === 404) error = "This host's API isn't available yet, so nobody can sign in.";
-      else error = `Signing in failed: ${(e as Error).message}`;
-      Astro.response.status = e instanceof ApiError && e.status < 500 ? 401 : 502;
+      error = `Signing in failed: ${(e as Error).message}`;
+      Astro.response.status = 502;
     }
   }
 }
 
-let info: SignInInfo = { providers: [], claim: false };
-try {
-  info = await Astro.locals.api.signInInfo();
-} catch {
-  // An older gateway, or none: the token form still works.
-}
+// No sign-in info: the token form still works.
+const info = await Astro.locals.services.signInInfo().catch(() => noSignInInfo);
 const providers = info.providers;
 const instance = info.name || "githost";
 // From the front page's "Create an account" (only offered when joining is possible): the same
@@ -68,7 +78,7 @@ const back = next === "/" ? undefined : (next.split(/[?#]/)[0] ?? next).slice(0,
   <div class="auth-signed-in">
     <Button variant="primary" href={next} size="lg" block>Continue{back !== undefined ? ` to ${back.replace(/^\//, "")}` : ""}</Button>
     {me.kind !== "agent" && <Button href="/settings/sign-in" size="lg" block>Sign-in methods</Button>}
-    <form method="post" action="/signout"><Button variant="invisible" type="submit" block>Sign out to use another account</Button></form>
+    <form method="post" action="/signin/out"><input type="hidden" name="next" value="/signin" /><Button variant="invisible" type="submit" block>Sign out to use another account</Button></form>
   </div>
 </AuthSheet>
 ) : (
