@@ -236,7 +236,6 @@ const run: Ci.RunVal = {
   suiteId: 1,
   cancelRequested: false,
   approved: null,
-  noSecrets: null,
   dispatch: null,
   pulls: [2],
   createdAt: T0,
@@ -256,6 +255,8 @@ const job = (
   runId: 1,
   attempt: 1,
   suiteId: 1,
+  key: name,
+  needs: name === "test" ? ["lint"] : [],
   headOid: OID_B,
   headBranch: "wrap-header",
   name,
@@ -292,6 +293,7 @@ const job = (
     annotationsDropped: 0,
   },
   log: "stored",
+  logExpiresAt: T0 + 90 * 86_400_000,
   workflowName: "CI",
   runEvent: "pull_request",
   summaryBytes: null,
@@ -413,10 +415,10 @@ const delivery: Webhooks.DeliveryVal = {
 
 const event: Events.Val = {
   seq: 42,
-  type: "pulls.merged",
+  type: "refs.pushed",
   actor: OWNER,
-  subject: { kind: "pull", id: "3" },
-  payload: { number: 3, method: "squash", oid: OID_M },
+  subject: { kind: "ref", id: "refs/heads/main" },
+  payload: { ref: "refs/heads/main", old: OID_A, new: OID_M, forced: false },
   mentions: [44],
   at: T0 + 3000,
 };

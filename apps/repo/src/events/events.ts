@@ -12,29 +12,72 @@ type EventJson =
   | readonly EventJson[]
   | { readonly [key: string]: EventJson };
 
+/**
+ * What an event can be about: closed, so a reader (github-shapes' deliveries, the Tenant's ingest)
+ * can switch on it exhaustively. A comment's kind says which: on an issue or a pull request's
+ * conversation, or on a pull request's diff (GitHub's issue_comment and pull_request_review_comment).
+ */
+type EventSubjectKind =
+  | "repo"
+  | "ref"
+  | "issue"
+  | "issue-comment"
+  | "pull"
+  | "review"
+  | "review-comment"
+  | "release"
+  | "run"
+  | "job"
+  | "suite"
+  | "check"
+  | "status"
+  | "webhook";
+
+/**
+ * The event types of plat-actors' aspects. collab's aspects (issues, pulls, merge, record) add theirs
+ * to EventType as they land; nothing appends a type that isn't in the union.
+ */
+type ShellEventType =
+  | "repo.created"
+  | "repo.edited"
+  | "repo.deleted"
+  | "repo.transferred"
+  | "repo.forked"
+  /** One per ref an update moved: `old` zero for a create, `new` zero for a delete. */
+  | "refs.pushed"
+  | "releases.created"
+  | "releases.published"
+  | "releases.edited"
+  | "releases.deleted"
+  | "runs.requested"
+  | "runs.in_progress"
+  | "runs.completed"
+  | "jobs.queued"
+  | "jobs.waiting"
+  | "jobs.in_progress"
+  | "jobs.completed"
+  | "suites.requested"
+  | "suites.completed"
+  | "checks.created"
+  | "checks.completed"
+  | "checks.rerequested"
+  | "statuses.created"
+  | "webhooks.created"
+  | "webhooks.edited"
+  | "webhooks.deleted";
+
+type EventType = ShellEventType;
+
 /** What the event is about. */
 interface EventSubject {
-  readonly kind:
-    | "repo"
-    | "ref"
-    | "issue"
-    | "comment"
-    | "pull"
-    | "review"
-    | "release"
-    | "run"
-    | "job"
-    | "check"
-    | "status"
-    | "webhook"
-    | (string & {});
+  readonly kind: EventSubjectKind;
   /** Its id within the repository: an issue's number, a ref's name, a run's id. */
   readonly id: string;
 }
 
 interface EventDef {
-  /** `<aspect>.<action>`: `issues.opened`, `pulls.merged`, `refs.pushed`, `repo.deleted`. */
-  readonly type: `${string}.${string}`;
+  /** `<aspect>.<action>`: `refs.pushed`, `repo.deleted`. */
+  readonly type: EventType;
   /** null for work done for no one (a scheduled close, a watchdog). */
   readonly actor: Repo.Actor | null;
   readonly subject: EventSubject;
@@ -52,6 +95,8 @@ interface EventVal extends EventDef {
 export type {
   EventJson as Json,
   EventSubject as Subject,
+  EventSubjectKind as SubjectKind,
+  EventType as Type,
   EventDef as Def,
   EventVal as Val,
 };
