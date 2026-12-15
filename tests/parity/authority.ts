@@ -4790,7 +4790,7 @@ export const area: Area = {
       check:
         'PATCH /issues/:n {state:"open"} on a merged pull request is refused (422 "a merged pull request cannot be reopened"); setState is shared by every route.',
       system: "apps/repo/src/issues/issues-ops.ts:596",
-      anchor: "invalid(\"a merged pull request cannot be reopened\");",
+      anchor: 'invalid("a merged pull request cannot be reopened");',
       status: "same",
       how: "",
       owner: "collab-port",
@@ -4802,7 +4802,8 @@ export const area: Area = {
       check:
         "Reopening a pull request (any route, including PATCH /issues/:n) is refused when MAX_TRACKING (100) open pulls already track its head branch.",
       system: "apps/repo/src/issues/issues-ops.ts:644",
-      anchor: "if (patch.state === \"open\" && row.state === \"closed\") mayReopen(access, row);",
+      anchor:
+        'if (patch.state === "open" && row.state === "closed") mayReopen(access, row);',
       status: "same",
       how: "",
       owner: "collab-port",
@@ -5264,7 +5265,7 @@ export const area: Area = {
       check:
         "PATCH /pulls/:n base must be an existing branch of this repository (its tip read from the repo's refs; 422 when absent).",
       system: "apps/repo/src/pulls/pulls-ops.ts:459",
-      anchor: "? invalid(\"base must be a branch of this repository\")",
+      anchor: '? invalid("base must be a branch of this repository")',
       status: "same",
       how: "",
       owner: "collab-port",
@@ -5276,7 +5277,7 @@ export const area: Area = {
       check:
         "The draft state (store.ts:1142) and the base (store.ts:1189) of a closed or merged pull cannot be changed (422).",
       system: "apps/repo/src/pulls/pulls-ops.ts:453",
-      anchor: "invalid(\"this pull request is closed: reopen it first\");",
+      anchor: 'invalid("this pull request is closed: reopen it first");',
       status: "same",
       how: "",
       owner: "collab-port",
@@ -5969,7 +5970,7 @@ export const area: Area = {
       check:
         "Converting a pull to a draft turns its auto-merge off, so it needs re-enabling after it is ready again.",
       system: "apps/repo/src/merge-queue/merge-queue-ops.ts:1158",
-      anchor: "\"the pull request was converted to a draft\",",
+      anchor: '"the pull request was converted to a draft",',
       status: "same",
       how: "",
       owner: "collab-port",
