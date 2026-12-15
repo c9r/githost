@@ -140,7 +140,7 @@ function readList(
   );
   const seen = new Set<string>();
   const items = all.map((r) => {
-    const front = JSON.parse(r.front) as Record<string, unknown>;
+    const front = RecordBoard.frontJson(r.front);
     for (const k of Object.keys(front)) seen.add(k);
     const item = RecordBoard.itemOf(r, front, keys);
     const written = item.parent?.path ?? null;
@@ -148,7 +148,8 @@ function readList(
       r,
       front,
       item,
-      parent: written === null ? null : RecordBoard.resolveParent(r.path, written),
+      parent:
+        written === null ? null : RecordBoard.resolveParent(r.path, written),
     };
   });
   const titles = new Map(all.map((r) => [r.path, r.title]));

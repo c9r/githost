@@ -1290,7 +1290,7 @@ function fileOf(r: RecordSql.ListedRow): Record_.File {
     id: r.comment_id,
     issue: r.issue,
     title: r.title,
-    front: JSON.parse(r.front) as Record_.Front,
+    front: RecordFeed.frontOf(r.front),
     state: r.state,
     branch: r.branch,
     diverged: r.diverged !== 0,

@@ -270,4 +270,13 @@ async function step(access: Repo.ContextAccess, now: number): Promise<void> {
 }
 
 export type { FileCard };
-export { FEED_PATHS, FOR_NAMES, marked, markedAll, step, cardOf, namesOf };
+export {
+  FEED_PATHS,
+  FOR_NAMES,
+  marked,
+  markedAll,
+  step,
+  cardOf,
+  namesOf,
+  frontOf,
+};
