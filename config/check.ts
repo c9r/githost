@@ -135,7 +135,9 @@ function instanceFile(): string {
               ? "9001"
               : l.binding === "GitLimiter"
                 ? "9003"
-                : "9002",
+                : l.binding === "GitStartLimiter"
+                  ? "9004"
+                  : "9002",
         })),
         containers: r.containers.map((c) => ({
           ...c,

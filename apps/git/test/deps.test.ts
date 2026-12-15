@@ -117,6 +117,9 @@ function env(auth: DomainStreamStub, limiter?: RateLimit): GitEnv {
     GitLimiter: limiter ?? {
       limit: () => Promise.resolve({ success: true }),
     },
+    GitStartLimiter: limiter ?? {
+      limit: () => Promise.resolve({ success: true }),
+    },
     SERVICE_KEYS: GIT.ring,
     PRINCIPAL_PUBLIC_KEYS,
     SERVICE_PUBLIC_KEYS,
@@ -289,8 +292,8 @@ describe("git's isolate caches and limiter", () => {
       }),
       NO_PACKS,
     );
-    expect(await deps.admitAnonymous("192.0.2.1")).toBe(true);
-    expect(await deps.admitAnonymous("192.0.2.1")).toBe(false);
+    expect(await deps.admitAnonymous("192.0.2.1", true)).toBe(true);
+    expect(await deps.admitAnonymous("192.0.2.1", false)).toBe(false);
     expect(keys).toEqual([
       "git:" + addressKey("192.0.2.1"),
       "git:" + addressKey("192.0.2.1"),

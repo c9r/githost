@@ -20,8 +20,10 @@ export interface Limiter {
 export const ANON_PERIOD_S = 60;
 export const CREDENTIAL_PERIOD_S = 10;
 export const GIT_PERIOD_S = 10;
-/** Anonymous git's requests a period from one address (GitLimiter's `limit`, config/resources.ts). */
-export const GIT_LIMIT = 200;
+/** Anonymous git's POSTs a period from one address (GitLimiter's `limit`, config/resources.ts). */
+export const GIT_LIMIT = 300;
+/** Anonymous git's conversations begun (GET info/refs) a period from one address (GitStartLimiter's). */
+export const GIT_STARTS = 100;
 
 /**
  * Charge `key` once on `limiter`: whether it's still under. A limiter that fails lets the request
@@ -66,6 +68,18 @@ export async function chargeVerify(
  * apart from it, so clones and CI fetches never spend the address's API calls or page views.
  */
 export async function chargeGit(
+  limiter: Limiter | undefined,
+  ip: string | null,
+): Promise<boolean> {
+  return await charge(limiter, "git:" + addressKey(ip));
+}
+
+/**
+ * Charge anonymous git's conversations begun for the address (GitStartLimiter): each GET
+ * info/refs, tighter than chargeGit by the POSTs a conversation makes, so an ordinary client is
+ * refused here, where git prints the refusal's words, and not on a POST, where it doesn't.
+ */
+export async function chargeGitStart(
   limiter: Limiter | undefined,
   ip: string | null,
 ): Promise<boolean> {
