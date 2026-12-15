@@ -60,6 +60,12 @@ function fakes(
           calls.push(`unlist ${String(repoId)}`);
         },
       },
+      inbox: {
+        deliver: async (_a, b) => ({
+          acked: b.events.at(-1)?.seq ?? 0,
+          refused: [],
+        }),
+      },
       directory: {
         markDeleting: async (repoId) => {
           calls.push(`markDeleting ${String(repoId)}`);

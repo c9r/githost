@@ -143,6 +143,12 @@ async function decide(c: Case): Promise<Outcome> {
           }),
           unlist: async () => {},
         },
+        inbox: {
+          deliver: async (_a, b) => ({
+            acked: b.events.at(-1)?.seq ?? 0,
+            refused: [],
+          }),
+        },
         directory: {
           markDeleting: async () => {},
           release: async () => {},
@@ -565,6 +571,12 @@ describe("can: path grants", () => {
               refused: [],
             }),
             unlist: async () => {},
+          },
+          inbox: {
+            deliver: async (_a, b) => ({
+              acked: b.events.at(-1)?.seq ?? 0,
+              refused: [],
+            }),
           },
           directory: {
             markDeleting: async () => {},
