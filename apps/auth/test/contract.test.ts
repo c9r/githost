@@ -9,21 +9,35 @@ import { ACCOUNT_FIXTURES } from "./fixtures/account.ts";
 import { CREDENTIAL_FIXTURES } from "./fixtures/credential.ts";
 import { INBOUND_FIXTURES } from "./fixtures/inbound.ts";
 import { RATELIMIT_FIXTURES } from "./fixtures/ratelimit.ts";
+import { SERVICE_FIXTURES } from "./fixtures/service.ts";
 
 const ROUTE_FIXTURES = [
   ...ACCOUNT_FIXTURES,
   ...CREDENTIAL_FIXTURES,
   ...RATELIMIT_FIXTURES,
+  ...SERVICE_FIXTURES,
 ];
 
+/** The service scope's paths: the typed routes and the forwarded ones share the Worker's path space. */
+const WORKER_ROUTES = [...Routes.SERVICE_ROUTES, ...Routes.FORWARDED];
+
 void describe("the route table", () => {
-  void it("names each method and path once", () => {
-    const keys = Routes.ACCOUNT_ROUTES.map((r) => r.method + " " + r.path);
-    assert.equal(new Set(keys).size, keys.length);
+  void it("names each method and path once, in the object and in the Worker", () => {
+    for (const table of [Routes.ACCOUNT_ROUTES, WORKER_ROUTES]) {
+      const keys = table.map((r) => r.method + " " + r.path);
+      assert.equal(new Set(keys).size, keys.length);
+    }
+  });
+
+  void it("forwards each public path from at least one front", () => {
+    for (const r of Routes.FORWARDED)
+      assert.ok(r.forwarders.length > 0, r.path);
   });
 
   void it("bounds every route and consumer by a small fixed number", () => {
-    for (const r of Routes.ACCOUNT_ROUTES) {
+    for (const r of Routes.FORWARDED)
+      assert.ok(Number.isInteger(r.subrequests) && r.subrequests >= 0, r.path);
+    for (const r of [...Routes.ACCOUNT_ROUTES, ...Routes.SERVICE_ROUTES]) {
       assert.ok(Number.isInteger(r.subrequests) && r.subrequests >= 0, r.path);
       assert.ok(r.accepts.length > 0, r.path);
     }
@@ -34,7 +48,9 @@ void describe("the route table", () => {
 void describe("the fixtures", () => {
   void it("each call a route the table has, with a path its pattern matches", () => {
     for (const f of ROUTE_FIXTURES) {
-      const route = Routes.ACCOUNT_ROUTES.find(
+      const table =
+        f.account === null ? Routes.SERVICE_ROUTES : Routes.ACCOUNT_ROUTES;
+      const route = table.find(
         (r) => r.method === f.method && r.path === f.route,
       );
       assert.ok(route !== undefined, f.name + ": " + f.method + " " + f.route);
