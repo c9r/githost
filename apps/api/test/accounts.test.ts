@@ -220,6 +220,46 @@ describe("REST v3 repository and account writes", () => {
   });
 });
 
+describe("a ref deleted as GitHub's git refs API does", () => {
+  it("deletes a branch by its heads/ name (gh pr merge --delete-branch), 422 for one that doesn't exist", async () => {
+    const w = fakeWorld();
+    const auth = "Bearer " + w.accounts.person.token;
+    const gone = await call(
+      w,
+      "DELETE",
+      "/api/v3/repos/acceptance/pin/git/refs/heads/topic",
+      { auth },
+    );
+    expect(gone.status).toBe(204);
+    const missing = await call(
+      w,
+      "DELETE",
+      "/api/v3/repos/acceptance/pin/git/refs/heads/nope",
+      { auth },
+    );
+    expect([missing.status, missing.body]).toMatchObject([
+      422,
+      { message: "Reference does not exist" },
+    ]);
+    expect(
+      (
+        await call(
+          w,
+          "DELETE",
+          "/api/v3/repos/acceptance/pin/git/refs/heads/topic",
+          {},
+        )
+      ).status,
+    ).toBe(401);
+    expect(
+      w.sent.filter((s) => s.to === "repo").map((s) => s.method + " " + s.path),
+    ).toEqual([
+      "DELETE /refs?ref=refs%2Fheads%2Ftopic",
+      "DELETE /refs?ref=refs%2Fheads%2Fnope",
+    ]);
+  });
+});
+
 describe("an unknown login names no private repository", () => {
   it("answers 422 to a caller who reads the repository, and a stranger the 404 a missing one gets", async () => {
     for (const [hidden, status] of [

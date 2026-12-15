@@ -155,6 +155,21 @@ async function restoreKept(
   ).json<Refs.KeptRestored>();
 }
 
+/**
+ * `DELETE /refs?ref=`: delete `ref` (a full name), checked as a push of its deletion. Its tip is
+ * kept, so restoreKept undoes it. 403 for a caller who may not, 422 for the default branch or a ref
+ * that doesn't exist, 409 when it moved meanwhile.
+ */
+async function deleteRef(
+  access: CollabAccess,
+  repoId: number,
+  ref: string,
+): Promise<Refs.Deleted> {
+  return (
+    await callRepo(access, repoId, "DELETE", "/refs" + query({ ref }))
+  ).json<Refs.Deleted>();
+}
+
 /** listKept's page: one ref's (`ref`), below seq `before` (a previous page's `next`), its size. */
 interface KeptParams {
   readonly ref?: string | undefined;
@@ -228,6 +243,7 @@ export type { DeletedParams, KeptParams, LogBeforeParams, StreamAccess };
 export {
   acceptanceLog,
   branchTip,
+  deleteRef,
   expireKept,
   listDeleted,
   listKept,
