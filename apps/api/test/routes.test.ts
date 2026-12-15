@@ -1,7 +1,10 @@
 // Each route's subrequest bound (routes.ts): its worst case, driven through the service against the
 // fakes, makes no more calls than the table says (resources.ts declares the table's most).
 import { describe, expect, it } from "vitest";
-import { API_ROUTES, apiMaxSubrequests } from "../src/routes.ts";
+import * as Orgs from "@githost/rest/orgs";
+import * as Repos from "@githost/rest/repos";
+import * as Users from "@githost/rest/users";
+import { API_ROUTES, REST_ROUTES, apiMaxSubrequests } from "../src/routes.ts";
 import { fakeWorld, update, type FakeWorld } from "./fakes.ts";
 import { ADMIN_AUTH, call } from "./http.ts";
 
@@ -19,6 +22,19 @@ interface Case {
   readonly exact: boolean;
   run(): Promise<FakeWorld>;
 }
+
+/** Each REST route, and a path that reaches it. */
+const REST_PATHS: readonly (readonly [string, string])[] = [
+  ["/api/v3/users/:username", "/api/v3/users/mona"],
+  ["/api/v3/users/:username/repos", "/api/v3/users/mona/repos"],
+  ["/api/v3/user/repos", "/api/v3/user/repos"],
+  ["/api/v3/user/orgs", "/api/v3/user/orgs"],
+  ["/api/v3/orgs/:org", "/api/v3/orgs/acceptance"],
+  ["/api/v3/orgs/:org/repos", "/api/v3/orgs/acceptance/repos"],
+  ["/api/v3/orgs/:org/members", "/api/v3/orgs/acceptance/members"],
+  ["/api/v3/orgs/:org/teams", "/api/v3/orgs/acceptance/teams"],
+  ["/api/v3/repos/:owner/:repo", "/api/v3/repos/acceptance/pin"],
+];
 
 const CASES: readonly Case[] = [
   {
@@ -91,6 +107,21 @@ const CASES: readonly Case[] = [
       return w;
     },
   },
+  // REST v3: each read with a person's credential on a cold seal cache (the caller's worst). The
+  // fakes answer what api's own steps reach; rest's own calls are bounded by its BOUNDS (below).
+  ...REST_PATHS.map(([route, path]): Case => ({
+    method: "GET",
+    route,
+    name: "a person's read",
+    exact: false,
+    async run() {
+      const w = fakeWorld();
+      await call(w, "GET", path, {
+        auth: "Bearer " + w.accounts.person.token,
+      });
+      return w;
+    },
+  })),
 ];
 
 describe("each route's subrequest bound", () => {
@@ -108,10 +139,29 @@ describe("each route's subrequest bound", () => {
       expect(covered.has(r.method + " " + r.path), r.path).toBe(true);
   });
 
+  it("REST's bounds are the caller's 3 and rest's own BOUNDS", () => {
+    expect(
+      Object.fromEntries(REST_ROUTES.map((r) => [r.path, r.subrequests])),
+    ).toEqual({
+      "/api/v3/users/:username": 3 + Users.BOUNDS.getUser,
+      "/api/v3/users/:username/repos": 3 + Users.BOUNDS.userRepos,
+      "/api/v3/user/repos": 3 + Users.BOUNDS.accountRepos,
+      "/api/v3/user/orgs": 3 + Orgs.BOUNDS.userOrgs,
+      "/api/v3/orgs/:org": 3 + Orgs.BOUNDS.getOrg,
+      "/api/v3/orgs/:org/repos": 3 + Orgs.BOUNDS.orgRepos,
+      "/api/v3/orgs/:org/members": 3 + Orgs.BOUNDS.orgMembers,
+      "/api/v3/orgs/:org/teams": 3 + Orgs.BOUNDS.orgTeams,
+      "/api/v3/repos/:owner/:repo": 3 + Repos.BOUNDS.getRepo,
+    });
+  });
+
   it("the bounds: agents 1, repos 4, log 2, sign-in links 4; api's limit is the most", () => {
     expect(
       Object.fromEntries(
-        API_ROUTES.map((r) => [r.method + " " + r.path, r.subrequests]),
+        API_ROUTES.filter((r) => !r.path.startsWith("/api/v3/")).map((r) => [
+          r.method + " " + r.path,
+          r.subrequests,
+        ]),
       ),
     ).toEqual({
       "POST /acceptance/agents": 1,
@@ -120,6 +170,6 @@ describe("each route's subrequest bound", () => {
       "POST /api/admin/signin/links": 4,
       "DELETE /api/admin/signin/links/:login": 4,
     });
-    expect(apiMaxSubrequests()).toBe(4);
+    expect(apiMaxSubrequests()).toBe(3 + Users.BOUNDS.getUser);
   });
 });

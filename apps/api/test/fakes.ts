@@ -18,6 +18,7 @@ import {
 import { importSigningKey, signClaims } from "@githost/lib/claims-sign";
 import { HttpError } from "@githost/lib/http-error";
 import type * as Refs from "@githost/repo/refs";
+import type * as Repo from "@githost/repo/repo";
 import {
   TEST_PRINCIPAL_KEYS,
   TEST_PRINCIPAL_PUBLIC_KEYS,
@@ -370,6 +371,9 @@ async function fakeAuth(
   return { status: 404, body: { message: "Not Found" } };
 }
 
+/** What a fake answers for a route it doesn't have. */
+const NOT_FOUND: Answer = { status: 404, body: { message: "Not Found" } };
+
 // ---- repo ----
 
 /** The repository repo's fake makes. */
@@ -407,6 +411,52 @@ async function fakeTenant(
     return { status: 503, body: { type: "unavailable", message: "try again" } };
   }
   return { status: 204, body: null };
+}
+
+/** The repository every fake Repo object is, as its `GET /` answers (the version is its ETag's). */
+const REPO_VIEW: Repo.View = {
+  repo: {
+    repoId: 501,
+    ownerId: 1,
+    tenantId: 1,
+    name: "pin",
+    visibility: "public",
+    version: "v7",
+    description: null,
+    homepage: null,
+    defaultBranch: "main",
+    state: "live",
+    generation: 0,
+    parentId: null,
+    settings: {
+      hasIssues: true,
+      hasProjects: false,
+      hasWiki: false,
+      archived: false,
+      allowMergeCommit: true,
+      allowSquashMerge: true,
+      allowRebaseMerge: true,
+      allowAutoMerge: false,
+      deleteBranchOnMerge: false,
+    },
+    createdAt: 1,
+    updatedAt: 2,
+    pushedAt: null,
+  },
+  permission: null,
+  empty: false,
+  protectedRefs: [],
+  openPulls: 0,
+};
+
+/** A Repo object: `GET /` (anyone; the seal's as it came) and the acceptance log. */
+async function fakeRepo(
+  s: Sent,
+  log: readonly Refs.AcceptanceLogEntry[],
+): Promise<Answer> {
+  if (s.method === "GET" && s.path === "/")
+    return { status: 200, body: REPO_VIEW };
+  return await fakeLog(s, log);
 }
 
 /** A Repo's `GET /log?format=acceptance` over `log`, already named: S(api, acceptance). */
@@ -610,13 +660,21 @@ function fakeWorld(options: FakeOptions = {}): FakeWorld {
     bindings: {
       AuthService: fakeStub("auth", "", sent, (s) => fakeAuth(s, known)),
       RepoService: fakeStub("repo-service", "", sent, fakeRepoService),
+      AccountDomain: {
+        getByName: (name: string) =>
+          fakeStub("account", name, sent, () => NOT_FOUND),
+      },
+      InboxDomain: {
+        getByName: (name: string) =>
+          fakeStub("inbox", name, sent, () => NOT_FOUND),
+      },
       TenantDomain: {
         getByName: (name: string) =>
           fakeStub("tenant", name, sent, (s) => fakeTenant(s, grantFailures)),
       },
       RepoDomain: {
         getByName: (name: string) =>
-          fakeStub("repo", name, sent, (s) => fakeLog(s, log)),
+          fakeStub("repo", name, sent, (s) => fakeRepo(s, log)),
       },
       directory: fakeDirectory(sent),
       AnonLimiter: anon,
@@ -675,6 +733,7 @@ export {
   ADMIN,
   DIRECTORY,
   NEW_REPO_ID,
+  REPO_VIEW,
   READER_ID,
   SCOUT_ID,
   TAKEN_AGENT,
