@@ -913,6 +913,19 @@ describe("repository search from tenants (GET /search/repositories)", () => {
       (r) => r.json.total_count === 1,
       "fy's old description dropped",
     );
+    // The account lists carry it too, edits and all (the index's copy).
+    const listed = await until(
+      () =>
+        get<{ full_name: string; description: string | null }[]>(
+          "/api/v3/users/fs-fy/repos",
+          G,
+        ),
+      (r) => r.json.some((i) => i.description === "Star charts"),
+      "fy's list shows the new description",
+    );
+    expect(listed.json.map((i) => [i.full_name, i.description])).toEqual([
+      ["fs-fy/telescope", "Star charts"],
+    ]);
     // repo: names a public repository gus holds no role on: the directory's facts, merged.
     const named = await until(
       () => search("optics repo:fs-hal/optics repo:fs-gus/lenses", G),
