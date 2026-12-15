@@ -33,6 +33,7 @@ const WORKFLOW =
 export default async function pr(t: GhCtx) {
   const {
     R,
+    SYSTEM,
     tmp,
     admin,
     repoAdmin,
@@ -377,10 +378,12 @@ export default async function pr(t: GhCtx) {
   await check(
     "gh pr merge --auto: waits for the required check, then merges",
     async () => {
-      // As on GitHub, auto-merge is a repository setting an admin turns on.
-      await repoAdmin(boss, "PATCH", `/api/v3/repos/${full}`, {
-        allow_auto_merge: true,
-      });
+      // As on GitHub, auto-merge is a repository setting an admin turns on. main's gateway
+      // always allows it and takes no such field.
+      if (SYSTEM)
+        await repoAdmin(boss, "PATCH", `/api/v3/repos/${full}`, {
+          allow_auto_merge: true,
+        });
       await repoAdmin(
         boss,
         "PUT",

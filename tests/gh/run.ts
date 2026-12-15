@@ -548,6 +548,7 @@ async function checkUnlessPending(
 const ctx: GhCtx = {
   R,
   BASE,
+  SYSTEM,
   PORT,
   GH_VERSION: VERSION,
   tmp,

@@ -56,6 +56,8 @@ export interface GhCtx {
   /** This run's suffix: every repository's name, and every principal's. */
   R: string;
   BASE: string;
+  /** True on the split system (`--system`), false on main's gateway. */
+  SYSTEM: boolean;
   PORT: number;
   GH_VERSION: string;
   /** This run's scratch directory. */
