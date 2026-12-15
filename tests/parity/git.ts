@@ -332,9 +332,10 @@ const GIT: readonly Row[] = [
     main: "apps/gateway/src/git.ts:724",
     check:
       'Ref name validity per ref (crates/wire); a bad one is refused alone as "funny refname".',
-    system: null,
-    status: "missing",
-    how: "[G-git-27] Weaker at the length edge since receive-report-1 (bdd9ebe49): a bad ref is now refused alone as \"funny refname\", as main, but by repo's isRefName (apps/repo/src/refs/refs.ts) in place of crates/wire's valid_ref_name, and isRefName refuses only names over 1024 UTF-16 units where main refused 1024 bytes or more: a 1024-character ASCII name, or a non-ASCII one up to about 3 KiB, is accepted where main refused it. (It is stricter on `.lock`: any component, not only the end.)",
+    system: "apps/repo/src/refs/refs.ts:168",
+    anchor: "utf8.encode(name).length >= MAX_REF_BYTES",
+    status: "same",
+    how: "[G-git-27] Same since refname-bytes-1: repo's isRefName refuses a name of 1024 UTF-8 bytes or more, as crates/wire did, and a bad ref is refused alone as \"funny refname\" (git-receive.ts), the rest of the push applying.",
     owner: "plat-d1",
   },
   {
