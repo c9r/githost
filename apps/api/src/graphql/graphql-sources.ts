@@ -58,11 +58,11 @@ const SOURCE_LIST: readonly GraphqlSource[] = [
   S("closeIssue", 2, "Repo PATCH /issues/:n, names"),
   S("reopenIssue", 2, "Repo PATCH /issues/:n, names"),
   S("closePullRequest", 2, "Repo PATCH /pulls/:n, names"),
-  // A fork's head included: its row and tip (rest createPull's BOUNDS).
+  // A fork's head included: its row and tip (rest openStoredPull's BOUNDS).
   S(
     "createPullRequest",
-    5,
-    "rest createPull: the directory, a fork's row and tip, Repo POST /pulls, names",
+    4,
+    "rest openStoredPull: the directory, a fork's row and tip, Repo POST /pulls",
   ),
   S("addPullRequestReview", 2, "Repo POST /pulls/:n/reviews, names"),
   S("mergePullRequest", 1, "Repo PUT /pulls/:n/merge"),
