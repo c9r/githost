@@ -76,6 +76,7 @@ function fakes(
           calls.push(`settle ${s.id}`);
         },
         teamIds: async () => [],
+        expandTeams: async () => [],
         deliver: async (_t, b) => {
           if (!tenant.up) throw new Error("tenant unreachable");
           for (const e of b.events)

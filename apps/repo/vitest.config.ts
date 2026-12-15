@@ -1,10 +1,28 @@
 // The repo Worker's unit suite, in the Workers runtime (@cloudflare/vitest-plugin): each Domain
 // runs as itself, with test keys for claims and no network.
+import { readFile } from "node:fs/promises";
+import { fileURLToPath } from "node:url";
 import { cloudflareTest } from "@cloudflare/vitest-plugin";
 import { defineConfig } from "vitest/config";
 import { TEST_KEYS } from "./test/keys.ts";
 
+// commit.wasm (crates/commit, staged by pnpm build): read once so a missing build fails with the fix.
+await readFile(new URL("./build/commit.wasm", import.meta.url)).catch(() => {
+  throw new Error("apps/repo/build/commit.wasm is missing: run pnpm build");
+});
+
 export default defineConfig({
+  // The Workers pool resolves `../../build/commit.wasm` from the wrong directory; pin it.
+  resolve: {
+    alias: [
+      {
+        find: /^(\.\.\/)+build\/commit\.wasm$/,
+        replacement: fileURLToPath(
+          new URL("./build/commit.wasm", import.meta.url),
+        ),
+      },
+    ],
+  },
   test: { testTimeout: 60_000 },
   plugins: [
     cloudflareTest({
@@ -14,6 +32,7 @@ export default defineConfig({
         compatibilityFlags: ["nodejs_compat"],
         modulesRules: [
           { type: "Text", include: ["**/*.sql"], fallthrough: true },
+          { type: "CompiledWasm", include: ["**/*.wasm"], fallthrough: true },
         ],
         durableObjects: {
           RepoDomain: { className: "RepoDomain", useSQLite: true },

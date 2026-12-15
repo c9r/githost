@@ -1,6 +1,8 @@
 // The issues and pulls handlers through the Domain's fetch: the route table matched, can() asked
 // once, Acting built from its answer, one op. Tenant and the directory are fakes on the ports.
-import { runInDurableObject } from "cloudflare:test";
+import * as Acts from "../src/acts/acts.ts";
+import { actOf } from "./fixtures/acts.ts";
+import { runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import type { DurableObjectStub } from "@cloudflare/workers-types";
 import { describe, expect, it } from "vitest";
@@ -15,6 +17,7 @@ import type * as Reach from "../src/tenant/reach/reach.ts";
 import { expectFixtureAnswer } from "./domain-replay.ts";
 import { CI_FIXTURES } from "./fixtures/ci.ts";
 import { COLLAB_FIXTURES } from "./fixtures/collab.ts";
+import { COMMITS_FIXTURES } from "./fixtures/commits.ts";
 import { ACCOUNTS, REPOS, type Caller } from "./fixtures/fixture.ts";
 import { TEST_KEYS } from "./keys.ts";
 import { testSeal } from "./seal.ts";
@@ -23,18 +26,26 @@ import { noEngine } from "./fixtures/engine-fake.ts";
 const OWNER = 11;
 const OTHER = 22;
 const MEMBER = 33;
+/** An agent of OWNER's that owns a repository. */
+const AGENT_OWNED = 44;
 
 interface Fakes {
   readonly calls: string[];
+  /** What the fake Inbox was delivered: `<accountId> <reason or look>`, in order. */
+  readonly told: string[];
   readonly ports: Repo.Ports;
 }
 
 function fakes(
   roles: ReadonlyMap<number, Reach.RoleAnswer["role"]> = new Map(),
+  /** The owner org's teams by slug, read at each call as a live Tenant would answer. */
+  teams: ReadonlyMap<string, readonly number[]> = new Map(),
 ): Fakes {
   const calls: string[] = [];
+  const told: string[] = [];
   return {
     calls,
+    told,
     ports: {
       tenant: {
         role: async (_t, q) => {
@@ -55,6 +66,16 @@ function fakes(
           calls.push(`settle ${s.id}`);
         },
         teamIds: async () => [],
+        expandTeams: async (_t, slugs) => {
+          calls.push(`expandTeams ${slugs.join(",")}`);
+          if (slugs.includes("down")) throw new Error("the Tenant is down");
+          return slugs.flatMap((slug, i) => {
+            const members = teams.get(slug);
+            return members === undefined
+              ? []
+              : [{ slug, teamId: i + 1, members, truncated: false }];
+          });
+        },
         deliver: async (_t, b) => ({
           acked: b.events.at(-1)?.seq ?? 0,
           refused: [],
@@ -65,10 +86,13 @@ function fakes(
       },
       engine: noEngine,
       inbox: {
-        deliver: async (_a, b) => ({
-          acked: b.events.at(-1)?.seq ?? 0,
-          refused: [],
-        }),
+        deliver: async (a, b) => {
+          for (const e of b.events)
+            told.push(
+              `${String(a)} ${e.delivery.look ? "look" : (e.delivery.reason ?? "look")}`,
+            );
+          return { acked: b.events.at(-1)?.seq ?? 0, refused: [] };
+        },
       },
       directory: {
         restore: async (repoId) => {
@@ -104,6 +128,8 @@ let next = 1000;
 async function repo(
   visibility: Repo.Visibility,
   f: Fakes,
+  /** The owner, when not OWNER: an agent's repository, whose payer stays OWNER. */
+  ownerId = OWNER,
 ): Promise<{
   stub: DurableObjectStub<RepoDomain>;
   name: string;
@@ -128,7 +154,7 @@ async function repo(
     },
     body: JSON.stringify({
       repoId,
-      ownerId: OWNER,
+      ownerId,
       tenantId: OWNER,
       name: "web",
       visibility,
@@ -243,6 +269,77 @@ describe("issues over HTTP", () => {
       "/issues/link-facts?numbers=1,2",
     );
     expect(facts.body).toEqual({ issues: [{ number: 1, pull: false }] });
+  });
+});
+
+describe("team mentions over HTTP", () => {
+  it("tells who's on a mentioned team at the write, a member who just joined included, in one call", async () => {
+    const team = [OTHER];
+    const f = fakes(new Map(), new Map([["core", team]]));
+    const { stub } = await repo("public", f);
+    const opened = await call(stub, OWNER, "POST", "/issues", {
+      title: "Ask @acme/core",
+      teams: ["core", "nobody"],
+    });
+    expect(opened.status).toBe(201);
+    // MEMBER joins the team; the next mention reaches them, with no copy to go stale.
+    team.push(MEMBER);
+    const commented = await call(stub, OWNER, "POST", "/issues/1/comments", {
+      body: "@acme/core, again",
+      mentions: [OTHER],
+      teams: ["core"],
+    });
+    expect(commented.status).toBe(201);
+    // A text that names no team costs no call.
+    await call(stub, OTHER, "POST", "/issues/1/comments", { body: "Here." });
+    expect(f.calls.filter((c) => c.startsWith("expandTeams"))).toEqual([
+      "expandTeams core,nobody",
+      "expandTeams core",
+    ]);
+    while (await runDurableObjectAlarm(stub));
+    // Each Inbox's stream drains on its own, so the order across them is the alarm's.
+    expect([...f.told].sort()).toEqual(
+      [
+        // Opened: the team; the author opened it, so has a look.
+        `${String(OTHER)} team_mention`,
+        `${String(OWNER)} look`,
+        // A person mentioned by name is told it as a mention, not again as the team's; the
+        // member who just joined is told as the team's.
+        `${String(OTHER)} mention`,
+        `${String(MEMBER)} team_mention`,
+        `${String(OWNER)} look`,
+        // A reply with no mentions tells the author.
+        `${String(OWNER)} comment`,
+        `${String(OTHER)} look`,
+      ].sort(),
+    );
+    const tooMany = await call(stub, OWNER, "POST", "/issues/1/comments", {
+      body: "Everyone",
+      teams: Array.from({ length: 17 }, (_, i) => "t" + String(i)),
+    });
+    expect(tooMany.status).toBe(400);
+  });
+
+  it("goes ahead without team mentions when they can't be expanded, and asks nothing in an agent's repository", async () => {
+    const f = fakes(new Map([[OWNER, "admin"]]), new Map([["core", [OTHER]]]));
+    const { stub } = await repo("public", f);
+    const down = await call(stub, OWNER, "POST", "/issues", {
+      title: "Ask @acme/down",
+      teams: ["down"],
+    });
+    expect(down.status).toBe(201);
+    const agents = await repo("public", f, AGENT_OWNED);
+    const opened = await call(agents.stub, OWNER, "POST", "/issues", {
+      title: "Ask @bot/core",
+      teams: ["core"],
+    });
+    expect(opened.status).toBe(201);
+    expect(f.calls.filter((c) => c.startsWith("expandTeams"))).toEqual([
+      "expandTeams down",
+    ]);
+    while (await runDurableObjectAlarm(stub));
+    while (await runDurableObjectAlarm(agents.stub));
+    expect(f.told.filter((t) => t.endsWith("team_mention"))).toEqual([]);
   });
 });
 
@@ -563,6 +660,7 @@ describe("the collab fixtures, replayed against the Domain", () => {
   for (const f of [
     ...Object.values(COLLAB_FIXTURES),
     ...Object.values(CI_FIXTURES),
+    ...Object.values(COMMITS_FIXTURES),
   ]) {
     it(f.name, async () => {
       const stub = await world();

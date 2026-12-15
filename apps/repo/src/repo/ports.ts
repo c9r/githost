@@ -86,6 +86,15 @@ function tenantPort(env: Env): Tenant.Port {
       );
       return answer.teams;
     },
+    async expandTeams(orgId, slugs) {
+      const ref = { tenantId: orgId };
+      const answer = await TenantClient.expandTeams(
+        await tenantAccess(env, ref, "teams"),
+        ref,
+        { slugs },
+      );
+      return answer.teams;
+    },
   };
 }
 
