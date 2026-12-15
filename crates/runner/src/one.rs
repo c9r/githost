@@ -91,11 +91,16 @@ pub fn cancel(sh: &Shared, repo_id: &str, job_id: u64) -> bool {
     }
 }
 
-/// Run the job to its end. Whatever goes wrong is the job's result, and in its log.
-pub fn run(sh: &Arc<Shared>, gw: &Http, j: JobReq) {
-    let id = j.id();
+/// List the job as here, so that a cancel finds it: before its sender is told that it was taken.
+pub fn take(sh: &Shared, j: &JobReq) -> Arc<AtomicBool> {
     let flag = Arc::new(AtomicBool::new(false));
-    sh.jobs.lock().unwrap().insert(id.clone(), flag.clone());
+    sh.jobs.lock().unwrap().insert(j.id(), flag.clone());
+    flag
+}
+
+/// Run a job that was taken (`take`) to its end. Whatever goes wrong is the job's result, and in its log.
+pub fn run(sh: &Arc<Shared>, gw: &Http, j: JobReq, flag: Arc<AtomicBool>) {
+    let id = j.id();
     let gw: Arc<dyn Gateway> = Arc::new(gw.for_job(&j.report_token, &j.repo_id, j.job_id));
     // On a machine that runs many jobs, this one waits for its turn and says that it does. A
     // Container has only this one.

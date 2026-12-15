@@ -16,11 +16,13 @@
 //! Without a working sandbox the runner runs no jobs: each run fails, saying why. Only the
 //! operator's explicit choice runs them without one: GITHOST_RUNNER_ISOLATION=container (the
 //! Container image's: the container is the boundary, and the runner, as root, runs each job as a
-//! user of its own), or GITHOST_RUNNER_ALLOW_UNISOLATED=1 (unisolated).
+//! user of its own), GITHOST_RUNNER_ISOLATION=job (the container is one job's own, which may be root
+//! in it: it takes one `POST /job` and no dispatch), or GITHOST_RUNNER_ALLOW_UNISOLATED=1 (unisolated).
 //!
 //! Environment: GITHOST_RUNNER_SECRET (required), GITHOST_GATEWAY (default for --gateway),
 //! GITHOST_PUBLIC_URL (what jobs are told githost's address is, when it isn't the gateway's),
-//! GITHOST_RUNNER_ISOLATION (container: without a sandbox, the container is the boundary),
+//! GITHOST_RUNNER_ISOLATION (container: without a sandbox, the container is the boundary;
+//! job: the container is one job's own),
 //! GITHOST_RUNNER_ALLOW_UNISOLATED (1: run jobs even without a sandbox, unisolated),
 //! GITHOST_RUNNER_NETWORK (1 lets sandboxed jobs reach beyond loopback),
 //! GITHOST_RUNNER_ALLOW_READ (colon-separated paths sandboxed jobs may read),
@@ -90,10 +92,12 @@ fn main() {
     if let Ok(v) = std::env::var("GITHOST_RUNNER_SANDBOX") {
         eprintln!("runner: GITHOST_RUNNER_SANDBOX={v} is no longer read: a sandbox is always required, unless GITHOST_RUNNER_ALLOW_UNISOLATED=1");
     }
+    let own = std::env::var("GITHOST_RUNNER_ISOLATION").is_ok_and(|v| v == "job");
     let fallback = match std::env::var("GITHOST_RUNNER_ISOLATION").as_deref() {
+        Ok("job") => Fallback::Refuse,
         Ok("container") => Fallback::Container,
         Ok(v) if !v.is_empty() => {
-            eprintln!("GITHOST_RUNNER_ISOLATION={v} isn't known (the one value is `container`)");
+            eprintln!("GITHOST_RUNNER_ISOLATION={v} isn't known (`container` or `job`)");
             std::process::exit(2);
         }
         _ if std::env::var("GITHOST_RUNNER_ALLOW_UNISOLATED").is_ok_and(|v| v == "1") => Fallback::Unisolated,
@@ -115,7 +119,8 @@ fn main() {
         eprintln!("runner: GITHOST_RUNNER_ALLOW_WRITE path {} overlaps the runner's data directory {}", p.display(), data.display());
         std::process::exit(2);
     }
-    let sandbox = match Sandbox::probe(fallback, &data.join("probe"), vec![data.clone()], allow_read, network) {
+    let found = if own { Ok(Sandbox::own(githost_runner::exec::is_root())) } else { Sandbox::probe(fallback, &data.join("probe"), vec![data.clone()], allow_read, network) };
+    let sandbox = match found {
         Ok(s) => Sandbox { allow_write, ..s },
         Err(e) => {
             eprintln!("runner: {e}");
@@ -133,7 +138,7 @@ fn main() {
     let cfg = Arc::new(Config {
         data,
         sandbox,
-        limits: Limits::default(),
+        limits: if own { Limits::own() } else { Limits::default() },
         actions_url: "https://github.com".into(),
         path: std::env::var("PATH").unwrap_or_else(|_| "/usr/local/bin:/usr/bin:/bin".into()),
         name: format!("githost-runner-{}", hostname()),
@@ -197,6 +202,11 @@ fn first_time(seen: &Mutex<VecDeque<String>>, id: String) -> bool {
     true
 }
 
+/// Whether this container is one job's own.
+fn one_job(sh: &Shared) -> bool {
+    matches!(sh.cfg.sandbox.kind, githost_runner::exec::Kind::Own)
+}
+
 fn handle(sh: &Arc<Shared>, gw: &Http, secret: &str, seen: &Mutex<VecDeque<String>>, mut req: tiny_http::Request) {
     let url = req.url().split('?').next().unwrap_or("").to_string();
     if url == "/health" {
@@ -212,6 +222,7 @@ fn handle(sh: &Arc<Shared>, gw: &Http, secret: &str, seen: &Mutex<VecDeque<Strin
         return respond(req, 400, serde_json::json!({"error": "unreadable body"}));
     }
     match (req.method(), url.as_str()) {
+        (tiny_http::Method::Post, "/dispatch") if one_job(sh) => respond(req, 409, serde_json::json!({"error": "this container runs one job (POST /job), not a dispatch"})),
         (tiny_http::Method::Post, "/dispatch") => {
             let d: Dispatch = match serde_json::from_slice(&body) {
                 Ok(d) => d,
@@ -239,11 +250,17 @@ fn handle(sh: &Arc<Shared>, gw: &Http, secret: &str, seen: &Mutex<VecDeque<Strin
             if let Err(e) = j.check() {
                 return respond(req, 400, serde_json::json!({"error": e}));
             }
-            if !first_time(seen, format!("job {}", j.id())) {
+            let id = format!("job {}", j.id());
+            // Nothing in a job's own container is kept from it, so no second job may follow it there.
+            if one_job(sh) && seen.lock().unwrap().iter().any(|s| *s != id) {
+                return respond(req, 409, serde_json::json!({"error": "this container has had its one job"}));
+            }
+            if !first_time(seen, id) {
                 return respond(req, 202, serde_json::json!({"accepted": true, "duplicate": true}));
             }
+            let flag = one::take(sh, &j);
             respond(req, 202, serde_json::json!({"accepted": true}));
-            one::run(sh, gw, j);
+            one::run(sh, gw, j, flag);
         }
         (tiny_http::Method::Post, "/cancel") => {
             let what = serde_json::from_slice::<serde_json::Value>(&body).unwrap_or_default();

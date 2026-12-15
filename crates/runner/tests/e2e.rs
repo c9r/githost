@@ -1763,7 +1763,7 @@ jobs:
 "###;
     let sha = commit(&repos, "acme/one", &[(".github/workflows/w.yml", wf), ("src/x", "file-x\n")]);
     commit(&repos, "acme/one", &[("later", "x")]);
-    for (id, key) in [(7, "test (2)"), (8, "slow"), (9, "gone")] {
+    for (id, key) in [(7, "test (2)"), (8, "slow"), (9, "gone"), (11, "early")] {
         let mut s = fake.state.lock().unwrap();
         s.job_ids.insert(id, key.into());
         s.job_run.insert(id, 5);
@@ -1802,7 +1802,7 @@ jobs:
         }
     };
     fn fake_key(_: &Fake, id: u64, key: &str) -> bool {
-        matches!((id, key), (7, "test (2)") | (8, "slow") | (9, "gone"))
+        matches!((id, key), (7, "test (2)") | (8, "slow") | (9, "gone") | (11, "early"))
     }
     assert_eq!(post("/job", &job(7, "test", "test (2)")).status(), 202);
     let again = post("/job", &job(7, "test", "test (2)")).body_mut().read_json::<Value>().unwrap();
@@ -1824,6 +1824,12 @@ jobs:
         assert_eq!(s.job_calls.last().unwrap().0, "/api/runner/ci/jobs/r-1/7", "the last report is the last call: it ends the credential");
         assert_eq!(s.summaries.len(), 1);
     }
+
+    // A cancel sent as soon as the job is taken finds it.
+    assert_eq!(post("/job", &job(11, "slow", "early")).status(), 202);
+    assert_eq!(post("/cancel", &json!({"repoId": "r-1", "jobId": 11})).body_mut().read_json::<Value>().unwrap()["running"], true);
+    wait("early");
+    assert_eq!(fake.conclusion("early"), "cancelled");
 
     // A canceled job stops what's running, then runs what asks to run anyway.
     assert_eq!(post("/job", &job(8, "slow", "slow")).status(), 202);
@@ -1891,6 +1897,53 @@ fn image_runs_a_workflow_from_github() {
     assert!(jobs.len() >= 3, "{jobs:?}");
     for j in &jobs {
         assert_eq!(fake.conclusion(j), "success", "{j}");
+    }
+}
+
+/// A job whose container is its own is `runner`, who can become root, as on GitHub's machines.
+#[test]
+#[ignore = "needs the runner's image and the internet: crates/runner/tests/image.sh"]
+fn image_gives_a_job_its_own_container() {
+    let root = tmp("own");
+    let repos = root.join("repos");
+    let fake = Fake::start(&repos);
+    let wf = r###"
+on: push
+jobs:
+  own:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          echo "me=$(id -un) $(id -u) user=$USER root=$(sudo id -u)"
+          [ "$(readlink -f ~runner)" = "$HOME" ] && echo "home=same"
+          pwd
+      - run: sudo apt-get install -y sl && test -x /usr/games/sl && echo installed
+      - run: sudo apt-get install -y redis-server && sudo service redis-server start
+      - run: redis-cli ping
+      - run: sudo sh -c 'echo root-made > made' && cat made
+      - uses: actions/setup-node@v4
+        with: {node-version: 22}
+      - run: which node
+"###;
+    let sha = commit(&repos, "acme/own", &[(".github/workflows/w.yml", wf)]);
+    fake.state.lock().unwrap().job_ids.insert(1, "own".into());
+    let sh = image_runner(&fake, &root.join("data"), Some(Sandbox::own(true)));
+    let token = format!("{SECRET} acme/own x");
+    let job = serde_json::from_value(json!({
+        "repoId": "r", "jobId": 1, "repo": "acme/own", "sha": sha, "branch": "main", "reportToken": token, "githubToken": token,
+        "workflow": {"path": ".github/workflows/w.yml", "source": wf}, "job": "own", "key": "own", "name": "own",
+        "github": {"run_id": "1", "actor": "nora", "repository": "acme/own", "event": {}, "server_url": fake.url},
+    }))
+    .unwrap();
+    let flag = githost_runner::one::take(&sh, &job);
+    githost_runner::one::run(&sh, &Http::new(&fake.url, ""), job, flag);
+    let l = fake.log("own");
+    println!("===== own: {}\n{l}", fake.conclusion("own"));
+    assert_eq!(fake.conclusion("own"), "success");
+    let work = root.join("data/work/acme-own/workspace");
+    for want in ["me=runner 1001 user=runner root=0", "home=same", "installed", "PONG", "Z root-made", "/opt/hostedtoolcache/node/22", &*work.to_string_lossy()] {
+        assert!(l.contains(want), "no {want:?}");
     }
 }
 

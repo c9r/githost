@@ -126,6 +126,8 @@ struct Runner<'a> {
     workspace: PathBuf,
     /// The user this job's processes run as, where each job has its own (exec::Sandbox::job_users).
     uid: Option<u32>,
+    /// Where setup actions keep tools (RUNNER_TOOL_CACHE).
+    tools: PathBuf,
     pgids: Vec<u32>,
     /// Set by GITHUB_ENV, carried to later steps.
     added_env: Vec<(String, String)>,
@@ -225,7 +227,11 @@ pub fn run(env: &RunEnv, plan: &Plan, job_id: u64, needs: Value, cancel: Arc<Ato
         masker.add(t);
     }
     let sink = GwSink { gw: env.gw.clone(), repo: env.repo.clone(), job_id };
-    let root = env.cfg.data.join("work").join(format!("{}-{job_id}-{}", sanitize(&env.repo), unique()));
+    // In a container of its own a job's paths are the same each time, as on GitHub's machines: what it
+    // caches may hold them (a Python environment, a build's records).
+    let own = matches!(env.cfg.sandbox.kind, exec::Kind::Own);
+    let work = if own { sanitize(&env.repo) } else { format!("{}-{job_id}-{}", sanitize(&env.repo), unique()) };
+    let root = env.cfg.data.join("work").join(work);
     let mut r = Runner {
         env,
         plan,
@@ -238,8 +244,9 @@ pub fn run(env: &RunEnv, plan: &Plan, job_id: u64, needs: Value, cancel: Arc<Ato
         token: env.token.clone(),
         cancel,
         workspace: root.join("workspace"),
+        tools: if own { PathBuf::from(exec::TOOL_CACHE) } else { root.join("toolcache") },
         root,
-        uid: env.cfg.sandbox.job_users.then(crate::exec::next_job_uid),
+        uid: env.cfg.sandbox.job_uid(),
         pgids: Vec::new(),
         added_env: Vec::new(),
         added_path: Vec::new(),
@@ -438,7 +445,7 @@ impl Runner<'_> {
             "os": runner_os(),
             "arch": runner_arch(),
             "temp": self.root.join("tmp").to_string_lossy(),
-            "tool_cache": self.root.join("toolcache").to_string_lossy(),
+            "tool_cache": self.tools.to_string_lossy(),
             "environment": "self-hosted",
             "debug": if self.debugging() { "1" } else { "" },
         })
@@ -497,6 +504,9 @@ impl Runner<'_> {
         }
         if self.env.all_secrets {
             self.line("Secrets: this job was given every secret its run may have, because the workflow doesn't say by name which it uses (toJSON(secrets), or a name worked out as it runs).");
+        }
+        if self.owns_container() {
+            self.line("Isolation: this container is this job's own. Steps run as `runner`, who can use sudo.");
         }
         if !job.ignored.is_empty() {
             self.line(&format!("Ignored (not supported by githost): {}", job.ignored.join(", ")));
@@ -727,13 +737,20 @@ impl Runner<'_> {
         std::fs::create_dir_all(&self.root)?;
         if let Some(uid) = self.uid {
             use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&self.root, std::fs::Permissions::from_mode(0o700))?;
+            // Closed to other jobs; open to other users where there's no other job, so that what a job
+            // starts as another user (a database, say) can read what it's given.
+            let mode = if self.owns_container() { 0o755 } else { 0o700 };
+            std::fs::set_permissions(&self.root, std::fs::Permissions::from_mode(mode))?;
+            if self.owns_container() {
+                std::os::unix::fs::symlink(self.root.join("home"), exec::RUNNER_HOME)?;
+            }
             exec::give(&self.root, uid, uid)?;
             exec::act_as(Some(uid))?;
         }
-        for d in ["workspace", "home", "tmp", "files", "toolcache"] {
+        for d in ["workspace", "home", "tmp", "files"] {
             std::fs::create_dir_all(self.root.join(d))?;
         }
+        std::fs::create_dir_all(&self.tools)?;
         std::fs::write(self.root.join("files/event.json"), serde_json::to_vec_pretty(&self.env.github["event"]).unwrap_or_default())?;
         Ok(())
     }
@@ -750,6 +767,11 @@ impl Runner<'_> {
             act(self.uid)?;
         }
         full
+    }
+
+    /// Whether the container is this job's own, with nothing in it to keep from the job.
+    fn owns_container(&self) -> bool {
+        matches!(self.env.cfg.sandbox.kind, exec::Kind::Own)
     }
 
     fn kill_all(&mut self) {
@@ -816,8 +838,8 @@ impl Runner<'_> {
             ("RUNNER_ARCH".into(), runner_arch().into()),
             ("RUNNER_NAME".into(), self.env.cfg.name.clone()),
             ("RUNNER_TEMP".into(), self.root.join("tmp").to_string_lossy().into()),
-            ("RUNNER_TOOL_CACHE".into(), self.root.join("toolcache").to_string_lossy().into()),
-            ("AGENT_TOOLSDIRECTORY".into(), self.root.join("toolcache").to_string_lossy().into()),
+            ("RUNNER_TOOL_CACHE".into(), self.tools.to_string_lossy().into()),
+            ("AGENT_TOOLSDIRECTORY".into(), self.tools.to_string_lossy().into()),
             ("RUNNER_ENVIRONMENT".into(), "self-hosted".into()),
         ];
         // A step's commits are the run's actor's (githost's commit identity): without these, git in
@@ -828,7 +850,9 @@ impl Runner<'_> {
         }
         // ImageOS: some setup actions pick their downloads by it (the image sets it).
         for k in ["USER", "LOGNAME", "ImageOS"] {
-            if let Ok(u) = std::env::var(k) {
+            if self.owns_container() && k != "ImageOS" {
+                v.push((k.into(), "runner".into()));
+            } else if let Ok(u) = std::env::var(k) {
                 v.push((k.into(), u));
             }
         }
