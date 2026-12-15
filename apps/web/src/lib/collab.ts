@@ -294,6 +294,8 @@ export interface Pull {
   requested_reviewers: User[];
   head: { ref: string; sha: string };
   base: { ref: string; sha: string | null };
+  /** Why this repository has no copy of a fork's head, as a sentence: the pull request needs its fork. */
+  head_not_copied?: string | null;
   draft: boolean;
   merged: boolean;
   mergeable: boolean | null;

@@ -1676,6 +1676,8 @@ describe("forks", () => {
                 duplicates: 0,
                 commits: [feature],
                 fastForward: true,
+                tooLarge: false,
+                headMissing: false,
                 forgotten: [],
               };
             },
@@ -1723,7 +1725,6 @@ describe("forks", () => {
           await ForksAdopt.adoptStep(
             context,
             JSON.parse(row.payload) as ForksAdopt.AdoptMessage,
-            Date.now(),
           );
         }
         const keys = PacksSql.select(context.sql).map((p) => p.key);

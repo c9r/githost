@@ -86,6 +86,7 @@ const pullTwoStored: Pulls.Stored = {
     repoId: REPOS.personRepo,
     goneAt: null,
   },
+  headCopy: null,
   base: { ref: "main", oid: MAIN, repoId: REPOS.personRepo },
   draft: false,
   maintainerCanModify: false,

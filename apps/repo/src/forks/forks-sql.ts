@@ -1,15 +1,18 @@
-// The forks aspect's tables (migrations/forks): fork_network (one row) and forks. Every read is one
-// row, or one keyset page of forks_created.
+// The forks aspect's tables (migrations/forks): fork_network (one row), forks, fork_outgoing, and
+// fork_pull_heads, the heads of fork pulls stored here. Every read is one row, or one keyset page.
 import type { SqlStorage } from "@cloudflare/workers-types";
 import type { Migration } from "@githost/lib/migrate";
 import migration0001 from "../../migrations/forks/0001-forks.sql";
 import migration0002 from "../../migrations/forks/0002-outgoing.sql";
+import migration0003 from "../../migrations/forks/0003-pull-heads.sql";
+import type * as Pulls from "../pulls/pulls.ts";
 import type * as Repo from "../repo/repo.ts";
 import type * as Forks from "./forks.ts";
 
 const forksMigrations: readonly Migration[] = [
   { aspect: "forks", version: 1, name: "forks", sql: migration0001 },
   { aspect: "forks", version: 2, name: "outgoing", sql: migration0002 },
+  { aspect: "forks", version: 3, name: "pull-heads", sql: migration0003 },
 ];
 
 /** Base `base` has pulls from branch `ref` here. */
@@ -157,8 +160,126 @@ function parseCursor(raw: string): ForksCursor | undefined {
   return { createdAt: Number(m[1]), repoId: Number(m[2]) };
 }
 
+// ---- the heads of pulls from forks, stored here (forks-copy.ts) ----
+
+type PullHeadRow = {
+  readonly heldOid: string | null;
+  readonly bytes: number;
+  readonly missingOid: string | null;
+  readonly missing: string | null;
+  readonly due: number | null;
+};
+
+const MISSING: readonly Pulls.HeadMissing[] = [
+  "too-large",
+  "over-limit",
+  "unreadable",
+  "gone",
+  "failed",
+];
+
+/** Pull `number`'s stored head, or undefined when no copy was ever asked for. */
+function selectPullHead(
+  sql: SqlStorage,
+  number: number,
+): PullHeadRow | undefined {
+  return sql
+    .exec<PullHeadRow>(
+      "SELECT held_oid AS heldOid, bytes, missing_oid AS missingOid, missing, due " +
+        "FROM fork_pull_heads WHERE number = ?",
+      number,
+    )
+    .toArray()[0];
+}
+
+/** What pull `number`, whose head is at `head` in a fork, has stored of it here. */
+function selectHeadCopy(
+  sql: SqlStorage,
+  number: number,
+  head: Repo.Oid,
+): Pulls.HeadCopy {
+  const row = selectPullHead(sql, number);
+  return {
+    oid: row?.heldOid ?? null,
+    missing:
+      row?.missingOid === head
+        ? (MISSING.find((m) => m === row.missing) ?? null)
+        : null,
+  };
+}
+
+/** Whether `oid`, and all it reaches, is stored here as pull `number`'s head. */
+const holdsHead = (sql: SqlStorage, number: number, oid: Repo.Oid): boolean =>
+  selectPullHead(sql, number)?.heldOid === oid;
+
+/** Whether any pull's stored head is `oid`: the same branch can head a pull into each base. */
+const holdsAny = (sql: SqlStorage, oid: Repo.Oid): boolean =>
+  sql
+    .exec("SELECT 1 FROM fork_pull_heads WHERE held_oid = ? LIMIT 1", oid)
+    .toArray().length > 0;
+
+/** The pull's copy is due at `due` (null: none queued). */
+function setPullHeadDue(
+  sql: SqlStorage,
+  number: number,
+  due: number | null,
+): void {
+  sql.exec(
+    "INSERT INTO fork_pull_heads (number, due) VALUES (?1, ?2) ON CONFLICT (number) DO UPDATE SET due = ?2",
+    number,
+    due,
+  );
+}
+
+/** `oid` is stored here as the pull's head, in `bytes` more. */
+function setHeld(
+  sql: SqlStorage,
+  number: number,
+  oid: Repo.Oid,
+  bytes: number,
+): void {
+  sql.exec(
+    "INSERT INTO fork_pull_heads (number, held_oid, bytes) VALUES (?1, ?2, ?3) ON CONFLICT (number) " +
+      "DO UPDATE SET held_oid = ?2, bytes = bytes + ?3, missing_oid = NULL, missing = NULL",
+    number,
+    oid,
+    bytes,
+  );
+}
+
+/** The pull's head `oid` couldn't be stored, and why: the one held before it stays. */
+function setMissing(
+  sql: SqlStorage,
+  number: number,
+  oid: Repo.Oid,
+  missing: Pulls.HeadMissing,
+): void {
+  sql.exec(
+    "UPDATE fork_pull_heads SET missing_oid = ?, missing = ? WHERE number = ?",
+    oid,
+    missing,
+    number,
+  );
+}
+
+/**
+ * What the stored heads keep reachable (reclaim's roots, packs/reclaim-ops.ts): a pull's last stored
+ * head, until the transaction that lists the next one's pack. That pack leaves out what this reaches.
+ */
+const ROOTS: readonly string[] = [
+  "SELECT rowid AS k, held_oid AS oid FROM fork_pull_heads WHERE held_oid IS NOT NULL",
+];
+
 export type { ForksCursor as Cursor };
 export {
+  ROOTS,
+  holdsAny,
+  holdsHead,
+  selectHeadCopy,
+  selectPullHead,
+  setHeld,
+  setMissing,
+  setPullHeadDue,
   dropOutgoing,
   hasOutgoing,
   selectOutgoing,

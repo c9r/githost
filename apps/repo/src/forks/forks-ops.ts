@@ -27,6 +27,7 @@ import * as IssuesSql from "../issues/issues-sql.ts";
 import type * as Repo from "../repo/repo.ts";
 import * as Forks from "./forks.ts";
 import * as ForksAdopt from "./forks-adopt.ts";
+import * as ForksCopy from "./forks-copy.ts";
 import * as ForksSql from "./forks-sql.ts";
 
 const HEADS = "refs/heads/";
@@ -271,12 +272,15 @@ async function lend(
 }
 
 /**
- * The head's keys a read of pull `number` borrows, for its grant: none when its head is here, else
- * the head's loan (1 subrequest). 422 when the head isn't in this repository's network any longer.
+ * The head's keys a read of pull `number` borrows, for its grant: none when all it reads (`reading`;
+ * null: not known) is stored here (forks-copy.ts), else the head's loan (1 subrequest). When the
+ * head no longer lends, the read goes on with what's stored here; 422 when that isn't the pull's
+ * head and the read is of it.
  */
 async function borrowedFor(
   context: Repo.Context,
   number: number | null,
+  reading: readonly Repo.Oid[] | null,
 ): Promise<readonly string[]> {
   if (number === null) return [];
   const pull = PullsSql.selectRow(context.sql, number);
@@ -287,16 +291,51 @@ async function borrowedFor(
     pull.headGoneAt !== null
   )
     return [];
-  // The author offered the head to this repository's readers, and lends it only while they read it.
-  return (
-    await headKeys(
+  const { sql } = context;
+  const held = ForksSql.selectPullHead(sql, number)?.heldOid ?? null;
+  const stored = new Set([
+    held,
+    pull.baseOid,
+    RefsSql.select(sql, HEADS + pull.baseRef)?.oid,
+  ]);
+  if (reading?.every((oid) => stored.has(oid)) === true) return [];
+  const keys = await loanFor(context, pull);
+  if (keys !== null) return keys;
+  if (
+    held === pull.headOid ||
+    (held !== null && reading !== null && !reading.includes(pull.headOid))
+  )
+    return [];
+  return invalid(
+    "head",
+    "the fork that has this pull request's commits can't be read for its author any longer",
+  );
+}
+
+/**
+ * The live keys of the fork `pull`'s head is in, lent for the pull's author, who offered the head to
+ * this repository's readers: null once they can't read the fork, or it isn't lent to this
+ * repository (another network, or less widely read). 1 subrequest.
+ */
+async function loanFor(
+  context: Repo.Context,
+  pull: PullsSql.PullRow,
+): Promise<readonly string[] | null> {
+  const issue = IssuesSql.selectRow(context.sql, pull.number);
+  if (issue === undefined) return null;
+  try {
+    const lent = await headKeys(
       context,
       pull.headRepoId,
       null,
       ActsSql.select(context.sql, PullsSql.selectAct(context.sql, number)),
       null,
-    )
-  ).keys;
+    );
+    return lent.keys;
+  } catch (error) {
+    if (error instanceof HttpError && error.status === 422) return null;
+    throw error;
+  }
 }
 
 /**
@@ -662,7 +701,7 @@ async function followStep(
     }),
   );
   if (follows.size === 0) return;
-  context.storage.transactionSync(() =>
+  context.storage.transactionSync(() => {
     MergeQueueOps.pushedHead(
       { context, claims: undefined, iss: undefined },
       MergeQueuePath.domainPath,
@@ -679,8 +718,9 @@ async function followStep(
       now,
       m.head,
       follows,
-    ),
-  );
+    );
+    for (const number of follows) ForksCopy.askCopy(context, number, now);
+  });
 }
 
 /**
@@ -865,6 +905,7 @@ export type {
 export {
   addPacks,
   borrowedFor,
+  loanFor,
   copyRefsStep,
   deleting,
   followStep,

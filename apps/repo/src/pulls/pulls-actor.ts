@@ -114,7 +114,10 @@ async function pushedPaths(
 ): Promise<string[] | null> {
   if (m.before === ZERO_OID) return null;
   // The pulls share one head: a fork's lends its packs once for both reads (forks/lend, 1).
-  const borrowed = await ForksOps.borrowedFor(context, m.numbers[0] ?? null);
+  const borrowed = await ForksOps.borrowedFor(context, m.numbers[0] ?? null, [
+    m.before,
+    m.after,
+  ]);
   const ahead = await changedSince(context, m.before, m.after, borrowed);
   if (ahead === null || !m.forced) return ahead;
   const undone = await changedSince(context, m.after, m.before, borrowed);

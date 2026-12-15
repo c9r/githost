@@ -31,6 +31,7 @@ import * as QueueSql from "@githost/lib/queue-sql";
 import type { SqlStorage } from "@cloudflare/workers-types";
 import * as DecisionsSql from "../decisions/decisions-sql.ts";
 import { grantFor, storageKey } from "../git/git-fetch.ts";
+import * as ForksSql from "../forks/forks-sql.ts";
 import * as MergeQueueSql from "../merge-queue/merge-queue-sql.ts";
 import * as PullsSql from "../pulls/pulls-sql.ts";
 import * as RefsSql from "../refs/refs-sql.ts";
@@ -67,12 +68,13 @@ const ROOTS_PAGE = 4_096;
 /**
  * What everything live is reachable from, each a SELECT of `oid` from the aspect that owns it: the
  * refs and kept tips (with peeled targets), the pull requests' heads, bases and merge commits, the
- * merge queue's heads and groups, open decisions' heads, and draft releases' commit targets. Run inside packs' SQL
+ * fork heads stored here, the merge queue's heads and groups, open decisions' heads, and draft releases' commit targets. Run inside packs' SQL
  * (PacksSql.copyRootsPage, selectRootMoved), so no list of them is held, however many.
  */
 const ROOT_QUERIES: readonly string[] = [
   ...RefsSql.ROOTS,
   ...PullsSql.ROOTS,
+  ...ForksSql.ROOTS,
   ...MergeQueueSql.ROOTS,
   ...DecisionsSql.ROOTS,
   ...ReleasesSql.ROOTS,

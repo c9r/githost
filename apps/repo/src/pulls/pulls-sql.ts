@@ -20,6 +20,7 @@ import migration0007 from "../../migrations/pulls/0007-thread-count.sql";
 import migration0008 from "../../migrations/pulls/0008-proposals.sql";
 import migration0009 from "../../migrations/pulls/0009-review-comments-review.sql";
 import migration0010 from "../../migrations/pulls/0010-counts-unknown.sql";
+import * as ForksSql from "../forks/forks-sql.ts";
 import * as IssuesReach from "../issues/issues-reach.ts";
 import type * as Issues from "../issues/issues.ts";
 import * as IssuesSql from "../issues/issues-sql.ts";
@@ -539,6 +540,14 @@ function fromPullRow(
       repoId: row.headRepoId,
       goneAt: row.headGoneAt,
     },
+    headCopy:
+      row.headRepoId === repoId
+        ? null
+        : {
+            ...ForksSql.selectHeadCopy(sql, row.number, row.headOid),
+            // A deleted fork's packs are kept for its pulls (forks/head-gone).
+            ...(row.headGoneAt === null ? {} : { missing: null }),
+          },
     base: { ref: row.baseRef, oid: row.baseOid, repoId },
     draft: row.draft !== 0,
     maintainerCanModify: row.maintainerCanModify !== 0,

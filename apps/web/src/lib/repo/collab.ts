@@ -21,7 +21,7 @@ import type * as Issues from "@githost/repo/issues";
 import * as IssuesClient from "@githost/repo/issues-client";
 import * as PullsClient from "@githost/repo/pulls-client";
 import * as ReadsClient from "@githost/repo/reads";
-import type * as Pulls from "@githost/repo/pulls";
+import * as Pulls from "@githost/repo/pulls";
 import type * as Merge from "@githost/repo/merge";
 import type * as MergeQueue from "@githost/repo/merge-queue";
 import type * as Overlap from "@githost/repo/overlap";
@@ -379,6 +379,10 @@ export function pullOf(
     requested_reviewers: p.requestedReviewers.map(who),
     head: { ref: p.head.ref.replace(/^refs\/heads\//, ""), sha: p.head.oid },
     base: { ref: p.base.ref.replace(/^refs\/heads\//, ""), sha: p.base.oid },
+    head_not_copied:
+      p.headCopy?.missing == null
+        ? null
+        : Pulls.HEAD_MISSING[p.headCopy.missing],
     draft: p.draft,
     merged: p.merged !== null,
     mergeable: p.mergeable === "unknown" ? null : p.mergeable === "clean",

@@ -1,10 +1,12 @@
 // The forks aspect's queued work (forks-ops.ts): `forks/copy-refs`, the fork's copy of its parent's
 // refs past the snapshot's first page, one page a step; `forks/sync-outgoing`, a push here told to
 // the bases its branch heads pulls in; `forks/follow`, in a base, that push followed by the pulls
-// whose authors still read the head; `forks/head-gone`, this repository's deletion told to them.
+// whose authors still read the head; `forks/copy-head`, such a pull's head stored in its base;
+// `forks/head-gone`, this repository's deletion told to them.
 import type * as Queue from "@githost/lib/queue";
 import type * as Repo from "../repo/repo.ts";
 import * as ForksAdopt from "./forks-adopt.ts";
+import * as ForksCopy from "./forks-copy.ts";
 import * as ForksOps from "./forks-ops.ts";
 
 type ForksMessage =
@@ -12,6 +14,7 @@ type ForksMessage =
   | ForksOps.SyncOutgoingMessage
   | ForksOps.FollowMessage
   | ForksAdopt.AdoptMessage
+  | ForksCopy.CopyHeadMessage
   | ForksOps.HeadGoneMessage;
 
 async function receiveForksMessage(
@@ -26,7 +29,9 @@ async function receiveForksMessage(
     case "forks/head-gone":
       return ForksOps.headGoneStep(access.context, message);
     case "forks/adopt":
-      return ForksAdopt.adoptStep(access.context, message, Date.now());
+      return ForksAdopt.adoptStep(access.context, message);
+    case "forks/copy-head":
+      return ForksCopy.copyHeadStep(access.context, message);
     case "forks/follow":
       return ForksOps.followStep(access.context, message, Date.now());
   }
@@ -47,6 +52,11 @@ const forksPolicies: Queue.Policies<ForksMessage> = {
     kind: "must-not-be-lost",
     why: "A deleted private head's pulls here: lost, they lose their heads at its purge, and the ledger holds its packs for this repository for good. One pull a step: the payer's reserve, the engine's adopt; the last step the ledger's release and the engine's delete.",
     cost: 2,
+  },
+  "forks/copy-head": {
+    kind: "must-not-be-lost",
+    why: "A fork pull's head, stored in its base: lost, the pull is gone once its author loses the fork, and its row's due time would keep the next copy from being queued. Queued so a fork's push never waits on it. The fork's loan, the payer's reserve, the engine's adopt; a failure schedules its own retry.",
+    cost: 3,
   },
   "forks/follow": {
     kind: "must-not-be-lost",

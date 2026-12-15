@@ -10,16 +10,11 @@
 import type { SqlStorage } from "@cloudflare/workers-types";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
-import { grantWith } from "../code/code-ops.ts";
 import { storageKey } from "../git/git-fetch.ts";
-import * as JobsOps from "../packs/jobs-ops.ts";
-import * as PacksActor from "../packs/packs-actor.ts";
-import * as PacksSql from "../packs/packs-sql.ts";
 import * as PullsSql from "../pulls/pulls-sql.ts";
-import * as RefsSql from "../refs/refs-sql.ts";
 import type * as Repo from "../repo/repo.ts";
+import * as ForksCopy from "./forks-copy.ts";
 import * as ForksSql from "./forks-sql.ts";
-import * as ForksUpstream from "./forks-upstream.ts";
 
 /** The next pull after `after` whose deleted head `head` (its packs `keys`) this base adopts. */
 interface ForksAdoptMessage {
@@ -51,61 +46,24 @@ function enqueueAdopt(
 async function adoptStep(
   context: Repo.Context,
   m: ForksAdoptMessage,
-  now: number,
 ): Promise<void> {
   const { sql } = context;
   const number = PullsSql.selectGoneHeadedIn(sql, m.head, m.after);
   if (number === undefined) return releaseHead(context, m);
   const pull = PullsSql.selectRow(sql, number);
-  if (pull === undefined) return next(context, m, number);
-  // What the base holds bounds the walk; a tip the head lacks only makes the pack larger.
-  const tip = RefsSql.select(
-    sql,
-    "refs/heads/" + context.entity.defaultBranch,
-  )?.oid;
-  const have = [
-    ...new Set([pull.baseOid, ...(tip === undefined ? [] : [tip])]),
-  ];
-  const receive = await ForksUpstream.hold(context);
-  // What the engine counts its pack against: the grant names these, read in the same turn.
-  const against = PacksSql.select(sql).map((p) => p.key);
-  const adopted = await context.ports.engine.adopt({
-    ...(await grantWith(context, null, "push", m.keys)),
-    source: storageKey(m.head),
-    from: [...m.keys],
-    head: [pull.headOid],
-    have,
-    ancestor: null,
-    key: receive.key,
-    objects: 0,
-    bytes: 0,
-  });
-  context.storage.transactionSync(() => {
-    const held = PacksSql.takeReceive(sql, receive.id);
-    if (held === undefined)
-      throw new Error("forks/adopt: the receive expired; the step retries");
-    if (adopted.objects === 0) {
-      PacksSql.insertGarbage(sql, held.packKey, "nothing to adopt", now);
-      PacksActor.enqueueSettle(context, held, 0);
-    } else {
-      PacksSql.insert(
-        sql,
-        {
-          key: held.packKey,
-          objects: adopted.objects,
-          bytes: adopted.bytes,
-          agent: "fork",
-          cut: null,
-          merged: null,
-        },
-        { kind: "counted", duplicates: adopted.duplicates, against },
-        now,
-      );
-      JobsOps.noteInsert(sql, now);
-      PacksActor.enqueueSettle(context, held, adopted.bytes);
-    }
-    enqueueNext(sql, m, number);
-  });
+  // Stored already, while the fork was there (forks-copy.ts).
+  if (pull === undefined || ForksSql.holdsHead(sql, number, pull.headOid))
+    return next(context, m, number);
+  await ForksCopy.storeHead(
+    context,
+    { source: m.head, keys: m.keys, pull },
+    (stored) => {
+      // Not there to adopt: the pull keeps what was stored of it before.
+      if (typeof stored === "number")
+        ForksSql.setHeld(sql, number, pull.headOid, stored);
+      enqueueNext(sql, m, number);
+    },
+  );
 }
 
 function next(

@@ -302,9 +302,22 @@ so a push to it moves every one's head: opening or reopening one more is `422`.
 names that owner's fork of the same name. `"head_repo": "<owner>/<name>"` names any fork in
 this repository's fork network. You need read access to the fork (`422` if it doesn't exist,
 you can't read it, it isn't in the network, or it lacks the branch). The fork's commits are
-copied into this repository when the pull request opens (the engine's adopt, one call), so
-`refs/pull/<n>/head`, diffs, reviews and the merge all work here alone, and this repository
-never depends on the fork's storage. The response's `head` has `"label": "<owner>:<branch>"`,
+copied into this repository soon after the pull request opens, and after each push it follows, so
+`refs/pull/<n>/head`, diffs, reviews and the merge go on working here if the fork is deleted, its
+branch is, or the author loses access to it. Until a copy is made, the commits are read from the
+fork. A push to the fork never waits for the copy. The response's `head_copy` is
+`{"sha", "missing"}`: the last head copied here (`null` before the first), and why the present one
+can't be, or `null`:
+- `too_large`: the pull request's copies would pass 100 MB in all;
+- `over_limit`: the repository's owner has no room in their plan;
+- `unreadable`: the author can't read the fork any longer;
+- `gone`: the fork no longer has the commits;
+- `failed`: copying them kept failing.
+
+With one of these the pull request works only while its fork is there. The next push, or reopening
+the pull request, tries again. A head in this repository has no `head_copy`. If a private
+repository is made public, the commits copied from its forks' pull requests are public with it.
+ The response's `head` has `"label": "<owner>:<branch>"`,
 `"user"` the fork's owner, and `"repo": {"full_name", "fork": true, …}`, and so does the
 `pull_request` event payload (`head.repo`). A push to the fork's branch re-syncs the pull
 request within seconds: the fork's `push` event names the branch's pull requests

@@ -16,8 +16,9 @@ const LAST = String.fromCodePoint(0x10ffff);
 
 /**
  * Every ref a client sees, by name: review refs (`refs/reviews/*`) are the server's and stay out, as
- * on today's gateway, and each pull request whose head is here shows as refs/pull/<n>/head (main's,
- * and GitHub's), which a proposal's head (refs/for) is fetched by. `repoId`: this repository's. With `prefixes`, only refs under one of them (ls-refs' ref-prefix), each a
+ * on today's gateway, and each pull request whose head is stored here, a fork's included
+ * (forks-copy.ts), shows as refs/pull/<n>/head (main's, and GitHub's), which a proposal's head
+ * (refs/for) is fetched by. `repoId`: this repository's. With `prefixes`, only refs under one of them (ls-refs' ref-prefix), each a
  * range of the names' index, so a narrow fetch reads only the refs it names. ref-prefix only ever
  * narrows what a client must be told, so past MAX_PREFIXES the advertisement is whole. `peel`: an
  * annotated tag's target too.
@@ -41,7 +42,8 @@ function selectAdvertised(
       "SELECT name, oid, peeled FROM refs WHERE name NOT LIKE 'refs/reviews/%'" +
         within +
         " UNION ALL SELECT name, oid, peeled FROM (SELECT 'refs/pull/' || number || '/head' AS name, " +
-        "head_oid AS oid, NULL AS peeled FROM pulls WHERE head_repo_id = ?) WHERE 1" +
+        "head_oid AS oid, NULL AS peeled FROM pulls WHERE head_repo_id = ? OR EXISTS (SELECT 1 FROM " +
+        "fork_pull_heads h WHERE h.number = pulls.number AND h.held_oid = pulls.head_oid)) WHERE 1" +
         within +
         " ORDER BY name",
       ...bounds,
