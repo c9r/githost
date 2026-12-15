@@ -67,6 +67,7 @@ async function readReviews(
           kind: q.kind,
           q: q.q ?? null,
           repoId: q.repoId,
+          sort: q.sort ?? null,
           cursor: q.cursor,
           limit: q.limit,
         }),
