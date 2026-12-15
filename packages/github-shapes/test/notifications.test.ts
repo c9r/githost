@@ -128,6 +128,33 @@ void describe("threads", () => {
     });
     assert.equal(t.summary, "octo/helper, an agent octo made · closed");
   });
+  void it("takes an agent's owner from its name when the Inbox wasn't told one", () => {
+    const t = threadShape(
+      {
+        ...thread,
+        reason: "decision",
+        actor: { accountId: 2 ** 40 + 1, kind: "Bot", ownerId: null },
+      },
+      {
+        origin: ORIGIN,
+        repository,
+        people: (id) =>
+          id === 2 ** 40 + 1
+            ? {
+                id,
+                login: "octo/helper",
+                type: "Bot",
+                owner: { login: "octo", type: "User" },
+              }
+            : people.get(id),
+      },
+    );
+    assert.deepEqual(t.actor, {
+      login: "octo/helper",
+      type: "Bot",
+      owner: "octo",
+    });
+  });
 });
 
 void describe("the summary", () => {

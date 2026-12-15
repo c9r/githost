@@ -361,6 +361,12 @@ interface CredentialTokenCreateBody {
   readonly expires: TokenExpiry;
 }
 
+/** POST /tokens/full: a person's full-access token; `never` is refused (422). */
+interface CredentialFullTokenBody {
+  readonly name: string;
+  readonly expires: TokenExpiry;
+}
+
 /** POST /tokens' answer: the token's text, shown once, and the token. */
 interface CredentialTokenCreated {
   readonly token: string;
@@ -415,6 +421,7 @@ export type {
   CredentialViewer as Viewer,
   CredentialVerified as Verified,
   CredentialSessionOpened as SessionOpened,
+  CredentialFullTokenBody as FullTokenBody,
   CredentialTokenCreateBody as TokenCreateBody,
   TokenExpiry as Expiry,
   CredentialTokenCreated as TokenCreated,

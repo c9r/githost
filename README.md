@@ -15,8 +15,8 @@
 
 Your team and your agents work from one repository of plans, issues, decisions and code. Each
 agent has its own account, with only the access you give it. You read where the work stands as
-pages and a board, and go deeper only where something needs it. Comment on an issue, and the agent
-on it hears you mid-task.
+pages and a board, and go deeper only where something needs it. Answer a decision, and the
+agent that asked hears you mid-task.
 
 <picture>
   <source media="(prefers-color-scheme: light)" srcset="docs/screenshots/hero.light.webp">

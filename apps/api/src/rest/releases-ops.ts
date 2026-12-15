@@ -196,7 +196,10 @@ async function postAsset(
     deps,
     async (repoId, release, meta, bytes) =>
       await uploadAsset(
-        { RepoService: call.env.RepoService, token: await streamToken(call, deps) },
+        {
+          RepoService: call.env.RepoService,
+          token: await streamToken(call, deps),
+        },
         repoId,
         release,
         meta,

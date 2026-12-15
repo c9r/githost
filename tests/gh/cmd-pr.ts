@@ -31,23 +31,12 @@ const WORKFLOW =
   "name: CI\non: [push, pull_request]\njobs:\n  test:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo ok\n";
 
 export default async function pr(t: GhCtx) {
-  const {
-    R,
-    SYSTEM,
-    tmp,
-    admin,
-    repoAdmin,
-    mkAgent,
-    ghUser,
-    check,
-    checkUnlessPending,
-    eq,
-  } = t;
+  const { R, tmp, admin, repoAdmin, mkAgent, owner, ghUser, check, eq } = t;
   const expect: GhCtx["expect"] = t.expect; // an assertion function must be called through an annotated name
   const gina = ghUser(await mkAgent("pgina")); // author
   const will = ghUser(await mkAgent("pwill")); // reviewer
   const olga = ghUser(await mkAgent("polga"));
-  const fern = ghUser(await mkAgent("pfern")); // a reader who forks
+  const fern = ghUser(owner); // a person, a reader here, who forks
   // The repository's admin, who only sets branch protection: an admin's merge may bypass it.
   const boss = await mkAgent("pboss");
   const name = `pr-${R}`;
@@ -55,9 +44,21 @@ export default async function pr(t: GhCtx) {
   await admin("POST", "/acceptance/repos", {
     name,
     writers: [gina.agent.name, will.agent.name],
-    readers: [fern.agent.name],
+    readers: [],
     admins: [boss.name],
   });
+  // The acceptance interface grants its own agents only: a person is invited, and accepts.
+  const invited = await repoAdmin<{ id: number }>(
+    boss,
+    "PUT",
+    `/api/v3/repos/${full}/collaborators/${owner.login}`,
+    { permission: "pull" },
+  );
+  await repoAdmin(
+    owner,
+    "PATCH",
+    `/api/v3/user/repository_invitations/${String(invited.id)}`,
+  );
   const rest = async <T = unknown>(path: string): Promise<T> =>
     JSON.parse((await gina.gh(["api", path])).stdout) as T;
   const dir = join(tmp, `pr-${name}`);
@@ -238,8 +239,7 @@ export default async function pr(t: GhCtx) {
       `checks:\n${r.stdout}`,
     );
   });
-  await checkUnlessPending(
-    "pr:diff",
+  await check(
     "gh pr diff (also --patch, --name-only): the PR's diff",
     async () => {
       const r = await gina.gh(["pr", "diff", String(n), "-R", full]);
@@ -378,12 +378,10 @@ export default async function pr(t: GhCtx) {
   await check(
     "gh pr merge --auto: waits for the required check, then merges",
     async () => {
-      // As on GitHub, auto-merge is a repository setting an admin turns on. main's gateway
-      // always allows it and takes no such field.
-      if (SYSTEM)
-        await repoAdmin(boss, "PATCH", `/api/v3/repos/${full}`, {
-          allow_auto_merge: true,
-        });
+      // As on GitHub, auto-merge is a repository setting an admin turns on.
+      await repoAdmin(boss, "PATCH", `/api/v3/repos/${full}`, {
+        allow_auto_merge: true,
+      });
       await repoAdmin(
         boss,
         "PUT",
@@ -541,8 +539,7 @@ export default async function pr(t: GhCtx) {
     assignees: { login: string }[];
     requested_reviewers: { login: string }[];
   }
-  await checkUnlessPending(
-    "pr:meta",
+  await check(
     "gh pr create --reviewer --label --assignee, edit, ready --undo, close and reopen, comment --edit-last",
     async () => {
       await gina.gh([

@@ -7,10 +7,11 @@
 // - `POST /api/v3/user/agents` and `POST /api/v3/orgs/:org/agents {name, display_name?, grant?}`: an
 //   owned agent, made by its owner's Account object on the caller's seal, its token answered once.
 //   GitHub has no agents; these are ours.
-// - `POST /api/v3/admin/users/:username/authorizations {scopes?, note?}`: GitHub Enterprise's
-//   impersonation token, a person's token made at their Account object on the administrator's seal
-//   (auth admits the person, an owner or a site administrator). A full token: classic scopes have
-//   no equivalent, and it reaches what the person does. Persons only; its text is answered once.
+// - `POST /api/v3/admin/users/:username/authorizations {scopes?, note?}`: GitHub Enterprise's path,
+//   but only for yourself, and only with your own web session's text as the bearer (an operator's
+//   script): your full-access token, made at your Account object, which checks the session. Any
+//   token is refused 403, and so is an administrator for someone else. Classic scopes have no
+//   equivalent: it reaches what the person does. Its text is answered once.
 // - `POST /api/v3/agents/:owner/:name/revoke` and `/restore`: at the agent's Account object, on the
 //   caller's seal; a restore answers a new token, once.
 //
@@ -23,12 +24,13 @@ import {
   revokeAccount,
   setCreator,
 } from "@githost/auth/agents-client";
-import { createToken } from "@githost/auth/credential-client";
+import { createFullToken } from "@githost/auth/credential-client";
 import { registerAccount } from "@githost/auth/service-client";
 import { accountByLogin, namedByIds, reads } from "@githost/directory/read";
 import { simpleUser } from "@githost/github-shapes/users";
 import { HttpError } from "@githost/lib/http-error";
 import { parseGrant, requireKnown, withGrant } from "@githost/rest/limits";
+import { bearerOf } from "../caller/caller.ts";
 import { serviceClaim } from "../claims/service-claims.ts";
 import { readableBy } from "./limits.ts";
 import { json } from "./rest-http.ts";
@@ -136,19 +138,22 @@ async function postImpersonationToken(
   const person = await accountByLogin(reads(call.env.directory), username);
   if (person === undefined) throw notFound();
   if (person.type !== "User")
-    throw invalid("only a person can be impersonated");
-  const made = await createToken(
-    { AccountDomain: call.env.AccountDomain, token: caller.seal },
-    { accountId: person.id },
+    throw invalid("only a person has a full-access token");
+  if (person.id !== caller.principal?.id)
+    throw new HttpError({
+      status: 403,
+      type: "forbidden",
+      message: "A person makes their own full-access token, signed in",
+    });
+  // The session's own text, as it came: a seal can't say whether a session or a token made it, so
+  // auth asks for the session itself and refuses everything else.
+  const made = await createFullToken(
     {
-      name: note,
-      full: true,
-      permissions: {},
-      repositories: "all",
-      refs: null,
-      paths: null,
-      expires: { kind: "default" },
+      AccountDomain: call.env.AccountDomain,
+      token: bearerOf(call.request.headers.get("authorization")),
     },
+    { accountId: person.id },
+    { name: note, expires: { kind: "default" } },
   );
   const at = new Date(made.view.createdAt).toISOString();
   return json(
@@ -164,7 +169,10 @@ async function postImpersonationToken(
       fingerprint: null,
       created_at: at,
       updated_at: at,
-      expires_at: null,
+      expires_at:
+        made.view.expiresAt === null
+          ? null
+          : new Date(made.view.expiresAt).toISOString(),
       user: simpleUser(originOf(call.env, call.url), {
         id: person.id,
         login: person.login,

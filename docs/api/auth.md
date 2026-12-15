@@ -43,12 +43,17 @@ Ends the current session. `204`.
 ### `POST /api/principals` (admin)
 `{"name", "kind": "agent"|"user", "admin"?: bool, "owner"?: login}` → `201 {"name", "kind",
 "type", "id", "owner", "token"}`. Creates an agent (a `Bot`, owned by `owner`, default the
-built-in org `acceptance`) or a user (a `User`); the token is shown once and has full
+built-in org `acceptance`) or a user (a `User`). An agent's token is shown once and has full
 access to whatever its account can reach. (`POST /acceptance/agents` is the same for
-agents.) Bootstrapping locally: use `$ACCEPTANCE_TOKEN` to create the first user with
-`admin: true`, then sign in as them.
+agents.)
 
-`"token": false` makes the account with no credential at all, and `token` is `null` in the answer. A restore does this ([Backups](../selfhost/backup.md)): users sign in through their provider, and agents get tokens later. An agent owned by a user or an organization is also listed under its owner, like one the owner made.
+A user's `token` is always `null`: only the user makes a full token of theirs, so an
+administrator never holds one. The answer's `message` points to what lets them in, a one-time
+sign-in link (`POST /api/admin/signin/links {"login"}`, below); signed in, they make their own
+tokens. Bootstrapping locally: use `$ACCEPTANCE_TOKEN` to create the first user with
+`admin: true`, then issue them a link.
+
+`"token": false` makes an agent with no credential at all, and `token` is `null` in the answer. A restore does this ([Backups](../selfhost/backup.md)): users sign in through their provider, and agents get tokens later. An agent owned by a user or an organization is also listed under its owner, like one the owner made.
 
 An agent owned by a user has that user as its creator and chain ([Agents that make agents](accounts.md#agents-that-make-agents)). A restore also sends `"restore": {"creator": login | null, "grant": "pending" | "empty" | null}` for an agent, and it fails closed: the creator must be here and be the owner, an agent of the same owner, or (for an organization's agent) a user, and its chain follows the creator's. If the creator doesn't resolve, or the backup had a grant (`"pending"`: its repositories aren't restored yet), or `"empty"`, the agent is made with an empty grant: no access until one is set. The answer then has `"restore": {"creator": "ok"|"none"|"unresolved", "grant": "none"|"pending"|"empty"}`.
 
@@ -200,7 +205,8 @@ which end in the same `githost_session` cookie as `POST /api/session`. The API a
 
 Narrow, expiring, revocable credentials (GitHub has no REST API for these; these paths are
 ours, under the GitHub-shaped `/api/v3`, with `{"message"}` errors). Managing tokens needs a
-session or a full-access token.
+session or a full-access token. A full-access token is made only by its person, signed in, under
+**Settings › Tokens**; no token makes one.
 
 - `GET /api/v3/user/tokens` → `[{"id", "name", "full_access", "permissions", "repositories",
   "refs", "paths", "expires_at", "last_used_at", "revoked_at", "created_at"}]` (never the secret).

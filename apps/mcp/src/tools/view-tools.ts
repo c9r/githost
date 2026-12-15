@@ -23,6 +23,7 @@ import { DECISION_VIEW, FOR_YOU_VIEW, PROJECT_VIEW } from "../ui/ui.ts";
 import { CODE_PURPOSE, readText } from "./code-tools.ts";
 import {
   COLLAB_PURPOSE,
+  INBOX_PURPOSE,
   S,
   collab,
   isResult,
@@ -44,8 +45,6 @@ import {
   type ToolResult,
 } from "./tool.ts";
 
-/** S(mcp, inbox): the reader's own markers (POST /marks/:thing). */
-const INBOX_PURPOSE = "inbox";
 /** S(mcp, session): mcp's own call to the connection's session, where the bindings are. */
 const SESSION_PURPOSE = "session";
 /** How long a view may act on what it drew. */

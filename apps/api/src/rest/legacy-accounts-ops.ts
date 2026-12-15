@@ -20,27 +20,28 @@
 // on the owner's seal, or for an ownerless one PUT /reach/restore/base with S(api, admin) (1).
 //
 //   POST /api/principals {name | login, kind?, admin?, owner?, fullName?, bio?, token?, restore?}
-//     → 201 {name, kind, admin, id, type, owner, token, restore?}
+//     → 201 {name, kind, admin, id, type, owner, token, restore?, message?}
 //
 // A site administrator's only (siteAdmin, as main: 403 for anyone else). kind is agent (the default)
 // or user (400 otherwise); the name within 100 characters (400).
 // - A person: auth's POST /service/accounts on the caller's seal, then, when `admin`, their Account's
-//   PUT /site-admin, and unless `token: false` a full token made at their Account (an impersonation
-//   token's route); a restore asks for none, since people sign in through their provider.
+//   PUT /site-admin. `token` is null whatever was asked, and `message` says how they get in: a
+//   one-time sign-in link (POST /api/admin/signin/links). Different from main, which answered the
+//   person's first token: only the person makes a full token of theirs (auth refuses anyone else,
+//   403), so an administrator never holds one.
 // - An agent: `owner/name`, under `owner` (a person or an organization here, 422 otherwise), made
 //   at the owner's Account by POST /agents/restore with S(api, admin): main's `restore {creator,
 //   grant}` rebuilds it no wider than it was, its creator by login and its grant to come empty until
 //   PUT /api/admin/accounts/:login/grant (B-22) sets it. Different from main: an agent is always
 //   `owner/name` (main also made the acceptance interface's unscoped ones, which POST
-//   /acceptance/agents makes now), and it's made with no token unless asked.
+//   /acceptance/agents makes now). Its first token is answered once, unless `token: false`.
 //
-// Calls: the caller (CALLER_CALLS) and auth's site-admin (1); then a person's create (1), site-admin
-// flag (≤1) and token (≤1), or an agent's owner on the directory's primary (1) and its Account's
+// Calls: the caller (CALLER_CALLS) and auth's site-admin (1); then a person's create (1) and
+// site-admin flag (≤1), or an agent's owner on the directory's primary (1) and its Account's
 // restore (1).
 import { setSiteAdmin } from "@githost/auth/account-client";
 import { restoreOwnedAgent } from "@githost/auth/agents-client";
 import type * as Agents from "@githost/auth/agents";
-import { createToken } from "@githost/auth/credential-client";
 import { validAgentName } from "@githost/auth/names";
 import { checkSiteAdmin, registerAccount } from "@githost/auth/service-client";
 import { invalidLogin, validLogin } from "@githost/auth/names";
@@ -315,7 +316,6 @@ async function postPrincipal(call: RestCall): Promise<Response> {
     optText(v["fullName"] ?? v["display_name"], "fullName", MAX_FULL_NAME) ??
     "";
   const bio = optText(v["bio"], "bio", MAX_BIO);
-  const wantsToken = v["token"] !== false;
   const seal = caller.seal;
 
   if (kind === "user") {
@@ -340,19 +340,6 @@ async function postPrincipal(call: RestCall): Promise<Response> {
     const ref = { accountId: made.accountId };
     const admin = v["admin"] === true;
     if (admin) await setSiteAdmin(account, ref, { siteAdmin: true });
-    const token = wantsToken
-      ? (
-          await createToken(account, ref, {
-            name: "initial",
-            full: true,
-            permissions: {},
-            repositories: "all",
-            refs: null,
-            paths: null,
-            expires: { kind: "default" },
-          })
-        ).token
-      : null;
     return json(
       {
         name: made.login,
@@ -361,7 +348,10 @@ async function postPrincipal(call: RestCall): Promise<Response> {
         id: made.accountId,
         type: "User",
         owner: null,
-        token,
+        token: null,
+        message:
+          "A person makes their own tokens once signed in. Give them a one-time sign-in link: POST /api/admin/signin/links " +
+          JSON.stringify({ login: made.login }),
       },
       201,
     );
@@ -396,7 +386,7 @@ async function postPrincipal(call: RestCall): Promise<Response> {
     displayName: fullName === "" ? null : fullName,
     creator: rebuild.creator,
     grant: rebuild.grant,
-    token: wantsToken,
+    token: v["token"] !== false,
   };
   const made = await restoreOwnedAgent(
     {

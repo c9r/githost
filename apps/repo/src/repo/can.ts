@@ -12,6 +12,7 @@ import type {
   Principal as ClaimsPrincipal,
   Token as ClaimsToken,
 } from "@githost/lib/claims";
+import { isAgentId, JOB_ID, JOB_LOGIN } from "@githost/directory/read";
 import { HttpError } from "@githost/lib/http-error";
 import * as CiDispatchSql from "../ci/ci-dispatch-sql.ts";
 import * as CiRunsSql from "../ci/ci-runs-sql.ts";
@@ -237,6 +238,10 @@ async function factsOf(
       : null;
   if (subject.accountId === null)
     return { ...base, role: floor, reach: null, grant: null, latest: null };
+  // An agent's grant is at its owner's: with no owner it can't be read, so it's refused, never
+  // taken as unrestricted.
+  if (isAgentId(subject.accountId) && subject.ownerId === null)
+    return noGrant();
   if (subject.kind === "user" && subject.accountId === repo.ownerId)
     return { ...base, role: "admin", reach: null, grant: null, latest: null };
   // Only allowed, not the role (allows()): the floor already gives what the action needs, and the
@@ -763,7 +768,9 @@ function canStill(
       accountId: act.accountId,
       ownerId: act.ownerId,
       login: act.login,
-      kind: act.ownerId === null ? "user" : "agent",
+      // By its id: an owner missing from a row never makes an agent a person.
+      kind:
+        isAgentId(actor.accountId) || actor.ownerId !== null ? "agent" : "user",
       chain,
     },
     action,
