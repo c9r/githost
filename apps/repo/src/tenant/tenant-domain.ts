@@ -823,6 +823,10 @@ class TenantDomain extends DurableObject<Env> {
           param(params, "accountId"),
         );
         return noContent();
+      case "GET /reach/assignable":
+        return json(
+          ReachOps.assignable(access, requiredIntParam(url, "repoId")),
+        );
       case "GET /reach/people": {
         const via = url.searchParams.get("via");
         if (via !== null && via !== "" && !isVia(via))

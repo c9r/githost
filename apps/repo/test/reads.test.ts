@@ -12,6 +12,11 @@ import * as Merge from "../src/reads/reads-merge.ts";
 import type * as Ingest from "../src/tenant/ingest/ingest.ts";
 import type { TenantDomain } from "../src/tenant/tenant-domain.ts";
 import { handleRepoService } from "../src/service.ts";
+import {
+  addAccount,
+  addRepo as addDirectoryRepo,
+  applyDirectory,
+} from "./directory.ts";
 import { expectFixtureAnswer } from "./domain-replay.ts";
 import { ACCOUNTS as A, REPOS } from "./fixtures/fixture.ts";
 import { READS_FIXTURES as F } from "./fixtures/reads.ts";
@@ -362,6 +367,56 @@ describe("the merged reads", () => {
     expect(waited.events).toEqual([]);
     expect(waited.tail).toBe(rest.tail);
     expect(Date.now() - started).toBeGreaterThanOrEqual(1500);
+  });
+
+  it("names who the org's repository can be assigned to, and refuses one who can't see it", async () => {
+    await applyDirectory(env.directory);
+    await addAccount(env.directory, { id: A.person, login: "mona" });
+    await addAccount(env.directory, { id: A.member, login: "lisa" });
+    try {
+      await addDirectoryRepo(env.directory, {
+        ownerId: A.org,
+        owner: "kiosk-co",
+        repoId: REPOS.orgRepo,
+        name: "ledger",
+      });
+    } catch {
+      // Already there from an earlier test: the directory outlives buildWorld.
+    }
+    const f = F.webAsksWhoCanBeAssigned;
+    await expectFixtureAnswer(
+      f,
+      await service("GET", f.path, await readsClaim("member")),
+    );
+    const narrowed = await service(
+      "GET",
+      "/reads/assignable?owner=kiosk-co&name=ledger&q=MO",
+      await readsClaim("member"),
+    );
+    expect(await narrowed.json()).toEqual({
+      assignees: [{ id: A.person, login: "mona", type: "User" }],
+      more: false,
+    });
+    // Not a member, and the repository is private: as if it weren't there.
+    await addAccount(env.directory, { id: A.stranger, login: "hubot" });
+    const stranger = await service(
+      "GET",
+      "/reads/assignable?owner=kiosk-co&name=ledger",
+      await testSeal({
+        iss: "api",
+        key: TEST_KEYS.apiPrivate,
+        sub: {
+          kind: "service",
+          purpose: "reads",
+          on: await testSeal({
+            iss: "auth",
+            key: TEST_KEYS.authPrivate,
+            sub: { ...user("member"), id: A.stranger, login: "hubot" },
+          }),
+        },
+      }),
+    );
+    expect(stranger.status).toBe(404);
   });
 
   it("refuses a principal's own seal and a cursor it didn't give", async () => {
