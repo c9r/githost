@@ -1,0 +1,97 @@
+// The signin aspect's service routes past their fixtures: unlinking stops only at the last way in,
+// an identity at a provider that's off is no way in, and an invitation is the administrators'.
+import { env } from "cloudflare:test";
+import { beforeEach, describe, expect, it } from "vitest";
+import { ACCOUNTS } from "../fixtures/fixture.ts";
+import { SERVICE_FIXTURES } from "../fixtures/service.ts";
+import { makeWorld, send, type AnyFixture } from "./replay.ts";
+
+const { unlinkLast, identities, invite } = SERVICE_FIXTURES;
+
+/** An error body's message. */
+const messageOf = (body: unknown): unknown =>
+  typeof body === "object" && body !== null
+    ? Reflect.get(body, "message")
+    : undefined;
+
+/** Links an identity to the world's person. */
+async function link(
+  provider: string,
+  issuer: string,
+  subject: string,
+): Promise<void> {
+  await env.signin
+    .prepare(
+      "INSERT INTO identities (provider, issuer, subject, account_id, email, created_at) " +
+        "VALUES (?, ?, ?, ?, NULL, 0) RETURNING 1",
+    )
+    .bind(provider, issuer, subject, ACCOUNTS.person)
+    .all();
+}
+
+describe("unlinking an identity", () => {
+  beforeEach(async () => {
+    await makeWorld(unlinkLast);
+    await link("github", "https://github.com", "583231");
+  });
+
+  it("unlinks one of two, then refuses the last", async () => {
+    await link("github", "https://github.com", "1");
+    const first = await send({
+      ...unlinkLast,
+      path: "/service/signin/identities/github/1",
+    });
+    expect(first.status).toBe(204);
+    const last = await send(unlinkLast);
+    expect({ status: last.status, message: messageOf(last.body) }).toEqual({
+      status: 409,
+      message: "This is the only way to sign in to this account",
+    });
+    const listed = await send(identities);
+    expect(listed.body).toEqual({
+      identities: [expect.objectContaining({ subject: "583231" })],
+    });
+  });
+
+  it("doesn't count an identity at a provider that's off as a way in", async () => {
+    await link("google", "https://accounts.google.com", "g-1");
+    expect((await send(unlinkLast)).status).toBe(409);
+    const off = await send({
+      ...unlinkLast,
+      path: "/service/signin/identities/google/g-1",
+    });
+    expect(off.status).toBe(204);
+  });
+
+  it("answers 404 for an identity that isn't the person's", async () => {
+    const missing = await send({
+      ...unlinkLast,
+      path: "/service/signin/identities/github/404",
+    });
+    expect(missing.status).toBe(404);
+  });
+});
+
+describe("inviting", () => {
+  it("refuses someone not an administrator", async () => {
+    const asPerson: AnyFixture = {
+      ...invite,
+      caller: { ...invite.caller, for: "person" },
+    };
+    await makeWorld(asPerson);
+    const refused = await send(asPerson);
+    expect({
+      status: refused.status,
+      message: messageOf(refused.body),
+    }).toEqual({
+      status: 403,
+      message: "Must be a site administrator",
+    });
+  });
+
+  it("refuses an address that isn't one", async () => {
+    await makeWorld(invite);
+    const bad = await send({ ...invite, body: { email: "hubot" } });
+    expect(bad.status).toBe(422);
+  });
+});
