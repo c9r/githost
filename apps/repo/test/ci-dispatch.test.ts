@@ -1492,6 +1492,24 @@ describe("a merge queue group's CI", () => {
       [group.dispatchId, ".github/workflows/group.yml"],
     ] as const)
       expect((await register(w, id, path)).status, path).toBe(404);
+    // The runner reports what it couldn't register: the cancelled workflow gets no failed run.
+    const failed = await w.stub.fetch(
+      "https://repo/ci/dispatches/" + push.dispatchId + "/failed",
+      {
+        method: "POST",
+        headers: { authorization: "Bearer " + ci.seal },
+        body: JSON.stringify({
+          workflow: ".github/workflows/other.yml",
+          reason: "its group is gone",
+        }),
+      },
+    );
+    expect(await failed.json()).toEqual({ failed: 0 });
+    expect((await runs()).map((r) => r.conclusion)).toEqual([
+      null,
+      "cancelled",
+      "cancelled",
+    ]);
   });
 
   it("sends no runner for a group that went before it was sent", async () => {
