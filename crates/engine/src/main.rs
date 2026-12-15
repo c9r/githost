@@ -95,9 +95,10 @@ struct Cfg {
     fill: Arc<Fills>,
 }
 
-/// The fill locks by marker path; an entry no fill holds is dropped as others are added.
+/// The fill locks by marker path (an entry no fill holds is dropped as others are added), and what
+/// receives read without filling (ranged.rs).
 #[derive(Default)]
-pub(crate) struct Fills(Mutex<HashMap<PathBuf, Arc<Mutex<()>>>>);
+pub(crate) struct Fills(Mutex<HashMap<PathBuf, Arc<Mutex<()>>>>, ranged::Cache);
 
 /// The fill lock of one repository's pack key.
 pub(crate) fn fill_lock(cfg: &Cfg, repo: &str, key: &str) -> Arc<Mutex<()>> {
@@ -1793,7 +1794,7 @@ fn receive(cfg: &Cfg, repo: &str, mut r: ReceiveReq, body: &mut dyn Read) -> Res
     let _using = Using::new(cfg, repo);
     adopt_local(cfg, repo, &r.packs)?;
     let gateway = ranged::Gateway(cfg);
-    let away = if r.packs.iter().all(|k| cached(cfg, repo, k)) { None } else { Some(ranged::Store::new(ranged::open(cfg, repo, &r.packs)?, &gateway)) };
+    let away = if r.packs.iter().all(|k| cached(cfg, repo, k)) { None } else { Some(ranged::Store::new(ranged::open(cfg, repo, &r.packs)?, &gateway, &cfg.fill.1)) };
     sweep_staging(cfg, repo);
     timing!("receive {repo}: packs ready {:?}", t0.elapsed());
     let mut body = BufReader::with_capacity(1 << 20, body);

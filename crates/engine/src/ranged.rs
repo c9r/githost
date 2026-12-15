@@ -36,12 +36,13 @@ pub(crate) trait Ranges: Sync {
 /// what a walk reads next is often here already.
 const BLOCK: u64 = 64 << 10;
 
-/// Most blocks one get reads ahead. A pack's read-ahead doubles with each get, so a long walk (an
-/// unrelated force push's ancestry) costs gets that grow with the log of what it reads, not with it.
+/// Most blocks one get reads ahead. Only a get that goes on where the last one ended reads ahead, and
+/// twice as far each time: a long walk (an unrelated force push's ancestry) then costs few gets, and
+/// a delta chain, which jumps about the pack, reads only its own blocks.
 const AHEAD_MAX: u64 = 64;
 
-/// Most bytes of blocks, and of decoded objects, that one receive keeps.
-const KEPT: usize = 16 << 20;
+/// Most bytes of blocks, and of decoded objects, that the process keeps.
+const KEPT: usize = 64 << 20;
 
 /// Longest delta chain followed: far past what git or a repack writes (50).
 const MAX_DEPTH: usize = 4096;
@@ -54,28 +55,31 @@ const INDEX_MAX_AGE: std::time::Duration = std::time::Duration::from_secs(24 * 3
 
 /// One listed pack.
 pub(crate) struct Pack {
-    key: String,
+    key: Arc<str>,
     pub(crate) idx: gix_pack::index::File,
     /// Its file in the cache; None: read from R2.
     file: Option<PathBuf>,
     /// The pack's length, once a read has told it.
     len: OnceLock<u64>,
-    /// Blocks the next get reads ahead.
-    ahead: AtomicU64,
+    /// Where the last get ended, in blocks, and how many it read ahead.
+    last: Mutex<(u64, u64)>,
 }
 
 impl Pack {
     pub(crate) fn new(key: &str, idx: gix_pack::index::File, file: Option<PathBuf>) -> Self {
-        Pack { key: key.to_owned(), idx, file, len: OnceLock::new(), ahead: AtomicU64::new(0) }
+        Pack { key: key.into(), idx, file, len: OnceLock::new(), last: Mutex::new((u64::MAX, 0)) }
     }
 }
 
 type Object = (Kind, Arc<Vec<u8>>);
 
+/// A pack's key and an offset (a block's number, or an entry's offset) in it.
+type At = (Arc<str>, u64);
+
 /// Values kept up to KEPT bytes, the oldest dropped first.
 struct Kept<V> {
-    map: HashMap<(usize, u64), V>,
-    order: VecDeque<((usize, u64), usize)>,
+    map: HashMap<At, V>,
+    order: VecDeque<(At, usize)>,
     bytes: usize,
 }
 
@@ -86,11 +90,11 @@ impl<V> Default for Kept<V> {
 }
 
 impl<V: Clone> Kept<V> {
-    fn put(&mut self, at: (usize, u64), v: V, size: usize) {
+    fn put(&mut self, at: At, v: V, size: usize) {
         if size > KEPT / 4 || self.map.contains_key(&at) {
             return;
         }
-        self.map.insert(at, v);
+        self.map.insert(at.clone(), v);
         self.order.push_back((at, size));
         self.bytes += size;
         while self.bytes > KEPT {
@@ -101,12 +105,40 @@ impl<V: Clone> Kept<V> {
     }
 }
 
+/// What receives have read by range, shared by all of them: pushes at once start from the same few
+/// commits and trees (25 that each read them alone took 24 s, longer than a whole fill), and the next
+/// push from the same again. A pack's bytes never change under its key, and a receive reads only
+/// the packs it lists.
+#[derive(Default)]
+pub(crate) struct Cache {
+    blocks: Mutex<Kept<Arc<Vec<u8>>>>,
+    objects: Mutex<Kept<Object>>,
+    /// One lock per block being read: a receive that needs it waits for that one get.
+    reading: Mutex<HashMap<At, Arc<Mutex<()>>>>,
+}
+
+impl Cache {
+    fn reading(&self, at: At) -> Arc<Mutex<()>> {
+        let mut m = lock(&self.reading);
+        m.retain(|_, l| Arc::strong_count(l) > 1);
+        m.entry(at).or_default().clone()
+    }
+
+    /// Blocks `first..=last` of a pack, end to end, when all are held.
+    fn held(&self, key: &Arc<str>, first: u64, last: u64) -> Option<Vec<u8>> {
+        let all: Vec<_> = {
+            let k = lock(&self.blocks);
+            (first..=last).map(|b| k.map.get(&(key.clone(), b)).cloned()).collect::<Option<_>>()?
+        };
+        Some(all.iter().flat_map(|b| b.iter().copied()).collect())
+    }
+}
+
 /// The listed packs as one object database.
 pub(crate) struct Store<'a> {
     pub(crate) packs: Vec<Pack>,
     ranges: &'a dyn Ranges,
-    blocks: Mutex<Kept<Arc<Vec<u8>>>>,
-    objects: Mutex<Kept<Object>>,
+    cache: &'a Cache,
     gets: AtomicUsize,
     got: AtomicU64,
     /// The first read that failed (`failure`).
@@ -118,8 +150,8 @@ fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 }
 
 impl<'a> Store<'a> {
-    pub(crate) fn new(packs: Vec<Pack>, ranges: &'a dyn Ranges) -> Self {
-        Store { packs, ranges, blocks: Mutex::default(), objects: Mutex::default(), gets: AtomicUsize::new(0), got: AtomicU64::new(0), failure: OnceLock::new() }
+    pub(crate) fn new(packs: Vec<Pack>, ranges: &'a dyn Ranges, cache: &'a Cache) -> Self {
+        Store { packs, ranges, cache, gets: AtomicUsize::new(0), got: AtomicU64::new(0), failure: OnceLock::new() }
     }
 
     /// Ranged gets made so far, and the bytes they read.
@@ -165,30 +197,36 @@ impl<'a> Store<'a> {
             let at = |o: u64| usize::try_from(o - from).unwrap_or(usize::MAX).min(bytes.len());
             bytes[at(start)..at(end)].to_vec()
         };
-        {
-            let k = lock(&self.blocks);
-            let held: Option<Vec<_>> = (first..=last).map(|b| k.map.get(&(p, b)).cloned()).collect();
-            if let Some(held) = held {
-                drop(k);
-                let all: Vec<u8> = held.iter().flat_map(|b| b.iter().copied()).collect();
-                return Ok(cut(&all, first * BLOCK));
-            }
+        if let Some(all) = self.cache.held(&pack.key, first, last) {
+            return Ok(cut(&all, first * BLOCK));
         }
-        let ahead = pack.ahead.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |a| Some((a * 2).clamp(1, AHEAD_MAX))).unwrap_or(0);
+        let reading = self.cache.reading((pack.key.clone(), first));
+        let _g = lock(&reading);
+        if let Some(all) = self.cache.held(&pack.key, first, last) {
+            return Ok(cut(&all, first * BLOCK));
+        }
+        let until = {
+            let mut l = lock(&pack.last);
+            // An entry across the last get's end starts in a block that's held: it goes on from there.
+            let on = l.0 == first || (l.0 > first && l.0 <= last);
+            let ahead = if on { (l.1 * 2).clamp(1, AHEAD_MAX) } else { 0 };
+            *l = (last + 1 + ahead, ahead);
+            l.0
+        };
         let from = first * BLOCK;
-        let (bytes, len) = self.ranges.read(&pack.key, from, (last + 1 + ahead) * BLOCK)?;
+        let (bytes, len) = self.ranges.read(&pack.key, from, until * BLOCK)?;
         self.gets.fetch_add(1, Ordering::Relaxed);
         self.got.fetch_add(bytes.len() as u64, Ordering::Relaxed);
         let len = *pack.len.get_or_init(|| len);
         if from + (bytes.len() as u64) < end.min(len) {
             return Err(format!("{}: {} bytes at {from}, of {len}", pack.key, bytes.len()).into());
         }
-        let mut k = lock(&self.blocks);
+        let mut k = lock(&self.cache.blocks);
         for (i, b) in bytes.chunks(BLOCK as usize).enumerate() {
             let at = from + i as u64 * BLOCK;
             // A short block is whole only when the pack ends in it.
             if b.len() as u64 == BLOCK || at + b.len() as u64 == len {
-                k.put((p, first + i as u64), Arc::new(b.to_vec()), b.len());
+                k.put((pack.key.clone(), first + i as u64), Arc::new(b.to_vec()), b.len());
             }
         }
         drop(k);
@@ -229,9 +267,10 @@ impl<'a> Store<'a> {
 
     /// The object at `at`, its deltas applied.
     fn object(&self, mut at: (usize, u64)) -> Res<Object> {
+        let named = |(p, o): (usize, u64)| (self.packs[p].key.clone(), o);
         let mut deltas = Vec::new();
         let (kind, mut data) = loop {
-            if let Some(o) = lock(&self.objects).map.get(&at) {
+            if let Some(o) = lock(&self.cache.objects).map.get(&named(at)) {
                 break o.clone();
             }
             if deltas.len() > MAX_DEPTH {
@@ -245,14 +284,14 @@ impl<'a> Store<'a> {
                 }
                 None => {
                     let o = (e.header.as_kind().ok_or("bad entry")?, Arc::new(data));
-                    lock(&self.objects).put(at, o.clone(), o.1.len());
+                    lock(&self.cache.objects).put(named(at), o.clone(), o.1.len());
                     break o;
                 }
             }
         };
         while let Some((at, delta)) = deltas.pop() {
             data = Arc::new(apply_delta(&data, &delta)?);
-            lock(&self.objects).put(at, (kind, data.clone()), data.len());
+            lock(&self.cache.objects).put(named(at), (kind, data.clone()), data.len());
         }
         Ok((kind, data))
     }
@@ -622,7 +661,8 @@ mod tests {
             let names: String = ids.iter().map(|i| format!("{i}\n")).collect();
             let batch = git(&src, &["cat-file", "--batch"], names.as_bytes());
             for file in [None, Some(pack.clone())] {
-                let s = Store::new(vec![Pack::new("r/a.pack", index_of(&pack), file)], &ranges);
+                let cache = Cache::default();
+                let s = Store::new(vec![Pack::new("r/a.pack", index_of(&pack), file)], &ranges, &cache);
                 let db = crate::protect::Both { live: &s, new: None };
                 let mut buf = Vec::new();
                 let mut rest = &batch[..];
@@ -652,10 +692,32 @@ mod tests {
         let root = scratch("fail");
         let (_, pack, tip) = repository(&root, 3, &[]);
         let ranges = FileRanges { path: pack.clone(), reads: AtomicUsize::new(0), good: 0 };
-        let s = Store::new(vec![Pack::new("r/a.pack", index_of(&pack), None)], &ranges);
+        let cache = Cache::default();
+        let s = Store::new(vec![Pack::new("r/a.pack", index_of(&pack), None)], &ranges, &cache);
         let id = ObjectId::from_hex(tip.as_bytes()).unwrap();
         assert!(s.find(&id, &mut Vec::new()).is_err());
         assert!(s.failure().is_some_and(|e| e.contains("the gateway is away")));
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    /// Receives at once read each block once between them, and a later one reads nothing again.
+    #[test]
+    fn receives_at_once_share_their_reads() {
+        let root = scratch("share");
+        let (_, pack, tip) = repository(&root, 60, &["--delta-base-offset", "--depth=40"]);
+        let ranges = FileRanges { path: pack.clone(), reads: AtomicUsize::new(0), good: usize::MAX };
+        let id = ObjectId::from_hex(tip.as_bytes()).unwrap();
+        let cache = Cache::default();
+        let read = || {
+            let s = Store::new(vec![Pack::new("r/a.pack", index_of(&pack), None)], &ranges, &cache);
+            let mut buf = Vec::new();
+            let tree = s.find(&id, &mut buf).unwrap().unwrap().decode().unwrap().into_commit().unwrap().tree();
+            s.find(&tree, &mut buf).unwrap().unwrap();
+            s.cost().0
+        };
+        let gets: usize = std::thread::scope(|s| (0..25).map(|_| s.spawn(read)).collect::<Vec<_>>().into_iter().map(|h| h.join().unwrap()).sum());
+        assert!(gets <= 4, "{gets} gets");
+        assert_eq!(read(), 0);
         std::fs::remove_dir_all(&root).ok();
     }
 
