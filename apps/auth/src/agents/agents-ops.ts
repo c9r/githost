@@ -562,16 +562,42 @@ async function makeOwned(
   return { agent: keyOf(context.entity, made ?? held), token };
 }
 
-/** The owner itself, or a front acting on it, may list and resolve its agents. */
-function requireOwnerReader(access: Account.ContextAccess): void {
-  if (!AccountOps.isSelf(access)) throw forbidden();
+/**
+ * Who may list the owner's agents: the owner itself (or a front acting on it), and at an
+ * organization any of its members, as its Tenant says (1).
+ */
+async function requireOwnerReader(
+  access: Account.ContextAccess,
+): Promise<void> {
+  if (AccountOps.isSelf(access)) return;
+  const { context } = access;
+  const principal = AccountOps.principalOf(access);
+  if (
+    context.entity.type !== "Organization" ||
+    principal === undefined ||
+    principal.kind !== "user"
+  )
+    throw forbidden();
+  const token = await signService({
+    keys: context.env.SERVICE_KEYS,
+    purpose: "members",
+    aud: ["repo"],
+    acting: { for: principal.id },
+    rid: access.rid,
+  });
+  const which = await TenantClient.membersWhich(
+    { TenantDomain: context.env.TenantDomain, token },
+    { tenantId: context.entity.accountId },
+    { ids: [principal.id] },
+  );
+  if (!which.members.includes(principal.id)) throw forbidden();
 }
 
 /** GET /agents?after=&limit=: a page of the owner's agents by name. */
-function listAgents(
+async function listAgents(
   access: Account.ContextAccess,
   params: URLSearchParams,
-): Agents.Page {
+): Promise<Agents.Page> {
   // ?creator= narrows the page to the agents one account made: the owner may ask it of anyone, and
   // a creator (an agent, or an organization's member) of itself.
   const creatorText = params.get("creator");
@@ -582,7 +608,7 @@ function listAgents(
   )
     throw invalid("creator: an account id");
   if (creatorId === null || AccountOps.principalOf(access)?.id !== creatorId)
-    requireOwnerReader(access);
+    await requireOwnerReader(access);
   const { context } = access;
   const limitText = params.get("limit");
   const limit = limitText === null ? DEFAULT_PAGE : Number(limitText);

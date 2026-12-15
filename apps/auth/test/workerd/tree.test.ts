@@ -349,7 +349,7 @@ describe("an organization's agent", () => {
 });
 
 describe("an organization's agents, by creator", () => {
-  it("are listed to the member who made them, and to no one else", async () => {
+  it("are listed to the organization's members, and to the member who made them by creator", async () => {
     await makeWorld(AGENTS_FIXTURES.create);
     for (const account of ["org", "stranger"] as const)
       expect((await construct(account)).status).toBe(201);
@@ -372,10 +372,13 @@ describe("an organization's agents, by creator", () => {
     const agents = field(own.body, "agents");
     expect(Array.isArray(agents) ? agents.length : 0).toBe(1);
 
-    // Not the whole list, and not another creator's.
+    // A member reads the whole list; someone who isn't one reads neither it nor a creator's.
     expect((await call(stubOf("org"), "person", "GET", "/agents")).status).toBe(
-      403,
+      200,
     );
+    expect(
+      (await call(stubOf("org"), "stranger", "GET", "/agents")).status,
+    ).toBe(403);
     expect(
       (
         await call(
