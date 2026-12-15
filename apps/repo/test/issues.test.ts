@@ -5,7 +5,10 @@ import { actOf } from "./fixtures/acts.ts";
 import { RESTORE_WINDOW_MS, listVersions } from "@githost/lib/versions";
 import { describe, expect, it } from "vitest";
 import * as IssuesOps from "../src/issues/issues-ops.ts";
+import { actingOf } from "../src/repo/acting.ts";
+import { pathGate } from "../src/repo/path-gate.ts";
 import * as IssuesSql from "../src/issues/issues-sql.ts";
+import * as StoredSql from "../src/stored/stored-sql.ts";
 import {
   OTHER,
   OWNER,
@@ -13,9 +16,10 @@ import {
   T0,
   acting,
   eventTypes,
+  queued,
   thrown,
   withCollab,
-} from "./fixtures/collab.ts";
+} from "./fixtures/collab-world.ts";
 
 const owner = acting(OWNER, "admin");
 const person = acting(PERSON, "read");
@@ -127,6 +131,7 @@ describe("issues: editing", () => {
         ).status,
         timeline: IssuesSql.selectEvents(
           access.context.sql,
+          1001,
           n,
           0,
           10,
@@ -300,23 +305,38 @@ describe("issues: every change can be undone", () => {
       );
       const back = IssuesSql.selectComment(sql, 1001, c.commentId)?.body;
       IssuesOps.deleteComment(access, owner, c.commentId, T0 + 4);
-      const early = IssuesOps.purgeTombstones(access, T0 + 5);
+      const armed = queued(access).filter((m) => m.type === "issues/sweep");
+      const stored = StoredSql.select(sql).bytes;
+      const early = IssuesOps.sweep(access, T0 + 5);
       const kept = IssuesSql.selectCommentRow(sql, c.commentId) !== undefined;
-      IssuesOps.purgeTombstones(access, T0 + 5 + RESTORE_WINDOW_MS);
+      const late = IssuesOps.sweep(access, T0 + 5 + RESTORE_WINDOW_MS);
       return {
         hidden,
         count,
         back,
+        armed,
         early,
         kept,
+        late,
+        stored,
+        storedAfter: StoredSql.select(sql).bytes,
         gone: IssuesSql.selectCommentRow(sql, c.commentId),
       };
     });
     expect(out.hidden).toBeUndefined();
     expect(out.count).toBe(0);
     expect(out.back).toBe("oops");
-    expect(out.early).toBe(false);
+    // Three kept versions arm one sweep, due when the first expires.
+    expect(out.armed).toEqual([
+      { type: "issues/sweep", scheduled: T0 + 2 + RESTORE_WINDOW_MS },
+    ]);
+    expect(out.early.next).toBe(T0 + 2 + RESTORE_WINDOW_MS);
     expect(out.kept).toBe(true);
+    expect(out.late.bytes).toBeGreaterThan(0);
+    // Kept versions count in the repository's stored bytes until the sweep takes them off.
+    expect(out.stored).toBe(out.late.bytes);
+    expect(out.storedAfter).toBe(0);
+    expect(out.late.next).toBeNull();
     expect(out.gone).toBeUndefined();
   });
 
@@ -402,5 +422,175 @@ describe("issues: every change can be undone", () => {
     expect(out.noMilestone).toBeNull();
     expect(out.milestone).toBe("v1");
     expect(out.open).toBe(1);
+  });
+});
+
+describe("actingOf", () => {
+  it("reads the author's relation from can()'s answer and this repository's pulls", async () => {
+    const out = await withCollab((access) => {
+      const subject = (accountId: number) => ({
+        accountId,
+        ownerId: null,
+        login: null,
+        kind: "user" as const,
+        chain: [],
+      });
+      const answer = (accountId: number, role: "read" | "write") => ({
+        role,
+        subject: subject(accountId),
+        bypass: null,
+        paths: pathGate([], role, () => false),
+      });
+      return [
+        actingOf(access, answer(11, "write")).relation,
+        actingOf(access, answer(PERSON, "write")).relation,
+        actingOf(access, answer(OTHER, "read")).relation,
+      ];
+    });
+    expect(out).toEqual(["owner", "collaborator", "none"]);
+  });
+});
+
+describe("issues: the page read", () => {
+  it("windows a long timeline into head, middle slice and tail, in time order", async () => {
+    const out = await withCollab((access) => {
+      const n = IssuesOps.openIssue(
+        access,
+        owner,
+        { create: { title: "Long", labels: ["bug"] }, mentions: [] },
+        T0,
+      ).number;
+      for (let i = 1; i <= 100; i++)
+        IssuesOps.commentOn(
+          access,
+          person,
+          { number: n, body: "c" + String(i), mentions: [] },
+          T0 + i,
+        );
+      return {
+        plain: IssuesOps.readIssuePage(access, owner, n, {}).timeline,
+        sliced: IssuesOps.readIssuePage(access, null, n, { timelineFrom: 30 })
+          .timeline,
+        late: IssuesOps.readIssuePage(access, null, n, { timelineFrom: 95 })
+          .timeline.middle,
+      };
+    });
+    const label = (item: { kind: string }): string =>
+      item.kind === "comment" ? "comment" : "event";
+    // One labeled event at T0, then 100 comments.
+    expect(out.plain.total).toBe(101);
+    expect(out.plain.head.length).toBe(20);
+    expect(label(out.plain.head[0] ?? { kind: "" })).toBe("event");
+    expect(out.plain.middle).toBeNull();
+    expect(out.plain.tailFrom).toBe(81);
+    expect(out.plain.tail.length).toBe(20);
+    const bodies = (items: readonly { kind: string }[]): string[] =>
+      items.flatMap((item) =>
+        "comment" in item &&
+        typeof item.comment === "object" &&
+        item.comment !== null &&
+        "body" in item.comment &&
+        typeof item.comment.body === "string"
+          ? [item.comment.body]
+          : [],
+      );
+    expect(bodies(out.plain.tail).at(-1)).toBe("c100");
+    expect(out.sliced.middle?.from).toBe(30);
+    expect(bodies(out.sliced.middle?.items ?? [])).toEqual(
+      Array.from({ length: 50 }, (_, i) => "c" + String(30 + i)),
+    );
+    // A slice never runs into the tail.
+    expect(out.late).toEqual({ from: 81, items: [] });
+  });
+
+  it("says what the caller may do and why not, and folds in the pickers", async () => {
+    const out = await withCollab((access) => {
+      for (const name of ["bug", "docs", "debt"])
+        IssuesOps.saveLabel(access, owner, { name, color: "ededed" }, T0);
+      const n = IssuesOps.openIssue(
+        access,
+        person,
+        { create: { title: "Mine" }, mentions: [] },
+        T0 + 1,
+      ).number;
+      IssuesOps.lockIssue(
+        access,
+        owner,
+        n,
+        { locked: true, reason: "too heated" },
+        T0 + 2,
+      );
+      return {
+        author: IssuesOps.readIssuePage(access, person, n, {}),
+        stranger: IssuesOps.readIssuePage(access, other, n, {}).viewer.can,
+        anonymous: IssuesOps.readIssuePage(access, null, n, {}).viewer,
+        picked: IssuesSql.selectLabelPicker(access.context.sql, 1001, "D", 1),
+      };
+    });
+    expect(out.author.viewer.can.edit.allowed).toBe(true);
+    expect(out.author.viewer.can.comment).toEqual({
+      allowed: false,
+      reason: "This conversation is locked to collaborators.",
+      hint: "It was locked as too heated.",
+    });
+    expect(out.author.viewer.can.triage.allowed).toBe(false);
+    expect(out.stranger.edit.allowed).toBe(false);
+    expect(out.anonymous.account).toBeNull();
+    expect(out.anonymous.can.react.hint).toBe("Sign in to take part.");
+    expect(out.author.labels.total).toBe(3);
+    expect(out.author.labels.items.map((l) => l.name)).toEqual([
+      "bug",
+      "debt",
+      "docs",
+    ]);
+    expect(out.picked.total).toBe(2);
+    expect(out.picked.items.map((l) => l.name)).toEqual(["debt"]);
+  });
+
+  it("counts open and closed under the list's other filters", async () => {
+    const counts = await withCollab((access) => {
+      for (const title of ["a", "b", "c"])
+        IssuesOps.openIssue(
+          access,
+          owner,
+          {
+            create: { title, labels: title === "c" ? [] : ["bug"] },
+            mentions: [],
+          },
+          T0,
+        );
+      IssuesOps.editIssue(
+        access,
+        owner,
+        { number: 1, patch: { state: "closed" }, mentions: [] },
+        T0 + 1,
+      );
+      return {
+        all: IssuesSql.list(access.context.sql, 1001, {}, 10).counts,
+        bug: IssuesSql.list(
+          access.context.sql,
+          1001,
+          { labels: ["bug"], state: "closed" },
+          10,
+        ).counts,
+      };
+    });
+    expect(counts.all).toEqual({ open: 2, closed: 1 });
+    expect(counts.bug).toEqual({ open: 1, closed: 1 });
+  });
+});
+
+describe("issues: link facts", () => {
+  it("answers which numbers exist and which are pulls, ignoring junk", async () => {
+    const facts = await withCollab((access) => {
+      IssuesOps.openIssue(
+        access,
+        owner,
+        { create: { title: "A" }, mentions: [] },
+        T0,
+      );
+      return IssuesSql.selectLinkFacts(access.context.sql, [1, 1, 5, -3, 0.5]);
+    });
+    expect(facts).toEqual({ issues: [{ number: 1, pull: false }] });
   });
 });

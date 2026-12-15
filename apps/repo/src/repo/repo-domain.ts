@@ -17,7 +17,9 @@ import { DurableObject } from "cloudflare:workers";
 import type { DurableObjectState } from "@cloudflare/workers-types";
 import type { Env } from "../cloudflare.ts";
 import * as EventsSql from "../events/events-sql.ts";
+import { routeIssues } from "../issues/issues-http.ts";
 import * as IssuesSql from "../issues/issues-sql.ts";
+import { routePulls } from "../pulls/pulls-http.ts";
 import * as PullsSql from "../pulls/pulls-sql.ts";
 import * as RefsDomain from "../refs/refs-domain.ts";
 import * as StoredSql from "../stored/stored-sql.ts";
@@ -67,7 +69,15 @@ type AspectRouter = (
  * watches, overlaps) and the shell's (ci, push-hooks, webhooks, deliveries, provenance, tree,
  * search, exports, releases, assets, forks, network, git, packs) add their entries as they land.
  */
-const ASPECT_ROUTES: Readonly<Record<string, AspectRouter>> = {};
+const ASPECT_ROUTES: Readonly<Record<string, AspectRouter>> = {
+  issues: routeIssues,
+  labels: routeIssues,
+  milestones: routeIssues,
+  pulls: routePulls,
+  // GET /commits/:oid/pulls only, for now: POST /commits (RepoService's write path) takes this
+  // segment over when it lands, and hands that one row to routePulls.
+  commits: routePulls,
+};
 
 /** The service claims construction takes: repo's own create (RepoService). */
 const CONSTRUCT = { iss: ["repo"], purpose: "construct" } as const;

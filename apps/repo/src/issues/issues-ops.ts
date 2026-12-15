@@ -15,7 +15,11 @@ import {
   readVersion,
   recordVersion,
   RESTORE_WINDOW_MS,
+  sweepVersions,
 } from "@githost/lib/versions";
+import * as Queue from "@githost/lib/queue";
+import * as QueueSql from "@githost/lib/queue-sql";
+import * as StoredSql from "../stored/stored-sql.ts";
 import * as EventsSql from "../events/events-sql.ts";
 import type * as Events from "../events/events.ts";
 import { HttpError } from "@githost/lib/http-error";
@@ -24,8 +28,8 @@ import type * as Repo from "../repo/repo.ts";
 import * as Issues from "./issues.ts";
 import * as IssuesSql from "./issues-sql.ts";
 
-/** Tombstones purged per table per alarm step: a bounded page. */
-const PURGE_PAGE = 100;
+/** Rows a sweep step purges per table: a bounded page. */
+const SWEEP_PAGE = 100;
 
 // ---- refusals ----
 
@@ -106,13 +110,23 @@ function keep(
   reason: string,
   now: number,
 ): void {
-  recordVersion(access.context.sql, IssuesSql.VERSIONS_TABLE, {
+  const kept = recordVersion(access.context.sql, IssuesSql.VERSIONS_TABLE, {
     thingId,
     prior: JSON.stringify(prior),
     actor: acting?.actor.accountId,
     reason,
     at: now,
   });
+  // The repository's stored bytes count kept versions, in this same transaction.
+  StoredSql.addStoredBytes(access.context.sql, kept.bytes);
+  // A kept version (and the tombstone beside it) is due at the window's end: arm the sweep.
+  const due = now + RESTORE_WINDOW_MS;
+  if (IssuesSql.armSweep(access.context.sql, due))
+    QueueSql.enqueue(
+      access.context.sql,
+      { type: "issues/sweep" },
+      { priority: Queue.PRIORITY_BACKGROUND, scheduled: due },
+    );
 }
 
 /** The row of what `acting` does, or nobody's for githost's own. */
@@ -1330,6 +1344,35 @@ function fieldOf(v: unknown, name: string): unknown {
 }
 
 /**
+ * Whether `acting` may read `thingId`'s history (GET …/versions): who may make the change, as
+ * restoreVersion asks. A history holds what someone replaced or deleted (a comment that leaked a
+ * secret and was edited away), so reading the thing isn't enough. The route answers 404 when not,
+ * the same as a missing thing.
+ */
+function mayReadHistory(
+  access: Repo.ContextAccess,
+  acting: Issues.Acting,
+  thingId: string,
+): boolean {
+  const { sql } = access.context;
+  const [kind, idText, part] = thingId.split("/");
+  const id = Number(idText);
+  if (!Number.isSafeInteger(id) || id < 1) return false;
+  const triage = atLeast(acting, "triage");
+  if (kind === "issue") {
+    const row = IssuesSql.selectRow(sql, id);
+    if (row === undefined) return false;
+    const authored = part === "title" || part === "body" || part === "state";
+    return triage || (authored && isAuthor(acting, row.authorId));
+  }
+  if (kind === "comment") {
+    const row = IssuesSql.selectCommentRow(sql, id);
+    return row !== undefined && (triage || isAuthor(acting, row.authorId));
+  }
+  return (kind === "label" || kind === "milestone") && triage;
+}
+
+/**
  * POST …/versions/:v/restore: bring a prior version back as the current value, through the same
  * rules as the change it undoes (so who may restore is who may make the change). The restore is a
  * new version itself ("restore v<N>"); history is never rewritten.
@@ -1570,27 +1613,157 @@ function restoreVersion(
   });
 }
 
+/** What one sweep step did: the bytes it freed (off the payer's usage), and when it runs next. */
+interface SweepStep {
+  readonly bytes: number;
+  readonly next: number | null;
+}
+
 /**
- * One bounded step of the aspect's retention alarm: purge comments, labels and milestones
- * tombstoned longer than the restore window, a page of each. Whether more are due (re-arm).
- * The versions themselves are swept by the shell's call to sweepVersions on issues_versions.
+ * issues/sweep's work: one bounded step of retention, in one transaction. It purges a page of the
+ * tombstones and a page of the versions past the restore window, then sets the sweep's mark to when
+ * it's next due (now, if a page was full) and enqueues itself for then, or clears the mark.
  */
-function purgeTombstones(access: Repo.ContextAccess, now: number): boolean {
+function sweep(access: Repo.ContextAccess, now: number): SweepStep {
   const { context } = access;
   const before = now - RESTORE_WINDOW_MS;
   return context.storage.transactionSync(() => {
-    const comments = IssuesSql.purgeComments(context.sql, before, PURGE_PAGE);
-    const labels = IssuesSql.purgeLabels(context.sql, before, PURGE_PAGE);
+    const comments = IssuesSql.purgeComments(context.sql, before, SWEEP_PAGE);
+    const labels = IssuesSql.purgeLabels(context.sql, before, SWEEP_PAGE);
     const milestones = IssuesSql.purgeMilestones(
       context.sql,
       before,
-      PURGE_PAGE,
+      SWEEP_PAGE,
     );
-    return comments || labels || milestones;
+    const tombstones = comments || labels || milestones;
+    const swept = sweepVersions(context.sql, IssuesSql.VERSIONS_TABLE, now, {
+      page: SWEEP_PAGE,
+    });
+    const next =
+      tombstones || swept.more
+        ? now
+        : IssuesSql.selectNextSweepDue(context.sql);
+    IssuesSql.setSweepDue(context.sql, next);
+    if (next !== null)
+      QueueSql.enqueue(
+        context.sql,
+        { type: "issues/sweep" },
+        { priority: Queue.PRIORITY_BACKGROUND, scheduled: next },
+      );
+    StoredSql.addStoredBytes(context.sql, -swept.bytes);
+    return { bytes: swept.bytes, next };
   });
 }
 
+// ---- the page read ----
+
+/** How many labels and milestones a page's pickers carry; `q` on the list routes narrows past it. */
+const PICKER_LIMIT = 100;
+
+const ALLOWED: Issues.Allowance = { allowed: true, reason: null, hint: null };
+
+function refused(reason: string, hint: string | null): Issues.Allowance {
+  return { allowed: false, reason, hint };
+}
+
+/**
+ * What `acting` may do on issue `row`, and why not: the same rules the ops enforce, asked ahead so
+ * the page can disable a control and say why. null is an anonymous caller.
+ */
+function viewerOf(
+  access: Repo.ContextAccess,
+  acting: Issues.Acting | null,
+  row: IssuesSql.IssueRow,
+): Issues.Viewer {
+  if (acting === null) {
+    const signIn = refused("You're not signed in.", "Sign in to take part.");
+    return {
+      account: null,
+      role: null,
+      can: {
+        comment: signIn,
+        edit: signIn,
+        close: signIn,
+        triage: signIn,
+        lock: signIn,
+        react: signIn,
+      },
+      reactions: [],
+    };
+  }
+  const triage = atLeast(acting, "triage");
+  const own = isAuthor(acting, row.authorId);
+  const locked =
+    row.locked !== 0 && !atLeast(acting, "write")
+      ? refused(
+          "This conversation is locked to collaborators.",
+          row.lockReason === null
+            ? null
+            : "It was locked as " + row.lockReason + ".",
+        )
+      : ALLOWED;
+  const needsTriage = refused(
+    "This needs triage access to the repository.",
+    "Ask a maintainer for triage access.",
+  );
+  const ownOrTriage =
+    own || triage
+      ? ALLOWED
+      : refused(
+          "Only the author or someone with triage access can do this.",
+          null,
+        );
+  return {
+    account: acting.actor.accountId,
+    role: acting.role,
+    can: {
+      comment: locked,
+      edit: ownOrTriage,
+      close: ownOrTriage,
+      triage: triage ? ALLOWED : needsTriage,
+      lock: triage ? ALLOWED : needsTriage,
+      react: locked,
+    },
+    reactions: IssuesSql.selectOwnReactions(
+      access.context.sql,
+      "issue",
+      row.number,
+      acting.actor.accountId,
+    ),
+  };
+}
+
+/**
+ * GET /issues/:n/page: the issue, what the caller may do, the timeline window and the pickers, in
+ * one read. A pull's issue part reads the same; the pull page adds its own.
+ */
+function readIssuePage(
+  access: Repo.ContextAccess,
+  acting: Issues.Acting | null,
+  number: number,
+  params: Issues.PageParams,
+): Issues.PageRead {
+  const { context } = access;
+  const sql = context.sql;
+  const repoId = context.entity.repoId;
+  const row = mustIssueRow(access, number);
+  const issue = mustIssue(access, number);
+  return {
+    issue,
+    viewer: viewerOf(access, acting, row),
+    timeline: IssuesSql.selectTimelineWindow(
+      sql,
+      repoId,
+      number,
+      params.timelineFrom,
+    ),
+    labels: IssuesSql.selectLabelPicker(sql, repoId, "", PICKER_LIMIT),
+    milestones: IssuesSql.selectMilestonePicker(sql, repoId, "", PICKER_LIMIT),
+  };
+}
+
 export type {
+  SweepStep,
   IssueOpen as Open,
   IssueEdit as Edit,
   CommentPost,
@@ -1620,5 +1793,11 @@ export {
   saveMilestone,
   deleteMilestone,
   restoreVersion,
-  purgeTombstones,
+  sweep,
+  viewerOf,
+  readIssuePage,
+  mayReadHistory,
+  mustIssue,
+  notFound,
+  PICKER_LIMIT,
 };

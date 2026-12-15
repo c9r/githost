@@ -29,6 +29,12 @@ function decode(raw: string): string {
   }
 }
 
+/**
+ * A parameter segment written `:name(\d+)` matches digits only, so a literal beside it
+ * (`/issues/versions` beside `/issues/:number(\d+)`) can never fall into it, whatever the method.
+ */
+const DIGITS = "(\\d+)";
+
 /** The path's parameters if `pattern` matches it, else undefined. A literal beats a parameter. */
 function matchPath(
   pattern: string,
@@ -41,7 +47,10 @@ function matchPath(
   for (let i = 0; i < want.length; i++) {
     const w = want[i] ?? "";
     const g = decode(got[i] ?? "");
-    if (w.startsWith(":")) params[w.slice(1)] = g;
+    if (w.endsWith(DIGITS) && w.startsWith(":")) {
+      if (!/^\d+$/.test(g)) return undefined;
+      params[w.slice(1, -DIGITS.length)] = g;
+    } else if (w.startsWith(":")) params[w.slice(1)] = g;
     else if (w !== g) return undefined;
   }
   return params;

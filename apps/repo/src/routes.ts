@@ -4,6 +4,8 @@
 // contract test holds it under the production limit.
 
 import type { Consumer, Route } from "@githost/lib/route-table";
+import { ISSUES_ROUTES } from "./issues/issues-routes.ts";
+import { PULLS_ROUTES } from "./pulls/pulls-routes.ts";
 import { READS_ROUTES } from "./reads/reads-routes.ts";
 import { REPO_ROUTES } from "./repo/repo-routes.ts";
 import { INBOX_ROUTES } from "./inbox/inbox-routes.ts";
@@ -12,7 +14,7 @@ import { TENANT_ROUTES } from "./tenant/tenant-routes.ts";
 
 /** Each Domain's object routes, by the class that serves them. */
 const OBJECT_ROUTES: Readonly<Record<string, readonly Route[]>> = {
-  RepoDomain: REPO_ROUTES,
+  RepoDomain: [...REPO_ROUTES, ...ISSUES_ROUTES, ...PULLS_ROUTES],
   TenantDomain: TENANT_ROUTES,
   InboxDomain: INBOX_ROUTES,
   RunnerQueueDomain: RUNNER_QUEUE_ROUTES,
