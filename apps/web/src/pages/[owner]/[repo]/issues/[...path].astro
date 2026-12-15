@@ -8,14 +8,17 @@
  * Reads: the repository (2), the file's conversation from repo's record (1), the people it names
  * (1), its comments' bodies as HTML (at most 3), and the file rendered (1). At most 8.
  * A post: the people a comment names (1), the conversation (1, a close or reopen, for its schema),
- * and at most two writes (a comment, then the close or reopen). Each write carries the blob the page
- * showed, so a change made since is refused (409), never overwritten.
+ * and at most two writes (a comment, then the close or reopen), made only once both are checked.
+ * Each write carries the blob the page showed, so a change made since is refused (409), never
+ * overwritten: the page is drawn again as it is now, with what was typed kept in the reply box.
  */
 import * as RecordClient from "@githost/repo/record-client";
 import type * as Issues from "@githost/repo/issues";
+import { HttpError } from "@githost/lib/http-error";
 import { candidates } from "@githost/rest/bodies";
 import Layout from "../../../../layouts/Layout.astro";
 import IssueFile from "../../../../components/record/IssueFile.astro";
+import { ApiError } from "../../../../lib/api";
 import { after, failure } from "../../../../lib/collab-forms";
 import { repoParam } from "../../../../lib/format";
 import { flash, load } from "../../../../lib/page";
@@ -39,6 +42,12 @@ const place = { repoId: found.repoId, full: name };
 const branch = (repo.defaultBranch ?? "refs/heads/main").replace(/^refs\/heads\//, "");
 const readConversation = () => onRepo(s, "repo record file", (a) => RecordClient.readRecordFile(a, found.repoId, path));
 
+// A write refused because the issue changed: the page drawn again, as it is now, with what was typed
+// kept in the reply box, so nothing is lost and posting again isn't a guess.
+const kept: { failed: string | null; text: string } = { failed: null, text: "" };
+const changed = "This issue changed since you opened it. Reload, and your words are below.";
+const isConflict = (e: unknown): boolean => (e instanceof HttpError || e instanceof ApiError) && e.status === 409;
+
 if (Astro.request.method === "POST") {
   const form = await Astro.request.formData().catch(() => null);
   const field = (key: string): string => {
@@ -49,16 +58,23 @@ if (Astro.request.method === "POST") {
   const act = field("action");
   const shown = field("base");
   // The blob a write is based on: the one the page showed.
-  const based = /^[0-9a-f]{40,64}$/.test(shown) ? shown : undefined;
-  const older = "That form is from an older page. Reload to see the issue as it is.";
+  const base = /^[0-9a-f]{40,64}$/.test(shown) ? shown : undefined;
   const back = (r: { done?: string; failed?: string; anchor?: string }) => Astro.redirect(after(here, r), 303);
-  try {
+  const refuse = (failed: string): null => {
+    kept.failed = failed;
+    kept.text = text;
+    Astro.response.status = 409;
+    return null;
+  };
+  // An issue's comments are files in its folder (issues/x.md's under issues/x/).
+  const folder = `${path.replace(/\.md$/, "")}/`;
+  const run = async (): Promise<Response | null> => {
     if (form !== null && (act === "edit-comment" || act === "delete-comment")) {
       const entry = field("entry");
       const anchor = `c-${entry.split("/").pop()?.replace(/\.md$/, "") ?? ""}`;
+      if (!entry.startsWith(folder) || entry.slice(folder.length).includes("..")) return back({ failed: "That comment isn't on this issue." });
       if (act === "edit-comment" && text === "") return back({ failed: "A comment needs some text.", anchor });
-      const base = based;
-      if (base === undefined) return back({ failed: older, anchor });
+      if (base === undefined) return refuse(changed);
       if (act === "edit-comment") {
         await onRepo(s, "repo record edit", (a) => RecordClient.editIssueFile(a, found.repoId, { path: entry, base, body: text }));
         return back({ done: "Comment updated.", anchor });
@@ -74,7 +90,19 @@ if (Astro.request.method === "POST") {
     }
     const state = act === "close" ? "closed" : act === "reopen" ? "open" : undefined;
     if (form === null || (text === "" && state === undefined)) return back({ failed: "Write a comment, or close or reopen the issue." });
-    // The comment first, so "Close with comment" reads as the comment, then the close.
+    // Everything a close or reopen needs, checked before anything is written: the blob the page
+    // showed, and the schema's state values.
+    let to: string | null | undefined;
+    if (state !== undefined) {
+      if (base === undefined) return refuse(changed);
+      const c = await readConversation();
+      if (c.schema === null) return back({ failed: "That file isn't an issue." });
+      if (c.file.oid !== base) return refuse(changed);
+      // Reopening writes the schema's first state; without an enum, it removes the key.
+      to = state === "closed" ? c.schema.state.closed : c.schema.state.open;
+    }
+    // The comment first, so "Close with comment" reads as the comment, then the close. A comment is
+    // a file of its own, so it leaves the issue's blob as it was.
     if (text !== "") {
       const logins = candidates(text, name).logins;
       const ids = logins.length === 0 ? new Map<string, number>() : await accountIds(s, logins);
@@ -86,18 +114,24 @@ if (Astro.request.method === "POST") {
       );
       await onRepo(s, "repo record comment", (a) => RecordClient.commentOnFile(a, found.repoId, { issue: path, body: text, mentions: [...ids.values()], reach }));
     }
-    if (state !== undefined) {
-      const c = await readConversation();
-      if (c.schema === null) return back({ failed: "That file isn't an issue." });
-      const base = based;
-      if (base === undefined) return back({ failed: older });
-      // Reopening writes the schema's first state; without an enum, it removes the key.
-      const to = state === "closed" ? c.schema.state.closed : c.schema.state.open;
-      await onRepo(s, "repo record state", (a) => RecordClient.editIssueFile(a, found.repoId, { path, base, state: to }));
+    if (state === undefined || base === undefined || to === undefined) return back({ done: "Commented." });
+    const write = to;
+    try {
+      await onRepo(s, "repo record state", (a) => RecordClient.editIssueFile(a, found.repoId, { path, base, state: write }));
+    } catch (e) {
+      // The comment is saved: say so, so it isn't posted twice.
+      if (text === "") throw e;
+      const why = isConflict(e) ? "the issue changed since you opened it, so it wasn't" : `it wasn't: ${failure(e)}`;
+      return back({ failed: `Commented, but ${why} ${state === "closed" ? "closed" : "reopened"}.` });
     }
-    return back({ done: state === "closed" ? "Closed." : state === "open" ? "Reopened." : "Commented." });
+    return back({ done: state === "closed" ? "Closed." : "Reopened." });
+  };
+  try {
+    const out = await run();
+    if (out !== null) return out;
   } catch (e) {
-    return back({ failed: failure(e) });
+    if (!isConflict(e)) return back({ failed: failure(e) });
+    refuse(changed);
   }
 }
 
@@ -116,5 +150,5 @@ if (data instanceof Response) return data;
 if (data.conv === null) return Astro.rewrite("/404");
 ---
 <Layout title={`${data.conv.subject.title} · ${repo.name}`} repo={{ name, tab: "issues", detail: repo, openPulls: found.openPulls }}>
-  <IssueFile name={name} repo={repo} conv={data.conv} doc={data.doc} oids={data.oids} note={flash(Astro.url)} />
+  <IssueFile name={name} repo={repo} conv={data.conv} doc={data.doc} oids={data.oids} note={kept.failed === null ? flash(Astro.url) : { kind: "bad", text: kept.failed }} draft={kept.text} />
 </Layout>

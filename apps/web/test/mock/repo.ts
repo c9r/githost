@@ -1586,7 +1586,17 @@ export class RepoDomain {
           ),
         ],
         commentsMore: false,
+        // Oldest first, as repo's history is; two commits in one second, moved then labeled.
         history: [
+          {
+            sha: oid(0xd2),
+            at: now - 4 * H,
+            author: { accountId: ADA, name: "Ada" },
+            changed: {},
+            body: true,
+            comments: [],
+            created: true,
+          },
           {
             sha: oid(0xd3),
             at: now - 3 * H,
@@ -1597,13 +1607,13 @@ export class RepoDomain {
             created: false,
           },
           {
-            sha: oid(0xd2),
-            at: now - 4 * H,
-            author: { accountId: ADA, name: "Ada" },
-            changed: {},
-            body: true,
+            sha: oid(0xd5),
+            at: now - 3 * H,
+            author: { accountId: BUILDER, name: "Builder One" },
+            changed: { labels: { old: [], new: ["parser"] } },
+            body: false,
             comments: [],
-            created: true,
+            created: false,
           },
         ],
         parent: {

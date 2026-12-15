@@ -269,6 +269,13 @@ export const GAPS = {
     closes:
       "plat-git (an agent's owner cap in Tenant.people; refs and paths on InvitationCreate)",
   },
+  "issue-comment-total": {
+    missing:
+      "how many comments an issue file has, past the first page repo's record reads",
+    meanwhile:
+      'an issue file with more comments than one page shows no comment count, and says "More in its folder"',
+    closes: "collab-port (commentsTotal on record-client's Conversation)",
+  },
 } as const satisfies Record<
   string,
   { missing: string; meanwhile: string; closes: string }
