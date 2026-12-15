@@ -952,6 +952,35 @@ function selectAccess(
     .toArray()[0];
 }
 
+/**
+ * The limits someone's access to a repository stands at: a live invitation's, which a new one
+ * replaces, when `invited` asks for it; else their direct grant's; else none.
+ */
+function limitsInForce(
+  sql: SqlStorage,
+  repoId: number,
+  accountId: number,
+  invited: { readonly now: number } | null,
+): Pick<Reach.GrantPut, "refs" | "paths"> {
+  const pending =
+    invited === null
+      ? undefined
+      : sql
+          .exec<Pick<AccessRow, "refs" | "paths">>(
+            "SELECT refs, paths FROM invitations WHERE invitee_id = ? AND kind = 'repo' " +
+              "AND repo_id = ? AND expires_at > ?",
+            accountId,
+            repoId,
+            invited.now,
+          )
+          .toArray()[0];
+  const row = pending ?? selectAccess(sql, repoId, accountId);
+  return {
+    refs: patterns(row?.refs ?? null),
+    paths: patterns(row?.paths ?? null),
+  };
+}
+
 /** A stored JSON list of patterns, or null for every one. */
 function patterns(stored: string | null): readonly string[] | null {
   if (stored === null) return null;
@@ -1495,6 +1524,7 @@ export type {
   TeamRow,
 };
 export {
+  limitsInForce,
   reachMigrations as migrations,
   selectAgentHome,
   repoWindowEnd,

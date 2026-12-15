@@ -28,6 +28,7 @@ import {
 import { HttpError } from "@githost/lib/http-error";
 import { MAX_GRANT_REPOS } from "@githost/lib/claims";
 import * as ReadsClient from "@githost/repo/reads";
+import { onlyFields } from "@githost/rest/body";
 import { serviceClaim } from "../claims/service-claims.ts";
 import { json } from "./rest-http.ts";
 import {
@@ -245,8 +246,19 @@ async function idsOf(
   });
 }
 
+/** What a mint takes; anything else is refused, so no limit is dropped without a word. */
+const TOKEN_FIELDS = [
+  "name",
+  "permissions",
+  "repositories",
+  "refs",
+  "paths",
+  "expires_at",
+] as const;
+
 async function create(call: RestCall, holder: Holder): Promise<Response> {
   const b = await bodyOf(call.request);
+  onlyFields(b, TOKEN_FIELDS);
   const now = Date.now();
   const name = b["name"] ?? "";
   if (typeof name !== "string") throw fail(422, "name must be text");

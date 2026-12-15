@@ -29,6 +29,7 @@ import { registerAccount } from "@githost/auth/service-client";
 import { accountByLogin, namedByIds, reads } from "@githost/directory/read";
 import { simpleUser } from "@githost/github-shapes/users";
 import { HttpError } from "@githost/lib/http-error";
+import { onlyFields } from "@githost/rest/body";
 import { bearerOf } from "../caller/caller.ts";
 import { serviceClaim } from "../claims/service-claims.ts";
 import { json } from "./rest-http.ts";
@@ -237,6 +238,8 @@ async function postAgent(
   org: string | undefined,
 ): Promise<Response> {
   const body = await bodyOf(call.request);
+  // A `grant` too: this makes an agent with its owner's reach, so one asked for less is refused.
+  onlyFields(body, ["name", "display_name"]);
   const name = requiredText(body, "name");
   const displayName = optionalText(body, "display_name") ?? null;
   const caller = await signedIn(call);

@@ -78,6 +78,22 @@ describe("agents", () => {
     expect(made?.authorization).toMatch(/^Bearer \S+$/);
   });
 
+  it("refuses a limit it would ignore, and makes no agent", async () => {
+    const w = fakeWorld();
+    for (const path of [
+      "/api/v3/user/agents",
+      "/api/v3/orgs/acceptance/agents",
+    ]) {
+      const r = await call(w, "POST", path, {
+        auth: "Bearer " + w.accounts.person.token,
+        body: { name: "scout", grant: { permissions: { contents: "read" } } },
+      });
+      expect(r.status).toBe(422);
+      expect(JSON.stringify(r.body)).toContain('unknown field \\"grant\\"');
+    }
+    expect(w.sent.some((s) => s.path === "/agents")).toBe(false);
+  });
+
   it("makes an organization's agent at the organization, 404 for a login that isn't one", async () => {
     const w = fakeWorld();
     const auth = "Bearer " + w.accounts.person.token;

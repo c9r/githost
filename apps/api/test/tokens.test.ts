@@ -68,6 +68,20 @@ describe("REST v3 tokens", () => {
     });
   });
 
+  it("refuses a limit it would ignore, and mints nothing", async () => {
+    const w = world();
+    const r = await call(w, "POST", "/api/v3/user/tokens", {
+      auth: "Bearer " + w.accounts.person.token,
+      body: {
+        name: "s",
+        permissions: { contents: "write" },
+        ref_patterns: ["main"],
+      },
+    });
+    expect(r.status).toBe(422);
+    expect(toAccount(w).some(([, , path]) => path === "/tokens")).toBe(false);
+  });
+
   it("an agent's token without expires_at never expires, as main's; a person's takes auth's default", async () => {
     const w = world();
     const body = { name: "s", permissions: {} };

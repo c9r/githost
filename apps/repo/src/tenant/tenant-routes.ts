@@ -372,7 +372,7 @@ const TENANT_ROUTES: readonly Route[] = [
     accepts: [principal],
     subrequests: 1,
     summary:
-      "A direct grant (a repository admin): an agent, an org member, or a change to a person's grant; a person new to it is invited instead (422). The grant is an outbox item to the grantee's home; another owner's agent's home is read from the directory once (1).",
+      "A direct grant (a repository admin): an agent, an org member, or a change to a person's grant; a person new to it is invited instead (422). `refs` or `paths` left out stays as it is; null lifts it. 200 {role, refs, paths}, the grant in force. The grant is an outbox item to the grantee's home; another owner's agent's home is read from the directory once (1).",
   },
   {
     aspect: "reach",
@@ -444,7 +444,7 @@ const TENANT_ROUTES: readonly Route[] = [
     accepts: [principal],
     subrequests: 2,
     summary:
-      "Invite (an org owner, or a repository admin for a repository). An outbox item tells the invitee's home; another owner's agent the Tenant doesn't know has its home read from the directory first (1).",
+      "Invite (an org owner, or a repository admin for a repository). `refs` or `paths` left out stays as the pending invitation, or the grant they hold, has it. An outbox item tells the invitee's home; another owner's agent the Tenant doesn't know has its home read from the directory first (1).",
   },
   {
     aspect: "reach",

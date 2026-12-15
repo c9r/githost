@@ -695,6 +695,13 @@ describe("a team's grant on an org repository", () => {
       body: { permission: "reviewer" },
     });
     expect(custom.status).toBe(422);
+    // A team's grant has no limits: one asked for is refused, not dropped.
+    const limited = await call(w, "PUT", AT + "core/repos/acceptance/pin", {
+      auth,
+      body: { permission: "push", refs: ["main"] },
+    });
+    expect(limited.status).toBe(422);
+    expect(w.sent.filter((s) => s.method === "PUT")).toHaveLength(2);
     // Another org's path for this repository: not this org's.
     const elsewhere = await call(
       w,

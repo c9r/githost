@@ -2384,6 +2384,59 @@ describe("lists", () => {
     expect(await agentRow()).toMatchObject({ limitedBy: null });
   });
 
+  it("keeps a limit a change leaves out, on a grant, a pending invitation and a grant replaced by one; null lifts it", async () => {
+    const o = tenantName("org");
+    const access =
+      "/reach/access/" + String(REPOS.orgRepo) + "/" + String(A.orgAgent);
+    const limits = { refs: ["refs/heads/bot/**"], paths: ["docs/"] };
+    expect(await ok(o, "PUT", access, as("person"), { role: "write" })).toEqual(
+      { role: "write", refs: null, paths: null },
+    );
+    await ok(o, "PUT", access, as("person"), { role: "write", ...limits });
+    // The role alone, as a GitHub client sends it.
+    expect(
+      await ok(o, "PUT", access, as("person"), { role: "maintain" }),
+    ).toEqual({ role: "maintain", ...limits });
+    // One limit said, the other kept.
+    expect(
+      await ok(o, "PUT", access, as("person"), { role: "write", refs: null }),
+    ).toEqual({ role: "write", refs: null, paths: limits.paths });
+    expect(
+      await ok(o, "PUT", access, as("person"), { role: "write", paths: null }),
+    ).toEqual({ role: "write", refs: null, paths: null });
+
+    const invite = (body: object) =>
+      ok(o, "POST", "/reach/invitations", as("person"), {
+        kind: "repo",
+        repoId: REPOS.orgRepo,
+        inviteeId: A.stranger,
+        ...body,
+      });
+    await invite({ role: "read", ...limits });
+    // Asked again while it's pending: the same limits, the new role.
+    expect(await invite({ role: "write" })).toMatchObject({
+      role: "write",
+      ...limits,
+    });
+    const made = await invite({ role: "write", paths: null });
+    expect(made).toMatchObject({ refs: limits.refs, paths: null });
+    await ok(
+      o,
+      "POST",
+      "/reach/invitations/" +
+        String(Reflect.get(Object(made), "inviteId")) +
+        "/accept",
+      as("stranger"),
+    );
+    // Invited over a grant they hold: it starts from the grant's limits, which accepting would
+    // otherwise lift.
+    expect(await invite({ role: "maintain" })).toMatchObject({
+      role: "maintain",
+      refs: limits.refs,
+      paths: null,
+    });
+  });
+
   it("filters invitations by kind and by repository", async () => {
     const o = tenantName("org");
     await ok(o, "POST", "/reach/invitations", as("person"), {

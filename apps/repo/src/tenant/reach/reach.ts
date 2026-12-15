@@ -240,7 +240,24 @@ interface GrantPut {
   readonly paths: readonly string[] | null;
 }
 
+/**
+ * A change to a direct grant, or an invitation to one. A limit left out stays as it is (the grant's
+ * or the pending invitation's; none on a new one), so changing a role never lifts a limit by
+ * saying nothing of it: null lifts it.
+ */
+interface GrantChange {
+  readonly role: Role;
+  readonly refs?: readonly string[] | null | undefined;
+  readonly paths?: readonly string[] | null | undefined;
+}
+
 type InvitationKind = "org" | "repo";
+
+/** `POST /reach/invitations`: an invitation, its limits left out as GrantChange has them. */
+interface InvitationAsk extends Omit<InvitationCreate, "refs" | "paths"> {
+  readonly refs?: readonly string[] | null | undefined;
+  readonly paths?: readonly string[] | null | undefined;
+}
 
 interface InvitationCreate {
   readonly kind: InvitationKind;
@@ -542,7 +559,9 @@ export type {
   TeamPut,
   Team,
   GrantPut,
+  GrantChange,
   InvitationKind,
+  InvitationAsk,
   InvitationCreate,
   Invitation,
   Source,
