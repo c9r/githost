@@ -1,6 +1,7 @@
 ---
 // Search across githost: repositories you can read, on repo's merged reads (lib/search/read.ts:
-// names matching the query's words, by cursor, until rest ranks them), and the issues and pull
+// names and descriptions holding the query's words, narrowed by in:, org:, user: and pushed:,
+// exact names first, then pushed newest first, by cursor), and the issues and pull
 // requests that involve you, on repo's merged reviews (words in titles, bodies and comments, and main's qualifiers). Code,
 // commits and issue text are searched per repository (/:owner/:repo/search): a query that looks like
 // code, or an old ?type=code link, says so and links to your repositories with the query carried
@@ -12,10 +13,10 @@ import type { SearchIssue, SearchPage, SearchRepo } from "../../lib/api";
 import { repoHandle, repoSearchPath, searchPath } from "../../lib/format";
 import { gap } from "../../lib/gaps";
 import { load } from "../../lib/page";
-import { SEARCH_LISTED, issueQuery, recentRepos, searchIssues, searchRepos } from "../../lib/search/read";
+import { SEARCH_LISTED, issueQuery, recentRepos, repoQuery, searchIssues, searchRepos, type Counted } from "../../lib/search/read";
 
 const KINDS: SearchKind[] = [
-  { key: "repositories", label: "Repositories", icon: "repo", noun: ["repository", "repositories"], hint: gap("search-ranking", "Words match repository names."), placeholder: "atlas" },
+  { key: "repositories", label: "Repositories", icon: "repo", noun: ["repository", "repositories"], hint: gap("search-ranking", "Words match repository names and descriptions, exact names first, then the most recently pushed. Narrow with in:name, org:, user: and pushed:."), placeholder: "atlas" },
   { key: "issues", label: "Involving you", icon: "issue-opened", noun: ["issue or pull request", "issues and pull requests"], hint: `Issues and pull requests you or your agents opened, are assigned, were asked to review, or are mentioned in. Words match titles, bodies and comments. Narrow with is:open, is:pr, author:, label:, review-requested:, created: and more.`, placeholder: "is:open is:pr" },
 ];
 const PER_PAGE = SEARCH_LISTED;
@@ -40,7 +41,10 @@ const pageHref = (c: string | null) => (c === null ? searchPath(q, type) : `${se
 const MAX_REPOS = 5;
 /** Whether a query reads like code: a code qualifier, or punctuation words rarely carry. */
 const CODE = /(^|\s)(path|language|extension|filename|symbol):|[(){};=<>]|::|=>|\w\.\w+\(|^\/.+\/$/;
-const codeLike = moved === null && type === "repositories" && q !== "" && CODE.test(q);
+// A qualifier isn't code, though pushed:>… has a ">": the words are tested, and of the qualifiers
+// only code's own.
+const asRepos = repoQuery(q);
+const codeLike = moved === null && type === "repositories" && q !== "" && (CODE.test(asRepos.words) || asRepos.ignored.some((t) => CODE.test(t.replace(/:.*/, ":"))));
 
 const s = Astro.locals.services;
 // Your most recently updated repositories: the links of a line that sends code to repositories.
@@ -48,6 +52,7 @@ const s = Astro.locals.services;
 const recent = moved !== null || codeLike ? await recentRepos(s, MAX_REPOS).catch(() => []) : [];
 let repos: SearchPage<SearchRepo> | null = null;
 let next: string | null = null;
+let counted: Counted | undefined;
 let error: string | null = null;
 let issues: SearchPage<SearchIssue> | null = null;
 let unknown: readonly string[] = [];
@@ -62,14 +67,15 @@ if (moved === null && q.length > MAX_QUERY) {
   next = r.next;
   unknown = r.unknown;
 } else if (moved === null && type === "repositories" && q !== "") {
-  const r = await load(Astro, () => searchRepos(s, q, cursor));
+  const r = await load(Astro, () => searchRepos(s, asRepos, cursor));
   if (r instanceof Response) return r;
   repos = r.page;
   next = r.next;
+  counted = r.total ?? undefined;
 }
 const there = (kind: string) => recent.slice(0, 3).map((r) => ({ label: `in ${repoHandle(r.name)}`, href: repoSearchPath(r.name, q || undefined, kind) }));
 const scopeLinks = [...(type === "issues" ? [] : [{ label: "involving you", href: searchPath(q, "issues") }]), ...there("code")];
-const ignored = type === "issues" ? asIssues.ignored : [];
+const ignored = type === "issues" ? asIssues.ignored : moved === null && !codeLike ? asRepos.ignored : [];
 ---
 <Layout title={q ? `${q} · Search` : "Search"}>
   <PageHeader title="Search" description="Repositories you can read, and the issues and pull requests that involve you. Code and commits are searched on each repository's page." />
@@ -82,13 +88,13 @@ const ignored = type === "issues" ? asIssues.ignored : [];
     pageHref={() => pageHref(null)}
     pageNo={1}
     perPage={PER_PAGE}
-    cursor={{ newest: cursor !== null ? pageHref(null) : undefined, older: next !== null ? pageHref(next) : undefined }}
+    cursor={{ newest: cursor !== null ? pageHref(null) : undefined, older: next !== null ? pageHref(next) : undefined, counted }}
     repos={repos}
     issues={issues}
     error={error}
     scopeLinks={scopeLinks}
     label={type === "issues" ? "Search issues and pull requests that involve you" : "Search repositories"}
-    start={{ title: "Search repositories", text: `${gap("search-ranking", "Type a name.")} For code and commits, open a repository and search there.` }}
+    start={{ title: "Search repositories", text: `Type a name or words from a description. For code and commits, open a repository and search there.` }}
   >
     {unknown.length > 0 && (
       <p slot="lines" class="sr-line" role="status">

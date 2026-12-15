@@ -116,14 +116,26 @@ interface EventsAnswer {
 }
 
 interface SearchQuery {
+  /** The words, without qualifiers (empty for none). */
   readonly q: string;
+  /** The qualifiers, and whether to count. */
+  readonly narrow?: Directory.SearchNarrow | undefined;
   readonly cursor: string | null;
   readonly limit: number;
 }
 
+/**
+ * Matches in the search's order (directory-narrow.ts): by how the name meets the words, then pushed
+ * newest first. Not relevance across Tenants, whose scores wouldn't compare.
+ */
 interface SearchAnswer {
   readonly repos: readonly Directory.RepoEntry[];
   readonly cursor: string | null;
+  /**
+   * A first page asked to count: the sources' counts summed, `capped` when one stopped at its
+   * MAX_SEARCH_COUNT or didn't answer.
+   */
+  readonly total?: Directory.SearchTotal | undefined;
   /**
    * Sources the read left out: past its 16 (the reader's home first), their items aren't here.
    * Absent when every source was read.
@@ -210,7 +222,10 @@ interface SourcesBody {
   /** Events and reviews (null otherwise, and then all): one repository's. Events only: one actor's. */
   readonly repoId: number | null;
   readonly actorId: number | null;
-  /** Reviews only (null otherwise): a search's qualifiers, as query parameters (reviews-narrow.ts). */
+  /**
+   * Reviews and search (null otherwise): a search's qualifiers, as query parameters
+   * (reviews-narrow.ts, or directory-narrow.ts for search).
+   */
   readonly narrow: string | null;
   /** ≤ 16; past MAX_CHILD_SOURCES the child splits. */
   readonly sources: readonly SourceRef[];

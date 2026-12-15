@@ -1,7 +1,7 @@
-// lib/search/issue-query.ts: a search's qualifiers as repo's reviews read takes them.
+// lib/search/issue-query.ts: a search's qualifiers as repo's reviews read and merged search take them.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { issueQuery } from "../src/lib/search/issue-query.ts";
+import { issueQuery, repoQuery } from "../src/lib/search/issue-query.ts";
 
 const involved = { filter: "involved", kind: null, state: "all" } as const;
 
@@ -175,5 +175,29 @@ void test("created:, closed: and merged: are date ranges, as updated: is", () =>
   assert.equal(q.merged, true);
   assert.deepEqual(issueQuery("created:soon", involved).ignored, [
     "created:soon",
+  ]);
+});
+
+void test("a repository search takes in:, org:, user: and pushed:, and says what it ignored", () => {
+  assert.deepEqual(repoQuery("csv  toolkit"), {
+    words: "csv toolkit",
+    in: undefined,
+    owner: null,
+    pushed: undefined,
+    ignored: [],
+  });
+  const q = repoQuery("csv in:NAME org:Acceptance pushed:>=2026-01-02 stars:>5");
+  assert.equal(q.words, "csv");
+  assert.equal(q.in, "name");
+  assert.equal(q.owner, "Acceptance");
+  assert.deepEqual(q.pushed, { min: Date.parse("2026-01-02T00:00:00Z"), max: null });
+  assert.deepEqual(q.ignored, ["stars:>5"]);
+  assert.equal(repoQuery("in:description").in, "description");
+  assert.equal(repoQuery("in:name,description").in, undefined);
+  assert.equal(repoQuery("user:mona").owner, "mona");
+  assert.deepEqual(repoQuery("in:readme org:-bad pushed:soon").ignored, [
+    "in:readme",
+    "org:-bad",
+    "pushed:soon",
   ]);
 });
