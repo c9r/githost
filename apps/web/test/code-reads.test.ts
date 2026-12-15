@@ -7,6 +7,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, test } from "node:test";
 import assert from "node:assert/strict";
+import { HttpError } from "@githost/lib/http-error";
 import type {
   CodeActions,
   CodeBranches,
@@ -259,6 +260,22 @@ void describe("refusals", () => {
         e.status === 404 &&
         e.message === "repository not found",
     );
+  });
+
+  void test("grant-pending is lib's 503 with its Retry-After, for withGrant to wait out", async () => {
+    const r = reads(() => ({
+      refused: "grant-pending",
+      message: "retry shortly",
+      retryAfter: 2,
+    }));
+    await assert.rejects(r.code.tree("acme/widgets", {}), (e: unknown) => {
+      assert.ok(e instanceof HttpError);
+      assert.deepEqual(
+        [e.status, e.type, e.retryAfter, e.message],
+        [503, "grant-pending", 2, "retry shortly"],
+      );
+      return true;
+    });
   });
 
   void test("grant-stale is its own error, for the caller to re-verify once", async () => {

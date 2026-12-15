@@ -136,7 +136,7 @@ const TENANT_ROUTES: readonly Route[] = [
     accepts: [principal],
     subrequests: 1,
     summary:
-      "The org's members by account id, paged (?after=&limit=), only owners or only members with ?role= (an index, in the read).",
+      "The org's members by account id, paged (?after=&limit=), only owners or only members with ?role= (an index, in the read), and the total of the role asked (a trigger-kept count).",
   },
   {
     aspect: "reach",
@@ -170,7 +170,8 @@ const TENANT_ROUTES: readonly Route[] = [
     path: "/reach/teams",
     accepts: [principal],
     subrequests: 1,
-    summary: "The org's teams by id, paged, each with its member count.",
+    summary:
+      "The org's teams by id, paged, each with its member count, and the total (a trigger-kept count).",
   },
   {
     aspect: "reach",
@@ -441,7 +442,8 @@ const TENANT_ROUTES: readonly Route[] = [
     path: "/views/sources",
     accepts: [principal],
     subrequests: 1,
-    summary: "The orgs the home reads, with their (sig, epoch).",
+    summary:
+      "The orgs the home reads, with their (sig, epoch) and the home account's role in each.",
   },
   {
     aspect: "views",
