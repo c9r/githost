@@ -848,6 +848,48 @@ describe("membership", () => {
   beforeEach(buildWorld);
   const t = (): string => tenantName("org");
 
+  it("grants, reads and withdraws a team's access by its slug, as GitHub's paths name it", async () => {
+    await ok(t(), "POST", "/reach/teams", as("person"), {
+      slug: "docs",
+      name: "Docs",
+    });
+    await ok(t(), "PUT", "/reach/members/" + String(A.member), as("person"), {
+      role: "member",
+    });
+    const at = "/reach/team-slugs/docs/grants/" + String(REPOS.orgRepo);
+    const none = await call(t(), "GET", at, as("person"));
+    expect(none.status).toBe(404);
+    await none.text();
+    // Only an owner grants; a member is refused.
+    const byMember = await call(t(), "PUT", at, as("member"), {
+      role: "write",
+    });
+    expect(byMember.status).toBe(403);
+    await byMember.text();
+    await ok(t(), "PUT", at, as("person"), { role: "maintain" });
+    // Anyone inside the org reads it; a stranger doesn't.
+    expect(await ok(t(), "GET", at, as("member"))).toMatchObject({
+      team: { slug: "docs", name: "Docs" },
+      role: "maintain",
+    });
+    const stranger = await call(t(), "GET", at, as("stranger"));
+    expect(stranger.status).toBeGreaterThanOrEqual(403);
+    await stranger.text();
+    const noTeam = await call(
+      t(),
+      "PUT",
+      "/reach/team-slugs/nope/grants/" + String(REPOS.orgRepo),
+      as("person"),
+      { role: "write" },
+    );
+    expect(noTeam.status).toBe(404);
+    await noTeam.text();
+    await ok(t(), "DELETE", at, as("person"));
+    const gone = await call(t(), "GET", at, as("person"));
+    expect(gone.status).toBe(404);
+    await gone.text();
+  });
+
   it("keeps a team's members to the org's members, and drops them with the membership", async () => {
     const team = await ok(t(), "POST", "/reach/teams", as("person"), {
       slug: "core",
@@ -2388,11 +2430,23 @@ describe("team slugs", () => {
     });
     expect(many.status).toBe(422);
     expect(await many.json()).toMatchObject({ type: "too-many-slugs" });
-    const asPerson = await call(o, "POST", "/reach/teams/which", as("person"), {
-      slugs: ["core"],
-    });
-    expect(asPerson.status).toBe(401);
-    await asPerson.text();
+    // A principal inside the org may ask too (api's org routes name teams by slug); outside, 404.
+    expect(
+      await ok(o, "POST", "/reach/teams/which", as("person"), {
+        slugs: ["core"],
+      }),
+    ).toMatchObject({ teams: [{ slug: "core" }] });
+    const outside = await call(
+      o,
+      "POST",
+      "/reach/teams/which",
+      as("stranger"),
+      {
+        slugs: ["core"],
+      },
+    );
+    expect(outside.status).toBe(404);
+    await outside.text();
   });
 });
 
@@ -3390,6 +3444,189 @@ describe("a site administrator's base role restored from a backup", () => {
           "/reach/restore/base",
           { ...api, purpose: "acceptance" },
           { base: "read" },
+        )
+      ).status,
+    ).toBe(401);
+  });
+});
+
+describe("a site administrator's org people and teams (S(api, admin), backup.ts's accounts half)", () => {
+  beforeEach(buildWorld);
+
+  const api: Caller = {
+    kind: "service",
+    iss: "api",
+    purpose: "admin",
+    for: "person",
+  };
+  const t = (): string => tenantName("org");
+  const restore = (id: number): string =>
+    "/reach/members/" + String(id) + "/restore";
+  const which = async (ids: readonly number[]): Promise<unknown> =>
+    await ok(t(), "POST", "/reach/members/which", repoSvc("members"), {
+      ids,
+    });
+
+  it("restores a member with the role it had, with no invitation, and drops an open one", async () => {
+    // The owner invites the stranger; the restore makes them a member at once.
+    expect(
+      await ok(
+        t(),
+        "PUT",
+        "/reach/members/" + String(A.stranger),
+        as("person"),
+        {
+          role: "member",
+        },
+      ),
+    ).toMatchObject({ state: "pending" });
+    expect(
+      await ok(t(), "PUT", restore(A.stranger), api, { role: "member" }),
+    ).toEqual({ accountId: A.stranger, role: "member", state: "active" });
+    expect(await which([A.stranger])).toEqual({
+      members: [A.stranger],
+      owners: [],
+    });
+    const open = await ok(
+      t(),
+      "GET",
+      "/reach/invitations?kind=org",
+      as("person"),
+    );
+    expect(JSON.stringify(open)).not.toContain(
+      '"inviteeId":' + String(A.stranger),
+    );
+    // Again, as an owner: the role changes.
+    expect(
+      await ok(t(), "PUT", restore(A.stranger), api, { role: "owner" }),
+    ).toEqual({ accountId: A.stranger, role: "owner", state: "active" });
+    expect(await which([A.stranger])).toEqual({
+      members: [A.stranger],
+      owners: [A.stranger],
+    });
+  });
+
+  it("refuses a role, the last owner's demotion, an agent, and any caller but api's admin", async () => {
+    expect(
+      (await call(t(), "PUT", restore(A.stranger), api, { role: "admin" }))
+        .status,
+    ).toBe(400);
+    expect(
+      (await call(t(), "PUT", restore(A.person), api, { role: "member" }))
+        .status,
+    ).toBe(409);
+    expect(
+      (await call(t(), "PUT", restore(A.orgAgent), api, { role: "member" }))
+        .status,
+    ).toBe(422);
+    for (const caller of [
+      as("person"),
+      { ...api, purpose: "acceptance" },
+      { ...api, iss: "repo" as const },
+    ])
+      expect(
+        (
+          await call(t(), "PUT", restore(A.stranger), caller, {
+            role: "member",
+          })
+        ).status,
+      ).toBe(401);
+  });
+
+  it("makes a team, adds a member and reads both back, as an owner would", async () => {
+    const made = await ok(t(), "POST", "/reach/teams", api, {
+      slug: "core",
+      name: "Core",
+    });
+    expect(made).toMatchObject({ slug: "core", name: "Core" });
+    const { teams } = (await ok(t(), "POST", "/reach/teams/which", api, {
+      slugs: ["core", "none"],
+    })) as { readonly teams: readonly { readonly teamId: number }[] };
+    const teamId = teams[0]?.teamId ?? 0;
+    const members = "/reach/teams/" + String(teamId) + "/members";
+    expect(
+      (await call(t(), "PUT", members + "/" + String(A.member), api)).status,
+    ).toBe(204);
+    // Someone not the org's member isn't a team's.
+    expect(
+      (await call(t(), "PUT", members + "/" + String(A.stranger), api)).status,
+    ).toBe(422);
+    expect(await ok(t(), "GET", members, api)).toEqual({
+      accountIds: [A.member],
+      next: null,
+    });
+    expect(await ok(t(), "GET", "/reach/teams", api)).toMatchObject({
+      teams: [{ slug: "core", name: "Core", members: 1 }],
+      total: 1,
+    });
+    expect(await ok(t(), "GET", "/reach/members?limit=100", api)).toMatchObject(
+      { total: 2 },
+    );
+  });
+
+  it("grants a team a role on the org's repository (B-13), and refuses a member", async () => {
+    const { teamId } = (await ok(t(), "POST", "/reach/teams", api, {
+      slug: "core",
+      name: "Core",
+    })) as { readonly teamId: number };
+    await ok(
+      t(),
+      "PUT",
+      "/reach/teams/" + String(teamId) + "/members/" + String(A.member),
+      api,
+    );
+    const grant =
+      "/reach/teams/" + String(teamId) + "/grants/" + String(REPOS.orgRepo);
+    expect(
+      (await call(t(), "PUT", grant, as("member"), { role: "admin" })).status,
+    ).toBe(403);
+    expect((await call(t(), "PUT", grant, api, { role: "write" })).status).toBe(
+      204,
+    );
+    expect(
+      await ok(
+        t(),
+        "GET",
+        "/reach/role?repoId=" +
+          String(REPOS.orgRepo) +
+          "&accountId=" +
+          String(A.member) +
+          "&chain=",
+        repoSvc("authorize"),
+      ),
+    ).toMatchObject({ role: "write", teams: [teamId] });
+  });
+
+  it("names a team by slug to the org's people, and to no one outside", async () => {
+    await ok(t(), "POST", "/reach/teams", as("person"), {
+      slug: "core",
+      name: "Core",
+    });
+    const asked = { slugs: ["core"] };
+    expect(
+      await ok(t(), "POST", "/reach/teams/which", as("member"), asked),
+    ).toMatchObject({ teams: [{ slug: "core" }] });
+    expect(
+      (await call(t(), "POST", "/reach/teams/which", as("stranger"), asked))
+        .status,
+    ).toBe(404);
+    // A member doesn't make teams, nor does api for any other purpose.
+    expect(
+      (
+        await call(t(), "POST", "/reach/teams", as("member"), {
+          slug: "x",
+          name: "X",
+        })
+      ).status,
+    ).toBe(403);
+    expect(
+      (
+        await call(
+          t(),
+          "POST",
+          "/reach/teams",
+          { ...api, purpose: "reads" },
+          { slug: "x", name: "X" },
         )
       ).status,
     ).toBe(401);

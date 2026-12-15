@@ -156,6 +156,7 @@ const ASPECT_ROUTES: Readonly<Record<string, AspectRouter>> = {
   ci: routeCi,
   packs: routePacks,
   protection: routeProtection,
+  rules: routeProtection,
   releases: routeReleases,
   watches: routeWatches,
   overlaps: routeOverlap,

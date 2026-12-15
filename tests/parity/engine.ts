@@ -14,10 +14,6 @@
 // routes is missing until its route is ported, or declined with its owner's reason.
 import type { Area, Row } from "./parity.ts";
 
-/** A route the system doesn't serve: each of its checks is missing until it's ported or declined. */
-const UNPORTED =
-  "the system has no such route (apps/api/src/service.ts routeApi answers 404)";
-
 const ADMIN: readonly Row[] = [
   // ---- who is an administrator, on every /api/admin route ----
   {
@@ -499,10 +495,6 @@ function e(
     ...(finding !== undefined ? { finding } : {}),
   };
 }
-
-/** The engine crate on main carries fixes the system's copy, forked at ed2477a28, never took. */
-const UNCARRIED =
-  "main's engine crate has it and the system's copy doesn't (forked before it landed)";
 
 /**
  * The engine, packs and storage, from main's /internal routes and engine calls inward. Push and
@@ -994,7 +986,7 @@ const ENGINE: readonly Row[] = [
     "validation",
     "repo.ts:3908",
     "A daily sweep lists R2 packs no row names, older than a day, and collects them.",
-    "apps/repo/src/packs/orphans-ops.ts:112",
+    "apps/repo/src/packs/orphans-ops.ts:146",
     "same",
     "",
   ),
@@ -1003,7 +995,7 @@ const ENGINE: readonly Row[] = [
     "validation",
     "repo.ts:1781",
     "A deleted repository's purge waits 15 minutes.",
-    "apps/repo/src/packs/packs-actor.ts:181",
+    "apps/repo/src/packs/packs-actor.ts:186",
     "same",
     "",
   ),
@@ -1012,7 +1004,7 @@ const ENGINE: readonly Row[] = [
     "authorization",
     "repo.ts:1782",
     "A purge deletes networked packs by the ledger, and sweeps the repository's packs/ and search/.",
-    "apps/repo/src/packs/packs-actor.ts:197",
+    "apps/repo/src/packs/packs-actor.ts:202",
     "same",
     "",
   ),
@@ -1040,7 +1032,7 @@ const ENGINE: readonly Row[] = [
     "validation",
     "search/repo.ts:626",
     "An index manifest swaps only if it's still at the expected one; otherwise the fresh segments are garbage.",
-    "apps/repo/src/search/search-ops.ts:190",
+    "apps/repo/src/search/search-ops.ts:196",
     "same",
     "",
   ),
@@ -1067,7 +1059,7 @@ const ENGINE: readonly Row[] = [
     "size",
     "search/api.ts:85",
     "per_page is at most 100, and (page-1)×per_page under 1000.",
-    "apps/repo/src/code/code-ops.ts:438",
+    "apps/repo/src/code/code-ops.ts:444",
     "same",
     "",
   ),
@@ -1076,7 +1068,7 @@ const ENGINE: readonly Row[] = [
     "rate",
     "search/consumer.ts:178",
     "A queue invocation indexes at most 2 repositories.",
-    "apps/repo/src/search/search-ops.ts:102",
+    "apps/repo/src/search/search-ops.ts:106",
     "different",
     "As strong: indexing is a job per repository on its own Domain, so there's no cross-repository batch to bound.",
   ),
@@ -1104,7 +1096,7 @@ const ENGINE: readonly Row[] = [
     "size",
     "code/routes.ts:291",
     "A history's limit is at most 500.",
-    "apps/repo/src/code/code-ops.ts:561",
+    "apps/repo/src/code/code-ops.ts:597",
     "same",
     "",
   ),

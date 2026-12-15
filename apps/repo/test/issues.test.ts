@@ -239,6 +239,49 @@ describe("issues: listing", () => {
   });
 });
 
+describe("issues: the repository's comments", () => {
+  it("pages every issue's live comments by id, oldest first, and leaves a deleted one out", async () => {
+    const out = await withCollab((access) => {
+      const open = (title: string, at: number): number =>
+        IssuesOps.openIssue(
+          access,
+          owner,
+          { create: { title }, mentions: [] },
+          at,
+        ).number;
+      const a = open("A", T0);
+      const b = open("B", T0 + 1);
+      const say = (number: number, body: string, at: number): number =>
+        IssuesOps.commentOn(access, owner, { number, body, mentions: [] }, at)
+          .commentId;
+      say(a, "one", T0 + 2);
+      const gone = say(b, "two", T0 + 3);
+      say(a, "three", T0 + 4);
+      say(b, "four", T0 + 5);
+      IssuesOps.deleteComment(access, owner, gone, T0 + 6);
+      const sql = access.context.sql;
+      const first = IssuesSql.selectRepoComments(sql, 1001, 0, 2);
+      const rest = IssuesSql.selectRepoComments(
+        sql,
+        1001,
+        Number(first.next),
+        2,
+      );
+      return {
+        first: first.items.map((c) => [c.issue, c.body]),
+        rest: rest.items.map((c) => [c.issue, c.body]),
+        next: rest.next,
+      };
+    });
+    expect(out.first).toEqual([
+      [1, "one"],
+      [1, "three"],
+    ]);
+    expect(out.rest).toEqual([[2, "four"]]);
+    expect(out.next).toBeNull();
+  });
+});
+
 describe("issues: every change can be undone", () => {
   it("keeps an edited body and restores it as a new version", async () => {
     const out = await withCollab((access) => {

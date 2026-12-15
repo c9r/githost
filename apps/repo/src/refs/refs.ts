@@ -64,6 +64,29 @@ interface RefListQuery {
   readonly limit: number;
 }
 
+/** `GET /refs/branches`: a branch, and whether a protection rule covers it. */
+interface Branch {
+  /** Without refs/heads/. */
+  readonly name: string;
+  readonly oid: Repo.Oid;
+  readonly protected: boolean;
+}
+
+/** `GET /refs/branches?page=&per_page=&protected=`: GitHub's branch list, by name. */
+interface BranchQuery {
+  /** 1-based. */
+  readonly page: number;
+  readonly perPage: number;
+  /** Only the protected (true) or unprotected (false) ones; null for all. */
+  readonly protected: boolean | null;
+}
+
+/** A page of branches, and how many the query matches in all. */
+interface BranchPage {
+  readonly items: readonly Branch[];
+  readonly total: number;
+}
+
 /** `GET /refs/counts`: the repository home's branch and tag counts. */
 interface RefCounts {
   readonly branches: number;
@@ -80,6 +103,8 @@ interface RefWrite {
   readonly chain: readonly Repo.AccountId[];
   /** Who, by name as their seal said: the acceptance log's `agent`. Absent: no one by name. */
   readonly login?: string | null | undefined;
+  /** A `pushed` hook's own write, by its name (pushhooks-actor.ts): it sets off no `pushed` hook. */
+  readonly hook?: string | undefined;
 }
 
 /**
@@ -139,6 +164,8 @@ interface KeptDeletedPage {
 /** `POST /refs/kept/:seq/restore`: put it back at its ref, or at `ref` (a new one). */
 interface KeptRestore {
   readonly ref?: string | undefined;
+  /** The kept tip's name as it was listed (keptName); a restore naming another is 404, as main's. */
+  readonly name?: string | undefined;
 }
 
 /** POST /refs/kept/expire's answer (202): the cutoff it took, and how many kept tips there are now. */
@@ -169,6 +196,25 @@ const LOG_LIMIT_MAX = 1000;
 const MAX_REF_BYTES = 1024;
 const utf8 = new TextEncoder();
 
+/** A time as a kept tip's name carries it: `20260101T000000`, to the second, UTC. */
+const keptStamp = (ms: number): string =>
+  new Date(ms)
+    .toISOString()
+    .replace(/[-:]/g, "")
+    .replace(/\.\d{3}Z$/, "");
+
+/** A kept tip's name: its ref, when it was replaced, and its seq (`refs/archive/heads/x/…Z-7`). */
+function keptName(k: Pick<KeptVal, "ref" | "at" | "seq">): string {
+  return (
+    "refs/archive/" +
+    k.ref.slice("refs/".length) +
+    "/" +
+    keptStamp(k.at) +
+    "Z-" +
+    String(k.seq)
+  );
+}
+
 /**
  * Whether `name` is a full ref name git would take (git check-ref-format): under refs/, no empty,
  * dot-led or .lock component, none of `..`, `@{`, space, control characters or ~^:?*[\\.
@@ -197,6 +243,9 @@ export type {
   RefWrite as Write,
   RefListQuery as ListQuery,
   RefCounts as Counts,
+  Branch,
+  BranchQuery,
+  BranchPage,
   KeptReason,
   KeptVal,
   KeptQuery,
@@ -206,4 +255,4 @@ export type {
   KeptExpired,
   RefDeleted as Deleted,
 };
-export { isRefName, ZERO_OID, LOG_LIMIT_DEFAULT, LOG_LIMIT_MAX };
+export { isRefName, keptName, ZERO_OID, LOG_LIMIT_DEFAULT, LOG_LIMIT_MAX };

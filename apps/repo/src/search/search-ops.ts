@@ -25,10 +25,12 @@ import {
   type SwapMessage,
 } from "../packs/jobs.ts";
 import * as PacksSql from "../packs/packs-sql.ts";
+import * as OrphansOps from "../packs/orphans-ops.ts";
 import * as ReclaimOps from "../packs/reclaim-ops.ts";
 import { objectsOf } from "../packs/plan.ts";
 import * as RefsSql from "../refs/refs-sql.ts";
 import type * as Repo from "../repo/repo.ts";
+import * as CommitsOps from "./commits-ops.ts";
 import * as SearchSql from "./search-sql.ts";
 
 /** pack_work's mark for a wanted build. */
@@ -63,6 +65,8 @@ function markIndex(sql: SqlStorage, at: number): void {
 /** A push moved HEAD's branch: a build, a little later. In the push's transaction. */
 function noteTip(sql: SqlStorage, now: number): void {
   markIndex(sql, now + INDEX_DELAY_MS);
+  // Commit search walks the branch's new commits too.
+  CommitsOps.noteTip(sql, now);
 }
 
 /**
@@ -125,6 +129,8 @@ async function index(context: Repo.Context): Promise<void> {
       deadline: now + JOB_DEADLINE_MS,
     };
     PacksSql.insertJob(sql, job);
+    // Its segments are stored before its report names them (orphans-ops.ts).
+    OrphansOps.noteWriter(sql, now);
     QueueSql.enqueue<SwapMessage>(
       sql,
       { type: "packs/swap", jobId: job.jobId },

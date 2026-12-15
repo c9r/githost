@@ -1,0 +1,224 @@
+---
+/**
+ * The Projects page's filter box: the view's query, written (views-ux DIRECTION §4, program
+ * repository). One real `<input type="search">` in a GET form, so it works without JavaScript and
+ * stays a plain field for assistive technology and autofill.
+ *
+ * - **The count** sits inside the field's end, and is said in words through its description.
+ * - **What's wrong** is a line under the field, tied to it by `aria-describedby`: a malformed token
+ *   ("`is:` takes open, closed or past-due") in danger, and a key nothing here has quietly, with
+ *   "Did you mean `label`?" as a link that applies the fix. The rest of the query still applies; a typo never blanks the page.
+ * - **With JavaScript:** qualifiers are tinted as GitHub tints them (the key muted, the value in
+ *   accent) by a mirror layer behind a field whose own text goes transparent, and a listbox under
+ *   the field suggests keys, then that key's values from the cards in hand (the ARIA combobox
+ *   pattern). Tab or Enter takes a suggestion; Enter with none applies the query.
+ */
+import Icon from "../Icon.astro";
+import { strangeKeys, tokenize, type Query } from "@githost/lib/view-query";
+import { withKeyFixed } from "../../lib/views-page";
+
+interface Props {
+  query: Query;
+  /** The form's other keys, kept as hidden fields (the view and its other overrides). */
+  keep: [string, string][];
+  /** How many issues match, and of how many. */
+  shown: number;
+  total: number;
+  filtered: boolean;
+  /** Front-matter keys the page knows of, for "did you mean". */
+  keys: string[];
+  /** Values the suggestions offer, by key. */
+  values: Record<string, string[]>;
+}
+const { query, keep, shown, total, filtered, keys, values } = Astro.props;
+const issues = (n: number) => (n === 1 ? "1 issue" : `${n} issues`);
+const errors = query.errors;
+const hints = strangeKeys(query, keys);
+const help = errors.length > 0 || hints.length > 0;
+const ignoring = errors.map((e) => e.token);
+/** "Did you mean label?" applies the fix: this address, with the one key corrected. */
+const fixHref = (h: (typeof hints)[number]) => `?${new URLSearchParams([...keep, ["q", withKeyFixed(query.text, h.token, h.key, h.suggest!)]])}`;
+/** The query's text as spans: each qualifier's key and value, words as they are. */
+const parts = (() => {
+  const out: { text: string; cls: string }[] = [];
+  let at = 0;
+  for (const t of tokenize(query.text)) {
+    if (t.start > at) out.push({ text: query.text.slice(at, t.start), cls: "" });
+    const bad = errors.some((e) => e.start === t.start);
+    if (t.key !== undefined) {
+      const colon = t.raw.indexOf(":");
+      out.push({ text: t.raw.slice(0, colon + 1), cls: bad ? "qk qbad" : "qk" });
+      out.push({ text: t.raw.slice(colon + 1), cls: bad ? "qv qbad" : "qv" });
+    } else out.push({ text: t.raw, cls: "" });
+    at = t.end;
+  }
+  if (at < query.text.length) out.push({ text: query.text.slice(at), cls: "" });
+  return out;
+})();
+const suggest = JSON.stringify({ keys: ["is", "assignee", "label", "state", "project", "parent", "has", "no", "due", "start", "updated", "during", ...keys.filter((k) => !["assignees", "labels", "title", "rank"].includes(k))].filter((k, i, a) => a.indexOf(k) === i), values });
+---
+<form method="get" class="qb" role="search" aria-label="Filter issues" data-query-box>
+  {keep.map(([k, v]) => <input type="hidden" name={k} value={v} />)}
+  <label for="pj-q" class="sr-only">Filter</label>
+  <Icon name="search" class="qb-icon" />
+  <div class="qb-field">
+    <div class="qb-mirror" aria-hidden="true">{parts.map((p) => (p.cls !== "" ? <span class={p.cls}>{p.text}</span> : p.text))}</div>
+    <input
+      id="pj-q"
+      name="q"
+      type="search"
+      value={query.text}
+      placeholder="Filter, like is:open assignee:@me label:bug"
+      autocomplete="off"
+      autocapitalize="off"
+      spellcheck="false"
+      role="combobox"
+      aria-autocomplete="list"
+      aria-expanded="false"
+      aria-controls="pj-q-list"
+      aria-describedby={`pj-q-count${help ? " pj-q-help" : ""}`}
+      aria-invalid={errors.length > 0 ? "true" : undefined}
+      enterkeyhint="search"
+    />
+  </div>
+  <span id="pj-q-count" class="qb-count"><span aria-hidden="true">{filtered ? shown : total}</span><span class="sr-only">{filtered ? `${issues(shown)} match${ignoring.length > 0 ? `, ignoring ${ignoring.join(" ")}` : ""}` : issues(total)}</span></span>
+  <ul id="pj-q-list" class="qb-list pop-panel" role="listbox" aria-label="Suggestions" hidden></ul>
+  <script type="application/json" data-query-suggest set:html={suggest.replace(/</g, "\\u003c")} />
+  {help && (
+    <p id="pj-q-help" class="qb-help small">
+      {errors.map((e) => <span class="qb-err"><Icon name="x-circle" /> Ignoring <code>{e.token}</code>: {e.message.replace(/`/g, "")}</span>)}
+      {hints.map((h) => <span class="qb-hint">No issue here has <code>{h.key}</code>.{h.suggest !== undefined && <> <a href={fixHref(h)}>Did you mean <code>{h.suggest}</code>?</a></>}</span>)}
+    </p>
+  )}
+</form>
+<script>
+  // Tinting and suggestions. Without this script the field is a plain search field, and the
+  // server tints nothing (the mirror stays hidden): the text a person types is always visible.
+  type Suggest = { keys: string[]; values: Record<string, string[]> };
+  const IS = ["open", "closed", "past-due"];
+  const DATES = ["@today", "@today-7d", "@today+7d", "@this-month", "@this-quarter"];
+  for (const form of document.querySelectorAll<HTMLFormElement>("[data-query-box]")) {
+    const input = form.querySelector<HTMLInputElement>("input[name=q]")!;
+    const mirror = form.querySelector<HTMLElement>(".qb-mirror")!;
+    const list = form.querySelector<HTMLUListElement>(".qb-list")!;
+    const data = JSON.parse(form.querySelector("[data-query-suggest]")?.textContent ?? "{}") as Suggest;
+    form.dataset["tinted"] = "";
+    const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;");
+    const tint = () => {
+      // Words stay as they are; each qualifier's key is muted and its value accent.
+      mirror.innerHTML = input.value.replace(/(\S+)/g, (tok) => {
+        const m = /^(-?[A-Za-z_][\w.-]*:)(.*)$/.exec(tok);
+        return m !== null ? `<span class="qk">${esc(m[1]!)}</span><span class="qv">${esc(m[2]!)}</span>` : esc(tok);
+      });
+      mirror.scrollLeft = input.scrollLeft;
+    };
+    let options: string[] = [];
+    let active = -1;
+    /** The token being typed: from the last space before the caret to the caret. */
+    const current = () => {
+      const caret = input.selectionStart ?? input.value.length;
+      const start = input.value.lastIndexOf(" ", caret - 1) + 1;
+      return { start, caret, text: input.value.slice(start, caret) };
+    };
+    const close = () => {
+      list.hidden = true;
+      input.setAttribute("aria-expanded", "false");
+      input.removeAttribute("aria-activedescendant");
+      active = -1;
+    };
+    const valuesFor = (key: string) => {
+      const k = key.replace(/^-/, "").toLowerCase();
+      if (k === "is") return IS;
+      if (k === "has" || k === "no") return data.keys.filter((x) => !["is", "has", "no", "during"].includes(x));
+      if (["due", "start", "updated", "during"].includes(k)) return DATES;
+      if (k === "assignee") return ["@me", ...(data.values["assignee"] ?? [])];
+      return data.values[k] ?? [];
+    };
+    const open = () => {
+      const { text } = current();
+      const colon = text.indexOf(":");
+      if (colon < 0) {
+        const w = text.replace(/^-/, "").toLowerCase();
+        options = w === "" ? [] : data.keys.filter((k) => k.startsWith(w) && k !== w).map((k) => `${text.startsWith("-") ? "-" : ""}${k}:`);
+      } else {
+        const key = text.slice(0, colon);
+        const typed = text.slice(colon + 1).split(",").at(-1)!.toLowerCase();
+        const head = text.slice(0, text.length - typed.length);
+        options = valuesFor(key).filter((v) => v.toLowerCase().startsWith(typed) && v.toLowerCase() !== typed).slice(0, 8).map((v) => head + (/[\s,]/.test(v) ? `"${v}"` : v));
+      }
+      if (options.length === 0) return close();
+      list.innerHTML = options.map((o, i) => `<li id="pj-q-o${i}" role="option" aria-selected="false">${esc(o)}</li>`).join("");
+      list.hidden = false;
+      input.setAttribute("aria-expanded", "true");
+      active = -1;
+    };
+    const mark = (i: number) => {
+      active = (i + options.length) % options.length;
+      list.querySelectorAll("li").forEach((li, j) => li.setAttribute("aria-selected", String(j === active)));
+      input.setAttribute("aria-activedescendant", `pj-q-o${active}`);
+    };
+    const take = (i: number) => {
+      const { start, caret } = current();
+      const o = options[i]!;
+      const after = input.value.slice(caret);
+      const spaced = o.endsWith(":") ? o : `${o} `;
+      input.value = input.value.slice(0, start) + spaced + after.replace(/^\S*/, "").replace(/^ /, "");
+      const at = start + spaced.length;
+      input.setSelectionRange(at, at);
+      tint();
+      if (o.endsWith(":")) open();
+      else close();
+    };
+    input.addEventListener("input", () => {
+      tint();
+      open();
+    });
+    input.addEventListener("scroll", () => (mirror.scrollLeft = input.scrollLeft));
+    input.addEventListener("keydown", (e) => {
+      if (list.hidden) return;
+      const act =
+        e.key === "ArrowDown" ? () => mark(active + 1)
+        : e.key === "ArrowUp" ? () => mark(active - 1)
+        : (e.key === "Enter" || e.key === "Tab") && active >= 0 ? () => take(active)
+        : e.key === "Tab" && options.length === 1 ? () => take(0)
+        : e.key === "Escape" ? close
+        : null;
+      if (act === null) return;
+      e.preventDefault();
+      act();
+    });
+    // Closes when focus moves elsewhere in the page, not when the window loses it.
+    input.addEventListener("blur", () => setTimeout(() => { if (document.hasFocus() && document.activeElement !== input) close(); }, 120));
+    list.addEventListener("mousedown", (e) => {
+      const li = (e.target as HTMLElement).closest("li");
+      if (li === null) return;
+      e.preventDefault();
+      take([...list.children].indexOf(li));
+    });
+    tint();
+  }
+</script>
+<style>
+  .qb { position: relative; display: flex; flex-wrap: wrap; align-items: center; flex: 1 1 22rem; min-width: 0; margin: 0; }
+  .qb :global(.qb-icon) { position: absolute; left: var(--space-2); top: 6px; color: var(--fg-muted); pointer-events: none; z-index: 1; }
+  .qb-field { position: relative; flex: 1 1 100%; min-width: 0; }
+  .qb input, .qb-mirror { width: 100%; min-height: 28px; padding: 3px 3.5rem 3px calc(var(--space-2) + 20px); font: inherit; font-size: var(--text-sm); line-height: 20px; letter-spacing: normal; }
+  .qb input { position: relative; }
+  .qb-mirror { display: none; position: absolute; inset: 0; border: 1px solid transparent; white-space: pre; overflow: hidden; color: var(--fg-default); pointer-events: none; }
+  /* With the script, the mirror draws the text and the field's own goes transparent (its caret and
+     selection stay). */
+  .qb[data-tinted] .qb-mirror { display: block; z-index: 1; }
+  .qb[data-tinted] input { color: transparent; caret-color: var(--fg-default); }
+  .qb[data-tinted] input::placeholder { color: var(--fg-muted); }
+  .qb-mirror :global(.qk) { color: var(--fg-muted); }
+  .qb-mirror :global(.qv) { color: var(--fg-accent); }
+  .qb-mirror :global(.qbad) { color: var(--fg-danger); text-decoration: underline wavy var(--fg-danger); text-underline-offset: 3px; }
+  .qb-count { position: absolute; right: var(--space-2); top: 4px; z-index: 1; padding: 0 6px; border-radius: 999px; background: var(--bg-neutral-muted, var(--bg-subtle)); color: var(--fg-muted); font-size: 12px; line-height: 20px; font-variant-numeric: tabular-nums; pointer-events: none; }
+  .qb-help { flex: 1 1 100%; display: grid; gap: 2px; margin: var(--space-1) 0 0; }
+  .qb-err { color: var(--fg-danger); }
+  .qb-err :global(.octicon) { vertical-align: -3px; }
+  .qb-hint { color: var(--fg-muted); }
+  .qb-list { position: absolute; top: calc(28px + var(--space-1)); left: 0; z-index: var(--z-overlay); min-width: 14rem; max-width: 100%; margin: 0; padding: var(--space-1); list-style: none; }
+  .qb-list :global(li) { padding: 4px var(--space-2); border-radius: var(--radius-control); font-family: var(--font-mono); font-size: var(--text-sm); cursor: pointer; }
+  .qb-list :global(li[aria-selected="true"]), .qb-list :global(li:hover) { background: var(--bg-selected); }
+</style>
