@@ -1,0 +1,177 @@
+// Who a page is for: the session cookie turned into a seal and a viewer by auth, once per request.
+//
+// The cookie is opaque here. Its text goes to auth's verify on the Account it names, which answers
+// the seal (for repo and auth), who it is, and for a web session a display-only `viewer` hint (the
+// header's "administrator"; it decides only whether a link shows, and every admin route asks auth
+// itself). Verify also charges the page view to the account's own `web` bucket.
+//
+// The shed (platform-lead, 2026-12-15): a credential earns a bucket of its own only once it verifies.
+// The router sheds presented Authorization headers, not cookies, so web sheds cookies itself: a
+// cookie that names no account, or that auth refuses, is charged to the caller's address on the
+// AnonLimiter, the bucket strangers' page views use. An address that has gone over is remembered by
+// this isolate until the limiter's period ends, and its cookies are refused without asking auth, so
+// a client sending a fresh random cookie each time costs auth at most one verify per isolate per
+// period once it's over, and never gets a bucket of its own.
+
+import { ApiError } from "../api-error.ts";
+import type { Credential, Rate } from "./auth-contract.ts";
+import { verify } from "./auth-client.ts";
+import { verifiable } from "./auth-contract.ts";
+import type { DomainNamespace } from "./domain.ts";
+
+/** The AnonLimiter binding as web uses it (config/resources.ts ANON_LIMITER). */
+export interface AnonLimiter {
+  limit(options: { key: string }): Promise<{ success: boolean }>;
+}
+
+/** ANON_LIMITER's period, seconds: how long an address that went over is refused (config/resources.ts). */
+export const ANON_PERIOD_S = 60;
+
+export type ViewerKind = "agent" | "user";
+
+/** The signed-in viewer as the header and pages read it (lib/api.ts Me's shape). */
+export interface Viewer {
+  name: string;
+  kind: ViewerKind;
+  /** Display only: whether instance links show. Never a permission. */
+  admin: boolean;
+  accountId: number;
+}
+
+export type Identity =
+  /** Signed in: the seal every repo and auth call carries, and who it is. */
+  | { kind: "viewer"; viewer: Viewer; seal: string }
+  /** Nobody: no cookie, or one that names no live session (then `dropCookie`). */
+  | { kind: "anonymous"; dropCookie: boolean }
+  /** Over a limit: the page is a 429 with this Retry-After. */
+  | { kind: "limited"; retryAfter: number };
+
+export interface IdentityDeps {
+  AccountDomain: DomainNamespace;
+  AnonLimiter: AnonLimiter | undefined;
+  /** Counts one subrequest (the page's Budget). */
+  spend(what: string): void;
+  now: number;
+  /** Addresses this isolate has seen go over, and until when (ms): the middleware's one map. */
+  over: Map<string, number>;
+}
+
+/** An address as the anonymous limit counts it: IPv4 whole, IPv6 by its /64. */
+export function addressKey(ip: string | null): string {
+  if (ip === null || ip === "") return "anon:unknown";
+  if (!ip.includes(":")) return `anon:${ip}`;
+  // Expand `::` so the first four groups are the /64.
+  const [head = "", tail = ""] = ip.toLowerCase().split("::");
+  const h = head === "" ? [] : head.split(":");
+  const t = tail === "" ? [] : tail.split(":");
+  const groups = ip.includes("::")
+    ? [...h, ...Array<string>(8 - h.length - t.length).fill("0"), ...t]
+    : h;
+  return `anon:${groups
+    .slice(0, 4)
+    .map((g) => g.replace(/^0+(?=.)/, ""))
+    .join(":")}::/64`;
+}
+
+/** The most addresses remembered; past it the memory starts again (it's only a saving). */
+const OVER_MAX = 10_000;
+
+function isOver(over: Map<string, number>, key: string, now: number): boolean {
+  const until = over.get(key);
+  if (until === undefined) return false;
+  if (until > now) return true;
+  over.delete(key);
+  return false;
+}
+
+/**
+ * Charge `key` one request on the AnonLimiter: whether it's still under. A limiter that's missing or
+ * fails lets the request through, as the router's shed does: it only protects the objects.
+ */
+export async function chargeAddress(
+  key: string,
+  deps: Pick<IdentityDeps, "AnonLimiter" | "spend" | "now" | "over">,
+): Promise<boolean> {
+  if (deps.AnonLimiter === undefined) return true;
+  deps.spend("AnonLimiter");
+  let ok = true;
+  try {
+    ok = (await deps.AnonLimiter.limit({ key })).success;
+  } catch {
+    return true;
+  }
+  if (!ok) {
+    if (deps.over.size >= OVER_MAX) deps.over.clear();
+    deps.over.set(key, deps.now + ANON_PERIOD_S * 1000);
+  }
+  return ok;
+}
+
+/** The meter a page's verify charges: a page view on the `web` bucket for a GET or HEAD, nothing else. */
+export function pageMeter(method: string): Rate.Meter | null {
+  return method === "GET" || method === "HEAD"
+    ? { resource: "web", cost: 1, write: false, conditional: false }
+    : null;
+}
+
+function viewerOf(v: Credential.Verified): Viewer {
+  return {
+    name: v.principal.login,
+    kind: v.principal.type === "Bot" ? "agent" : "user",
+    admin: v.viewer?.siteAdmin ?? false,
+    accountId: v.principal.accountId,
+  };
+}
+
+/** Seconds a refused verify says to wait: its own retryAfter, or the primary bucket's reset, or a minute. */
+function retryOf(rate: Rate.State | null, now: number): number {
+  if (rate === null) return 60;
+  if (rate.retryAfter > 0) return rate.retryAfter;
+  const reset = rate[rate.resource].reset;
+  const s = Math.ceil(reset - now / 1000);
+  return s > 0 ? s : 60;
+}
+
+/**
+ * Who `cookie` (the session cookie's value, or null) is, for a request from `ip`. One subrequest to
+ * auth for a cookie that may be a session; one more to the limiter when it's refused.
+ */
+export async function identify(
+  request: {
+    cookie: string | null;
+    ip: string | null;
+    method: string;
+    rid: string;
+  },
+  deps: IdentityDeps,
+): Promise<Identity> {
+  if (request.cookie === null || request.cookie === "")
+    return { kind: "anonymous", dropCookie: false };
+  const key = addressKey(request.ip);
+  if (isOver(deps.over, key, deps.now))
+    return { kind: "limited", retryAfter: ANON_PERIOD_S };
+  const refused = async (): Promise<Identity> =>
+    (await chargeAddress(key, deps))
+      ? { kind: "anonymous", dropCookie: true }
+      : { kind: "limited", retryAfter: ANON_PERIOD_S };
+  // A cookie that names no account is refused here, as auth would refuse it, without asking.
+  if (verifiable(request.cookie) === null) return refused();
+  let v: Credential.Verified;
+  try {
+    deps.spend("auth verify");
+    v = await verify({ AccountDomain: deps.AccountDomain }, request.cookie, {
+      aud: ["repo", "auth"],
+      rid: request.rid,
+      meter: pageMeter(request.method),
+    });
+  } catch (e) {
+    if (!(e instanceof ApiError) || e.status !== 401) throw e;
+    // Refused: no bucket of its own, so it's charged to the address.
+    return refused();
+  }
+  // A web page takes only a web session: any other credential in the cookie is dropped, unspent.
+  if (v.kind !== "s") return { kind: "anonymous", dropCookie: true };
+  if (v.seal === null)
+    return { kind: "limited", retryAfter: retryOf(v.rate, deps.now) };
+  return { kind: "viewer", viewer: viewerOf(v), seal: v.seal };
+}

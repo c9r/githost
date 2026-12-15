@@ -581,6 +581,9 @@ importers:
       '@cloudflare/workers-types':
         specifier: 'catalog:'
         version: 5.20261211.1
+      '@githost/auth':
+        specifier: workspace:*
+        version: link:../auth
       '@types/react':
         specifier: 'catalog:'
         version: 19.3.3
