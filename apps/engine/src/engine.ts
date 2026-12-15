@@ -423,18 +423,30 @@ export interface CodeCommit extends Omit<
   provenance: CodeProvenance;
 }
 
-/** One file of a diff (commit, compare): at most 300, by path. */
+/**
+ * One file of a diff (commit, compare, a pull request's files): at most 300, by path, built
+ * through one diff budget (api.rs Budget). Its header and counts always; its patch only within the
+ * budget, else `omitted` says why.
+ */
 export interface CodeDiffFile {
   path: string;
   /** Set for renamed and copied. */
   oldPath: string | null;
   status: "added" | "deleted" | "modified" | "renamed" | "copied";
-  additions: number;
-  deletions: number;
-  changes: number;
+  /** Null where the file wasn't read: a side past 4 MiB, or past the response's read budget. */
+  additions: number | null;
+  deletions: number | null;
+  changes: number | null;
+  /** Changed lines, as `changes`. */
+  lines?: number | null | undefined;
   binary: boolean;
-  /** Null when binary, or too large to diff (old + new > 4 MiB, or a patch > 1 MiB). */
+  /** Null when binary, too large to diff, or left out (`omitted`). */
   patch: string | null;
+  /**
+   * Why the patch is left out, null when it's inline: past the budget (about 50 files, 3,000
+   * lines or 2 MiB), a side too large, binary, or a generated file. Asked for by `path`, it comes.
+   */
+  omitted?: "budget" | "large" | "binary" | "generated" | null | undefined;
   /** The new blob (the removed one, for deleted). */
   sha: string;
   /** With `hl`: per patch line, `[class, text]` tokens, or null for a line that isn't highlighted. */
@@ -855,10 +867,18 @@ export interface CodeActions {
     answer: CodeCommit & {
       /** Kept on a single commit (REST's commit.tree), though lists of commits drop it. */
       tree: string;
-      stats: { additions: number; deletions: number; total: number };
+      /** `partial`: some file wasn't read, so the sums don't cover the change. */
+      stats: {
+        additions: number;
+        deletions: number;
+        total: number;
+        partial?: boolean | undefined;
+      };
       files: CodeDiffFile[];
       filesTruncated: boolean;
       totalFiles: number;
+      /** The change list stopped at 3,000: `totalFiles` is at least this many. */
+      totalFilesCapped?: boolean | undefined;
     };
   };
   /**
@@ -883,7 +903,12 @@ export interface CodeActions {
       totalFiles: number;
       additions?: number;
       deletions?: number;
-      /** Repo's, for a pull's files (the body's `pull`, no base or head): past 3000, empty pages. */
+      /** With `stats`: some file wasn't read, or the list stopped, so the sums don't cover the change. */
+      statsPartial?: boolean | undefined;
+      /**
+       * The change list stopped at 3,000 (the engine's), or repo's, for a pull's files (the body's
+       * `pull`, no base or head): past 3000, empty pages.
+       */
       truncated?: boolean;
     };
   };
@@ -897,6 +922,8 @@ export interface CodeActions {
       perPage?: number;
       files?: boolean;
       hl?: boolean;
+      /** One changed file alone, under a one-file budget (a page's "Load diff"). */
+      path?: string | undefined;
     };
     answer: {
       base: string;
@@ -915,6 +942,12 @@ export interface CodeActions {
       files: CodeDiffFile[] | null;
       filesTruncated: boolean;
       totalFiles: number | null;
+      /** With files: the change list stopped at 3,000, so `totalFiles` is at least this many. */
+      totalFilesCapped?: boolean | undefined;
+      /** With files: the listed files' sums; `partial` when some file wasn't read. */
+      stats?:
+        | { additions: number; deletions: number; partial: boolean }
+        | undefined;
       /** Repo's, for a pull's commits (the body's `pull`, no base or head): past 250, empty pages. */
       truncated?: boolean;
     };
@@ -1060,7 +1093,13 @@ export interface CodeActions {
       rebase?: CodeMergeMethodState;
       owners?: CodeOwners;
       paths?: { paths: string[]; truncated: boolean };
-      size?: { files: number; additions: number; deletions: number };
+      /** `partial` only when the sums don't cover the whole change (past the list or the read budget). */
+      size?: {
+        files: number;
+        additions: number;
+        deletions: number;
+        partial?: true | undefined;
+      };
     };
   };
   /**
