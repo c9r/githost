@@ -91,6 +91,7 @@ async function withRepo<T>(
             settle: () => Promise.reject(new Error("unused")),
             unlist: () => Promise.reject(new Error("unused")),
             teamIds: () => Promise.reject(new Error("unused")),
+            expandTeams: () => Promise.reject(new Error("unused")),
             deliver: async (to, body) => {
               sent.push({ kind: "tenant", to, body });
               return script.answer(body);

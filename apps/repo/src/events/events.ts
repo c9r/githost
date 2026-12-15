@@ -167,6 +167,11 @@ interface EventDef {
   readonly payload: { readonly [key: string]: EventJson };
   /** Accounts the event mentions: the Tenant's notify computes recipients from them at ingest. */
   readonly mentions?: readonly Repo.AccountId[] | undefined;
+  /**
+   * The members of the teams it mentions, as the org's Tenant answered at the write: notify tells
+   * them (team_mention) as it records the event. Not kept in the log: only notify reads it.
+   */
+  readonly teamMentions?: readonly Repo.AccountId[] | undefined;
 }
 
 interface EventVal extends EventDef {
