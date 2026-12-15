@@ -24,7 +24,6 @@ import * as PullsSql from "../pulls/pulls-sql.ts";
 import * as Pulls from "../pulls/pulls.ts";
 import * as RefsSql from "../refs/refs-sql.ts";
 import * as ReplicationOps from "../replication/replication-ops.ts";
-import { sealGrantVersion } from "../repo/can.ts";
 import type * as Repo from "../repo/repo.ts";
 import * as MergeQueueSql from "./merge-queue-sql.ts";
 import type * as MergeQueue from "./merge-queue.ts";

@@ -2137,6 +2137,8 @@ type ClosingRow = {
   readonly id: number;
   readonly actorId: number | null;
   readonly actorOwnerId: number | null;
+  /** The act that moved the branch (acts). */
+  readonly act: number;
   readonly old: string;
   readonly new: string;
   readonly started: number;
@@ -2147,30 +2149,33 @@ type ClosingRow = {
 };
 
 const CLOSING_COLUMNS =
-  "id, actor_id AS actorId, actor_owner_id AS actorOwnerId, old, new, started, start, done, " +
+  "id, actor_id AS actorId, actor_owner_id AS actorOwnerId, " +
+  "act, old, new, started, start, done, " +
   "attempts, failing_since AS failingSince";
 
 /**
- * A range for `by` (null: no one) moving the branch from `old` to `new`. When the newest range is
- * this pusher's and no step has begun reading it, it's widened to `new` (its id returned, nothing
- * to enqueue): widening one being read would lose what it gained, and widening past another
- * pusher's would credit their commits to this one. Else a new range (`created`).
+ * A range for `act`, which moved the branch from `old` to `new`. When the newest range is that act's
+ * and no step has begun reading it, it's widened to `new` (its id returned, nothing to enqueue):
+ * widening one being read would lose what it gained, and widening past another pusher's would credit
+ * their commits to this one. Else a new range (`created`).
  */
 function putClosing(
   sql: SqlStorage,
   by: Repo.Actor | null,
+  grantVersion: number | null,
   old: string,
   next: string,
 ): { readonly id: number; readonly created: boolean } {
   const newest = sql
-    .exec<{ id: number; actorId: number | null; started: number }>(
-      "SELECT id, actor_id AS actorId, started FROM issue_closing ORDER BY id DESC LIMIT 1",
+    .exec<{ id: number; act: number; started: number }>(
+      "SELECT id, act, started FROM issue_closing ORDER BY id DESC LIMIT 1",
     )
     .toArray()[0];
   if (
     newest !== undefined &&
     newest.started === 0 &&
-    newest.actorId === (by?.accountId ?? null)
+    newest.actorId === (by?.accountId ?? null) &&
+    newest.grantVersion === grantVersion
   ) {
     sql.exec("UPDATE issue_closing SET new = ? WHERE id = ?", next, newest.id);
     return { id: newest.id, created: false };
@@ -2178,9 +2183,10 @@ function putClosing(
   const by = Acts.actorOf(act);
   const id = sql
     .exec<{ id: number }>(
-      "INSERT INTO issue_closing (actor_id, actor_owner_id, old, new) VALUES (?, ?, ?, ?) RETURNING id",
+      "INSERT INTO issue_closing (actor_id, actor_owner_id, act, old, new) VALUES (?, ?, ?, ?, ?) RETURNING id",
       by?.accountId ?? null,
       by?.ownerId ?? null,
+      grantVersion,
       old,
       next,
     )

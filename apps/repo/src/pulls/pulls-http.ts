@@ -248,7 +248,8 @@ async function routePulls(
                   access.context,
                   asked.repoId,
                   asked.ref,
-                  acting.actor,
+                  // The caller's claims go with the loan when they're the author's own.
+                  acting.act,
                   sameCaller(callerOf(access), acting.actor),
                 )
               ).tip ?? null,

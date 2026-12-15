@@ -779,6 +779,7 @@ function canStill(
  * seal's would; [] for a person, or where it isn't known.
  */
 function canNow(
+  access: Repo.ContextAccess,
   actor: Repo.Actor,
   action: Action,
   params: CanParams = {},

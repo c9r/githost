@@ -78,7 +78,10 @@ async function enablerOf(
 ): Promise<Awaited<ReturnType<typeof canStill>> | null> {
   try {
     return await canStill(
+      access,
       MergeSql.selectAutoMergeAct(access.context.sql, number),
+      "pulls:merge",
+      { ref: "refs/heads/" + baseRef },
     );
   } catch (error) {
     if (!(error instanceof HttpError) || error.status >= 500) throw error;
