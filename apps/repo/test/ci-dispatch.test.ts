@@ -13,7 +13,10 @@ import { describe, expect, it } from "vitest";
 import type * as Dispatch from "../src/ci/ci-dispatch.ts";
 import * as CiDispatchOps from "../src/ci/ci-dispatch-ops.ts";
 import * as CiDispatchSql from "../src/ci/ci-dispatch-sql.ts";
+import * as CiRunsSql from "../src/ci/ci-runs-sql.ts";
 import * as RecordEvent from "../src/events/record.ts";
+import * as IssuesSql from "../src/issues/issues-sql.ts";
+import * as PullsSql from "../src/pulls/pulls-sql.ts";
 import type { RepoDomain } from "../src/repo/repo-domain.ts";
 import type * as Repo from "../src/repo/repo.ts";
 import type * as Tenant from "../src/repo/tenant-port.ts";
@@ -31,6 +34,8 @@ interface World {
   readonly stub: DurableObjectStub<RepoDomain>;
   readonly sent: Dispatch.Wire[];
   readonly admits: number[];
+  readonly engineCalls: [string, unknown][];
+  readonly repoId: number;
   /** What the Runner answers next: taken unless set. */
   runner: Dispatch.Sent;
   admit: Tenant.Admitted;
@@ -48,6 +53,8 @@ async function world(): Promise<World> {
     stub,
     sent: [],
     admits: [],
+    engineCalls: [],
+    repoId,
     runner: { kind: "taken" },
     admit: { ok: true },
   };
@@ -79,7 +86,21 @@ async function world(): Promise<World> {
           ),
       } as unknown as Repo.Ports["directory"],
       inbox: {} as Repo.Ports["inbox"],
-      engine: noEngine,
+      engine: {
+        ...noEngine,
+        code: <T>(_g: unknown, action: string, params: unknown) => {
+          w.engineCalls.push([action, params]);
+          return Promise.resolve({
+            ok: true as const,
+            value: {
+              files: [
+                { path: ".github/workflows/ci.yml", content: "on: push" },
+              ],
+              truncated: false,
+            } as T,
+          });
+        },
+      },
       runner: {
         dispatch: (d) => {
           w.sent.push(d);
@@ -263,8 +284,8 @@ describe("ci/dispatch", () => {
           seq: 41,
         };
         state.storage.transactionSync(() => {
-          CiDispatchOps.record(context, event, 1);
-          CiDispatchOps.record(context, event, 2);
+          CiDispatchOps.record(context, context.entity.repoId, event, 1);
+          CiDispatchOps.record(context, context.entity.repoId, event, 2);
         });
       },
     );
@@ -323,6 +344,233 @@ describe("ci/dispatch", () => {
     await step(w, now);
     expect(w.sent).toHaveLength(CiDispatchOps.DISPATCH_BATCH + 2);
     expect(await queued(w)).toEqual([]);
+  });
+
+  it("makes a pull_request dispatch of a pull opened, reopened or pushed to, never a fork's", async () => {
+    const w = await world();
+    const sent = await runInDurableObject(
+      w.stub,
+      (instance: RepoDomain, state: DurableObjectState) => {
+        const context = instance.context;
+        if (context === undefined) throw new Error("not constructed");
+        const repoId = context.entity.repoId;
+        const pull = (headRepoId: number): number => {
+          const number = IssuesSql.allocateNumber(
+            state.storage.sql,
+            "pull",
+            null,
+            1,
+          );
+          IssuesSql.insert(state.storage.sql, {
+            repoId,
+            number,
+            title: "Fix the parser",
+            body: "",
+            author: person,
+            isPull: true,
+            authorRelation: "owner",
+            milestone: null,
+            createdAt: 1,
+          });
+          PullsSql.insert(state.storage.sql, {
+            number,
+            head: { ref: "refs/heads/fix", oid: B, repoId: headRepoId },
+            base: { ref: "refs/heads/main", oid: A, repoId },
+            draft: false,
+            maintainerCanModify: true,
+            waitingOn: { kind: "reviewers", accounts: [] },
+          });
+          return number;
+        };
+        const mine = pull(repoId);
+        const fork = pull(repoId + 1000);
+        const event = (
+          type:
+            | "pulls.opened"
+            | "pulls.synchronized"
+            | "pulls.reopened"
+            | "pulls.edited",
+          n: number,
+        ) =>
+          state.storage.transactionSync(() =>
+            RecordEvent.event(
+              context,
+              {
+                type,
+                actor: person,
+                subject: { kind: "pull", id: String(n) },
+                payload: {},
+              },
+              Date.now(),
+            ),
+          );
+        event("pulls.opened", mine);
+        event("pulls.synchronized", mine);
+        event("pulls.reopened", mine);
+        event("pulls.edited", mine); // not a trigger
+        event("pulls.opened", fork); // a fork's head: not yet
+        return state.storage.sql
+          .exec<{ body: string }>(
+            "SELECT body FROM ci_dispatches ORDER BY created_at, rowid",
+          )
+          .toArray()
+          .map((r): unknown => JSON.parse(r.body));
+      },
+    );
+    const pr = (action: string) => ({
+      event: "pull_request",
+      sha: B,
+      ref: "refs/pull/1/head",
+      pr: {
+        number: 1,
+        baseRef: "main",
+        baseSha: A,
+        headRef: "fix",
+        action,
+        title: "Fix the parser",
+      },
+    });
+    expect(sent).toEqual([pr("opened"), pr("synchronize"), pr("reopened")]);
+  });
+
+  it("serves a sent dispatch's workflow files at its own commit, to that dispatch's claims only", async () => {
+    const w = await world();
+    await pushed(w, "refs/heads/main", ZERO, A);
+    await pushed(w, "refs/heads/topic", ZERO, B);
+    w.runner = { kind: "retry", error: "runner: down" };
+    const ids = await runInDurableObject(
+      w.stub,
+      (_i: RepoDomain, state: DurableObjectState) =>
+        state.storage.sql
+          .exec<{ id: string }>(
+            "SELECT dispatch_id AS id FROM ci_dispatches ORDER BY created_at, rowid",
+          )
+          .toArray()
+          .map((r) => r.id),
+    );
+    const [first, second] = ids;
+    if (first === undefined || second === undefined)
+      throw new Error("two dispatches");
+    // Only the first is sent: the second stays pending.
+    await runInDurableObject(
+      w.stub,
+      (_i: RepoDomain, state: DurableObjectState) =>
+        CiDispatchSql.markSent(
+          state.storage.sql,
+          { dispatchId: first },
+          Date.now(),
+        ),
+    );
+    const claims = (dispatch: string, repoId = w.repoId) =>
+      testSeal({
+        iss: "repo",
+        key: TEST_KEYS.repoPrivate,
+        sub: { kind: "dispatch", repoId, dispatch },
+      });
+    const read = async (id: string, seal: string | null) =>
+      w.stub.fetch("https://repo/ci/dispatches/" + id + "/workflows", {
+        headers: seal === null ? {} : { authorization: "Bearer " + seal },
+      });
+    const ok = await read(first, await claims(first));
+    expect(ok.status).toBe(200);
+    expect(await ok.json()).toEqual({
+      files: [{ path: ".github/workflows/ci.yml", content: "on: push" }],
+      truncated: false,
+    });
+    // The commit is the dispatch's own.
+    expect(w.engineCalls).toEqual([["workflows", { commit: A }]]);
+    // Another dispatch's claims, another repository's, none, and a pending dispatch's own.
+    expect((await read(first, await claims(second))).status).toBe(403);
+    expect((await read(first, await claims(first, w.repoId + 1))).status).toBe(
+      403,
+    );
+    expect((await read(first, null)).status).toBe(401);
+    expect((await read(second, await claims(second))).status).toBe(404);
+    expect(w.engineCalls).toHaveLength(1);
+  });
+
+  it("registers a run of a sent dispatch's workflow once, its jobs queued, to that dispatch's claims only", async () => {
+    const w = await world();
+    await pushed(w, "refs/heads/main", ZERO, A);
+    await step(w);
+    const id = await runInDurableObject(
+      w.stub,
+      (_i: RepoDomain, state: DurableObjectState) =>
+        state.storage.sql
+          .exec<{ id: string }>("SELECT dispatch_id AS id FROM ci_dispatches")
+          .one().id,
+    );
+    const seal = await testSeal({
+      iss: "repo",
+      key: TEST_KEYS.repoPrivate,
+      sub: { kind: "dispatch", repoId: w.repoId, dispatch: id },
+    });
+    const register = (body: unknown, as = seal) =>
+      w.stub.fetch("https://repo/ci/dispatches/" + id + "/runs", {
+        method: "POST",
+        headers: {
+          authorization: "Bearer " + as,
+          "content-type": "application/json",
+        },
+        body: JSON.stringify(body),
+      });
+    const body = {
+      workflowPath: ".github/workflows/ci.yml",
+      workflowName: "CI",
+      title: "Fix the parser",
+      jobs: [
+        { key: "build", name: "build" },
+        { key: "test", name: "test (node 24)", needs: ["build"] },
+      ],
+    };
+    const made = await register(body);
+    expect(made.status, await made.clone().text()).toBe(201);
+    const run = await made.json<{
+      runId: number;
+      runNumber: number;
+      jobs: { key: string; jobId: number }[];
+    }>();
+    expect(run).toMatchObject({
+      runNumber: 1,
+      jobs: [{ key: "build" }, { key: "test" }],
+    });
+    // Again (a runner's retry): the same run, nothing more.
+    const again = await register(body);
+    expect(again.status).toBe(200);
+    expect(await again.json()).toEqual(run);
+    // The run and its jobs, as the reads show them.
+    const read = await runInDurableObject(
+      w.stub,
+      (_i: RepoDomain, state: DurableObjectState) =>
+        CiRunsSql.selectRun(state.storage.sql, w.repoId, run.runId),
+    );
+    expect(read).toMatchObject({
+      event: "push",
+      headOid: A,
+      headBranch: "main",
+      status: "queued",
+      title: "Fix the parser",
+      actor: person,
+    });
+    // Refused: a needs that isn't a job, a path outside .github/workflows, another dispatch's claims.
+    expect(
+      (
+        await register({
+          ...body,
+          workflowPath: ".github/workflows/b.yml",
+          jobs: [{ key: "a", name: "a", needs: ["z"] }],
+        })
+      ).status,
+    ).toBe(400);
+    expect((await register({ ...body, workflowPath: "ci.yml" })).status).toBe(
+      400,
+    );
+    const other = await testSeal({
+      iss: "repo",
+      key: TEST_KEYS.repoPrivate,
+      sub: { kind: "dispatch", repoId: w.repoId, dispatch: "another" },
+    });
+    expect((await register(body, other)).status).toBe(403);
   });
 
   it("keeps the step within the Repo's alarm budget", () => {

@@ -1,11 +1,15 @@
 // The Tenant Domain's actor queue: every aspect's messages, dispatched by type (backend-actor):
-// retention's scheduled prune, and views' deliveries to homes.
+// reach's members' logins, retention's scheduled prune, and views' deliveries to homes.
 import type * as Queue from "@githost/lib/queue";
+import * as ReachActor from "./reach/reach-actor.ts";
 import * as RetentionActor from "./retention/retention-actor.ts";
 import type * as Tenant from "./tenant.ts";
 import * as ViewsActor from "./views/views-actor.ts";
 
-type TenantMessage = RetentionActor.Message | ViewsActor.Message;
+type TenantMessage =
+  | ReachActor.Message
+  | RetentionActor.Message
+  | ViewsActor.Message;
 
 async function receiveTenantMessage(
   access: Queue.ReceiveAccess<Tenant.Context>,
@@ -13,6 +17,8 @@ async function receiveTenantMessage(
 ): Promise<void> {
   // By the whole type, which narrows the message for each aspect's receiver.
   switch (message.type) {
+    case "reach/logins":
+      return ReachActor.receive(access, message);
     case "retention/prune":
       return RetentionActor.receive(access, message);
     case "views/deliver":
@@ -28,6 +34,7 @@ async function receiveTenantMessage(
 }
 
 const tenantPolicies: Queue.Policies<TenantMessage> = {
+  ...ReachActor.policies,
   ...RetentionActor.policies,
   ...ViewsActor.policies,
 };

@@ -25,11 +25,12 @@ function conclusionOf(c: Ci.Conclusion | null): CiConclusion {
   return c === "startup_failure" ? "failure" : c;
 }
 
-/** Someone as a run names them: an agent by its own name, its owner beside it. */
+/** Someone as a run names them: their login, and an agent's owner beside it (lib/collab.ts shownOwner). */
 function userOf(who: People, id: number): CiUser {
   const n = namedOf(who(id));
+  if (n.kind !== "agent") return { login: n.name, type: "User" };
   return n.forWhom === undefined
-    ? { login: n.name, type: "User" }
+    ? { login: n.name, type: "Bot" }
     : {
         login: n.name,
         type: "Bot",

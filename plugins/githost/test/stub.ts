@@ -26,6 +26,7 @@ export interface StubLine {
   subject: Record<string, unknown>;
   change: string;
   range?: { seen: string; now: string; paths: string[] };
+  reach?: "now" | "send";
 }
 
 interface Slot {

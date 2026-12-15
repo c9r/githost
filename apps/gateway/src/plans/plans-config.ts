@@ -9,6 +9,8 @@
 //    "plans": {"free": {"label": "Free", "limits": {"ciMinutes": 500, "storage": 1000000000}},
 //              "paid": {"label": "Paid", "price": "$10 a month", "stripePrice": "price_…",
 //                       "limits": {"ciMinutes": 3000, "storage": 25000000000}}}}
+// A plan with "listed": false is the operator's own (no limits, for its dogfood): an administrator
+// sets it on an account (PUT /api/v3/admin/accounts/:login/plan); pricing never shows or offers it.
 // Limits: `ciMinutes` (CI job minutes a calendar month, UTC: each job's run time rounded up, as
 // GitHub counts them), `storage` (bytes of live packs), `repositories`, `agents`. A missing limit
 // is no limit. A plan's numbers are where warnings start (80% and 100%); what would cost more is
@@ -31,6 +33,8 @@ export interface Limits {
 export interface Plan {
   label: string;
   description?: string | undefined;
+  /** false: the operator's own plan (its dogfood, say), set only by an administrator and never shown or offered. */
+  listed?: boolean | undefined;
   /** What it costs, for people (free text, e.g. "$10 a month"); absent: no price is shown. */
   price?: string | undefined;
   /** The Stripe price that buys this plan (billing's Checkout). */
@@ -97,6 +101,10 @@ export function plansError(raw: string): string | undefined {
       return `plan ${name}: price must be a string`;
     if (q.stripePrice !== undefined && typeof q.stripePrice !== "string")
       return `plan ${name}: stripePrice must be a string`;
+    if (q.listed !== undefined && typeof q.listed !== "boolean")
+      return `plan ${name}: listed must be true or false`;
+    if (q.listed === false && name === p.default)
+      return `plan ${name}: the default plan is every new account's, so it must be listed`;
     const l = q.limits ?? {};
     if (!isRecord(l)) return `plan ${name}: limits must be an object`;
     for (const [k, n] of Object.entries(l)) {
