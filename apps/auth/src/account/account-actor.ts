@@ -2,13 +2,18 @@
 // policies, and the receiver that dispatches by type prefix to the owning aspect.
 import type * as Queue from "@githost/lib/queue";
 import * as CredentialActor from "../credential/credential-actor.ts";
+import * as SessionActor from "../session/session-actor.ts";
 import * as StreamActor from "../stream/stream-actor.ts";
 import type * as Account from "./account.ts";
 
-type AccountMessage = CredentialActor.Message | StreamActor.Message;
+type AccountMessage =
+  | CredentialActor.Message
+  | SessionActor.Message
+  | StreamActor.Message;
 
 const accountPolicies: Queue.Policies<AccountMessage> = {
   ...CredentialActor.policies,
+  ...SessionActor.policies,
   ...StreamActor.policies,
 };
 
@@ -19,6 +24,8 @@ async function receiveAccountMessage(
   switch (message.type) {
     case "credential/retention":
       return await CredentialActor.receive(access, message);
+    case "session/listed":
+      return await SessionActor.receive(access, message);
     case "stream/deliver":
       return await StreamActor.receive(access, message);
   }

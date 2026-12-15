@@ -2,11 +2,25 @@
 // runners, what they used, and what they said. A session's job queue is its runner's RunnerQueue,
 // in repo; its record is here, at the agent.
 
+import type * as Account from "../account/account.ts";
 import type * as Budget from "../budget/budget.ts";
 import type * as Inbound from "@githost/lib/inbound";
 
-/** Sessions an agent keeps (newest). */
+/** Sessions an agent keeps (newest); ended ones past it go as new ones start. */
 const KEEP_SESSIONS = 200;
+/** Ended sessions one start lets go, at most. */
+const PRUNE_SESSIONS = 10;
+/** A session list's page when none is asked, and the most it holds. */
+const LIST_PAGE = 30;
+const MAX_LIST_PAGE = 100;
+/** Most a starter's first words (or a goal's message) may be, in characters. */
+const MAX_MESSAGE = 10_000;
+/** A session token lives an hour; its runner asks again. */
+const SESSION_TOKEN_MS = 3_600_000;
+/** A retired agent's stopping session still gets and verifies tokens this long after the retire. */
+const LAST_HOUR_MS = 3_600_000;
+/** The harness a session runs. */
+const HARNESS = "claude-code";
 /** Most turns one usage report carries: the plugin's backlog after failed posts. */
 const MAX_TURNS = 20;
 /** Most models one usage report names, across its turns. */
@@ -33,6 +47,13 @@ interface SessionGuide {
   readonly cut: boolean;
   /** The files it was assembled from, in order. */
   readonly files: readonly string[];
+  /**
+   * When it was set: the session's startedAt when it came with the start, else in ms and strictly
+   * later than the last (MAX(now, last + 1)), so a plugin that says each setAt once says a recast
+   * within the same millisecond too.
+   */
+  readonly setAt: number;
+  readonly setBy: number;
 }
 
 /** A session as the agent's record keeps it. */
@@ -120,10 +141,30 @@ type SessionToken =
 /** POST /session/moved: the queue message, as the consumer passes it on. */
 type SessionMovedBody = Inbound.SessionMovedMessage;
 
+/** An author the wake consumer asked about, as its own Account answered (GET /tree). */
+interface SessionWakeAsked {
+  readonly id: number;
+  /** Its chain, creator first, up to the root; empty for a person (no tree). */
+  readonly chain: readonly number[];
+}
+
 /** POST /session/wake-check. */
 interface SessionWakeCheckBody {
   readonly authors: readonly number[];
   readonly at: number;
+  /** The wake's reasons: with "message", an author under the agent's root may wake it. */
+  readonly reasons: readonly string[];
+  /** A teammate the producer judged (the wake's writers): it wakes the agent as its tree does. */
+  readonly writer: number | null;
+  /** The author the last answer asked about, with its chain; null on the first check. */
+  readonly asked: SessionWakeAsked | null;
+}
+
+/** The agent as a runner's job names it (RunnerQueue's JobAgent): its folder's name and git identity. */
+interface SessionJobAgent {
+  readonly login: string;
+  readonly name: string;
+  readonly email: string;
 }
 
 /** POST /session/wake-check's answer. */
@@ -132,17 +173,37 @@ type SessionWakeCheck =
       readonly wake: true;
       readonly runner: string;
       readonly session: string;
-      /** The author whose standing the consumer still has to ask (at its own object); null: none. */
+      /**
+       * The author whose standing the consumer still has to ask (its chain, GET /tree at its own
+       * object), and then check again with it as `asked`; null: wake it now.
+       */
       readonly ask: number | null;
+      /** The agent's owner, whom its runner's queue checks the job against. */
+      readonly ownerId: number;
+      /** The agent as its runner's job names it: its login and git identity. */
+      readonly agent: SessionJobAgent;
     }
   | {
       readonly wake: false;
-      readonly why: "no-session" | "not-trusted" | "budget" | "asleep";
+      /** `running`: nothing takes its deliveries, so it's marked unheard; never woken twice. */
+      readonly why: "no-session" | "not-trusted" | "budget" | "running";
     };
 
 /** POST /session/heard. */
 interface SessionHeardBody {
   readonly at: number;
+}
+
+/**
+ * PUT /session/listed, at the owner: an agent's compact state, from its own object's queue
+ * (session/listed), with the runner its live session is on, and the generation it was read at.
+ */
+interface SessionListedBody {
+  readonly agentId: number;
+  readonly generation: number;
+  readonly compact: SessionCompact;
+  /** The runner its live session (starting, running, asleep) is on; null when none is live. */
+  readonly runner: string | null;
 }
 
 type UsageActivity = "working" | "idle";
@@ -229,7 +290,319 @@ interface TranscriptPage {
   readonly final: boolean;
 }
 
+/** A session's address: its agent and its id. */
+interface SessionRef {
+  readonly accountId: number;
+  readonly id: string;
+}
+
+/** What a start records: the session, starting, and who started it with what. */
+interface SessionDef extends SessionRef {
+  readonly runner: string;
+  readonly runnerOwnerId: number;
+  readonly startedBy: number;
+  readonly goal: SessionGoal | null;
+  readonly message: string | null;
+  readonly renews: string | null;
+  readonly resumes: string | null;
+}
+
+/** The SQL row (migrations/session/0001-initial.sql), its guide's columns joined, `g`-prefixed. */
+type SessionRow = {
+  readonly accountId: number;
+  readonly id: string;
+  readonly runner: string;
+  readonly runnerOwnerId: number;
+  readonly harness: string;
+  readonly state: string;
+  readonly since: number;
+  readonly startedAt: number;
+  readonly startedBy: number;
+  readonly goal: string | null;
+  readonly message: string | null;
+  readonly renews: string | null;
+  readonly resumes: string | null;
+  readonly resumed: number | null;
+  readonly freshWhy: string | null;
+  readonly nativeId: string | null;
+  readonly workdir: string | null;
+  readonly endedAt: number | null;
+  readonly endedWhy: string | null;
+  readonly unheardAt: number | null;
+  readonly goalSetAt: number;
+  readonly goalSetBy: number;
+  readonly goalVersion: number;
+  readonly endedBy: number | null;
+  readonly kept: string | null;
+  readonly lastMoveSeq: number;
+  readonly gRole: string | null;
+  readonly gProgram: string | null;
+  readonly gCommit: string | null;
+  readonly gFiles: string | null;
+  readonly gCut: number | null;
+  readonly gText: string | null;
+  readonly gSetAt: number | null;
+  readonly gSetBy: number | null;
+};
+
+/** A session as kept: its view, and the last move seq applied to it. */
+interface SessionVal extends SessionView {
+  readonly accountId: number;
+  readonly lastMoveSeq: number;
+  /** What it's doing, as last heard; null: nothing heard yet. */
+  readonly doing: SessionDoing | null;
+  /** githost's own door counts its calls to Claude. */
+  readonly metered: boolean;
+}
+
+/** What a session is doing, since when, and as of when by its own clock. */
+interface SessionDoing {
+  readonly activity: UsageActivity;
+  readonly activitySince: number;
+  readonly activityAt: number;
+}
+
+const STATES: readonly SessionState[] = [
+  "starting",
+  "running",
+  "asleep",
+  "stopping",
+  "ended",
+];
+
+const isSessionState = (value: unknown): value is SessionState =>
+  STATES.some((s) => s === value);
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+const OWNER_NAME = /^[^/\s]+\/[^/\s]+$/;
+
+/** A goal as a body or a row gives it, or undefined when it isn't one. */
+function readGoal(value: unknown): SessionGoal | undefined {
+  if (!isRecord(value)) return undefined;
+  const { repo, number, path } = value;
+  if (typeof repo !== "string" || !OWNER_NAME.test(repo)) return undefined;
+  if (
+    typeof number === "number" &&
+    Number.isSafeInteger(number) &&
+    number >= 1 &&
+    path === undefined
+  )
+    return { repo, number };
+  if (
+    typeof path === "string" &&
+    path !== "" &&
+    path.length <= 500 &&
+    number === undefined
+  )
+    return { repo, path };
+  return undefined;
+}
+
+const isNullableString = (value: unknown): value is string | null =>
+  value === null || typeof value === "string";
+
+/** One kept repository's work, as lib's Inbound says it. */
+function readKept(value: unknown): Inbound.KeptWork | undefined {
+  if (!isRecord(value)) return undefined;
+  const { repo, ref, sha, result, notes } = value;
+  if (
+    typeof repo !== "string" ||
+    !isNullableString(ref) ||
+    !isNullableString(sha) ||
+    !(
+      result === null ||
+      result === "nothing" ||
+      result === "skipped" ||
+      result === "failed"
+    ) ||
+    !Array.isArray(notes)
+  )
+    return undefined;
+  const lines = notes.filter((n): n is string => typeof n === "string");
+  if (lines.length !== notes.length) return undefined;
+  return { repo, ref, sha, result, notes: lines };
+}
+
+function decodeKept(text: string): Inbound.KeptWork[] {
+  const value: unknown = JSON.parse(text);
+  const list: readonly unknown[] = Array.isArray(value) ? value : [];
+  const kept = list.flatMap((k) => {
+    const read = readKept(k);
+    return read === undefined ? [] : [read];
+  });
+  if (!Array.isArray(value) || kept.length !== list.length)
+    throw new Error("session row: malformed kept");
+  return kept;
+}
+
+function decodeFiles(text: string): string[] {
+  const value: unknown = JSON.parse(text);
+  const list: readonly unknown[] = Array.isArray(value) ? value : [];
+  const files = list.filter((f): f is string => typeof f === "string");
+  if (!Array.isArray(value) || files.length !== list.length)
+    throw new Error("session row: malformed guide files");
+  return files;
+}
+
+function guideOfRow(row: SessionRow): SessionGuide | null {
+  if (
+    row.gRole === null ||
+    row.gProgram === null ||
+    row.gCommit === null ||
+    row.gFiles === null ||
+    row.gCut === null ||
+    row.gText === null ||
+    row.gSetAt === null ||
+    row.gSetBy === null
+  )
+    return null;
+  return {
+    role: row.gRole,
+    program: row.gProgram,
+    commit: row.gCommit,
+    text: row.gText,
+    cut: row.gCut !== 0,
+    files: decodeFiles(row.gFiles),
+    setAt: row.gSetAt,
+    setBy: row.gSetBy,
+  };
+}
+
+/** A row as a session; one that doesn't decode throws rather than pass for one. */
+function fromSessionRow(row: SessionRow): SessionVal {
+  if (!isSessionState(row.state)) throw new Error("session row: bad state");
+  const goal = row.goal === null ? null : readGoal(JSON.parse(row.goal));
+  if (goal === undefined) throw new Error("session row: malformed goal");
+  return {
+    accountId: row.accountId,
+    id: row.id,
+    runner: row.runner,
+    runnerOwnerId: row.runnerOwnerId,
+    harness: row.harness,
+    state: row.state,
+    since: row.since,
+    startedAt: row.startedAt,
+    startedBy: row.startedBy,
+    goal,
+    message: row.message,
+    renews: row.renews,
+    resumes: row.resumes,
+    resumed: row.resumed === null ? null : row.resumed !== 0,
+    freshWhy: row.freshWhy,
+    nativeId: row.nativeId,
+    workdir: row.workdir,
+    endedAt: row.endedAt,
+    endedWhy: row.endedWhy,
+    unheardAt: row.unheardAt,
+    goalSetAt: row.goalSetAt,
+    goalSetBy: row.goalSetBy,
+    goalVersion: row.goalVersion,
+    endedBy: row.endedBy,
+    kept: row.kept === null ? null : decodeKept(row.kept),
+    guide: guideOfRow(row),
+    lastMoveSeq: row.lastMoveSeq,
+  };
+}
+
+/** The wire view of a kept session: never its row's bookkeeping. */
+function viewOfSession(session: SessionVal): SessionView {
+  return {
+    id: session.id,
+    runner: session.runner,
+    runnerOwnerId: session.runnerOwnerId,
+    harness: session.harness,
+    state: session.state,
+    since: session.since,
+    startedAt: session.startedAt,
+    startedBy: session.startedBy,
+    goal: session.goal,
+    message: session.message,
+    renews: session.renews,
+    resumes: session.resumes,
+    resumed: session.resumed,
+    freshWhy: session.freshWhy,
+    nativeId: session.nativeId,
+    workdir: session.workdir,
+    endedAt: session.endedAt,
+    endedWhy: session.endedWhy,
+    unheardAt: session.unheardAt,
+    goalSetAt: session.goalSetAt,
+    goalSetBy: session.goalSetBy,
+    goalVersion: session.goalVersion,
+    endedBy: session.endedBy,
+    kept: session.kept,
+    guide: session.guide,
+  };
+}
+
+/** Is the session live: starting, running or asleep (the one an agent may have)? */
+const isLive = (state: SessionState): boolean =>
+  state === "starting" || state === "running" || state === "asleep";
+
+/** The compact states a list shows. */
+const COMPACT_STATES: readonly SessionCompact["state"][] = [
+  ...STATES,
+  "unheard",
+  "none",
+];
+
+const isCompactState = (value: unknown): value is SessionCompact["state"] =>
+  COMPACT_STATES.some((s) => s === value);
+
+/** The agent's SessionState row (one per agent): its compact state and its marks. */
+type SessionStateRow = {
+  readonly accountId: number;
+  readonly state: string;
+  readonly since: number | null;
+  readonly session: string | null;
+  readonly heardAt: number;
+  readonly prunedBefore: number | null;
+  readonly listedGeneration: number;
+  readonly listedDirty: number;
+};
+
+/** A compact state's columns, as SessionState and SessionListed keep them. */
+type SessionCompactRow = {
+  readonly state: string;
+  readonly since: number | null;
+  readonly session: string | null;
+};
+
+/** A compact state as a row keeps it. */
+function compactOfRow(row: SessionCompactRow): SessionCompact {
+  if (!isCompactState(row.state)) throw new Error("session: bad compact state");
+  return { state: row.state, since: row.since, session: row.session };
+}
+
+/**
+ * May a token stand for `session` of `agent` at `now`? While the session isn't ended: stopping still
+ * may, so its runner pushes the work home with it. A revoked agent's may not, but a retired agent's
+ * stopping session may for LAST_HOUR_MS after the retire, so a runner that never acks the retire
+ * can't mint forever.
+ */
+function mayHoldToken(
+  agent: Account.Val,
+  session: SessionVal | undefined,
+  now: number,
+): boolean {
+  if (agent.type !== "Bot" || session === undefined) return false;
+  if (session.state === "ended") return false;
+  if (agent.retiredAt !== null)
+    return session.state === "stopping" && now - agent.retiredAt < LAST_HOUR_MS;
+  return agent.revokedAt === null;
+}
+
+const NO_SESSION: SessionCompact = { state: "none", since: null, session: null };
+
 export type {
+  SessionRef as Ref,
+  SessionDef as Def,
+  SessionVal as Val,
+  SessionRow as Row,
+  SessionStateRow as StateRow,
+  SessionCompactRow as CompactRow,
   SessionState as State,
   SessionGoal as Goal,
   SessionGuide as Guide,
@@ -245,6 +618,9 @@ export type {
   SessionWakeCheckBody as WakeCheckBody,
   SessionWakeCheck as WakeCheck,
   SessionHeardBody as HeardBody,
+  SessionListedBody as ListedBody,
+  SessionJobAgent as JobAgent,
+  SessionWakeAsked as WakeAsked,
   UsageActivity as Activity,
   UsageTokens as Tokens,
   UsageModelTokens as ModelTokens,
@@ -259,8 +635,25 @@ export type {
   TranscriptPage,
 };
 export {
+  NO_SESSION,
+  compactOfRow,
+  fromSessionRow as fromRow,
+  isCompactState,
+  isLive,
+  isRecord,
+  mayHoldToken,
+  isSessionState as isState,
+  readGoal,
+  viewOfSession as viewOf,
   GOALS_TOP,
+  HARNESS,
   KEEP_SESSIONS,
+  LAST_HOUR_MS,
+  LIST_PAGE,
+  MAX_LIST_PAGE,
+  MAX_MESSAGE,
+  PRUNE_SESSIONS,
+  SESSION_TOKEN_MS,
   MAX_GOALS_TOP,
   MAX_MODELS,
   MAX_TURNS,
