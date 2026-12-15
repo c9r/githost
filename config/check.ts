@@ -1,0 +1,338 @@
+// The Workers' check (`pnpm check:workers`): builds every Worker's cloudflare.config.ts as cf does,
+// locally and as an instance deploys it, and holds what they produced to config/workers.ts:
+// - each Worker binds exactly the Workers and classes its entry says, and nothing that isn't one;
+// - the call graph has no cycle, so a deploy from the leaves never names a missing Worker;
+// - every Durable Object class has exactly one defining Worker;
+// - every queue has exactly one consumer, and only the Workers QUEUES names send to it;
+// - the hooks Worker binds the Worker Loader exactly when the instance has hooks on.
+//
+// Node, not the Workers pool: it runs `cf build`.
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { after, describe, it } from "node:test";
+import { deepStrictEqual, ok, strictEqual } from "node:assert/strict";
+import type { Instance } from "../scripts/selfhost/instance.ts";
+import { RESOURCES } from "./all-resources.ts";
+import type { WorkerInstance, WorkerResources } from "./resources.ts";
+import {
+  QUEUES,
+  WORKERS,
+  edgesIn,
+  serviceBinding,
+  type Mode,
+  type Role,
+  type WorkerSpec,
+} from "./workers.ts";
+
+const ROOT = resolve(import.meta.dirname, "..");
+const scratch = mkdtempSync(join(tmpdir(), "githost-workers-"));
+after(() => rmSync(scratch, { recursive: true, force: true }));
+
+/**
+ * Workers whose package doesn't build through config/worker-config.ts yet, each with what moves it
+ * there. The list may only shrink.
+ */
+const PENDING: ReadonlyMap<Role, string> = new Map([
+  ["web", "the web port moves apps/web's Astro config onto workerConfig"],
+]);
+
+interface Binding {
+  readonly type: string;
+  readonly worker?: string;
+  readonly exportName?: string;
+  readonly name?: string;
+}
+
+interface Built {
+  readonly name: string;
+  readonly env: Readonly<Record<string, Binding>>;
+  readonly exports: Readonly<Record<string, { readonly type: string }>>;
+  readonly triggers: readonly {
+    readonly type: string;
+    readonly name?: string;
+  }[];
+}
+
+/** A build's worker.config.json, where cf leaves out what a Worker doesn't have. */
+interface RawBuilt {
+  readonly name: string;
+  readonly env: Readonly<Record<string, Binding>>;
+  readonly exports?: Built["exports"] | undefined;
+  readonly triggers?: Built["triggers"] | undefined;
+}
+
+function isBuilt(v: unknown): v is RawBuilt {
+  return (
+    typeof v === "object" &&
+    v !== null &&
+    "name" in v &&
+    typeof v.name === "string" &&
+    "env" in v &&
+    typeof v.env === "object"
+  );
+}
+
+/** Builds `spec`'s package in `mode` (with GITHOST_INSTANCE when given) and reads its config. */
+function build(spec: WorkerSpec, mode: Mode, instance?: string): Built {
+  const env: NodeJS.ProcessEnv = { ...process.env };
+  if (instance !== undefined) env.GITHOST_INSTANCE = instance;
+  else delete env.GITHOST_INSTANCE;
+  const dir = join(ROOT, spec.dir);
+  execFileSync("npx", ["cf", "build", "--quiet", "--mode", mode], {
+    cwd: dir,
+    env,
+    stdio: "pipe",
+  });
+  const parsed: unknown = JSON.parse(
+    readFileSync(
+      join(dir, ".cloudflare/output/v1/workers/default/worker.config.json"),
+      "utf8",
+    ),
+  );
+  ok(isBuilt(parsed), `${spec.role}: no Worker config in the build output`);
+  return {
+    name: parsed.name,
+    env: parsed.env,
+    exports: parsed.exports ?? {},
+    triggers: parsed.triggers ?? [],
+  };
+}
+
+/** An instance as selfhost renders one: names prefixed, images pinned (so no Docker), hooks set. */
+function instanceFile(hooks: boolean): string {
+  const workers: Partial<Record<Role, WorkerInstance>> = {};
+  for (const w of WORKERS) {
+    const r: WorkerResources = RESOURCES[w.role]("production");
+    workers[w.role] = {
+      name: `t1-${w.role}`,
+      resources: {
+        ...r,
+        containers: r.containers.map((c) => ({
+          ...c,
+          name: `t1-${c.name}`,
+          image: `registry.cloudflare.com/t1/${c.key}@sha256:${"0".repeat(64)}`,
+        })),
+      },
+      vars: {},
+      ...(w.role === "router" ? { host: "git.example.com" } : {}),
+    };
+  }
+  const instance: Instance = {
+    gateway: "t1-gateway",
+    web: "t1-web",
+    host: "git.example.com",
+    vars: {},
+    withWeb: true,
+    hooks,
+    resources: {
+      d1: [],
+      r2: [],
+      queues: { producers: [], consumers: [] },
+      containers: [],
+      services: [],
+      ratelimits: [],
+      secrets: [],
+    },
+    workers,
+  };
+  const path = join(scratch, `instance-${hooks ? "hooks" : "nohooks"}.json`);
+  writeFileSync(path, JSON.stringify(instance));
+  return path;
+}
+
+interface Case {
+  readonly label: string;
+  readonly mode: Mode;
+  readonly instance: string | undefined;
+  readonly hooks: boolean;
+  readonly prefix: string;
+}
+
+const CASES: readonly Case[] = [
+  {
+    label: "local",
+    mode: "local",
+    instance: undefined,
+    hooks: true,
+    prefix: "githost",
+  },
+  {
+    label: "an instance",
+    mode: "production",
+    instance: instanceFile(true),
+    hooks: true,
+    prefix: "t1",
+  },
+  {
+    label: "an instance with hooks off",
+    mode: "production",
+    instance: instanceFile(false),
+    hooks: false,
+    prefix: "t1",
+  },
+];
+
+/** The Workers a built config calls, with the classes of each it binds. */
+function edgesOf(
+  self: string,
+  b: Built,
+  roleOf: ReadonlyMap<string, Role>,
+): Map<Role, Set<string>> {
+  const out = new Map<Role, Set<string>>();
+  for (const [binding, v] of Object.entries(b.env)) {
+    if (v.type !== "worker" && v.type !== "durable-object") continue;
+    if (v.worker === undefined || v.worker === self) continue;
+    const to = roleOf.get(v.worker);
+    ok(
+      to !== undefined,
+      `${self}: ${binding} binds ${v.worker}, which isn't a githost Worker`,
+    );
+    const classes = out.get(to) ?? new Set<string>();
+    if (v.type === "durable-object" && v.exportName !== undefined)
+      classes.add(v.exportName);
+    out.set(to, classes);
+  }
+  return out;
+}
+
+/** A cycle in `graph`, as the roles along it, or undefined. */
+function cycleIn(
+  graph: ReadonlyMap<Role, ReadonlySet<Role>>,
+): Role[] | undefined {
+  const state = new Map<Role, "open" | "done">();
+  const path: Role[] = [];
+  const visit = (r: Role): Role[] | undefined => {
+    if (state.get(r) === "done") return undefined;
+    if (state.get(r) === "open") return [...path.slice(path.indexOf(r)), r];
+    state.set(r, "open");
+    path.push(r);
+    for (const to of graph.get(r) ?? []) {
+      const c = visit(to);
+      if (c !== undefined) return c;
+    }
+    path.pop();
+    state.set(r, "done");
+    return undefined;
+  };
+  for (const r of graph.keys()) {
+    const c = visit(r);
+    if (c !== undefined) return c;
+  }
+  return undefined;
+}
+
+for (const c of CASES) {
+  void describe(`the Workers, ${c.label}`, () => {
+    const specs = WORKERS.filter((w) => !PENDING.has(w.role));
+    const roleOf = new Map<string, Role>(
+      WORKERS.map((w) => [`${c.prefix}-${w.role}`, w.role]),
+    );
+    const built = new Map<Role, Built>();
+    const get = (spec: WorkerSpec): Built => {
+      const have = built.get(spec.role);
+      if (have !== undefined) return have;
+      const b = build(spec, c.mode, c.instance);
+      built.set(spec.role, b);
+      return b;
+    };
+
+    for (const spec of specs)
+      void it(`${spec.role} binds what config/workers.ts says, and defines its classes`, () => {
+        const b = get(spec);
+        const self = `${c.prefix}-${spec.role}`;
+        strictEqual(b.name, self);
+        const want = new Map<Role, Set<string>>(
+          edgesIn(spec, c.mode).map((e) => [e.to, new Set(e.classes)]),
+        );
+        deepStrictEqual(edgesOf(self, b, roleOf), want);
+        for (const e of edgesIn(spec, c.mode))
+          strictEqual(b.env[serviceBinding(e.to)]?.type, "worker");
+        deepStrictEqual(
+          Object.keys(b.exports).sort(),
+          [...spec.defines].sort(),
+        );
+        strictEqual(
+          b.env.HookLoader?.type === "worker-loader",
+          spec.role === "hooks" && c.hooks,
+          "HookLoader is bound in the hooks Worker exactly when hooks are on",
+        );
+      });
+
+    void it("the call graph has no cycle, and each class has one definer", () => {
+      const graph = new Map<Role, Set<Role>>();
+      const definer = new Map<string, Role>();
+      for (const spec of specs) {
+        const b = get(spec);
+        graph.set(
+          spec.role,
+          new Set(edgesOf(`${c.prefix}-${spec.role}`, b, roleOf).keys()),
+        );
+        for (const cls of Object.keys(b.exports)) {
+          const other = definer.get(cls);
+          ok(
+            other === undefined,
+            `${cls} is defined by both ${other} and ${spec.role}`,
+          );
+          definer.set(cls, spec.role);
+        }
+      }
+      // The pending Workers' edges, from the data, so a cycle through them is still caught.
+      for (const w of WORKERS.filter((x) => PENDING.has(x.role)))
+        graph.set(w.role, new Set(edgesIn(w, c.mode).map((e) => e.to)));
+      strictEqual(cycleIn(graph)?.join(" → "), undefined);
+    });
+
+    void it("each queue has one consumer, and only the Workers QUEUES names send to it", () => {
+      const consumers = new Map<string, Role[]>();
+      const producers = new Map<string, Role[]>();
+      for (const spec of specs) {
+        const b = get(spec);
+        for (const t of b.triggers)
+          if (t.type === "queue" && t.name !== undefined)
+            consumers.set(t.name, [
+              ...(consumers.get(t.name) ?? []),
+              spec.role,
+            ]);
+        for (const v of Object.values(b.env))
+          if (v.type === "queue" && v.name !== undefined)
+            producers.set(v.name, [
+              ...(producers.get(v.name) ?? []),
+              spec.role,
+            ]);
+      }
+      const queues = new Set([
+        ...consumers.keys(),
+        ...producers.keys(),
+        ...Object.keys(QUEUES),
+      ]);
+      for (const q of queues) {
+        const want = QUEUES[q];
+        ok(want !== undefined, `${q} isn't in config/workers.ts QUEUES`);
+        deepStrictEqual(
+          consumers.get(q) ?? [],
+          [want.consumer],
+          `${q}'s consumer`,
+        );
+        deepStrictEqual(
+          (producers.get(q) ?? []).sort(),
+          [...want.producers].sort(),
+          `${q}'s producers`,
+        );
+      }
+    });
+  });
+}
+
+void it("a cycle is found, naming the Workers along it", () => {
+  const g = new Map<Role, Set<Role>>([
+    ["router", new Set<Role>(["git"])],
+    ["git", new Set<Role>(["repo"])],
+    ["repo", new Set<Role>(["auth"])],
+    ["auth", new Set<Role>(["repo"])],
+  ]);
+  strictEqual(cycleIn(g)?.join(" → "), "repo → auth → repo");
+  g.set("auth", new Set());
+  strictEqual(cycleIn(g), undefined);
+});
