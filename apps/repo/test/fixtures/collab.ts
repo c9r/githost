@@ -14,6 +14,7 @@ const personRepo = {
 
 const MAIN = "a".repeat(40);
 const HEAD = "d".repeat(40);
+const FOOTER = "e".repeat(40);
 
 const none: Issues.ReactionCounts = {
   total: 0,
@@ -75,7 +76,7 @@ const issueOne: Issues.Val = {
   version: "1",
 };
 
-const pullTwo: Pulls.Val = {
+const pullTwoStored: Pulls.Stored = {
   repoId: REPOS.personRepo,
   number: 2,
   head: {
@@ -103,15 +104,12 @@ const pullTwo: Pulls.Val = {
   waitingOn: { kind: "reviewers", accounts: [] },
   requestedReviewers: [],
   requestedTeams: [],
-  autoMerge: null,
   authorRelation: "collaborator",
   commits: 0,
   additions: 0,
   deletions: 0,
   changedFiles: 0,
   reviewComments: 0,
-  queue: null,
-  queueRequired: false,
   sessions: [],
   version: "1.1",
 };
@@ -163,13 +161,14 @@ const COLLAB_FIXTURES = {
       labels: { items: [bug], total: 1 },
       milestones: { items: [], total: 0 },
     },
-    match: ["issue", "viewer", "timeline", "labels", "milestones"],
+    // The issue's times and the timeline's events are the Domain's own: checked by shape.
+    match: ["viewer", "labels", "milestones"],
   } satisfies Fixture<null, Issues.PageRead>,
   anyoneAsksForLinkFacts: {
     name: "anyone asks which of a page's #n references exist and which are pulls",
     method: "GET",
     route: "/issues/link-facts",
-    path: "/issues/link-facts?numbers=1,2,99",
+    path: "/issues/link-facts?numbers=1%2C2%2C99",
     object: personRepo,
     caller: { kind: "anonymous" },
     body: null,
@@ -186,7 +185,7 @@ const COLLAB_FIXTURES = {
     name: "the owner lists an issue body's prior versions: a literal beside /issues/:number",
     method: "GET",
     route: "/issues/versions",
-    path: "/issues/versions?thing=issue/1/body",
+    path: "/issues/versions?thing=issue%2F1%2Fbody",
     object: personRepo,
     caller: { kind: "seal", as: "person" },
     body: null,
@@ -196,7 +195,8 @@ const COLLAB_FIXTURES = {
         { version: 1, actor: ACCOUNTS.person, reason: "edit", at: 0, bytes: 2 },
       ],
     },
-    match: ["items"],
+    // A version's time is the Domain's: checked by shape.
+    match: [],
   } satisfies Fixture<null, { items: readonly VersionSummary[] }>,
   aPersonOpensAnIssue: {
     name: "a person opens an issue with a label, as its owner",
@@ -275,14 +275,20 @@ const COLLAB_FIXTURES = {
     object: personRepo,
     caller: { kind: "seal", as: "agent" },
     body: {
-      title: "Wrap the header",
-      head: { ref: "wrap-header", oid: HEAD, repoId: REPOS.personRepo },
+      title: "Trim the footer",
+      head: { ref: "trim-footer", oid: FOOTER, repoId: REPOS.personRepo },
       base: { ref: "main", oid: MAIN, repoId: REPOS.personRepo },
     },
     status: 201,
-    answer: pullTwo,
-    match: ["number", "draft", "waitingOn"],
-  } satisfies Fixture<Pulls.Create, Pulls.Val>,
+    answer: {
+      ...pullTwoStored,
+      number: 5,
+      head: { ...pullTwoStored.head, ref: "trim-footer", oid: FOOTER },
+      issue: { ...pullTwoStored.issue, number: 5, title: "Trim the footer" },
+    },
+    // Its number is the next of the one sequence, whatever the fixtures before it opened.
+    match: ["draft", "waitingOn", "head"],
+  } satisfies Fixture<Pulls.Create, Pulls.Stored>,
   theOwnerApproves: {
     name: "the owner approves an agent's pull request",
     method: "POST",
@@ -330,9 +336,10 @@ const COLLAB_FIXTURES = {
     caller: { kind: "anonymous" },
     body: null,
     status: 200,
-    answer: { items: [pullTwo], next: null },
-    match: ["next"],
-  } satisfies Fixture<null, Repo.Page<Pulls.Val>>,
+    answer: { items: [pullTwoStored] },
+    // The pull's times and versions are the Domain's: checked by shape.
+    match: [],
+  } satisfies Fixture<null, { items: readonly Pulls.Stored[] }>,
 };
 
 export { COLLAB_FIXTURES };

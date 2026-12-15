@@ -1186,6 +1186,47 @@ function mustReviewComment(
   return row;
 }
 
+/**
+ * POST /pulls/comments/:id/reactions: the comment must be live, and a locked conversation takes
+ * reactions from write up. The reaction itself is the issues aspect's (it owns reactions). No await
+ * separates the check from the write, so nothing interleaves.
+ */
+function reactOnLine(
+  access: Repo.ContextAccess,
+  acting: Issues.Acting,
+  commentId: number,
+  content: Issues.Reaction,
+  now: number,
+): boolean {
+  const comment = mustReviewComment(access, commentId);
+  const issue = mustIssueRow(access, comment.number);
+  if (issue.locked !== 0 && !IssuesOps.atLeast(acting, "write"))
+    forbidden("this conversation is locked");
+  return IssuesOps.react(
+    access,
+    acting,
+    { subject: "review-comment", subjectId: commentId, content },
+    now,
+  );
+}
+
+/** DELETE /pulls/comments/:id/reactions/:content: the caller's own. */
+function unreactOnLine(
+  access: Repo.ContextAccess,
+  acting: Issues.Acting,
+  commentId: number,
+  content: Issues.Reaction,
+  now: number,
+): void {
+  mustReviewComment(access, commentId);
+  IssuesOps.unreact(
+    access,
+    acting,
+    { subject: "review-comment", subjectId: commentId, content },
+    now,
+  );
+}
+
 /** PATCH /pulls/comments/:id: the author or triage; the prior body is kept. */
 function editLineComment(
   access: Repo.ContextAccess,
@@ -1683,14 +1724,6 @@ function sweep(access: Repo.ContextAccess, now: number): SweepStep {
   });
 }
 
-export type {
-  SweepStep,
-  PullOpen as Open,
-  PullEdit as Edit,
-  HeadMove,
-  ReviewersChange,
-  WaitingFacts,
-};
 // ---- the page read ----
 
 const ALLOWED: Issues.Allowance = { allowed: true, reason: null, hint: null };
@@ -1848,10 +1881,22 @@ function readPullPage(
   };
 }
 
+export type {
+  SweepStep,
+  PullOpen as Open,
+  PullEdit as Edit,
+  HeadMove,
+  ReviewersChange,
+  WaitingFacts,
+};
 export {
   MAX_TRACKING,
   readPullPage,
   readIssuePage,
+  reactOnLine,
+  unreactOnLine,
+  mustPull,
+  mustReviewComment,
   waitingOn,
   refreshWaiting,
   openPull,

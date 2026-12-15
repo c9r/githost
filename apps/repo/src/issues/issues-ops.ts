@@ -1767,5 +1767,7 @@ export {
   sweep,
   viewerOf,
   readIssuePage,
+  mustIssue,
+  notFound,
   PICKER_LIMIT,
 };
