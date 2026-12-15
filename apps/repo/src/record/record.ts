@@ -180,8 +180,18 @@ interface Decisions {
  * The viewer's open issues: `assignees:` names their login (case aside, an "@" allowed) and
  * `state:` isn't the closed value. Newest first, at most ASSIGNED; `forYouMore` past them.
  */
+/** An issue file the viewer is assigned, with where its project's schema puts it. */
+interface ForYouIssue extends RecordFile {
+  /** Its state value (its board column); null without one. */
+  readonly column: string | null;
+  /** Its due date (YYYY-MM-DD, the schema's due key); null without one. */
+  readonly due: string | null;
+  /** Due before today (UTC). */
+  readonly pastDue: boolean;
+}
+
 interface Issues {
-  readonly forYou: readonly RecordFile[];
+  readonly forYou: readonly ForYouIssue[];
   readonly forYouMore: boolean;
 }
 
@@ -242,6 +252,8 @@ type FileKind =
  */
 interface RecordFile {
   readonly path: string;
+  /** Its blob as the index read it: a write's `base`. Null until the engine sends one for its kind. */
+  readonly oid: string | null;
   readonly project: string;
   readonly kind: FileKind;
   readonly number: number | null;
@@ -267,7 +279,8 @@ interface RecordFileFull extends RecordFile {
 
 /**
  * The commit that set a decision's `decided:`, and who pushed it here (provenance's commit_pushes,
- * the first push of it): null when no push of it is recorded, as for a commit from before.
+ * the first push of it): null when no push of it is recorded, as for a commit from before, and
+ * when one is recorded without the pusher's account.
  */
 interface Decided extends Signed {
   readonly pushedBy: Repo.Actor | null;
@@ -362,6 +375,17 @@ interface ConversationViewer {
   readonly triage: boolean;
 }
 
+/**
+ * The keys an issue's project's schema reads (record-schema.ts effectiveSchema): its state key and
+ * closed value, and its due, parent and rank keys, so a page can read the front and the history.
+ */
+interface IssueKeys {
+  readonly state: { readonly key: string; readonly closed: string };
+  readonly due: string;
+  readonly parent: string;
+  readonly rank: string;
+}
+
 /** GET /record/file?path=: a file, and for an issue its comments (oldest first) and history. */
 interface Conversation {
   readonly file: RecordFileFull;
@@ -373,6 +397,8 @@ interface Conversation {
   readonly parent: ParentRef | null;
   /** An issue's children and subtree; null for other files. */
   readonly children: Children | null;
+  /** An issue's schema keys; null for other files. */
+  readonly schema: IssueKeys | null;
   readonly viewer: ConversationViewer;
 }
 
@@ -683,6 +709,8 @@ interface ViewsWritten {
 }
 
 export type {
+  ForYouIssue,
+  IssueKeys,
   Decided,
   ParentRef,
   ChildItem,

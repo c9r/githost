@@ -2898,3 +2898,55 @@ describe("record: an issue file's parent and children", () => {
     expect(out?.items.map((c) => c.path)).toEqual(["issues/e.md"]);
   });
 });
+
+describe("record: what web's issue page and overview read", () => {
+  it("gives a file's blob, an issue's schema keys, and each assigned issue's column and due", async () => {
+    const out = await withCollab(async (plain) => {
+      const files = [
+        issue("issues/late.md", {
+          title: "Late",
+          front: { state: "todo", assignees: ["bob"], due: "2000-01-02" },
+          oid: "1".repeat(40),
+        }),
+        issue("issues/soon.md", {
+          title: "Soon",
+          front: { state: "review", assignees: ["@Bob"], due: "2999-01-02" },
+        }),
+      ];
+      const access = withEngine(
+        plain,
+        scripted([full(A, index(A, files))], []),
+      );
+      push(access, ZERO, A, T0);
+      await RecordOps.compute(access, T0);
+      const talk = RecordOps.conversation(access, "issues/late.md", "admin");
+      const page = RecordOps.summary(access, "", {
+        owner: false,
+        accountId: 3,
+        login: "bob",
+      });
+      return {
+        oid: talk.file.oid,
+        schema: talk.schema,
+        soonOid: RecordOps.conversation(access, "issues/soon.md", "admin").file
+          .oid,
+        forYou: [...(page.issues?.forYou ?? [])]
+          .sort((x, y) => x.path.localeCompare(y.path))
+          .map((f) => [f.path, f.column, f.due, f.pastDue]),
+      };
+    });
+    expect(out.oid).toBe("1".repeat(40));
+    // An engine that sends no blob id leaves it unknown.
+    expect(out.soonOid).toBeNull();
+    expect(out.schema).toEqual({
+      state: { key: "state", closed: "done" },
+      due: "due",
+      parent: "parent",
+      rank: "rank",
+    });
+    expect(out.forYou).toEqual([
+      ["issues/late.md", "todo", "2000-01-02", true],
+      ["issues/soon.md", "review", "2999-01-02", false],
+    ]);
+  });
+});

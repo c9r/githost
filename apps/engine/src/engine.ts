@@ -542,6 +542,8 @@ export type CodeRecordFile =
       front: CodeRecordFront;
       changed_keys?: string[];
       branch?: string;
+      /** Its blob id (record/issues.rs `file`): what a write's `base` names. Absent from older engines. */
+      oid?: string;
       body: string;
       body_truncated: boolean;
       added_by?: CodeRecordCommit | null;
