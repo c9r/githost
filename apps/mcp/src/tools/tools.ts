@@ -28,9 +28,9 @@ import {
   reviewPullRequest,
   updatePullRequest,
 } from "./pull-tools.ts";
-import { project, record } from "./record-tool.ts";
+import { programStatus, project, record } from "./record-tool.ts";
 import { repos } from "./repos-tool.ts";
-import { reportUsage, whoami } from "./session-tools.ts";
+import { reportUsage, session, whoami } from "./session-tools.ts";
 import {
   agent,
   agents,
@@ -53,6 +53,8 @@ import {
   search,
 } from "./code-tools.ts";
 import { commitFiles } from "./commit-tools.ts";
+import { board, promote, schema } from "./board-tools.ts";
+import { overlaps } from "./overlap-tool.ts";
 import { unwatch, watch } from "./watch-tools.ts";
 
 /** The agents' tools that are ported, in the gateway's AGENT_TOOLS order. */
@@ -73,6 +75,10 @@ const AGENT_TOOLS: readonly Tool[] = [
   compare,
   search,
   commitFiles,
+  board,
+  schema,
+  promote,
+  overlaps,
   pullRequest,
   pullFiles,
   openPullRequest,
@@ -88,6 +94,7 @@ const AGENT_TOOLS: readonly Tool[] = [
   takeDelivery,
   ackDelivery,
   send,
+  session,
   whoami,
   reportUsage,
 ];
@@ -107,7 +114,7 @@ const SUPERVISOR_TOOLS: readonly Tool[] = [
 ];
 
 /** What a person's own connection sees, in the gateway's CONNECTOR_TOOLS order. */
-const CONNECTOR_TOOLS: readonly Tool[] = [repos];
+const CONNECTOR_TOOLS: readonly Tool[] = [repos, programStatus, project, board];
 
 /** The views' tools: none until repo's record reads land. */
 const VIEW_TOOLS: readonly Tool[] = [];

@@ -20,10 +20,11 @@
 // Subrequests: the caller's (CALLER_CALLS), auth's site-admin (1), the directory's primary twice
 // (the repository and grantee; then its Tenant), the Tenant's restore (1). The Tenant reads an
 // agent's home from the directory itself when it doesn't know it.
-import { reads, primary } from "@githost/directory/d1";
 import {
   accountsByLoginsQuery,
   agentsByLoginsQuery,
+  primary,
+  reads,
   repoByNameQuery,
   repoTenantQuery,
 } from "@githost/directory/read";

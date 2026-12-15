@@ -1093,6 +1093,15 @@ describe("record: the board, similar issues, and decision files", () => {
         board: RecordOps.board(access, "", null, Date.UTC(2026, 11, 15)),
         due: RecordOps.board(access, "", "2020-06-01", Date.UTC(2026, 11, 15)),
         similar: RecordOps.similar(access, "wrap the header please"),
+        schema: RecordOps.schema(access, ""),
+        noProject: (() => {
+          try {
+            RecordOps.schema(access, "nowhere");
+            return null;
+          } catch (e) {
+            return e instanceof HttpError ? e.status : e;
+          }
+        })(),
       };
     });
     expect(out.board.schema).toMatchObject({
@@ -1100,6 +1109,19 @@ describe("record: the board, similar issues, and decision files", () => {
       states: ["todo", "doing", "done"],
       closed: "done",
     });
+    // GET /record/schema: the same schema, its text, and where the project's own file goes.
+    expect(out.schema).toMatchObject({
+      project: "",
+      source: "issues/schema.yaml",
+      text: schemaFile.body,
+      writeTo: "issues/schema.yaml",
+      state: {
+        key: "state",
+        values: ["todo", "doing", "done"],
+        closed: "done",
+      },
+    });
+    expect(out.noProject).toBe(404);
     expect(
       out.board.columns.map((c) => [c.value, c.cards.map((x) => x.path)]),
     ).toEqual([
@@ -3557,7 +3579,8 @@ describe("record: quiet reordering, for watches (the gateway's changed_keys)", (
         title: string,
         front: Record<string, string>,
         oid: string,
-      ) => issue("issues/" + name + ".md", { title, front, oid: oid.repeat(40) });
+      ) =>
+        issue("issues/" + name + ".md", { title, front, oid: oid.repeat(40) });
       const access = withEngine(
         plain,
         scripted(
@@ -3592,7 +3615,13 @@ describe("record: quiet reordering, for watches (the gateway's changed_keys)", (
           [],
         ),
       );
-      const paths = ["issues/x.md", "issues/y.md", "issues/z.md", "issues/s.md", "src/a.ts"];
+      const paths = [
+        "issues/x.md",
+        "issues/y.md",
+        "issues/z.md",
+        "issues/s.md",
+        "src/a.ts",
+      ];
       const quiet = (after: string, tip: string | null) => {
         const q = RecordOps.quietPaths(access.context.sql, after, tip, paths);
         return q === "unread" ? q : [...q].toSorted();
@@ -3603,7 +3632,9 @@ describe("record: quiet reordering, for watches (the gateway's changed_keys)", (
       const built = quiet(A, A);
       push(access, A, B, T0 + 1);
       const waiting = quiet(B, B);
-      const others = RecordOps.quietPaths(access.context.sql, B, B, ["src/a.ts"]);
+      const others = RecordOps.quietPaths(access.context.sql, B, B, [
+        "src/a.ts",
+      ]);
       await RecordOps.compute(access, T0 + 1);
       return {
         built,

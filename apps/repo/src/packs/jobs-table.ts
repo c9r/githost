@@ -1,7 +1,9 @@
 // The pack jobs' route table entries (lib's route-table shape): RepoDomain's report route, and the
 // githost-pack-jobs consumer that calls it. Only repo's own pack-jobs claim is accepted.
 import { service, type Consumer, type Route } from "@githost/lib/route-table";
-import { PACK_JOBS } from "./jobs.ts";
+
+/** The service claim repo's consumer sends a report under: repo's own, for this purpose only. */
+const PACK_JOBS = { iss: ["repo"], purpose: "pack-jobs" } as const;
 
 /** RepoDomain's `/packs/jobs/:job_id`. */
 const PACKS_OBJECT_ROUTES: readonly Route[] = [
@@ -27,4 +29,4 @@ const PACKS_CONSUMERS: readonly Consumer[] = [
   },
 ];
 
-export { PACKS_CONSUMERS, PACKS_OBJECT_ROUTES };
+export { PACK_JOBS, PACKS_CONSUMERS, PACKS_OBJECT_ROUTES };
