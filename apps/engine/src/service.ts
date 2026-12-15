@@ -13,7 +13,7 @@ import type { ListPage, Purpose } from "./engine.ts";
 import { readFramed } from "./engine-domain.ts";
 import { type Verified, verifyGranted } from "./grants.ts";
 import { storeLog } from "./logs.ts";
-import { packKey, readEntries } from "./packstore.ts";
+import { ROOT_LINE, packKey, readEntries, validRootsKey } from "./packstore.ts";
 import { MAX_CONCAT } from "./routes.ts";
 import { PackConcat } from "./wire.ts";
 
@@ -35,7 +35,8 @@ const PURPOSES: Readonly<Record<string, readonly Purpose[]>> = {
   concat: ["fetch"],
   delete: ["job"],
   list: ["job"],
-  put: ["push"],
+  // A push's pack; a reclaim job's roots, under the job's grant (repo's reclaim-ops.ts).
+  put: ["push", "job"],
 };
 
 /** `/packs/<route>`: the route's answer, or an HttpError thrown. */
@@ -157,7 +158,7 @@ async function deleteKeys(
   if (!isStrings(keys) || keys.length > MAX_DELETE)
     throw bad(`A delete takes at most ${String(MAX_DELETE)} keys`);
   for (const k of keys)
-    if (prefixOf(k) !== prefix || !k.endsWith(".pack"))
+    if (prefixOf(k) !== prefix || !(k.endsWith(".pack") || validRootsKey(k)))
       throw outside(`${k} isn't one of this repository's packs`);
   if (keys.length > 0) await packs.delete(keys.map(packKey));
   return { deleted: keys.length };
@@ -178,15 +179,23 @@ export async function putRoute(
   const v = await verifyGranted(head, ctx.keys, PURPOSES.put ?? []);
   const key: unknown = Reflect.get(Object(head), "key");
   const bytes: unknown = Reflect.get(Object(head), "bytes");
-  if (typeof key !== "string" || !PACK_KEY.test(key))
-    throw bad("Not a pack's key");
+  const roots = typeof key === "string" && validRootsKey(key);
+  if (typeof key !== "string" || !(roots || PACK_KEY.test(key)))
+    throw bad("Not a pack's key, or a job's roots");
   if (
     typeof bytes !== "number" ||
     !Number.isSafeInteger(bytes) ||
-    bytes < 32 ||
-    bytes > MAX_PUT
+    bytes > MAX_PUT ||
+    (roots ? bytes % ROOT_LINE !== 0 : bytes < 32)
   )
-    throw bad(`A put stores 32 to ${String(MAX_PUT)} bytes`);
+    throw bad(
+      roots
+        ? "A job's roots are whole lines"
+        : `A put stores 32 to ${String(MAX_PUT)} bytes`,
+    );
+  // A pack comes under a push grant, a job's roots under its job grant.
+  if ((v.claim.purpose === "job") !== roots)
+    throw outside(`A ${v.claim.purpose} grant doesn't store ${key}`);
   if (v.claim.write === null || prefixOf(key) !== v.claim.write)
     throw outside(`${key} isn't under the grant's write prefix`);
   const sized = new FixedLengthStream(bytes);

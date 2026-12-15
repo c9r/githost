@@ -10,7 +10,7 @@
 // Calls: 1, the Container (2 when the grant names packs to forget: the engine retires them first).
 
 import { DurableObject } from "cloudflare:workers";
-import type { Container, Fetcher } from "@cloudflare/workers-types";
+import type { Container, Fetcher, R2Bucket } from "@cloudflare/workers-types";
 import { importIssuerKeys } from "@githost/lib/claims";
 import type { IssuerKeys } from "@githost/lib/claims";
 import { readPrivateRing } from "@githost/lib/claims-sign";
@@ -53,7 +53,12 @@ import {
   withLimit,
 } from "./engine-size.ts";
 import { commandList, nativeHead } from "./framing.ts";
-import { packKey, readWhole, validPackKey } from "./packstore.ts";
+import {
+  packKey,
+  readWhole,
+  validPackKey,
+  validRootsKey,
+} from "./packstore.ts";
 import { type Verified, verifyGranted } from "./grants.ts";
 import { StartOnce, type StartPlan } from "./container-start.ts";
 import { HEALTH_WAITS_MS } from "./routes.ts";
@@ -168,11 +173,13 @@ function jobOf(raw: unknown, v: Verified): Job {
       return bad(`The job's ${field} isn't a new pack of this repository`);
     return key;
   };
-  const roots = (): string[] => {
-    const r = get("roots");
-    return strings(r) && r.every((o) => OID.test(o))
-      ? r
-      : bad("roots must be object ids");
+  const rootsKey = (): string => {
+    const key = get("rootsKey");
+    return typeof key === "string" &&
+      validRootsKey(key) &&
+      key.startsWith(`${v.claim.repo}/`)
+      ? key
+      : bad("rootsKey isn't a job's roots in this repository");
   };
   switch (kind) {
     case "repack": {
@@ -187,7 +194,7 @@ function jobOf(raw: unknown, v: Verified): Job {
       return { kind, merge, key: newKey() };
     }
     case "scan":
-      return { kind, roots: roots() };
+      return { kind, rootsKey: rootsKey() };
     case "rewrite": {
       const pack = get("pack");
       if (typeof pack !== "string" || !live.has(pack))
@@ -195,11 +202,55 @@ function jobOf(raw: unknown, v: Verified): Job {
       const key = newKey();
       const extra = newKey("extra");
       if (extra === key) return bad("A rewrite's extra key isn't its key");
-      return { kind, pack, roots: roots(), key, extra };
+      return { kind, pack, rootsKey: rootsKey(), key, extra };
     }
     default:
       return bad("kind must be repack, scan or rewrite");
   }
+}
+
+/**
+ * The engine's JSON body for a reclaim job: `body`'s fields and `roots`, the object ids stored at
+ * `rootsKey`, streamed from R2 into the body a line at a time, so this object never holds the list.
+ * A line that isn't an object id fails the body, and with it the job.
+ */
+async function withRoots(
+  packs: R2Bucket,
+  body: Record<string, unknown>,
+  rootsKey: string,
+): Promise<ReadableStream<Uint8Array>> {
+  const stored = await packs.get(packKey(rootsKey));
+  if (stored === null)
+    throw new Error(`The job's roots aren't stored (${rootsKey})`);
+  const encoder = new TextEncoder();
+  const decoder = new TextDecoder();
+  const head = JSON.stringify(body);
+  let partial = "";
+  let first = true;
+  const roots = new TransformStream<Uint8Array, Uint8Array>({
+    start(c) {
+      c.enqueue(encoder.encode(head.slice(0, -1) + ',"roots":['));
+    },
+    transform(chunk, c) {
+      const lines = (partial + decoder.decode(chunk, { stream: true })).split(
+        "\n",
+      );
+      partial = lines.pop() ?? "";
+      let out = "";
+      for (const line of lines) {
+        if (!OID.test(line)) throw new Error(`Not an object id in ${rootsKey}`);
+        out += (first ? '"' : ',"') + line + '"';
+        first = false;
+      }
+      if (out !== "") c.enqueue(encoder.encode(out));
+    },
+    flush(c) {
+      if (partial + decoder.decode() !== "")
+        throw new Error(`${rootsKey} ends inside a line`);
+      c.enqueue(encoder.encode("]}"));
+    },
+  });
+  return stored.body.pipeThrough(roots);
 }
 
 /** The engine's answer as the report's: its JSON, which repo reads by kind (engine.ts). */
@@ -532,15 +583,24 @@ export class EngineDomain extends DurableObject<EngineEnv> {
       if (typeof n === "number" && Number.isSafeInteger(n) && n >= 0)
         headers.set(name, String(n));
     }
-    const { kind, ...rest } = job;
     // This object holds its call through the job (runJob), so a rewrite answers when it ends
     // (reclaim.rs `wait`), not after its first seconds with a 202.
-    const native = JSON.stringify({
-      ...rest,
-      packs: v.scope.keys,
-      ...(kind === "rewrite" ? { wait: true } : {}),
-    });
-    this.ctx.waitUntil(this.runJob(v, jobId, kind, headers, native));
+    const native =
+      job.kind === "repack"
+        ? { body: { merge: job.merge, key: job.key, packs: v.scope.keys } }
+        : job.kind === "scan"
+          ? { body: { packs: v.scope.keys }, rootsKey: job.rootsKey }
+          : {
+              body: {
+                packs: v.scope.keys,
+                pack: job.pack,
+                key: job.key,
+                extra: job.extra,
+                wait: true,
+              },
+              rootsKey: job.rootsKey,
+            };
+    this.ctx.waitUntil(this.runJob(v, jobId, job.kind, headers, native));
     // The forget list is retired when the job runs, after this answer: nothing is confirmed yet.
     return Response.json(
       { job_id: jobId, forgotten: [] } satisfies JobAccepted,
@@ -554,10 +614,14 @@ export class EngineDomain extends DurableObject<EngineEnv> {
     jobId: string,
     kind: Job["kind"],
     headers: Headers,
-    body: string,
+    native: { body: Record<string, unknown>; rootsKey?: string | undefined },
   ): Promise<void> {
     let result: PackJobReport["result"];
     try {
+      const body =
+        native.rootsKey === undefined
+          ? JSON.stringify(native.body)
+          : await withRoots(this.env.packs, native.body, native.rootsKey);
       const res = await this.forward(v, `/${kind}`, headers, body);
       const value: unknown = await res.json();
       result = res.ok

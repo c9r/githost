@@ -324,6 +324,7 @@ export const engineService: Pick<
   | "deleteKeys"
   | "list"
   | "put"
+  | "putStream"
   | "logPut"
   | "logRange"
   | "logGet"
@@ -356,6 +357,19 @@ export const engineService: Pick<
     const head: PutRequest = { ...req, bytes: pack.byteLength };
     const body = framed(head, pack);
     const res = await post(access.EngineService, "/packs/put", body);
+    if (!res.ok) throw await fromHttpErrorResponse(res);
+    const v: unknown = await res.json();
+    return {
+      key: isRecord(v) && typeof v.key === "string" ? v.key : req.key,
+      bytes: isRecord(v) ? count(v.bytes) : 0,
+    };
+  },
+  async putStream(access: ServiceAccess, req: PutRequest, body) {
+    const res = await post(
+      access.EngineService,
+      "/packs/put",
+      framed(req, body),
+    );
     if (!res.ok) throw await fromHttpErrorResponse(res);
     const v: unknown = await res.json();
     return {

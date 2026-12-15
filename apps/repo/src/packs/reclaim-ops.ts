@@ -48,31 +48,50 @@ const RECLAIM_EVERY_MS = 24 * 3_600_000;
 /** A reclaim job that failed or wasn't started is tried again after this. */
 const RECLAIM_RETRY_MS = 10 * 60_000;
 /**
- * Past this many roots, reclaim doesn't run, rather than walk from part of them (which would drop
- * what the rest reach). Each aspect's roots are one query, so the queries are a fixed number; this
- * bounds their rows, the job's body, and the swap's set (pack_job_roots).
+ * The most roots a job takes: its roots object is one EngineService put (MAX_PUT, 100 MiB, at 41
+ * bytes a root). Past it reclaim doesn't run, rather than walk from part of them (which would drop
+ * what the rest reach), and says so with the count.
  */
-const MAX_ROOTS = 250_000;
+const MAX_ROOTS = Math.floor((100 * 1024 * 1024) / 41); // ROOT_LINE
 
-const OID = /^[0-9a-f]{40}$/;
+/** One root in the roots object: an object id and a newline. */
+const ROOT_LINE = 41;
+
+/** Roots a page of the roots object holds: one SQL read each, as the put pulls them. */
+const ROOTS_PAGE = 4_096;
 
 /**
- * What everything live is reachable from: the refs and kept tips (with peeled targets), the pull
- * requests' heads, bases and merge commits, the merge queue's heads and groups, and open decisions'
- * heads, each from the aspect that owns it. Sorted, without repeats; undefined past MAX_ROOTS.
+ * What everything live is reachable from, each a SELECT of `oid` from the aspect that owns it: the
+ * refs and kept tips (with peeled targets), the pull requests' heads, bases and merge commits, the
+ * merge queue's heads and groups, and open decisions' heads. Run inside packs' SQL
+ * (PacksSql.fillJobRoots, selectRootMoved), so no list of them is held, however many.
  */
-function reclaimRoots(sql: SqlStorage): string[] | undefined {
-  const all = new Set<string>();
-  for (const roots of [
-    RefsSql.selectRoots,
-    PullsSql.selectRoots,
-    MergeQueueSql.selectRoots,
-    DecisionsSql.selectRoots,
-  ]) {
-    for (const oid of roots(sql)) if (OID.test(oid)) all.add(oid);
-    if (all.size > MAX_ROOTS) return undefined;
-  }
-  return [...all].sort();
+const ROOT_QUERIES: readonly string[] = [
+  ...RefsSql.ROOTS,
+  ...PullsSql.ROOTS,
+  ...MergeQueueSql.ROOTS,
+  ...DecisionsSql.ROOTS,
+];
+
+/**
+ * The job's roots (pack_job_roots), as its roots object's bytes: each an object id and a newline,
+ * a page read from SQL each time the put pulls, so at most a page is held.
+ */
+function rootsBody(sql: SqlStorage): ReadableStream<Uint8Array> {
+  const encoder = new TextEncoder();
+  let after = "";
+  return new ReadableStream<Uint8Array>({
+    pull(c) {
+      const page = PacksSql.selectRootsPage(sql, after, ROOTS_PAGE);
+      const last = page[page.length - 1];
+      if (last === undefined) {
+        c.close();
+        return;
+      }
+      after = last;
+      c.enqueue(encoder.encode(page.join("\n") + "\n"));
+    },
+  });
 }
 
 /**
@@ -142,13 +161,22 @@ async function reclaim(context: Repo.Context): Promise<void> {
     if (PacksSql.selectJobRunning(sql)) return undefined;
     PacksSql.clearWork(sql, "reclaim");
     if (context.entity.state !== "live") return undefined;
-    const roots = reclaimRoots(sql);
-    if (roots === undefined) {
+    const count = PacksSql.fillJobRoots(sql, ROOT_QUERIES);
+    if (count > MAX_ROOTS) {
       console.warn(
-        `packs: r${String(context.entity.repoId)} has more than ${String(MAX_ROOTS)} roots: not reclaimed`,
+        `packs: r${String(context.entity.repoId)} has ${String(count)} roots, more than a job takes (${String(MAX_ROOTS)}): not reclaimed`,
       );
       return undefined;
     }
+    // The job's roots, an object of their own (engine.ts Job), garbage once the job can't run any
+    // more: collect deletes it a grace after the deadline.
+    const rootsKey = `${storageKey(context.entity.repoId)}/${String(now)}-${crypto.randomUUID()}.roots`;
+    PacksSql.insertGarbage(
+      sql,
+      rootsKey,
+      "a job's roots",
+      now + JOB_DEADLINE_MS,
+    );
     const packs = PacksSql.select(sql);
     let collect = PacksSql.selectCollect(sql);
     if (collect !== undefined && !packs.some((p) => p.key === collect?.pick)) {
@@ -161,11 +189,11 @@ async function reclaim(context: Repo.Context): Promise<void> {
     const pick = collect?.pick ?? pickOf(sql, context.entity.repoId);
     const job: Job =
       pick === undefined
-        ? { kind: "scan", roots }
+        ? { kind: "scan", rootsKey }
         : {
             kind: "rewrite",
             pack: pick,
-            roots,
+            rootsKey,
             key: collect?.key ?? newKey(context.entity.repoId, now),
             extra: newKey(context.entity.repoId, now),
           };
@@ -179,7 +207,6 @@ async function reclaim(context: Repo.Context): Promise<void> {
     };
     PacksSql.insertJob(sql, def);
     if (job.kind === "rewrite") {
-      PacksSql.setJobRoots(sql, roots);
       // Kept until the swap: a lost start or report starts the same job again, by key.
       PacksSql.setCollect(sql, {
         pick: job.pack,
@@ -192,13 +219,20 @@ async function reclaim(context: Repo.Context): Promise<void> {
       { type: "packs/swap", jobId: def.jobId },
       { priority: Queue.PRIORITY_BACKGROUND, scheduled: def.deadline },
     );
-    return { def, job, packs };
+    return { def, job, packs, rootsKey, count };
   });
   if (started === undefined) return;
-  const { def, job, packs } = started;
+  const { def, job, packs, rootsKey, count } = started;
   try {
+    const granted = await grantFor(context, "job", null, packs);
+    await context.ports.engine.putRoots(
+      granted,
+      rootsKey,
+      rootsBody(sql),
+      count * ROOT_LINE,
+    );
     const accepted = await context.ports.engine.startJob({
-      ...(await grantFor(context, "job", null, packs)),
+      ...granted,
       objects: objectsOf(packs),
       bytes: packs.reduce((n, p) => n + p.bytes, 0),
       job_id: def.jobId,
@@ -274,9 +308,7 @@ function swapRewrite(
     markReclaim(sql, now + RECLAIM_RETRY_MS);
     return false;
   }
-  const sent = PacksSql.selectJobRoots(sql);
-  const roots = reclaimRoots(sql);
-  if (roots === undefined || !roots.every((r) => sent.has(r))) {
+  if (PacksSql.selectRootMoved(sql, ROOT_QUERIES)) {
     PacksSql.setCollect(sql, {
       pick,
       key: value.key,
@@ -334,7 +366,7 @@ export {
   markReclaim,
   noteReclaim,
   reclaim,
-  reclaimRoots,
+  ROOT_QUERIES,
   refused,
   swapRewrite,
   swapScan,

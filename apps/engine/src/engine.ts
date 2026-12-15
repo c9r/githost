@@ -1041,8 +1041,15 @@ export interface CodeStreams {
 export type Job =
   /** Merge `merge` (of the live `keys`) into one pack stored under `key`. */
   | { kind: "repack"; merge: string[]; key: string }
-  /** Reachability from `roots`: each live pack's live, unreachable and duplicated bytes. */
-  | { kind: "scan"; roots: string[] }
+  /**
+   * Reachability from the roots stored at `rootsKey`: each live pack's live, unreachable and
+   * duplicated bytes. A job's roots are an object of their own, `<repo>/<id>.roots` (packstore.ts
+   * validRootsKey), each a 40-hex object id and a newline, which repo stores through EngineService
+   * /packs/put under the job's grant before it starts the job (at most MAX_PUT bytes: 2.5 million
+   * roots). EngineDomain streams it into the engine's body, so no Worker or Durable Object holds the
+   * list, however many roots a repository has.
+   */
+  | { kind: "scan"; rootsKey: string }
   /**
    * Copy `pack`'s live entries into a new pack under `key`; what roots that moved since the
    * engine's record of this job reach that only `pack` holds goes into a pack under `extra`
@@ -1052,7 +1059,7 @@ export type Job =
   | {
       kind: "rewrite";
       pack: string;
-      roots: string[];
+      rootsKey: string;
       key: string;
       extra: string;
     };
@@ -1318,6 +1325,15 @@ export interface EngineServiceClient {
     access: ServiceAccess,
     req: Omit<PutRequest, "bytes">,
     pack: Uint8Array,
+  ): Promise<{ key: string; bytes: number }>;
+  /**
+   * POST /packs/put, streamed: `body`, `req.bytes` long, stored at `req.key` (a reclaim job's
+   * roots, under its job grant).
+   */
+  putStream(
+    access: ServiceAccess,
+    req: PutRequest,
+    body: ReadableStream<Uint8Array>,
   ): Promise<{ key: string; bytes: number }>;
   /** POST /logs/put: `log`, `req.bytes` long, stored at `req.key`. */
   logPut(
