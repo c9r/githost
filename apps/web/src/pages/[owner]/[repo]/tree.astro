@@ -24,7 +24,7 @@ const PAGE_MAX = 1000;
 const name = repoParam(Astro.params);
 const path = (Astro.url.searchParams.get("path") ?? "").replace(/^\/+|\/+$/g, "");
 const { api } = Astro.locals;
-const loaded = await load(Astro, () => Promise.all([api.repo(name), api.refs(name)]));
+const loaded = await load(Astro, () => Promise.all([api.repo(name), api.refs(name, { include: [Astro.url.searchParams.get("ref")] })]));
 if (loaded instanceof Response) return loaded;
 const [repo, refs] = loaded;
 const home = path === "" ? await codeHomeData(Astro, name, Astro.url.searchParams.get("ref") || undefined, repo, refs) : undefined;
@@ -50,9 +50,9 @@ if (ref) {
     return Astro.rewrite("/404");
   }
 }
-const branches = refs.filter((r) => r.name.startsWith("refs/heads/")).map((r) => refName(r.name));
-const tags = refs.filter((r) => r.name.startsWith("refs/tags/")).map((r) => refName(r.name));
-const current = refs.find((r) => r.name === ref || refName(r.name) === ref)?.name ?? ref;
+const branches = refs.items.filter((r) => r.name.startsWith("refs/heads/")).map((r) => refName(r.name));
+const tags = refs.items.filter((r) => r.name.startsWith("refs/tags/")).map((r) => refName(r.name));
+const current = refs.items.find((r) => r.name === ref || refName(r.name) === ref)?.name ?? ref;
 const more = tree?.truncated ? (tree.total ?? 0) - tree.entries.length : 0;
 const n = (x: number) => x.toLocaleString("en");
 const glob = folderGlob(path);

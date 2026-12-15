@@ -4,7 +4,7 @@ import {
   type Commit,
   type Readme,
   type LogEntry,
-  type Ref,
+  type RefList,
   type RepoDetail,
   type Tree,
   type TreeCommits,
@@ -15,7 +15,7 @@ import { load } from "./page";
 /** What Code's front page (CodeHome) shows: the tree at a ref, its latest commit and README, and the side column's reads. */
 export interface CodeHomeData {
   repo: RepoDetail;
-  refs: Ref[];
+  refs: RefList;
   log: LogEntry[];
   openPulls: ListPage<Pull>;
   tree: Tree | null;
@@ -36,7 +36,7 @@ export async function codeHomeData(
   name: string,
   asked: string | undefined,
   repo: RepoDetail,
-  refs?: Ref[],
+  refs?: RefList,
 ): Promise<CodeHomeData | Response> {
   const { api } = Astro.locals;
   const orEmpty = <T>(p: Promise<T>): Promise<T | null> =>
@@ -48,7 +48,9 @@ export async function codeHomeData(
   const at = asked !== undefined ? { ref: asked } : {};
   const data = await load(Astro, () =>
     Promise.all([
-      refs !== undefined ? Promise.resolve(refs) : api.refs(name),
+      refs !== undefined
+        ? Promise.resolve(refs)
+        : api.refs(name, { include: [asked] }),
       // Recent activity shows 5; the rest finds the viewer's recently pushed branches (lib/propose.ts).
       api.log(name, { limit: 30 }),
       api.pulls(name, { state: "open", sort: "updated", per_page: 100 }),

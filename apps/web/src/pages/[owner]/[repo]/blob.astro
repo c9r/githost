@@ -28,7 +28,7 @@ const canWatch = Astro.locals.me !== null && watchable(ref);
 const data = await load(Astro, () => Promise.all([
   Astro.locals.api.repo(name),
   // The branch picker's branches and tags, as a folder's page has them.
-  Astro.locals.api.refs(name),
+  Astro.locals.api.refs(name, { include: [ref] }),
   canWatch ? Astro.locals.api.watches(name).catch((): Watch[] => []) : Promise.resolve<Watch[]>([]),
   Astro.locals.api.blob(name, { ref: ref || undefined, path }),
   Astro.locals.api.history(name, { ref: ref || undefined, path, limit: 1 }).catch(() => null),
@@ -37,7 +37,7 @@ const data = await load(Astro, () => Promise.all([
 if (data instanceof Response) return data;
 const [repo, refs, watches, blob, hist, rendered] = data;
 const shown = ref || (repo.defaultBranch ?? "");
-const current = refs.find((r) => r.name === shown || refName(r.name) === shown)?.name ?? shown;
+const current = refs.items.find((r) => r.name === shown || refName(r.name) === shown)?.name ?? shown;
 const base = repo.defaultBranch ?? "main";
 // The branch shown, by name when the link named one (the page doesn't load the repository to know
 // whether that's the default); findWatch tells a default-branch watch from either way.
@@ -65,7 +65,7 @@ const image = /\.(png|jpe?g|gif|webp|avif|svg|ico)$/i.test(path);
 ---
 <Layout title={`${parts.at(-1)} · ${name}`} repo={{ name, tab: "code", code: "files", detail: repo }}>
   <div class="stack">
-    <RefBar repo={name} current={current} ref={shown} branches={refs.filter((r) => r.name.startsWith("refs/heads/")).map((r) => refName(r.name))} tags={refs.filter((r) => r.name.startsWith("refs/tags/")).map((r) => refName(r.name))} defaultBranch={repo.defaultBranch} href={(r) => blobPath(name, r, path)} all={branchesPath(name)} path={path} title={!titled}>
+    <RefBar repo={name} current={current} ref={shown} branches={refs.items.filter((r) => r.name.startsWith("refs/heads/")).map((r) => refName(r.name))} tags={refs.items.filter((r) => r.name.startsWith("refs/tags/")).map((r) => refName(r.name))} defaultBranch={repo.defaultBranch} href={(r) => blobPath(name, r, path)} all={branchesPath(name)} path={path} title={!titled}>
       {canWatch && <WatchButton repo={name} glob={fileGlob(path)} ref={on} base={base} watching={findWatch(watches, fileGlob(path), on, base) !== undefined} what={path} />}
     </RefBar>
     <div class="with-outline"><div class="outline-grid">

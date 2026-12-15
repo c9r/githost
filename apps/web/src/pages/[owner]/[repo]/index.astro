@@ -50,11 +50,11 @@ if (parts instanceof Response) return parts;
 const code = { refs, log, openPulls: openPullsPage, readme };
 const url = cloneUrl(repo.url, Astro.url.origin);
 // Nothing pushed yet: no branch.
-const empty = !refs.some((r) => r.name.startsWith("refs/heads/"));
+const empty = !refs.items.some((r) => r.name.startsWith("refs/heads/"));
 const ref = repo.defaultBranch ?? "";
 const side = { name, repo, refs: code.refs, log: code.log, openPulls: code.openPulls, description: repo.description ?? null, url: empty ? undefined : url, pulls: false };
 // "Compare & pull request" for the viewer's own recent pushes, as on Code.
-const pushes = viewerCan(repo, "contents:write") ? recentPushes(Astro.locals.me?.name, code.log, code.refs, code.openPulls.items.map((p) => p.head.ref), repo.defaultBranch) : { shown: [], more: 0 };
+const pushes = viewerCan(repo, "contents:write") ? recentPushes(Astro.locals.me?.name, code.log, code.refs.items, code.openPulls.items.map((p) => p.head.ref), repo.defaultBranch) : { shown: [], more: 0 };
 // Just after a push the status and projects may still be being read: the rest of the page doesn't wait.
 const reading = !empty && parts !== null && parts.record.pending;
 // Every repository's record answers now; the Overview rolls it up only where it holds a project.

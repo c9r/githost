@@ -564,6 +564,12 @@ export const reviewRef = pulls.reviewRef;
 export const NETWORK_LIST = 1000;
 /** GET …/forks/network: repositories listed per pack in the ledger, with each pack's count. */
 export const NETWORK_HOLDERS = 100;
+/** GET /api/repos/:r/refs: branches and tags it lists, each (the picker; search finds the rest). */
+export const REF_LIST = 100;
+/** GET /api/repos/:r/refs: refs a page may name to have listed however the list is cut. */
+export const REF_LIST_INCLUDE = 50;
+/** GET /api/repos/:r/refs: the refs of this many latest updates are listed too (recent pushes). */
+export const REF_LIST_RECENT = 30;
 
 const PACK_GRACE_MS = 15 * 60_000;
 /**
@@ -7636,6 +7642,97 @@ export class Repo extends CountedDurableObject<Env> {
       only: null,
     });
     return { refs: one.refs, total: one.total, order: "name", state };
+  }
+
+  /**
+   * The ref picker's list (GET /api/repos/:r/refs): at most `limit` branches (the default branch
+   * first, then by name) and `limit` tags (newest name first), each kind's true total, and the
+   * refs named in `include` (the ref a page shows) and those of the latest REF_LIST_RECENT ref
+   * updates (what "recent pushes" checks) whether or not they made the cut. `q` keeps only refs
+   * whose short name contains it (case-insensitive); the totals then count those. Each branch whose tip is some pull request's head names it (`pull`).
+   * Indexed reads: the same at 100,000 refs as at 10.
+   */
+  refList(o: { limit: number; q: string; include: string[] }): {
+    refs: (RefRow & { pull?: number })[];
+    branches: number;
+    tags: number;
+  } {
+    const q = o.q.toLowerCase();
+    const kind = (prefix: string, desc: boolean) => {
+      // The prefix as an index range: refs/heads/ ≤ name < refs/heads0 ("0" follows "/").
+      const range = "name >= ? AND name < ?";
+      const lo = prefix;
+      const hi = `${prefix.slice(0, -1)}0`;
+      const match = q === "" ? "" : " AND instr(lower(substr(name, ?)), ?) > 0";
+      const args = q === "" ? [] : [prefix.length + 1, q];
+      const rows = this.sql
+        .exec<RefRow>(
+          `SELECT name, oid, peeled FROM refs WHERE ${range}${match} ORDER BY name ${desc ? "DESC" : "ASC"} LIMIT ?`,
+          lo,
+          hi,
+          ...args,
+          o.limit,
+        )
+        .toArray();
+      const total = this.sql
+        .exec<{ n: number }>(
+          `SELECT count(*) AS n FROM refs WHERE ${range}${match}`,
+          lo,
+          hi,
+          ...args,
+        )
+        .one().n;
+      return { rows, total };
+    };
+    const heads = kind("refs/heads/", false);
+    const tags = kind("refs/tags/", true);
+    const out = new Map<string, RefRow>();
+    const head = this.headRef();
+    const def = head === undefined ? undefined : (this.ref(head) ?? undefined);
+    if (def !== undefined && q === "") out.set(def.name, def);
+    for (const r of heads.rows) out.set(r.name, r);
+    for (const r of tags.rows) out.set(r.name, r);
+    // The refs of the latest REF_LIST_RECENT updates: what a page's "recent pushes" checks.
+    const recent = this.sql
+      .exec<{ ref: string }>(
+        "SELECT DISTINCT ref FROM (SELECT ref FROM ref_log ORDER BY seq DESC LIMIT ?)",
+        REF_LIST_RECENT,
+      )
+      .toArray()
+      .map((r) => r.ref);
+    for (const n of [...o.include.slice(0, REF_LIST_INCLUDE), ...recent])
+      for (const full of n.startsWith("refs/")
+        ? [n]
+        : [`refs/heads/${n}`, `refs/tags/${n}`]) {
+        // Branches and tags only: kept tips and internal refs aren't the picker's.
+        if (!full.startsWith("refs/heads/") && !full.startsWith("refs/tags/"))
+          continue;
+        const r = this.ref(full);
+        if (r !== null) out.set(r.name, r);
+      }
+    // Pull requests at these branches' tips: one query over the tips listed.
+    const tips = [...out.values()]
+      .filter((r) => r.name.startsWith("refs/heads/"))
+      .map((r) => r.oid);
+    const pullAt = new Map(
+      this.sql
+        .exec<{ head: string; id: number }>(
+          "SELECT head, max(id) AS id FROM reviews WHERE head IN (SELECT value FROM json_each(?)) GROUP BY head",
+          JSON.stringify([...new Set(tips)]),
+        )
+        .toArray()
+        .map((r) => [r.head, r.id]),
+    );
+    return {
+      refs: [...out.values()].map((r) => {
+        const pull = r.name.startsWith("refs/heads/")
+          ? pullAt.get(r.oid)
+          : undefined;
+        return pull === undefined ? r : { ...r, pull };
+      }),
+      branches: heads.total,
+      tags: tags.total,
+    };
   }
 
   /** Refs under `prefix`, by name (descending by default), one page (tags lists). */

@@ -21,7 +21,7 @@ if (!path) return Astro.redirect(treePath(name, ref), 303);
 const data = await load(Astro, () =>
   Promise.all([
     Astro.locals.api.repo(name),
-    Astro.locals.api.refs(name),
+    Astro.locals.api.refs(name, { include: [ref] }),
     Astro.locals.api.blob(name, { ref: ref || undefined, path }),
     // Over the engine's caps blame answers 422 with GitHub's "Timeout" and the reason: shown here.
     Astro.locals.api.blame(name, { ref: ref || undefined, path }).catch((e: unknown) => (e instanceof ApiError && overCap(e) ? e : Promise.reject(e))),
@@ -73,7 +73,7 @@ const seen = new Set<string>();
 ---
 <Layout title={`Blame ${parts.at(-1)} · ${name}`} repo={{ name, tab: "code", code: "files", detail: repo }}>
   <div class="stack">
-    <RefBar repo={name} current={refs.find((r) => r.name === shownRef || refName(r.name) === shownRef)?.name ?? shownRef} ref={shownRef} branches={refs.filter((r) => r.name.startsWith("refs/heads/")).map((r) => refName(r.name))} tags={refs.filter((r) => r.name.startsWith("refs/tags/")).map((r) => refName(r.name))} defaultBranch={repo.defaultBranch} href={(r) => blamePath(name, r, path)} all={branchesPath(name)} path={path} title />
+    <RefBar repo={name} current={refs.items.find((r) => r.name === shownRef || refName(r.name) === shownRef)?.name ?? shownRef} ref={shownRef} branches={refs.items.filter((r) => r.name.startsWith("refs/heads/")).map((r) => refName(r.name))} tags={refs.items.filter((r) => r.name.startsWith("refs/tags/")).map((r) => refName(r.name))} defaultBranch={repo.defaultBranch} href={(r) => blamePath(name, r, path)} all={branchesPath(name)} path={path} title />
     <section class="file" aria-label={`Blame of ${path}`}>
         <FileHead repo={name} ref={shownRef} path={path} view="blame" history meta={timedOut ? undefined : [plural(blame.lines, "line"), `${plural(Object.keys(blame.commits).length, "commit")} by ${plural(authors, "author")}`, hl?.language].filter(Boolean).join(" · ")} />
       {timedOut ? (
