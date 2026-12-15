@@ -3,6 +3,8 @@
 // transaction re-reads the kept tip and the ref and moves it with RefsSql.apply. What the restore
 // replaces is kept in turn, so a restore is undone the same way. It records refs.pushed as a push
 // does, so the feed, notify, webhooks and CI see the branch come back.
+import * as ActsSql from "../acts/acts-sql.ts";
+import * as Acts from "../acts/acts.ts";
 import type { SqlStorage } from "@cloudflare/workers-types";
 import * as ForksOps from "../forks/forks-ops.ts";
 import * as IssuesClosing from "../issues/issues-closing.ts";
@@ -21,6 +23,7 @@ import type * as Repo from "../repo/repo.ts";
 import type * as Refs from "./refs.ts";
 import { isRefName, keptName, ZERO_OID } from "./refs.ts";
 import * as RefsSql from "./refs-sql.ts";
+import * as PushHooksActor from "../pushhooks/pushhooks-actor.ts";
 import * as OverlapOps from "../overlap/overlap-ops.ts";
 import * as ProtectionSql from "../protection/protection-sql.ts";
 import type * as PushHooks from "../pushhooks/pushhooks.ts";
@@ -91,6 +94,8 @@ function applyRefs(
       WatchesOps.refMoved(access, write, c, now);
       // A moved branch joins the overlap index (overlap/fold, armed here; a deleted one leaves it).
       OverlapOps.refMoved(access, write, c, now);
+      // The registration's `pushed` hooks react to it, off this write (pushhooks/pushed).
+      PushHooksActor.refMoved(access, write, c, now);
     }
     // The default branch moved (not created or deleted): what it gained may close issues.
     if (
