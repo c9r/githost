@@ -5,9 +5,11 @@ import { nodeId } from "./ids.ts";
 import {
   actor,
   person,
+  reachShape,
   repoApiUrl,
   repoPageUrl,
   type ActorFacts,
+  type ReachFacts,
   type Shaping,
 } from "./people.ts";
 import { iso, textOrNull } from "./time.ts";
@@ -100,6 +102,7 @@ export interface CommentFacts {
   readonly reactions: ReactionCountsFacts;
   readonly createdAt: number;
   readonly updatedAt: number | null;
+  readonly reach?: readonly ReachFacts[] | undefined;
 }
 
 /** GitHub's `reactions` rollup on an issue, a comment or a review comment (`url`: the subject's). */
@@ -240,5 +243,6 @@ export function commentShape(s: Shaping, m: CommentFacts) {
     author_association: "COLLABORATOR",
     reactions: reactionsShape(url, m.reactions),
     ...githostFile(m.file),
+    ...reachShape(s, m.reach),
   };
 }

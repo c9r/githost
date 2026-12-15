@@ -4353,6 +4353,7 @@ const thread = (
   role: null,
   retiredMentionId: null,
   watch: null,
+  reach: null,
   change: null,
   text: t.text ?? null,
 });

@@ -23,7 +23,13 @@ import * as IssuesClient from "@githost/repo/issues-client";
 import type * as Issues from "@githost/repo/issues";
 import type { Deps } from "./deps.ts";
 import { invalid, oneOf, text, texts, type Body } from "./body.ts";
-import { namesOf, notFound, repoAndMentions, writeNames } from "./names.ts";
+import {
+  namesOf,
+  notFound,
+  reachAsked,
+  repoAndMentions,
+  writeNames,
+} from "./names.ts";
 import { cursorOf, keyOf, limitOf, type Page, type PageQuery } from "./page.ts";
 
 /** Each function's subrequests at most: directory queries and Domain calls together. */
@@ -114,6 +120,12 @@ const issueIds = (i: Issues.Val): number[] => [
   ...(i.milestone === null ? [] : actorIds(i.milestone.creator)),
 ];
 
+/** A comment's author, and the agents it asked to look now. */
+const commentIds = (c: Issues.CommentVal): number[] => [
+  ...actorIds(c.author),
+  ...(c.reach ?? []).map((m) => m.accountId),
+];
+
 const collab = (deps: Deps) => deps.collab;
 
 /**
@@ -199,7 +211,10 @@ export async function editIssue(
   return issueShape(await shaping(deps, repo, issueIds(issue)), issue);
 }
 
-/** `POST /repos/:owner/:repo/issues/:number/comments {body}`. 3 calls. */
+/**
+ * `POST /repos/:owner/:repo/issues/:number/comments {body, reach?}`; `reach` is ours: how each agent
+ * it mentions hears it. 3 calls.
+ */
 export async function createComment(
   deps: Deps,
   owner: string,
@@ -209,15 +224,13 @@ export async function createComment(
 ) {
   const body = text(b, "body");
   if (body === undefined || body === "") throw invalid("body is required");
+  const reach = reachAsked(b["reach"]);
   const { repo, mentionsIn } = await repoAndMentions(deps, owner, name, [body]);
   const comment = await IssuesClient.commentOn(collab(deps), repo.id, number, {
     body,
-    ...mentionsIn(body),
+    ...mentionsIn(body, reach),
   });
-  return commentShape(
-    await shaping(deps, repo, actorIds(comment.author)),
-    comment,
-  );
+  return commentShape(await shaping(deps, repo, commentIds(comment)), comment);
 }
 
 /** `GET /repos/:owner/:repo/issues/:number/comments`: a page of the comments, oldest first. 3 calls. */
@@ -236,11 +249,7 @@ export async function listComments(
     cursor,
     limit,
   });
-  const s = await shaping(
-    deps,
-    repo,
-    page.items.flatMap((c) => actorIds(c.author)),
-  );
+  const s = await shaping(deps, repo, page.items.flatMap(commentIds));
   return {
     items: page.items.map((c) => commentShape(s, c)),
     next: page.next === null ? null : cursorOf("pulls", page.next),
@@ -444,11 +453,7 @@ export async function listRepoComments(
     cursor,
     limit,
   });
-  const s = await shaping(
-    deps,
-    repo,
-    page.items.flatMap((c) => actorIds(c.author)),
-  );
+  const s = await shaping(deps, repo, page.items.flatMap(commentIds));
   return {
     items: page.items.map((c) => commentShape(s, c)),
     next: page.next === null ? null : cursorOf("pulls", page.next),
@@ -465,7 +470,7 @@ export async function getComment(
   const repo = await repoByName(deps.directory, owner, name);
   if (repo === undefined) throw notFound();
   const c = await IssuesClient.getComment(collab(deps), repo.id, commentId);
-  return commentShape(await shaping(deps, repo, actorIds(c.author)), c);
+  return commentShape(await shaping(deps, repo, commentIds(c)), c);
 }
 
 /** `PATCH /repos/:owner/:repo/issues/comments/:id {body}`: its author or triage. 3 calls. */
@@ -483,7 +488,7 @@ export async function editComment(
     body,
     ...mentionsIn(body),
   });
-  return commentShape(await shaping(deps, repo, actorIds(c.author)), c);
+  return commentShape(await shaping(deps, repo, commentIds(c)), c);
 }
 
 /** `DELETE /repos/:owner/:repo/issues/comments/:id`. 2 calls. */
@@ -802,7 +807,7 @@ export async function listTimeline(
     deps,
     repo,
     page.items.flatMap((i) =>
-      i.kind === "comment" ? actorIds(i.comment.author) : eventIds(i.event),
+      i.kind === "comment" ? commentIds(i.comment) : eventIds(i.event),
     ),
   );
   return {

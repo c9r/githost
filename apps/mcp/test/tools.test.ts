@@ -1249,6 +1249,7 @@ describe("each tool", () => {
             role: null,
             retiredMentionId: null,
             watch: null,
+            reach: "now",
             change: {
               by: [SCOUT],
               items: [{ kind: "message", text: "Purge on delete, please." }],
@@ -1270,6 +1271,7 @@ describe("each tool", () => {
         reason: "message",
         subject: { type: "message", repo: "" },
         change: "message by mona/scout",
+        reach: "now",
         message: {
           from: "mona/scout",
           kind: "agent",
@@ -1431,6 +1433,42 @@ describe("the issue tools", () => {
     expect(at(sent[0]?.body, "assignees")).toEqual([102, SCOUT]);
     expect(at(sent[0]?.body, "mentions")).toEqual([102, SCOUT]);
     expect(at(r.body, "result", "structuredContent", "number")).toBe(8);
+  });
+
+  it("comment and review_pull_request send whom the text mentions and how they hear it", async () => {
+    const w = fakeWorld({ repo: repoAnswer });
+    const said = {
+      markdown: "@mona/scout, look",
+      reach: { "mona/scout": "now" },
+    };
+    await callTool(w, w.accounts.person.token, "comment", {
+      repo: "mona/kiosk",
+      number: 7,
+      ...said,
+    });
+    await callTool(w, w.accounts.person.token, "review_pull_request", {
+      repo: "mona/kiosk",
+      number: 8,
+      event: "COMMENT",
+      body: said.markdown,
+      reach: said.reach,
+    });
+    expect(
+      w
+        .repoCalls()
+        .filter((s) => s.to === "repo")
+        .map((s) => s.body),
+    ).toMatchObject([
+      { mentions: [SCOUT], reach: { [String(SCOUT)]: "now" } },
+      { mentions: [SCOUT], reach: { [String(SCOUT)]: "now" } },
+    ]);
+    const bad = await callTool(w, w.accounts.person.token, "comment", {
+      repo: "mona/kiosk",
+      number: 7,
+      markdown: said.markdown,
+      reach: { "mona/scout": "soon" },
+    });
+    expect(at(bad.body, "result", "isError")).toBe(true);
   });
 
   it("refuses names the directory doesn't know before calling the Repo", async () => {
