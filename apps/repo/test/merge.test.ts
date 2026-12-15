@@ -837,12 +837,16 @@ describe("merge: auto-merge", () => {
         T0,
       );
       const agent = acting(AGENT, "write", OWNER);
-      const now = () => ({
-        waiting: PullsSql.select(sql, repoId, n)?.waitingOn.kind,
-        failing: entryPull(
+      const now = () => {
+        const pull = entryPull(
           ReplicationTranslate.review(sql, repoId, n, NONE_ADDED),
-        )?.failingRequired,
-      });
+        );
+        return {
+          waiting: PullsSql.select(sql, repoId, n)?.waitingOn.kind,
+          failing: pull?.failingRequired,
+          urls: pull?.failingUrls,
+        };
+      };
       const before = now();
       // A check that isn't required fails: still not the author's move.
       CiOps.createCheck(
@@ -855,7 +859,12 @@ describe("merge: auto-merge", () => {
       CiOps.createCheck(
         access,
         agent,
-        { name: "ci/test", headOid: B, conclusion: "failure" },
+        {
+          name: "ci/test",
+          headOid: B,
+          conclusion: "failure",
+          detailsUrl: "https://ci.example/test/1",
+        },
         T0 + 1,
       );
       const failed = now();
@@ -874,10 +883,16 @@ describe("merge: auto-merge", () => {
       );
       return { before, optional, failed, passed: now() };
     });
-    expect(out.before).toEqual({ waiting: "reviewers", failing: [] });
-    expect(out.optional).toEqual({ waiting: "reviewers", failing: [] });
-    expect(out.failed).toEqual({ waiting: "author", failing: ["ci/test"] });
-    expect(out.passed).toEqual({ waiting: "reviewers", failing: [] });
+    const none = { waiting: "reviewers", failing: [], urls: [] };
+    expect(out.before).toEqual(none);
+    expect(out.optional).toEqual(none);
+    // The failing check's details, by position: where the row's View check goes.
+    expect(out.failed).toEqual({
+      waiting: "author",
+      failing: ["ci/test"],
+      urls: ["https://ci.example/test/1"],
+    });
+    expect(out.passed).toEqual(none);
   });
 });
 

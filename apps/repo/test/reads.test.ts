@@ -699,6 +699,7 @@ describe("the merged reads", () => {
           mergeable: "clean",
           waitingOn: { kind: "reviewers", accounts: [A.member] },
           failingRequired: [],
+          failingUrls: [],
           additions: 1,
           deletions: 0,
           changedFiles: 1,
