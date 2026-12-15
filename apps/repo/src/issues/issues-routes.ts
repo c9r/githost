@@ -62,7 +62,7 @@ const ISSUES_ROUTES: readonly Route[] = [
     accepts: read,
     subrequests: 1,
     summary:
-      "The issue page's one read (Issues.PageRead): the issue, the viewer's allowances with reasons and hints and own reactions, the timeline window (head, tail, and a middle slice from `timeline_from`), and the label and milestone pickers (the first 100 and totals).",
+      "The issue page's one read (Issues.PageRead): the issue, the viewer's allowances with reasons and hints and own reactions, the timeline window (head, tail, and a middle slice from `timeline_from`, their bodies within Issues.TIMELINE_BYTES, the tail first), and the label and milestone pickers (the first 100 and totals).",
   },
   {
     aspect: "issues",
@@ -163,7 +163,7 @@ const ISSUES_ROUTES: readonly Route[] = [
     accepts: read,
     subrequests: 1,
     summary:
-      "A page of the timeline: comments and events, in time order. Reviews are listed by id, the pulls aspect's to read.",
+      "A page of the timeline: comments and events, in time order, from offset `after` (`limit` items, and their bodies within Issues.TIMELINE_BYTES; the first always comes). `next` is the offset to read from next. Reviews are listed by id, the pulls aspect's to read.",
   },
   {
     aspect: "issues",

@@ -6,8 +6,9 @@ import type { Migration } from "@githost/lib/migrate";
 import migration0001 from "../../migrations/issues/0001-issues.sql";
 import migration0002 from "../../migrations/issues/0002-sweep.sql";
 import migration0003 from "../../migrations/issues/0003-reactions-order.sql";
-import migration0004 from "../../migrations/issues/0004-reach.sql";
-import migration0005 from "../../migrations/issues/0005-closing.sql";
+import migration0004 from "../../migrations/issues/0004-timeline-order.sql";
+import migration0005 from "../../migrations/issues/0005-reach.sql";
+import migration0006 from "../../migrations/issues/0006-closing.sql";
 import type * as Repo from "../repo/repo.ts";
 import * as Issues from "./issues.ts";
 import * as IssuesReach from "./issues-reach.ts";
@@ -21,8 +22,14 @@ const issuesMigrations: readonly Migration[] = [
     name: "reactions-order",
     sql: migration0003,
   },
-  { aspect: "issues", version: 4, name: "reach", sql: migration0004 },
-  { aspect: "issues", version: 5, name: "closing", sql: migration0005 },
+  {
+    aspect: "issues",
+    version: 4,
+    name: "timeline-order",
+    sql: migration0004,
+  },
+  { aspect: "issues", version: 5, name: "reach", sql: migration0005 },
+  { aspect: "issues", version: 6, name: "closing", sql: migration0006 },
 ];
 
 /** The aspect's versions table (@githost/lib/versions). */
@@ -1572,48 +1579,137 @@ function selectEvents(
 
 // ---- the timeline window ----
 
-/** The live comments and events of an issue as (kind, id), in time order: one timeline. */
-const TIMELINE_KEYS =
-  "SELECT 'comment' AS kind, comment_id AS id, created_at AS at FROM issue_comments " +
-  "WHERE number = ?1 AND deleted_at IS NULL " +
-  "UNION ALL SELECT 'event' AS kind, event_id AS id, at FROM issue_events WHERE number = ?1";
+/** A timeline item's address: its kind and id. */
+type TimelineKey = {
+  readonly kind: "comment" | "event";
+  readonly id: number;
+};
 
+/**
+ * The first `limit` items of an issue's timeline from one end (oldest first, or newest first when
+ * `newest`), skipping `skip`: each kind is one walk of its timeline index (migration 4) for at most
+ * skip + limit rows, and only those are merged in time order (at, kind, id). So the head and the
+ * tail read about 2 × limit rows however long the timeline is, and a slice deep in it reads twice
+ * its offset, never a sort of the whole.
+ */
+function timelineKeys(
+  sql: SqlStorage,
+  number: number,
+  skip: number,
+  limit: number,
+  newest: boolean,
+): TimelineKey[] {
+  if (limit <= 0) return [];
+  const dir = newest ? "DESC" : "ASC";
+  return sql
+    .exec<TimelineKey>(
+      "SELECT kind, id FROM (" +
+        "SELECT * FROM (SELECT 'comment' AS kind, comment_id AS id, created_at AS at FROM issue_comments " +
+        "WHERE number = ?1 AND deleted_at IS NULL ORDER BY created_at " +
+        dir +
+        ", comment_id " +
+        dir +
+        " LIMIT ?2) " +
+        "UNION ALL SELECT * FROM (SELECT 'event' AS kind, event_id AS id, at FROM issue_events " +
+        "WHERE number = ?1 ORDER BY at " +
+        dir +
+        ", event_id " +
+        dir +
+        " LIMIT ?2)" +
+        ") ORDER BY at " +
+        dir +
+        ", kind " +
+        dir +
+        ", id " +
+        dir +
+        " LIMIT ?3 OFFSET ?4",
+      number,
+      skip + limit,
+      limit,
+      skip,
+    )
+    .toArray();
+}
+
+/** How many live comments and events an issue's timeline holds: two counts over its indexes. */
 function countTimeline(sql: SqlStorage, number: number): number {
   return sql
     .exec<{ n: number }>(
-      "SELECT COUNT(*) AS n FROM (" + TIMELINE_KEYS + ")",
+      "SELECT (SELECT COUNT(*) FROM issue_comments WHERE number = ?1 AND deleted_at IS NULL) + " +
+        "(SELECT COUNT(*) FROM issue_events WHERE number = ?1) AS n",
       number,
     )
     .one().n;
 }
 
-/** Items [offset, offset + limit) of an issue's timeline. */
+/** An item's weight against a read's byte budget: a comment's body, an event's facts. */
+function timelineSize(item: Issues.TimelineItem): number {
+  return item.kind === "comment"
+    ? item.comment.body.length
+    : JSON.stringify(item.event.data).length;
+}
+
+/** A timeline item read by its key; undefined when it went since the keys were read. */
+function timelineItem(
+  sql: SqlStorage,
+  repoId: number,
+  key: TimelineKey,
+): Issues.TimelineItem | undefined {
+  if (key.kind === "comment") {
+    const comment = selectComment(sql, repoId, key.id);
+    return comment === undefined ? undefined : { kind: "comment", comment };
+  }
+  const event = selectEvent(sql, repoId, key.id);
+  return event === undefined ? undefined : { kind: "event", event };
+}
+
+/**
+ * Items read in key order while they fit `budget` (the first always does): what fit, and what's left
+ * of the budget. A read stops at the first that doesn't, so what it returns is contiguous.
+ */
+function readWithin(
+  sql: SqlStorage,
+  repoId: number,
+  keys: readonly TimelineKey[],
+  budget: { left: number },
+  first: boolean,
+): Issues.TimelineItem[] {
+  const out: Issues.TimelineItem[] = [];
+  for (const key of keys) {
+    const item = timelineItem(sql, repoId, key);
+    if (item === undefined) continue;
+    const size = timelineSize(item);
+    if (size > budget.left && !(first && out.length === 0)) break;
+    budget.left -= size;
+    out.push(item);
+  }
+  return out;
+}
+
+/**
+ * Items from offset `from` of an issue's timeline, at most `limit`, while they fit `maxBytes` (the
+ * first always does): GET /issues/:n/timeline's page. `next` is the offset after the last returned.
+ */
 function selectTimeline(
   sql: SqlStorage,
   repoId: number,
   number: number,
-  offset: number,
+  from: number,
   limit: number,
-): Issues.TimelineItem[] {
-  if (limit <= 0) return [];
-  const keys = sql
-    .exec<{ kind: string; id: number }>(
-      "SELECT kind, id FROM (" +
-        TIMELINE_KEYS +
-        ") ORDER BY at, kind, id LIMIT ?2 OFFSET ?3",
-      number,
-      limit,
-      offset,
-    )
-    .toArray();
-  return keys.flatMap((key): Issues.TimelineItem[] => {
-    if (key.kind === "comment") {
-      const comment = selectComment(sql, repoId, key.id);
-      return comment === undefined ? [] : [{ kind: "comment", comment }];
-    }
-    const event = selectEvent(sql, repoId, key.id);
-    return event === undefined ? [] : [{ kind: "event", event }];
-  });
+  maxBytes: number = Issues.TIMELINE_BYTES,
+): Repo.Page<Issues.TimelineItem> {
+  const keys = timelineKeys(sql, number, from, limit + 1, false);
+  const items = readWithin(
+    sql,
+    repoId,
+    keys.slice(0, limit),
+    { left: maxBytes },
+    true,
+  );
+  return {
+    items,
+    next: keys.length > items.length ? String(from + items.length) : null,
+  };
 }
 
 function selectEvent(
@@ -1633,32 +1729,57 @@ function selectEvent(
 /**
  * An issue's timeline window: the head, the tail, and a middle slice from `from` when asked. The
  * slice is clamped to lie between the head and the tail; an empty one is still a slice.
+ *
+ * Bounded twice: at most TIMELINE_HEAD + TIMELINE_TAIL + TIMELINE_SLICE items, and their bodies
+ * within `maxBytes` (TIMELINE_BYTES). The budget goes to the tail first (the newest, what a reader
+ * came for), then the head, then the slice; each part that runs out ends early, so the tail starts
+ * later (`tailFrom`), the head is shorter, or the slice is, and the gap between them is what a page
+ * loads with `timelineFrom`. The tail always holds its newest item, and a slice its first.
  */
 function selectTimelineWindow(
   sql: SqlStorage,
   repoId: number,
   number: number,
   from: number | undefined,
+  maxBytes: number = Issues.TIMELINE_BYTES,
 ): Issues.TimelineWindow {
   const total = countTimeline(sql, number);
   const headCount = Math.min(total, Issues.TIMELINE_HEAD);
-  const tailFrom = Math.max(headCount, total - Issues.TIMELINE_TAIL);
+  const nominalTail = Math.max(headCount, total - Issues.TIMELINE_TAIL);
+  const budget = { left: maxBytes };
+  // Newest first, so a cut keeps the newest; then back in time order.
+  const tail = readWithin(
+    sql,
+    repoId,
+    timelineKeys(sql, number, 0, total - nominalTail, true),
+    budget,
+    true,
+  ).reverse();
+  const tailFrom = total - tail.length;
+  const head = readWithin(
+    sql,
+    repoId,
+    timelineKeys(sql, number, 0, Math.min(headCount, tailFrom), false),
+    budget,
+    false,
+  );
   let middle: Issues.TimelineWindow["middle"] = null;
   if (from !== undefined) {
-    const start = Math.min(Math.max(from, headCount), tailFrom);
+    const start = Math.min(Math.max(from, head.length), tailFrom);
     const end = Math.min(start + Issues.TIMELINE_SLICE, tailFrom);
     middle = {
       from: start,
-      items: selectTimeline(sql, repoId, number, start, end - start),
+      items: readWithin(
+        sql,
+        repoId,
+        timelineKeys(sql, number, start, end - start, false),
+        budget,
+        // A slice asked for always makes progress, however much the tail and head took.
+        true,
+      ),
     };
   }
-  return {
-    total,
-    head: selectTimeline(sql, repoId, number, 0, headCount),
-    middle,
-    tailFrom,
-    tail: selectTimeline(sql, repoId, number, tailFrom, total - tailFrom),
-  };
+  return { total, head, middle, tailFrom, tail };
 }
 
 // ---- pickers ----
@@ -1803,6 +1924,7 @@ function putClosing(
     sql.exec("UPDATE issue_closing SET new = ? WHERE id = ?", next, newest.id);
     return { id: newest.id, created: false };
   }
+  const by = Acts.actorOf(act);
   const id = sql
     .exec<{ id: number }>(
       "INSERT INTO issue_closing (actor_id, actor_owner_id, old, new) VALUES (?, ?, ?, ?) RETURNING id",

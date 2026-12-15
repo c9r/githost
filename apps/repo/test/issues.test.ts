@@ -9,6 +9,7 @@ import * as IssuesReach from "../src/issues/issues-reach.ts";
 import { actingOf } from "../src/repo/acting.ts";
 import { pathGate } from "../src/repo/path-gate.ts";
 import * as IssuesSql from "../src/issues/issues-sql.ts";
+import type * as Issues from "../src/issues/issues.ts";
 import * as StoredSql from "../src/stored/stored-sql.ts";
 import {
   OTHER,
@@ -502,6 +503,112 @@ describe("issues: the page read", () => {
     );
     // A slice never runs into the tail.
     expect(out.late).toEqual({ from: 81, items: [] });
+  });
+
+  it("holds a window's bodies to a budget, newest first, and a page of /timeline too", async () => {
+    const out = await withCollab((access) => {
+      const { sql } = access.context;
+      const n = IssuesOps.openIssue(
+        access,
+        owner,
+        { create: { title: "Wordy" }, mentions: [] },
+        T0,
+      ).number;
+      // 45 comments of 100 characters each, c01 … c45.
+      for (let i = 1; i <= 45; i++)
+        IssuesOps.commentOn(
+          access,
+          person,
+          {
+            number: n,
+            body: "c" + String(i).padStart(2, "0") + "x".repeat(97),
+            mentions: [],
+          },
+          T0 + i,
+        );
+      const window = (from: number | undefined, maxBytes: number) =>
+        IssuesSql.selectTimelineWindow(sql, 1001, n, from, maxBytes);
+      return {
+        plain: window(undefined, 2550),
+        sliced: window(5, 2550),
+        tight: window(undefined, 150),
+        page: IssuesSql.selectTimeline(sql, 1001, n, 0, 10, 350),
+        last: IssuesSql.selectTimeline(sql, 1001, n, 44, 10, 350),
+      };
+    });
+    const names = (items: readonly Issues.TimelineItem[]): string[] =>
+      items.map((item) =>
+        item.kind === "comment" ? item.comment.body.slice(0, 3) : "event",
+      );
+    const range = (a: number, b: number): string[] =>
+      Array.from(
+        { length: b - a + 1 },
+        (_, i) => "c" + String(a + i).padStart(2, "0"),
+      );
+    // The tail's 20 take 2,000; the head gets the 5 that fit in what's left, and the gap is 5…24.
+    expect(out.plain.total).toBe(45);
+    expect(names(out.plain.tail)).toEqual(range(26, 45));
+    expect(out.plain.tailFrom).toBe(25);
+    expect(names(out.plain.head)).toEqual(range(1, 5));
+    // A slice asked for always makes progress, even with the budget spent.
+    expect(out.sliced.middle?.from).toBe(5);
+    expect(names(out.sliced.middle?.items ?? [])).toEqual(range(6, 6));
+    // The newest item always comes.
+    expect(names(out.tight.tail)).toEqual(range(45, 45));
+    expect(out.tight.tailFrom).toBe(44);
+    expect(out.tight.head).toEqual([]);
+    expect(names(out.page.items)).toEqual(range(1, 3));
+    expect(out.page.next).toBe("3");
+    expect(names(out.last.items)).toEqual(range(45, 45));
+    expect(out.last.next).toBeNull();
+  });
+
+  it("reads a window from the timeline's two ends, not by sorting the whole of it", async () => {
+    const out = await withCollab((access) => {
+      const n = IssuesOps.openIssue(
+        access,
+        owner,
+        { create: { title: "Busy" }, mentions: [] },
+        T0,
+      ).number;
+      for (let i = 1; i <= 1000; i++)
+        IssuesOps.commentOn(
+          access,
+          person,
+          { number: n, body: "c" + String(i), mentions: [] },
+          T0 + i,
+        );
+      // Count the rows every statement of the read walks.
+      const cursors: { readonly rowsRead: number }[] = [];
+      const { sql } = access.context;
+      const counted = new Proxy(sql, {
+        get(target, key, receiver) {
+          if (key !== "exec")
+            return Reflect.get(target, key, receiver) as unknown;
+          return (query: string, ...bindings: unknown[]) => {
+            const cursor = target.exec(query, ...bindings);
+            cursors.push(cursor);
+            return cursor;
+          };
+        },
+      });
+      const window = IssuesSql.selectTimelineWindow(
+        counted,
+        1001,
+        n,
+        undefined,
+      );
+      return {
+        total: window.total,
+        head: window.head.length,
+        tail: window.tail.length,
+        rows: cursors.reduce((sum, c) => sum + c.rowsRead, 0),
+      };
+    });
+    expect(out).toMatchObject({ total: 1000, head: 20, tail: 20 });
+    // Two counts over the indexes (1,000 entries) and about 40 rows for each end, plus the 40 items
+    // and their reactions; sorting the whole timeline once per part read 3,000 more.
+    expect(out.rows).toBeLessThan(1400);
   });
 
   it("says what the caller may do and why not, and folds in the pickers", async () => {
