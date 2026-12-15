@@ -66,11 +66,11 @@ jobs:
             node scripts/gate.ts --only tsc,unit
           fi
       # The gateway–engine contract across one deploy (scripts/contract.ts, ARCHITECTURE.md "Across
-      # a deploy"): this landing's gateway with the engine production runs, and the reverse. What
-      # production runs is the `deployed` tag when the deploy keeps it there, else the newest release
-      # tag on this branch.
+      # a deploy"): this landing's gateway with the engine githost.ai runs, and the reverse. What it
+      # runs is `deployed/githost.ai` (a deploy moves its instance's tag when it can push it), else
+      # the newest release tag on this branch.
       - name: Contract
         if: github.event_name == 'merge_group'
         run: |
-          other=$(git rev-parse -q --verify 'refs/tags/deployed^{commit}' || git describe --tags --abbrev=0 --match 'v*' HEAD)
+          other=$(git rev-parse -q --verify 'refs/tags/deployed/githost.ai^{commit}' || git describe --tags --abbrev=0 --match 'v*' HEAD)
           node scripts/contract.ts --other "$other"
