@@ -20,6 +20,7 @@
     "./claims-cache": "./src/claims-cache.ts",
     "./ratelimit": "./src/ratelimit.ts",
     "./inbound": "./src/inbound.ts",
+    "./versions": "./src/versions.ts",
     "./runtime": {
       "types": "./src/runtime.d.ts"
     },
