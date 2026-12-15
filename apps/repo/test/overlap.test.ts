@@ -729,3 +729,43 @@ describe("overlap: the built-in watch (the gateway's WATCHED)", () => {
     });
   });
 });
+
+describe("overlap: the feed's row (the gateway's collab.overlap)", () => {
+  it("records one overlap.found per new overlap, with both refs, the shared paths and who's on each side; a repeat records none", async () => {
+    await withCollab(async (access) => {
+      const { sql } = access.context;
+      const found = () =>
+        sql
+          .exec<{ subjectId: string; actorId: number | null; payload: string }>(
+            "SELECT subject_id AS subjectId, actor_id AS actorId, payload FROM repo_events WHERE type = 'overlap.found' ORDER BY seq",
+          )
+          .toArray()
+          .map((r) => ({ ...r, payload: JSON.parse(r.payload) as unknown }));
+      push(access, person, "main", A, changed("README.md"));
+      push(access, agent, "tiles", B, changed("src/map.ts", "src/tiles.ts"));
+      await foldAll(access);
+      expect(found()).toEqual([]);
+      push(access, agent2, "nav", C, changed("src/map.ts", "src/nav.ts"));
+      await foldAll(access);
+      expect(found()).toEqual([
+        {
+          subjectId: HEADS + "nav",
+          actorId: AGENT2,
+          payload: {
+            ref: HEADS + "nav",
+            otherRef: HEADS + "tiles",
+            paths: ["src/map.ts"],
+            pathsTotal: 1,
+            pull: null,
+            otherPull: null,
+            other: { agentId: AGENT, ownerId: OWNER },
+          },
+        },
+      ]);
+      // The same overlap pushed again: told already, no new row.
+      push(access, agent2, "nav", D, changed("src/map.ts"));
+      await foldAll(access);
+      expect(found()).toHaveLength(1);
+    });
+  });
+});
