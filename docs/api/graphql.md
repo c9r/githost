@@ -29,17 +29,11 @@ GitHub's GraphQL API, the subset `gh` sends (pinned gh 2.107.0: repo view/clone/
 
 So a request's subrequests can't grow with the data. A list is one REST page, whatever the page holds. Per-item detail is asked about one object at a time, as gh does (`pr view`, `issue view`). Every answer carries `x-githost-graphql-plan`, the plan's worst case, beside `x-githost-subrequests`, the measured count. githost's tests hold measured ≤ plan ≤ each operation's ceiling for every operation gh sends. gh's heaviest operations, `pr view` and `pr checks`, plan 10: authorize 3 and the pull request's view 7 (below), which carries its comments, its head commit's checks and its base's required contexts. They measure 8.
 
-A pull request asked for by number or id is read through `GET /api/v3/repos/{owner}/{repo}/pulls/{n}/view`: a githost extension, not a GitHub route (also `/api/repos/:repo/…`), one Repo Durable Object read, with GET pull's calls exactly (at most 10 with authorize; 304 when unchanged, as GET pull). It answers `{pull, reviews, review_comments, comments, comments_last, check_runs, status, required_checks}`:
-- `pull`, `reviews`, `review_comments`, `comments`: each `{status, body, link}` as its own GET would answer it (GET pull with `viewer`; the first 100 reviews, review comments and conversation comments);
-- `comments_last`: `{offset, body}`, at least the last 100 conversation comments, from `offset`;
-- `check_runs` and `status`: the head commit's, as `GET …/commits/{sha}/check-runs?per_page=100` (latest) and `…/status?per_page=100` answer them; null without `checks:read`;
-- `rollup`: the head commit's, as `GET …/commits/{sha}/rollup?offset=<checks_offset>` answers it (docs/api/ci.md): counts over every check run and status, and 100 contexts from `?checks_offset=` (default 0); null without `checks:read`. `statusCheckRollup`'s `state` and counts come from it, so a failing check past the first 100 makes it `FAILURE`. Its `contexts` page forward: a request's `contexts(after:)` cursor goes to the view as `checks_offset`, so `gh pr checks` reads every page within its 10. Every `contexts` in one request asks from the same cursor, and `before` isn't served;
-- `required_checks`: the base branch's required checks at the head, null without `checks:read`:
-  `[{context, app_id, state, satisfied_by, reported_by}]`. `app_id` is the source the rule wants
-  (15368: githost's runner; null: any). `state` is one of `success`, `pending`, `failure`,
-  `missing`, or `reported`: the rule wants the runner and only a report exists. `satisfied_by` and
-  `reported_by` are `{type: "check_run"|"status", id, app_id, login, run_id, url}` or null.
-  `satisfied_by` is what made the check pass. `reported_by` is a report that didn't count.
+A pull request asked for by number or id is read in one call to its repository's Repo object, the pull request's view, then one directory batch for the names it holds. The view isn't a REST route: GraphQL is its only reader, and `GET …/pulls/{n}` and the pull request's other REST routes answer GitHub's shapes. It carries:
+- the pull request as GET pull answers it, with the caller's `viewer`;
+- the first 100 submitted reviews and the first 100 conversation comments, oldest first, and at least the last 100 comments;
+- the head commit's rollup, as `GET …/commits/{sha}/rollup?offset=` answers it (docs/api/ci.md), null without `checks:read`: counts over every check run and status, and 100 contexts from the request's cursor. `statusCheckRollup`'s `state` and counts come from it, so a failing check past the first 100 makes it `FAILURE`. Its `contexts` page forward: a request's `contexts(after:)` cursor goes to the view, so `gh pr checks` reads every page within its 10. Every `contexts` in one request asks from the same cursor, and `before` isn't served;
+- the base branch's required status check contexts, by name: `isRequired` on a check context answers from them.
 
 `createPullRequest` from a fork (`headRepositoryId` another repository's, or a `headRefName` of `"owner:branch"`) is `POST …/pulls`' fork path, which authorizes the fork itself: it plans 10 (authorize 3 for the parent, the fork path 7), as `gh pr create -H owner:branch` sends it.
 
