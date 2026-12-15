@@ -2133,7 +2133,7 @@ describe("the feed and reviews, as a reader sees them", () => {
     ).toEqual([1]);
   });
 
-  it("lists only pull requests or only issues, with a pull's own state and the reader's role", async () => {
+  it("lists only pull requests or only issues, with a pull's own state, the reader's verdict and role", async () => {
     const t = tenantName("org");
     const pull: Reviews.Pull = {
       baseRef: "main",
@@ -2144,6 +2144,11 @@ describe("the feed and reviews, as a reader sees them", () => {
       additions: 12,
       deletions: 3,
       changedFiles: 2,
+      verdicts: [
+        { accountId: A.member, state: "changes_requested", current: true },
+        { accountId: A.person, state: "approved", current: false },
+      ],
+      verdictsMore: false,
     };
     await deliver(t, orgStream, [
       review(2, 1, { kind: "issue", comments: 4 }),
@@ -2152,15 +2157,33 @@ describe("the feed and reviews, as a reader sees them", () => {
     const pulls = reviewsOf(
       await ok(t, "GET", "/reviews?kind=pull", as("member")),
     );
+    // A reader sees their own verdict, not everyone's.
+    const { verdicts: _all, ...listed } = pull;
     expect(pulls.reviews).toEqual([
       expect.objectContaining({
         number: 2,
         kind: "pull",
         comments: 1,
-        pull,
+        pull: {
+          ...listed,
+          myVerdict: { state: "changes_requested", current: true },
+        },
         role: "read",
       }),
     ]);
+    const asPerson = reviewsOf(
+      await ok(t, "GET", "/reviews?kind=pull", as("person")),
+    );
+    expect(asPerson.reviews[0]?.pull?.myVerdict).toEqual({
+      state: "approved",
+      current: false,
+    });
+    const asStranger = reviewsOf(
+      await ok(t, "GET", "/reviews?kind=pull&filter=all", as("stranger")),
+    );
+    expect(asStranger.reviews.map((r) => r.pull?.myVerdict ?? null)).toEqual(
+      asStranger.reviews.map(() => null),
+    );
     const issues = reviewsOf(
       await ok(t, "GET", "/reviews?kind=issue", as("member")),
     );
