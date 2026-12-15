@@ -18,6 +18,7 @@ import type * as Merge from "../src/merge/merge.ts";
 import * as ProtectionSql from "../src/protection/protection-sql.ts";
 import * as Protection from "../src/protection/protection.ts";
 import * as PullsOps from "../src/pulls/pulls-ops.ts";
+import * as ProvenanceSql from "../src/provenance/provenance-sql.ts";
 import * as PullsSql from "../src/pulls/pulls-sql.ts";
 import * as RefsSql from "../src/refs/refs-sql.ts";
 import type * as Engine from "../src/repo/engine-port.ts";
@@ -287,6 +288,52 @@ describe("MergePath", () => {
     expect(calls[1]?.params["message"]).toBe(
       "Wrap the header (#1)\n\nFixes the overlap.\n",
     );
+  });
+
+  it("keeps a pull's sessions: the open pulls at a head, each URL once, at most MAX_PULL_SESSIONS", async () => {
+    const out = await withCollab(async (base) => {
+      const w = world(base, () => merged());
+      const n = openPull(w.access);
+      const { sql } = w.access.context;
+      const at = ProvenanceSql.selectOpenPullsAt(
+        sql,
+        w.access.context.entity.repoId,
+        [A, B],
+      );
+      const urls = Array.from(
+        { length: ProvenanceSql.MAX_PULL_SESSIONS + 3 },
+        (_, i) => "https://claude.ai/code/session_" + String(i),
+      );
+      ProvenanceSql.addPullSessions(
+        sql,
+        at,
+        [urls[0] ?? "", urls[0] ?? ""],
+        AGENT,
+        T0,
+      );
+      ProvenanceSql.addPullSessions(sql, at, urls, OWNER, T0 + 1);
+      return {
+        n,
+        at,
+        sessions:
+          PullsSql.selectRow(sql, n) === undefined
+            ? null
+            : sql
+                .exec<{ session_id: string; agent_id: number }>(
+                  "SELECT session_id, agent_id FROM pull_sessions WHERE number = ? ORDER BY attached_at, session_id",
+                  n,
+                )
+                .toArray()
+                .map((r) => ({ ...r })),
+      };
+    });
+    expect(out.at).toEqual([out.n]);
+    expect(out.sessions).toHaveLength(20);
+    // The first, attached once by the agent, keeps its attacher.
+    expect(out.sessions?.[0]).toEqual({
+      session_id: "https://claude.ai/code/session_0",
+      agent_id: AGENT,
+    });
   });
 
   it("records a rebase's commits as the merger's, each with its original's session and origin", async () => {
