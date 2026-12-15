@@ -879,6 +879,54 @@ describe("membership", () => {
     expect(res.status).toBe(422);
   });
 
+  it("lets the person who owns an invited agent accept for it, as the directory names its owner", async () => {
+    // The agent as the directory has it: person's.
+    await addAccount(env.directory, { id: A.person, login: "mona" });
+    await env.directory
+      .prepare(
+        "INSERT OR IGNORE INTO agents (id, owner_id, name, name_lc) VALUES (?, ?, 'scout', 'scout')",
+      )
+      .bind(A.agent, A.person)
+      .run();
+    const made: unknown = await ok(
+      t(),
+      "POST",
+      "/reach/invitations",
+      as("person"),
+      {
+        kind: "repo",
+        repoId: REPOS.orgRepo,
+        inviteeId: A.agent,
+        role: "write",
+      },
+    );
+    const id = Number(Reflect.get(Object(made), "inviteId"));
+    const path = "/reach/invitations/" + String(id);
+    const stranger = await call(t(), "POST", path + "/accept", as("stranger"));
+    expect(stranger.status).toBe(403);
+    await stranger.text();
+    // Declining is for the invitee, its owner or an admin: to a stranger the private repository's
+    // invitation isn't there.
+    const declined = await call(t(), "DELETE", path, as("stranger"));
+    expect(declined.status).toBe(404);
+    await declined.text();
+    const accepted = await call(t(), "POST", path + "/accept", as("person"));
+    expect(accepted.status).toBe(204);
+    // The grant is the agent's, not the person's who answered.
+    expect(
+      await ok(
+        t(),
+        "GET",
+        "/reach/role?repoId=" +
+          String(REPOS.orgRepo) +
+          "&accountId=" +
+          String(A.agent) +
+          "&chain=",
+        repoSvc("authorize"),
+      ),
+    ).toMatchObject({ role: "write" });
+  });
+
   it("checks the route's callers before anything else", async () => {
     const anon = await call(t(), "GET", "/reach/members", {
       kind: "anonymous",
