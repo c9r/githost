@@ -1,21 +1,12 @@
 // RepoService's release asset streams, as a typed client (backend-client): an upload streamed in
 // and a download streamed back, on the caller's claim (a front's S(front, collab), or a principal's
 // seal). Server-only: it streams bodies, so it types with Workers' own Request and Response.
-import type { Response as WorkersResponse } from "@cloudflare/workers-types";
 import { formatAuthorization } from "@githost/lib/domain-fetch";
-import {
-  type DomainStreamStub,
-  fetchDomainStream,
-} from "@githost/lib/domain-fetch-stream";
+import { fetchDomainStream } from "@githost/lib/domain-fetch-stream";
 import { fromHttpErrorResponse } from "@githost/lib/http-error";
 import { pathSegment as seg, queryString } from "../client-url.ts";
 import type * as Releases from "./releases.ts";
-
-/** RepoService as a streamed body's caller holds it, and the caller's claim. */
-interface ReleasesServiceAccess {
-  readonly RepoService: DomainStreamStub;
-  readonly token: string;
-}
+import type { ReleasesServiceAccess } from "./releases-download-client.ts";
 
 /**
  * `POST /repos/:repoId/releases/:releaseId/assets?name=&label=`: upload an asset, `body` its
@@ -55,25 +46,6 @@ async function uploadAsset(
   return await response.json<Releases.AssetVal>();
 }
 
-/**
- * `GET /repos/:repoId/releases/assets/:assetId`: an asset's bytes (contents:read; a draft's,
- * contents:write), counted as a download: the answer as RepoService gives it, its body streaming
- * from R2, with Content-Type, Content-Length and `Content-Disposition: attachment`. 404 no such
- * uploaded asset.
- */
-async function downloadAsset(
-  access: ReleasesServiceAccess,
-  repoId: number,
-  assetId: number,
-): Promise<WorkersResponse> {
-  const response = await fetchDomainStream(
-    access.RepoService,
-    "https://repo/repos/" + seg(repoId) + "/releases/assets/" + seg(assetId),
-    { method: "GET", headers: formatAuthorization(access.token) },
-  );
-  if (!response.ok) throw await fromHttpErrorResponse(response);
-  return response;
-}
-
 export type { ReleasesServiceAccess };
-export { downloadAsset, uploadAsset };
+export { downloadAsset } from "./releases-download-client.ts";
+export { uploadAsset };
