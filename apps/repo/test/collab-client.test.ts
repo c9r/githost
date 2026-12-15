@@ -36,6 +36,10 @@ const CASES: Readonly<Record<keyof typeof F, Case>> = {
     f: F.theOwnerListsBodyVersions,
     call: (a) => IssuesClient.listVersions(a, R, "issue/1/body"),
   },
+  aReaderCantReadAnothersCommentHistory: {
+    f: F.aReaderCantReadAnothersCommentHistory,
+    call: (a) => IssuesClient.listVersions(a, R, "comment/1"),
+  },
   aPersonOpensAnIssue: {
     f: F.aPersonOpensAnIssue,
     call: (a) => IssuesClient.open(a, R, F.aPersonOpensAnIssue.body),

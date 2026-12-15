@@ -40,7 +40,8 @@ function fakes(
             epoch: 1,
             refs: [],
             paths: [],
-            grantVersion: null,
+            // Production's answer for an unrestricted agent (and ignored for a person).
+            grantVersion: 0,
             grant: null,
             teams: [],
           };
@@ -194,6 +195,16 @@ describe("issues over HTTP", () => {
     expect(
       (await call(stub, OWNER, "PATCH", "/issues/versions", {})).status,
     ).toBe(405);
+    // A history holds what was replaced: only who may change the thing reads it (its author,
+    // or triage and up, which a write member has).
+    expect(
+      (await call(stub, OTHER, "GET", "/issues/versions?thing=issue/1/body"))
+        .status,
+    ).toBe(404);
+    expect(
+      (await call(stub, MEMBER, "GET", "/issues/versions?thing=issue/1/body"))
+        .status,
+    ).toBe(200);
     expect((await call(stub, OWNER, "GET", "/issues/abc")).status).toBe(404);
     expect(
       (await call(stub, OWNER, "POST", "/issues", { title: 3 })).status,
@@ -363,6 +374,8 @@ describe("the collab fixtures, replayed against the Domain", () => {
         },
       ],
       [person, "PATCH", "/issues/1", { body: "On 390 px." }],
+      [person, "POST", "/issues/1/comments", { body: "The token is hunter2." }],
+      [person, "PATCH", "/issues/comments/1", { body: "(token removed)" }],
     ];
     for (const [caller, method, path, body] of seeds) {
       const res = await send(stub, caller, method, path, body);

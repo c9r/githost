@@ -1344,6 +1344,35 @@ function fieldOf(v: unknown, name: string): unknown {
 }
 
 /**
+ * Whether `acting` may read `thingId`'s history (GET …/versions): who may make the change, as
+ * restoreVersion asks. A history holds what someone replaced or deleted (a comment that leaked a
+ * secret and was edited away), so reading the thing isn't enough. The route answers 404 when not,
+ * the same as a missing thing.
+ */
+function mayReadHistory(
+  access: Repo.ContextAccess,
+  acting: Issues.Acting,
+  thingId: string,
+): boolean {
+  const { sql } = access.context;
+  const [kind, idText, part] = thingId.split("/");
+  const id = Number(idText);
+  if (!Number.isSafeInteger(id) || id < 1) return false;
+  const triage = atLeast(acting, "triage");
+  if (kind === "issue") {
+    const row = IssuesSql.selectRow(sql, id);
+    if (row === undefined) return false;
+    const authored = part === "title" || part === "body" || part === "state";
+    return triage || (authored && isAuthor(acting, row.authorId));
+  }
+  if (kind === "comment") {
+    const row = IssuesSql.selectCommentRow(sql, id);
+    return row !== undefined && (triage || isAuthor(acting, row.authorId));
+  }
+  return (kind === "label" || kind === "milestone") && triage;
+}
+
+/**
  * POST …/versions/:v/restore: bring a prior version back as the current value, through the same
  * rules as the change it undoes (so who may restore is who may make the change). The restore is a
  * new version itself ("restore v<N>"); history is never rewritten.
@@ -1767,6 +1796,7 @@ export {
   sweep,
   viewerOf,
   readIssuePage,
+  mayReadHistory,
   mustIssue,
   notFound,
   PICKER_LIMIT,

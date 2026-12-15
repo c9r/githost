@@ -440,7 +440,11 @@ async function routeIssues(
       return json(IssuesSql.selectLinkFacts(sql, Parse.parseLinkNumbers(url)));
     }
     case "GET /issues/versions": {
-      await can(access, "issues:read");
+      const acting = await writer(access, "issues:read");
+      const thing = url.searchParams.get("thing");
+      if (thing === null) return Parse.contract("thing is required");
+      if (!IssuesOps.mayReadHistory(access, acting, thing))
+        return IssuesOps.notFound("no such thing " + thing);
       return versionsOf(access, IssuesSql.VERSIONS_TABLE, url);
     }
     case "POST /issues/versions/restore": {

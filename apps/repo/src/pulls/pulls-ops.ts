@@ -1396,6 +1396,62 @@ function fieldOf(v: unknown, name: string): unknown {
 }
 
 /**
+ * Whether `acting` may read `thingId`'s history: who may make the change (restoreVersion's rules),
+ * as IssuesOps.mayReadHistory says why. A pending review's versions are filtered to its author's
+ * own by the route.
+ */
+function mayReadHistory(
+  access: Repo.ContextAccess,
+  acting: Issues.Acting,
+  thingId: string,
+): boolean {
+  const { sql } = access.context;
+  const [kind, idText] = thingId.split("/");
+  const id = Number(idText);
+  if (!Number.isSafeInteger(id) || id < 1) return false;
+  const own = (authorId: number): boolean =>
+    authorId === acting.actor.accountId;
+  if (kind === "review") {
+    const r = sql
+      .exec<{ authorId: number }>(
+        "SELECT author_id AS authorId FROM reviews WHERE review_id = ?",
+        id,
+      )
+      .toArray()[0];
+    return (
+      r !== undefined && (own(r.authorId) || IssuesOps.atLeast(acting, "write"))
+    );
+  }
+  if (kind === "review-comment") {
+    const row = PullsSql.selectReviewCommentRow(sql, id);
+    return (
+      row !== undefined &&
+      (own(row.authorId) || IssuesOps.atLeast(acting, "triage"))
+    );
+  }
+  if (kind === "thread") {
+    const thread = PullsSql.selectThreadRow(sql, id);
+    const issue =
+      thread === undefined
+        ? undefined
+        : IssuesSql.selectRow(sql, thread.number);
+    return (
+      issue !== undefined &&
+      (own(issue.authorId) || IssuesOps.atLeast(acting, "write"))
+    );
+  }
+  if (kind === "pending") return true;
+  if (kind === "pull") {
+    const issue = IssuesSql.selectRow(sql, id);
+    return (
+      issue !== undefined &&
+      (own(issue.authorId) || IssuesOps.atLeast(acting, "triage"))
+    );
+  }
+  return false;
+}
+
+/**
  * POST …/versions/:v/restore for the pulls aspect's things, through the same rules as the change it
  * undoes. A restore is a new version itself; history is never rewritten.
  */
@@ -1893,6 +1949,7 @@ export {
   MAX_TRACKING,
   readPullPage,
   readIssuePage,
+  mayReadHistory,
   reactOnLine,
   unreactOnLine,
   mustPull,
