@@ -508,7 +508,7 @@ const TENANT_ROUTES: readonly Route[] = [
     accepts: [principal],
     subrequests: 0,
     summary:
-      "An agent's repositories, at its home (?accountId=&chain=&after=&limit=): the home's with the role it acts with, and its grants elsewhere with the role as granted; for the agent, its person or an org's owners.",
+      "An agent's repositories, at its home (?accountId=&chain=&after=&limit=): the home's with the role it acts with, and its grants elsewhere with the role as granted; for the agent, anyone in its chain, or the Tenant's owners.",
   },
   {
     aspect: "views",
@@ -517,7 +517,7 @@ const TENANT_ROUTES: readonly Route[] = [
     accepts: [principal],
     subrequests: 0,
     summary:
-      "An agent's activity, at its home (?accountId=&cursor=&limit=): every event it acted in at any Tenant, newest first, from the last 90 days (retainedSince); for the agent, its person or an org's owners.",
+      "An agent's activity, at its home (?accountId=&chain=&cursor=&limit=): every event it acted in at any Tenant, newest first, from the last 90 days (retainedSince); for the agent, anyone in its chain, or the Tenant's owners.",
   },
   {
     aspect: "views",
