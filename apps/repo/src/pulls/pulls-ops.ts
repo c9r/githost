@@ -1761,6 +1761,9 @@ function resolveThread(
       !IssuesOps.atLeast(acting, "write")
     )
       forbidden("only the pull request's author or someone with write access");
+    // A locked conversation is settled by those who write here, its author no more (main: triage).
+    if (issue.locked !== 0 && !IssuesOps.atLeast(acting, "write"))
+      forbidden("this conversation is locked");
     if ((thread.resolvedAt !== null) === resolved) return;
     keep(
       access,
