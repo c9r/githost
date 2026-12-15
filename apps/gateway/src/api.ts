@@ -584,8 +584,15 @@ async function repoRoutes(
   if (a === "grants" && b !== undefined && (m === "PUT" || m === "DELETE")) {
     need(c, "members:admin");
     if (m === "DELETE") {
-      if ((await c.stub.removeCollaborator(b, actor(c))) !== null)
-        await TenantReads.hideRemoved(env, b, c.ref.owner, c.ref.id);
+      const removed = await c.stub.removeCollaborator(b, actor(c));
+      if (removed !== null)
+        await TenantReads.hideRemoved(
+          env,
+          b,
+          c.ref.owner,
+          c.ref.id,
+          removed.seq,
+        );
       return new Response(null, { status: 204 });
     }
     const v = await body(req);

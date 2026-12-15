@@ -155,9 +155,6 @@ A merge that the branch's rule doesn't allow yet answers 405 with
 Someone with write access, other than the author, approves the current head. A new push needs a
 new approval. [Review](pull-requests.md#review-approve-request-changes-or-ask)
 
-### `approval required`: `approve the current head yourself, then merge`
-On a protected branch, whoever merges must have approved the head.
-
 ### `changes requested`: `<logins> requested changes: push a fix and ask them to review again (or a maintainer dismisses the review)`
 
 ### `checks failing`: `required checks failed at <sha>: <names>; fix and push`

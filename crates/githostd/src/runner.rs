@@ -72,6 +72,17 @@ pub struct State {
     /// Folders of agents with no session here, by login.
     #[serde(default)]
     pub ended: BTreeMap<String, EndedFolder>,
+    /// The time of each agent's last `ended/<login>/<time>` branch, so the next is later: two
+    /// sessions of one agent ending within a second would otherwise name one branch, and the
+    /// second push would be refused, its work not kept.
+    #[serde(default)]
+    pub ended_at: BTreeMap<String, i64>,
+}
+
+/// The time for an agent's next `ended/<login>/<time>` branch: now, or one second past its last
+/// branch's if that's now or later, so no two ends of one agent name the same branch.
+fn next_ended_at(last: Option<i64>, now: i64) -> i64 {
+    last.map_or(now, |l| now.max(l + 1))
 }
 
 pub struct Runner {
@@ -896,6 +907,7 @@ impl Runner {
         let bytes = disk::remove(&self.root(), &f.workdir)?;
         self.with_state(|st| {
             st.ended.remove(login);
+            st.ended_at.remove(login);
         });
         v["reclaimed"] = json!({ "bytes": bytes, "path": f.workdir });
         record(
@@ -924,7 +936,12 @@ impl Runner {
         let mut all_kept = true;
         match &token {
             Ok(t) => {
-                let branch = format!("ended/{}/{}", s.agent.login, stamp(now()));
+                let at = self.with_state(|st| {
+                    let at = next_ended_at(st.ended_at.get(&s.agent.login).copied(), now());
+                    st.ended_at.insert(s.agent.login.clone(), at);
+                    at
+                });
+                let branch = format!("ended/{}/{}", s.agent.login, stamp(at));
                 let ctx = ended::Ctx {
                     host: self.cfg.host(),
                     login: &s.agent.login,
@@ -1481,5 +1498,20 @@ impl Runner {
             json!({ "stopped": "signal", "sessions_left_running": self.running() }),
         );
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::next_ended_at;
+
+    #[test]
+    fn an_agents_ended_branches_never_share_a_second() {
+        assert_eq!(next_ended_at(None, 100), 100);
+        assert_eq!(next_ended_at(Some(90), 100), 100);
+        // Two ends in the same second (the e2e's stop, resume, stop): the second takes the next.
+        assert_eq!(next_ended_at(Some(100), 100), 101);
+        // And a third within it, after that.
+        assert_eq!(next_ended_at(Some(101), 100), 102);
     }
 }

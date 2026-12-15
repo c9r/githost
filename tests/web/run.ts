@@ -4347,7 +4347,9 @@ try {
       expect(v.length === 0, v.join("\n    "));
       const again = await wb.post(page, { name: "Field notes", parent: "" });
       expect(
-        again.status === 200 && again.html.includes("Not started."),
+        again.status === 200 &&
+          again.html.includes("Not started.") &&
+          again.html.includes("path=field-notes%2FSTATUS.md"),
         `again: ${again.status}`,
       );
       const blank = await wb.get("/acceptance/blank/projects");
@@ -5172,6 +5174,28 @@ try {
           there.html.lastIndexOf("Write the launch copy") >
             there.html.indexOf(">Doing <"),
         `a move to another column writes its state: ${across.status}`,
+      );
+      // The issue's own page tells its history, a run of one person's moves as one row: to the
+      // top, down, up and across, a minute apart at most, are one move from Todo to Doing.
+      // The history is read a moment after the push: read the page until it has the last move.
+      const filePage = "/acceptance/brd/issues/launch/issues/copy.md";
+      const boardRows = (html: string) =>
+        (html.match(/(moved|reordered) this[^<]*/g) ?? []).map((l) => l.trim());
+      let story = await b.get(filePage);
+      for (
+        let i = 0;
+        i < 40 && !boardRows(story.html).some((l) => l.includes("Doing"));
+        i++
+      ) {
+        await new Promise((ok) => setTimeout(ok, 250));
+        story = await b.get(filePage);
+      }
+      expect(
+        story.status === 200 &&
+          boardRows(story.html).length === 1 &&
+          boardRows(story.html)[0] ===
+            "moved this from Todo to Doing, and reordered it",
+        `the issue's history has its run of moves as one row: ${story.status} ${JSON.stringify(boardRows(story.html))}`,
       );
       const stuck = await b.post(page, {
         path: "launch/issues/old.md",

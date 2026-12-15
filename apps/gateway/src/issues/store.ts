@@ -453,7 +453,7 @@ export function teamMentions(text: string | null | undefined): string[] {
   return [...out].slice(0, MAX_TEAM_MENTIONS);
 }
 /** People mentioned in text: `@login`, but not the org half of an `@org/team`. */
-function peopleMentions(text: string | null | undefined): string[] {
+export function peopleMentions(text: string | null | undefined): string[] {
   return mentions(
     (text ?? "").replace(TEAM_MENTION, (m) => m.slice(0, m.indexOf("@"))),
   );

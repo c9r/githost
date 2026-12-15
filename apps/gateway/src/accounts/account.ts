@@ -2984,24 +2984,40 @@ export class Account extends CountedDurableObject<Env> {
       }[];
     },
   ): Promise<T> {
-    const out = this.ctx.storage.transactionSync(() => {
+    return (await this.changeAt(by, fn)).out;
+  }
+
+  /** change, with the seq of each event it appended, in order. */
+  private async changeAt<T>(
+    by: EventActor,
+    fn: (org: AccountInfo) => {
+      out: T;
+      events: {
+        type: string;
+        action: string;
+        payload: Record<string, unknown>;
+      }[];
+    },
+  ): Promise<{ out: T; seqs: number[] }> {
+    const done = this.ctx.storage.transactionSync(() => {
       const org = this.org();
       const r = fn(org);
       if (r.events.length > 0) this.identify(org);
-      for (const e of r.events)
+      const seqs = r.events.map((e) =>
         emit(this.sql, {
           type: e.type,
           action: e.action,
           actor: by,
           payload: e.payload,
-        });
-      return r.out;
+        }),
+      );
+      return { out: r.out, seqs };
     });
     await this.outbox.flush();
     // V2-2: a member who left or came back has agents to mark or clear, on the alarm.
     if (this.sql.exec("SELECT 1 FROM orphan_jobs LIMIT 1").toArray().length > 0)
       await alarmBy(this.ctx.storage, Date.now() + 50);
-    return out;
+    return done;
   }
 
   /**
@@ -3345,8 +3361,13 @@ export class Account extends CountedDurableObject<Env> {
    * Remove a member and their team memberships (the index drops those on member_removed). The
    * org's agents they made are marked stopped, and its owners hear once, on this DO's alarm (V2-2).
    */
-  async removeMember(login: string, by: EventActor): Promise<boolean> {
-    const removed = await this.change(by, () => {
+  /**
+   * Remove `login` from the org: the seq of its `member_removed` event (accounts/orgs.ts hands it
+   * to hideRemoved, which applies it to their home's index at once), or null when they weren't a
+   * member.
+   */
+  async removeMember(login: string, by: EventActor): Promise<number | null> {
+    const { out: removed, seqs } = await this.changeAt(by, () => {
       const lc = login.toLowerCase();
       const m = this.sql
         .exec<{ login: string; role: "member" | "owner" }>(
@@ -3382,7 +3403,7 @@ export class Account extends CountedDurableObject<Env> {
             : [],
       };
     });
-    return removed;
+    return removed ? (seqs[0] ?? null) : null;
   }
 
   /** A member came back: their agents marked stopped here are cleared, on the alarm (V2-2). */
