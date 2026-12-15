@@ -62,7 +62,7 @@ const truncated = home.truncated;
 const motion = conflicting.length + onAuthor.length + drafts.length;
 
 // Since you last looked: the person's own read marker (FEED_MARK), kept in their Inbox so a phone
-// and a laptop share one place; a marker never set is undefined. The feed is the newest page, those
+// and a laptop share one place; a marker never set is undefined. The feed is what Home read, those
 // after the marker shown; with no marker, all of it.
 // Decisions asked of the viewer, in every repository they read, oldest asked first.
 const asked: AskedDecisions = home.asked;
@@ -70,10 +70,10 @@ const seen = home.seen;
 const recent = { events: [...home.events] };
 const feed = { events: seen !== undefined ? recent.events.filter((e) => e.at > seen) : recent.events };
 const newest = Math.max(0, ...recent.events.map((e) => e.at));
-// The feed reads its newest page: when the marker is older than all of it, more happened since
-// than was read, so each tally is a lower bound ("12+ pushes"), never a wrong exact number.
-// Measured on the page as read, before rows Home doesn't count were left out. The feed reads its
-// newest HOME_EVENTS (gap feed-depth: main read 500 since the marker, 200 without one).
+// The feed reads back to the marker, as deep as main's (500 events since it, 200 without one):
+// when the marker is older than all it read, more happened since than was read, so each tally is
+// a lower bound ("12+ pushes"), never a wrong exact number. Measured on the feed as read, before
+// rows Home doesn't count were left out.
 const cut = seen !== undefined && home.feedMore && home.oldest !== null && home.oldest > seen;
 
 const byAgent = new Map<string, { kind: string; events: GitEvent[] }>();
