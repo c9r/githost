@@ -12,7 +12,7 @@ import type { Edit as RepoEdit, View as RepoView } from "@githost/repo/repo";
 import * as RepoClient from "@githost/repo/repo-client";
 import { flag, invalid, oneOf, text, type Body } from "./body.ts";
 import { repoShape } from "@githost/github-shapes/repos";
-import type { Deps } from "./deps.ts";
+import { homeOf, type Deps } from "./deps.ts";
 import { cloneUrl, notFound, orgNamed, signedIn } from "./names.ts";
 
 /** Each function's subrequests at most: directory queries and Domain calls together. */
@@ -121,7 +121,7 @@ export async function createUserRepo(
   b: Body,
 ): Promise<RepoFound> {
   const viewer = signedIn(deps);
-  return await createUnder(deps, create, viewer.accountId, b);
+  return await createUnder(deps, create, homeOf(viewer), b);
 }
 
 /**

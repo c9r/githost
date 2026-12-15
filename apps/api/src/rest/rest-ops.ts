@@ -226,7 +226,10 @@ async function depsFor(call: RestCall, caller: RestCaller): Promise<Deps> {
     viewer:
       caller.principal === undefined
         ? undefined
-        : { accountId: caller.principal.id },
+        : {
+            accountId: caller.principal.id,
+            ownerId: caller.principal.owner,
+          },
   };
 }
 

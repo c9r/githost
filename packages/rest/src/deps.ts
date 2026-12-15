@@ -25,7 +25,15 @@ export interface RepoPort {
  */
 export interface Viewer {
   readonly accountId: number;
+  /** An owned agent's owner; null or absent for a person. */
+  readonly ownerId?: number | null;
 }
+
+/**
+ * The account a caller's own new repositories go under: an owned agent owns none, so it creates
+ * in its owner's account (main's createUserRepo, users-and-agents-2026-12-13.md).
+ */
+export const homeOf = (v: Viewer): number => v.ownerId ?? v.accountId;
 
 export interface Deps {
   /** The public origin every URL in an answer starts with (`https://host`). */
