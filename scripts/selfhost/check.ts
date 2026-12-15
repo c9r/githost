@@ -149,6 +149,13 @@ async function subrequests(path: string, auth?: string): Promise<string> {
   return `${r.status} subrequests=${r.headers.get("x-githost-subrequests") ?? "none"}`;
 }
 
+/** A page as a signed-in browser sees it: pages take a session cookie, never Basic. */
+async function pageSubrequests(path: string, cookie: string): Promise<string> {
+  const r = await fetch(`${base}${path}`, { headers: { cookie } });
+  await r.arrayBuffer();
+  return `${r.status} subrequests=${r.headers.get("x-githost-subrequests") ?? "none"}`;
+}
+
 const work = mkdtempSync(join(tmpdir(), "githost-check-"));
 const run = randomBytes(3).toString("hex");
 try {
@@ -183,6 +190,19 @@ try {
   secrets.add(agent.token);
   const auth = Buffer.from(`${agent.name}:${agent.token}`).toString("base64");
   secrets.add(auth);
+  // The agent's session, for pages (POST /api/session; the cookie is a credential like the token).
+  const session = await fetch(`${base}/api/session`, {
+    method: "POST",
+    headers: { "content-type": "application/json", origin: base },
+    body: JSON.stringify({ name: agent.name, token: agent.token }),
+  });
+  if (session.status !== 201)
+    throw new Error(`POST /api/session answered ${session.status}`);
+  const { session: sessionToken } = (await session.json()) as {
+    session: string;
+  };
+  secrets.add(sessionToken);
+  const cookie = `githost_session=${sessionToken}`;
   const small = await post<{ url: string }>("/acceptance/repos", {
     name: `check-small-${run}`,
     writers: [name],
@@ -216,7 +236,9 @@ try {
   await check("subrequests: push refs, small", () =>
     subrequests(`${repoPath}.git/info/refs?service=git-receive-pack`, auth),
   );
-  await check("subrequests: page, small", () => subrequests(repoPath, auth));
+  await check("subrequests: page, small", () =>
+    pageSubrequests(repoPath, cookie),
+  );
   await check("shallow clone (wakes an engine)", async () => {
     const r = await git(
       ["clone", "-q", "--depth", "1", small.url, join(work, "shallow")],
@@ -270,7 +292,9 @@ try {
     await check("subrequests: clone refs, large", () =>
       subrequests(`${bigPath}.git/info/refs?service=git-upload-pack`, auth),
     );
-    await check("subrequests: page, large", () => subrequests(bigPath, auth));
+    await check("subrequests: page, large", () =>
+      pageSubrequests(bigPath, cookie),
+    );
   }
 
   if (flags.battery)
