@@ -131,6 +131,29 @@ const child = {
   match: [],
 } satisfies Fixture<Agents.ChildBody, null>;
 
+const making = {
+  name: "only an agent makes a child at its own object",
+  method: "POST",
+  route: "/tree/making",
+  path: "/tree/making",
+  account: "person",
+  caller: { kind: "service", iss: "auth", purpose: "tree", for: "person" },
+  body: {
+    childId: ACCOUNTS.agent,
+    grant: {
+      scopes: {},
+      repos: [],
+      refs: null,
+      paths: null,
+      expiresAt: null,
+    },
+    budget: null,
+  },
+  status: 403,
+  answer: { type: "forbidden", message: "Only an agent makes an agent here" },
+  match: [],
+} satisfies Fixture<Agents.MakingBody, unknown>;
+
 const rechain = {
   name: "only an agent's own creator moves it up its tree",
   method: "POST",
@@ -354,6 +377,7 @@ const AGENTS_FIXTURES = {
   list,
   retire,
   child,
+  making,
   rechain,
   markListed,
   code,

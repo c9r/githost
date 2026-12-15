@@ -234,6 +234,24 @@ interface TreeChildBody {
 }
 
 /**
+ * POST /tree/making, at the agent making another, before the child's Account exists: `childId`, the
+ * grant it's to have and the budget it's to have out of the maker's (micro-dollars; null: none).
+ */
+interface TreeMakingBody {
+  readonly childId: number;
+  readonly grant: AgentsGrant;
+  readonly budget: number | null;
+}
+
+/** POST /tree/making's answer: what the child is constructed with. */
+interface TreeMaking {
+  /** The child's chain: the maker first, up to the root. */
+  readonly chain: readonly number[];
+  /** The maker's grant version the child's grant was checked against. */
+  readonly grantVersion: number;
+}
+
+/**
  * PUT /agents/listed, at the owner: the agent's row in its owner's list as of `at` (its clock):
  * revoked or live, retired (which frees its name for good), and its creator (a retirement above it
  * moves it up).
@@ -441,6 +459,8 @@ export type {
   TreeCreatorBody as CreatorBody,
   TreeAdopted as Adopted,
   TreeChildBody as ChildBody,
+  TreeMakingBody as MakingBody,
+  TreeMaking as Making,
   TreeRevoked as Revoked,
   TreeRestored as Restored,
   TreeListedMark as ListedMark,

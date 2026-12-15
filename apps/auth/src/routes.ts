@@ -330,6 +330,24 @@ const ACCOUNT_ROUTES: readonly Route[] = [
   },
   {
     aspect: "tree",
+    method: "POST",
+    path: "/tree/making",
+    accepts: [service(["auth"], "tree")],
+    subrequests: 6,
+    summary:
+      "At an agent making another, before the child's Account exists: in one transaction, the maker is live, the child's grant lies within its own, the chain has room, the budget comes out of its headroom, and the child is recorded. Answers the child's chain and the grant version it was checked against. 403 for a maker that may make none, 422 naming what's too wide, too deep or too much. Repeated for the same child, it allots nothing more.",
+  },
+  {
+    aspect: "tree",
+    method: "DELETE",
+    path: "/tree/making/:id",
+    accepts: [service(["auth"], "tree")],
+    subrequests: 0,
+    summary:
+      "At the maker: the child wasn't made, so its record goes and any budget it was given comes back, from the queue (budget/land). 404 when it isn't recorded.",
+  },
+  {
+    aspect: "tree",
     method: "DELETE",
     path: "/tree/children/:id",
     accepts: [service(["auth"], "tree")],

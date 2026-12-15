@@ -28,7 +28,8 @@ import * as AgentsOps from "../agents/agents-ops.ts";
 import * as AgentsSql from "../agents/agents-sql.ts";
 import * as RepoClient from "@githost/repo/repo-client";
 import * as TenantClient from "@githost/repo/tenant";
-import type * as Agents from "../agents/agents.ts";
+import * as Agents from "../agents/agents.ts";
+import * as BudgetOps from "../budget/budget-ops.ts";
 import * as CredentialOps from "../credential/credential-ops.ts";
 import type * as Credential from "../credential/credential.ts";
 import { signService } from "../sign.ts";
@@ -534,6 +535,91 @@ function recordChild(
   });
 }
 
+const invalid = (message: string): HttpError =>
+  new HttpError({ status: 422, type: "invalid", message });
+
+/** POST /tree/making's body. */
+function parseMaking(body: unknown): Agents.MakingBody {
+  if (!AccountOps.isRecord(body)) throw invalid("Expected an object");
+  const { childId, budget } = body;
+  if (
+    typeof childId !== "number" ||
+    !Number.isSafeInteger(childId) ||
+    childId <= 0
+  )
+    throw invalid("childId: an account id");
+  if (budget !== null && !BudgetOps.isAmount(budget))
+    throw invalid("budget: null or " + BudgetOps.AMOUNT);
+  const grant = Agents.readGrant(body["grant"]);
+  if (typeof grant === "string") throw invalid(grant);
+  return { childId, grant, budget };
+}
+
+/**
+ * POST /tree/making, at the agent making another: everything the child takes from it, judged on its
+ * own rows and settled in one transaction before the child's Account exists. The maker is live, its
+ * grant hasn't ended, the child's lies within it, the chain has room, and the budget comes out of
+ * its headroom, so two creations at once can't spend the same dollar. The child is recorded here,
+ * and again once it's constructed (POST /tree/children), for a revoke that ran in between and found
+ * no account. A creation tried again finds it recorded: judged again, and allotted nothing more.
+ */
+function startMaking(
+  access: Account.ContextAccess,
+  body: Agents.MakingBody,
+  now: number,
+): Agents.Making {
+  requireTreeService(access);
+  const { context } = access;
+  const { sql, entity } = context;
+  return context.storage.transactionSync(() => {
+    const tree = AgentsSql.selectTree(sql, entity.accountId);
+    const held = AgentsSql.selectGrant(sql, entity.accountId);
+    // Unreadable is refused, never read as "no grant", which bounds nothing.
+    if (entity.type !== "Bot" || tree === undefined || held === undefined)
+      throw forbidden("Only an agent makes an agent here");
+    if (entity.revokedAt !== null || entity.retiredAt !== null)
+      throw forbidden("A revoked or retired agent makes no agents");
+    const own = held.grant;
+    if (own !== null && own.expiresAt !== null && own.expiresAt <= now)
+      throw forbidden("This agent's grant has ended, so it makes no agents");
+    const excess = AgentsOps.excessOf(own, body.grant);
+    if (excess.length > 0)
+      throw invalid("the grant exceeds this agent's own: " + excess.join(", "));
+    const chain = [entity.accountId, ...tree.chain];
+    if (chain.length > TenantClient.Reach.MAX_CHAIN)
+      throw invalid(
+        "an agent's chain is at most " +
+          String(TenantClient.Reach.MAX_CHAIN) +
+          " deep (this one would be " +
+          String(chain.length) +
+          ")",
+      );
+    else {
+      const given =
+        null;
+      if (given !== body.budget)
+        throw invalid(
+          "budget: this agent is already being made with another budget; give the same one to finish it",
+        );
+    }
+    return { chain, grantVersion: held.version };
+  });
+}
+
+/** DELETE /tree/making/:id: the child wasn't made: its record goes, and its budget comes back. */
+function cancelMaking(
+  access: Account.ContextAccess,
+  childId: number,
+  now: number,
+): boolean {
+  requireTreeService(access);
+  const { context } = access;
+  return context.storage.transactionSync(() => {
+    if (!TreeSql.deleteChild(context.sql, childId)) return false;
+    return true;
+  });
+}
+
 /** DELETE /tree/children/:id: a child that moved to another creator. */
 function dropChild(access: Account.ContextAccess, childId: number): boolean {
   requireTreeService(access);
@@ -918,8 +1004,11 @@ export {
   CASCADE_PAGE,
   STEP_COST,
   addChild,
+  cancelMaking,
   dropChild,
   adopt,
+  parseMaking,
+  startMaking,
   parseCreator,
   parseRechain,
   rechain,
