@@ -14,6 +14,7 @@ import {
 } from "./collab";
 import type {
   Board,
+  RecordProject,
   ColumnChange,
   DecisionPage,
   FileConversation,
@@ -1779,6 +1780,9 @@ export function api(
         cursor?: number | undefined;
       },
     ) => call<SubjectPage>("GET", `${repo(r)}/conversations`, q),
+    /** Every project, the root first, in path order, at most 100 (docs/api/projects.md): one Repo DO read. */
+    projects: (r: string) =>
+      call<{ projects: RecordProject[]; next: string | null; truncated: boolean; pending: boolean }>("GET", `${repo(r)}/projects`),
     /** A project's board (docs/api/record.md): 404 without `issues:` and `board:`, or when `project` names none. */
     board: (r: string, project = "", due?: string) =>
       call<Board>("GET", `${repo(r)}/record/board`, {

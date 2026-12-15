@@ -139,6 +139,64 @@ export type Move =
   | { to: "top" | "up" | "down" | "bottom" }
   | { column: string };
 
+/** Why a drop can't be placed as asked: what it depended on changed since the page was drawn. */
+export type Refused = { refused: "card" | "after" | "column" | "room" | "same" };
+
+/**
+ * A drop worked out: the card goes into `into`, right after `after` among the numbered cards (null:
+ * the top). It depends on two things only, the card and the neighbor it was dropped after; any
+ * other card moving meanwhile changes nothing. A neighbor without a number (the unordered tail)
+ * puts it after the last numbered card.
+ */
+export function placeAt(
+  board: Columns<Card>,
+  path: string,
+  into: string | null,
+  after: string | null,
+): Placed | Refused {
+  const from = board.columns.find((c) => c.cards.some((k) => k.path === path));
+  const card = from?.cards.find((k) => k.path === path);
+  if (from === undefined || card === undefined) return { refused: "card" };
+  const target = board.columns.find((c) => c.value === into);
+  if (target === undefined || (into === null && card.column !== null)) return { refused: "column" };
+  if (after === path) return { refused: "same" };
+  const rest = target.cards.filter((k) => k.path !== path);
+  const others = numberedOf(rest);
+  let to = 0;
+  if (after !== null) {
+    const n = ordered(rest).findIndex((k) => k.path === after);
+    if (n < 0) return { refused: "after" };
+    to = Math.min(n + 1, others.length);
+  }
+  const moving = target !== from;
+  if (!moving) {
+    // Where it is now, as `to` counts: the same place is no move.
+    const mine = rankNumber(card.rank) !== undefined;
+    const at = mine ? numberedOf(from.cards).findIndex((k) => k.path === path) : others.length;
+    if (to === at && mine) return { refused: "same" };
+  }
+  const room = slot(others.map((k) => rankNumber(k.rank) ?? 0), to);
+  if (room === undefined) return { refused: "room" };
+  const before = numberedOf(from.cards).findIndex((k) => k.path === path);
+  const said = moving
+    ? `Moved to ${titleOf(into)}`
+    : to === 0
+      ? "Moved to the top"
+      : before >= 0 && to <= before
+        ? "Moved up"
+        : "Moved down";
+  return {
+    column: into,
+    rank: room.rank,
+    renumber: room.renumber.flatMap((r) => {
+      const k = others[r.index];
+      return k !== undefined ? [{ path: k.path, rank: r.rank }] : [];
+    }),
+    after: others[to - 1]?.path ?? null,
+    said,
+  };
+}
+
 /**
  * A move worked out: the card's column and rank to write, neighbors renumbered to make room (in
  * the same commit), the card it now follows (null: the top), and what the menu says it did.

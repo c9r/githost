@@ -344,10 +344,13 @@ export async function signinSettings(env: object): Promise<SignIn.Settings> {
     params: [],
   });
   const by = new Map(rows.map((r) => [r.key, r.value]));
-  return settingsFrom((k) => {
-    const v = by.get(k);
-    return v === undefined ? undefined : JSON.parse(v);
-  });
+  return settingsFrom(
+    (k) => {
+      const v = by.get(k);
+      return v === undefined ? undefined : JSON.parse(v);
+    },
+    (env as { SIGNIN_JOIN?: string }).SIGNIN_JOIN,
+  );
 }
 
 /** How long a sign-in leaves its identity's lastUsedAt before stamping it again: a day. */

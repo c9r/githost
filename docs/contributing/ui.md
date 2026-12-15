@@ -75,16 +75,19 @@ each page shows what's there, with a blank slate that says how it starts when no
   files hold them, For you, the status, projects, latest changes and notes. `?ref=` answers 301
   to `/tree?ref=`.
 - `/<owner>/<repo>/tree`: Code's front page, README and all (`CodeHome`).
-- `/projects`: every project, the root first, with the board of all of them on top.
-- `/projects/<path>`: a project. `/projects/<path>/board` is its board, `/projects/board` every
-  project's.
+- `/projects`: every project's issues as a board (`?view=list` for the list), the project chosen
+  in the picker at the top (`ProjectsPage`, `lib/board-page.ts`). Swimlanes, grouping, sorting and
+  filters are in the URL too.
+- `/projects/<path>`: a project's board, the same page at its scope. `/projects/<path>/overview` is
+  its status, plan, sub-projects and latest changes; the root's is the Overview.
 - `/issues/<path>.md`: an issue file, beside `/issues/<n>` for a database issue.
 - `/record`, `/record/<path>`, `/board` and `/board/<path>` answer 301 to where they are now.
 
-`/projects/<path>/board` is always a board, and `/projects/board` every project's. So a project
-folder named `board` (or `overview`) has its page one step down, at `/projects/<its path>/overview`:
-`recordPath` adds it and `projectOf` reads it back. Every other URL mirrors its folder, `projects/`
-twice included (`/projects/projects/maps`), so an address is predictable from the path.
+`/projects/<path>/overview` is always an overview, and `/projects/<path>/board` (the older board
+address) answers 301 to `/projects/<path>`. So a project folder named `board` or `overview` has its
+board one step down, at `/projects/<its path>/board`: `boardPath` adds it and `projectRoute` reads
+it back. Every other URL mirrors its folder, `projects/` twice included
+(`/projects/projects/maps`), so an address is predictable from the path.
 
 **Header menus.** The create menu (`createMenu()`) and avatar menu (`avatarMenu()`) in
 `lib/nav.ts` are registries: an entry has `enabled`, and is shown only when its page exists.

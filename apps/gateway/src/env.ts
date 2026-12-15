@@ -111,6 +111,11 @@ export interface Env {
    * Unset: no plans, no limits, no metering; githost as self-hosters know it.
    */
   PLANS?: string;
+  /**
+   * Sign-up (src/signin, docs/selfhost/signin.md): "open" lets anyone with a verified email join
+   * once the instance is claimed, until an administrator sets a policy. Unset: invite only.
+   */
+  SIGNIN_JOIN?: string;
   /** The engine container's idle time in ms before it sleeps (src/container.ts; default 120000, 2 minutes). */
   ENGINE_IDLE_MS?: string;
   /** The engine classes' object limits, "<basic>,<standard-1>[,…]" (engine-size.ts); tests make them tiny. */
