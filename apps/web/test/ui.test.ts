@@ -119,6 +119,8 @@ const PAGES: readonly (readonly [
   ["/acceptance/atlas/people", "Members"],
   ["/orgs/acceptance/teams", "Acceptance"],
   ["/acceptance", "Acceptance"],
+  ["/acceptance/atlas/releases", "Releases"],
+  ["/acceptance/atlas/releases/tag/v0.1", "First cut"],
   ["/acceptance/atlas/actions", "All workflows"],
   ["/acceptance/atlas/actions?workflow=1&status=failure", "CI"],
   ["/acceptance/atlas/actions/runs/11", "CI #4"],
@@ -1396,6 +1398,46 @@ void describe("server rendering", () => {
     // identify, the unread count, the repository (2), refs (2) and their counts, log, pulls, README,
     // record, people, the read marker and the watches (the root has no status file).
     assert.equal(res.headers.get("x-githost-web-subrequests"), "14");
+  });
+
+  void test("Releases lists atlas's releases newest first, and a release's page links its asset and source", async () => {
+    const get = (path: string) =>
+      fetch(`${base}/acceptance/atlas${path}`, {
+        headers: { cookie: `githost_session=${SESSION}` },
+        redirect: "manual",
+      });
+    const list = await get("/releases");
+    assert.equal(list.status, 200);
+    const page = await list.text();
+    // The draft first (ada may write), then v0.1 as the latest, its notes rendered, its author named.
+    assert.ok(page.indexOf(">v0.2<") < page.indexOf(">First cut<"));
+    assert.match(page, />Draft</);
+    assert.match(page, />Latest</);
+    assert.match(page, /<p>Parses CSV\.<\/p>/);
+    assert.match(page, /href="\/acceptance\/atlas\/releases\/tag\/v0\.1"/);
+    assert.match(page, />ada</);
+    // identify, the unread count, the repository (2), the page, then its people and one render.
+    assert.equal(list.headers.get("x-githost-web-subrequests"), "7");
+
+    const one = await get("/releases/tag/v0.1");
+    assert.equal(one.status, 200);
+    const rel = await one.text();
+    assert.match(
+      rel,
+      /href="\/acceptance\/atlas\/releases\/download\/v0\.1\/atlas\.tar\.gz"/,
+    );
+    assert.match(rel, /1\.2 KB|1,234/);
+    assert.match(rel, /Source code \(zip\)/);
+    assert.match(rel, /href="\/acceptance\/atlas\/commit\/[0-9a-f]{40}"/);
+    // The same, and the tag's commit.
+    assert.equal(one.headers.get("x-githost-web-subrequests"), "8");
+    assert.equal((await get("/releases/tag/v9")).status, 404);
+
+    const asset = await get("/releases/download/v0.1/atlas.tar.gz");
+    assert.equal(asset.status, 200);
+    assert.match(asset.headers.get("content-disposition") ?? "", /attachment/);
+    assert.equal(await asset.text(), "atlas bytes");
+    assert.equal((await get("/releases/download/v0.1/other.zip")).status, 404);
   });
 
   void test("the Overview of an empty repository is the way to a first push", async () => {

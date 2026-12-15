@@ -1065,6 +1065,18 @@ export default {
         },
       });
     }
+    // RepoService's asset download: atlas's one asset, with its attachment headers.
+    if (
+      request.method === "GET" &&
+      url.pathname === "/repos/7/releases/assets/5"
+    )
+      return new Response("atlas bytes", {
+        headers: {
+          "content-type": "application/gzip",
+          "content-length": "11",
+          "content-disposition": 'attachment; filename="atlas.tar.gz"',
+        },
+      });
     // The merged reads: atlas is the one repository the viewer reads; search matches its name.
     // Past `c1.more` two sources (accounts) are left out past the reads' 16: with atlas after
     // `c1.some`, and on an empty page after `c1.more`.
@@ -3108,6 +3120,18 @@ export class RepoDomain {
         next: all.length > limit ? (items.at(-1)?.name ?? null) : null,
       });
     }
+    // Its releases: v0.1 published by ada with notes and one asset, and a draft v0.2 (ada may write).
+    if (request.method === "GET" && url.pathname === "/releases")
+      return json({ items: [atlasRelease02, atlasRelease01], next: null });
+    const byTag = /^\/releases\/tags\/(.+)$/.exec(url.pathname);
+    if (request.method === "GET" && byTag !== null) {
+      const r = [atlasRelease01, atlasRelease02].find(
+        (x) => x.tag === decodeURIComponent(byTag[1]!),
+      );
+      return r === undefined
+        ? json({ type: "not-found", message: "Release not found" }, 404)
+        : json(r);
+    }
     // Its totals (refs-client counts), read only when a page of branches or tags is capped.
     if (url.pathname === "/refs/counts") {
       const all = [...refs, ...topics];
@@ -3119,6 +3143,49 @@ export class RepoDomain {
     return json({ type: "not-found", message: "Not Found" }, 404);
   }
 }
+
+/** atlas's releases (repo's Releases.Val): v0.1 published with an asset, v0.2 a draft. */
+const atlasRelease01 = {
+  releaseId: 1,
+  repoId: 7,
+  tag: "v0.1",
+  target: "main",
+  name: "First cut",
+  body: "Parses CSV.",
+  draft: false,
+  prerelease: false,
+  author: { accountId: 101, ownerId: null },
+  assets: [
+    {
+      assetId: 5,
+      repoId: 7,
+      releaseId: 1,
+      name: "atlas.tar.gz",
+      label: null,
+      contentType: "application/gzip",
+      bytes: 1234,
+      state: "uploaded",
+      uploader: { accountId: 101, ownerId: null },
+      downloads: 0,
+      createdAt: Date.UTC(2026, 11, 1),
+      updatedAt: Date.UTC(2026, 11, 1),
+    },
+  ],
+  createdAt: Date.UTC(2026, 11, 1),
+  publishedAt: Date.UTC(2026, 11, 1),
+  version: "1",
+};
+const atlasRelease02 = {
+  ...atlasRelease01,
+  releaseId: 2,
+  tag: "v0.2",
+  name: null,
+  body: null,
+  draft: true,
+  assets: [],
+  createdAt: Date.UTC(2026, 11, 10),
+  publishedAt: null,
+};
 
 /** An agent of the acceptance org (directory id, past AGENT_IDS): acceptance/scout. */
 const SCOUT = 2 ** 40 + 2;
