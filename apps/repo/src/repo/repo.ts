@@ -8,6 +8,17 @@
 // These are Repo's own shapes. GitHub's REST and webhook shapes are built from them by
 // @githost/github-shapes, in the fronts and in the webhook delivery consumer, never here.
 
+import type {
+  DurableObjectNamespace,
+  DurableObjectState,
+  DurableObjectStorage,
+  SqlStorage,
+} from "@cloudflare/workers-types";
+import type { Env } from "../cloudflare";
+import type { Claims, IssuerName } from "../lib/claims";
+import type * as Directory from "./directory-port";
+import type * as Tenant from "./tenant-port";
+
 /** An account's id (directory.accounts): a user, an organization or an agent. */
 type AccountId = number;
 
@@ -166,7 +177,45 @@ interface RepoFieldError {
   readonly message?: string | undefined;
 }
 
+/** The Repo Domain's loaded state, cached on the object after the first load (backend-types). */
+interface RepoContext {
+  readonly env: Env;
+  readonly state: DurableObjectState;
+  readonly storage: DurableObjectStorage;
+  readonly sql: SqlStorage;
+  /** The repository row: reassigned after writes that change it. */
+  entity: RepoVal;
+  /** Set while a queue message runs, for receivers that honor preemption. */
+  activeStream: AbortController | undefined;
+  /** The other Domains and stores the Repo calls, each through its typed client. */
+  readonly ports: RepoPorts;
+}
+
+/** What the Repo calls outside its own storage. Tests give fakes; the Worker gives the clients. */
+interface RepoPorts {
+  readonly tenant: Tenant.Port;
+  readonly directory: Directory.Port;
+}
+
+/** For ops inside the Domain: the context, and who is asking (undefined: anonymous, or queued work). */
+interface RepoContextAccess {
+  readonly context: RepoContext;
+  readonly claims: Claims | undefined;
+  /** The issuer of `claims`, which service-claim routes check. */
+  readonly iss: IssuerName | undefined;
+}
+
+/** For callers outside: the namespace and the seal the call carries. */
+interface RepoDomainAccess {
+  readonly RepoDomain: DurableObjectNamespace;
+  readonly token: string | undefined;
+}
+
 export type {
+  RepoContext as Context,
+  RepoPorts as Ports,
+  RepoContextAccess as ContextAccess,
+  RepoDomainAccess as DomainAccess,
   AccountId,
   Millis,
   Oid,
