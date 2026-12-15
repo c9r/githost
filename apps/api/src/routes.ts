@@ -3526,6 +3526,15 @@ const PRINCIPAL_ROUTES: readonly Route[] = [
   {
     aspect: "principals",
     method: "GET",
+    path: "/api/v3/user/tokens/:token_id/agents",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "The agents one of the caller's tokens made or issued a token for, revoked or not, by id (?after=&limit=, ≤100 a page): auth's GET /tokens/:id/agents (1), which takes a full credential, and their names (1). 200 {agents: [{login, id, at}], next}.",
+  },
+  {
+    aspect: "principals",
+    method: "GET",
     path: "/api/v3/users/:login/tokens",
     accepts: [raw],
     subrequests: CALLER_CALLS + 4,

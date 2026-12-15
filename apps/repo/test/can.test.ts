@@ -12,7 +12,11 @@ import type {
   DurableObjectStub,
 } from "@cloudflare/workers-types";
 import { describe, expect, it } from "vitest";
-import type { Claims, Token as ClaimsToken } from "@githost/lib/claims";
+import type {
+  Claims,
+  Principal,
+  Token as ClaimsToken,
+} from "@githost/lib/claims";
 import { HttpError } from "@githost/lib/http-error";
 import * as ProtectionSql from "../src/protection/protection-sql.ts";
 import { MIGRATED } from "../src/protection/protection.ts";
@@ -75,8 +79,8 @@ const agent = (
   grant: Reach.AgentGrant | null = null,
   owner: number = AGENT_OWNER,
   grantVersion: number | null = 1,
-): Claims => {
-  const claims: Claims = {
+): Principal => {
+  const claims: Principal = {
     kind: "agent",
     id: AGENT,
     login: "builder-7",

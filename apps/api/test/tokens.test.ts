@@ -149,6 +149,38 @@ describe("REST v3 tokens", () => {
     expect(w.sent.some((s) => s.path === "/tokens")).toBe(false);
   });
 
+  it("lists the agents one made or issued a token for, by name, a page at a time", async () => {
+    const w = world();
+    const path = "/api/v3/user/tokens/" + TOKEN_ID + "/agents";
+    const auth = "Bearer " + w.accounts.person.token;
+    const r = await call(w, "GET", path + "?after=5&limit=2", { auth });
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    const last = 2 ** 40 + 999_999;
+    expect(r.body).toEqual({
+      agents: [
+        {
+          login: "mona/scout",
+          id: 2 ** 40 + 1025,
+          at: new Date(1_700_000_000_000).toISOString(),
+        },
+        // One the directory no longer names.
+        {
+          login: null,
+          id: last,
+          at: new Date(1_700_000_000_001).toISOString(),
+        },
+      ],
+      next: last,
+    });
+    expect(toAccount(w)).toEqual([
+      ["a102", "GET", "/tokens/" + TOKEN_ID + "/agents?after=5&limit=2"],
+    ]);
+    expect((await call(w, "GET", path + "?limit=x", { auth })).status).toBe(
+      422,
+    );
+    expect((await call(w, "GET", path, {})).status).toBe(401);
+  });
+
   it("revokes one, 204; a stranger is refused", async () => {
     const w = world();
     const r = await call(w, "DELETE", "/api/v3/user/tokens/" + TOKEN_ID, {

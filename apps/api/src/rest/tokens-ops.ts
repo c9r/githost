@@ -5,6 +5,7 @@
 //   POST   /api/v3/user/tokens               mint one: {name, permissions, repositories, organization?, refs?,
 //                                            paths?, expires_at?}; a person's only from a session they signed in to
 //   DELETE /api/v3/user/tokens/:id           revoke it; the next request's verify sees it
+//   GET    /api/v3/user/tokens/:id/agents    the agents it made or issued a token for, revoked or not
 //   …      /api/v3/users/:login/tokens[/:id] the same for another account: an agent by its owner,
 //                                            its chain, or an owner of the org that owns it
 //
@@ -17,13 +18,14 @@
 //
 // Subrequests, past the caller's (CALLER_CALLS): the account by login (1, none for the caller's
 // own); then list 3 (auth's list, the repositories' and the organizations' names), create 3 (the
-// repositories, the organization, auth's create), revoke 1.
+// repositories, the organization, auth's create), revoke 1, its agents 2 (auth's page, their names).
 import type * as Credential from "@githost/auth/credential";
 import * as CredentialClient from "@githost/auth/credential-client";
 import {
   accountByLogin,
   accountsByIds,
   agentsByLogins,
+  namedByIds,
   reads,
   reposByIds,
 } from "@githost/directory/read";
@@ -272,5 +274,47 @@ async function tokensRoute(
   });
 }
 
+/** A whole number in the query, or null when left out; 422 otherwise. */
+function countOf(call: RestCall, key: string): number | null {
+  const text = new URL(call.request.url).searchParams.get(key);
+  if (text === null) return null;
+  const n = Number(text);
+  if (text === "" || !Number.isSafeInteger(n) || n < 0)
+    throw fail(422, `${key} must be a whole number`);
+  return n;
+}
+
+/**
+ * @route GET /api/v3/user/tokens/:token_id/agents
+ * The agents the caller's token made or issued a token for, by id, `?after=&limit=` (100 at most):
+ * what to look at once it has leaked. An agent the directory no longer names keeps its id.
+ */
+async function getTokenAgents(call: RestCall, id: string): Promise<Response> {
+  const after = countOf(call, "after");
+  const limit = countOf(call, "limit");
+  const r = await resolve(call, { kind: "self" }, false);
+  const page = await CredentialClient.listTokenAgents(
+    access(call, r),
+    { accountId: r.accountId },
+    id,
+    { after, limit },
+  );
+  const { agents } = await namedByIds(
+    reads(call.env.directory),
+    page.agents.map((a) => a.agentId),
+  );
+  return json({
+    agents: page.agents.map((a) => {
+      const named = agents.get(a.agentId);
+      return {
+        login: named === undefined ? null : `${named.owner}/${named.name}`,
+        id: a.agentId,
+        at: iso(a.at),
+      };
+    }),
+    next: page.next,
+  });
+}
+
 export type { Holder };
-export { tokensRoute };
+export { getTokenAgents, tokensRoute };

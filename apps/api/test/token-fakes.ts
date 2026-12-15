@@ -44,6 +44,17 @@ function tokenAccount(s: Sent): Answer | undefined {
         },
       },
     };
+  if (s.path.split("?")[0] === "/tokens/" + TOKEN_ID + "/agents")
+    return {
+      status: 200,
+      body: {
+        agents: [
+          { agentId: 2 ** 40 + 1025, at: 1_700_000_000_000 },
+          { agentId: 2 ** 40 + 999_999, at: 1_700_000_000_001 },
+        ],
+        next: 2 ** 40 + 999_999,
+      },
+    };
   if (s.path === "/tokens/" + TOKEN_ID && s.method === "DELETE")
     return { status: 204, body: null };
   return undefined;
