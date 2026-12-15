@@ -529,6 +529,66 @@ describe("record: writes", () => {
     expect(out.comment?.body).toBe("First, and second.\n");
   });
 
+  it("refuses editing or deleting a comment file to a writer whose path grants leave out its folder, as a push would", async () => {
+    const fake: Fake = {
+      files: new Map([
+        ["STATUS.md", { text: "# Web\n", oid: await blobOid("# Web\n") }],
+      ]),
+      records: [first()],
+      calls: [],
+    };
+    const limited: CanAnswer = {
+      ...owner(),
+      role: "write",
+      paths: pathGate(
+        [{ source: "this token", paths: ["src/"] }],
+        "write",
+        (ref) => ref === "refs/heads/main",
+        false,
+      ),
+    };
+    const out = await withCollab(async (plain) => {
+      const access = withFake(plain, fake);
+      await started(access);
+      const issue = await RecordWrites.openIssue(
+        access,
+        owner(),
+        {
+          project: "",
+          title: "Wrap the header",
+          body: "",
+          state: null,
+          parent: null,
+          assignees: [],
+          labels: [],
+        },
+        T0 + 2_000,
+      );
+      const said = await RecordWrites.comment(
+        access,
+        owner(),
+        { issue: issue.path, body: "First.", mentions: [], reach: new Map() },
+        T0 + 2_200,
+      );
+      await keep(fake, said.path, RecordText.commentText("First."));
+      const base = fake.files.get(said.path)?.oid ?? "";
+      return {
+        edit: await refused(
+          RecordWrites.editIssue(
+            access,
+            limited,
+            { path: said.path, base, body: "Changed." },
+            T0 + 2_300,
+          ),
+        ),
+        remove: await refused(
+          RecordWrites.deleteComment(access, limited, said.path, base, T0 + 2_400),
+        ),
+      };
+    });
+    expect(out).toEqual({ edit: 403, remove: 403 });
+  });
+
   it("promotes a checklist item to a child issue in one commit, the item a link to it", async () => {
     const parentText = RecordText.issueText(
       "Wrap the header",
