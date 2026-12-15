@@ -44,11 +44,13 @@ import {
 import { load } from "./page";
 import {
   boardPath,
+  COLUMN_COLORS,
   holdsProjects,
   loadRecord,
   shortRef,
   type Board,
   type Card,
+  type ColumnColor,
   type RecordProject,
 } from "./record";
 
@@ -64,7 +66,11 @@ export type Filters = {
   due: string | undefined;
 };
 
-/** How the page is arranged, as its URL says. */
+/**
+ * How the page is arranged, as its URL says. `hide`: the board's columns left out, by state value
+ * (`hide=done,review`), a view's choice and not the schema's: anyone may hide one, and a saved view
+ * keeps it (projects/design/views-ux/DIRECTION.md §1 on the program repository).
+ */
 export type Arrangement = {
   view: View;
   lanes: Lanes;
@@ -73,6 +79,7 @@ export type Arrangement = {
   /** The table's columns as chosen; null: the defaults for its grouping (shownFields). */
   fields: FieldKey[] | null;
   filters: Filters;
+  hide: string[];
 };
 
 const pick = <T extends string>(v: string | null, all: readonly T[], d: T): T =>
@@ -115,6 +122,14 @@ export function arrangementOf(
     ),
     sort: sortOf(params.get("sort")),
     fields: fieldsOf(params.get("fields")),
+    hide: [
+      ...new Set(
+        (params.get("hide") ?? "")
+          .split(",")
+          .map((v) => v.trim())
+          .filter((v) => v !== "" && v.length <= 64),
+      ),
+    ].slice(0, 50),
     filters: {
       assignee,
       label: label !== null && label.length <= 100 ? label : null,
@@ -139,6 +154,7 @@ export function arrangementParams(a: Arrangement): [string, string][] {
     !sameFields(a.fields, defaultFields(a.group))
   )
     q.push(["fields", a.fields.join(",")]);
+  if (a.hide.length > 0) q.push(["hide", a.hide.join(",")]);
   if (a.filters.assignee !== null) q.push(["assignee", a.filters.assignee]);
   if (a.filters.label !== null) q.push(["label", a.filters.label]);
   if (a.filters.project !== null) q.push(["project", a.filters.project]);
@@ -279,11 +295,15 @@ export function picks(
   }));
 }
 
-type ColumnForm = {
-  op: "add" | "rename";
+/** A column form refused, shown again with what was typed: Add, Rename, and the column menu's Edit details, Set limit and Delete. */
+export type ColumnForm = {
+  op: "add" | "rename" | "details" | "limit" | "delete";
   from: string;
   value: string;
   error: string;
+  color?: string;
+  description?: string;
+  limit?: string;
 };
 type StartForm = {
   name: string;
@@ -323,6 +343,9 @@ export type BoardPage = {
   columnForm: ColumnForm | undefined;
   added: string | null;
   renamed: { from: string; to: string; n: number } | null;
+  /** A column's details just written: its color and description, or its limit (null: removed). */
+  edited: { value: string; limit?: number | null } | null;
+  deleted: string | null;
   start: StartForm | undefined;
   started: { path: string; as: string } | null;
   /** This page with another arrangement (filters kept unless replaced). */
@@ -396,16 +419,10 @@ export async function boardPage(
   const written: Written[] =
     read !== null ? unread(read, writtenOf(Astro.url.searchParams)) : [];
   const drawn = read !== null ? withWritten(read, written) : null;
-  const carry = (now: Written[]) =>
-    writtenParams([
-      ...written.filter((w) => !now.some((n) => n.path === w.path)),
-      ...now,
-    ]);
-  const canSteer =
-    me !== undefined && read !== null && viewerCan(repo, "contents:write");
-  const canColumns = canSteer && read.columns_editable === true;
-  const canStart =
-    viewerCan(repo, "contents:write") && repo.defaultBranch !== null;
+  const carry = (now: Written[]) => writtenParams([...written.filter((w) => !now.some((n) => n.path === w.path)), ...now]);
+  const canSteer = me !== undefined && read !== null && viewerCan(repo, "contents:write");
+  const canColumns = canSteer && read.columns_editable;
+  const canStart = viewerCan(repo, "contents:write") && repo.defaultBranch !== null;
 
   let error: BoardPage["error"];
   let columnForm: ColumnForm | undefined;
@@ -468,7 +485,7 @@ export async function boardPage(
           const done =
             op === "add"
               ? await api.addColumn(name, project, value)
-              : await api.renameColumn(name, project, from, value);
+              : await api.editColumn(name, project, from, { value });
           return Astro.redirect(
             back(
               op === "add"
@@ -487,6 +504,73 @@ export async function boardPage(
         }
       }
       columnForm = { op, from, value, error: said };
+    } else if (op === "details" || op === "limit" || op === "delete") {
+      const from = text("from");
+      const value = text("value").trim();
+      const color = text("color");
+      const description = text("description").trim();
+      const limitText = text("limit").trim();
+      const limit = limitText === "" ? null : Number(limitText);
+      let said: string;
+      if (read === null || !canColumns)
+        said = "You can't change this board's columns.";
+      else if (
+        op === "limit" &&
+        limit !== null &&
+        !(Number.isInteger(limit) && limit >= 1 && limit <= 10000)
+      )
+        said = "A limit is a whole number from 1 to 10000, or empty for none.";
+      else if (op === "details" && value === "")
+        said = "Give the column a name.";
+      else {
+        try {
+          if (op === "delete") {
+            await api.deleteColumn(name, project, from);
+            return Astro.redirect(back([["deleted", from]]), 303);
+          }
+          if (op === "limit") {
+            await api.editColumn(name, project, from, { limit });
+            return Astro.redirect(
+              back([
+                ["edited", from],
+                ["limit", limit === null ? "none" : String(limit)],
+              ]),
+              303,
+            );
+          }
+          const hue: ColumnColor | null =
+            COLUMN_COLORS.find((k) => k === color) ?? null;
+          const done = await api.editColumn(name, project, from, {
+            ...(value !== from ? { value } : {}),
+            color: hue,
+            description: description === "" ? null : description,
+          });
+          return Astro.redirect(
+            back(
+              value !== from
+                ? [
+                    ["renamed", from],
+                    ["to", value],
+                    ["n", String(done.moved)],
+                  ]
+                : [["edited", from]],
+            ),
+            303,
+          );
+        } catch (e) {
+          if (!(e instanceof ApiError)) throw e;
+          said = columnSaid(e);
+        }
+      }
+      columnForm = {
+        op,
+        from,
+        value: op === "details" ? value : from,
+        error: said,
+        color,
+        description,
+        limit: limitText,
+      };
     } else {
       const outcome = await steer({ form: text, drawn, read, canSteer });
       if (outcome instanceof Response) return outcome;
@@ -703,6 +787,22 @@ export async function boardPage(
   const colName = (v: string | null) =>
     v !== null && /^[A-Za-z0-9][A-Za-z0-9 _.-]{0,63}$/.test(v) ? v : null;
   const added = colName(params.get("added"));
+  const editedName = colName(params.get("edited"));
+  const limitRaw = params.get("limit");
+  const edited =
+    editedName === null
+      ? null
+      : limitRaw === null
+        ? { value: editedName }
+        : {
+            value: editedName,
+            limit:
+              limitRaw === "none"
+                ? null
+                : /^\d{1,5}$/.test(limitRaw)
+                  ? Number(limitRaw)
+                  : null,
+          };
   const rFrom = colName(params.get("renamed"));
   const rTo = colName(params.get("to"));
   const movedPath = params.get("moved") ?? undefined;
@@ -785,6 +885,8 @@ export async function boardPage(
       rFrom !== null && rTo !== null
         ? { from: rFrom, to: rTo, n: Number(params.get("n") ?? "0") }
         : null,
+    edited,
+    deleted: colName(params.get("deleted")),
     start,
     started: made !== null ? { path: made, as: params.get("as") ?? "" } : null,
     href,

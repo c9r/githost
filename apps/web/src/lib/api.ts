@@ -16,6 +16,7 @@ import type {
   Board,
   RecordProject,
   ColumnChange,
+  ColumnColor,
   DecisionPage,
   FileConversation,
   Record as RecordSummary,
@@ -1819,15 +1820,35 @@ export function api(
         before !== undefined ? { value, before } : { value },
       ),
     /**
-     * A column renamed, its issues (≤ 50) moved in the same commit. ApiError as addColumn, and 404
-     * no such column, 422 more issues in it than one commit moves (git's to do then).
+     * A column edited: renamed (`value`, its issues, ≤ 50, moved in the same commit) and its
+     * color, description and limit set (null clears one; one left out stays). ApiError as
+     * addColumn, and 404 no such column, 422 more issues in it than one commit moves (git's to do).
      */
-    renameColumn: (r: string, project: string, from: string, to: string) =>
+    editColumn: (
+      r: string,
+      project: string,
+      from: string,
+      change: {
+        value?: string;
+        color?: ColumnColor | null;
+        description?: string | null;
+        limit?: number | null;
+      },
+    ) =>
       call<ColumnChange>(
         "PATCH",
         `${repo(r)}/record/board/columns/${seg(from)}`,
         { project: project !== "" ? project : undefined },
-        { value: to },
+        change,
+      ),
+    /** An empty column deleted, its details with it. 422 for the closed column or one with issues in it. */
+    deleteColumn: (r: string, project: string, value: string) =>
+      call<ColumnChange>(
+        "DELETE",
+        `${repo(r)}/record/board/columns/${seg(value)}`,
+        {
+          project: project !== "" ? project : undefined,
+        },
       ),
     decision: (r: string, path: string) =>
       call<DecisionPage>(
