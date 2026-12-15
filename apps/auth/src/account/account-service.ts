@@ -14,8 +14,8 @@ import * as AccountClient from "./account-client.ts";
 import * as AccountOps from "./account-ops.ts";
 import { invalidLogin, validLogin } from "./names.ts";
 
-/** Most characters of an account's display name. */
-const MAX_NAME = 255;
+/** Most characters of an account's display name (main's). */
+const MAX_NAME = 200;
 
 const invalid = (message: string): HttpError =>
   new HttpError({ status: 422, type: "invalid", message });

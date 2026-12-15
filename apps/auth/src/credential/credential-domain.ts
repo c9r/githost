@@ -123,8 +123,13 @@ async function deleteCredentials(
   return AccountOps.json({ ended });
 }
 
-/** GET /tokens: the live tokens, to the account itself, its person owner or an administrator. */
+/**
+ * GET /tokens: the live tokens, to the account itself, its person owner or an administrator, on a
+ * full credential: a narrow one doesn't see the account's other tokens.
+ */
 async function getTokens(access: Account.ContextAccess): Promise<Response> {
+  AccountOps.requireNotSession(access);
+  AccountOps.requireFullCredential(access);
   await AccountOps.requireSelfOwnerOrAdmin(access);
   const { context } = access;
   const page = CredentialSql.list(
@@ -168,6 +173,8 @@ async function postTokens(
     await AccountOps.readJson(request),
     now,
   );
+  if (body.full && issued === undefined && !AccountOps.isSelf(access))
+    throw CredentialOps.fullIsTheAccounts();
   return AccountOps.json(
     await CredentialOps.createToken(access.context, body, now, madeBy),
     201,
@@ -236,6 +243,7 @@ async function postTokenRotate(
     tokenId,
     Date.now(),
     AccountOps.principalOf(access)?.id ?? null,
+    AccountOps.isSelf(access) || (await AccountOps.isSiteAdmin(access)),
   );
   // The new token is shown either way: a 503 here would lose it, and the old one is already over.
   if (bumped)

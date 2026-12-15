@@ -21,6 +21,7 @@ import {
   sentTo,
   serviceSeal,
   setMembers,
+  setTeams,
   stubOf,
 } from "./replay.ts";
 
@@ -199,6 +200,94 @@ describe("revoking and restoring an agent", () => {
     ).toBe(200);
   });
 
+  it("tells its home an empty grant while revoked, and its own again when restored", async () => {
+    await makeWorld(AGENTS_FIXTURES.create);
+    const { id } = await makeAgent("kept");
+    // What the home Tenant was last told of the agent's grant: repo's canStill (an auto-merge's
+    // enabler) judges from it, with no seal.
+    const lastGrant = async (): Promise<unknown> =>
+      (await sentTo(env.TenantDomain, "t" + String(ACCOUNTS.person)))
+        .filter((sent) => sent.path === "/replication/deliver")
+        .flatMap((sent) => {
+          const events: unknown = field(sent.body, "events");
+          return Array.isArray(events)
+            ? events.map((e: unknown): unknown => e)
+            : [];
+        })
+        .filter(
+          (e) =>
+            field(e, "type") === "account/grant" &&
+            field(e, "accountId") === id,
+        )
+        .map((e) => field(e, "grant"))
+        .at(-1);
+    const before = await lastGrant();
+    expect(
+      (await call(agentStub(id), "person", "POST", "/revoke")).status,
+    ).toBe(200);
+    expect(await lastGrant()).toEqual({
+      scopes: {},
+      repos: [],
+      refs: null,
+      paths: null,
+      expiresAt: null,
+    });
+    expect(
+      (await call(agentStub(id), "person", "POST", "/restore")).status,
+    ).toBe(200);
+    expect(await lastGrant()).toEqual(before);
+  });
+
+  it("doesn't name an org's agent after one of its teams", async () => {
+    await makeWorld(AGENTS_FIXTURES.create);
+    expect((await construct("org")).status).toBe(201);
+    await setTeams("org", ["reviewers"]);
+    const body = (name: string) => ({
+      name,
+      displayName: null,
+      budget: null,
+      grant: null,
+    });
+    const team = await call(
+      stubOf("org"),
+      "person",
+      "POST",
+      "/agents",
+      body("reviewers"),
+    );
+    expect(team.status).toBe(422);
+    expect(field(team.body, "type")).toBe("already_exists");
+    expect(
+      (await call(stubOf("org"), "person", "POST", "/agents", body("deployer")))
+        .status,
+    ).toBe(201);
+  });
+
+  it("an administrator's revoke is undone only by an administrator, and an owner's restore after it is outranked", async () => {
+    await makeWorld(AGENTS_FIXTURES.create);
+    const { id } = await makeAgent("kept");
+    expect((await call(agentStub(id), "admin", "POST", "/revoke")).status).toBe(
+      200,
+    );
+    // The owner revoking it again doesn't lower the rank.
+    expect(
+      (await call(agentStub(id), "person", "POST", "/revoke")).status,
+    ).toBe(200);
+    const byOwner = await call(agentStub(id), "person", "POST", "/restore");
+    expect(byOwner.status).toBe(403);
+    expect(field(byOwner.body, "type")).toBe("outranked");
+    expect(
+      (await call(agentStub(id), "admin", "POST", "/restore")).status,
+    ).toBe(200);
+    // Restored, the rank is gone: the owner's own revoke is the owner's to undo.
+    expect(
+      (await call(agentStub(id), "person", "POST", "/revoke")).status,
+    ).toBe(200);
+    expect(
+      (await call(agentStub(id), "person", "POST", "/restore")).status,
+    ).toBe(200);
+  });
+
   it("is neither revoked nor retired on a fine-grained token, its owner's or an administrator's", async () => {
     await makeWorld(AGENTS_FIXTURES.create);
     const { id, token } = await makeAgent("kept");
@@ -344,7 +433,7 @@ describe("retiring an agent", () => {
     await settle(lead.id);
     await settle(helper.id);
 
-    // The owner's list and the directory mark it retired, and the name is free again.
+    // The owner's list and the directory mark it retired, and the name is never given again.
     const row = await runInDurableObject(stubOf("person"), (_instance, state) =>
       state.storage.sql
         .exec<{ retiredAt: number | null }>(
@@ -359,7 +448,14 @@ describe("retiring an agent", () => {
       .bind(lead.id)
       .first<{ retired_at: number | null }>();
     expect(typeof dir?.retired_at).toBe("number");
-    expect((await makeAgent("lead")).id).not.toBe(lead.id);
+    const again = await call(stubOf("person"), "person", "POST", "/agents", {
+      name: "lead",
+      displayName: null,
+      budget: null,
+      grant: null,
+    });
+    expect(again.status).toBe(422);
+    expect(field(again.body, "type")).toBe("already_exists");
 
     // The helper moved up to the person, who records it.
     const tree = await call(agentStub(helper.id), "person", "GET", "/tree");
@@ -575,9 +671,20 @@ describe("an organization's agent's tokens", () => {
 
     const listed = await call(agentStub(id), "person", "GET", "/tokens");
     expect(listed.status).toBe(200);
-    const token = await call(agentStub(id), "person", "POST", "/tokens", {
+    // An owner makes the agent fine-grained tokens, never a full-access one (as main).
+    const full = await call(agentStub(id), "person", "POST", "/tokens", {
       name: "ci",
       full: true,
+      permissions: {},
+      repositories: "all",
+      refs: null,
+      paths: null,
+      expiresAt: null,
+    });
+    expect(full.status).toBe(403);
+    const token = await call(agentStub(id), "person", "POST", "/tokens", {
+      name: "ci",
+      full: false,
       permissions: {},
       repositories: "all",
       refs: null,
@@ -659,7 +766,7 @@ describe("a member who left an organization", () => {
       throw new Error("no agent");
     const body = {
       name: "ci",
-      full: true,
+      full: false,
       permissions: {},
       repositories: "all",
       refs: null,

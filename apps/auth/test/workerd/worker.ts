@@ -92,6 +92,20 @@ class FakeRepoDomainBase extends DurableObject<Env> {
         owners: asked.filter((id) => owners.includes(Number(id))),
       });
     }
+    // teamsWhich, as the Tenant answers it: of the slugs asked, the teams a test stored (`teams`).
+    if (request.method === "POST" && url.pathname === "/reach/teams/which") {
+      const slugs: unknown =
+        typeof sent.body === "object" && sent.body !== null
+          ? Reflect.get(sent.body, "slugs")
+          : [];
+      const teams = (await this.ctx.storage.get<string[]>("teams")) ?? [];
+      return Response.json({
+        teams: (Array.isArray(slugs) ? slugs : [])
+          .map((s: unknown) => String(s))
+          .filter((slug) => teams.includes(slug))
+          .map((slug, i) => ({ slug, teamId: i + 1 })),
+      });
+    }
     // The Tenant's repository listing, from what a test stored (`repos`: {repoId, ownerId}),
     // filtered by ?ownerId= and paged by ?limit=, the cursor an index.
     if (request.method === "GET" && url.pathname === "/directory/repos") {

@@ -2,6 +2,7 @@
 // who made whom. An owned agent has no directory row: its name is UNIQUE among the owner's live
 // agents, and its id comes from a block the owner takes from the directory (design/directory.md).
 
+import { utf8Length } from "@githost/lib/bytes";
 import {
   MAX_GRANT_PATHS,
   MAX_GRANT_REFS,
@@ -209,18 +210,98 @@ interface TreeRevoked {
 
 /** A grant's ref pattern or path entry, at most this many characters (lib's byte caps are larger). */
 const MAX_GRANT_ENTRY = 256;
+/** A path entry, in UTF-8 bytes, at most (lib's MAX_PATH; main's paths.ts). */
+const MAX_PATH = 400;
 
 const PERMISSIONS: ReadonlySet<string> = new Set(TOKEN_PERMISSIONS);
 
-function isEntries(value: unknown, max: number): value is string[] {
-  return (
-    Array.isArray(value) &&
-    value.length <= max &&
-    value.every(
-      (v) =>
-        typeof v === "string" && v.length > 0 && v.length <= MAX_GRANT_ENTRY,
-    )
-  );
+/** Why `text` can't ride in a seal (a control character, half a surrogate pair), or null. */
+function unsealable(text: string): string | null {
+  for (let i = 0; i < text.length; i++)
+    if (text.charCodeAt(i) < 0x20 || text.charCodeAt(i) === 0x7f)
+      return "has a control character";
+  // JSON would carry half a pair as a six-byte escape, past what the seal's bound allows a byte.
+  if (/\p{Cs}/u.test(text)) return "has half of a surrogate pair";
+  return null;
+}
+
+/**
+ * A grant's or token's ref patterns, or the refusal's words: at most MAX_GRANT_REFS, each 1 to
+ * MAX_GRANT_ENTRY bytes of UTF-8 (lib's seal counts bytes), sealable.
+ */
+function readRefs(value: unknown, field: string): string[] | string {
+  const bad = field + ": null or at most " + MAX_GRANT_REFS + " ref patterns";
+  if (!Array.isArray(value) || value.length > MAX_GRANT_REFS) return bad;
+  const out: string[] = [];
+  for (const v of value) {
+    if (typeof v !== "string") return bad;
+    if (v.length === 0 || utf8Length(v) > MAX_GRANT_ENTRY)
+      return field + ": each 1 to " + MAX_GRANT_ENTRY + " bytes";
+    const why = unsealable(v);
+    if (why !== null) return field + ": " + JSON.stringify(v) + " " + why;
+    out.push(v);
+  }
+  return out;
+}
+
+/**
+ * A grant's or token's paths, or the refusal's words: 1 to MAX_GRANT_PATHS folders ("docs/") or
+ * files ("AGENTS.md"), each 1 to MAX_PATH bytes, relative, with no wildcard and no empty, . or ..
+ * segment, as main's paths.ts. Repo's path matching assumes this shape.
+ */
+function readPaths(value: unknown, field: string): string[] | string {
+  const bad =
+    field +
+    ": null, or 1 to " +
+    MAX_GRANT_PATHS +
+    ' folders ("docs/") or files ("AGENTS.md"), with no wildcards';
+  if (
+    !Array.isArray(value) ||
+    value.length === 0 ||
+    value.length > MAX_GRANT_PATHS
+  )
+    return bad;
+  const out: string[] = [];
+  for (const v of value) {
+    if (typeof v !== "string") return bad;
+    const why = pathWhy(v);
+    if (why !== null) return field + ": " + JSON.stringify(v) + " " + why;
+    out.push(v);
+  }
+  return out;
+}
+
+/** Why `e` isn't a path entry, or null. */
+function pathWhy(e: string): string | null {
+  if (e.length === 0 || utf8Length(e) > MAX_PATH)
+    return "must be 1 to " + MAX_PATH + " bytes of UTF-8";
+  if (e.startsWith("/"))
+    return "is relative to the repository's root: no leading slash";
+  if (/[*?[\]\\]/.test(e)) return "has a wildcard; name the folder instead";
+  const why = unsealable(e);
+  if (why !== null) return why;
+  const parts = (e.endsWith("/") ? e.slice(0, -1) : e).split("/");
+  if (parts.some((p) => p === "" || p === "." || p === ".."))
+    return "has an empty, . or .. segment";
+  return null;
+}
+
+/** Permission names (TOKEN_PERMISSIONS) to read or write, or the refusal's words. */
+function readScopes(
+  value: unknown,
+  field: string,
+): Record<string, "read" | "write"> | string {
+  const bad = field + ": permission names to read or write";
+  if (typeof value !== "object" || value === null || Array.isArray(value))
+    return bad;
+  const levels: Record<string, "read" | "write"> = {};
+  const entries: [string, unknown][] = Object.entries(value);
+  for (const [name, level] of entries) {
+    if (!PERMISSIONS.has(name) || (level !== "read" && level !== "write"))
+      return bad;
+    levels[name] = level;
+  }
+  return levels;
 }
 
 /**
@@ -235,15 +316,8 @@ function readGrant(value: unknown): AgentsGrant | string {
   const refs: unknown = Reflect.get(value, "refs");
   const paths: unknown = Reflect.get(value, "paths");
   const expiresAt: unknown = Reflect.get(value, "expiresAt");
-  if (typeof scopes !== "object" || scopes === null || Array.isArray(scopes))
-    return "grant.scopes: permission names to read or write";
-  const levels: Record<string, "read" | "write"> = {};
-  const entries: [string, unknown][] = Object.entries(scopes);
-  for (const [name, level] of entries) {
-    if (!PERMISSIONS.has(name) || (level !== "read" && level !== "write"))
-      return "grant.scopes: permission names to read or write";
-    levels[name] = level;
-  }
+  const levels = readScopes(scopes, "grant.scopes");
+  if (typeof levels === "string") return levels;
   let repositories: readonly number[] | "all";
   const ids: readonly unknown[] = Array.isArray(repos) ? repos : [];
   const numbers = ids.filter(
@@ -261,16 +335,22 @@ function readGrant(value: unknown): AgentsGrant | string {
     return (
       'grant.repos: "all" or at most ' + MAX_GRANT_REPOS + " repository ids"
     );
-  if (refs !== null && !isEntries(refs, MAX_GRANT_REFS))
-    return "grant.refs: null or at most " + MAX_GRANT_REFS + " patterns";
-  if (paths !== null && !isEntries(paths, MAX_GRANT_PATHS))
-    return "grant.paths: null or at most " + MAX_GRANT_PATHS + " paths";
+  const refList = refs === null ? null : readRefs(refs, "grant.refs");
+  if (typeof refList === "string") return refList;
+  const pathList = paths === null ? null : readPaths(paths, "grant.paths");
+  if (typeof pathList === "string") return pathList;
   if (
     expiresAt !== null &&
     (typeof expiresAt !== "number" || !Number.isSafeInteger(expiresAt))
   )
     return "grant.expiresAt: null or a time in ms";
-  return { scopes: levels, repos: repositories, refs, paths, expiresAt };
+  return {
+    scopes: levels,
+    repos: repositories,
+    refs: refList,
+    paths: pathList,
+    expiresAt,
+  };
 }
 
 /** A stored grant (AgentGrant.limits): written from a checked one, so a failure is a damaged row. */
@@ -310,4 +390,12 @@ export type {
   TreeRechainBody as RechainBody,
   TreeListedMarked as ListedMarked,
 };
-export { MAX_AGENTS, MAX_NARROWED_SHOWN, decodeGrant, readGrant };
+export {
+  MAX_AGENTS,
+  MAX_NARROWED_SHOWN,
+  decodeGrant,
+  readGrant,
+  readPaths,
+  readRefs,
+  readScopes,
+};
