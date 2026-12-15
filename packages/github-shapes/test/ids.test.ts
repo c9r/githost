@@ -5,7 +5,7 @@ import { nodeId, parseNodeId } from "../src/ids.ts";
 const repo = { id: 42, owner: "octo", name: "cat" };
 
 void describe("node ids", () => {
-  it("round-trips a repository and an object within it", () => {
+  void it("round-trips a repository and an object within it", () => {
     assert.deepEqual(parseNodeId(nodeId("Repository", repo)), {
       type: "Repository",
       repoId: 42,
@@ -22,12 +22,12 @@ void describe("node ids", () => {
     });
   });
 
-  it("uses GitHub's type prefixes", () => {
+  void it("uses GitHub's type prefixes", () => {
     assert.match(nodeId("PullRequestReviewComment", repo, 1), /^PRRC_/);
     assert.match(nodeId("Issue", repo, 1), /^I_/);
   });
 
-  it("refuses what isn't one of ours", () => {
+  void it("refuses what isn't one of ours", () => {
     for (const id of [
       "",
       "R_",

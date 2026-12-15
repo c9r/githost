@@ -3,7 +3,7 @@ import { describe, it } from "node:test";
 import { isRole, permissionsOf, rank } from "../src/permissions.ts";
 
 void describe("permissions", () => {
-  it("grants each role what GitHub's permissions object says", () => {
+  void it("grants each role what GitHub's permissions object says", () => {
     assert.deepEqual(permissionsOf(null), {
       admin: false,
       maintain: false,
@@ -27,7 +27,7 @@ void describe("permissions", () => {
     });
   });
 
-  it("ranks roles and recognizes only real ones", () => {
+  void it("ranks roles and recognizes only real ones", () => {
     assert.equal(rank(undefined), 0);
     assert.ok(rank("write") > rank("triage"));
     assert.equal(isRole("maintain"), true);
