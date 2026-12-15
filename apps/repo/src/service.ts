@@ -81,8 +81,16 @@ async function handleRepoService(
 
 class RepoService extends WorkerEntrypoint<Env> {
   override async fetch(request: Request): Promise<Response> {
+    // Resolved only when the reads call their child: nothing else needs it.
+    const ctx: unknown = this.ctx;
     return await handleRepoService(request, this.env, {
-      self: selfOf(this.ctx.exports),
+      self: {
+        fetch: async (input, init) => {
+          const self = selfOf(ctx);
+          if (self !== null) return self.fetch(input, init);
+          return handleRepoService(new Request(input, init), this.env);
+        },
+      },
     });
   }
 }
@@ -98,15 +106,19 @@ function isFetcher(v: unknown): v is DomainStub {
 /**
  * ctx.exports' RepoService, read with a check (as the gateway's loopback.ts): without GlobalProps,
  * workers-types types ctx.exports as {}. A call through it is a subrequest of its own, so the
- * reads' child gets its own budget.
+ * reads' child gets its own budget. Null where the runtime gives no such export (a multi-Worker
+ * Miniflare may not): the child then runs in the same invocation, which local serving tolerates.
  */
-function selfOf(exports: object): DomainStub {
+function selfOf(ctx: unknown): DomainStub | null {
+  const exports: unknown =
+    typeof ctx === "object" && ctx !== null
+      ? Reflect.get(ctx, "exports")
+      : undefined;
+  if (typeof exports !== "object" || exports === null) return null;
   const v: unknown = Reflect.get(exports, "RepoService");
   const f: unknown =
     typeof v === "function" ? Reflect.apply(v, undefined, [{ props: {} }]) : v;
-  if (!isFetcher(f))
-    throw new Error("RepoService: no RepoService in ctx.exports");
-  return f;
+  return isFetcher(f) ? f : null;
 }
 
 export type { ServicePorts };
