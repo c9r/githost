@@ -29,6 +29,7 @@ import {
   assetKey,
   MAX_ASSET_BYTES,
   MAX_ASSETS,
+  MAX_TAGS_ASKED,
   STALE_UPLOAD_MS,
 } from "./releases.ts";
 
@@ -243,6 +244,27 @@ async function listReleases(
       items.length === q.limit && last !== undefined
         ? String(last.releaseId)
         : null,
+  };
+}
+
+/**
+ * `GET /releases/tags?tag=…`: the published releases of up to MAX_TAGS_ASKED tags (a tags page's),
+ * drafts never. contents:read, at most one subrequest; 422 for more tags than that.
+ */
+async function releasesOfTags(
+  access: Repo.ContextAccess,
+  tags: readonly string[],
+): Promise<{ readonly items: readonly Releases.OfTag[] }> {
+  await can(access, "contents:read");
+  if (tags.length > MAX_TAGS_ASKED)
+    throw new HttpError({
+      status: 422,
+      type: "validation",
+      message: `at most ${String(MAX_TAGS_ASKED)} tags a request`,
+    });
+  return {
+    items:
+      tags.length === 0 ? [] : ReleasesSql.ofTags(access.context.sql, tags),
   };
 }
 
@@ -604,6 +626,7 @@ export {
   BAD_TARGET,
   listReleases,
   getRelease,
+  releasesOfTags,
   createRelease,
   updateRelease,
   deleteRelease,

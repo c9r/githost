@@ -38,6 +38,18 @@ async function listReleases(
   >();
 }
 
+/** `GET /releases/tags?tag=…`: the published releases of up to MAX_TAGS_ASKED tags. */
+async function releasesOfTags(
+  access: CollabAccess,
+  repoId: number,
+  tags: readonly string[],
+): Promise<{ readonly items: readonly Releases.OfTag[] }> {
+  const q = new URLSearchParams(tags.map((t) => ["tag", t]));
+  return (
+    await callRepo(access, repoId, "GET", "/releases/tags?" + q.toString())
+  ).json<{ readonly items: readonly Releases.OfTag[] }>();
+}
+
 /** `GET /releases/:id`, `/releases/tags/:tag` or `/releases/latest`; 404 when there's none. */
 async function getRelease(
   access: CollabAccess,
@@ -174,6 +186,7 @@ async function startDownload(
 export {
   listReleases,
   getRelease,
+  releasesOfTags,
   createRelease,
   updateRelease,
   deleteRelease,

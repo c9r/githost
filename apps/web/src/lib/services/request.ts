@@ -20,8 +20,8 @@ import { GrantStale } from "../code/reads";
 import { sealHolder } from "./seal";
 import { HttpError } from "@githost/lib/http-error";
 import * as PullsClient from "@githost/repo/pulls-client";
+import * as ReleasesClient from "@githost/repo/releases-client";
 import { repoByName } from "@githost/directory/read";
-import { gap } from "../gaps";
 
 /** The caller's address as the anonymous limit counts it, and this isolate's memory of those over. */
 export interface Address {
@@ -238,7 +238,32 @@ export function services(init: ServicesInit): Services {
                 draft: p.draft,
               }));
             },
-            releasesForTags: () => Promise.resolve(gap("tag-releases", [])),
+            releasesForTags: async (repo, tags) => {
+              // The repository's id from the directory, then its tags' published releases: one
+              // read for a page of tags (repo takes at most 100; a page holds no more).
+              const slash = repo.indexOf("/");
+              budget.spend("directory repo by name");
+              const d = await repoByName(
+                await this.directory(),
+                slash < 0 ? "acceptance" : repo.slice(0, slash),
+                repo.slice(slash + 1),
+              );
+              if (d === undefined) return [];
+              const page = await withSeal((on) => {
+                budget.spend("repo releases by tag");
+                return ReleasesClient.releasesOfTags(
+                  { RepoDomain: e.RepoDomain, token: on ?? undefined },
+                  d.id,
+                  tags.slice(0, 100),
+                );
+              });
+              return page.items.map((x) => ({
+                tag: x.tag,
+                id: x.releaseId,
+                name: x.name,
+                prerelease: x.prerelease,
+              }));
+            },
           },
           session: init.seal !== null,
         });

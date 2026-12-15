@@ -89,8 +89,8 @@ function fakeJoins(
       calls.push(`pulls:${repo}:${heads.join(",")}`);
       return Promise.resolve(over.pulls ?? []);
     },
-    releasesForTags: (tags) => {
-      calls.push(`releases:${tags.join(",")}`);
+    releasesForTags: (repo, tags) => {
+      calls.push(`releases:${repo}:${tags.join(",")}`);
       return Promise.resolve(over.releases ?? []);
     },
   };
@@ -259,7 +259,7 @@ void describe("requests", () => {
     ]);
     await r.code.tags("acme/widgets");
     assert.equal(r.sent.length, 3);
-    assert.deepEqual(joins.calls.slice(3), ["releases:main,dev"]);
+    assert.deepEqual(joins.calls.slice(3), ["releases:acme/widgets:main,dev"]);
   });
 });
 
