@@ -46,7 +46,6 @@ const noSession = (): HttpError =>
 const invalid = (message: string): HttpError =>
   new HttpError({ status: 422, type: "invalid", message });
 
-/** A byte offset from the query: a whole number, `fallback` when absent. */
 /** A new session's transcript is kept `days`: 0 none, null the default. In the start's transaction. */
 function begin(
   context: Account.Context,
@@ -79,6 +78,7 @@ function charEnd(bytes: Uint8Array): number {
   return back + 1 >= need ? i : lead;
 }
 
+/** A byte offset from the query: a whole number, `fallback` when absent. */
 function offsetOf(
   params: URLSearchParams,
   name: string,

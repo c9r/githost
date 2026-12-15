@@ -161,6 +161,36 @@ void describe("a session's start on serve:system", () => {
     return { id, job: field(taken.body, "job") };
   }
 
+  /** The session's guide, as the plugin reads it with the agent's own token. */
+  async function guideText(token: string): Promise<string> {
+    const res = await fetch(base + "/mcp", {
+      method: "POST",
+      headers: {
+        Authorization: "Bearer " + token,
+        "Content-Type": "application/json",
+        Accept: "application/json, text/event-stream",
+        "MCP-Protocol-Version": "2025-06-18",
+      },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "tools/call",
+        params: { name: "session", arguments: {} },
+      }),
+    });
+    const body: unknown = await res.json();
+    const text = field(
+      body,
+      "result",
+      "structuredContent",
+      "session",
+      "guide",
+      "text",
+    );
+    ok(typeof text === "string", JSON.stringify(body));
+    return text;
+  }
+
   async function upload(
     id: string,
   ): Promise<{ status: number; body: unknown }> {
@@ -174,6 +204,66 @@ void describe("a session's start on serve:system", () => {
     );
     return { status: res.status, body: await res.json() };
   }
+
+  void it("starts an agent in a role with its instructions, and refuses a role that isn't there", async () => {
+    await repository("program", {
+      ".githost/config": "status: MARK.md\nroles: team\n",
+      "team/lead.md": "You lead the survey.\n",
+      "CLAUDE.md": "# House rules\n\n@docs/style.md\n",
+      "docs/style.md": "Write plainly.\n",
+    });
+    const { id } = await started("g1", {
+      role: "lead",
+      program: "ines/program",
+    });
+    // The text is the session's own to read, as the plugin does with the agent's token.
+    const token = await call(
+      "POST",
+      `/api/runner/sessions/${id}/token`,
+      undefined,
+      runner.token,
+    );
+    strictEqual(token.status, 200, JSON.stringify(token.body));
+    const agent = String(field(token.body, "token"));
+    const guide = await guideText(agent);
+    for (const part of [
+      "You lead the survey.",
+      "House rules",
+      "Write plainly.",
+    ])
+      ok(guide.includes(part), part + " in: " + guide.slice(0, 2000));
+    // The same role set anew is read again, as its program has it now.
+    const tip = await call("GET", "/api/v3/repos/ines/program/commits/main");
+    const edited = await call("POST", "/api/v3/repos/ines/program/files", {
+      message: "lead: say more",
+      branch: "main",
+      expect: field(tip.body, "sha"),
+      edits: [{ path: "team/lead.md", content: "You lead both surveys.\n" }],
+    });
+    ok(edited.status < 300, JSON.stringify(edited.body));
+    const recast = await call(
+      "PATCH",
+      `/api/v3/users/ines%2Fg1/sessions/${id}`,
+      {
+        role: "lead",
+      },
+    );
+    strictEqual(recast.status, 200, JSON.stringify(recast.body));
+    ok((await guideText(agent)).includes("You lead both surveys."));
+    await made("/api/v3/user/agents", { name: "g2" });
+    for (const [role, program, says] of [
+      ["ghost", "ines/program", "team/ghost.md"],
+      ["lead", "ines/nowhere", "ines/nowhere"],
+    ] as const) {
+      const refused = await call("POST", "/api/v3/users/ines%2Fg2/sessions", {
+        runner: runner.id,
+        role,
+        program,
+      });
+      strictEqual(refused.status, 422, JSON.stringify(refused.body));
+      ok(JSON.stringify(refused.body).includes(says));
+    }
+  });
 
   void it("keeps no transcript when the goal's repository says transcripts: off", async () => {
     await repository("quiet", {
