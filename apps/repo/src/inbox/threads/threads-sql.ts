@@ -1,0 +1,433 @@
+// The threads aspect's tables (threads, seen, marks): the notification list. Only this module writes
+// them; slots (a ring, a fold, a look, an ack) and push (presence) call these functions rather than
+// writing the rows. A thread's change and a message's text are its slot's, read by a join.
+import type { SqlStorage } from "@cloudflare/workers-types";
+import migration0001 from "../../../migrations/threads/0001-threads.sql";
+import type { Migration } from "@githost/lib/migrate";
+import {
+  actorOf,
+  netChangeOf,
+  parseText,
+  repoRefOf,
+  stored,
+  subjectOf,
+  watchMatchOf,
+} from "../inbox-json.ts";
+import type * as Inbox from "../inbox.ts";
+
+const threadsMigrations: readonly Migration[] = [
+  { aspect: "threads", version: 1, name: "threads", sql: migration0001 },
+];
+
+/** How long an event is remembered as seen: far past any queue's retries. */
+const SEEN_MS = 7 * 86_400_000;
+
+/** The reasons GitHub's `participating` keeps. */
+const PARTICIPATING: readonly string[] = [
+  "author",
+  "comment",
+  "mention",
+  "review_requested",
+  "assign",
+  "state_change",
+  "team_mention",
+  "delegated",
+];
+
+type ThreadRow = {
+  readonly threadId: number;
+  readonly repo: string | null;
+  readonly subject: string;
+  readonly reason: string;
+  readonly unread: number;
+  readonly updatedAt: number;
+  readonly lastReadAt: number | null;
+  readonly actor: string | null;
+  readonly retiredMentionId: number | null;
+  readonly watch: string | null;
+  readonly change: string | null;
+  readonly text: string | null;
+};
+
+// A thread's change is its slot's (null once read); a thread with no repository shows its slot's
+// message, which a read keeps.
+const COLUMNS =
+  "t.thread_id AS threadId, t.repo, t.subject, t.reason, t.unread, t.updated_at AS updatedAt, " +
+  "t.last_read_at AS lastReadAt, t.actor, t.retired_mention_id AS retiredMentionId, t.watch, " +
+  "s.change, CASE WHEN t.repo_id IS NULL THEN json_extract(s.now_facets, '$.message[0]') END AS text " +
+  "FROM threads t LEFT JOIN slots s ON s.key = t.key";
+
+/** A row as the contract answers it; undefined when its stored JSON doesn't read. */
+function threadOf(r: ThreadRow): Inbox.Thread | undefined {
+  const subject = subjectOf(parseText(r.subject));
+  if (subject === undefined) return undefined;
+  const unread = r.unread !== 0;
+  return {
+    threadId: r.threadId,
+    repo: stored(r.repo, repoRefOf) ?? null,
+    subject,
+    reason: r.reason,
+    unread,
+    updatedAt: r.updatedAt,
+    lastReadAt: r.lastReadAt,
+    actor: stored(r.actor, actorOf) ?? null,
+    retiredMentionId: r.retiredMentionId,
+    watch: stored(r.watch, watchMatchOf) ?? null,
+    change: unread ? (stored(r.change, netChangeOf) ?? null) : null,
+    text: typeof r.text === "string" ? r.text : null,
+  };
+}
+
+const keep = (t: Inbox.Thread | undefined): t is Inbox.Thread =>
+  t !== undefined;
+
+// ---- seen ----
+
+function seenHas(sql: SqlStorage, event: string): boolean {
+  return (
+    sql
+      .exec<{ event: string }>("SELECT event FROM seen WHERE event = ?", event)
+      .toArray().length > 0
+  );
+}
+
+/** Remember the event, and forget those older than a week. */
+function seenAdd(sql: SqlStorage, event: string, now: number): void {
+  sql
+    .exec(
+      "INSERT INTO seen (event, at) VALUES (?, ?) ON CONFLICT (event) DO NOTHING RETURNING event",
+      event,
+      now,
+    )
+    .toArray();
+  sql
+    .exec("DELETE FROM seen WHERE at < ? RETURNING event", now - SEEN_MS)
+    .toArray();
+}
+
+// ---- a thread's rows, for slots ----
+
+type ThreadState = {
+  readonly threadId: number;
+  readonly unread: number;
+  readonly done: number;
+  readonly watch: string | null;
+  readonly reason: string;
+  readonly repoId: number | null;
+  readonly subject: string;
+};
+
+function selectThreadByKey(
+  sql: SqlStorage,
+  key: string,
+): ThreadState | undefined {
+  return sql
+    .exec<ThreadState>(
+      "SELECT thread_id AS threadId, unread, done, watch, reason, repo_id AS repoId, subject " +
+        "FROM threads WHERE key = ?",
+      key,
+    )
+    .toArray()[0];
+}
+
+function selectThreadById(
+  sql: SqlStorage,
+  threadId: number,
+): (ThreadState & { readonly key: string }) | undefined {
+  return sql
+    .exec<ThreadState & { readonly key: string }>(
+      "SELECT thread_id AS threadId, key, unread, done, watch, reason, repo_id AS repoId, subject " +
+        "FROM threads WHERE thread_id = ?",
+      threadId,
+    )
+    .toArray()[0];
+}
+
+/** What a ring or a fold writes. */
+interface ThreadWrite {
+  readonly key: string;
+  readonly repo: Inbox.RepoRef | null;
+  readonly subject: Inbox.Subject;
+  readonly reason: string;
+  readonly at: number;
+  readonly actor: Inbox.ActorRef | null;
+  readonly retiredMentionId: number | null;
+  readonly watch: Inbox.WatchMatch | null;
+}
+
+const json = (v: unknown): string | null =>
+  v === null ? null : JSON.stringify(v);
+
+/** The slot rang: its thread is unread again, with the newest reason. Its id. */
+function ringThread(sql: SqlStorage, w: ThreadWrite): number {
+  return sql
+    .exec<{ threadId: number }>(
+      "INSERT INTO threads (key, repo_id, repo, subject, reason, unread, done, updated_at, actor, retired_mention_id, watch) " +
+        "VALUES (?, ?, ?, ?, ?, 1, 0, ?, ?, ?, ?) " +
+        "ON CONFLICT (key) DO UPDATE SET subject = excluded.subject, reason = excluded.reason, unread = 1, done = 0, " +
+        "actor = excluded.actor, retired_mention_id = excluded.retired_mention_id, watch = excluded.watch, " +
+        "updated_at = MAX(threads.updated_at, excluded.updated_at) " +
+        "RETURNING thread_id AS threadId",
+      w.key,
+      w.repo?.repoId ?? null,
+      json(w.repo),
+      JSON.stringify(w.subject),
+      w.reason,
+      w.at,
+      json(w.actor),
+      w.retiredMentionId,
+      json(w.watch),
+    )
+    .one().threadId;
+}
+
+/** A change folded into an unread thread: it keeps its time and reason. */
+function foldThread(sql: SqlStorage, w: ThreadWrite): void {
+  sql
+    .exec(
+      "UPDATE threads SET subject = ?, actor = ?, retired_mention_id = ?, watch = ? WHERE key = ? RETURNING thread_id",
+      JSON.stringify(w.subject),
+      json(w.actor),
+      w.retiredMentionId,
+      json(w.watch),
+      w.key,
+    )
+    .toArray();
+}
+
+/** An account notice is its own thread, keyed by its event: once written, a resend changes nothing. */
+function insertNotice(sql: SqlStorage, w: ThreadWrite): number | undefined {
+  return sql
+    .exec<{ threadId: number }>(
+      "INSERT INTO threads (key, repo_id, repo, subject, reason, unread, done, updated_at, actor, retired_mention_id, watch) " +
+        "VALUES (?, NULL, NULL, ?, ?, 1, 0, ?, ?, ?, NULL) ON CONFLICT (key) DO NOTHING " +
+        "RETURNING thread_id AS threadId",
+      w.key,
+      JSON.stringify(w.subject),
+      w.reason,
+      w.at,
+      json(w.actor),
+      w.retiredMentionId,
+    )
+    .toArray()[0]?.threadId;
+}
+
+/** Net nothing settled: an unread thread from an earlier ring says what's no longer so. */
+function withdrawThread(sql: SqlStorage, key: string): void {
+  sql
+    .exec(
+      "UPDATE threads SET unread = 0 WHERE key = ? AND unread = 1 RETURNING thread_id",
+      key,
+    )
+    .toArray();
+}
+
+/** The subjects behind `keys` were read (a look, an ack, a page view): their threads are read. */
+function readKeys(sql: SqlStorage, keys: readonly string[], now: number): void {
+  for (const key of keys)
+    sql
+      .exec(
+        "UPDATE threads SET unread = 0, last_read_at = ? WHERE key = ? AND unread = 1 AND done = 0 RETURNING thread_id",
+        now,
+        key,
+      )
+      .toArray();
+}
+
+// ---- the routes ----
+
+/** The list: unread unless `all`, newest first, a page after `cursor`. Done threads never. */
+function listThreads(
+  sql: SqlStorage,
+  q: Inbox.ThreadsQuery,
+  after: { readonly updatedAt: number; readonly threadId: number } | null,
+): Inbox.Thread[] {
+  const where = ["t.done = 0"];
+  const args: (string | number)[] = [];
+  if (!q.all) where.push("t.unread = 1");
+  if (q.participating) {
+    where.push("t.reason IN (SELECT value FROM json_each(?))");
+    args.push(JSON.stringify(PARTICIPATING));
+  }
+  if (q.since !== null) {
+    where.push("t.updated_at >= ?");
+    args.push(q.since);
+  }
+  if (q.before !== null) {
+    where.push("t.updated_at < ?");
+    args.push(q.before);
+  }
+  if (q.repoId !== null) {
+    where.push("t.repo_id = ?");
+    args.push(q.repoId);
+  }
+  if (after !== null) {
+    where.push("(t.updated_at < ? OR (t.updated_at = ? AND t.thread_id < ?))");
+    args.push(after.updatedAt, after.updatedAt, after.threadId);
+  }
+  return sql
+    .exec<ThreadRow>(
+      "SELECT " +
+        COLUMNS +
+        " WHERE " +
+        where.join(" AND ") +
+        " ORDER BY t.updated_at DESC, t.thread_id DESC LIMIT ?",
+      ...args,
+      q.limit,
+    )
+    .toArray()
+    .map(threadOf)
+    .filter(keep);
+}
+
+/** One thread, not done. */
+function getThread(
+  sql: SqlStorage,
+  threadId: number,
+): Inbox.Thread | undefined {
+  const r = sql
+    .exec<ThreadRow>(
+      "SELECT " + COLUMNS + " WHERE t.thread_id = ? AND t.done = 0",
+      threadId,
+    )
+    .toArray()[0];
+  return r === undefined ? undefined : threadOf(r);
+}
+
+/** The thread a slot key names, for the agents' channel. */
+function getThreadByKey(
+  sql: SqlStorage,
+  key: string,
+): Inbox.Thread | undefined {
+  const r = sql
+    .exec<ThreadRow>("SELECT " + COLUMNS + " WHERE t.key = ?", key)
+    .toArray()[0];
+  return r === undefined ? undefined : threadOf(r);
+}
+
+function countUnread(sql: SqlStorage): number {
+  return sql
+    .exec<{ n: number }>(
+      "SELECT COUNT(*) AS n FROM threads WHERE unread = 1 AND done = 0",
+    )
+    .one().n;
+}
+
+/** Read one thread. Its key, or undefined when there's no such thread (or it's done). */
+function readThread(
+  sql: SqlStorage,
+  threadId: number,
+  now: number,
+): string | undefined {
+  const t = selectThreadById(sql, threadId);
+  if (t === undefined || t.done !== 0) return undefined;
+  sql
+    .exec(
+      "UPDATE threads SET unread = 0, last_read_at = ? WHERE thread_id = ? AND unread = 1 RETURNING thread_id",
+      now,
+      threadId,
+    )
+    .toArray();
+  return t.key;
+}
+
+/** Read everything updated up to `lastReadAt` (in one repository, or all). The keys read. */
+function readUpTo(
+  sql: SqlStorage,
+  lastReadAt: number,
+  repoId: number | null,
+  now: number,
+): string[] {
+  return sql
+    .exec<{ key: string }>(
+      "UPDATE threads SET unread = 0, last_read_at = ? " +
+        "WHERE unread = 1 AND done = 0 AND updated_at <= ? AND (? IS NULL OR repo_id = ?) RETURNING key",
+      now,
+      lastReadAt,
+      repoId,
+      repoId,
+    )
+    .toArray()
+    .map((r) => r.key);
+}
+
+/** Done: out of the list for good (until it rings again). Its key, or undefined. */
+function doneThread(sql: SqlStorage, threadId: number): string | undefined {
+  return sql
+    .exec<{ key: string }>(
+      "UPDATE threads SET done = 1, unread = 0 WHERE thread_id = ? RETURNING key",
+      threadId,
+    )
+    .toArray()[0]?.key;
+}
+
+/**
+ * Move the read marker for `thing` to `at` unless it's already later (two tabs can't move it back);
+ * `at` 0 only reads. Where it stood before.
+ */
+function moveMark(sql: SqlStorage, thing: string, at: number): number | null {
+  const before =
+    sql
+      .exec<{ at: number }>("SELECT at FROM marks WHERE thing = ?", thing)
+      .toArray()[0]?.at ?? null;
+  if (at > (before ?? 0))
+    sql
+      .exec(
+        "INSERT INTO marks (thing, at) VALUES (?, ?) " +
+          "ON CONFLICT (thing) DO UPDATE SET at = MAX(marks.at, excluded.at) RETURNING thing",
+        thing,
+        at,
+      )
+      .toArray();
+  return before;
+}
+
+/**
+ * Retention's page: delete at most `limit` threads last updated before `before`, oldest first.
+ * Returns how many went, so the caller knows whether a page was full.
+ */
+function pruneThreads(sql: SqlStorage, before: number, limit: number): number {
+  return sql
+    .exec<{ readonly key: string }>(
+      "DELETE FROM threads WHERE thread_id IN (SELECT thread_id FROM threads " +
+        "WHERE updated_at < ? ORDER BY updated_at LIMIT ?) RETURNING key",
+      before,
+      limit,
+    )
+    .toArray().length;
+}
+
+/** When the oldest thread was last updated; null with none. */
+function oldestThread(sql: SqlStorage): number | null {
+  return (
+    sql
+      .exec<{ readonly updatedAt: number }>(
+        "SELECT updated_at AS updatedAt FROM threads ORDER BY updated_at LIMIT 1",
+      )
+      .toArray()[0]?.updatedAt ?? null
+  );
+}
+
+export type { ThreadState, ThreadWrite };
+export {
+  oldestThread as oldest,
+  pruneThreads as prune,
+  countUnread,
+  doneThread as done,
+  foldThread as fold,
+  getThread as get,
+  getThreadByKey as getByKey,
+  insertNotice,
+  listThreads as list,
+  moveMark,
+  readKeys,
+  readThread as read,
+  readUpTo,
+  ringThread as ring,
+  seenAdd,
+  seenHas,
+  selectThreadById as selectById,
+  selectThreadByKey as selectByKey,
+  threadsMigrations as migrations,
+  withdrawThread as withdraw,
+};

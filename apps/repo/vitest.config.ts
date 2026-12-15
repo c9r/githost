@@ -22,6 +22,7 @@ export default defineConfig({
             className: "RunnerQueueDomain",
             useSQLite: true,
           },
+          InboxDomain: { className: "InboxDomain", useSQLite: true },
         },
         outboundService: (req: Request) => {
           throw new Error(`tests reach no network: ${req.method} ${req.url}`);
@@ -32,6 +33,10 @@ export default defineConfig({
           PRINCIPAL_PUBLIC_KEYS: TEST_KEYS.principalPublic,
           SERVICE_PUBLIC_KEYS: TEST_KEYS.servicePublic,
           PUBLIC_ORIGIN: "http://127.0.0.1:8787",
+          // The fixtures' push service (test/fixtures/inbox.ts); the Inbox's push port is a fake.
+          PUSH_ORIGINS: "https://push.example.test",
+          VAPID_KEYS: "",
+          VAPID_SUBJECT: "",
         },
       },
     }),

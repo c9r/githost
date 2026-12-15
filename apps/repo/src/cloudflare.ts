@@ -30,17 +30,25 @@ interface RepoEnv {
   readonly HookDeliveriesQueue: Queue;
   /** RunnerQueue's session moves, consumed in auth (Account applies each past its last seq). */
   readonly SessionMovedQueue: Queue;
+  /** The Inbox's wakes and "took"s, consumed in auth (design/inbox.md). */
+  readonly WakeQueue: Queue;
 
   /** repo's own Ed25519 ring (secrets.md): service claims, grants, job tokens. */
   readonly SERVICE_KEYS: string;
   /** Seals CI secrets and webhook secrets at rest, with rotation slots. */
   readonly DATA_KEYS: string;
+  /** The Inbox's Web Push signing key pair, `{publicKey, privateKey}`; "" is unset, and nothing is pushed. */
+  readonly VAPID_KEYS: string;
   /** auth's principal public keys. */
   readonly PRINCIPAL_PUBLIC_KEYS: string;
   /** Every issuer's service public keys: `{ issuer: { kid: jwk } }`. */
   readonly SERVICE_PUBLIC_KEYS: string;
   /** The instance's public origin, for URLs in webhook bodies and job environments. */
   readonly PUBLIC_ORIGIN: string;
+  /** The operator's contact (`mailto:` or `https:`) Web Push names; "" for the instance's own. */
+  readonly VAPID_SUBJECT: string;
+  /** The documented operator setting: push service origins beyond the browser vendors' (comma-separated). */
+  readonly PUSH_ORIGINS?: string | undefined;
   /** The documented operator setting (docs/selfhost/deploy.md): private webhook targets allowed. */
   readonly WEBHOOK_PRIVATE_TARGETS?: string | undefined;
 }

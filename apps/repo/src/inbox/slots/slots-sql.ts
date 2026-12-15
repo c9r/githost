@@ -1,0 +1,435 @@
+// The slots aspect's tables (slots, slots_state). Only this module writes them; mutes and wake call
+// these functions. Every statement is synchronous, so a caller composes them in one transaction.
+import type { SqlStorage } from "@cloudflare/workers-types";
+import migration0001 from "../../../migrations/slots/0001-slots.sql";
+import type { Migration } from "@githost/lib/migrate";
+import { isInt, isObject, isStr } from "../../tenant/tenant-parse.ts";
+import { parseText } from "../inbox-json.ts";
+import type { MarkSpec } from "../inbox-marks.ts";
+
+const slotsMigrations: readonly Migration[] = [
+  { aspect: "slots", version: 1, name: "slots", sql: migration0001 },
+];
+
+/** slots/settle's mark. */
+const SETTLE_MARK: MarkSpec = { table: "slots_state", column: "settle_at" };
+
+/** facet → [value, version, tag]. In `now` the tag is the reason that set it; in `seen`, "w" (the state before the first change told) or "r" (read). */
+type Held = Record<string, [string, number, string]>;
+
+function heldOf(text: string): Held {
+  const v = parseText(text);
+  const out: Held = {};
+  if (!isObject(v)) return out;
+  for (const [k, x] of Object.entries(v)) {
+    if (!Array.isArray(x)) continue;
+    const list: readonly unknown[] = x;
+    const [value, version, tag] = list;
+    if (isStr(value) && isInt(version) && isStr(tag))
+      out[k] = [value, version, tag];
+  }
+  return out;
+}
+
+type SlotRow = {
+  readonly key: string;
+  readonly repo: string | null;
+  readonly subject: string;
+  readonly reason: string;
+  readonly seen: string;
+  readonly now: string;
+  readonly actor: string | null;
+  readonly by: string;
+  readonly watch: string | null;
+  readonly retiredMentionId: number | null;
+  readonly admin: number;
+  readonly firstAt: number | null;
+  readonly due: number | null;
+  readonly attempts: number;
+  readonly at: number;
+};
+
+const COLUMNS =
+  "key, repo, subject, reason, seen_facets AS seen, now_facets AS now, actor, by, watch, " +
+  "retired_mention_id AS retiredMentionId, admin, first_at AS firstAt, due, attempts, at";
+
+function selectSlot(sql: SqlStorage, key: string): SlotRow | undefined {
+  return sql
+    .exec<SlotRow>("SELECT " + COLUMNS + " FROM slots WHERE key = ?", key)
+    .toArray()[0];
+}
+
+/** What a delivery writes into its slot. */
+interface SlotWrite {
+  readonly key: string;
+  readonly repoId: number | null;
+  readonly repo: string | null;
+  readonly subject: string;
+  readonly reason: string;
+  readonly seen: Held;
+  readonly now: Held;
+  readonly actor: string | null;
+  readonly by: readonly number[];
+  readonly watch: string | null;
+  readonly retiredMentionId: number | null;
+  readonly admin: boolean;
+  readonly firstAt: number;
+  readonly due: number;
+  readonly at: number;
+  readonly updatedAt: number;
+}
+
+function upsertSlot(sql: SqlStorage, w: SlotWrite): void {
+  sql
+    .exec(
+      "INSERT INTO slots (key, repo_id, repo, subject, reason, seen_facets, now_facets, actor, by, watch, " +
+        "retired_mention_id, admin, first_at, due, at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) " +
+        "ON CONFLICT (key) DO UPDATE SET repo_id = excluded.repo_id, repo = excluded.repo, subject = excluded.subject, " +
+        "reason = excluded.reason, seen_facets = excluded.seen_facets, now_facets = excluded.now_facets, actor = excluded.actor, " +
+        "by = excluded.by, watch = excluded.watch, retired_mention_id = excluded.retired_mention_id, admin = excluded.admin, " +
+        "first_at = excluded.first_at, due = excluded.due, at = MAX(slots.at, excluded.at), updated_at = excluded.updated_at " +
+        "RETURNING key",
+      w.key,
+      w.repoId,
+      w.repo,
+      w.subject,
+      w.reason,
+      JSON.stringify(w.seen),
+      JSON.stringify(w.now),
+      w.actor,
+      JSON.stringify(w.by),
+      w.watch,
+      w.retiredMentionId,
+      w.admin ? 1 : 0,
+      w.firstAt,
+      w.due,
+      w.at,
+      w.updatedAt,
+    )
+    .toArray();
+}
+
+/** A stale event still says what the subject was before the changes already pending. */
+function updateSeen(sql: SqlStorage, key: string, seen: Held): void {
+  sql
+    .exec(
+      "UPDATE slots SET seen_facets = ? WHERE key = ? RETURNING key",
+      JSON.stringify(seen),
+      key,
+    )
+    .toArray();
+}
+
+/** A look: `seen` and `now` as the look leaves them; closed (nothing pending) unless `open`. */
+function lookSlot(
+  sql: SqlStorage,
+  key: string,
+  seen: Held,
+  now: Held,
+  t: number,
+  open: boolean,
+): void {
+  sql
+    .exec(
+      "UPDATE slots SET seen_facets = ?, now_facets = ?, updated_at = ?" +
+        (open
+          ? ""
+          : ", due = NULL, first_at = NULL, by = '[]', watch = NULL, attempts = 0") +
+        " WHERE key = ? RETURNING key",
+      JSON.stringify(seen),
+      JSON.stringify(now),
+      t,
+      key,
+    )
+    .toArray();
+}
+
+/** Reading the subjects: `seen` moves to `now`, and nothing is pending. */
+function readSlots(sql: SqlStorage, keys: readonly string[]): void {
+  for (const key of keys)
+    sql
+      .exec(
+        "UPDATE slots SET seen_facets = now_facets, due = NULL, first_at = NULL, by = '[]', watch = NULL, attempts = 0 " +
+          "WHERE key = ? RETURNING key",
+        key,
+      )
+      .toArray();
+}
+
+type DueRow = {
+  readonly key: string;
+  readonly repo: string | null;
+  readonly admin: number;
+  readonly attempts: number;
+};
+
+/** The slots due by `t`, earliest first, at most `limit`. */
+function dueSlots(sql: SqlStorage, t: number, limit: number): DueRow[] {
+  return sql
+    .exec<DueRow>(
+      "SELECT key, repo, admin, attempts FROM slots WHERE due IS NOT NULL AND due <= ? ORDER BY due, key LIMIT ?",
+      t,
+      limit,
+    )
+    .toArray();
+}
+
+/** The earliest pending deadline, or null. */
+function nextDue(sql: SqlStorage): number | null {
+  return sql.exec<{ t: number | null }>("SELECT MIN(due) AS t FROM slots").one()
+    .t;
+}
+
+/** The slot goes, and nothing is sent (unreadable, or muted). */
+function dropSlot(sql: SqlStorage, key: string): void {
+  sql.exec("DELETE FROM slots WHERE key = ? RETURNING key", key).toArray();
+}
+
+/** Every slot in one repository (muting it). */
+function dropRepoSlots(sql: SqlStorage, repoId: number): void {
+  sql
+    .exec("DELETE FROM slots WHERE repo_id = ? RETURNING key", repoId)
+    .toArray();
+}
+
+/** The readability check failed: the slot waits until `due`, its attempt counted. */
+function retrySlot(sql: SqlStorage, key: string, due: number): void {
+  sql
+    .exec(
+      "UPDATE slots SET due = ?, attempts = attempts + 1 WHERE key = ? RETURNING key",
+      due,
+      key,
+    )
+    .toArray();
+}
+
+const SETTLED =
+  "due = NULL, first_at = NULL, watch = NULL, attempts = 0, updated_at = ?";
+
+/** Fired to nothing: no change, no ring, nothing for the channel. */
+function settleNothing(sql: SqlStorage, key: string, t: number): void {
+  sql
+    .exec(
+      "UPDATE slots SET " +
+        SETTLED +
+        ", by = '[]', fired = NULL, change = NULL WHERE key = ? RETURNING key",
+      t,
+      key,
+    )
+    .toArray();
+}
+
+/** Fired into an unread thread without ringing: its change is the latest, its token unchanged. */
+function settleFold(
+  sql: SqlStorage,
+  key: string,
+  t: number,
+  change: string,
+): void {
+  sql
+    .exec(
+      "UPDATE slots SET " +
+        SETTLED +
+        ", change = ? WHERE key = ? RETURNING key",
+      t,
+      change,
+      key,
+    )
+    .toArray();
+}
+
+/** Fired and rang: the ring and token the channel offers (`<rings>:<token>`). */
+function settleRing(
+  sql: SqlStorage,
+  key: string,
+  t: number,
+  token: string,
+  change: string,
+): string {
+  return sql
+    .exec<{ fired: string }>(
+      "UPDATE slots SET " +
+        SETTLED +
+        ", rings = rings + 1, fired = (rings + 1) || ':' || ?, change = ? WHERE key = ? RETURNING fired",
+      t,
+      token,
+      change,
+      key,
+    )
+    .one().fired;
+}
+
+// ---- the agents' channel ----
+
+const READY =
+  " FROM slots s JOIN threads th ON th.key = s.key" +
+  " WHERE s.fired IS NOT NULL AND (s.delivered IS NULL OR s.delivered != s.fired)" +
+  " AND (s.lease_until IS NULL OR s.lease_until <= ?) AND th.unread = 1 AND th.done = 0";
+
+type ReadyRow = {
+  readonly key: string;
+  readonly fired: string;
+  readonly threadId: number;
+};
+
+/** The ready slots, oldest thread first, at most `limit`. */
+function readySlots(sql: SqlStorage, t: number, limit: number): ReadyRow[] {
+  return sql
+    .exec<ReadyRow>(
+      "SELECT s.key, s.fired, th.thread_id AS threadId" +
+        READY +
+        " ORDER BY th.updated_at, th.thread_id LIMIT ?",
+      t,
+      limit,
+    )
+    .toArray();
+}
+
+function countReady(sql: SqlStorage, t: number): number {
+  return sql.exec<{ n: number }>("SELECT COUNT(*) AS n" + READY, t).one().n;
+}
+
+function leaseSlot(
+  sql: SqlStorage,
+  key: string,
+  lease: string,
+  until: number,
+): void {
+  sql
+    .exec(
+      "UPDATE slots SET lease = ?, lease_until = ? WHERE key = ? RETURNING key",
+      lease,
+      until,
+      key,
+    )
+    .toArray();
+}
+
+type AckedRow = {
+  readonly key: string;
+  readonly repoId: number | null;
+  readonly acked: number;
+};
+
+/**
+ * The delivery `deliveryId` reached the agent: its slot, still at the token it carried, is
+ * delivered, and its lease ends. Whether it was delivered at that token, per slot.
+ */
+function ackSlots(sql: SqlStorage, deliveryId: string): AckedRow[] {
+  const prefix = deliveryId + "\t";
+  return sql
+    .exec<AckedRow>(
+      "UPDATE slots SET delivered = CASE WHEN fired = substr(lease, ?) THEN fired ELSE delivered END, " +
+        "lease = NULL, lease_until = NULL WHERE substr(lease, 1, ?) = ? " +
+        "RETURNING key, repo_id AS repoId, CASE WHEN delivered = fired THEN 1 ELSE 0 END AS acked",
+      prefix.length + 1,
+      prefix.length,
+      prefix,
+    )
+    .toArray();
+}
+
+/** A goal or message heard is read: the next change counts from it (only when nothing newer waits). */
+function heardSlot(sql: SqlStorage, key: string): void {
+  sql
+    .exec(
+      "UPDATE slots SET seen_facets = now_facets, by = '[]' WHERE key = ? AND due IS NULL RETURNING key",
+      key,
+    )
+    .toArray();
+}
+
+/** The session slept: what was leased and never acked is offered again. */
+function releaseLeases(sql: SqlStorage): void {
+  sql
+    .exec(
+      "UPDATE slots SET lease = NULL, lease_until = NULL " +
+        "WHERE lease IS NOT NULL AND (delivered IS NULL OR delivered != fired) RETURNING key",
+    )
+    .toArray();
+}
+
+/** When the earliest live lease on an unacked slot runs out, or null. */
+function nextLeaseEnd(sql: SqlStorage, t: number): number | null {
+  return sql
+    .exec<{ u: number | null }>(
+      "SELECT MIN(lease_until) AS u FROM slots WHERE lease_until > ? AND fired IS NOT NULL " +
+        "AND (delivered IS NULL OR delivered != fired)",
+      t,
+    )
+    .one().u;
+}
+
+type WaitingRow = {
+  readonly actor: string | null;
+  readonly by: string;
+  readonly reason: string;
+};
+
+/** What waits unacked in the channel (leased or not), oldest first: the wake's causes. */
+function waitingSlots(sql: SqlStorage, limit: number): WaitingRow[] {
+  return sql
+    .exec<WaitingRow>(
+      "SELECT th.actor, s.by, th.reason FROM slots s JOIN threads th ON th.key = s.key " +
+        "WHERE s.fired IS NOT NULL AND (s.delivered IS NULL OR s.delivered != s.fired) " +
+        "AND th.unread = 1 AND th.done = 0 ORDER BY th.updated_at LIMIT ?",
+      limit,
+    )
+    .toArray();
+}
+
+/**
+ * Retention's page: delete at most `limit` idle slots (nothing due) last updated before `before`,
+ * oldest first. Returns how many went. A slot with something due is kept whatever its age.
+ */
+function pruneSlots(sql: SqlStorage, before: number, limit: number): number {
+  return sql
+    .exec<{ readonly key: string }>(
+      "DELETE FROM slots WHERE key IN (SELECT key FROM slots " +
+        "WHERE due IS NULL AND updated_at < ? ORDER BY updated_at LIMIT ?) RETURNING key",
+      before,
+      limit,
+    )
+    .toArray().length;
+}
+
+/** When the oldest idle slot was last updated; null with none. */
+function oldestIdle(sql: SqlStorage): number | null {
+  return (
+    sql
+      .exec<{ readonly updatedAt: number }>(
+        "SELECT updated_at AS updatedAt FROM slots WHERE due IS NULL ORDER BY updated_at LIMIT 1",
+      )
+      .toArray()[0]?.updatedAt ?? null
+  );
+}
+
+export type { AckedRow, DueRow, Held, ReadyRow, SlotRow, SlotWrite };
+export {
+  oldestIdle,
+  pruneSlots as prune,
+  SETTLE_MARK,
+  ackSlots as ack,
+  countReady,
+  dropRepoSlots as dropRepo,
+  dropSlot as drop,
+  dueSlots as due,
+  heardSlot as heard,
+  heldOf,
+  leaseSlot as lease,
+  lookSlot as look,
+  nextDue,
+  nextLeaseEnd,
+  readSlots as read,
+  readySlots as ready,
+  releaseLeases,
+  retrySlot as retry,
+  selectSlot as select,
+  settleFold,
+  settleNothing,
+  settleRing,
+  slotsMigrations as migrations,
+  updateSeen,
+  upsertSlot as upsert,
+  waitingSlots as waiting,
+};

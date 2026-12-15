@@ -1,0 +1,98 @@
+// The Inbox Domain's runtime shapes (backend-types): its Context, the claims a request carried, and
+// the ports through which it reaches anything outside its own storage. The contract's types are in
+// inbox.ts; these are the Domain's own.
+import type {
+  DurableObjectState,
+  DurableObjectStorage,
+  SqlStorage,
+} from "@cloudflare/workers-types";
+import type { Env } from "../cloudflare.ts";
+import type { OpenedClaims } from "../lib/claims.ts";
+import type * as Inbox from "./inbox.ts";
+
+/** A browser's PushSubscription as a device keeps it (its keys flat). */
+interface PushAddress {
+  readonly endpoint: string;
+  readonly p256dh: string;
+  readonly auth: string;
+}
+
+/** What every push says: a pointer to one subject, already in words. */
+interface Push {
+  /** The subject's key (the slot's), from which the push service's collapse key is made. */
+  readonly key: string;
+  readonly title: string;
+  readonly body: string;
+  /** Where the push opens: a path on githost. */
+  readonly url: string;
+  /** The thread it points at (0 for a test or a summary). */
+  readonly threadId: number;
+  /** When the change settled. */
+  readonly at: number;
+}
+
+/** What one send came to. `gone`: the device unsubscribed (404/410), so its row goes. */
+type PushOutcome =
+  | { readonly kind: "sent" }
+  | { readonly kind: "gone" }
+  | { readonly kind: "retry"; readonly after: number }
+  | { readonly kind: "refused"; readonly status: number };
+
+/** The push services: exactly one subrequest a send. */
+interface PushPort {
+  send(address: PushAddress, push: Push, now: number): Promise<PushOutcome>;
+}
+
+/** The wake queue (githost-wake, consumed in auth): one subrequest a send. */
+interface WakePort {
+  send(message: Inbox.WakeMessage): Promise<void>;
+}
+
+/** The Tenant reads the Inbox makes, one subrequest each. */
+interface InboxTenantPort {
+  /** An agent's latest grant version at its home Tenant (0 when the home doesn't know it). */
+  grantVersion(homeId: number, accountId: number): Promise<number>;
+  /** Whether the account reads the repository now (settle's readability check). */
+  readable(repo: Inbox.RepoRef, accountId: number): Promise<boolean>;
+}
+
+/** What the Inbox reaches outside its storage. The Worker wires the real ones; tests give fakes. */
+interface InboxPorts {
+  /** The clock every time the Domain writes comes from. */
+  readonly now: () => number;
+  readonly push: PushPort;
+  readonly wake: WakePort;
+  readonly tenant: InboxTenantPort;
+}
+
+/** The Domain's state for one invocation: what every aspect's ops read and write. */
+interface InboxContext {
+  readonly env: Env;
+  readonly state: DurableObjectState;
+  readonly storage: DurableObjectStorage;
+  readonly sql: SqlStorage;
+  /** The entity row; reassigned on every init. */
+  entity: Inbox.Val;
+  /** Set while a queue message runs (lib/queue.ts). */
+  activeStream: AbortController | undefined;
+  /** Reassigned on every init, so a test's fakes reach a cached context. */
+  ports: InboxPorts;
+}
+
+/** A Context and the claims the request carried (undefined: anonymous, or queued work). */
+interface InboxContextAccess {
+  readonly context: InboxContext;
+  readonly opened: OpenedClaims | undefined;
+}
+
+export type {
+  InboxContext as Context,
+  InboxContextAccess as ContextAccess,
+  InboxPorts as Ports,
+  InboxTenantPort as TenantPort,
+  Push,
+  PushAddress,
+  PushOutcome,
+  PushPort,
+  WakePort,
+};

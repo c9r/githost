@@ -1,0 +1,796 @@
+// Settle and supersede (the gateway's events/slots.ts, keyed by ids): the Inbox's pending slots.
+//
+// A notification is a claim on attention, so it says where things stand, never the steps taken.
+// Each subject has one slot, keyed like the thread it becomes. A delivery carries the subject's state
+// in its reason's terms, as facets, each versioned by the repository's event seq. The slot keeps what
+// the principal last saw (`seen`) and the latest (`now`), facet by facet, so a stale or redelivered
+// event changes nothing whatever order the queue brings it in.
+//
+// Every delivery pushes the slot's deadline out by its kind's settle time, never past the ceiling
+// from its first change. When the deadline passes, slots/settle fires it: if no facet differs from
+// `seen`, nothing is sent and an unread thread from it is withdrawn; otherwise the slot becomes the
+// unread thread, or folds into it silently while it's unread, ringing again only when the reason
+// rises. Reading the thread, or the actor's own look, moves `seen` to `now`.
+//
+// The agents' channel: a slot is ready when it rang at a token it wasn't acked at, its thread is
+// unread, and no live lease holds it. Settle (and a channel opening) sends the ready slots on the
+// principal's open WebSockets as one "ready" frame and leases them for LEASE_MS; the agent acks each
+// over HTTP. One that lapses unacked is offered again, with whatever folded in since.
+//
+// Interleaving (settle): the one await is the readability check, between reading the due slots and
+// firing them; each slot is fired from its row as re-read in the second transaction.
+import type * as Queue from "@githost/lib/queue";
+import * as WatchesSql from "../watches/watches-sql.ts";
+import type * as Ctx from "../inbox-context.ts";
+import {
+  actorOf,
+  isIdList,
+  parseText,
+  repoRefOf,
+  stored,
+  subjectOf,
+  watchMatchOf,
+} from "../inbox-json.ts";
+import { SUCCESSOR, armMark, takeMark } from "../inbox-marks.ts";
+import type * as Inbox from "../inbox.ts";
+import * as MutesSql from "../mutes/mutes-sql.ts";
+import * as PushOps from "../push/push-ops.ts";
+import * as PushSql from "../push/push-sql.ts";
+import * as ThreadsSql from "../threads/threads-sql.ts";
+import * as WakeOps from "../wake/wake-ops.ts";
+import * as SlotsSql from "./slots-sql.ts";
+import type { Held } from "./slots-sql.ts";
+
+/** slots/settle: fire what's due. Must not be lost; 1 subrequest (one readability check). */
+interface SettleMessage {
+  readonly type: "slots/settle";
+  /** The delay class that enqueued it (inbox-marks.ts). */
+  readonly bit: number;
+}
+
+const settleMessage = (bit: number): SettleMessage => ({
+  type: "slots/settle",
+  bit,
+});
+
+const settlePolicy: Queue.TypePolicy = {
+  kind: "must-not-be-lost",
+  why:
+    "A slot that never settles is a notification never shown or taken, and a quiet principal may get " +
+    "no later cause for days. Scheduled: it runs at the earliest slot's deadline. A failed readability " +
+    "check is recorded on the slots' own rows, with a backoff, and never thrown.",
+  cost: 1,
+};
+
+type SettleKind = "comment" | "file" | "board" | "goal";
+
+/** How long each kind waits for more, and its class on the settle mark. */
+const SETTLE_MS: Readonly<Record<SettleKind, number>> = {
+  comment: 5_000,
+  file: 30_000,
+  board: 60_000,
+  goal: 5_000,
+};
+const SETTLE_BIT: Readonly<Record<SettleKind, number>> = {
+  comment: 1,
+  file: 2,
+  board: 4,
+  goal: 1,
+};
+/** The longest a slot waits after its first change, however often it keeps changing. */
+const SETTLE_CEILING_MS = 300_000;
+/** Slots one settle fires at most; the rest wait for its successor, due at once. */
+const SETTLE_TURN = 50;
+/** A failed readability check waits this long, doubling per attempt, up to the ceiling. */
+const RETRY_MS = 30_000;
+
+function kindOf(reason: string): SettleKind {
+  if (
+    reason === "comment" ||
+    reason === "mention" ||
+    reason === "team_mention" ||
+    reason === "hook" ||
+    reason === "message"
+  )
+    return "comment";
+  if (reason === "goal") return "goal";
+  if (reason === "next" || reason === "watch") return "board";
+  return "file";
+}
+
+/**
+ * Which reason names a thread when several facets changed, and whether an unread thread rings again:
+ * what's asked of you above what's said to you, so an ask never folds silently under a comment.
+ */
+const PRIORITY: readonly string[] = [
+  "goal",
+  "message",
+  "delegated",
+  "decision",
+  "review_requested",
+  "assign",
+  "goal_closed",
+  "next",
+  "mention",
+  "team_mention",
+  "comment",
+  "hook",
+  "watch",
+  "state_change",
+  "author",
+];
+const rank = (r: string): number => {
+  const i = PRIORITY.indexOf(r);
+  return i < 0 ? PRIORITY.length : i;
+};
+
+/** The paths a watch's line names at most. */
+const NAMED_PATHS = 5;
+const ZERO_OID = "0000000000000000000000000000000000000000";
+
+/** The slot (and thread) a subject is kept under: `<repoId>|<Type>|<id>`, `0|…` with no repository. */
+function subjectKey(
+  repo: Inbox.RepoRef | null,
+  subject: Inbox.Subject,
+  watch: Inbox.WatchMatch | null,
+): string {
+  const repoPart = repo === null ? "0" : String(repo.repoId);
+  if (watch !== null) return repoPart + "|Watch|" + watch.watchId;
+  const id =
+    subject.number !== undefined
+      ? String(subject.number)
+      : (subject.path ?? subject.id ?? subject.url);
+  return repoPart + "|" + subject.type + "|" + id;
+}
+
+/** What a delivery says of the subject's state; one with none changes by its event alone. */
+function stateOf(d: Inbox.Delivery): Inbox.SlotState {
+  if (d.state !== null) return d.state;
+  if (d.watch !== null)
+    return {
+      v: d.at,
+      now: { range: d.watch.after },
+      was: { range: d.watch.before },
+    };
+  return { v: d.at, now: { event: d.event }, was: { event: "" } };
+}
+
+/** The facets that differ between what was seen and what is now, in name order. */
+const differing = (seen: Held, now: Held): string[] =>
+  Object.keys(now)
+    .toSorted()
+    .filter((k) => seen[k]?.[0] !== now[k]?.[0]);
+
+/** A comparable token of the slot's state now (the fired and delivered markers). */
+const tokenOf = (now: Held): string =>
+  JSON.stringify(
+    Object.keys(now)
+      .toSorted()
+      .map((k) => [k, now[k]?.[0] ?? ""]),
+  );
+
+/** Two matches of one watch as one: the first's start, the latest's end, the paths together. */
+function widen(old: Inbox.WatchMatch, w: Inbox.WatchMatch): Inbox.WatchMatch {
+  const named = [...new Set([...old.paths, ...w.paths])].toSorted();
+  const whole = old.paths.length === old.total && w.paths.length === w.total;
+  return {
+    ...w,
+    before: old.before,
+    paths: named.slice(0, NAMED_PATHS),
+    total: whole ? named.length : Math.max(old.total, w.total, named.length),
+  };
+}
+
+/**
+ * Fold a delivery into its slot (the principal's own repository notification, or a subject with no
+ * repository). Returns the slot's deadline when one is pending, undefined when nothing is. Call
+ * inside the delivery's transaction.
+ */
+function deliverSlot(
+  context: Ctx.Context,
+  d: Inbox.Delivery,
+  reason: string,
+  t: number,
+): number | undefined {
+  const sql = context.sql;
+  const key = subjectKey(d.repo, d.subject, d.watch);
+  const st = stateOf(d);
+  const row = SlotsSql.select(sql, key);
+  const seen: Held = row === undefined ? {} : SlotsSql.heldOf(row.seen);
+  const now: Held = row === undefined ? {} : SlotsSql.heldOf(row.now);
+  let moved = false;
+  let earlier = false;
+  for (const [k, value] of Object.entries(st.now)) {
+    const s0 = seen[k];
+    // Read (or acted on) at this version or later: old news.
+    if (s0 !== undefined && s0[2] !== "w" && s0[1] >= st.v) continue;
+    // What the principal saw is the state before the earliest change it's told of.
+    if (s0 === undefined || (s0[2] === "w" && st.v - 1 < s0[1])) {
+      seen[k] = [st.was[k] ?? "", st.v - 1, "w"];
+      earlier = earlier || s0 !== undefined;
+    }
+    const n0 = now[k];
+    if (n0 === undefined || n0[1] < st.v) {
+      now[k] = [value, st.v, reason];
+      moved = true;
+    }
+  }
+  if (!moved) {
+    if (earlier && row !== undefined) SlotsSql.updateSeen(sql, key, seen);
+    return row?.due ?? undefined;
+  }
+  const kind = kindOf(reason);
+  const firstAt = row?.firstAt ?? t;
+  const due = Math.min(
+    firstAt + SETTLE_CEILING_MS,
+    Math.max(row?.due ?? 0, t + SETTLE_MS[kind]),
+  );
+  const by: number[] =
+    row === undefined ? [] : [...(stored(row.by, idsOf) ?? [])];
+  if (d.actor !== null && !by.includes(d.actor.accountId) && by.length < 5)
+    by.push(d.actor.accountId);
+  let watch: Inbox.WatchMatch | null = null;
+  if (d.watch !== null) {
+    const old = row === undefined ? undefined : stored(row.watch, watchMatchOf);
+    watch = old === undefined ? d.watch : widen(old, d.watch);
+  }
+  SlotsSql.upsert(sql, {
+    key,
+    repoId: d.repo?.repoId ?? null,
+    repo: d.repo === null ? null : JSON.stringify(d.repo),
+    subject: JSON.stringify(d.subject),
+    reason,
+    seen,
+    now,
+    actor: d.actor === null ? null : JSON.stringify(d.actor),
+    by,
+    watch: watch === null ? null : JSON.stringify(watch),
+    retiredMentionId: d.retiredMentionId,
+    admin: d.admin,
+    firstAt,
+    due,
+    at: d.at,
+    updatedAt: t,
+  });
+  armMark(
+    sql,
+    SlotsSql.SETTLE_MARK,
+    due,
+    SETTLE_BIT[kind],
+    settleMessage(SETTLE_BIT[kind]),
+  );
+  return due;
+}
+
+const idsOf = (v: unknown): readonly number[] | undefined =>
+  isIdList(v) ? v : undefined;
+
+/**
+ * The actor's own change is a look: it saw the subject as it made it. Moves `seen` to the state at
+ * the look's version; closes the slot (and reads its thread) when nothing newer is pending. No slot,
+ * nothing to do.
+ */
+function lookSlot(context: Ctx.Context, d: Inbox.Delivery, t: number): void {
+  const sql = context.sql;
+  const key = subjectKey(d.repo, d.subject, null);
+  const st = stateOf(d);
+  const row = SlotsSql.select(sql, key);
+  if (row === undefined) return;
+  const seen = SlotsSql.heldOf(row.seen);
+  const now = SlotsSql.heldOf(row.now);
+  for (const [k, n] of Object.entries(now))
+    if (n[1] <= st.v) seen[k] = [n[0], n[1], "r"];
+  for (const [k, value] of Object.entries(st.now)) {
+    const s0 = seen[k];
+    if (s0 === undefined || s0[1] < st.v) seen[k] = [value, st.v, "r"];
+    const n0 = now[k];
+    if (n0 === undefined || n0[1] < st.v)
+      now[k] = [value, st.v, n0?.[2] ?? row.reason];
+  }
+  const open = differing(seen, now).length > 0;
+  SlotsSql.look(sql, key, seen, now, t, open);
+  if (!open) ThreadsSql.readKeys(sql, [key], t);
+}
+
+/** A slot that fired with a net change: what the thread, the channel and every push say. */
+interface Settled {
+  readonly threadId: number;
+  readonly key: string;
+  readonly repo: Inbox.RepoRef | null;
+  readonly subject: Inbox.Subject;
+  readonly reason: string;
+  readonly change: Inbox.NetChange;
+  readonly actor: Inbox.ActorRef | null;
+  readonly at: number;
+}
+
+/** The thread's reason: the most pressing reason among the facets that changed. */
+function reasonOf(seen: Held, now: Held): string {
+  let best: string | undefined;
+  for (const k of differing(seen, now)) {
+    const r = now[k]?.[2];
+    if (r !== undefined && (best === undefined || rank(r) < rank(best)))
+      best = r;
+  }
+  return best ?? "subscribed";
+}
+
+const branchName = (ref: string): string =>
+  ref.startsWith("refs/heads/") ? ref.slice("refs/heads/".length) : ref;
+
+function watchTitle(
+  paths: readonly string[],
+  total: number,
+  ref: string,
+): string {
+  const more = total - 1;
+  return (
+    (paths[0] ?? "Watched files") +
+    (more > 0 ? " and " + String(more) + " more" : "") +
+    " changed on " +
+    branchName(ref)
+  );
+}
+
+function watchUrl(repoId: number, before: string, after: string): string {
+  return before === ZERO_OID
+    ? "/repos/" + String(repoId) + "/commits/" + after
+    : "/repos/" + String(repoId) + "/compare/" + before + "..." + after;
+}
+
+/**
+ * Fire one settled slot: compare, then drop, fold or ring. What to send when it rang. Call inside a
+ * transaction.
+ */
+function fireSlot(
+  context: Ctx.Context,
+  key: string,
+  t: number,
+): Settled | undefined {
+  const sql = context.sql;
+  const row = SlotsSql.select(sql, key);
+  if (row === undefined || row.due === null) return undefined;
+  const subject0 = subjectOf(parseText(row.subject));
+  if (subject0 === undefined) {
+    // A slot whose subject doesn't read is refused, not retried.
+    SlotsSql.drop(sql, key);
+    return undefined;
+  }
+  const seen = SlotsSql.heldOf(row.seen);
+  const now = SlotsSql.heldOf(row.now);
+  const acc = stored(row.watch, watchMatchOf);
+  const change = netChange(seen, now, acc, stored(row.by, idsOf) ?? []);
+  const thread = ThreadsSql.selectByKey(sql, key);
+  const open = thread !== undefined && thread.unread === 1 && thread.done === 0;
+  if (change.items.length === 0) {
+    SlotsSql.settleNothing(sql, key, t);
+    if (open) ThreadsSql.withdraw(sql, key);
+    return undefined;
+  }
+  const repo = stored(row.repo, repoRefOf) ?? null;
+  let subject = subject0;
+  let match: Inbox.WatchMatch | null = null;
+  if (acc !== undefined) {
+    const was =
+      open && thread.watch !== null
+        ? stored(thread.watch, watchMatchOf)
+        : undefined;
+    const base: Inbox.WatchMatch = {
+      ...acc,
+      // Where the principal last saw it: the range facet's start, else an unread thread's own.
+      before: seen.range?.[0] ?? was?.before ?? acc.before,
+      after: now.range?.[0] ?? acc.after,
+    };
+    match =
+      was === undefined ? base : widen({ ...was, before: base.before }, base);
+    // Only the files still not as they were, when the facets say them.
+    const keys = differing(seen, now);
+    const files = keys.filter((k) => k.startsWith("path:"));
+    if (files.length > 0 && !keys.includes("range") && !keys.includes("rest")) {
+      const paths = files.map((k) => k.slice("path:".length));
+      match = {
+        ...match,
+        paths: paths.slice(0, NAMED_PATHS),
+        total: paths.length,
+      };
+    }
+    const m = match;
+    const globs =
+      repo === null ? undefined : WatchesSql.select(sql, m.watchId)?.paths;
+    change.items = change.items.map((c) =>
+      c.kind === "range"
+        ? {
+            kind: "range",
+            from: m.before,
+            to: m.after,
+            paths: m.paths,
+            total: m.total,
+            ...(globs === undefined ? {} : { globs }),
+          }
+        : c,
+    );
+    subject = {
+      ...subject,
+      title: watchTitle(m.paths, m.total, m.ref),
+      url:
+        repo === null ? subject.url : watchUrl(repo.repoId, m.before, m.after),
+    };
+  }
+  const actor = stored(row.actor, actorOf) ?? null;
+  const reason = reasonOf(seen, now);
+  const write: ThreadsSql.ThreadWrite = {
+    key,
+    repo,
+    subject,
+    reason,
+    at: row.at,
+    actor,
+    retiredMentionId: row.retiredMentionId,
+    watch: match,
+  };
+  const settled: Inbox.NetChange = {
+    by: change.by,
+    items: change.items,
+    text: change.text,
+  };
+  // Until it's read, a thread folds later changes in silently. It rings again only when what's
+  // asked of you rises; a goal never folds (it's the session's instruction now).
+  if (open && reason !== "goal" && rank(reason) >= rank(thread.reason)) {
+    ThreadsSql.fold(sql, write);
+    SlotsSql.settleFold(sql, key, t, JSON.stringify(settled));
+    return undefined;
+  }
+  const threadId = ThreadsSql.ring(sql, write);
+  if (match !== null && !open) WatchesSql.rang(sql, match.watchId, row.at);
+  SlotsSql.settleRing(sql, key, t, tokenOf(now), JSON.stringify(settled));
+  return {
+    threadId,
+    key,
+    repo,
+    subject,
+    reason,
+    change: settled,
+    actor,
+    at: row.at,
+  };
+}
+
+/** A net change as built (its range items rewritten for a watch before it's stored). */
+interface BuiltChange {
+  readonly by: readonly number[];
+  items: Inbox.Change[];
+  readonly text: string;
+}
+
+/** The net change between what was seen and what is now, facet by facet. */
+function netChange(
+  seen: Held,
+  now: Held,
+  watch: Inbox.WatchMatch | undefined,
+  by: readonly number[],
+): BuiltChange {
+  const items: Inbox.Change[] = [];
+  const keys = differing(seen, now);
+  // A watch's files: the paths still not as they were, as one range change.
+  const files = keys.filter((k) => k.startsWith("path:"));
+  if (files.length > 0 && !keys.includes("range") && !keys.includes("rest"))
+    items.push({
+      kind: "range",
+      from: watch?.before ?? "",
+      to: watch?.after ?? "",
+      paths: files.map((k) => k.slice("path:".length)).slice(0, NAMED_PATHS),
+      total: files.length,
+    });
+  else if (keys.includes("rest") && !keys.includes("range"))
+    items.push({
+      kind: "range",
+      from: watch?.before ?? "",
+      to: watch?.after ?? "",
+      paths: watch?.paths ?? [],
+      total: watch?.total ?? 0,
+    });
+  for (const k of keys) {
+    if (k.startsWith("path:") || k === "rest") continue;
+    const c = changeFor(
+      k,
+      seen[k]?.[0] ?? "",
+      now[k]?.[0] ?? "",
+      now[k]?.[2] ?? "",
+      watch,
+    );
+    if (c !== undefined) items.push(c);
+  }
+  const words = items.map(say);
+  return {
+    by,
+    items,
+    text: words.join(", "),
+  };
+}
+
+function changeFor(
+  k: string,
+  from: string,
+  to: string,
+  reason: string,
+  watch: Inbox.WatchMatch | undefined,
+): Inbox.Change | undefined {
+  switch (k) {
+    case "assigned":
+      return { kind: "assigned", on: to === "1" };
+    case "review":
+      return { kind: "review_requested", on: to === "1" };
+    case "comments": {
+      // Only comments added are news.
+      const count = Number(to) - (from === "" ? 0 : Number(from));
+      return count > 0 ? { kind: "comments", count } : undefined;
+    }
+    case "mention":
+      return { kind: "mentioned" };
+    case "title":
+    case "body":
+    case "labels":
+    case "milestone":
+      return { kind: "edited", field: k };
+    case "state":
+      return {
+        kind: "state",
+        to: to === "closed" || to === "decided" ? to : "open",
+      };
+    case "asked":
+      return { kind: "asked", on: to === "1" };
+    case "feedback":
+      return { kind: "feedback" };
+    case "head":
+      return { kind: "head", from, to };
+    case "range":
+      return {
+        kind: "range",
+        from,
+        to,
+        paths: watch?.paths ?? [],
+        total: watch?.total ?? 0,
+      };
+    case "top":
+      return { kind: "next", on: to === "1" };
+    case "goal":
+      return { kind: "goal", to };
+    case "message":
+      return { kind: "message", text: to };
+    default:
+      if (k.startsWith("said:"))
+        return { kind: "said", hook: k.slice("said:".length), text: to };
+      // A mention with no state of its own (its event is its facet) says what a mention facet does.
+      if (reason === "mention" || reason === "team_mention")
+        return { kind: "mentioned" };
+      return { kind: "event", reason };
+  }
+}
+
+const short = (oid: string): string => oid.slice(0, 7);
+
+/** One change as the agents' plain line says it. */
+function say(c: Inbox.Change): string {
+  switch (c.kind) {
+    case "assigned":
+      return c.on ? "assigned to you" : "unassigned from you";
+    case "review_requested":
+      return c.on ? "review requested" : "review request removed";
+    case "comments":
+      return c.count === 1 ? "1 comment" : String(c.count) + " comments";
+    case "mentioned":
+      return "mentioned you";
+    case "edited":
+      return c.field + " edited";
+    case "state":
+      return c.to === "open" ? "reopened" : c.to;
+    case "asked":
+      return c.on ? "decision asked of you" : "no longer asked of you";
+    case "feedback":
+      return "feedback";
+    case "head":
+      return "head " + short(c.from) + ".." + short(c.to);
+    case "range":
+      return (
+        (c.total === 1 ? "1 path" : String(c.total) + " paths") +
+        " changed " +
+        short(c.from) +
+        ".." +
+        short(c.to)
+      );
+    case "next":
+      return c.on ? "you're next" : "no longer next";
+    case "goal":
+      return c.to === "" ? "goal cleared" : "goal: " + c.to;
+    case "message":
+      return "message";
+    case "said":
+      return "register.ts's hook " + c.hook + ": " + c.text;
+    case "event":
+      return c.reason.replace(/_/g, " ");
+  }
+}
+
+// ---- slots/settle ----
+
+/**
+ * Fire the slots due now, at most SETTLE_TURN, earliest first. A slot in a repository that isn't
+ * public is fired only once the principal is known to read it: one readability check a turn, for the
+ * earliest such slot's repository (slots of other repositories wait for the successor, due at once).
+ * A failed check is recorded on those slots with a backoff; it never throws.
+ */
+async function settle(
+  access: Queue.ReceiveAccess<Ctx.Context>,
+  message: SettleMessage,
+): Promise<void> {
+  const context = access.context;
+  const { sql, storage } = context;
+  const start = context.ports.now();
+  const go = storage.transactionSync(() =>
+    takeMark(sql, SlotsSql.SETTLE_MARK, message.bit, start, message),
+  );
+  if (go !== "run") return;
+  const due = SlotsSql.due(sql, start, SETTLE_TURN);
+  const checked = (r: SlotsSql.DueRow): Inbox.RepoRef | undefined => {
+    const repo = stored(r.repo, repoRefOf);
+    return repo !== undefined && repo.visibility !== "public" && r.admin === 0
+      ? repo
+      : undefined;
+  };
+  const first = due.map(checked).find((r) => r !== undefined);
+  let readable: boolean | "failed" = true;
+  if (first !== undefined)
+    try {
+      readable = await context.ports.tenant.readable(
+        first,
+        context.entity.accountId,
+      );
+    } catch (error) {
+      console.warn("inbox settle: the readability check failed", error);
+      readable = "failed";
+    }
+  const t = context.ports.now();
+  storage.transactionSync(() => {
+    const fired: Settled[] = [];
+    for (const r of due) {
+      const repo = checked(r);
+      if (repo !== undefined && first !== undefined) {
+        if (repo.repoId !== first.repoId) continue;
+        if (readable === "failed") {
+          SlotsSql.retry(
+            sql,
+            r.key,
+            t + Math.min(RETRY_MS * 2 ** r.attempts, SETTLE_CEILING_MS),
+          );
+          continue;
+        }
+        if (!readable) {
+          SlotsSql.drop(sql, r.key);
+          continue;
+        }
+      }
+      // Muted while it waited (by any path): dropped, as unreadable is.
+      const repoId = stored(r.repo, repoRefOf)?.repoId ?? null;
+      if (MutesSql.isMuted(sql, r.key, repoId, t)) {
+        SlotsSql.drop(sql, r.key);
+        continue;
+      }
+      const out = fireSlot(context, r.key, t);
+      if (out !== undefined) fired.push(out);
+    }
+    if (fired.length > 0) {
+      PushSql.count(sql, "delivered", fired.length, t);
+      PushOps.queue(context, fired, t);
+    }
+    // What waits may wake the agent: judged after every turn, fired or folded.
+    if (due.length > 0) WakeOps.arm(context, t);
+  });
+  offer(context, t);
+  storage.transactionSync(() => {
+    const next = SlotsSql.nextDue(sql);
+    const lease =
+      context.state.getWebSockets().length > 0
+        ? SlotsSql.nextLeaseEnd(sql, t)
+        : null;
+    const at = Math.min(next ?? Infinity, lease ?? Infinity);
+    if (at !== Infinity)
+      armMark(
+        sql,
+        SlotsSql.SETTLE_MARK,
+        Math.max(at, t),
+        SUCCESSOR,
+        settleMessage(SUCCESSOR),
+      );
+  });
+}
+
+// ---- the agents' channel ----
+
+/** Lines one ready frame carries at most; the rest come in the next. */
+const DELIVERY_LINES = 20;
+/** How long a delivery is leased before it's offered again unacked. */
+const LEASE_MS = 120_000;
+
+/** A delivery's id: its thread and its ring, so the same content offered again has the same id. */
+const deliveryIdOf = (threadId: number, fired: string): string =>
+  "t" + String(threadId) + "r" + (fired.split(":")[0] ?? "0");
+
+/**
+ * Offer what's ready on the principal's open channels: one "ready" frame, its deliveries leased.
+ * Nothing when no channel is open. A send isn't a subrequest (the DO's own accepted sockets).
+ */
+function offer(context: Ctx.Context, t: number): number {
+  const sockets = context.state.getWebSockets();
+  if (sockets.length === 0) return 0;
+  const sql = context.sql;
+  const deliveries = context.storage.transactionSync(() => {
+    const out: Inbox.Takeable[] = [];
+    for (const r of SlotsSql.ready(sql, t, DELIVERY_LINES)) {
+      const thread = ThreadsSql.getByKey(sql, r.key);
+      if (thread === undefined) continue;
+      const deliveryId = deliveryIdOf(r.threadId, r.fired);
+      const leaseUntil = t + LEASE_MS;
+      SlotsSql.lease(sql, r.key, deliveryId + "\t" + r.fired, leaseUntil);
+      out.push({ deliveryId, thread, leaseUntil });
+    }
+    return out;
+  });
+  if (deliveries.length === 0) return 0;
+  const frame: Inbox.ChannelFrame = { kind: "ready", deliveries };
+  const text = JSON.stringify(frame);
+  for (const ws of sockets)
+    try {
+      ws.send(text);
+    } catch (error) {
+      console.warn("inbox channel: a send failed", error);
+    }
+  return deliveries.length;
+}
+
+/** What's ready now, for a channel's hello. */
+function pending(context: Ctx.Context, t: number): number {
+  return SlotsSql.countReady(context.sql, t);
+}
+
+/**
+ * `POST /deliveries/:deliveryId/ack`: the agent took the delivery in. Its slot, still at the token
+ * it carried, is delivered; a goal or message heard is read. Idempotent: an unknown id changes nothing.
+ */
+function ack(context: Ctx.Context, deliveryId: string, t: number): void {
+  const sql = context.sql;
+  context.storage.transactionSync(() => {
+    const rows = SlotsSql.ack(sql, deliveryId);
+    let taken = 0;
+    for (const r of rows) {
+      if (r.acked !== 1) continue;
+      taken++;
+      if (r.repoId === null) {
+        SlotsSql.heard(sql, r.key);
+        ThreadsSql.readKeys(sql, [r.key], t);
+      }
+    }
+    if (taken > 0) PushSql.count(sql, "taken", taken, t);
+  });
+}
+
+/** The subjects were read (a thread, a page): `seen` moves to `now`, nothing is pending. */
+function readSubjects(context: Ctx.Context, keys: readonly string[]): void {
+  SlotsSql.read(context.sql, keys);
+}
+
+export type { Settled, SettleMessage };
+export {
+  DELIVERY_LINES,
+  LEASE_MS,
+  SETTLE_CEILING_MS,
+  SETTLE_MS,
+  ack,
+  deliverSlot as deliver,
+  lookSlot as look,
+  offer,
+  pending,
+  readSubjects,
+  settle,
+  settlePolicy,
+  subjectKey,
+};
