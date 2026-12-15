@@ -71,6 +71,9 @@ export function releaseJson(base: Base, r: Release) {
     created_at: iso(r.createdAt),
     published_at: iso(r.publishedAt),
     author: user(b.origin, r.author, r.authorKind),
+    // The first ASSETS_EMBEDDED (releases/store.ts); assets_total counts them all (githost's),
+    // and assets_url pages through them.
     assets: r.assets.map((a) => assetJson(base, a, r.tag)),
+    assets_total: r.assetsTotal,
   };
 }

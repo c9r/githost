@@ -154,6 +154,7 @@ import {
   type ForkLinks,
 } from "./pulls/forks";
 import {
+  type AssetRow,
   type NewRelease,
   type Release,
   type ReleasePatch,
@@ -7772,6 +7773,19 @@ export class Repo extends CountedDurableObject<Env> {
 
   getRelease(w: Which, drafts: boolean): Release | undefined {
     return this.rel.get(w, drafts);
+  }
+
+  /** A page of a release's assets and its tag (…/releases/{id}/assets), or undefined. */
+  releaseAssets(
+    id: number,
+    drafts: boolean,
+    limit: number,
+    offset: number,
+  ): { tag: string; assets: AssetRow[] } | undefined {
+    const r = this.rel.get({ id }, drafts);
+    return r === undefined
+      ? undefined
+      : { tag: r.tag, assets: this.rel.assetsPage(id, limit, offset) };
   }
 
   /**

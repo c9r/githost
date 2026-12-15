@@ -14,7 +14,7 @@ import Time from "../../../../../components/Time.astro";
 import Who from "../../../../../components/Who.astro";
 import Layout from "../../../../../layouts/Layout.astro";
 import { ApiError } from "../../../../../lib/api";
-import { archivePath, bytes, commitPath, releasesPath, repoParam, subject, treePath } from "../../../../../lib/format";
+import { archivePath, bytes, commitPath, plural, releasesPath, repoParam, subject, treePath } from "../../../../../lib/format";
 import { load } from "../../../../../lib/page";
 
 const name = repoParam(Astro.params);
@@ -50,7 +50,7 @@ const path = (u: string) => new URL(u, Astro.url).pathname;
       {r.body_html ? <div class="markdown notes panel-pad rel-body" set:html={nested(r.body_html)} /> : <p class="panel-pad muted">No release notes.</p>}
     </section>
     <section class="panel" aria-labelledby="assets">
-      <h2 id="assets" class="panel-pad assets-h">Assets <span class="muted small">{r.assets.length + (commit ? 2 : 0)}</span></h2>
+      <h2 id="assets" class="panel-pad assets-h">Assets <span class="muted small">{(r.assets_total ?? r.assets.length) + (commit ? 2 : 0)}</span></h2>
       <ul class="assets">
         {r.assets.map((a) => (
           <li>
@@ -66,6 +66,7 @@ const path = (u: string) => new URL(u, Astro.url).pathname;
           </>
         )}
         {r.assets.length === 0 && !commit && <li class="muted">No assets.</li>}
+        {(r.assets_total ?? 0) > r.assets.length && <li class="muted small">{plural((r.assets_total ?? 0) - r.assets.length, "more asset", "more assets")}, listed by the API at <code>{`/repos/${name}/releases/${r.id}/assets`}</code>.</li>}
       </ul>
       {commit && <p class="panel-pad small"><a href={treePath(name, `refs/tags/${r.tag_name}`)}>Browse the files at {r.tag_name}</a></p>}
     </section>

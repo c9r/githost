@@ -682,17 +682,13 @@ async function completeMultipart(c: V3Ctx): Promise<Response> {
 
 async function listAssets(c: V3Ctx): Promise<Response> {
   const id = releaseId(c);
-  const r =
-    id !== undefined ? await c.stub.getRelease({ id }, canWrite(c)) : undefined;
-  if (r === undefined) return ghError(404, "Not Found");
   const { per, page } = paging(c.url);
-  return paged(
-    c.url,
-    r.assets.slice((page - 1) * per, page * per + 1),
-    per,
-    page,
-    (a) => assetOut(c, a, r.tag),
-  );
+  const r =
+    id !== undefined
+      ? await c.stub.releaseAssets(id, canWrite(c), per + 1, (page - 1) * per)
+      : undefined;
+  if (r === undefined) return ghError(404, "Not Found");
+  return paged(c.url, r.assets, per, page, (a) => assetOut(c, a, r.tag));
 }
 
 /** Stream an asset's bytes from R2: one get. */

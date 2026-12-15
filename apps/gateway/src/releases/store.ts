@@ -77,7 +77,14 @@ export type AssetRow = {
   updatedAt: number;
 };
 
-export type Release = ReleaseRow & { assets: AssetRow[] };
+/** A release with its first ASSETS_EMBEDDED assets and how many it has (the rest: assetsPage). */
+export type Release = ReleaseRow & { assets: AssetRow[]; assetsTotal: number };
+
+/**
+ * Most assets a release embeds wherever it's read (a list of 100 releases embeds 10,000 at most,
+ * not 100,000); …/releases/{id}/assets pages through them all.
+ */
+export const ASSETS_EMBEDDED = 100;
 
 const RCOLS = `id, tag, target, name, body, draft, prerelease, author, author_kind AS authorKind, created_at AS createdAt, published_at AS publishedAt`;
 const ACOLS = `id, release, name, label, content_type AS contentType, size, state, upload_id AS uploadId, uploader,
@@ -102,13 +109,21 @@ export class ReleaseStore {
   private withAssets(r: ReleaseRow): Release {
     return {
       ...r,
-      assets: this.sql
-        .exec<AssetRow>(
-          `SELECT ${ACOLS} FROM release_assets WHERE release = ? ORDER BY id`,
-          r.id,
-        )
-        .toArray(),
+      assets: this.assetsPage(r.id, ASSETS_EMBEDDED, 0),
+      assetsTotal: this.assetCount(r.id),
     };
+  }
+
+  /** A page of a release's assets, oldest first. */
+  assetsPage(release: number, limit: number, offset: number): AssetRow[] {
+    return this.sql
+      .exec<AssetRow>(
+        `SELECT ${ACOLS} FROM release_assets WHERE release = ? ORDER BY id LIMIT ? OFFSET ?`,
+        release,
+        limit,
+        offset,
+      )
+      .toArray();
   }
 
   private withAssetsIf(r: ReleaseRow | undefined): Release | undefined {
