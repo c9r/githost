@@ -568,6 +568,13 @@ try {
   const keeper = await api<Principal>("POST", "/acceptance/agents", {
     body: { name: "keeper" },
   });
+  // keeper grants ada every repository a check makes (the subrequest audit's 105 among them):
+  // lifted as ada is.
+  await api(
+    "PATCH",
+    `/api/v3/admin/users/${encodeURIComponent(AGENT_LOGIN("keeper"))}/rate_limit`,
+    { auth: `Bearer ${ada.token}`, body: { rate_limit: UNTHROTTLED } },
+  );
   const { url } = await api<{ url: string }>("POST", "/acceptance/repos", {
     body: {
       name: "atlas",
@@ -595,12 +602,14 @@ try {
     repo: string,
     who: Principal,
     permission: "pull" | "push" | "admin",
+    by: Principal = keeper,
   ): Promise<void> => {
-    // An agent is granted at once (204); a person is invited (201) and accepts.
+    // An agent its owner grants (`by`, an admin there) is granted at once (204), as is keeper's
+    // own kind; a person is invited (201) and accepts.
     const invitation = await api<{ id: number } | null>(
       "PUT",
       `/api/v3/repos/acceptance/${repo}/collaborators/${encodeURIComponent(who.name)}`,
-      { auth: `Bearer ${keeper.token}`, body: { permission } },
+      { auth: `Bearer ${by.token}`, body: { permission } },
     );
     if (invitation === null) return;
     const invited = await until(
@@ -3824,7 +3833,10 @@ try {
       await api("POST", "/acceptance/repos", {
         body: { name: "handback", writers: [], readers: [] },
       });
-      await grant("handback", porter, "pull");
+      // Another owner's agent is invited and its owner answers: hale administers handback, and
+      // grants porter himself.
+      await grant("handback", hale, "admin");
+      await grant("handback", porter, "push", hale);
       const issue = await api<{ number: number }>("POST", `${A}/issues`, {
         body: { title: "Port the docs" },
       });
@@ -3913,8 +3925,8 @@ try {
           body: { name: "propose", writers: [], readers: ["critic"] },
         },
       );
-      // ada administers it (api()'s hook); her agent writes, by invitation.
-      await grant("propose", scout, "push");
+      // ada administers it (api()'s hook) and grants her agent.
+      await grant("propose", scout, "push", ada);
       const premote = purl.replace(
         "://",
         `://ada-scout:${encodeURIComponent(scout.token)}@`,
@@ -5707,7 +5719,7 @@ try {
       const now = await b.get(given.location ?? byWho);
       expect(
         given.status === 303 &&
-          (given.location ?? "").includes("lanes=assignee") &&
+          (given.location ?? "").includes("group=assignee") &&
           now.html.includes("Reassigned to ada:") &&
           lane(now.html, "ada") >= 0 &&
           inLane(now.html, "ada", "Write the launch copy"),
@@ -6032,11 +6044,18 @@ try {
       await git(cw, "commit", "-qm", "File the epic");
       await git(cw, "push", "-q", cremote, "main");
       for (let i = 0; i < 80; i++) {
-        const s = await api<{ pending: boolean; status: unknown }>(
-          "GET",
-          "/api/repos/acceptance/cvt/record?project=launch",
-        ).catch(() => null);
-        if (s !== null && !s.pending && s.status !== null) break;
+        // The page converts against the record's tip (a mismatch is someone's change: 409), so
+        // wait until the record has read the push.
+        const s = await api<{
+          pending: boolean;
+          activity: { subject: string }[];
+        }>("GET", "/api/repos/acceptance/cvt/record").catch(() => null);
+        if (
+          s !== null &&
+          !s.pending &&
+          s.activity.some((a) => a.subject === "File the epic")
+        )
+          break;
         await new Promise((ok) => setTimeout(ok, 250));
       }
       const page = "/acceptance/cvt/issues/launch/issues/epic.md";
@@ -6634,7 +6653,7 @@ try {
         name: "ada-keys",
         ownerToken: ada.token,
       });
-      await grant("atlas", keys, "pull");
+      await grant("atlas", keys, "pull", ada);
       const at = `/agents/${keys.name}`;
       const lsRemote = (token: string) =>
         sh(
@@ -7427,6 +7446,7 @@ try {
         "helper-reach",
         { name: "ada/ada-helper", token: shownToken(made.html) ?? "" },
         "push",
+        ada,
       );
       const minted = await b.post("/settings/tokens?for=ada%2Fada-helper", {
         action: "create",
@@ -8344,7 +8364,11 @@ try {
         await git(w, "commit", "-q", "--allow-empty", "-m", `long ${i}`);
       await git(w, "push", "-q", remote, "long");
       await until(
-        () => api<unknown[]>("GET", "/api/v3/user/repos?per_page=100&page=2"),
+        () =>
+          api<unknown[]>(
+            "GET",
+            "/api/v3/orgs/acceptance/repos?per_page=100&page=2",
+          ),
         (rs) => rs.length > 0,
         "repo index",
       );
