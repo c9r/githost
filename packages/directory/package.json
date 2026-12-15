@@ -9,7 +9,8 @@
     "./people": "./src/people.ts",
     "./read": "./src/read.ts",
     "./repos": "./src/repos.ts",
-    "./schema": "./src/schema.ts"
+    "./schema": "./src/schema.ts",
+    "./tokens": "./src/tokens.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",

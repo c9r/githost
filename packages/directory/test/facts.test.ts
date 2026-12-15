@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, it } from "node:test";
 import { reads, Refused, type Writer } from "../src/d1.ts";
@@ -192,5 +193,129 @@ void describe("the facts' writes", () => {
       ]),
       (e) => e instanceof Refused && e.reason === "upgrading",
     );
+  });
+});
+
+interface Stats {
+  docs: number;
+  name_tokens: number;
+  description_tokens: number;
+}
+
+/** fts_stats as the triggers keep it, and as counted from the rows: they must agree. */
+function stats(d1: SqliteD1): Stats {
+  const [kept] = d1.db
+    .prepare("SELECT docs, name_tokens, description_tokens FROM fts_stats")
+    .all();
+  const [counted] = d1.db
+    .prepare(
+      "SELECT count(*) AS docs, coalesce(sum(name_tokens), 0) AS name_tokens, " +
+        "coalesce(sum(description_tokens), 0) AS description_tokens FROM repo_facts WHERE public = 1",
+    )
+    .all();
+  const read = (r: Record<string, unknown> | undefined): Stats => ({
+    docs: Number(r?.["docs"]),
+    name_tokens: Number(r?.["name_tokens"]),
+    description_tokens: Number(r?.["description_tokens"]),
+  });
+  assert.deepEqual(read(kept), read(counted), "fts_stats agrees with the rows");
+  d1.db
+    .prepare("INSERT INTO repos_fts (repos_fts) VALUES ('integrity-check')")
+    .run();
+  return read(kept);
+}
+
+const docFrequency = (d1: SqliteD1, term: string): number => {
+  const [r] = d1.db
+    .prepare("SELECT doc FROM repos_fts_v WHERE term = ?")
+    .all(term);
+  return r === undefined ? 0 : Number(r["doc"]);
+};
+
+void describe("the facts' ranking statistics", () => {
+  void it("counts public documents and their tokens, by the index's own tokenizer", async () => {
+    const { d1, w } = fresh();
+    await indexFacts(w, [
+      { ...base, name: "Hello-World_2", description: "Crème brûlée café" },
+      { ...base, id: 11, name: "Dog", public: false, description: "secret" },
+      { ...base, id: 12, name: "cafe", description: undefined },
+    ]);
+    assert.deepEqual(stats(d1), {
+      docs: 2,
+      name_tokens: 4,
+      description_tokens: 3,
+    });
+    assert.equal(docFrequency(d1, "cafe"), 2, "café folds to cafe");
+    assert.equal(
+      docFrequency(d1, "secret"),
+      0,
+      "a private repository isn't indexed",
+    );
+  });
+
+  void it("follows renames, descriptions, visibility and deletes", async () => {
+    const { d1, w } = fresh();
+    await indexFacts(w, [{ ...base, description: "one two" }]);
+    assert.deepEqual(stats(d1), {
+      docs: 1,
+      name_tokens: 1,
+      description_tokens: 2,
+    });
+    await indexFacts(w, [
+      { ...base, stateV: 2, name: "big-cat", description: "one two three" },
+    ]);
+    assert.deepEqual(stats(d1), {
+      docs: 1,
+      name_tokens: 2,
+      description_tokens: 3,
+    });
+    await indexFacts(w, [{ ...base, stateV: 2, visSeq: 2, public: false }]);
+    assert.deepEqual(stats(d1), {
+      docs: 0,
+      name_tokens: 0,
+      description_tokens: 0,
+    });
+    assert.deepEqual(search(d1, "big"), []);
+    assert.equal(
+      docFrequency(d1, "big"),
+      0,
+      "a privatized name leaves the index",
+    );
+    await indexFacts(w, [
+      { ...base, stateV: 3, visSeq: 3, name: "big-cat", description: "back" },
+    ]);
+    assert.deepEqual(stats(d1), {
+      docs: 1,
+      name_tokens: 2,
+      description_tokens: 1,
+    });
+    assert.deepEqual(search(d1, "back"), [10]);
+    await forgetFacts(w, base.tenant, [10]);
+    assert.deepEqual(stats(d1), {
+      docs: 0,
+      name_tokens: 0,
+      description_tokens: 0,
+    });
+  });
+});
+
+void describe("migration 0002 on a store with rows", () => {
+  void it("indexes only the public ones and counts their tokens from the index", () => {
+    const d1 = new SqliteD1();
+    d1.db.exec(readFileSync(join(MIGRATIONS, "0001-facts.sql"), "utf8"));
+    d1.db.exec(
+      "INSERT INTO repo_facts (id, tenant, owner_lc, name, full_name, description, created_at, public) VALUES " +
+        "(10, 2, 'o', 'Hello-World', 'o/Hello-World', 'Crème brûlée café', 0, 1), " +
+        "(11, 2, 'o', 'secret', 'o/secret', NULL, 0, 0), " +
+        "(12, 2, 'o', 'cafe', 'o/cafe', NULL, 0, 1)",
+    );
+    d1.db.exec(readFileSync(join(MIGRATIONS, "0002-ranking.sql"), "utf8"));
+    assert.deepEqual(stats(d1), {
+      docs: 2,
+      name_tokens: 3,
+      description_tokens: 3,
+    });
+    assert.equal(docFrequency(d1, "cafe"), 2);
+    assert.equal(docFrequency(d1, "secret"), 0);
   });
 });
