@@ -250,7 +250,9 @@ function turnAt(
 
 /**
  * Store the pull's waiting-on, if it changed; whether it did. Called by every op that can change
- * it.
+ * it, mostly after it recorded its event, whose Tenant entry was translated then, with the old
+ * waiting-on: so a change sends the entry again, as it stands now (a comment that hands the turn
+ * to the author moves the review out of the front page's Open questions).
  */
 function refreshWaiting(access: Repo.ContextAccess, number: number): boolean {
   const row = mustPullRow(access, number);
@@ -260,6 +262,7 @@ function refreshWaiting(access: Repo.ContextAccess, number: number): boolean {
   });
   if (JSON.stringify(next) === row.waitingOn) return false;
   PullsSql.update(access.context.sql, { number, waitingOn: next });
+  ReplicationOps.recordReview(access.context, number, Date.now());
   return true;
 }
 
@@ -281,8 +284,9 @@ function checksChanged(
     head,
     WAITING_AT_HEAD,
   ))
-    // No pull event records this change, so its Tenant entry is sent here (a review list's row).
-    if (refreshWaiting(access, n))
+    // No pull event records this change, so its Tenant entry is sent here: the failing required
+    // checks it names may change without whose move it is (refreshWaiting sends it when that moves).
+    if (!refreshWaiting(access, n))
       ReplicationOps.recordReview(access.context, n, now);
 }
 
@@ -744,7 +748,7 @@ function recordFacts(
       row.deletions !== facts.deletions ||
       row.changedFiles !== facts.changedFiles;
     PullsSql.update(context.sql, { number, facts });
-    if (refreshWaiting(access, number) || shown)
+    if (!refreshWaiting(access, number) && shown)
       ReplicationOps.recordReview(context, number, now);
     return true;
   });

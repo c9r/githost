@@ -13,6 +13,9 @@ import * as Pulls from "../src/pulls/pulls.ts";
 import * as MergeQueueOps from "../src/merge-queue/merge-queue-ops.ts";
 import * as Path from "../src/merge-queue/merge-queue-path.ts";
 import * as MergeSql from "../src/merge/merge-sql.ts";
+import * as ReplicationSql from "../src/replication/replication-sql.ts";
+import { destKey } from "../src/replication/replication.ts";
+import * as RepoSql from "../src/repo/repo-sql.ts";
 import type * as Repo from "../src/repo/repo.ts";
 import {
   AGENT,
@@ -1878,5 +1881,45 @@ describe("pulls: reach on reviews and line comments", () => {
     expect(out.firstReach).toEqual({ "21": "now" });
     expect(out.summary).toBe(422);
     expect(out.added).toBe(422);
+  });
+});
+
+describe("pulls: whose move it is, as the Tenant hears it", () => {
+  it("sends the review entry again when a comment hands the turn to the author", async () => {
+    const out = await withCollab((access) => {
+      const { sql } = access.context;
+      const n = open(access).number;
+      const repo = RepoSql.select(sql);
+      if (repo === undefined) throw new Error("no repository row");
+      const dest = destKey({
+        kind: "tenant",
+        id: repo.tenantId,
+        epoch: repo.generation,
+      });
+      // The last review entry's waiting-on kind, as the Tenant would ingest it.
+      const field = (v: unknown, k: string): unknown =>
+        typeof v === "object" && v !== null ? Reflect.get(v, k) : undefined;
+      const lastKind = (): unknown => {
+        const last = ReplicationSql.selectPending(sql, dest, 0, (v) => v)
+          .filter((v) => field(v, "type") === "review/upsert")
+          .at(-1);
+        return field(
+          field(field(field(last, "entry"), "pull"), "waitingOn"),
+          "kind",
+        );
+      };
+      const before = lastKind();
+      // As issues-http's comment route: the comment (its event translated then), then the refresh.
+      IssuesOps.commentOn(
+        access,
+        owner,
+        { number: n, body: "Which other dialects?", mentions: [] },
+        PullsOps.turnAt(access, n, T0 + 5),
+      );
+      PullsOps.refreshWaiting(access, n);
+      return { before, after: lastKind() };
+    });
+    expect(out.before).toBe("reviewers");
+    expect(out.after).toBe("author");
   });
 });
