@@ -1854,6 +1854,7 @@ const update = (
   by: number,
   reason: string,
   at: number,
+  kept = false,
 ) => ({
   seq,
   ref,
@@ -1865,21 +1866,26 @@ const update = (
   session: null,
   chain: by === BUILDER ? [ADA] : [],
   at,
-  kept: false,
+  kept,
 });
+
+/** How many of atlas's updates came before its newest six: past the ref log page's 50. */
+const EARLIER = 60;
 
 /**
  * atlas's ref log, newest first, timed from the clock so a push stays recent: ada's new branch
- * topic/000 an hour ago, with no pull request (Compare & pull request offers it); builder-1's push
- * to agents/builder-1/csv, the head of #3, and #3's own ref; then main's merge, the tag and main.
+ * topic/000 an hour ago, with no pull request (Compare & pull request offers it); builder-1's force
+ * push to agents/builder-1/csv, the head of #3, whose replaced tip is kept, and #3's own ref; then
+ * main's merge, the tag and main; and before them EARLIER of ada's pushes to main, days old.
  */
 function atlasLog() {
   const t = Date.now();
   const zero = "0".repeat(40);
+  const s = EARLIER;
   return [
-    update(6, "refs/heads/topic/000", zero, oid(0xa0), ADA, "push", t - H),
+    update(s + 6, "refs/heads/topic/000", zero, oid(0xa0), ADA, "push", t - H),
     update(
-      5,
+      s + 5,
       "refs/reviews/3",
       oid(0xa2),
       oid(0xa1),
@@ -1888,16 +1894,17 @@ function atlasLog() {
       t - 2 * H,
     ),
     update(
-      4,
+      s + 4,
       "refs/heads/agents/builder-1/csv",
       oid(0xa2),
       oid(0xa1),
       BUILDER,
       "push",
       t - 2 * H,
+      true,
     ),
     update(
-      3,
+      s + 3,
       "refs/heads/main",
       oid(0x9f),
       oid(0xa0),
@@ -1905,8 +1912,27 @@ function atlasLog() {
       "merge",
       t - 30 * H,
     ),
-    update(2, "refs/tags/v0.1", zero, oid(0x9f), ADA, "push", t - 48 * H),
-    update(1, "refs/heads/main", zero, oid(0x9f), ADA, "push", t - 72 * H),
+    update(s + 2, "refs/tags/v0.1", zero, oid(0x9f), ADA, "push", t - 48 * H),
+    update(
+      s + 1,
+      "refs/heads/main",
+      oid(0x10 + s),
+      oid(0x9f),
+      ADA,
+      "push",
+      t - 72 * H,
+    ),
+    ...Array.from({ length: EARLIER }, (_, i) =>
+      update(
+        EARLIER - i,
+        "refs/heads/main",
+        i === EARLIER - 1 ? zero : oid(0x10 + EARLIER - i - 1),
+        oid(0x10 + EARLIER - i),
+        ADA,
+        "push",
+        t - (100 + i) * H,
+      ),
+    ),
   ];
 }
 
@@ -2672,7 +2698,16 @@ export class RepoDomain {
     // pushed before pushes were recorded (decision-pusher).
     if (url.pathname === "/record/file") {
       const path = url.searchParams.get("path") ?? "";
-      const decidedIn: Readonly<Record<string, { pushedBy: { accountId: number; ownerId: number | null } | null; title: string; value: string }>> = {
+      const decidedIn: Readonly<
+        Record<
+          string,
+          {
+            pushedBy: { accountId: number; ownerId: number | null } | null;
+            title: string;
+            value: string;
+          }
+        >
+      > = {
         "decisions/launch.md": {
           pushedBy: { accountId: BUILDER, ownerId: ADA },
           title: "Launch on Monday?",
@@ -3250,6 +3285,29 @@ export class RepoDomain {
       return r === undefined
         ? json({ type: "not-found", message: "Release not found" }, 404)
         : json(r);
+    }
+    // A kept tip put back: #64's is builder-1's replaced tip of agents/builder-1/csv. A new ref
+    // that exists is refused, as repo refuses it.
+    const restore = /^\/refs\/kept\/(\d+)\/restore$/.exec(url.pathname);
+    if (request.method === "POST" && restore !== null) {
+      const b = (await request.json()) as { ref?: string };
+      const kept = atlasLog().find(
+        (u) => u.kept && u.seq === Number(restore[1]),
+      );
+      if (kept === undefined)
+        return json({ type: "not-found", message: "not kept" }, 404);
+      if (
+        b.ref !== undefined &&
+        [...refs, ...topics].some((r) => r.name === b.ref)
+      )
+        return json(
+          {
+            type: "validation",
+            message: `${b.ref} already exists: restore to a new ref, or to ${kept.ref}`,
+          },
+          422,
+        );
+      return json({ ref: b.ref ?? kept.ref, oid: kept.old });
     }
     // Its kept tips (refs-client listKept, listDeleted): ada deleted old-idea two days ago, and
     // its tip is kept; with `ref`, that ref's kept tips. Newest first, one page.

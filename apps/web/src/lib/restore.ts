@@ -29,10 +29,11 @@ export function keptTip(
 const two = (n: number): string => String(n).padStart(2, "0");
 
 /**
- * A kept tip's name from repo's row (lib/repo/kept.ts): its ref, when it was replaced, and repo's
- * seq as the suffix, which a restore names it by.
+ * A kept tip's name from repo's row (lib/repo/kept.ts), or from the ref log's update that kept it
+ * (lib/repo/ref-log.ts): its ref, when it was replaced, and repo's seq as the suffix, which a
+ * restore names it by.
  */
-export function keptName(k: Refs.KeptVal): string {
+export function keptName(k: Pick<Refs.KeptVal, "ref" | "at" | "seq">): string {
   const d = new Date(k.at);
   const stamp =
     String(d.getUTCFullYear()) +
