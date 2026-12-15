@@ -118,6 +118,7 @@ What plays this part in production, per Cloudflare's documentation (read 2026-12
 - **Per location.** The binding counts per Cloudflare location, so an IP spread over locations gets more. That's the same caveat as GitHub's own anonymous limit being approximate.
 - **`namespace_id`.** It must be unique in the account; change 1001 if the account already uses it.
 - **Check after deploying:** 61 anonymous `curl https://<route>/api/v3/users/acceptance` within a minute from one IP gives a 403 from about the 61st (Cloudflare's rate-limiting binding counts approximately; githost.ai's first 403 came at the 62nd), with `X-RateLimit-Remaining: 0`.
+- **Anonymous git** has its own binding, `GitLimiter` (`namespace_id` 1003, 200 requests per 10 s per IP), so clones and fetches never spend an address's API allowance, nor the reverse. Past it, git gets `429` with `Retry-After` and a line it prints. Check after deploying: an anonymous `git ls-remote https://<host>/<owner>/<public-repo>` in a loop is served past 61 a minute.
 - **The web UI's pages** call the gateway through its `UiApi` entrypoint (apps/web/cloudflare.config.ts's service binding names it), which isn't metered at all. So browsing counts against no API limit. Signed-out pages of public repositories count against `AnonLimiter` per client, under their own key (60 a minute), with no setting of their own. Deploy the gateway first, so the entrypoint exists when the web Worker binds to it (`pnpm selfhost` does, as below).
 
 ## Push hooks run in the Worker Loader

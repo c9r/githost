@@ -169,6 +169,13 @@
       "namespace_id": "1001",
       "simple": { "limit": 60, "period": 60 },
     },
+    // Anonymous git, per IP, apart from the API's (src/auth/client.ts withinGitLimit): a clone is
+    // about 3 requests and CI boxes share an address, so 200 in 10 s; past it, 429 and Retry-After.
+    {
+      "name": "GitLimiter",
+      "namespace_id": "1003",
+      "simple": { "limit": 200, "period": 10 },
+    },
   ],
   // The directory's sweep (src/directory/sweep.ts): creates and deletes a request left unfinished.
   "triggers": { "crons": ["*/5 * * * *"] },

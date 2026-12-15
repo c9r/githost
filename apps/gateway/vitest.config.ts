@@ -23,7 +23,7 @@ export default defineConfig({
   // ../build/wire.wasm from apps/, Module not found), the pattern always does.
   resolve: {
     alias: ["wire", "commit"].map((m) => ({
-      find: new RegExp(`^\\.\\./build/${m}\\.wasm$`),
+      find: new RegExp(`^(?:\\.\\./)+build/${m}\\.wasm$`),
       replacement: fileURLToPath(new URL(`./build/${m}.wasm`, import.meta.url)),
     })),
   },
