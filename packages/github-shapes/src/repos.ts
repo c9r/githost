@@ -46,8 +46,14 @@ export const repoHtmlUrl = (
 ): string =>
   origin + "/" + encodeURIComponent(owner) + "/" + encodeURIComponent(name);
 
-/** GitHub's full repository object. */
-export function repoShape(r: RepoFacts, s: RepoShaping) {
+/**
+ * GitHub's full repository object without a reader's permissions: what a webhook carries, which
+ * goes to no one in particular.
+ */
+export function repoUnscopedShape(
+  r: RepoFacts,
+  s: Pick<RepoShaping, "origin" | "owner" | "cloneUrl">,
+) {
   const full = s.owner.login + "/" + r.name;
   const api = s.origin + "/api/v3/repos/" + full;
   return {
@@ -102,6 +108,13 @@ export function repoShape(r: RepoFacts, s: RepoShaping) {
     created_at: iso(r.createdAt),
     updated_at: iso(r.updatedAt),
     pushed_at: iso(r.pushedAt),
+  };
+}
+
+/** GitHub's full repository object. */
+export function repoShape(r: RepoFacts, s: RepoShaping) {
+  return {
+    ...repoUnscopedShape(r, s),
     permissions: permissionsOf(s.role),
     // Ours.
     role_name: s.role,

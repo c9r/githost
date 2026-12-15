@@ -1416,6 +1416,16 @@ function selectReviewComment(
     : fromCommentRow(sql, repoId, row);
 }
 
+/** A review comment, live or deleted and still kept: a webhook for its deletion says what it was. */
+function selectKeptReviewComment(
+  sql: SqlStorage,
+  repoId: number,
+  commentId: number,
+): Pulls.ReviewCommentVal | undefined {
+  const row = selectReviewCommentRow(sql, commentId);
+  return row === undefined ? undefined : fromCommentRow(sql, repoId, row);
+}
+
 /** One page of a pull's live review comments, oldest first, after comment `after`. */
 function selectReviewComments(
   sql: SqlStorage,
@@ -2140,6 +2150,7 @@ export {
   insertReviewComment,
   selectReviewCommentRow,
   selectReviewComment,
+  selectKeptReviewComment,
   selectReviewCommentsOf,
   selectRepoReviewComments,
   selectReviewComments,

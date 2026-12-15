@@ -149,12 +149,28 @@ function tagToCreate(
   return !draft && RefsSql.select(sql, ref) === undefined ? ref : undefined;
 }
 
+/**
+ * What a deleted release's event keeps of it: its facts, not its notes, which run to any length. A
+ * draft's name stays out, since readers who couldn't see the draft read the event.
+ */
+const keptOf = (r: ReleasesSql.Row) => ({
+  target: r.target,
+  name: r.draft !== 0 ? null : r.name,
+  draft: r.draft !== 0,
+  prerelease: r.prerelease !== 0,
+  authorId: r.authorId,
+  createdAt: r.createdAt,
+  publishedAt: r.publishedAt,
+});
+
 function releaseEvent(
   context: Repo.Context,
   type: Extract<Events.Type, `releases.${string}`>,
   act: Acts.Def,
   r: { readonly releaseId: number; readonly tag: string },
   now: number,
+  /** A deleted release, whose rows are gone by the time a webhook for it is sent. */
+  was?: ReleasesSql.Row,
 ): void {
   RecordEvent.event(
     context,
@@ -166,7 +182,11 @@ function releaseEvent(
           ? null
           : { accountId: act.accountId, ownerId: act.ownerId },
       subject: { kind: "release", id: String(r.releaseId) },
-      payload: { releaseId: r.releaseId, tag: r.tag },
+      payload: {
+        releaseId: r.releaseId,
+        tag: r.tag,
+        ...(was === undefined ? {} : { was: keptOf(was) }),
+      },
     },
     now,
   );
@@ -443,7 +463,14 @@ async function deleteRelease(
       undefined,
       now,
     );
-    releaseEvent(context, "releases.deleted", actor, gone.release, now);
+    releaseEvent(
+      context,
+      "releases.deleted",
+      answer.act,
+      gone.release,
+      now,
+      gone.release,
+    );
   });
 }
 

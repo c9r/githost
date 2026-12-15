@@ -664,6 +664,20 @@ function selectStatusesAt(
     .map((r) => fromStatusRow(repoId, r));
 }
 
+function selectStatus(
+  sql: SqlStorage,
+  repoId: number,
+  statusId: number,
+): Ci.StatusVal | undefined {
+  const row = sql
+    .exec<StatusRow>(
+      "SELECT " + STATUS_COLUMNS + " FROM ci_statuses s WHERE s.status_id = ?",
+      statusId,
+    )
+    .toArray()[0];
+  return row === undefined ? undefined : fromStatusRow(repoId, row);
+}
+
 /**
  * Every status posted at `oid`, newest first (GitHub's list), before status `before` (0: from the
  * newest), at most `limit`. One range of ci_statuses_oid, sorted: a commit holds at most
@@ -1293,6 +1307,7 @@ export {
   commitStates,
   MAX_COMBINED,
   insertStatus,
+  selectStatus,
   selectStatusHistory,
   selectStatusesAt,
   combinedStatus,
