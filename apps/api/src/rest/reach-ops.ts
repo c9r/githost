@@ -16,8 +16,6 @@
 import { getReach as accountReach } from "@githost/auth/session-client";
 import type * as Session from "@githost/auth/session";
 import {
-  batch,
-  type Query,
   accountsByIdsQuery,
   agentsByIdsQuery,
   agentsByLoginsQuery,
