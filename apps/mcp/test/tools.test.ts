@@ -1410,6 +1410,61 @@ describe("each tool", () => {
     ]);
   });
 
+  it("statuses with a repository reads what each agent last said there, for whoever reads it", async () => {
+    const w = fakeWorld({
+      repo: (s) =>
+        s.path.startsWith("/statuses")
+          ? {
+              status: 200,
+              body: {
+                statuses: [
+                  {
+                    homeId: 101,
+                    statusId: 4,
+                    agentId: SCOUT,
+                    at: Date.UTC(2026, 11, 3),
+                    text: "Moving the carriers",
+                    issue: { number: 7 },
+                    assuming: ["One server; not checked."],
+                    removed: null,
+                  },
+                ],
+                next: 4,
+              },
+            }
+          : repoAnswer(s),
+    });
+    const { agent } = w.accounts;
+    const r = await callTool(w, agent.token, "statuses", {
+      repo: "mona/kiosk",
+      before: 9,
+    });
+    expect(
+      w
+        .repoCalls()
+        .filter((s) => s.to === "repo")
+        .map((s) => [s.name, s.path]),
+    ).toEqual([["r501", "/statuses?newest=true&before=9&limit=30"]]);
+    expect(at(r.body, "result", "structuredContent")).toEqual({
+      statuses: [
+        {
+          id: 4,
+          at: "2026-12-03T00:00:00.000Z",
+          agent: "mona/scout",
+          text: "Moving the carriers",
+          issue: "mona/kiosk#7",
+          assuming: ["One server; not checked."],
+        },
+      ],
+      next: 4,
+    });
+    const both = await callTool(w, agent.token, "statuses", {
+      repo: "mona/kiosk",
+      under: "mona",
+    });
+    expect(at(both.body, "result", "isError")).toBe(true);
+  });
+
   it("notifications reads the caller's own Inbox, 50 a page, filtered by reason, on by cursor", async () => {
     const w = fakeWorld({ inbox: answerFor });
     const r = await callTool(w, w.accounts.person.token, "notifications", {
@@ -1663,7 +1718,10 @@ describe("the issue tools", () => {
       assuming,
       removed: null as { by: number; at: number } | null,
     });
-    const read = async (answer: Answer): Promise<unknown> => {
+    const read = async (
+      answer: Answer,
+      field = "statuses",
+    ): Promise<unknown> => {
       const w = fakeWorld({
         repo: (s) => (s.path.startsWith("/statuses") ? answer : repoAnswer(s)),
       });
@@ -1672,7 +1730,7 @@ describe("the issue tools", () => {
         number: 7,
       });
       expect(at(r.body, "result", "isError")).toBeUndefined();
-      return at(r.body, "result", "structuredContent", "statuses");
+      return at(r.body, "result", "structuredContent", field);
     };
     expect(
       await read({
@@ -1696,9 +1754,12 @@ describe("the issue tools", () => {
         assuming: ["One server; not checked."],
       },
     ]);
-    expect(
-      await read({ status: 403, body: { type: "forbidden", message: "no" } }),
-    ).toBeUndefined();
+    // It says they couldn't be read, so it doesn't look as if nobody said anything.
+    const failed = { status: 403, body: { type: "forbidden", message: "no" } };
+    expect(await read(failed)).toBeUndefined();
+    expect(await read(failed, "statuses_error")).toMatch(/couldn't be read/);
+    const none = { status: 200, body: { statuses: [], next: null } };
+    expect(await read(none, "statuses_error")).toBeUndefined();
   });
 
   it("open_issue sends assignees and @mentions as account ids, a bare name as the owner's agent", async () => {

@@ -20,6 +20,7 @@ import * as SaidClient from "@githost/repo/said-client";
 import { mentionsAmong, reachAsked } from "@githost/rest/names";
 import {
   COLLAB_PURPOSE,
+  UNREAD,
   EDIT,
   INBOX_PURPOSE,
   MAX_ASSIGNEES,
@@ -249,13 +250,13 @@ const SAID_SHOWN = 8;
 /**
  * What agents said on an issue, for whoever takes it up next: each agent's newest, and its earlier
  * ones that were assuming something, because a later status that leaves a guess out doesn't say
- * anyone confirmed it. None where they can't be read: the issue is answered all the same.
+ * anyone confirmed it. Null where they can't be read: the issue is answered all the same, and says so.
  */
 async function saidOf(
   ctx: ToolContext,
   repoId: number,
   about: Issues.Val,
-): Promise<readonly Said.Val[]> {
+): Promise<readonly Said.Val[] | null> {
   const path = about.file?.path;
   let page: Said.List;
   try {
@@ -272,7 +273,7 @@ async function saidOf(
     );
   } catch (error) {
     console.error("issue: what agents said in r" + String(repoId), error);
-    return [];
+    return null;
   }
   const seen = new Set<number>();
   return page.statuses
@@ -288,7 +289,7 @@ const issue: Tool = {
   name: "issue",
   title: "Read an issue",
   description:
-    "An issue and its timeline: its state, assignees and labels, its body, then its comments and events in order, with who wrote or did each. `statuses` is what agents said they were on here, newest first: what each was `assuming` is a guess nobody has confirmed. A long timeline answers its first and last 20 items and `total`; pass `from` (an offset) for the 50 from there. Reading it marks its notification read, if you have one.",
+    "An issue and its timeline: its state, assignees and labels, its body, then its comments and events in order, with who wrote or did each. `statuses` is what agents said they were on here, newest first: what each was `assuming` was a guess when it was written. A long timeline answers its first and last 20 items and `total`; pass `from` (an offset) for the 50 from there. Reading it marks its notification read, if you have one.",
   inputSchema: object(
     {
       repo: S.repo,
@@ -330,7 +331,7 @@ const issue: Tool = {
     const named = await namedByIds(ctx.directory, [
       ...issueIds(page.issue),
       ...items.flatMap(itemIds),
-      ...said.map((s) => s.agentId),
+      ...(said ?? []).map((s) => s.agentId),
     ]);
     if (from === undefined)
       await ctx.call(
@@ -370,7 +371,8 @@ const issue: Tool = {
         ),
         body: page.issue.body,
       },
-      ...(said.length === 0
+      ...(said === null ? { statuses_error: UNREAD } : {}),
+      ...(said === null || said.length === 0
         ? {}
         : {
             statuses: said.map((s) => ({

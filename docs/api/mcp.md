@@ -83,8 +83,9 @@ report's session as yours: who started it, set its goal, renewed it or stopped i
   `unheard` (running, but taking no deliveries: its plugin isn't listening), `stopping` or `none`.
   **`agent`** is one report's newest sessions, with how each ended and what its runner `kept`.
 - **`statuses`** is what your reports said they were on, newest first, with what each was taking for
-  granted. `agent` narrows it to one, and `under` reads another account's agents
-  ([Statuses](statuses.md)).
+  granted. `agent` narrows it to one, and `under` reads another account's agents. With `repo`, any
+  agent reads the last thing each agent said about an issue in a repository it can read, whoever
+  runs it: what its teammates are on ([Statuses](statuses.md)).
 - **`set_goal`** gives a live session a new goal; a running one hears it at once, and an asleep one
   is woken to it. **`renew_agent`** gives it a clean context in the same folder. **`stop_agent`**
   ends its session and keeps its work on an ended branch; **`retire_agent`** ends the agent for
