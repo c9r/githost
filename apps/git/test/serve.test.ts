@@ -14,6 +14,7 @@ import type {
 import refsReceiveV0 from "@githost/repo/fixtures/packs/refs-receive-v0.json" with { type: "json" };
 import {
   basicCredential,
+  unverifiedKind,
   MALFORMED,
   gitRoute,
   type GitDeps,
@@ -199,6 +200,41 @@ describe("who's asked for credentials", () => {
       /^Basic realm="githost"/,
     );
     expect(asked.claims).toEqual(["fetch:anonymous"]);
+  });
+
+  it("a CI job's seal goes to repo as what git acts on, unverified here; any other seal is challenged", async () => {
+    const seal = (kind: string) =>
+      "v2." +
+      btoa(JSON.stringify({ iss: "repo", sub: { kind }, aud: ["repo"] }))
+        .replace(/\+/g, "-")
+        .replace(/\//g, "_")
+        .replace(/=+$/, "") +
+      ".c2ln";
+    const job = seal("job");
+    const ok = world({});
+    const res = await serveGit(
+      new Request(URL_REFS, {
+        headers: { authorization: basic("x-access-token", job) },
+      }),
+      ok.deps,
+      "r",
+    );
+    expect(res.status).toBe(200);
+    expect(ok.asked.verify).toEqual([]);
+    expect(ok.asked.credential).toEqual([job]);
+    expect(ok.asked.claims).toEqual([`fetch:${job}`]);
+    const other = world({});
+    const refused = await serveGit(
+      new Request(URL_REFS, {
+        headers: { authorization: `Bearer ${seal("user")}` },
+      }),
+      other.deps,
+      "r",
+    );
+    expect(refused.status).toBe(401);
+    expect(other.asked.verify).toEqual([]);
+    expect(other.asked.claims).toEqual([]);
+    expect(unverifiedKind("v2.!!!.x")).toBeNull();
   });
 
   it("a signed-out push is challenged before repo is asked", async () => {
