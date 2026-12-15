@@ -2559,6 +2559,21 @@ void describe("server rendering", () => {
     // The org's: Team, subscribed; a checkout says so in words, as main did.
     const org = await get("/orgs/acceptance/settings");
     assert.match(org, /Team plan/);
+    // Its description is its Account's bio: set here by its owners, shown on its page.
+    assert.match(
+      org,
+      /id="org-description"[^>]*value="Where the acceptance tests live\."/,
+    );
+    assert.match(
+      await get("/acceptance"),
+      /<p class="prose">Where the acceptance tests live\.<\/p>/,
+    );
+    const described = await post("/orgs/acceptance/settings", {
+      action: "description",
+      description: "Tests.",
+    });
+    assert.equal(described.status, 303);
+    assert.match(described.headers.get("location") ?? "", /done=/);
     // auth's period end is Stripe's, in seconds.
     assert.match(org, /It renews on <time[^>]*>[^<]*2027<\/time>/);
     // A team's page is about the team.

@@ -432,7 +432,7 @@ const ORG = {
   login: "acceptance",
   type: "Organization",
   name: "Acceptance",
-  bio: "",
+  bio: "Where the acceptance tests live.",
   createdAt: Date.UTC(2026, 10, 1),
   retiredAt: null,
   ownerId: null,
