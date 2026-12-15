@@ -714,6 +714,35 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
       const jobId = tail[2];
       return await get(() => CiOps.getJobLogs(call, b, c, jobId));
     }
+    // Artifacts: …/actions/artifacts[/:id[/:format]] and …/actions/runs/:id/artifacts.
+    if (
+      tail[0] === "actions" &&
+      (tail[1] === "artifacts" || tail[1] === "runs")
+    ) {
+      const method = routing.request.method;
+      const [, area, id, more] = tail;
+      if (area === "artifacts" && tail.length === 2)
+        return await get(() => CiOps.listArtifacts(call, b, c, undefined));
+      if (
+        area === "runs" &&
+        tail.length === 4 &&
+        id !== undefined &&
+        more === "artifacts"
+      )
+        return await get(() => CiOps.listArtifacts(call, b, c, id));
+      if (area === "artifacts" && tail.length === 3 && id !== undefined) {
+        if (method === "DELETE")
+          return await CiOps.deleteArtifact(call, b, c, id);
+        return await get(() => CiOps.getArtifact(call, b, c, id));
+      }
+      if (
+        area === "artifacts" &&
+        tail.length === 4 &&
+        id !== undefined &&
+        more !== undefined
+      )
+        return await get(() => CiOps.getArtifactZip(call, b, c, id, more));
+    }
     // A job, and its live log as it's written: …/actions/jobs/:id[/logs/live].
     if (
       (tail.length === 3 || tail.length === 5) &&
@@ -1352,6 +1381,64 @@ async function routeRunner(routing: ApiRouting): Promise<Response> {
   const s = segmentsOf(routing.path);
   if (s === undefined) return notFound();
   const [ci, dispatches, id, jobs, jobId, log, parts, seq] = s;
+  if (
+    s.length === 6 &&
+    ci === "ci" &&
+    dispatches === "dispatches" &&
+    id !== undefined &&
+    jobs === "jobs" &&
+    jobId !== undefined &&
+    log === "summary"
+  )
+    return routing.request.method === "PUT"
+      ? await RunnerOps.putSummary(routing, id, jobId)
+      : notAllowed();
+  if (
+    s.length >= 6 &&
+    s.length <= 9 &&
+    ci === "ci" &&
+    dispatches === "dispatches" &&
+    id !== undefined &&
+    jobs === "jobs" &&
+    jobId !== undefined &&
+    log === "artifacts"
+  ) {
+    const method = routing.request.method;
+    const tail = s.slice(6);
+    const [artifactId, what, n] = tail;
+    if (tail.length === 0)
+      return method === "POST"
+        ? await RunnerOps.artifactCall(routing, id, jobId, "", "POST")
+        : notAllowed();
+    if (artifactId === undefined || !/^[1-9]\d{0,15}$/.test(artifactId))
+      return notFound();
+    if (
+      tail.length === 3 &&
+      what === "parts" &&
+      n !== undefined &&
+      /^\d{1,6}$/.test(n)
+    )
+      return method === "PUT"
+        ? await RunnerOps.artifactCall(
+            routing,
+            id,
+            jobId,
+            "/" + artifactId + "/parts/" + n,
+            "PUT",
+          )
+        : notAllowed();
+    if (tail.length === 2 && (what === "complete" || what === "abort"))
+      return method === "POST"
+        ? await RunnerOps.artifactCall(
+            routing,
+            id,
+            jobId,
+            "/" + artifactId + "/" + what,
+            "POST",
+          )
+        : notAllowed();
+    return notFound();
+  }
   if (
     s.length === 8 &&
     ci === "ci" &&

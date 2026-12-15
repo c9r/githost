@@ -134,6 +134,11 @@ const EXPORTED: Readonly<Record<string, Readonly<Record<string, IdKind>>>> = {
   // A check run's annotations: history, keyed by its check run here; no account ids.
   ci_annotations: {},
   ci_statuses: { creator_id: "account", creator_owner_id: "account" },
+  // Workflow run artifacts and step summaries: history; their bytes travel as R2 objects at
+  // ci/<repo>/artifacts/<id> and ci/<repo>/summaries/<job>. No account ids.
+  // ? An uploading row's upload_id and reservation_id are the source's: restore should mark it failed.
+  ci_artifacts: {},
+  ci_summaries: {},
 
   // Releases and their assets (the bytes travel as R2 objects at releases/<repo id>/<asset id>).
   releases: {

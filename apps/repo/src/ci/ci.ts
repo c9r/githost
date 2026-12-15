@@ -207,6 +207,34 @@ interface ArtifactVal extends Repo.Ref {
   readonly createdAt: Repo.Millis;
   readonly updatedAt: Repo.Millis;
   readonly expiresAt: Repo.Millis;
+  /** Its run's head commit and branch (GitHub's workflow_run.head_sha and head_branch). */
+  readonly headOid: Repo.Oid | null;
+  readonly headBranch: string | null;
+}
+
+/** POST /ci/dispatches/:id/jobs/:jobId/artifacts's body: GitHub's upload-artifact inputs. */
+interface ArtifactStart {
+  readonly name: string;
+  readonly bytes: number;
+  readonly digest: string | null;
+  /** Days; undefined: the repository's retention. */
+  readonly retentionDays: number | undefined;
+  readonly overwrite: boolean;
+}
+
+/** An artifact upload reserved: its id, its run, its R2 key, its expiry and the part size. */
+interface ArtifactStarted {
+  readonly artifactId: number;
+  readonly runId: number;
+  readonly key: string;
+  readonly expiresAt: Repo.Millis;
+  readonly partSize: number;
+}
+
+/** An open artifact upload, as RepoService resumes it: its R2 key and multipart upload id. */
+interface ArtifactUpload {
+  readonly key: string;
+  readonly uploadId: string;
 }
 
 interface CacheVal extends Repo.Ref {
@@ -562,6 +590,9 @@ export type {
   CombinedStatus,
   CommitState,
   ArtifactVal,
+  ArtifactStart,
+  ArtifactStarted,
+  ArtifactUpload,
   CacheVal,
   CheckWrite,
   StatusCreate,

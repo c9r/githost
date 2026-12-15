@@ -18,12 +18,7 @@ export const GAPS = {
   },
   // The parity record (tests/parity/): main's checks not yet all located in the system. Each is
   // listed while its area is incomplete, and apps/web/test/gaps.test.ts holds it to the record.
-  "parity-git": {
-    missing:
-      "main's checks in git fetch and push, imports, forks, releases, CI, limits and sheds, and rest's repository routes, not all located (tests/parity/git.ts)",
-    meanwhile: "the switch waits",
-    closes: "rev-git (the inventory), each missing row's owner (its check)",
-  },
+  // Every area's record is complete.
 } as const satisfies Record<
   string,
   { missing: string; meanwhile: string; closes: string }
