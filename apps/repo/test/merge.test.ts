@@ -433,6 +433,16 @@ describe("merge: auto-merge", () => {
         n,
       );
       MergeOps.disableAutoMerge(access, owner, n, null, T0 + 1);
+      MergeOps.enableAutoMerge(access, owner, n, { method: "merge" }, T0 + 2);
+      MergeOps.autoMergeRefused(
+        access,
+        n,
+        {
+          refused: "paths",
+          reason: "you may not write .github/workflows/ci.yml",
+        },
+        T0 + 3,
+      );
       return {
         off,
         reader,
@@ -452,6 +462,8 @@ describe("merge: auto-merge", () => {
     expect(out.types).toEqual([
       "merge.auto_merge_enabled",
       "merge.auto_merge_disabled",
+      "merge.auto_merge_enabled",
+      "merge.auto_merge_refused",
     ]);
   });
 });
