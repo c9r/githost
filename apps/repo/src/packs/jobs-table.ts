@@ -8,7 +8,10 @@ const PACK_JOBS = { iss: ["repo"], purpose: "pack-jobs" } as const;
 /** An administrator's read of reclaim's state: api's, once auth has said they're a site administrator. */
 const RECLAIM_STATE = { iss: ["api"], purpose: "reclaim-state" } as const;
 
-/** RepoDomain's `/packs/jobs/:job_id` and `/packs/reclaim`. */
+/** An administrator's connectivity check: api's, once auth has said they're a site administrator. */
+const CHECK = { iss: ["api"], purpose: "check" } as const;
+
+/** RepoDomain's `/packs/jobs/:job_id`, `/packs/reclaim` and `/packs/check`. */
 const PACKS_OBJECT_ROUTES: readonly Route[] = [
   {
     aspect: "packs",
@@ -28,6 +31,24 @@ const PACKS_OBJECT_ROUTES: readonly Route[] = [
     summary:
       "Reclaim's state (Packs.ReclaimState): the first 200 listed packs with what the last scan found in each, the totals, when the next step is due, the job under way, and why reclaim does what it does next or nothing. An administrator's, through api's `reclaim-state` seal.",
   },
+  {
+    aspect: "packs",
+    method: "POST",
+    path: "/packs/check",
+    accepts: [service(CHECK.iss, CHECK.purpose)],
+    subrequests: 0,
+    summary:
+      "An administrator's connectivity check, through api's `check` seal: recorded as the repository's pack job and its start enqueued (packs/check). 202 {id, running}; 200 {id: null, empty} for a repository that stores nothing; 409 while another pack job runs or the repository is being deleted.",
+  },
+  {
+    aspect: "packs",
+    method: "GET",
+    path: "/packs/check/:id",
+    accepts: [service(CHECK.iss, CHECK.purpose)],
+    subrequests: 0,
+    summary:
+      "A check's state (Packs.CheckState): 202 {id, running} until its report swaps, then 200 with the engine's answer {objects, roots, missing_total, complete, missing}, or {id, error}. 404 for an id that isn't a check of this repository.",
+  },
 ];
 
 /** The githost-pack-jobs consumer: one RepoDomain call per report. */
@@ -41,4 +62,10 @@ const PACKS_CONSUMERS: readonly Consumer[] = [
   },
 ];
 
-export { PACK_JOBS, PACKS_CONSUMERS, PACKS_OBJECT_ROUTES, RECLAIM_STATE };
+export {
+  CHECK,
+  PACK_JOBS,
+  PACKS_CONSUMERS,
+  PACKS_OBJECT_ROUTES,
+  RECLAIM_STATE,
+};

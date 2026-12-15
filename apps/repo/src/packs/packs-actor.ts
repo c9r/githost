@@ -20,6 +20,7 @@ import { storageKey } from "../git/git-fetch.ts";
 import type * as Jobs from "./jobs.ts";
 import * as JobsOps from "./jobs-ops.ts";
 import * as PacksSql from "./packs-sql.ts";
+import * as CheckOps from "./check-ops.ts";
 import * as CollectOps from "./collect-ops.ts";
 import * as OrphansOps from "./orphans-ops.ts";
 import * as ReclaimOps from "./reclaim-ops.ts";
@@ -49,6 +50,7 @@ interface PacksSettleMessage {
 type PacksMessage =
   | PacksReceiveExpireMessage
   | PacksSettleMessage
+  | CheckOps.CheckMessage
   | CollectOps.CollectMessage
   | OrphansOps.OrphansMessage
   | Jobs.IndexMessage
@@ -156,6 +158,8 @@ async function receivePacksMessage(
       return ReclaimOps.reclaim(access.context);
     case "packs/index":
       return SearchOps.index(access.context);
+    case "packs/check":
+      return CheckOps.start(access.context, message);
     case "packs/collect":
       return CollectOps.collect(access.context);
     case "packs/orphans":
@@ -315,6 +319,11 @@ const packsPolicies: Queue.Policies<PacksMessage> = {
     kind: "may-be-dropped",
     why: "A code index build, marked by a push to HEAD's branch or a query that found the index behind: ordered against the pack jobs, one at a time. Lost, its mark stays set and the next job's end, push or query sends it again; only the index's freshness waits. Its one call starts the Container job; a failed start is recorded and marked again, never thrown.",
     cost: 1,
+  },
+  "packs/check": {
+    kind: "must-not-be-lost",
+    why: "An administrator's connectivity check, recorded as the running pack job: lost, its job holds the repository's one job slot until its deadline swap refuses it. Two calls: the roots object's put, then the Container job's start; a failed start ends the job refused, never thrown.",
+    cost: 2,
   },
   "packs/collect": {
     kind: "must-not-be-lost",

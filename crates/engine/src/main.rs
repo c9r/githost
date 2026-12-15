@@ -646,7 +646,7 @@ fn handle(cfg: &Cfg, mut req: tiny_http::Request) {
         return;
     }
     let cfg = &body_grants(cfg, &body);
-    // A job (scan, rewrite, repack) collected by id (jobs.rs): started on its own thread and
+    // A job (scan, rewrite, repack, check) collected by id (jobs.rs): started on its own thread and
     // answered 202 at once; `job` collects it.
     if let Some(id) = header(&req, "x-githost-job").map(str::to_owned)
         && let Some(run) = job_of(cfg, &repo, &action, body.clone())
@@ -723,12 +723,13 @@ fn handle(cfg: &Cfg, mut req: tiny_http::Request) {
 fn job_of(cfg: &Cfg, repo: &str, action: &str, body: Vec<u8>) -> Option<impl FnOnce() -> (u16, serde_json::Value) + Send + 'static> {
     let err = |e: Box<dyn std::error::Error + Send + Sync>| (500, serde_json::json!({"error": e.to_string()}));
     let kind = match action {
-        "scan" | "rewrite" | "repack" => action.to_owned(),
+        "scan" | "rewrite" | "repack" | "check" => action.to_owned(),
         _ => return None,
     };
     let (cfg, repo) = (cfg.clone(), repo.to_owned());
     Some(move || match kind.as_str() {
         "scan" => reclaim::scan(&cfg, &repo, &body).map(|v| (200, serde_json::json!(v))).unwrap_or_else(err),
+        "check" => reclaim::check(&cfg, &repo, &body).map(|v| (200, v)).unwrap_or_else(err),
         // The rewrite's own job, waited for whatever it takes (`wait`): this thread is the caller.
         "rewrite" => match reclaim::rewrite(&cfg, &repo, &body) {
             Ok(Some(v)) => (200, v),

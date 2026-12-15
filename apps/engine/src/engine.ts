@@ -1195,6 +1195,12 @@ export type Job =
       extra: string;
     }
   /**
+   * A read-only connectivity check from the roots stored at `rootsKey` (reclaim.rs check): every
+   * object they reach that no live pack holds, named with its root. Writes nothing; an
+   * administrator's, to say of a repository that lost objects which ids to push back.
+   */
+  | { kind: "check"; rootsKey: string }
+  /**
    * Build the code search index of `target` (search.rs index): from `base` and its `segments`
    * when given, adding what changed since, else whole. New segments go to R2 under `prefix`
    * (`search/<repo>/<id>`), at most SEARCH_MAX_SEGMENTS in all, merged geometrically, so a query
@@ -1260,6 +1266,18 @@ export interface SearchCodeItem {
 }
 
 /** What each job answers, in its report (today's engine JSON). */
+/** A check's answer (reclaim.rs walk_missing). */
+export interface CheckResult {
+  /** Objects the roots reach, found or not. */
+  objects: number;
+  roots: number;
+  /** Objects missing, all of them. */
+  missing_total: number;
+  /** False when more were missing than `missing` names (CHECK_MISSING, 500). */
+  complete: boolean;
+  /** The first missing objects, each with the root it hangs from (`is_root`: the root itself). */
+  missing: { id: string; root: string; is_root: boolean }[];
+}
 export interface RepackResult {
   key: string;
   objects: number;
@@ -1523,6 +1541,7 @@ export interface PackJobReport {
     | { ok: true; kind: "scan"; value: ScanResult }
     | { ok: true; kind: "rewrite"; value: RewriteResult }
     | { ok: true; kind: "index"; value: IndexResult }
+    | { ok: true; kind: "check"; value: CheckResult }
     | { ok: false; error: string };
 }
 
