@@ -4,6 +4,10 @@
   "type": "module",
   "exports": {
     "./code-client": "./src/code/code-client.ts",
+    "./ci": "./src/ci/ci.ts",
+    "./ci-client": "./src/ci/ci-client.ts",
+    "./commits": "./src/commits/commits.ts",
+    "./commits-client": "./src/commits/commits-client.ts",
     "./inbox": "./src/inbox/index.ts",
     "./issues": "./src/issues/issues.ts",
     "./issues-client": "./src/issues/issues-client.ts",

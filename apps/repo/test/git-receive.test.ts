@@ -128,6 +128,7 @@ async function repository(
         }),
         unlist: async () => {},
         teamIds: async () => [],
+        expandTeams: async () => [],
       },
       engine: noEngine,
       inbox: {
