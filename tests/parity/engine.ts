@@ -761,6 +761,7 @@ const ENGINE: readonly Row[] = [
     "missing",
     UNCARRIED +
       " (MAX_CHANGES, FILE_SIZE, the page budget): the system's changed_files (crates/engine/src/code.rs:583) reads every blob whole, so a commit of large generated files runs the engine out of memory.",
+    "plat-mainfix",
   ),
   e(
     60,
