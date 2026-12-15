@@ -1,12 +1,12 @@
 // The Inbox client against its contract fixtures (as tenant-client.test.ts).
 
 import { describe, it } from "vitest";
-import type { DomainStub } from "../src/lib/domain-fetch";
-import type * as Inbox from "../src/inbox/inbox";
-import * as InboxClient from "../src/inbox/inbox-client";
-import { replay } from "./client-replay";
-import { ACCOUNTS, REPOS, type Fixture } from "./fixtures/fixture";
-import { INBOX_FIXTURES as F } from "./fixtures/inbox";
+import type { DomainStub } from "../src/lib/domain-fetch.ts";
+import type * as Inbox from "../src/inbox/inbox.ts";
+import * as InboxClient from "../src/inbox/inbox-client.ts";
+import { replay } from "./client-replay.ts";
+import { ACCOUNTS, REPOS, type Fixture } from "./fixtures/fixture.ts";
+import { INBOX_FIXTURES as F } from "./fixtures/inbox.ts";
 
 type Call = (access: Inbox.DomainAccess) => Promise<unknown>;
 

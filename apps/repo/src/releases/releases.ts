@@ -1,6 +1,6 @@
 // The releases aspect's types: releases and their assets (bytes in R2, streamed by RepoService
 // under a Repo grant, never through the DO). Tables: releases, release_assets.
-import type * as Repo from "../repo/repo";
+import type * as Repo from "../repo/repo.ts";
 
 interface ReleaseRef extends Repo.Ref {
   readonly releaseId: number;

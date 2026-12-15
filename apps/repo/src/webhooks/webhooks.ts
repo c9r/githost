@@ -1,7 +1,7 @@
 // The webhooks aspect's types: webhook definitions and their deliveries. Tables: webhooks (the
 // secret sealed under DATA_KEYS, never returned), webhook_deliveries. A delivery's body is GitHub's
 // wire format, built by @githost/github-shapes in repo's delivery consumer from the event.
-import type * as Repo from "../repo/repo";
+import type * as Repo from "../repo/repo.ts";
 
 /** GitHub's event names a webhook subscribes to, kept open: `*` is every event. */
 type WebhookEventName = string;

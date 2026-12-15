@@ -2,7 +2,7 @@
 // `t<accountId>`. Agents have no Tenant: an agent's home, and the Tenant of the repositories it
 // owns, is its owner's (program projects/platform/notebooks/design/tenant.md).
 
-import type { DomainStub } from "../lib/domain-fetch";
+import type { DomainStub } from "../lib/domain-fetch.ts";
 
 /** The address of a Tenant: the User's or Organization's account id. */
 interface TenantRef {

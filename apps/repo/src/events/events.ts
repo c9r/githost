@@ -1,7 +1,7 @@
 // The events aspect: what happened in the repository, appended in the transaction of the write it
 // records. Repo's own shape: `<aspect>.<action>` and the subject's id. GitHub's event names and
 // webhook payloads are built from these by @githost/github-shapes, never here.
-import type * as Repo from "../repo/repo";
+import type * as Repo from "../repo/repo.ts";
 
 /** A JSON value as an event's payload holds it. */
 type EventJson =

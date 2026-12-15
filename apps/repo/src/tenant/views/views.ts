@@ -4,7 +4,7 @@
 // the `(sig, epoch)` the signature cache keys on. A removal clears the person's source at their
 // home in the removing request.
 
-import type * as Reach from "../reach/reach";
+import type * as Reach from "../reach/reach.ts";
 
 /** An item from a Tenant's outbox to a reader's home, applied in order. */
 type ViewItem =

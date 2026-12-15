@@ -4,7 +4,7 @@
 // gateway's (apps/gateway/src/events/inbox.ts, slots.ts, emit.ts), keyed by account and
 // repository ids instead of logins. A front shows names by resolving the ids in one directory read.
 
-import type { DomainStub } from "../lib/domain-fetch";
+import type { DomainStub } from "../lib/domain-fetch.ts";
 
 /** The address of an Inbox: its principal's account id (a person or an agent). */
 interface InboxRef {

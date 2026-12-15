@@ -4,10 +4,10 @@
 // command, and nothing moves.
 import type { SqlStorage } from "@cloudflare/workers-types";
 import migration0001 from "../../migrations/refs/0001-refs.sql";
-import type { Migration } from "../lib/migrate";
-import type * as Repo from "../repo/repo";
-import type * as Refs from "./refs";
-import { ZERO_OID } from "./refs";
+import type { Migration } from "../lib/migrate.ts";
+import type * as Repo from "../repo/repo.ts";
+import type * as Refs from "./refs.ts";
+import { ZERO_OID } from "./refs.ts";
 
 const refsMigrations: readonly Migration[] = [
   { aspect: "refs", version: 1, name: "refs", sql: migration0001 },
@@ -28,7 +28,11 @@ function selectRef(sql: SqlStorage, name: string): Refs.Val | undefined {
 /** Refs by name, after `after`, at most `limit`. */
 function selectRefs(sql: SqlStorage, after: string, limit: number): Refs.Val[] {
   return sql
-    .exec<RefRow>("SELECT name, oid, peeled FROM refs WHERE name > ? ORDER BY name LIMIT ?", after, limit)
+    .exec<RefRow>(
+      "SELECT name, oid, peeled FROM refs WHERE name > ? ORDER BY name LIMIT ?",
+      after,
+      limit,
+    )
     .toArray();
 }
 
@@ -46,7 +50,8 @@ function applyRefCommands(
   for (const c of commands) {
     const current = selectRef(sql, c.name)?.oid ?? ZERO_OID;
     if (current !== c.old) refusals.set(c.name, "stale info");
-    else if (c.old === ZERO_OID && c.new === ZERO_OID) refusals.set(c.name, "nothing to do");
+    else if (c.old === ZERO_OID && c.new === ZERO_OID)
+      refusals.set(c.name, "nothing to do");
   }
   if (refusals.size > 0)
     return commands.map((c) => {
@@ -88,7 +93,11 @@ type RefLogRow = {
 };
 
 /** The ref log after `after`, oldest first. */
-function selectRefLog(sql: SqlStorage, after: number, limit: number): Repo.RefUpdate[] {
+function selectRefLog(
+  sql: SqlStorage,
+  after: number,
+  limit: number,
+): Repo.RefUpdate[] {
   return sql
     .exec<RefLogRow>(
       "SELECT seq, ref, old, new, agent_id AS agentId, agent_owner_id AS agentOwnerId, at FROM ref_log " +
@@ -102,7 +111,10 @@ function selectRefLog(sql: SqlStorage, after: number, limit: number): Repo.RefUp
       ref: r.ref,
       old: r.old,
       new: r.new,
-      by: r.agentId === null ? null : { accountId: r.agentId, ownerId: r.agentOwnerId },
+      by:
+        r.agentId === null
+          ? null
+          : { accountId: r.agentId, ownerId: r.agentOwnerId },
       at: r.at,
     }));
 }

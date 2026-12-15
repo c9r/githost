@@ -9,10 +9,10 @@
 // - await getAlarm / setAlarm / deleteAlarm (scheduleNextAlarm): storage calls, which keep the input
 //   gate shut; nothing runs between them.
 import type { SqlStorage } from "@cloudflare/workers-types";
-import { isNamed } from "./crossed";
-import type * as Queue from "./queue";
-import { RETRY } from "./queue";
-import * as QueueSql from "./queue-sql";
+import { isNamed } from "./crossed.ts";
+import type * as Queue from "./queue.ts";
+import { RETRY } from "./queue.ts";
+import * as QueueSql from "./queue-sql.ts";
 
 /** At most this many messages a drain, whatever their cost: a free message still takes time. */
 const QUEUE_DRAIN_MAX = 50;

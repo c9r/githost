@@ -4,8 +4,8 @@
 // The callee's tests replay the same fixtures against the Domain itself.
 
 import { expect } from "vitest";
-import type { DomainStub } from "../src/lib/domain-fetch";
-import type { Fixture } from "./fixtures/fixture";
+import type { DomainStub } from "../src/lib/domain-fetch.ts";
+import type { Fixture } from "./fixtures/fixture.ts";
 
 /** What the fake namespace saw: one entry per call. */
 interface Sent {

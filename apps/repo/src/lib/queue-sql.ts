@@ -8,8 +8,8 @@
 // causes the work.
 import type { SqlStorage, SqlStorageValue } from "@cloudflare/workers-types";
 import migration0001 from "../../migrations/actor/0001-queue.sql";
-import type { Migration } from "./migrate";
-import type * as Queue from "./queue";
+import type { Migration } from "./migrate.ts";
+import type * as Queue from "./queue.ts";
 
 const queueMigrations: readonly Migration[] = [
   { aspect: "actor", version: 1, name: "queue", sql: migration0001 },

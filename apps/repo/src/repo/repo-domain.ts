@@ -14,30 +14,28 @@
 // - await the route: each route's own account (see its ops).
 // - await the alarm's drain: one message at a time; requests interleave at each of its awaits.
 import { DurableObject } from "cloudflare:workers";
-import type {
-  DurableObjectState,
-} from "@cloudflare/workers-types";
-import type { Env } from "../cloudflare";
-import * as EventsSql from "../events/events-sql";
-import * as RefsSql from "../refs/refs-sql";
+import type { DurableObjectState } from "@cloudflare/workers-types";
+import type { Env } from "../cloudflare.ts";
+import * as EventsSql from "../events/events-sql.ts";
+import * as RefsSql from "../refs/refs-sql.ts";
 import {
   getAuthClaims,
   importIssuerKeys,
   requireService,
   type OpenedClaims,
-} from "../lib/claims";
-import { HttpError, toHttpErrorResponse } from "../lib/http-error";
-import { applyAspectMigrations, type Migration } from "../lib/migrate";
-import * as QueueOps from "../lib/queue-ops";
-import * as QueueSql from "../lib/queue-sql";
-import { isPathEnd, nextPathSegment, type Routing } from "../lib/routing";
-import { can } from "./can";
-import { portsFromEnv } from "./ports";
-import * as RepoActor from "./repo-actor";
-import * as Messages from "./repo-messages";
-import * as RepoOps from "./repo-ops";
-import type * as Repo from "./repo";
-import * as RepoSql from "./repo-sql";
+} from "../lib/claims.ts";
+import { HttpError, toHttpErrorResponse } from "../lib/http-error.ts";
+import { applyAspectMigrations, type Migration } from "../lib/migrate.ts";
+import * as QueueOps from "../lib/queue-ops.ts";
+import * as QueueSql from "../lib/queue-sql.ts";
+import { isPathEnd, nextPathSegment, type Routing } from "../lib/routing.ts";
+import { can } from "./can.ts";
+import { portsFromEnv } from "./ports.ts";
+import * as RepoActor from "./repo-actor.ts";
+import * as Messages from "./repo-messages.ts";
+import * as RepoOps from "./repo-ops.ts";
+import type * as Repo from "./repo.ts";
+import * as RepoSql from "./repo-sql.ts";
 
 /** Every aspect's migrations, in the order they apply. A new aspect adds its spread here. */
 const MIGRATIONS: readonly Migration[] = [
@@ -73,7 +71,11 @@ const json = (body: unknown, status = 200): Response =>
   });
 
 const methodNotAllowed = (): never => {
-  throw new HttpError({ status: 405, type: "method", message: "Method not allowed" });
+  throw new HttpError({
+    status: 405,
+    type: "method",
+    message: "Method not allowed",
+  });
 };
 
 const notFound = (): never => {
@@ -85,12 +87,15 @@ async function readJson(request: Request): Promise<unknown> {
   try {
     return await request.json();
   } catch {
-    throw new HttpError({ status: 400, type: "contract", message: "Body is not JSON" });
+    throw new HttpError({
+      status: 400,
+      type: "contract",
+      message: "Body is not JSON",
+    });
   }
 }
 
 class RepoDomain extends DurableObject<Env> {
-
   context: Repo.Context | undefined;
   /** The ports the context carries: built once from env, or given by a test. */
   ports: Repo.Ports | undefined;
@@ -103,13 +108,19 @@ class RepoDomain extends DurableObject<Env> {
 
   override async fetch(request: Request): Promise<Response> {
     const url = new URL(request.url);
-    const routing: Routing<Env> = { env: this.env, url, path: url.pathname, request };
+    const routing: Routing<Env> = {
+      env: this.env,
+      url,
+      path: url.pathname,
+      request,
+    };
     try {
       let response: Response;
       try {
         response = await this.route(routing);
       } catch (error) {
-        if (!(error instanceof HttpError) || error.status === 500) console.error(error);
+        if (!(error instanceof HttpError) || error.status === 500)
+          console.error(error);
         response = toHttpErrorResponse(error);
       } finally {
         if (!request.bodyUsed) await request.body?.pipeTo(new WritableStream());
@@ -176,12 +187,19 @@ class RepoDomain extends DurableObject<Env> {
   }
 
   async route(routing: Routing<Env>): Promise<Response> {
-    const keys = await importIssuerKeys(this.env.PRINCIPAL_PUBLIC_KEYS, this.env.SERVICE_PUBLIC_KEYS);
-    const opened = await getAuthClaims(routing.request, { keys, self: this.self() });
+    const keys = await importIssuerKeys(
+      this.env.PRINCIPAL_PUBLIC_KEYS,
+      this.env.SERVICE_PUBLIC_KEYS,
+    );
+    const opened = await getAuthClaims(routing.request, {
+      keys,
+      self: this.self(),
+    });
     const [segment, rest] = nextPathSegment(routing.path);
     if (segment === undefined) return this.routeRoot(routing, opened);
     const context = this.initContext();
-    if (context === undefined || context.entity.state !== "live") return notFound();
+    if (context === undefined || context.entity.state !== "live")
+      return notFound();
     const access: Repo.ContextAccess = {
       context,
       claims: opened?.claims,
@@ -196,7 +214,9 @@ class RepoDomain extends DurableObject<Env> {
       case "log":
         return this.routeLog(access, next, opened);
     }
-    const aspect = Object.hasOwn(ASPECT_ROUTES, segment) ? ASPECT_ROUTES[segment] : undefined;
+    const aspect = Object.hasOwn(ASPECT_ROUTES, segment)
+      ? ASPECT_ROUTES[segment]
+      : undefined;
     if (aspect === undefined) return notFound();
     return aspect(access, next);
   }
@@ -221,8 +241,13 @@ class RepoDomain extends DurableObject<Env> {
       return json(made, 201);
     }
     const context = this.initContext();
-    if (context === undefined || context.entity.state !== "live") return notFound();
-    const access: Repo.ContextAccess = { context, claims: opened?.claims, iss: opened?.iss };
+    if (context === undefined || context.entity.state !== "live")
+      return notFound();
+    const access: Repo.ContextAccess = {
+      context,
+      claims: opened?.claims,
+      iss: opened?.iss,
+    };
     switch (routing.request.method) {
       case "GET":
         return json(await RepoOps.viewRepo(access));
@@ -248,7 +273,11 @@ class RepoDomain extends DurableObject<Env> {
     if (routing.request.method !== "POST") return methodNotAllowed();
     const t = Messages.parseTransfer(await readJson(routing.request));
     if (t.reason === "retire") requireService(opened, FROM_AUTH_RETIRE);
-    else requireService(opened, { iss: ["api", "mcp", "web"], purpose: "transfer" });
+    else
+      requireService(opened, {
+        iss: ["api", "mcp", "web"],
+        purpose: "transfer",
+      });
     const bytes = 0;
     return json(await RepoOps.transferRepo(access, t, bytes, Date.now()));
   }
@@ -261,15 +290,31 @@ class RepoDomain extends DurableObject<Env> {
   ): Promise<Response> {
     if (!isPathEnd(routing.path)) return notFound();
     if (routing.request.method !== "GET") return methodNotAllowed();
-    if (opened?.claims.kind === "service") requireService(opened, { iss: ["api"], purpose: "acceptance" });
+    if (opened?.claims.kind === "service")
+      requireService(opened, { iss: ["api"], purpose: "acceptance" });
     else await can(access, "members:admin");
     const after = Number(routing.url.searchParams.get("after") ?? "0");
-    const limit = Math.min(100, Number(routing.url.searchParams.get("limit") ?? "100"));
-    if (!Number.isSafeInteger(after) || !Number.isSafeInteger(limit) || limit < 1)
-      throw new HttpError({ status: 400, type: "contract", message: "Bad after or limit" });
+    const limit = Math.min(
+      100,
+      Number(routing.url.searchParams.get("limit") ?? "100"),
+    );
+    if (
+      !Number.isSafeInteger(after) ||
+      !Number.isSafeInteger(limit) ||
+      limit < 1
+    )
+      throw new HttpError({
+        status: 400,
+        type: "contract",
+        message: "Bad after or limit",
+      });
     const items = RefsSql.selectLog(access.context.sql, after, limit);
     const last = items.at(-1);
-    return json({ items, next: items.length === limit && last !== undefined ? String(last.seq) : null });
+    return json({
+      items,
+      next:
+        items.length === limit && last !== undefined ? String(last.seq) : null,
+    });
   }
 
   /** `/events?after=&limit=`: the repository's recent events. */
@@ -281,12 +326,27 @@ class RepoDomain extends DurableObject<Env> {
     if (routing.request.method !== "GET") return methodNotAllowed();
     await RepoOps.viewRepo(access);
     const after = Number(routing.url.searchParams.get("after") ?? "0");
-    const limit = Math.min(100, Number(routing.url.searchParams.get("limit") ?? "100"));
-    if (!Number.isSafeInteger(after) || !Number.isSafeInteger(limit) || limit < 1)
-      throw new HttpError({ status: 400, type: "contract", message: "Bad after or limit" });
+    const limit = Math.min(
+      100,
+      Number(routing.url.searchParams.get("limit") ?? "100"),
+    );
+    if (
+      !Number.isSafeInteger(after) ||
+      !Number.isSafeInteger(limit) ||
+      limit < 1
+    )
+      throw new HttpError({
+        status: 400,
+        type: "contract",
+        message: "Bad after or limit",
+      });
     const items = EventsSql.selectAfter(access.context.sql, after, limit);
     const last = items.at(-1);
-    return json({ items, next: items.length === limit && last !== undefined ? String(last.seq) : null });
+    return json({
+      items,
+      next:
+        items.length === limit && last !== undefined ? String(last.seq) : null,
+    });
   }
 }
 

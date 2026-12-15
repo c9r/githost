@@ -7,9 +7,9 @@
 // What's ported as is from the gateway's auth/can.ts in the shell's next step: ref patterns, path
 // limits and protection (ActionRule.ref), and an agent's grant. This module keeps their place in
 // the signature (`CanParams`), so callers don't change when they arrive.
-import { HttpError } from "../lib/http-error";
-import { ACTIONS, type Action, rank, type Role } from "./actions";
-import type * as Repo from "./repo";
+import { HttpError } from "../lib/http-error.ts";
+import { ACTIONS, type Action, rank, type Role } from "./actions.ts";
+import type * as Repo from "./repo.ts";
 
 /** What an action is checked against beyond the repository: the ref it writes, the paths it touches. */
 interface CanParams {
@@ -93,7 +93,11 @@ function tokenCovers(access: Repo.ContextAccess): boolean {
   if (c.kind === "job") return c.repoId === repoId;
   if (c.kind !== "user" && c.kind !== "agent" && c.kind !== "connector")
     return true;
-  return c.token === null || c.token.repos === "all" || c.token.repos.includes(repoId);
+  return (
+    c.token === null ||
+    c.token.repos === "all" ||
+    c.token.repos.includes(repoId)
+  );
 }
 
 /** The role before the token's limit: owner, the owner's agents, the visibility, then the Tenant. */
@@ -130,9 +134,8 @@ async function roleOf(
 async function can(
   access: Repo.ContextAccess,
   action: Action,
-  params: CanParams = {},
+  _params: CanParams = {},
 ): Promise<CanAnswer> {
-  void params;
   if (access.context.entity.state !== "live") return notFound();
   const subject = subjectOf(access);
   const role = await roleOf(access, subject);

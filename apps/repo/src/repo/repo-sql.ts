@@ -3,8 +3,8 @@
 // left unread to break the next transaction.
 import type { SqlStorage } from "@cloudflare/workers-types";
 import migration0001 from "../../migrations/repo/0001-repo.sql";
-import type { Migration } from "../lib/migrate";
-import type * as Repo from "./repo";
+import type { Migration } from "../lib/migrate.ts";
+import type * as Repo from "./repo.ts";
 
 const repoMigrations: readonly Migration[] = [
   { aspect: "repo", version: 1, name: "repo", sql: migration0001 },
@@ -85,7 +85,9 @@ function selectRepo(sql: SqlStorage): Repo.Val | undefined {
 function repoExists(sql: SqlStorage): boolean {
   return (
     sql
-      .exec<{ n: number }>("SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'table' AND name = 'repo'")
+      .exec<{ n: number }>(
+        "SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'table' AND name = 'repo'",
+      )
       .one().n > 0 && selectRepo(sql) !== undefined
   );
 }
@@ -186,7 +188,12 @@ interface RepoDeletion {
 }
 
 /** The parts of the delete saga, in order: each a flag on the job row. */
-type RepoDeletionPart = "marked" | "drained" | "uncounted" | "unlisted" | "released";
+type RepoDeletionPart =
+  | "marked"
+  | "drained"
+  | "uncounted"
+  | "unlisted"
+  | "released";
 
 type RepoDeletionRow = {
   readonly repoId: number;
@@ -257,7 +264,13 @@ function failRepoDeletion(sql: SqlStorage, error: string): number {
     .one().failures;
 }
 
-export type { RepoRow as Row, RepoInsert as Insert, RepoDeletion as Deletion, RepoDeletionDef as DeletionDef, RepoDeletionPart as DeletionPart };
+export type {
+  RepoRow as Row,
+  RepoInsert as Insert,
+  RepoDeletion as Deletion,
+  RepoDeletionDef as DeletionDef,
+  RepoDeletionPart as DeletionPart,
+};
 export {
   repoMigrations as migrations,
   DEFAULT_SETTINGS,
