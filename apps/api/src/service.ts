@@ -660,6 +660,15 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
     }
     // Check suites: one by id, or a commit's (…/commits/:sha/check-suites, before the commit read below).
     if (
+      tail.length === 3 &&
+      tail[0] === "check-suites" &&
+      tail[1] !== undefined &&
+      tail[2] === "check-runs"
+    ) {
+      const suiteId = tail[1];
+      return await get(() => CiOps.getSuiteCheckRuns(call, b, c, suiteId));
+    }
+    if (
       tail.length === 2 &&
       tail[0] === "check-suites" &&
       tail[1] !== undefined
@@ -675,6 +684,23 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
     ) {
       const sha = tail[1];
       return await get(() => CiOps.getCommitCheckSuites(call, b, c, sha));
+    }
+    // A ref's statuses, its combined status, its annotations, its rollup and its pulls, the ref's
+    // slashes kept: a branch whose last segment names one of these reads as it, as on GitHub.
+    if (tail.length >= 3 && tail[0] === "commits") {
+      const ref = tail.slice(1, -1).join("/");
+      switch (tail.at(-1)) {
+        case "status":
+          return await get(() => CiOps.getCombinedStatus(call, b, c, ref));
+        case "statuses":
+          return await get(() => CiOps.getCommitStatuses(call, b, c, ref));
+        case "check-annotations":
+          return await get(() => CiOps.getCommitAnnotations(call, b, c, ref));
+        case "rollup":
+          return await get(() => CiOps.getRollup(call, b, c, ref));
+        case "pulls":
+          return await get(() => PullsOps.getCommitPulls(call, b, c, ref));
+      }
     }
     // A ref may hold slashes (a branch `feature/x`): the rest of the path is the ref.
     if (
@@ -801,6 +827,12 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
       const jobId = tail[2];
       return await get(() => CiOps.getJobLogs(call, b, c, jobId));
     }
+    if (
+      tail.length === 2 &&
+      tail[0] === "actions" &&
+      tail[1] === "commit-states"
+    )
+      return await get(() => CiOps.getCommitStates(call, b, c));
     // Workflows and runs: …/actions/workflows[/:id[/runs]], …/actions/runs[/:id[/jobs |
     // /attempts/:n/jobs | /rerun | /rerun-failed-jobs | /cancel | /approve]].
     if (
@@ -1100,6 +1132,11 @@ async function routeCi(
   ): Promise<Response> => (method === m ? await answer() : notAllowed());
   if (s.length === 1 && a === "check-runs")
     return await only("POST", () => CiOps.postCheckRun(call, owner, name));
+  if (s.length === 2 && a === "check-runs" && b !== undefined) {
+    if (method === "PATCH")
+      return await CiOps.patchCheckRun(call, owner, name, b);
+    return await only("GET", () => CiOps.getCheckRun(call, owner, name, b));
+  }
   if (
     s.length === 3 &&
     a === "check-runs" &&

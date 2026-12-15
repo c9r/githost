@@ -391,7 +391,19 @@ async function getMergeQueue(
   );
 }
 
+/** @route GET /api/v3/repos/:owner/:repo/commits/:commit_sha/pulls */
+async function getCommitPulls(
+  call: RestCall,
+  owner: string,
+  name: string,
+  ref: string,
+): Promise<Response> {
+  const deps = await depsOf(call, READ_METER);
+  return json(await Pulls.listCommitPulls(deps, owner, name, ref));
+}
+
 export {
+  getCommitPulls,
   getComment,
   getMerged,
   getMergeQueue,

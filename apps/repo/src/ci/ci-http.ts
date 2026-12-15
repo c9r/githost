@@ -199,6 +199,8 @@ function parseStatusCreate(body: unknown): Ci.StatusCreate {
 }
 
 const ORDERS: readonly ("name" | "state")[] = ["name", "state"];
+/** GitHub's `filter` on a suite's check runs: the newest per name (its default), or all. */
+const FILTERS: readonly ("latest" | "all")[] = ["latest", "all"];
 
 /** A state-ordered page's cursor, `rank:name` as pageOf wrote it. */
 function stateCursor(cursor: string): { rank: number; name: string } {
@@ -886,6 +888,28 @@ async function routeCi(
           message: "check suite " + String(id) + " not found",
         });
       return json(found);
+    }
+    case "GET /ci/suites/:id(\\d+)/checks": {
+      await allows(access, "checks:read");
+      const id = Parse.numberParam(params, "id");
+      const suite =
+        CiSql.selectSuite(sql, repoId, id) ?? notFoundAs("check suite", id);
+      const latest = Parse.queryOneOf(url, "filter", FILTERS) !== "all";
+      const limit = Parse.queryLimit(url, CiSql.MAX_SUITE_CHECKS_PAGE);
+      const items = CiSql.selectSuiteChecks(
+        sql,
+        repoId,
+        id,
+        latest,
+        Parse.queryAfter(url),
+        limit,
+      );
+      // The newest per name are the suite's own count; every check run, its count up to the cap.
+      const page: Ci.SuiteChecks = {
+        ...pageOf(items, limit, (c) => String(c.checkId)),
+        total: latest ? suite.checks : CiSql.countSuiteChecks(sql, id),
+      };
+      return json(page);
     }
     case "GET /ci/commits/:oid/suites": {
       await allows(access, "checks:read");

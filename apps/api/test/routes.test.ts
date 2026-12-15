@@ -179,7 +179,9 @@ const R_ = "/api/v3/repos/:owner/:repo";
 
 /** A route of the pulls area: pull requests, their reviews and comments, the merge queue. */
 const pullsRoute = (path: string): boolean =>
-  /\/repos\/:owner\/:repo\/(pulls|merge-queue)/.test(path);
+  /\/repos\/:owner\/:repo\/(pulls|merge-queue|commits\/:commit_sha\/pulls)/.test(
+    path,
+  );
 
 /** A write of the accounts and repositories area: its key is `METHOD path`. */
 const accountRoute = (key: string): boolean =>
@@ -189,7 +191,7 @@ const accountRoute = (key: string): boolean =>
 
 /** A route of the CI and protection area. */
 const ciRoute = (path: string): boolean =>
-  /\/repos\/:owner\/:repo\/(check-runs|check-suites|statuses|branches|actions|rules|rulesets|commits\/:ref\/check-runs|commits\/:ref\/check-suites)/.test(
+  /\/repos\/:owner\/:repo\/(check-runs|check-suites|statuses|branches|actions|rules|rulesets|commits\/:ref\/(check-runs|check-suites|check-annotations|status|statuses|rollup))/.test(
     path,
   );
 
@@ -486,6 +488,49 @@ const RELEASE_CALLS: readonly (readonly [string, string, string, unknown])[] = [
 ];
 
 const CI_CALLS: readonly (readonly [string, string, string, unknown])[] = [
+  ["GET", R_ + "/check-runs/:check_run_id", PIN_ + "/check-runs/3", undefined],
+  [
+    "PATCH",
+    R_ + "/check-runs/:check_run_id",
+    PIN_ + "/check-runs/3",
+    { conclusion: "success" },
+  ],
+  [
+    "GET",
+    R_ + "/check-suites/:check_suite_id/check-runs",
+    PIN_ + "/check-suites/5/check-runs",
+    undefined,
+  ],
+  [
+    "GET",
+    R_ + "/commits/:ref/check-annotations",
+    PIN_ + "/commits/" + "a".repeat(40) + "/check-annotations",
+    undefined,
+  ],
+  [
+    "GET",
+    R_ + "/commits/:ref/status",
+    PIN_ + "/commits/" + "a".repeat(40) + "/status",
+    undefined,
+  ],
+  [
+    "GET",
+    R_ + "/commits/:ref/statuses",
+    PIN_ + "/commits/" + "a".repeat(40) + "/statuses",
+    undefined,
+  ],
+  [
+    "GET",
+    R_ + "/commits/:ref/rollup",
+    PIN_ + "/commits/" + "a".repeat(40) + "/rollup",
+    undefined,
+  ],
+  [
+    "GET",
+    R_ + "/actions/commit-states",
+    PIN_ + "/actions/commit-states?sha=" + "a".repeat(40),
+    undefined,
+  ],
   ["GET", R_ + "/actions/artifacts", PIN_ + "/actions/artifacts", undefined],
   [
     "GET",
@@ -765,6 +810,12 @@ const CI_CALLS: readonly (readonly [string, string, string, unknown])[] = [
 
 /** The pulls area's routes (POST /pulls has its own case), each called by a person. */
 const PULL_CALLS: readonly (readonly [string, string, string, unknown])[] = [
+  [
+    "GET",
+    R_ + "/commits/:commit_sha/pulls",
+    PIN_ + "/commits/" + "a".repeat(40) + "/pulls",
+    undefined,
+  ],
   ["GET", R_ + "/pulls", PIN_ + "/pulls?state=all", undefined],
   ["GET", R_ + "/pulls/:number", PIN_ + "/pulls/5", undefined],
   ["PATCH", R_ + "/pulls/:number", PIN_ + "/pulls/5", { body: "b" }],
@@ -2589,6 +2640,7 @@ describe("each route's subrequest bound", () => {
       "POST /pulls": 3 + Pulls.BOUNDS.createPull,
       "GET /pulls": 3 + Pulls.BOUNDS.listPulls,
       "GET /pulls/:number": 3 + Pulls.BOUNDS.getPull,
+      "GET /commits/:commit_sha/pulls": 3 + Pulls.BOUNDS.listCommitPulls,
       "PATCH /pulls/:number": 3 + Pulls.BOUNDS.editPull,
       "PUT /pulls/:number/merge": 3 + Pulls.BOUNDS.mergePull,
       "POST /pulls/:number/reviews": 3 + Pulls.BOUNDS.createReview,
@@ -2634,6 +2686,16 @@ describe("each route's subrequest bound", () => {
       "POST /actions/runs/:run_id/cancel": 3 + Actions.BOUNDS.cancelRun,
       "POST /actions/runs/:run_id/approve": 3 + Actions.BOUNDS.approveRun,
       "GET /check-suites/:check_suite_id": 3 + Ci.BOUNDS.getCheckSuite,
+      "GET /check-runs/:check_run_id": 3 + Ci.BOUNDS.getCheckRun,
+      "PATCH /check-runs/:check_run_id": 3 + Ci.BOUNDS.updateCheckRun,
+      "GET /check-suites/:check_suite_id/check-runs":
+        3 + Ci.BOUNDS.listSuiteCheckRuns,
+      "GET /commits/:ref/check-annotations":
+        3 + Ci.BOUNDS.listCommitAnnotations,
+      "GET /commits/:ref/status": 3 + Ci.BOUNDS.getCombinedStatus,
+      "GET /commits/:ref/statuses": 3 + Ci.BOUNDS.listCommitStatuses,
+      "GET /commits/:ref/rollup": 3 + Ci.BOUNDS.getRollup,
+      "GET /actions/commit-states": 3 + Ci.BOUNDS.commitStates,
       "GET /commits/:ref/check-suites": 3 + Ci.BOUNDS.listCommitCheckSuites,
       "GET /actions/jobs/:job_id/logs/live": 3 + Ci.BOUNDS.getJobLogsLive,
       "GET /actions/runs/:run_id/logs": 3 + 2,

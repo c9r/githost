@@ -2315,6 +2315,82 @@ function fakeCi(s: Sent): Answer | undefined {
         updatedAt: 0,
       },
     };
+  // Check run 3 at commit a…a, read or moved on; suite 5's check runs are it.
+  const check = (): unknown =>
+    fakeCi({
+      ...s,
+      method: "POST",
+      path: "/ci/checks",
+      body: { headOid: "a".repeat(40), name: "test" },
+    })?.body;
+  if ((s.method === "GET" || s.method === "PATCH") && s.path === "/ci/checks/3")
+    return { status: 200, body: check() };
+  if (s.method === "GET" && s.path.startsWith("/ci/suites/5/checks"))
+    return { status: 200, body: { items: [check()], next: null, total: 1 } };
+  // A commit's statuses: one, `ci`, passing.
+  const commit =
+    /^\/ci\/commits\/([0-9a-f]{40})\/(annotations|status|statuses|rollup)(\?|$)/.exec(
+      s.path,
+    );
+  if (s.method === "GET" && commit !== null) {
+    const oid = commit[1] ?? "";
+    const status = {
+      repoId: 501,
+      statusId: 4,
+      oid,
+      context: "ci",
+      state: "success",
+      description: null,
+      targetUrl: null,
+      creator,
+      createdAt: 0,
+      updatedAt: 0,
+    };
+    switch (commit[2]) {
+      case "annotations":
+        return { status: 200, body: { oid, items: [], total: 0, dropped: 0 } };
+      case "status":
+        return {
+          status: 200,
+          body: {
+            oid,
+            version: "1",
+            state: "success",
+            statuses: [status],
+            totalCount: 1,
+          },
+        };
+      case "statuses":
+        return { status: 200, body: { items: [status], next: null } };
+      default:
+        return {
+          status: 200,
+          body: {
+            oid,
+            checkRunsTotal: 1,
+            statusesTotal: 1,
+            checkCounts: [],
+            statusCounts: [],
+            checks: [check()],
+            statuses: [status],
+            next: null,
+          },
+        };
+    }
+  }
+  if (s.method === "GET" && s.path.startsWith("/ci/states?"))
+    return {
+      status: 200,
+      body: [
+        {
+          oid: "a".repeat(40),
+          state: "success",
+          total: 1,
+          failing: 0,
+          pending: 0,
+        },
+      ],
+    };
   // Actions caches, as the Repo answers them: one entry, 3, keyed npm-linux.
   if (s.path.startsWith("/ci/caches")) {
     const entry = {
@@ -2462,6 +2538,8 @@ function fakePulls(s: Sent): Answer | undefined {
   const pull = COLLAB_FIXTURES.anAgentOpensAPull.answer;
   const path = s.path.split("?")[0] ?? "";
   const person = { accountId: 101, ownerId: null };
+  if (s.method === "GET" && /^\/commits\/[0-9a-f]{40}\/pulls$/.test(path))
+    return { status: 200, body: { items: [pull] } };
   if (s.method === "GET" && path === "/pulls")
     return {
       status: 200,

@@ -1398,6 +1398,78 @@ const REST_ROUTES: readonly Route[] = [
   {
     aspect: "rest",
     method: "GET",
+    path: "/api/v3/repos/:owner/:repo/check-runs/:check_run_id",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "One check run, an app's or a workflow job's, GitHub's shape: the repository (1), the Repo's GET /ci/checks/:id (checks:read) (1), its creator's name (1) (rest getCheckRun). 404 none.",
+  },
+  {
+    aspect: "rest",
+    method: "PATCH",
+    path: "/api/v3/repos/:owner/:repo/check-runs/:check_run_id",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "Its creator moves a check run on (name, status, conclusion, details_url, external_id, times, output; annotations added): the repository (1), the Repo's PATCH /ci/checks/:id (checks:write) (1), its creator's name (1) (rest updateCheckRun).",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/repos/:owner/:repo/check-suites/:check_suite_id/check-runs",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "A check suite's check runs, oldest first, the newest per name (filter=latest, the default) or all, {total_count, check_runs}, Link-paged by id: the repository (1), the Repo's GET /ci/suites/:id/checks (checks:read) (1), the creators' names (1) (rest listSuiteCheckRuns).",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/repos/:owner/:repo/commits/:ref/check-annotations",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "Ours, as main's: the annotations of the commit's newest check run per name, by path and line (?path= one file's), each with its check run, {total_count, dropped, annotations}: the repository (1), a branch's tip (<=1), the Repo's GET /ci/commits/:oid/annotations (checks:read) (1) (rest listCommitAnnotations).",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/repos/:owner/:repo/commits/:ref/status",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 4,
+    summary:
+      "GitHub's combined status, the newest per context, failing first: the repository (1), a branch's tip (<=1), the Repo's GET /ci/commits/:oid/status (checks:read) (1), the creators' names (1) (rest getCombinedStatus).",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/repos/:owner/:repo/commits/:ref/statuses",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 4,
+    summary:
+      "A commit's statuses, GitHub's bare array, Link-paged by context: the repository (1), a branch's tip (<=1), the Repo's page (checks:read) (1), the creators' names (1) (rest listCommitStatuses).",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/repos/:owner/:repo/commits/:ref/rollup",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 4,
+    summary:
+      "Ours, as main's (GraphQL's statusCheckRollup): the commit's newest check runs and statuses counted by state, and a page of them, Link-paged: the repository (1), a branch's tip (<=1), the Repo's GET /ci/commits/:oid/rollup (checks:read) (1), the creators' names (1) (rest getRollup).",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/repos/:owner/:repo/actions/commit-states",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "Ours, as main's: each commit's checks rolled up, {states: {sha: {state, total, failing, pending}}}, commits with none left out (?sha=a,b, at most 100): the repository (1), the Repo's GET /ci/states (checks:read) (1) (rest commitStates).",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
     path: "/api/v3/repos/:owner/:repo/check-runs/:check_run_id/annotations",
     accepts: [raw, anonymous],
     subrequests: CALLER_CALLS + 2,
@@ -1590,6 +1662,15 @@ const REST_ROUTES: readonly Route[] = [
     subrequests: CALLER_CALLS + 5,
     summary:
       "?state=&head=&base=&sort=&direction=&cursor=&per_page=: a page of pull requests as the caller sees them, `head` a branch or a fork's `owner:branch`: rest listPulls (≤5: the base's and every fork head's visibility in one merged read). Link rel=next.",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/repos/:owner/:repo/commits/:commit_sha/pulls",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 5,
+    summary:
+      "The pull requests a commit is in, GitHub's bare array (at most 100; a branch reads as its tip): rest listCommitPulls (<=5).",
   },
   {
     aspect: "rest",

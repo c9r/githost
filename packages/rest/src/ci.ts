@@ -15,19 +15,29 @@ import {
   checkRunShape,
   checkSuiteList,
   checkSuiteShape,
+  combinedStatusShape,
   jobShape,
   statusShape,
 } from "@githost/github-shapes/ci";
+import { repoHtmlUrl } from "@githost/github-shapes/repos";
 import type { Shaping } from "@githost/github-shapes/people";
 import type { Account } from "@githost/github-shapes/users";
 import {
   deleteArtifact as repoDeleteArtifact,
   getArtifact as repoArtifact,
   listArtifacts as repoArtifacts,
+  combinedStatus,
+  commitAnnotations,
+  commitStates as repoCommitStates,
   commitSuites,
   createCheck,
   createStatus,
+  getCheck,
   getSuite,
+  listStatuses,
+  rollup,
+  suiteChecks,
+  updateCheck,
   getJob as repoJob,
   listCheckAnnotations,
   listChecks,
@@ -68,6 +78,14 @@ export const BOUNDS = {
   listArtifacts: 2,
   getArtifact: 2,
   deleteArtifact: 2,
+  getCheckRun: 3,
+  updateCheckRun: 3,
+  listSuiteCheckRuns: 3,
+  listCommitAnnotations: 3,
+  getCombinedStatus: 4,
+  listCommitStatuses: 4,
+  getRollup: 4,
+  commitStates: 2,
 } as const;
 
 export type { Body } from "./body.ts";
@@ -189,12 +207,25 @@ export async function createCheckRun(
   const checkName = text(b, "name");
   if (checkName === undefined || checkName === "")
     throw invalid("name is required");
+  const write: Ci.CheckWrite = {
+    ...checkWriteOf(b),
+    name: checkName,
+    headOid: oidOf(text(b, "head_sha"), "head_sha"),
+  };
+  const d = await repoNamed(deps, owner, name);
+  const c = await createCheck(deps.collab, d.id, write);
+  return checkRunShape(await shapingFor(deps, d, c.creator), c);
+}
+
+/**
+ * A check run's fields as GitHub's body names them, besides its name and commit: what a create and
+ * an update share. 422 for a field of the wrong type.
+ */
+function checkWriteOf(b: Body): Ci.CheckWrite {
   const output = record(b, "output");
   if (b["actions"] !== undefined)
     throw invalid("actions aren't supported on a check run yet");
-  const write: Ci.CheckWrite = {
-    name: checkName,
-    headOid: oidOf(text(b, "head_sha"), "head_sha"),
+  return {
     status: oneOf(b, "status", STATUSES),
     conclusion: oneOf(b, "conclusion", CONCLUSIONS),
     detailsUrl: text(b, "details_url"),
@@ -211,9 +242,6 @@ export async function createCheckRun(
             annotations: annotationsOf(output),
           },
   };
-  const d = await repoNamed(deps, owner, name);
-  const c = await createCheck(deps.collab, d.id, write);
-  return checkRunShape(await shapingFor(deps, d, c.creator), c);
 }
 
 /** GitHub's filters on a ref's check runs that aren't kept: refused rather than ignored. */
@@ -524,4 +552,270 @@ export async function deleteArtifact(
   const id = idOf(artifactId);
   const d = await repoNamed(deps, owner, name);
   await repoDeleteArtifact(deps.collab, d.id, id);
+}
+
+/** A check run's id as a path names it, else 404. */
+const checkIdOf = jobIdOf;
+
+/**
+ * `GET /repos/:owner/:repo/check-runs/:check_run_id`: one check run, an app's or a workflow job's.
+ * Calls: the repository (1), the Repo's check run (1; checks:read), its creator's name (1).
+ */
+export async function getCheckRun(
+  deps: Deps,
+  owner: string,
+  name: string,
+  checkRunId: string,
+) {
+  const id = checkIdOf(checkRunId);
+  const d = await repoNamed(deps, owner, name);
+  const c = await getCheck(deps.collab, d.id, id);
+  return checkRunShape(await shapingFor(deps, d, c.creator), c);
+}
+
+/**
+ * `PATCH /repos/:owner/:repo/check-runs/:check_run_id {name?, status?, conclusion?, details_url?,
+ * external_id?, started_at?, completed_at?, output?}`: its creator moves it on; a conclusion completes
+ * it, and `output.annotations` are added to those it has. Calls: the repository (1), the Repo's
+ * update (1; checks:write, the creator's), its creator's name (1).
+ */
+export async function updateCheckRun(
+  deps: Deps,
+  owner: string,
+  name: string,
+  checkRunId: string,
+  b: Body,
+) {
+  const id = checkIdOf(checkRunId);
+  const checkName = text(b, "name");
+  if (checkName === "") throw invalid("name can't be empty");
+  const write: Ci.CheckWrite = { ...checkWriteOf(b), name: checkName };
+  const d = await repoNamed(deps, owner, name);
+  const c = await updateCheck(deps.collab, d.id, id, write);
+  return checkRunShape(await shapingFor(deps, d, c.creator), c);
+}
+
+/** The Shaping of check runs and statuses: their creators' names, one directory read. */
+async function creatorsShaping(
+  deps: Deps,
+  d: DirectoryRepo,
+  creators: readonly { readonly creator: Ci.CheckVal["creator"] }[],
+): Promise<Shaping> {
+  const names = await namesOf(
+    deps,
+    [],
+    creators.flatMap(({ creator: a }) =>
+      a.ownerId === null ? [a.accountId] : [a.accountId, a.ownerId],
+    ),
+  );
+  return {
+    origin: deps.origin,
+    repo: { id: d.id, owner: d.owner, name: d.name },
+    people: (id: number): Account =>
+      names.accounts.get(id) ?? { id, login: "ghost", type: "User" },
+  };
+}
+
+/**
+ * `GET /repos/:owner/:repo/check-suites/:check_suite_id/check-runs`: a suite's check runs, oldest
+ * first, the newest per name (`filter=latest`, GitHub's default) or all, `{total_count,
+ * check_runs}`, Link's next by id. Calls: the repository (1), the Repo's page (1; checks:read), the
+ * creators' names (1).
+ */
+export async function listSuiteCheckRuns(
+  deps: Deps,
+  owner: string,
+  name: string,
+  suiteId: string,
+  filters: Readonly<Record<string, string | undefined>>,
+  q: PageQuery,
+) {
+  for (const f of UNKEPT_FILTERS)
+    if (filters[f] !== undefined) throw invalid(f + " isn't supported yet");
+  const filter = oneOf(filters, "filter", ["latest", "all"] as const);
+  const id = jobIdOf(suiteId);
+  const limit = limitOf(q);
+  const after = idKeyOf(q);
+  const d = await repoNamed(deps, owner, name);
+  const page = await suiteChecks(deps.collab, d.id, id, {
+    filter,
+    cursor: after === 0 ? undefined : String(after),
+    limit,
+  });
+  const s = await creatorsShaping(deps, d, page.items);
+  const next = page.next === null ? NaN : Number(page.next);
+  return {
+    body: {
+      total_count: page.total,
+      check_runs: page.items.map((c) => checkRunShape(s, c)),
+    },
+    next: Number.isSafeInteger(next) ? cursorOf("id", next) : null,
+  };
+}
+
+/** The commit `ref` names: a full sha as it is, else a branch's tip (1 call). 422 for neither. */
+async function commitOf(
+  deps: Deps,
+  repoId: number,
+  ref: string,
+): Promise<string> {
+  if (/^[0-9a-f]{40}([0-9a-f]{24})?$/.test(ref)) return ref;
+  const oid = await branchTip(deps.collab, repoId, ref);
+  if (oid === undefined) throw invalid("No commit found for SHA: " + ref);
+  return oid;
+}
+
+/**
+ * `GET /repos/:owner/:repo/commits/:ref/check-annotations?path=`: ours, as main's: the annotations of
+ * the commit's newest check run per name, by path and line (the pull's Files tab), each with its
+ * check run; `total_count` what they store, `dropped` what they counted past the cap. Calls: the
+ * repository (1), a branch's tip (≤1), the Repo's (1; checks:read).
+ */
+export async function listCommitAnnotations(
+  deps: Deps,
+  owner: string,
+  name: string,
+  ref: string,
+  path: string | undefined,
+) {
+  const d = await repoNamed(deps, owner, name);
+  const oid = await commitOf(deps, d.id, ref);
+  const page = await commitAnnotations(deps.collab, d.id, oid, { path });
+  const s = {
+    origin: deps.origin,
+    repo: { id: d.id, owner: d.owner, name: d.name },
+  };
+  const html = repoHtmlUrl(deps.origin, d.owner, d.name);
+  return {
+    total_count: page.total,
+    dropped: page.dropped,
+    annotations: page.items.map((a) => ({
+      ...annotationShape(s, oid, a),
+      check_run: {
+        id: a.checkId,
+        name: a.checkName,
+        conclusion: a.conclusion,
+        html_url:
+          a.kind === "job" && a.runId !== null
+            ? html +
+              "/actions/runs/" +
+              String(a.runId) +
+              "/job/" +
+              String(a.checkId)
+            : html + "/runs/" + String(a.checkId),
+      },
+    })),
+  };
+}
+
+/**
+ * `GET /repos/:owner/:repo/commits/:ref/status`: the combined status, the newest per context,
+ * failing first; `total_count` every context reported. Calls: the repository (1), a branch's tip
+ * (≤1), the Repo's (1; checks:read), the creators' names (1).
+ */
+export async function getCombinedStatus(
+  deps: Deps,
+  owner: string,
+  name: string,
+  ref: string,
+) {
+  const d = await repoNamed(deps, owner, name);
+  const oid = await commitOf(deps, d.id, ref);
+  const c = await combinedStatus(deps.collab, d.id, oid);
+  const s = await creatorsShaping(deps, d, c.statuses);
+  return combinedStatusShape(s, c, c.totalCount);
+}
+
+/**
+ * `GET /repos/:owner/:repo/commits/:ref/statuses`: the commit's statuses, GitHub's bare array, a
+ * page by context with Link's next. Calls: the repository (1), a branch's tip (≤1), the Repo's page
+ * (1; checks:read), the creators' names (1).
+ */
+export async function listCommitStatuses(
+  deps: Deps,
+  owner: string,
+  name: string,
+  ref: string,
+  q: PageQuery,
+): Promise<Page<ReturnType<typeof statusShape>>> {
+  const limit = limitOf(q);
+  const cursor = keyOf(q, "ci");
+  const d = await repoNamed(deps, owner, name);
+  const oid = await commitOf(deps, d.id, ref);
+  const page = await listStatuses(deps.collab, d.id, oid, { cursor, limit });
+  const s = await creatorsShaping(deps, d, page.items);
+  return {
+    items: page.items.map((x) => statusShape(s, x)),
+    next: page.next === null ? null : cursorOf("ci", page.next),
+  };
+}
+
+/**
+ * `GET /repos/:owner/:repo/commits/:ref/rollup`: ours, as main's, for GraphQL's statusCheckRollup:
+ * the commit's newest check run per name and newest status per context counted by state, and a page
+ * of them (check runs by name, then statuses by context), Link's next after the last. Calls: the
+ * repository (1), a branch's tip (≤1), the Repo's (1; checks:read), the creators' names (1).
+ */
+export async function getRollup(
+  deps: Deps,
+  owner: string,
+  name: string,
+  ref: string,
+  q: PageQuery,
+) {
+  const limit = limitOf(q);
+  const cursor = keyOf(q, "ci");
+  const d = await repoNamed(deps, owner, name);
+  const oid = await commitOf(deps, d.id, ref);
+  const r = await rollup(deps.collab, d.id, oid, { cursor, limit });
+  const s = await creatorsShaping(deps, d, [...r.checks, ...r.statuses]);
+  return {
+    body: {
+      sha: r.oid,
+      check_runs_total: r.checkRunsTotal,
+      statuses_total: r.statusesTotal,
+      check_counts: r.checkCounts,
+      status_counts: r.statusCounts,
+      check_runs: r.checks.map((c) => checkRunShape(s, c)),
+      statuses: r.statuses.map((x) => statusShape(s, x)),
+    },
+    next: r.next === null ? null : cursorOf("ci", r.next),
+  };
+}
+
+/** The most commits one commit-states read takes (the Repo's). */
+const MAX_STATES = 100;
+
+/**
+ * `GET /repos/:owner/:repo/actions/commit-states?sha=a,b`: ours, as main's: each commit's checks
+ * rolled up (`{states: {sha: {state, total, failing, pending}}}`), commits with none left out; at
+ * most 100 full shas. Calls: the repository (1), the Repo's (1; checks:read).
+ */
+export async function commitStates(
+  deps: Deps,
+  owner: string,
+  name: string,
+  shas: readonly string[],
+) {
+  const oids = [...new Set(shas.flatMap((x) => x.split(",")))].filter(
+    (x) => x !== "",
+  );
+  if (oids.length > MAX_STATES)
+    throw invalid("at most " + String(MAX_STATES) + " shas");
+  for (const o of oids) oidOf(o, "sha");
+  const states: Record<
+    string,
+    { state: string; total: number; failing: number; pending: number }
+  > = {};
+  if (oids.length === 0) return { states };
+  const d = await repoNamed(deps, owner, name);
+  for (const x of await repoCommitStates(deps.collab, d.id, oids))
+    if (x.state !== null)
+      states[x.oid] = {
+        state: x.state,
+        total: x.total,
+        failing: x.failing,
+        pending: x.pending,
+      };
+  return { states };
 }
