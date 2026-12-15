@@ -5414,10 +5414,10 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/routes.ts:863",
       check:
         "POST /pulls/:n/suggestions: for a branch pull, can(contents:write, headRef); for a refs/for pull, its author or can(pulls:review, target).",
-      system: "apps/repo/src/pulls/pulls-http.ts:404",
-      anchor: "? Parse.parseText(await readBody(request))",
-      status: "same",
-      how: "",
+      system: "apps/repo/src/pulls/pulls-suggest.ts:152",
+      anchor: '"this pull request has no head branch to commit to",',
+      status: "different",
+      how: "A branch pull is as main: can(contents:write) on its head ref (pulls-http). A refs/for pull has no head branch, so applying suggestions to it is refused (422) for everyone, where main let its author or a pulls:review holder commit them. Stronger, not weaker: nobody can, and the author pushes to refs/for/<base> again.",
       owner: "collab-port",
     },
     {
