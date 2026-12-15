@@ -185,7 +185,60 @@ function mergedCut(
   return { bottom: [...bottom], heads: [...heads] };
 }
 
-export type { StreamPlan };
+/**
+ * A pack as the reclaim scan found it (pack_live): its bytes, those reachable that no older pack
+ * holds (`live`), those nothing reaches (`unreachable`), and how many of its entries an older pack
+ * holds (`duplicates`, exact). The bytes neither live nor unreachable are duplicated.
+ */
+type PackLive = {
+  readonly key: string;
+  readonly bytes: number;
+  readonly live: number;
+  readonly unreachable: number;
+  readonly duplicates: number;
+};
+
+/**
+ * The pack the rewrite takes next, or undefined (the gateway's packstore.ts reclaimPick;
+ * ARCHITECTURE.md "Frozen-pack rewrite"). `scanned` is pack_live for the packs still listed. In
+ * order:
+ * 1. Any pack holding unreachable bytes, the most first, with no threshold: one byte of a
+ *    pushed-away secret is reason enough, and unreachable bytes appear only after a deletion or a
+ *    forced update. Frozen or not: a merge copies unreachable objects along.
+ * 2. Any frozen pack (over `rMax / 2`) with duplicates, the most duplicated bytes first, with no
+ *    threshold: a merge never takes it in, and while it overlaps an earlier pack every full clone
+ *    goes to the engine instead of streaming.
+ * 3. Duplicates in unfrozen packs, which merges also drop, by the design's size trigger: a pack
+ *    under half live, or more than `rMax / 2` duplicated bytes over all the packs.
+ */
+function reclaimPick(
+  scanned: readonly PackLive[],
+  rMax: number,
+): string | undefined {
+  const most = (
+    ps: readonly PackLive[],
+    by: (p: PackLive) => number,
+  ): string | undefined =>
+    ps.reduce<PackLive | undefined>(
+      (a, p) => (by(p) > 0 && (a === undefined || by(p) > by(a)) ? p : a),
+      undefined,
+    )?.key;
+  const garbage = most(scanned, (p) => p.unreachable);
+  if (garbage !== undefined) return garbage;
+  const dup = (p: PackLive): number =>
+    Math.max(0, p.bytes - p.live - p.unreachable);
+  const frozen = most(
+    scanned.filter((p) => p.bytes > rMax / 2 && p.duplicates > 0),
+    (p) => Math.max(dup(p), 1),
+  );
+  if (frozen !== undefined) return frozen;
+  const under = scanned.filter((p) => p.live * 2 < p.bytes);
+  if (under.length > 0) return most(under, dup);
+  const total = scanned.reduce((a, p) => a + dup(p), 0);
+  return total > rMax / 2 ? most(scanned, dup) : undefined;
+}
+
+export type { PackLive, StreamPlan };
 export {
   MAX_STREAM_PACKS,
   REPACK_MAX_BYTES,
@@ -193,5 +246,6 @@ export {
   objectsOf,
   planClone,
   planStream,
+  reclaimPick,
   repackPlan,
 };
