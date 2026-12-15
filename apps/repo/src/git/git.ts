@@ -115,6 +115,11 @@ type ReceiveOutcome =
       readonly changed: readonly PushChanged[];
       /** Every commit in the pack (provenance's: the push brought them in). */
       readonly commits: readonly string[];
+      /**
+       * Parallel to `commits`: the index in the push's commands of the update that carried each
+       * (the engine's carry.rs walk over the pack's own commits), -1 for none. Null: not answered.
+       */
+      readonly carriedBy: readonly number[] | null;
       /** The pack's distinct Agent-Session trailer URLs, at most 20 (the engine's), for pulls' provenance. */
       readonly sessions: readonly string[];
     };
