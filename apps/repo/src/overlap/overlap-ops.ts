@@ -22,6 +22,7 @@ import type { CodeActions } from "@githost/engine/contract";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
 import { codeGrant } from "../code/code-ops.ts";
+import * as RecordEvent from "../events/record.ts";
 import type * as Inbox from "../inbox/inbox.ts";
 import * as IssuesSql from "../issues/issues-sql.ts";
 import * as Notify from "../notify/notify.ts";
@@ -468,6 +469,29 @@ function announce(
       b,
       shared.map((s) => s.path),
       now,
+    );
+    // One fact, one feed row: the push's ref and the other's, what they share, who's on each side.
+    RecordEvent.event(
+      context,
+      {
+        type: "overlap.found",
+        actor:
+          row.actor === null
+            ? null
+            : { accountId: row.actor, ownerId: row.actorOwner },
+        subject: { kind: "ref", id: row.ref },
+        payload: {
+          ref: row.ref,
+          otherRef: other,
+          paths: shared.slice(0, Overlap.NOTICE_PATHS).map((s) => s.path),
+          pathsTotal: shared.length,
+          pull: pr,
+          otherPull: prOf(context, other),
+          other: { agentId: first.agentId, ownerId: first.ownerId },
+        },
+      },
+      now,
+      { act: Acts.NOBODY },
     );
     const lead =
       first.path +
