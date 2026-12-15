@@ -314,8 +314,10 @@ async function signClaims(
     exp: params.exp,
     rid: params.rid,
   });
+  // A copy over its own ArrayBuffer: the DOM lib's BufferSource (web signs its claims too) takes
+  // no view that could be over a SharedArrayBuffer, which the input's type allows.
   const signature = new Uint8Array(
-    await crypto.subtle.sign("Ed25519", key.key, input.bytes),
+    await crypto.subtle.sign("Ed25519", key.key, new Uint8Array(input.bytes)),
   );
   const seal = formatSeal(input.encoded, signature);
   if (seal.length > boundOf(params.sub))
