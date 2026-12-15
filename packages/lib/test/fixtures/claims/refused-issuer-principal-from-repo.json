@@ -1,0 +1,13 @@
+{
+  "now": 1800000000000,
+  "description": "Principal claims signed by repo, which may not state them",
+  "self": "repo",
+  "headers": {
+    "Authorization": "Bearer v2.eyJhdWQiOlsicmVwbyJdLCJleHAiOjE4MDAwMDAwNjAwMDAsImlzcyI6InJlcG8iLCJraWQiOiJrMSIsInJpZCI6ImZpeHR1cmUtMSIsInN1YiI6eyJjaGFpbiI6W10sImlkIjoxLCJraW5kIjoidXNlciIsImxvZ2luIjoicm9vdCIsIm93bmVyIjpudWxsLCJzZXNzaW9uIjpudWxsLCJ0b2tlbiI6bnVsbH0sInYiOjJ9.YG0dwQ5U7_FT8i0wYCbSMItXMybF8Rw2DoBVkhF6J81HLxkYgy017y_Njsz55lSmi4p3qR5evVqx07O0SBTFBA"
+  },
+  "expect": {
+    "outcome": "refused",
+    "status": 401,
+    "type": "claims-issuer"
+  }
+}

@@ -1,0 +1,13 @@
+{
+  "now": 1800000000000,
+  "description": "A service claim to repo on a seal addressed to api alone: lifted from another call",
+  "self": "repo",
+  "headers": {
+    "Authorization": "Bearer v2.eyJhdWQiOlsicmVwbyJdLCJleHAiOjE4MDAwMDAwNjAwMDAsImlzcyI6ImdpdCIsImtpZCI6ImsxIiwicmlkIjoiZml4dHVyZS0xIiwic3ViIjp7ImtpbmQiOiJzZXJ2aWNlIiwib24iOiJ2Mi5leUpoZFdRaU9sc2lZWEJwSWwwc0ltVjRjQ0k2TVRnd01EQXdNREEyTURBd01Dd2lhWE56SWpvaVlYVjBhQ0lzSW10cFpDSTZJbXN5SWl3aWNtbGtJam9pWm1sNGRIVnlaUzB4SWl3aWMzVmlJanA3SW1Ob1lXbHVJanBiWFN3aWFXUWlPakVzSW10cGJtUWlPaUoxYzJWeUlpd2liRzluYVc0aU9pSnliMjkwSWl3aWIzZHVaWElpT201MWJHd3NJbk5sYzNOcGIyNGlPbTUxYkd3c0luUnZhMlZ1SWpwdWRXeHNmU3dpZGlJNk1uMC42cmFfTk9Rd284OVg0dWJjZXo2WEZ1Zi1oa19ZZVdMeXpnNllweExUTEJISkZVUEJvQUZpaXNPTEdnUVdRbmlSbjdCdFBhUXR5WE9nZE9KNnljYWVEdyIsInB1cnBvc2UiOiJmZXRjaCJ9LCJ2IjoyfQ.CiwQ2LZR_Rnz9p4vl0z_n3MqupATYEgwtQBtu_NBMRJa-oBOkJUX3jji6ZyvNMB8-mTM9NmuKNpuGYM6bU0wBA"
+  },
+  "expect": {
+    "outcome": "refused",
+    "status": 401,
+    "type": "claims-audience"
+  }
+}

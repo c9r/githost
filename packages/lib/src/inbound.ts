@@ -1,0 +1,157 @@
+// What repo tells Account, by Workers Queue (system-design.md: repo never calls auth). auth consumes
+// both queues. Each message names its agent by id, never by login. A Workers Queue keeps no order,
+// so every message carries what lets its receiver drop a stale one: a wake or a take its time, a
+// session's move RunnerQueue's outbox seq.
+//
+// Copied from apps/auth/src/inbound/inbound.ts as it stood, so producer and consumer share one copy
+// (plat-retire removes auth's when auth imports this one). Pure: no Env and no I/O.
+//
+// The producers' contract: repo's Inbox puts `WakeMessage` and `TookMessage` on `githost-wake`,
+// and repo's RunnerQueue puts `SessionMovedMessage` on `githost-session-moved`. The validators
+// below are what auth's consumers accept, and repo's producer tests use them too.
+
+/** The queues auth consumes. */
+const WAKE_QUEUE = "githost-wake";
+const SESSION_MOVED_QUEUE = "githost-session-moved";
+
+/** The most authors one wake names; the producer cuts to these, newest first. */
+const WAKE_AUTHORS = 100;
+
+/**
+ * An agent has a delivery waiting and nothing is taking it. Whether that wakes a session is judged
+ * in auth: the agent's own Account (its session, the author rule) and, at most once, an author's.
+ */
+interface InboundWakeMessage {
+  readonly kind: "wake";
+  readonly agentId: number;
+  /** The deliveries' authors, by account id (at most WAKE_AUTHORS). */
+  readonly authors: readonly number[];
+  /** Why it's waiting ("message", "mention", …): each may carry its own rule for who may wake it. */
+  readonly reasons: readonly string[];
+  /** The Inbox's clock when it found nothing taking. */
+  readonly at: number;
+}
+
+/** Something takes the agent's deliveries again, after a wake was asked for. */
+interface InboundTookMessage {
+  readonly kind: "took";
+  readonly agentId: number;
+  /** The take's time on the Inbox's clock. A wake from before it marks nothing. */
+  readonly at: number;
+}
+
+type InboundWakeQueueMessage = InboundWakeMessage | InboundTookMessage;
+
+/** A session's states, as the runner reports them. */
+const SESSION_STATES = [
+  "starting",
+  "running",
+  "asleep",
+  "stopping",
+  "ended",
+] as const;
+type InboundSessionState = (typeof SESSION_STATES)[number];
+
+/** One repository's work at a session's end, as the runner kept it (or couldn't). */
+interface InboundKeptWork {
+  readonly repo: string;
+  readonly ref: string | null;
+  readonly sha: string | null;
+  /** Not kept: nothing to keep, skipped, or failed; null when kept. */
+  readonly result: "nothing" | "skipped" | "failed" | null;
+  /** Why, in a few short lines. */
+  readonly notes: readonly string[];
+}
+
+/**
+ * A runner moved an agent's session. `seq` is the RunnerQueue's outbox seq for this session's moves:
+ * Account applies a move only when its seq is past the last one it applied for that session, so a
+ * move that arrives after a newer one changes nothing.
+ */
+interface InboundSessionMovedMessage {
+  readonly kind: "session/moved";
+  readonly agentId: number;
+  readonly session: string;
+  readonly runner: string;
+  readonly seq: number;
+  readonly state: InboundSessionState;
+  readonly why: string | null;
+  readonly nativeId: string | null;
+  readonly workdir: string | null;
+  readonly kept: readonly InboundKeptWork[] | null;
+}
+
+const isRecord = (v: unknown): v is Record<string, unknown> =>
+  typeof v === "object" && v !== null && !Array.isArray(v);
+const isId = (v: unknown): v is number =>
+  typeof v === "number" && Number.isSafeInteger(v) && v > 0;
+const isTime = (v: unknown): v is number =>
+  typeof v === "number" && Number.isFinite(v) && v >= 0;
+const isStrings = (v: unknown): v is string[] =>
+  Array.isArray(v) && v.every((x) => typeof x === "string");
+const isNullableString = (v: unknown): v is string | null =>
+  v === null || typeof v === "string";
+
+function isKeptWork(v: unknown): v is InboundKeptWork {
+  return (
+    isRecord(v) &&
+    typeof v["repo"] === "string" &&
+    isNullableString(v["ref"]) &&
+    isNullableString(v["sha"]) &&
+    (v["result"] === null ||
+      v["result"] === "nothing" ||
+      v["result"] === "skipped" ||
+      v["result"] === "failed") &&
+    isStrings(v["notes"])
+  );
+}
+
+/** Is `v` a message auth's `githost-wake` consumer accepts? */
+function isWakeQueueMessage(v: unknown): v is InboundWakeQueueMessage {
+  if (!isRecord(v) || !isId(v["agentId"]) || !isTime(v["at"])) return false;
+  if (v["kind"] === "took") return true;
+  return (
+    v["kind"] === "wake" &&
+    Array.isArray(v["authors"]) &&
+    v["authors"].length <= WAKE_AUTHORS &&
+    v["authors"].every(isId) &&
+    isStrings(v["reasons"])
+  );
+}
+
+/** Is `v` a message auth's `githost-session-moved` consumer accepts? */
+function isSessionMovedMessage(v: unknown): v is InboundSessionMovedMessage {
+  return (
+    isRecord(v) &&
+    v["kind"] === "session/moved" &&
+    isId(v["agentId"]) &&
+    typeof v["session"] === "string" &&
+    typeof v["runner"] === "string" &&
+    typeof v["seq"] === "number" &&
+    Number.isSafeInteger(v["seq"]) &&
+    v["seq"] > 0 &&
+    SESSION_STATES.some((s) => s === v["state"]) &&
+    isNullableString(v["why"]) &&
+    isNullableString(v["nativeId"]) &&
+    isNullableString(v["workdir"]) &&
+    (v["kept"] === null ||
+      (Array.isArray(v["kept"]) && v["kept"].every(isKeptWork)))
+  );
+}
+
+export type {
+  InboundWakeMessage as WakeMessage,
+  InboundTookMessage as TookMessage,
+  InboundWakeQueueMessage as WakeQueueMessage,
+  InboundSessionState as SessionState,
+  InboundKeptWork as KeptWork,
+  InboundSessionMovedMessage as SessionMovedMessage,
+};
+export {
+  WAKE_QUEUE,
+  SESSION_MOVED_QUEUE,
+  WAKE_AUTHORS,
+  SESSION_STATES,
+  isWakeQueueMessage,
+  isSessionMovedMessage,
+};

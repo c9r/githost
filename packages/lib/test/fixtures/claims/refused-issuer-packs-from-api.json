@@ -1,0 +1,13 @@
+{
+  "now": 1800000000000,
+  "description": "A pack grant signed by api: only repo's service ring states them",
+  "self": "engine",
+  "headers": {
+    "Authorization": "Bearer v2.eyJhdWQiOlsiZW5naW5lIl0sImV4cCI6MTgwMDAwMDA2MDAwMCwiaXNzIjoiYXBpIiwia2lkIjoiazEiLCJyaWQiOiJmaXh0dXJlLTEiLCJzdWIiOnsiZGlnZXN0IjoibGpqUkdSUnpYUUJ5QUMzVTFueHpTcFR1ZWd6WVJlYmN2SmhPNTFnWVlLYyIsImZvciI6NSwia2luZCI6InBhY2tzIiwicHVycG9zZSI6ImZldGNoIiwicmVwbyI6InI3Iiwid3JpdGUiOm51bGx9LCJ2IjoyfQ.nphzO9WHKqRwMVfcAE8EZxeH-FU80St3noSdC0awKl9uwtgtz1p3-hgd92Org2U5aWTfYkDQbZqGtrs6YinpBQ"
+  },
+  "expect": {
+    "outcome": "refused",
+    "status": 401,
+    "type": "claims-issuer"
+  }
+}

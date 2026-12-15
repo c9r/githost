@@ -1,0 +1,23 @@
+{
+  "now": 1800000000000,
+  "description": "An agent with a full-access token, in a session: token null",
+  "self": "repo",
+  "headers": {
+    "Authorization": "Bearer v2.eyJhdWQiOlsicmVwbyJdLCJleHAiOjE4MDAwMDAwNjAwMDAsImlzcyI6ImF1dGgiLCJraWQiOiJrMiIsInJpZCI6ImZpeHR1cmUtMSIsInN1YiI6eyJjaGFpbiI6WzVdLCJpZCI6MTIsImtpbmQiOiJhZ2VudCIsImxvZ2luIjoiYW5hL2hlbHBlciIsIm93bmVyIjo1LCJzZXNzaW9uIjoic2Vzcy0xIiwidG9rZW4iOm51bGx9LCJ2IjoyfQ.Ii8PsNLAjBV6xdc7NT4Q2wLp4ttgqk4pTL8p4236IoVqvfJzyYaKc9LvKvFVm_dDncozKfdnk76QwgT3H_dOCw"
+  },
+  "expect": {
+    "outcome": "opened",
+    "iss": "auth",
+    "claims": {
+      "kind": "agent",
+      "id": 12,
+      "login": "ana/helper",
+      "owner": 5,
+      "chain": [
+        5
+      ],
+      "token": null,
+      "session": "sess-1"
+    }
+  }
+}

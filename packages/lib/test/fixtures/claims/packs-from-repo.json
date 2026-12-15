@@ -1,0 +1,20 @@
+{
+  "now": 1800000000000,
+  "description": "A pack grant from repo's service ring, for the engine alone, living for a job (6 h)",
+  "self": "engine",
+  "headers": {
+    "Authorization": "Bearer v2.eyJhdWQiOlsiZW5naW5lIl0sImV4cCI6MTgwMDAyMTYwMDAwMCwiaXNzIjoicmVwbyIsImtpZCI6ImsxIiwicmlkIjoiZml4dHVyZS0xIiwic3ViIjp7ImRpZ2VzdCI6ImxqalJHUlJ6WFFCeUFDM1Uxbnh6U3BUdWVnellSZWJjdkpoTzUxZ1lZS2MiLCJmb3IiOjUsImtpbmQiOiJwYWNrcyIsInB1cnBvc2UiOiJmZXRjaCIsInJlcG8iOiJyNyIsIndyaXRlIjpudWxsfSwidiI6Mn0.RfC7nB3c-GGjx0s6shnG5euBaBBX1l9fZDBE6inqChVu7uZqECe6VeGbKSBekLNSLFIn8jc48ePX9V0I6bFDDg"
+  },
+  "expect": {
+    "outcome": "opened",
+    "iss": "repo",
+    "claims": {
+      "kind": "packs",
+      "purpose": "fetch",
+      "for": 5,
+      "repo": "r7",
+      "write": null,
+      "digest": "ljjRGRRzXQByAC3U1nxzSpTuegzYRebcvJhO51gYYKc"
+    }
+  }
+}

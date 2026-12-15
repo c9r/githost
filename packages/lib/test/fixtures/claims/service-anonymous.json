@@ -1,0 +1,19 @@
+{
+  "now": 1800000000000,
+  "description": "web calling repo to read for a signed-out visitor",
+  "self": "repo",
+  "headers": {
+    "Authorization": "Bearer v2.eyJhdWQiOlsicmVwbyJdLCJleHAiOjE4MDAwMDAwNjAwMDAsImlzcyI6IndlYiIsImtpZCI6ImsxIiwicmlkIjoiZml4dHVyZS0xIiwic3ViIjp7ImFub255bW91cyI6dHJ1ZSwia2luZCI6InNlcnZpY2UiLCJwdXJwb3NlIjoicmVhZCJ9LCJ2IjoyfQ.5np3tYy0aLabUWtr4EU8utUIz4RsgjzGKSHvcr2QhHXw4twEwqMixMyey9-VN104lNin62khBTjHtkptONcYAQ"
+  },
+  "expect": {
+    "outcome": "opened",
+    "iss": "web",
+    "claims": {
+      "kind": "service",
+      "purpose": "read",
+      "acting": {
+        "kind": "anonymous"
+      }
+    }
+  }
+}
