@@ -308,7 +308,8 @@ export interface Commit {
   author: Signature;
   committer: Signature;
   message: string;
-  pushedBy: { agent: string; at: number } | null;
+  /** Who first pushed it, when, and the ref that carried it in (refs/heads/main) where known. */
+  pushedBy: { agent: string; at: number; ref?: string | null } | null;
   /** Who pushed it, for whom, and the sessions behind it (docs/api/record.md "Provenance"), where the API joins it. */
   provenance?: CommitProvenance | undefined;
 }
