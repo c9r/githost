@@ -26,6 +26,8 @@ export interface MyMute {
   readonly kind: InboxClient.MuteKind;
   /** The Inbox's key: a repository's id, a thread's id or a subject key. Unmute names it. */
   readonly key: string;
+  /** For a thread or subject, its subject key (`<repoId>|<Type>|<id>`); a repository's id. */
+  readonly target: string;
   /** What's muted in words: a subject's title, a repository's full name. */
   readonly label: string;
   /** Its repository's `owner/name`; null for an account notice, or a repository since deleted. */
@@ -115,6 +117,7 @@ export async function notificationSettings(
     mutes: m.mutes.map((x) => ({
       kind: x.kind,
       key: x.key,
+      target: x.target,
       label: x.label,
       repo: nameOf(x.repoId),
       createdAt: x.createdAt,

@@ -30,7 +30,7 @@ if (Astro.request.method === "POST") {
     // organization, which only a person can.
     if (e instanceof HttpError && [403, 404, 410, 422].includes(e.status)) {
       const why =
-        e.status === 403 ? (forAgent ? `You can't answer ${invitee}'s invitation yet: only ${invitee} can.` : "That invitation isn't yours to answer.")
+        e.status === 403 ? "That invitation isn't yours to answer."
         : e.status === 422 ? `${invitee} can't join ${org}: only a person can be a member of an organization.`
         : "That invitation was withdrawn, has expired, or was already answered.";
       return Astro.redirect(`${here}?${new URLSearchParams({ failed: why })}`, 303);

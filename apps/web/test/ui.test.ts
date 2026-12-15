@@ -1266,6 +1266,7 @@ void describe("server rendering", () => {
     assert.match(page, /Pixel 8/);
     assert.match(page, /Quiet 22:00–07:00/);
     assert.match(page, /Flaky checkout test/);
+    assert.match(page, /Issue #12 in/);
     assert.match(page, /Pull request #3 in/);
     assert.match(page, /The whole repository/);
     assert.match(page, /3 watches/);
