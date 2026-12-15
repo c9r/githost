@@ -677,7 +677,7 @@ branch here (a writer can) and open the pull request from that.
 a push to `refs/for/<branch>`. When it changes something outside their folders, none of its runs gets
 secrets, since its jobs would run that change. One that stays inside them runs as their branch would.
 
-### Approval for runs from forks
+### Runs that wait for approval
 
 As GitHub does by default, **a pull request from a fork whose author can't write here waits for
 approval** before anything runs. The runner reads the workflow files and registers the runs, but
@@ -693,8 +693,8 @@ starts and no secrets or token go out.
   more often than needed.
 - **Approving** takes write access (`actions:write`) that isn't limited to some paths: **Approve and run** on the run's page or next
   to the check on the pull request, or `POST /repos/{owner}/{repo}/actions/runs/{run_id}/approve`. The
-  run then goes to the runner and runs as its next attempt, still as a fork's run: no secrets, a
-  read-only `GITHUB_TOKEN`. Readers get 403 and outsiders 404; approving it again gets 409 while it
+  run then goes to the runner and runs as its next attempt, with no secrets and a read-only
+  `GITHUB_TOKEN`. Its re-runs stay that way. Readers get 403 and outsiders 404; approving it again gets 409 while it
   waits to start, and 403 after.
 - **What counts as a fork**: a pull request whose head is in another repository, as collab's
   `pull_request` events say (`pull_request.head.repo` with `fork: true`, or another `full_name`).
