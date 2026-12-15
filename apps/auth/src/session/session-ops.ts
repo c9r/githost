@@ -35,6 +35,7 @@ import * as RunnerClient from "../runner/runner-client.ts";
 import * as RunnerSql from "../runner/runner-sql.ts";
 import { signService } from "../sign.ts";
 import * as StreamOps from "../stream/stream-ops.ts";
+import * as TranscriptOps from "../transcript/transcript-ops.ts";
 import * as UsageSql from "../usage/usage-sql.ts";
 import * as Session from "./session.ts";
 import * as SessionClient from "./session-client.ts";
@@ -611,7 +612,9 @@ async function startSession(
       now,
     );
     if (guide !== null) writeGuide(context, ref, guide, by.id, now);
+    // Sessions let go take their transcripts at the next retention pass.
     const pruned = SessionSql.prune(sql, accountId);
+    if (pruned.ids.length > 0) TranscriptOps.scheduleAfterChange(context);
     recompact(context);
   });
   const origin = context.env.PUBLIC_ORIGIN;
@@ -735,6 +738,7 @@ async function stopSession(
           ")",
       });
       recompact(context);
+      TranscriptOps.scheduleAfterChange(context);
     });
   }
   if (delivered === "failed")
@@ -975,6 +979,8 @@ async function sessionMoved(
       kept: body.kept,
     });
     recompact(context);
+    // Ended: its transcript is kept its days from now.
+    if (after?.state === "ended") TranscriptOps.scheduleAfterChange(context);
     return after;
   });
   if (moved?.state !== "asleep") return;
