@@ -22,6 +22,7 @@ import * as NotifyRecord from "../src/notify/notify-record.ts";
 import * as ProvenanceSql from "../src/provenance/provenance-sql.ts";
 import * as RecordBoard from "../src/record/record-board.ts";
 import * as RecordConfig from "../src/record/record-config.ts";
+import * as RecordGuide from "../src/record/record-guide.ts";
 import * as RecordCounts from "../src/record/record-counts.ts";
 import * as RecordOps from "../src/record/record-ops.ts";
 import * as RecordSchema from "../src/record/record-schema.ts";
@@ -4108,5 +4109,48 @@ describe("how sessions' transcripts are kept (GET /record/transcripts)", () => {
       expect(warned(keys), JSON.stringify(keys)).toBe(1);
     }
     expect(RecordConfig.transcriptDaysOf({ error: "line 1" })).toBeNull();
+  });
+});
+
+describe("a role's guide (GET /record/guide)", () => {
+  it("reads roles: as a plain relative folder, else the convention's", () => {
+    const folder = (roles: unknown): string | null =>
+      RecordConfig.rolesOf({ keys: { roles }, warnings: [] });
+    expect(folder("team")).toBe("team");
+    expect(folder("./team/roles/")).toBe("team/roles");
+    for (const bad of ["../up", "/abs", "a b", "a/../b", ["team"], undefined])
+      expect(folder(bad), String(bad)).toBeNull();
+  });
+
+  it("imports the first few @paths on their own lines: none in a fence, none outside the repository", () => {
+    const paths = RecordGuide.importLines(
+      [
+        "@a.md",
+        "see @b.md",
+        "```",
+        "@c.md",
+        "```",
+        "@../d.md",
+        "@~/e.md",
+        "@./f.md",
+        "@g.md",
+        "@a.md",
+        "@h.md",
+        "@i.md",
+      ].join("\n"),
+    ).flatMap((l) => (l.path === undefined ? [] : [l.path]));
+    expect(paths).toEqual(["a.md", "f.md", "g.md", "a.md", "h.md"]);
+  });
+
+  it("is cut on a line, never inside a character, with the note saying so", () => {
+    const note = "[cut]";
+    expect(RecordGuide.capped("short\n", 100, note)).toEqual({
+      text: "short\n",
+      cut: false,
+    });
+    const long = RecordGuide.capped("é".repeat(40) + "\nnext", 50, note);
+    expect(long.cut).toBe(true);
+    expect(new TextEncoder().encode(long.text).length).toBeLessThanOrEqual(50);
+    expect(long.text).toMatch(/^é+\n\n\[cut\]$/);
   });
 });

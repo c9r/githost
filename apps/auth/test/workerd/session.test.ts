@@ -65,10 +65,38 @@ async function world(): Promise<void> {
       await state.storage.deleteAll();
     },
   );
+  await program({ lead: "Lead it.", scout: "Scout ahead." });
+}
+
+/** `mona/program` in the directory, and its Repo's roles (or hidden from the caller, or down). */
+const PROGRAM = 901;
+async function program(
+  how: Readonly<Record<string, string>> | "hidden" | "down",
+): Promise<void> {
+  await env.directory
+    .prepare(
+      "INSERT OR REPLACE INTO repos (id, owner_id, name, name_lc, created_at, state, at) " +
+        "VALUES (?, ?, 'program', 'program', 0, 'ready', 0) RETURNING id",
+    )
+    .bind(PROGRAM, ACCOUNTS.person)
+    .all();
+  await runInDurableObject(
+    env.RepoDomain.getByName("r" + String(PROGRAM)),
+    async (_instance, state) => {
+      await state.storage.deleteAll();
+      if (typeof how === "string") await state.storage.put(how, true);
+      else await state.storage.put("roles", how);
+    },
+  );
 }
 
 const seal = (as: FixtureAccount): Promise<string> =>
   principalSeal(as, "session");
+
+/** The caller a route's guard makes of `bearer`. */
+async function callerOf(bearer: string): Promise<Caller> {
+  return { kind: "claims", opened: await open(bearer), seal: bearer };
+}
 
 /** A call to one of the world's Accounts with `bearer`, answered as status and JSON. */
 async function call(
@@ -450,7 +478,7 @@ describe("starting", () => {
             ...context,
             env: { ...context.env, AccountDomain: meanwhile },
           },
-          caller: { kind: "claims", opened: await open(await seal("person")) },
+          caller: await callerOf(await seal("person")),
           rid: "test",
         };
         try {
@@ -684,6 +712,80 @@ describe("a stop that never finishes", () => {
 });
 
 describe("goal and role", () => {
+  const role = (name: string): { role: string; program: string } => ({
+    role: name,
+    program: "mona/program",
+  });
+  const guideText = (): Promise<string | undefined> =>
+    inAccount(
+      AGENT,
+      (c) => SessionSql.selectLive(c.sql, AGENT)?.guide?.text ?? undefined,
+    );
+
+  it("a role's guide is its program's text, read again by a renew and by the same role set anew", async () => {
+    await world();
+    const first = await started({ role: role("lead") });
+    expect(await guideText()).toBe("Lead it.");
+    await move(moveOf(first, 1, "running"));
+    await program({ lead: "Lead it well." });
+    const renewed = await start({ fresh: true, goal: null });
+    expect(renewed.status).toBe(201);
+    expect(await guideText()).toBe("Lead it well.");
+    await program({ lead: "Lead it better." });
+    const set = await call(
+      AGENT,
+      await seal("person"),
+      "PUT",
+      "/session/role",
+      { role: role("lead") },
+    );
+    expect(set.status).toBe(200);
+    expect(await guideText()).toBe("Lead it better.");
+  });
+
+  it("a role that can't be read refuses the start and the recast, saying why, and changes nothing", async () => {
+    await world();
+    const refusals: readonly [
+      string,
+      { role: string; program: string },
+      Parameters<typeof program>[0],
+      number,
+      RegExp,
+    ][] = [
+      ["no such role", role("ghost"), { lead: "x" }, 422, /roles\/ghost\.md/],
+      ["hidden", role("lead"), "hidden", 422, /mona\/program you can read/],
+      ["down", role("lead"), "down", 503, /try again/],
+      [
+        "no such repository",
+        { role: "lead", program: "mona/nowhere" },
+        { lead: "x" },
+        422,
+        /mona\/nowhere you can read/,
+      ],
+    ];
+    for (const [what, asked, how, status, message] of refusals) {
+      await program(how);
+      const answer = await start({ role: asked });
+      expect(answer.status, what).toBe(status);
+      expect(text(answer.body, "message"), what).toMatch(message);
+    }
+    expect(await jobs()).toEqual([]);
+    await program({ lead: "Lead it." });
+    await started({ role: role("lead") });
+    for (const [what, asked, how, status] of refusals) {
+      await program(how);
+      const answer = await call(
+        AGENT,
+        await seal("person"),
+        "PUT",
+        "/session/role",
+        { role: asked },
+      );
+      expect(answer.status, what).toBe(status);
+    }
+    expect(await guideText()).toBe("Lead it.");
+  });
+
   it("a role set at the start is set at its startedAt; each recast is strictly later, even in the same ms", async () => {
     await world();
     const answer = await start({
@@ -695,10 +797,7 @@ describe("goal and role", () => {
     const setAts = await inAccount(AGENT, async (context) => {
       const access = {
         context,
-        caller: {
-          kind: "claims" as const,
-          opened: await open(await seal("person")),
-        },
+        caller: await callerOf(await seal("person")),
         rid: "test",
       };
       const out: number[] = [];
@@ -1816,7 +1915,7 @@ async function counted(
   run: (access: Account.ContextAccess) => unknown,
 ): Promise<string[]> {
   const calls: string[] = [];
-  const caller: Caller = { kind: "claims", opened: await open(bearer) };
+  const caller = await callerOf(bearer);
   await inAccount(AGENT, async (context) => {
     const countedEnv: Env = {
       ...context.env,
@@ -1991,12 +2090,18 @@ describe("each route's calls, within its row", () => {
         "POST /session",
         async (a) => {
           const goal = { repo, number: 7 };
+          const role = { role: "lead", program: "mona/program" };
           id = (
-            await SessionOps.startSession(a, startBody({ goal }), Date.now())
+            await SessionOps.startSession(
+              a,
+              startBody({ goal, role }),
+              Date.now(),
+            )
           ).id;
         },
-        // The goal's repository: its id from the directory (not a Domain's call), then its Repo.
-        [home, self, "r" + String(SITE), owner, runner],
+        // The goal's repository and the role's program: each its id from the directory (not a
+        // Domain's call), then its Repo.
+        [home, self, "r" + String(SITE), "r" + String(PROGRAM), owner, runner],
       ],
       [
         "PUT /session/goal",
@@ -2018,7 +2123,7 @@ describe("each route's calls, within its row", () => {
             Date.now(),
           );
         },
-        [home, self, runner],
+        [home, self, "r" + String(PROGRAM), runner],
       ],
       [
         "POST /session/wake",
@@ -2035,7 +2140,7 @@ describe("each route's calls, within its row", () => {
       if (key === "PUT /session/goal") await move(moveOf(id, 1, "asleep"));
       const calls = await counted(admin, run);
       expect(calls, key).toEqual(expected);
-      const d1 = key === "POST /session" ? 1 : 0;
+      const d1 = { "POST /session": 2, "PUT /session/role": 1 }[key] ?? 0;
       expect(calls.length + d1, key).toBe(ceiling(key));
     }
   });
