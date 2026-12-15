@@ -9,10 +9,12 @@ import {
 
 /**
  * A Container as the platform behaves: `running` only once `start()` has been called (or, with
- * `lag`, a while after), and a second `start()` refused while it runs.
+ * `lag`, only after it has been asked `lag` times since: counted, not timed, so a loaded machine
+ * can't make it late), and a second `start()` refused while it runs.
  */
 class FakeContainer implements Startable<string> {
   #running = false;
+  #asked = 0;
   starts = 0;
   intercepts = 0;
   readonly lag: number;
@@ -20,6 +22,8 @@ class FakeContainer implements Startable<string> {
     this.lag = lag;
   }
   get running(): boolean {
+    if (!this.#running && this.starts > 0 && ++this.#asked > this.lag)
+      this.#running = true;
     return this.#running;
   }
   async interceptOutboundHttp(): Promise<void> {
@@ -32,8 +36,8 @@ class FakeContainer implements Startable<string> {
         "start() cannot be called on a container that is already running",
       );
     this.starts++;
+    this.#asked = 0;
     if (this.lag === 0) this.#running = true;
-    else setTimeout(() => (this.#running = true), this.lag);
   }
   async setInactivityTimeout(): Promise<void> {}
   /** It slept or crashed: the next start is allowed. */
@@ -94,7 +98,7 @@ void describe("a Container's start (container-start.ts)", () => {
   });
 
   void it("takes a Container that reports running late as started, not starting it twice", async () => {
-    const c = new FakeContainer(30);
+    const c = new FakeContainer(5);
     const starts = new StartOnce();
     await Promise.all([starts.ready(c, plan(c)), starts.ready(c, plan(c))]);
     assert.equal(c.starts, 1);
