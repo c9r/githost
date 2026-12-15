@@ -6,7 +6,8 @@
 // Bounds, in subrequests: readOrg 3 (the directory's login lookup, then the Account's profile
 // and the Tenant's members/which, together), 4 with the base role (the Tenant's GET /, for a
 // member); orgMembers 2 (the Tenant's members, the directory's names); orgTeams 1 (the Tenant's
-// teams); myOrgs 2 (the viewer's home Tenant's sources, the directory's names).
+// teams); myOrgs 2 (the viewer's home Tenant's sources, the directory's names); orgRepos 1 (the
+// Tenant's directory); accountType 1 (the directory's login lookup).
 
 import * as AccountClient from "@githost/auth/account-client";
 import {
@@ -15,6 +16,7 @@ import {
   isAgentId,
   MAX_LOOKUP,
   namedByIds,
+  type AccountType,
 } from "@githost/directory/read";
 import * as Tenant from "@githost/repo/tenant";
 import type { Org, OrgMember, OrgTeam } from "../orgs";
@@ -217,4 +219,50 @@ export async function myOrgs(
       out.push({ org: a.login, role: x.role === "owner" ? "owner" : "member" });
   }
   return out.sort((a, b) => (a.org < b.org ? -1 : a.org > b.org ? 1 : 0));
+}
+
+/** How many repositories an org page lists. */
+export const ORG_REPOS_PAGE = 30;
+
+/** A page of repositories read by cursor: its items and the next page's cursor (null on the last). */
+export interface CursorPage<T> {
+  readonly items: readonly T[];
+  readonly next: string | null;
+}
+
+/**
+ * A page of the org's repositories the viewer reaches (its Tenant ranks them: members, the base
+ * role and outside grants all count), most recently pushed first.
+ */
+export async function orgRepos(
+  s: Services,
+  org: OrgRef,
+  cursor: string | null,
+): Promise<CursorPage<Tenant.Directory.RepoEntry>> {
+  const answer = await s.withSeal(async (on) => {
+    s.budget.spend("tenant directory repos");
+    return Tenant.listRepos(
+      await tenantAccess(s, on),
+      { tenantId: org.id },
+      {
+        // The org's own repositories only: its Tenant also holds its agents'.
+        ownerId: org.id,
+        sort: "pushed",
+        direction: "desc",
+        cursor,
+        limit: ORG_REPOS_PAGE,
+      },
+    );
+  });
+  return { items: answer.repos, next: answer.next };
+}
+
+/** What kind of account `login` names; undefined for none. */
+export async function accountType(
+  s: Services,
+  login: string,
+): Promise<{ login: string; type: AccountType } | undefined> {
+  s.budget.spend("directory account by login");
+  const a = await accountByLogin(await s.directory(), login);
+  return a === undefined ? undefined : { login: a.login, type: a.type };
 }

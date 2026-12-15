@@ -109,6 +109,7 @@ const PAGES: readonly (readonly [path: string, heading: string])[] = [
   ["/orgs", "Your organizations"],
   ["/orgs/acceptance/people", "Acceptance"],
   ["/orgs/acceptance/teams", "Acceptance"],
+  ["/acceptance", "Acceptance"],
   ["/settings/runners", "Runners"],
   ["/settings/runners/r1", "laptop"],
   ["/orgs/acceptance/settings/runners", "Acceptance"],
@@ -602,7 +603,7 @@ void describe("server rendering", () => {
     const page = await res.text();
     assert.match(page, /href="\/acceptance\/atlas\/pull\/3"/);
     assert.match(page, /Parse quoted fields/);
-    assert.match(page, /builder-1[^/]*?for[\s\S]*?ada/);
+    assert.match(page, />builder-1<[\s\S]{0,400}?for[\s\S]{0,300}?>ada</);
     assert.doesNotMatch(page, /Read headers/);
     // identify, the unread count, the merged reviews, their people and their repositories.
     assert.equal(res.headers.get("x-githost-web-subrequests"), "5");
@@ -764,6 +765,30 @@ void describe("server rendering", () => {
       headers: { cookie },
     });
     assert.equal(missing.status, 404);
+  });
+
+  void test("an org's page lists its repositories the viewer reaches, newest push first", async () => {
+    const res = await fetch(`${base}/acceptance`, {
+      headers: { cookie: `githost_session=${SESSION}` },
+    });
+    assert.equal(res.status, 200);
+    const page = await res.text();
+    assert.match(page, /href="\/acceptance\/atlas"[^>]*>atlas<\/a>/);
+    assert.match(page, /A CSV toolkit written by agents\./);
+    assert.match(page, /empty-repo/);
+    assert.match(page, />Owner</);
+    // identify, the unread count, the org (3), its repositories.
+    assert.equal(res.headers.get("x-githost-web-subrequests"), "6");
+    // An edited cursor is the first page, not an error.
+    const edited = await fetch(`${base}/acceptance?cursor=nope`, {
+      headers: { cookie: `githost_session=${SESSION}` },
+    });
+    assert.equal(edited.status, 200);
+    // A person's login renders their profile; no account at all is not found.
+    const nobody = await fetch(`${base}/no-such-login`, {
+      headers: { cookie: `githost_session=${SESSION}` },
+    });
+    assert.equal(nobody.status, 404);
   });
 
   void test("the runners pages read auth's runners and each runner's queue, and show a new credential once", async () => {
