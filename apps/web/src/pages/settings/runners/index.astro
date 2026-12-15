@@ -1,7 +1,7 @@
 ---
 // Your runners (docs/api/runners.md): the machines that run your agents' sessions, as GitHub's
 // self-hosted runners in settings. New runner (`?new=1`) registers one and shows its credential
-// once, in this response. One call: the list.
+// once, in this response. On auth's runner client (lib/account/runners.ts): the list, two calls.
 import Button from "../../../components/Button.astro";
 import Flash from "../../../components/Flash.astro";
 import PageHeader from "../../../components/PageHeader.astro";
@@ -9,19 +9,23 @@ import RunnerList from "../../../components/runners/RunnerList.astro";
 import SettingsLayout from "../../../layouts/SettingsLayout.astro";
 import { runnersPath } from "../../../lib/format";
 import { flash } from "../../../lib/page";
-import { listRunners, runnersPost, type Runner } from "../../../lib/sessions";
+import { listRunners, runnersPost } from "../../../lib/account/runners";
+import { viewerRef } from "../../../lib/account/read";
+import type { Runner } from "../../../lib/sessions";
 
-const { api } = Astro.locals;
+const { services, me } = Astro.locals;
 const here = runnersPath();
+// Your own: your account's id; the login only labels the rows' owner.
+const owner = { id: viewerRef(services).accountId, login: me?.name ?? "" };
 let formError: string | null = null;
 let created: { runner: Runner; token: string } | null = null;
 if (Astro.request.method === "POST") {
-  const r = await runnersPost(api, null, await Astro.request.formData());
+  const r = await runnersPost(services, owner, here, await Astro.request.formData());
   if ("redirect" in r) return Astro.redirect(r.redirect, 303);
   if ("formError" in r) formError = r.formError;
   else created = { runner: r.created, token: r.token };
 }
-const runners = await listRunners(api, null);
+const runners = await listRunners(services, owner);
 const showForm = (Astro.url.searchParams.get("new") === "1" && created === null) || formError !== null;
 const note = flash(Astro.url);
 ---

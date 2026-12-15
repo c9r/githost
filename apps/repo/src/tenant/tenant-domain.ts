@@ -162,6 +162,18 @@ function optionalSeq(url: URL, name: string): number | null {
     : contract(name + " must be a seq, 0 or more");
 }
 
+/** `ids`: a comma-separated page of agent ids (≤ MAX_AGENTS); null when absent. */
+function agentIdsOf(url: URL): number[] | null {
+  const v = url.searchParams.get("ids");
+  if (v === null) return null;
+  const ids = v === "" ? [] : v.split(",").map(Number);
+  if (ids.length > FeedOps.MAX_AGENTS)
+    contract("At most " + String(FeedOps.MAX_AGENTS) + " ids");
+  if (!ids.every((n) => Number.isSafeInteger(n) && n > 0))
+    contract("ids must be account ids");
+  return ids;
+}
+
 /** An optional id in the query; null when absent. */
 function optionalId(url: URL, name: string): number | null {
   const v = url.searchParams.get(name);
@@ -935,7 +947,8 @@ class TenantDomain extends DurableObject<Env> {
               after: kind === "events" ? optionalSeq(url, "after") : null,
               q: kind === "search" ? (url.searchParams.get("q") ?? "") : null,
               reviewKind: reviews ? optionalKind(url, "reviewKind") : null,
-              repoId: kind === "events" ? optionalId(url, "repoId") : null,
+              repoId:
+                kind === "events" || reviews ? optionalId(url, "repoId") : null,
               actorId: kind === "events" ? optionalId(url, "actorId") : null,
             },
             Date.now(),
@@ -960,7 +973,7 @@ class TenantDomain extends DurableObject<Env> {
         return json(FeedOps.head(context));
       case "GET /feed/agents":
         TenantAuth.requireOwner(access);
-        return json(FeedOps.agents(context));
+        return json(FeedOps.agents(context, agentIdsOf(url)));
       default:
         return notYet();
     }
