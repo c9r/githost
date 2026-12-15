@@ -482,7 +482,7 @@ export const MAX_PUSH_BODY = 100_000_000;
 /** What git shows for a push refused for its size. */
 export const PUSH_TOO_LARGE =
   `push refused: the request body exceeds ${String(MAX_PUSH_BODY / 1e6)} MB, the most one HTTP request may carry.\n` +
-  `Push in steps of fewer commits (see docs/using/repositories.md, "Large pushes").\n`;
+  `Push in steps of under 95 MB, or import it in parts (docs/using/repositories.md, "Large pushes").\n`;
 
 function pushTooLarge(): Response {
   return new Response(PUSH_TOO_LARGE, {
