@@ -1395,9 +1395,11 @@ export const area: Area = {
       main: "apps/gateway/src/api.ts:1516",
       check:
         "Backup export routes (GET /api/admin/export/accounts, /api/admin/repos, /api/admin/accounts[/:login] with identities and rate caps) are site-admin only.",
-      system: null,
-      status: "missing",
-      how: "route not ported: no instance backup export in api.",
+      system: "apps/api/src/admin/admin-lists.ts:89",
+      anchor:
+        "async function getAccountsExport(call: AdminCall): Promise<Response> {",
+      status: "same",
+      how: "GET /api/admin/export/accounts (admin-lists.ts:89) and GET /api/admin/repos (:59) answer only after siteAdmin: an administrator's own full credential (no agent, connector or fine-grained token), which auth confirms is a site administrator (403 otherwise). GET /api/admin/accounts/:name with its identities and grant is the backup area's B-17, B-21 and B-22, where it's held until it's served.",
       owner: "plat-fetch",
     },
     {
@@ -1428,9 +1430,10 @@ export const area: Area = {
       main: "apps/gateway/src/api.ts:1736",
       check:
         "Repository maintenance routes (tree-mirror, reclaim, check with id validation, kept/expire, pitr) are site-admin only.",
-      system: null,
-      status: "missing",
-      how: "route not ported: no admin maintenance routes in api.",
+      system: "apps/api/src/admin/admin-repos.ts:103",
+      anchor: "const who = await siteAdmin(call);",
+      status: "different",
+      how: "Every maintenance route the system serves is site-admin only, through siteAdmin: kept/expire (admin-repos.ts:103), reclaim (:125) and pitr (admin-pitr.ts:115). tree-mirror, main's aid for API tests and measurements, isn't served, so it has nothing to guard. The repository check is rev-engine's E-16..E-18, the connectivity check as a bounded engine job, and it comes behind the same siteAdmin.",
       owner: "plat-fetch",
     },
     {
@@ -3498,9 +3501,10 @@ export const area: Area = {
       main: "apps/gateway/src/directory/repos-d1.ts:235",
       check:
         "createRepo ownedBy (threat review H6): grants named when a repository is made (POST /api/repos writers) may only be agents the creator or the owner owns (ownerless agents only for site admins); others must be invited later (422).",
-      system: null,
-      status: "missing",
-      how: "Route not ported: no system create route takes grants (apps/api POST /api/v3/user/repos and /orgs/:org/repos take none), so there is no check; if grants-at-creation is re-added it must bring this rule.",
+      system: "apps/repo/src/repo/repo-messages.ts:335",
+      anchor: 'description: description(body["description"]) ?? null,',
+      status: "different",
+      how: "No creation route in the system takes grants: repo's parseCreate reads only owner, name, visibility and description. So nobody is added at once when a repository is made, and every grant goes through PUT /collaborators, where a person who holds no role is invited (201). H6 holds for everyone, not only for agents someone else owns, which is stronger. If a creation route ever takes writers again, it must bring the ownedBy rule with it.",
       owner: "plat-fetch",
     },
     {
@@ -3979,9 +3983,11 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3-repos.ts:622",
       check:
         "GET /repos/:o/:r/collaborators/:u and /collaborators/:u/permission (metadata:read): any login's effective role, chain-capped (roleOfLogin, can.ts chainCap).",
-      system: null,
-      status: "missing",
-      how: "Routes not ported (no /collaborators/:username GET or /permission in apps/api/src/routes.ts); clients relying on them get 404.",
+      system: "apps/api/src/rest/collaborator-ops.ts:152",
+      anchor:
+        'message: "Must have push access to view collaborator permission.",',
+      status: "different",
+      how: "GET /collaborators/:username and /permission (roleOfLogin) give an agent the lowest role over it and its chain, as main's chainCap does. The viewer must read the repository: by a granted role, or else the Repo's GET / judges its visibility on the caller's seal. Anyone else's role needs push access (403), as GitHub requires, where main showed any login's to a metadata:read caller. That makes it stronger. The Tenant's roles answer to api is filtered by what the viewer may see (rolesSeen).",
       owner: "plat-fetch",
     },
     {
@@ -4014,9 +4020,10 @@ export const area: Area = {
       main: "apps/gateway/src/api.ts:1695",
       check:
         "PUT /api/admin/repos/:repo/grants/:login (backup restore, direct grant without invitation) is for site administrators only.",
-      system: null,
-      status: "missing",
-      how: "Route not ported: no restore-a-collaborator path; the only bulk direct grant is POST /reach/access for api's acceptance service claim (tenant-routes.ts:293). Restores from backups can't put collaborators back.",
+      system: "apps/api/src/admin/admin-grants.ts:126",
+      anchor: "const { caller, req } = await siteAdmin(call);",
+      status: "same",
+      how: "PUT /api/admin/repos/:repo/grants/:login (putRestoredGrant) runs siteAdmin first: an administrator's own full credential that auth confirms (403 otherwise). Only then does it ask the Tenant's PUT /reach/restore.",
       owner: "plat-fetch",
     },
     {
@@ -5041,9 +5048,11 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3.ts:443",
       check:
         "Every /api/v3 issue route is metered: 1 core unit per request, writes counted toward the secondary limit.",
-      system: null,
-      status: "missing",
-      how: "Partly ported: the REST routes that exist (POST/GET/PATCH issues, POST comments/reactions/labels/milestones) are metered via depsOf READ_METER/WRITE_METER (apps/api/src/rest/rest-ops.ts:43); the other main issue routes have no REST route and so no meter. Narrower coverage than main.",
+      system: "apps/api/src/rest/rest-ops.ts:234",
+      anchor:
+        "async function depsOf(call: RestCall, meter = READ_METER): Promise<Deps> {",
+      status: "same",
+      how: "Every REST v3 route reaches the Repo through depsOf, which charges the caller's meter: READ_METER, 1 core unit, or WRITE_METER, 1 core unit counted toward the write limit. A conditional request is charged 1 where main charged 0, which is stricter. The issue routes not yet served are A-417's, and they are built on depsOf too.",
       owner: "plat-fetch",
     },
     {
@@ -5567,7 +5576,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/routes.ts:1490",
       check:
         "GET /pulls/:n/commits lists at most PULL_COMMITS (250) commits, truncation flagged; GET /pulls/:n/files builds only one page (≤100) of files in the engine.",
-      system: "packages/rest/src/commits.ts:36",
+      system: "packages/rest/src/commits.ts:42",
       anchor: "export const PULL_COMMITS_MAX = 250;",
       status: "different",
       how: "GET /pulls/:n/files and /commits ask POST /code/diff and /code/compare with the body's `pull` and no sides, which read the pull's own (code-ops pullSides): the engine builds only the asked page of files (per_page ≤100), at most 3000 files and PULL_COMMITS = 250 commits, pages past them empty. Paged by GitHub's numbers, as the engine pages, with Link's next while the capped count goes on. Not flagged in the answer: GitHub's list carries no truncation field, and the Link stops at the cap.",
@@ -7487,7 +7496,7 @@ export const area: Area = {
       main: "apps/gateway/src/index.ts:661",
       check:
         "Every successful JSON answer under /api/ to a request with no (readable) credential is scrubbed by forStranger (auth/strangers.ts): agent_owner, on_behalf_of, delegated_by, a user's creator/chain removed, a repository's grants/teams nulled — one rule for every route, so a new route can't forget it.",
-      system: "apps/api/src/service.ts:887",
+      system: "apps/api/src/service.ts:909",
       anchor: "await answerStranger(",
       status: "same",
       how: "",
@@ -7536,7 +7545,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3.ts:666",
       check:
         "An /api/v3 request that matches no route (404/405) still authenticates and is charged to the caller's meter (or its IP), and is refused 429 when over.",
-      system: "apps/api/src/service.ts:814",
+      system: "apps/api/src/service.ts:836",
       anchor: "? await RunnerOps.postJobLog(routing, id, jobId)",
       status: "same",
       how: "",

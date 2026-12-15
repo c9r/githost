@@ -4,12 +4,19 @@ import { HttpError } from "@githost/lib/http-error";
 import type { CodeBytes } from "@githost/repo/packs";
 import {
   BOUNDS,
+  getArchive,
+  getBlame,
   getContents,
   getGitBlob,
   getGitTree,
   getReadme,
 } from "../src/code.ts";
-import { BOUNDS as COMMITS, listCommits, MAX_WALK } from "../src/commits.ts";
+import {
+  BOUNDS as COMMITS,
+  compareCommits,
+  listCommits,
+  MAX_WALK,
+} from "../src/commits.ts";
 import { BLOB, HEAD, HUGE, README, TREE } from "./code-fake.ts";
 import { ORIGIN, mona, within, world } from "./fakes.ts";
 
@@ -298,6 +305,79 @@ void describe("the commits list", () => {
         cursor: undefined,
       }),
       status(404),
+    );
+  });
+});
+
+void describe("compare, blame and archives", () => {
+  void it("compares base...head as GitHub's, an owner: prefix dropped, per_page capped, the next page said", async () => {
+    const { deps, counts } = world(mona);
+    const out = await compareCommits(
+      deps,
+      "mona",
+      "kiosk",
+      "main...mona:main",
+      {
+        page: 1,
+        perPage: 1000,
+      },
+    );
+    assert.equal(out.body["status"], "ahead");
+    assert.equal(out.body["total_commits"], 600);
+    assert.equal(out.body["counts_capped"], false);
+    assert.deepEqual(out.body["merge_base_commit"], {
+      sha: HEAD,
+      url: API + "/commits/" + HEAD,
+    });
+    assert.equal(out.next, true);
+    within(counts, COMMITS.compareCommits, 3);
+    for (const bad of ["main", "main.."])
+      await assert.rejects(
+        compareCommits(deps, "mona", "kiosk", bad, { page: 1, perPage: 30 }),
+        status(404),
+      );
+    await assert.rejects(
+      compareCommits(deps, "mona", "kiosk", "main..lonely", {
+        page: 1,
+        perPage: 30,
+      }),
+      status(404),
+    );
+  });
+
+  void it("blames a path's ranges, refusing no path or a malformed range before any read", async () => {
+    const { deps, counts } = world(mona);
+    const b = await getBlame(deps, "mona", "kiosk", "/a.md", {
+      ref: "main",
+      ranges: "1-2, 5",
+    });
+    assert.deepEqual("asked" in b ? b.asked : undefined, [
+      [1, 2],
+      [5, 5],
+    ]);
+    within(counts, BOUNDS.getBlame, 1);
+    for (const ranges of ["0-2", "3-1", "x", "1-"])
+      await assert.rejects(
+        getBlame(deps, "mona", "kiosk", "a.md", { ref: "main", ranges }),
+        status(422),
+      );
+    await assert.rejects(
+      getBlame(deps, "mona", "kiosk", "/", { ref: "main", ranges: null }),
+      status(422),
+    );
+    assert.equal(counts.code, 1);
+  });
+
+  void it("streams an archive named for its ref, its size alone for head, 413 past the engine's cap", async () => {
+    const { deps } = world(mona);
+    const a = await getArchive(deps, "mona", "kiosk", "main", "tar.gz", false);
+    assert.deepEqual([a.name, a.size, a.oid], ["mona-kiosk-main", 3, HEAD]);
+    assert.equal(await textOf(a.bytes), "tgz");
+    const h = await getArchive(deps, "mona", "kiosk", "", "tar.gz", true);
+    assert.equal(h.bytes, null);
+    await assert.rejects(
+      getArchive(deps, "mona", "kiosk", "main", "zip", false),
+      status(413),
     );
   });
 });
