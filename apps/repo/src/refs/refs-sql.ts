@@ -7,7 +7,7 @@ import * as Acts from "../acts/acts.ts";
 import type { SqlStorage } from "@cloudflare/workers-types";
 import migration0001 from "../../migrations/refs/0001-refs.sql";
 import migration0002 from "../../migrations/refs/0002-ref-log-provenance.sql";
-import type { Migration } from "../lib/migrate.ts";
+import type { Migration } from "@githost/lib/migrate";
 import type * as Repo from "../repo/repo.ts";
 import type * as Refs from "./refs.ts";
 import { ZERO_OID } from "./refs.ts";
@@ -126,19 +126,21 @@ type RefLogRow = {
   readonly new: string;
   readonly agentId: number | null;
   readonly agentOwnerId: number | null;
+  readonly act: number;
   /** Written only by applyRefCommands, from a typed Write. */
-  readonly kind: "user" | "agent";
   readonly reason: Repo.RefReason;
   readonly session: string | null;
-  readonly chain: string | null;
   readonly at: number;
 };
 
 const LOG_COLUMNS =
   "seq, ref, old, new, agent_id AS agentId, agent_owner_id AS agentOwnerId, kind, reason, session, chain, at";
 
-function fromRefLogRow(r: RefLogRow): Repo.RefUpdate {
-  const chain: unknown = r.chain === null ? [] : JSON.parse(r.chain);
+function fromRefLogRow(
+  r: RefLogRow,
+  acts: ReadonlyMap<Acts.Id, Acts.Val>,
+): Repo.RefUpdate {
+  const act = acts.get(r.act) ?? Acts.nobody;
   return {
     seq: r.seq,
     ref: r.ref,
@@ -148,12 +150,10 @@ function fromRefLogRow(r: RefLogRow): Repo.RefUpdate {
       r.agentId === null
         ? null
         : { accountId: r.agentId, ownerId: r.agentOwnerId },
-    kind: r.kind,
+    kind: Acts.kindOf(act),
     reason: r.reason,
     session: r.session,
-    chain: Array.isArray(chain)
-      ? chain.filter((id): id is number => typeof id === "number")
-      : [],
+    chain: act.chain,
     at: r.at,
   };
 }

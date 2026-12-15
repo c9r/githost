@@ -24,7 +24,7 @@ import {
 } from "../lib/claims.ts";
 import { HttpError } from "../lib/http-error.ts";
 import { toHttpErrorResponse } from "../lib/http-error-response.ts";
-import { applyAspectMigrations, type Migration } from "../lib/migrate.ts";
+import { applyAspectMigrations, type Migration } from "@githost/lib/migrate";
 import { isService, matchRoute, requireAccepted } from "../route-guard.ts";
 import * as DirectoryOps from "./directory/directory-ops.ts";
 import * as DirectorySql from "./directory/directory-sql.ts";

@@ -2,7 +2,7 @@
 // folders the runner last reported. Only this module writes them.
 import type { SqlStorage } from "@cloudflare/workers-types";
 import migration0001 from "../../../migrations/runner-queue/sessions/0001-sessions.sql";
-import type { Migration } from "../../lib/migrate.ts";
+import type { Migration } from "@githost/lib/migrate";
 import type * as RunnerQueue from "../runner-queue.ts";
 
 const sessionsMigrations: readonly Migration[] = [

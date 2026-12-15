@@ -2,7 +2,7 @@
 // cursor is read, so no RETURNING is left open across a transaction.
 import type { SqlStorage } from "@cloudflare/workers-types";
 import migration0001 from "../../migrations/tenant/0001-tenant.sql";
-import type { Migration } from "../lib/migrate.ts";
+import type { Migration } from "@githost/lib/migrate";
 import type * as Tenant from "./tenant.ts";
 
 const tenantMigrations: readonly Migration[] = [

@@ -1,7 +1,7 @@
 // The reviews aspect's table: the Tenant's repositories' issues and pull requests.
 import type { SqlStorage } from "@cloudflare/workers-types";
 import migration0001 from "../../../migrations/reviews/0001-reviews.sql";
-import type { Migration } from "../../lib/migrate.ts";
+import type { Migration } from "@githost/lib/migrate";
 import type * as Reviews from "./reviews.ts";
 
 const reviewsMigrations: readonly Migration[] = [

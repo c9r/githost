@@ -9,7 +9,7 @@ import type {
 } from "@cloudflare/workers-types";
 import { describe, expect, it } from "vitest";
 import { HttpError } from "../src/lib/http-error.ts";
-import { applyAspectMigrations } from "../src/lib/migrate.ts";
+import { applyAspectMigrations } from "@githost/lib/migrate";
 import type { RepoDomain } from "../src/repo/repo-domain.ts";
 import * as UsageOps from "../src/tenant/usage/usage-ops.ts";
 import * as UsageSql from "../src/tenant/usage/usage-sql.ts";
