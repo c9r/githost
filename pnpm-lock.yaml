@@ -423,6 +423,9 @@ importers:
         specifier: workspace:*
         version: link:../../packages/lib
     devDependencies:
+      '@cloudflare/build-output-utils':
+        specifier: 'catalog:'
+        version: 1.0.2
       '@cloudflare/workers-types':
         specifier: 'catalog:'
         version: 5.20261211.1
@@ -432,6 +435,9 @@ importers:
       cf:
         specifier: 'catalog:'
         version: 1.1.0(@types/node@24.19.5)
+      miniflare:
+        specifier: 'catalog:'
+        version: 5.20261208.1(@types/node@24.19.5)
       typescript:
         specifier: 'catalog:'
         version: 7.0.2

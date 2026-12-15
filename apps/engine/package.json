@@ -13,9 +13,11 @@
     "@githost/lib": "workspace:*"
   },
   "devDependencies": {
+    "@cloudflare/build-output-utils": "catalog:",
     "@cloudflare/workers-types": "catalog:",
     "@types/node": "catalog:",
     "cf": "catalog:",
+    "miniflare": "catalog:",
     "typescript": "catalog:",
     "wrangler": "catalog:"
   }
