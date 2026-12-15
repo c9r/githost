@@ -571,11 +571,11 @@ mod tests {
             o => panic!("{o:?}"),
         };
         let v = ask(main, topic);
-        assert_eq!(v["merge"], json!({"state": "clean", "conflicts": []}));
-        assert_eq!(v["squash"], json!({"state": "clean", "conflicts": []}));
+        assert_eq!(v["merge"], json!({"state": "clean", "conflicts": [], "conflictsTotal": 0}));
+        assert_eq!(v["squash"], json!({"state": "clean", "conflicts": [], "conflictsTotal": 0}));
         assert_eq!(
             v["rebase"],
-            json!({"state": "conflict", "conflicts": ["a.txt"], "conflictCommit": first.to_string()})
+            json!({"state": "conflict", "conflicts": ["a.txt"], "conflictsTotal": 1, "conflictCommit": first.to_string()})
         );
         let base = ObjectId::from_hex(r.git(&["rev-parse", "main~1"]).as_bytes()).unwrap();
         let v = ask(base, topic);

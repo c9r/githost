@@ -14,6 +14,7 @@ import * as StoredSql from "../src/stored/stored-sql.ts";
 import { TEST_KEYS } from "./keys.ts";
 import { testSeal } from "./seal.ts";
 import { noEngine } from "./fixtures/engine-fake.ts";
+import { NO_RUNNER } from "./fixtures/runner-fake.ts";
 
 const OWNER = 11;
 let next = 7000;
@@ -27,6 +28,7 @@ async function repo(failures = 0): Promise<{
   const settles: Usage.SettleBody[] = [];
   let left = failures;
   const ports: Repo.Ports = {
+    runner: NO_RUNNER,
     tenant: {
       role: async () => ({
         role: null,
@@ -38,6 +40,7 @@ async function repo(failures = 0): Promise<{
         teams: [],
       }),
       reserve: async () => ({ ok: true, reservationId: "res-1" }),
+      admitCi: () => Promise.resolve({ ok: true as const }),
       settle: async (_t, s) => {
         if (left-- > 0) throw new Error("tenant unavailable");
         settles.push(s);
@@ -63,7 +66,8 @@ async function repo(failures = 0): Promise<{
       release: async () => {},
       codeOwners: async () => ({ owner: null, ids: new Map() }),
       logins: async () => new Map(),
-      move: async () => {},
+      move: async () => "moved" as const,
+      takenNames: async () => new Set<string>(),
       rename: () => Promise.resolve("renamed" as const),
     },
   };

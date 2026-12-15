@@ -35,6 +35,11 @@ const SIG = "sig-1";
 const SECOND = 1_700_000_000_000;
 
 type RecordParams = CodeActions["record"]["params"];
+/** A project as a full record answer reports it. */
+type EngineProject = Extract<
+  CodeRecordAnswer,
+  { config: unknown }
+>["projects"][number];
 /** An issue, comment, readme or schema file as the engine reports it. */
 type IssueFile = Exclude<
   CodeRecordFile,
@@ -246,7 +251,11 @@ describe("record: keeping the index", () => {
           after: "",
           limit: 30,
         }),
-        summary: RecordOps.summary(access, ""),
+        summary: RecordOps.summary(access, "", {
+          owner: true,
+          accountId: 1,
+          login: "octo",
+        }),
       };
     });
     expect(out.armed).toEqual([
@@ -1871,5 +1880,273 @@ describe("record: the board's and similar issues' reads stay bounded (plat-actor
       };
     });
     expect(out).toEqual({ applied: [5], index: 1 });
+  });
+});
+
+describe("record: the summary a page reads", () => {
+  /** A project as the engine reports it, with `activity` commits on its own branch. */
+  function project(
+    path: string,
+    parent: string | null,
+    activity: (CodeRecordCommit & { branch: string; project: string })[],
+  ): EngineProject {
+    return {
+      path,
+      name: path.split("/").at(-1) ?? "",
+      parent,
+      status_path: path === "" ? "STATUS.md" : path + "/STATUS.md",
+      status_line: null,
+      plan: null,
+      last: activity[0] ?? null,
+      authors: [],
+      branch: null,
+      activity,
+      status: null,
+    };
+  }
+  const on = (sha: string, at: number, p: string) => ({
+    ...commit(sha, at),
+    branch: "refs/heads/main",
+    project: p,
+  });
+
+  it("restores the capped flags and truncation, counts projects below, gates for-you lines to owners, and pages a project's activity with its sub-projects'", async () => {
+    // a holds b; a has 20 commits of its own and b 15 more, one shared: 34 distinct, past a page.
+    const own = Array.from({ length: 20 }, (_, i) =>
+      on("1" + i.toString(16).padStart(39, "0"), SECOND - i * 1000, "a"),
+    );
+    const sub = [
+      on(own[0]?.sha ?? "", SECOND, "a/b"),
+      ...Array.from({ length: 14 }, (_, i) =>
+        on(
+          "2" + i.toString(16).padStart(39, "0"),
+          SECOND - 500 - i * 1000,
+          "a/b",
+        ),
+      ),
+    ];
+    const base = full(A, null);
+    if (!("config" in base)) throw new Error("a full answer has its config");
+    const answer: CodeRecordAnswer = {
+      ...base,
+      config: {
+        tree: null,
+        parsed: { keys: { decisions: ["record/decisions"] }, warnings: [] },
+      },
+      projects: [
+        project("", null, []),
+        project("a", "", own),
+        project("a/b", "a", sub),
+      ],
+      branches: [
+        {
+          name: "refs/heads/feature",
+          sha: B,
+          ahead: 3,
+          behind: 1000,
+          capped: true,
+          ahead_capped: false,
+          behind_capped: true,
+          last: commit(B, SECOND),
+        },
+      ],
+      branches_total: 4,
+      for_you: [
+        {
+          path: "a/STATUS.md",
+          branch: "refs/heads/main",
+          project: "a",
+          line: 3,
+          text: "Decide the wrap width.",
+          last: null,
+        },
+      ],
+    };
+    const out = await withCollab(async (plain) => {
+      const access = withEngine(plain, scripted([answer], []));
+      push(access, ZERO, A, T0);
+      await RecordOps.compute(access, T0 + 1_500);
+      // Index rows as a pass leaves them: decisions under a and a/b, and issues assigned to mona.
+      const row = (
+        path: string,
+        project: string,
+        kind: "decision" | "issue",
+        front: Record<string, string | string[]>,
+        at: number,
+        more: { decided?: number; feedback?: boolean } = {},
+      ): void => {
+        access.context.sql.exec(
+          "INSERT INTO record_files (path, project, kind, title, front, state, body, body_truncated, " +
+            "added_sha, added_at, added_by, changed_sha, changed_at, changed_by, decided_sha, decided_at, decided_by, " +
+            "feedback_sha, feedback_at, feedback_by, built_from) " +
+            "VALUES (?, ?, ?, ?, ?, ?, '', 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+          path,
+          project,
+          kind,
+          path,
+          JSON.stringify(front),
+          typeof front["state"] === "string" ? front["state"] : null,
+          A,
+          at,
+          JSON.stringify({ accountId: 2, name: "Mona" }),
+          A,
+          at,
+          JSON.stringify({ accountId: 2, name: "Mona" }),
+          more.decided === undefined ? null : A,
+          more.decided ?? null,
+          more.decided === undefined
+            ? null
+            : JSON.stringify({ accountId: 1, name: "Octo" }),
+          more.feedback === true ? B : null,
+          more.feedback === true ? at : null,
+          more.feedback === true
+            ? JSON.stringify({ accountId: 1, name: "Octo" })
+            : null,
+          A,
+        );
+      };
+      row(
+        "a/record/decisions/width.md",
+        "a",
+        "decision",
+        { for: ["@Octo"] },
+        T0 + 3,
+      );
+      row(
+        "a/record/decisions/nobody.md",
+        "a",
+        "decision",
+        { decided: "" },
+        T0 + 2,
+      );
+      row("a/b/record/decisions/fonts.md", "a/b", "decision", {}, T0 + 1, {
+        feedback: true,
+      });
+      row(
+        "a/record/decisions/done.md",
+        "a",
+        "decision",
+        { decided: ["yes"] },
+        T0,
+        { decided: T0 + 9 },
+      );
+      row(
+        "a/issues/wrap.md",
+        "a",
+        "issue",
+        { assignees: ["@MONA"], state: "doing" },
+        T0 + 5,
+      );
+      row(
+        "a/issues/shipped.md",
+        "a",
+        "issue",
+        { assignees: "mona", state: "done" },
+        T0 + 6,
+      );
+      row(
+        "a/b/issues/kern.md",
+        "a/b",
+        "issue",
+        { assignees: ["octo"] },
+        T0 + 7,
+      );
+      return {
+        root: RecordOps.summary(access, "", {
+          owner: true,
+          accountId: 1,
+          login: "octo",
+        }),
+        mona: RecordOps.summary(access, "", {
+          owner: false,
+          accountId: 2,
+          login: "mona",
+        }),
+        anonymous: RecordOps.summary(access, "a/b", {
+          owner: false,
+          accountId: null,
+          login: null,
+        }),
+        rootReader: RecordOps.summary(access, "", {
+          owner: false,
+          accountId: 2,
+          login: "mona",
+        }),
+        a: RecordOps.summary(access, "a", {
+          owner: true,
+          accountId: 1,
+          login: "octo",
+        }),
+        b: RecordOps.summary(access, "a/b", {
+          owner: true,
+          accountId: 1,
+          login: "octo",
+        }),
+      };
+    });
+    expect(out.root.branches).toMatchObject([
+      { capped: true, aheadCapped: false, behindCapped: true },
+    ]);
+    expect(out.root.branchesTotal).toBe(4);
+    expect(out.root.branchesTruncated).toBe(true);
+    expect(out.root.config).toEqual({
+      status: ["STATUS.md"],
+      plan: ["PLAN.md"],
+      include: [],
+      exclude: [],
+      branch: "project/{name}",
+      issues: "issues",
+      decisions: "record/decisions",
+    });
+    // The root holds a, which holds b: two below the root, one below a.
+    expect(out.root.project?.below).toBe(2);
+    expect(out.root.projects).toMatchObject([{ path: "a", below: 1 }]);
+    expect(out.root.forYou).toHaveLength(1);
+    expect(out.rootReader.forYou).toEqual([]);
+    expect(out.a.forYou).toHaveLength(1);
+    expect(out.b.forYou).toEqual([]);
+    // a's page: its 20 and b's 15, the shared commit once, newest first: 34, a page of 30 and more.
+    expect(out.a.projectActivity).toHaveLength(30);
+    expect(out.a.activityMore).toBe(true);
+    const ats = out.a.projectActivity.map((x) => x.at);
+    expect(ats).toEqual([...ats].sort((x, y) => y - x));
+    expect(new Set(out.a.projectActivity.map((x) => x.sha)).size).toBe(30);
+    expect(out.a.branches).toEqual([]);
+    expect(out.a.branchesTruncated).toBe(false);
+    expect(out.b.projectActivity).toHaveLength(15);
+    expect(out.b.activityMore).toBe(false);
+    expect(out.b.project?.below).toBe(0);
+    // Decisions: three open (newest first), one decided; the issues key is the default's.
+    const paths = (ds: readonly { readonly path: string }[] | undefined) =>
+      ds?.map((d) => d.path);
+    expect(paths(out.root.decisions?.open)).toEqual([
+      "a/record/decisions/width.md",
+      "a/record/decisions/nobody.md",
+      "a/b/record/decisions/fonts.md",
+    ]);
+    expect(out.root.decisions?.openTotal).toBe(3);
+    expect(paths(out.root.decisions?.decided)).toEqual([
+      "a/record/decisions/done.md",
+    ]);
+    expect(out.root.decisions?.decided[0]?.decision.decided?.at).toBe(T0 + 9);
+    expect(out.root.decisions?.decidedMore).toBe(false);
+    // octo is named by one, and administers the repository for the two that name nobody.
+    expect(paths(out.root.decisions?.forYou)).toEqual([
+      "a/record/decisions/width.md",
+      "a/record/decisions/nobody.md",
+      "a/b/record/decisions/fonts.md",
+    ]);
+    // mona asked them all; only fonts has feedback.
+    expect(paths(out.mona.decisions?.forYou)).toEqual([
+      "a/b/record/decisions/fonts.md",
+    ]);
+    expect(paths(out.b.decisions?.open)).toEqual([
+      "a/b/record/decisions/fonts.md",
+    ]);
+    // Assigned: open ones only, the viewer's, under the page.
+    expect(paths(out.mona.issues?.forYou)).toEqual(["a/issues/wrap.md"]);
+    expect(paths(out.root.issues?.forYou)).toEqual(["a/b/issues/kern.md"]);
+    expect(out.anonymous.issues).toEqual({ forYou: [], forYouMore: false });
+    expect(out.anonymous.decisions?.forYou).toEqual([]);
   });
 });

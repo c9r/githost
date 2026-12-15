@@ -4,7 +4,6 @@ export type BindingKind = "durable-object" | "r2" | "service" | "d1";
 /** How src/budget.ts counts each binding; any other object binding counts every call. */
 // Queue producers are listed as services: every send and sendBatch counts one.
 export const BINDINGS: Record<string, BindingKind> = {
-  REGISTRY: "durable-object",
   REPO: "durable-object",
   ACCOUNT: "durable-object",
   INBOX: "durable-object",
@@ -12,7 +11,7 @@ export const BINDINGS: Record<string, BindingKind> = {
   RUNNER_QUEUE: "durable-object",
   EngineDomain: "durable-object",
   RunnerDomain: "durable-object",
-  // Global read copies (src/mirror.ts): one per statement run or batch.
+  // The directory (src/directory/): one per statement run or batch.
   accounts: "d1",
   packs: "r2",
   WebService: "service",

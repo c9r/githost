@@ -102,7 +102,13 @@ async function routeRecord(
   const reader = await can(access, "contents:read");
   switch (route.method + " " + route.path) {
     case "GET /record":
-      return json(RecordOps.summary(access, projectParam(url)));
+      return json(
+        RecordOps.summary(access, projectParam(url), {
+          owner: reader.role === "admin",
+          accountId: reader.subject.accountId,
+          login: reader.subject.login,
+        }),
+      );
     case "GET /record/files":
       return json(RecordOps.files(access, parseFiles(url)));
     case "GET /record/board": {

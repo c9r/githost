@@ -2,12 +2,15 @@
 // record pass keeps (record-ops.ts). can() once (one subrequest), then fixed local reads.
 import {
   anonymous,
+  FRONTS,
   job,
   principal,
   type Route,
+  service,
 } from "@githost/lib/route-table";
 
-const read = [anonymous, principal, job];
+/** The fronts' reads (api's REST record, mcp's `record` tool, web's pages) on the caller's seal. */
+const read = [anonymous, principal, job, service(FRONTS, "collab")];
 const write = [principal];
 /** can() 1, the caller's login ≤ 1, the engine's blobs ≤ 1, commitFiles ≤ 9 (record-writes.ts). */
 const WRITE_SUBREQUESTS = 12;

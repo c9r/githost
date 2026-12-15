@@ -265,13 +265,17 @@ function readKeys(sql: SqlStorage, keys: readonly string[], now: number): void {
 
 // ---- the routes ----
 
-/** The list: unread unless `all`, newest first, a page after `cursor`. Done threads never. */
+/**
+ * The list: unread unless `all`, newest first, a page after `cursor`. Done threads never. `next`
+ * follows the page's last row read, so a row left out (a subject no longer understood) never ends
+ * the list early.
+ */
 function listThreads(
   sql: SqlStorage,
   q: Inbox.ThreadsQuery,
   after: { readonly updatedAt: number; readonly threadId: number } | null,
   scope: Inbox.RepoScope,
-): Inbox.Thread[] {
+): Inbox.ThreadsAnswer {
   const scoped = scopeTerm(scope, "t.repo_id");
   const where = ["t.done = 0", scoped.sql];
   const args: (string | number)[] = [...scoped.args];
@@ -296,7 +300,7 @@ function listThreads(
     where.push("(t.updated_at < ? OR (t.updated_at = ? AND t.thread_id < ?))");
     args.push(after.updatedAt, after.updatedAt, after.threadId);
   }
-  return sql
+  const rows = sql
     .exec<ThreadRow>(
       "SELECT " +
         COLUMNS +
@@ -306,9 +310,15 @@ function listThreads(
       ...args,
       q.limit,
     )
-    .toArray()
-    .map(threadOf)
-    .filter(keep);
+    .toArray();
+  const last = rows.at(-1);
+  return {
+    threads: rows.map(threadOf).filter(keep),
+    next:
+      rows.length === q.limit && last !== undefined
+        ? String(last.updatedAt) + "." + String(last.threadId)
+        : null,
+  };
 }
 
 /** One thread, not done, within the scope. */

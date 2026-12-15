@@ -30,6 +30,11 @@ export interface KvResource {
 export interface QueueConsumer {
   readonly queue: string;
   readonly maxBatchSize: number;
+  /**
+   * The most subrequests one message makes, from the consumer's route table: a batch is one
+   * invocation, so check:workers holds maxBatchSize × this within the Worker's `subrequests`.
+   */
+  readonly subrequestsPerMessage: number;
   readonly maxBatchTimeout: number;
   readonly maxRetries: number;
   readonly deadLetterQueue?: string | undefined;
@@ -150,11 +155,12 @@ export interface WorkerResources {
    */
   readonly choices: readonly SecretChoice[];
   /**
-   * The most subrequests one invocation makes, from the Worker's own route and consumer table:
-   * its `limits.subrequests`, so a request that would make more is refused in production rather
-   * than billed. Absent until the Worker's port declares it (config/workers.ts UNBOUNDED).
+   * The most subrequests one invocation makes: its worst route, consumer batch, alarm or cron, from
+   * the Worker's own route table. Its `limits.subrequests` is this plus a margin (subrequestLimit),
+   * so an invocation that would make more is refused in production rather than billed. Every
+   * Worker declares one: none is left on the platform's default (check:workers).
    */
-  readonly subrequests?: number | undefined;
+  readonly subrequests: number;
   /**
    * The schedules its scheduled() handler runs on (Cloudflare cron triggers). Absent: none. Locally
    * nothing fires them; tests call the handler, and serve can through Miniflare's scheduled route.
@@ -170,8 +176,19 @@ export interface WorkerResources {
 /** A Worker's resources module: `resources(mode)`. */
 export type ResourcesOf = (mode: Mode) => WorkerResources;
 
-/** Nothing: a start for a Worker's resources. */
-export const NONE: WorkerResources = {
+/**
+ * A Worker's production `limits.subrequests`: its declared bound plus a margin (program
+ * system-design.md, "Depth and subrequests, by construction"). The bound is what its route table
+ * says its worst invocation makes, and the serve's count holds every route to its own bound; the
+ * margin is room for what a bound can't see (a runtime that starts counting a call it didn't), not
+ * for a route that outgrows its bound. A quarter, and at least 2.
+ */
+export function subrequestLimit(bound: number): number {
+  return bound + Math.max(2, Math.ceil(bound / 4));
+}
+
+/** No resources, to spread under a Worker's own: every Worker still declares its `subrequests`. */
+export const NONE: Omit<WorkerResources, "subrequests"> = {
   d1: [],
   r2: [],
   kv: [],
@@ -211,11 +228,13 @@ export function consumer(
   production: number,
   maxRetries: number,
   deadLetterQueue: string | undefined,
+  subrequestsPerMessage: number,
 ): QueueConsumer {
   const p = mode === "production";
   return {
     queue,
     maxBatchSize: p ? production : local,
+    subrequestsPerMessage,
     maxBatchTimeout: p ? 1 : 0,
     maxRetries,
     deadLetterQueue,
