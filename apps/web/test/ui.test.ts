@@ -2008,6 +2008,13 @@ void describe("server rendering", () => {
     assert.match(mine, /ada\/old-bot/);
     // Each one's repositories and latest act, from ada's Tenant (GET /feed/agents).
     assert.match(mine, />2 repositories<\/a> · active <time/);
+    // Revoked last, as main lists them, saying when it was created: its grants stay while it's
+    // revoked, so no count reads as none.
+    assert.match(mine, /ada\/builder-1[\s\S]*ada\/old-bot/);
+    assert.match(
+      mine.slice(mine.indexOf(">ada/old-bot<")),
+      /^[\s\S]*?created <time[^>]*>Nov 3/,
+    );
     // Paging links land on the list.
     assert.doesNotMatch(mine, /href="[^"]*after=[^"#]*"/);
     // An org's agents, for its owner: the same panel, on the org's Account.
@@ -2532,7 +2539,7 @@ void describe("server rendering", () => {
     assert.match(org, /acceptance\/scout/);
     assert.match(
       org.slice(org.indexOf('id="people-h"')),
-      />grace<[\s\S]*?Writes every repository in acceptance<\/span><span class="ag-dot"[^>]*>admin on <a href="\/acceptance\/atlas"/,
+      />grace<[\s\S]*?Writes every repository in acceptance · administers <a href="\/acceptance\/atlas"/,
     );
     // An agent sees its person's, as main showed it.
     const asAgent = await (
