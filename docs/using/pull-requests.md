@@ -67,6 +67,8 @@ approve what its maker wrote, its approval doesn't count for what another of its
 wrote, and neither does its maker's for what it wrote. Two of their approvals count as one. The merge
 panel names whom an approval counted as. To have an agent review independently, give it a role of its
 own on the repository, under **Settings › Access** or through a team: it then counts as itself.
+One case is missing: when an agent pushes to a pull request's branch in a fork, that push counts as the
+agent's own, not its maker's.
 
 ## Merge
 

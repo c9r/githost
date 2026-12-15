@@ -163,6 +163,8 @@ function closeOne(
             by.accountId === access.context.entity.ownerId
               ? "owner"
               : "collaborator",
+          // Closing an issue is nothing a review counts.
+          countsAs: null,
         });
   IssuesOps.setState(
     access,

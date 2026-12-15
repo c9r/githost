@@ -670,7 +670,15 @@ async function followStep(
       MergeQueuePath.domainPath,
       actor === null
         ? null
-        : { actor: m.by, role: null, relation: "contributor", chain: [] },
+        : {
+            actor: m.by,
+            role: null,
+            relation: "contributor",
+            chain: [],
+            // A gap: the head's push doesn't say whom its pusher counts as here, so an agent that
+            // pushed there counts as itself (docs/using/pull-requests.md).
+            countsAs: null,
+          },
       {
         branch: m.ref,
         before: m.before,

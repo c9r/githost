@@ -8,12 +8,11 @@ order: 2
 
 `pnpm install --frozen-lockfile` installs the JavaScript dependencies and fetches the Rust crates. It never compiles. When another of your checkouts has already built the engine and runner from the same Rust sources, the install copies them from the bin cache (below). Otherwise it leaves them for the first build.
 
-`pnpm build`, or the first `pnpm acceptance:serve`, builds whatever is missing:
+`pnpm build`, or the first `pnpm serve:system`, builds whatever is missing:
 
 - the native engine and CI runner (Rust, release profile with thin LTO);
-- the gateway's WebAssembly (`wire.wasm`, `commit.wasm`);
-- the web UI (Astro);
-- the MCP views.
+- the WebAssembly (`wire.wasm`, `commit.wasm`);
+- the Workers, the web UI (Astro) among them.
 
 They build in parallel. The engine and runner are almost all of the time: about 2½–4 minutes from a cold start on a laptop-class machine. Everything else finishes underneath them. `GITHOST_SKIP_PREBUILD=1` makes the install skip even the copy.
 
@@ -26,13 +25,13 @@ Most commits don't touch the Rust sources, so a fresh clone would otherwise comp
 - **Where:** `$XDG_CACHE_HOME/githost/bin` if `XDG_CACHE_HOME` is set, else `~/Library/Caches/githost/bin` on macOS, `%LOCALAPPDATA%\githost\bin` on Windows, and `~/.cache/githost/bin` elsewhere. Each entry is about 33 MB for the pair. The four most recently used entries of each binary are kept, and entries unused for a week are removed.
 - **When it's used:** an entry is keyed by the source hash of the binary's inputs (`Cargo.toml`, `Cargo.lock`, `.cargo/` and the crate's sources), the host triple and the compiler. Serve checks the hash the binary reports before starting it. A build with flags the hash doesn't cover (`RUSTFLAGS`, `CARGO_PROFILE_*` and the like) neither reads nor fills the cache.
 - **What fills it:** only your own builds. Nothing is ever downloaded into it. The build creates the directory readable only by you. It won't use the directory, or any binary in it, if it's owned by another user or writable by group or others, and then it compiles as usual.
-- **Turning it off:** `GITHOST_BIN_CACHE=off pnpm install --frozen-lockfile` (also for `pnpm acceptance:serve` and `node scripts/build.ts`). `GITHOST_BIN_CACHE=<dir>` puts it in another directory you own, which keeps the 40 newest entries. Several checkouts on one machine, such as a team of agents working as one user, can share one directory that way.
+- **Turning it off:** `GITHOST_BIN_CACHE=off pnpm install --frozen-lockfile` (also for `pnpm serve:system` and `node scripts/build.ts`). `GITHOST_BIN_CACHE=<dir>` puts it in another directory you own, which keeps the 40 newest entries. Several checkouts on one machine, such as a team of agents working as one user, can share one directory that way.
 
 To force a full native build, turn the cache off, or delete the cache directory.
 
 ## Test serves share the machine
 
-A test suite that starts a serve (the api, web, gh, battery, signin, billing, serve and upgrade suites) first takes one of `GITHOST_SERVE_SLOTS` slots (default 12) kept beside the binary cache. It holds the slot until it exits, so at most twelve suites serve at once across every checkout that shares the cache. A suite that has to wait logs `serve slots: waiting for one of 12 …` once a minute. Set `GITHOST_SERVE_SLOTS=0` to run without the cap, or a larger number on a machine with room for more. `pnpm acceptance:serve` never waits for a slot.
+A test suite that starts a serve (the api, web, gh, battery, signin, billing, serve and upgrade suites) first takes one of `GITHOST_SERVE_SLOTS` slots (default 12) kept beside the binary cache. It holds the slot until it exits, so at most twelve suites serve at once across every checkout that shares the cache. A suite that has to wait logs `serve slots: waiting for one of 12 …` once a minute. Set `GITHOST_SERVE_SLOTS=0` to run without the cap, or a larger number on a machine with room for more. `pnpm serve:system` never waits for a slot.
 
 ## What a serve logs
 
