@@ -30,6 +30,11 @@ interface RepoEnv {
   readonly packs: R2Bucket;
   /** KV: rendered Markdown, keyed by source hash, renderer version and context. */
   readonly rendered: KVNamespace;
+  /**
+   * KV: the read caches the Repo DO keeps (system-design.md, "Read caches kept by the owning DO"):
+   * content-addressed code reads (code-cache.ts) under `code/`.
+   */
+  readonly reads: KVNamespace;
   /** Webhook deliveries, consumed by this Worker. */
   readonly HookDeliveriesQueue: Queue;
   /** RunnerQueue's session moves, consumed in auth (Account applies each past its last seq). */
