@@ -11,6 +11,7 @@ import * as Acts from "../acts/acts.ts";
 import type { SqlStorage } from "@cloudflare/workers-types";
 import type { Migration } from "@githost/lib/migrate";
 import migration0001 from "../../migrations/pulls/0001-pulls.sql";
+import migration0002 from "../../migrations/pulls/0002-sweep.sql";
 import type * as Issues from "../issues/issues.ts";
 import * as IssuesSql from "../issues/issues-sql.ts";
 import type * as Repo from "../repo/repo.ts";
@@ -18,6 +19,7 @@ import type * as Pulls from "./pulls.ts";
 
 const pullsMigrations: readonly Migration[] = [
   { aspect: "pulls", version: 1, name: "pulls", sql: migration0001 },
+  { aspect: "pulls", version: 2, name: "sweep", sql: migration0002 },
 ];
 
 /** The aspect's versions table (@githost/lib/versions). */
@@ -508,14 +510,9 @@ function selectPulls(
   repoId: number,
   query: Pulls.Query,
   limit: number,
-): Repo.Page<Pulls.Stored> {
+): Issues.List<Pulls.Stored> {
   const where: string[] = [];
   const values: (string | number)[] = [];
-  const state = query.state ?? "open";
-  if (state !== "all") {
-    where.push("i.state = ?");
-    values.push(state);
-  }
   if (query.base !== undefined) {
     where.push("p.base_ref = ?");
     values.push(query.base);
@@ -523,6 +520,17 @@ function selectPulls(
   if (query.head !== undefined) {
     where.push("p.head_repo_id = ? AND p.head_ref = ?");
     values.push(query.head.repoId, query.head.ref);
+  }
+  const counts = IssuesSql.countStates(
+    sql,
+    "pulls p JOIN issues i ON i.number = p.number",
+    where,
+    values,
+  );
+  const state = query.state ?? "open";
+  if (state !== "all") {
+    where.push("i.state = ?");
+    values.push(state);
   }
   const key =
     (query.sort ?? "created") === "created" ? "p.number" : "i.updated_at";
@@ -575,6 +583,7 @@ function selectPulls(
       rows.length > limit && last !== undefined
         ? String(last.sortKey) + "." + String(last.number)
         : null,
+    counts,
   };
 }
 
@@ -785,6 +794,25 @@ function selectReviewRow(
       reviewId,
     )
     .toArray()[0];
+}
+
+/** Whether pull `number` is a draft; undefined when there's no such pull. */
+function selectDraft(sql: SqlStorage, number: number): boolean | undefined {
+  const row = sql
+    .exec<{ draft: number }>("SELECT draft FROM pulls WHERE number = ?", number)
+    .toArray()[0];
+  return row === undefined ? undefined : row.draft !== 0;
+}
+
+/** One review, read by id: a timeline's `reviewed` event names it. */
+function selectReview(
+  sql: SqlStorage,
+  repoId: number,
+  number: number,
+  reviewId: number,
+): Pulls.ReviewVal | undefined {
+  const row = selectReviewRow(sql, number, reviewId);
+  return row === undefined ? undefined : fromReviewRow(repoId, row);
 }
 
 /** One page of a pull's submitted reviews, oldest first, after review `after`. */
@@ -1454,6 +1482,39 @@ function deleteOutgoing(
     .toArray();
 }
 
+// ---- the retention sweep's mark ----
+
+/** Set the sweep's mark to `due` if it's unset; whether it was (the caller then enqueues pulls/sweep). */
+function armSweep(sql: SqlStorage, due: number): boolean {
+  return (
+    sql
+      .exec(
+        "UPDATE pulls_sweep SET due = ? WHERE one = 1 AND due IS NULL RETURNING due",
+        due,
+      )
+      .toArray().length > 0
+  );
+}
+
+/** Set the mark to the next due time, or clear it (null). */
+function setSweepDue(sql: SqlStorage, due: number | null): void {
+  sql
+    .exec("UPDATE pulls_sweep SET due = ? WHERE one = 1 RETURNING due", due)
+    .toArray();
+}
+
+/**
+ * When the next kept version expires, or null. Every tombstone has a version of the same time, so
+ * this is when the next tombstone is due too.
+ */
+function selectNextSweepDue(sql: SqlStorage): number | null {
+  return sql
+    .exec<{ due: number | null }>(
+      "SELECT MIN(kept_until) AS due FROM pulls_versions",
+    )
+    .one().due;
+}
+
 export type {
   PullRow,
   ReviewRow,
@@ -1468,6 +1529,9 @@ export type {
 };
 export {
   pullsMigrations as migrations,
+  armSweep,
+  setSweepDue,
+  selectNextSweepDue,
   VERSIONS_TABLE,
   nextId,
   insertPull as insert,
@@ -1485,6 +1549,8 @@ export {
   insertReview,
   selectReviewRow,
   selectReviews,
+  selectReview,
+  selectDraft,
   selectStanding,
   selectStaleApprovals,
   updateReview,

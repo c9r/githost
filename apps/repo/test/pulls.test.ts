@@ -2,6 +2,7 @@
 // decision, stale approvals on a push, pending reviews, threads, waiting-on, merging, and undo.
 import { describe, expect, it } from "vitest";
 import * as IssuesOps from "../src/issues/issues-ops.ts";
+import * as IssuesSql from "../src/issues/issues-sql.ts";
 import * as PullsOps from "../src/pulls/pulls-ops.ts";
 import * as PullsSql from "../src/pulls/pulls-sql.ts";
 import type * as Pulls from "../src/pulls/pulls.ts";
@@ -16,7 +17,7 @@ import {
   thrown,
   withAct,
   withCollab,
-} from "./fixtures/collab.ts";
+} from "./fixtures/collab-world.ts";
 
 const owner = acting(OWNER, "admin");
 const agent = acting(AGENT, "write", OWNER);
@@ -389,5 +390,106 @@ describe("pulls: every change can be undone", () => {
     expect(out.restored).toBe("approved");
     expect(out.stranger).toBe(403);
     expect(out.back?.comments.map((c) => c.body)).toEqual(["Note."]);
+  });
+});
+
+describe("pulls: the page read", () => {
+  it("puts a submitted review in the timeline and reads it with the window", async () => {
+    const out = await withCollab((access) => {
+      const n = open(access).number;
+      const review = PullsOps.submitReview(
+        access,
+        owner,
+        n,
+        { event: "APPROVE" },
+        T0 + 1,
+      );
+      return {
+        review,
+        author: PullsOps.readPullPage(access, agent, n, {}),
+        anonymous: PullsOps.readPullPage(access, null, n, {}).viewer.pull,
+        reader: PullsOps.readPullPage(access, reader, n, {}).viewer.pull,
+      };
+    });
+    const events = out.author.timeline.head.flatMap((item) =>
+      item.kind === "event" ? [item.event.data] : [],
+    );
+    expect(events).toContainEqual({
+      event: "reviewed",
+      reviewId: out.review.reviewId,
+      state: "APPROVED",
+    });
+    expect(out.author.reviews.map((r) => r.reviewId)).toEqual([
+      out.review.reviewId,
+    ]);
+    expect(out.author.pull.reviewState).toBe("approved");
+    expect(out.author.pending).toBeNull();
+    expect(out.author.viewer.pull.review.allowed).toBe(true);
+    expect(out.author.viewer.pull.approve.reason).toBe(
+      "You can't approve your own pull request.",
+    );
+    expect(out.author.viewer.pull.resolve.allowed).toBe(true);
+    expect(out.reader.approve.allowed).toBe(true);
+    expect(out.reader.dismiss.allowed).toBe(false);
+    expect(out.anonymous.review.hint).toBe("Sign in to review.");
+  });
+});
+
+describe("pulls: linked pull requests on an issue page", () => {
+  it("reads a same-repository source with its draft, and a foreign one as ids only", async () => {
+    const out = await withCollab((access) => {
+      const issue = IssuesOps.openIssue(
+        access,
+        owner,
+        { create: { title: "Header" }, mentions: [] },
+        T0,
+      ).number;
+      const pull = open(access, "feature", true).number;
+      for (const [repoId, number] of [
+        [1001, pull],
+        [2002, 7],
+      ] as const)
+        IssuesSql.insertEvent(
+          access.context.sql,
+          issue,
+          agent.actor,
+          {
+            event: "cross-referenced",
+            sourceRepoId: repoId,
+            sourceNumber: number,
+          },
+          T0 + 2,
+        );
+      return PullsOps.readIssuePage(
+        access,
+        null,
+        issue,
+        {},
+      ).timeline.head.flatMap((item) =>
+        item.kind === "event" && item.event.source !== null
+          ? [item.event.source]
+          : [],
+      );
+    });
+    expect(out).toEqual([
+      {
+        repoId: 1001,
+        number: 2,
+        title: "Wrap the header",
+        isPull: true,
+        state: "open",
+        draft: true,
+        mergedAt: null,
+      },
+      {
+        repoId: 2002,
+        number: 7,
+        title: null,
+        isPull: null,
+        state: null,
+        draft: null,
+        mergedAt: null,
+      },
+    ]);
   });
 });

@@ -9,7 +9,11 @@ import {
   readVersion,
   recordVersion,
   RESTORE_WINDOW_MS,
+  sweepVersions,
 } from "@githost/lib/versions";
+import * as Queue from "@githost/lib/queue";
+import * as QueueSql from "@githost/lib/queue-sql";
+import * as StoredSql from "../stored/stored-sql.ts";
 import type * as Events from "../events/events.ts";
 import type * as Issues from "../issues/issues.ts";
 import * as IssuesOps from "../issues/issues-ops.ts";
@@ -21,8 +25,8 @@ import * as PullsSql from "./pulls-sql.ts";
 
 /** Open pulls one branch may head (one per base): a push to it moves each, all in that push. */
 const MAX_TRACKING = 100;
-/** Tombstones purged per alarm step. */
-const PURGE_PAGE = 100;
+/** Rows a sweep step purges per table: a bounded page. */
+const SWEEP_PAGE = 100;
 /** Comments a thread read returns. */
 const THREAD_COMMENTS = 100;
 
@@ -82,13 +86,23 @@ function keep(
   reason: string,
   now: number,
 ): void {
-  recordVersion(access.context.sql, PullsSql.VERSIONS_TABLE, {
+  const kept = recordVersion(access.context.sql, PullsSql.VERSIONS_TABLE, {
     thingId,
     prior: JSON.stringify(prior),
     actor: acting?.actor.accountId,
     reason,
     at: now,
   });
+  // The repository's stored bytes count kept versions, in this same transaction.
+  StoredSql.addStoredBytes(access.context.sql, kept.bytes);
+  // A kept version (and the tombstone beside it) is due at the window's end: arm the sweep.
+  const due = now + RESTORE_WINDOW_MS;
+  if (PullsSql.armSweep(access.context.sql, due))
+    QueueSql.enqueue(
+      access.context.sql,
+      { type: "pulls/sweep" },
+      { priority: Queue.PRIORITY_BACKGROUND, scheduled: due },
+    );
 }
 
 /** A timeline event on the pull's issue part, and its Repo event. */
@@ -758,6 +772,14 @@ function settleReview(
   // Reviewing answers the request, as on GitHub.
   PullsSql.deleteReviewer(sql, row.number, "account", acting.actor.accountId);
   decide(access, row.number);
+  // The review's place in the timeline: the page reads the review itself by this id.
+  IssuesSql.insertEvent(
+    sql,
+    row.number,
+    acting.actor,
+    { event: "reviewed", reviewId, state },
+    now,
+  );
   IssuesOps.emit(
     access,
     acting,
@@ -1164,6 +1186,47 @@ function mustReviewComment(
   return row;
 }
 
+/**
+ * POST /pulls/comments/:id/reactions: the comment must be live, and a locked conversation takes
+ * reactions from write up. The reaction itself is the issues aspect's (it owns reactions). No await
+ * separates the check from the write, so nothing interleaves.
+ */
+function reactOnLine(
+  access: Repo.ContextAccess,
+  acting: Issues.Acting,
+  commentId: number,
+  content: Issues.Reaction,
+  now: number,
+): boolean {
+  const comment = mustReviewComment(access, commentId);
+  const issue = mustIssueRow(access, comment.number);
+  if (issue.locked !== 0 && !IssuesOps.atLeast(acting, "write"))
+    forbidden("this conversation is locked");
+  return IssuesOps.react(
+    access,
+    acting,
+    { subject: "review-comment", subjectId: commentId, content },
+    now,
+  );
+}
+
+/** DELETE /pulls/comments/:id/reactions/:content: the caller's own. */
+function unreactOnLine(
+  access: Repo.ContextAccess,
+  acting: Issues.Acting,
+  commentId: number,
+  content: Issues.Reaction,
+  now: number,
+): void {
+  mustReviewComment(access, commentId);
+  IssuesOps.unreact(
+    access,
+    acting,
+    { subject: "review-comment", subjectId: commentId, content },
+    now,
+  );
+}
+
 /** PATCH /pulls/comments/:id: the author or triage; the prior body is kept. */
 function editLineComment(
   access: Repo.ContextAccess,
@@ -1330,6 +1393,62 @@ function fieldOf(v: unknown, name: string): unknown {
     return undefined;
   const f: unknown = Reflect.get(v, name);
   return f;
+}
+
+/**
+ * Whether `acting` may read `thingId`'s history: who may make the change (restoreVersion's rules),
+ * as IssuesOps.mayReadHistory says why. A pending review's versions are filtered to its author's
+ * own by the route.
+ */
+function mayReadHistory(
+  access: Repo.ContextAccess,
+  acting: Issues.Acting,
+  thingId: string,
+): boolean {
+  const { sql } = access.context;
+  const [kind, idText] = thingId.split("/");
+  const id = Number(idText);
+  if (!Number.isSafeInteger(id) || id < 1) return false;
+  const own = (authorId: number): boolean =>
+    authorId === acting.actor.accountId;
+  if (kind === "review") {
+    const r = sql
+      .exec<{ authorId: number }>(
+        "SELECT author_id AS authorId FROM reviews WHERE review_id = ?",
+        id,
+      )
+      .toArray()[0];
+    return (
+      r !== undefined && (own(r.authorId) || IssuesOps.atLeast(acting, "write"))
+    );
+  }
+  if (kind === "review-comment") {
+    const row = PullsSql.selectReviewCommentRow(sql, id);
+    return (
+      row !== undefined &&
+      (own(row.authorId) || IssuesOps.atLeast(acting, "triage"))
+    );
+  }
+  if (kind === "thread") {
+    const thread = PullsSql.selectThreadRow(sql, id);
+    const issue =
+      thread === undefined
+        ? undefined
+        : IssuesSql.selectRow(sql, thread.number);
+    return (
+      issue !== undefined &&
+      (own(issue.authorId) || IssuesOps.atLeast(acting, "write"))
+    );
+  }
+  if (kind === "pending") return true;
+  if (kind === "pull") {
+    const issue = IssuesSql.selectRow(sql, id);
+    return (
+      issue !== undefined &&
+      (own(issue.authorId) || IssuesOps.atLeast(acting, "triage"))
+    );
+  }
+  return false;
 }
 
 /**
@@ -1624,19 +1743,202 @@ function restoreVersion(
   });
 }
 
-/** One bounded step of the retention alarm: purge review comments past the window. More due? */
-function purgeTombstones(access: Repo.ContextAccess, now: number): boolean {
+/** What one sweep step did: the bytes it freed (off the payer's usage), and when it runs next. */
+interface SweepStep {
+  readonly bytes: number;
+  readonly next: number | null;
+}
+
+/**
+ * pulls/sweep's work: one bounded step of retention, in one transaction. It purges a page of the
+ * tombstones and a page of the versions past the restore window, then sets the sweep's mark to when
+ * it's next due (now, if a page was full) and enqueues itself for then, or clears the mark.
+ */
+function sweep(access: Repo.ContextAccess, now: number): SweepStep {
   const { context } = access;
-  return context.storage.transactionSync(() =>
-    PullsSql.purgeReviewComments(
+  const before = now - RESTORE_WINDOW_MS;
+  return context.storage.transactionSync(() => {
+    const tombstones = PullsSql.purgeReviewComments(
       context.sql,
-      now - RESTORE_WINDOW_MS,
-      PURGE_PAGE,
+      before,
+      SWEEP_PAGE,
+    );
+    const swept = sweepVersions(context.sql, PullsSql.VERSIONS_TABLE, now, {
+      page: SWEEP_PAGE,
+    });
+    const next =
+      tombstones || swept.more ? now : PullsSql.selectNextSweepDue(context.sql);
+    PullsSql.setSweepDue(context.sql, next);
+    if (next !== null)
+      QueueSql.enqueue(
+        context.sql,
+        { type: "pulls/sweep" },
+        { priority: Queue.PRIORITY_BACKGROUND, scheduled: next },
+      );
+    StoredSql.addStoredBytes(context.sql, -swept.bytes);
+    return { bytes: swept.bytes, next };
+  });
+}
+
+// ---- the page read ----
+
+const ALLOWED: Issues.Allowance = { allowed: true, reason: null, hint: null };
+
+function refused(reason: string, hint: string | null): Issues.Allowance {
+  return { allowed: false, reason, hint };
+}
+
+/** The review controls' allowances: the same rules submitReview, dismissReview and resolveThread keep. */
+function pullAllowances(
+  sql: SqlStorage,
+  acting: Issues.Acting | null,
+  issue: IssuesSql.IssueRow,
+  base: Issues.Viewer,
+): Readonly<Record<Pulls.ViewerAction, Issues.Allowance>> {
+  if (acting === null) {
+    const signIn = refused("You're not signed in.", "Sign in to review.");
+    return {
+      review: signIn,
+      approve: signIn,
+      dismiss: signIn,
+      resolve: signIn,
+    };
+  }
+  const review =
+    issue.state !== "open"
+      ? refused("This pull request is closed.", null)
+      : base.can.comment;
+  const own = issue.authorId === acting.actor.accountId;
+  const write = IssuesOps.atLeast(acting, "write");
+  return {
+    review,
+    approve: !review.allowed
+      ? review
+      : own
+        ? refused("You can't approve your own pull request.", null)
+        : ALLOWED,
+    dismiss: write
+      ? ALLOWED
+      : refused("Dismissing a review needs write access.", null),
+    resolve:
+      own || write
+        ? ALLOWED
+        : refused(
+            "Only the pull request's author or someone with write access can resolve a thread.",
+            null,
+          ),
+  };
+}
+
+/** A timeline item with its same-repository pull source's draft filled (the issues aspect can't). */
+function withDraft(
+  access: Repo.ContextAccess,
+  item: Issues.TimelineItem,
+): Issues.TimelineItem {
+  if (item.kind !== "event") return item;
+  const source = item.event.source;
+  if (source?.isPull !== true) return item;
+  const draft = PullsSql.selectDraft(access.context.sql, source.number) ?? null;
+  return {
+    kind: "event",
+    event: { ...item.event, source: { ...source, draft } },
+  };
+}
+
+function withDrafts(
+  access: Repo.ContextAccess,
+  timeline: Issues.TimelineWindow,
+): Issues.TimelineWindow {
+  const fill = (items: readonly Issues.TimelineItem[]): Issues.TimelineItem[] =>
+    items.map((item) => withDraft(access, item));
+  return {
+    ...timeline,
+    head: fill(timeline.head),
+    middle:
+      timeline.middle === null
+        ? null
+        : { from: timeline.middle.from, items: fill(timeline.middle.items) },
+    tail: fill(timeline.tail),
+  };
+}
+
+/**
+ * GET /issues/:n/page: the issues aspect's read, with the drafts of linked pull requests filled
+ * (the "Linked pull request" band). The route calls this, not IssuesOps' own.
+ */
+function readIssuePage(
+  access: Repo.ContextAccess,
+  acting: Issues.Acting | null,
+  number: number,
+  params: Issues.PageParams,
+): Issues.PageRead {
+  const page = IssuesOps.readIssuePage(access, acting, number, params);
+  return { ...page, timeline: withDrafts(access, page.timeline) };
+}
+
+/** The reviews a timeline window's `reviewed` events name, in the window's order. */
+function windowReviews(
+  access: Repo.ContextAccess,
+  number: number,
+  timeline: Issues.TimelineWindow,
+): Pulls.ReviewVal[] {
+  const items = [
+    ...timeline.head,
+    ...(timeline.middle?.items ?? []),
+    ...timeline.tail,
+  ];
+  return items.flatMap((item) => {
+    if (item.kind !== "event" || item.event.data.event !== "reviewed")
+      return [];
+    const review = PullsSql.selectReview(
+      access.context.sql,
+      access.context.entity.repoId,
+      number,
+      item.event.data.reviewId,
+    );
+    return review === undefined ? [] : [review];
+  });
+}
+
+/**
+ * GET /pulls/:n/page: the pull, what the caller may do, the issue part's timeline window with the
+ * reviews it names, the first threads, and the caller's own pending review.
+ */
+function readPullPage(
+  access: Repo.ContextAccess,
+  acting: Issues.Acting | null,
+  number: number,
+  params: Issues.PageParams,
+): Pulls.PageRead {
+  const pull = mustPull(access, number);
+  const issueRow = mustIssueRow(access, number);
+  const page = readIssuePage(access, acting, number, params);
+  const own =
+    acting === null ? undefined : pendingReview(access, acting, number);
+  return {
+    pull,
+    viewer: {
+      ...page.viewer,
+      pull: pullAllowances(acting, issueRow, page.viewer),
+    },
+    timeline: page.timeline,
+    reviews: windowReviews(access, number, page.timeline),
+    threads: PullsSql.selectThreads(
+      access.context.sql,
+      access.context.entity.repoId,
+      number,
+      0,
+      Pulls.PAGE_THREADS,
+      Pulls.PAGE_THREAD_COMMENTS,
     ),
-  );
+    pending: own ?? null,
+    labels: page.labels,
+    milestones: page.milestones,
+  };
 }
 
 export type {
+  SweepStep,
   PullOpen as Open,
   PullEdit as Edit,
   HeadMove,
@@ -1645,6 +1947,13 @@ export type {
 };
 export {
   MAX_TRACKING,
+  readPullPage,
+  readIssuePage,
+  mayReadHistory,
+  reactOnLine,
+  unreactOnLine,
+  mustPull,
+  mustReviewComment,
   waitingOn,
   refreshWaiting,
   openPull,
@@ -1667,5 +1976,5 @@ export {
   resolveThread,
   threads,
   restoreVersion,
-  purgeTombstones,
+  sweep,
 };
