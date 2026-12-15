@@ -48,4 +48,23 @@ describe("forks", () => {
       ).status,
     ).toBe(422);
   });
+
+  it("syncs a fork's branch, answering GitHub's merge-upstream", async () => {
+    const w = fakeWorld();
+    const r = await call(
+      w,
+      "POST",
+      "/api/v3/repos/acceptance/pin/merge-upstream",
+      {
+        auth: "Bearer " + w.accounts.person.token,
+        body: { branch: "main" },
+      },
+    );
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    expect(r.body).toEqual({
+      message: "This branch is not behind the upstream acceptance:main.",
+      merge_type: "none",
+      base_branch: "acceptance:main",
+    });
+  });
 });

@@ -1,17 +1,22 @@
-// The pack aspect's tables (migrations/packs): packs, pack_garbage, receives, pack_work and
-// pack_jobs. Every write here runs inside the caller's transactionSync (a commit, an expiry, a
+// The pack aspect's tables (migrations/packs): packs, pack_garbage, receives, pack_work, pack_jobs,
+// and reclaim's pack_live and pack_job_roots. Every write here runs inside the caller's transactionSync (a commit, an expiry, a
 // swap), never on its own.
 import type { SqlStorage } from "@cloudflare/workers-types";
 import type { Job } from "@githost/engine/contract";
 import type { Migration } from "@githost/lib/migrate";
+import * as Queue from "@githost/lib/queue";
+import * as QueueSql from "@githost/lib/queue-sql";
 import migration0001 from "../../migrations/packs/0001-packs.sql";
 import migration0002 from "../../migrations/packs/0002-pack-jobs.sql";
 import migration0003 from "../../migrations/packs/0003-receive-seal.sql";
+import migration0004 from "../../migrations/packs/0004-reclaim.sql";
+import type { PackLive } from "./plan.ts";
 
 const packsMigrations: readonly Migration[] = [
   { aspect: "packs", version: 1, name: "packs", sql: migration0001 },
   { aspect: "packs", version: 2, name: "pack-jobs", sql: migration0002 },
   { aspect: "packs", version: 3, name: "receive-seal", sql: migration0003 },
+  { aspect: "packs", version: 4, name: "reclaim", sql: migration0004 },
 ];
 
 /** A pack's cut: the commits it starts from and the tips it reaches (the stream plan's). */
@@ -143,7 +148,17 @@ function insertPack(
   );
 }
 
-/** A pack no ref needs: collect deletes it after the grace. */
+/**
+ * How long a garbage pack stays in R2: a fetch or clone planned from the list just before can still
+ * be reading it (the gateway's PACK_GRACE_MS). Engines stop serving a rewritten pack at once
+ * (`forget`), so the grace is for readers of R2 alone.
+ */
+const COLLECT_GRACE_MS = 15 * 60_000;
+
+/**
+ * A pack no ref needs: packs/collect deletes it from R2 after the grace. Every garbage row arms the
+ * `collect` mark if it isn't armed, with its message, so no writer can leave garbage uncollected.
+ */
 function insertGarbage(
   sql: SqlStorage,
   key: string,
@@ -156,6 +171,68 @@ function insertGarbage(
     now,
     reason,
   );
+  const at = now + COLLECT_GRACE_MS;
+  if (markWork(sql, "collect", at))
+    QueueSql.enqueue(
+      sql,
+      { type: "packs/collect" },
+      { priority: Queue.PRIORITY_BACKGROUND, scheduled: at },
+    );
+}
+
+/**
+ * Up to `limit` garbage keys stored at or before `before`, oldest first, none of them listed again
+ * (a key re-listed stays in R2).
+ */
+function selectCollectable(
+  sql: SqlStorage,
+  before: number,
+  limit: number,
+): string[] {
+  return sql
+    .exec<{ key: string }>(
+      "SELECT g.key FROM pack_garbage g WHERE g.at <= ? AND NOT EXISTS (SELECT 1 FROM packs p WHERE p.key = g.key) ORDER BY g.at LIMIT ?",
+      before,
+      limit,
+    )
+    .toArray()
+    .map((r) => r.key);
+}
+
+/** When the oldest garbage left was recorded, or undefined when there's none. */
+function selectGarbageOldest(sql: SqlStorage): number | undefined {
+  const [row] = sql
+    .exec<{ at: number | null }>("SELECT MIN(at) AS at FROM pack_garbage")
+    .toArray();
+  return row?.at ?? undefined;
+}
+
+/** Garbage deleted from R2 (or handed to the network's ledger): its rows go. */
+function deleteGarbage(sql: SqlStorage, keys: readonly string[]): void {
+  for (const key of keys)
+    sql.exec("DELETE FROM pack_garbage WHERE key = ?", key);
+}
+
+/** A named counter in pack_work's cursor (a step's failures so far), 0 when unset. */
+function selectCount(sql: SqlStorage, name: string): number {
+  const [row] = sql
+    .exec<{ cursor: string | null }>(
+      "SELECT cursor FROM pack_work WHERE name = ?",
+      name,
+    )
+    .toArray();
+  const n = Number(row?.cursor ?? 0);
+  return Number.isSafeInteger(n) ? n : 0;
+}
+
+function setCount(sql: SqlStorage, name: string, n: number): void {
+  if (n === 0) sql.exec("DELETE FROM pack_work WHERE name = ?", name);
+  else
+    sql.exec(
+      "INSERT OR REPLACE INTO pack_work (name, due_at, cursor) VALUES (?, NULL, ?)",
+      name,
+      String(n),
+    );
 }
 
 function insertReceive(sql: SqlStorage, r: ReceiveVal): void {
@@ -264,6 +341,49 @@ function setPurgeCursor(sql: SqlStorage, cursor: string): void {
   );
 }
 
+/** A networked purge has deleted what its own prefix holds; what it borrowed comes next. */
+function markOwnPurged(sql: SqlStorage): void {
+  sql.exec(
+    "INSERT OR REPLACE INTO pack_work (name, due_at, cursor) VALUES ('purge-own', NULL, 'done')",
+  );
+}
+
+function selectOwnPurged(sql: SqlStorage): boolean {
+  return (
+    sql.exec("SELECT 1 FROM pack_work WHERE name = 'purge-own'").toArray()
+      .length > 0
+  );
+}
+
+/**
+ * The listed packs outside `prefix` (borrowed from others in the network), all under the first
+ * such prefix by key, at most `limit`: one owner's at a time, so one delete covers them.
+ */
+function selectBorrowed(
+  sql: SqlStorage,
+  prefix: string,
+  limit: number,
+): string[] {
+  const [first] = sql
+    .exec<{ key: string }>(
+      "SELECT key FROM packs WHERE substr(key, 1, ?) <> ? ORDER BY key LIMIT 1",
+      prefix.length,
+      prefix,
+    )
+    .toArray();
+  if (first === undefined) return [];
+  const owner = first.key.slice(0, first.key.indexOf("/") + 1);
+  return sql
+    .exec<{ key: string }>(
+      "SELECT key FROM packs WHERE substr(key, 1, ?) = ? ORDER BY key LIMIT ?",
+      owner.length,
+      owner,
+      limit,
+    )
+    .toArray()
+    .map((r) => r.key);
+}
+
 /** A purge's objects are all deleted. */
 function markPurged(sql: SqlStorage): void {
   sql.exec(
@@ -330,9 +450,10 @@ type PackJobRow = {
   readonly last_error: string | null;
 };
 
-/** Drop a live pack (a job's input, at its swap). */
+/** Drop a live pack (a job's input, at its swap), and its scan row. */
 function deletePack(sql: SqlStorage, key: string): void {
   sql.exec("DELETE FROM packs WHERE key = ?", key);
+  sql.exec("DELETE FROM pack_live WHERE key = ?", key);
 }
 
 function insertJob(sql: SqlStorage, job: PackJobDef): void {
@@ -429,7 +550,192 @@ function clearWork(sql: SqlStorage, name: string): void {
   sql.exec("UPDATE pack_work SET due_at = NULL WHERE name = ?", name);
 }
 
+/** The last scan's rows for the packs still listed, oldest first (reclaimPick's input). */
+function selectLive(sql: SqlStorage): PackLive[] {
+  return sql
+    .exec<PackLive>(
+      "SELECT l.key, l.bytes, l.live, l.unreachable, l.duplicates FROM pack_live l JOIN packs p ON p.key = l.key ORDER BY p.seq",
+    )
+    .toArray();
+}
+
+/**
+ * A scan's result replaces the last one. Each listed pack's `duplicates` becomes the exact count:
+ * no pack older than one scanned can appear later (merges and pushes append), so a zero stays true.
+ */
+function replaceLive(
+  sql: SqlStorage,
+  scanned: readonly PackLive[],
+  now: number,
+): void {
+  sql.exec("DELETE FROM pack_live");
+  for (const p of scanned) {
+    sql.exec(
+      "INSERT INTO pack_live (key, bytes, live, unreachable, duplicates, at) VALUES (?, ?, ?, ?, ?, ?)",
+      p.key,
+      p.bytes,
+      p.live,
+      p.unreachable,
+      p.duplicates,
+      now,
+    );
+    sql.exec(
+      "UPDATE packs SET duplicates = ? WHERE key = ?",
+      p.duplicates,
+      p.key,
+    );
+  }
+}
+
+/** Whether a frozen pack (over `frozen` bytes) that may overlap older ones was never scanned. */
+function selectUnsettled(sql: SqlStorage, frozen: number): boolean {
+  return (
+    sql
+      .exec(
+        "SELECT 1 FROM packs p WHERE p.bytes > ? AND p.duplicates > 0 AND NOT EXISTS (SELECT 1 FROM pack_live l WHERE l.key = p.key) LIMIT 1",
+        frozen,
+      )
+      .toArray().length > 0
+  );
+}
+
+/** The roots the running rewrite was given (pack_job_roots). */
+function selectJobRoots(sql: SqlStorage): Set<string> {
+  return new Set(
+    sql
+      .exec<{ oid: string }>("SELECT oid FROM pack_job_roots")
+      .toArray()
+      .map((r) => r.oid),
+  );
+}
+
+/** Record the roots a rewrite starts with, replacing the last job's. */
+function setJobRoots(sql: SqlStorage, roots: readonly string[]): void {
+  sql.exec("DELETE FROM pack_job_roots");
+  for (const oid of roots)
+    sql.exec("INSERT OR IGNORE INTO pack_job_roots (oid) VALUES (?)", oid);
+}
+
+/**
+ * A rewrite's output takes its pack's place in the list (same seq), holding nothing an older one
+ * does. Its cut stays true when only unreachable objects left: what's kept links only to what's
+ * kept or to the bottom's history; duplicates left to older packs (`deduplicated`) can break that,
+ * so then it has none. `merged` gains the old pack: the copy holds only its objects, so a push
+ * checked against the old pack doesn't count as overlapping it (insertPack).
+ */
+function replaceInPlace(
+  sql: SqlStorage,
+  old: string,
+  out: {
+    readonly key: string;
+    readonly objects: number;
+    readonly bytes: number;
+    readonly deduplicated: number;
+  },
+): void {
+  sql.exec(
+    `UPDATE packs SET key = ?, objects = ?, bytes = ?, duplicates = 0, merged = CASE WHEN merged IS NULL THEN ? ELSE merged || ',' || ? END${out.deduplicated > 0 ? ", bottom = NULL, heads = NULL" : ""} WHERE key = ?`,
+    out.key,
+    out.objects,
+    out.bytes,
+    old,
+    old,
+    old,
+  );
+  sql.exec("DELETE FROM pack_live WHERE key = ?", old);
+}
+
+/** A pack a rewrite replaced: every grant names it in `forget` until the engine echoes it. */
+function addForget(sql: SqlStorage, key: string): void {
+  const keys = selectForget(sql);
+  if (keys.includes(key)) return;
+  sql.exec(
+    "INSERT INTO pack_work (name, due_at, cursor) VALUES ('forget', NULL, ?) ON CONFLICT (name) DO UPDATE SET cursor = excluded.cursor",
+    JSON.stringify([...keys, key]),
+  );
+}
+
+/**
+ * A rewrite to collect again (pack_work 'reclaim-collect'): its pack, its output's key, and the
+ * extras it stored so far. Set when a root moved during it; the next packs/reclaim starts the same
+ * job again, and the engine walks only what moved.
+ */
+interface CollectVal {
+  readonly pick: string;
+  readonly key: string;
+  readonly extras: readonly string[];
+}
+
+function selectCollect(sql: SqlStorage): CollectVal | undefined {
+  const [row] = sql
+    .exec<{ cursor: string | null }>(
+      "SELECT cursor FROM pack_work WHERE name = 'reclaim-collect'",
+    )
+    .toArray();
+  if (row === undefined || row.cursor === null) return undefined;
+  const v: unknown = JSON.parse(row.cursor);
+  if (typeof v !== "object" || v === null) return undefined;
+  const pick: unknown = "pick" in v ? v.pick : undefined;
+  const key: unknown = "key" in v ? v.key : undefined;
+  const extras: unknown = "extras" in v ? v.extras : undefined;
+  return typeof pick === "string" &&
+    typeof key === "string" &&
+    Array.isArray(extras) &&
+    extras.every((x) => typeof x === "string")
+    ? { pick, key, extras }
+    : undefined;
+}
+
+function setCollect(sql: SqlStorage, collect: CollectVal | undefined): void {
+  if (collect === undefined)
+    sql.exec("DELETE FROM pack_work WHERE name = 'reclaim-collect'");
+  else
+    sql.exec(
+      "INSERT OR REPLACE INTO pack_work (name, due_at, cursor) VALUES ('reclaim-collect', NULL, ?)",
+      JSON.stringify(collect),
+    );
+}
+
+/** When the last scan ended (pack_work 'reclaim-at'), or 0. */
+function selectScannedAt(sql: SqlStorage): number {
+  const [row] = sql
+    .exec<{ cursor: string | null }>(
+      "SELECT cursor FROM pack_work WHERE name = 'reclaim-at'",
+    )
+    .toArray();
+  const n = Number(row?.cursor ?? 0);
+  return Number.isSafeInteger(n) ? n : 0;
+}
+
+function setScannedAt(sql: SqlStorage, at: number): void {
+  sql.exec(
+    "INSERT OR REPLACE INTO pack_work (name, due_at, cursor) VALUES ('reclaim-at', NULL, ?)",
+    String(at),
+  );
+}
+
+/** Set the wake mark `name` to `at`, whatever it was. */
+function setWork(sql: SqlStorage, name: string, at: number): void {
+  sql.exec(
+    "INSERT INTO pack_work (name, due_at) VALUES (?, ?) ON CONFLICT (name) DO UPDATE SET due_at = excluded.due_at",
+    name,
+    at,
+  );
+}
+
+/** When the wake mark `name` is due, or undefined while it's unset. */
+function selectWork(sql: SqlStorage, name: string): number | undefined {
+  const [row] = sql
+    .exec<{ due_at: number | null }>(
+      "SELECT due_at FROM pack_work WHERE name = ?",
+      name,
+    )
+    .toArray();
+  return row?.due_at ?? undefined;
+}
+
 export type {
+  CollectVal as Collect,
   PackJobDef as JobDef,
   PackJobState as JobState,
   PackJobVal as JobVal,
@@ -439,6 +745,12 @@ export type {
   ReceiveVal as Receive,
 };
 export {
+  COLLECT_GRACE_MS,
+  selectCollectable,
+  selectGarbageOldest,
+  deleteGarbage,
+  selectCount,
+  setCount,
   bumpCacheEpoch,
   selectCacheEpoch,
   packsMigrations as migrations,
@@ -451,7 +763,10 @@ export {
   selectForget,
   dropForgotten,
   selectPurged,
+  markOwnPurged,
   markPurged,
+  selectBorrowed,
+  selectOwnPurged,
   selectPurgeCursor,
   setPurgeCursor,
   deletePack,
@@ -462,4 +777,17 @@ export {
   endJob,
   markWork,
   clearWork,
+  selectWork,
+  setWork,
+  selectLive,
+  replaceLive,
+  selectUnsettled,
+  selectJobRoots,
+  setJobRoots,
+  replaceInPlace,
+  addForget,
+  selectCollect,
+  setCollect,
+  selectScannedAt,
+  setScannedAt,
 };

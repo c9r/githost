@@ -10,6 +10,7 @@ import { matchRoute, requireAccepted } from "../route-guard.ts";
 import { readObject } from "../tenant/tenant-parse.ts";
 import type * as Forks from "./forks.ts";
 import * as ForksOps from "./forks-ops.ts";
+import * as ForksUpstream from "./forks-upstream.ts";
 import { FORKS_ROUTES } from "./forks-routes.ts";
 
 const isVisibility = (v: unknown): v is Repo.Visibility =>
@@ -116,7 +117,12 @@ async function routeForks(
       const branch = body["branch"];
       if (typeof branch !== "string" || branch === "")
         return Parse.contract("merge-upstream takes {branch}");
-      return json(await ForksOps.mergeUpstream(access, branch, now));
+      return json(await ForksUpstream.mergeUpstream(access, branch, now));
+    }
+    case "/forks/head-gone": {
+      const head = (await readObject(request))["head"];
+      if (!isId(head)) return Parse.contract("head-gone takes {head}");
+      return json(ForksOps.headGone(access, head, now));
     }
     case "/forks/synchronized": {
       return json(

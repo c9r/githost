@@ -582,20 +582,29 @@ function received(
 }
 
 /**
- * An agent of this Tenant's, read by the agent itself, its person, or an owner of the org whose agent
- * it is; 404 for anyone else, and for an account that isn't an agent homed here.
+ * An agent of this Tenant's, read as auth's agent pages admit readers (session-ops' requireReader):
+ * the agent itself, any account in its chain (`chain`, the agent's, as auth's tree has it: its
+ * person and each parent agent), and this Tenant's owners (its person, or the org's owners).
+ * 404 for anyone else, and for an account that isn't an agent homed here.
  */
 function requireAgentReader(
   access: Tenant.ContextAccess,
   accountId: number,
+  chain: readonly number[],
 ): void {
+  if (chain.length > Reach.MAX_CHAIN)
+    contract("A chain is at most " + String(Reach.MAX_CHAIN) + " links");
   const agent = DirectorySql.selectAccount(access.context.sql, accountId);
   const p = TenantAuth.principalOf(access);
   if (
     agent === undefined ||
     agent.kind !== "Bot" ||
     agent.ownerId !== access.context.entity.tenantId ||
-    !(p.id === accountId || TenantAuth.isOwner(access, p))
+    !(
+      p.id === accountId ||
+      chain.includes(p.id) ||
+      TenantAuth.isOwner(access, p)
+    )
   )
     throw new HttpError({
       status: 404,
@@ -608,14 +617,14 @@ function requireAgentReader(
  * `GET /views/activity`: an agent's activity, at its home: every event it acted in, here and at
  * any other Tenant, newest first, from what's kept (`retainedSince`, the feed's 90 days). Each is
  * the feed row as its Tenant kept it at the time; the reader re-checks that it still reads the
- * repositories (POST /reads/readable). For the agent, its person, or an org's owners. No calls.
+ * repositories (POST /reads/readable). For the agent, its chain, or the Tenant's owners. No calls.
  */
 function activity(
   access: Tenant.ContextAccess,
   q: Views.ActivityQuery,
   now: number,
 ): Views.ActivityAnswer {
-  requireAgentReader(access, q.accountId);
+  requireAgentReader(access, q.accountId, q.chain);
   let before: [number, number, number] | null = null;
   if (q.cursor !== null && q.cursor !== "") {
     const parts = q.cursor.split(".").map(Number);
@@ -677,8 +686,8 @@ const AGENT_REPOS_WINDOW = 1_000;
 /**
  * `GET /views/repos`: an agent's repositories, at its home, by id: the home's own it ranks on, with
  * the role it acts with (its chain's cap applied), and its grants elsewhere, with the role as
- * granted (`effective` false: the cap there isn't known here). For the agent itself, its person,
- * or the owner of the org whose agent it is; 404 for anyone else, and for an account that isn't an
+ * granted (`effective` false: the cap there isn't known here). For the agent itself, its chain, or
+ * the Tenant's owners (requireAgentReader); 404 for anyone else, and for an account that isn't an
  * agent of this Tenant's. One window of AGENT_REPOS_WINDOW of the home's repositories a page, so a
  * page may be short, even empty, with `next` to follow. No calls.
  */
@@ -689,9 +698,7 @@ function agentRepos(
   const context = access.context;
   const { sql } = context;
   const tenantId = context.entity.tenantId;
-  requireAgentReader(access, q.accountId);
-  if (q.chain.length > Reach.MAX_CHAIN)
-    contract("A chain is at most " + String(Reach.MAX_CHAIN) + " links");
+  requireAgentReader(access, q.accountId, q.chain);
   const after = q.after === null || q.after === "" ? 0 : Number(q.after);
   if (!Number.isSafeInteger(after) || after < 0)
     contract("after is not one this list gave");

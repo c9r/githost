@@ -158,8 +158,8 @@ function boardSums(n: number): string {
 
 /** Every issue file the board reads (a view's query filters them here, not in SQL). */
 const BOARD_ALL =
-  "SELECT f.path, f.project, n.number, f.title, f.front, f.changed_at, f.branch, f.diverged " +
-  "FROM (SELECT * " +
+  "SELECT f.path, f.project, n.number, f.title, f.front, f.changed_at, f.branch, f.diverged, " +
+  "f.parent, f.parent_written FROM (SELECT * " +
   BOARD_RANGE +
   " ORDER BY path LIMIT ?) f " +
   "LEFT JOIN issue_numbers n ON n.kind = 'file' AND n.path = f.path";
@@ -412,7 +412,7 @@ function readBoard(
 
 /** A board's issue files with what their family reads: parent as written, closed, due. */
 const BOARD_FAMILY =
-  "SELECT path, project, title, front, changed_at " +
+  "SELECT path, project, title, front, changed_at, parent, parent_written " +
   BOARD_RANGE +
   " ORDER BY path LIMIT ?";
 
@@ -454,6 +454,7 @@ function familyOf(
   });
   const titles = new Map<string, string>();
   const parents = new Map<string, string>();
+  const written = new Map<string, string>();
   const children = new Map<
     string,
     { total: number; closed: number; late: number }
@@ -465,14 +466,17 @@ function familyOf(
       title: string;
       front: string;
       changed_at: number | null;
+      parent: string | null;
+      parent_written: string | null;
     }>(BOARD_FAMILY, ...range)
     .toArray()) {
     titles.set(r.path, r.title);
     const item = itemOf(r, frontJson(r.front), keysOf(schemaOf(r.project)));
-    const written = item.parent?.path ?? null;
-    const parent = written === null ? null : resolveParent(r.path, written);
+    // The parent in use, as the index settled it (the link, else the path from the top).
+    const parent = r.parent;
     if (parent === null) continue;
     parents.set(r.path, parent);
+    if (r.parent_written !== null) written.set(r.path, r.parent_written);
     const c = children.get(parent) ?? { total: 0, closed: 0, late: 0 };
     c.total++;
     if (item.closed) c.closed++;
@@ -504,7 +508,10 @@ function familyOf(
       parent:
         parent === null
           ? null
-          : { path: parent, title: titles.get(parent) ?? null },
+          : titles.has(parent)
+            ? { path: parent, title: titles.get(parent) ?? null }
+            : // In neither place: the value as written, never joined onto the file's folder.
+              { path: written.get(path) ?? parent, title: null },
       children: children.get(path) ?? null,
       schema:
         own.source === pageSchema.source
@@ -643,6 +650,42 @@ function frontJson(json: string): Readonly<Record<string, unknown>> {
   return typeof v === "object" && v !== null && !Array.isArray(v)
     ? Object.fromEntries(Object.entries(v))
     : {};
+}
+
+/**
+ * A `parent:` value and where it may be (collab-lead, 2026-12-15): the value as written, trimmed;
+ * the link from the file (resolveParent) and, unless it starts at the top with `/`, the same path
+ * from the top. `parent` is the link's, else the top's; `rel` and `top` are both kept only when
+ * they differ, for RecordSql.settleParents (and pickParent) to choose between. Null without a value.
+ */
+interface NamedParent {
+  readonly written: string;
+  readonly parent: string | null;
+  readonly rel: string | null;
+  readonly top: string | null;
+}
+
+function parentNamed(from: string, value: string): NamedParent | null {
+  const written = value.trim();
+  if (written === "") return null;
+  const rel = resolveParent(from, written);
+  const top = written.startsWith("/") ? null : resolveParent("", "/" + written);
+  const two = rel !== null && top !== null && rel !== top;
+  return {
+    written,
+    parent: rel ?? top,
+    rel: two ? rel : null,
+    top: two ? top : null,
+  };
+}
+
+/** The parent in use, as settleParents chooses it: the link where an issue is, else the top's, else the link. */
+function pickParent(
+  n: NamedParent,
+  isIssue: (path: string) => boolean,
+): string | null {
+  if (n.rel === null || n.top === null) return n.parent;
+  return isIssue(n.rel) ? n.rel : isIssue(n.top) ? n.top : n.rel;
 }
 
 /** A front-matter value's first string, as the board reads a key. */
@@ -993,7 +1036,7 @@ function columnTops(
   return out;
 }
 
-export type { ItemKeys };
+export type { ItemKeys, NamedParent };
 export {
   columnTops,
   DATE,
@@ -1006,6 +1049,8 @@ export {
   today,
   readBoard,
   frontJson,
+  parentNamed,
+  pickParent,
   resolveParent,
   similar,
   columnIssues,

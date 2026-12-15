@@ -8,8 +8,14 @@
 //   BATTERY_URL=https://staging.example.com ACCEPTANCE_TOKEN=... BATTERY_STRICT=1 node tests/battery/run.ts
 //     (a deployed instance, as docs/selfhost/index.md's staging check runs it)
 //
-// --serve starts `pnpm acceptance:serve` from the repo root, waits for a line
-// containing "ready", and stops it at the end.
+// --serve starts `pnpm acceptance:serve` (BATTERY_SERVE_SCRIPT, say serve:system) from the repo
+// root, waits for a line containing "ready", and stops it at the end.
+//
+// BATTERY_FLOWS=real drives the host as a stranger and an operator do, never through /acceptance:
+// the first administrator claims the instance through a mock IdP (tests/signin/claim.ts; with
+// --serve, or BATTERY_ADMIN_TOKEN for a host already running), makes the owner, the owner makes
+// agents and repositories and grants collaborators, and attribution is read from the repository's
+// activity (GET /api/v3/repos/<o>/<r>/activity, paged by Link). The checks are the same either way.
 // Exit status is 0 only if every check passes.
 
 import { execFile, execFileSync, spawn } from "node:child_process";
@@ -28,7 +34,7 @@ import {
   statSync,
   writeFileSync,
 } from "node:fs";
-import { tmpdir } from "node:os";
+import { loadavg, tmpdir } from "node:os";
 import http from "node:http";
 import net from "node:net";
 import path from "node:path";
@@ -44,9 +50,11 @@ const SERVE = process.argv.includes("--serve");
 /** The environment variable `k`, or "" where it's unset: an empty one counts as unset. */
 const env = (k: string): string => process.env[k] ?? "";
 const URL_ = env("BATTERY_URL").replace(/\/+$/, "");
+const REAL = env("BATTERY_FLOWS") === "real";
 if (
   !SERVE &&
-  ((env("PORT") === "" && URL_ === "") || env("ACCEPTANCE_TOKEN") === "")
+  ((env("PORT") === "" && URL_ === "") ||
+    (REAL ? env("BATTERY_ADMIN_TOKEN") : env("ACCEPTANCE_TOKEN")) === "")
 ) {
   console.error(
     "usage: PORT=<port> ACCEPTANCE_TOKEN=<token> node tests/battery/run.ts\n       BATTERY_URL=<https://host> ACCEPTANCE_TOKEN=<token> node tests/battery/run.ts\n       [PORT=<port>] [ACCEPTANCE_TOKEN=<token>] node tests/battery/run.ts --serve",
@@ -90,6 +98,29 @@ const SERVE_TIMEOUT_MS = Number(
 const LONG = 1_800_000; // git timeout for large transfers, ms
 const RUN =
   Date.now().toString(36) + Math.floor(Math.random() * 36 ** 3).toString(36);
+const SERVE_SCRIPT =
+  env("BATTERY_SERVE_SCRIPT") !== ""
+    ? env("BATTERY_SERVE_SCRIPT")
+    : "acceptance:serve";
+// Real flows: the instance's claim code and first administrator, and the person who owns the
+// battery's agents and repositories, with their API tokens once made.
+// At least 32 characters, as the instance requires; setup makes 43 base64url ones.
+const CLAIM_CODE = randomBytes(32).toString("base64url");
+const EARLY_PATH = REAL ? "/healthz" : "/acceptance/agents";
+const FIRST_ADMIN = `admin-${RUN}`;
+const REAL_STATE: {
+  admin?: string;
+  owner?: { login: string; token: string };
+  /** Every person made, by login: a person accepts their own invitations. */
+  people?: Map<string, string>;
+} =
+  REAL && env("BATTERY_ADMIN_TOKEN") !== ""
+    ? { admin: env("BATTERY_ADMIN_TOKEN") }
+    : {};
+let IDP: {
+  env: Readonly<Record<string, string>>;
+  close: () => Promise<unknown>;
+} | null = null;
 const Z = "ZERO"; // marker for the all-zero object id in log entries
 
 interface Agent {
@@ -173,6 +204,10 @@ const errMsg = (e: unknown): string => {
     : base;
 };
 const info = (msg: string) => console.log(`INFO ${msg}`);
+/** A timing, with the machine's 1-minute load average: local timings swing with load (workerd
+ * pumps a body in 4 KiB chunks on one thread), so they compare only at similar load. */
+const timing = (msg: string) =>
+  info(`${msg} (load ${loadavg()[0]?.toFixed(0) ?? "?"})`);
 
 function report(ok: boolean, name: string, ms: number, detail = "") {
   if (ok) passed++;
@@ -309,11 +344,16 @@ async function commitFile(
 
 // ---------------------------------------------------------------- admin API
 
-async function admin(method: string, p: string, body?: unknown, token = TOKEN) {
+async function admin(
+  method: string,
+  p: string,
+  body?: unknown,
+  token: string | null = TOKEN,
+) {
   const res = await fetch(BASE + p, {
     method,
     headers: {
-      authorization: `Bearer ${token}`,
+      ...(token === null ? {} : { authorization: `Bearer ${token}` }),
       "content-type": "application/json",
     },
     body: body === undefined ? null : JSON.stringify(body),
@@ -325,7 +365,7 @@ async function admin(method: string, p: string, body?: unknown, token = TOKEN) {
   } catch {
     json = undefined;
   }
-  return { status: res.status, json, text };
+  return { status: res.status, json, text, link: res.headers.get("link") };
 }
 
 async function adminOk(
@@ -341,7 +381,94 @@ async function adminOk(
   return r.json;
 }
 
+// ---------------------------------------------------------------- the host: agents, repos, log
+//
+// Two ways to set the host up, one set of checks: the acceptance interface (/acceptance, an
+// administrator's token), or real flows (BATTERY_FLOWS=real: a claimed administrator, an owner,
+// the owner's agents and repositories with collaborators, and the repository's activity).
+
+/** An API call as `token` (the owner's, in real flows), answering 2xx with JSON. */
+async function apiOk(
+  method: string,
+  p: string,
+  body: unknown,
+  token: string,
+  what: string,
+): Promise<unknown> {
+  const r = await admin(method, p, body, token);
+  expect(
+    r.status >= 200 && r.status < 300,
+    `${what}: ${method} ${p} -> HTTP ${r.status}: ${oneLine(r.text, 200)}`,
+  );
+  return r.json;
+}
+
+/** A string from JSON, or "" where it isn't one (an activity entry for no one has no login). */
+const str = (v: unknown): string => (typeof v === "string" ? v : "");
+
+const field = (v: unknown, k: string): unknown =>
+  typeof v === "object" && v !== null ? Reflect.get(v, k) : undefined;
+
+/** Real flows: the first administrator's token, claimed once. */
+async function realAdmin(): Promise<string> {
+  if (REAL_STATE.admin === undefined) {
+    const { claimFirstAdmin } = await import("../signin/claim.ts");
+    REAL_STATE.admin = await claimFirstAdmin(BASE, CLAIM_CODE, FIRST_ADMIN);
+  }
+  return REAL_STATE.admin;
+}
+
+/** A person the administrator makes, with a full API token for them. */
+async function realPerson(
+  login: string,
+  name: string,
+): Promise<{ login: string; token: string }> {
+  const admin = await realAdmin();
+  await apiOk("POST", "/api/v3/admin/users", { login, name }, admin, login);
+  const t = field(
+    await apiOk(
+      "POST",
+      `/api/v3/admin/users/${login}/authorizations`,
+      { note: "battery" },
+      admin,
+      `${login}'s token`,
+    ),
+    "token",
+  );
+  expect(typeof t === "string" && t.length >= 16, `${login}: no usable token`);
+  (REAL_STATE.people ??= new Map()).set(login, t);
+  return { login, token: t };
+}
+
+/** Real flows: the person who owns the repositories and reads their activity. */
+async function realOwner(): Promise<{ login: string; token: string }> {
+  REAL_STATE.owner ??= await realPerson(`owner-${RUN}`, "Battery Owner");
+  return REAL_STATE.owner;
+}
+
+/**
+ * A new agent: by the acceptance interface, or in real flows made by a person of its own
+ * (p-<name>; its login is p-<name>/<name>). An agent never exceeds the people above it: its role
+ * in a repository is the lowest over it and its person. So each agent has its own person, a grant
+ * goes to both, and an agent whose person has no grant (the outsider) reaches nothing.
+ */
 async function createAgent(name: string): Promise<Agent> {
+  if (REAL) {
+    const person = await realPerson(`p-${name}`, `Person of ${name}`);
+    const a = await apiOk(
+      "POST",
+      "/api/v3/user/agents",
+      { name },
+      person.token,
+      `agent ${name}`,
+    );
+    const token = field(a, "token");
+    expect(
+      typeof token === "string" && token.length >= 16,
+      `agent ${name}: no usable token`,
+    );
+    return { name: `${person.login}/${name}`, token };
+  }
   const a = (await adminOk("POST", "/acceptance/agents", { name })) as
     | { name?: string; token?: string }
     | null
@@ -357,11 +484,66 @@ async function createAgent(name: string): Promise<Agent> {
   return { name, token: a.token };
 }
 
+/**
+ * A new repository with its writers and readers (agents' names as createAgent gave them): by the
+ * acceptance interface, or made private by the owner, each writer and reader a collaborator.
+ */
 async function createRepo(
   kind: string,
   grants: { writers: string[]; readers: string[] },
 ): Promise<Repo> {
   const name = `${kind}-${RUN}`;
+  if (REAL) {
+    const owner = await realOwner();
+    const r = await apiOk(
+      "POST",
+      "/api/v3/user/repos",
+      { name, private: true },
+      owner.token,
+      `repo ${name}`,
+    );
+    const url = field(r, "clone_url");
+    expect(
+      typeof url === "string" && url.length > 0,
+      `repo ${name}: no clone_url in ${oneLine(JSON.stringify(r))}`,
+    );
+    const full = `${owner.login}/${name}`;
+    // Each agent's person first, then the agent: an agent's role is capped by its person's.
+    for (const [logins, permission] of [
+      [grants.writers, "push"],
+      [grants.readers, "pull"],
+    ] as const)
+      for (const login of logins)
+        for (const who of [login.split("/")[0] ?? login, login]) {
+          // An agent is granted at once (204); a person is invited (201) and accepts with their
+          // own token, as GitHub's collaborators do.
+          const r = await admin(
+            "PUT",
+            `/api/v3/repos/${full}/collaborators/${encodeURIComponent(who)}`,
+            { permission },
+            owner.token,
+          );
+          expect(
+            r.status === 201 || r.status === 204,
+            `${who} on ${full} (${permission}): HTTP ${r.status}: ${oneLine(r.text, 200)}`,
+          );
+          if (r.status !== 201) continue;
+          const id = field(r.json, "id");
+          const theirs = REAL_STATE.people?.get(who);
+          expect(
+            typeof id === "number" && theirs !== undefined,
+            `${who}'s invitation to ${full}: ${oneLine(r.text, 200)}`,
+          );
+          await apiOk(
+            "PATCH",
+            `/api/v3/user/repository_invitations/${String(id)}`,
+            undefined,
+            theirs,
+            `${who} accepts ${full}`,
+          );
+        }
+    return { name: full, url: new URL(url, BASE).toString() };
+  }
   const r = (await adminOk("POST", "/acceptance/repos", {
     name,
     ...grants,
@@ -376,8 +558,99 @@ async function createRepo(
   return { name, url: new URL(r.url, BASE).toString() };
 }
 
-const getLog = async (repo: string) =>
-  (await adminOk("GET", `/acceptance/repos/${repo}/log`)) as LogEntry[];
+/**
+ * Administration a caller without the right token must be refused: each call, and the statuses
+ * that count as refusing it (a private repository's activity is 404 to a stranger, as GitHub's).
+ */
+function guardedCalls(
+  repo: string | undefined,
+): [string, string, unknown, number[]][] {
+  const refused = [401, 403];
+  if (REAL)
+    return [
+      ["POST", "/api/v3/admin/users", { login: `intruder-${RUN}` }, refused],
+      ["POST", "/api/v3/user/agents", { name: `intruder-${RUN}` }, refused],
+      ["POST", "/api/v3/user/repos", { name: `intruder-${RUN}` }, refused],
+      ...(repo === undefined
+        ? []
+        : ([
+            [
+              "GET",
+              `/api/v3/repos/${repo}/activity`,
+              undefined,
+              [...refused, 404],
+            ],
+          ] as [string, string, unknown, number[]][])),
+    ];
+  return [
+    ["POST", "/acceptance/agents", { name: `intruder2-${RUN}` }, refused],
+    [
+      "POST",
+      "/acceptance/repos",
+      { name: `intruder-${RUN}`, writers: [], readers: [] },
+      refused,
+    ],
+    ...(repo === undefined
+      ? []
+      : ([["GET", `/acceptance/repos/${repo}/log`, undefined, refused]] as [
+          string,
+          string,
+          unknown,
+          number[],
+        ][])),
+  ];
+}
+
+// The log comes in pages: each answer is a bare array, and a `Link: <…>; rel="next"` header names
+// the next page until the last. Followed to the end, on this host only, never looping.
+const nextLink = (link: string | null): string | undefined =>
+  link
+    ?.split(",")
+    .map((part) => /<([^>]*)>\s*;\s*rel="?next"?/i.exec(part)?.[1])
+    .find((u) => u !== undefined);
+
+async function getLogPages(repo: string): Promise<LogEntry[][]> {
+  // Real flows read the repository's activity, oldest first, as its owner; the acceptance
+  // interface reads its log as the administrator. Both page by Link.
+  const own = REAL ? (await realOwner()).token : TOKEN;
+  const logPath = REAL
+    ? `/api/v3/repos/${repo}/activity`
+    : `/acceptance/repos/${repo}/log`;
+  const pages: LogEntry[][] = [];
+  const seen = new Set<string>();
+  let p = REAL ? `${logPath}?direction=asc&per_page=100` : logPath;
+  for (;;) {
+    expect(!seen.has(p), `log pages loop back to ${p}`);
+    seen.add(p);
+    const r = await admin("GET", p, undefined, own);
+    expect(
+      r.status === 200,
+      `GET ${p} -> HTTP ${r.status}: ${oneLine(r.text, 200)}`,
+    );
+    expect(Array.isArray(r.json), `GET ${p}: not a JSON array`);
+    const page = REAL
+      ? (r.json as unknown[]).map((e): LogEntry => ({
+          agent: str(field(field(e, "actor"), "login")),
+          ref: str(field(e, "ref")),
+          old: str(field(e, "before")),
+          new: str(field(e, "after")),
+        }))
+      : (r.json as LogEntry[]);
+    pages.push(page);
+    const next = nextLink(r.link);
+    if (next === undefined) break;
+    expect(page.length > 0, `GET ${p}: an empty page that names a next one`);
+    const url = new URL(next, BASE + p);
+    expect(
+      url.origin === new URL(BASE).origin && url.pathname === logPath,
+      `log's next page is off this log: ${next}`,
+    );
+    p = url.pathname + url.search;
+  }
+  return pages;
+}
+
+const getLog = async (repo: string) => (await getLogPages(repo)).flat();
 
 // Log normalisation: zero ids become Z so create/delete compare by meaning.
 const zn = (s: string) => (/^0+$/.test(s) ? Z : s);
@@ -435,19 +708,22 @@ async function earlyRequest(
     await new Promise((r) => setTimeout(r, 50));
   }
   const beforeReady = !isReady();
-  const body = JSON.stringify({ name: `early-${process.pid}` });
+  // Real flows hold no token before ready, so their early request is the health check.
+  const body = REAL ? "" : JSON.stringify({ name: `early-${process.pid}` });
   return new Promise<EarlyResult>((resolve) => {
     const req = http.request(
       {
         host: "127.0.0.1",
         port: Number(PORT),
-        method: "POST",
-        path: "/acceptance/agents",
-        headers: {
-          authorization: `Bearer ${TOKEN}`,
-          "content-type": "application/json",
-          "content-length": Buffer.byteLength(body),
-        },
+        method: REAL ? "GET" : "POST",
+        path: EARLY_PATH,
+        headers: REAL
+          ? {}
+          : {
+              authorization: `Bearer ${TOKEN}`,
+              "content-type": "application/json",
+              "content-length": Buffer.byteLength(body),
+            },
       },
       (res) => {
         let text = "";
@@ -468,12 +744,22 @@ async function startServer(
   logPath: string,
   onSpawn: () => void,
 ): Promise<ChildProcess> {
+  if (REAL) {
+    const { claimIdp } = await import("../signin/claim.ts");
+    IDP = await claimIdp(BASE, [FIRST_ADMIN], "Battery SSO");
+  }
   await HELD?.release();
   onSpawn();
   return new Promise<ChildProcess>((resolve, reject) => {
-    const child = spawn("pnpm", ["acceptance:serve"], {
+    const child = spawn("pnpm", [SERVE_SCRIPT], {
       cwd: REPO_ROOT,
-      env: { ...process.env, PORT: String(PORT), ACCEPTANCE_TOKEN: TOKEN },
+      env: {
+        ...process.env,
+        PORT: String(PORT),
+        ...(REAL
+          ? { ADMIN_CLAIM: CLAIM_CODE, ...(IDP?.env ?? {}) }
+          : { ACCEPTANCE_TOKEN: TOKEN }),
+      },
       detached: true, // own process group, so the whole tree can be stopped
       stdio: ["ignore", "pipe", "pipe"],
     });
@@ -543,15 +829,14 @@ function stopServer(child: ChildProcess): Promise<void> {
 
 async function setup(S: State) {
   await check("admin: a wrong admin token is refused", async () => {
-    const r = await admin(
-      "POST",
-      "/acceptance/agents",
-      { name: `intruder-${RUN}` },
-      `${TOKEN}x`,
+    const [method, p, body, refused] = need(
+      guardedCalls(undefined)[0],
+      "a guarded call",
     );
+    const r = await admin(method, p, body, `${TOKEN}x`);
     expect(
-      r.status === 401 || r.status === 403,
-      `expected 401 or 403, got ${r.status}`,
+      refused.includes(r.status),
+      `${method} ${p}: expected ${refused.join(" or ")}, got ${r.status}`,
     );
   });
 
@@ -810,11 +1095,68 @@ async function refusalPhase(S: State, tmp: string) {
     await check(name, async () => {
       const res = await git(["clone", "-q", u, dest]);
       expect(res.code !== 0, "clone succeeded");
+      notServerError(res.stderr);
     });
   }
+
+  // Pushes the host must refuse: from an agent with no grant, and with no credentials. Each is a
+  // refusal, not a server error, and leaves no ref behind.
+  const wUrl = authUrl(url, writer.name, writer.token);
+  const P = path.join(tmp, "refused-push");
+  const pushes: [string, string][] = [
+    [
+      "outsider: push refused, no ref created",
+      authUrl(url, outsider.name, outsider.token),
+    ],
+    ["no credentials: push refused, no ref created", authUrl(url)],
+  ];
+  let j = 0;
+  for (const [name, u] of pushes) {
+    const ref = `refs/heads/refused-${j++}`;
+    await check(name, async () => {
+      if (!existsSync(P)) {
+        await gitOk(["clone", "-q", wUrl, P]);
+        await commitFile(P, "refused.txt", "refused\n", "refused");
+      }
+      const res = await git(["push", u, `HEAD:${ref}`], { cwd: P });
+      expect(res.code !== 0, "push succeeded");
+      notServerError(res.stderr);
+      expect(
+        !(ref in (await lsRemote(wUrl))),
+        `${ref} exists after a refused push`,
+      );
+    });
+  }
+
+  // Administration without the token, or with a wrong one, is refused on every endpoint.
+  await check(
+    "admin: no token and a wrong token are refused on every endpoint",
+    async () => {
+      const bad: string[] = [];
+      for (const [method, p, body, refused] of guardedCalls(
+        need(S.repos.main, "main repo").name,
+      ))
+        for (const token of [null, `${TOKEN}x`]) {
+          const r = await admin(method, p, body, token);
+          if (!refused.includes(r.status))
+            bad.push(
+              `${method} ${p} ${token === null ? "without a token" : "with a wrong token"}: HTTP ${r.status}`,
+            );
+        }
+      expect(bad.length === 0, bad.join("; "));
+    },
+  );
 }
 
-async function logPhase(S: State) {
+/** A refusal is an answer, not a failure: git's stderr must not show a 5xx from the host. */
+function notServerError(stderr: string) {
+  expect(
+    !/\b(?:error|returned error):? 5\d\d\b|HTTP 5\d\d/.test(stderr),
+    `refused with a server error: ${oneLine(stderr)}`,
+  );
+}
+
+async function logPhase(S: State, tmp: string) {
   const repo = need(S.repos.main, "main repo");
   const w = need(S.agents.writer, "writer agent");
   const sh = need(S.mainShas, "writer shas");
@@ -833,6 +1175,36 @@ async function logPhase(S: State) {
         "log",
       );
       checkChain(log, await lsRemote(authUrl(repo.url, w.name, w.token)));
+    },
+  );
+  await check(
+    "log: a push is attributed to its pusher, not the commit's author or committer",
+    async () => {
+      const d = path.join(tmp, "attributed");
+      const other = need(S.agents.outsider, "outsider agent").name;
+      const reader = need(S.agents.reader, "reader agent").name;
+      await gitOk(["clone", "-q", authUrl(repo.url, w.name, w.token), d]);
+      writeFileSync(path.join(d, "attributed.txt"), "someone else's\n");
+      await gitOk(["add", "-A"], { cwd: d });
+      await gitOk(["commit", "-q", "-m", "written by someone else"], {
+        cwd: d,
+        env: {
+          GIT_AUTHOR_NAME: other,
+          GIT_AUTHOR_EMAIL: `${other}@localhost.invalid`,
+          GIT_COMMITTER_NAME: reader,
+          GIT_COMMITTER_EMAIL: `${reader}@localhost.invalid`,
+        },
+      });
+      const sha = await rev(d, "HEAD");
+      await gitOk(["push", "-q", "origin", "HEAD:refs/heads/attributed"], {
+        cwd: d,
+      });
+      const log = await getLog(repo.name);
+      expectJson(
+        normLog(log.slice(-1)),
+        [[w.name, "refs/heads/attributed", Z, sha]],
+        "last log entry",
+      );
     },
   );
 }
@@ -1174,7 +1546,7 @@ async function manyPushesPhase(S: State, tmp: string) {
         pushes.push({ sha, code: r.code, stderr: r.stderr });
         if (i === 9) await gitOk(["clone", "-q", url!, early]);
       }
-      info(
+      timing(
         `${MANY_PUSHES} pushes: ${((performance.now() - t0) / MANY_PUSHES).toFixed(0)} ms each`,
       );
       const failed = pushes.flatMap((p, i) =>
@@ -1204,7 +1576,7 @@ async function manyPushesPhase(S: State, tmp: string) {
           url!,
           d,
         ]);
-        info(
+        timing(
           `clone after ${MANY_PUSHES} pushes (v${v}): ${(performance.now() - t0).toFixed(0)} ms`,
         );
         await gitOk(["fsck", "--full", "--strict"], { cwd: d });
@@ -1248,7 +1620,55 @@ async function manyPushesPhase(S: State, tmp: string) {
       `log has ${log.length} of ${MANY_PUSHES} entries`,
     );
   });
+  // More updates than a page of the log holds: one push creating PAGE_BRANCHES branches, then one
+  // more push to main. Followed page by page, the log still has every update once, in order.
+  await check(
+    `many pushes: the log, followed page by page, has ${PAGE_BRANCHES} more updates in order`,
+    async () => {
+      const name = need(S.repos.many, "many repo").name;
+      const before = await getLog(name);
+      const tip = await head();
+      const refs = Array.from(
+        { length: PAGE_BRANCHES },
+        (_, i) => `refs/heads/page-${String(i).padStart(4, "0")}`,
+      );
+      // One push of every branch, named on the command line (about 45 KB of arguments).
+      await gitOk(["push", "-q", "origin", ...refs.map((r) => `${tip}:${r}`)], {
+        cwd: src,
+      });
+      const last = await commitFile(src, "after-pages.txt", "x\n", "after");
+      await gitOk(["push", "-q", "origin", "main"], { cwd: src });
+      const pages = await getLogPages(name);
+      const log = pages.flat();
+      info(
+        `log of ${log.length} entries in ${pages.length} pages (${pages.map((p) => p.length).join(", ")})`,
+      );
+      expectJson(
+        normLog(log.slice(0, before.length)),
+        normLog(before),
+        "the entries before, unchanged and first",
+      );
+      const created = log.slice(before.length, before.length + PAGE_BRANCHES);
+      expectJson(
+        created.map((e) => e.ref).sort(),
+        refs,
+        "each new branch once, after the earlier entries",
+      );
+      for (const e of created)
+        expect(
+          e.agent === w.name && zn(e.old) === Z && e.new === tip,
+          `branch entry ${JSON.stringify(e)}`,
+        );
+      expectJson(
+        normLog(log.slice(before.length + PAGE_BRANCHES)),
+        [[w.name, "refs/heads/main", tip, last]],
+        "the push after them, last",
+      );
+      checkChain(log, await lsRemote(url!));
+    },
+  );
 }
+const PAGE_BRANCHES = 1500;
 
 function xorshift(seed: number) {
   // A zero state stays zero: start from 1 instead.
@@ -1464,7 +1884,7 @@ async function importPhase(S: State, tmp: string) {
       const out = await done.text();
       expect(done.ok, `complete: HTTP ${done.status} ${oneLine(out)}`);
       const s = (performance.now() - t0) / 1000;
-      info(
+      timing(
         `import: ${parts.length} parts, ${s.toFixed(1)} s, ${(gen.mb / s).toFixed(1)} MB/s`,
       );
     },
@@ -1524,7 +1944,7 @@ async function largePhase(S: State, tmp: string) {
       const t0 = performance.now();
       await gitOk(["push", "-q", wUrl, "main"], { cwd: src, timeout: LONG });
       const s = (performance.now() - t0) / 1000;
-      info(`large push: ${s.toFixed(1)} s, ${(gen.mb / s).toFixed(1)} MiB/s`);
+      timing(`large push: ${s.toFixed(1)} s, ${(gen.mb / s).toFixed(1)} MiB/s`);
     },
   );
 
@@ -1540,7 +1960,7 @@ async function largePhase(S: State, tmp: string) {
     const t0 = performance.now();
     await gitOk(["clone", "-q", wUrl, clone], { timeout: LONG });
     const s = (performance.now() - t0) / 1000;
-    info(`large clone: ${s.toFixed(1)} s, ${(gen.mb / s).toFixed(1)} MB/s`);
+    timing(`large clone: ${s.toFixed(1)} s, ${(gen.mb / s).toFixed(1)} MB/s`);
   });
 
   await check("large: git fsck the clone", () =>
@@ -1747,7 +2167,7 @@ async function main() {
         () => readySeen,
         new Promise<void>((r) => (spawned = r)),
       );
-      await check("serve: pnpm acceptance:serve prints ready", async () => {
+      await check(`serve: pnpm ${SERVE_SCRIPT} prints ready`, async () => {
         SERVER = await startServer(logPath, spawned);
         readySeen = true;
       });
@@ -1758,9 +2178,9 @@ async function main() {
             const r = await early;
             if (!r.beforeReady)
               throw new Error("the port opened only at ready; nothing to test");
-            if (r.status !== 201)
+            if (r.status !== (REAL ? 200 : 201))
               throw new Error(
-                `POST /acceptance/agents sent before ready: ${r.status} ${r.body.slice(0, 200)}`,
+                `${EARLY_PATH} sent before ready: ${r.status} ${r.body.slice(0, 200)}`,
               );
           },
         );
@@ -1797,7 +2217,7 @@ async function main() {
     await phase("protocol, shallow, filter", () => cheapClonePhase(S, tmp));
     await phase("reader", () => readerPhase(S, tmp));
     await phase("refusals", () => refusalPhase(S, tmp));
-    await phase("log", () => logPhase(S));
+    await phase("log", () => logPhase(S, tmp));
     await phase("concurrency", () => concurrencyPhase(S, tmp));
     await phase("duplicates", () => duplicatesPhase(S, tmp));
     await phase("many pushes", () => manyPushesPhase(S, tmp));
@@ -1810,6 +2230,8 @@ async function main() {
     }
   } finally {
     if (SERVER !== null) await stopServer(SERVER);
+    // The mock IdP is an HTTP server in this process: left open, it keeps the run from exiting.
+    await IDP?.close();
     // A failure keeps the serve log, which would otherwise go with the temp dir: what the host
     // said is often the only account of what went wrong.
     const serveLog = path.join(tmp, "serve.log");

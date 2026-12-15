@@ -9,13 +9,11 @@ import type { SqlStorage } from "@cloudflare/workers-types";
 import { HttpError } from "@githost/lib/http-error";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
-import type { CodeActions } from "@githost/engine/contract";
-import { codeGrant } from "../code/code-ops.ts";
 import * as RecordEvent from "../events/record.ts";
-import * as RefsOps from "../refs/refs-ops.ts";
 import * as PacksSql from "../packs/packs-sql.ts";
 import * as MergeQueueOps from "../merge-queue/merge-queue-ops.ts";
 import * as MergeQueuePath from "../merge-queue/merge-queue-path.ts";
+import * as PullsOps from "../pulls/pulls-ops.ts";
 import { MAX_TRACKING } from "../pulls/pulls-ops.ts";
 import * as PullsSql from "../pulls/pulls-sql.ts";
 import type * as Refs from "../refs/refs.ts";
@@ -222,113 +220,6 @@ function lend(context: Repo.Context, loan: Forks.Loan): Forks.Lent {
 }
 
 /**
- * POST /forks/merge-upstream, in a fork: bring `branch` up to its parent's (GitHub's sync fork). The
- * caller may write the branch (can(), 1). The parent lends its keys and the branch's tip (1); keys
- * this fork doesn't list yet are borrowed through the ledger (1) and listed for good, since the
- * branch will reference their objects. The engine says how the tips relate (mergeability, 1). A
- * branch that already has the parent's moves nothing; one behind it fast-forwards, recorded as a
- * merge by the caller. One that diverged is a 409: a merge commit here isn't built yet.
- */
-async function mergeUpstream(
-  access: Repo.ContextAccess,
-  branch: string,
-  now: number,
-): Promise<Forks.MergedUpstream> {
-  const ref = HEADS + branch;
-  const answer = await can(access, "contents:write", { ref });
-  const { context } = access;
-  const parentId = context.entity.parentId;
-  const networkId = ForksSql.selectNetwork(context.sql);
-  if (parentId === null || networkId === undefined)
-    return invalid("repository", "this repository isn't a fork");
-  const ours = RefsSql.select(context.sql, ref)?.oid;
-  if (ours === undefined)
-    throw new HttpError({
-      status: 404,
-      type: "not-found",
-      message: "no branch " + branch + " here",
-    });
-  const upstream = await context.ports.forks.upstream(
-    parentId,
-    { repoId: context.entity.repoId, visibility: context.entity.visibility },
-    networkId,
-    branch,
-  );
-  if (upstream === "refused")
-    return invalid("repository", "the parent isn't in this fork's network");
-  const theirs = upstream.tip ?? null;
-  if (theirs === null)
-    return invalid("branch", "the parent has no branch " + branch);
-  const done = (mergeType: Forks.MergedUpstream["mergeType"]) => ({
-    mergeType,
-    branch,
-    parentId,
-  });
-  if (theirs === ours) return done("none");
-  const listed = new Set(PacksSql.select(context.sql).map((p) => p.key));
-  const fresh = (upstream.packs ?? []).filter((p) => !listed.has(p.key));
-  if (fresh.length > 0) {
-    await context.ports.forks.borrow(
-      networkId,
-      context.entity.repoId,
-      fresh.map((p) => p.key),
-    );
-    context.storage.transactionSync(() => addPacks(context.sql, fresh, now));
-  }
-  const relation = await context.ports.engine.code<
-    CodeActions["mergeability"]["answer"]
-  >(await codeGrant(context, null), "mergeability", {
-    ours,
-    theirs,
-    methods: ["merge"],
-  });
-  if (!relation.ok)
-    throw new HttpError({
-      status: relation.status === 422 ? 422 : 503,
-      type: relation.status === 422 ? "validation" : "unavailable",
-      message: relation.message,
-    });
-  const state = relation.value.merge?.state;
-  if (state === "up-to-date") return done("none");
-  if (state !== "fast-forward")
-    throw new HttpError({
-      status: 409,
-      type: "conflict",
-      message:
-        "the branch has diverged from its parent's: merging it here isn't supported yet",
-    });
-  const moved = context.storage.transactionSync(() =>
-    RefsOps.apply(
-      access,
-      [{ name: ref, old: ours, new: theirs, forced: false }],
-      {
-        by:
-          answer.subject.accountId === null
-            ? null
-            : {
-                accountId: answer.subject.accountId,
-                ownerId: answer.subject.ownerId,
-              },
-        kind: answer.subject.ownerId === null ? "user" : "agent",
-        reason: "merge",
-        session: null,
-        chain: answer.subject.chain,
-        login: answer.subject.login,
-      },
-      now,
-      true,
-    ),
-  );
-  if (moved[0]?.ok !== true)
-    throw new HttpError({
-      status: 409,
-      type: "conflict",
-      message: "the branch moved meanwhile: try again",
-    });
-  return done("fast-forward");
-}
-
-/**
  * The head's keys a read of pull `number` borrows, for its grant: none when its head is here, else
  * the head's loan (1 subrequest). 422 when the head isn't in this repository's network any longer.
  */
@@ -338,7 +229,12 @@ async function borrowedFor(
 ): Promise<readonly string[]> {
   if (number === null) return [];
   const pull = PullsSql.selectRow(context.sql, number);
-  if (pull === undefined || pull.headRepoId === context.entity.repoId)
+  // A deleted head lends nothing: the pull reads what this repository holds of it.
+  if (
+    pull === undefined ||
+    pull.headRepoId === context.entity.repoId ||
+    pull.headGoneAt !== null
+  )
     return [];
   return headKeys(context, pull.headRepoId, null);
 }
@@ -639,14 +535,91 @@ function synchronized(
   });
 }
 
+/** A deleted repository telling the bases its branches head pulls in, ≤ SYNC_STEP a step. */
+interface ForksHeadGoneMessage {
+  readonly type: "forks/head-gone";
+  /** The last base done: the step resumes after it. */
+  readonly cursor: number;
+}
+
+/** Pulls a base marks head-gone in one call: one transaction each, no subrequest. */
+const HEAD_GONE_STEP = 100;
+
+/**
+ * This repository is being deleted (RepoOps.removeRepo, in its transaction): when its branches
+ * head pulls elsewhere, queue telling those bases.
+ */
+function deleting(context: Repo.Context): void {
+  if (ForksSql.selectOutgoingBases(context.sql, 0, 1).length === 0) return;
+  QueueSql.enqueue<ForksHeadGoneMessage>(
+    context.sql,
+    { type: "forks/head-gone", cursor: 0 },
+    { priority: Queue.PRIORITY_BACKGROUND },
+  );
+}
+
+/** One step of forks/head-gone: ≤ SYNC_STEP bases told; a base with more to mark is asked again. */
+async function headGoneStep(
+  context: Repo.Context,
+  message: ForksHeadGoneMessage,
+): Promise<void> {
+  const bases = ForksSql.selectOutgoingBases(
+    context.sql,
+    message.cursor,
+    SYNC_STEP,
+  );
+  let cursor = message.cursor;
+  for (const base of bases) {
+    const answer = await context.ports.forks.headGone(
+      base,
+      context.entity.repoId,
+    );
+    if (answer !== "gone" && answer.more) break;
+    cursor = base;
+  }
+  const more = ForksSql.selectOutgoingBases(context.sql, cursor, 1).length > 0;
+  if (more)
+    context.storage.transactionSync(() =>
+      QueueSql.enqueue<ForksHeadGoneMessage>(
+        context.sql,
+        { type: "forks/head-gone", cursor },
+        { priority: Queue.PRIORITY_BACKGROUND },
+      ),
+    );
+}
+
+/**
+ * POST /forks/head-gone, in a base: repository `head` was deleted. Its pulls here are marked
+ * head-gone, ≤ HEAD_GONE_STEP a call (`more` when others remain). No subrequest.
+ */
+function headGone(
+  access: Repo.ContextAccess,
+  head: number,
+  now: number,
+): Forks.HeadGoneAnswer {
+  const { context } = access;
+  const pulls = PullsSql.selectPullsHeadedIn(
+    context.sql,
+    head,
+    HEAD_GONE_STEP + 1,
+  );
+  const marking = pulls.slice(0, HEAD_GONE_STEP);
+  for (const number of marking) PullsOps.markHeadGone(access, number, now);
+  return { marked: marking.length, more: pulls.length > HEAD_GONE_STEP };
+}
+
 export type {
+  ForksHeadGoneMessage as HeadGoneMessage,
   ForksCopyRefsMessage as CopyRefsMessage,
   ForksSyncOutgoingMessage as SyncOutgoingMessage,
 };
 export {
-  mergeUpstream,
+  addPacks,
   borrowedFor,
   copyRefsStep,
+  deleting,
+  headGone,
+  headGoneStep,
   headPushed,
   synchronized,
   syncOutgoingStep,

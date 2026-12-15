@@ -2297,6 +2297,12 @@ describe("sources: what a home reads, told by each Tenant in order", () => {
       expect(refused.status).toBe(404);
       await refused.text();
     }
+    // Anyone in the agent's chain reads it, as auth's agent pages admit them (here the chain is
+    // one a test makes up, so the member's own reach caps the agent at read).
+    expect(await repos("member", "&chain=" + String(A.member))).toEqual({
+      repos: [{ ...mine, role: "read" }, granted],
+      next: null,
+    });
     // Withdrawn, the grant and the source go from its home.
     await ok(org(), "DELETE", access, as("person"));
     await drainOrg();
@@ -2567,6 +2573,10 @@ describe("the feed and reviews, as a reader sees them", () => {
     );
     expect(refused.status).toBe(404);
     await refused.text();
+    // Anyone in the agent's chain reads it, as auth's agent pages admit them.
+    expect(
+      await activity("stranger", "&chain=" + String(A.stranger)),
+    ).toMatchObject({ events: [{ tenantId: A.person }, { tenantId: A.org }] });
     const bad = await call(
       home,
       "GET",
