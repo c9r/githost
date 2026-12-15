@@ -2526,6 +2526,46 @@ describe("sources: what a home reads, told by each Tenant in order", () => {
       expect(roles).toEqual(["write"]);
     });
 
+    it("reads an owning org whose Tenant is gone as not owned, and says some may be missing", async () => {
+      const inviteId = await invited();
+      await ok(org(), "DELETE", "/", auth("delete"));
+      expect(
+        await ok(home(), "GET", "/reach/invitations", as("person")),
+      ).toEqual({ invitations: [], more: false, omitted: true });
+      // The inviter still reads its list, the agent's row not answerable by it.
+      expect(
+        await ok(home(), "GET", "/reach/invitations", as("stranger")),
+      ).toMatchObject({
+        invitations: [{ inviteId, answerable: false }],
+        omitted: true,
+      });
+      const refused = await call(
+        home(),
+        "POST",
+        "/reach/invitations/" + String(inviteId) + "/accept",
+        as("person"),
+      );
+      expect(refused.status).toBe(403);
+    });
+
+    it("answers for no retired agent", async () => {
+      const inviteId = await invited();
+      await env.directory
+        .prepare("UPDATE agents SET retired_at = 1 WHERE id = ?")
+        .bind(A.orgAgent)
+        .run();
+      expect(
+        await ok(home(), "GET", "/reach/invitations", as("person")),
+      ).toEqual({ invitations: [], more: false, omitted: false });
+      const refused = await call(
+        home(),
+        "POST",
+        "/reach/invitations/" + String(inviteId) + "/accept",
+        as("person"),
+      );
+      expect(refused.status).toBe(403);
+    });
+
     it("lets an owner of the org decline for it", async () => {
       const inviteId = await invited();
       await ok(

@@ -1161,8 +1161,9 @@ function written(
  * person, their agents'; an owner of an org, the org's agents'. The first INVITATIONS_LISTED by id,
  * `more` when others follow, each marked `answerable` when the viewer accepts or declines it. The
  * rows are read whole first (at most MAX_INVITATIONS, all a Tenant holds), so what a viewer may see
- * is never cut by what it may not. Invited agents' owners come from this Tenant's rows or the
- * directory (1); each other org owning one is asked once (1 each, MAX_OWNING_ORGS_ASKED at most).
+ * is never cut by what it may not. Invited agents' owners come from the directory (1); each other
+ * org owning one is asked once (1 each, MAX_OWNING_ORGS_ASKED at most; one that doesn't answer
+ * reads as not owned, and `omitted`).
  */
 async function invitations(
   access: Tenant.ContextAccess,
@@ -1245,39 +1246,22 @@ async function removeInvitation(
 type AgentOwner = { readonly ownerId: number; readonly org: boolean };
 
 /**
- * The owners of `ids` (agents, at most MAX_LOOKUP): from this Tenant's rows when it holds the agent
- * and knows its owner's kind (or the owner is `p`, a person), otherwise from the directory (one
- * read for all of them). A retired agent has none. An agent's home is noted while it's at hand, so
- * an accepted grant reaches its views.
+ * The owners of `ids` (agents, at most MAX_LOOKUP), from the directory in one read: this Tenant's
+ * own rows don't record a retirement (account/retired applies as a no-op here), and a retired
+ * agent has no one to answer for it. An agent's home is noted while it's at hand, so an accepted
+ * grant reaches its views.
  */
 async function agentOwners(
   context: Tenant.Context,
-  p: Principal,
   ids: readonly number[],
 ): Promise<Map<number, AgentOwner>> {
-  const { sql } = context;
   const out = new Map<number, AgentOwner>();
-  const ask: number[] = [];
+  if (ids.length === 0) return out;
+  const named = await namedByIds(reads(context.env.directory), ids);
   for (const id of ids) {
-    const held = DirectorySql.selectAccount(sql, id);
-    const ownerId = held?.kind === "Bot" ? held.ownerId : null;
-    if (ownerId === null) {
-      ask.push(id);
-      continue;
-    }
-    const kind =
-      ownerId === p.id
-        ? "User"
-        : DirectorySql.selectAccount(sql, ownerId)?.kind;
-    if (kind === undefined) ask.push(id);
-    else out.set(id, { ownerId, org: kind === "Organization" });
-  }
-  if (ask.length === 0) return out;
-  const named = await namedByIds(reads(context.env.directory), ask);
-  for (const id of ask) {
     const agent = named.agents.get(id);
     if (agent === undefined || agent.retiredAt !== undefined) continue;
-    ReachSql.putAgentHome(sql, id, agent.ownerId);
+    ReachSql.putAgentHome(context.sql, id, agent.ownerId);
     out.set(id, {
       ownerId: agent.ownerId,
       org: agent.ownerType === "Organization",
@@ -1289,7 +1273,7 @@ async function agentOwners(
 /**
  * Of `orgIds`, the organizations `p` owns: this Tenant's own owners are known here; each other org's
  * Tenant is asked once (1 each), the first MAX_OWNING_ORGS_ASKED of them. `omitted` when some went
- * unasked.
+ * unasked or didn't answer.
  */
 async function ownedOrgs(
   access: Tenant.ContextAccess,
@@ -1302,22 +1286,35 @@ async function ownedOrgs(
   if (orgIds.includes(here) && TenantAuth.isOwner(access, p)) owned.add(here);
   const others = [...new Set(orgIds)].filter((id) => id !== here);
   const asked = others.slice(0, MAX_OWNING_ORGS_ASKED);
+  // An org whose Tenant doesn't answer (gone, or not made yet) reads as not owned, and its agents'
+  // invitations as possibly missing: one failing org never fails the read.
   const answers = await Promise.all(
-    asked.map(async (orgId) => {
-      const token = await mintRepoSeal(context.env.SERVICE_KEYS, {
-        sub: { kind: "service", purpose: "members", anonymous: true },
-        rid: crypto.randomUUID(),
-      });
-      const which = await TenantClient.membersWhich(
-        { TenantDomain: context.env.TenantDomain, token },
-        { tenantId: orgId },
-        { ids: [p.id] },
-      );
-      return which.owners.includes(p.id) ? orgId : null;
+    asked.map(async (orgId): Promise<number | "failed" | null> => {
+      try {
+        const token = await mintRepoSeal(context.env.SERVICE_KEYS, {
+          sub: { kind: "service", purpose: "members", anonymous: true },
+          rid: crypto.randomUUID(),
+        });
+        const which = await TenantClient.membersWhich(
+          { TenantDomain: context.env.TenantDomain, token },
+          { tenantId: orgId },
+          { ids: [p.id] },
+        );
+        return which.owners.includes(p.id) ? orgId : null;
+      } catch (error) {
+        console.error(
+          "invitations: org t" + String(orgId) + " didn't answer",
+          error,
+        );
+        return "failed";
+      }
     }),
   );
-  for (const orgId of answers) if (orgId !== null) owned.add(orgId);
-  return { owned, omitted: asked.length < others.length };
+  let failed = false;
+  for (const a of answers)
+    if (a === "failed") failed = true;
+    else if (a !== null) owned.add(a);
+  return { owned, omitted: failed || asked.length < others.length };
 }
 
 /**
@@ -1334,7 +1331,7 @@ async function agentsAnswered(
 }> {
   if (p.kind !== "user" || ids.length === 0)
     return { agents: new Set(), omitted: false };
-  const owners = await agentOwners(access.context, p, ids);
+  const owners = await agentOwners(access.context, ids);
   const orgIds = [...owners.values()]
     .filter((o) => o.org)
     .map((o) => o.ownerId);
@@ -1350,7 +1347,7 @@ async function agentsAnswered(
 
 /**
  * Whether `p` answers for the invitee: a person for an agent they own, or an owner of the org that
- * owns it. The agent's owner from this Tenant's rows or the directory (1); another org asked (1).
+ * owns it, while it isn't retired. The agent's owner from the directory (1); another org asked (1).
  */
 async function answersFor(
   access: Tenant.ContextAccess,
