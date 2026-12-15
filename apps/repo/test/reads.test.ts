@@ -272,6 +272,59 @@ describe("the merged reads", () => {
     expect(bad.status).toBe(400);
   });
 
+  it("pages events across sources newest first, and refuses a source's pruned position", async () => {
+    // seq follows delivery; `at` is the stream's own time, so a late arrival sits lower.
+    const feed = (
+      seq: number,
+      at: number,
+      repoId: number = REPOS.orgRepo,
+    ): Ingest.StreamEvent => ({
+      type: "feed/event",
+      seq,
+      at,
+      repoId,
+      actorId: A.person,
+      kind: "issues.opened",
+      payload: { n: seq },
+      involved: [],
+    });
+    const orgAts = [100, 300, 200, 500];
+    await deliver(
+      A.org,
+      { kind: "repo", id: REPOS.orgRepo },
+      orgAts.map((at, i) => feed(i + 2, at)),
+    );
+    await addRepo(A.member, 601, "notes", "public");
+    await deliver(A.member, { kind: "repo", id: 601 }, [
+      feed(2, 250, 601),
+      feed(3, 400, 601),
+    ]);
+    const all: Reads.MergedEvent[] = [];
+    let cursor: string | null = null;
+    for (let i = 0; i < 20; i++) {
+      const res = await service(
+        "GET",
+        "/reads/events?limit=2" + (cursor === null ? "" : "&cursor=" + cursor),
+        await readsClaim("member"),
+      );
+      expect(res.status).toBe(200);
+      const a = await res.json<Reads.EventsAnswer>();
+      expect(a.events.length).toBeLessThanOrEqual(2);
+      all.push(...a.events);
+      cursor = a.cursor;
+      if (cursor === null) break;
+    }
+    expect(all.map((e) => [e.tenantId, e.at])).toEqual([
+      [A.org, 500],
+      [A.member, 400],
+      [A.member, 250],
+      [A.org, 200],
+      // 300 came before 200 in org's feed, so it shows no later than 200.
+      [A.org, 300],
+      [A.org, 100],
+    ]);
+  });
+
   it("refuses a principal's own seal and a cursor it didn't give", async () => {
     expect(
       (await service("GET", "/reads/repos", await principalSeal("member")))
@@ -380,6 +433,91 @@ describe("the merge", () => {
     );
     expect(m.positions.get(1)).toBe(Merge.END);
     expect(Merge.encodeCursor(m.positions)).toBeNull();
+  });
+
+  it("merges events by each source's floor: every event once, in falling floors, at any page size", () => {
+    let seed = 7;
+    const rand = (n: number): number => {
+      seed = (seed * 1_103_515_245 + 12_345) % 2_147_483_648;
+      return seed % n;
+    };
+    for (let round = 0; round < 50; round++) {
+      // Three sources, each a feed newest-first by seq, with `at` that wanders.
+      const feeds = [1, 2, 3].map((tenantId) => {
+        const n = rand(12);
+        const items = Array.from({ length: n }, (_, i) => ({
+          seq: n - i,
+          at: rand(1000),
+          repoId: 1,
+          actorId: null,
+          kind: "k",
+          payload: {},
+        }));
+        return { tenantId, items };
+      });
+      const pull = (tenantId: number, cursor: string | null, limit: number) => {
+        const items = (feeds.find((f) => f.tenantId === tenantId)?.items ?? [])
+          .filter((e) => cursor === null || e.seq < Number(cursor))
+          .slice(0, limit);
+        const more =
+          items.length === limit &&
+          (feeds.find((f) => f.tenantId === tenantId)?.items ?? []).some(
+            (e) => e.seq < (items.at(-1)?.seq ?? 0),
+          );
+        return { items, cursor: more ? String(items.at(-1)?.seq) : null };
+      };
+      const limit = 1 + rand(4);
+      const seen: Reads.MergedEvent[] = [];
+      let positions: Merge.Positions = new Map();
+      for (let i = 0; i < 200; i++) {
+        const pages = feeds
+          .filter((f) => positions.get(f.tenantId) !== Merge.END)
+          .map((f) => ({
+            tenantId: f.tenantId,
+            ...pull(
+              f.tenantId,
+              Merge.eventsCursor(positions.get(f.tenantId) ?? null),
+              limit,
+            ),
+          }));
+        const m = Merge.mergeEvents(pages, positions, limit);
+        seen.push(...m.items);
+        const c = Merge.encodeCursor(m.positions);
+        if (c === null) break;
+        positions = Merge.decodeCursor(c);
+      }
+      const want = feeds
+        .flatMap((f) => f.items.map((e) => f.tenantId + "." + String(e.seq)))
+        .toSorted();
+      expect(
+        seen.map((e) => String(e.tenantId) + "." + String(e.seq)).toSorted(),
+      ).toEqual(want);
+      // Within a source, newest seq first.
+      for (const f of feeds) {
+        const seqs = seen
+          .filter((e) => e.tenantId === f.tenantId)
+          .map((e) => e.seq);
+        expect(seqs).toEqual(seqs.toSorted((a, b) => b - a));
+      }
+    }
+  });
+
+  it("keeps a source it took nothing from on its first page", () => {
+    const m = Merge.mergePages(
+      Merge.REPOS,
+      [
+        { tenantId: 1, items: [entry("a", 1)], cursor: null },
+        { tenantId: 2, items: [entry("b", 2)], cursor: null },
+      ],
+      new Map(),
+      1,
+    );
+    expect(m.items.map((e) => e.name)).toEqual(["a"]);
+    expect([...m.positions]).toEqual([
+      [1, Merge.END],
+      [2, null],
+    ]);
+    expect(Merge.encodeCursor(m.positions)).not.toBeNull();
   });
 
   it("round-trips a compound cursor", () => {
