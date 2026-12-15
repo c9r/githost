@@ -3686,7 +3686,8 @@ void describe("server rendering", () => {
       /acceptance\/atlas[\s\S]*1 repository you can(?:'|&#39;)t see/,
     );
     assert.match(facts, /refs\/heads\/agent\/\*/);
-    assert.doesNotMatch(shown, /\b999\b/);
+    // Outside the icons, whose paths hold any number.
+    assert.doesNotMatch(shown.replace(/<svg[\s\S]*?<\/svg>/g, ""), /\b999\b/);
     assert.match(shown, /href="\/agents\/ada\/builder-1\/grant\?edit=1"/);
     const form = await get(`${page}?edit=1`);
     assert.match(form, /name="version" value="4"/);
@@ -3727,7 +3728,7 @@ void describe("server rendering", () => {
     const stale = await (await post({ ...fields, version: "3" })).text();
     assert.match(stale, /Someone changed this while you were on it/);
     assert.match(stale, /name="version" value="4"/);
-    assert.match(stale, /<option value="read" selected>Read<\/option>/);
+    assert.match(stale, /<option value="read" selected[^>]*>Read<\/option>/);
     // Wider than its maker's: the repository by name, and the form as it was sent.
     const wide = await (
       await post({ ...fields, "perm-administration": "write" })
