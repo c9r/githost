@@ -5,7 +5,7 @@
  * (serve, test:api's audit of every invocation); counted and logged past it elsewhere.
  */
 export const CEILINGS = {
-  // Alarm: a normal turn ≤ 28; the record's and the check archive's turns ≤ 2 and ≤ 20.
+  // Alarm: a normal turn ≤ 29 (a rewrite that swaps calls the engine twice: rewrite, forget); the record's and the check archive's turns ≤ 2 and ≤ 20.
   // RPC: commitFiles ≤ 28 (COMMIT_TRIES 4 × 7, or JUDGED_TRIES 3 × 9 when push hooks judge it);
   // update ≤ 10 (push hooks on a write route's ref: an engine call and a Loader call);
   // pushedFiles ≤ 28: one conversation commit (commitFiles) of a pushed hook's comments on issue files;
