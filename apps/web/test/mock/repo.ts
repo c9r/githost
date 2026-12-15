@@ -1696,13 +1696,19 @@ function ciAnswer(url: URL): Response | undefined {
   if (p === "/ci/runs" || p === "/ci/workflows/1/runs") {
     const status = url.searchParams.get("status");
     const branch = url.searchParams.get("branch");
+    const actor = url.searchParams.get("actor");
+    const items = ciRuns.filter(
+      (r) =>
+        (status === null || r.status === status || r.conclusion === status) &&
+        (branch === null || r.headBranch === branch) &&
+        (actor === null || r.actor.accountId === Number(actor)),
+    );
+    // repo counts a run list filtered one way at most (its kept counts); past that, no total.
+    const filters = [status, branch, actor].filter((f) => f !== null).length;
     return json({
-      items: ciRuns.filter(
-        (r) =>
-          (status === null || r.status === status || r.conclusion === status) &&
-          (branch === null || r.headBranch === branch),
-      ),
+      items,
       next: null,
+      total: filters > 1 ? null : items.length,
     });
   }
   // A job's stored log a range at a time: test's (22) in one range; build's (21) runs on past
@@ -1775,15 +1781,15 @@ function ciAnswer(url: URL): Response | undefined {
       return json({ type: "not-found", message: "Not Found" }, 404);
     return run[2] === undefined
       ? json(r)
-      : json({
+      : (() => {
           // An attempt the run never had has no jobs.
-          items:
+          const items =
             r.runId === 11 &&
             Number(url.searchParams.get("attempt") ?? r.attempt) <= r.attempt
               ? ciJobs
-              : [],
-          next: null,
-        });
+              : [];
+          return json({ items, next: null, total: items.length });
+        })();
   }
   // The checks at main's tip: the build and test jobs, and lint, which someone reported.
   if (p === `/ci/commits/${oid(0xa0)}/checks`)
