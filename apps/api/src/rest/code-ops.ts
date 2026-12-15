@@ -7,10 +7,11 @@
 import * as Code from "@githost/rest/code";
 import * as Commits from "@githost/rest/commits";
 import * as Search from "@githost/rest/search";
+import * as Tags from "@githost/rest/tags";
 import type { CodeBytes } from "@githost/repo/packs";
 import { HttpError } from "@githost/lib/http-error";
 import { READ_METER, depsOf, type RestCall } from "./rest-ops.ts";
-import { json, pageResponse } from "./rest-http.ts";
+import { json, pageQueryOf, pageResponse } from "./rest-http.ts";
 
 /** A positive integer query parameter, or null when absent; 422 otherwise. */
 function countOf(url: URL, key: string): number | null {
@@ -89,6 +90,30 @@ async function searchCommits(call: RestCall): Promise<Response> {
       order: p.get("order"),
     }),
   );
+}
+
+/** The meta searches' query params as given. */
+function metaQuery(call: RestCall): Search.MetaSearchQuery {
+  const p = call.url.searchParams;
+  return {
+    q: p.get("q") ?? "",
+    page: p.get("page"),
+    perPage: p.get("per_page"),
+    sort: p.get("sort"),
+    order: p.get("order"),
+  };
+}
+
+/** @route GET /api/v3/search/issues */
+async function searchIssues(call: RestCall): Promise<Response> {
+  const deps = await depsOf(call, READ_METER);
+  return json(await Search.searchIssues(deps, metaQuery(call)));
+}
+
+/** @route GET /api/v3/search/repositories */
+async function searchRepositories(call: RestCall): Promise<Response> {
+  const deps = await depsOf(call, READ_METER);
+  return json(await Search.searchRepositories(deps, metaQuery(call)));
 }
 
 /** The Accept header asks for GitHub's raw media type (`application/vnd.github.raw`). */
@@ -343,7 +368,61 @@ async function getArchive(
   return new Response(readable, { headers });
 }
 
+/** @route GET /api/v3/repos/:owner/:repo/tags */
+async function listTags(
+  call: RestCall,
+  owner: string,
+  name: string,
+): Promise<Response> {
+  const deps = await depsOf(call, READ_METER);
+  return pageResponse(
+    deps.origin,
+    call.url,
+    await Tags.listTags(deps, owner, name, pageQueryOf(call.url)),
+  );
+}
+
+/**
+ * @route GET /api/v3/repos/:owner/:repo/git/refs/tags
+ * @route GET /api/v3/repos/:owner/:repo/git/refs/tags/*
+ * @route GET /api/v3/repos/:owner/:repo/git/matching-refs/tags
+ * @route GET /api/v3/repos/:owner/:repo/git/matching-refs/tags/*
+ * @route GET /api/v3/repos/:owner/:repo/git/ref/tags/*
+ */
+async function getGitTagRefs(
+  call: RestCall,
+  owner: string,
+  name: string,
+  mode: "refs" | "matching" | "ref",
+  rest: string,
+): Promise<Response> {
+  const deps = await depsOf(call, READ_METER);
+  const out = await Tags.getGitRefs(
+    deps,
+    owner,
+    name,
+    mode,
+    rest,
+    pageQueryOf(call.url),
+  );
+  return "items" in out ? pageResponse(deps.origin, call.url, out) : json(out);
+}
+
+/** @route GET /api/v3/repos/:owner/:repo/git/tags/:sha */
+async function getGitTag(
+  call: RestCall,
+  owner: string,
+  name: string,
+  sha: string,
+): Promise<Response> {
+  const deps = await depsOf(call, READ_METER);
+  return json(await Tags.getGitTag(deps, owner, name, sha));
+}
+
 export {
+  listTags,
+  getGitTagRefs,
+  getGitTag,
   getArchive,
   getBlame,
   getCompare,
@@ -356,4 +435,6 @@ export {
   listCommits,
   searchCode,
   searchCommits,
+  searchIssues,
+  searchRepositories,
 };

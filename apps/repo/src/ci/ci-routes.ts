@@ -151,6 +151,24 @@ const CI_ROUTES: readonly Route[] = [
   {
     aspect: "ci",
     method: "POST",
+    path: "/ci/dispatches/:id/runs/:runId(\\d+)/concurrency",
+    accepts: runner,
+    subrequests: 0,
+    summary:
+      "The runner asks again about a run of this dispatch its registration left pending in its `concurrency:` group (that dispatch's claims only): {state: running | pending | cancelled}; cancelled when it was replaced or cancelled, which ended it already.",
+  },
+  {
+    aspect: "ci",
+    method: "POST",
+    path: "/ci/dispatches/:id/jobs/:jobId(\\d+)/concurrency",
+    accepts: runner,
+    subrequests: 0,
+    summary:
+      "A job of this dispatch takes its place in its `concurrency:` group before it starts, {group, cancelInProgress?} (a group of at most 400 characters), or asks again with {}: {state: running | pending | cancelled}. A pending one there is replaced, ended cancelled; cancel-in-progress marks the running one, whose next report hears cancel; a job in its own run's group is cancelled at once.",
+  },
+  {
+    aspect: "ci",
+    method: "POST",
     path: "/ci/dispatches/:id/jobs/:jobId(\\d+)",
     accepts: runner,
     subrequests: 1,
@@ -460,6 +478,15 @@ const CI_ROUTES: readonly Route[] = [
     subrequests: 1,
     summary:
       "One workflow job (actions:read): a Ci.CheckVal of kind job; an app's check run is 404 here.",
+  },
+  {
+    aspect: "ci",
+    method: "POST",
+    path: "/ci/workflows/dispatches",
+    accepts: write,
+    subrequests: 1,
+    summary:
+      "A workflow_dispatch (actions:write): {workflow (a registered workflow's id, a file name under .github/workflows, or its path), ref (a branch or tag, not a sha), inputs (at most 25, 65,535 bytes as JSON)}. A dispatch the runner reads the workflow at, sent like any. 201 Ci.WorkflowDispatched; 404 no such workflow; 422 a sha, an unknown ref, a disabled workflow, too many inputs.",
   },
   {
     aspect: "ci",

@@ -575,6 +575,25 @@ async function fakeAuth(
   if (s.path.startsWith("/service/signin/links"))
     return await fakeSignInLinks(s);
   if (
+    s.method === "GET" &&
+    s.path === "/service/signin/accounts/mona/identities"
+  )
+    return {
+      status: 200,
+      body: {
+        identities: [
+          {
+            provider: "github",
+            issuer: "https://github.com",
+            subject: "583231",
+            email: null,
+            createdAt: 1,
+            lastUsedAt: 2,
+          },
+        ],
+      },
+    };
+  if (
     s.path === "/service/signin/settings" ||
     s.path === "/service/signin/instance" ||
     s.path === "/service/signin/invites"
@@ -645,9 +664,104 @@ function fakePitr(s: Sent): Answer | undefined {
   };
 }
 
+/** An administrator's reads of an account (B-17..B-20): mona (101) and her agent scout. */
+function fakeAdminAccount(s: Sent): Answer | undefined {
+  const id = Number(s.name.replace(/^\D+/, ""));
+  const agent = id === SCOUT_ID;
+  if (s.method === "GET" && s.path === "/")
+    return {
+      status: 200,
+      body: agent
+        ? {
+            accountId: id,
+            login: "mona/scout",
+            type: "Bot",
+            ownerId: 101,
+            name: "Scout",
+            bio: "",
+            siteAdmin: false,
+            createdAt: 5,
+            revokedAt: null,
+            retiredAt: null,
+          }
+        : {
+            accountId: 101,
+            login: "mona",
+            type: "User",
+            ownerId: null,
+            name: "Mona",
+            bio: "octo",
+            siteAdmin: true,
+            createdAt: 1,
+            revokedAt: null,
+            retiredAt: null,
+          },
+    };
+  if (s.method === "GET" && s.path === "/rate")
+    return {
+      status: 200,
+      body: {
+        caps: {
+          core: 9000,
+          graphql: null,
+          writesPerMinute: null,
+          writesPerHour: null,
+        },
+        state: {},
+      },
+    };
+  if (s.method === "PUT" && s.path === "/rate")
+    return { status: 200, body: { caps: field(s.body, "caps"), state: {} } };
+  if (s.method === "GET" && s.path === "/tree")
+    return {
+      status: 200,
+      body: {
+        accountId: id,
+        creatorId: 101,
+        chain: [101],
+        ownerId: 101,
+        retiredAt: null,
+        cascade: null,
+        stopped: null,
+      },
+    };
+  if (s.method === "GET" && s.path === "/grant")
+    return {
+      status: 200,
+      body: {
+        grant: {
+          scopes: { contents: "write" },
+          repos: [501, 777],
+          refs: null,
+          paths: null,
+          expiresAt: null,
+        },
+        version: 3,
+      },
+    };
+  if (s.method === "GET" && s.path === "/plan/usage")
+    return {
+      status: 200,
+      body: {
+        plan: { name: "team", label: "Team", description: null, price: null },
+        assignment: {
+          plan: "team",
+          source: "stripe",
+          reason: "bought",
+          changedAt: 0,
+        },
+      },
+    };
+  if (s.method === "PUT" && s.path === "/plan")
+    return { status: 200, body: { plan: field(s.body, "plan") } };
+  return undefined;
+}
+
 function fakeAccount(s: Sent): Answer {
   const pitr = fakePitr(s);
   if (pitr !== undefined) return pitr;
+  const admin = fakeAdminAccount(s);
+  if (admin !== undefined) return admin;
   const token = { token: "ghp_agentnew", view: {} };
   if (s.method === "POST" && s.path === "/agents")
     return {
@@ -736,6 +850,27 @@ function fakeCode(s: Sent): Answer | undefined {
   if (!s.path.startsWith("/code/")) return undefined;
   const action = s.path.slice("/code/".length);
   const params = field(s.body, "params");
+  // An annotated tag object: "a"×40 is one, by mona; any other id isn't a tag (404).
+  if (action === "gitTag")
+    return field(params, "sha") === "a".repeat(40)
+      ? {
+          status: 200,
+          body: {
+            ok: true,
+            value: {
+              sha: "a".repeat(40),
+              tag: "v1",
+              message: "first\n",
+              tagger: { name: "Mona", email: "mona@example.com", at: 0 },
+              object: { sha: "c".repeat(40), type: "commit" },
+              signature: null,
+            },
+          },
+        }
+      : {
+          status: 200,
+          body: { ok: false, status: 404, value: { error: "Not Found" } },
+        };
   if (action === "log") {
     const after = field(params, "after");
     const limit = Number(field(params, "limit") ?? 50);
@@ -940,6 +1075,17 @@ async function fakeRepoService(s: Sent): Promise<Answer> {
     };
   }
   // A code search: each repository's index read, found empty at its indexed commit.
+  // The merged search reads: nothing matches.
+  if (s.method === "GET" && s.path.startsWith("/reads/search?"))
+    return {
+      status: 200,
+      body: { repos: [], cursor: null, total: { count: 0, capped: false } },
+    };
+  if (s.method === "GET" && s.path.startsWith("/reads/reviews?"))
+    return {
+      status: 200,
+      body: { reviews: [], cursor: null, total: { count: 0, capped: false } },
+    };
   if (s.method === "POST" && s.path === "/code/searchCommits")
     return {
       status: 200,
@@ -1160,6 +1306,89 @@ async function fakeRepoService(s: Sent): Promise<Answer> {
   };
 }
 
+/**
+ * An org's people and teams (rest/org-people-ops.ts): hubot (102) is the org's member, mona (101,
+ * the site administrator) outside it, so membersWhich answers 404 for her as the Tenant does; the
+ * org has one team, `core` (7), whose member is mona, and which may be granted the org's repository
+ * pin (501). Undefined for any other route.
+ */
+function fakeOrgPeople(s: Sent): Answer | undefined {
+  if (s.method === "POST" && s.path === "/reach/members/which") {
+    const ids = field(s.body, "ids");
+    return Array.isArray(ids) && ids.includes(102)
+      ? { status: 200, body: { members: [102], owners: [] } }
+      : NOT_FOUND;
+  }
+  if (s.method === "GET" && s.path.startsWith("/reach/members?"))
+    return {
+      status: 200,
+      body: {
+        members: [{ accountId: 101, role: "owner", state: "active" }],
+        next: null,
+        cursor: null,
+        total: 1,
+      },
+    };
+  const restored = /^\/reach\/members\/(\d+)\/restore$/.exec(s.path);
+  if (s.method === "PUT" && restored !== null)
+    return {
+      status: 200,
+      body: {
+        accountId: Number(restored[1]),
+        role: field(s.body, "role"),
+        state: "active",
+      },
+    };
+  if (s.method === "GET" && s.path.startsWith("/reach/teams?"))
+    return {
+      status: 200,
+      body: {
+        teams: [{ teamId: 7, slug: "core", name: "Core", members: 1 }],
+        next: null,
+        total: 1,
+      },
+    };
+  if (s.method === "POST" && s.path === "/reach/teams/which") {
+    const slugs = field(s.body, "slugs");
+    return {
+      status: 200,
+      body: {
+        teams:
+          Array.isArray(slugs) && slugs.includes("core")
+            ? [{ slug: "core", teamId: 7 }]
+            : [],
+      },
+    };
+  }
+  if (s.method === "POST" && s.path === "/reach/teams")
+    return {
+      status: 201,
+      body: {
+        teamId: 8,
+        slug: field(s.body, "slug"),
+        name: field(s.body, "name"),
+        members: 0,
+      },
+    };
+  if (s.method === "GET" && s.path.startsWith("/reach/teams/7/members"))
+    return { status: 200, body: { accountIds: [101], next: null } };
+  // A team's grant on the org's repository pin (501): B-13.
+  if (s.method === "PUT" && s.path === "/reach/teams/7/grants/501")
+    return { status: 204, body: null };
+  const member = /^\/reach\/teams\/7\/members\/(\d+)$/.exec(s.path);
+  if (s.method === "PUT" && member !== null)
+    return Number(member[1]) === 101
+      ? { status: 204, body: null }
+      : {
+          status: 422,
+          body: {
+            type: "not-a-member",
+            message: "A team member must be the organization's member",
+          },
+        };
+  return undefined;
+}
+
 /** A Tenant's `POST /reach/access/:repoId`: S(api, acceptance). */
 async function fakeTenant(
   s: Sent,
@@ -1168,6 +1397,24 @@ async function fakeTenant(
 ): Promise<Answer> {
   // A grant and an invitation on the caller's seal, as the owner's Tenant makes them: a person
   // who holds no grant yet is invited instead (422 invite-them), as the Tenant answers.
+  // A team's grant by slug: core has the repository (write); any other team is the Tenant's 404.
+  const bySlug = /^\/reach\/team-slugs\/([^/]+)\/grants\/\d+$/.exec(s.path);
+  if (bySlug !== null) {
+    if (bySlug[1] !== "core")
+      return {
+        status: 404,
+        body: { type: "not-found", message: "No such team" },
+      };
+    if (s.method === "GET")
+      return {
+        status: 200,
+        body: {
+          team: { teamId: 3, slug: "core", name: "Core", members: 2 },
+          role: "write",
+        },
+      };
+    return { status: 204, body: null };
+  }
   // A repository's teams, two to the page: core (write), then docs (read).
   const teams = /^\/reach\/repos\/\d+\/teams(\?.*)?$/.exec(s.path);
   if (s.method === "GET" && teams !== null) {
@@ -1223,6 +1470,8 @@ async function fakeTenant(
   // A site administrator's restored grant (S(api, admin)).
   if (s.method === "PUT" && s.path.startsWith("/reach/restore/"))
     return { status: 204, body: null };
+  const people = fakeOrgPeople(s);
+  if (people !== undefined) return people;
   if (s.method === "POST" && s.path === "/reach/invitations")
     return {
       status: 201,
@@ -1872,6 +2121,17 @@ function fakeCi(s: Sent): Answer | undefined {
         updatedAt: 0,
       },
     };
+  // A workflow_dispatch: taken, at the branch asked.
+  if (s.path === "/ci/workflows/dispatches" && s.method === "POST")
+    return {
+      status: 201,
+      body: {
+        dispatchId: "d-wd",
+        workflow: ".github/workflows/ci.yml",
+        ref: "refs/heads/main",
+        sha: "a".repeat(40),
+      },
+    };
   // Artifacts: one ready artifact, 12, of run 8.
   if (s.path.startsWith("/ci/artifacts")) {
     const one = {
@@ -2151,8 +2411,7 @@ function fakeIssues(s: Sent): Answer | undefined {
     return { status: 200, body: { ...issue, labels: [label] } };
   if (/^\/issues\/\d+\/assignees$/.test(s.path))
     return { status: 200, body: issue };
-  if (/^\/issues\/\d+\/lock$/.test(s.path))
-    return { status: 204, body: null };
+  if (/^\/issues\/\d+\/lock$/.test(s.path)) return { status: 204, body: null };
   if (s.method === "GET" && /^\/issues\/\d+\/events(\?|$)/.test(s.path))
     return { status: 200, body: { items: [event], next: null } };
   if (s.method === "GET" && /^\/issues\/\d+\/timeline(\?|$)/.test(s.path))
@@ -2505,6 +2764,10 @@ interface FakeOptions {
   readonly repos?: readonly FakeRepoRow[] | undefined;
   /** A test's own Repo answers, asked before the shared ones (undefined: not this test's). */
   readonly repo?: ((s: Sent) => Answer | undefined) | undefined;
+  /** A test's own Account answers, asked before the shared ones (undefined: not this test's). */
+  readonly account?: ((s: Sent) => Answer | undefined) | undefined;
+  /** A RunnerQueue's answers (undefined: 404). */
+  readonly runnerQueue?: ((s: Sent) => Answer | undefined) | undefined;
 }
 
 /** The reach read's answers: scout's live session, whether it's spent, and roles on acceptance/pin. */
@@ -2584,16 +2847,30 @@ function fakeWorld(options: FakeOptions = {}): FakeWorld {
       RepoService: fakeStub("repo-service", "", sent, fakeRepoService),
       AccountDomain: {
         getByName: (name: string) =>
-          fakeStub("account", name, sent, (st) =>
-            st.path === "/session/reach"
-              ? fakeAccountReach(st, options.reach ?? REACH_DEFAULT)
-              : st.method === "POST" && st.path === "/rate/charge"
-                ? fakeRateCharge(
-                    st,
-                    options.rateRefused ?? null,
-                    options.revoked ?? false,
-                  )
-                : fakeAccount(st),
+          fakeStub(
+            "account",
+            name,
+            sent,
+            (st) =>
+              options.account?.(st) ??
+              (st.path === "/session/reach"
+                ? fakeAccountReach(st, options.reach ?? REACH_DEFAULT)
+                : st.method === "POST" && st.path === "/rate/charge"
+                  ? fakeRateCharge(
+                      st,
+                      options.rateRefused ?? null,
+                      options.revoked ?? false,
+                    )
+                  : fakeAccount(st)),
+          ),
+      },
+      RunnerQueueDomain: {
+        getByName: (name: string) =>
+          fakeStub(
+            "runner-queue",
+            name,
+            sent,
+            (st) => options.runnerQueue?.(st) ?? NOT_FOUND,
           ),
       },
       InboxDomain: {
