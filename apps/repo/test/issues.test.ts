@@ -6,6 +6,7 @@ import { RESTORE_WINDOW_MS, listVersions } from "@githost/lib/versions";
 import { describe, expect, it } from "vitest";
 import * as IssuesOps from "../src/issues/issues-ops.ts";
 import * as IssuesReach from "../src/issues/issues-reach.ts";
+import { HttpError } from "@githost/lib/http-error";
 import { actingOf } from "../src/repo/acting.ts";
 import { pathGate } from "../src/repo/path-gate.ts";
 import * as IssuesSql from "../src/issues/issues-sql.ts";
@@ -453,6 +454,30 @@ describe("actingOf", () => {
       ];
     });
     expect(out).toEqual(["owner", "collaborator", "none"]);
+  });
+
+  it("refuses a caller with no account with a 401, as main's needUser did, not a 500", async () => {
+    const status = await withCollab((access) => {
+      try {
+        actingOf(access, {
+          role: "write",
+          inside: true,
+          subject: {
+            accountId: null,
+            ownerId: null,
+            login: null,
+            kind: "user" as const,
+            chain: [],
+          },
+          bypass: null,
+          paths: pathGate([], "write", () => false, false),
+        });
+        return "let through";
+      } catch (e) {
+        return e instanceof HttpError ? e.status : "not an HttpError";
+      }
+    });
+    expect(status).toBe(401);
   });
 });
 
