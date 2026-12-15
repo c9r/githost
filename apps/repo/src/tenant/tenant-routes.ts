@@ -353,9 +353,9 @@ const TENANT_ROUTES: readonly Route[] = [
     method: "POST",
     path: "/reach/invitations",
     accepts: [principal],
-    subrequests: 1,
+    subrequests: 2,
     summary:
-      "Invite (an org owner, or a repository admin for a repository). An outbox item tells the invitee's home.",
+      "Invite (an org owner, or a repository admin for a repository). An outbox item tells the invitee's home; another owner's agent the Tenant doesn't know has its home read from the directory first (1).",
   },
   {
     aspect: "reach",

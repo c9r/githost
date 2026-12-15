@@ -13,7 +13,7 @@ import type { TenantDomain } from "../src/tenant/tenant-domain.ts";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { IssuerName, Principal } from "@githost/lib/claims";
 import { blockOf } from "@githost/directory/read";
-import { addAccount } from "./directory.ts";
+import { addAccount, applyDirectory } from "./directory.ts";
 import * as DirectorySql from "../src/tenant/directory/directory-sql.ts";
 import * as Feed from "../src/tenant/feed/feed.ts";
 import type * as Ingest from "../src/tenant/ingest/ingest.ts";
@@ -2333,6 +2333,54 @@ describe("sources: what a home reads, told by each Tenant in order", () => {
         })
       ).status,
     ).toBe(401);
+  });
+
+  it("unsources an outside collaborator at their home when the repository they held is purged", async () => {
+    await grantByInvitation(org(), REPOS.orgRepo, "stranger", { role: "read" });
+    await drainOrg();
+    expect(await sources()).toMatchObject({
+      sources: [{ sourceId: A.org, role: null }],
+      total: 1,
+    });
+    // The repository is purged: its grant goes with it, and with that the stranger's only standing.
+    await deliver(org(), { kind: "repo", id: REPOS.orgRepo }, [
+      { type: "repo/removed", seq: 2, at: 0, repoId: REPOS.orgRepo },
+    ]);
+    await drainOrg();
+    expect(await sources()).toEqual({ sources: [], total: 0 });
+  });
+
+  it("tells another owner's agent's home of an invitation, its home read from the directory", async () => {
+    // person's agent, which org's Tenant holds no row for: its owner from the directory's id blocks.
+    await applyDirectory(env.directory);
+    await env.directory
+      .prepare("INSERT OR REPLACE INTO id_blocks (b, owner_id) VALUES (?, ?)")
+      .bind(blockOf(A.agent), A.person)
+      .run();
+    const made = await ok(org(), "POST", "/reach/invitations", as("person"), {
+      kind: "repo",
+      repoId: REPOS.orgRepo,
+      inviteeId: A.agent,
+      role: "write",
+      refs: null,
+      paths: null,
+    });
+    const inviteId = Number(Reflect.get(Object(made), "inviteId"));
+    await drainOrg();
+    expect(
+      await ok(tenantName("person"), "GET", "/views/invitations", as("agent")),
+    ).toMatchObject({
+      invitations: [
+        {
+          tenantId: A.org,
+          inviteId,
+          kind: "repo",
+          repoId: REPOS.orgRepo,
+          inviteeId: A.agent,
+          role: "write",
+        },
+      ],
+    });
   });
 
   it("tells another owner's agent's home of its grants, read from the directory, and lists them as granted", async () => {
