@@ -14,5 +14,7 @@
     "noEmit": true,
     "erasableSyntaxOnly": true
   },
-  "include": [".", "../vitest.config.ts"]
+  "include": [".", "../vitest.config.ts"],
+  // Checked by its own config, against the vitest plugin's types.
+  "exclude": ["vitest-globals"]
 }

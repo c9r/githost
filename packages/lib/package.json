@@ -20,10 +20,13 @@
     "./inbound": "./src/inbound.ts",
     "./runtime": {
       "types": "./src/runtime.d.ts"
+    },
+    "./vitest-globals": {
+      "types": "./src/vitest-globals.d.ts"
     }
   },
   "scripts": {
-    "typecheck": "tsc --noEmit && tsc --noEmit -p test",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p test && tsc --noEmit -p test/vitest-globals",
     "test": "node --test --test-reporter=spec 'test/*.test.ts' && vitest run"
   },
   "devDependencies": {
