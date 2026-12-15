@@ -230,7 +230,10 @@ function swap(context: Repo.Context, message: SwapMessage): void {
         for (const x of result.value.extras)
           PacksSql.insertGarbage(sql, x.key, "job refused", now);
       refuse(context, job.jobId, "the repository is being deleted", now);
-    } else if (result.kind === "index")
+    } else if (result.kind === "check")
+      // Read-only: its answer stays on the row (pack_jobs.result) for GET /packs/check/:id.
+      PacksSql.endJob(sql, job.jobId, "swapped", null);
+    else if (result.kind === "index")
       SearchOps.swapIndex(context, job, result.value, now);
     else if (result.kind === "scan")
       ReclaimOps.swapScan(sql, context.entity.repoId, job, result.value, now);
@@ -328,7 +331,8 @@ function refuse(
   )
     PacksSql.insertGarbage(context.sql, job.outputKey, "job refused", now);
   if (job.kind === "index") SearchOps.refused(context.sql, reason, now);
-  else if (job.kind !== "repack") ReclaimOps.refused(context.sql, now);
+  else if (job.kind === "scan" || job.kind === "rewrite")
+    ReclaimOps.refused(context.sql, now);
 }
 
 const isRecord = (v: unknown): v is Record<string, unknown> =>
@@ -446,8 +450,39 @@ function parseResult(v: unknown): JobResult {
           stats: isRecord(value.stats) ? value.stats : {},
         },
       };
+    case "check": {
+      const missing = value.missing;
+      if (
+        !count(value.objects) ||
+        !count(value.roots) ||
+        !count(value.missing_total) ||
+        typeof value.complete !== "boolean" ||
+        !Array.isArray(missing)
+      )
+        return bad(
+          "a check names its objects, roots, missing_total, complete and missing",
+        );
+      return {
+        ok: true,
+        kind: "check",
+        value: {
+          objects: value.objects,
+          roots: value.roots,
+          missing_total: value.missing_total,
+          complete: value.complete,
+          missing: missing.map((m: unknown) =>
+            isRecord(m) &&
+            typeof m.id === "string" &&
+            typeof m.root === "string" &&
+            typeof m.is_root === "boolean"
+              ? { id: m.id, root: m.root, is_root: m.is_root }
+              : bad("a missing object names its id, root and is_root"),
+          ),
+        },
+      };
+    }
     default:
-      return bad("result.kind must be repack, scan, rewrite or index");
+      return bad("result.kind must be repack, scan, rewrite, index or check");
   }
 }
 

@@ -20,6 +20,7 @@ import { grantFor, storageKey } from "../git/git-fetch.ts";
 import type * as Repo from "../repo/repo.ts";
 import { JOB_DEADLINE_MS, type SwapMessage } from "./jobs.ts";
 import type * as Packs from "./packs.ts";
+import * as JobsOps from "./jobs-ops.ts";
 import * as PacksSql from "./packs-sql.ts";
 import { objectsOf } from "./plan.ts";
 import * as ReclaimOps from "./reclaim-ops.ts";
@@ -161,15 +162,12 @@ function state(sql: SqlStorage, id: string): Packs.CheckState | undefined {
   if (job?.kind !== "check") return undefined;
   if (job.state === "running" || job.state === "reported")
     return { id, running: true };
-  if (job.state === "refused")
-    return { id, error: job.lastError ?? "refused" };
-  const result: unknown = JSON.parse(job.result ?? "null");
-  const value: unknown =
-    typeof result === "object" && result !== null
-      ? Reflect.get(result, "value")
-      : undefined;
-  return typeof value === "object" && value !== null
-    ? { id, ...checked(value) }
+  if (job.state === "refused") return { id, error: job.lastError ?? "refused" };
+  // Checked when its report was recorded (jobs-routes parseReport), so a throw here is a bug.
+  const result = JobsOps.parseResult(JSON.parse(job.result ?? "null"));
+  if (!result.ok) return { id, error: result.error };
+  return result.kind === "check"
+    ? { id, ...result.value }
     : { id, error: "no answer kept" };
 }
 
