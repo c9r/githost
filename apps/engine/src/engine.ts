@@ -530,20 +530,30 @@ export type CodeRecordFile =
   | {
       path: string;
       project: string;
-      kind:
-        | "issue"
-        | "comment"
-        | "issue_readme"
-        | "decision_readme"
-        | "issue_schema";
+      kind: "issue" | "comment";
       /** A comment's issue file. */
       issue?: string;
       title: string;
       front: CodeRecordFront;
       changed_keys?: string[];
       branch?: string;
-      /** Its blob id (record/issues.rs `file`): what a write's `base` names. Absent from older engines. */
-      oid?: string;
+      /** Its blob id (record/issues.rs `file`): what a write's `base` names. */
+      oid: string;
+      body: string;
+      body_truncated: boolean;
+      added_by?: CodeRecordCommit | null;
+      changed_by?: CodeRecordCommit | null;
+      diverged?: boolean;
+    }
+  | {
+      /** A folder's README or schema file: the engine sends no blob id for these. */
+      path: string;
+      project: string;
+      kind: "issue_readme" | "decision_readme" | "issue_schema";
+      title: string;
+      front: CodeRecordFront;
+      changed_keys?: string[];
+      branch?: string;
       body: string;
       body_truncated: boolean;
       added_by?: CodeRecordCommit | null;

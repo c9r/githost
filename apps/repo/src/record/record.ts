@@ -252,7 +252,7 @@ type FileKind =
  */
 interface RecordFile {
   readonly path: string;
-  /** Its blob as the index read it: a write's `base`. Null until the engine sends one for its kind. */
+  /** Its blob as the index read it: a write's `base`. Null only for a folder's README or schema file. */
   readonly oid: string | null;
   readonly project: string;
   readonly kind: FileKind;
@@ -380,7 +380,12 @@ interface ConversationViewer {
  * closed value, and its due, parent and rank keys, so a page can read the front and the history.
  */
 interface IssueKeys {
-  readonly state: { readonly key: string; readonly closed: string };
+  readonly state: {
+    readonly key: string;
+    /** What reopening writes: the schema's first state; null when its state key has no enum (reopening removes the key). */
+    readonly open: string | null;
+    readonly closed: string;
+  };
   readonly due: string;
   readonly parent: string;
   readonly rank: string;
@@ -442,6 +447,47 @@ interface Card {
   readonly start: string | null;
   /** Its number fields (the schema's summed ones) that hold a number. */
   readonly fields: Readonly<Record<string, number>>;
+  /** Its parent issue file, resolved like a link from it; its title when the index has it. */
+  readonly parent: {
+    readonly path: string;
+    readonly title: string | null;
+  } | null;
+  /** The issue files the board read that name it as their parent, each by its own schema; null for none. */
+  readonly children: {
+    readonly total: number;
+    readonly closed: number;
+    readonly late: number;
+  } | null;
+  /**
+   * Whether the page offers to move it: the viewer has contents:write on the default branch, their
+   * path grants reach the file, and the card is on that branch. A hint, as ListCard's is.
+   */
+  readonly movable: boolean;
+  /**
+   * Its own project's schema, when a project below the page has one that isn't the page's: the
+   * keys a move writes. Null when the page's schema applies.
+   */
+  readonly schema: CardSchema | null;
+}
+
+/** The keys a card's own schema moves it by, and its states (its columns). */
+interface CardSchema {
+  /** The card's project. */
+  readonly project: string;
+  readonly column: string;
+  readonly order: string;
+  readonly due: string;
+  readonly states: readonly string[];
+}
+
+/** A page's issue folder's README: the folder's description. */
+interface Description {
+  readonly path: string;
+  readonly markdown: string;
+  /** The index keeps the first 64 KiB of it. */
+  readonly truncated: boolean;
+  /** Null on the default branch. */
+  readonly branch: string | null;
 }
 
 interface Column {
@@ -494,6 +540,13 @@ interface Board {
   readonly truncated: boolean;
   /** The view's query as applied (`?q=`); null without one. */
   readonly query: BoardQuery | null;
+  /** The project's own issue folder's README; null without one. */
+  readonly description: Description | null;
+  /**
+   * Whether the page offers to add and rename columns: the viewer can write the schema file a change
+   * writes (record-schema columnsFile) on the default branch. A hint: the write checks again.
+   */
+  readonly columnsEditable: boolean;
 }
 
 /** GET /record/similar?title=: open issue files whose titles share words with it. */
@@ -681,6 +734,8 @@ const ASSIGNED = 20;
  * (collab-port, plat-actors), whose `state.closed` a project may set otherwise.
  */
 const CLOSED_STATE = "done";
+/** An issue's `state:` when opened or reopened without a schema: the default schema's first. */
+const OPEN_STATE = "todo";
 /** History kept per issue file. */
 const HISTORY_KEEP = 50;
 /** Branch tips one pass reads, at most (record.rs MAX_TIPS). */
@@ -748,6 +803,8 @@ export type {
   FilesQuery,
   FilesPage,
   Card,
+  CardSchema,
+  Description,
   Column,
   Board,
   Similar,
@@ -784,6 +841,7 @@ export {
   DECISIONS_DECIDED,
   ASSIGNED,
   CLOSED_STATE,
+  OPEN_STATE,
   HISTORY_KEEP,
   MAX_TIPS,
   COMPUTE_DELAY_MS,
