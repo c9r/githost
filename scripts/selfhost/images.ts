@@ -8,12 +8,16 @@
 // Each image is tagged `src-<hash>`, where the hash covers every build input of its Dockerfile
 // (the Dockerfile, everything it COPYs from the build context, and the toolchain files below if
 // present), as `git ls-tree` sees them at HEAD. So a deploy whose engine didn't change finds its
-// image already in the registry, and builds nothing.
+// image already in the registry, and builds nothing. CI (.github/workflows/images.yml) builds and
+// pushes each image on every push to main that changes it, under the same tag, so a deploy usually
+// finds it there.
+//
+//   node scripts/selfhost/images.ts tag <dockerfile>   prints the tag (used by the workflow)
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { dirname, join, relative } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 export const root = join(dirname(fileURLToPath(import.meta.url)), "../..");
 
@@ -135,4 +139,15 @@ export function registry(
       };
     },
   };
+}
+
+if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
+  const [cmd, dockerfile = ""] = process.argv.slice(2);
+  if (cmd !== "tag" || dockerfile === "") {
+    console.error(
+      "usage: node scripts/selfhost/images.ts tag <dockerfile, relative to the repository root>",
+    );
+    process.exit(2);
+  }
+  console.log(imageTag(relative(root, join(root, dockerfile))));
 }

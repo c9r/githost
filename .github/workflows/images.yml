@@ -1,0 +1,120 @@
+# The engine and CI runner Container images, built for linux/amd64 on every push to main that
+# changes them, and pushed to the Cloudflare account's own registry:
+#
+#   registry.cloudflare.com/<account>/githost-{engine,runner}:src-<hash>
+#
+# src-<hash> is the hash of every input of the image's Dockerfile at this commit
+# (scripts/selfhost/images.ts), the tag `pnpm selfhost` looks for. A deploy whose commit has CI's
+# image uses it; otherwise it builds the image itself with Docker, under the same tag. When the tag
+# is already in the registry, nothing is rebuilt.
+#
+# Secrets: CLOUDFLARE_IMAGES_TOKEN, an API token for the account that may generate push
+# credentials for its registry, and CLOUDFLARE_ACCOUNT_ID. Without them the job does nothing.
+name: images
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "crates/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "rust-toolchain*"
+      - ".cargo/**"
+      - ".dockerignore"
+      - ".github/workflows/images.yml"
+      - "scripts/selfhost/images.ts"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: images-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  image:
+    # GitHub only: it needs Docker, which githost's own runner doesn't have.
+    if: github.server_url == 'https://github.com'
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - key: engine
+            dockerfile: crates/engine/Dockerfile
+          - key: runner
+            dockerfile: crates/runner/Dockerfile
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_IMAGES_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+    steps:
+      - name: Configured?
+        id: configured
+        run: |
+          if [ -n "$CLOUDFLARE_API_TOKEN" ] && [ -n "$CLOUDFLARE_ACCOUNT_ID" ]; then
+            echo "yes=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::CLOUDFLARE_IMAGES_TOKEN or CLOUDFLARE_ACCOUNT_ID isn't set: nothing pushed."
+            echo "yes=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/checkout@v7
+        if: steps.configured.outputs.yes == 'true'
+
+      # The tag is computed by scripts/selfhost/images.ts, run by Node directly: Node 24 or newer.
+      - uses: actions/setup-node@v7
+        if: steps.configured.outputs.yes == 'true'
+        with:
+          node-version: 24
+
+      - name: Tag
+        id: tag
+        if: steps.configured.outputs.yes == 'true'
+        run: |
+          echo "::add-mask::$CLOUDFLARE_ACCOUNT_ID"
+          src="$(node scripts/selfhost/images.ts tag ${{ matrix.dockerfile }})"
+          echo "image=registry.cloudflare.com/${CLOUDFLARE_ACCOUNT_ID}/githost-${{ matrix.key }}:${src}" >> "$GITHUB_OUTPUT"
+
+      # Short-lived push credentials for the account's registry, from cf (the same call
+      # `pnpm selfhost` makes), straight into docker login.
+      - name: Registry login
+        if: steps.configured.outputs.yes == 'true'
+        run: |
+          creds="$(npx --yes cf@1.1.0 containers registries credentials generate registry.cloudflare.com --expiration-minutes 60 --permissions push --permissions pull)"
+          user="$(printf '%s' "$creds" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const j=JSON.parse(s);process.stdout.write(j.username??"v1")})')"
+          pass="$(printf '%s' "$creds" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{process.stdout.write(JSON.parse(s).password)})')"
+          echo "::add-mask::$pass"
+          printf '%s' "$pass" | docker login registry.cloudflare.com --username "$user" --password-stdin
+
+      - uses: docker/setup-buildx-action@v4
+        if: steps.configured.outputs.yes == 'true'
+
+      - name: Already built?
+        id: existing
+        if: steps.configured.outputs.yes == 'true'
+        run: |
+          if docker buildx imagetools inspect "${{ steps.tag.outputs.image }}" > /dev/null 2>&1; then
+            echo "found=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "found=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Build and push
+        if: steps.configured.outputs.yes == 'true' && steps.existing.outputs.found == 'false'
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: ${{ matrix.dockerfile }}
+          platforms: linux/amd64
+          push: true
+          # One plain image manifest, no attestation index: what Cloudflare's registry takes.
+          provenance: false
+          tags: ${{ steps.tag.outputs.image }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+          cache-from: type=gha,scope=githost-${{ matrix.key }}
+          cache-to: type=gha,scope=githost-${{ matrix.key }},mode=max,ignore-error=true

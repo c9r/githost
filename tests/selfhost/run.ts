@@ -517,7 +517,7 @@ await check(
     for (const c of gw.containers)
       assert(
         c.name.startsWith("acme-") &&
-          /^registry\.cloudflare\.com\/[0-9a-f]{32}\/acme-[a-z]+@sha256:[0-9a-f]{64}$/.test(
+          /^registry\.cloudflare\.com\/[0-9a-f]{32}\/githost-(engine|runner)@sha256:[0-9a-f]{64}$/.test(
             c.image ?? "",
           ),
         `${c.className}/${c.key}: ${c.name} ${String(c.image)}`,
@@ -998,7 +998,7 @@ await check(
       "the run doesn't name its profile, or doesn't end with the checks",
     );
     assert(
-      /engine src-[0-9a-f]+: would build \(docker build --platform linux\/amd64 -f crates\/engine\/Dockerfile \.\) and push/.test(
+      /engine src-[0-9a-f]+: would build \(docker build --platform linux\/amd64 --provenance=false -f crates\/engine\/Dockerfile \.\) and push/.test(
         r.stdout,
       ) && !/ghcr/i.test(r.stdout),
       "the images aren't built with Docker into the account's registry",
@@ -2089,6 +2089,33 @@ await check(
       threw = true;
     }
     assert(threw, "COPY . wasn't refused");
+  },
+);
+
+await check(
+  "the images workflow builds every image the gateway's resources name, for linux/amd64, into the account's registry under images.ts's tag",
+  () => {
+    const wf = readFileSync(join(root, ".github/workflows/images.yml"), "utf8");
+    for (const img of production.containers) {
+      const df = img.dockerfile.replace(/^\.\.\/\.\.\//, "");
+      assert(
+        wf.includes(`key: ${img.key}`) && wf.includes(`dockerfile: ${df}`),
+        `images.yml doesn't build ${img.key} (${df})`,
+      );
+    }
+    assert(
+      wf.includes("node scripts/selfhost/images.ts tag") &&
+        wf.includes(
+          "registry.cloudflare.com/${CLOUDFLARE_ACCOUNT_ID}/githost-${{ matrix.key }}:${src}",
+        ),
+      "images.yml doesn't push to the account's registry under images.ts's tag",
+    );
+    assert(
+      /platforms:\s*linux\/amd64/.test(wf) &&
+        /provenance:\s*false/.test(wf) &&
+        !/ghcr/i.test(wf),
+      "images.yml doesn't build one plain linux/amd64 manifest, or names GHCR",
+    );
   },
 );
 

@@ -959,14 +959,19 @@ try {
       join(root, "apps/gateway", img.dockerfile),
     );
     const tag = imageTag(dockerfile);
-    const dstRepo = `${cfg.accountId}/${rn(`githost-${img.key}`)}`;
-    const shown = `${CF_REGISTRY}/${masked(cfg.accountId)}/${rn(`githost-${img.key}`)}`;
+    // One repository per image in the account, whatever the instance's prefix: the tag is the
+    // image's content, so instances share it, and CI's push (images.yml) serves them all.
+    const dstRepo = `${cfg.accountId}/githost-${img.key}`;
+    const shown = `${CF_REGISTRY}/${masked(cfg.accountId)}/githost-${img.key}`;
     let m = await to.manifest(dstRepo, tag);
-    if (m !== null) say(`  ${img.key} ${tag}: already in the registry`);
+    if (m !== null)
+      say(
+        `  ${img.key} ${tag}: already in the registry (CI's, or an earlier run's)`,
+      );
     else if (dryRun) {
       dst!.seed(dstRepo, tag, `${img.key} ${tag}`);
       say(
-        `  ${img.key} ${tag}: would build (docker build --platform linux/amd64 -f ${dockerfile} .) and push`,
+        `  ${img.key} ${tag}: would build (docker build --platform linux/amd64 --provenance=false -f ${dockerfile} .) and push`,
       );
       m = await to.manifest(dstRepo, tag);
     } else {
@@ -993,6 +998,8 @@ try {
         "build",
         "--platform",
         "linux/amd64",
+        // One plain image manifest, no attestation index: what Cloudflare's registry takes.
+        "--provenance=false",
         "-f",
         dockerfile,
         "-t",
