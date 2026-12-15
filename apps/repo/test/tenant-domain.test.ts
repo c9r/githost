@@ -3302,10 +3302,14 @@ describe("the feed and reviews, as a reader sees them", () => {
     ).toBe(200);
   });
 
-  it("gives the head's seq and the Tenant's epoch", async () => {
+  it("gives the head's seq and the Tenant's epoch, to someone inside and never to a stranger", async () => {
     const t = await fill();
     const head = await ok(t, "GET", "/feed/head", as("member"));
     expect(head).toMatchObject({ seq: 3, at: T0 + 4 });
+    // When a private org last acted isn't a stranger's to know.
+    const stranger = await call(t, "GET", "/feed/head", as("stranger"));
+    expect(stranger.status).toBe(404);
+    await stranger.text();
   });
 
   it("filters reviews by state, by who's involved and by author, newest first", async () => {
@@ -3899,6 +3903,126 @@ describe("the feed and reviews, as a reader sees them", () => {
       more: false,
       omitted: false,
     });
+  });
+
+  it("changes a repository's reach only within the caller's chain, token and grant", async () => {
+    const t = tenantName("org");
+    const sealed = async (
+      p: Principal,
+      method: string,
+      path: string,
+      body: unknown,
+    ): Promise<number> => {
+      const seal = await testSeal({
+        iss: "auth",
+        key: TEST_KEYS.authPrivate,
+        sub: p,
+      });
+      const res = await env.TenantDomain.getByName(t).fetch(
+        "https://tenant.local" + path,
+        {
+          method,
+          headers: {
+            Authorization: "Bearer " + seal,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify(body),
+        },
+      );
+      await res.text();
+      return res.status;
+    };
+    const invite = (p: Principal): Promise<number> =>
+      sealed(p, "POST", "/reach/invitations", {
+        kind: "repo",
+        repoId: REPOS.orgRepo,
+        inviteeId: A.stranger,
+        role: "admin",
+      });
+    const token = (
+      repos: readonly number[] | "all",
+      scopes: Readonly<Record<string, "read" | "write">>,
+    ): Principal["token"] => ({
+      id: "t1",
+      scopes,
+      repos,
+      refs: null,
+      paths: null,
+    });
+    // The org's agent ranks admin by the owner rule, but one a member made is capped by them.
+    expect(await invite({ ...principal("orgAgent"), chain: [A.member] })).toBe(
+      403,
+    );
+    // An owner's token limited to another repository: as if this one weren't there.
+    const owner = principal("person");
+    expect(
+      await invite({
+        ...owner,
+        token: token([REPOS.personRepo], { administration: "write" }),
+      }),
+    ).toBe(404);
+    // …or without administration:write: refused.
+    expect(
+      await invite({
+        ...owner,
+        token: token([REPOS.orgRepo], { contents: "read" }),
+      }),
+    ).toBe(403);
+    // A restricted token can't change the org as a whole.
+    expect(
+      await sealed(
+        {
+          ...owner,
+          token: token([REPOS.orgRepo], { administration: "write" }),
+        },
+        "PUT",
+        "/reach/base",
+        { base: "write" },
+      ),
+    ).toBe(403);
+    // Within all three, it goes through.
+    expect(
+      await invite({
+        ...owner,
+        token: token([REPOS.orgRepo], { administration: "write" }),
+      }),
+    ).toBeLessThan(300);
+  });
+
+  it("names who can be assigned to the org's members and to whoever may assign, never to a reader from outside", async () => {
+    const t = tenantName("org");
+    await deliver(t, { kind: "repo", id: REPOS.orgRepo }, [
+      {
+        type: "repo/visibility",
+        seq: 2,
+        at: 0,
+        repoId: REPOS.orgRepo,
+        visibility: "public",
+      },
+    ]);
+    const assignable = (who: Account): Promise<unknown> =>
+      ok(
+        t,
+        "GET",
+        "/reach/assignable?repoId=" + String(REPOS.orgRepo),
+        as(who),
+      );
+    const everyone = { ids: [A.person, A.member], more: false };
+    expect(await assignable("member")).toEqual(everyone);
+    // A stranger reads the public repository, but the list would name the org's members.
+    expect(await assignable("stranger")).toEqual({ ids: [], more: false });
+    // Given triage (an accepted invitation's row), the stranger may assign, so it reads who can be.
+    await runInDurableObject(
+      env.TenantDomain.getByName(t),
+      (_: TenantDomain, state: DurableObjectState) => {
+        state.storage.sql.exec(
+          "INSERT INTO access (repo_id, account_id, role, refs, paths) VALUES (?, ?, 'triage', NULL, NULL)",
+          REPOS.orgRepo,
+          A.stranger,
+        );
+      },
+    );
+    expect(await assignable("stranger")).toEqual(everyone);
   });
 
   it("ranks at most 2,000 assignable candidates, and says more only when some are left", async () => {
