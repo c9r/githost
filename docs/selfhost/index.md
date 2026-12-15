@@ -151,7 +151,6 @@ The first run takes a few minutes. A new custom domain needs a minute or two for
 | `acceptance`         | `--acceptance`           | Turns on the `/acceptance/*` administration interface used by githost's test battery, and prints its token once. Off by default. Without it, those routes answer 404.                          |
 | `rateLimitNamespace` | `--rate-limit-namespace` | The anonymous rate limiter's `namespace_id` (default 1001). It must be unique in the account.                                                                                                  |
 | `sourceRepo`         |                          | The repository the docs pages link to as their source and for "Suggest a change", such as your fork's `https://github.com/<you>/githost` (default githost's upstream).                         |
-| `hooks`              |                          | Push hooks (a repository's `.githost/register.ts`): on unless `false`. They run in Dynamic Workers, billed per use ([Deploying](deploy.md#push-hooks-run-in-the-worker-loader-on-by-default)). |
 | `vars`               |                          | The gateway's optional settings, such as `PLANS` ([Deploying](deploy.md#optional-settings)).                                                                                                   |
 | `eventShards`        |                          | No longer used: githost's queues aren't sharded. An instance that had it set drains its shard queues on the next deploy, then you remove it ([Upgrading](upgrading.md#event-shards)).          |
 
