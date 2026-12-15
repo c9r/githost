@@ -65,6 +65,22 @@ async function createAgent(
   return response.json<Agents.Created>();
 }
 
+/** `POST /acceptance/agents`: at the acceptance org, an agent of the acceptance interface (auth `acceptance`). */
+async function createAcceptanceAgent(
+  access: Client.AccountAccess,
+  ref: Account.Ref,
+  body: { readonly name: string },
+): Promise<Agents.Created> {
+  const response = await Client.callAccount(
+    access,
+    ref,
+    "POST",
+    "/acceptance/agents",
+    { json: body },
+  );
+  return response.json<Agents.Created>();
+}
+
 /** `GET /agents`: a page of the owner's agents by name. */
 async function listAgents(
   access: Client.AccountAccess,
@@ -164,6 +180,7 @@ export {
   resolveAgent,
   getGrant,
   setGrant,
+  createAcceptanceAgent,
   createAgent,
   listAgents,
   revokeAccount,

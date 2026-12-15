@@ -139,9 +139,19 @@ async function decide(c: Case): Promise<Outcome> {
           reserve: async () => ({ ok: true, reservationId: "r" }),
           settle: async () => {},
           teamIds: async () => [],
+          deliver: async (_t, b) => ({
+            acked: b.events.at(-1)?.seq ?? 0,
+            refused: [],
+          }),
           unlist: async () => {},
         },
         engine: noEngine,
+        inbox: {
+          deliver: async (_a, b) => ({
+            acked: b.events.at(-1)?.seq ?? 0,
+            refused: [],
+          }),
+        },
         directory: {
           markDeleting: async () => {},
           release: async () => {},
@@ -561,9 +571,19 @@ describe("can: path grants", () => {
             reserve: async () => ({ ok: true, reservationId: "r" }),
             settle: async () => {},
             teamIds: async () => [],
+            deliver: async (_t, b) => ({
+              acked: b.events.at(-1)?.seq ?? 0,
+              refused: [],
+            }),
             unlist: async () => {},
           },
           engine: noEngine,
+          inbox: {
+            deliver: async (_a, b) => ({
+              acked: b.events.at(-1)?.seq ?? 0,
+              refused: [],
+            }),
+          },
           directory: {
             markDeleting: async () => {},
             release: async () => {},

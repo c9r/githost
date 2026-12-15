@@ -10,11 +10,27 @@ import {
   readNotification,
   watches,
 } from "./inbox-tools.ts";
+import {
+  comment,
+  deleteComment,
+  editComment,
+  issue,
+  issues,
+  openIssue,
+  updateIssue,
+} from "./issue-tools.ts";
 import { repos } from "./repos-tool.ts";
 import type { Tool } from "./tool.ts";
 
 /** The agents' tools that are ported, in the gateway's AGENT_TOOLS order. */
 const AGENT_TOOLS: readonly Tool[] = [
+  issues,
+  issue,
+  openIssue,
+  updateIssue,
+  comment,
+  editComment,
+  deleteComment,
   repos,
   watches,
   notifications,

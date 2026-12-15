@@ -43,7 +43,9 @@ const isAccountKind = (v: unknown): v is Directory.AccountKind =>
 function parseStream(v: unknown): StreamRef | null {
   if (!isObject(v) || !isInt(v.id)) return null;
   if (v.kind !== "repo" && v.kind !== "account") return null;
-  return { kind: v.kind, id: v.id };
+  if (v.epoch === undefined) return { kind: v.kind, id: v.id };
+  if (!isInt(v.epoch) || v.epoch < 0) return null;
+  return { kind: v.kind, id: v.id, epoch: v.epoch };
 }
 
 function parseLimits(v: unknown): Usage.Limits | null {
@@ -352,7 +354,21 @@ function applyEvent(
 function deliver(context: Tenant.Context, body: unknown): DeliverAnswer {
   const batch = parseDeliver(body);
   return context.storage.transactionSync((): DeliverAnswer => {
-    const acked = IngestSql.ackedSeq(context.sql, batch.stream);
+    const here = IngestSql.selectStream(context.sql, batch.stream);
+    const epoch = batch.stream.epoch ?? 0;
+    if (epoch < here.epoch)
+      throw new HttpError({
+        status: 410,
+        type: "stream-superseded",
+        message:
+          "This stream's epoch " +
+          String(epoch) +
+          " is older than the " +
+          String(here.epoch) +
+          " held here",
+      });
+    // A newer epoch (a transfer) starts the stream over at seq 1.
+    const acked = epoch > here.epoch ? 0 : here.ackedSeq;
     const first = batch.events[0];
     if (first === undefined) return { acked, refused: [] };
     if (first.seq > acked + 1) return { resendFrom: acked + 1 };

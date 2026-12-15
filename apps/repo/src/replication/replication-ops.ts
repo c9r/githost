@@ -1,0 +1,274 @@
+// The replication aspect's ops (program event-path.md, piece A): record what a change means to the
+// payer's Tenant, and the notifications notify puts for each principal's Inbox (piece D), in the
+// change's own transaction, and deliver each destination's stream in order until acked: one
+// `replication/deliver` per destination at a time, one subrequest each (repo's `replication`
+// claim, through the Tenant or the Inbox port).
+//
+// A transfer changes the destination: the stream to the old payer ends with `repo/removed`, and a
+// new one starts at seq 1 with the repository's facts at the new payer's Tenant, under the new
+// generation as its epoch. Inbox streams take the generation as their epoch too, with nothing to
+// end: a principal's old stream drains as it is.
+//
+// Gone or not yet there: 410 means the destination has moved past this stream, and its rows are
+// dropped. A plain 404 is retried: objects are constructed explicitly, so a Tenant or Inbox not
+// built yet answers 404 as a deleted one does. Only a 404 that lasts GIVE_UP_ATTEMPTS retries
+// (about a day at the cap) is taken as gone, loudly, so a deleted account's stream doesn't hold
+// the delete saga, or retry, forever.
+//
+// Interleaving: delivery awaits the destination. Requests may record meanwhile; the cursor only
+// moves forward (ackThrough), and a batch that doesn't follow on is answered resendFrom, so
+// overlap costs a call and nothing else.
+import { HttpError } from "@githost/lib/http-error";
+import * as Queue from "@githost/lib/queue";
+import * as QueueSql from "@githost/lib/queue-sql";
+import type * as Events from "../events/events.ts";
+import { deliveryOf } from "../inbox/inbox-json.ts";
+import type * as Stream from "../inbox/stream/stream.ts";
+import type * as Notify from "../notify/notify.ts";
+import type * as Repo from "../repo/repo.ts";
+import { parseEvent } from "../tenant/ingest/ingest-ops.ts";
+import type * as Ingest from "../tenant/ingest/ingest.ts";
+import { isInt, isObject } from "../tenant/tenant-parse.ts";
+import * as ReplicationSql from "./replication-sql.ts";
+import { created, translate } from "./replication-translate.ts";
+import { destKey, type Delivered, type Dest } from "./replication.ts";
+
+/** What recording needs: the object's SQL, so construction can record before there's a context. */
+type Recording = Pick<Repo.Context, "sql">;
+
+/** The first retry waits this long, doubling to RETRY_CAP_MS. */
+const RETRY_BASE_MS = 2_000;
+const RETRY_CAP_MS = 10 * 60_000;
+
+/** A destination still 404 after this many retries (about a day) is taken as gone. */
+const GIVE_UP_ATTEMPTS = 160;
+
+/** Where the repository's stream goes now: its payer's Tenant, at its transfer generation. */
+function tenantDest(repo: Repo.Val): Dest {
+  return { kind: "tenant", id: repo.tenantId, epoch: repo.generation };
+}
+
+/** A principal's Inbox, at the repository's transfer generation. */
+function inboxDest(repo: Repo.Val, accountId: number): Dest {
+  return { kind: "inbox", id: accountId, epoch: repo.generation };
+}
+
+/**
+ * Record what `event` means to the payer's Tenant, in the caller's transaction, against `repo` as
+ * the change left it. Queues the destination's delivery.
+ */
+function record(
+  context: Recording,
+  repo: Repo.Val,
+  event: Events.Def,
+  now: number,
+): void {
+  const dest = tenantDest(repo);
+  if (event.type === "repo.transferred") {
+    const before = ReplicationSql.selectPrevious(
+      context.sql,
+      "tenant",
+      dest.epoch,
+    );
+    if (before !== undefined) {
+      const old: Dest = { kind: "tenant", id: before.id, epoch: before.epoch };
+      ReplicationSql.append(
+        context.sql,
+        old,
+        { type: "repo/removed", repoId: repo.repoId },
+        now,
+      );
+      scheduleDelivery(context, destKey(old), now, 0);
+    }
+    ReplicationSql.append(context.sql, dest, created(repo), now);
+    scheduleDelivery(context, destKey(dest), now, 0);
+    return;
+  }
+  const out = translate(context.sql, repo, event);
+  if (out.length === 0) return;
+  for (const body of out) ReplicationSql.append(context.sql, dest, body, now);
+  scheduleDelivery(context, destKey(dest), now, 0);
+}
+
+/**
+ * The outbox notify puts on (notify.ts): each `inbox:<accountId>` it names becomes that principal's
+ * Inbox stream at the repository's generation, queued like the Tenant's.
+ */
+function inboxOutbox(
+  context: Recording,
+  repo: Repo.Val,
+  now: number,
+): Notify.Outbox {
+  return {
+    put(dest, item) {
+      const accountId = Number(dest.slice("inbox:".length));
+      if (!dest.startsWith("inbox:") || !Number.isSafeInteger(accountId))
+        throw new Error("notify put to an unknown destination: " + dest);
+      const to = inboxDest(repo, accountId);
+      ReplicationSql.append(context.sql, to, item, now);
+      scheduleDelivery(context, destKey(to), now, 0);
+    },
+  };
+}
+
+/** An Inbox stream's row, read back: append wrote it from a Notify.Item, so it parses. */
+function inboxEvent(v: unknown): Stream.Event | null {
+  if (!isObject(v) || !isInt(v.seq) || !isInt(v.at)) return null;
+  if (v.type !== "inbox/delivery" || !isObject(v.delivery)) return null;
+  const delivery = deliveryOf(v.delivery);
+  if (typeof delivery === "string") return null;
+  return { seq: v.seq, at: v.at, type: "inbox/delivery", delivery };
+}
+
+/** Send what `cursor` hasn't acked to its destination: undefined when nothing is pending. */
+async function send(
+  context: Repo.Context,
+  cursor: ReplicationSql.CursorRow,
+): Promise<Ingest.DeliverAnswer | undefined> {
+  const { sql } = context;
+  const stream = {
+    kind: "repo",
+    id: context.entity.repoId,
+    epoch: cursor.epoch,
+  } as const;
+  if (cursor.kind === "tenant") {
+    const events = ReplicationSql.selectPending(
+      sql,
+      cursor.dest,
+      cursor.acked,
+      parseEvent,
+    );
+    if (events.length === 0) return undefined;
+    return context.ports.tenant.deliver(cursor.id, { stream, events });
+  }
+  const events = ReplicationSql.selectPending(
+    sql,
+    cursor.dest,
+    cursor.acked,
+    inboxEvent,
+  );
+  if (events.length === 0) return undefined;
+  return context.ports.inbox.deliver(cursor.id, { stream, events });
+}
+
+/**
+ * One delivery of what `dest` hasn't acked, up to MAX_DELIVER_EVENTS. `attempt` counts the
+ * failures before it, which decides when a lasting 404 is taken as gone.
+ */
+async function deliver(
+  context: Repo.Context,
+  dest: string,
+  attempt = 0,
+): Promise<Delivered> {
+  const { sql } = context;
+  const cursor = ReplicationSql.selectCursor(sql, dest);
+  if (cursor === undefined || cursor.acked >= cursor.lastSeq) return "done";
+  let answer: Ingest.DeliverAnswer | undefined;
+  try {
+    answer = await send(context, cursor);
+  } catch (error) {
+    const status = error instanceof HttpError ? error.status : 0;
+    if (status === 410 || (status === 404 && attempt >= GIVE_UP_ATTEMPTS)) {
+      console.error(
+        "replication: " +
+          dest +
+          " is gone (" +
+          String(status) +
+          (status === 404 ? ", after " + String(attempt) + " retries" : "") +
+          "): its " +
+          String(cursor.lastSeq - cursor.acked) +
+          " unacked events are dropped",
+      );
+      ReplicationSql.dropDest(sql, dest);
+      return "done";
+    }
+    if (status === 404)
+      console.warn("replication: " + dest + " isn't there yet: retried");
+    else console.error("replication: delivery to " + dest + " failed", error);
+    return "failed";
+  }
+  if (answer === undefined) return "done";
+  if ("resendFrom" in answer) {
+    const now = ReplicationSql.selectCursor(sql, dest);
+    if (now === undefined) return "done";
+    if (answer.resendFrom - 1 > now.acked) {
+      // The destination holds more than this cursor knew: catch up to it.
+      ReplicationSql.ackThrough(sql, dest, answer.resendFrom - 1);
+      return "more";
+    }
+    const oldest = ReplicationSql.selectOldest(sql, dest);
+    if (oldest === undefined || answer.resendFrom < oldest) {
+      console.error(
+        "replication: " +
+          dest +
+          " asks to resend from " +
+          String(answer.resendFrom) +
+          ", which this repository no longer holds",
+      );
+      return "failed";
+    }
+    return "more";
+  }
+  if (answer.refused.length > 0)
+    console.error("replication: " + dest + " refused", answer.refused);
+  const acked = ReplicationSql.ackThrough(sql, dest, answer.acked);
+  const after = ReplicationSql.selectCursor(sql, dest);
+  return after !== undefined && acked < after.lastSeq ? "more" : "done";
+}
+
+/**
+ * Queue `dest`'s delivery for `dueAt`, unless one is queued already for no later. The cursor's
+ * due_at is the mark: the receiver clears it first, so at most one is queued per destination.
+ */
+function scheduleDelivery(
+  context: Recording,
+  dest: string,
+  dueAt: number,
+  attempt: number,
+): void {
+  const cursor = ReplicationSql.selectCursor(context.sql, dest);
+  if (cursor === undefined) return;
+  if (cursor.dueAt !== null && cursor.dueAt <= dueAt) return;
+  ReplicationSql.setDue(context.sql, dest, dueAt);
+  QueueSql.enqueue(
+    context.sql,
+    { type: "replication/deliver", dest, attempt },
+    { priority: Queue.PRIORITY_BACKGROUND, scheduled: dueAt },
+  );
+}
+
+/** The queued delivery: clear the mark, deliver, and queue the next if anything is left. */
+async function deliverQueued(
+  context: Repo.Context,
+  dest: string,
+  attempt: number,
+): Promise<void> {
+  ReplicationSql.setDue(context.sql, dest, null);
+  const result = await deliver(context, dest, attempt);
+  const now = Date.now();
+  if (result === "more") scheduleDelivery(context, dest, now, 0);
+  if (result === "failed")
+    scheduleDelivery(
+      context,
+      dest,
+      now + Math.min(RETRY_BASE_MS * 2 ** attempt, RETRY_CAP_MS),
+      attempt + 1,
+    );
+}
+
+/** Whether every destination has acked all it was sent: what the delete saga waits for. */
+function drained(context: Repo.Context): boolean {
+  return ReplicationSql.drained(context.sql);
+}
+
+export type { Recording };
+export {
+  deliver,
+  deliverQueued,
+  drained,
+  inboxDest,
+  inboxOutbox,
+  record,
+  scheduleDelivery,
+  tenantDest,
+};

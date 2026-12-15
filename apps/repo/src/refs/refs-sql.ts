@@ -70,14 +70,17 @@ function countRefs(sql: SqlStorage): Refs.Counts {
 }
 
 /**
- * Check every command against the refs as they stand, then apply them all and log each with its
- * agent. Returns one result per command; if any refused, none applied.
+ * Check every command against the refs as they stand, then apply and log each with its agent.
+ * Returns one result per command. `atomic` (git's atomic push, and every write but a push): if any
+ * is refused, none applies. Otherwise each that passes applies and each refusal is reported alone,
+ * as git's non-atomic receive-pack does; either way in the caller's one transaction.
  */
 function applyRefCommands(
   sql: SqlStorage,
   commands: readonly Refs.Command[],
   write: Refs.Write,
   now: number,
+  atomic: boolean,
 ): Refs.Result[] {
   const refusals = new Map<string, string>();
   for (const c of commands) {
@@ -86,7 +89,7 @@ function applyRefCommands(
     else if (c.old === ZERO_OID && c.new === ZERO_OID)
       refusals.set(c.name, "nothing to do");
   }
-  if (refusals.size > 0)
+  if (atomic && refusals.size > 0)
     return commands.map((c) => {
       const reason = refusals.get(c.name);
       return reason === undefined
@@ -97,6 +100,7 @@ function applyRefCommands(
   const act =
     refusals.size < commands.length ? ActsSql.put(sql, write.act) : Acts.NOBODY;
   for (const c of commands) {
+    if (refusals.has(c.name)) continue;
     if (c.new === ZERO_OID) sql.exec("DELETE FROM refs WHERE name = ?", c.name);
     else
       sql.exec(
@@ -120,7 +124,12 @@ function applyRefCommands(
       now,
     );
   }
-  return commands.map((c) => ({ name: c.name, ok: true }));
+  return commands.map((c) => {
+    const reason = refusals.get(c.name);
+    return reason === undefined
+      ? { name: c.name, ok: true }
+      : { name: c.name, ok: false, reason };
+  });
 }
 
 type RefLogRow = {

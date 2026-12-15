@@ -176,6 +176,15 @@ const TENANT_ROUTES: readonly Route[] = [
   {
     aspect: "reach",
     method: "POST",
+    path: "/reach/roles",
+    accepts: [service(["repo"], "authorize")],
+    subrequests: 0,
+    summary:
+      "{repos ≤20, accounts ≤64} to each pair's role by the one rule, pairs without one left out: an Inbox settle turn's who's-asking and readability in one call. 422 too-many-pairs, never truncated.",
+  },
+  {
+    aspect: "reach",
+    method: "POST",
     path: "/reach/teams/which",
     accepts: [service(["repo"], "teams")],
     subrequests: 0,

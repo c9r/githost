@@ -45,6 +45,15 @@ const INBOX_ROUTES: readonly Route[] = [
       "A notification arriving (the notify-deliver consumer, invitations, messages; auth's account notices). Idempotent by event; sets marks, and settling runs on the queue.",
   },
   {
+    aspect: "stream",
+    method: "POST",
+    path: "/replication/deliver",
+    accepts: [service(["repo"], "replication")],
+    subrequests: 0,
+    summary:
+      "A Repo's notifications for this principal, in seq order through its outbox (notify at ingest): applied in one transaction and acked, a resend acked again, a gap answered resendFrom.",
+  },
+  {
     aspect: "decisions",
     method: "POST",
     path: "/feed",
@@ -135,6 +144,15 @@ const INBOX_ROUTES: readonly Route[] = [
     subrequests: 1,
     summary:
       "Move a read marker (the home feed, a project's record) unless it's later already, answering where it stood; at 0 only reads.",
+  },
+  {
+    aspect: "slots",
+    method: "POST",
+    path: "/deliveries/take",
+    accepts: [principal],
+    subrequests: 1,
+    summary:
+      "Lease what's ready now and return it, with no wait (MCP's take_delivery, REST's wait=0, the plugin until the channel is proven for it). Within a narrowed token's repositories.",
   },
   {
     aspect: "slots",

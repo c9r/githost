@@ -13,7 +13,10 @@ import {
 import type * as Service from "../service/service.ts";
 
 /** The migrations this code was written against (the schema guard counts them). */
-const SIGNIN_MIGRATIONS: readonly string[] = ["0001-signin.sql"];
+const SIGNIN_MIGRATIONS: readonly string[] = [
+  "0001-signin.sql",
+  "0002-joins.sql",
+];
 
 /** Most identities one person may link, and most invites listed. */
 const MAX_IDENTITIES = 10;
@@ -139,6 +142,31 @@ function insertIdentityQuery(
   ];
 }
 
+/**
+ * Link an identity to a signed-in person: refused when the person has MAX_IDENTITIES; an identity
+ * that's someone's already is left as it is. The batch's last result is whose the identity is now.
+ */
+function linkIdentityQuery(
+  identity: IdentityVal,
+): readonly [
+  Query<{ reason: string }[]>,
+  Query<IdentityRow[]>,
+  Query<IdentityRow[]>,
+] {
+  const [admission, insert] = insertIdentityQuery(identity);
+  return [
+    admission,
+    {
+      ...insert,
+      sql: insert.sql.replace(
+        ") RETURNING ",
+        ") ON CONFLICT (provider, issuer, subject) DO NOTHING RETURNING ",
+      ),
+    },
+    identityQuery(identity),
+  ];
+}
+
 /** A sign-in with this identity: when, and the provider's latest verified email if it sent one. */
 function touchIdentityQuery(
   ref: IdentityRef,
@@ -207,18 +235,72 @@ function upsertSettingQuery(
   };
 }
 
-/** The first-administrator claim: refused ("claimed") when someone has it already. */
+/**
+ * The first-administrator claim: refused ("claimed") when someone else has it. The same person's
+ * claim again is no change, so a claim that stopped partway can be finished.
+ */
 function claimQuery(
   accountId: number,
   at: number,
 ): readonly [Query<{ reason: string }[]>, Query<{ key: string }[]>] {
   return [
-    refuse("claimed", "EXISTS (SELECT 1 FROM settings WHERE key = 'claimed')"),
+    refuse(
+      "claimed",
+      "EXISTS (SELECT 1 FROM settings WHERE key = 'claimed' " +
+        "AND json_extract(value, '$.accountId') IS NOT ?)",
+      [accountId],
+    ),
     {
-      sql: "INSERT INTO settings (key, value) VALUES ('claimed', ?) RETURNING key",
+      sql:
+        "INSERT INTO settings (key, value) VALUES ('claimed', ?) " +
+        "ON CONFLICT (key) DO NOTHING RETURNING key",
       params: [JSON.stringify({ accountId, at })],
     },
   ];
+}
+
+// ---- joins in progress
+
+/**
+ * This identity's join key: the one it has (a join that stopped), else `key`; either way stamped
+ * now, so a join in progress is never old enough to sweep.
+ */
+function joinKeyQuery(
+  ref: IdentityRef,
+  key: string,
+  at: number,
+): Query<{ join_key: string }[]> {
+  return {
+    sql:
+      "INSERT INTO joins (provider, issuer, subject, join_key, created_at) VALUES (?, ?, ?, ?, ?) " +
+      "ON CONFLICT (provider, issuer, subject) DO UPDATE SET created_at = excluded.created_at " +
+      "RETURNING join_key",
+    params: [ref.provider, ref.issuer, ref.subject, key, at],
+  };
+}
+
+/**
+ * The sweep's take: at most `limit` joins started before `before` and never finished, deleted now,
+ * so a join that starts again gets a fresh key the release can't touch. Their keys.
+ */
+function takeStaleJoinsQuery(
+  before: number,
+  limit: number,
+): Query<{ join_key: string }[]> {
+  return {
+    sql:
+      "DELETE FROM joins WHERE rowid IN (SELECT rowid FROM joins WHERE created_at < ? " +
+      "ORDER BY created_at LIMIT ?) RETURNING join_key",
+    params: [before, limit],
+  };
+}
+
+/** The join is done: its identity is linked. */
+function deleteJoinQuery(ref: IdentityRef): Query<{ join_key: string }[]> {
+  return {
+    sql: "DELETE FROM joins WHERE provider = ? AND issuer = ? AND subject = ? RETURNING join_key",
+    params: [ref.provider, ref.issuer, ref.subject],
+  };
 }
 
 // ---- invites
@@ -329,6 +411,10 @@ function deleteAdminQuery(accountId: number): Query<{ account_id: number }[]> {
 
 export type { IdentityRef, IdentityRow, IdentityVal, InviteRow };
 export {
+  deleteJoinQuery,
+  joinKeyQuery,
+  takeStaleJoinsQuery,
+  linkIdentityQuery,
   MAX_IDENTITIES,
   MAX_INVITES,
   SIGNIN_MIGRATIONS,

@@ -34,47 +34,58 @@ const contract = (message: string): never => {
 
 /** `POST /deliver`, in one transaction. */
 function deliver(context: Ctx.Context, delivery: Inbox.Delivery): void {
-  const sql = context.sql;
   const t = context.ports.now();
+  context.storage.transactionSync(() => {
+    deliverIn(context, delivery, t);
+  });
+}
+
+/**
+ * A delivery applied inside the caller's transaction (`deliver`'s, or the stream aspect's batch).
+ */
+function deliverIn(
+  context: Ctx.Context,
+  delivery: Inbox.Delivery,
+  t: number,
+): void {
+  const sql = context.sql;
   // One push can match several of one principal's watches: each is its own delivery of the event.
   const d =
     delivery.watch === null
       ? delivery
       : { ...delivery, event: delivery.event + "#" + delivery.watch.watchId };
-  context.storage.transactionSync(() => {
-    if (ThreadsSql.seenHas(sql, d.event)) return;
-    ThreadsSql.seenAdd(sql, d.event, t);
-    RetentionOps.arm(context, t);
-    if (d.involved !== null && d.repo !== null)
-      InvolvedSql.keep(sql, d.repo.repoId, d.involved);
-    // The actor's look, alone or riding on its snapshot.
-    if (d.look) {
-      if (d.repo !== null) SlotsOps.look(context, d, t);
-      return;
-    }
-    if (d.reason === null) return;
-    if (
-      d.repo !== null ||
-      d.subject.type === "Session" ||
-      d.subject.type === "Message"
-    ) {
-      // Muted: nothing waits, nothing is told.
-      const key = SlotsOps.subjectKey(d.repo, d.subject, d.watch);
-      if (MutesSql.isMuted(sql, key, d.repo?.repoId ?? null, t)) return;
-      SlotsOps.deliver(context, d, d.reason, t);
-      return;
-    }
-    // An account notice is its own thread, keyed by its event.
-    ThreadsSql.insertNotice(sql, {
-      key: "account|" + d.subject.type + "|" + d.event,
-      repo: null,
-      subject: d.subject,
-      reason: d.reason,
-      at: d.at,
-      actor: d.actor,
-      retiredMentionId: d.retiredMentionId,
-      watch: null,
-    });
+  if (ThreadsSql.seenHas(sql, d.event)) return;
+  ThreadsSql.seenAdd(sql, d.event, t);
+  RetentionOps.arm(context, t);
+  if (d.involved !== null && d.repo !== null)
+    InvolvedSql.keep(sql, d.repo.repoId, d.involved);
+  // The actor's look, alone or riding on its snapshot.
+  if (d.look) {
+    if (d.repo !== null) SlotsOps.look(context, d, t);
+    return;
+  }
+  if (d.reason === null) return;
+  if (
+    d.repo !== null ||
+    d.subject.type === "Session" ||
+    d.subject.type === "Message"
+  ) {
+    // Muted: nothing waits, nothing is told.
+    const key = SlotsOps.subjectKey(d.repo, d.subject, d.watch);
+    if (MutesSql.isMuted(sql, key, d.repo?.repoId ?? null, t)) return;
+    SlotsOps.deliver(context, d, d.reason, t);
+    return;
+  }
+  // An account notice is its own thread, keyed by its event.
+  ThreadsSql.insertNotice(sql, {
+    key: "account|" + d.subject.type + "|" + d.event,
+    repo: null,
+    subject: d.subject,
+    reason: d.reason,
+    at: d.at,
+    actor: d.actor,
+    retiredMentionId: d.retiredMentionId,
+    watch: null,
   });
 }
 
@@ -196,4 +207,12 @@ function readKeys(
   });
 }
 
-export { deliver, message, messageOf, readBodyOf, readKeys, subjectKeysOf };
+export {
+  deliver,
+  deliverIn,
+  message,
+  messageOf,
+  readBodyOf,
+  readKeys,
+  subjectKeysOf,
+};

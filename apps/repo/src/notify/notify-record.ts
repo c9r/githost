@@ -1,0 +1,112 @@
+// The notify recorder (program notebooks/notify-at-ingest.md): run by collab's one Record.event in
+// the transaction that appended the event. It reads the item, its assignees and its requested
+// reviewers from DO SQL, computes the recipients, and puts one notification per recipient on the
+// outbox, with the actor's own look beside them. It makes no call. Its writes are bounded by the
+// item's caps: the author, MAX_ASSIGNEES assignees, one named account and the mentions one text
+// resolved (MAX_LOOKUP at most), so no event needs a page.
+import type * as Events from "../events/events.ts";
+import type * as Inbox from "../inbox/inbox.ts";
+import * as IssuesSql from "../issues/issues-sql.ts";
+import type * as Repo from "../repo/repo.ts";
+import * as Notify from "./notify.ts";
+import * as NotifyRecipients from "./notify-recipients.ts";
+
+/** The item an event is about: an issue's or pull request's number, from its subject or payload. */
+function itemNumber(event: Events.Val): number | null {
+  const s = event.subject;
+  if (s.kind === "issue" || s.kind === "pull") return Number(s.id);
+  const p = event.payload;
+  const n =
+    s.kind === "issue-comment"
+      ? p.issue
+      : s.kind === "review" || s.kind === "review-comment"
+        ? p.pull
+        : undefined;
+  return typeof n === "number" ? n : null;
+}
+
+/** The account an event names (assigned, or asked to review), if it's one. */
+function namedOf(event: Events.Val): number | null {
+  const p = event.payload;
+  const n = event.type.endsWith(".assigned") ? p.assignee : p.reviewer;
+  return typeof n === "number" ? n : null;
+}
+
+/** Notify each recipient of `event` through `outbox`; nothing for a type that notifies no one. */
+function record(
+  context: Pick<Repo.Context, "sql" | "entity">,
+  event: Events.Val,
+  outbox: Notify.Outbox,
+): void {
+  if (!NotifyRecipients.notifies(event.type)) return;
+  const number = itemNumber(event);
+  if (number === null) return;
+  const { sql, entity } = context;
+  const row = IssuesSql.selectRow(sql, number);
+  if (row === undefined) return;
+  const recipients = NotifyRecipients.recipients({
+    type: event.type,
+    actorId: event.actor?.accountId ?? null,
+    authorId: row.authorId,
+    assignees: IssuesSql.selectAssignees(sql, number),
+    mentions: event.mentions ?? [],
+    named: namedOf(event),
+  });
+  const isPull = row.isPull !== 0;
+  const base: Inbox.Delivery = {
+    event: "r" + String(entity.repoId) + "." + String(event.seq),
+    repo: {
+      repoId: entity.repoId,
+      tenantId: entity.tenantId,
+      visibility: entity.visibility,
+    },
+    subject: {
+      type: isPull ? "PullRequest" : "Issue",
+      number,
+      title: row.title,
+      url:
+        "/repos/" +
+        String(entity.repoId) +
+        (isPull ? "/pulls/" : "/issues/") +
+        String(number),
+    },
+    reason: null,
+    involved: {
+      kind: isPull ? "pull" : "issue",
+      key: String(number),
+      title: row.title,
+      body: row.body,
+      authorId: row.authorId,
+      updatedAt: row.updatedAt,
+    },
+    actor:
+      event.actor === null
+        ? null
+        : {
+            accountId: event.actor.accountId,
+            kind: event.actor.ownerId === null ? "User" : "Bot",
+            ownerId: event.actor.ownerId,
+          },
+    retiredMentionId: null,
+    watch: null,
+    state: null,
+    look: false,
+    admin: false,
+    at: event.at,
+  };
+  for (const [accountId, reason] of recipients)
+    outbox.put(Notify.inboxDest(accountId), {
+      type: "inbox/delivery",
+      at: event.at,
+      delivery: { ...base, reason },
+    });
+  // The actor's own change is a look: their thread on the item is read up to it.
+  if (event.actor !== null)
+    outbox.put(Notify.inboxDest(event.actor.accountId), {
+      type: "inbox/delivery",
+      at: event.at,
+      delivery: { ...base, look: true },
+    });
+}
+
+export { record };

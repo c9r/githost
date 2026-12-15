@@ -4,6 +4,7 @@
 // in person's Tenant.
 
 import type * as Inbox from "../../src/inbox/inbox.ts";
+import type * as Stream from "../../src/inbox/stream/stream.ts";
 import {
   DEVICES_FULL_MESSAGE,
   PUSH_SERVICE_MESSAGE,
@@ -19,7 +20,6 @@ const repo: Inbox.RepoRef = {
   repoId: REPOS.personRepo,
   tenantId: ACCOUNTS.person,
   visibility: "public",
-  ownerType: "User",
 };
 
 const issue: Inbox.Subject = {
@@ -43,6 +43,15 @@ const mention: Inbox.Delivery = {
   admin: false,
   at: 1_700_000_000_000,
 };
+
+/** personRepo's notification stream, at its first epoch. */
+const stream: Stream.Ref = { kind: "repo", id: REPOS.personRepo, epoch: 0 };
+
+/** The stream's `seq`th notification: a mention, its event keyed by repository and seq. */
+const streamed = (seq: number): Inbox.Delivery => ({
+  ...mention,
+  event: "r" + String(REPOS.personRepo) + ".0." + String(seq),
+});
 
 const thread: Inbox.Thread = {
   threadId: 1,
@@ -144,6 +153,56 @@ const INBOX_FIXTURES = {
     answer: null,
     match: [],
   } satisfies Fixture<Inbox.Delivery, null>,
+  repoStreamsTwoNotificationsAcked: {
+    name: "Repo streams two notifications, acked",
+    method: "POST",
+    route: "/replication/deliver",
+    path: "/replication/deliver",
+    object: inbox("person"),
+    caller: { kind: "service", iss: "repo", purpose: "replication", for: null },
+    body: {
+      stream,
+      events: [
+        {
+          seq: 1,
+          at: mention.at,
+          type: "inbox/delivery",
+          delivery: streamed(1),
+        },
+        {
+          seq: 2,
+          at: mention.at,
+          type: "inbox/delivery",
+          delivery: streamed(2),
+        },
+      ],
+    },
+    status: 200,
+    answer: { acked: 2, refused: [] },
+    match: [],
+  } satisfies Fixture<Stream.Body, Stream.Answer>,
+  repoStreamsPastAGap: {
+    name: "Repo streams past a gap: resend from the next seq",
+    method: "POST",
+    route: "/replication/deliver",
+    path: "/replication/deliver",
+    object: inbox("person"),
+    caller: { kind: "service", iss: "repo", purpose: "replication", for: null },
+    body: {
+      stream,
+      events: [
+        {
+          seq: 5,
+          at: mention.at,
+          type: "inbox/delivery",
+          delivery: streamed(5),
+        },
+      ],
+    },
+    status: 200,
+    answer: { resendFrom: 1 },
+    match: [],
+  } satisfies Fixture<Stream.Body, Stream.Answer>,
   repoFeedsAnOpenDecision: {
     name: "Repo feeds an open decision",
     method: "POST",
@@ -204,6 +263,18 @@ const INBOX_FIXTURES = {
     answer: null,
     match: [],
   } satisfies Fixture<Inbox.AsleepBody, null>,
+  theAgentTakesWhatsReady: {
+    name: "the agent takes what's ready, with no wait",
+    method: "POST",
+    route: "/deliveries/take",
+    path: "/deliveries/take",
+    object: inbox("agent"),
+    caller: { kind: "seal", as: "agent" },
+    body: null,
+    status: 200,
+    answer: { deliveries: [] },
+    match: ["deliveries"],
+  } satisfies Fixture<null, Inbox.TakeAnswer>,
   theAgentAcksATakenDelivery: {
     name: "the agent acks a taken delivery",
     method: "POST",

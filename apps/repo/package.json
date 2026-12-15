@@ -4,8 +4,12 @@
   "type": "module",
   "exports": {
     "./inbox": "./src/inbox/index.ts",
+    "./issues": "./src/issues/issues.ts",
+    "./issues-client": "./src/issues/issues-client.ts",
     "./packs": "./src/packs/packs.ts",
     "./packs-client": "./src/packs/packs-client.ts",
+    "./pulls": "./src/pulls/pulls.ts",
+    "./pulls-client": "./src/pulls/pulls-client.ts",
     "./reads": "./src/reads/index.ts",
     "./repo": "./src/repo/repo.ts",
     "./runner-queue": "./src/runner-queue/index.ts",

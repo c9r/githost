@@ -16,9 +16,15 @@ import { HttpError } from "@githost/lib/http-error";
 import type { Accepts, Route } from "./routes.ts";
 
 /** The route a request matched, and its path parameters by name (percent-decoded). */
-interface Matched {
-  readonly route: Route;
+interface Matched<R extends RouteShape = Route> {
+  readonly route: R;
   readonly params: Readonly<Record<string, string>>;
+}
+
+/** What matching needs of a row: its method and its path pattern. */
+interface RouteShape {
+  readonly method: string;
+  readonly path: string;
 }
 
 /** Who is calling: opened claims, a raw credential (exchange routes only), or neither (anonymous). */
@@ -70,12 +76,12 @@ function literals(pattern: string): number {
  * The row serving `method` on `path`: 404 when no row has the path, 405 when rows have it but not
  * the method. Where a literal and a parameter both match, the row with more literal segments wins.
  */
-function matchRoute(
-  routes: readonly Route[],
+function matchRoute<R extends RouteShape>(
+  routes: readonly R[],
   method: string,
   path: string,
-): Matched {
-  let best: Matched | undefined;
+): Matched<R> {
+  let best: Matched<R> | undefined;
   let pathKnown = false;
   for (const route of routes) {
     const params = matchPath(route.path, path);

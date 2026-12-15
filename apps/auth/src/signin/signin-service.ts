@@ -20,34 +20,11 @@ interface SignInAccess {
   readonly rid: string;
 }
 
-const PROVIDER_NAMES: Readonly<Record<Service.Provider, string>> = {
-  github: "GitHub",
-  google: "Google",
-  oidc: "",
-};
-
-/** The provider secrets as the Worker holds them. */
-function secretsOf(env: Env): Providers.Secrets {
-  return {
-    GITHUB_CLIENT_ID: env.GITHUB_CLIENT_ID,
-    GITHUB_CLIENT_SECRET: env.GITHUB_CLIENT_SECRET,
-    GOOGLE_CLIENT_ID: env.GOOGLE_CLIENT_ID,
-    GOOGLE_CLIENT_SECRET: env.GOOGLE_CLIENT_SECRET,
-    OIDC_CLIENT_ID: env.OIDC_CLIENT_ID,
-    OIDC_CLIENT_SECRET: env.OIDC_CLIENT_SECRET,
-  };
-}
-
 /** The providers on, with the names their buttons say. */
 function providerList(env: Env): Service.SignInInfo["providers"] {
-  return Providers.enabled(secretsOf(env)).map((id) => ({
-    id,
-    name:
-      id === "oidc"
-        ? env.AUTH_OIDC_NAME === ""
-          ? "Single sign-on"
-          : env.AUTH_OIDC_NAME
-        : PROVIDER_NAMES[id],
+  return Providers.resolveAll(env).map((p) => ({
+    id: p.provider,
+    name: p.name,
   }));
 }
 
@@ -55,16 +32,9 @@ function providerList(env: Env): Service.SignInInfo["providers"] {
 function enabledIssuers(
   env: Env,
 ): { readonly provider: Service.Provider; readonly issuer: string }[] {
-  return Providers.enabled(secretsOf(env)).map((provider) => ({
-    provider,
-    issuer:
-      provider === "github"
-        ? env.AUTH_GITHUB_URL === ""
-          ? "https://github.com"
-          : env.AUTH_GITHUB_URL
-        : provider === "google"
-          ? "https://accounts.google.com"
-          : env.AUTH_OIDC_ISSUER,
+  return Providers.resolveAll(env).map((p) => ({
+    provider: p.provider,
+    issuer: Providers.issuerOf(p),
   }));
 }
 
@@ -234,7 +204,6 @@ async function deleteIdentity(
 
 export type { SignInAccess };
 export {
-  secretsOf,
   deleteIdentity,
   deleteInvite,
   enabledIssuers,

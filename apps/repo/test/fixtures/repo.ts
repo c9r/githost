@@ -119,8 +119,9 @@ const REPO_FIXTURES = {
       permission: "admin",
       empty: true,
       protectedRefs: [],
+      openPulls: 0,
     },
-    match: ["permission", "repo.repoId", "empty", "protectedRefs"],
+    match: ["permission", "repo.repoId", "empty", "protectedRefs", "openPulls"],
   } satisfies Fixture<null, unknown>,
   aMemberReadsAPrivateOrgRepository: {
     name: "an org member reads a private org repository by the Tenant's answer",

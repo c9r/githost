@@ -4,6 +4,7 @@
 // contract test holds it under the production limit.
 
 import type { Consumer, Route } from "@githost/lib/route-table";
+import { GIT_OBJECT_ROUTES, GIT_SERVICE_ROUTES } from "./git/git-table.ts";
 import { ISSUES_ROUTES } from "./issues/issues-routes.ts";
 import { MERGE_ROUTES } from "./merge/merge-routes.ts";
 import { PULLS_ROUTES } from "./pulls/pulls-routes.ts";
@@ -19,6 +20,7 @@ const OBJECT_ROUTES: Readonly<Record<string, readonly Route[]>> = {
     ...REPO_ROUTES,
     ...ISSUES_ROUTES,
     ...PULLS_ROUTES,
+    ...GIT_OBJECT_ROUTES,
     ...MERGE_ROUTES,
   ],
   TenantDomain: TENANT_ROUTES,
@@ -27,7 +29,10 @@ const OBJECT_ROUTES: Readonly<Record<string, readonly Route[]>> = {
 };
 
 /** The Worker's service-scope routes (no Domain entered). */
-const SERVICE_ROUTES: readonly Route[] = [...READS_ROUTES];
+const SERVICE_ROUTES: readonly Route[] = [
+  ...READS_ROUTES,
+  ...GIT_SERVICE_ROUTES,
+];
 
 /** The queues the Worker consumes. */
 const CONSUMERS: readonly Consumer[] = [];

@@ -7,7 +7,8 @@
 // bodies costs at most 3 calls, whatever it holds:
 // 1. the Repo's link facts (collab's GET /issues/link-facts): which `#n` here exist, and which are
 //    pull requests;
-// 2. the directory batch: which `@login`s exist, and their kind;
+// 2. the directory batch: which `@login`s exist, and their kind (people, organizations, and owned
+//    agents by `owner/name`);
 // 3. one engine render on RepoService /code (`markdown`), which also resolves commit id prefixes
 //    against the repository's packs.
 // The first two run in parallel, and each is skipped when the page names nothing for it; nothing
@@ -25,7 +26,9 @@
 import type { CodeActions } from "@githost/engine/contract";
 import {
   MAX_LOOKUP,
-  accountsByLogins,
+  accountsByLoginsQuery,
+  agentsByLoginsQuery,
+  batch,
   type Reads,
 } from "@githost/directory/read";
 
@@ -71,6 +74,11 @@ const REF =
   /(?<![\w/#&@.-])(?:([A-Za-z0-9][A-Za-z0-9-]{0,38}\/[A-Za-z0-9._-]{1,100}))?#(\d{1,9})\b/g;
 /** `@login`, not inside a word or a code span's backtick. */
 const MENTION = /(?:^|[^\w`])@([A-Za-z0-9][A-Za-z0-9._-]{0,99})/g;
+/** `@owner/name` (an owned agent; GitHub's `@org/team` has the same shape), owner's and slug characters. */
+const SLASHED =
+  /(?:^|[^\w`])@([A-Za-z0-9][A-Za-z0-9-]{0,38})\/([A-Za-z0-9][A-Za-z0-9._-]{0,99})/g;
+/** At most this many `@owner/name` mentions are taken from one text. */
+export const MAX_SLASHED = 10;
 /** Commit ids (7 to 40 hex digits) in prose. */
 const SHA = /(?<![\w@/&#.-])([0-9a-f]{7,40})(?![\w-])/g;
 
@@ -104,8 +112,15 @@ export function candidates(text: string, full: string): Candidates {
   // A bare `@name` in the owner's repository may be the owner's agent of that name, which wins
   // over a person's: the engine links it as the agent when `owner/name` is a Bot.
   const owner = full.slice(0, full.indexOf("/"));
+  const slashed = new Set<string>();
+  for (const [, o, name] of t.matchAll(SLASHED)) {
+    if (o !== undefined && name !== undefined)
+      slashed.add(`${o}/${name.replace(/[._-]+$/, "")}`.toLowerCase());
+    if (slashed.size >= MAX_SLASHED) break;
+  }
   const logins = [
     ...bare,
+    ...slashed,
     ...(owner !== "" ? [...bare].map((l) => `${owner}/${l}`) : []),
   ];
   const shas = [...new Set([...t.matchAll(SHA)].map((m) => m[1] ?? ""))]
@@ -140,20 +155,26 @@ export function suggestionSegments(text: string): string[] {
   return segs.map((s) => s.join("\n"));
 }
 
-/** Which of `logins` exist, lowercased, and their kind: one directory batch, or none. */
+/**
+ * Which of `logins` exist, lowercased, and their kind: one directory batch, or none. People and
+ * organizations by login (an old login follows its rename); owned agents by `owner/name` (the
+ * directory's agents index, live agents only), as `Bot`.
+ */
 async function accountKinds(
   r: Reads,
   logins: readonly string[],
 ): Promise<Record<string, string>> {
-  // Only people and organizations are in the directory today. An agent's `owner/name` joins the
-  // same batch when the directory's agents index lands (platform-lead, 2026-12-15); until then a
-  // mention of an agent is left as text.
   const plain = logins.filter((l) => !l.includes("/"));
-  if (plain.length === 0) return {};
-  const found = await accountsByLogins(r, plain);
-  return Object.fromEntries(
-    [...found].map(([asked, a]) => [asked, a.type] as const),
-  );
+  const owned = logins.filter((l) => l.includes("/"));
+  if (plain.length === 0 && owned.length === 0) return {};
+  const [people, agents] = await batch(r, [
+    accountsByLoginsQuery(plain),
+    agentsByLoginsQuery(owned),
+  ]);
+  return Object.fromEntries([
+    ...people.map((a) => [a.asked, a.type] as const),
+    ...agents.map((g) => [g.asked, "Bot"] as const),
+  ]);
 }
 
 /**

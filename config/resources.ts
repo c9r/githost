@@ -112,6 +112,18 @@ export function secretProblems(
   return out;
 }
 
+/** A cron schedule a Worker's scheduled() handler runs on, and what it does then. */
+export interface CronResource {
+  /** Cron syntax, in UTC (Cloudflare's cron triggers). */
+  readonly schedule: string;
+  readonly summary: string;
+  /**
+   * The most subrequests one run makes. A scheduled invocation counts against the same limit as a
+   * request, so check.ts holds it within the Worker's `subrequests`.
+   */
+  readonly subrequests: number;
+}
+
 export interface WorkerResources {
   readonly d1: readonly D1Resource[];
   readonly r2: readonly R2Resource[];
@@ -143,6 +155,11 @@ export interface WorkerResources {
    * than billed. Absent until the Worker's port declares it (config/workers.ts UNBOUNDED).
    */
   readonly subrequests?: number | undefined;
+  /**
+   * The schedules its scheduled() handler runs on (Cloudflare cron triggers). Absent: none. Locally
+   * nothing fires them; tests call the handler, and serve can through Miniflare's scheduled route.
+   */
+  readonly crons?: readonly CronResource[] | undefined;
   /**
    * Plain vars with their local values: valid for serve and tests as they are (a local origin, an
    * empty key the code refuses at use). An instance's own values replace them in production.

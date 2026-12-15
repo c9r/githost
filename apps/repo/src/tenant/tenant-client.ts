@@ -46,7 +46,8 @@ async function callTenant(
 
 /**
  * `POST /` (auth `construct`). 409 `constructed` once it exists; 400 `wrong-tenant` when the body
- * names another object; 422 `first-owner` when an org has no first owner or a person has one.
+ * names another object; 422 `first-owner` when an org has no first owner (and isn't `ownerless`)
+ * or a person has one.
  */
 async function createTenant(
   access: Tenant.DomainAccess,
@@ -206,6 +207,17 @@ async function tenantMembersWhich(
   return (
     await callTenant(access, ref, "POST", "/reach/members/which", body)
   ).json<Reach.WhichAnswer>();
+}
+
+/** `POST /reach/roles` (repo `authorize`): each pair's role on this Tenant's repositories. */
+async function tenantRoles(
+  access: Tenant.DomainAccess,
+  ref: Tenant.Ref,
+  body: Reach.RolesBody,
+): Promise<Reach.RolesAnswer> {
+  return (
+    await callTenant(access, ref, "POST", "/reach/roles", body)
+  ).json<Reach.RolesAnswer>();
 }
 
 /** `POST /reach/teams/which` (repo `teams`): slugs to the org's team ids. 422 `too-many-slugs`. */
@@ -757,6 +769,7 @@ export {
   tenantReposByName as reposByName,
   tenantReviews as reviews,
   tenantRole as role,
+  tenantRoles as roles,
   tenantViewSources as viewSources,
   unlistTenantRepo as unlist,
 };

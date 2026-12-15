@@ -56,6 +56,7 @@ import { deliveryOf } from "./inbox-json.ts";
 import { portsFromEnv } from "./inbox-ports.ts";
 import { INBOX_ROUTES } from "./inbox-routes.ts";
 import * as InboxSql from "./inbox-sql.ts";
+import { keyInScope } from "./inbox-scope.ts";
 import * as Inbox from "./inbox.ts";
 import * as InvolvedSql from "./involved/involved-sql.ts";
 import * as MutesOps from "./mutes/mutes-ops.ts";
@@ -65,6 +66,8 @@ import * as PushSql from "./push/push-sql.ts";
 import * as RetentionSql from "./retention/retention-sql.ts";
 import * as SlotsOps from "./slots/slots-ops.ts";
 import * as SlotsSql from "./slots/slots-sql.ts";
+import * as StreamOps from "./stream/stream-ops.ts";
+import * as StreamSql from "./stream/stream-sql.ts";
 import * as ThreadsOps from "./threads/threads-ops.ts";
 import * as ThreadsSql from "./threads/threads-sql.ts";
 import * as WakeOps from "./wake/wake-ops.ts";
@@ -84,6 +87,7 @@ const MIGRATIONS: readonly Migration[] = [
   ...MutesSql.migrations,
   ...PushSql.migrations,
   ...RetentionSql.migrations,
+  ...StreamSql.migrations,
 ];
 
 /** The alarm's subrequests, by declared cost: settle 1, judge 1, drain 8. */
@@ -412,19 +416,42 @@ class InboxDomain extends DurableObject<Env> {
       principal.id !== context.entity.accountId
     )
       return notFound();
-    const access: Ctx.ContextAccess = { context, opened };
+    // A token narrowed to some repositories sees only their notifications (design/inbox.md).
+    const scope: Inbox.RepoScope =
+      principal === undefined ||
+      principal.token === null ||
+      principal.token.repos === "all"
+        ? null
+        : principal.token.repos;
+    const access: Ctx.ContextAccess = { context, opened, scope };
     switch (route.aspect) {
       case "inbox":
         return json(context.entity);
       case "threads":
         return this.threads(access, key, url, params, request, principal);
+      case "stream":
+        return json(StreamOps.deliver(context, await readObject(request)));
       case "decisions":
         return this.decisions(context, key, url, request);
       case "channel":
-        return this.channel(context, request);
-      case "slots":
-        SlotsOps.ack(context, params.deliveryId ?? "", context.ports.now());
+        return this.channel(context, request, scope);
+      case "slots": {
+        const now = context.ports.now();
+        if (key === "POST /deliveries/take")
+          return json(SlotsOps.take(context, now, scope));
+        const deliveryId = params.deliveryId ?? "";
+        // A narrowed token acks only what it could have taken: the delivery's thread is in scope.
+        if (scope !== null) {
+          const threadId = Number(/^t(\d+)r/.exec(deliveryId)?.[1] ?? "");
+          if (
+            !Number.isSafeInteger(threadId) ||
+            ThreadsSql.get(context.sql, threadId, scope) === undefined
+          )
+            return noContent();
+        }
+        SlotsOps.ack(context, deliveryId, now);
         return noContent();
+      }
       case "wake": {
         asleepOf(await readObject(request));
         const now = context.ports.now();
@@ -445,7 +472,7 @@ class InboxDomain extends DurableObject<Env> {
       case "mutes":
         return this.mutes(context, key, url, params, request);
       case "push":
-        return this.push(context, key, params, request);
+        return this.push(context, key, params, request, scope);
       default:
         return notFound();
     }
@@ -535,7 +562,12 @@ class InboxDomain extends DurableObject<Env> {
           cursor: url.searchParams.get("cursor"),
           limit: limitParam(url, PAGE),
         };
-        const threads = ThreadsSql.list(sql, q, threadsCursor(url));
+        const threads = ThreadsSql.list(
+          sql,
+          q,
+          threadsCursor(url),
+          access.scope,
+        );
         const last = threads.at(-1);
         const answer: Inbox.ThreadsAnswer = {
           threads,
@@ -548,13 +580,14 @@ class InboxDomain extends DurableObject<Env> {
       }
       case "GET /threads/count": {
         const answer: Inbox.CountAnswer = {
-          unread: ThreadsSql.countUnread(sql),
+          unread: ThreadsSql.countUnread(sql, access.scope),
         };
         return json(answer);
       }
       case "GET /threads/:threadId":
         return json(
-          ThreadsSql.get(sql, numParam(params, "threadId")) ?? notFound(),
+          ThreadsSql.get(sql, numParam(params, "threadId"), access.scope) ??
+            notFound(),
         );
       case "POST /threads/read": {
         const body = ThreadsOps.readBodyOf(await readObject(request));
@@ -564,6 +597,7 @@ class InboxDomain extends DurableObject<Env> {
             body.lastReadAt,
             body.repoId,
             now,
+            access.scope,
           );
           SlotsOps.readSubjects(context, keys);
         });
@@ -572,6 +606,8 @@ class InboxDomain extends DurableObject<Env> {
       case "POST /threads/:threadId/read": {
         const threadId = numParam(params, "threadId");
         context.storage.transactionSync(() => {
+          if (ThreadsSql.get(sql, threadId, access.scope) === undefined)
+            return notFound();
           const read = ThreadsSql.read(sql, threadId, now) ?? notFound();
           SlotsOps.readSubjects(context, [read]);
         });
@@ -580,6 +616,8 @@ class InboxDomain extends DurableObject<Env> {
       case "POST /threads/:threadId/done": {
         const threadId = numParam(params, "threadId");
         context.storage.transactionSync(() => {
+          if (ThreadsSql.get(sql, threadId, access.scope) === undefined)
+            return notFound();
           const done = ThreadsSql.done(sql, threadId) ?? notFound();
           SlotsOps.readSubjects(context, [done]);
         });
@@ -588,7 +626,9 @@ class InboxDomain extends DurableObject<Env> {
       case "POST /subjects/read":
         ThreadsOps.readKeys(
           context,
-          ThreadsOps.subjectKeysOf(await readObject(request)),
+          ThreadsOps.subjectKeysOf(await readObject(request)).filter((k) =>
+            keyInScope(access.scope, k),
+          ),
           now,
         );
         return noContent();
@@ -649,7 +689,11 @@ class InboxDomain extends DurableObject<Env> {
    * ctx.acceptWebSocket, so the Inbox hibernates while nothing is ready. It's sent a hello with what's
    * ready, then a ready frame of it (leased), and later frames as settle makes more takeable.
    */
-  channel(context: Ctx.Context, request: Request): Response {
+  channel(
+    context: Ctx.Context,
+    request: Request,
+    scope: Inbox.RepoScope,
+  ): Response {
     if (request.headers.get("Upgrade")?.toLowerCase() !== "websocket")
       throw new HttpError({
         status: 426,
@@ -660,11 +704,13 @@ class InboxDomain extends DurableObject<Env> {
     const client = pair[0];
     const server = pair[1];
     this.ctx.acceptWebSocket(server);
+    // The token's scope rides on the socket, so every later offer leases within it.
+    server.serializeAttachment({ scope });
     const now = context.ports.now();
     context.storage.transactionSync(() => WakeOps.listen(context, now));
     const hello: Inbox.ChannelFrame = {
       kind: "hello",
-      pending: SlotsOps.pending(context, now),
+      pending: SlotsOps.pending(context, now, scope),
     };
     server.send(JSON.stringify(hello));
     SlotsOps.offer(context, now);
@@ -800,6 +846,7 @@ class InboxDomain extends DurableObject<Env> {
     key: string,
     params: Readonly<Record<string, string>>,
     request: Request,
+    scope: Inbox.RepoScope,
   ): Promise<Response> {
     const now = context.ports.now();
     switch (key) {
@@ -840,7 +887,11 @@ class InboxDomain extends DurableObject<Env> {
         context.storage.transactionSync(() => {
           PushOps.viewing(context, body, now);
           // Looking at it is reading it.
-          if (body.threadId !== null && body.until > now) {
+          if (
+            body.threadId !== null &&
+            body.until > now &&
+            ThreadsSql.get(context.sql, body.threadId, scope) !== undefined
+          ) {
             const read = ThreadsSql.read(context.sql, body.threadId, now);
             if (read !== undefined) SlotsOps.readSubjects(context, [read]);
           }

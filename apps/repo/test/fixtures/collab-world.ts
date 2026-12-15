@@ -1,5 +1,5 @@
 // A harness for collab's aspects (issues, pulls) over real DO SQL: each case borrows a fresh
-// RepoDomain's storage (never constructed), applies only the queue, events, issues, pulls and stored migrations,
+// RepoDomain's storage (never constructed), applies only the queue, events, issues, pulls, stored, repo and replication migrations,
 // and builds a Context around the repository fixture. Ops take the route's can() answer as
 // Issues.Acting, so no claims or ports are exercised here.
 import { runInDurableObject } from "cloudflare:test";
@@ -19,6 +19,8 @@ import * as PullsSql from "../../src/pulls/pulls-sql.ts";
 import * as MergeSql from "../../src/merge/merge-sql.ts";
 import * as ProtectionSql from "../../src/protection/protection-sql.ts";
 import * as RefsSql from "../../src/refs/refs-sql.ts";
+import * as ReplicationSql from "../../src/replication/replication-sql.ts";
+import * as RepoSql from "../../src/repo/repo-sql.ts";
 import type { Role } from "../../src/repo/actions.ts";
 import type { RepoDomain } from "../../src/repo/repo-domain.ts";
 import type * as Repo from "../../src/repo/repo.ts";
@@ -64,9 +66,13 @@ const ports: Repo.Ports = {
     reserve: () => Promise.reject(new Error("collab ops never reserve")),
     settle: () => Promise.reject(new Error("collab ops never settle")),
     teamIds: () => Promise.resolve([]),
+    deliver: () => Promise.reject(new Error("collab ops never deliver")),
     unlist: () => Promise.reject(new Error("collab ops never unlist")),
   },
   engine: noEngine,
+  inbox: {
+    deliver: () => Promise.reject(new Error("collab ops never deliver")),
+  },
   directory: {
     markDeleting: () => Promise.reject(new Error("unused")),
     release: () => Promise.reject(new Error("unused")),
@@ -95,9 +101,13 @@ async function withCollab<T>(
         ...PullsSql.migrations,
         ...StoredSql.migrations,
         ...RefsSql.migrations,
+        ...RepoSql.migrations,
+        ...ReplicationSql.migrations,
         ...MergeSql.migrations,
         ...ProtectionSql.migrations,
       ]);
+      // The repository's row, as construction leaves it: replication reads it when collab records.
+      RepoSql.insert(state.storage.sql, repo, repo.createdAt);
       const context: Repo.Context = {
         env,
         state,
