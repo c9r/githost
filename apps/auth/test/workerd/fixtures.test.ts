@@ -60,6 +60,8 @@ const PORTED = new Set([
   "POST /tree/children",
   "POST /tree/rechain",
   "POST /retire",
+  "GET /plan/usage",
+  "PUT /plan",
   "GET /service/signin/info",
   "GET /service/signin/settings",
   "PUT /service/signin/settings",
@@ -116,10 +118,7 @@ const PORTED = new Set([
 ]);
 
 /** A fixture waiting on another aspect's port, by name, with why. */
-const WAITING: Readonly<Record<string, string>> = {
-  "the sign-in page's info, to anyone":
-    "the instance's plans come with the plan aspect",
-};
+const WAITING: Readonly<Record<string, string>> = {};
 
 /** A row in auth's D1 `signin`, as the sign-in flow would have left it. */
 async function seedSignIn(
@@ -225,6 +224,12 @@ const SETUP: Readonly<Record<string, () => Promise<void>>> = {
   "an administrator reads the sign-in settings": async () => {
     await seedSignIn(
       "INSERT INTO settings (key, value) VALUES ('verifiedEmail', 'true'), ('claimed', ?)",
+      JSON.stringify({ accountId: ACCOUNTS.admin, at: 0 }),
+    );
+  },
+  "the sign-in page's info, to anyone": async () => {
+    await seedSignIn(
+      "INSERT INTO settings (key, value) VALUES ('claimed', ?)",
       JSON.stringify({ accountId: ACCOUNTS.admin, at: 0 }),
     );
   },
