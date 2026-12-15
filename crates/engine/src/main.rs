@@ -952,9 +952,7 @@ const LEFTOVER_MIN_AGE: std::time::Duration = std::time::Duration::from_secs(360
 fn sweep_leftovers(dir: &Path, u: &InUse) -> u64 {
     let pack_dir = dir.join("objects").join("pack");
     let Ok(entries) = std::fs::read_dir(&pack_dir) else { return 0 };
-    let mut held: HashSet<String> = std::fs::read_dir(dir.join("keys"))
-        .map(|d| d.flatten().filter_map(|e| std::fs::read_to_string(e.path()).ok().map(|n| n.trim().to_owned())).collect())
-        .unwrap_or_default();
+    let mut held = held_names(dir);
     held.extend(u.doomed.iter().map(|(_, r)| r.name.clone()));
     held.extend(u.unmarked.iter().map(|(_, _, n)| n.clone()));
     let old = |p: &Path| std::fs::metadata(p).and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).is_some_and(|a| a >= LEFTOVER_MIN_AGE);
