@@ -16,7 +16,7 @@ import type { Runner } from "../../../lib/sessions";
 const { services, me } = Astro.locals;
 const here = runnersPath();
 // Your own: your account's id; the login only labels the rows' owner.
-const owner = { id: viewerRef(services).accountId, login: me?.name ?? "" };
+const owner = { id: viewerRef(services).accountId, login: me?.name ?? "", type: "User" as const };
 let formError: string | null = null;
 let created: { runner: Runner; token: string } | null = null;
 if (Astro.request.method === "POST") {

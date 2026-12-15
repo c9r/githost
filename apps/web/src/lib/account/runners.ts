@@ -6,7 +6,9 @@
 //
 // Bounds, in subrequests: listRunners 1 (the Account's list);
 // loadRunner 4 (the Account's runner and its RunnerQueue's view together, then the directory's
-// names); runnersPost 1 (the Account's register, capacity or remove).
+// names); runnersPost 2 (the Account's register, capacity or remove, then the same on the runner's
+// RunnerQueue: constructed, sized or revoked, as main's routes did, so the queue takes no more than
+// the owner allows and a removed runner takes nothing).
 
 import * as RunnerClient from "@githost/auth/runner-client";
 import type * as AuthRunner from "@githost/auth/runner";
@@ -20,6 +22,8 @@ import type { Services } from "../services/request";
 export interface RunnersOwner {
   readonly id: number;
   readonly login: string;
+  /** A person's or an organization's: its RunnerQueue is constructed with it. */
+  readonly type: "User" | "Organization";
 }
 
 /** Most sessions a runner runs at once (auth's MAX_CAPACITY). */
@@ -27,6 +31,11 @@ const MAX_CAPACITY = 64;
 
 const accountAccess = async (s: Services, on: string | null) => ({
   AccountDomain: (await s.env()).AccountDomain,
+  token: on ?? undefined,
+});
+
+const queueAccess = async (s: Services, on: string | null) => ({
+  RunnerQueueDomain: (await s.env()).RunnerQueueDomain,
   token: on ?? undefined,
 });
 
@@ -56,7 +65,7 @@ function runnerOf(
 /** The owner's runners. A revoked runner is gone from the list. */
 export async function listRunners(
   s: Services,
-  owner: RunnersOwner,
+  owner: Pick<RunnersOwner, "id" | "login">,
 ): Promise<Runner[]> {
   const list = await s.withSeal(async (on) => {
     s.budget.spend("auth runners");
@@ -73,7 +82,7 @@ export async function listRunners(
 /** One of the owner's runners with what it last reported; 404 (HttpError) when it isn't theirs. */
 export async function loadRunner(
   s: Services,
-  owner: RunnersOwner,
+  owner: Pick<RunnersOwner, "id" | "login">,
   id: string,
 ): Promise<Runner> {
   const e = await s.env();
@@ -195,6 +204,20 @@ export async function runnersPost(
           capacity,
         });
       });
+      // Its queue, which it takes its jobs from: constructed once (409 when it already is).
+      await s.withSeal(async (on) => {
+        s.budget.spend("runner queue construct");
+        return RunnerQueueClient.create(await queueAccess(s, on), {
+          runnerId: r.runner.id,
+          ownerId: owner.id,
+          ownerType: owner.type,
+          name: r.runner.name,
+          kind: "local",
+          capacity: r.runner.capacity,
+        }).catch((e: unknown) => {
+          if (!(e instanceof HttpError) || e.status !== 409) throw e;
+        });
+      });
       return { created: runnerOf(r.runner, owner.login, null), token: r.token };
     }
     const id = field(form, "id");
@@ -213,6 +236,15 @@ export async function runnersPost(
           { capacity },
         );
       });
+      // The queue leases no more at once than this: lowering it bites.
+      await s.withSeal(async (on) => {
+        s.budget.spend("runner queue capacity");
+        return RunnerQueueClient.setCapacity(
+          await queueAccess(s, on),
+          { runnerId: id },
+          { capacity },
+        );
+      });
       return back(`${list}/${encodeURIComponent(id)}`, {
         done: `${r.name} runs up to ${capacity} ${capacity === 1 ? "session" : "sessions"} at once.`,
       });
@@ -223,6 +255,13 @@ export async function runnersPost(
       await s.withSeal(async (on) => {
         s.budget.spend("auth remove runner");
         return RunnerClient.removeRunner(await accountAccess(s, on), ref, id);
+      });
+      // Its queue refuses new jobs and the runner takes nothing more, even on a seal minted before.
+      await s.withSeal(async (on) => {
+        s.budget.spend("runner queue revoke");
+        return RunnerQueueClient.revoke(await queueAccess(s, on), {
+          runnerId: id,
+        });
       });
       return back(list, {
         done: `${name} is removed. Its credential no longer works.`,

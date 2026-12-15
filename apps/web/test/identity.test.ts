@@ -121,10 +121,17 @@ void test("a session: one verify at its account, for repo and auth, charging a p
   });
   assert.deepEqual(w.charged, []);
   assert.deepEqual(w.spent, ["auth verify"]);
-  // A form's POST charges no page view.
-  const post = world(() => Response.json(sessionAnswer(false)));
-  await identify(page(session, undefined, "POST"), post.deps);
-  assert.equal((post.verifies[0]!.body as { meter: unknown }).meter, null);
+  // A form's POST is a write: no page view, but a unit of core and the secondary write limit, as
+  // an API client's write.
+  for (const method of ["POST", "PUT", "PATCH", "DELETE"]) {
+    const post = world(() => Response.json(sessionAnswer(false)));
+    await identify(page(session, undefined, method), post.deps);
+    assert.deepEqual(
+      (post.verifies[0]!.body as { meter: unknown }).meter,
+      { resource: "core", cost: 1, write: true, conditional: false },
+      method,
+    );
+  }
 });
 
 void test("the administrator hint shows; an agent is an agent", async () => {
@@ -243,13 +250,16 @@ void test("from an address that went over, even a real session waits out the per
   assert.deepEqual(id, { kind: "limited", retryAfter: ANON_PERIOD_S });
 });
 
-void test("a limiter that fails lets the request through", async () => {
+void test("a limiter that fails refuses, as main did, without holding the address", async () => {
   const w = world(refuse);
-  const failing = await identify(page(mint("s", 101)), {
+  const deps = {
     ...w.deps,
     AnonLimiter: { limit: () => Promise.reject(new Error("down")) },
-  });
-  assert.deepEqual(failing, { kind: "anonymous", dropCookie: true });
+  };
+  const failing = await identify(page(mint("s", 101)), deps);
+  assert.deepEqual(failing, { kind: "limited", retryAfter: ANON_PERIOD_S });
+  // A failure isn't the address going over: the next request asks the limiter again.
+  assert.equal(deps.over.size, 0);
 });
 
 void test("an address's key: IPv4 whole, IPv6 by its /64", () => {
