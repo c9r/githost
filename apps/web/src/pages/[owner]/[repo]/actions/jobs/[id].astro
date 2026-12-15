@@ -64,6 +64,8 @@ const done = job.status === "completed";
 const live = !done && gap<boolean>("ci-live", false);
 const emptyNote = read.state === "expired" ? "Its log has expired." : read.state !== "stored" ? (done ? "No log was stored for this job." : "Its log is stored when the job ends.") : undefined;
 const steps = settledSteps(job);
+// The whole log as text, streamed through api (plat-fetch's GET …/actions/jobs/:id/logs).
+const raw = `${ciApiPath(name)}/actions/jobs/${job.id}/logs`;
 ---
 <Layout title={`${job.name} · ${run.name} #${run.run_number} · ${name}`} repo={{ name, tab: "actions", detail: found.detail, openPulls: found.openPulls }}>
   <div class="stack-lg">
@@ -78,7 +80,7 @@ const steps = settledSteps(job);
         {started && <div><dt>Started</dt><dd><Time at={started} /></dd></div>}
         <div><dt>Commit</dt><dd class="row"><Oid oid={job.head_sha} href={commitPath(name, job.head_sha)} />{job.head_branch && <Ref name={job.head_branch} />}</dd></div>
         {job.needs.length > 0 && <div><dt>After</dt><dd>{job.needs.join(", ")}</dd></div>}
-        <div><dt>Log</dt><dd>{job.log.expired_at ? <span class="muted">expired <Time at={ms(job.log.expired_at)!} /></span> : live ? <span class="muted">still being written</span> : <span class="muted">{range !== null ? gap("ci-log-download", bytes(range.size)) : read.state === "expired" ? "expired" : done ? "none stored" : "stored when it ends"}</span>}</dd></div>
+        <div><dt>Log</dt><dd>{job.log.expired_at ? <span class="muted">expired <Time at={ms(job.log.expired_at)!} /></span> : live ? <span class="muted">still being written</span> : range !== null ? <a class="link" href={raw}>View the raw log</a> : <span class="muted">{read.state === "expired" ? "expired" : done ? "none stored" : "stored when it ends"}</span>}</dd></div>
       </dl>
     </div>
     <section aria-labelledby="log-h" class="stack">
