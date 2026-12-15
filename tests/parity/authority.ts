@@ -7421,9 +7421,9 @@ export const area: Area = {
       main: "apps/gateway/src/mcp/mcp.ts:535",
       check:
         "Every tools/call runs inside index.ts limited(): charged 1 on the core meter as a read or, for a write tool (Tool.write), toward the secondary write limit; tools/list is charged 1 (mcp.ts:464).",
-      system: null,
-      status: "missing",
-      how: "mcp passes meterOf(rpc) (apps/mcp/src/transport/transport-ops.ts:75-87) only to auth's verify on a seal-cache miss (apps/mcp/src/caller/caller-ops.ts:107-110); a cached seal is charged only to the CredentialLimiter shed (caller-ops.ts:147). Weaker: tool calls and write tools within a seal's lifetime aren't counted against the core or write-secondary limit.",
+      system: "apps/mcp/src/caller/caller-ops.ts:189",
+      status: "same",
+      how: "",
       owner: "plat-record",
     },
     {
@@ -7432,9 +7432,9 @@ export const area: Area = {
       main: "apps/gateway/src/mcp/mcp.ts:516",
       check:
         "An inner route's answer over MAX_INNER (8 MiB) is refused (413 to the tool) without being read whole (boundedText, mcp.ts:644).",
-      system: null,
-      status: "missing",
-      how: "Tools call Domain clients that read whole JSON answers (e.g. apps/auth/src/agents/agents-client.ts:31 response.json()) with no byte cap; the bound now rests on each Domain's own page limits.",
+      system: "apps/mcp/src/transport/bounded.ts:29",
+      status: "same",
+      how: "",
       owner: "plat-record",
     },
     {
