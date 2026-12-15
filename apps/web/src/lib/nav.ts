@@ -83,7 +83,7 @@ export function createMenu(me: Me): MenuLink[] {
       label: "New organization",
       href: newOrgPath(),
       icon: "organization",
-      enabled: FEATURES.orgs,
+      enabled: true,
     },
   ];
   // The administrator token owns nothing: people and agents create repositories (POST /user/repos),
