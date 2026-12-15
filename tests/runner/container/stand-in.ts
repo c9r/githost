@@ -13,6 +13,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 type Block = { type: string; text?: string; content?: unknown };
 type Message = { role: string; content: string | Block[] };
 type Body = {
+  system?: unknown;
   model: string;
   stream?: boolean;
   messages: Message[];
@@ -33,6 +34,9 @@ function answer(body: Body): Answer {
   const result = blocks(last).find((b) => b.type === "tool_result");
   if (result !== undefined) return { text: `It printed: ${JSON.stringify(result.content)}` };
   const said = textOf(last);
+  // Claude Code asks what state the session is in after each turn, and wants JSON.
+  if (JSON.stringify(body.system ?? "").includes("which of four states"))
+    return { text: '{"state":"done","detail":"answered","tempo":"idle","output":{}}' };
   const run = /^RUN (.+)$/m.exec(said)?.[1];
   if (run !== undefined && body.tools?.some((t) => t.name === "Bash")) return { command: run };
   if (/^RECALL$/m.test(said)) {
@@ -45,7 +49,7 @@ function answer(body: Body): Answer {
   return { text: /^REMEMBER /m.test(said) ? "Noted." : "ok" };
 }
 
-const answers: (Answer & { messages: number })[] = [];
+const answers: (Answer & { messages: number; tools: string[]; said: string })[] = [];
 let n = 0;
 
 async function handle(req: IncomingMessage, res: ServerResponse, path: string): Promise<void> {
@@ -63,7 +67,12 @@ async function handle(req: IncomingMessage, res: ServerResponse, path: string): 
   }
   const body = JSON.parse(Buffer.concat(chunks).toString()) as Body;
   const a = answer(body);
-  answers.push({ ...a, messages: body.messages.length });
+  answers.push({
+    ...a,
+    messages: body.messages.length,
+    tools: (body.tools ?? []).map((t) => t.name),
+    said: textOf(body.messages.filter((m) => m.role === "user").at(-1) ?? { role: "user", content: "" }).slice(0, 300),
+  });
   n++;
   const tool = "command" in a;
   const block = tool

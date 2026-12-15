@@ -8,7 +8,7 @@
 // where it was saved.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { dirname } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const IMAGE = process.argv[2] ?? "githost-agent:dev";
@@ -50,6 +50,9 @@ async function until(what: string, f: (s: State) => boolean, secs = 60): Promise
     await sleep(500);
   }
   console.error(docker(["logs", NAME], false));
+  console.error(
+    docker(["exec", NAME, "sh", "-c", "claude agents --json --all; tail -n 12 ~/.claude/projects/*/*.jsonl | cut -c1-700"], false),
+  );
   console.error(JSON.stringify(state(), null, 1));
   throw new Error(`never: ${what}`);
 }
@@ -87,7 +90,9 @@ try {
   docker(["network", "create", NAME]);
   docker([
     ...["run", "-d", "--name", GATEWAY, "--network", NAME, "--network-alias", "gateway.internal"],
-    ...["-v", `${HERE}:/t:ro`, "node:24-trixie-slim", "node", "/t/gateway.ts"],
+    ...["-v", `${HERE}:/repo/tests/runner/container:ro`],
+    ...["-v", `${join(HERE, "../../../plugins/githost/test")}:/repo/plugins/githost/test:ro`],
+    ...["node:24-trixie-slim", "node", "/repo/tests/runner/container/gateway.ts"],
   ]);
   await sleep(1500);
 
@@ -103,6 +108,8 @@ try {
   if (CLAUDE === "token") assert.match(sent, /authorization=Bearer githost-adds-the-token x-api-key=none/);
   else assert.match(sent, /githost-adds-the-key/);
   step("a start: the agent works in its container");
+  // As if a person had signed in to Claude here: theirs, so it must not be saved.
+  docker(["exec", NAME, "sh", "-c", "echo '{}' > ~/.claude/.credentials.json"]);
 
   s = await until("asleep", (x) => x.states.some((y) => y.state === "asleep"));
   assert.ok((s.states.find((y) => y.state === "asleep")?.saves ?? 0) > 0);
@@ -111,6 +118,10 @@ try {
 
   job("j2", "wake", "s1");
   boot();
+  await until("the folder is back", (x) => x.acks.j2 !== undefined);
+  const signIn = docker(["exec", NAME, "sh", "-c", "ls ~/.claude/.credentials.json ~/.githostd/agents/a1/work.txt"], false);
+  assert.match(signIn, /^\/\S*work\.txt$/m, "the agent's file came back");
+  assert.doesNotMatch(signIn, /^\/\S*\.credentials\.json$/m, "the sign-in didn't");
   s = await until("the wake is answered", (x) => x.acks.j2 !== undefined);
   assert.equal(s.acks.j2?.ok, true, JSON.stringify(s.acks.j2));
   console.log(await ends());
