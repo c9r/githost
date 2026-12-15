@@ -63,6 +63,10 @@ type MetaKey =
   | "issues_cursor"
   | "issues_build"
   | "issues_build_sources"
+  /** A page of the running rebuild came back cut short by the engine's budget: don't prune on it. */
+  | "issues_build_truncated"
+  /** The last pass found issues turned off: no first build to pin tips for. */
+  | "issues_off"
   | "build_tips";
 
 function metaGet(sql: SqlStorage, k: MetaKey): string | undefined {
