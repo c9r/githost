@@ -209,15 +209,31 @@ export const onRequest = defineMiddleware(async (ctx, next) => {
       );
     }
   }
-  ctx.locals.services = services(
-    boundEnv,
+  ctx.locals.services = services({
+    env: boundEnv,
     seal,
     viewerId,
     rid,
     budget,
-    { key: addressKey(ip), over },
-    bookmarks.header(),
-  );
+    address: { key: addressKey(ip), over },
+    bookmark: bookmarks.header(),
+    // A fresh seal for the same cookie, when a grant refusal asks for one (lib/grant.ts).
+    reverify: async () => {
+      if (session === null) return null;
+      const env = await boundEnv();
+      const again = await identify(
+        { cookie: session, ip, method: ctx.request.method, rid },
+        {
+          AccountDomain: env.AccountDomain,
+          AnonLimiter: env.AnonLimiter,
+          spend: () => undefined,
+          now: Date.now(),
+          over,
+        },
+      );
+      return again.kind === "viewer" ? again.seal : null;
+    },
+  });
   // A page still written against the gateway's API isn't served yet (lib/pending-pages.ts).
   if (pendingPage(ctx.routePattern)) {
     const res = await status("/404");

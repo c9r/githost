@@ -6,7 +6,7 @@ import Oid from "../../../components/Oid.astro";
 import PageHeader from "../../../components/PageHeader.astro";
 import CommitTable from "../../../components/CommitTable.astro";
 import Layout from "../../../layouts/Layout.astro";
-import { commitsPath, refName, treePath, repoParam } from "../../../lib/format";
+import { branchesPath, commitsPath, refName, tagsPath, treePath, repoParam } from "../../../lib/format";
 import { load } from "../../../lib/page";
 import { ApiError, overCap } from "../../../lib/api";
 import { gap } from "../../../lib/gaps";
@@ -37,7 +37,7 @@ const data = await load(Astro, () => Promise.all([
   }),
 ]));
 if (data instanceof Response) return data;
-const [refs, page] = data;
+const [{ refs, capped }, page] = data;
 const repo = found.detail;
 const commits = page.commits;
 // Each commit's checks, rolled up: none shown until CI's commit states are served.
@@ -56,7 +56,7 @@ const timedOut = "timedOut" in page;
   <PageHeader title={path ? `History of ${path}` : "Commits"} named={!path}>{branches.length === 0 && <Fragment slot="description">on {shown}</Fragment>}</PageHeader>
   <div class="stack">
     {branches.length > 0 && (
-      <div class="row refpick"><BranchPicker current={current ?? shown} branches={branches.filter((b) => b.name.startsWith("refs/heads/")).map((b) => refName(b.name))} tags={branches.filter((b) => b.name.startsWith("refs/tags/")).map((b) => refName(b.name))} defaultBranch={repo.defaultBranch} href={(r) => commitsPath(name, { ref: r, path })} />{path && <span class="small muted"><a href={treePath(name, ref ?? "", path)}>View the file</a> · <a href={commitsPath(name, { ref })}>All commits on {shown}</a></span>}</div>
+      <div class="row refpick"><BranchPicker current={current ?? shown} branches={branches.filter((b) => b.name.startsWith("refs/heads/")).map((b) => refName(b.name))} tags={branches.filter((b) => b.name.startsWith("refs/tags/")).map((b) => refName(b.name))} defaultBranch={repo.defaultBranch} href={(r) => commitsPath(name, { ref: r, path })} all={capped.branches ? branchesPath(name) : undefined} allTags={tagsPath(name)} capped={capped} />{path && <span class="small muted"><a href={treePath(name, ref ?? "", path)}>View the file</a> · <a href={commitsPath(name, { ref })}>All commits on {shown}</a></span>}</div>
     )}
     {timedOut ? (
       <Flash variant="attention" live title="This page of history is too far back to list.">

@@ -3,7 +3,10 @@
 // directory/repos-d1 moves into this Worker; the Port interface stays as it is).
 import type { Env } from "../cloudflare.ts";
 import { HttpError } from "@githost/lib/http-error";
+import { Conflict, reads, Refused } from "@githost/directory/d1";
 import * as DirectoryRead from "@githost/directory/read";
+import { renameRepo } from "@githost/directory/repos";
+import { DIRECTORY_MIGRATIONS } from "@githost/directory/schema";
 import type * as Engine from "./engine-port.ts";
 import * as InboxClient from "../inbox/inbox-client.ts";
 import * as TenantClient from "../tenant/tenant-client.ts";
@@ -15,6 +18,9 @@ import type { CodeAction, Granted, GrantScope } from "@githost/engine/contract";
 import { mintPacksGrant, mintRepoSeal } from "./mint.ts";
 import type * as Repo from "./repo.ts";
 import type * as Tenant from "./tenant-port.ts";
+
+/** The constraint a rename to a name its owner already has meets (classify's naming). */
+const REPOS_OWNER_NAME = "repos.owner_id, repos.name_lc";
 
 /**
  * The access for one Tenant route: repo's service claim for `purpose`. It acts for no principal
@@ -181,6 +187,31 @@ function directoryPort(env: Env): Directory.Port {
       for (const [id, a] of named.accounts) out.set(id, a.login);
       for (const [id, g] of named.agents) out.set(id, g.login);
       return out;
+    },
+    async rename(repoId, name) {
+      try {
+        await renameRepo(
+          {
+            reads: reads(env.directory),
+            expected: DIRECTORY_MIGRATIONS.length,
+          },
+          repoId,
+          name,
+        );
+        return "renamed";
+      } catch (e) {
+        // The owner's names (the repos_owner_name index); any other constraint is a fault.
+        if (e instanceof Conflict && e.on === REPOS_OWNER_NAME) return "taken";
+        // D1's migrations are behind this deploy's: a moment, not a fault.
+        if (e instanceof Refused)
+          throw new HttpError({
+            status: 503,
+            type: "unavailable",
+            message: "the directory is upgrading: try again shortly",
+            retryAfter: 5,
+          });
+        throw e;
+      }
     },
     async move(repoId, ownerId, tenantId) {
       await env.directory.batch([

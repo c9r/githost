@@ -36,11 +36,6 @@ export const GAPS = {
       "Watch shows as not watching even where the viewer already watches",
     closes: "plat-git (watches filtered by repository)",
   },
-  "branch-pulls": {
-    missing: "the open pull requests from a page of branches",
-    meanwhile: "no pull request column on Branches",
-    closes: "collab-port (GET /pulls/heads)",
-  },
   "tag-releases": {
     missing: "the releases of a page of tags",
     meanwhile: "no release labels on Tags",

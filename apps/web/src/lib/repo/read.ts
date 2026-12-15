@@ -87,12 +87,14 @@ export async function commitPulls(
     s.budget.spend("directory repo by name");
     const d = await repoByName(dir, owner, name);
     if (d === undefined) return [];
-    s.budget.spend("repo commit pulls");
-    const page = await PullsClient.commitPulls(
-      { RepoDomain: e.RepoDomain, token: s.seal ?? undefined },
-      d.id,
-      oid,
-    );
+    const page = await s.withSeal((on) => {
+      s.budget.spend("repo commit pulls");
+      return PullsClient.commitPulls(
+        { RepoDomain: e.RepoDomain, token: on ?? undefined },
+        d.id,
+        oid,
+      );
+    });
     return page.items.map((p) => ({
       number: p.number,
       merged: p.merged !== null,
@@ -110,11 +112,13 @@ export async function readRepo(s: Services, handle: string): Promise<RepoRead> {
   const d = await repoByName(dir, owner, name);
   if (d === undefined) throw notFound();
   if (d.redirected) return { moved: true, fullName: d.owner + "/" + d.name };
-  s.budget.spend("repo view");
-  const view = await RepoClient.get(
-    { RepoDomain: e.RepoDomain, token: s.seal ?? undefined },
-    d.id,
-  );
+  const view = await s.withSeal((on) => {
+    s.budget.spend("repo view");
+    return RepoClient.get(
+      { RepoDomain: e.RepoDomain, token: on ?? undefined },
+      d.id,
+    );
+  });
   const p = view.permission;
   const full = d.owner + "/" + d.name;
   const detail: RepoDetail = {
@@ -176,28 +180,41 @@ function covers(pattern: string, ref: string): boolean {
   return re.test(ref) || re.test(short);
 }
 
-/** The first REFS_LISTED branches and the first REFS_LISTED tags, by name. */
+/** Which of a picker's lists stop at REFS_LISTED, with more past them. */
+export interface RefsCapped {
+  branches: boolean;
+  tags: boolean;
+}
+
+/** The first REFS_LISTED branches and the first REFS_LISTED tags, by name, and which have more. */
 export async function readRefs(
   s: Services,
   r: { repoId: number; detail: RepoDetail },
-): Promise<Ref[]> {
+): Promise<{ refs: Ref[]; capped: RefsCapped }> {
   const e = await s.env();
-  const access = { RepoDomain: e.RepoDomain, token: s.seal ?? undefined };
-  s.budget.spend("repo branches");
-  s.budget.spend("repo tags");
-  const [heads, tags] = await Promise.all(
-    ["refs/heads/", "refs/tags/"].map((prefix) =>
-      RefsClient.list(access, r.repoId, {
-        prefix,
-        after: "",
-        limit: REFS_LISTED,
-      }),
-    ),
-  );
-  return [...heads!.items, ...tags!.items].map((x) => ({
+  // Both pages under one seal: a stale grant re-makes the pair with the fresh one.
+  const [heads, tags] = await s.withSeal((on) => {
+    const access = { RepoDomain: e.RepoDomain, token: on ?? undefined };
+    s.budget.spend("repo branches");
+    s.budget.spend("repo tags");
+    return Promise.all(
+      ["refs/heads/", "refs/tags/"].map((prefix) =>
+        RefsClient.list(access, r.repoId, {
+          prefix,
+          after: "",
+          limit: REFS_LISTED,
+        }),
+      ),
+    );
+  });
+  const refs = [...heads!.items, ...tags!.items].map((x) => ({
     name: x.name,
     oid: x.oid,
     peeled: x.peeled,
     protected: r.detail.protected.some((p) => covers(p, x.name)),
   }));
+  return {
+    refs,
+    capped: { branches: heads!.next !== null, tags: tags!.next !== null },
+  };
 }

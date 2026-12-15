@@ -160,6 +160,7 @@ async function decide(c: Case): Promise<Outcome> {
           codeOwners: async () => ({ owner: null, ids: new Map() }),
           logins: async () => new Map(),
           move: async () => {},
+          rename: () => Promise.resolve("renamed" as const),
         },
       };
       (c.patterns ?? []).forEach((pattern, i) => {
@@ -595,6 +596,7 @@ describe("can: path grants", () => {
             codeOwners: async () => ({ owner: null, ids: new Map() }),
             logins: async () => new Map(),
             move: async () => {},
+            rename: () => Promise.resolve("renamed" as const),
           },
         });
         const built = instance.initContext();
