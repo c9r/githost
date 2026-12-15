@@ -2176,17 +2176,19 @@ void describe("server rendering", () => {
       await get("/settings/repositories?restored=ada/old-notes"),
       /<a href="\/ada\/old-notes">ada\/old-notes<\/a> is back as it was/,
     );
-    // The org's, for its owners; a delete still settling says so.
+    // The org's, for its owners; a delete still settling says so, as attention: it's expected.
     const org = await get("/orgs/acceptance/settings/repositories");
     assert.match(org, /acceptance\/retired/);
+    const settling = where(
+      await post("/orgs/acceptance/settings/repositories", {
+        action: "restore",
+        id: "12",
+      }),
+    );
+    assert.match(settling, /settling=1/);
     assert.match(
-      where(
-        await post("/orgs/acceptance/settings/repositories", {
-          action: "restore",
-          id: "12",
-        }),
-      ),
-      /failed=It.s still being deleted\. Try again in a minute\./,
+      await get(settling.replace(/^https?:\/\/[^/]+/, "")),
+      /flash-attention[\s\S]*It.s still being deleted\. Try again in a minute\./,
     );
     assert.match(
       await get("/orgs/acceptance/settings"),
