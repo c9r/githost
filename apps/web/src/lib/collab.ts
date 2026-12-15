@@ -136,7 +136,7 @@ export interface CheckSource {
   run_id: number | null;
   url: string | null;
 }
-/** One of the base's required checks at the head (…/pulls/:n/page and /view's required_checks). */
+/** One of the base's required checks at the head (lib/repo/collab.ts requiredChecksOf). */
 export interface RequiredCheck {
   context: string;
   /** 15368: githost must run it; null: anyone with write may report it. */
