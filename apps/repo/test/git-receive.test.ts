@@ -1925,6 +1925,32 @@ describe("RepoService /imports", () => {
     await reader.body?.cancel();
   });
 
+  it("holds MAX_OPEN_IMPORTS however many starts arrive at once", async () => {
+    const r = await repository("private");
+    const claim = await importClaim(OWNER);
+    const { engine } = importEngine((req) => bundled(req, []));
+    const statuses = await Promise.all(
+      Array.from({ length: MAX_OPEN_IMPORTS + 3 }, async () => {
+        const res = await imports(
+          claim,
+          `acme/${r.name}`,
+          { method: "POST" },
+          engine,
+        );
+        await res.body?.cancel();
+        return res.status;
+      }),
+    );
+    expect(statuses.filter((x) => x === 201)).toHaveLength(MAX_OPEN_IMPORTS);
+    expect(statuses.filter((x) => x === 409)).toHaveLength(3);
+    expect(
+      await sql(
+        r.repoId,
+        (s) => s.exec("SELECT * FROM imports").toArray().length,
+      ),
+    ).toBe(MAX_OPEN_IMPORTS);
+  });
+
   it("holds at most MAX_OPEN_IMPORTS open, and refuses more than 5,000 updates before the engine", async () => {
     const r = await repository("private");
     const claim = await importClaim(OWNER);
