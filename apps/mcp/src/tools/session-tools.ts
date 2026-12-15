@@ -30,7 +30,7 @@ import {
   type ToolContext,
   type ToolResult,
 } from "./tool.ts";
-import { gitIdentity } from "@githost/github-shapes/people";
+import { gitIdentity } from "@githost/lib/git-identity";
 
 /** Micro-dollars as USD. */
 const usd = (micro: number): number => micro / 1_000_000;

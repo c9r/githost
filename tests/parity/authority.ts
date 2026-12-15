@@ -2497,7 +2497,7 @@ export const area: Area = {
       main: "apps/gateway/src/accounts/account.ts:4232",
       check:
         "A session start/renew is refused (422) for a revoked or retired agent.",
-      system: "apps/auth/src/session/session-ops.ts:745",
+      system: "apps/auth/src/session/session-ops.ts:732",
       anchor: "function requireRunnable<A extends Account.Val>(agent: A): A {",
       status: "same",
       how: "",
@@ -2520,7 +2520,7 @@ export const area: Area = {
       main: "apps/gateway/src/accounts/account.ts:4259",
       check:
         "Start refuses an agent that already has a live session (409 busy); renew needs its live, non-starting session and stays on its runner (account.ts:4261-4267).",
-      system: "apps/auth/src/session/session-ops.ts:642",
+      system: "apps/auth/src/session/session-ops.ts:629",
       anchor: "if (body.fresh) {",
       status: "same",
       how: "",
@@ -2581,7 +2581,7 @@ export const area: Area = {
       main: "apps/gateway/src/runners/sessions-routes.ts:294",
       check:
         "repos (repositories the runner clones) is at most 10 names, each owner/name matching REPO with no '..', else 422.",
-      system: "apps/auth/src/session/session-ops.ts:532",
+      system: "apps/auth/src/session/session-ops.ts:519",
       anchor: "function reposOf(",
       status: "different",
       how: "The start body takes no repos at all (parseStartBody, session-ops.ts:111); the job clones only the goal's repository. No caller-supplied list exists to bound, so as strong. POST /api/v3/users/:agent/sessions (apps/api/src/rest/sessions-ops.ts) passes no `repos` on.",
@@ -2747,7 +2747,7 @@ export const area: Area = {
       kind: "authorization",
       main: "apps/gateway/src/accounts/account.ts:4580",
       check: "Reach answers 404 for a revoked or retired agent or a non-agent.",
-      system: "apps/auth/src/session/session-ops.ts:1078",
+      system: "apps/auth/src/session/session-ops.ts:1064",
       anchor: "const viewer = AccountOps.principalOf(access);",
       status: "same",
       how: "",

@@ -48,7 +48,7 @@ import {
   type RpcId,
   type RpcRequest,
 } from "./transport.ts";
-import { gitIdentity } from "@githost/github-shapes/people";
+import { gitIdentity } from "@githost/lib/git-identity";
 
 /** The header a 2025 client sends its session id back in. */
 const SESSION_HEADER = "mcp-session-id";
@@ -161,7 +161,7 @@ function drawsViews(call: McpCall): boolean {
 async function initialize(call: McpCall): Promise<Response> {
   const connector = isConnector(call.caller.principal);
   const { principal } = call.caller;
-  // An agent's own token gets its git identity in the instructions (github-shapes' gitIdentity, as
+  // An agent's own token gets its git identity in the instructions (lib's gitIdentity, as
   // GET /api/me gives it), from the seal at no call.
   const git = gitIdentity(
     principal.login,

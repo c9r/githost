@@ -5,7 +5,7 @@ import { whoAmI } from "@githost/auth/account-client";
 import { getTree } from "@githost/auth/agents-client";
 import type * as Agents from "@githost/auth/agents";
 import { accountsByIds, isAgentId } from "@githost/directory/read";
-import { gitIdentity, type GitIdentity } from "@githost/github-shapes/people";
+import { gitIdentity, type GitIdentity } from "@githost/lib/git-identity";
 import type { Deps } from "./deps.ts";
 import { signedIn } from "./names.ts";
 
