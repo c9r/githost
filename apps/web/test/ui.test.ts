@@ -159,6 +159,7 @@ const PAGES: readonly (readonly [path: string, heading: string])[] = [
   ["/acceptance/atlas/issues", "Issues"],
   ["/acceptance/atlas/issues?state=closed", "Issues"],
   ["/acceptance/atlas/issues/new", "New issue"],
+  ["/acceptance/atlas/queue/main", "Merge queue for main"],
   ["/acceptance/atlas/issues/5", "Empty input crashes parse()"],
   ["/acceptance/empty-repo/issues", "Issues"],
   ["/acceptance/nope", "Page not found"],
@@ -800,6 +801,18 @@ void describe("server rendering", () => {
       applied.headers.get("location")!,
       /failed=Applying\+a\+suggestion/,
     );
+  });
+
+  void test("a merge queue is repo's, in line, and a branch without one has no queue page", async () => {
+    const get = (b: string) =>
+      fetch(`${base}/acceptance/atlas/queue/${b}`, {
+        headers: { cookie: `githost_session=${SESSION}` },
+      });
+    const page = await (await get("main")).text();
+    assert.match(page, /Merges by squash/);
+    assert.match(page, /Pull request #2/);
+    assert.match(page, /queued by/);
+    assert.equal((await get("docs")).status, 404);
   });
 
   void test("New issue opens one on repo and goes to it", async () => {

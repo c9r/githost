@@ -736,6 +736,19 @@ export class RepoDomain {
         canAutoMerge: true,
       });
     }
+    // main's merge queue: #2 in line, queued by ada.
+    if (url.pathname === "/merge-queue") {
+      const branch = url.searchParams.get("branch") ?? "";
+      if (branch !== "main")
+        return json({ base: branch, configuration: null, entries: [] });
+      return json({
+        base: "main",
+        configuration: { timeout: 60, grouping: "ALLGREEN", maxBuild: 5, maxMerge: 5, minMerge: 1, minWait: 0, method: "SQUASH", requiredChecks: ["test"] },
+        entries: [
+          { number: 2, base: "main", position: 1, state: "QUEUED", enqueuer: { accountId: ADA, ownerId: null }, jump: false, enqueuedAt: now - H, head: oid(0xa2), group: null },
+        ],
+      });
+    }
     // The viewer's open decisions on a subject: none.
     if (url.pathname === "/decisions")
       return json({ items: [], total: 0, version: "1" });
