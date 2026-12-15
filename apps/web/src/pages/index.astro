@@ -19,12 +19,10 @@ import Session from "../components/Session.astro";
 import IdentityMark from "../components/IdentityMark.astro";
 import Layout from "../layouts/Layout.astro";
 import type { AskedDecisions, GitEvent, Kind } from "../lib/api";
-import { gap } from "../lib/gaps";
 import { HOME_PULLS, firstRunOf, readHome, type HomeRow } from "../lib/home/read";
 import { accountPath, commitPath, plural, pullPath, pullsPath, refName, repoPath, reviewPath } from "../lib/format";
 import { queueRef, tally } from "../lib/feed";
 import { flash } from "../lib/page";
-import { decisionPath } from "../lib/record";
 import { leftOut } from "../lib/reviews/read";
 
 const { me, services } = Astro.locals;
@@ -67,7 +65,7 @@ const motion = conflicting.length + onAuthor.length + drafts.length;
 // and a laptop share one place; a marker never set is undefined. The feed is the newest page, those
 // after the marker shown; with no marker, all of it.
 // Decisions asked of the viewer, in every repository they read, oldest asked first.
-const asked: AskedDecisions = gap("decisions-feed", { items: [], total: 0 });
+const asked: AskedDecisions = home.asked;
 const seen = home.seen;
 const recent = { events: [...home.events] };
 const feed = { events: seen !== undefined ? recent.events.filter((e) => e.at > seen) : recent.events };
@@ -295,16 +293,16 @@ const cloneCommand = `git clone ${Astro.url.protocol}//${Astro.url.host}/${me?.n
           <ul class="sheet-stack" aria-label="Decisions asked of you">
             {asked.items.map((d) => (
               <li class="sheet padded ov-card">
-                <a class="item-title" href={decisionPath(d.repo, d.path)}>{d.title}</a>
+                <a class="item-title" href={d.page}>{d.title}</a>
                 <p class="meta-line">{d.asked_by !== null ? <>Asked by <Who name={d.asked_by.login ?? d.asked_by.name} link={d.asked_by.login !== null} size={16} /> · <Time at={Date.parse(d.asked_by.at)} /></> : <>Updated <Time at={Date.parse(d.updated)} /></>}</p>
                 <p class="meta-line">in <a href={repoPath(d.repo)}>{d.repo}</a>{d.project !== "" && <> · <span class="mono">{d.project}</span></>}</p>
                 {d.options.length > 0 && <p class="ov-why">{d.options.join(" or ")}{d.recommend !== null && <span class="muted"> · recommends {d.recommend}</span>}</p>}
-                <a class="btn btn-sm ov-card-act" href={decisionPath(d.repo, d.path)}>Decide<span class="sr-only"> {d.title}</span></a>
+                <a class="btn btn-sm ov-card-act" href={d.page}>Decide<span class="sr-only"> {d.title}</span></a>
               </li>
             ))}
           </ul>
         )}
-        {asked.total > asked.items.length && <p class="hint">Showing the {asked.items.length} decisions asked longest ago, of {asked.total}.</p>}
+        {asked.total > asked.items.length && <p class="hint">Showing the {plural(asked.items.length, "decision")} asked longest ago, of {asked.total}.</p>}
         {awaiting.length === 0 ? (
           asked.items.length === 0 && (rows.length === 0
             ? <Blankslate icon="inbox" title="Nothing waiting on you">Questions agents ask you, and their pull requests waiting for your review, show here.</Blankslate>
