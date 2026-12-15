@@ -9,6 +9,7 @@ import { isPathEnd, nextPathSegment, type Routing } from "@githost/lib/routing";
 import * as Acceptance from "./acceptance/acceptance.ts";
 import * as AcceptanceOps from "./acceptance/acceptance-ops.ts";
 import * as AdminAccounts from "./admin/admin-accounts.ts";
+import * as LegacyAccounts from "./rest/legacy-accounts-ops.ts";
 import * as AdminGrants from "./admin/admin-grants.ts";
 import * as AdminPitr from "./admin/admin-pitr.ts";
 import * as AdminAccountBackup from "./admin/admin-account-backup.ts";
@@ -258,6 +259,15 @@ async function routeAdmin(routing: ApiRouting): Promise<Response> {
   )
     return routing.request.method === "POST"
       ? await AdminAccounts.postAccountIdentity(call, account)
+      : notAllowed();
+  if (
+    s.length === 3 &&
+    area === "accounts" &&
+    account !== undefined &&
+    piece === "grant"
+  )
+    return routing.request.method === "PUT"
+      ? await AdminAccounts.putAccountGrant(call, account)
       : notAllowed();
   // The repository as one segment (`owner%2Fname`, as backup.ts sends it).
   const [, full, grants, login] = s;
@@ -1306,6 +1316,11 @@ async function routeOrgs(routing: ApiRouting): Promise<Response> {
     url: routing.url,
   };
   const method = routing.request.method;
+  // main's organization create (scripts/backup.ts's restore).
+  if (s.length === 0)
+    return method === "POST"
+      ? await LegacyAccounts.postOrg(call)
+      : notAllowed();
   const [org, area, slug, members, login] = s;
   if (org === undefined || area === undefined) return notFound();
   if (s.length === 2 && area === "members")
@@ -1382,6 +1397,29 @@ async function routeRunner(routing: ApiRouting): Promise<Response> {
   );
 }
 
+/**
+ * @route /api/principals
+ * main's accounts for a restore (scripts/backup.ts): an agent's name is one segment, `owner%2Fname`.
+ */
+async function routePrincipals(routing: ApiRouting): Promise<Response> {
+  const s = segmentsOf(routing.path);
+  if (s === undefined) return notFound();
+  if (s.length === 0)
+    return routing.request.method === "POST"
+      ? await LegacyAccounts.postPrincipal({
+          env: routing.env,
+          request: routing.request,
+          url: routing.url,
+        })
+      : notAllowed();
+  const [name, token] = s;
+  if (s.length === 2 && name !== undefined && token === "token")
+    return routing.request.method === "DELETE"
+      ? await AdminAccounts.deletePrincipalToken(adminCall(routing), name)
+      : notAllowed();
+  return notFound();
+}
+
 async function routeApi(routing: ApiRouting): Promise<Response> {
   const [v3, rest] = nextPathSegment(routing.path);
   if (v3 === "v3") {
@@ -1421,6 +1459,8 @@ async function routeApi(routing: ApiRouting): Promise<Response> {
         url: routing.url,
       });
   }
+  if (v3 === "principals")
+    return await routePrincipals({ ...routing, path: rest });
   const [admin, p1] = nextPathSegment(routing.path);
   const [signin, p2] = nextPathSegment(p1);
   const [links, path] = nextPathSegment(p2);

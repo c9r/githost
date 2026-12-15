@@ -1424,6 +1424,70 @@ const CASES: readonly Case[] = [
   },
   {
     method: "POST",
+    route: "/api/principals",
+    name: "a site administrator's person, an administrator with a token",
+    exact: false,
+    async run() {
+      const w = fakeWorld();
+      await call(w, "POST", "/api/principals", {
+        auth: "Bearer " + w.accounts.admin.token,
+        body: { name: "octocat", kind: "user", admin: true },
+      });
+      return w;
+    },
+  },
+  {
+    method: "POST",
+    route: "/api/orgs",
+    name: "a site administrator's ownerless organization, not yet verified",
+    exact: false,
+    async run() {
+      const w = fakeWorld();
+      await call(w, "POST", "/api/orgs", {
+        auth: "Bearer " + w.accounts.admin.token,
+        body: { login: "octo", owners: ["mona"], baseRole: "admin" },
+      });
+      return w;
+    },
+  },
+  {
+    method: "PUT",
+    route: "/api/admin/accounts/:login/grant",
+    name: "a site administrator's grant naming a repository",
+    exact: false,
+    async run() {
+      const w = fakeWorld();
+      await call(
+        w,
+        "PUT",
+        "/api/admin/accounts/" +
+          encodeURIComponent("acceptance-agents/w") +
+          "/grant",
+        {
+          auth: "Bearer " + w.accounts.admin.token,
+          body: {
+            grant: { permissions: {}, repositories: ["acceptance/pin"] },
+          },
+        },
+      );
+      return w;
+    },
+  },
+  {
+    method: "DELETE",
+    route: "/api/principals/:name/token",
+    name: "a site administrator not yet verified",
+    exact: false,
+    async run() {
+      const w = fakeWorld();
+      await call(w, "DELETE", "/api/principals/mona/token", {
+        auth: "Bearer " + w.accounts.admin.token,
+      });
+      return w;
+    },
+  },
+  {
+    method: "POST",
     route: "/api/admin/accounts/:login/identities",
     name: "a caller not yet verified",
     exact: false,
@@ -2412,6 +2476,10 @@ describe("each route's subrequest bound", () => {
         3 + OrgPeople.ROUTE_CALLS.addTeamMember,
       "PUT /api/repos/:repo/teams/:slug": 3 + RepoTeamGrant.ROUTE_CALLS,
       "POST /api/admin/accounts/:login/identities": 4,
+      "DELETE /api/principals/:name/token": 6,
+      "PUT /api/admin/accounts/:login/grant": 7,
+      "POST /api/orgs": 7,
+      "POST /api/principals": 7,
       "POST /api/admin/pitr": 7,
       "POST /api/admin/signin/links": 4,
       "DELETE /api/admin/signin/links/:login": 4,

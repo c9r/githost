@@ -368,6 +368,15 @@ const TENANT_ROUTES: readonly Route[] = [
   {
     aspect: "reach",
     method: "PUT",
+    path: "/reach/restore/base",
+    accepts: [service(["api"], "admin")],
+    subrequests: 0,
+    summary:
+      "An organization's base role restored from a backup, or set on one a site administrator made (a site administrator, whom api has asked auth about), with no owner asked. Bumps the epoch.",
+  },
+  {
+    aspect: "reach",
+    method: "PUT",
     path: "/reach/restore/:repoId/:accountId",
     accepts: [service(["api"], "admin")],
     subrequests: 1,

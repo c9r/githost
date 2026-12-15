@@ -32,13 +32,6 @@ export const GAPS = {
     meanwhile: "the switch waits",
     closes: "rev-git (the inventory), each missing row's owner (its check)",
   },
-  "parity-backup": {
-    missing:
-      "the routes scripts/backup.ts calls that the system doesn't serve: a repository's export and restore, and the accounts half (tests/parity/backup.ts)",
-    meanwhile:
-      "a system instance can't be backed up or restored end to end; the switch waits",
-    closes: "each missing row's owner (its check), plat-record (the inventory)",
-  },
 } as const satisfies Record<
   string,
   { missing: string; meanwhile: string; closes: string }
