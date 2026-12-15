@@ -37,7 +37,8 @@ const usersAt = keyAt(Astro.url, userKey, "u");
 // The latest events say what each one did last, for whoever acted lately (an older row has none).
 const none: EventsPage = { events: [], older: null, tail: null, omitted: 0 };
 const [index, recent] = await Promise.all([
-  peopleIndex(services, owner, agentsAt.after, usersAt.after),
+  // A site administrator's own page lists every person, as main's did.
+  peopleIndex(services, owner, agentsAt.after, usersAt.after, { everyone: org === null && Astro.locals.me?.admin === true }),
   eventsPage(services, { cursor: null, after: null, wait: 0, limit: 100 }).catch((): EventsPage => none),
 ]);
 const agentLinks = keyLinks(Astro.url, agentsAt, index.agents?.next ?? null, "a");
@@ -112,9 +113,10 @@ const everyVerb = (p: Principal): string | null => VERB.find(([role]) => role ==
                     {p.revoked && <Label size="sm" variant="danger">revoked</Label>}
                     {(() => { const c = sessionOfAgent.get(p.name); return c && c.state !== "none" ? <a class="ag-state" href={c.session ? sessionPath(p.name, c.session) : sessionsPath(p.name)}><StateLabel kind="session" state={c.state} size="sm" /></a> : null; })()}
                   </p>
-                  {(p.admin === true || p.revoked === true || p.repos !== undefined) && <p class="ag-access">
+                  {(p.admin === true || p.revoked === true || p.repos !== undefined || p.reposCount !== undefined) && <p class="ag-access">
                     {p.admin ? <span>Can read and change every repository</span>
                       : p.revoked ? <span>No token works until it's restored</span>
+                      : p.repos === undefined ? <span>{p.reposCount === 0 ? "In no repositories" : `In ${p.reposCount} ${p.reposCount === 1 ? "repository" : "repositories"}`}</span>
                       : access(p).length === 0 && everyVerb(p) === null ? <span>No repository you can see</span>
                       : everyVerb(p) !== null ? <span>{everyVerb(p)} every repository in {owner.login}{access(p).map((a) => <> · {a.verb.toLowerCase()} {a.repos.map((r, j) => <>{j > 0 && ", "}<a href={repoPath(r.name)}>{r.name}</a></>)}</>)}</span>
                       : access(p).map((a, i) => <span class:list={{ "ag-dot": i > 0 }}>{a.verb} {a.repos.map((r, j) => <>{j > 0 && ", "}<a href={repoPath(r.name)}>{r.name}</a></>)}</span>)}
