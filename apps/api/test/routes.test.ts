@@ -5,8 +5,9 @@ import * as Orgs from "@githost/rest/orgs";
 import * as Pulls from "@githost/rest/pulls";
 import * as Repos from "@githost/rest/repos";
 import * as Users from "@githost/rest/users";
+import * as Reach from "../src/rest/reach-ops.ts";
 import { API_ROUTES, REST_ROUTES, apiMaxSubrequests } from "../src/routes.ts";
-import { fakeWorld, update, type FakeWorld } from "./fakes.ts";
+import { SCOUT_ID, fakeWorld, update, type FakeWorld } from "./fakes.ts";
 import { ADMIN_AUTH, call } from "./http.ts";
 
 function boundOf(method: string, path: string): number {
@@ -125,6 +126,33 @@ const CASES: readonly Case[] = [
       return w;
     },
   },
+  {
+    method: "GET",
+    route: "/api/v3/users/:agent/reach",
+    name: "its person's read, the goal's title fetched (the worst case)",
+    exact: false,
+    async run() {
+      const w = fakeWorld({
+        reach: {
+          session: {
+            state: "running",
+            goal: { repo: "acceptance/pin", number: 7 },
+          },
+          exhausted: false,
+          roles: { 101: "admin", [SCOUT_ID]: "write" },
+        },
+      });
+      await call(
+        w,
+        "GET",
+        "/api/v3/users/mona%2Fscout/reach?repo=acceptance/pin",
+        {
+          auth: "Bearer " + w.accounts.admin.token,
+        },
+      );
+      return w;
+    },
+  },
   ...REST_PATHS.map(([route, path]): Case => ({
     method: "GET",
     route,
@@ -160,6 +188,7 @@ describe("each route's subrequest bound", () => {
       Object.fromEntries(REST_ROUTES.map((r) => [r.path, r.subrequests])),
     ).toEqual({
       "/api/v3/users/:username": 3 + Users.BOUNDS.getUser,
+      "/api/v3/users/:agent/reach": 3 + Reach.BOUNDS.getReach,
       "/api/v3/users/:username/repos": 3 + Users.BOUNDS.userRepos,
       "/api/v3/user/repos": 3 + Users.BOUNDS.accountRepos,
       "/api/v3/user/orgs": 3 + Orgs.BOUNDS.userOrgs,
