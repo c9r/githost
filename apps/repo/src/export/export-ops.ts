@@ -1,0 +1,165 @@
+// The export aspect's ops: a snapshot started, read a page at a time, and dropped (or expired).
+// Every route is the repository's admins' (members:admin, B-1) on api's S(api, export). Each call
+// is one SQL transaction and at most one directory read: the owner's login at the start, or a
+// page of `people`'s logins.
+import { requireService } from "@githost/lib/claims";
+import { HttpError } from "@githost/lib/http-error";
+import * as Queue from "@githost/lib/queue";
+import * as QueueSql from "@githost/lib/queue-sql";
+import { appliedMigrations } from "@githost/lib/migrate";
+import { opened } from "../git/git.ts";
+import * as CollectOps from "../packs/collect-ops.ts";
+import * as PacksSql from "../packs/packs-sql.ts";
+import { can } from "../repo/can.ts";
+import type * as Repo from "../repo/repo.ts";
+import type * as ExportActor from "./export-actor.ts";
+import * as ExportSql from "./export-sql.ts";
+import { NOT_EXPORTED } from "./export-tables.ts";
+import {
+  API_EXPORT,
+  EXPORT_FORMAT,
+  KEEP_MS,
+  PEOPLE,
+  PEOPLE_PAGE,
+  type Manifest,
+  type Page,
+} from "./export.ts";
+
+/** The other objects an export lists: CI logs and release assets (export-restore.md, 5). */
+const PREFIXES = ["ci/{key}/logs/", "releases/{id}/"];
+
+/** No snapshot by that id: it was dropped, replaced by a newer one, or expired (B-2). */
+const noSuchExport = (): never => {
+  throw new HttpError({
+    status: 404,
+    type: "not-found",
+    message: "no such export: it may have expired",
+  });
+};
+
+/** api's claim, and the repository's admin. */
+async function admin(access: Repo.ContextAccess): Promise<void> {
+  requireService(opened(access), API_EXPORT);
+  await can(access, "members:admin");
+}
+
+/** A pack's R2 key under packs/ with its storage key as `{key}`: a fork's lie under its network's. */
+const packPath = (key: string): string => key.replace(/^[^/]+\//, "{key}/");
+
+/** Snapshot the repository and describe it; replaces any snapshot open. */
+async function start(access: Repo.ContextAccess): Promise<Manifest> {
+  await admin(access);
+  const { context } = access;
+  const repo = context.entity;
+  const owner =
+    (await context.ports.directory.logins([repo.ownerId])).get(repo.ownerId) ??
+    String(repo.ownerId);
+  const now = Date.now();
+  return context.storage.transactionSync(() => {
+    const { tables, tops } = ExportSql.snapshot(context.sql);
+    const m: Manifest = {
+      format: EXPORT_FORMAT,
+      id: crypto.randomUUID(),
+      repo: {
+        full_name: owner + "/" + context.entity.name,
+        visibility: context.entity.visibility,
+        default_branch: context.entity.defaultBranch,
+      },
+      exported_at: new Date(now).toISOString(),
+      migrations: [...appliedMigrations(context.sql)].sort(),
+      tables,
+      packs: PacksSql.select(context.sql).map((p) => ({
+        key: packPath(p.key),
+        r2: p.key,
+        bytes: p.bytes,
+        objects: p.objects,
+      })),
+      prefixes: PREFIXES,
+      not_exported: NOT_EXPORTED,
+    };
+    const until = now + KEEP_MS;
+    ExportSql.insert(context.sql, m, tops, until);
+    QueueSql.enqueue<ExportActor.Message>(
+      context.sql,
+      { type: "export/expire", id: m.id },
+      { priority: Queue.PRIORITY_BACKGROUND, scheduled: until },
+    );
+    return m;
+  });
+}
+
+/** The open snapshot's manifest, if `id` names it. */
+async function manifest(
+  access: Repo.ContextAccess,
+  id: string,
+): Promise<Manifest> {
+  await admin(access);
+  return (ExportSql.select(access.context.sql, id) ?? noSuchExport()).manifest;
+}
+
+/** A page of `table` as it was at the snapshot's moment, after row `after` (B-3). */
+async function page(
+  access: Repo.ContextAccess,
+  id: string,
+  table: string,
+  after: number,
+): Promise<Page> {
+  await admin(access);
+  const { context } = access;
+  const open = ExportSql.select(context.sql, id) ?? noSuchExport();
+  const t = open.manifest.tables.find((x) => x.name === table);
+  if (t === undefined)
+    throw new HttpError({
+      status: 404,
+      type: "not-found",
+      message: "no such table in this export",
+    });
+  // An upgrade in the middle may have changed tables under the triggers: the moment is lost.
+  if (!ExportSql.sameMigrations(context.sql, open.manifest))
+    throw new HttpError({
+      status: 409,
+      type: "export-gone",
+      message: "githost was upgraded during this export",
+    });
+  if (table === PEOPLE) {
+    const ids = ExportSql.selectPeople(context.sql, after, PEOPLE_PAGE);
+    const logins =
+      ids.length === 0
+        ? new Map<number, string>()
+        : await context.ports.directory.logins(ids);
+    return {
+      columns: t.columns,
+      // An id the directory no longer has is a login of null: a restore maps it to its ghost.
+      rows: ids.map((n) => [n, logins.get(n) ?? null]),
+      next: ids.length === PEOPLE_PAGE ? (ids.at(-1) ?? null) : null,
+    };
+  }
+  const top = open.tops[table];
+  if (top === undefined) return noSuchExport();
+  return ExportSql.selectPage(context.sql, t, top, after);
+}
+
+/** End the snapshot `id`, if it's the one open: its triggers, saved rows and pins go. */
+async function drop(access: Repo.ContextAccess, id: string): Promise<void> {
+  await admin(access);
+  const { context } = access;
+  context.storage.transactionSync(() => {
+    if (ExportSql.select(context.sql, id) !== undefined) end(context);
+  });
+}
+
+/** Drop the snapshot, and arm collect for the packs it pinned: they're garbage it may take now. */
+function end(context: Repo.Context): void {
+  ExportSql.drop(context.sql);
+  CollectOps.rearm(context.sql, Date.now());
+}
+
+/** export/expire: the snapshot `id` is dropped if it's still open and its time is up. */
+function expire(context: Repo.Context, id: string): void {
+  context.storage.transactionSync(() => {
+    const open = ExportSql.select(context.sql, id);
+    if (open !== undefined && open.until <= Date.now()) end(context);
+  });
+}
+
+export { drop, expire, manifest, page, start };

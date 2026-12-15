@@ -38,10 +38,11 @@ export const area: Area = {
       main: "apps/gateway/src/api.ts:678",
       check:
         "A repository's export and restore (every route under /api/repos/:r/export and /restore) are for its admins only (members:admin).",
-      system: null,
-      status: "missing",
-      how: UNPORTED + "." + EXPORT_DESIGN,
-      owner: "plat-record",
+      system: "apps/repo/src/export/export-ops.ts:43",
+      anchor: 'await can(access, "members:admin");',
+      status: "same",
+      how: "Every export route goes through ExportOps' admin(): api's S(api, export) and can(members:admin). Someone without admin is told 404, as can() answers an admin route to anyone not in the repository (test/export.test.ts). The restore half takes the same check when it lands.",
+      owner: "plat-d1",
     },
     {
       id: "B-2",
@@ -49,10 +50,11 @@ export const area: Area = {
       main: "apps/gateway/src/repo/export-routes.ts:121",
       check:
         "An export's routes name a live export (404, 'it may have expired: start another').",
-      system: null,
-      status: "missing",
-      how: UNPORTED + "." + EXPORT_DESIGN,
-      owner: "plat-record",
+      system: "apps/repo/src/export/export-ops.ts:36",
+      anchor: 'message: "no such export: it may have expired",',
+      status: "same",
+      how: "A route names the one open snapshot by id, or 404; the message states the limit and asks nothing of the client.",
+      owner: "plat-d1",
     },
     {
       id: "B-3",
@@ -60,10 +62,11 @@ export const area: Area = {
       main: "apps/gateway/src/repo/export-routes.ts:130",
       check:
         "An exported table's page starts `after` a whole row number (400); a table not in the export is 404, one gone since is 409.",
-      system: null,
-      status: "missing",
-      how: UNPORTED + "." + EXPORT_DESIGN,
-      owner: "plat-record",
+      system: "apps/repo/src/export/export-http.ts:35",
+      anchor: 'message: "after must be a row number",',
+      status: "same",
+      how: "`after` is a whole row number (400); a table not in the manifest is 404 (ExportOps.page), and an upgrade during the export is 409.",
+      owner: "plat-d1",
     },
     {
       id: "B-4",
@@ -71,10 +74,12 @@ export const area: Area = {
       main: "apps/gateway/src/repo/export-routes.ts:140",
       check:
         "An export's object list names one of the manifest's prefixes by index (400), a page of at most 1000.",
-      system: null,
-      status: "missing",
-      how: UNPORTED + "." + EXPORT_DESIGN,
-      owner: "plat-record",
+      system: "apps/repo/src/export/export-service.ts:94",
+      anchor:
+        'return invalid("prefix must name one of the export\'s prefixes by index");',
+      status: "same",
+      how: "RepoService lists one of the manifest's prefixes by index (400 otherwise), one R2 list of at most OBJECTS_PAGE (1000) a page.",
+      owner: "plat-d1",
     },
     {
       id: "B-5",
@@ -82,10 +87,12 @@ export const area: Area = {
       main: "apps/gateway/src/repo/export-routes.ts:41",
       check:
         "An object read or written by an export or restore is one of the manifest's packs or lies under one of its prefixes, with no `..` or `//` (400): no path reaches another repository's objects.",
-      system: null,
-      status: "missing",
-      how: UNPORTED + "." + EXPORT_DESIGN,
-      owner: "plat-record",
+      system: "apps/repo/src/export/export.ts:109",
+      anchor:
+        'if (path.includes("..") || path.includes("//")) return undefined;',
+      status: "same",
+      how: "objectKey: a listed pack or a path under a listed prefix, with no `..` or `//`, else 400; no path reaches another repository's objects (test/export.test.ts tries each). The restore's writes take the same check.",
+      owner: "plat-d1",
     },
     {
       id: "B-6",
