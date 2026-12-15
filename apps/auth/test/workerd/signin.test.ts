@@ -89,6 +89,39 @@ describe("inviting", () => {
     });
   });
 
+  it("restores an invitation as a backup carries it (B-15)", async () => {
+    await makeWorld(invite);
+    const restored = {
+      invitedBy: ACCOUNTS.person,
+      createdAt: 1000,
+      usedBy: ACCOUNTS.admin,
+      usedAt: 2000,
+    };
+    const made = await send({
+      ...invite,
+      status: 201,
+      body: { email: "Used@Example.com", restored },
+    });
+    expect({ status: made.status, body: made.body }).toEqual({
+      status: 201,
+      body: { email: "used@example.com", ...restored },
+    });
+    // Half a use, or an id that isn't one, is refused.
+    for (const bad of [
+      { ...restored, usedAt: null },
+      { ...restored, invitedBy: -1 },
+      { ...restored, createdAt: "yesterday" },
+    ])
+      expect(
+        (
+          await send({
+            ...invite,
+            body: { email: "x@example.com", restored: bad },
+          })
+        ).status,
+      ).toBe(422);
+  });
+
   it("refuses an address that isn't one", async () => {
     await makeWorld(invite);
     const bad = await send({ ...invite, body: { email: "hubot" } });

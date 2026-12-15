@@ -216,4 +216,10 @@ async function deleteSignInLinkOf(
 }
 
 export type { AdminCall };
-export { adminAccess, deleteSignInLinkOf, postSignInLink, siteAdmin };
+export {
+  adminAccess,
+  adminCaller,
+  deleteSignInLinkOf,
+  postSignInLink,
+  siteAdmin,
+};

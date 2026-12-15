@@ -139,6 +139,42 @@ const ADMIN_ROUTES: readonly Route[] = [
     summary:
       "The caller, then auth's DELETE /service/signin/links/:login with S(api, admin) for the caller (1). 204, or 404 when the person has no link.",
   },
+  {
+    aspect: "admin",
+    method: "GET",
+    path: "/api/admin/signin",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "The caller, then auth's GET /service/signin/settings with S(api, admin) for the caller (1), which checks they're a site administrator, and one directory batch naming each invite's people by login (1). {name, join, domains, verifiedEmail, invites, providers}.",
+  },
+  {
+    aspect: "admin",
+    method: "PUT",
+    path: "/api/admin/signin",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 1,
+    summary:
+      "{join, domains, verifiedEmail}: the caller, then auth's PUT /service/signin/settings (1). 400 a malformed policy, before auth.",
+  },
+  {
+    aspect: "admin",
+    method: "POST",
+    path: "/api/admin/signin/invites",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "{email, invitedBy?, createdAt?, usedBy?, usedAt?}: given createdAt, an invite restored as it was, its logins resolved in one directory batch (1); then auth's POST /service/signin/invites (1). 201 the invite.",
+  },
+  {
+    aspect: "admin",
+    method: "PUT",
+    path: "/api/admin/instance",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 1,
+    summary:
+      "{name}: the caller, then auth's PUT /service/signin/instance (1). {name}.",
+  },
 ];
 
 /**
