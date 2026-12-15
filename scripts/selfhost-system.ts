@@ -144,6 +144,27 @@ if (inside(secretsDir, root))
 const keptFile = join(secretsDir, envFileName("system", env));
 const authFile = join(secretsDir, envFileName("auth", env));
 
+// Read before anything is created: an instance with no way to sign in can't be claimed.
+const creds = providerCredentials(authFile);
+if ("error" in creds) fail(creds.error);
+if (creds.on.length === 0)
+  fail(
+    `no sign-in provider: put one's client id and secret in ${authFile} (GITHUB_CLIENT_ID and GITHUB_CLIENT_SECRET, say; docs/selfhost/signin.md), then rerun.`,
+  );
+/** The providers' settings that aren't credentials, as auth's vars (githost.config.jsonc, `signin`). */
+const signinVars: Record<string, string> = {};
+if (cfg.signin?.github?.url !== undefined)
+  signinVars.AUTH_GITHUB_URL = cfg.signin.github.url;
+if (creds.on.some((c) => c.keys.id === "oidc")) {
+  const { issuer = "", name = "" } = cfg.signin?.oidc ?? {};
+  if (issuer === "")
+    fail(
+      `OIDC sign-in needs its issuer: "signin": { "oidc": { "issuer": "https://…", "name": "…" } } in ${flags.config}.`,
+    );
+  signinVars.AUTH_OIDC_ISSUER = issuer;
+  signinVars.AUTH_OIDC_NAME = name;
+}
+
 // ---- 1. Account ----
 
 step("Cloudflare account");
@@ -463,14 +484,12 @@ const own: Record<string, string> = {
       }
     : {}),
 };
-const creds = providerCredentials(authFile);
-if ("error" in creds) fail(creds.error);
 for (const c of creds.on) {
   own[c.keys.clientId] = c.id;
   own[c.keys.clientSecret] = c.secret;
 }
 say(
-  `  sign-in: ${creds.on.length > 0 ? creds.on.map((c) => c.keys.id).join(", ") : "no provider"} (from ${envFileName("auth", env)})`,
+  `  sign-in: ${creds.on.map((c) => c.keys.id).join(", ")} (from ${envFileName("auth", env)})`,
 );
 
 // R2's S3 credentials for the packs bucket: a bucket-scoped API token, its id and the SHA-256 of
@@ -590,6 +609,7 @@ for (const w of WORKERS) {
       vars[name] = `https://${accountId}.r2.cloudflarestorage.com`;
     else if (name === "R2_BUCKET" && packsBucket !== undefined)
       vars[name] = packsBucket;
+    else if (signinVars[name] !== undefined) vars[name] = signinVars[name]!;
     else if (cfg.vars?.[name] !== undefined) vars[name] = cfg.vars[name]!;
   }
   // A missing value would otherwise deploy and fail only when a request needs it.
