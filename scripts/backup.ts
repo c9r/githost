@@ -355,16 +355,42 @@ export async function restoreRepo(c: Client, dir: string, full: string) {
   const contents = JSON.parse(
     readFileSync(join(dir, "contents.json"), "utf8"),
   ) as Contents;
-  const api = repoPath(full);
-  const exists = await c.req("GET", api, { ok: [200, 404] });
+  // A bare name is the acceptance organization's, as main's POST /api/repos defaulted it.
+  const [owner = "", name = ""] = full.includes("/")
+    ? full.split("/")
+    : ["acceptance", full];
+  if (owner === "" || name === "")
+    throw new Error(`${full}: a repository is named owner/name`);
+  const api = repoPath(owner + "/" + name);
+  // As GitHub's REST: 404 both when it doesn't exist and when the caller can't read it.
+  const exists = await c.req(
+    "GET",
+    `/api/v3/repos/${encodeURIComponent(owner)}/${encodeURIComponent(name)}`,
+    { ok: [200, 404] },
+  );
+  await exists.arrayBuffer();
   if (exists.status === 404) {
-    const [owner = "", name] = full.includes("/")
-      ? full.split("/")
-      : ["", full];
-    await c.json("POST", "/api/repos", {
-      body: { name, ...(owner !== "" ? { owner } : {}) },
-    });
-  } else await exists.arrayBuffer();
+    // Made empty, as GitHub makes one: the caller's own, or an organization's it may create in.
+    // Nobody makes a repository in another person's namespace; that person restores their own.
+    const me = await c.json<{ login: string }>("GET", "/api/v3/user");
+    const mine = me.login.toLowerCase() === owner.toLowerCase();
+    await c
+      .json(
+        "POST",
+        mine
+          ? "/api/v3/user/repos"
+          : `/api/v3/orgs/${encodeURIComponent(owner)}/repos`,
+        { body: { name } },
+      )
+      .catch((e: unknown) => {
+        throw new Error(
+          `${full} can't be made by ${me.login}: ${e instanceof Error ? e.message : String(e)}` +
+            (mine
+              ? ""
+              : `. A repository is made by its owner, or in an organization by its members; if ${owner} is a person, they restore it themselves.`),
+        );
+      });
+  }
   const { id } = await c.json<{ id: string }>("POST", `${api}/restore`, {
     body: { manifest: m },
   });
