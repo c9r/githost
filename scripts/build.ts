@@ -9,9 +9,12 @@
 // stamp written beside its last output. Nothing here uses the network: cargo runs --offline
 // (`pnpm install` ran `cargo fetch --locked`).
 //
-// `node scripts/build.ts` builds everything; `--prebuild` is `pnpm install`'s postinstall step,
-// which builds ahead of the first serve and never fails the install (serve builds again and
-// reports any error). GITHOST_SKIP_PREBUILD=1 skips the prebuild.
+// `node scripts/build.ts` builds everything. `--prebuild` is `pnpm install`'s postinstall step,
+// which never compiles: it copies the engine and runner from the bin cache when another checkout
+// built them from these sources, and otherwise leaves everything to `pnpm build` or the first
+// serve. An install happens in every fresh checkout and before every agent's run, so compiling
+// there put one engine build per checkout on the machine at once, for changes that never touched
+// Rust. It never fails the install. GITHOST_SKIP_PREBUILD=1 skips even the copy.
 import {
   type ChildProcess,
   execFileSync,
@@ -35,6 +38,7 @@ import { createInterface } from "node:readline";
 import {
   binCacheDir,
   cachedBuild,
+  lookup,
   install,
   openCache,
   toolchainId,
@@ -172,6 +176,43 @@ export async function buildNative({
     install(from, to);
     log(`${n} from the bin cache (${since(t0)})`);
     onBinary?.(n, to);
+  }
+}
+
+/**
+ * `pnpm install`'s step: the engine and runner from the bin cache, at cargo's own paths, when it
+ * holds this checkout's sources. Never cargo: a miss is left to `pnpm build` or the first serve,
+ * which build it once for every checkout that asks (scripts/bin-cache.ts).
+ */
+export function prebuild(): void {
+  const cache = binCacheDir();
+  const opened =
+    cache.dir === undefined
+      ? { why: cache.why ?? "GITHOST_BIN_CACHE is off" }
+      : openCache(cache.dir);
+  if ("why" in opened) {
+    log(
+      `prebuild: bin cache not used (${opened.why}); the first build or serve compiles`,
+    );
+    return;
+  }
+  const paths = lookup({
+    dir: opened.dir,
+    names: NATIVE,
+    hash: sourceHash,
+    toolchain: toolchainId(),
+  });
+  if (paths === null) {
+    log(
+      "prebuild: no engine in the bin cache for these sources; `pnpm build` or the first serve compiles it",
+    );
+    return;
+  }
+  for (const n of NATIVE) {
+    const from = paths[n];
+    if (from === undefined) throw new Error(`bin cache: no path for ${n}`);
+    install(from, join(targetDir, "release", n));
+    log(`prebuild: ${n} from the bin cache`);
   }
 }
 
@@ -515,21 +556,20 @@ export function stopBuilds(): void {
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const prebuild = process.argv.includes("--prebuild");
-  if (prebuild && process.env.GITHOST_SKIP_PREBUILD === "1") {
-    log("GITHOST_SKIP_PREBUILD=1: not building at install");
+  const atInstall = process.argv.includes("--prebuild");
+  if (atInstall && process.env.GITHOST_SKIP_PREBUILD === "1") {
+    log("GITHOST_SKIP_PREBUILD=1: nothing at install");
     process.exit(0);
   }
   process.on("SIGINT", () => (stopBuilds(), process.exit(130)));
   process.on("SIGTERM", () => (stopBuilds(), process.exit(143)));
   try {
-    await build();
+    if (atInstall) prebuild();
+    else await build();
   } catch (e) {
     log((e as Error).message);
-    if (prebuild)
-      log(
-        "prebuild failed; `pnpm acceptance:serve` will build again and report it",
-      );
-    process.exitCode = prebuild ? 0 : 1;
+    if (atInstall)
+      log("prebuild failed; `pnpm build` or the first serve builds instead");
+    process.exitCode = atInstall ? 0 : 1;
   }
 }
