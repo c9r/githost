@@ -133,11 +133,13 @@ function optionalSearch(url: URL): string | null {
     : contract("q is at most " + String(MAX_QUERY) + " characters");
 }
 
-/** `sort`: name (the default) or updated, newest first. */
-function optionalSort(url: URL): "name" | "updated" {
+/** `sort`: name (the default), or updated or pushed, newest first. */
+function optionalSort(url: URL): "name" | "updated" | "pushed" {
   const v = url.searchParams.get("sort");
   if (v === null || v === "" || v === "name") return "name";
-  return v === "updated" ? v : contract("sort must be name or updated");
+  return v === "updated" || v === "pushed"
+    ? v
+    : contract("sort must be name, updated or pushed");
 }
 
 function optionalReviewKind(url: URL): Reviews.Query["kind"] {
@@ -231,6 +233,13 @@ const WAITING_KIND: Kind<Reviews.Listed, Reviews.Listed> = {
   pick: (p) => p.reviews,
   merge: (pages, before, limit) =>
     Merge.mergePages(Merge.WAITING, pages, before, limit),
+  sourceCursor: (p) => p,
+};
+
+const PUSHED_KIND: Kind<Directory.RepoEntry, Directory.RepoEntry> = {
+  pick: (p) => p.repos,
+  merge: (pages, before, limit) =>
+    Merge.mergePages(Merge.PUSHED, pages, before, limit),
   sourceCursor: (p) => p,
 };
 
@@ -741,13 +750,14 @@ function sourcesBodyOf(v: unknown): Reads.SourcesBody {
   if (
     kind !== "repos" &&
     kind !== "recent" &&
+    kind !== "pushed" &&
     kind !== "reviews" &&
     kind !== "waiting" &&
     kind !== "events" &&
     kind !== "search"
   )
     return contract(
-      "kind must be repos, recent, reviews, waiting, events or search",
+      "kind must be repos, recent, pushed, reviews, waiting, events or search",
     );
   const q: unknown = Reflect.get(v, "q");
   if (!(q === null || (typeof q === "string" && q.length <= MAX_QUERY)))
@@ -859,13 +869,18 @@ async function routeReadsService(
   switch (segment) {
     case "repos": {
       const reader = readerOf(opened, FRONTS, "reads");
-      const recent = optionalSort(url) === "updated";
+      const sort = optionalSort(url);
       const page = await mergedPage(
         env,
         ports,
         reader,
         {
-          kind: recent ? "recent" : "repos",
+          kind:
+            sort === "updated"
+              ? "recent"
+              : sort === "pushed"
+                ? "pushed"
+                : "repos",
           cursor: url.searchParams.get("cursor"),
           limit: limitOf(url),
           filter: null,
@@ -875,7 +890,11 @@ async function routeReadsService(
           repoId: null,
           actorId: null,
         },
-        recent ? RECENT_KIND : REPOS_KIND,
+        sort === "updated"
+          ? RECENT_KIND
+          : sort === "pushed"
+            ? PUSHED_KIND
+            : REPOS_KIND,
       );
       const answer: Reads.ReposAnswer = {
         repos: page.items,

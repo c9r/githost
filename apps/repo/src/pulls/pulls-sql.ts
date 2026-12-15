@@ -15,6 +15,8 @@ import migration0002 from "../../migrations/pulls/0002-sweep.sql";
 import migration0003 from "../../migrations/pulls/0003-review-delegated.sql";
 import migration0004 from "../../migrations/pulls/0004-thread-roots.sql";
 import migration0005 from "../../migrations/pulls/0005-reach.sql";
+import migration0006 from "../../migrations/pulls/0006-verdicts.sql";
+import migration0007 from "../../migrations/pulls/0007-thread-count.sql";
 import * as IssuesReach from "../issues/issues-reach.ts";
 import type * as Issues from "../issues/issues.ts";
 import * as IssuesSql from "../issues/issues-sql.ts";
@@ -28,6 +30,8 @@ const pullsMigrations: readonly Migration[] = [
   { aspect: "pulls", version: 3, name: "review-delegated", sql: migration0003 },
   { aspect: "pulls", version: 4, name: "thread-roots", sql: migration0004 },
   { aspect: "pulls", version: 5, name: "reach", sql: migration0005 },
+  { aspect: "pulls", version: 6, name: "verdicts", sql: migration0006 },
+  { aspect: "pulls", version: 7, name: "thread-count", sql: migration0007 },
 ];
 
 /** The aspect's versions table (@githost/lib/versions). */
@@ -852,6 +856,51 @@ function insertReview(sql: SqlStorage, review: ReviewInsert): void {
       review.reach,
     )
     .toArray();
+  // The reviewer's standing review: an approval or change request always; a comment only over
+  // another comment, so a later remark doesn't hide a verdict.
+  sql
+    .exec(
+      "INSERT INTO review_verdicts (number, author_id, review_id) VALUES (?, ?, ?) " +
+        "ON CONFLICT (number, author_id) DO UPDATE SET review_id = excluded.review_id " +
+        "WHERE ? <> 'COMMENTED' OR (SELECT state FROM reviews WHERE review_id = review_verdicts.review_id) = 'COMMENTED' " +
+        "RETURNING review_id",
+      review.number,
+      review.author.accountId,
+      review.reviewId,
+      review.state,
+    )
+    .toArray();
+}
+
+/**
+ * Each reviewer's standing review on pull `number` (review_verdicts), the most recent first, at
+ * most `limit`, and how many reviewers have one.
+ */
+function selectReviewerVerdicts(
+  sql: SqlStorage,
+  repoId: number,
+  number: number,
+  limit: number,
+): { readonly items: readonly Pulls.ReviewVal[]; readonly total: number } {
+  const rows = sql
+    .exec<ReviewRow>(
+      "SELECT " +
+        "r.review_id AS reviewId, r.number, r.author_id AS authorId, r.author_owner_id AS authorOwnerId, " +
+        "r.author_relation AS authorRelation, r.state, r.body, r.revision, r.commit_oid AS commitOid, r.teams, " +
+        "r.delegated_by AS delegatedBy, r.submitted_at AS submittedAt, r.version, r.reach" +
+        " FROM review_verdicts v JOIN reviews r ON r.review_id = v.review_id " +
+        "WHERE v.number = ? ORDER BY v.review_id DESC LIMIT ?",
+      number,
+      limit,
+    )
+    .toArray();
+  const total = sql
+    .exec<{ n: number }>(
+      "SELECT COUNT(*) AS n FROM review_verdicts WHERE number = ?",
+      number,
+    )
+    .one().n;
+  return { items: rows.map((row) => fromReviewRow(repoId, row)), total };
 }
 
 function selectReviewRow(
@@ -1198,11 +1247,24 @@ function insertReviewComment(sql: SqlStorage, c: ReviewCommentInsert): void {
   if (c.inReplyTo === null)
     sql
       .exec(
-        "INSERT INTO review_threads (root_id, number) VALUES (?, ?) RETURNING root_id",
+        "INSERT INTO review_threads (root_id, number, live_count) VALUES (?, ?, 1) RETURNING root_id",
         c.commentId,
         c.number,
       )
       .toArray();
+  else threadCounts(sql, c.commentId, 1);
+}
+
+/** Its thread's live count moves by `by`, for comment `commentId` (its root, or a reply in it). */
+function threadCounts(sql: SqlStorage, commentId: number, by: number): void {
+  sql
+    .exec(
+      "UPDATE review_threads SET live_count = MAX(live_count + ?, 0) WHERE root_id = " +
+        "(SELECT COALESCE(root_id, comment_id) FROM review_comments WHERE comment_id = ?) RETURNING root_id",
+      by,
+      commentId,
+    )
+    .toArray();
 }
 
 /** A review comment's row, live or tombstoned. */
@@ -1282,6 +1344,15 @@ function markReviewCommentDeleted(
   at: Repo.Millis | null,
   by: Repo.AccountId | null,
 ): void {
+  // A delete of a live comment, or a restore of a deleted one, moves its thread's count.
+  const was = sql
+    .exec<{ deletedAt: number | null }>(
+      "SELECT deleted_at AS deletedAt FROM review_comments WHERE comment_id = ?",
+      commentId,
+    )
+    .toArray()[0];
+  if (was !== undefined && (was.deletedAt === null) !== (at === null))
+    threadCounts(sql, commentId, at === null ? 1 : -1);
   sql
     .exec(
       "UPDATE review_comments SET deleted_at = ?, deleted_by = ?, version = version + 1 WHERE comment_id = ? RETURNING comment_id",
@@ -1358,6 +1429,7 @@ type ThreadRow = {
   readonly resolvedAt: number | null;
   readonly resolvedById: number | null;
   readonly resolvedByOwnerId: number | null;
+  readonly liveCount: number;
 };
 
 function selectThreadRow(
@@ -1367,7 +1439,7 @@ function selectThreadRow(
   return sql
     .exec<ThreadRow>(
       "SELECT root_id AS rootId, number, resolved_at AS resolvedAt, resolved_by_id AS resolvedById, " +
-        "resolved_by_owner_id AS resolvedByOwnerId FROM review_threads WHERE root_id = ?",
+        "resolved_by_owner_id AS resolvedByOwnerId, live_count AS liveCount FROM review_threads WHERE root_id = ?",
       rootId,
     )
     .toArray()[0];
@@ -1407,7 +1479,7 @@ function selectThreads(
   const threads = sql
     .exec<ThreadRow>(
       "SELECT root_id AS rootId, number, resolved_at AS resolvedAt, resolved_by_id AS resolvedById, " +
-        "resolved_by_owner_id AS resolvedByOwnerId FROM review_threads WHERE number = ? AND root_id > ? ORDER BY root_id LIMIT ?",
+        "resolved_by_owner_id AS resolvedByOwnerId, live_count AS liveCount FROM review_threads WHERE number = ? AND root_id > ? ORDER BY root_id LIMIT ?",
       number,
       after,
       limit + 1,
@@ -1454,6 +1526,7 @@ function selectThreads(
       outdated: root.line === null,
       comments: comments.map((row) => fromCommentRow(sql, repoId, row)),
       more: rows.length > perThread,
+      replies: Math.max(t.liveCount - 1, 0),
     });
   }
   return { items, next: cut && last !== null ? String(last) : null };
@@ -1673,28 +1746,19 @@ function deletePendingReview(sql: SqlStorage, reviewId: number): void {
 
 // ---- sessions and forks ----
 
+/**
+ * The pull's newest sessions (at most ProvenanceSql.MAX_PULL_SESSIONS, which its writes also keep
+ * it to), oldest of them first. Bounded here too, so the read never grows with the pull's history.
+ */
 function selectSessions(sql: SqlStorage, number: number): Pulls.Session[] {
   return sql
     .exec<{ sessionId: string; agentId: number; attachedAt: number }>(
-      "SELECT session_id AS sessionId, agent_id AS agentId, attached_at AS attachedAt FROM pull_sessions " +
-        "WHERE number = ? ORDER BY attached_at, session_id",
+      "SELECT sessionId, agentId, attachedAt FROM (" +
+        "SELECT session_id AS sessionId, agent_id AS agentId, attached_at AS attachedAt FROM pull_sessions " +
+        "WHERE number = ? ORDER BY attached_at DESC, session_id DESC LIMIT ?) " +
+        "ORDER BY attachedAt, sessionId",
       number,
-    )
-    .toArray();
-}
-
-function insertSession(
-  sql: SqlStorage,
-  number: number,
-  session: Pulls.Session,
-): void {
-  sql
-    .exec(
-      "INSERT OR IGNORE INTO pull_sessions (number, session_id, agent_id, attached_at) VALUES (?, ?, ?, ?) RETURNING number",
-      number,
-      session.sessionId,
-      session.agentId,
-      session.attachedAt,
+      ProvenanceSql.MAX_PULL_SESSIONS,
     )
     .toArray();
 }
@@ -1839,6 +1903,7 @@ export {
   insertReview,
   selectReviewRow,
   selectReviews,
+  selectReviewerVerdicts,
   selectReview,
   selectDraft,
   MAX_VERDICTS,
@@ -1873,7 +1938,6 @@ export {
   deletePendingComment,
   deletePendingReview,
   selectSessions,
-  insertSession,
   selectOutgoing,
   insertOutgoing,
   deleteOutgoing,

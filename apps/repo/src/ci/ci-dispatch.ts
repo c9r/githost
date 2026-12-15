@@ -131,6 +131,8 @@ interface Registered {
   /** The run's attempt these jobs are: 1, or a re-run's next (GITHUB_RUN_ATTEMPT). */
   readonly attempt: number;
   readonly jobs: readonly { readonly key: string; readonly jobId: number }[];
+  /** Start nothing: the run waits for a writer's approval (a fork's author can't write here). */
+  readonly cancelled?: boolean | undefined;
 }
 
 export type {
