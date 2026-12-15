@@ -57,6 +57,22 @@ import {
 export type View = "board" | "list";
 export type Lanes = "none" | "assignee" | "project" | "parent";
 export type Group = "state" | "assignee" | "project" | "parent" | "none";
+/** What a board card shows, each on unless the view hides it (`cardhide=`). */
+export type CardField =
+  | "parent"
+  | "project"
+  | "due"
+  | "progress"
+  | "labels"
+  | "assignees";
+export const CARD_FIELDS: readonly [CardField, string][] = [
+  ["parent", "Goal"],
+  ["project", "Project"],
+  ["due", "Due"],
+  ["progress", "Progress"],
+  ["labels", "Labels"],
+  ["assignees", "Assignees"],
+];
 export type { SortBy as Sort } from "./table-fields";
 export type Filters = {
   assignee: string | null;
@@ -78,6 +94,8 @@ export type Arrangement = {
   sort: SortBy;
   /** The table's columns as chosen; null: the defaults for its grouping (shownFields). */
   fields: FieldKey[] | null;
+  /** The board's card fields hidden (`cardhide=`), in CARD_FIELDS' order. */
+  cardHide: CardField[];
   filters: Filters;
   hide: string[];
 };
@@ -130,6 +148,7 @@ export function arrangementOf(
           .filter((v) => v !== "" && v.length <= 64),
       ),
     ].slice(0, 50),
+    cardHide: cardHideOf(params.get("cardhide")),
     filters: {
       assignee,
       label: label !== null && label.length <= 100 ? label : null,
@@ -140,11 +159,19 @@ export function arrangementOf(
   };
 }
 
+/** `cardhide=`: known card fields, each once, in their own order. */
+function cardHideOf(raw: string | null): CardField[] {
+  const asked = new Set((raw ?? "").split(",").map((k) => k.trim()));
+  return CARD_FIELDS.map(([k]) => k).filter((k) => asked.has(k));
+}
+
 /** The arrangement as query pairs, each only where it isn't the default. */
 export function arrangementParams(a: Arrangement): [string, string][] {
   const q: [string, string][] = [];
   if (a.view !== "board") q.push(["view", a.view]);
   if (a.view === "board" && a.lanes !== "none") q.push(["lanes", a.lanes]);
+  if (a.view === "board" && a.cardHide.length > 0)
+    q.push(["cardhide", a.cardHide.join(",")]);
   if (a.view === "list" && a.group !== "state") q.push(["group", a.group]);
   const sort = sortParam(a.sort);
   if (a.view === "list" && sort !== null) q.push(["sort", sort]);
