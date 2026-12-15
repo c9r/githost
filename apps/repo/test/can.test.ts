@@ -28,6 +28,7 @@ import { noEngine } from "./fixtures/engine-fake.ts";
 import { NO_RUNNER } from "./fixtures/runner-fake.ts";
 import { NO_BEACON } from "./fixtures/beacon-fake.ts";
 import { NO_CROSS_REFS } from "./fixtures/cross-refs-fake.ts";
+import { NO_WEBHOOKS } from "./fixtures/webhooks-fake.ts";
 
 const OWNER = 11;
 const PERSON = 22;
@@ -162,6 +163,7 @@ async function decideCounted(
       const ports: Repo.Ports = {
         beacon: NO_BEACON,
         crossRefs: NO_CROSS_REFS,
+        webhooks: NO_WEBHOOKS,
         forks: unusedForks,
         runner: NO_RUNNER,
         tenant: {
@@ -679,6 +681,7 @@ describe("can: path grants", () => {
         const ports = (answer: Reach.RoleAnswer): Repo.Ports => ({
           beacon: NO_BEACON,
           crossRefs: NO_CROSS_REFS,
+          webhooks: NO_WEBHOOKS,
           forks: unusedForks,
           runner: NO_RUNNER,
           tenant: {

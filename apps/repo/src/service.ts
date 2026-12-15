@@ -19,6 +19,7 @@ import { routeCodeService } from "./code/code-service.ts";
 import { routeGitService } from "./git/git-service.ts";
 import { engineFromEnv, type EnginePort } from "./packs/engine-port.ts";
 import * as PackJobs from "./packs/jobs-queue.ts";
+import * as HookDeliveries from "./webhooks/webhooks-queue.ts";
 import { routeReadsService } from "./reads/reads-service.ts";
 import { portsFromEnv } from "./repo/ports.ts";
 import { routeForksService } from "./forks/forks-service.ts";
@@ -180,6 +181,8 @@ class RepoService extends WorkerEntrypoint<Env> {
     switch (batch.queue) {
       case "githost-pack-jobs":
         return await PackJobs.processBatch(this.env, batch);
+      case "githost-hook-deliveries":
+        return await HookDeliveries.processBatch(this.env, batch);
       default:
         console.warn("repo: no consumer for queue " + batch.queue);
     }
