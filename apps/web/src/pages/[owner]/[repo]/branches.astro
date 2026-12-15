@@ -72,7 +72,7 @@ const count = (n: number, capped: boolean) => `${n}${capped ? "+" : ""}`;
 <Layout title={`Branches · ${name}`} repo={{ name, tab: "code", code: "branches", detail: repo }}>
   <PageHeader title="Branches" named><Fragment slot="description">{plural(total, "branch", "branches")}{base && <> · default <span class="ref"><span class="ref-t">{base}</span></span></>}{pages > 1 && ` · page ${pageNo} of ${pages}`}</Fragment></PageHeader>
   {note && <Flash variant={note.kind === "ok" ? "success" : "danger"} title={note.kind === "ok" ? undefined : "Not restored."} focus>{note.text}</Flash>}
-  {refusal && <Flash variant="danger" title="Not restored." focus={refusal.offer === undefined}>{refusal.text}</Flash>}
+  {refusal && !refusal.field && <Flash variant="danger" title="Not restored." focus={refusal.offer === undefined}>{refusal.text}</Flash>}
   {confirming && (
     <RestoreConfirm
       repo={name}
@@ -83,6 +83,7 @@ const count = (n: number, capped: boolean) => `${n}${capped ? "+" : ""}`;
       action={here()}
       cancel={here()}
       newBranch={refusal?.offer?.branch}
+        nameError={refusal?.field ? refusal.text : undefined}
     />
   )}
   {total === 0 ? (
@@ -181,7 +182,8 @@ const count = (n: number, capped: boolean) => `${n}${capped ? "+" : ""}`;
   )}
 </Layout>
 <style>
-  .deleted { margin-block-start: var(--gap-section); }
+  /* Home's section rhythm (.ov-sec): the head, its line, then the sheet, 12px apart. */
+  .deleted { margin-block-start: var(--gap-section); display: flex; flex-direction: column; gap: var(--space-3); }
   /* The meta line's parts wrap whole; each "·" belongs to the part after it and is clipped where that
      part starts a line (CommitWho's pattern: clip-path, never overflow, for Safari's baseline). */
   .dmeta { --dm-gap: calc(var(--space-2) * 2 + 0.35em); display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--dm-gap); clip-path: inset(-3px); }
