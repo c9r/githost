@@ -521,6 +521,29 @@ interface Column {
  * list get columns of their own before the closed one, at most OUTSIDE_COLUMNS). Null `schema` when
  * the repository has no issue folder.
  */
+/**
+ * GET /record/schema: the schema a project's issues follow (record-schema.ts's effectiveSchema), its
+ * text, and where the project's own file goes: commit the text there to make the schema its own.
+ */
+interface Schema {
+  readonly project: string;
+  /** The file it was read from, or "default". */
+  readonly source: string;
+  readonly text: string;
+  readonly writeTo: string;
+  readonly state: {
+    readonly key: string;
+    readonly values: readonly string[];
+    readonly closed: string | null;
+  };
+  readonly rank: string;
+  readonly parent: string;
+  readonly due: string;
+  readonly start: string;
+  readonly sums: readonly string[];
+  readonly warnings: readonly string[];
+}
+
 interface Board {
   readonly project: string;
   readonly schema: {
@@ -818,6 +841,7 @@ export type {
   Description,
   Column,
   Board,
+  Schema,
   Similar,
   NewIssue,
   NewComment,

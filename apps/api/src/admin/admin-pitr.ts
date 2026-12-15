@@ -20,10 +20,11 @@
 // Subrequests: the caller's (CALLER_CALLS), auth's site-admin (1), the directory's primary (1), the
 // object's /pitr and /pitr/restart (2).
 import { pitrAccount, restartAccount } from "@githost/auth/account-client";
-import { primary, reads } from "@githost/directory/d1";
 import {
   accountsByLoginsQuery,
   agentsByLoginsQuery,
+  primary,
+  reads,
   repoByNameQuery,
 } from "@githost/directory/read";
 import { HttpError } from "@githost/lib/http-error";

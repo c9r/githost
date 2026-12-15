@@ -132,4 +132,14 @@ const project: Tool = {
   },
 };
 
-export { project, record };
+/** The owner's connector's name for `record` (the gateway's program_status): the same read. */
+const programStatus: Tool = {
+  ...record,
+  name: "program_status",
+  title: "Program status",
+  description:
+    "Where a program's repository stands, from its own files: the status document, its projects and their branches, what's asked of you, and open and decided decisions, with a link to its page. Any repository: a part is empty where its files aren't there.",
+  annotations: { title: "Program status", ...READ },
+};
+
+export { programStatus, project, record };

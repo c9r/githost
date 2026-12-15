@@ -2953,7 +2953,7 @@ export const area: Area = {
       check:
         "POST /decisions asked_of and delegate `to` are refused when the named account is revoked.",
       system: "apps/repo/src/decisions/decisions-http.ts:133",
-      anchor: "await mustBeLive(access, \"askedOf\", ask.askedOf);",
+      anchor: 'await mustBeLive(access, "askedOf", ask.askedOf);',
       status: "same",
       how: "",
       owner: "collab-port",
@@ -4754,7 +4754,7 @@ export const area: Area = {
       main: "apps/gateway/src/issues/routes.ts:1243",
       check:
         "PATCH and DELETE /issues/comments/:id on an issue-file comment (id > FILE_COMMENT_BASE): only the comment file's author or a caller with issues:triage, then a conversation commit as the caller.",
-      system: "apps/repo/src/record/record-routes.ts:148",
+      system: "apps/repo/src/record/record-routes.ts:161",
       anchor: 'method: "PATCH",',
       status: "different",
       how: "Issue-file comments are not reachable by REST comment id in the system; they are edited/removed via PATCH/DELETE /record/file, which requires contents:write (write role, ref checks) for everyone, stricter than author-or-triage.",
@@ -4871,7 +4871,8 @@ export const area: Area = {
       check:
         "strList: assignees and labels lists in collab bodies (issues, PATCH /conversations/:subject, new issue files) are at most 100 entries of at most 100 characters each, checked before any lookup.",
       system: "apps/repo/src/record/record-http.ts:197",
-      anchor: "return v === null ? null : Parse.names(Parse.optStrs(v, field), field);",
+      anchor:
+        "return v === null ? null : Parse.names(Parse.optStrs(v, field), field);",
       status: "same",
       how: "",
       owner: "collab-port",
@@ -4883,7 +4884,7 @@ export const area: Area = {
       check:
         "POST /labels and PATCH /labels/:name: name/new_name at most 100 characters, color at most 7, description at most 100.",
       system: "apps/repo/src/issues/issues-parse.ts:353",
-      anchor: "name: within(name, \"name\", MAX_NAME),",
+      anchor: 'name: within(name, "name", MAX_NAME),',
       status: "same",
       how: "",
       owner: "collab-port",
@@ -4907,7 +4908,7 @@ export const area: Area = {
       check:
         "POST/PATCH /milestones: title at most 255 characters, description at most 65,536, due_on at most 40 characters and ISO 8601.",
       system: "apps/repo/src/issues/issues-parse.ts:373",
-      anchor: "title: within(optStr(b[\"title\"], \"title\"), \"title\", 255),",
+      anchor: 'title: within(optStr(b["title"], "title"), "title", 255),',
       status: "same",
       how: "",
       owner: "collab-port",
@@ -5022,7 +5023,7 @@ export const area: Area = {
       main: "apps/gateway/src/issues/routes.ts:1186",
       check:
         "PATCH /issues/:n on an issue file refuses title/body changes (422): its text changes only by a commit.",
-      system: "apps/repo/src/record/record-routes.ts:148",
+      system: "apps/repo/src/record/record-routes.ts:161",
       anchor: 'method: "PATCH",',
       status: "different",
       how: "System edits issue files only through PATCH /record/file, which is itself a commit (contents:write, base blob, 409 on change), so text never changes outside a commit. As strong.",
@@ -6428,7 +6429,8 @@ export const area: Area = {
       check:
         "A new issue's title (POST /conversations) is at most 256 characters.",
       system: "apps/repo/src/record/record-http.ts:381",
-      anchor: "title: Parse.within(Parse.str(b[\"title\"], \"title\"), \"title\", 256),",
+      anchor:
+        'title: Parse.within(Parse.str(b["title"], "title"), "title", 256),',
       status: "same",
       how: "",
       owner: "collab-port",
@@ -6699,7 +6701,7 @@ export const area: Area = {
       check:
         "A decision's asked_of and a delegate's to must be an existing user or agent account: not an organization (repo.ts:7277) and not revoked (repo.ts:7279).",
       system: "apps/repo/src/decisions/decisions-http.ts:133",
-      anchor: "await mustBeLive(access, \"askedOf\", ask.askedOf);",
+      anchor: 'await mustBeLive(access, "askedOf", ask.askedOf);',
       status: "same",
       how: "",
       owner: "collab-port",
@@ -7895,7 +7897,7 @@ export const area: Area = {
       check:
         "A GraphQL body over 64 KiB is refused 413 before parsing, and the parser stops at 20,000 tokens (index.ts:164).",
       system: "apps/api/src/graphql/graphql-ops.ts:138",
-      anchor: "\"Query is too large\"",
+      anchor: '"Query is too large"',
       status: "same",
       how: "",
       owner: "plat-gql",
@@ -7919,7 +7921,8 @@ export const area: Area = {
       check:
         "GraphQL refuses an anonymous caller 401 and a credential that doesn't verify 401 (index.ts:205).",
       system: "apps/api/src/graphql/graphql-ops.ts:188",
-      anchor: "if (bearerOf(request.headers.get(\"authorization\")) === undefined)",
+      anchor:
+        'if (bearerOf(request.headers.get("authorization")) === undefined)',
       status: "same",
       how: "",
       owner: "plat-gql",
@@ -7931,7 +7934,8 @@ export const area: Area = {
       check:
         "A GraphQL mutation on a session cookie is refused 403 unless JSON and same-origin (crossSite).",
       system: "apps/api/src/graphql/graphql-ops.ts:188",
-      anchor: "if (bearerOf(request.headers.get(\"authorization\")) === undefined)",
+      anchor:
+        'if (bearerOf(request.headers.get("authorization")) === undefined)',
       status: "different",
       how: "api reads only a bearer credential: a session cookie is never a credential on /api/graphql, so no request rides one and there is no cookie mutation to refuse.",
       owner: "plat-gql",
@@ -7943,7 +7947,7 @@ export const area: Area = {
       check:
         "GraphQL query depth is at most MAX_DEPTH 12 (MAX_DEPTH_EXCEEDED).",
       system: "apps/api/src/graphql/graphql-plan.ts:502",
-      anchor: "\"MAX_DEPTH_EXCEEDED\"",
+      anchor: '"MAX_DEPTH_EXCEEDED"',
       status: "same",
       how: "",
       owner: "plat-gql",
@@ -7955,7 +7959,7 @@ export const area: Area = {
       check:
         "GraphQL queries are refused past MAX_NODES 100,000 possible nodes (MAX_NODE_LIMIT_EXCEEDED).",
       system: "apps/api/src/graphql/graphql-plan.ts:513",
-      anchor: "\"MAX_NODE_LIMIT_EXCEEDED\"",
+      anchor: '"MAX_NODE_LIMIT_EXCEEDED"',
       status: "same",
       how: "",
       owner: "plat-gql",
@@ -7967,7 +7971,7 @@ export const area: Area = {
       check:
         "Every GraphQL connection needs first or last (MISSING_PAGINATION_BOUNDARIES), each 0..100 (EXCESSIVE_PAGINATION, plan.ts:368).",
       system: "apps/api/src/graphql/graphql-plan.ts:400",
-      anchor: "\"MISSING_PAGINATION_BOUNDARIES\",",
+      anchor: '"MISSING_PAGINATION_BOUNDARIES",',
       status: "same",
       how: "",
       owner: "plat-gql",
@@ -8003,7 +8007,8 @@ export const area: Area = {
       check:
         "Every GraphQL resolver reaches data only through the v3 route handlers, each checked with can(route.action) on the repository authorized up front (authorizeAll, index.ts:192), and only repositories the plan named (resolvers.ts:121-126: metadata:read or NOT_FOUND).",
       system: "apps/api/src/graphql/graphql-data.ts:162",
-      anchor: "async open(asked: readonly GraphqlRepoAsk[]): Promise<GraphqlScopes> {",
+      anchor:
+        "async open(asked: readonly GraphqlRepoAsk[]): Promise<GraphqlScopes> {",
       status: "different",
       how: "api authorizes nothing itself: the repositories the plan named are opened on the caller's seal (each one's Repo GET /; one it refuses answers NOT_FOUND), a repository the plan didn't name is out of scope (NOT_FOUND), and every read and write is one Domain call on the seal, so each Domain decides as it does for REST.",
       owner: "plat-gql",
@@ -8112,7 +8117,7 @@ export const area: Area = {
       main: "apps/gateway/src/mcp/mcp.ts:189",
       check:
         "The tools a caller may list and call depend on its credential: an agent/person token gets AGENT_TOOLS + SUPERVISOR_TOOLS; a connector only CONNECTOR_TOOLS, plus VIEW_TOOLS when its client draws views; tools/call of any other name is 'unknown tool' (mcp.ts:479-489).",
-      system: "apps/mcp/src/tools/tools.ts:124",
+      system: "apps/mcp/src/tools/tools.ts:133",
       anchor:
         "function toolsFor(connector: boolean, views: boolean): readonly Tool[] {",
       status: "same",
@@ -8426,7 +8431,7 @@ export const area: Area = {
       main: "apps/gateway/src/mcp/tools.ts:2716",
       check:
         "MCP `whoami / report_usage` acts as the caller through GET /api/me and POST /api/v3/user/sessions/:id/usage (tools.ts:2630), so that route's authorization (credential kind, token narrowing, role, visibility) applies to the tool.",
-      system: "apps/mcp/src/tools/session-tools.ts:129",
+      system: "apps/mcp/src/tools/session-tools.ts:136",
       anchor: 'name: "whoami",',
       status: "different",
       how: "Calls the Domain directly with S(mcp, purpose) on the caller's seal (apps/mcp/src/transport/transport-ops.ts:266-331) instead of main's in-process route; that Domain's checks stand in for the route's, and their parity is audited in the owning slice. The tool adds no authorization of its own in either system.",
@@ -8510,9 +8515,10 @@ export const area: Area = {
       main: "apps/gateway/src/mcp/tools.ts:1255",
       check:
         "MCP `overlaps` acts as the caller through GET /api/v3/repos/:o/:r/overlaps, so that route's authorization applies to the tool.",
-      system: null,
-      status: "missing",
-      how: "Tool not ported: apps/mcp/src/tools/tools.ts:49-97 registers no `overlaps`. No hole (nothing to call), but the check and the tool are absent.",
+      system: "apps/mcp/src/tools/overlap-tool.ts:60",
+      anchor: "OverlapClient.overlapsOfRef(collab(ctx, token)",
+      status: "same",
+      how: "overlaps calls the Repo's GET /overlaps as the caller (S(mcp, collab) on the caller's seal; the route now accepts the fronts' collab read beside the caller's own credential), so the route's check is the tool's: contents:read, others not found. At most 50, `truncated` when more; the agents and owners named in one directory batch.",
       owner: "plat-record",
     },
     {
@@ -8533,9 +8539,10 @@ export const area: Area = {
       main: "apps/gateway/src/mcp/tools.ts:1546",
       check:
         "MCP `board / schema` acts as the caller through GET /api/repos/:repo/board and …/issues/schema (tools.ts:1586), so that route's authorization applies to the tool.",
-      system: null,
-      status: "missing",
-      how: "Tool not ported: apps/mcp/src/tools/tools.ts:49-97 registers no `board / schema`. No hole (nothing to call), but the check and the tool are absent.",
+      system: "apps/mcp/src/tools/board-tools.ts:66",
+      anchor: "RecordClient.readBoard(collab(ctx, token)",
+      status: "same",
+      how: "board reads the Repo's GET /record/board, and schema its new GET /record/schema (the effective schema the board uses, its text and write_to), both as the caller (S(mcp, collab)), so each route's contents:read is the tool's. 404 for no such project.",
       owner: "plat-record",
     },
     {
@@ -8555,9 +8562,10 @@ export const area: Area = {
       main: "apps/gateway/src/mcp/tools.ts:3189",
       check:
         "MCP `promote` acts as the caller through POST …/conversations/:subject/promote, so that route's authorization applies to the tool.",
-      system: null,
-      status: "missing",
-      how: "Tool not ported: apps/mcp/src/tools/tools.ts:49-97 registers no `promote`. No hole (nothing to call), but the check and the tool are absent.",
+      system: "apps/mcp/src/tools/board-tools.ts:170",
+      anchor: "RecordClient.promoteItem(collab(ctx, token)",
+      status: "different",
+      how: "promote reads the issue file (its blob) and calls the Repo's POST /record/promote against it, both as the caller (S(mcp, collab); the record's writes now accept the fronts' collab call beside the caller's own credential), so the route's contents:write, path grants and base check are the tool's; a file changed in between is refused (409). Different: issue files only (`file:<path>`); a database issue's checklist (`issue:<n>`) is refused before anything is sent, as the system's record has no such route.",
       owner: "plat-record",
     },
     {
@@ -8566,9 +8574,10 @@ export const area: Area = {
       main: "apps/gateway/src/mcp/tools.ts:2568",
       check:
         "MCP `session` acts as the caller through GET /api/v3/user then …/sessions?per_page=1, so that route's authorization applies to the tool.",
-      system: null,
-      status: "missing",
-      how: "Tool not ported: apps/mcp/src/tools/tools.ts:49-97 registers no `session`. No hole (nothing to call), but the check and the tool are absent.",
+      system: "apps/mcp/src/tools/session-tools.ts:229",
+      anchor: "SessionClient.getSession(",
+      status: "different",
+      how: "session reads the caller's own Account's GET /session (S(mcp, session) on the caller's seal, for the principal's own id), so only the caller's session is read; an ended session or none answers {session: null}. A goal issue's title comes from the Repo as the caller (S(mcp, collab)). Different: an issue-file goal is named without its title.",
       owner: "plat-record",
     },
     {
@@ -8577,9 +8586,10 @@ export const area: Area = {
       main: "apps/gateway/src/mcp/tools.ts:3288",
       check:
         "MCP `program_status (connector)` acts as the caller through GET /api/repos/:repo/record, so that route's authorization applies to the tool.",
-      system: null,
-      status: "missing",
-      how: "Tool not ported: apps/mcp/src/tools/tools.ts:49-97 registers no `program_status (connector)`: CONNECTOR_TOOLS holds only `repos` (apps/mcp/src/tools/tools.ts:94). No hole (nothing to call), but the check and the tool are absent.",
+      system: "apps/mcp/src/tools/record-tool.ts:138",
+      anchor: 'name: "program_status"',
+      status: "same",
+      how: "program_status is record under the connector's name: the Repo's GET /record as the caller (S(mcp, collab)), so the route's contents:read is the tool's. The connector also sees project and board, as main's did.",
       owner: "plat-record",
     },
     {

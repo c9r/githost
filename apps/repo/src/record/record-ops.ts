@@ -394,10 +394,7 @@ function changedKeysOf(
     .filter((k) => JSON.stringify(was.get(k)) !== JSON.stringify(now.get(k)))
     .toSorted();
   if (kept.title !== f.title) keys.push("#title");
-  if (
-    kept.body !== f.body ||
-    (kept.body_truncated !== 0) !== f.body_truncated
-  )
+  if (kept.body !== f.body || (kept.body_truncated !== 0) !== f.body_truncated)
     keys.push("#body");
   return JSON.stringify(keys);
 }
@@ -533,7 +530,8 @@ function parentColumns(
   };
   if (f.kind !== "issue") return none;
   let keys = parentKeys.get(sql);
-  if (keys === undefined) parentKeys.set(sql, (keys = new Map<string, string>()));
+  if (keys === undefined)
+    parentKeys.set(sql, (keys = new Map<string, string>()));
   let key = keys.get(f.project);
   if (key === undefined) {
     key = issueKeysOf(sql, f.project, issuesFolderOf(sql)).parent;
@@ -2028,6 +2026,38 @@ function board(
   );
 }
 
+/** The issue folder when the repository names none: the default's. */
+const DEFAULT_ISSUES = "issues";
+
+/** GET /record/schema: 404 for a project the record doesn't have. */
+function schema(access: Repo.ContextAccess, project: string): Record_.Schema {
+  const { sql } = access.context;
+  if (project !== "" && RecordSql.selectProject(sql, project) === undefined)
+    throw new HttpError({
+      status: 404,
+      type: "not-found",
+      message: `no project at ${project}`,
+    });
+  const s = RecordSchema.effectiveSchema(
+    sql,
+    project,
+    issuesFolderOf(sql) ?? DEFAULT_ISSUES,
+  );
+  return {
+    project,
+    source: s.source,
+    text: s.text,
+    writeTo: s.writeTo,
+    state: s.state,
+    rank: s.rank,
+    parent: s.parent,
+    due: s.due,
+    start: s.start,
+    sums: s.sums,
+    warnings: s.warnings,
+  };
+}
+
 /** GET /record/board?layout=list: a roadmap's list of the project's cards (record-list.ts). */
 function list(
   access: Repo.ContextAccess,
@@ -2061,6 +2091,7 @@ export {
   put,
   issuesFolderOf,
   board,
+  schema,
   list,
   similar,
   refsMoved,

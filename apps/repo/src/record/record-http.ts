@@ -315,6 +315,8 @@ async function routeRecord(
         ),
       );
     }
+    case "GET /record/schema":
+      return json(RecordOps.schema(access, projectParam(url)));
     case "GET /record/views":
       return json(
         await RecordViews.readViews(access, reader, projectParam(url)),

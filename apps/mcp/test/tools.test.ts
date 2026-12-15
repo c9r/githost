@@ -82,6 +82,12 @@ const VALID_ARGS: Readonly<Record<string, Readonly<Record<string, unknown>>>> =
     compare: { repo: "mona/kiosk", base: "main", head: "fix" },
     search: { repo: "mona/kiosk", query: "kiosk" },
     pull_files: { repo: "mona/kiosk", number: 7 },
+    board: { repo: "mona/kiosk", path: "projects/web" },
+    schema: { repo: "mona/kiosk" },
+    promote: { repo: "mona/kiosk", subject: "file:issues/a.md", item: "Do it" },
+    overlaps: { repo: "mona/kiosk", ref: "fix" },
+    session: {},
+    program_status: { repo: "mona/kiosk" },
     commit_files: {
       repo: "mona/kiosk",
       message: "Note",
@@ -500,6 +506,55 @@ const RECORD = {
 };
 
 function repoAnswer(s: Sent): Answer {
+  if (s.path.startsWith("/record/board"))
+    return {
+      status: 200,
+      body: { project: "projects/web", schema: null, columns: [], outside: [] },
+    };
+  if (s.path.startsWith("/record/schema"))
+    return {
+      status: 200,
+      body: {
+        project: "",
+        source: "default",
+        text: "type: object\n",
+        writeTo: "issues/schema.yaml",
+        state: { key: "state", values: ["todo", "done"], closed: "done" },
+        rank: "rank",
+        parent: "parent",
+        due: "due",
+        start: "start",
+        sums: [],
+        warnings: [],
+      },
+    };
+  if (s.path.startsWith("/record/file?"))
+    return {
+      status: 200,
+      body: { file: { path: "issues/a.md", oid: "f".repeat(40) } },
+    };
+  if (s.path === "/record/promote")
+    return {
+      status: 201,
+      body: { path: "issues/do-it.md", commit: "c".repeat(40), number: null },
+    };
+  if (s.path.startsWith("/overlaps?"))
+    return {
+      status: 200,
+      body: {
+        hits: [
+          {
+            path: "src/a.ts",
+            ref: "refs/heads/other",
+            pull: 9,
+            agentId: SCOUT,
+            ownerId: 101,
+            pushedAt: Date.UTC(2026, 11, 3),
+          },
+        ],
+        more: true,
+      },
+    };
   if (s.path === "/commits" && s.method === "POST")
     return {
       status: 201,
@@ -820,7 +875,12 @@ describe("the tool table", () => {
     const both = [...AGENT_TOOLS, ...SUPERVISOR_TOOLS].map((t) => t.name);
     expect(await names(w.accounts.agent.token)).toEqual(both);
     expect(await names(w.accounts.person.token)).toEqual(both);
-    expect(await names(w.accounts.connector.token)).toEqual(["repos"]);
+    expect(await names(w.accounts.connector.token)).toEqual([
+      "repos",
+      "program_status",
+      "project",
+      "board",
+    ]);
     // The connector's tool set has no Inbox tools: calling one is an unknown tool.
     const r = await callTool(
       w,
@@ -1868,6 +1928,99 @@ describe("commit_files", () => {
       expect(at(r.body, "result", "isError"), JSON.stringify(edits)).toBe(true);
       expect(w.repoCalls().filter((s) => s.to === "repo")).toEqual([]);
     }
+  });
+});
+
+describe("board, schema, promote, overlaps, session", () => {
+  const repoSent = (w: ReturnType<typeof fakeWorld>) =>
+    w.repoCalls().filter((c) => c.to === "repo");
+
+  it("board and schema read the project's on the Repo; schema says where to write it", async () => {
+    const w = fakeWorld({ repo: repoAnswer });
+    const b = await callTool(w, w.accounts.person.token, "board", {
+      repo: "mona/kiosk",
+      path: "/projects/web/",
+    });
+    expect(repoSent(w).map((c) => [c.name, c.method, c.path])).toEqual([
+      ["r501", "GET", "/record/board?project=projects%2Fweb"],
+    ]);
+    expect(at(b.body, "result", "structuredContent", "page")).toMatch(
+      /\/mona\/kiosk\/board\/projects\/web$/,
+    );
+    const s = await callTool(w, w.accounts.person.token, "schema", {
+      repo: "mona/kiosk",
+    });
+    const out = at(s.body, "result", "structuredContent");
+    expect([at(out, "source"), at(out, "write_to")]).toEqual([
+      "default",
+      "issues/schema.yaml",
+    ]);
+  });
+
+  it("promote reads the file's blob, then promotes against it", async () => {
+    const w = fakeWorld({ repo: repoAnswer });
+    const r = await callTool(w, w.accounts.agent.token, "promote", {
+      repo: "mona/kiosk",
+      subject: "file:issues/a.md",
+      item: "Do it",
+      markdown: "Body",
+    });
+    const sent = repoSent(w);
+    expect(sent.map((c) => [c.method, c.path])).toEqual([
+      ["GET", "/record/file?path=issues%2Fa.md"],
+      ["POST", "/record/promote"],
+    ]);
+    expect(sent[1]?.body).toEqual({
+      path: "issues/a.md",
+      base: "f".repeat(40),
+      item: "Do it",
+      body: "Body",
+    });
+    expect(at(r.body, "result", "structuredContent", "subject")).toBe(
+      "file:issues/do-it.md",
+    );
+    const db = fakeWorld({ repo: repoAnswer });
+    const refused = await callTool(db, db.accounts.agent.token, "promote", {
+      repo: "mona/kiosk",
+      subject: "issue:7",
+      item: "Do it",
+    });
+    expect(at(refused.body, "result", "isError")).toBe(true);
+    expect(repoSent(db)).toEqual([]);
+  });
+
+  it("overlaps names who pushed, and needs a ref or a path", async () => {
+    const w = fakeWorld({ repo: repoAnswer });
+    const r = await callTool(w, w.accounts.person.token, "overlaps", {
+      repo: "mona/kiosk",
+      path: "src/a.ts",
+    });
+    expect(repoSent(w).map((c) => c.path)).toEqual([
+      "/overlaps?path=src%2Fa.ts",
+    ]);
+    const out = at(r.body, "result", "structuredContent");
+    expect(at(out, "truncated")).toBe(true);
+    expect(arrayAt(at(out, "overlaps"))[0]).toMatchObject({
+      agent: "mona/scout",
+      owner: "mona",
+      pull: 9,
+    });
+    const none = await callTool(w, w.accounts.person.token, "overlaps", {
+      repo: "mona/kiosk",
+    });
+    expect(at(none.body, "result", "isError")).toBe(true);
+  });
+
+  it("session reads the caller's on the Account, with its goal issue's title", async () => {
+    const w = fakeWorld({ repo: repoAnswer, account: accountAnswer });
+    const r = await callTool(w, w.accounts.agent.token, "session", {});
+    const s = at(r.body, "result", "structuredContent", "session");
+    expect(at(s, "id")).toBe(SCOUT_SESSION.id);
+    expect(at(s, "goal", "number")).toBe(7);
+    expect(typeof at(s, "goal", "title")).toBe("string");
+    expect(
+      w.repoCalls().some((c) => c.path === "/session" && c.method === "GET"),
+    ).toBe(true);
   });
 });
 
