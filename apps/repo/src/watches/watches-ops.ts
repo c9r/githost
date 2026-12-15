@@ -41,6 +41,8 @@ const HEADS = "refs/heads/";
 const QUEUE_REFS = "refs/heads/gh-readonly-queue/";
 /** Engine reads one pending update may fail before it rings wide. */
 const MAX_ATTEMPTS = 5;
+/** The pause before an engine read that failed is tried again. */
+const ENGINE_RETRY_MS = 30_000;
 /** Versions one sweep removes. */
 const SWEEP_PAGE = 100;
 
@@ -342,6 +344,10 @@ function refMoved(
   const changed = command.changed ?? null;
   if (changed !== null && changed.paths.length === 0 && !changed.truncated)
     return;
+  // Unknown paths are read later as merge base..after, which misses what a rewrite undid (a
+  // force-push, a reset to an older commit): an update that isn't a known fast-forward rings wide.
+  const rewrite =
+    changed === null && command.old !== ZERO_OID && command.forced !== false;
   let wrote = false;
   for (const watchRef of keys) {
     if (!WatchesSql.anyOn(sql, watchRef)) continue;
@@ -350,12 +356,16 @@ function refMoved(
       watchRef,
       before: command.old,
       after: command.new,
-      paths:
-        changed === null ? null : changed.paths.slice(0, Watches.CHANGED_MAX),
-      oids: changed?.oids ?? null,
+      paths: rewrite
+        ? []
+        : changed === null
+          ? null
+          : changed.paths.slice(0, Watches.CHANGED_MAX),
+      oids: changed?.oids?.slice(0, Watches.CHANGED_MAX) ?? null,
       truncated:
-        changed !== null &&
-        (changed.truncated || changed.paths.length > Watches.CHANGED_MAX),
+        rewrite ||
+        (changed !== null &&
+          (changed.truncated || changed.paths.length > Watches.CHANGED_MAX)),
       actor: Acts.actorOf(write.act),
       at: now,
     });
@@ -525,11 +535,9 @@ function matchPage(
     wide: false,
   }));
   if (p.truncated === 0) return matched.toSorted(byRef).slice(0, limit);
-  // Wide: every watch on the key (one more than a page, past the pusher's own), the matched ones
-  // keeping their paths.
-  const all = WatchesSql.selectWatchesOn(sql, p.watchRef, from, limit + 1)
-    .filter((r) => r.accountId !== p.actor)
-    .slice(0, limit);
+  // Wide: every watch on the key but the pusher's (left out in the SQL, so a page is never short),
+  // the matched ones keeping their paths.
+  const all = WatchesSql.selectWatchesOn(sql, p.watchRef, from, p.actor, limit);
   return all.map((r) => {
     const m = hits.get(cursorOf(r));
     return {
@@ -592,12 +600,26 @@ async function ringStep(
           error instanceof Error ? error.message : String(error),
         );
       }
-    context.storage.transactionSync(() => {
+    const retry = context.storage.transactionSync(() => {
       if (paths !== null)
         WatchesSql.setPendingPaths(sql, first.seq, paths.list, paths.truncated);
       else if (WatchesSql.countPendingAttempt(sql, first.seq) >= MAX_ATTEMPTS)
         WatchesSql.setPendingPaths(sql, first.seq, [], true);
+      else {
+        // The engine failed: read again after a pause, the mark still set.
+        QueueSql.enqueue(
+          sql,
+          { type: "watches/ring" },
+          {
+            priority: Queue.PRIORITY_BACKGROUND,
+            scheduled: now + ENGINE_RETRY_MS,
+          },
+        );
+        return true;
+      }
+      return false;
     });
+    if (retry) return true;
   }
   return context.storage.transactionSync(() => ringPage(access, now));
 }

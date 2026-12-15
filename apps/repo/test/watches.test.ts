@@ -127,6 +127,7 @@ function push(
   old: string,
   next: string,
   changed: Refs.Changed | null,
+  forced = false,
 ): void {
   // The ref is where the push saw it (a fixture's history starts there).
   if (old !== ZERO_OID)
@@ -138,7 +139,7 @@ function push(
   const [result] = access.context.storage.transactionSync(() =>
     RefsOps.apply(
       access,
-      [{ name, old, new: next, forced: false, changed }],
+      [{ name, old, new: next, forced, changed }],
       {
         act: actOf(by),
         reason: "push",
@@ -520,6 +521,63 @@ describe("watches: ringing", () => {
     });
   });
 
+  it("a wide page is never short for the pusher's own watches: they're left out before the LIMIT", async () => {
+    await withCollab(async (access) => {
+      for (const id of ["p1", "p2"])
+        WatchesOps.put(
+          access,
+          reader(OTHER),
+          id,
+          { ref: null, paths: ["x/**"] },
+          T0,
+        );
+      const others = Array.from({ length: 60 }, (_, i) => 1000 + i);
+      for (const id of others)
+        WatchesOps.put(
+          access,
+          reader(id),
+          "w",
+          { ref: null, paths: ["x/**"] },
+          T0,
+        );
+      push(access, OTHER, MAIN, A, B, {
+        paths: [],
+        oids: null,
+        truncated: true,
+      });
+      await ringAll(access);
+      expect(
+        others.filter((id) => rings(access, id).length === 1),
+      ).toHaveLength(60);
+      expect(rings(access, OTHER)).toEqual([]);
+    });
+  });
+
+  it("unknown paths on an update that may rewrite history ring wide, with no engine read", async () => {
+    await withCollab(async (outer) => {
+      let calls = 0;
+      const access = withEngine(outer, {
+        ...noEngine,
+        code(): Promise<never> {
+          calls += 1;
+          return Promise.reject(new Error("not asked"));
+        },
+      });
+      WatchesOps.put(
+        access,
+        reader(PERSON),
+        "w",
+        { ref: null, paths: ["AGENTS.md"] },
+        T0,
+      );
+      push(access, OTHER, MAIN, A, B, null, true);
+      await ringAll(access);
+      expect(calls).toBe(0);
+      expect(rings(access, PERSON)).toHaveLength(1);
+      expect(rings(access, PERSON)[0]?.watch?.paths).toEqual([]);
+    });
+  });
+
   it("unknown paths: one engine read (merge base..after), then rings what it said", async () => {
     await withCollab(async (outer) => {
       const calls: { action: string; params: unknown }[] = [];
@@ -596,6 +654,12 @@ describe("watches: ringing", () => {
         expect(await WatchesOps.ringStep(failing, T0)).toBe(true);
         expect(rings(failing, PERSON)).toHaveLength(1);
       }
+      // A failed read is tried again after a pause, not at once.
+      expect(
+        queued(failing).filter(
+          (m) => m.type === "watches/ring" && m.scheduled === T0 + 30_000,
+        ).length,
+      ).toBeGreaterThan(0);
       expect(await WatchesOps.ringStep(failing, T0)).toBe(false);
       expect(tries).toBe(5);
       expect(rings(failing, PERSON)).toHaveLength(2);

@@ -49,6 +49,9 @@ import {
   parseRefsRequest,
 } from "./git-messages.ts";
 
+/** The set-back paths the engine lists per tip at most (overlap.rs Walk::push). */
+const REVERTED_LISTED = 200;
+
 const notFound = (): never => {
   throw new HttpError({ status: 404, type: "not-found", message: "Not Found" });
 };
@@ -272,7 +275,12 @@ function changedOf(t: TipPaths): Refs.Changed | null {
   return {
     paths: all.slice(0, CHANGED_MAX),
     oids: oids === null ? null : oids.slice(0, CHANGED_MAX),
-    truncated: t.truncated === true || all.length > CHANGED_MAX,
+    // overlap.rs stops listing set-back paths at REVERTED_LISTED without saying so: at the cap,
+    // some may be missing.
+    truncated:
+      t.truncated === true ||
+      all.length > CHANGED_MAX ||
+      (t.reverted?.length ?? 0) >= REVERTED_LISTED,
   };
 }
 
