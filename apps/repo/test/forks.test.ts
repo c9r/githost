@@ -25,6 +25,7 @@ import * as PacksSql from "../src/packs/packs-sql.ts";
 import { ZERO_OID } from "../src/refs/refs.ts";
 import * as RefsOps from "../src/refs/refs-ops.ts";
 import * as RefsSql from "../src/refs/refs-sql.ts";
+import * as MergeOps from "../src/merge/merge-ops.ts";
 import * as PullsSql from "../src/pulls/pulls-sql.ts";
 import * as PushHooksSql from "../src/pushhooks/pushhooks-sql.ts";
 import { codeGrant } from "../src/code/code-ops.ts";
@@ -1560,6 +1561,54 @@ describe("forks", () => {
         },
       ),
     ).toMatchObject({ accountId: lead + 1, countsAs: { accountId: lead } });
+    // So where the last pusher can't approve, neither can another agent of that maker; somebody
+    // else can.
+    const approvedBy = (by: number, roleFrom: Acts.RoleFrom | null) =>
+      runInDurableObject(domain(parentId), (instance: RepoDomain) => {
+        const context = instance.initContext();
+        if (context === undefined) throw new Error("no parent");
+        const { sql } = context;
+        const row = PullsSql.selectRow(sql, number);
+        const migrated = Protection.MIGRATED.reviews;
+        if (row === undefined || migrated === null) throw new Error("no pull");
+        ProtectionSql.put(
+          sql,
+          "refs/heads/main",
+          {
+            ...Protection.MIGRATED,
+            reviews: { ...migrated, count: 1, lastPush: true },
+          },
+          null,
+          Date.now(),
+        );
+        PullsSql.insertReview(sql, {
+          reviewId: 9000,
+          number,
+          author: { accountId: by, ownerId: null },
+          authorRelation: "collaborator",
+          state: "APPROVED",
+          body: "",
+          revision: row.revision,
+          commitOid: pushed,
+          teams: [],
+          act: actOf(by, null, { roleFrom }),
+          delegatedBy: [],
+          at: Date.now(),
+          reach: null,
+        });
+        const { approvals } = MergeOps.gate(
+          { context, claims: undefined, iss: undefined },
+          { acting: null, bypass: false },
+          number,
+        );
+        sql.exec("DELETE FROM reviews WHERE review_id = 9000");
+        ProtectionSql.remove(sql, "refs/heads/main");
+        return approvals.length;
+      });
+    expect(await approvedBy(lead + 2, { accountId: lead, login: "lead" })).toBe(
+      0,
+    );
+    expect(await approvedBy(4399, null)).toBe(1);
 
     // The author can't read the head any longer (hardening M1): its next push moves nothing here.
     const later = oid(0xbeef2);
