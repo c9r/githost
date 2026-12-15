@@ -6,7 +6,7 @@
 import type { Principal } from "@githost/lib/claims";
 import { HttpError } from "@githost/lib/http-error";
 import { reads } from "@githost/directory/d1";
-import { isAgentId, namedByIds } from "@githost/directory/read";
+import { isAgentId, namedByIds, ownersOfAgents } from "@githost/directory/read";
 import * as DirectorySql from "../directory/directory-sql.ts";
 import * as TenantAuth from "../tenant-auth.ts";
 import * as TenantSql from "../tenant-sql.ts";
@@ -374,7 +374,14 @@ function putMember(
       const made = written(
         ReachSql.putInvitation(
           context.sql,
-          { kind: "org", repoId: null, inviteeId: accountId, role: memberRole },
+          {
+            kind: "org",
+            repoId: null,
+            inviteeId: accountId,
+            role: memberRole,
+            refs: null,
+            paths: null,
+          },
           p.id,
           now,
           now + INVITATION_MS,
@@ -658,10 +665,15 @@ const keyAfter = (a: ReachSql.LoginKey, b: ReachSql.LoginKey): boolean =>
  * GitHub's collaborators list have it. Anyone who reads it may ask, but not someone who reads it
  * only because it's public (403: they see its owner); a reader outside the owning org who can't
  * write sees only direct grants and the owner (`trimmed`), and may not list outside collaborators.
- * Each person carries every source of its role, a team by slug. The page reads one window of
- * PEOPLE_WINDOW logins, so it may be short, even empty, with `next` to follow.
+ * Each person carries every source of its role, a team by slug, and an agent what its owner takes
+ * away (`limitedBy`). The page reads one window of PEOPLE_WINDOW logins, so it may be short, even
+ * empty, with `next` to follow. Calls: at most one, the directory's owners of the page's agents
+ * this Tenant holds no row for.
  */
-function people(access: Tenant.ContextAccess, q: PeopleQuery): PeopleAnswer {
+async function people(
+  access: Tenant.ContextAccess,
+  q: PeopleQuery,
+): Promise<PeopleAnswer> {
   const context = access.context;
   const { sql } = context;
   requireRepo(context, q.repoId);
@@ -777,9 +789,50 @@ function people(access: Tenant.ContextAccess, q: PeopleQuery): PeopleAnswer {
       sources,
       refs: grant === undefined ? null : ReachSql.patterns(grant.refs),
       paths: grant === undefined ? null : ReachSql.patterns(grant.paths),
+      limitedBy: null,
     });
   }
-  return { people: out, next, trimmed };
+  // Trimmed, the org's roles are hidden, and with them an owner's: no limits show.
+  if (trimmed) return { people: out, next, trimmed };
+  const agentOwners = await ownersOf(
+    context,
+    out.map((p) => p.accountId).filter(isAgentId),
+  );
+  const limited = out.map((p): Person => {
+    const ownerId = agentOwners.get(p.accountId);
+    if (ownerId === undefined) return p;
+    // As GET /reach/role ranks a chain's link: every source, public reach included.
+    const rank = ReachSql.rankOn(sql, q.repoId, ownerId, {
+      public: true,
+      direct: true,
+    });
+    return rank < ReachSql.rankOf(p.role)
+      ? { ...p, limitedBy: { accountId: ownerId, role: ReachSql.roleAt(rank) } }
+      : p;
+  });
+  return { people: limited, next, trimmed };
+}
+
+/**
+ * The owners of `agents` by id: from this Tenant's account rows where it holds them, and the rest
+ * from the directory in one read (none when every one is held).
+ */
+async function ownersOf(
+  context: Tenant.Context,
+  agents: readonly number[],
+): Promise<Map<number, number>> {
+  const owners = new Map<number, number>();
+  const asked: number[] = [];
+  for (const id of agents) {
+    const held = DirectorySql.selectAccount(context.sql, id);
+    if (held?.ownerId !== null && held?.ownerId !== undefined)
+      owners.set(id, held.ownerId);
+    else asked.push(id);
+  }
+  if (asked.length === 0) return owners;
+  const found = await ownersOfAgents(reads(context.env.directory), asked);
+  for (const [id, owner] of found) owners.set(id, owner);
+  return owners;
 }
 
 /** Most assignable ids one read answers: what the directory's assignable() names in one query. */
@@ -862,6 +915,8 @@ function toInvitation(r: ReachSql.InvitationRow): Invitation {
     invitedBy: r.invitedBy,
     createdAt: r.createdAt,
     expiresAt: r.expiresAt,
+    refs: ReachSql.patterns(r.refs),
+    paths: ReachSql.patterns(r.paths),
   };
 }
 
@@ -1070,8 +1125,8 @@ async function accept(
     if (row.repoId !== null && row.role !== "owner" && row.role !== "member") {
       ReachSql.putAccess(context.sql, row.repoId, row.inviteeId, {
         role: row.role,
-        refs: null,
-        paths: null,
+        refs: ReachSql.patterns(row.refs),
+        paths: ReachSql.patterns(row.paths),
       });
       ViewsOps.standingChanged(context, row.inviteeId, now);
       ReachLoginsOps.joined(context, now);

@@ -14,6 +14,7 @@ import type {
 } from "@githost/engine/contract";
 import { applyAspectMigrations } from "@githost/lib/migrate";
 import { HttpError } from "@githost/lib/http-error";
+import migration0007 from "../migrations/record/0007-parent.sql";
 import { describe, expect, it } from "vitest";
 import * as ProvenanceSql from "../src/provenance/provenance-sql.ts";
 import * as RecordBoard from "../src/record/record-board.ts";
@@ -334,7 +335,8 @@ describe("record: keeping the index", () => {
           [],
         ),
       );
-      const read = () => RecordOps.conversation(access, "issues/wrap.md").file;
+      const read = () =>
+        RecordOps.conversation(access, "issues/wrap.md", "admin").file;
       push(access, ZERO, A, T0);
       await RecordOps.compute(access, T0);
       const added = read();
@@ -484,7 +486,7 @@ describe("record: reading it", () => {
       await RecordOps.compute(access, T0);
       await RecordOps.compute(access, T0 + 1);
       return {
-        talk: RecordOps.conversation(access, "issues/wrap.md"),
+        talk: RecordOps.conversation(access, "issues/wrap.md", "admin"),
         closed: RecordOps.files(access, {
           kind: "issue",
           project: "",
@@ -1670,6 +1672,7 @@ describe("record: the board and decisions under review (plat-actors' review of /
           feedback_at: null,
           feedback_by: null,
           built_from: A,
+          parent: null,
         });
       access.context.storage.transactionSync(() => {
         for (let n = 0; n < Record_.BOARD_SCAN; n += 1) one(n);
@@ -2566,10 +2569,10 @@ describe("record: who pushed a decision's deciding commit", () => {
         login: "alice",
       });
       return {
-        ship: RecordOps.conversation(access, "decisions/ship.md").decision
-          ?.decided?.pushedBy,
-        wait: RecordOps.conversation(access, "decisions/wait.md").decision
-          ?.decided?.pushedBy,
+        ship: RecordOps.conversation(access, "decisions/ship.md", "admin")
+          .decision?.decided?.pushedBy,
+        wait: RecordOps.conversation(access, "decisions/wait.md", "admin")
+          .decision?.decided?.pushedBy,
         page: (page.decisions?.decided ?? []).map((d) => [
           d.path,
           d.decision.decided?.pushedBy ?? null,
@@ -2582,5 +2585,207 @@ describe("record: who pushed a decision's deciding commit", () => {
       ["decisions/ship.md", { accountId: 21, ownerId: 7 }],
       ["decisions/wait.md", null],
     ]);
+  });
+});
+
+describe("record: an issue file's parent and children", () => {
+  it("resolves parent links, lists direct children, counts the subtree through a cycle, and lists the late", async () => {
+    const out = await withCollab(async (plain) => {
+      const files = [
+        issue("issues/epic.md", {
+          title: "Epic",
+          front: { state: "open", due: "2026-12-20" },
+        }),
+        issue("issues/a.md", {
+          title: "A",
+          front: {
+            state: "open",
+            parent: "epic.md",
+            due: "2026-12-24",
+            assignees: ["bob"],
+          },
+        }),
+        issue("issues/b.md", {
+          title: "B",
+          front: {
+            state: "done",
+            parent: "/issues/epic.md#top",
+            due: "2026-12-30",
+          },
+        }),
+        issue("issues/sub/c.md", {
+          title: "C",
+          front: { state: "open", parent: "../a.md" },
+        }),
+        // A cycle below the epic: the walk stops where it meets a path it has.
+        issue("issues/d.md", {
+          title: "D",
+          front: { state: "open", parent: "e.md" },
+        }),
+        issue("issues/e.md", {
+          title: "E",
+          front: { state: "open", parent: "d.md" },
+        }),
+        issue("issues/f.md", {
+          title: "F",
+          front: { state: "open", parent: "sub/c.md" },
+        }),
+        issue("issues/orphan.md", {
+          title: "Orphan",
+          front: { state: "open", parent: "gone.md" },
+        }),
+        issue("issues/climb.md", {
+          title: "Climb",
+          front: { state: "open", parent: "../../../x.md" },
+        }),
+      ];
+      const access = withEngine(
+        plain,
+        scripted([full(A, index(A, files))], []),
+      );
+      push(access, ZERO, A, T0);
+      await RecordOps.compute(access, T0);
+      return {
+        epic: RecordOps.conversation(access, "issues/epic.md", "read"),
+        a: RecordOps.conversation(access, "issues/a.md", "write"),
+        c: RecordOps.conversation(access, "issues/sub/c.md", "admin"),
+        orphan: RecordOps.conversation(access, "issues/orphan.md", "admin")
+          .parent,
+        climb: RecordOps.conversation(access, "issues/climb.md", "admin")
+          .parent,
+      };
+    });
+    expect(out.epic.parent).toBeNull();
+    expect(out.epic.viewer).toEqual({
+      write: false,
+      comment: false,
+      triage: false,
+    });
+    expect(out.a.viewer).toEqual({ write: true, comment: true, triage: true });
+    expect(
+      out.epic.children?.items.map((c) => [c.path, c.state, c.column]),
+    ).toEqual([
+      ["issues/a.md", "open", "open"],
+      ["issues/b.md", "closed", "done"],
+    ]);
+    expect(out.epic.children?.items[0]?.assignees).toEqual(["bob"]);
+    // a, b, c (below a) and f (below c): the d–e cycle isn't under the epic.
+    expect(out.epic.children?.total).toBe(4);
+    expect(out.epic.children?.counts).toEqual({ open: 3, done: 1 });
+    expect(out.epic.children?.closed).toBe(1);
+    expect(out.epic.children?.incomplete).toBe(false);
+    // Due after the epic's 2026-12-20 and open: a only (b is done).
+    expect(out.epic.children?.late).toEqual([
+      { path: "issues/a.md", title: "A", due: "2026-12-24" },
+    ]);
+    expect(out.a.parent).toEqual({
+      path: "issues/epic.md",
+      found: true,
+      title: "Epic",
+      state: "open",
+    });
+    expect(out.c.parent?.path).toBe("issues/a.md");
+    expect(out.c.children?.items.map((c) => c.path)).toEqual(["issues/f.md"]);
+    expect(out.orphan).toEqual({
+      path: "issues/gone.md",
+      found: false,
+      title: null,
+      state: null,
+    });
+    expect(out.climb).toBeNull();
+  });
+
+  it("fills in the parents of rows indexed before it (migration 7 makes the next pass a rebuild)", async () => {
+    const out = await withCollab(async (plain) => {
+      const files = [
+        issue("issues/epic.md", { title: "Epic" }),
+        issue("issues/a.md", {
+          title: "A",
+          front: { state: "open", parent: "epic.md" },
+        }),
+      ];
+      const access = withEngine(
+        plain,
+        scripted([full(A, index(A, files)), full(A, index(A, files))], []),
+      );
+      push(access, ZERO, A, T0);
+      await RecordOps.compute(access, T0);
+      const { sql } = access.context;
+      // As the rows stood before the migration: no parents.
+      sql.exec("UPDATE record_files SET parent = NULL");
+      const before = RecordOps.conversation(access, "issues/epic.md", "admin")
+        .children?.total;
+      for (const statement of migration0007.split(";"))
+        if (statement.replace(/--.*$/gm, "").trim() !== "")
+          try {
+            sql.exec(statement);
+          } catch {
+            // The columns and the index are there already: only the meta reset matters here.
+          }
+      // Nothing armed, as in a repository no one has pushed to since: a read arms the rebuild.
+      sql.exec("DELETE FROM actor_queue WHERE type = 'record/compute'");
+      sql.exec("DELETE FROM record_meta WHERE k = 'armed'");
+      const quiet = queued(access).some((m) => m.type === "record/compute");
+      RecordOps.conversation(access, "issues/a.md", "admin");
+      const armed = queued(access).some((m) => m.type === "record/compute");
+      await RecordOps.compute(access, T0 + 1);
+      return {
+        before,
+        quiet,
+        armed,
+        after: RecordOps.conversation(access, "issues/epic.md", "admin")
+          .children?.total,
+      };
+    });
+    expect(out.before).toBe(0);
+    expect(out.quiet).toBe(false);
+    expect(out.armed).toBe(true);
+    expect(out.after).toBe(1);
+  });
+
+  it("counts a state given as a list as no state", async () => {
+    const out = await withCollab(async (plain) => {
+      const files = [
+        issue("issues/epic.md", { title: "Epic" }),
+        issue("issues/a.md", {
+          title: "A",
+          front: { state: ["open", "done"], parent: "epic.md" },
+        }),
+      ];
+      const access = withEngine(
+        plain,
+        scripted([full(A, index(A, files))], []),
+      );
+      push(access, ZERO, A, T0);
+      await RecordOps.compute(access, T0);
+      return RecordOps.conversation(access, "issues/epic.md", "admin").children
+        ?.counts;
+    });
+    expect(out).toEqual({ "": 1 });
+  });
+
+  it("walks a cycle to its end", async () => {
+    const out = await withCollab(async (plain) => {
+      const files = [
+        issue("issues/d.md", {
+          title: "D",
+          front: { state: "open", parent: "e.md" },
+        }),
+        issue("issues/e.md", {
+          title: "E",
+          front: { state: "open", parent: "d.md" },
+        }),
+      ];
+      const access = withEngine(
+        plain,
+        scripted([full(A, index(A, files))], []),
+      );
+      push(access, ZERO, A, T0);
+      await RecordOps.compute(access, T0);
+      return RecordOps.conversation(access, "issues/d.md", "admin").children;
+    });
+    // e is below d; d below e is d itself, left out.
+    expect(out?.total).toBe(1);
+    expect(out?.items.map((c) => c.path)).toEqual(["issues/e.md"]);
   });
 });

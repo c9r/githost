@@ -903,23 +903,79 @@ void describe("server rendering", () => {
       await (await get("/acceptance/atlas/actions/runs/11?attempt=99")).text(),
       /failed at Run tests/,
     );
-    // No run control is served yet: no buttons, and a post says so.
-    assert.doesNotMatch(run, /Re-run all jobs/);
-    const post = await fetch(`${base}/acceptance/atlas/actions/runs/11`, {
-      method: "POST",
-      redirect: "manual",
-      headers: {
-        cookie: `githost_session=${SESSION}`,
-        origin: base,
-        "content-type": "application/x-www-form-urlencoded",
-      },
-      body: "action=rerun",
-    });
-    assert.equal(post.status, 303);
-    assert.match(post.headers.get("location") ?? "", /failed=/);
+    // A writer re-runs a finished run (the failed jobs, or all of them), and cancels a queued one.
+    assert.match(run, /Re-run failed jobs/);
+    assert.match(run, /Re-run all jobs/);
+    assert.match(
+      await (await get("/acceptance/atlas/actions/runs/12")).text(),
+      /Cancel run/,
+    );
+    const post = (runId: number, action: string) =>
+      fetch(`${base}/acceptance/atlas/actions/runs/${String(runId)}`, {
+        method: "POST",
+        redirect: "manual",
+        headers: {
+          cookie: `githost_session=${SESSION}`,
+          origin: base,
+          "content-type": "application/x-www-form-urlencoded",
+        },
+        body: `action=${action}`,
+      });
+    const rerun = await post(11, "rerun-failed");
+    assert.equal(rerun.status, 303);
+    assert.match(
+      rerun.headers.get("location") ?? "",
+      /done=Re-running\+the\+failed/,
+    );
+    const canceled = await post(12, "cancel");
+    assert.match(canceled.headers.get("location") ?? "", /done=Canceling/);
+    // repo's refusal is the flash: a finished run can't be canceled.
+    const refused = await post(11, "cancel");
+    assert.match(
+      refused.headers.get("location") ?? "",
+      /failed=the\+run\+has\+finished/,
+    );
+    // Approving isn't served yet (ci-approve).
+    const approve = await post(11, "approve");
+    assert.match(approve.headers.get("location") ?? "", /failed=/);
+    // The job's stored log, step by step; a long one says where the page stops reading it.
     const job = await (await get("/acceptance/atlas/actions/jobs/22")).text();
     assert.match(job, /Run tests/);
-    assert.match(job, /not available yet/);
+    assert.match(job, /parse::quoted_newline \.\.\. FAILED/);
+    assert.match(job, /Process completed with exit code 101/);
+    const long = await (await get("/acceptance/atlas/actions/jobs/21")).text();
+    // One range per response, cut after its last whole line; Show more of the log opens the next.
+    assert.match(long, /Compiling part 1</);
+    assert.doesNotMatch(long, /Compiling part 2/);
+    assert.match(long, /Showing the first 34 B of its 5(\.0)? MB log/);
+    assert.match(
+      long,
+      /href="[^"]*jobs\/21\?log=34&(amp;)?log_line=3#log-chunk"[^>]*>Show more of the log</,
+    );
+    // A later range is the only range its response reads: its lines, the next, and the start.
+    const next = await (
+      await get("/acceptance/atlas/actions/jobs/21?log=34&log_line=3")
+    ).text();
+    assert.doesNotMatch(next, /Compiling part (0|1)</);
+    assert.match(
+      next,
+      /id="log-chunk"[\s\S]*id="L3"[\s\S]*Compiling part 2<[\s\S]*Compiling part 3</,
+    );
+    assert.match(next, /log=68&(amp;)?log_line=5#log-chunk/);
+    assert.match(
+      next,
+      /Earlier parts of the log[\s\S]*href="\/acceptance\/atlas\/actions\/jobs\/21#log-h"/,
+    );
+    // A range that isn't there goes back to the start.
+    const past = await fetch(
+      `${base}/acceptance/atlas/actions/jobs/22?log=9999&log_line=2`,
+      { redirect: "manual", headers: { cookie: `githost_session=${SESSION}` } },
+    );
+    assert.equal(past.status, 302);
+    assert.equal(
+      past.headers.get("location"),
+      "/acceptance/atlas/actions/jobs/22",
+    );
     // A check run that isn't a job's: its commit.
     const check = await fetch(`${base}/acceptance/atlas/runs/30`, {
       redirect: "manual",

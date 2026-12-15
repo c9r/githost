@@ -333,7 +333,7 @@ async function routeRecord(
           type: "validation",
           message: "path: the file's path",
         });
-      return json(RecordOps.conversation(access, path));
+      return json(RecordOps.conversation(access, path, reader.role));
     }
   }
   throw new HttpError({

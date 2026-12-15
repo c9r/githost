@@ -249,6 +249,16 @@ async function routeCi(
         ),
       );
     }
+    case "GET /ci/jobs/:id(\\d+)/log/plan": {
+      await allows(access, "actions:read");
+      return json(
+        await CiLogsOps.downloadPlan(
+          access,
+          Parse.numberParam(params, "id"),
+          now,
+        ),
+      );
+    }
     case "GET /ci/jobs/:id(\\d+)/log": {
       await allows(access, "actions:read");
       return json(

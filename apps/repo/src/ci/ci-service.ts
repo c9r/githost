@@ -3,6 +3,7 @@
 // came; repo's Worker is the one that binds the engine (config/workers.ts's DAG).
 //
 //   POST /ci/:repoId/dispatches/:id/jobs/:jobId/log   (raw bytes, Content-Length required)
+//   GET  /ci/:repoId/jobs/:jobId/log                   (the whole log, raw, with its length: 2)
 //
 // Bound: 3 subrequests. The Repo's grant for the job's log key (its route checks the claims and the
 // job), the engine's put, then the Repo recording the size the engine answered, not the runner's
@@ -17,6 +18,14 @@ import { LOG_MAX_BYTES } from "./ci-logs-ops.ts";
 
 /** The engine's log put, as RepoService calls it (a test gives a fake). */
 type LogPut = EngineServiceClient["logPut"];
+/** The engine's whole-log get, as RepoService calls it (a test gives a fake). */
+type LogGet = EngineServiceClient["logGet"];
+
+/** The engine's log calls RepoService makes. */
+interface LogPorts {
+  readonly logPut: LogPut;
+  readonly logGet: LogGet;
+}
 
 const notFound = (): never => {
   throw new HttpError({ status: 404, type: "not-found", message: "Not Found" });
@@ -43,11 +52,14 @@ function logPath(path: string): {
     log !== "log"
   )
     return notFound();
-  return {
-    repoId: Number(repo),
-    dispatchId: decodeURIComponent(dispatchId),
-    jobId: Number(job),
-  };
+  let id: string;
+  try {
+    id = decodeURIComponent(dispatchId);
+  } catch {
+    // A malformed escape names no dispatch.
+    return notFound();
+  }
+  return { repoId: Number(repo), dispatchId: id, jobId: Number(job) };
 }
 
 /** The request's bearer token: the dispatch's claims, which the Repo's route checks. */
@@ -97,12 +109,75 @@ function bodyOf(
   );
 }
 
+/** `:repoId/jobs/:jobId/log` below `/ci`: the ids, or undefined for any other path. */
+function downloadPath(
+  path: string,
+): { repoId: number; jobId: number } | undefined {
+  const parts = path.split("/").slice(1);
+  const [repo, jobs, job, log] = parts;
+  if (
+    parts.length !== 4 ||
+    repo === undefined ||
+    !/^[1-9]\d{0,15}$/.test(repo) ||
+    jobs !== "jobs" ||
+    job === undefined ||
+    !/^[1-9]\d{0,15}$/.test(job) ||
+    log !== "log"
+  )
+    return undefined;
+  return { repoId: Number(repo), jobId: Number(job) };
+}
+
+/**
+ * GET /ci/:repoId/jobs/:jobId/log: a job's whole stored log, streamed raw with its length, under
+ * the caller's own claims (passed on as they came). 2 subrequests: the Repo's plan, which checks
+ * actions:read and the log's state and mints a read grant for its one key; then the engine's get,
+ * whose body is piped out, never held.
+ */
+async function downloadLog(
+  routing: Routing<Env>,
+  at: { readonly repoId: number; readonly jobId: number },
+  logGet: LogGet,
+): Promise<Response> {
+  const { env, request } = routing;
+  const header = request.headers.get("authorization");
+  const token =
+    header === null ? undefined : /^Bearer (\S+)$/i.exec(header)?.[1];
+  const plan = await CiClient.logDownloadPlan(
+    { RepoDomain: env.RepoDomain, token },
+    at.repoId,
+    at.jobId,
+  );
+  const got = await logGet(
+    { EngineService: env.EngineService },
+    { grant: plan.grant, scope: plan.scope, key: plan.key },
+  );
+  return new Response(got.body, {
+    status: 200,
+    headers: {
+      "Content-Type": "text/plain; charset=utf-8",
+      "Content-Length": String(got.size),
+    },
+  });
+}
+
 /** `/ci` in repo's service scope. */
 async function routeCiService(
   routing: Routing<Env>,
-  logPut: LogPut,
+  ports: LogPorts,
 ): Promise<Response> {
   const { env, request } = routing;
+  const download = downloadPath(routing.path);
+  if (download !== undefined) {
+    if (request.method !== "GET")
+      throw new HttpError({
+        status: 405,
+        type: "method",
+        message: "Method not allowed",
+      });
+    return downloadLog(routing, download, ports.logGet);
+  }
+  const logPut = ports.logPut;
   const at = logPath(routing.path);
   if (request.method !== "POST")
     throw new HttpError({
@@ -137,5 +212,5 @@ async function routeCiService(
   });
 }
 
-export type { LogPut };
+export type { LogGet, LogPorts, LogPut };
 export { routeCiService };
