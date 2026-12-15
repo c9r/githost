@@ -389,6 +389,8 @@ function applyReceive(access: Repo.ContextAccess, req: ReceiveCommit): Report {
             old: u.old,
             new: u.new,
             forced: u.forced ?? null,
+            // Why it moved, as the ref log says it (the feed reads it).
+            reason: write.reason,
             session,
           },
         },

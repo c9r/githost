@@ -198,12 +198,6 @@ export const GAPS = {
     closes:
       "plat-git (a public repository's reviews, read through its own Tenant)",
   },
-  "feed-payloads": {
-    missing: "in the feed's payloads: why a ref moved (a revert, a force-push)",
-    meanwhile:
-      "Activity shows a branch move as a push, unless it's a pull request's own ref or a merge read with it",
-    closes: "plat-git (a reason on refs.pushed)",
-  },
   "org-description": {
     missing: "an organization's description",
     meanwhile: "an organization's page has no description under its name",
