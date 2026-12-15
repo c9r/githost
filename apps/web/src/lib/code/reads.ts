@@ -130,11 +130,14 @@ async function json<A extends keyof CodeActions>(
   repo: string,
   action: A,
   params: CodeActions[A]["params"],
+  /** The pull request the read is for: its head may be a fork's, whose packs the grant borrows. */
+  pull?: number,
 ): Promise<CodeActions[A]["answer"]> {
   const r = await d.client.read<A>(d.access, {
     repo: repoName(repo),
     action,
     params,
+    ...(pull === undefined ? {} : { pull }),
   });
   if (isRefused(r)) refusal(r);
   if (!r.ok) failed(r);
@@ -366,11 +369,12 @@ export function codeReads(d: CodeReadDeps) {
      * open pull, so the merge base moves with it; the stored base commit for a closed one) to its
      * head, PULL_COMMITS_PAGE a page, each with the account its author's email names (the
      * directory, one batch). Past the first PULL_COMMITS_LISTED none are listed (GitHub's limit),
-     * so the last page is cut there. 2 subrequests.
+     * so the last page is cut there. `pull` names the pull request, so a fork's head is found
+     * (the grant borrows the fork's packs). 2 subrequests.
      */
     pullCommits: async (
       r: string,
-      q: { base: string; head: string; page: number },
+      q: { base: string; head: string; page: number; pull: number },
     ) => {
       const out = await json(
         d,
@@ -384,6 +388,7 @@ export function codeReads(d: CodeReadDeps) {
           // Commits only: no file is diffed for a list that shows none.
           files: false,
         }),
+        q.pull,
       );
       const listed = Math.min(out.totalCommits, PULL_COMMITS_LISTED);
       const shown = out.commits.slice(
@@ -405,11 +410,12 @@ export function codeReads(d: CodeReadDeps) {
     /**
      * A page of a pull request's changed files, PULL_FILES_PAGE at a time, from the merge base of
      * `base` (the base branch's name for an open pull; the stored base commit for a closed one) and
-     * its head, with highlighting tokens: diff's. `last` is the last page. One subrequest.
+     * its head, with highlighting tokens: diff's. `last` is the last page; `pull` as pullCommits'.
+     * One subrequest.
      */
     pullFiles: async (
       r: string,
-      q: { base: string; head: string; page: number },
+      q: { base: string; head: string; page: number; pull: number },
     ) => {
       const out = await json(
         d,
@@ -422,6 +428,7 @@ export function codeReads(d: CodeReadDeps) {
           perPage: PULL_FILES_PAGE,
           hl: true,
         }),
+        q.pull,
       );
       return {
         files: out.files,
