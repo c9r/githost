@@ -186,6 +186,9 @@ async function issuerKeys() {
   );
 }
 
+/** Seals signed so far: each carries its own rid, so two signed in one millisecond still differ. */
+let sealsSigned = 0;
+
 /** A principal seal as auth signs it, for `aud`. */
 async function sealFor(
   principal: Principal,
@@ -200,7 +203,7 @@ async function sealFor(
     sub: principal,
     aud,
     exp: now + 60_000,
-    rid: "test",
+    rid: "test-" + String(++sealsSigned),
   });
 }
 

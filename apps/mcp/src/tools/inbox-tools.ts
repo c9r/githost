@@ -237,8 +237,8 @@ const takeDelivery: Tool = {
   },
 };
 
-/** The most recipients of one `send`: a directory batch, then one Inbox call each, within the bound. */
-const MAX_TO = 3;
+/** The most recipients of one `send`, as the gateway took: a directory batch, then one Inbox call each. */
+const MAX_TO = 5;
 /** A message's most bytes: what belongs on the record goes in an issue or a file. */
 const MAX_MESSAGE = 16 * 1024;
 
