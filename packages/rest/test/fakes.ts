@@ -13,7 +13,12 @@ import { reads, type D1Like } from "@githost/directory/read";
 import { HttpError } from "@githost/lib/http-error";
 import { toHttpErrorResponse } from "@githost/lib/http-error-response";
 import type { View as RepoView } from "@githost/repo/repo";
-import type { Directory, Reach, Views } from "@githost/repo/tenant";
+import type {
+  Answer as TenantAnswer,
+  Directory,
+  Reach,
+  Views,
+} from "@githost/repo/tenant";
 import type { ReposAnswer } from "@githost/repo/reads";
 import type * as Inbox from "@githost/repo/inbox";
 import { INBOX_FIXTURES } from "../../../apps/repo/test/fixtures/inbox.ts";
@@ -223,14 +228,15 @@ const entry = (
   ownerId: number,
   ownerLogin: string,
   visibility: Directory.Visibility,
+  role: Directory.RepoEntry["role"] = null,
 ): Directory.RepoEntry => ({
   repoId,
   name,
   ownerId,
   ownerLogin,
   visibility,
-  createdAt: 0,
-  role: null,
+  createdAt: Date.UTC(2026, 0, (repoId % 28) + 1),
+  role,
 });
 
 const tenantRepos = new Map<number, readonly Directory.RepoEntry[]>([
@@ -241,7 +247,8 @@ const tenantRepos = new Map<number, readonly Directory.RepoEntry[]>([
       entry(SECRET, "secret", HUBBER, "hubber", "private"),
     ],
   ],
-  [ORG, [entry(DOCS, "docs", ORG, "octo-org", "private")]],
+  // The Tenant ranks its reader: Mona owns the org, so she's admin on its repositories.
+  [ORG, [entry(DOCS, "docs", ORG, "octo-org", "private", "admin")]],
 ]);
 const orgMembers: readonly Reach.Member[] = [
   { accountId: MONA, role: "owner", state: "active" },
@@ -272,6 +279,14 @@ function tenantHandler(
 ): unknown {
   const id = Number(object.slice(1));
   const path = method + " " + url.pathname;
+  // The org's Tenant, with a base role of read; a person's has none.
+  if (path === "GET /")
+    return {
+      tenantId: id,
+      kind: id === ORG ? "Organization" : "User",
+      createdAt: 0,
+      base: id === ORG ? "read" : null,
+    } satisfies TenantAnswer;
   if (path === "GET /directory/repos") {
     // The Tenant's order by name, case-insensitive; the fake's cursor is the last name.
     const owner = url.searchParams.get("ownerId");
@@ -313,7 +328,13 @@ function tenantHandler(
     } satisfies Reach.WhichAnswer;
   }
   if (path === "GET /reach/members" && id === ORG) {
-    const p = idPage(orgMembers, (m) => m.accountId, url);
+    // The role filter is the Tenant's, in its read, so a page stays full.
+    const role = url.searchParams.get("role");
+    const p = idPage(
+      orgMembers.filter((m) => role === null || m.role === role),
+      (m) => m.accountId,
+      url,
+    );
     return { members: p.items, next: p.next } satisfies Reach.MembersAnswer;
   }
   if (path === "GET /reach/teams" && id === ORG) {

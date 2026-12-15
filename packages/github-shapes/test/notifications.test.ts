@@ -9,7 +9,7 @@ import {
   watchShape,
   type ThreadFacts,
 } from "../src/notifications.ts";
-import { repoListShape, repoNamedShape } from "../src/repos.ts";
+import { repoMinimalShape, repoNamedShape } from "../src/repos.ts";
 import type { Account } from "../src/users.ts";
 
 const ORIGIN = "https://githost.test";
@@ -20,7 +20,7 @@ const people = new Map<number, Account>([
 ]);
 const lookup = (id: number): Account | undefined => people.get(id);
 const owner: Account = { id: 7, login: "octo", type: "User" };
-const repository = repoListShape(
+const repository = repoMinimalShape(
   { repoId: 42, name: "cat", visibility: "private" },
   { origin: ORIGIN, owner, cloneUrl: ORIGIN + "/octo/cat.git" },
 );

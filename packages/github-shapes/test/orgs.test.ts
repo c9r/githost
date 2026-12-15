@@ -86,7 +86,13 @@ void describe("teams", () => {
 void describe("listed repositories", () => {
   void it("shapes what a listing settles and leaves out what it doesn't", () => {
     const r = repoListShape(
-      { repoId: 42, name: "cat", visibility: "private" },
+      {
+        repoId: 42,
+        name: "cat",
+        visibility: "private",
+        createdAt: Date.UTC(2026, 0, 2),
+        role: "write",
+      },
       {
         origin: ORIGIN,
         owner: { id: 7, login: "octo", type: "User" },
@@ -97,7 +103,16 @@ void describe("listed repositories", () => {
     assert.equal(r.private, true);
     assert.equal(r.owner.login, "octo");
     assert.equal(r.clone_url, ORIGIN + "/octo/cat.git");
+    assert.equal(r.created_at, "2026-01-02T00:00:00Z");
+    assert.equal(r.role_name, "write");
+    assert.deepEqual(r.permissions, {
+      admin: false,
+      maintain: false,
+      push: true,
+      triage: true,
+      pull: true,
+    });
     assert.equal("default_branch" in r, false);
-    assert.equal("permissions" in r, false);
+    assert.equal("description" in r, false);
   });
 });
