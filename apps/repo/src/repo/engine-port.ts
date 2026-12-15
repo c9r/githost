@@ -6,6 +6,8 @@
 // real port calls EngineDomainClient.code with it (ports.ts). merge/compute asks `mergeability`;
 // the /code path every read action; MergePath `mergeability` and `merge`, under a push grant.
 import type {
+  AdoptRequest,
+  AdoptResult,
   CodeAction,
   Granted,
   JobAccepted,
@@ -80,6 +82,12 @@ interface EnginePort {
    * or no answer is a throw. One subrequest.
    */
   startJob(req: JobRequest): Promise<JobAccepted>;
+  /**
+   * What `req.head` reaches in another repository of the network and this one's `have` doesn't,
+   * stored as one pack at `req.key`, under a push grant whose scope reads the source's packs
+   * (EngineDomain POST /adopt, forks.rs adopt). A refusal or no answer is a throw. One subrequest.
+   */
+  adopt(req: AdoptRequest): Promise<AdoptResult>;
   /**
    * A page of code search over this repository's own index segments, under a code grant:
    * EngineDomain /search/query. A query the engine can't read is an HttpError 422. One subrequest.

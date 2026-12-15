@@ -105,7 +105,7 @@ const SERVICE_ROUTES: readonly Route[] = [
 ];
 
 const DOMAIN_ROUTES: readonly Route[] = [
-  ...(["receive-pack", "upload-pack", "warm", "import"] as const).map(
+  ...(["receive-pack", "upload-pack", "warm", "import", "adopt"] as const).map(
     (action): Route => ({
       aspect: "engine",
       method: "POST",
