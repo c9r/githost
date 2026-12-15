@@ -33,7 +33,9 @@ type EventSubjectKind =
   | "suite"
   | "check"
   | "status"
-  | "webhook";
+  | "webhook"
+  /** A branch protection rule, by its normalized pattern. */
+  | "protection";
 
 /**
  * The event types of plat-actors' aspects. collab's aspects (issues, pulls, merge, record) add theirs
@@ -70,7 +72,11 @@ type ShellEventType =
   | "statuses.created"
   | "webhooks.created"
   | "webhooks.edited"
-  | "webhooks.deleted";
+  | "webhooks.deleted"
+  /** A branch protection rule written for a pattern not protected before (GitHub's branch_protection_rule). */
+  | "protection.created"
+  | "protection.edited"
+  | "protection.deleted";
 
 /**
  * collab's event types. An issue's and a pull request's shared actions carry each aspect's prefix,

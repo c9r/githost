@@ -270,6 +270,27 @@ function deleteOpen(sql: SqlStorage, number: number): void {
   sql.exec("DELETE FROM merge_open WHERE number = ?", number);
 }
 
+/** An open pull and its base, as merge_open lists it. */
+type MergeOpenRow = {
+  readonly number: number;
+  readonly baseRef: string;
+};
+
+/** The open pulls into any base after `after`, by number: a protection change's page. */
+function selectOpenAfter(
+  sql: SqlStorage,
+  after: number,
+  limit: number,
+): MergeOpenRow[] {
+  return sql
+    .exec<MergeOpenRow>(
+      "SELECT number, base_ref AS baseRef FROM merge_open WHERE number > ? ORDER BY number LIMIT ?",
+      after,
+      limit,
+    )
+    .toArray();
+}
+
 /** The open pulls into `baseRef` after `after`, by number (merge_open_base). */
 function selectOpenPage(
   sql: SqlStorage,
@@ -349,6 +370,7 @@ function selectNextSweepDue(sql: SqlStorage): number | null {
     .one().due;
 }
 
+export type { MergeOpenRow as OpenRow };
 export {
   mergeMigrations as migrations,
   VERSIONS_TABLE,
@@ -363,6 +385,7 @@ export {
   putOpen,
   deleteOpen,
   selectOpenPage,
+  selectOpenAfter,
   markCompute,
   clearCompute,
   markAttempt,
