@@ -115,6 +115,17 @@ export const ACTIONS = {
     min: "write",
     token: [["secrets", "write"]],
   },
+  // GitHub asks for a role here, not only sight of a public repository: the routes check `inside`.
+  "variables:read": {
+    does: "reading Actions variables",
+    min: "read",
+    token: [["variables", "read"]],
+  },
+  "variables:write": {
+    does: "managing Actions variables",
+    min: "write",
+    token: [["variables", "write"]],
+  },
   "hooks:admin": {
     does: "managing webhooks",
     min: "admin",
@@ -145,6 +156,7 @@ export const TOKEN_PERMISSIONS = [
   "checks",
   "actions",
   "secrets",
+  "variables",
   "repository_hooks",
   "administration",
   "metadata",

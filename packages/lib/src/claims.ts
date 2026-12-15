@@ -72,6 +72,7 @@ const TOKEN_PERMISSIONS = [
   "checks",
   "actions",
   "secrets",
+  "variables",
   "repository_hooks",
   "administration",
   "metadata",
@@ -81,7 +82,7 @@ const TOKEN_PERMISSIONS = [
  * start them. A person's token says the same with the organization it's for (`agentsOrg`).
  */
 const GRANT_PERMISSIONS = [...TOKEN_PERMISSIONS, "agents"] as const;
-/** What a job token may carry: write at most; never secrets, repository_hooks, administration. */
+/** What a job token may carry: write at most; never secrets, variables, repository_hooks, administration. */
 const JOB_PERMISSIONS = [
   "contents",
   "issues",

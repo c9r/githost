@@ -128,6 +128,22 @@ function invalid(message: string): HttpError {
   return new HttpError({ status: 422, type: "validation", message });
 }
 
+/**
+ * Who reads Actions variables: anyone with a role here, as GitHub has it (collaborator access), or
+ * the owner's agent (can()'s `inside`). Sight of a public repository isn't enough, nor is a token or
+ * an agent's grant that lacks variables:read or leaves this repository out.
+ */
+async function readsVariables(access: Repo.ContextAccess): Promise<void> {
+  const { inside } = await can(access, "variables:read");
+  if (!inside)
+    throw new HttpError({
+      status: 403,
+      type: "forbidden",
+      message:
+        "reading Actions variables needs a role here, or being the owner's agent, and variables:read on a fine-grained token",
+    });
+}
+
 /** POST /ci/workflows/dispatches' body: a workflow, a ref, and inputs of strings, numbers or booleans. */
 function parseWorkflowDispatch(body: unknown): Ci.WorkflowDispatchAsk {
   const b = Parse.record(body);
@@ -844,7 +860,7 @@ async function routeCi(
       return new Response(null, { status: 204 });
     }
     case "GET /ci/variables": {
-      await allows(access, "actions:read");
+      await readsVariables(access);
       return json(
         CiSecretsOps.listVariables(
           access.context,
@@ -854,7 +870,7 @@ async function routeCi(
       );
     }
     case "POST /ci/variables": {
-      await can(access, "actions:write");
+      await can(access, "variables:write");
       const write = CiSecretsOps.parseVariableWrite(
         await readBody(request),
         true,
@@ -863,11 +879,11 @@ async function routeCi(
       return json({}, 201);
     }
     case "GET /ci/variables/:name": {
-      await allows(access, "actions:read");
+      await readsVariables(access);
       return json(CiSecretsOps.getVariable(access.context, nameParam(params)));
     }
     case "PATCH /ci/variables/:name": {
-      await can(access, "actions:write");
+      await can(access, "variables:write");
       const write = CiSecretsOps.parseVariableWrite(
         await readBody(request),
         false,
@@ -876,7 +892,7 @@ async function routeCi(
       return new Response(null, { status: 204 });
     }
     case "DELETE /ci/variables/:name": {
-      await can(access, "actions:write");
+      await can(access, "variables:write");
       CiSecretsOps.deleteVariable(access.context, nameParam(params));
       return new Response(null, { status: 204 });
     }

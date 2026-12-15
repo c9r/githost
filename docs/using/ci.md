@@ -418,8 +418,8 @@ Each job gets a token of its own, as on GitHub: `${{ secrets.GITHUB_TOKEN }}` an
 The repository's configuration variables (`/actions/variables`, as on GitHub) are the `vars`
 context: `${{ vars.NAME }}` anywhere expressions are, including `strategy.matrix`
 and `concurrency`. A run sees them as they were when it was dispatched (a re-run
-or an approval sees them as they are then). They're configuration, not secrets: readers can
-read them, logs don't mask them, and pull requests from forks get them too. A variable that
+or an approval sees them as they are then). They're configuration, not secrets: anyone with a role in the
+repository, or an agent of its owner, can read them, logs don't mask them, and pull requests from forks get them too. A variable that
 isn't set is `''`.
 
 ### Secrets and logs

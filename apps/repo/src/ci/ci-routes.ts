@@ -852,10 +852,10 @@ const CI_ROUTES: readonly Route[] = [
     aspect: "ci",
     method: "GET",
     path: "/ci/variables",
-    accepts: read,
+    accepts: write,
     subrequests: 1,
     summary:
-      "The repository's configuration variables (actions:read): ?limit (at most MAX_PAGE) and ?offset, by name. Ci.Variables {totalCount, variables}.",
+      "The repository's configuration variables (variables:read, and a role here): ?limit (at most MAX_PAGE) and ?offset, by name. Ci.Variables {totalCount, variables}.",
   },
   {
     aspect: "ci",
@@ -864,16 +864,16 @@ const CI_ROUTES: readonly Route[] = [
     accepts: write,
     subrequests: 1,
     summary:
-      "Create a variable (actions:write): {name, value}. 201; 409 when it exists; 422 for a name GitHub refuses, a value past 48 KB, past 500 variables or 256 KB in all.",
+      "Create a variable (variables:write): {name, value}. 201; 409 when it exists; 422 for a name GitHub refuses, a value past 48 KB, past 500 variables or 256 KB in all.",
   },
   {
     aspect: "ci",
     method: "GET",
     path: "/ci/variables/:name",
-    accepts: read,
+    accepts: write,
     subrequests: 1,
     summary:
-      "One variable (actions:read): Ci.VariableVal; 404 when there's none.",
+      "One variable (variables:read, and a role here): Ci.VariableVal; 404 when there's none.",
   },
   {
     aspect: "ci",
@@ -882,7 +882,7 @@ const CI_ROUTES: readonly Route[] = [
     accepts: write,
     subrequests: 1,
     summary:
-      "Update a variable (actions:write): {name?, value?}, a name renaming it. 204; 404 when there's none; 409 onto another; 422 as a create's.",
+      "Update a variable (variables:write): {name?, value?}, a name renaming it. 204; 404 when there's none; 409 onto another; 422 as a create's.",
   },
   {
     aspect: "ci",
@@ -890,7 +890,7 @@ const CI_ROUTES: readonly Route[] = [
     path: "/ci/variables/:name",
     accepts: write,
     subrequests: 1,
-    summary: "Delete a variable (actions:write). 204; 404 when there's none.",
+    summary: "Delete a variable (variables:write). 204; 404 when there's none.",
   },
   {
     aspect: "ci",
