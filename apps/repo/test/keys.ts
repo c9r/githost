@@ -47,6 +47,19 @@ const GIT_PRIVATE = {
   d: "0O0gy1XOP0D_huqXBp3UtuB32nKP5_iFlFBeL0my-aE",
   kid: "git-test",
 };
+const WEB_PRIVATE = {
+  kty: "OKP",
+  crv: "Ed25519",
+  x: "1RGFSLWYyOF_LOexnYOzEfQsjI90TNoGVXRnjYVUaUs",
+  d: "IFJrFyuIdb6Q5IJk6SFvkNNNPQYP4P2f3HOt2WNgLBU",
+  kid: "web-test",
+};
+const WEB_PUBLIC = {
+  kty: "OKP",
+  crv: "Ed25519",
+  x: "1RGFSLWYyOF_LOexnYOzEfQsjI90TNoGVXRnjYVUaUs",
+  kid: "web-test",
+};
 const GIT_PUBLIC = {
   kty: "OKP",
   crv: "Ed25519",
@@ -78,12 +91,14 @@ const TEST_KEYS = {
   repoPrivate: ring(REPO_PRIVATE),
   apiPrivate: ring(API_PRIVATE),
   gitPrivate: ring(GIT_PRIVATE),
+  webPrivate: ring(WEB_PRIVATE),
   principalPublic: JSON.stringify({ [AUTH_PUBLIC.kid]: AUTH_PUBLIC }),
   servicePublic: JSON.stringify({
     auth: { [AUTH_PUBLIC.kid]: AUTH_PUBLIC },
     repo: { [REPO_PUBLIC.kid]: REPO_PUBLIC },
     api: { [API_PUBLIC.kid]: API_PUBLIC },
     git: { [GIT_PUBLIC.kid]: GIT_PUBLIC },
+    web: { [WEB_PUBLIC.kid]: WEB_PUBLIC },
   }),
 };
 
