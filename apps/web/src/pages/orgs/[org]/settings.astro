@@ -238,7 +238,7 @@ const soleOwner = owners === 1;
                       <form method="post" action={here}>
                         <input type="hidden" name="login" value={m.login} />
                         <input type="hidden" name="role" value={m.role === "owner" ? "member" : "owner"} />
-                        <Button size="sm" type="submit" name="action" value="member" aria-label={m.role === "owner" ? `Make ${m.login} a member` : `Make ${m.login} an owner`}>{m.role === "owner" ? "Make member" : "Make owner"}</Button>
+                        <Button size="sm" type="submit" name="action" value="member">{m.role === "owner" ? "Make member" : "Make owner"}<span class="sr-only">: {m.login}</span></Button>
                       </form>
                       <Button size="sm" href={`${back({ confirm: "remove-member", login: m.login })}#remove-member`} aria-label={`Remove ${m.login}`}>Remove…</Button>
                       </>}
