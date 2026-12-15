@@ -1,13 +1,15 @@
 ---
 /**
  * Clone ▾: how to get this code, in one place at the right end of the code page's file toolbar
- * (beside the branch picker). The HTTPS URL with its copy button, the one-line credentials hint,
- * and this ref's tar.gz and zip downloads. A Menu: a native popover, so it works without
+ * (beside the branch picker). The HTTPS URL with its copy button, the one-line credentials hint
+ * (linking where a token is made), then this ref's downloads as the menu's own rows, each an action
+ * with its icon, as GitHub sets Download ZIP. A Menu: a native popover, so it works without
  * JavaScript, and Escape or a tap elsewhere closes it.
  *
  * @example <CloneMenu url={cloneUrl(repo.url, Astro.url.origin)} tarGz={archivePath(name, ref, "tar.gz")} zip={archivePath(name, ref, "zip")} />
  */
 import CloneUrl from "./CloneUrl.astro";
+import Icon from "./Icon.astro";
 import Menu from "./Menu.astro";
 interface Props {
   url: string;
@@ -22,7 +24,10 @@ const { url, tarGz, zip, open = false, class: cls } = Astro.props;
   <div class="clone-panel">
     <p class="menu-title">Clone</p>
     <CloneUrl id="clone-url" url={url} label="HTTPS" />
-    <p class="hint">Git asks for credentials: your name, and your token as the password.</p>
-    <p class="clone-dl" role="group" aria-label="Download this tree">Download <a href={tarGz}>tar.gz</a> · <a href={zip}>zip</a></p>
+    <p class="hint">Git asks for your name, and <a href="/settings/tokens">a token</a> as the password.</p>
   </div>
+  <ul class="menu-list clone-dl" aria-label="Download this tree">
+    <li><a href={zip} download><Icon name="download" />Download ZIP</a></li>
+    <li><a href={tarGz} download><Icon name="download" />Download tar.gz</a></li>
+  </ul>
 </Menu>
