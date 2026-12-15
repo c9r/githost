@@ -816,6 +816,14 @@ void describe("server rendering", () => {
     assert.match(byToken, /You signed in with a token/);
     assert.match(byToken, /value="decline"/);
     assert.doesNotMatch(byToken, /value="approve"/);
+    // Nor does it change how they sign in: told why, with nothing it can't do suggested.
+    const methods = await (
+      await fetch(`${base}/settings/sign-in`, {
+        headers: { cookie: `githost_session=${TOKEN_SESSION}` },
+      })
+    ).text();
+    assert.match(methods, /Link or unlink/);
+    assert.doesNotMatch(methods, /link another first|Unlink…/);
     const expired = await fetch(`${base}/connect?req=expired`, {
       headers: { cookie },
     });

@@ -123,9 +123,9 @@ const describe = (i: Linked) => i.email ?? `${i.providerName} account ${i.subjec
             ))}
           </ul>
         )}
-        {info.providers.length > 0 && !mayLink && (
+        {(info.providers.length > 0 || identities.length > 0) && !mayLink && (
           <div class="set-add si-link">
-            <p class="si-link-h">Link or unlink <span>You signed in with a token, and a token can't change how you sign in: one that leaked could let someone else in for good, or lock you out. {identities.length > 0 ? "Sign out, then sign in with an account listed above to change them." : "Ask an administrator for a sign-in link, sign out, and open it: you'll continue with a provider, which is linked to your account."}</span></p>
+            <p class="si-link-h">Link or unlink <span>You signed in with a token, and a token can't change how you sign in: one that leaked could let someone else in for good, or lock you out. {identities.some((i) => i.enabled) ? "Sign out, then sign in with an account listed above to change them." : info.providers.length === 0 ? "No sign-in provider is enabled here, so there's no other way in: keep a token that works." : "Ask an administrator for a sign-in link, sign out, and open it: you'll continue with a provider, which is linked to your account."}</span></p>
           </div>
         )}
         {info.providers.length > 0 && mayLink && (
@@ -144,7 +144,7 @@ const describe = (i: Linked) => i.email ?? `${i.providerName} account ${i.subjec
           </div>
         )}
       </div>
-      {identities.length === 1 && <p class="si-note">It can't be unlinked while it's the only one: link another first.</p>}
+      {mayLink && identities.length === 1 && <p class="si-note">It can't be unlinked while it's the only one: link another first.</p>}
     </section>
   </div>
 </SettingsLayout>
