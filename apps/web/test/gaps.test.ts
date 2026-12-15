@@ -20,7 +20,6 @@ const CEILING: readonly string[] = [
   "search-ranking",
   // design-head's, on the release pages, approved by platform-lead.
   "uploading-assets",
-  "milestone-search",
   "ci-log-download",
   "ci-live",
   // web-account's, approved by platform-lead (2026-12-15).
