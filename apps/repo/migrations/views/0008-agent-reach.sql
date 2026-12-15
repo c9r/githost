@@ -1,4 +1,4 @@
--- The home's agents whose repository count may have changed, for the directory's copy (agents.repos,
+-- The home's agents whose repository count may have changed, for the directory's copy (agent_reach,
 -- the site administrators' list): marked by triggers on every row the count reads (a grant here,
 -- directly or through a team, and one received from another Tenant), so no write path can forget,
 -- and cleared by views/agent-reach once the count is written. Only agents' ids (2^40 and above) are
