@@ -967,6 +967,20 @@ describe("forks", () => {
           base: { ref: "main", repoId: parentId },
         }),
       });
+    // The head's branch as the fork has it (main's check): none there is 422, an oid it has moved
+    // off is 409.
+    const askedHead = (ref: string, at: string): Promise<Response> =>
+      domain(parentId).fetch("https://repo/pulls", {
+        method: "POST",
+        headers,
+        body: JSON.stringify({
+          title: "From the fork",
+          head: { ref, repoId: forkId, oid: at },
+          base: { ref: "main", repoId: parentId },
+        }),
+      });
+    expect((await askedHead("nowhere", feature)).status).toBe(422);
+    expect((await askedHead("feature", oid(0xdead))).status).toBe(409);
     const opened = await open(forkId);
     expect(opened.status).toBe(201);
     const number = (await opened.json<{ number: number }>()).number;

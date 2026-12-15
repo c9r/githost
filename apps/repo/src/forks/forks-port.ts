@@ -18,8 +18,9 @@ interface ForksPort {
   /**
    * The head's live pack keys, lent to `baseRepoId` for one call's grant (the head's `forks/lend`):
    * "refused" when the head isn't in network `networkId` (or isn't live). `track`: a branch the
-   * base is opening a pull from, which the head records so its pushes tell the base. `reader`: whom
-   * it's read for (the pull's author); "unreadable" once they can't read the head.
+   * base is opening a pull from, which the head records so its pushes tell the base, and whose tip
+   * the answer carries (null when there's no such branch). `reader`: whom it's read for (the
+   * pull's author); "unreadable" once they can't read the head.
    */
   lend(
     headRepoId: number,
@@ -27,7 +28,7 @@ interface ForksPort {
     networkId: number,
     track: string | null,
     reader: Repo.Actor,
-  ): Promise<readonly string[] | "refused" | "unreadable">;
+  ): Promise<Forks.Lent | "refused" | "unreadable">;
   /**
    * The parent's live keys and its branch `branch`'s tip, lent to fork `forkId` (the parent's
    * `forks/lend` with `ref`): merge-upstream's one read of its parent, for its caller `reader`.
