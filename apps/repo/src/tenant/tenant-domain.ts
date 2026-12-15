@@ -59,6 +59,8 @@ import {
 } from "./reach/reach.ts";
 import * as RetentionSql from "./retention/retention-sql.ts";
 import * as ReachLoginsOps from "./reach/reach-logins-ops.ts";
+import { parsePaths } from "../repo/paths.ts";
+import { normalizePattern, validPattern } from "../repo/patterns.ts";
 import * as ReviewsOps from "./reviews/reviews-ops.ts";
 import * as ReviewsSql from "./reviews/reviews-sql.ts";
 import * as TenantAuth from "./tenant-auth.ts";
@@ -228,9 +230,19 @@ const isMemberRole = (v: unknown): v is MemberRole =>
 const isUse = (v: unknown): v is Usage.Use =>
   typeof v === "string" && (UsageOps.USES as readonly string[]).includes(v);
 
-function patternsOf(v: unknown, name: string): readonly string[] | null {
+/** A grant's or invitation's ref patterns (main's `ref_patterns`): normalized, or null for every ref. */
+function refsOf(v: unknown): readonly string[] | null {
   if (v === undefined || v === null) return null;
-  return isStrs(v) ? v : contract(name + " must be a list of patterns or null");
+  return Array.isArray(v) && v.length > 0 && v.every(validPattern)
+    ? v.map(normalizePattern)
+    : contract("refs must be a non-empty list of ref patterns, or null");
+}
+
+/** A grant's or invitation's folders and files: normalized, or null for every path. */
+function pathsOf(v: unknown): readonly string[] | null {
+  if (v === undefined || v === null) return null;
+  const paths = parsePaths(v, "paths");
+  return typeof paths === "string" ? contract(paths) : paths;
 }
 
 function idsOf(body: Json): readonly number[] {
@@ -272,6 +284,8 @@ function invitationOf(body: Json): InvitationCreate {
       repoId: null,
       inviteeId: body.inviteeId,
       role: body.role,
+      refs: null,
+      paths: null,
     };
   }
   if (body.kind === "repo") {
@@ -281,6 +295,8 @@ function invitationOf(body: Json): InvitationCreate {
       repoId: body.repoId,
       inviteeId: body.inviteeId,
       role: roleOf(body.role),
+      refs: refsOf(body.refs),
+      paths: pathsOf(body.paths),
     };
   }
   return contract("kind must be org or repo");
@@ -889,8 +905,8 @@ class TenantDomain extends DurableObject<Env> {
           param(params, "accountId"),
           {
             role: roleOf(body.role),
-            refs: patternsOf(body.refs, "refs"),
-            paths: patternsOf(body.paths, "paths"),
+            refs: refsOf(body.refs),
+            paths: pathsOf(body.paths),
           },
         );
         return noContent();
@@ -907,7 +923,7 @@ class TenantDomain extends DurableObject<Env> {
           ReachOps.assignable(access, requiredIntParam(url, "repoId")),
         );
       case "GET /reach/people": {
-        const answer: PeopleAnswer = ReachOps.people(access, {
+        const answer: PeopleAnswer = await ReachOps.people(access, {
           repoId: requiredIntParam(url, "repoId"),
           affiliation: oneOf(url, "affiliation", ["all", "direct", "outside"]),
           after: url.searchParams.get("after"),

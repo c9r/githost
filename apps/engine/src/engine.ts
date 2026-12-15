@@ -1136,6 +1136,17 @@ export interface LogRangeRequest extends Granted {
   length: number;
 }
 
+/** POST /logs/get: the whole log at `key`, under a `log` grant naming it. */
+export interface LogGetRequest extends Granted {
+  key: string;
+}
+
+/** A whole log: its bytes as a stream, and its size (the stream's length). */
+export interface LogBody {
+  body: ReadableStream<Uint8Array>;
+  size: number;
+}
+
 /** A log range's answer: the bytes as stored (perhaps ending inside a character), and the log's size. */
 export interface LogRange {
   bytes: Uint8Array;
@@ -1276,6 +1287,8 @@ export interface EngineServiceClient {
   ): Promise<{ key: string; bytes: number }>;
   /** POST /logs/range: a bounded range of a stored log, and its size. */
   logRange(access: ServiceAccess, req: LogRangeRequest): Promise<LogRange>;
+  /** POST /logs/get: the whole stored log, streamed, and its size. */
+  logGet(access: ServiceAccess, req: LogGetRequest): Promise<LogBody>;
   importStart(access: ServiceAccess, req: ImportStart): Promise<ImportUpload>;
   importPart(
     access: ServiceAccess,

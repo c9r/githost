@@ -22,6 +22,8 @@ import type {
   Granted,
   ListPage,
   ListRequest,
+  LogBody,
+  LogGetRequest,
   LogPutRequest,
   LogRange,
   LogRangeRequest,
@@ -311,7 +313,14 @@ export const engineDomain: Pick<
 /** EngineService's client: its pack routes (service.ts). */
 export const engineService: Pick<
   EngineServiceClient,
-  "concat" | "tmp" | "deleteKeys" | "list" | "put" | "logPut" | "logRange"
+  | "concat"
+  | "tmp"
+  | "deleteKeys"
+  | "list"
+  | "put"
+  | "logPut"
+  | "logRange"
+  | "logGet"
 > = {
   async concat(access, req: ConcatRequest) {
     return streamOf(
@@ -381,6 +390,23 @@ export const engineService: Pick<
         message: "The engine's log range isn't one",
       });
     return { bytes, size };
+  },
+  async logGet(access: ServiceAccess, req: LogGetRequest): Promise<LogBody> {
+    const res = await post(
+      access.EngineService,
+      "/logs/get",
+      JSON.stringify(req),
+    );
+    const size = Number(res.headers.get("x-githost-log-size"));
+    const body = await streamOf(res);
+    if (!Number.isSafeInteger(size) || size < 0) {
+      await body.cancel();
+      throw new HttpError({
+        status: 502,
+        message: "The engine's log answered no size",
+      });
+    }
+    return { body, size };
   },
 };
 

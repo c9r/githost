@@ -14,6 +14,8 @@ import {
   putAccess,
   type Reach,
 } from "@githost/repo/tenant";
+import { parsePaths } from "@githost/repo/paths";
+import { normalizePattern, validPattern } from "@githost/repo/patterns";
 import { invalid, oneOf, type Body } from "./body.ts";
 import type { Deps } from "./deps.ts";
 import { cloneUrl, namesOf, notFound, signedIn, writeNames } from "./names.ts";
@@ -40,10 +42,31 @@ const ROLES = {
 
 const PERMISSIONS = Object.keys(ROLES) as (keyof typeof ROLES)[];
 
+/** `ref_patterns`, as main took them: a non-empty list of ref patterns, normalized; null for every ref. */
+function refPatternsOf(b: Body): readonly string[] | null {
+  const v = b.ref_patterns;
+  if (v === undefined || v === null) return null;
+  if (Array.isArray(v) && v.length > 0 && v.every(validPattern))
+    return v.map(normalizePattern);
+  throw invalid(
+    "ref_patterns must be a non-empty list of ref patterns, or null",
+  );
+}
+
+/** `paths`: the folders and files writes are limited to; null for every path. */
+function pathsOf(b: Body): readonly string[] | null {
+  const v = b.paths;
+  if (v === undefined || v === null) return null;
+  const paths = parsePaths(v, "paths");
+  if (typeof paths === "string") throw invalid(paths);
+  return paths;
+}
+
 /**
- * `PUT /repos/:owner/:repo/collaborators/:username {permission?}` (push by default): an invitation
- * for a person, answered as GitHub's repository invitation; undefined (204) for an agent, granted
- * at once. Calls: the repository and the login in one directory batch (1), the Tenant (1), and for
+ * `PUT /repos/:owner/:repo/collaborators/:username {permission?, ref_patterns?, paths?}` (push by
+ * default; ours: `ref_patterns` and `paths`, the refs and the folders and files their writes are
+ * limited to, which an invitation carries until it's accepted): an invitation for a person,
+ * answered as GitHub's repository invitation; undefined (204) for an agent, granted at once. Calls: the repository and the login in one directory batch (1), the Tenant (1), and for
  * an invitation the inviter's name (1).
  */
 export async function putCollaborator(
@@ -55,6 +78,8 @@ export async function putCollaborator(
 ) {
   const viewer = signedIn(deps);
   const role = ROLES[oneOf(b, "permission", PERMISSIONS) ?? "push"];
+  const refs = refPatternsOf(b);
+  const paths = pathsOf(b);
   const found = await writeNames(deps, owner, name, [username]);
   const d = found.repo;
   // A repository's Tenant is its owner's; an agent's own repositories aren't reached this way yet.
@@ -65,8 +90,8 @@ export async function putCollaborator(
   if (isAgentId(inviteeId)) {
     await putAccess(deps.tenant, tenant, d.id, inviteeId, {
       role,
-      refs: null,
-      paths: null,
+      refs,
+      paths,
     });
     return undefined;
   }
@@ -75,6 +100,8 @@ export async function putCollaborator(
     repoId: d.id,
     inviteeId,
     role,
+    refs,
+    paths,
   });
   const names = await namesOf(deps, [], [viewer.accountId, inviteeId]);
   const person = (id: number): Account =>
@@ -110,6 +137,14 @@ export type CollaboratorShape = ReturnType<typeof simpleUser> & {
   readonly ref_patterns: readonly string[] | null;
   readonly paths: readonly string[] | null;
   readonly sources: readonly SourceShape[];
+  /**
+   * An agent's only (main's): whose role caps it here and to what (null: no role), or null when
+   * nothing is taken away. A trimmed page shows no limits.
+   */
+  readonly limited_by?: {
+    readonly login: string;
+    readonly role_name: Reach.Role | null;
+  } | null;
 };
 
 /**
@@ -142,7 +177,11 @@ export async function listCollaborators(
   const { accounts } = await namesOf(
     deps,
     [],
-    answer.people.map((p) => p.accountId),
+    answer.people.flatMap((p) =>
+      p.limitedBy === null
+        ? [p.accountId]
+        : [p.accountId, p.limitedBy.accountId],
+    ),
   );
   const items: CollaboratorShape[] = [];
   for (const p of answer.people) {
@@ -159,6 +198,18 @@ export async function listCollaborators(
         ...(s.team === undefined ? {} : { team: s.team }),
         role_name: s.role,
       })),
+      ...(isAgentId(p.accountId)
+        ? {
+            limited_by:
+              p.limitedBy === null
+                ? null
+                : {
+                    login:
+                      accounts.get(p.limitedBy.accountId)?.login ?? "ghost",
+                    role_name: p.limitedBy.role,
+                  },
+          }
+        : {}),
     });
   }
   return {

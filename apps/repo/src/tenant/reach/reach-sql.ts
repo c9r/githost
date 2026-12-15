@@ -14,6 +14,7 @@ import migration0003 from "../../../migrations/reach/0003-lists.sql";
 import migration0004 from "../../../migrations/reach/0004-counts.sql";
 import migration0005 from "../../../migrations/reach/0005-member-logins.sql";
 import migration0006 from "../../../migrations/reach/0006-people-logins.sql";
+import migration0007 from "../../../migrations/reach/0007-invitation-limits.sql";
 import type { Migration } from "@githost/lib/migrate";
 import type * as Reach from "./reach.ts";
 
@@ -24,6 +25,12 @@ const reachMigrations: readonly Migration[] = [
   { aspect: "reach", version: 4, name: "counts", sql: migration0004 },
   { aspect: "reach", version: 5, name: "member-logins", sql: migration0005 },
   { aspect: "reach", version: 6, name: "people-logins", sql: migration0006 },
+  {
+    aspect: "reach",
+    version: 7,
+    name: "invitation-limits",
+    sql: migration0007,
+  },
 ];
 
 const RANKED: readonly Reach.Role[] = [
@@ -936,11 +943,14 @@ type InvitationRow = {
   readonly invitedBy: number;
   readonly createdAt: number;
   readonly expiresAt: number;
+  /** JSON lists of patterns; null for every one. */
+  readonly refs: string | null;
+  readonly paths: string | null;
 };
 
 const INVITATION_COLUMNS =
   "invite_id AS inviteId, kind, repo_id AS repoId, invitee_id AS inviteeId, role, " +
-  "invited_by AS invitedBy, created_at AS createdAt, expires_at AS expiresAt";
+  "invited_by AS invitedBy, created_at AS createdAt, expires_at AS expiresAt, refs, paths";
 
 /**
  * An invitation, replacing an earlier one for the same invitee and target; undefined, and nothing
@@ -976,8 +986,8 @@ function putInvitation(
     .toArray();
   return sql
     .exec<InvitationRow>(
-      "INSERT INTO invitations (invite_id, kind, repo_id, invitee_id, role, invited_by, created_at, expires_at) " +
-        "VALUES ((SELECT COALESCE(MAX(invite_id), 0) + 1 FROM invitations), ?, ?, ?, ?, ?, ?, ?) RETURNING " +
+      "INSERT INTO invitations (invite_id, kind, repo_id, invitee_id, role, invited_by, created_at, expires_at, refs, paths) " +
+        "VALUES ((SELECT COALESCE(MAX(invite_id), 0) + 1 FROM invitations), ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING " +
         INVITATION_COLUMNS,
       i.kind,
       i.repoId,
@@ -986,6 +996,8 @@ function putInvitation(
       invitedBy,
       now,
       expiresAt,
+      i.refs === null ? null : JSON.stringify(i.refs),
+      i.paths === null ? null : JSON.stringify(i.paths),
     )
     .toArray()[0];
 }

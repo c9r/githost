@@ -102,6 +102,15 @@ const SERVICE_ROUTES: readonly Route[] = [
     summary:
       "One ranged R2 get of at most MAX_LOG_RANGE bytes of the log its log grant names.",
   },
+  {
+    aspect: "logs",
+    method: "POST",
+    path: "/logs/get",
+    accepts: [packs],
+    subrequests: 1,
+    summary:
+      "One R2 get of the whole log its log grant names (at most MAX_LOG bytes), streamed with its length.",
+  },
 ];
 
 const DOMAIN_ROUTES: readonly Route[] = [
