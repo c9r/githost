@@ -5,10 +5,10 @@
 // a long log reads in pieces and no request holds more than LOG_RANGE_BYTES of it.
 //
 // The bytes live in the engine's bucket at `ci/<repo>/logs/<job id>`, outside the packs collection
-// lists and deletes. When a log expires (LOG_RETENTION_MS after it was stored) the read says so.
-// Nothing here deletes the bytes: that's a lifecycle rule on the bucket's `ci/` at the same age,
-// set at deploy (the deploy docs, beside the multipart rule). Until it's set, expired logs and a
-// deleted repository's logs stay in R2.
+// lists and deletes. When a log expires (the repository's retention after it was stored, as the
+// retention is now: CiSql.retentionMs) the read says so, and ci/prune (ci-retention-ops.ts) deletes
+// its bytes, armed here when a log or ZIP is stored. A deleted repository's logs aren't its to
+// delete: they stay in R2 until a lifecycle rule on `ci/` takes them.
 //
 // A run attempt's logs as one ZIP (GitHub's run logs download) are built on demand by the engine's
 // Container, which alone reads per job, and kept at `ci/<repo>/logs-zip/<run>/<attempt>`. This
@@ -18,6 +18,8 @@
 // claim, the engine's build, then built (or release), each one call here.
 import type { Granted } from "@githost/engine/contract";
 import { HttpError } from "@githost/lib/http-error";
+import * as Queue from "@githost/lib/queue";
+import * as QueueSql from "@githost/lib/queue-sql";
 import { storageKey } from "../git/git-fetch.ts";
 import { mintPacksGrant, REQUEST_GRANT_MS } from "../repo/mint.ts";
 import type * as Repo from "../repo/repo.ts";
@@ -54,6 +56,30 @@ const notFound = (jobId: number, what = "job"): never => {
     message: what + " " + String(jobId) + " not found",
   });
 };
+
+/** The least time between two ci/prune steps, unless a step found a full batch or the setting changed. */
+const PRUNE_EVERY_MS = 24 * 60 * 60 * 1000;
+
+/** Queue ci/prune for `due` unless one is queued for no later. */
+function armPruneAt(sql: Repo.Context["sql"], due: number): void {
+  if (CiLogsSql.armPrune(sql, due))
+    QueueSql.enqueue(
+      sql,
+      { type: "ci/prune" },
+      { priority: Queue.PRIORITY_BACKGROUND, scheduled: due },
+    );
+}
+
+/**
+ * Queue ci/prune for when the oldest kept log or ZIP expires under the retention as it is now, no
+ * sooner than `earliest`, unless one is queued for no later; nothing while none is kept. Two index
+ * reads, inside the caller's transaction.
+ */
+function armPrune(sql: Repo.Context["sql"], earliest: number): void {
+  const oldest = CiLogsSql.selectOldestKept(sql);
+  if (oldest === null) return;
+  armPruneAt(sql, Math.max(oldest + CiSql.retentionMs(sql), earliest));
+}
 
 /** A job's log key in the engine's bucket. */
 function logKey(repoId: number, jobId: number): string {
@@ -104,13 +130,41 @@ function dispatchJob(
   return job;
 }
 
+/**
+ * The job `jobId`, if its log may be written now: the dispatch's own (dispatchJob), of its run's
+ * current attempt (a re-run supersedes it), and, for a new upload, with no log stored yet. Else
+ * 409, main's {cancel: true}: the runner stores nothing.
+ */
+function writableLogJob(
+  context: Repo.Context,
+  ref: Dispatch.Ref,
+  jobId: number,
+  upload: boolean,
+): Ci.CheckVal {
+  const job = dispatchJob(context, ref, jobId);
+  const run =
+    job.runId === null
+      ? undefined
+      : CiRunsSql.selectRun(context.sql, context.entity.repoId, job.runId);
+  const superseded = run === undefined || run.attempt !== job.attempt;
+  if (superseded || (upload && job.log !== "none"))
+    throw new HttpError({
+      status: 409,
+      type: "conflict",
+      message: superseded
+        ? "job " + String(jobId) + "'s run attempt has been superseded"
+        : "job " + String(jobId) + " has its log already",
+    });
+  return job;
+}
+
 /** POST /ci/dispatches/:id/jobs/:jobId/log: the grant the runner uploads the job's log under. */
 async function logUpload(
   access: Repo.ContextAccess,
   ref: Dispatch.Ref,
   jobId: number,
 ): Promise<Ci.LogUpload> {
-  dispatchJob(access.context, ref, jobId);
+  writableLogJob(access.context, ref, jobId, true);
   const { grant, scope, key } = await logGrant(access.context, jobId, true);
   return { grant, scope, key, maxBytes: LOG_MAX_BYTES };
 }
@@ -145,8 +199,9 @@ function logStored(
 ): Ci.CheckVal {
   const { context } = access;
   return context.storage.transactionSync(() => {
-    dispatchJob(context, ref, jobId);
+    writableLogJob(context, ref, jobId, false);
     CiRunsSql.setJobLog(context.sql, jobId, stored.bytes, now);
+    armPrune(context.sql, now + PRUNE_EVERY_MS);
     return (
       CiRunsSql.selectJob(context.sql, context.entity.repoId, jobId) ??
       notFound(jobId)
@@ -179,13 +234,18 @@ function storedLog(
   now: number,
 ): { readonly size: number } {
   const row = context.sql
-    .exec<{ bytes: number | null; at: number | null }>(
-      "SELECT log_bytes AS bytes, log_at AS at FROM ci_checks WHERE check_id = ? AND kind = 'job'",
+    .exec<{ bytes: number | null; at: number | null; goneAt: number | null }>(
+      "SELECT log_bytes AS bytes, log_at AS at, log_gone_at AS goneAt FROM ci_checks WHERE check_id = ? AND kind = 'job'",
       jobId,
     )
     .toArray()[0];
   if (row === undefined) return notFound(jobId);
-  const state = CiSql.logOf(row.at, now);
+  const state = CiSql.logOf(
+    row.at,
+    row.goneAt,
+    CiSql.retentionMs(context.sql),
+    now,
+  );
   if (state.log === "none" || row.bytes === null)
     return notFound(jobId, "the log of job");
   if (state.log === "expired")
@@ -318,8 +378,9 @@ async function claimRunLogs(
   const at = done.attempt;
   const key = logsZipKey(context.entity.repoId, runId, at);
   const mark = CiLogsSql.selectMark(sql, runId, at);
+  const retention = CiSql.retentionMs(sql);
   if (mark?.state === "built") {
-    if (CiSql.logOf(mark.builtAt, now).log === "expired")
+    if (CiSql.logOf(mark.builtAt, null, retention, now).log === "expired")
       throw new HttpError({
         status: 410,
         type: "expired",
@@ -335,7 +396,9 @@ async function claimRunLogs(
       retryAfter: BUILDING_RETRY_S,
     };
   const stored = done.jobs.filter(
-    (j) => j.logBytes !== null && CiSql.logOf(j.logAt, now).log === "stored",
+    (j) =>
+      j.logBytes !== null &&
+      CiSql.logOf(j.logAt, j.logGoneAt, retention, now).log === "stored",
   );
   if (stored.length === 0)
     throw done.jobs.some((j) => j.logAt !== null)
@@ -423,14 +486,19 @@ function builtRunLogs(
 ): Ci.RunLogsBuilt {
   const { context } = access;
   completeAttempt(context, runId, attempt);
-  CiLogsSql.settleBuilt(
-    context.sql,
-    runId,
-    attempt,
-    settle.token,
-    settle.bytes,
-    now,
-  );
+  context.storage.transactionSync(() => {
+    if (
+      CiLogsSql.settleBuilt(
+        context.sql,
+        runId,
+        attempt,
+        settle.token,
+        settle.bytes,
+        now,
+      )
+    )
+      armPrune(context.sql, now + PRUNE_EVERY_MS);
+  });
   return {
     state: "built",
     runId,
@@ -454,6 +522,9 @@ function releaseRunLogs(
 }
 
 export {
+  armPrune,
+  armPruneAt,
+  PRUNE_EVERY_MS,
   BUILD_TIMEOUT_MS,
   BUILDING_RETRY_S,
   builtRunLogs,

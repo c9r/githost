@@ -14,6 +14,7 @@ import migration0007 from "../../migrations/ci/0007-logs.sql";
 import migration0008 from "../../migrations/ci/0008-run-counts.sql";
 import migration0009 from "../../migrations/ci/0009-logs-zip.sql";
 import migration0010 from "../../migrations/ci/0010-dispatch-attempts.sql";
+import migration0011 from "../../migrations/ci/0011-log-retention.sql";
 import type * as Merge from "../merge/merge.ts";
 import type * as Repo from "../repo/repo.ts";
 import type * as Ci from "./ci.ts";
@@ -34,6 +35,7 @@ const ciMigrations: readonly Migration[] = [
     name: "dispatch-attempts",
     sql: migration0010,
   },
+  { aspect: "ci", version: 11, name: "log-retention", sql: migration0011 },
 ];
 
 /** The most failing contexts besides the required ones that one read reports (GitHub's checks box). */
@@ -95,6 +97,7 @@ type CheckRow = {
   readonly updatedAt: number;
   readonly logBytes: number | null;
   readonly logAt: number | null;
+  readonly logGoneAt: number | null;
   readonly workflowName: string | null;
   readonly runEvent: string | null;
 };
@@ -108,7 +111,7 @@ const CHECK_COLUMNS =
   "c.output_title AS outputTitle, c.output_summary AS outputSummary, c.output_text AS outputText, " +
   "c.annotations AS annotations, c.annotations_dropped AS annotationsDropped, c.version AS version, " +
   "c.created_at AS createdAt, c.updated_at AS updatedAt, c.log_bytes AS logBytes, c.log_at AS logAt, " +
-  "w.name AS workflowName, r.event AS runEvent";
+  "c.log_gone_at AS logGoneAt, w.name AS workflowName, r.event AS runEvent";
 
 /** A job's run and workflow, for its workflowName and runEvent (null for an app's check run). */
 const CHECK_RUN_JOIN =
@@ -126,7 +129,12 @@ const steps = (json: string | null): Ci.Step[] => {
   return Array.isArray(v) ? (v as Ci.Step[]) : [];
 };
 
-function fromCheckRow(repoId: number, r: CheckRow): Ci.CheckVal {
+/** A check's row as its value, its log's state under the retention `retentionMs` (retentionMs(sql)). */
+function fromCheckRow(
+  repoId: number,
+  r: CheckRow,
+  retentionMs: number,
+): Ci.CheckVal {
   return {
     repoId,
     checkId: r.checkId,
@@ -155,7 +163,7 @@ function fromCheckRow(repoId: number, r: CheckRow): Ci.CheckVal {
       annotations: r.annotations,
       annotationsDropped: r.annotationsDropped,
     },
-    ...logOf(r.logAt),
+    ...logOf(r.logAt, r.logGoneAt, retentionMs, Date.now()),
     workflowName: r.workflowName,
     runEvent: r.runEvent,
     summaryBytes: null,
@@ -164,8 +172,37 @@ function fromCheckRow(repoId: number, r: CheckRow): Ci.CheckVal {
   };
 }
 
-/** How long a job's stored log is kept (GitHub's default retention), from when it was stored. */
-const LOG_RETENTION_MS = 90 * 24 * 60 * 60 * 1000;
+/** A day, in ms: retention is set in whole days. */
+const DAY_MS = 24 * 60 * 60 * 1000;
+/** The retention a repository has until it sets one (GitHub's default), in days. */
+const DEFAULT_RETENTION_DAYS = 90;
+/** The least retention a repository may set, in days (GitHub's). */
+const MIN_RETENTION_DAYS = 1;
+/** The most retention a repository may set, in days: GitHub's cap for a public repository. */
+const MAX_RETENTION_DAYS = 90;
+/** The default retention in ms: how long a job's stored log is kept, from when it was stored. */
+const LOG_RETENTION_MS = DEFAULT_RETENTION_DAYS * DAY_MS;
+
+/** The repository's log retention, in days: its own setting, else the default. One row. */
+function selectRetentionDays(sql: SqlStorage): number {
+  const row = sql
+    .exec<{ days: number }>("SELECT days FROM ci_retention WHERE id = 1")
+    .toArray()[0];
+  return row?.days ?? DEFAULT_RETENTION_DAYS;
+}
+
+/** The repository's log retention, in ms: what every read decides expiry by. */
+function retentionMs(sql: SqlStorage): number {
+  return selectRetentionDays(sql) * DAY_MS;
+}
+
+/** Set the repository's log retention to `days` (the caller checked the range). */
+function setRetentionDays(sql: SqlStorage, days: number): void {
+  sql.exec(
+    "INSERT INTO ci_retention (id, days) VALUES (1, ?) ON CONFLICT (id) DO UPDATE SET days = excluded.days",
+    days,
+  );
+}
 
 /** A job's log as its row says: stored until it expires, or none yet. */
 interface CheckLog {
@@ -173,9 +210,21 @@ interface CheckLog {
   readonly logExpiresAt: number | null;
 }
 
-function logOf(at: number | null, now = Date.now()): CheckLog {
+/**
+ * A log stored at `at` (null: none), deleted from the bucket at `goneAt` (null: not yet), under the
+ * retention `retentionMs` as it is now: expired once `at` plus it has passed, or once deleted (a
+ * retention lengthened after the prune doesn't bring the bytes back).
+ */
+function logOf(
+  at: number | null,
+  goneAt: number | null,
+  retentionMs: number,
+  now: number,
+): CheckLog {
   if (at === null) return { log: "none", logExpiresAt: null };
-  const expires = at + LOG_RETENTION_MS;
+  const expires = at + retentionMs;
+  if (goneAt !== null)
+    return { log: "expired", logExpiresAt: Math.min(expires, goneAt) };
   return { log: expires <= now ? "expired" : "stored", logExpiresAt: expires };
 }
 
@@ -331,7 +380,9 @@ function selectCheck(
       checkId,
     )
     .toArray()[0];
-  return row === undefined ? undefined : fromCheckRow(repoId, row);
+  return row === undefined
+    ? undefined
+    : fromCheckRow(repoId, row, retentionMs(sql));
 }
 
 /** What a check run's update sets: its state, its links and its output (name and head stay). */
@@ -390,6 +441,7 @@ function selectChecksAt(
   after: string,
   limit: number,
 ): Ci.CheckVal[] {
+  const retention = retentionMs(sql);
   return sql
     .exec<CheckRow>(
       "SELECT " +
@@ -402,7 +454,7 @@ function selectChecksAt(
       limit,
     )
     .toArray()
-    .map((r) => fromCheckRow(repoId, r));
+    .map((r) => fromCheckRow(repoId, r, retention));
 }
 
 /**
@@ -418,6 +470,7 @@ function selectChecksByState(
 ): Ci.CheckVal[] {
   const rank = after?.rank ?? -1;
   const name = after?.name ?? "";
+  const retention = retentionMs(sql);
   return sql
     .exec<CheckRow>(
       "SELECT " +
@@ -432,7 +485,7 @@ function selectChecksByState(
       limit,
     )
     .toArray()
-    .map((r) => fromCheckRow(repoId, r));
+    .map((r) => fromCheckRow(repoId, r, retention));
 }
 
 /**
@@ -799,8 +852,15 @@ export type {
   RollupCursor,
 };
 export {
+  DAY_MS,
+  DEFAULT_RETENTION_DAYS,
+  MIN_RETENTION_DAYS,
+  MAX_RETENTION_DAYS,
   LOG_RETENTION_MS,
   logOf,
+  retentionMs,
+  selectRetentionDays,
+  setRetentionDays,
   CHECK_COLUMNS,
   CHECK_RUN_JOIN,
   fromCheckRow,

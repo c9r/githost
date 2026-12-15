@@ -306,6 +306,20 @@ interface CiLogDownload {
   readonly size: number;
 }
 
+/**
+ * The repository's log retention (GET/PUT /ci/retention; GitHub's artifact-and-log-retention):
+ * `days` a log or logs ZIP is kept after it's stored, and the most it may be set to.
+ */
+interface CiLogRetention {
+  readonly days: number;
+  readonly maxDays: number;
+}
+
+/** PUT /ci/retention's body: the retention to set, in days. */
+interface CiLogRetentionSet {
+  readonly days: number;
+}
+
 /** The runner's word that a job's log is stored, with the size the engine answered. */
 interface CiLogStored {
   readonly bytes: number;
@@ -439,6 +453,8 @@ export type {
   CiJobAnswer as JobAnswer,
   CiLogUpload as LogUpload,
   CiLogStored as LogStored,
+  CiLogRetention as LogRetention,
+  CiLogRetentionSet as LogRetentionSet,
   CiLogPage as LogPage,
   CiLogDownload as LogDownload,
   CiRunLogs as RunLogs,
