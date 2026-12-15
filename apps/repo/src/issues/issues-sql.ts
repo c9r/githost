@@ -1703,16 +1703,22 @@ type ClosingRow = {
   readonly actorOwnerId: number | null;
   readonly old: string;
   readonly new: string;
-  readonly after: string | null;
+  readonly started: number;
+  readonly start: string | null;
+  readonly done: number;
   readonly attempts: number;
+  readonly failingSince: number | null;
 };
 
 const CLOSING_COLUMNS =
-  "id, actor_id AS actorId, actor_owner_id AS actorOwnerId, old, new, after, attempts";
+  "id, actor_id AS actorId, actor_owner_id AS actorOwnerId, old, new, started, start, done, " +
+  "attempts, failing_since AS failingSince";
 
 /**
- * A range for `by` (null: no one) moving the branch from `old` to `new`: an unstarted range of the
- * same pusher is widened to `new` (its id returned, nothing to enqueue); else a new one (`created`).
+ * A range for `by` (null: no one) moving the branch from `old` to `new`. When the newest range is
+ * this pusher's and no step has begun reading it, it's widened to `new` (its id returned, nothing
+ * to enqueue): widening one being read would lose what it gained, and widening past another
+ * pusher's would credit their commits to this one. Else a new range (`created`).
  */
 function putClosing(
   sql: SqlStorage,
@@ -1720,15 +1726,18 @@ function putClosing(
   old: string,
   next: string,
 ): { readonly id: number; readonly created: boolean } {
-  const waiting = sql
-    .exec<{ id: number }>(
-      "SELECT id FROM issue_closing WHERE after IS NULL AND attempts = 0 AND actor_id IS ? ORDER BY id DESC LIMIT 1",
-      by?.accountId ?? null,
+  const newest = sql
+    .exec<{ id: number; actorId: number | null; started: number }>(
+      "SELECT id, actor_id AS actorId, started FROM issue_closing ORDER BY id DESC LIMIT 1",
     )
     .toArray()[0];
-  if (waiting !== undefined) {
-    sql.exec("UPDATE issue_closing SET new = ? WHERE id = ?", next, waiting.id);
-    return { id: waiting.id, created: false };
+  if (
+    newest !== undefined &&
+    newest.started === 0 &&
+    newest.actorId === (by?.accountId ?? null)
+  ) {
+    sql.exec("UPDATE issue_closing SET new = ? WHERE id = ?", next, newest.id);
+    return { id: newest.id, created: false };
   }
   const id = sql
     .exec<{ id: number }>(
@@ -1751,23 +1760,43 @@ function selectClosing(sql: SqlStorage, id: number): ClosingRow | undefined {
     .toArray()[0];
 }
 
-/** The range read through `after`: the next page starts past it. */
-function advanceClosing(sql: SqlStorage, id: number, after: string): void {
+/** A step begins reading the range: it's no longer widened. */
+function startClosing(sql: SqlStorage, id: number): void {
+  sql.exec("UPDATE issue_closing SET started = 1 WHERE id = ?", id);
+}
+
+/** The next page walks from `start` (JSON commit ids); a read succeeded. */
+function pageClosing(sql: SqlStorage, id: number, start: string): void {
   sql.exec(
-    "UPDATE issue_closing SET after = ?, attempts = 0 WHERE id = ?",
-    after,
+    "UPDATE issue_closing SET start = ?, done = 0, attempts = 0, failing_since = NULL WHERE id = ?",
+    start,
     id,
   );
 }
 
-/** A failed read counted; the attempts so far. */
-function failClosing(sql: SqlStorage, id: number): number {
+/** The current page handled through its `done` oldest commits; a read succeeded. */
+function partClosing(sql: SqlStorage, id: number, done: number): void {
+  sql.exec(
+    "UPDATE issue_closing SET done = ?, attempts = 0, failing_since = NULL WHERE id = ?",
+    done,
+    id,
+  );
+}
+
+/** A failed read counted: the attempts in a row, and when the first of them was. */
+function failClosing(
+  sql: SqlStorage,
+  id: number,
+  now: number,
+): { readonly attempts: number; readonly failingSince: number } {
   return sql
-    .exec<{ attempts: number }>(
-      "UPDATE issue_closing SET attempts = attempts + 1 WHERE id = ? RETURNING attempts",
+    .exec<{ attempts: number; failingSince: number }>(
+      "UPDATE issue_closing SET attempts = attempts + 1, failing_since = COALESCE(failing_since, ?) " +
+        "WHERE id = ? RETURNING attempts, failing_since AS failingSince",
+      now,
       id,
     )
-    .one().attempts;
+    .one();
 }
 
 function deleteClosing(sql: SqlStorage, id: number): void {
@@ -1777,7 +1806,9 @@ function deleteClosing(sql: SqlStorage, id: number): void {
 export {
   putClosing,
   selectClosing,
-  advanceClosing,
+  startClosing,
+  pageClosing,
+  partClosing,
   failClosing,
   deleteClosing,
   issuesMigrations as migrations,

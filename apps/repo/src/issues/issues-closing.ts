@@ -5,12 +5,20 @@
 // pull request; the closer is credited: the pull's merger, else whoever moved the branch.
 //
 // RefsOps.applyRefs arms it in the move's transaction (armClosing): a range `old..new` for its pusher
-// (issue_closing), an unstarted range of the same pusher widened rather than a second one. Each
-// issues/closes step reads one page of `new ^old` (the engine's log, at most CLOSING_PAGE commits,
-// so a force-push reads only what's new and a long push never grows one step), closes locally, and
-// enqueues the next page or ends. Subrequests per step: the engine 1, and the directory 1 when a
-// commit names an `owner/name#n` (to know this repository's owner's login). Must not be lost: a
-// failed read is counted and retried later, and a range that keeps failing is dropped, logged.
+// (issue_closing). While the newest range is the same pusher's and no step has begun reading it, a
+// push widens it rather than making a second. Each issues/closes step reads one page of `new ^old`
+// (the engine's log, at most CLOSING_PAGE commits, so a force-push reads only what's new and a long
+// push never grows one step), closes locally, and enqueues the next or ends. The next page walks
+// from the page's frontier (the parents it didn't reach, and the starts it didn't get to) with
+// `old` still hidden, so no page re-walks the ones before it. A step closes at most CLOSES_PER_STEP
+// references, oldest commit first; the rest of the page is the next step's (the same page read
+// again, the handled commits skipped). Subrequests per step: the engine 1, and the directory 1 when
+// a commit names an `owner/name#n` (to know this repository's owner's login).
+//
+// Must not be lost: a failed read is counted and tried again later, backing off to hourly, and the
+// range is kept. It's dropped, logged, only when the engine says the read itself is wrong (400 or
+// 404), or when reads have failed for CLOSING_GIVE_UP_MS: by then its commits are gone (a force-push
+// collected), not the engine briefly down.
 import { canStill } from "../repo/can.ts";
 import * as ActsSql from "../acts/acts-sql.ts";
 import * as Acts from "../acts/acts.ts";
@@ -26,10 +34,17 @@ import type * as Issues from "./issues.ts";
 
 /** Commits one step reads. */
 const CLOSING_PAGE = 100;
-/** A failed read is tried again this much later. */
+/** References one step closes, at most (each a few reads and writes in its transaction). */
+const CLOSES_PER_STEP = 100;
+/** References one text names that are read, at most: one commit always fits a step. */
+const CLOSING_REFS = 50;
+/** Where a page walks from, at most: a frontier past it (octopus merges) is cut, logged. */
+const CLOSING_FRONTIER = 256;
+/** A failed read is tried again this much later, doubling to CLOSING_RETRY_MAX_MS. */
 const CLOSING_RETRY_MS = 60_000;
-/** Failed reads in a row before a range is dropped. */
-const CLOSING_ATTEMPTS = 5;
+const CLOSING_RETRY_MAX_MS = 60 * 60_000;
+/** Reads failing this long drop the range. */
+const CLOSING_GIVE_UP_MS = 2 * 24 * 60 * 60_000;
 
 /** A closing reference: `#n` (repo null) or `owner/name#n`. */
 interface ClosingRef {
@@ -60,6 +75,7 @@ function closingReferences(text: string | null): ClosingRef[] {
     const key = repo.toLowerCase() + "#" + String(number);
     if (!out.has(key))
       out.set(key, { repo: repo === "" ? null : repo, number });
+    if (out.size >= CLOSING_REFS) break;
   }
   return [...out.values()];
 }
@@ -120,8 +136,19 @@ function closeOne(
   const row = IssuesSql.selectRow(access.context.sql, number);
   if (row === undefined || row.isPull !== 0 || row.state !== "open")
     return false;
+  // Whoever moves the default branch or merges into it can write here: its owner or a collaborator.
+  const by = Acts.actorOf(act);
   const acting: Issues.Acting | null =
-    by === null ? null : { actor: by, role: null, relation: "none" };
+    by === null
+      ? null
+      : recorded({
+          actor: by,
+          role: null,
+          relation:
+            by.accountId === access.context.entity.ownerId
+              ? "owner"
+              : "collaborator",
+        });
   IssuesOps.setState(
     access,
     acting,
@@ -137,9 +164,56 @@ function closeOne(
   return true;
 }
 
+/** A failed read: tried again later, backing off, or the range dropped once it has failed too long. */
+function retry(
+  access: Repo.ContextAccess,
+  message: ClosesMessage,
+  range: IssuesSql.ClosingRow,
+  why: string,
+  now: number,
+): void {
+  const { sql } = access.context;
+  const failed = IssuesSql.failClosing(sql, range.id, now);
+  if (now - failed.failingSince >= CLOSING_GIVE_UP_MS) {
+    console.error(
+      "issues/closes: dropping the range " +
+        range.old +
+        ".." +
+        range.new +
+        " after " +
+        String(failed.attempts) +
+        " failed reads: " +
+        why,
+    );
+    IssuesSql.deleteClosing(sql, range.id);
+    return;
+  }
+  QueueSql.enqueue(sql, message, {
+    priority: Queue.PRIORITY_BACKGROUND,
+    scheduled:
+      now +
+      Math.min(
+        CLOSING_RETRY_MS * 2 ** Math.min(failed.attempts - 1, 10),
+        CLOSING_RETRY_MAX_MS,
+      ),
+  });
+}
+
+/** Where the page after `commits` walks from: what they didn't reach of `start` and their parents. */
+function frontier(
+  start: readonly string[],
+  commits: readonly CodeEngineCommit[],
+): string[] {
+  const read = new Set(commits.map((c) => c.oid));
+  const next = new Set<string>();
+  for (const oid of [...start, ...commits.flatMap((c) => c.parents)])
+    if (!read.has(oid)) next.add(oid);
+  return [...next];
+}
+
 /**
- * issues/closes: one page of a range. Never lets a throw out: a failed read is counted and retried
- * later; the range is dropped after CLOSING_ATTEMPTS in a row.
+ * issues/closes: one page of a range. Never lets a throw out: a failed read is counted and tried
+ * again later (retry).
  */
 async function closesStep(
   access: Repo.ContextAccess,
@@ -150,23 +224,21 @@ async function closesStep(
   const { sql } = context;
   const range = IssuesSql.selectClosing(sql, message.id);
   if (range === undefined) return;
+  // Before the read: a push from here on makes a range of its own.
+  if (range.started === 0) IssuesSql.startClosing(sql, range.id);
+  const start =
+    range.start === null ? [range.new] : (JSON.parse(range.start) as string[]);
   let commits: CodeEngineCommit[];
   try {
     const answer = await context.ports.engine.code<CodeEngineCommit[]>(
       await codeGrant(context, null),
       "log",
-      {
-        start: [range.new],
-        hide: [range.old],
-        limit: CLOSING_PAGE,
-        after: range.after,
-      },
+      { start, hide: [range.old], limit: CLOSING_PAGE },
     );
     if (!answer.ok) {
-      if (answer.status < 500) {
-        // Refused (the engine's caps): nothing more can be read of this range.
+      if (answer.status === 400 || answer.status === 404) {
         console.error(
-          "issues/closes: the engine refused the range " +
+          "issues/closes: the engine can't read the range " +
             range.old +
             ".." +
             range.new +
@@ -176,29 +248,18 @@ async function closesStep(
         IssuesSql.deleteClosing(sql, range.id);
         return;
       }
-      throw new Error(answer.message);
+      retry(access, message, range, answer.message, now);
+      return;
     }
     commits = answer.value;
   } catch (error) {
-    const attempts = IssuesSql.failClosing(sql, range.id);
-    if (attempts >= CLOSING_ATTEMPTS) {
-      console.error(
-        "issues/closes: dropping the range " +
-          range.old +
-          ".." +
-          range.new +
-          " after " +
-          String(attempts) +
-          " failed reads: " +
-          (error instanceof Error ? error.message : String(error)),
-      );
-      IssuesSql.deleteClosing(sql, range.id);
-      return;
-    }
-    QueueSql.enqueue(sql, message, {
-      priority: Queue.PRIORITY_BACKGROUND,
-      scheduled: now + CLOSING_RETRY_MS,
-    });
+    retry(
+      access,
+      message,
+      range,
+      error instanceof Error ? error.message : String(error),
+      now,
+    );
     return;
   }
   const merged = new Map(
@@ -207,20 +268,33 @@ async function closesStep(
       commits.map((c) => c.oid),
     ).map((p) => [p.mergedOid, p]),
   );
-  const named = commits.map((c) => {
-    const pull = merged.get(c.oid);
-    return {
-      commit: c,
-      pull,
-      refs: [
-        ...closingReferences(c.message),
-        ...(pull === undefined ? [] : closingReferences(pull.body)),
-      ],
-    };
-  });
+  // Oldest first, as the commits landed; the ones a step before this handled skipped.
+  const named = [...commits]
+    .reverse()
+    .slice(range.done)
+    .map((c) => {
+      const pull = merged.get(c.oid);
+      return {
+        commit: c,
+        pull,
+        refs: [
+          ...closingReferences(c.message),
+          ...(pull === undefined ? [] : closingReferences(pull.body)),
+        ],
+      };
+    });
+  // As many commits as fit a step; the rest are the next step's.
+  let fit = 0;
+  let refs = 0;
+  for (const n of named) {
+    if (fit > 0 && refs + n.refs.length > CLOSES_PER_STEP) break;
+    refs += n.refs.length;
+    fit += 1;
+  }
+  const handled = named.slice(0, fit);
   // This repository's owner's login, only when a reference is qualified: one directory read.
   let ownerLogin: string | null = null;
-  if (named.some((n) => n.refs.some((r) => r.repo !== null))) {
+  if (handled.some((n) => n.refs.some((r) => r.repo !== null))) {
     try {
       ownerLogin =
         (await context.ports.directory.codeOwners(context.entity.ownerId, []))
@@ -231,8 +305,7 @@ async function closesStep(
   }
   const moved = ActsSql.select(sql, range.act);
   context.storage.transactionSync(() => {
-    // Oldest first, as the commits landed.
-    for (const n of [...named].reverse()) {
+    for (const n of handled) {
       const by: Repo.Actor | null =
         n.pull === undefined
           ? pusher
@@ -248,15 +321,43 @@ async function closesStep(
             now,
           );
     }
-    const last = commits.at(-1);
-    if (commits.length < CLOSING_PAGE || last === undefined) {
+    if (fit < named.length) {
+      IssuesSql.partClosing(sql, range.id, range.done + fit);
+      QueueSql.enqueue(sql, message, { priority: Queue.PRIORITY_BACKGROUND });
+      return;
+    }
+    const next = frontier(start, commits);
+    if (commits.length < CLOSING_PAGE || next.length === 0) {
       IssuesSql.deleteClosing(sql, range.id);
       return;
     }
-    IssuesSql.advanceClosing(sql, range.id, last.oid);
+    if (next.length > CLOSING_FRONTIER)
+      console.error(
+        "issues/closes: the range " +
+          range.old +
+          ".." +
+          range.new +
+          " branches past " +
+          String(CLOSING_FRONTIER) +
+          " heads; reading the first of them",
+      );
+    IssuesSql.pageClosing(
+      sql,
+      range.id,
+      JSON.stringify(next.slice(0, CLOSING_FRONTIER)),
+    );
     QueueSql.enqueue(sql, message, { priority: Queue.PRIORITY_BACKGROUND });
   });
 }
 
 export type { ClosesMessage, ClosingRef };
-export { CLOSING_PAGE, armClosing, closesStep, closingReferences };
+export {
+  CLOSING_PAGE,
+  CLOSES_PER_STEP,
+  CLOSING_REFS,
+  CLOSING_RETRY_MAX_MS,
+  CLOSING_GIVE_UP_MS,
+  armClosing,
+  closesStep,
+  closingReferences,
+};
