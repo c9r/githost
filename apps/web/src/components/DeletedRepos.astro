@@ -38,7 +38,7 @@ const { owner, rows, here, confirming } = Astro.props;
                 <span class="set-icon" aria-hidden="true"><Icon name="repo" /></span>
                 <div class="set-row-main">
                   <p class="set-row-h"><span class="set-name">{owner}/{r.name}</span></p>
-                  <p class="set-row-d">Deleted <Time at={r.deletedAt} /> · restorable until <Time at={r.until} format="date" /></p>
+                  <p class="set-row-d">Deleted <Time at={r.deletedAt} /> · restorable until <Time at={r.until} format="long" /></p>
                 </div>
               </div>
               {confirming !== r.id && <div class="set-row-side"><Button size="sm" href={`${here}?${new URLSearchParams({ confirm: "restore", id: String(r.id) })}#restore`} aria-label={`Restore ${owner}/${r.name}`}>Restore…</Button></div>}
