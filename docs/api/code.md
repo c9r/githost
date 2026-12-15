@@ -71,7 +71,9 @@ One commit with `"stats"` and `"files"`: GitHub's file shape, `{"sha", "filename
 "blob_url", "raw_url", "contents_url", "patch"?, "previous_filename"?}`. As GitHub: the first
 300 files, and past them `Link` headers (`rel="next"`, `rel="last"`) to the rest in pages of 100
 (`?per_page=` at most 100, and `?page=`), up to 3,000 files. `stats` counts every file. A commit
-of more than 3,000 files says so in `x-githost-truncated: 3000 of <n> files listed`.
+of more than 3,000 files says so in `x-githost-truncated`. Ours: `"total_files"` (at least that
+many, past 3,000), `"files_truncated"` when the list, or all its pages, stops short of them, and
+`"patch_too_large"` on a text file whose patch is too large to show.
 
 ### `GET /api/v3/repos/{owner}/{repo}/compare/{base}...{head}?page=1&per_page=250`
 `{"url", "html_url", "permalink_url", "diff_url", "patch_url", "base_commit": {"sha", "url"},
