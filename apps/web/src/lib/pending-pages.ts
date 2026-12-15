@@ -47,7 +47,6 @@ export const PENDING_PAGES: ReadonlySet<string> = new Set([
   "/settings/notifications",
   "/settings/notifications/renew",
   "/settings/tokens",
-  "/settings/watching",
 ]);
 
 /** Whether the page at `routePattern` (Astro's ctx.routePattern) still reaches the gateway. */
