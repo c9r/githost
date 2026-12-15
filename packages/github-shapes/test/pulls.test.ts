@@ -237,7 +237,7 @@ void describe("pull requests", () => {
     assert.equal(j.merged_by?.login, "acme");
     assert.equal(j.mergeable, null);
     assert.equal(j.mergeable_state, "unknown");
-    assert.equal(j.review_state, "approved");
+    assert.equal(j.review_state, "merged");
     assert.equal("provenance" in j, false);
   });
 

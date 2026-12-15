@@ -835,11 +835,15 @@ export function pullCommitOf(c: {
   };
 }
 
-/** A pull's viewer as abilities() reads it: the issue part's, and whether they may review. */
+/**
+ * A pull's viewer as abilities() reads it: the issue part's, and whether they may give a verdict
+ * (the Repo's `approve`: pulls:review's write, never on their own pull request). Commenting is the
+ * issue part's can_comment.
+ */
 export function pullViewerOf(v: Pulls.Viewer, p: Pulls.Stored): Viewer {
   const out = viewerOf(v);
   const reasons = out.reasons ?? {};
-  const review = v.pull.review;
+  const review = v.pull.approve;
   out.can_review = review.allowed;
   if (!review.allowed)
     reasons.can_review = {

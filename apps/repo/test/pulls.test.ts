@@ -1547,7 +1547,9 @@ describe("pulls: the page read", () => {
       "You can't approve your own pull request.",
     );
     expect(out.author.viewer.pull.resolve.allowed).toBe(true);
-    expect(out.reader.approve.allowed).toBe(true);
+    // A verdict is pulls:review's, which asks write: a reader may comment, not approve.
+    expect(out.reader.review.allowed).toBe(true);
+    expect(out.reader.approve.allowed).toBe(false);
     expect(out.reader.dismiss.allowed).toBe(false);
     expect(out.anonymous.review.hint).toBe("Sign in to review.");
   });

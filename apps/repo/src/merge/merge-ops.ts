@@ -247,21 +247,26 @@ function recordCheck(
   if (pull === undefined) return false;
   const merge = check.methods.merge.state;
   const rebase = check.methods.rebase.state;
-  PullsOps.recordFacts(access, number, {
-    head: check.head,
-    mergeable:
-      merge === "conflict"
-        ? "conflicting"
-        : merge === "unavailable"
-          ? "unknown"
-          : "clean",
-    rebaseable: rebase === "unavailable" ? null : rebase !== "conflict",
-    // mergeability doesn't count commits: the push path's count stays.
-    commits: pull.commits,
-    additions: size?.additions ?? pull.additions,
-    deletions: size?.deletions ?? pull.deletions,
-    changedFiles: size?.files ?? pull.changedFiles,
-  });
+  PullsOps.recordFacts(
+    access,
+    number,
+    {
+      head: check.head,
+      mergeable:
+        merge === "conflict"
+          ? "conflicting"
+          : merge === "unavailable"
+            ? "unknown"
+            : "clean",
+      rebaseable: rebase === "unavailable" ? null : rebase !== "conflict",
+      // mergeability doesn't count commits: the push path's count stays.
+      commits: pull.commits,
+      additions: size?.additions ?? pull.additions,
+      deletions: size?.deletions ?? pull.deletions,
+      changedFiles: size?.files ?? pull.changedFiles,
+    },
+    check.at,
+  );
   if (MergeSql.selectAutoMerge(context.sql, number) !== null)
     requestAttempt(access, number, check.at);
   return true;
