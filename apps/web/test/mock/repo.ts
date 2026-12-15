@@ -2457,6 +2457,21 @@ export class RepoDomain {
         columnsEditable: writes,
       });
     }
+    // Open issue files like a title: here, those sharing a word of it (repo's matcher is stricter).
+    if (request.method === "GET" && url.pathname === "/record/similar") {
+      const words = (url.searchParams.get("title") ?? "")
+        .toLowerCase()
+        .split(/\W+/)
+        .filter((w) => w.length >= 3);
+      const items = [...BOARD_CARDS].flatMap(([path, card]) => {
+        const title = /title: (.*)/.exec(card.text)?.[1] ?? path;
+        return !card.text.includes("state: done") &&
+          words.some((w) => title.toLowerCase().includes(w))
+          ? [{ path, title, project: "csv" }]
+          : [];
+      });
+      return json({ items });
+    }
     // The board's cards as issue files, by path, split by the closed state ("done") and counted.
     if (request.method === "GET" && url.pathname === "/record/files") {
       const is = url.searchParams.get("is");
