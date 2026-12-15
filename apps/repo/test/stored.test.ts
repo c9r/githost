@@ -41,6 +41,10 @@ async function repo(failures = 0): Promise<{
         if (left-- > 0) throw new Error("tenant unavailable");
         settles.push(s);
       },
+      deliver: async (_t, b) => ({
+        acked: b.events.at(-1)?.seq ?? 0,
+        refused: [],
+      }),
       unlist: async () => {},
     },
     directory: {
