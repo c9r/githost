@@ -15,7 +15,8 @@ import { RESTORE_WINDOW_MS } from "@githost/lib/versions";
 import type * as Reach from "../src/tenant/reach/reach.ts";
 import { TEST_KEYS } from "./keys.ts";
 import { testSeal } from "./seal.ts";
-import { noEngine } from "./fixtures/engine-fake.ts";
+import * as PacksActor from "../src/packs/packs-actor.ts";
+import { enginePacks } from "./fixtures/engine-fake.ts";
 
 const OWNER = 11;
 const OTHER = 22;
@@ -27,6 +28,9 @@ interface Fakes {
   readonly tenant: { up: boolean; full: boolean };
   /** Every event the Tenant took, in order. */
   readonly sent: { readonly type: string; readonly createdAt?: number }[];
+  /** The engine's R2 (enginePacks): the keys stored, and its list and delete calls. */
+  readonly stored: Set<string>;
+  readonly packCalls: string[];
   readonly ports: Repo.Ports;
 }
 
@@ -36,9 +40,13 @@ function fakes(
   const calls: string[] = [];
   const tenant = { up: true, full: false };
   const sent: { readonly type: string; readonly createdAt?: number }[] = [];
+  const stored = new Set<string>();
+  const packCalls: string[] = [];
   return {
     calls,
     tenant,
+    stored,
+    packCalls,
     sent,
     ports: {
       tenant: {
@@ -80,7 +88,8 @@ function fakes(
           calls.push(`unlist ${String(repoId)}`);
         },
       },
-      engine: noEngine,
+      // Listed two at a time, so a purge takes more than one page.
+      engine: enginePacks(stored, packCalls, 2),
       inbox: {
         deliver: async (_a, b) => ({
           acked: b.events.at(-1)?.seq ?? 0,
@@ -152,6 +161,12 @@ async function repo(
   });
   expect(made.status).toBe(201);
   return { stub, name, repoId };
+}
+
+/** Three packs of the repository's own in the engine's R2, and one of another repository's. */
+function storePacks(f: Fakes, repoId: number): void {
+  for (const k of ["a", "b", "c"]) f.stored.add(`r${String(repoId)}/${k}.pack`);
+  f.stored.add("r999999/other.pack");
 }
 
 /** Run the alarm until nothing due is left (or the object is wiped): each scheduled step made due. */
@@ -321,9 +336,10 @@ describe("Repo shell", () => {
     );
   });
 
-  it("restores within the window, as itself: the payer reserves, the directory row comes back", async () => {
+  it("restores within the window, as itself: the payer reserves, the directory row comes back, its packs kept", async () => {
     const f = fakes();
     const { stub, repoId } = await repo("private", f);
+    storePacks(f, repoId);
     const restore = async (id: number | null): Promise<Response> =>
       stub.fetch("https://repo/restore", {
         method: "POST",
@@ -390,12 +406,16 @@ describe("Repo shell", () => {
         ).toBe("live");
       },
     );
+    // The packs were never listed for deletion: only a purge does that, and none began.
+    expect(f.packCalls).toEqual([]);
+    expect(f.stored.size).toBe(4);
   });
 
   it("purges by an admin, or at the window's end, freeing the name and wiping the object", async () => {
     for (const how of ["admin", "window", "site"] as const) {
       const f = fakes();
       const { stub, repoId } = await repo("private", f);
+      storePacks(f, repoId);
       const purge = (headers: Record<string, string>): Promise<Response> =>
         stub.fetch("https://repo/purge", { method: "POST", headers });
       expect((await purge(await as(OWNER))).status).toBe(409);
@@ -432,6 +452,28 @@ describe("Repo shell", () => {
       expect(f.calls.slice(-2), how).toEqual([
         `unlist ${String(repoId)}`,
         `release ${String(repoId)}`,
+      ]);
+      // The name is free at once; the packs wait out the grace (a fetch planned before the purge
+      // may still be reading them), then go a page a step. Another repository's stay.
+      expect(f.packCalls, how).toEqual([]);
+      expect(f.stored.size, how).toBe(4);
+      await runInDurableObject(
+        stub,
+        (_instance: RepoDomain, state: DurableObjectState) => {
+          state.storage.sql.exec(
+            "UPDATE repo_deletion SET purged_at = purged_at - ?",
+            PacksActor.PURGE_GRACE_MS,
+          );
+        },
+      );
+      await drain(stub);
+      expect([...f.stored], how).toEqual(["r999999/other.pack"]);
+      expect(f.packCalls, how).toEqual([
+        "list",
+        "delete",
+        "list",
+        "delete",
+        "list",
       ]);
       await runInDurableObject(
         stub,
