@@ -456,12 +456,15 @@ async function routeIssues(
     case "GET /milestones": {
       await can(access, "issues:read");
       const q = url.searchParams.get("q");
+      const state =
+        Parse.queryOneOf(url, "state", ["open", "closed", "all"]) ?? "open";
       if (q !== null)
         return json(
           IssuesSql.selectMilestonePicker(
             sql,
             repoId,
             q,
+            state,
             Parse.queryLimit(url, DEFAULT_LIMIT),
           ),
         );
@@ -469,7 +472,7 @@ async function routeIssues(
         IssuesSql.selectMilestones(
           sql,
           repoId,
-          Parse.queryOneOf(url, "state", ["open", "closed", "all"]) ?? "open",
+          state,
           Parse.queryAfter(url),
           Parse.queryLimit(url, DEFAULT_LIMIT),
         ),
