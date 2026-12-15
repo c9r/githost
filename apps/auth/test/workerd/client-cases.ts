@@ -345,11 +345,11 @@ const SERVICE_CASES: Readonly<Record<keyof typeof ServiceF, Case>> = {
     call: (sent) =>
       CALLS["POST /service/signin/links"](ServiceF.signInLink, sent),
   },
-  signInLinkNone: {
-    f: ServiceF.signInLinkNone,
+  signInLinkRevoke: {
+    f: ServiceF.signInLinkRevoke,
     call: (sent) =>
       CALLS["DELETE /service/signin/links/:login"](
-        ServiceF.signInLinkNone,
+        ServiceF.signInLinkRevoke,
         sent,
       ),
   },
