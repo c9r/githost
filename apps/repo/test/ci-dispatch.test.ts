@@ -452,6 +452,35 @@ describe("ci/dispatch", () => {
     expect(await queued(w)).toEqual([]);
   });
 
+  it("holds pending dispatches while the repository has MAX_IN_FLIGHT in flight, and looks again later", async () => {
+    const w = await world();
+    for (let i = 0; i < 3; i++)
+      await pushed(w, "refs/heads/c" + String(i), ZERO, A);
+    // Runs not yet completed, as the kept counts hold them: one short of the cap.
+    await withAccess(w, (a) =>
+      a.context.sql.exec(
+        "INSERT INTO ci_run_counts (dim, value, n) VALUES ('status', 'in_progress', ?) " +
+          "ON CONFLICT (dim, value) DO UPDATE SET n = excluded.n",
+        CiDispatchOps.MAX_IN_FLIGHT - 1,
+      ),
+    );
+    const now = Date.now();
+    await step(w, now);
+    // Room for one: it's sent, and, sent and not yet registered, it's in flight too.
+    expect(w.sent).toHaveLength(1);
+    expect(await queued(w)).toEqual([now + 30_000]);
+    await step(w, now + 30_000);
+    expect(w.sent).toHaveLength(1);
+    // Once its runs complete there's room again.
+    await withAccess(w, (a) =>
+      a.context.sql.exec(
+        "UPDATE ci_run_counts SET n = 0 WHERE dim = 'status' AND value = 'in_progress'",
+      ),
+    );
+    await step(w, now + 60_000);
+    expect(w.sent).toHaveLength(3);
+  });
+
   it("makes a pull_request dispatch of a pull opened, reopened or pushed to, a fork's marked", async () => {
     const w = await world();
     const sent = await runInDurableObject(
@@ -1269,6 +1298,18 @@ describe("run control", () => {
         )
       ).json(),
     ).toEqual({ cancel: true });
+    // It reaches none of the next attempt's jobs: no report, no token, no log (main's rule).
+    const stale = await report(
+      w,
+      id0,
+      jobId("build", reg2),
+      { status: "completed", conclusion: "success" },
+      seal0,
+    );
+    expect(stale.status).toBe(403);
+    expect(await jobsOf(w, reg.runId)).toMatchObject({
+      build: ["queued", null],
+    });
   });
 
   it("re-runs one job and what needs it; cancels a running run and a re-run still waiting", async () => {

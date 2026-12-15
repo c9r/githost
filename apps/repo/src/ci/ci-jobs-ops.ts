@@ -179,8 +179,12 @@ function applyJobReport(
   return context.storage.transactionSync(() => {
     const before = CiRunsSql.selectJob(sql, repoId, jobId) ?? notFound(jobId);
     const runId = before.runId ?? notFound(jobId);
-    // A dispatch's claims reach its own runs' jobs only.
-    if (!CiDispatchSql.registeredRun(sql, ref, runId))
+    // A dispatch's claims reach its own run attempts' jobs only: a superseded attempt's runner
+    // can't report the next attempt's.
+    if (
+      before.attempt === null ||
+      !CiDispatchSql.registeredRun(sql, ref, runId, before.attempt)
+    )
       throw new HttpError({
         status: 403,
         type: "forbidden",

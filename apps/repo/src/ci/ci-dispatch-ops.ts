@@ -24,6 +24,17 @@ import * as CiSql from "./ci-sql.ts";
 const DISPATCH_BATCH = 4;
 /** A dispatch no runner has taken for this long fails. */
 const DISPATCH_HORIZON_MS = 6 * 3600_000;
+/**
+ * The most CI a repository has in flight, as main held it: runs not yet completed, and dispatches
+ * sent that no run registered yet. Past it, pending dispatches wait, so a push of many branches
+ * doesn't start a runner for each at once.
+ */
+const MAX_IN_FLIGHT = 20;
+/** How recent a sent, unregistered dispatch must be to count as in flight (the runner registers its
+ * runs as soon as it reads the workflows; one that never does stops holding room). */
+const UNREGISTERED_MS = 10 * 60_000;
+/** While the repository is at MAX_IN_FLIGHT, how long before the next step looks again. */
+const IN_FLIGHT_WAIT_MS = 30_000;
 const ZERO_OID = "0".repeat(40);
 const OID = /^[0-9a-f]{40}$/;
 
@@ -277,9 +288,18 @@ function armDispatch(sql: Repo.Context["sql"], due: number): void {
  */
 async function sendDue(context: Repo.Context, now: number): Promise<void> {
   const { sql, ports } = context;
-  const due = context.storage.transactionSync(() => {
+  const { due, room } = context.storage.transactionSync(() => {
     CiDispatchSql.disarm(sql);
-    return CiDispatchSql.selectDue(sql, now, DISPATCH_BATCH);
+    const room =
+      MAX_IN_FLIGHT -
+      CiDispatchSql.countInFlight(sql, now - UNREGISTERED_MS, MAX_IN_FLIGHT);
+    return {
+      due:
+        room > 0
+          ? CiDispatchSql.selectDue(sql, now, Math.min(DISPATCH_BATCH, room))
+          : [],
+      room,
+    };
   });
   const live: Dispatch.Val[] = [];
   for (const d of due) {
@@ -346,7 +366,12 @@ async function sendDue(context: Repo.Context, now: number): Promise<void> {
   }
   context.storage.transactionSync(() => {
     const next = CiDispatchSql.selectNextDue(sql);
-    if (next !== null) armDispatch(sql, Math.max(next, now));
+    // At the cap (this step took the last room), look again in a while rather than at once.
+    if (next !== null)
+      armDispatch(
+        sql,
+        Math.max(next, room > due.length ? now : now + IN_FLIGHT_WAIT_MS),
+      );
   });
 }
 
@@ -590,6 +615,7 @@ function registerRun(
       ref,
       reg.workflowPath,
       run.runId,
+      1,
       now,
     );
     return {
@@ -678,7 +704,14 @@ function registerRerun(
     );
     return { key: j.key, jobId: job.checkId };
   });
-  CiDispatchSql.insertRegistration(sql, ref, reg.workflowPath, run.runId, now);
+  CiDispatchSql.insertRegistration(
+    sql,
+    ref,
+    reg.workflowPath,
+    run.runId,
+    attempt,
+    now,
+  );
   return {
     made: true,
     registered: {
@@ -764,7 +797,7 @@ function holdRun(
     { status: "completed", conclusion: "action_required" },
     now,
   );
-  CiDispatchSql.insertRegistration(sql, ref, workflowPath, run.runId, now);
+  CiDispatchSql.insertRegistration(sql, ref, workflowPath, run.runId, 1, now);
   DecisionsOps.askRunApproval(
     access,
     { id: run.runId, title: run.title ?? workflowPath },
@@ -803,6 +836,7 @@ export {
   forkAuthorOf,
   DISPATCH_BATCH,
   DISPATCH_HORIZON_MS,
+  MAX_IN_FLIGHT,
   retryDelay,
   dispatchFor,
   pullDispatchFor,
