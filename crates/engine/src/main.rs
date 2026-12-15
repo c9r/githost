@@ -59,6 +59,8 @@ mod record;
 mod config;
 mod mirror;
 mod reclaim;
+#[cfg(test)]
+mod maintenance_bench;
 
 use gix::ObjectId;
 use gix::objs::{Exists, Find, FindExt, Kind};
@@ -2114,7 +2116,7 @@ fn write_pack(db: &gix::odb::Handle, spec: &FetchSpec, shallow: Option<&Shallow>
         counts.retain(|c| seen.insert(c.id));
     }
 
-    write_counts(db, counts, out)
+    write_counts(db, counts, out, &mut Written::default())
 }
 
 fn blob_size(db: &gix::odb::Handle, id: &ObjectId) -> Res<u64> {
@@ -2122,8 +2124,21 @@ fn blob_size(db: &gix::odb::Handle, id: &ObjectId) -> Res<u64> {
     Ok(db.try_header(id)?.ok_or("missing object")?.size)
 }
 
+/// How write_counts wrote its entries: copied as stored (whole objects, and deltas on a base in the
+/// pack), and decoded and written whole (a delta whose base isn't in it; a loose object).
+#[derive(Default, Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Written {
+    pub(crate) copied: usize,
+    pub(crate) deltas: usize,
+    pub(crate) whole: usize,
+}
+
 /// Write counted objects as a pack: entries and deltas copied from the stored packs, a delta
-/// whose base isn't in the set sent as its base object (never thin).
+/// whose base isn't in the set sent as its base object (never thin). A ref-delta (what git writes
+/// for a peer that didn't ask for ofs-delta: an imported pack or bundle) is copied as a delta too
+/// when its base is written before it; gix copies only ofs-deltas, and repacking each such entry
+/// whole made an imported repository's packs grow by a quarter and its repacks three times
+/// slower.
 ///
 /// One entry at a time, in this thread, each made just before it's written: an entry carries its
 /// object's compressed bytes, so memory holds about the largest object, whatever the pack's size
@@ -2133,8 +2148,8 @@ fn blob_size(db: &gix::odb::Handle, id: &ObjectId) -> Res<u64> {
 /// with finished chunks held in order behind a slow one. A clone of a 1 GiB repository peaked at
 /// 330 MiB of heap single-threaded and over 600 MiB on ten threads, and the process keeps its
 /// high-water mark, so thirty agents fetching at once held 7.2 GB.
-fn write_counts(db: &gix::odb::Handle, mut counts: Vec<gix_pack::data::output::Count>, out: &mut dyn Write) -> Res<()> {
-    use gix_pack::data::output::{Count, Entry, count::PackLocation};
+fn write_counts(db: &gix::odb::Handle, mut counts: Vec<gix_pack::data::output::Count>, out: &mut dyn Write, written: &mut Written) -> Res<()> {
+    use gix_pack::data::output::{Count, Entry, count::PackLocation, entry::Kind as EntryKind};
     let mut buf = Vec::new();
     for c in &mut counts {
         if let PackLocation::NotLookedUp = c.entry_pack_location {
@@ -2158,7 +2173,9 @@ fn write_counts(db: &gix::odb::Handle, mut counts: Vec<gix_pack::data::output::C
         }
     }
     let num = counts.len() as u32;
-    let entry = |i: usize, buf: &mut Vec<u8>| -> gix::error::Result<Entry> {
+    // Each id's place in the pack, for ref-deltas' bases: made at the first one, never otherwise.
+    let mut index_of: Option<HashMap<ObjectId, usize>> = None;
+    let mut entry = |i: usize, buf: &mut Vec<u8>, written: &mut Written| -> gix::error::Result<Entry> {
         let c = &counts[i];
         if let PackLocation::LookedUp(Some(l)) = &c.entry_pack_location
             && let Some(found) = gix_pack::Find::entry_by_location(db, l)
@@ -2167,16 +2184,43 @@ fn write_counts(db: &gix::odb::Handle, mut counts: Vec<gix_pack::data::output::C
             let range = ranges[at].1.clone();
             let no_thin: Option<fn(u32, u64) -> gix::error::Result<Option<ObjectId>>> = None;
             if let Some(e) = Entry::from_pack_entry(found, c, &counts[range.clone()], range.start, no_thin, gix_pack::data::Version::V2) {
+                match e.as_ref().map(|e| &e.kind) {
+                    Ok(EntryKind::DeltaRef { .. }) => written.deltas += 1,
+                    _ => written.copied += 1,
+                }
                 return e;
             }
+            // A ref-delta: its stored bytes are a delta on `base_id`, whichever pack held that.
+            if let Some(found) = gix_pack::Find::entry_by_location(db, l)
+                && found.version == gix_pack::data::Version::V2
+                && let Ok(header) = gix_pack::data::Entry::from_bytes(&found.data, 0, c.id.kind())
+                && let gix_pack::data::entry::Header::RefDelta { base_id } = header.header
+            {
+                let places = index_of.get_or_insert_with(|| counts.iter().enumerate().map(|(j, c)| (c.id, j)).collect());
+                if let Some(&base) = places.get(&base_id)
+                    && base < i
+                {
+                    written.deltas += 1;
+                    let mut data = found.data;
+                    data.drain(..header.data_offset as usize);
+                    return Ok(Entry {
+                        id: c.id,
+                        kind: EntryKind::DeltaRef { object_index: base },
+                        decompressed_size: header.decompressed_size as usize,
+                        compressed_data: data,
+                    });
+                }
+            }
         }
-        // Not copyable as stored (a loose object, another pack version): decoded and sent whole.
+        // Not copyable as stored (a loose object, another pack version, a delta whose base isn't
+        // written before it): decoded and sent whole.
+        written.whole += 1;
         match gix_pack::Find::try_find(db, &c.id, buf)? {
             Some((obj, _)) => Entry::from_data(c, &obj, gix::zlib::Compression::DEFAULT),
             None => Ok(Entry::invalid()),
         }
     };
-    let entries = (0..counts.len()).map(|i| entry(i, &mut buf).map(|e| vec![e]));
+    let entries = (0..counts.len()).map(|i| entry(i, &mut buf, written).map(|e| vec![e]));
     let mut writer =
         gix_pack::data::output::bytes::FromEntriesIter::new(entries, out, num, gix_pack::data::Version::V2, gix::hash::Kind::Sha1);
     for r in &mut writer {
@@ -2338,7 +2382,8 @@ fn repack(cfg: &Cfg, repo: &str, body: &[u8]) -> Res<serde_json::Value> {
 fn store_counts(cfg: &Cfg, repo: &str, key: &str, db: &gix::odb::Handle, counts: Vec<gix_pack::data::output::Count>) -> Res<(gix_pack::bundle::write::Outcome, u64, Stored)> {
     let pack_dir = objects_dir(cfg, repo).join("pack");
     let at = std::time::Instant::now();
-    let o = index_streamed(&pack_dir, |w| write_counts(db, counts, w))?;
+    let mut entries = Written::default();
+    let o = index_streamed(&pack_dir, |w| write_counts(db, counts, w, &mut entries))?;
     let written = at.elapsed();
     let at = std::time::Instant::now();
     let name = o.index.data_hash.to_string();
@@ -2353,18 +2398,20 @@ fn store_counts(cfg: &Cfg, repo: &str, key: &str, db: &gix::odb::Handle, counts:
         return Err(e);
     }
     record(cfg, repo, key, &o)?;
-    Ok((o, bytes, Stored { written, uploaded: at.elapsed() }))
+    Ok((o, bytes, Stored { written, uploaded: at.elapsed(), entries }))
 }
 
 /// A stored pack's time: written and indexed in the cache, then uploaded to R2.
 pub(crate) struct Stored {
     written: std::time::Duration,
     uploaded: std::time::Duration,
+    pub(crate) entries: Written,
 }
 
 impl std::fmt::Display for Stored {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "write and index {:?}, upload {:?}", self.written, self.uploaded)
+        let e = self.entries;
+        write!(f, "write and index {:?} ({} copied, {} as deltas, {} whole), upload {:?}", self.written, e.copied, e.deltas, e.whole, self.uploaded)
     }
 }
 
@@ -3076,5 +3123,84 @@ pub(crate) mod upload_tests {
         let cfg = super::upload_tests::cfg(&url);
         drop(Upload::with_part(&cfg, &format!("{url}/k"), "k", 4));
         assert!(calls(&seen).is_empty());
+    }
+}
+
+#[cfg(test)]
+mod ref_delta_tests {
+    use super::*;
+
+    /// Run git in `dir` with `input` → its trimmed output.
+    fn git(dir: &Path, args: &[&str], input: &str) -> String {
+        let mut c = std::process::Command::new("git")
+            .arg("-C")
+            .arg(dir)
+            .args(["-c", "user.name=t", "-c", "user.email=t@t.invalid"])
+            .args(args)
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        std::io::Write::write_all(c.stdin.as_mut().unwrap(), input.as_bytes()).unwrap();
+        let out = c.wait_with_output().unwrap();
+        assert!(out.status.success(), "git {args:?}");
+        String::from_utf8(out.stdout).unwrap().trim().to_owned()
+    }
+
+    /// An imported pack holds ref-deltas (git writes them for a peer that didn't ask for ofs-delta),
+    /// and gix copies only ofs-deltas: each was decoded and written whole, so a repack of an
+    /// imported repository grew it by a quarter and took three times as long. Every delta whose
+    /// base is written first is now copied as a delta, from ref- and ofs-delta packs alike.
+    #[test]
+    fn a_repack_copies_ref_deltas_as_deltas_not_whole() {
+        let root = std::env::temp_dir().join(format!("ref-delta-{}", std::process::id()));
+        std::fs::remove_dir_all(&root).ok();
+        let src = root.join("src");
+        std::fs::create_dir_all(&src).unwrap();
+        git(&src, &["init", "-q", "--bare"], "");
+        // One file, growing commit by commit: git deltas each version against another.
+        let mut text = String::new();
+        let mut tip = String::new();
+        for i in 0..24 {
+            for j in 0..40 {
+                text.push_str(&format!("line {j} of version {i}: the same words again and again\n"));
+            }
+            let blob = git(&src, &["hash-object", "-w", "--stdin"], &text);
+            let tree = git(&src, &["mktree"], &format!("100644 blob {blob}\tgrowing.txt\n"));
+            let parent: Vec<&str> = if tip.is_empty() { vec![] } else { vec!["-p", &tip] };
+            tip = git(&src, &[&["commit-tree", &tree, "-m", "v"][..], &parent[..]].concat(), "");
+        }
+        let (url, _) = crate::upload_tests::gateway();
+        let cfg = Cfg { data: root.join("data"), ..crate::upload_tests::cfg(&url) };
+        for (name, flags) in [("ref", &[][..]), ("ofs", &["--delta-base-offset"][..])] {
+            let repo = format!("r-{name}");
+            let out = git(&src, &[&["pack-objects", "-q", "--revs"][..], flags, &["objects/pack/pack"][..]].concat(), &format!("{tip}\n"));
+            let pack = objects_dir(&cfg, &repo).join("pack");
+            std::fs::create_dir_all(&pack).unwrap();
+            for e in ["pack", "idx"] {
+                std::fs::rename(src.join(format!("objects/pack/pack-{out}.{e}")), pack.join(format!("pack-{out}.{e}"))).unwrap();
+            }
+            let key = format!("{repo}/p.pack");
+            let m = marker(&cfg, &repo, &key);
+            std::fs::create_dir_all(m.parent().unwrap()).unwrap();
+            std::fs::write(m, &out).unwrap();
+            let verify = git(&src, &["verify-pack", "-v", pack.join(format!("pack-{out}.idx")).to_str().unwrap()], "");
+            let stored_deltas = verify.lines().filter(|l| l.split_whitespace().count() == 7).count();
+            assert!(stored_deltas > 10, "{name}: git stored deltas ({stored_deltas})");
+            let in_bytes = std::fs::metadata(pack.join(format!("pack-{out}.pack"))).unwrap().len();
+
+            let db = odb(&cfg, &repo).unwrap();
+            let ids: Vec<ObjectId> = verify.lines().filter_map(|l| ObjectId::from_hex(l.split_whitespace().next()?.as_bytes()).ok()).collect();
+            let counts = count(&db, ids.clone(), gix_pack::data::output::count::objects::ObjectExpansion::AsIs).unwrap();
+            let (o, bytes, stored) = store_counts(&cfg, &repo, &format!("{repo}/out.pack"), &db, counts).unwrap();
+            assert_eq!(o.index.num_objects as usize, ids.len());
+            assert_eq!(
+                stored.entries,
+                Written { copied: ids.len() - stored_deltas, deltas: stored_deltas, whole: 0 },
+                "{name}: every delta copied as one"
+            );
+            assert!(bytes <= in_bytes + 64, "{name}: {bytes} bytes from {in_bytes}");
+        }
+        std::fs::remove_dir_all(root).ok();
     }
 }
