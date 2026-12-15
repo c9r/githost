@@ -19,8 +19,10 @@ import type * as Repo from "../src/repo/repo.ts";
 import type * as Reach from "../src/tenant/reach/reach.ts";
 import { handleRepoService } from "../src/service.ts";
 import { expectFixtureAnswer } from "./domain-replay.ts";
+import { NO_BEACON } from "./fixtures/beacon-fake.ts";
 import { noEngine } from "./fixtures/engine-fake.ts";
 import { ACCOUNTS, REPOS, type Caller } from "./fixtures/fixture.ts";
+import { unusedForks } from "./fixtures/forks-port.ts";
 import { MAIN, RELEASES_FIXTURES } from "./fixtures/releases.ts";
 import { NO_RUNNER } from "./fixtures/runner-fake.ts";
 import { TEST_KEYS } from "./keys.ts";
@@ -73,6 +75,8 @@ function fakes(
         grant: () => Promise.reject(new Error("no grant reads here")),
       },
       engine: noEngine,
+      forks: unusedForks,
+      beacon: NO_BEACON,
       inbox: {
         deliver: async (_a, b) => ({
           acked: b.events.at(-1)?.seq ?? 0,
