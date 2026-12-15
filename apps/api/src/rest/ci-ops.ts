@@ -16,7 +16,12 @@ import {
 import * as Ci from "@githost/rest/ci";
 import type { Deps } from "@githost/rest/deps";
 import * as Protection from "@githost/rest/protection";
-import { json, linkedResponse, pageQueryOf, pageResponse } from "./rest-http.ts";
+import {
+  json,
+  linkedResponse,
+  pageQueryOf,
+  pageResponse,
+} from "./rest-http.ts";
 import {
   READ_METER,
   WRITE_METER,
