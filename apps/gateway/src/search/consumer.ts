@@ -17,6 +17,9 @@ import { type SearchEnv, repoFullName, searchQueue } from "./seam";
 
 export const MAX_BATCH = 2;
 
+/** When to retry a repository whose index the engine is building already. */
+export const BUSY_RETRY_S = 60;
+
 /** The engine's answer to `POST /repos/<repo>/search/index` (design.md, "Engine interface"). */
 export interface IndexResult {
   indexed: string;
@@ -25,7 +28,8 @@ export interface IndexResult {
   stats: Record<string, number>;
 }
 
-export type IndexOutcome = "current" | "empty" | "indexed" | "raced";
+/** `busy`: the engine is building this repository's index already (one build per repository). */
+export type IndexOutcome = "busy" | "current" | "empty" | "indexed" | "raced";
 type RepoState = Awaited<ReturnType<ReturnType<typeof repoStub>["state"]>>;
 
 /** Commits per engine `log` page, and pages (steps) per message, of a commit walk. */
@@ -73,6 +77,9 @@ export async function indexRepo(
   // An engine without the search routes (404): nothing to do until it has them.
   if (res.status === 404)
     return (await res.body?.cancel(), { outcome: "empty", st });
+  // A build of this repository is running: it leaves a manifest the retry starts from.
+  if (res.status === 409)
+    return (await res.body?.cancel(), { outcome: "busy", st });
   if (!res.ok)
     throw new Error(
       `engine index ${repo}: ${res.status} ${(await res.text()).slice(0, 200)}`,
@@ -184,6 +191,10 @@ export async function consume(
       // Lost a race with another indexer: index again from the manifest that won.
       if (outcome === "raced")
         for (const m of msgs) m.retry({ delaySeconds: 1 });
+      // The engine is building this repository's index: come back once that build is likely done,
+      // rather than queue another behind it.
+      else if (outcome === "busy")
+        for (const m of msgs) m.retry({ delaySeconds: BUSY_RETRY_S });
       else for (const m of msgs) m.ack();
     } catch (e) {
       console.error(`search: ${(e as Error).message}`);
