@@ -374,6 +374,7 @@ function withStates(
 }
 
 export {
+  chain,
   COLUMN_COLORS,
   DEFAULT_SCHEMA_TEXT,
   columnsFile,
