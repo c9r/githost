@@ -90,6 +90,11 @@ interface CanAnswer {
    */
   readonly pushes: boolean;
   /**
+   * The ref pattern lists that hold the caller to some branches (its token's, its agent grant's, its
+   * grants here): a ref must match every list; [] is any branch.
+   */
+  readonly refs: readonly (readonly string[])[];
+  /**
    * Set when the caller's credential doesn't give this read and it was answered as the anonymous
    * visitor's (the repository is public): `subject` is no one, and nothing is done as the caller.
    */
@@ -804,8 +809,8 @@ function mergeBypass(
  * Whether the caller may do `action` here, or an HttpError: not-found, unauthenticated, forbidden, or
  * an agent's grant refused (401 grant-stale, grant-expired). 0 subrequests for a person who owns the
  * repository and for anonymous reads; 1 otherwise. A route that writes calls it before its
- * transaction, and the transaction re-reads the row it writes (re-validate after await,
- * ARCHITECTURE.md).
+ * transaction, and the transaction re-reads the row it writes (re-validate after
+ * await).
  */
 async function can(
   access: Repo.ContextAccess,
@@ -1041,6 +1046,7 @@ async function canAs(
     subject,
     bypass,
     pushes,
+    refs: refScopes(f, false),
     paths: pathGate(
       pathScopes(f),
       role,
