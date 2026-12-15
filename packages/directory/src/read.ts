@@ -370,3 +370,113 @@ export async function ownersOfAgents(
   }
   return out;
 }
+
+/**
+ * An owned agent, as the display index names it (design/directory.md, "Agents' names"): derived,
+ * never authority; the owner's Account object decides. `login` is `owner/name`.
+ */
+export interface DirectoryAgent {
+  readonly id: number;
+  readonly ownerId: number;
+  readonly owner: string;
+  readonly ownerType: AccountType;
+  readonly name: string;
+  readonly login: string;
+  readonly retiredAt: number | undefined;
+}
+
+interface AgentRow {
+  id: number;
+  owner_id: number;
+  owner: string;
+  owner_type: AccountType;
+  name: string;
+  retired_at: number | null;
+}
+
+const agent = (x: AgentRow): DirectoryAgent => ({
+  id: x.id,
+  ownerId: x.owner_id,
+  owner: x.owner,
+  ownerType: x.owner_type,
+  name: x.name,
+  login: x.owner + "/" + x.name,
+  retiredAt: x.retired_at ?? undefined,
+});
+
+/** Owned agents by id, with their owners' logins: one query. Ids not indexed are left out. */
+export function agentsByIdsQuery(ids: readonly number[]): Query<AgentRow[]> {
+  return {
+    sql:
+      "SELECT g.id, g.owner_id, a.login AS owner, a.type AS owner_type, g.name, g.retired_at " +
+      "FROM agents g JOIN accounts a ON a.id = g.owner_id " +
+      "WHERE g.id IN (SELECT value FROM json_each(?))",
+    params: [JSON.stringify(capped(ids))],
+  };
+}
+
+/** Who a page's ids name: directory accounts and owned agents. */
+export interface Named {
+  readonly accounts: Map<number, DirectoryAccount>;
+  readonly agents: Map<number, DirectoryAgent>;
+}
+
+/**
+ * Accounts and owned agents by id, split by isAgentId: one batch (one subrequest; none for none),
+ * at most MAX_LOOKUP of each. What a front calls to name the people on a page.
+ */
+export async function namedByIds(
+  r: Reads,
+  ids: readonly number[],
+): Promise<Named> {
+  const unique = [...new Set(ids)];
+  const people = unique.filter((id) => !isAgentId(id));
+  const owned = unique.filter(isAgentId);
+  if (unique.length === 0) return { accounts: new Map(), agents: new Map() };
+  const [a, g] = await batch(r, [
+    accountsByIdsQuery(people),
+    agentsByIdsQuery(owned),
+  ] as const);
+  return {
+    accounts: new Map(a.map((x) => [x.id, account(x)])),
+    agents: new Map(g.map((x) => [x.id, agent(x)])),
+  };
+}
+
+/**
+ * Owned agents by `owner/name` login, any case: one query, for display (a mention's link). The
+ * owner goes by its login or an old one; an agent's current name only. Retired agents are left
+ * out: a new mention names a live agent. Resolving a name for anything but display goes to the
+ * owner's object, which is the authority.
+ */
+export function agentsByLoginsQuery(
+  logins: readonly string[],
+): Query<(AgentRow & { asked: string })[]> {
+  const pairs = capped(logins).flatMap((l) => {
+    const slash = l.indexOf("/");
+    return slash > 0 && slash === l.lastIndexOf("/")
+      ? [[l.slice(0, slash).toLowerCase(), l.slice(slash + 1).toLowerCase()]]
+      : [];
+  });
+  return {
+    sql:
+      "SELECT g.id, g.owner_id, a.login AS owner, a.type AS owner_type, g.name, g.retired_at, " +
+      "p.value ->> 0 || '/' || (p.value ->> 1) AS asked " +
+      "FROM json_each(?) p " +
+      "JOIN accounts a ON a.id = coalesce(" +
+      "(SELECT id FROM accounts WHERE login_lc = p.value ->> 0), " +
+      "(SELECT account_id FROM owner_redirects WHERE login_lc = p.value ->> 0)) " +
+      "JOIN agents g ON g.owner_id = a.id AND g.name_lc = p.value ->> 1 AND g.retired_at IS NULL",
+    params: [JSON.stringify(pairs)],
+  };
+}
+
+/** Owned agents by `owner/name` login, keyed by the login as asked, lowercased: one query. */
+export async function agentsByLogins(
+  r: Reads,
+  logins: readonly string[],
+): Promise<Map<string, DirectoryAgent>> {
+  if (logins.length === 0) return new Map();
+  const rows = await query(r, agentsByLoginsQuery([...new Set(logins)]));
+  return new Map(rows.map((x) => [x.asked, agent(x)]));
+}

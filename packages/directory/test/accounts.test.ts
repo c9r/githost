@@ -9,6 +9,8 @@ import {
   setRetired,
   setRevoked,
   takeIdBlock,
+  putAgent,
+  retireAgent,
 } from "../src/accounts.ts";
 import { Conflict, reads, type Writer } from "../src/d1.ts";
 import {
@@ -17,6 +19,8 @@ import {
   accountByLogin,
   accountsByIds,
   ownersOfAgents,
+  namedByIds,
+  agentsByLogins,
   tenantsOf,
 } from "../src/read.ts";
 import { DIRECTORY_MIGRATIONS } from "../src/schema.ts";
@@ -180,6 +184,65 @@ void describe("accounts' writes", () => {
     ]);
     assert.deepEqual([...owners.values()], [id, id, id]);
     assert.equal(await takeIdBlock(w, 999), undefined, "no such owner");
+  });
+
+  void it("names owned agents for display: a repeatable copy, renamed and retired, read in one batch with accounts", async () => {
+    const { d1, w } = fresh();
+    const { id: owner } = await createAccount(w, {
+      login: "Octo",
+      type: "User",
+    });
+    const block = await takeIdBlock(w, owner);
+    assert.ok(block !== undefined);
+    const scout = block.first;
+    await putAgent(w, { id: scout, ownerId: owner, name: "Scout" });
+    // A retried create writes the same row again.
+    await putAgent(w, { id: scout, ownerId: owner, name: "Scout" });
+    await putAgent(w, { id: scout + 1, ownerId: owner, name: "helper" });
+    // A rename rewrites the name; nothing here decides uniqueness (the owner's object does).
+    await putAgent(w, { id: scout + 1, ownerId: owner, name: "aide" });
+    assert.equal(await retireAgent(w, scout + 1, 50), true);
+    assert.equal(await retireAgent(w, scout + 1, 60), false, "retired once");
+    await assert.rejects(
+      putAgent(w, { id: owner, ownerId: owner, name: "x" }),
+      RangeError,
+    );
+    const before = d1.withSession().getBookmark();
+    const named = await namedByIds(w.reads, [
+      owner,
+      scout,
+      scout + 1,
+      scout + 2,
+    ]);
+    assert.equal(
+      Number(d1.withSession().getBookmark()) - Number(before),
+      1,
+      "one batch",
+    );
+    assert.deepEqual([...named.accounts.keys()], [owner]);
+    assert.deepEqual(
+      [...named.agents.values()].map((a) => [a.id, a.login, a.retiredAt]),
+      [
+        [scout, "Octo/Scout", undefined],
+        // Retired agents keep their row: history still names them.
+        [scout + 1, "Octo/aide", 50],
+      ],
+    );
+    // By login, for a mention: any case, a live agent only, and not a person's login.
+    const byLogin = await agentsByLogins(w.reads, [
+      "octo/SCOUT",
+      "Octo/aide",
+      "Octo",
+      "nobody/scout",
+    ]);
+    assert.deepEqual(
+      [...byLogin].map(([k, a]) => [k, a.id]),
+      [["octo/scout", scout]],
+    );
+    assert.deepEqual(await namedByIds(w.reads, []), {
+      accounts: new Map(),
+      agents: new Map(),
+    });
   });
 
   void it("exports every account in pages", async () => {
