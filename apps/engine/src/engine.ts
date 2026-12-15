@@ -144,6 +144,13 @@ export interface ReceiveResult extends Forgotten {
   used: string[];
   /** Every commit in the pack, uncut. */
   commits: string[];
+  /**
+   * Per commit of `commits`: the index in the push's `commands` of the update that carried it, -1
+   * when none reaches it (carry.rs). Updates rank the default branch first, then branches by name,
+   * then other refs by name; each walks parents within the pack only, so a commit goes to the first
+   * that reaches it. Absent: not computed (no commits, or no command list).
+   */
+  carried_by?: number[] | undefined;
   /** What a fetch must have for this pack to stream whole (cut.rs); absent: it can't. */
   cut?: { bottom: string[]; heads: string[] } | undefined;
   /**
