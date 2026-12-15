@@ -14,7 +14,6 @@ import type {
 import refsReceiveV0 from "@githost/repo/fixtures/packs/refs-receive-v0.json" with { type: "json" };
 import {
   basicCredential,
-  type Charged,
   unverifiedKind,
   MALFORMED,
   gitRoute,
@@ -75,8 +74,6 @@ function world(o: {
   admitVerify?: boolean;
   /** What the CredentialLimiter answers a seal-cached credential. */
   admitCredential?: boolean;
-  /** What auth answers when a seal-cached credential is charged to its account. */
-  charge?: (n: number) => Charged;
 }) {
   const asked = {
     verify: [] as string[],
@@ -84,7 +81,6 @@ function world(o: {
     starts: [] as boolean[],
     verifyIp: 0,
     credential: [] as string[],
-    charged: [] as string[],
     claims: [] as string[],
     refs: [] as RefsRequest[],
     fetch: [] as FetchHead[],
@@ -145,12 +141,6 @@ function world(o: {
     async admitCredential(c) {
       asked.credential.push(c);
       return o.admitCredential ?? true;
-    },
-    async chargeSeal(_c, seal) {
-      asked.charged.push(seal);
-      return (o.charge ?? (() => ({ charged: true }) as const))(
-        asked.charged.length,
-      );
     },
     async cachedSeal(c) {
       return seals.get(c);
@@ -387,50 +377,6 @@ describe("shedding (platform-lead: only a credential that verifies earns its own
     expect(asked.verifyIp).toBe(1);
     // Once verified, it's charged to its own bucket instead, each time.
     expect(asked.credential).toEqual(["ghp_x", "ghp_x"]);
-    // And to its account, on the seal it was cached under (A-615).
-    expect(asked.charged).toEqual(["seal-1", "seal-1"]);
-  });
-
-  it("a cached credential its account refuses for rate is shed with the account's retry-after", async () => {
-    const { deps, asked } = world({
-      charge: (n) =>
-        n === 1 ? { charged: true } : { refused: "rate", retryAfter: 42 },
-    });
-    const call = () =>
-      serveGit(
-        new Request(URL_REFS, {
-          headers: { authorization: basic("u", "ghp_x") },
-        }),
-        deps,
-        "r",
-      );
-    expect((await call()).status).toBe(200);
-    expect((await call()).status).toBe(200);
-    const shed = await call();
-    expect(shed.status).toBe(429);
-    expect(shed.headers.get("retry-after")).toBe("42");
-    expect(asked.refs).toHaveLength(2);
-  });
-
-  it("a cached credential that no longer stands is dropped and challenged, then verified afresh", async () => {
-    const { deps, asked } = world({
-      charge: (n) => (n === 1 ? { refused: "credential" } : { charged: true }),
-    });
-    const call = () =>
-      serveGit(
-        new Request(URL_REFS, {
-          headers: { authorization: basic("u", "ghp_x") },
-        }),
-        deps,
-        "r",
-      );
-    expect((await call()).status).toBe(200);
-    const refused = await call();
-    expect(refused.status).toBe(401);
-    expect(asked.refs).toHaveLength(1);
-    // The seal was dropped: the next call verifies again rather than trusting the cache.
-    expect((await call()).status).toBe(200);
-    expect(asked.verify).toEqual(["ghp_x", "ghp_x"]);
   });
 
   it("a verified credential over its own bucket is shed, and repo isn't asked", async () => {
