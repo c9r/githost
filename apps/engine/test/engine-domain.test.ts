@@ -26,6 +26,7 @@ import {
   engineInbound,
   engineProxyKey,
   type EngineSecrets,
+  mintEgress,
 } from "../src/egress-auth.ts";
 import type { Command, GrantScope, Purpose } from "../src/engine.ts";
 import { scopeDigest } from "../src/grants.ts";
@@ -173,6 +174,7 @@ before(async () => {
   });
   const enginePort = await freePort();
   const egressPort = await freePort();
+  egressUrl = `http://127.0.0.1:${egressPort}`;
   const engineRing = keys.service.engine;
   assert.ok(engineRing !== undefined);
   const built = (await readBuildOutput(DIR)).workers.default;
@@ -253,6 +255,7 @@ before(async () => {
   });
   await mf.ready;
   const secrets = secretsOf(engineRing);
+  egressSecrets = secrets;
   const bin = join(
     process.env.CARGO_TARGET_DIR ?? join(ROOT, "target"),
     "debug",
@@ -298,6 +301,9 @@ const work = join(tmp, "work");
 let tip = "";
 let first = 0;
 const packKey = `${REPO}/1700000000000-0000-test.pack`;
+/** EngineEgress's socket, and the secrets its tokens derive from (set by `before`). */
+let egressUrl = "";
+let egressSecrets: EngineSecrets = [];
 
 void describe("EngineDomain", () => {
   void it("stores a push's pack in R2 through the egress, under a push grant", async () => {
@@ -729,5 +735,40 @@ void describe("engine clients", () => {
       403,
     );
     assert.equal((await put(push, "r999999/other.pack")).status, 403);
+  });
+
+  void it("lets a read's egress write only the tmp/ objects it builds, and a writing call's its packs", async () => {
+    const call = async (
+      writes: boolean,
+      method: "PUT" | "DELETE" | "POST",
+      key: string,
+    ): Promise<number> => {
+      const e = await mintEgress(egressSecrets, REPO, [], writes);
+      assert.ok(e !== undefined);
+      const res = await fetch(`${egressUrl}/internal/packs/${key}`, {
+        method,
+        headers: { "x-githost-egress": e.token },
+        ...(method === "PUT" ? { body: "x" } : {}),
+      });
+      await res.body?.cancel();
+      return res.status;
+    };
+    const r2 = await mf.getR2Bucket("packs", "githost-engine");
+    const lasting = `${REPO}/1700000000003-0000-egress.pack`;
+    assert.equal(await call(false, "PUT", lasting), 403);
+    assert.equal(await call(false, "POST", `${lasting}/uploads`), 403);
+    assert.equal(await r2.head(`packs/${lasting}`), null);
+    const archive = `${REPO}/archive-${"a".repeat(40)}-${"b".repeat(16)}.zip`;
+    assert.equal(await call(false, "PUT", archive), 201);
+    assert.ok((await r2.head(`tmp/${archive}`)) !== null, "a read's archive");
+    assert.equal(await call(true, "PUT", lasting), 201);
+    assert.ok(
+      (await r2.head(`packs/${lasting}`)) !== null,
+      "a writing call's pack",
+    );
+    assert.equal(await call(false, "DELETE", lasting), 403);
+    assert.equal(await call(true, "DELETE", lasting), 204);
+    assert.equal(await call(true, "PUT", "r999999/1-x.pack"), 403);
+    await r2.delete(`tmp/${archive}`);
   });
 });
