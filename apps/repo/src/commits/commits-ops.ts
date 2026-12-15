@@ -348,6 +348,7 @@ async function commitFiles(
             reason: "push",
             session: null,
             chain: answer.subject.chain,
+            ...(req.hook === undefined ? {} : { hook: req.hook }),
           },
           at,
           true,
