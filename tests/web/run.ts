@@ -557,6 +557,13 @@ try {
   const keeper = await api<Principal>("POST", "/acceptance/agents", {
     body: { name: "keeper" },
   });
+  // keeper grants ada every repository a check makes (the subrequest audit's 105 among them):
+  // lifted as ada is.
+  await api(
+    "PATCH",
+    `/api/v3/admin/users/${encodeURIComponent(AGENT_LOGIN("keeper"))}/rate_limit`,
+    { auth: `Bearer ${ada.token}`, body: { rate_limit: UNTHROTTLED } },
+  );
   const { url } = await api<{ url: string }>("POST", "/acceptance/repos", {
     body: {
       name: "atlas",
@@ -584,12 +591,14 @@ try {
     repo: string,
     who: Principal,
     permission: "pull" | "push" | "admin",
+    by: Principal = keeper,
   ): Promise<void> => {
-    // An agent is granted at once (204); a person is invited (201) and accepts.
+    // An agent its owner grants (`by`, an admin there) is granted at once (204), as is keeper's
+    // own kind; a person is invited (201) and accepts.
     const invitation = await api<{ id: number } | null>(
       "PUT",
       `/api/v3/repos/acceptance/${repo}/collaborators/${encodeURIComponent(who.name)}`,
-      { auth: `Bearer ${keeper.token}`, body: { permission } },
+      { auth: `Bearer ${by.token}`, body: { permission } },
     );
     if (invitation === null) return;
     const invited = await until(
@@ -3782,7 +3791,10 @@ try {
       await api("POST", "/acceptance/repos", {
         body: { name: "handback", writers: [], readers: [] },
       });
-      await grant("handback", porter, "pull");
+      // Another owner's agent is invited and its owner answers: hale administers handback, and
+      // grants porter himself.
+      await grant("handback", hale, "admin");
+      await grant("handback", porter, "pull", hale);
       const issue = await api<{ number: number }>("POST", `${A}/issues`, {
         body: { title: "Port the docs" },
       });
@@ -3871,8 +3883,8 @@ try {
           body: { name: "propose", writers: [], readers: ["critic"] },
         },
       );
-      // ada administers it (api()'s hook); her agent writes, by invitation.
-      await grant("propose", scout, "push");
+      // ada administers it (api()'s hook) and grants her agent.
+      await grant("propose", scout, "push", ada);
       const premote = purl.replace(
         "://",
         `://ada-scout:${encodeURIComponent(scout.token)}@`,
@@ -6592,7 +6604,7 @@ try {
         name: "ada-keys",
         ownerToken: ada.token,
       });
-      await grant("atlas", keys, "pull");
+      await grant("atlas", keys, "pull", ada);
       const at = `/agents/${keys.name}`;
       const lsRemote = (token: string) =>
         sh(
@@ -7385,6 +7397,7 @@ try {
         "helper-reach",
         { name: "ada/ada-helper", token: shownToken(made.html) ?? "" },
         "push",
+        ada,
       );
       const minted = await b.post("/settings/tokens?for=ada%2Fada-helper", {
         action: "create",
