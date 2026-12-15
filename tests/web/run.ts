@@ -578,17 +578,20 @@ try {
   // ada administers atlas too, as main's administrator reached every repository: keeper invites
   // her and she accepts (a site administrator reads no private repository she isn't granted).
   /** Give `who` (a person or an agent outside acceptance-agents) `permission` on an acceptance
-   * repository: keeper invites, `who` accepts. /acceptance/repos grants only acceptance agents. */
+   * repository: keeper grants an agent, or invites a person, who accepts. /acceptance/repos grants
+   * only acceptance agents. */
   const grant = async (
     repo: string,
     who: Principal,
     permission: "pull" | "push" | "admin",
   ): Promise<void> => {
-    await api(
+    // An agent is granted at once (204); a person is invited (201) and accepts.
+    const invitation = await api<{ id: number } | null>(
       "PUT",
       `/api/v3/repos/acceptance/${repo}/collaborators/${encodeURIComponent(who.name)}`,
       { auth: `Bearer ${keeper.token}`, body: { permission } },
     );
+    if (invitation === null) return;
     const invited = await until(
       () =>
         api<{ id: number; repository: { full_name: string } }[]>(
@@ -8044,7 +8047,7 @@ try {
         action: "create",
         login: "ada-runs",
       });
-      expect(agent.status === 303, `create ada-runs: ${agent.status}`);
+      expect(agent.status === 200, `create ada-runs: ${agent.status}`);
       const tab = "/agents/ada/ada-runs?tab=sessions";
       let r = await b.get(tab);
       expect(
