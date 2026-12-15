@@ -106,6 +106,13 @@ const PAGES: readonly (readonly [path: string, heading: string])[] = [
   ["/settings/connections", "Connections"],
   ["/settings/sign-in", "Sign-in methods"],
   ["/settings/profile", "Profile"],
+  ["/orgs", "Your organizations"],
+  ["/orgs/acceptance/people", "Acceptance"],
+  ["/orgs/acceptance/teams", "Acceptance"],
+  ["/settings/runners", "Runners"],
+  ["/settings/runners/r1", "laptop"],
+  ["/orgs/acceptance/settings/runners", "Acceptance"],
+  ["/orgs/acceptance/settings/runners/r2", "Acceptance"],
   ["/settings/instance/sign-in?claimed=1", "Instance sign-in"],
   ["/", "Home"],
   ["/repos", "Repositories"],
@@ -662,6 +669,83 @@ void describe("server rendering", () => {
     );
     assert.equal(zip.headers.get("set-cookie"), null);
     await zip.arrayBuffer();
+  });
+
+  void test("the org pages read the org's Tenant: its members with their roles, its teams, and the viewer's orgs", async () => {
+    const cookie = `githost_session=${SESSION}`;
+    const get = async (path: string) =>
+      (await fetch(`${base}${path}`, { headers: { cookie } })).text();
+    const people = await get("/orgs/acceptance/people");
+    assert.match(people, /href="\/ada"[^>]*>ada<\/a>/);
+    assert.match(people, /grace/);
+    // An agent is named owner/name and marked as one; a pending invitation isn't a member yet.
+    assert.match(
+      people,
+      /acceptance\/scout<\/a><span class="op-kind"[^>]*>agent/,
+    );
+    assert.doesNotMatch(people, /hopper/);
+    assert.match(people, />Owner</);
+    const teams = await get("/orgs/acceptance/teams");
+    assert.match(teams, /Core/);
+    assert.match(teams, /2 members/);
+    assert.match(teams, /Reviewers/);
+    const mine = await get("/orgs");
+    assert.match(mine, /href="\/acceptance"[^>]*>acceptance<\/a>/);
+    assert.match(mine, /Owner/);
+    // No such org: not found.
+    const missing = await fetch(`${base}/orgs/no-such-org/people`, {
+      headers: { cookie },
+    });
+    assert.equal(missing.status, 404);
+  });
+
+  void test("the runners pages read auth's runners and each runner's queue, and show a new credential once", async () => {
+    const cookie = `githost_session=${SESSION}`;
+    const get = async (path: string) =>
+      (await fetch(`${base}${path}`, { headers: { cookie } })).text();
+    const post = (path: string, form: Record<string, string>) =>
+      fetch(`${base}${path}`, {
+        method: "POST",
+        body: new URLSearchParams(form),
+        headers: {
+          cookie,
+          origin: base,
+          "content-type": "application/x-www-form-urlencoded",
+        },
+        redirect: "manual",
+      });
+    assert.match(await get("/settings/runners"), /laptop/);
+    const one = await get("/settings/runners/r1");
+    // The queue's view, its agents named through the directory, and who registered it.
+    assert.match(one, /acceptance\/scout/);
+    assert.match(one, /claude: not logged in on this machine/);
+    assert.match(one, /120 GB/);
+    assert.match(one, /by ada/);
+    assert.match(await get("/orgs/acceptance/settings/runners"), /rack/);
+    assert.match(await get("/orgs/acceptance/settings/runners/r2"), /rack/);
+    // A runner that isn't yours is not found.
+    const missing = await fetch(`${base}/settings/runners/r2`, {
+      headers: { cookie },
+    });
+    assert.equal(missing.status, 404);
+    // Registering shows the credential in this response, never in a URL.
+    const made = await post("/settings/runners", {
+      action: "register",
+      name: "desk",
+      capacity: "2",
+    });
+    assert.equal(made.status, 200);
+    assert.match(await made.text(), /ghn_shownonce/);
+    const removed = await post("/settings/runners/r1", {
+      action: "remove",
+      id: "r1",
+      name: "laptop",
+    });
+    assert.equal(removed.status, 303);
+    assert.match(
+      removed.headers.get("location") ?? "",
+      /done=laptop\+is\+removed/,
+    );
   });
 
   void test("the profile reads and writes the viewer's own Account on auth", async () => {
