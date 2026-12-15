@@ -506,6 +506,23 @@ export default {
       return json(JSON.stringify(SETTINGS));
     if (request.method === "PUT" && path === "/service/signin/instance")
       return json(await request.text());
+    // A new organization (/organizations/new): lab is made (120), taken is taken, settings reserved.
+    if (request.method === "POST" && path === "/service/accounts") {
+      const body = (await request.json()) as { login: string; type: string };
+      if (body.type !== "Organization") return refused(403, "forbidden", "No");
+      if (body.login === "taken")
+        return refused(422, "already_exists", "Login is taken");
+      if (body.login === "settings")
+        return refused(
+          422,
+          "invalid",
+          "login: letters, digits, '.', '_' and '-', at most 39, starting with a letter or digit: \"settings\" is reserved",
+        );
+      return new Response(
+        JSON.stringify({ accountId: 120, login: body.login }),
+        { status: 201, headers: { "content-type": "application/json" } },
+      );
+    }
     if (request.method === "GET" && path === "/service/connections")
       return json(JSON.stringify({ connections: [CONNECTION] }));
     if (request.method === "DELETE" && path === "/service/connections/c1")
