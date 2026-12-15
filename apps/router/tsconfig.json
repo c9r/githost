@@ -9,5 +9,9 @@
     "noEmit": true
   },
   // The runtime's globals and modules, as the gateway declares them, until @githost/lib carries them.
-  "include": ["src", "../gateway/src/runtime.d.ts", "../gateway/src/runtime-modules.d.ts"]
+  "include": [
+    "src",
+    "../gateway/src/runtime.d.ts",
+    "../gateway/src/runtime-modules.d.ts"
+  ]
 }

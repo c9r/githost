@@ -1,7 +1,7 @@
 // The web Worker's resources (config/resources.ts; program design/secrets.md, "Each Worker's list").
 import {
+  ANON_LIMITER,
   NONE,
-  SHED,
   VERIFY_VARS,
   type ResourcesOf,
 } from "../../config/resources.ts";
@@ -19,7 +19,7 @@ export const resources: ResourcesOf = (mode) => ({
     { owner: "repo", kind: "d1", binding: "directory" },
     { owner: "repo", kind: "d1", binding: "facts" },
   ],
-  ratelimits: SHED,
+  ratelimits: [ANON_LIMITER],
   secrets: ["SERVICE_KEYS", "IMAGE_PROXY_KEYS"],
   vars: {
     ...VERIFY_VARS,
