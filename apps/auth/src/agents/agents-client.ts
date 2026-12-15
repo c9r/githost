@@ -202,7 +202,19 @@ async function dropChild(
   );
 }
 
+/** `POST /agents/member-left` at an organization (`S(auth, member-left)`): its walk starts. */
+async function memberLeft(
+  access: Client.AccountAccess,
+  ref: Account.Ref,
+  body: Agents.MemberLeftBody,
+): Promise<void> {
+  await Client.callAccount(access, ref, "POST", "/agents/member-left", {
+    json: body,
+  });
+}
+
 export {
+  memberLeft,
   getTree,
   resolveAgent,
   getGrant,

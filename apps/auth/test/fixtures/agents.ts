@@ -276,7 +276,26 @@ const treeFar = {
   match: ["accountId", "creatorId", "chain", "ownerId", "grant", "narrowed"],
 } satisfies Fixture<null, Agents.Tree>;
 
+const memberLeft = {
+  name: "a member left the organization: its walk of their tokens starts",
+  method: "POST",
+  route: "/agents/member-left",
+  path: "/agents/member-left",
+  account: "org",
+  caller: {
+    kind: "service",
+    iss: "auth",
+    purpose: "member-left",
+    for: "person",
+  },
+  body: { memberId: ACCOUNTS.person, at: 1_000 },
+  status: 204,
+  answer: null,
+  match: [],
+} satisfies Fixture<Agents.MemberLeftBody, null>;
+
 const AGENTS_FIXTURES = {
+  memberLeft,
   treeNear,
   treeFar,
   narrowGrant,

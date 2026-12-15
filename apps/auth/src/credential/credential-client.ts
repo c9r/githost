@@ -103,6 +103,17 @@ async function createToken(
   return response.json<Credential.TokenCreated>();
 }
 
+/** `POST /tokens/made-by`: end the tokens `memberId` made here (`S(auth, member-left)`). */
+async function revokeTokensMadeBy(
+  access: Client.AccountAccess,
+  ref: Account.Ref,
+  memberId: number,
+): Promise<void> {
+  await Client.callAccount(access, ref, "POST", "/tokens/made-by", {
+    json: { memberId },
+  });
+}
+
 /** `DELETE /tokens/:tokenId`: revoke a token. */
 async function revokeToken(
   access: Client.AccountAccess,
@@ -158,6 +169,7 @@ export {
   listTokens,
   createToken,
   revokeToken,
+  revokeTokensMadeBy,
   rotateToken,
   endCredentials,
 };

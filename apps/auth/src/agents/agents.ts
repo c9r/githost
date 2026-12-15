@@ -280,7 +280,14 @@ function decodeGrant(text: string): AgentsGrant {
   return grant;
 }
 
+/** POST /agents/member-left: who left the organization, and when (its Tenant's clock). */
+interface AgentsMemberLeftBody {
+  readonly memberId: number;
+  readonly at: number;
+}
+
 export type {
+  AgentsMemberLeftBody as MemberLeftBody,
   AgentsKey as Key,
   AgentsGrant as Grant,
   AgentsGrantView as GrantView,

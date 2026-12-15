@@ -598,6 +598,8 @@ function viewOf(token: Credential.Val): Credential.View {
 interface CredentialMint extends Credential.TokenCreateBody {
   readonly kind: Credential.StoredKind;
   readonly openedBy: string | null;
+  /** Who minted it (a token's): null for a session, or with no principal. */
+  readonly madeBy: number | null;
 }
 
 /** A token as minted: its text, shown once, and its row. */
@@ -644,30 +646,35 @@ async function mint(
         CredentialSql.MAX_LIVE_TOKENS +
         " live tokens; revoke one first",
     });
-  const val = CredentialSql.insert(sql, {
-    accountId: entity.accountId,
-    tokenId: crypto.randomUUID(),
-    kind: params.kind,
-    name: params.name,
-    hash,
-    full: params.full,
-    permissions: params.permissions,
-    repositories: params.repositories,
-    refs: params.refs,
-    paths: params.paths,
-    expiresAt: params.expiresAt,
-    openedBy: params.openedBy,
-    createdAt: now,
-  });
+  const val = CredentialSql.insert(
+    sql,
+    {
+      accountId: entity.accountId,
+      tokenId: crypto.randomUUID(),
+      kind: params.kind,
+      name: params.name,
+      hash,
+      full: params.full,
+      permissions: params.permissions,
+      repositories: params.repositories,
+      refs: params.refs,
+      paths: params.paths,
+      expiresAt: params.expiresAt,
+      openedBy: params.openedBy,
+      createdAt: now,
+    },
+    params.madeBy,
+  );
   if (params.kind === "p") scheduleRetentionAfterChange(context);
   return { token: text, val };
 }
 
-/** A personal token: its default expiry when it names none. */
+/** A personal token: its default expiry when it names none. `madeBy`: who minted it. */
 async function createToken(
   context: Account.Context,
   body: Credential.TokenCreateBody,
   now: number,
+  madeBy: number | null,
 ): Promise<Credential.TokenCreated> {
   const minted = await mint(
     context,
@@ -675,6 +682,7 @@ async function createToken(
       ...body,
       kind: "p",
       openedBy: null,
+      madeBy,
       expiresAt: body.expiresAt ?? now + Credential.DEFAULT_TOKEN_MS,
     },
     now,
@@ -701,6 +709,7 @@ async function openSession(
       paths: null,
       expiresAt,
       openedBy,
+      madeBy: null,
     },
     now,
   );
@@ -762,6 +771,33 @@ function revokeToken(
 }
 
 /**
+ * The live tokens `madeBy` made for this account end, with the sessions their sign-ins opened: they
+ * left the organization that owns it (rev-authority A2b). Whether an agent's grant version went up,
+ * for the route to deliver; false when there was nothing of theirs.
+ */
+function revokeMadeBy(
+  context: Account.Context,
+  madeBy: number,
+  now: number,
+): boolean {
+  const { sql, entity } = context;
+  const ended = CredentialSql.revokeTokensMadeBy(
+    sql,
+    entity.accountId,
+    madeBy,
+    now,
+  );
+  if (ended.length === 0) return false;
+  for (const tokenId of ended)
+    CredentialSql.deleteSessionsOpenedBy(sql, {
+      accountId: entity.accountId,
+      tokenId,
+    });
+  scheduleRetentionAfterChange(context);
+  return AgentsOps.bumpGrantVersion(context, now);
+}
+
+/**
  * A new personal token in a live one's place, with its limits and its expiry's length; the old one
  * ends. `bumped`: an agent's grant version went up with it, for the route to deliver.
  */
@@ -769,6 +805,7 @@ async function rotateToken(
   context: Account.Context,
   tokenId: string,
   now: number,
+  madeBy: number | null,
 ): Promise<{ rotated: Credential.TokenRotated; bumped: boolean }> {
   const ref = { accountId: context.entity.accountId, tokenId };
   const old = CredentialSql.select(context.sql, ref);
@@ -778,6 +815,7 @@ async function rotateToken(
     context,
     {
       kind: "p",
+      madeBy,
       name: old.name,
       full: old.full,
       permissions: old.permissions,
@@ -887,6 +925,7 @@ export {
   parseVerifyBody,
   retain,
   revokeToken,
+  revokeMadeBy,
   rotateToken,
   sealRunner,
   mintSessionToken,

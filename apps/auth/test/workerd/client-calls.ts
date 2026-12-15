@@ -125,6 +125,22 @@ const CALLS = {
     const ref = refOf(f);
     return CredentialClient.revokeToken(access, ref, arg(f, 0));
   },
+  "POST /tokens/made-by": (
+    f: Fixture<{ readonly memberId: number }, unknown>,
+    sent: Sent[],
+  ) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+    return CredentialClient.revokeTokensMadeBy(access, ref, f.body.memberId);
+  },
+  "POST /agents/member-left": (
+    f: Fixture<Agents.MemberLeftBody, unknown>,
+    sent: Sent[],
+  ) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+    return AgentsClient.memberLeft(access, ref, f.body);
+  },
   "POST /tokens/:tokenId/rotate": (f: AnyFixture, sent: Sent[]) => {
     const access = account(f, sent);
     const ref = refOf(f);

@@ -6,6 +6,7 @@ import migration0002 from "../../migrations/agents/0002-owned.sql";
 import migration0003 from "../../migrations/agents/0003-tree.sql";
 import migration0004 from "../../migrations/agents/0004-revoked.sql";
 import migration0005 from "../../migrations/agents/0005-by-creator.sql";
+import migration0006 from "../../migrations/agents/0006-member-left.sql";
 import * as Agents from "./agents.ts";
 
 /** The agents aspect's migrations, spread into the Domain's list. Append only. */
@@ -15,6 +16,7 @@ const agentsMigrations: readonly Migration[] = [
   { aspect: "agents", version: 3, name: "tree", sql: migration0003 },
   { aspect: "agents", version: 4, name: "revoked", sql: migration0004 },
   { aspect: "agents", version: 5, name: "by-creator", sql: migration0005 },
+  { aspect: "agents", version: 6, name: "member-left", sql: migration0006 },
 ];
 
 const OWNED_COLUMNS =
@@ -337,8 +339,83 @@ function markListed(
 }
 
 export type { Owned, Tree };
+/** A member who left, as of `at`: a newer leaving starts the walk again; an older one is ignored. */
+function putMemberLeft(sql: SqlStorage, memberId: number, at: number): boolean {
+  return (
+    sql
+      .exec<{ memberId: number }>(
+        "INSERT INTO MemberLeft (memberId, at, after) VALUES (?, ?, 0) " +
+          "ON CONFLICT (memberId) DO UPDATE SET at = excluded.at, after = 0 " +
+          "WHERE excluded.at > MemberLeft.at RETURNING memberId",
+        memberId,
+        at,
+      )
+      .toArray().length > 0
+  );
+}
+
+/** The walk's cursor for `memberId`, or undefined when it's done. */
+function selectMemberLeft(
+  sql: SqlStorage,
+  memberId: number,
+): { readonly at: number; readonly after: number } | undefined {
+  return sql
+    .exec<{ at: number; after: number }>(
+      "SELECT at, after FROM MemberLeft WHERE memberId = ?",
+      memberId,
+    )
+    .toArray()[0];
+}
+
+/** Move the walk past `after`. */
+function advanceMemberLeft(
+  sql: SqlStorage,
+  memberId: number,
+  after: number,
+): void {
+  sql
+    .exec(
+      "UPDATE MemberLeft SET after = ? WHERE memberId = ? RETURNING memberId",
+      after,
+      memberId,
+    )
+    .toArray();
+}
+
+/** The walk is done. */
+function deleteMemberLeft(sql: SqlStorage, memberId: number): void {
+  sql
+    .exec(
+      "DELETE FROM MemberLeft WHERE memberId = ? RETURNING memberId",
+      memberId,
+    )
+    .toArray();
+}
+
+/** Up to `limit` of the agents this account owns with ids past `after`, by id (the primary key). */
+function ownedIdsAfter(
+  sql: SqlStorage,
+  after: number,
+  limit: number,
+): readonly number[] {
+  return sql
+    .exec<{ accountId: number }>(
+      "SELECT accountId FROM OwnedAgent WHERE made = 1 AND accountId > ? " +
+        "ORDER BY accountId LIMIT ?",
+      after,
+      limit,
+    )
+    .toArray()
+    .map((r) => r.accountId);
+}
+
 export {
   agentsMigrations as migrations,
+  putMemberLeft,
+  selectMemberLeft,
+  advanceMemberLeft,
+  deleteMemberLeft,
+  ownedIdsAfter,
   insertOwned,
   insertTree,
   markMade,
