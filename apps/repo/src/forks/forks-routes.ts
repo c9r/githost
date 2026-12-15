@@ -68,7 +68,7 @@ const FORKS_ROUTES: readonly Route[] = [
     accepts: [FORK],
     subrequests: 0,
     summary:
-      "In a base, from a head repository that was deleted ({head} → {marked, more}): its pulls here are marked head-gone (pulls.head_deleted), ≤ 100 a call; `more` asks the head to call again.",
+      "In a base, from a head repository that was deleted ({head, packs} → {marked, more}): its packs are listed here for good (the head then borrows them for this repository in the ledger), so its pulls keep their heads past its purge; its pulls are marked head-gone (pulls.head_deleted), ≤ 100 a call; `more` asks the head to call again.",
   },
   {
     aspect: "forks",
