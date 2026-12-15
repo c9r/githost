@@ -148,12 +148,15 @@ async function commit(
   answer: CanAnswer,
   message: string,
   edits: readonly Commits.Edit[],
+  /** The tip the write was planned at: a branch moved since is a 409. */
+  expect?: Repo.Oid,
 ): Promise<Commits.Committed> {
   const branch = branchOf(access.context);
   return CommitsOps.commitFiles(access, answer, {
     branch,
     message,
     edits,
+    ...(expect === undefined ? {} : { expect }),
   });
 }
 
@@ -510,7 +513,36 @@ async function changeColumns(
   if (project !== "" && RecordSql.selectProject(sql, project) === undefined)
     fail(404, "not-found", `no project at ${project}`);
   const folder = issuesFolder(context);
+  // The issues a rename moves come from the index: only an index at the branch's tip, not being
+  // rebuilt, has them all. The commit expects that tip, so a push meanwhile is a 409 too.
+  const tip = RefsSql.select(sql, "refs/heads/" + branchOf(context))?.oid;
+  if (
+    tip === undefined ||
+    RecordSql.metaGet(sql, "issues_from") !== tip ||
+    RecordSql.metaGet(sql, "issues_cursor") !== undefined
+  )
+    fail(
+      409,
+      "conflict",
+      "the record hasn't caught up with " +
+        branchOf(context) +
+        " yet: try again in a moment",
+    );
   const schema = RecordSchema.effectiveSchema(sql, project, folder);
+  // A schema file of the project's own that doesn't read would be written over: it's git's to fix.
+  const own = RecordSchema.issueFolder(project, folder) + "/";
+  const broken = RecordSql.schemaFilesIn(sql, project).find(
+    (p) =>
+      p.startsWith(own) &&
+      !p.slice(own.length).includes("/") &&
+      p !== schema.source,
+  );
+  if (broken !== undefined)
+    fail(
+      422,
+      "validation",
+      `${broken} doesn't read as a schema: fix it with git first`,
+    );
   const values = schema.state.values;
   let next: string[];
   let moving: { readonly path: string; readonly project: string }[] = [];
@@ -540,6 +572,12 @@ async function changeColumns(
       schema.state.key,
       change.from,
     );
+    if (found.truncated)
+      fail(
+        422,
+        "validation",
+        `${project === "" ? "the root" : project} has more issue files than a board reads: rename ${change.from} with git`,
+      );
     // Only the issues this schema governs: a project below with a schema file of its own keeps its.
     const governs = new Map<string, boolean>();
     moving = found.issues.filter((f) => {
@@ -553,12 +591,6 @@ async function changeColumns(
       }
       return g;
     });
-    if (found.truncated)
-      fail(
-        422,
-        "validation",
-        `${project === "" ? "the root" : project} has more issue files than a board reads: rename ${change.from} with git`,
-      );
     if (moving.length > Record_.COLUMN_MOVES)
       fail(
         422,
@@ -621,7 +653,7 @@ async function changeColumns(
     "add" in change
       ? `Add the ${change.add} column to ${where}'s board`
       : `Rename the ${change.from} column to ${change.to} on ${where}'s board`;
-  const committed = await commit(access, answer, message, edits);
+  const committed = await commit(access, answer, message, edits, tip);
   // The schema file is the record pass's to index; the moved issues are noted at once.
   note(context, caller, committed, message, noted, now);
   return {
