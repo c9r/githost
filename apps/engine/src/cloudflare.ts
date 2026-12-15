@@ -28,6 +28,10 @@ interface EngineEnv {
   readonly ENGINE_CLASS_BYTES: string;
   /** The CI runner's address, where no Container runs; "" when it has none. */
   readonly RUNNER_URL: string;
+  /** The runner's door (x-githost-secret), and its Container's GITHOST_RUNNER_SECRET; "": no runner. */
+  readonly RUNNER_SECRET: string;
+  /** The origin serving /api/runner, which a runner Container reports to (GITHOST_GATEWAY). */
+  readonly RUNNER_GATEWAY: string;
 }
 
 export type { EngineEnv };
