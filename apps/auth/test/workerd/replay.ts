@@ -21,6 +21,7 @@ import * as AccountSql from "../../src/account/account-sql.ts";
 import * as AgentsSql from "../../src/agents/agents-sql.ts";
 import * as Credential from "../../src/credential/credential.ts";
 import * as CredentialSql from "../../src/credential/credential-sql.ts";
+import * as RunnerSql from "../../src/runner/runner-sql.ts";
 import {
   ACCOUNTS,
   type Account as FixtureAccount,
@@ -213,6 +214,34 @@ async function storeToken(
   return text;
 }
 
+/**
+ * Register runner `r1` at an account, as POST /runners would (removed when `revoked`), and give its
+ * credential's text.
+ */
+async function storeRunner(
+  account: FixtureAccount,
+  revoked: boolean,
+): Promise<string> {
+  const accountId = ACCOUNTS[account];
+  const text = Credential.mint("n", accountId);
+  const hash = await Credential.hash(text);
+  await runInDurableObject(stubOf(account), (_instance, state) => {
+    const now = Date.now();
+    RunnerSql.insert(state.storage.sql, {
+      accountId,
+      id: "r1",
+      name: "laptop",
+      kind: "local",
+      capacity: 4,
+      hash,
+      createdBy: ACCOUNTS.person,
+      createdAt: now,
+      revokedAt: revoked ? now : null,
+    });
+  });
+  return text;
+}
+
 /** A raw credential of `as`'s, of the kind a fixture names, stored in `as`'s Account. */
 async function rawToken(
   as: FixtureAccount,
@@ -255,7 +284,9 @@ async function rawToken(
       return text.replace(/\.\d+$/, tail);
     }
     case "runner":
-      throw new Error("not replayed yet: a runner credential");
+      return await storeRunner(as, false);
+    case "runner-removed":
+      return await storeRunner(as, true);
   }
 }
 
@@ -359,6 +390,7 @@ const TOKENS: readonly FixtureToken[] = [
   "revoked",
   "tail-swapped",
   "runner",
+  "runner-removed",
 ];
 
 function isToken(value: string): value is FixtureToken {
@@ -520,5 +552,6 @@ export {
   send,
   sentTo,
   serviceSeal,
+  storeRunner,
   stubOf,
 };
