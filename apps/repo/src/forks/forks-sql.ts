@@ -44,6 +44,22 @@ function selectOutgoing(
     .map((r) => r.base);
 }
 
+/** The bases with pulls from any branch here, after base id `after`, at most `limit`. */
+function selectOutgoingBases(
+  sql: SqlStorage,
+  after: number,
+  limit: number,
+): number[] {
+  return sql
+    .exec<{ base: number }>(
+      "SELECT DISTINCT base_repo_id AS base FROM fork_outgoing WHERE base_repo_id > ? ORDER BY base_repo_id LIMIT ?",
+      after,
+      limit,
+    )
+    .toArray()
+    .map((r) => r.base);
+}
+
 function dropOutgoing(sql: SqlStorage, ref: string, base: number): void {
   sql.exec(
     "DELETE FROM fork_outgoing WHERE head_ref = ? AND base_repo_id = ?",
@@ -146,6 +162,7 @@ export {
   dropOutgoing,
   hasOutgoing,
   selectOutgoing,
+  selectOutgoingBases,
   trackOutgoing,
   forksMigrations as migrations,
   hasFork,

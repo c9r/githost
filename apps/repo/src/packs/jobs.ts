@@ -1,6 +1,6 @@
 // The pack aspect's Container jobs (program projects/platform/notebooks/design/repo-packs.md, "A
-// Container job"): what the Repo DO starts on EngineDomain (a repack today; reclaim's scan and
-// rewrite next), and how the engine's report comes back. The engine binds nothing of repo's: it
+// Container job"): what the Repo DO starts on EngineDomain (a repack, and reclaim's scan and
+// rewrite), and how the engine's report comes back. The engine binds nothing of repo's: it
 // sends the report (engine.ts's PackJobReport) on the Workers Queue githost-pack-jobs, which repo
 // consumes (jobs-queue.ts) and hands to the repository's RepoDomain, POST /packs/jobs/:job_id
 // (jobs-routes.ts), under repo's own service claim.
@@ -23,6 +23,15 @@ interface PacksRepackMessage {
 }
 
 /**
+ * packs/reclaim: reclaim's next step is due (reclaim-ops.ts): a rewrite or a scan. Must not be lost:
+ * it's how a pushed-away object leaves storage. Its state is pack_work's `reclaim` mark, so a repeat
+ * finds nothing due and does nothing.
+ */
+interface PacksReclaimMessage {
+  readonly type: "packs/reclaim";
+}
+
+/**
  * packs/swap: a job's report recorded (enqueued with it), or its deadline (scheduled at start).
  * Must not be lost: it ends the job, and only it puts the output in or makes it garbage.
  */
@@ -32,6 +41,7 @@ interface PacksSwapMessage {
 }
 
 export type {
+  PacksReclaimMessage as ReclaimMessage,
   PacksRepackMessage as RepackMessage,
   PacksSwapMessage as SwapMessage,
 };

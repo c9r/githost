@@ -27,6 +27,7 @@ import {
   OWNER_WATCH,
 } from "../../../apps/repo/test/fixtures/inbox.ts";
 import { COLLAB_FIXTURES } from "../../../apps/repo/test/fixtures/collab.ts";
+import { RELEASES_FIXTURES } from "../../../apps/repo/test/fixtures/releases.ts";
 import { REPOS as INBOX_REPOS } from "../../../apps/repo/test/fixtures/fixture.ts";
 import { repo as repoFixture } from "../../../apps/repo/test/fixtures/repo-values.ts";
 import { SqliteD1 } from "../../directory/test/sqlite-d1.ts";
@@ -891,6 +892,21 @@ function collabHandler(calls: CollabCall[]): Handler {
     }
     // A parent's forks, newest first: Mona's public one, and one whose owner the directory hasn't
     // (named ghost); the first page says there's more, the page after it doesn't.
+    // A fork's sync: `behind` is fast-forwarded from web's, `diverged` merged, any other is level.
+    if (method === "POST" && url.pathname === "/forks/merge-upstream") {
+      const b = asked.branch;
+      const branch = typeof b === "string" ? b : "";
+      return {
+        mergeType:
+          branch === "behind"
+            ? "fast-forward"
+            : branch === "diverged"
+              ? "merge"
+              : "none",
+        branch,
+        parentId: WEB,
+      };
+    }
     if (method === "GET" && url.pathname === "/forks")
       return url.searchParams.get("cursor") === null
         ? {
@@ -913,6 +929,19 @@ function collabHandler(calls: CollabCall[]): Handler {
             next: "1797235200000.4002",
           }
         : { forks: [], next: null };
+    // Releases, as repo's fixtures answer them: v1.0.0 (id 1) is the only one; 99 is none.
+    const v1 = RELEASES_FIXTURES.theOwnerPublishesARelease.answer;
+    if (method === "GET" && url.pathname === "/releases")
+      return { items: [v1], next: null };
+    if (method === "POST" && url.pathname === "/releases") return v1;
+    if (
+      method === "GET" &&
+      (url.pathname === "/releases/latest" ||
+        url.pathname === "/releases/1" ||
+        url.pathname === "/releases/tags/" + v1.tag)
+    )
+      return v1;
+    if (url.pathname.startsWith("/releases/")) throw notFound();
     // The ref log: Mona's agent makes a branch, then Mona merges into main; a page of 2 has more.
     if (method === "GET" && url.pathname === "/log")
       return {
@@ -972,6 +1001,13 @@ function collabHandler(calls: CollabCall[]): Handler {
     const ciAnswer = ci(method, url.pathname, asked);
     if (ciAnswer !== undefined) return ciAnswer;
     const pull = COLLAB_FIXTURES.anAgentOpensAPull.answer;
+    // A repository's refs by prefix: every repository's `patch` branch is at f…f; no other branch.
+    if (method === "GET" && url.pathname === "/refs") {
+      const prefix = url.searchParams.get("prefix") ?? "";
+      return prefix === "refs/heads/patch"
+        ? { items: [{ name: prefix, oid: "f".repeat(40) }], next: null }
+        : { items: [], next: null };
+    }
     if (method === "POST" && url.pathname === "/pulls") return pull;
     if (method === "GET" && url.pathname === "/pulls")
       return {

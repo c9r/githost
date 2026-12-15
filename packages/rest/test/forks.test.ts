@@ -5,6 +5,7 @@ import {
   BOUNDS,
   createFork,
   listForks,
+  mergeUpstream,
   type ForkCreate,
 } from "../src/forks.ts";
 import { cursorOf } from "../src/page.ts";
@@ -150,5 +151,47 @@ void describe("forks", () => {
       listForks(deps, "hubber", "nothing", undefined, {}),
       status(404),
     );
+  });
+
+  void it("syncs a fork's branch: fast-forwarded, merged or already level, named as GitHub's upstream owner:branch", async () => {
+    const { deps, counts, collabCalls } = world(mona);
+    assert.deepEqual(
+      await mergeUpstream(deps, "mona", "kiosk", { branch: "behind" }),
+      {
+        message:
+          "Successfully fetched and fast-forwarded from upstream hubber:behind.",
+        merge_type: "fast-forward",
+        base_branch: "hubber:behind",
+      },
+    );
+    assert.deepEqual(
+      collabCalls.map((c) => [c.method, c.path, c.body]),
+      [["POST", "/forks/merge-upstream", { branch: "behind" }]],
+    );
+    within(counts, BOUNDS.mergeUpstream, 3);
+    assert.equal(
+      (await mergeUpstream(deps, "mona", "kiosk", { branch: "main" }))
+        .merge_type,
+      "none",
+    );
+    assert.deepEqual(
+      await mergeUpstream(deps, "mona", "kiosk", { branch: "diverged" }),
+      {
+        message:
+          "Successfully fetched and merged from upstream hubber:diverged.",
+        merge_type: "merge",
+        base_branch: "hubber:diverged",
+      },
+    );
+  });
+
+  void it("refuses a sync with no branch, or by a stranger to the call, asking nothing", async () => {
+    const { deps, collabCalls } = world(mona);
+    await assert.rejects(mergeUpstream(deps, "mona", "kiosk", {}), status(422));
+    await assert.rejects(
+      mergeUpstream(world().deps, "mona", "kiosk", { branch: "main" }),
+      status(401),
+    );
+    assert.equal(collabCalls.length, 0);
   });
 });

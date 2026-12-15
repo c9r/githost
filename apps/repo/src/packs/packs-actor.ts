@@ -7,6 +7,8 @@
 //   Enqueued in the transaction that decided it, so a settle is never lost and never sent for an
 //   undecided write. A failed call schedules its own retry, doubling from 2 s up to an hour.
 // - packs/repack and packs/swap: a Container job's start and end (jobs-ops.ts).
+// - packs/reclaim: reclaim's scan or rewrite, started as a Container job (reclaim-ops.ts).
+// - packs/collect: garbage packs deleted from R2 past their grace, a page at a time (collect-ops.ts).
 import * as ForksSql from "../forks/forks-sql.ts";
 import type { SqlStorage } from "@cloudflare/workers-types";
 import * as Queue from "@githost/lib/queue";
@@ -16,6 +18,8 @@ import { storageKey } from "../git/git-fetch.ts";
 import type * as Jobs from "./jobs.ts";
 import * as JobsOps from "./jobs-ops.ts";
 import * as PacksSql from "./packs-sql.ts";
+import * as CollectOps from "./collect-ops.ts";
+import * as ReclaimOps from "./reclaim-ops.ts";
 
 interface PacksReceiveExpireMessage {
   readonly type: "packs/receive-expire";
@@ -41,6 +45,8 @@ interface PacksSettleMessage {
 type PacksMessage =
   | PacksReceiveExpireMessage
   | PacksSettleMessage
+  | CollectOps.CollectMessage
+  | Jobs.ReclaimMessage
   | Jobs.RepackMessage
   | Jobs.SwapMessage;
 
@@ -140,6 +146,10 @@ async function receivePacksMessage(
       return receiveSettle(access.context, message);
     case "packs/repack":
       return JobsOps.repack(access.context);
+    case "packs/reclaim":
+      return ReclaimOps.reclaim(access.context);
+    case "packs/collect":
+      return CollectOps.collect(access.context);
     case "packs/swap":
       return JobsOps.swap(access.context, message);
   }
@@ -179,14 +189,13 @@ async function purgeStep(
   if (now < after) return after - now;
   const repo = storageKey(context.entity.repoId);
   const networkId = ForksSql.selectNetwork(context.sql);
+  if (networkId !== undefined && PacksSql.selectOwnPurged(context.sql))
+    return releaseBorrowedStep(context, networkId, repo);
   const page = await context.ports.engine.listPacks(
     repo,
     networkId === undefined ? null : PacksSql.selectPurgeCursor(context.sql),
   );
-  if (page.objects.length === 0) {
-    PacksSql.markPurged(context.sql);
-    return "done";
-  }
+  if (page.objects.length === 0) return ownDone(context, networkId, repo);
   const keys = page.objects.map((o) => o.key);
   const deletable =
     networkId === undefined
@@ -199,11 +208,58 @@ async function purgeStep(
   if (deletable.length > 0)
     await context.ports.engine.deletePacks(repo, deletable);
   if (networkId === undefined) return 0;
-  if (page.cursor === null) {
+  if (page.cursor === null) return ownDone(context, networkId, repo);
+  PacksSql.setPurgeCursor(context.sql, page.cursor);
+  return 0;
+}
+
+/** The own prefix is done: a purge that borrowed goes on to release what it did; any other is done. */
+function ownDone(
+  context: Repo.Context,
+  networkId: number | undefined,
+  repo: string,
+): number | "done" {
+  if (
+    networkId === undefined ||
+    PacksSql.selectBorrowed(context.sql, repo + "/", 1).length === 0
+  ) {
     PacksSql.markPurged(context.sql);
     return "done";
   }
-  PacksSql.setPurgeCursor(context.sql, page.cursor);
+  PacksSql.markOwnPurged(context.sql);
+  return 0;
+}
+
+/**
+ * A networked purge's second part: the keys it borrowed, one owner's ≤ 1,000 a step, released to
+ * the ledger (1); what that leaves no one holding (orphans their owner released first) is deleted
+ * under its owner's prefix (≤1), and the keys leave the list. 2 subrequests.
+ */
+async function releaseBorrowedStep(
+  context: Repo.Context,
+  networkId: number,
+  repo: string,
+): Promise<number | "done"> {
+  const keys = PacksSql.selectBorrowed(context.sql, repo + "/", 1000);
+  if (keys.length === 0) {
+    PacksSql.markPurged(context.sql);
+    return "done";
+  }
+  const deletable = await context.ports.forks.release(
+    networkId,
+    context.entity.repoId,
+    keys,
+  );
+  if (deletable.length > 0) {
+    const first = deletable[0] ?? "";
+    await context.ports.engine.deletePacks(
+      first.slice(0, first.indexOf("/")),
+      deletable,
+    );
+  }
+  context.storage.transactionSync(() => {
+    for (const key of keys) PacksSql.deletePack(context.sql, key);
+  });
   return 0;
 }
 
@@ -226,6 +282,16 @@ const packsPolicies: Queue.Policies<PacksMessage> = {
     kind: "may-be-dropped",
     why: "A merge repackPlan says is due, marked by a pack insert: ordered against the swap that lists its output. Lost, the next insert marks it again, and only streaming efficiency waits. Its one call starts the Container job.",
     cost: 1,
+  },
+  "packs/reclaim": {
+    kind: "must-not-be-lost",
+    why: "Reclaim's next step (a scan, or a rewrite of the pack it picked): how a pushed-away object leaves storage. Lost, its mark stays set and nothing sends it again until the next deletion or forced update. Its one call starts the Container job; a failed start is recorded and retried by itself, never thrown.",
+    cost: 1,
+  },
+  "packs/collect": {
+    kind: "must-not-be-lost",
+    why: "Garbage packs leave R2 only through it: lost, its mark stays set and nothing arms another, so a pushed-away object reclaim rewrote out stays stored. One page per step, at most 1,000 keys, one EngineService delete (and the ledger's release first in a fork network); a failure retries itself with backoff, never thrown.",
+    cost: 2,
   },
   "packs/swap": {
     kind: "must-not-be-lost",

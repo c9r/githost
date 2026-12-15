@@ -92,8 +92,11 @@ interface ForkLent {
 
 /** POST /forks/merge-upstream's answer: what moved the fork's branch to its parent's. */
 interface ForkMergedUpstream {
-  /** "none": the branch already has the parent's. "fast-forward": it moved to the parent's tip. */
-  readonly mergeType: "none" | "fast-forward";
+  /**
+   * "none": the branch already has the parent's. "fast-forward": it moved to the parent's tip.
+   * "merge": it had diverged, and a merge commit of the two is its tip now.
+   */
+  readonly mergeType: "none" | "fast-forward" | "merge";
   readonly branch: string;
   readonly parentId: number;
 }
@@ -112,6 +115,12 @@ interface ForkSynchronized {
 /** Its answer: how many of the base's open pulls the branch heads (0: the head forgets the base). */
 interface ForkSynchronizedAnswer {
   readonly open: number;
+}
+
+/** POST /forks/head-gone's answer: pulls marked now; `more` when the base has others to mark. */
+interface ForkHeadGoneAnswer {
+  readonly marked: number;
+  readonly more: boolean;
 }
 
 /** One of a repository's direct forks, as its list answers. */
@@ -151,6 +160,7 @@ export type {
   ForkCreateBody as CreateBody,
   ForkCreated as Created,
   ForkInit as Init,
+  ForkHeadGoneAnswer as HeadGoneAnswer,
   ForkLent as Lent,
   ForkLoan as Loan,
   ForkMergedUpstream as MergedUpstream,

@@ -1,0 +1,718 @@
+// Releases and their assets over HTTP, in the Workers runtime: the Repo object's routes with fake
+// ports (the Tenant's role from a map), and RepoService's streams against the pool's R2. Covers a
+// release's tag made at its target, the latest, a draft's visibility, an asset's reserve, upload,
+// complete and download, deletes with their queued R2 deletes, and the 422s. Then the releases
+// fixtures, replayed against the Domain.
+import * as Acts from "../src/acts/acts.ts";
+import { runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
+import { env } from "cloudflare:workers";
+import type {
+  DurableObjectState,
+  DurableObjectStub,
+} from "@cloudflare/workers-types";
+import { describe, expect, it } from "vitest";
+import type { Principal, Sub } from "@githost/lib/claims";
+import * as RefsSql from "../src/refs/refs-sql.ts";
+import type * as Releases from "../src/releases/releases.ts";
+import type { RepoDomain } from "../src/repo/repo-domain.ts";
+import type * as Repo from "../src/repo/repo.ts";
+import type * as Reach from "../src/tenant/reach/reach.ts";
+import { handleRepoService } from "../src/service.ts";
+import { expectFixtureAnswer } from "./domain-replay.ts";
+import { NO_BEACON } from "./fixtures/beacon-fake.ts";
+import { noEngine } from "./fixtures/engine-fake.ts";
+import { ACCOUNTS, REPOS, type Caller } from "./fixtures/fixture.ts";
+import { unusedForks } from "./fixtures/forks-port.ts";
+import { MAIN, RELEASES_FIXTURES } from "./fixtures/releases.ts";
+import { NO_RUNNER } from "./fixtures/runner-fake.ts";
+import { TEST_KEYS } from "./keys.ts";
+import { testSeal } from "./seal.ts";
+
+const OWNER = 11;
+const STRANGER = 22;
+const MEMBER = 33;
+
+const A = "a".repeat(40);
+const B = "b".repeat(40);
+
+interface Fakes {
+  /** The Tenant's role calls, by account. */
+  readonly calls: string[];
+  readonly ports: Repo.Ports;
+}
+
+function fakes(
+  roles: ReadonlyMap<number, Reach.RoleAnswer["role"]> = new Map(),
+): Fakes {
+  const calls: string[] = [];
+  return {
+    calls,
+    ports: {
+      runner: NO_RUNNER,
+      tenant: {
+        role: async (_t, q) => {
+          calls.push("role " + String(q.accountId));
+          return {
+            role: roles.get(q.accountId) ?? null,
+            epoch: 1,
+            refs: [],
+            paths: [],
+            grantVersion: 0,
+            grant: null,
+            teams: [],
+          };
+        },
+        reserve: async () => ({ ok: true, reservationId: "res-1" }),
+        admitCi: () => Promise.resolve({ ok: true as const }),
+        settle: async () => undefined,
+        teamIds: async () => [],
+        expandTeams: async () => [],
+        deliver: async (_t, b) => ({
+          acked: b.events.at(-1)?.seq ?? 0,
+          refused: [],
+        }),
+        unlist: async () => undefined,
+        grant: () => Promise.reject(new Error("no grant reads here")),
+      },
+      engine: noEngine,
+      forks: unusedForks,
+      beacon: NO_BEACON,
+      inbox: {
+        deliver: async (_a, b) => ({
+          acked: b.events.at(-1)?.seq ?? 0,
+          refused: [],
+        }),
+      },
+      directory: {
+        restore: async () => undefined,
+        markDeleted: async () => undefined,
+        release: async () => undefined,
+        codeOwners: async () => ({ owner: null, ids: new Map() }),
+        logins: async () => new Map(),
+        move: async () => "moved" as const,
+        takenNames: async () => new Set<string>(),
+        rename: () => Promise.resolve("renamed" as const),
+      },
+    },
+  };
+}
+
+const user = (id: number, login = "u" + String(id)): Principal => ({
+  kind: "user",
+  id,
+  login,
+  owner: null,
+  chain: [],
+  token: null,
+  grantVersion: null,
+  session: null,
+});
+
+/** A principal's seal, from auth. */
+const sealOf = (id: number): Promise<string> =>
+  testSeal({ iss: "auth", key: TEST_KEYS.authPrivate, sub: user(id) });
+
+/** RepoService's own claim, as it mints it. */
+const repoClaim = (sub: Sub): Promise<string> =>
+  testSeal({ iss: "repo", key: TEST_KEYS.repoPrivate, sub });
+
+type Stub = DurableObjectStub<RepoDomain>;
+
+/** Construct `r<repoId>`, OWNER's and public, with main at A and dev at B. */
+async function repo(repoId: number, f: Fakes, ownerId = OWNER): Promise<Stub> {
+  const stub = env.RepoDomain.getByName("r" + String(repoId)) as Stub;
+  await runInDurableObject(stub, (instance: RepoDomain) => {
+    instance.ports = f.ports;
+  });
+  const made = await stub.fetch("https://repo/", {
+    method: "POST",
+    headers: {
+      Authorization:
+        "Bearer " +
+        (await repoClaim({
+          kind: "service",
+          purpose: "construct",
+          anonymous: true,
+        })),
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      repoId,
+      ownerId,
+      tenantId: ownerId,
+      name: "web",
+      visibility: "public",
+    }),
+  });
+  expect(made.status).toBe(201);
+  await runInDurableObject(
+    stub,
+    (_i: RepoDomain, state: DurableObjectState) => {
+      RefsSql.apply(
+        state.storage.sql,
+        [
+          {
+            name: "refs/heads/main",
+            old: "0".repeat(40),
+            new: A,
+            forced: false,
+          },
+          {
+            name: "refs/heads/dev",
+            old: "0".repeat(40),
+            new: B,
+            forced: false,
+          },
+        ],
+        { by: null, kind: "user", reason: "push", session: null, chain: [] },
+        Date.now(),
+        true,
+      );
+    },
+  );
+  return stub;
+}
+
+interface Answer {
+  readonly status: number;
+  readonly body: unknown;
+}
+
+/** One call to the object, with `auth` as the bearer (none when null). */
+async function call(
+  stub: Stub,
+  auth: string | null,
+  method: string,
+  path: string,
+  body?: unknown,
+): Promise<Answer> {
+  const res = await stub.fetch("https://repo" + path, {
+    method,
+    headers: {
+      ...(auth === null ? {} : { Authorization: "Bearer " + auth }),
+      ...(body === undefined ? {} : { "Content-Type": "application/json" }),
+    },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+  });
+  const text = await res.text();
+  return { status: res.status, body: text === "" ? null : JSON.parse(text) };
+}
+
+const as = async (
+  stub: Stub,
+  who: number,
+  method: string,
+  path: string,
+  body?: unknown,
+): Promise<Answer> => call(stub, await sealOf(who), method, path, body);
+
+const release = (a: Answer): Releases.Val => a.body as Releases.Val;
+
+function sqlOf<T>(
+  stub: Stub,
+  fn: (sql: DurableObjectState["storage"]["sql"]) => T,
+): Promise<T> {
+  return runInDurableObject(stub, (_i: RepoDomain, state: DurableObjectState) =>
+    fn(state.storage.sql),
+  );
+}
+
+const tagOid = (stub: Stub, tag: string): Promise<string | null> =>
+  sqlOf(stub, (sql) => RefsSql.select(sql, "refs/tags/" + tag)?.oid ?? null);
+
+const queuedDeletes = (stub: Stub): Promise<string[][]> =>
+  sqlOf(stub, (sql) =>
+    sql
+      .exec<{ payload: string }>(
+        "SELECT payload FROM actor_queue WHERE type = 'releases/delete-objects' ORDER BY messageId",
+      )
+      .toArray()
+      .map((r) => (JSON.parse(r.payload) as { keys: string[] }).keys),
+  );
+
+/** A RepoService request with the caller's seal. */
+async function service(
+  who: number,
+  method: string,
+  path: string,
+  init: {
+    readonly body?: Uint8Array;
+    readonly headers?: Record<string, string>;
+  } = {},
+): Promise<Response> {
+  return handleRepoService(
+    new Request("https://repo" + path, {
+      method,
+      headers: {
+        Authorization: "Bearer " + (await sealOf(who)),
+        ...init.headers,
+      },
+      ...(init.body === undefined ? {} : { body: init.body }),
+    }),
+    env,
+  );
+}
+
+/**
+ * Run the Domain's alarm until its queued deletes are done, a few times at most: the Domain keeps
+ * an alarm of its own scheduled, so "until no alarm ran" would never end.
+ */
+async function drainDeletes(stub: Stub): Promise<void> {
+  for (let i = 0; i < 5; i++) {
+    if ((await queuedDeletes(stub)).length === 0) return;
+    await runDurableObjectAlarm(stub);
+  }
+}
+
+let nextRepo = 7000;
+
+describe("releases", () => {
+  it("creates a release with its tag at the target: a branch by name or by tip", async () => {
+    const f = fakes();
+    const repoId = nextRepo++;
+    const stub = await repo(repoId, f);
+    const made = await as(stub, OWNER, "POST", "/releases", {
+      tag: "v1",
+      name: "One",
+    });
+    expect(made.status).toBe(201);
+    expect(release(made)).toMatchObject({
+      repoId,
+      releaseId: 1,
+      tag: "v1",
+      target: "main",
+      draft: false,
+      author: { accountId: OWNER, ownerId: null },
+      assets: [],
+    });
+    expect(release(made).publishedAt).not.toBeNull();
+    expect(await tagOid(stub, "v1")).toBe(A);
+    // The ref write is the release's, recorded as a push of the tag is.
+    expect(
+      await sqlOf(stub, (sql) =>
+        sql
+          .exec<{ reason: string }>(
+            "SELECT reason FROM ref_log WHERE ref = 'refs/tags/v1'",
+          )
+          .toArray()
+          .map((r) => r.reason),
+      ),
+    ).toEqual(["release"]);
+    const events = await call(stub, null, "GET", "/events");
+    expect(
+      (events.body as { items: { type: string }[] }).items.map((e) => e.type),
+    ).toEqual(
+      expect.arrayContaining([
+        "refs.pushed",
+        "releases.created",
+        "releases.published",
+      ]),
+    );
+
+    // By a branch's tip; and a tag that already exists is used as it is.
+    const byTip = await as(stub, OWNER, "POST", "/releases", {
+      tag: "v1.1",
+      target: B,
+    });
+    expect(byTip.status).toBe(201);
+    expect(await tagOid(stub, "v1.1")).toBe(B);
+    // The owner reads its repository's releases with no Tenant call.
+    expect(f.calls).toEqual([]);
+  });
+
+  it("answers the latest: the newest published, never a draft or a prerelease", async () => {
+    const f = fakes();
+    const stub = await repo(nextRepo++, f);
+    expect(
+      (await call(stub, await sealOf(STRANGER), "GET", "/releases/latest"))
+        .status,
+    ).toBe(404);
+    await as(stub, OWNER, "POST", "/releases", { tag: "v1" });
+    await as(stub, OWNER, "POST", "/releases", { tag: "v2", prerelease: true });
+    await as(stub, OWNER, "POST", "/releases", { tag: "v3", draft: true });
+    const latest = await as(stub, STRANGER, "GET", "/releases/latest");
+    expect(latest.status).toBe(200);
+    expect(release(latest).tag).toBe("v1");
+    // Publishing the draft makes it the latest, and makes its tag.
+    expect(await tagOid(stub, "v3")).toBeNull();
+    const published = await as(stub, OWNER, "PATCH", "/releases/3", {
+      draft: false,
+    });
+    expect(published.status).toBe(200);
+    expect(release(published).publishedAt).not.toBeNull();
+    expect(await tagOid(stub, "v3")).toBe(A);
+    expect(
+      release(await as(stub, STRANGER, "GET", "/releases/latest")).tag,
+    ).toBe("v3");
+  });
+
+  it("shows a draft only to a caller who may write, in one Tenant call", async () => {
+    const f = fakes(new Map([[MEMBER, "write"]]));
+    const stub = await repo(nextRepo++, f);
+    await as(stub, OWNER, "POST", "/releases", { tag: "v1" });
+    const draft = await as(stub, OWNER, "POST", "/releases", {
+      tag: "v2",
+      draft: true,
+    });
+    expect(release(draft).publishedAt).toBeNull();
+
+    const tags = (a: Answer): string[] =>
+      (a.body as { items: Releases.Val[] }).items.map((r) => r.tag);
+    expect(tags(await as(stub, OWNER, "GET", "/releases"))).toEqual([
+      "v2",
+      "v1",
+    ]);
+    f.calls.length = 0;
+    expect(tags(await as(stub, MEMBER, "GET", "/releases"))).toEqual([
+      "v2",
+      "v1",
+    ]);
+    expect(f.calls).toEqual(["role " + String(MEMBER)]);
+    expect(tags(await as(stub, STRANGER, "GET", "/releases"))).toEqual(["v1"]);
+    // A signed-out reader, through api.
+    const anonymous = await testSeal({
+      iss: "api",
+      key: TEST_KEYS.apiPrivate,
+      sub: { kind: "service", purpose: "collab", anonymous: true },
+    });
+    expect(tags(await call(stub, anonymous, "GET", "/releases"))).toEqual([
+      "v1",
+    ]);
+    expect((await as(stub, STRANGER, "GET", "/releases/2")).status).toBe(404);
+    expect((await as(stub, STRANGER, "GET", "/releases/tags/v2")).status).toBe(
+      404,
+    );
+    expect((await as(stub, MEMBER, "GET", "/releases/tags/v2")).status).toBe(
+      200,
+    );
+    // A stranger's write to a draft learns nothing of it either.
+    expect(
+      (await as(stub, STRANGER, "PATCH", "/releases/2", { name: "x" })).status,
+    ).toBe(404);
+    expect(
+      (await as(stub, STRANGER, "PATCH", "/releases/1", { name: "x" })).status,
+    ).toBe(403);
+
+    // Pages: newest first, `next` the last id when full.
+    const page = await as(stub, OWNER, "GET", "/releases?limit=1");
+    expect(page.body).toMatchObject({ next: "2" });
+    const rest = await as(stub, OWNER, "GET", "/releases?limit=1&before=2");
+    expect(tags(rest)).toEqual(["v1"]);
+  });
+
+  it("uploads an asset through RepoService to R2, completes it, and downloads it", async () => {
+    const f = fakes();
+    const repoId = nextRepo++;
+    const stub = await repo(repoId, f);
+    await as(stub, OWNER, "POST", "/releases", { tag: "v1" });
+    const bytes = new TextEncoder().encode("hello, release");
+    const up = await service(
+      OWNER,
+      "POST",
+      "/repos/" +
+        String(repoId) +
+        "/releases/1/assets?name=app.tar.gz&label=App",
+      {
+        body: bytes,
+        headers: {
+          "Content-Type": "application/gzip",
+          "Content-Length": String(bytes.length),
+        },
+      },
+    );
+    expect(up.status).toBe(201);
+    const asset = await up.json<Releases.AssetVal>();
+    expect(asset).toMatchObject({
+      repoId,
+      releaseId: 1,
+      name: "app.tar.gz",
+      label: "App",
+      contentType: "application/gzip",
+      bytes: bytes.length,
+      state: "uploaded",
+      uploader: { accountId: OWNER, ownerId: null },
+      downloads: 0,
+    });
+    const key = "releases/" + String(repoId) + "/" + String(asset.assetId);
+    expect((await env.packs.head(key))?.size).toBe(bytes.length);
+    expect(
+      release(await as(stub, STRANGER, "GET", "/releases/1")).assets.map(
+        (a) => a.name,
+      ),
+    ).toEqual(["app.tar.gz"]);
+    expect(
+      (
+        (await as(stub, STRANGER, "GET", "/releases/1/assets"))
+          .body as unknown[]
+      ).length,
+    ).toBe(1);
+
+    const down = await service(
+      STRANGER,
+      "GET",
+      "/repos/" + String(repoId) + "/releases/assets/" + String(asset.assetId),
+    );
+    expect(down.status).toBe(200);
+    expect(down.headers.get("Content-Type")).toBe("application/gzip");
+    expect(down.headers.get("Content-Length")).toBe(String(bytes.length));
+    expect(down.headers.get("Content-Disposition")).toBe(
+      "attachment; filename=\"app.tar.gz\"; filename*=UTF-8''app.tar.gz",
+    );
+    expect(await down.text()).toBe("hello, release");
+    const read = await as(
+      stub,
+      STRANGER,
+      "GET",
+      "/releases/assets/" + String(asset.assetId),
+    );
+    expect((read.body as Releases.AssetVal).downloads).toBe(1);
+
+    // No length: 411. A stranger: refused at the reserve, nothing stored.
+    const noLength = await service(
+      OWNER,
+      "POST",
+      "/repos/" + String(repoId) + "/releases/1/assets?name=x",
+      { headers: { "Content-Type": "text/plain" } },
+    );
+    expect(noLength.status).toBe(411);
+    await noLength.body?.cancel();
+    const stranger = await service(
+      STRANGER,
+      "POST",
+      "/repos/" + String(repoId) + "/releases/1/assets?name=y",
+      {
+        body: bytes,
+        headers: {
+          "Content-Type": "text/plain",
+          "Content-Length": String(bytes.length),
+        },
+      },
+    );
+    expect(stranger.status).toBe(403);
+    await stranger.body?.cancel();
+  });
+
+  it("takes reserve and complete from RepoService's own claim only, and checks the bytes", async () => {
+    const f = fakes();
+    const repoId = nextRepo++;
+    const stub = await repo(repoId, f);
+    await as(stub, OWNER, "POST", "/releases", { tag: "v1" });
+    const reserve = {
+      name: "a.bin",
+      contentType: "application/octet-stream",
+      bytes: 5,
+    };
+    // A principal (or a front) can't reserve itself.
+    expect(
+      (await as(stub, OWNER, "POST", "/releases/1/assets/reserve", reserve))
+        .status,
+    ).toBe(401);
+    const onOwner = await repoClaim({
+      kind: "service",
+      purpose: "assets",
+      on: await sealOf(OWNER),
+    });
+    const reserved = await call(
+      stub,
+      onOwner,
+      "POST",
+      "/releases/1/assets/reserve",
+      reserve,
+    );
+    expect(reserved.status).toBe(201);
+    const r = reserved.body as Releases.AssetReserved;
+    expect(r.asset.state).toBe("uploading");
+    expect(r.key).toBe(
+      "releases/" + String(repoId) + "/" + String(r.asset.assetId),
+    );
+    // Uploading: not listed, and not readable by a stranger.
+    expect(release(await as(stub, OWNER, "GET", "/releases/1")).assets).toEqual(
+      [],
+    );
+    expect(
+      (
+        await as(
+          stub,
+          STRANGER,
+          "GET",
+          "/releases/assets/" + String(r.asset.assetId),
+        )
+      ).status,
+    ).toBe(404);
+
+    const forOwner = await repoClaim({
+      kind: "service",
+      purpose: "assets",
+      for: OWNER,
+    });
+    const completePath =
+      "/releases/assets/" + String(r.asset.assetId) + "/complete";
+    const wrong = await call(stub, forOwner, "POST", completePath, {
+      bytes: 4,
+    });
+    expect(wrong.status).toBe(422);
+    const done = await call(stub, forOwner, "POST", completePath, { bytes: 5 });
+    expect(done.status).toBe(200);
+    expect((done.body as Releases.AssetVal).state).toBe("uploaded");
+
+    // The 422s: a name the release has, bytes outside 1 to 2 GiB.
+    const again = async (body: unknown): Promise<Answer> =>
+      call(
+        stub,
+        await repoClaim({
+          kind: "service",
+          purpose: "assets",
+          on: await sealOf(OWNER),
+        }),
+        "POST",
+        "/releases/1/assets/reserve",
+        body,
+      );
+    expect(await again(reserve)).toMatchObject({
+      status: 422,
+      body: { type: "validation", message: "already_exists" },
+    });
+    expect((await again({ ...reserve, name: "b", bytes: 0 })).status).toBe(422);
+    expect(
+      (await again({ ...reserve, name: "b", bytes: 2 * 1024 ** 3 + 1 })).status,
+    ).toBe(422);
+  });
+
+  it("deletes a release and an asset, leaving the tag, their bytes deleted by the queue", async () => {
+    const f = fakes();
+    const repoId = nextRepo++;
+    const stub = await repo(repoId, f);
+    await as(stub, OWNER, "POST", "/releases", { tag: "v1" });
+    const upload = async (name: string): Promise<Releases.AssetVal> => {
+      const res = await service(
+        OWNER,
+        "POST",
+        "/repos/" + String(repoId) + "/releases/1/assets?name=" + name,
+        {
+          body: new TextEncoder().encode(name),
+          headers: {
+            "Content-Type": "text/plain",
+            "Content-Length": String(name.length),
+          },
+        },
+      );
+      expect(res.status).toBe(201);
+      return await res.json<Releases.AssetVal>();
+    };
+    const one = await upload("one.txt");
+    const two = await upload("two.txt");
+    const keyOf = (a: Releases.AssetVal): string =>
+      "releases/" + String(repoId) + "/" + String(a.assetId);
+
+    // A rename to a name the release has is refused; a free one is taken.
+    const rename = (name: string): Promise<Answer> =>
+      as(stub, OWNER, "PATCH", "/releases/assets/" + String(one.assetId), {
+        name,
+      });
+    expect((await rename("two.txt")).status).toBe(422);
+    expect(((await rename("uno.txt")).body as Releases.AssetVal).name).toBe(
+      "uno.txt",
+    );
+
+    expect(
+      (
+        await as(
+          stub,
+          OWNER,
+          "DELETE",
+          "/releases/assets/" + String(one.assetId),
+        )
+      ).status,
+    ).toBe(204);
+    expect(await queuedDeletes(stub)).toEqual([[keyOf(one)]]);
+    await drainDeletes(stub);
+    expect(await env.packs.head(keyOf(one))).toBeNull();
+    expect(await env.packs.head(keyOf(two))).not.toBeNull();
+
+    expect((await as(stub, OWNER, "DELETE", "/releases/1")).status).toBe(204);
+    expect((await as(stub, OWNER, "GET", "/releases/1")).status).toBe(404);
+    expect(await tagOid(stub, "v1")).toBe(A);
+    expect(await queuedDeletes(stub)).toEqual([[keyOf(two)]]);
+    await drainDeletes(stub);
+    expect(await env.packs.head(keyOf(two))).toBeNull();
+    expect(await queuedDeletes(stub)).toEqual([]);
+  });
+
+  it("refuses a bad tag, a taken tag and a target that isn't a branch with 422", async () => {
+    const f = fakes();
+    const stub = await repo(nextRepo++, f);
+    const post = (body: unknown): Promise<Answer> =>
+      as(stub, OWNER, "POST", "/releases", body);
+    expect(await post({ tag: "bad..tag" })).toMatchObject({
+      status: 422,
+      body: { type: "validation" },
+    });
+    expect((await post({ tag: "" })).status).toBe(422);
+    expect((await post({ tag: "v1" })).status).toBe(201);
+    expect(await post({ tag: "v1" })).toMatchObject({
+      status: 422,
+      body: { message: "already_exists" },
+    });
+    const badTarget = {
+      status: 422,
+      body: {
+        type: "validation",
+        message: "target_commitish must be a branch or a branch's tip",
+      },
+    };
+    expect(await post({ tag: "v2", target: "nowhere" })).toMatchObject(
+      badTarget,
+    );
+    expect(await post({ tag: "v2", target: "c".repeat(40) })).toMatchObject(
+      badTarget,
+    );
+    // A draft's target is checked too, though its tag waits.
+    expect(
+      await post({ tag: "v2", target: "nowhere", draft: true }),
+    ).toMatchObject(badTarget);
+    // Renaming a release's tag to one with a release.
+    await post({ tag: "v2" });
+    expect(
+      (await as(stub, OWNER, "PATCH", "/releases/2", { tag: "v1" })).status,
+    ).toBe(422);
+    expect((await post({ tag: 3 })).status).toBe(400);
+  });
+});
+
+describe("the releases fixtures, replayed against the Domain", () => {
+  const W = ACCOUNTS;
+  const authOf = async (caller: Caller): Promise<string | null> => {
+    if (caller.kind !== "seal") return null;
+    return sealOf(W[caller.as]);
+  };
+
+  /** personRepo, public and person's, main at MAIN; built once, the fixtures in order over it. */
+  let built: Promise<Stub> | undefined;
+  const world = (): Promise<Stub> => (built ??= build());
+
+  async function build(): Promise<Stub> {
+    const stub = await repo(REPOS.personRepo, fakes(), W.person);
+    expect(
+      await sqlOf(stub, (sql) => RefsSql.select(sql, "refs/heads/main")?.oid),
+    ).toBe(MAIN);
+    return stub;
+  }
+
+  for (const f of Object.values(RELEASES_FIXTURES)) {
+    it(f.name, async () => {
+      const stub = await world();
+      const auth = await authOf(f.caller);
+      await expectFixtureAnswer(
+        f,
+        await stub.fetch("https://repo" + f.path, {
+          method: f.method,
+          headers: {
+            ...(auth === null ? {} : { Authorization: "Bearer " + auth }),
+            ...(f.body === null ? {} : { "Content-Type": "application/json" }),
+          },
+          ...(f.body === null ? {} : { body: JSON.stringify(f.body) }),
+        }),
+      );
+    });
+  }
+});
