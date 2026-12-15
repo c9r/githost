@@ -9,6 +9,7 @@ import { isPathEnd, nextPathSegment, type Routing } from "@githost/lib/routing";
 import * as Acceptance from "./acceptance/acceptance.ts";
 import * as AcceptanceOps from "./acceptance/acceptance-ops.ts";
 import * as AdminOps from "./admin/admin-ops.ts";
+import * as PrincipalsOps from "./rest/principals-ops.ts";
 import * as RestOps from "./rest/rest-ops.ts";
 import type { Bindings, Env } from "./cloudflare.ts";
 
@@ -142,6 +143,27 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
   const get = (answer: () => Promise<Response>): Promise<Response> =>
     routing.request.method === "GET" ? answer() : Promise.resolve(notAllowed());
   const [a, b, c] = s;
+  const post = (answer: () => Promise<Response>): Promise<Response> =>
+    routing.request.method === "POST"
+      ? answer()
+      : Promise.resolve(notAllowed());
+  if (s.length === 2 && a === "admin" && b === "users")
+    return await post(() => PrincipalsOps.postAdminUser(call));
+  if (s.length === 2 && a === "admin" && b === "organizations")
+    return await post(() => PrincipalsOps.postAdminOrganization(call));
+  if (s.length === 2 && a === "user" && b === "agents")
+    return await post(() => PrincipalsOps.postAgent(call, undefined));
+  if (s.length === 3 && a === "orgs" && b !== undefined && c === "agents")
+    return await post(() => PrincipalsOps.postAgent(call, b));
+  const act = s[3];
+  if (
+    s.length === 4 &&
+    a === "agents" &&
+    b !== undefined &&
+    c !== undefined &&
+    (act === "revoke" || act === "restore")
+  )
+    return await post(() => PrincipalsOps.postAgentState(call, b, c, act));
   if (s.length === 2 && a === "users" && b !== undefined)
     return await get(() => RestOps.getUser(call, b));
   if (s.length === 3 && a === "users" && b !== undefined && c === "repos")
