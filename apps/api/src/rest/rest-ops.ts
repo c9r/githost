@@ -12,6 +12,7 @@ import { reads } from "@githost/directory/read";
 import * as RepoClient from "@githost/repo/repo-client";
 import type { Deps } from "@githost/rest/deps";
 import * as Orgs from "@githost/rest/orgs";
+import * as Pulls from "@githost/rest/pulls";
 import type { MemberRoleFilter } from "@githost/rest/orgs";
 import * as Repos from "@githost/rest/repos";
 import * as Users from "@githost/rest/users";
@@ -36,6 +37,14 @@ interface RestCall {
   readonly request: Request;
   readonly url: URL;
 }
+
+/** A write: one unit of the core bucket, and a write's own count. */
+const WRITE_METER: Meter = {
+  resource: "core",
+  cost: 1,
+  write: true,
+  conditional: false,
+};
 
 /** A read: one unit of the core bucket. */
 const READ_METER: Meter = {
@@ -64,7 +73,7 @@ function originOf(env: Bindings, url: URL): string {
  * for an anonymous caller), repo's merged reads with S(api, reads) on the seal, the directory and
  * the origin. 401 for a refused credential, 429 when shed.
  */
-async function depsOf(call: RestCall): Promise<Deps> {
+async function depsOf(call: RestCall, meter = READ_METER): Promise<Deps> {
   const { env, request, url } = call;
   const ip = request.headers.get("cf-connecting-ip");
   const rid = request.headers.get("cf-ray") ?? crypto.randomUUID();
@@ -79,7 +88,7 @@ async function depsOf(call: RestCall): Promise<Deps> {
     const who = await authenticate(env, credential, {
       ip,
       rid,
-      meter: READ_METER,
+      meter,
       now,
     });
     if (who.kind === "refused")
@@ -110,6 +119,7 @@ async function depsOf(call: RestCall): Promise<Deps> {
     tenant: { TenantDomain: env.TenantDomain, token: seal },
     reads: { RepoService: env.RepoService, token: readsToken },
     repo: { get: async (ref) => await RepoClient.get(repo, ref.repoId) },
+    collab: repo,
     inbox: { InboxDomain: env.InboxDomain, token: seal },
     viewer,
   };
@@ -196,6 +206,41 @@ async function getRepo(
   return json(found.repository, 200, { ETag: etag });
 }
 
+/** The request's JSON object body: 400 for anything else. */
+async function bodyOf(request: Request): Promise<Record<string, unknown>> {
+  let value: unknown;
+  try {
+    value = await request.json();
+  } catch {
+    value = undefined;
+  }
+  if (typeof value !== "object" || value === null || Array.isArray(value))
+    throw new HttpError({
+      status: 400,
+      type: "contract",
+      message: "Problems parsing JSON",
+    });
+  return { ...value };
+}
+
+/** @route POST /api/v3/repos/:owner/:repo/pulls */
+async function postPull(
+  call: RestCall,
+  owner: string,
+  name: string,
+): Promise<Response> {
+  const body = await bodyOf(call.request);
+  const deps = await depsOf(call, WRITE_METER);
+  if (deps.viewer === undefined)
+    throw new HttpError({
+      status: 401,
+      type: "unauthenticated",
+      message: "Requires authentication",
+    });
+  const pull = await Pulls.createPull(deps, owner, name, body);
+  return json(pull, 201, { Location: pull.url });
+}
+
 export type { RestCall };
 export {
   getOrg,
@@ -207,4 +252,5 @@ export {
   getUserRepos,
   getViewerOrgs,
   getViewerRepos,
+  postPull,
 };

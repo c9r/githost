@@ -2,6 +2,7 @@
 // fakes, makes no more calls than the table says (resources.ts declares the table's most).
 import { describe, expect, it } from "vitest";
 import * as Orgs from "@githost/rest/orgs";
+import * as Pulls from "@githost/rest/pulls";
 import * as Repos from "@githost/rest/repos";
 import * as Users from "@githost/rest/users";
 import { API_ROUTES, REST_ROUTES, apiMaxSubrequests } from "../src/routes.ts";
@@ -109,6 +110,20 @@ const CASES: readonly Case[] = [
   },
   // REST v3: each read with a person's credential on a cold seal cache (the caller's worst). The
   // fakes answer what api's own steps reach; rest's own calls are bounded by its BOUNDS (below).
+  {
+    method: "POST",
+    route: "/api/v3/repos/:owner/:repo/pulls",
+    name: "a person opens a pull request",
+    exact: false,
+    async run() {
+      const w = fakeWorld();
+      await call(w, "POST", "/api/v3/repos/acceptance/pin/pulls", {
+        auth: "Bearer " + w.accounts.person.token,
+        body: { title: "t", head: "feature", base: "main" },
+      });
+      return w;
+    },
+  },
   ...REST_PATHS.map(([route, path]): Case => ({
     method: "GET",
     route,
@@ -152,6 +167,7 @@ describe("each route's subrequest bound", () => {
       "/api/v3/orgs/:org/members": 3 + Orgs.BOUNDS.orgMembers,
       "/api/v3/orgs/:org/teams": 3 + Orgs.BOUNDS.orgTeams,
       "/api/v3/repos/:owner/:repo": 3 + Repos.BOUNDS.getRepo,
+      "/api/v3/repos/:owner/:repo/pulls": 3 + Pulls.BOUNDS.createPull,
     });
   });
 
