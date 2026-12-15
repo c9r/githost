@@ -140,13 +140,16 @@ async function retireAgent(
   await Client.callAccount(access, ref, "POST", "/retire", { json: body });
 }
 
-/** `PUT /creator`: adopt an agent. */
+/** `PUT /creator`: adopt an agent; its new creator and chain. */
 async function setCreator(
   access: Client.AccountAccess,
   ref: Account.Ref,
   body: Agents.CreatorBody,
-): Promise<void> {
-  await Client.callAccount(access, ref, "PUT", "/creator", { json: body });
+): Promise<Agents.Adopted> {
+  const response = await Client.callAccount(access, ref, "PUT", "/creator", {
+    json: body,
+  });
+  return response.json<Agents.Adopted>();
 }
 
 /** `PUT /agents/listed`, at the owner: an agent's row in its owner's list (auth `tree`, for the agent). */

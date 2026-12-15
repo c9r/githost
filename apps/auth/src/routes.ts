@@ -306,9 +306,10 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     aspect: "tree",
     method: "PUT",
     path: "/creator",
-    accepts: [principal],
-    subrequests: 1,
-    summary: "Adopt an agent: its owner, or an org owner (whichMembers).",
+    accepts: [principal, service(FRONTS, "agents")],
+    subrequests: 3,
+    summary:
+      "Adopt an agent (main's POST /users/:login/adopt): a person, its person owner or an owner of its organization (whichMembers, 1), on a full credential, becomes its creator, heading its chain. Never a retired agent (409). The adopter's Account records the child first (1); the old creator drops it (1, best effort). Its home and owner's list hear on its own queue.",
   },
   {
     aspect: "agents",

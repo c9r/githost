@@ -169,9 +169,16 @@ interface TreeRechainBody {
   readonly chain: readonly number[];
 }
 
-/** PUT /creator, at the agent's object: adopt it. */
+/** PUT /creator, at the agent's object: adopt it. The adopter is the caller, named again. */
 interface TreeCreatorBody {
   readonly creatorId: number;
+}
+
+/** PUT /creator's answer: the agent's new creator, and the chain it now heads. */
+interface TreeAdopted {
+  readonly accountId: number;
+  readonly creatorId: number;
+  readonly chain: readonly number[];
 }
 
 /** POST /tree/children, at the creator's object. */
@@ -383,6 +390,7 @@ export type {
   AgentsPage as Page,
   TreeRetireBody as RetireBody,
   TreeCreatorBody as CreatorBody,
+  TreeAdopted as Adopted,
   TreeChildBody as ChildBody,
   TreeRevoked as Revoked,
   TreeRestored as Restored,
