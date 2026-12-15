@@ -828,6 +828,20 @@ describe("RepoService POST /git/receive", () => {
     expect(
       await sql(r.repoId, (s) => RefsSql.select(s, "refs/heads/from-job")),
     ).toBeDefined();
+    // A job has no ended work of its own: refs/heads/ended/* isn't its to write.
+    expect(
+      await send(writer, "refs/heads/ended/builder-7/20261213T2315Z"),
+    ).toEqual({
+      report: {
+        unpack: "ok",
+        refs: [
+          {
+            ref: "refs/heads/ended/builder-7/20261213T2315Z",
+            error: "refs/heads/ended/* takes only an agent's own ended work",
+          },
+        ],
+      },
+    });
     // A job that asked only to read may fetch but not push.
     expect(
       await send(await asJob(read, { contents: "read" }), "refs/heads/reader"),
