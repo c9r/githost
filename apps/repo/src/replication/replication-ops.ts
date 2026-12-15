@@ -29,6 +29,7 @@ import type * as Repo from "../repo/repo.ts";
 import { parseEvent } from "../tenant/ingest/ingest-ops.ts";
 import type * as Ingest from "../tenant/ingest/ingest.ts";
 import { isInt, isObject } from "../tenant/tenant-parse.ts";
+import * as RepoSql from "../repo/repo-sql.ts";
 import * as ReplicationSql from "./replication-sql.ts";
 import { created, facts, translate } from "./replication-translate.ts";
 import { destKey, type Delivered, type Dest } from "./replication.ts";
@@ -81,7 +82,7 @@ function record(
       scheduleDelivery(context, destKey(old), now, 0);
     }
     ReplicationSql.append(context.sql, dest, created(repo), now);
-    ReplicationSql.append(context.sql, dest, facts(repo), now);
+    ReplicationSql.append(context.sql, dest, facts(context.sql, repo), now);
     scheduleDelivery(context, destKey(dest), now, 0);
     return;
   }
@@ -218,6 +219,19 @@ async function deliver(
 }
 
 /**
+ * Record the repository's facts for the payer's Tenant, in the caller's transaction, with no event:
+ * the ref-write door's (RefsOps.apply), so every writer's moved refs reach the row (its last push,
+ * refs and pushed order), the merge queue's own branches too. Nothing before the repository's row.
+ */
+function recordFacts(context: Recording, now: number): void {
+  const repo = RepoSql.select(context.sql);
+  if (repo === undefined) return;
+  const dest = tenantDest(repo);
+  ReplicationSql.append(context.sql, dest, facts(context.sql, repo), now);
+  scheduleDelivery(context, destKey(dest), now, 0);
+}
+
+/**
  * Queue `dest`'s delivery for `dueAt`, unless one is queued already for no later. The cursor's
  * due_at is the mark: the receiver clears it first, so at most one is queued per destination.
  */
@@ -270,6 +284,7 @@ export {
   inboxDest,
   inboxOutbox,
   record,
+  recordFacts,
   scheduleDelivery,
   tenantDest,
 };

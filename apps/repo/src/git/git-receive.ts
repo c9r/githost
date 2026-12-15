@@ -40,7 +40,6 @@ import { recordedSession } from "../provenance/session.ts";
 import { can, decidingClaims, subjectOf } from "../repo/can.ts";
 import { mintPacksGrant, REQUEST_GRANT_MS } from "../repo/mint.ts";
 import type * as Repo from "../repo/repo.ts";
-import * as RepoSql from "../repo/repo-sql.ts";
 import type * as Refs from "../refs/refs.ts";
 import * as PullsOps from "../pulls/pulls-ops.ts";
 import * as PullsSql from "../pulls/pulls-sql.ts";
@@ -345,9 +344,8 @@ function commitReceive(access: Repo.ContextAccess, req: ReceiveCommit): Report {
         RefsSql.lastLogSeq(sql),
         now,
       );
-    // pushed_at first, so the recorders' facts carry it; each update then goes through the one
-    // recorder, which feeds the payer's Tenant (the push feed and `pushed` order) and notify.
-    if (applied.length > 0) RepoSql.setPushedAt(sql, now);
+    // Each update goes through the one recorder, which feeds the payer's Tenant (the push feed) and
+    // notify; RefsOps.apply set pushed_at and sent the repository's facts.
     const act = ActsSql.put(sql, write.act);
     for (const u of applied)
       RecordEvent.event(
