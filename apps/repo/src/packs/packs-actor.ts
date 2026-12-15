@@ -8,6 +8,7 @@
 //   undecided write. A failed call schedules its own retry, doubling from 2 s up to an hour.
 // - packs/repack and packs/swap: a Container job's start and end (jobs-ops.ts).
 // - packs/reclaim: reclaim's scan or rewrite, started as a Container job (reclaim-ops.ts).
+// - packs/collect: garbage packs deleted from R2 past their grace, a page at a time (collect-ops.ts).
 import * as ForksSql from "../forks/forks-sql.ts";
 import type { SqlStorage } from "@cloudflare/workers-types";
 import * as Queue from "@githost/lib/queue";
@@ -17,6 +18,7 @@ import { storageKey } from "../git/git-fetch.ts";
 import type * as Jobs from "./jobs.ts";
 import * as JobsOps from "./jobs-ops.ts";
 import * as PacksSql from "./packs-sql.ts";
+import * as CollectOps from "./collect-ops.ts";
 import * as ReclaimOps from "./reclaim-ops.ts";
 
 interface PacksReceiveExpireMessage {
@@ -43,6 +45,7 @@ interface PacksSettleMessage {
 type PacksMessage =
   | PacksReceiveExpireMessage
   | PacksSettleMessage
+  | CollectOps.CollectMessage
   | Jobs.ReclaimMessage
   | Jobs.RepackMessage
   | Jobs.SwapMessage;
@@ -145,6 +148,8 @@ async function receivePacksMessage(
       return JobsOps.repack(access.context);
     case "packs/reclaim":
       return ReclaimOps.reclaim(access.context);
+    case "packs/collect":
+      return CollectOps.collect(access.context);
     case "packs/swap":
       return JobsOps.swap(access.context, message);
   }
@@ -236,6 +241,11 @@ const packsPolicies: Queue.Policies<PacksMessage> = {
     kind: "must-not-be-lost",
     why: "Reclaim's next step (a scan, or a rewrite of the pack it picked): how a pushed-away object leaves storage. Lost, its mark stays set and nothing sends it again until the next deletion or forced update. Its one call starts the Container job; a failed start is recorded and retried by itself, never thrown.",
     cost: 1,
+  },
+  "packs/collect": {
+    kind: "must-not-be-lost",
+    why: "Garbage packs leave R2 only through it: lost, its mark stays set and nothing arms another, so a pushed-away object reclaim rewrote out stays stored. One page per step, at most 1,000 keys, one EngineService delete (and the ledger's release first in a fork network); a failure retries itself with backoff, never thrown.",
+    cost: 2,
   },
   "packs/swap": {
     kind: "must-not-be-lost",
