@@ -113,5 +113,20 @@ export const settingsOf = (v: SavedView): Omit<SavedView, "slug" | "name"> => {
   return rest;
 };
 
-/** The flash after a view write, as the redirect carries it; anything else in `vsaid` is dropped. */
-export const viewSaid = (s: string | null): string | null => (s !== null && /^(Save|Add|Rename|Move|Delete) view[^<>]{0,160}$/.test(s) ? s : null);
+/**
+ * The flash after a view write, in words, from the commit message the redirect carries ("Save
+ * view: Launch" says "Saved Launch"); anything else in `vsaid` is dropped.
+ */
+export function viewSaid(s: string | null): string | null {
+  if (s === null || !/^(Save|Add|Rename|Move|Delete) view[^<>]{0,160}$/.test(s)) return null;
+  const m = /^(Save|Add|Rename|Move|Delete) view( left| right)?: (.+)$/.exec(s);
+  if (m === null) return null;
+  const [, verb, dir, rest] = m;
+  switch (verb) {
+    case "Save": return `Saved ${rest}`;
+    case "Add": return `Added the view ${rest}`;
+    case "Rename": return `Renamed ${rest}`;
+    case "Move": return `Moved ${rest}${dir ?? ""}`;
+    default: return `Deleted the view ${rest}`;
+  }
+}

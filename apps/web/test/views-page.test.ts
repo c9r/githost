@@ -73,7 +73,9 @@ test("Save writes the arrangement, defaults left out, and keeps what the page do
 });
 
 test("the flash after a write says only what a write says", () => {
-  assert.equal(viewSaid("Save view: Bug triage"), "Save view: Bug triage");
+  assert.equal(viewSaid("Save view: Bug triage"), "Saved Bug triage");
+  assert.equal(viewSaid("Rename view: Roadmap to This quarter"), "Renamed Roadmap to This quarter");
+  assert.equal(viewSaid("Move view left: Roadmap"), "Moved Roadmap left");
   assert.equal(viewSaid("<script>"), null);
   assert.equal(viewSaid(null), null);
 });
