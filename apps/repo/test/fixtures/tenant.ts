@@ -256,7 +256,7 @@ const TENANT_FIXTURES = {
     match: ["type"],
   } satisfies Fixture<Reach.WhichBody, Reach.WhichAnswer>,
   theOrgsOwnerAddsAMember: {
-    name: "the org's owner adds a member",
+    name: "the org's owner adds a member, pending until they accept",
     method: "PUT",
     route: "/reach/members/:accountId",
     path: "/reach/members/" + String(ACCOUNTS.stranger),
@@ -264,8 +264,8 @@ const TENANT_FIXTURES = {
     caller: { kind: "seal", as: "person" },
     body: { role: "member" },
     status: 200,
-    answer: { accountId: ACCOUNTS.stranger, role: "member" },
-    match: ["accountId", "role"],
+    answer: { accountId: ACCOUNTS.stranger, role: "member", state: "pending" },
+    match: ["accountId", "role", "state"],
   } satisfies Fixture<Reach.MemberPut, Reach.Member>,
   theLastOwnerCantBeRemoved: {
     name: "the last owner can't be removed",
@@ -359,8 +359,8 @@ const TENANT_FIXTURES = {
     caller: { kind: "seal", as: "stranger" },
     body: null,
     status: 200,
-    answer: { accountId: ACCOUNTS.stranger, role: "member" },
-    match: ["accountId", "role"],
+    answer: { accountId: ACCOUNTS.stranger, role: "member", state: "active" },
+    match: ["accountId", "role", "state"],
   } satisfies Fixture<null, Reach.Member>,
   repoReservesRoomForAPush: {
     name: "Repo reserves room for a push",

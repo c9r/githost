@@ -414,7 +414,19 @@ async function inboxStats(
   ).json<Inbox.StatsAnswer>();
 }
 
+/** `POST /messages` (any principal): a message to this Inbox's owner. */
+async function messageInbox(
+  access: Inbox.DomainAccess,
+  ref: Inbox.Ref,
+  body: Inbox.MessageBody,
+): Promise<Inbox.MessageAnswer> {
+  return (
+    await callInbox(access, ref, "POST", "/messages", body)
+  ).json<Inbox.MessageAnswer>();
+}
+
 export {
+  messageInbox as message,
   ackInboxDelivery as ack,
   countInboxUnread as count,
   createInbox as create,
