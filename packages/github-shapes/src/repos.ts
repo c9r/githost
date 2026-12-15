@@ -116,12 +116,11 @@ export interface RepoListed {
 }
 
 /**
- * GitHub's minimal repository, for lists read from a listing rather than from each Repo: the
- * fields the listing settles, and none it would have to guess (description, fork, default
- * branch, times and permissions are left out until the listing carries them).
+ * A repository as its names alone settle it, for a value that carries no visibility (a watch):
+ * the minimal repository's fields but `private` and `visibility`.
  */
-export function repoListShape(
-  r: RepoListed,
+export function repoNamedShape(
+  r: { readonly repoId: number; readonly name: string },
   s: {
     readonly origin: string;
     readonly owner: Account;
@@ -139,7 +138,6 @@ export function repoListShape(
     }),
     name: r.name,
     full_name: full,
-    private: r.visibility !== "public",
     owner: simpleUser(s.origin, s.owner),
     html_url: repoHtmlUrl(s.origin, s.owner.login, r.name),
     url: api,
@@ -155,6 +153,25 @@ export function repoListShape(
     teams_url: api + "/teams",
     git_url: s.cloneUrl,
     clone_url: s.cloneUrl,
+  };
+}
+
+/**
+ * GitHub's minimal repository, for lists read from a listing rather than from each Repo: the
+ * fields the listing settles, and none it would have to guess (description, fork, default
+ * branch, times and permissions are left out until the listing carries them).
+ */
+export function repoListShape(
+  r: RepoListed,
+  s: {
+    readonly origin: string;
+    readonly owner: Account;
+    readonly cloneUrl: string;
+  },
+) {
+  return {
+    ...repoNamedShape(r, s),
+    private: r.visibility !== "public",
     visibility: r.visibility,
   };
 }

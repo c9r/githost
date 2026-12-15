@@ -1,0 +1,174 @@
+// Mutes, repository subscriptions and watches (docs/api/v3.md, docs/api/push.md "Mutes",
+// docs/api/record.md "Watches"), ported from the gateway's api/v3-mutes.ts and api/v3-watches.ts.
+// A repository's subscription is a mute of it (githost watches paths, not repositories); the
+// caller's mutes and watches are their Inbox's lists, with repository names from one directory
+// read. An anonymous caller has none: 401, before any call.
+
+import {
+  muteShape,
+  repoSubscriptionShape,
+  watchShape,
+} from "@githost/github-shapes/notifications";
+import { repoNamedShape } from "@githost/github-shapes/repos";
+import { HttpError } from "@githost/lib/http-error";
+import {
+  deleteMute as inboxDeleteMute,
+  mutes as inboxMutes,
+  putMute,
+  watches as inboxWatches,
+  type MuteKind,
+} from "@githost/repo/inbox";
+import type { Deps } from "./deps.ts";
+import { cloneUrl, namesOf, readableRepo, signedIn } from "./names.ts";
+import {
+  MAX_LIMIT,
+  cursorOf,
+  keyOf,
+  limitOf,
+  type Page,
+  type PageQuery,
+} from "./page.ts";
+
+/** Each function's subrequests at most: directory queries and Domain calls together. */
+export const BOUNDS = {
+  setRepoSubscription: 3,
+  deleteRepoSubscription: 3,
+  listMutes: 2,
+  deleteMute: 1,
+  listWatches: 2,
+} as const;
+
+const MUTE_KINDS: readonly MuteKind[] = ["repo", "thread", "subject"];
+
+/**
+ * `PUT /repos/:owner/:repo/subscription` `{ignored}`: ignored mutes the repository the caller
+ * reads (labeled with its full name), not ignored unmutes it; `subscribed` is always false.
+ * Calls: directory repoByName, the Repo's GET /, Inbox putMute or deleteMute (3).
+ */
+export async function setRepoSubscription(
+  deps: Deps,
+  owner: string,
+  name: string,
+  ignored: boolean,
+): Promise<ReturnType<typeof repoSubscriptionShape>> {
+  const ref = { accountId: signedIn(deps).accountId };
+  const d = await readableRepo(deps, owner, name);
+  const fullName = d.owner + "/" + d.name;
+  if (!ignored) {
+    await inboxDeleteMute(deps.inbox, ref, "repo", String(d.id));
+    return repoSubscriptionShape(deps.origin, fullName, undefined);
+  }
+  const mute = await putMute(deps.inbox, ref, "repo", String(d.id), {
+    label: fullName,
+    until: null,
+  });
+  return repoSubscriptionShape(deps.origin, fullName, mute);
+}
+
+/**
+ * `DELETE /repos/:owner/:repo/subscription` (204): unmutes a repository the caller reads.
+ * Calls: directory repoByName, the Repo's GET /, Inbox deleteMute (3).
+ */
+export async function deleteRepoSubscription(
+  deps: Deps,
+  owner: string,
+  name: string,
+): Promise<void> {
+  const ref = { accountId: signedIn(deps).accountId };
+  const d = await readableRepo(deps, owner, name);
+  await inboxDeleteMute(deps.inbox, ref, "repo", String(d.id));
+}
+
+/**
+ * `GET /user/mutes` (ours): what the caller muted, newest first, a page at a time (100 unless
+ * asked). A mute's repository is its full name, null when it has none or it has left the
+ * directory. Calls: Inbox mutes, then directory reposByIds (2).
+ */
+export async function listMutes(
+  deps: Deps,
+  q: PageQuery,
+): Promise<Page<ReturnType<typeof muteShape>>> {
+  const ref = { accountId: signedIn(deps).accountId };
+  const limit = limitOf({ limit: q.limit ?? MAX_LIMIT });
+  const cursor = keyOf(q, "mutes");
+  const answer = await inboxMutes(deps.inbox, ref, {
+    cursor: cursor ?? null,
+    limit,
+  });
+  const { repos } = await namesOf(
+    deps,
+    answer.mutes.flatMap((m) => (m.repoId === null ? [] : [m.repoId])),
+    [],
+  );
+  return {
+    items: answer.mutes.map((m) => {
+      const d = m.repoId === null ? undefined : repos.get(m.repoId);
+      return muteShape(m, d === undefined ? null : d.owner + "/" + d.name);
+    }),
+    next: answer.next === null ? null : cursorOf("mutes", answer.next),
+  };
+}
+
+/**
+ * `DELETE /user/mutes?kind=&target=` (ours; 204): unmute by a listed mute's kind and target.
+ * 422 for a kind that isn't one (no call). Calls: Inbox deleteMute (1).
+ */
+export async function deleteMute(
+  deps: Deps,
+  kind: string,
+  target: string,
+): Promise<void> {
+  const ref = { accountId: signedIn(deps).accountId };
+  const k = MUTE_KINDS.find((x) => x === kind);
+  if (k === undefined)
+    throw new HttpError({
+      status: 422,
+      type: "validation",
+      message: "kind must be thread, repo or subject",
+    });
+  await inboxDeleteMute(deps.inbox, ref, k, target);
+}
+
+/**
+ * `GET /user/watches` (ours): the caller's watches everywhere, by id, with when each last rang.
+ * A watch whose repository has left the directory is left out. Calls: Inbox watches, then
+ * directory reposByIds (2).
+ */
+export async function listWatches(
+  deps: Deps,
+  q: PageQuery,
+): Promise<
+  Page<ReturnType<typeof watchShape<ReturnType<typeof repoNamedShape>>>>
+> {
+  const ref = { accountId: signedIn(deps).accountId };
+  const limit = limitOf(q);
+  const cursor = keyOf(q, "watches");
+  const answer = await inboxWatches(deps.inbox, ref, {
+    cursor: cursor ?? null,
+    limit,
+  });
+  const { repos } = await namesOf(
+    deps,
+    answer.watches.map((w) => w.repoId),
+    [],
+  );
+  return {
+    items: answer.watches.flatMap((w) => {
+      const d = repos.get(w.repoId);
+      if (d === undefined) return [];
+      // The Inbox's copy carries no visibility, nor does the directory: the repository's names only.
+      const shaped = repoNamedShape(
+        { repoId: d.id, name: d.name },
+        {
+          origin: deps.origin,
+          owner: { id: d.ownerId, login: d.owner, type: d.ownerType },
+          cloneUrl: cloneUrl(deps.origin, d.owner, d.name),
+        },
+      );
+      return [
+        watchShape(deps.origin, w, { owner: d.owner, name: d.name, shaped }),
+      ];
+    }),
+    next: answer.next === null ? null : cursorOf("watches", answer.next),
+  };
+}

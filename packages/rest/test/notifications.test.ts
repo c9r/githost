@@ -1,0 +1,302 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import { HttpError } from "@githost/lib/http-error";
+import {
+  BOUNDS,
+  deleteThreadSubscription,
+  getThread,
+  listNotifications,
+  markAllRead,
+  markRepoRead,
+  markThreadDone,
+  markThreadRead,
+  repoNotifications,
+  setThreadSubscription,
+} from "../src/notifications.ts";
+import { cursorOf } from "../src/page.ts";
+import {
+  INBOX_NEXT,
+  MONA,
+  MUTED_AT,
+  ORIGIN,
+  SECRET_ERROR,
+  THREAD,
+  WEB,
+  mona,
+  stranger,
+  within,
+  world,
+} from "./fakes.ts";
+
+const status =
+  (code: number, type: string) =>
+  (e: unknown): boolean =>
+    e instanceof HttpError && e.status === code && e.type === type;
+
+void describe("listNotifications", () => {
+  void it("answers the caller's threads with their repositories and people named in one batch", async () => {
+    const { deps, counts, inboxCalls } = world(mona);
+    const page = await listNotifications(deps, {});
+    // The thread in a repository the directory no longer has is left out.
+    assert.deepEqual(
+      page.items.map((t) => t.id),
+      ["1", "2"],
+    );
+    const [first, second] = page.items;
+    assert.ok(first !== undefined && second !== undefined);
+    assert.equal(first.repository?.full_name, "mona/kiosk");
+    assert.equal(first.subject.url, ORIGIN + THREAD.subject.url);
+    assert.deepEqual(first.actor, { login: "stranger", type: "User" });
+    assert.equal(first.summary, "You were mentioned");
+    // An owned agent has no directory row: its actor is left out, never invented.
+    assert.equal(second.actor, null);
+    assert.equal(second.summary, "Watching · new commits from hubber");
+    assert.deepEqual(second.retired_mention, { login: "stranger" });
+    assert.equal(second.watch?.id, "w-1");
+    assert.equal(page.next, null);
+    assert.deepEqual(
+      inboxCalls.map((c) => [c.object, c.path]),
+      [["i" + String(MONA), "/threads?limit=50"]],
+    );
+    within(counts, BOUNDS.listNotifications, 2);
+  });
+  void it("passes the filters, and resumes from its own cursor", async () => {
+    const { deps, counts, inboxCalls } = world(mona);
+    const page = await listNotifications(deps, {
+      all: true,
+      participating: true,
+      since: 5,
+      before: 9,
+      limit: 3,
+    });
+    assert.equal(
+      inboxCalls[0]?.path,
+      "/threads?all=true&participating=true&since=5&before=9&limit=3",
+    );
+    const cursor = page.next;
+    assert.equal(cursor, cursorOf("threads", INBOX_NEXT));
+    within(counts, BOUNDS.listNotifications, 2);
+    const next = world(mona);
+    const rest = await listNotifications(next.deps, { cursor });
+    assert.deepEqual(rest, { items: [], next: null });
+    assert.equal(
+      next.inboxCalls[0]?.path,
+      "/threads?cursor=" + encodeURIComponent(INBOX_NEXT) + "&limit=50",
+    );
+    // Nothing to name: no directory read.
+    within(next.counts, BOUNDS.listNotifications, 1);
+  });
+  void it("refuses another list's cursor, and an anonymous caller, before any call", async () => {
+    const { deps, counts } = world(mona);
+    await assert.rejects(
+      listNotifications(deps, { cursor: cursorOf("mutes", "3") }),
+      status(422, "validation"),
+    );
+    const anon = world();
+    await assert.rejects(
+      listNotifications(anon.deps, {}),
+      status(401, "unauthenticated"),
+    );
+    within(counts, BOUNDS.listNotifications, 0);
+    within(anon.counts, BOUNDS.listNotifications, 0);
+  });
+});
+
+void describe("repoNotifications", () => {
+  void it("answers the caller's threads in a repository they read", async () => {
+    const { deps, counts, inboxCalls } = world(mona);
+    const page = await repoNotifications(deps, "hubber", "web", {});
+    assert.deepEqual(
+      page.items.map((t) => t.id),
+      ["2"],
+    );
+    assert.equal(page.items[0]?.repository?.full_name, "hubber/web");
+    assert.equal(
+      inboxCalls[0]?.path,
+      "/threads?repoId=" + String(WEB) + "&limit=50",
+    );
+    within(counts, BOUNDS.repoNotifications, 4);
+  });
+  void it("passes the Repo's not-found through for one the caller can't read", async () => {
+    const { deps, counts } = world(stranger);
+    await assert.rejects(
+      repoNotifications(deps, "hubber", "secret", {}),
+      (e) => {
+        assert.equal(e, SECRET_ERROR);
+        return true;
+      },
+    );
+    within(counts, BOUNDS.repoNotifications, 2);
+  });
+  void it("is 401 for an anonymous caller, before any call", async () => {
+    const { deps, counts } = world();
+    await assert.rejects(
+      repoNotifications(deps, "hubber", "web", {}),
+      status(401, "unauthenticated"),
+    );
+    within(counts, BOUNDS.repoNotifications, 0);
+  });
+});
+
+void describe("getThread", () => {
+  void it("answers one thread", async () => {
+    const { deps, counts, inboxCalls } = world(mona);
+    const t = await getThread(deps, 1);
+    assert.equal(t.id, "1");
+    assert.equal(t.url, ORIGIN + "/api/v3/notifications/threads/1");
+    assert.equal(t.repository?.full_name, "mona/kiosk");
+    assert.equal(inboxCalls[0]?.path, "/threads/1");
+    within(counts, BOUNDS.getThread, 2);
+  });
+  void it("is 404 for a thread whose repository is gone, or the Inbox hasn't, or can't be", async () => {
+    const gone = world(mona);
+    await assert.rejects(getThread(gone.deps, 3), status(404, "not-found"));
+    within(gone.counts, BOUNDS.getThread, 2);
+    const none = world(mona);
+    await assert.rejects(getThread(none.deps, 99), status(404, "not-found"));
+    within(none.counts, BOUNDS.getThread, 1);
+    const bad = world(mona);
+    await assert.rejects(getThread(bad.deps, 0), status(404, "not-found"));
+    within(bad.counts, BOUNDS.getThread, 0);
+  });
+});
+
+void describe("marking read and done", () => {
+  void it("marks one thread read, and passes the Inbox's 404", async () => {
+    const { deps, counts, inboxCalls } = world(mona);
+    await markThreadRead(deps, 1);
+    assert.deepEqual(
+      inboxCalls.map((c) => c.method + " " + c.path),
+      ["POST /threads/1/read"],
+    );
+    within(counts, BOUNDS.markThreadRead, 1);
+    const none = world(mona);
+    await assert.rejects(
+      markThreadRead(none.deps, 99),
+      status(404, "not-found"),
+    );
+    within(none.counts, BOUNDS.markThreadRead, 1);
+  });
+  void it("marks a thread done, a thread already gone too", async () => {
+    const { deps, counts, inboxCalls } = world(mona);
+    await markThreadDone(deps, 1);
+    await markThreadDone(deps, 99);
+    assert.deepEqual(
+      inboxCalls.map((c) => c.method + " " + c.path),
+      ["POST /threads/1/done", "POST /threads/99/done"],
+    );
+    assert.equal(counts.inbox, 2);
+    const one = world(mona);
+    await markThreadDone(one.deps, 99);
+    within(one.counts, BOUNDS.markThreadDone, 1);
+  });
+  void it("marks everything read up to a time", async () => {
+    const { deps, counts, inboxCalls } = world(mona);
+    await markAllRead(deps, { lastReadAt: 5 });
+    assert.deepEqual(
+      inboxCalls.map((c) => [c.path, c.body]),
+      [["/threads/read", { lastReadAt: 5, repoId: null }]],
+    );
+    within(counts, BOUNDS.markAllRead, 1);
+  });
+  void it("marks a repository the caller reads read, now when no time is given", async () => {
+    const { deps, counts, inboxCalls } = world(mona);
+    const before = Date.now();
+    await markRepoRead(deps, "hubber", "web", {});
+    const body = inboxCalls[0]?.body;
+    assert.ok(
+      typeof body === "object" &&
+        body !== null &&
+        "lastReadAt" in body &&
+        typeof body.lastReadAt === "number" &&
+        body.lastReadAt >= before,
+    );
+    assert.deepEqual(body, { lastReadAt: body.lastReadAt, repoId: WEB });
+    within(counts, BOUNDS.markRepoRead, 3);
+  });
+  void it("is 401 for an anonymous caller, before any call", async () => {
+    const { deps, counts } = world();
+    await assert.rejects(
+      markThreadRead(deps, 1),
+      status(401, "unauthenticated"),
+    );
+    await assert.rejects(
+      markThreadDone(deps, 1),
+      status(401, "unauthenticated"),
+    );
+    await assert.rejects(markAllRead(deps, {}), status(401, "unauthenticated"));
+    await assert.rejects(
+      markRepoRead(deps, "hubber", "web", {}),
+      status(401, "unauthenticated"),
+    );
+    assert.equal(counts.inbox + counts.d1 + counts.repo, 0);
+  });
+});
+
+void describe("a thread's subscription", () => {
+  void it("ignored mutes the thread, labeled with its subject's title", async () => {
+    const { deps, counts, inboxCalls } = world(mona);
+    const s = await setThreadSubscription(deps, 1, true);
+    assert.deepEqual(s, {
+      subscribed: false,
+      ignored: true,
+      reason: null,
+      created_at: new Date(MUTED_AT).toISOString().replace(".000Z", "Z"),
+      url: ORIGIN + "/api/v3/notifications/threads/1/subscription",
+      thread_url: ORIGIN + "/api/v3/notifications/threads/1",
+    });
+    assert.equal(
+      inboxCalls[1]?.method + " " + inboxCalls[1]?.path,
+      "PUT /mutes/thread/1",
+    );
+    assert.deepEqual(inboxCalls[1]?.body, {
+      label: THREAD.subject.title,
+      until: null,
+    });
+    within(counts, BOUNDS.setThreadSubscription, 2);
+  });
+  void it("not ignored unmutes it", async () => {
+    const { deps, counts, inboxCalls } = world(mona);
+    const s = await setThreadSubscription(deps, 1, false);
+    assert.equal(s.subscribed, true);
+    assert.equal(s.created_at, null);
+    assert.equal(
+      inboxCalls[1]?.method + " " + inboxCalls[1]?.path,
+      "DELETE /mutes/thread/1",
+    );
+    within(counts, BOUNDS.setThreadSubscription, 2);
+  });
+  void it("deletes it, and is 404 for a thread the Inbox hasn't", async () => {
+    const { deps, counts, inboxCalls } = world(mona);
+    await deleteThreadSubscription(deps, 1);
+    assert.deepEqual(
+      inboxCalls.map((c) => c.method + " " + c.path),
+      ["GET /threads/1", "DELETE /mutes/thread/1"],
+    );
+    within(counts, BOUNDS.deleteThreadSubscription, 2);
+    const none = world(mona);
+    await assert.rejects(
+      setThreadSubscription(none.deps, 99, true),
+      status(404, "not-found"),
+    );
+    within(none.counts, BOUNDS.setThreadSubscription, 1);
+    const gone = world(mona);
+    await assert.rejects(
+      deleteThreadSubscription(gone.deps, 99),
+      status(404, "not-found"),
+    );
+    within(gone.counts, BOUNDS.deleteThreadSubscription, 1);
+  });
+  void it("is 401 for an anonymous caller, before any call", async () => {
+    const { deps, counts } = world();
+    await assert.rejects(
+      setThreadSubscription(deps, 1, true),
+      status(401, "unauthenticated"),
+    );
+    await assert.rejects(
+      deleteThreadSubscription(deps, 1),
+      status(401, "unauthenticated"),
+    );
+    assert.equal(counts.inbox, 0);
+  });
+});

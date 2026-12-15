@@ -1,0 +1,283 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import {
+  muteShape,
+  notificationSummary,
+  repoSubscriptionShape,
+  threadShape,
+  threadSubscriptionShape,
+  watchShape,
+  type ThreadFacts,
+} from "../src/notifications.ts";
+import { repoListShape, repoNamedShape } from "../src/repos.ts";
+import type { Account } from "../src/users.ts";
+
+const ORIGIN = "https://githost.test";
+const people = new Map<number, Account>([
+  [7, { id: 7, login: "octo", type: "User" }],
+  [8, { id: 8, login: "ana", type: "User" }],
+  [9, { id: 9, login: "bo", type: "User" }],
+]);
+const lookup = (id: number): Account | undefined => people.get(id);
+const owner: Account = { id: 7, login: "octo", type: "User" };
+const repository = repoListShape(
+  { repoId: 42, name: "cat", visibility: "private" },
+  { origin: ORIGIN, owner, cloneUrl: ORIGIN + "/octo/cat.git" },
+);
+
+const thread: ThreadFacts = {
+  threadId: 3,
+  subject: {
+    type: "Issue",
+    title: "Purrs too loud",
+    url: "/octo/cat/issues/1",
+  },
+  reason: "mention",
+  unread: true,
+  updatedAt: Date.UTC(2026, 0, 2, 3, 4, 5, 678),
+  lastReadAt: null,
+  actor: { accountId: 8, kind: "User", ownerId: null },
+  retiredMentionId: null,
+  watch: null,
+  change: {
+    by: [8, 9],
+    items: [{ kind: "mentioned" }, { kind: "comments", count: 3 }],
+  },
+  text: null,
+};
+
+void describe("threads", () => {
+  void it("answers the gateway's thread fields, with the subject's path made absolute", () => {
+    const t = threadShape(thread, {
+      origin: ORIGIN,
+      repository,
+      people: lookup,
+    });
+    assert.equal(t.id, "3");
+    assert.equal(t.repository?.full_name, "octo/cat");
+    assert.deepEqual(t.subject, {
+      title: "Purrs too loud",
+      url: ORIGIN + "/octo/cat/issues/1",
+      latest_comment_url: null,
+      type: "Issue",
+    });
+    assert.equal(t.updated_at, "2026-01-02T03:04:05Z");
+    assert.equal(t.last_read_at, null);
+    assert.equal(t.url, ORIGIN + "/api/v3/notifications/threads/3");
+    assert.equal(t.subscription_url, t.url + "/subscription");
+    assert.deepEqual(t.actor, { login: "ana", type: "User" });
+    assert.equal(t.summary, "You were mentioned · 3 new comments from ana, bo");
+    assert.equal("message" in t, false);
+    assert.equal("watch" in t, false);
+    assert.equal("retired_mention" in t, false);
+  });
+  void it("leaves out names it wasn't given, and carries a message, a watch and a retired mention", () => {
+    const t = threadShape(
+      {
+        ...thread,
+        reason: "watch",
+        actor: { accountId: 2 ** 40 + 1, kind: "Bot", ownerId: 7 },
+        retiredMentionId: 9,
+        watch: {
+          watchId: "w-1",
+          ref: "refs/heads/main",
+          before: "a",
+          after: "b",
+          paths: ["src/x.ts"],
+          total: 1,
+        },
+        change: null,
+        text: "hello",
+      },
+      { origin: ORIGIN, repository: null, people: lookup },
+    );
+    assert.equal(t.repository, null);
+    assert.equal(t.actor, null);
+    assert.equal(t.summary, null);
+    assert.deepEqual(t.message, { text: "hello" });
+    assert.deepEqual(t.watch, {
+      id: "w-1",
+      ref: "refs/heads/main",
+      before: "a",
+      after: "b",
+      paths: ["src/x.ts"],
+      total: 1,
+    });
+    assert.deepEqual(t.retired_mention, { login: "bo" });
+  });
+  void it("names an agent actor with its owner", () => {
+    const agents = new Map(people);
+    agents.set(2 ** 40 + 1, {
+      id: 2 ** 40 + 1,
+      login: "octo/helper",
+      type: "Bot",
+    });
+    const t = threadShape(
+      {
+        ...thread,
+        reason: "delegated",
+        actor: { accountId: 2 ** 40 + 1, kind: "Bot", ownerId: 7 },
+        change: { by: [], items: [{ kind: "state", to: "closed" }] },
+      },
+      { origin: ORIGIN, repository, people: (id) => agents.get(id) },
+    );
+    assert.deepEqual(t.actor, {
+      login: "octo/helper",
+      type: "Bot",
+      owner: "octo",
+    });
+    assert.equal(t.summary, "octo/helper, an agent octo made · closed");
+  });
+});
+
+void describe("the summary", () => {
+  void it("says the gateway's words", () => {
+    const s = (
+      reason: string,
+      items: Parameters<typeof notificationSummary>[0]["change"]["items"],
+      by: readonly string[] = [],
+      shown?: string,
+    ) => notificationSummary({ reason, change: { by, items } }, shown);
+    assert.equal(
+      s("assign", [{ kind: "assigned", on: true }]),
+      "Assigned to you",
+    );
+    assert.equal(
+      s("comment", [{ kind: "comments", count: 1 }], ["ana", "bo"]),
+      "You commented · 1 new comment from ana",
+    );
+    assert.equal(
+      s("comment", [{ kind: "comments", count: 1 }], ["ana"], "ana"),
+      "You commented · 1 new comment",
+    );
+    assert.equal(
+      s("watch", [
+        {
+          kind: "range",
+          from: "a",
+          to: "b",
+          paths: ["launch/a.md", "launch/b.md"],
+          total: 2,
+          globs: ["launch/**"],
+        },
+      ]),
+      "Watching launch/ · 2 files changed",
+    );
+    assert.equal(
+      s("subscribed", [
+        {
+          kind: "range",
+          from: "a",
+          to: "b",
+          paths: ["src/a.ts", "src/b.ts"],
+          total: 2,
+        },
+      ]),
+      "Subscribed · 2 files changed under src/",
+    );
+    assert.equal(
+      s(
+        "review_requested",
+        [{ kind: "edited", field: "body" }],
+        ["a", "b", "c"],
+      ),
+      "Review requested · description edited from a, b and others",
+    );
+    assert.equal(s("ci_activity", []), "Ci activity");
+    assert.equal(
+      s("x", [{ kind: "said", hook: "h", text: "t".repeat(200) }]).length,
+      140,
+    );
+  });
+});
+
+void describe("subscriptions and mutes", () => {
+  void it("answers a thread's subscription, muted or not", () => {
+    assert.deepEqual(threadSubscriptionShape(ORIGIN, 3, undefined), {
+      subscribed: true,
+      ignored: false,
+      reason: null,
+      created_at: null,
+      url: ORIGIN + "/api/v3/notifications/threads/3/subscription",
+      thread_url: ORIGIN + "/api/v3/notifications/threads/3",
+    });
+    const muted = threadSubscriptionShape(ORIGIN, 3, {
+      createdAt: Date.UTC(2026, 0, 1),
+    });
+    assert.equal(muted.subscribed, false);
+    assert.equal(muted.ignored, true);
+    assert.equal(muted.created_at, "2026-01-01T00:00:00Z");
+  });
+  void it("answers a repository's subscription as never subscribed", () => {
+    assert.deepEqual(
+      repoSubscriptionShape(ORIGIN, "octo/cat", { createdAt: 0 }),
+      {
+        subscribed: false,
+        ignored: true,
+        reason: null,
+        created_at: "1970-01-01T00:00:00Z",
+        url: ORIGIN + "/api/v3/repos/octo/cat/subscription",
+        repository_url: ORIGIN + "/api/v3/repos/octo/cat",
+      },
+    );
+  });
+  void it("answers a mute with its key as the target", () => {
+    assert.deepEqual(
+      muteShape(
+        { kind: "repo", key: "42", label: "octo/cat", createdAt: 0 },
+        "octo/cat",
+      ),
+      {
+        kind: "repo",
+        target: "42",
+        repository: "octo/cat",
+        label: "octo/cat",
+        created_at: "1970-01-01T00:00:00Z",
+      },
+    );
+  });
+});
+
+void describe("watches", () => {
+  void it("answers a watch in its repository, with its branch and when it last rang", () => {
+    const shaped = repoNamedShape(
+      { repoId: 42, name: "cat" },
+      { origin: ORIGIN, owner, cloneUrl: ORIGIN + "/octo/cat.git" },
+    );
+    const w = watchShape(
+      ORIGIN,
+      {
+        watchId: "w 1",
+        ref: "refs/heads/main",
+        paths: ["src/**"],
+        createdAt: 0,
+        updatedAt: 0,
+        lastRangAt: null,
+      },
+      { owner: "octo", name: "cat", shaped },
+    );
+    assert.equal(w.id, "w 1");
+    assert.equal(w.url, ORIGIN + "/api/v3/repos/octo/cat/watches/w%201");
+    assert.equal(w.repository.full_name, "octo/cat");
+    assert.equal("private" in w.repository, false);
+    assert.equal(w.branch, "main");
+    assert.equal(w.last_rang_at, null);
+    assert.equal(
+      watchShape(
+        ORIGIN,
+        {
+          ...{
+            watchId: "x",
+            paths: [],
+            createdAt: 0,
+            updatedAt: 0,
+            lastRangAt: 1,
+          },
+          ref: null,
+        },
+        { owner: "o", name: "n", shaped },
+      ).branch,
+      null,
+    );
+  });
+});

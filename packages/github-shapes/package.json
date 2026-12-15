@@ -16,7 +16,8 @@
     "./pulls": "./src/pulls.ts",
     "./ci": "./src/ci.ts",
     "./releases": "./src/releases.ts",
-    "./webhooks": "./src/webhooks.ts"
+    "./webhooks": "./src/webhooks.ts",
+    "./notifications": "./src/notifications.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",
