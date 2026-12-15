@@ -25,14 +25,27 @@ const iso = (ms: number): string => new Date(ms).toISOString();
 
 /** The accounts a decision's page names: who asked, decided and gave feedback. */
 export function decisionPeople(c: Record_.Conversation): number[] {
-  const signed = [c.file.added, c.decision?.decided ?? null, c.decision?.feedback ?? null];
-  return signed.flatMap((s) => (s === null || s.author.accountId === null ? [] : [s.author.accountId]));
+  const signed = [
+    c.file.added,
+    c.decision?.decided ?? null,
+    c.decision?.feedback ?? null,
+  ];
+  return signed.flatMap((s) =>
+    s === null || s.author.accountId === null ? [] : [s.author.accountId],
+  );
 }
 
 /** A commit's author as the page names them: their login where the email names an account here. */
 function whoOf(s: Record_.Signed, who: People): Who {
   const id = s.author.accountId;
-  if (id === null) return { login: null, name: s.author.name, email: "", kind: "unknown", owner: null };
+  if (id === null)
+    return {
+      login: null,
+      name: s.author.name,
+      email: "",
+      kind: "unknown",
+      owner: null,
+    };
   const u = who(id);
   return {
     login: u.login,
@@ -43,10 +56,18 @@ function whoOf(s: Record_.Signed, who: People): Who {
   };
 }
 
-function authorOf(s: Record_.Signed | null, who: People): DecisionAuthor | null {
+function authorOf(
+  s: Record_.Signed | null,
+  who: People,
+): DecisionAuthor | null {
   if (s === null) return null;
   const w = whoOf(s, who);
-  return { login: w.login, name: w.name, at: iso(s.at), pushed_by: gap("decision-pusher", null) };
+  return {
+    login: w.login,
+    name: w.name,
+    at: iso(s.at),
+    pushed_by: gap("decision-pusher", null),
+  };
 }
 
 /** The page's decision, or null when the file isn't a decision file. */
@@ -66,7 +87,8 @@ export function decisionPageOf(
   const asked =
     forWhom.length === 0
       ? viewer.admin
-      : me !== undefined && forWhom.some((x) => x.replace(/^@/, "").toLowerCase() === me);
+      : me !== undefined &&
+        forWhom.some((x) => x.replace(/^@/, "").toLowerCase() === me);
   const by = facts.decided;
   const at = f.changed ?? f.added;
   return {
@@ -81,7 +103,12 @@ export function decisionPageOf(
     updated: iso(at === null ? Date.now() : at.at),
     decided_by:
       decided !== null && by !== null
-        ? { sha: by.sha, at: iso(by.at), author: whoOf(by, who), pusher: gap("decision-pusher", null) }
+        ? {
+            sha: by.sha,
+            at: iso(by.at),
+            author: whoOf(by, who),
+            pusher: gap("decision-pusher", null),
+          }
         : null,
     known: decided === null || facts.known,
     asked_by: authorOf(f.added, who),

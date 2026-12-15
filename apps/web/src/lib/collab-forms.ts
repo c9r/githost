@@ -634,7 +634,11 @@ export function mergeFailure(e: unknown): string {
   if (conflicts.length > 0)
     return `The merge has conflicts in ${conflicts.join(", ")}; the branch needs a rebase onto the base branch.`;
   const refused = e instanceof ApiError || e instanceof HttpError ? e : null;
-  if (refused !== null && refused.status === 409 && /head/i.test(refused.message))
+  if (
+    refused !== null &&
+    refused.status === 409 &&
+    /head/i.test(refused.message)
+  )
     return "A new revision was pushed while you were looking. Review the new head, then merge.";
   if (refused !== null && refused.status === 409)
     return "The base branch moved while merging. Try again.";

@@ -45,16 +45,24 @@ export const POST: APIRoute = async ({ params, request, locals, redirect }) => {
   const on = ref !== "" ? ref : undefined;
   try {
     const repo = await readRepo(s, name);
-    if (repo.moved) return to("The repository has moved: watch it from its new page.");
+    if (repo.moved)
+      return to("The repository has moved: watch it from its new page.");
     const e = await s.env();
-    const inbox = <T>(what: string, call: (access: InboxClient.DomainAccess) => Promise<T>) =>
+    const inbox = <T>(
+      what: string,
+      call: (access: InboxClient.DomainAccess) => Promise<T>,
+    ) =>
       s.withSeal((seal) => {
         s.budget.spend(what);
         return call({ InboxDomain: e.InboxDomain, token: seal ?? undefined });
       });
     const put = (id: string, paths: readonly string[], at: string | null) =>
       inbox("inbox watch", (a) =>
-        InboxClient.putWatch(a, { accountId }, id, { repoId: repo.repoId, ref: at, paths }),
+        InboxClient.putWatch(a, { accountId }, id, {
+          repoId: repo.repoId,
+          ref: at,
+          paths,
+        }),
       );
     if (act === "watch") {
       await put(watchId(glob, on), [glob], on ?? null);
@@ -63,9 +71,16 @@ export const POST: APIRoute = async ({ params, request, locals, redirect }) => {
     // The viewer's watches here, from the first page of all of theirs: past it, one isn't found
     // until the Inbox reads watches by repository (watches).
     const page = await inbox("inbox watches", (a) =>
-      InboxClient.watches(a, { accountId }, { cursor: null, limit: WATCHES_READ }),
+      InboxClient.watches(
+        a,
+        { accountId },
+        { cursor: null, limit: WATCHES_READ },
+      ),
     );
-    const here = gap("watches", page.watches.filter((x) => x.repoId === repo.repoId));
+    const here = gap(
+      "watches",
+      page.watches.filter((x) => x.repoId === repo.repoId),
+    );
     const w = findWatch(
       here.map((x) => ({ id: x.watchId, paths: x.paths, ref: x.ref })),
       glob,
@@ -75,7 +90,9 @@ export const POST: APIRoute = async ({ params, request, locals, redirect }) => {
     if (w !== undefined) {
       const rest = w.paths.filter((p) => p !== glob && p !== `${glob}**`);
       if (rest.length === 0)
-        await inbox("inbox unwatch", (a) => InboxClient.deleteWatch(a, { accountId }, w.id));
+        await inbox("inbox unwatch", (a) =>
+          InboxClient.deleteWatch(a, { accountId }, w.id),
+        );
       else await put(w.id, rest, w.ref);
     }
     return to();
