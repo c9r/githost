@@ -11,6 +11,7 @@ import {
   type ResourcesOf,
   LOCAL_ORIGIN,
 } from "../../config/resources.ts";
+import { maxSubrequests } from "./src/routes.ts";
 
 /** Each queue repo consumes: [queue, batch size locally, in production, retries, dead letters]. */
 const CONSUMED: readonly (readonly [
@@ -84,6 +85,8 @@ export const resources: ResourcesOf = (mode) => {
       ),
     },
     secrets: ["SERVICE_KEYS", "DATA_KEYS", "VAPID_KEYS"],
+    // Its worst route, consumer batch or alarm (src/routes.ts).
+    subrequests: maxSubrequests(),
     // VAPID_SUBJECT: the operator's contact (`mailto:` or `https:`) that Web Push names; "" is
     // unset, and nothing is pushed.
     vars: {
