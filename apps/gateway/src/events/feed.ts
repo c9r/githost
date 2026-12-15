@@ -25,8 +25,11 @@ export interface RepoSummaryRow {
   updatedAt: number | null;
   lastPush: { agent: string; ref: string; at: number } | null;
   openReviews: number;
-  /** The repository's description (PATCH /repos/:o/:r); the index doesn't keep it. */
-  description?: string | null;
+  /**
+   * The repository's description (PATCH /repos/:o/:r): the Repo DO's, and the Tenant index's
+   * copy (at most MAX_REPO_DESCRIPTION characters) in the repository lists.
+   */
+  description?: string | null | undefined;
 }
 
 export type RepoListItem = Omit<RepoSummaryRow, "head" | "lastPush"> & {

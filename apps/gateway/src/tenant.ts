@@ -344,9 +344,15 @@ const ROLE_CASE = (rk: string) =>
   `CASE WHEN ${rk} >= 3 THEN 'admin' WHEN ${rk} = 2 THEN 'writer' ELSE 'reader' END`;
 const REPO_COLS =
   "r.id AS rid, r.repo, r.visibility, r.created_at, r.head, r.refs, r.updated_at, r.last_push, r.open_reviews, r.state_v, r.description";
+/** A repository description as the index keeps it: GitHub's 350 characters at most. */
+export const MAX_REPO_DESCRIPTION = 350;
+const boundedDescription = (d: string | null): string | null =>
+  d === null ? null : d.slice(0, MAX_REPO_DESCRIPTION);
+
 type SummaryRow = {
   repo: string;
   id: number | null;
+  description: string | null;
   created_at: number | null;
   head: string | null;
   refs: number;
@@ -366,6 +372,7 @@ const summary = (r: SummaryRow) => ({
   openReviews: r.open_reviews,
   updatedAt: r.updated_at,
   lastPush: lastPushOf(r.last_push),
+  description: r.description,
 });
 type EventRow = {
   seq: number;
@@ -678,7 +685,7 @@ export class Tenant extends CountedDurableObject<Env> {
           g.description !== null &&
           this.sql.exec(
             "UPDATE repos SET description = ? WHERE id = ? AND description IS NULL",
-            g.description,
+            boundedDescription(g.description),
             g.id,
           ).rowsWritten > 0
         ) {
@@ -1724,11 +1731,11 @@ export class Tenant extends CountedDurableObject<Env> {
     const rows = this.sql
       .exec<SummaryRow & { role: string }>(
         `SELECT * FROM (
-           SELECT r.repo, r.id, ${p.admin ? "'admin'" : ROLE_CASE("rk")} AS role, r.created_at, r.head, r.refs, r.updated_at, r.last_push, r.open_reviews
+           SELECT r.repo, r.id, ${p.admin ? "'admin'" : ROLE_CASE("rk")} AS role, r.created_at, r.head, r.refs, r.updated_at, r.last_push, r.open_reviews, r.description
              FROM (SELECT r.*, ${RANK_SQL()} AS rk FROM repos r WHERE r.deleted = 0 AND r.created_at IS NOT NULL AND ${LIVE_NAME("r")}) r
              WHERE (${p.admin ? 1 : 0} OR rk > 0)${o1.sql}
            UNION ALL
-           SELECT v.repo, v.rid, w.role, v.created_at, v.head, v.refs, v.updated_at, v.last_push, v.open_reviews
+           SELECT v.repo, v.rid, w.role, v.created_at, v.head, v.refs, v.updated_at, v.last_push, v.open_reviews, v.description
              FROM view_repos v JOIN views w ON w.rid = v.rid AND w.login = ? WHERE v.created_at IS NOT NULL AND ${LIVE_NAME("v", "view_repos", "rid")}${o2.sql}
          ) WHERE repo > ? ORDER BY repo LIMIT ?`,
         ...rankArgs(lc),
@@ -1763,7 +1770,7 @@ export class Tenant extends CountedDurableObject<Env> {
     const rows = this.sql
       .exec<SummaryRow & { role: string | null; visibility: string }>(
         `SELECT r.repo, r.id, ${p.admin ? "'admin'" : anon ? "NULL" : "CASE WHEN rk >= 3 THEN 'admin' WHEN rk = 2 THEN 'writer' WHEN rk = 1 THEN 'reader' END"} AS role,
-                r.visibility, r.created_at, r.head, r.refs, r.updated_at, r.last_push, r.open_reviews
+                r.visibility, r.created_at, r.head, r.refs, r.updated_at, r.last_push, r.open_reviews, r.description
            FROM (SELECT r.*, ${anon ? "0" : RANK_SQL()} AS rk FROM repos r WHERE r.owner = ? AND r.deleted = 0 AND r.created_at IS NOT NULL AND r.repo > ? AND ${LIVE_NAME("r")}) r
           WHERE (${all || p.admin ? 1 : 0} OR r.visibility = 'public' OR rk > 0)${o.sql} ORDER BY r.repo LIMIT ?`,
         ...(anon ? [] : rankArgs(lc)),
@@ -3548,10 +3555,10 @@ export class Tenant extends CountedDurableObject<Env> {
       f !== undefined &&
       this.sql.exec(
         "UPDATE repos SET description = ? WHERE id = ? AND state_v <= ? AND description IS NOT ?",
-        f.description,
+        boundedDescription(f.description),
         rid,
         m.v,
-        f.description,
+        boundedDescription(f.description),
       ).rowsWritten > 0
     ) {
       const row = this.repoRow(rid);
