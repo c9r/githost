@@ -75,6 +75,10 @@ let failures = 0;
 
 // WEB_ONLY=a,b: run only the checks whose name contains one of these (a change's own checks, when
 // the whole suite won't finish in the time there is). Unset: every check.
+// The checks share one browser, `b`, which the check "sign-in with a human's token…" signs in as ada.
+// Run alone under WEB_ONLY, a later check that reads private pages finds `b` signed out, and they
+// answer 404, as for anyone signed out. So either name that check too, or have the check sign itself
+// in when `b.cookie` is empty, as "a project's board" does.
 const only = (process.env.WEB_ONLY ?? "")
   .split(",")
   .map((s) => s.trim())
@@ -5121,6 +5125,10 @@ try {
   await check(
     "a project's board: its issues by column, rolled up from the projects below, the folder's README above, done folded; a card links its file and says whose it is; the Record links it and For you lists yours",
     async () => {
+      // The shared browser as the sign-in check leaves it (ada), so this check also runs alone
+      // under WEB_ONLY: signed out, brd is private and every page below would read as missing.
+      if (b.cookie === "")
+        await b.post("/signin", { name: "ada", token: ada.token });
       const { url: burl } = await api<{ url: string }>(
         "POST",
         "/acceptance/repos",
