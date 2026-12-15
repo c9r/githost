@@ -444,6 +444,7 @@ describe("actingOf", () => {
         role,
         inside: true,
         subject: subject(accountId),
+        pushes: true,
         bypass: null,
         paths: pathGate([], role, () => false, false),
       });
@@ -469,6 +470,7 @@ describe("actingOf", () => {
             kind: "user" as const,
             chain: [],
           },
+          pushes: true,
           bypass: null,
           paths: pathGate([], "write", () => false, false),
         });

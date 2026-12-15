@@ -174,6 +174,7 @@ function owner(): CanAnswer {
       kind: "user",
       chain: [],
     },
+    pushes: true,
     bypass: null,
     paths: pathGate([], "admin", (ref) => ref === "refs/heads/main", false),
   };
@@ -582,7 +583,13 @@ describe("record: writes", () => {
           ),
         ),
         remove: await refused(
-          RecordWrites.deleteComment(access, limited, said.path, base, T0 + 2_400),
+          RecordWrites.deleteComment(
+            access,
+            limited,
+            said.path,
+            base,
+            T0 + 2_400,
+          ),
         ),
       };
     });
