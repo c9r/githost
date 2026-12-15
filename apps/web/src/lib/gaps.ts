@@ -74,10 +74,11 @@ export const GAPS = {
   },
   "cross-repo-titles": {
     missing:
-      "the title and state of an issue or pull request in another repository that mentions this one",
-    meanwhile: "the mention reads as owner/name#n, with no title",
+      "an issue or pull request in another repository that mentions this one: its name and title, and whether the viewer may read it",
+    meanwhile:
+      "mentions from other repositories are left out, so none names a repository the viewer can't read",
     closes:
-      "collab-port (Issues.Source's title for another repository's source)",
+      "collab-port (Issues.Source with the source's name and title, given only when the viewer may read it)",
   },
 } as const satisfies Record<
   string,

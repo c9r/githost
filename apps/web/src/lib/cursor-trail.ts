@@ -3,7 +3,10 @@
 // The cursor can't be read backward, so the URL carries the cursors of the pages before this one
 // (`?cursor=` and `?trail=` repeated, oldest first), as web-account's keyAt does for numeric keys.
 
-/** The most pages back a trail keeps: past it, Newer goes back no further than its start. */
+/**
+ * The most pages back a trail keeps (the URL stays short): past it, the trail holds the 50 pages
+ * before this one, so Newer walks back those 50 and then to the first page.
+ */
 const TRAIL_MAX = 50;
 
 /** A cursor as repo hands it out: short, printable, no spaces. */
