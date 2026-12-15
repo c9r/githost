@@ -7,7 +7,6 @@ import type { Packs } from "@githost/lib/claims";
 import { importIssuerKeys } from "@githost/lib/claims";
 import { importSigningKey, signClaims } from "@githost/lib/claims-sign";
 import { HttpError } from "@githost/lib/http-error";
-import type { R2Bucket } from "@cloudflare/workers-types";
 import { makeKeys } from "../../../config/keys.ts";
 import type { GrantScope, Purpose } from "../src/engine.ts";
 import { scopeDigest } from "../src/grants.ts";
@@ -16,6 +15,7 @@ import {
   logGetRoute,
   logRangeRoute,
   MAX_LOG_RANGE,
+  type LogStore,
   type SizedStream,
   storeLog,
 } from "../src/logs.ts";
@@ -41,14 +41,21 @@ class FixedLengthStream extends TransformStream<Uint8Array, Uint8Array> {
     });
   }
 }
-/** Node's streams are typed apart from workerd's, which the route names; at run time they're one. */
-const sized = (bytes: number): SizedStream =>
-  new FixedLengthStream(bytes) as unknown as SizedStream;
+const sized = (bytes: number): SizedStream => new FixedLengthStream(bytes);
+
+/** A stored object's bytes as R2 streams them. */
+const streamOf = (bytes: Uint8Array): ReadableStream<Uint8Array> =>
+  new ReadableStream<Uint8Array>({
+    start(c) {
+      c.enqueue(bytes);
+      c.close();
+    },
+  });
 
 /** R2 as the routes use it: put a stream, and get a range (refused past the end, as R2 does). */
-function bucket(): { packs: R2Bucket; stored: Map<string, Uint8Array> } {
+function bucket(): { packs: LogStore; stored: Map<string, Uint8Array> } {
   const stored = new Map<string, Uint8Array>();
-  const fake = {
+  const fake: LogStore = {
     async put(key: string, body: ReadableStream<Uint8Array>) {
       const bytes = new Uint8Array(await new Response(body).arrayBuffer());
       stored.set(key, bytes);
@@ -62,7 +69,7 @@ function bucket(): { packs: R2Bucket; stored: Map<string, Uint8Array> } {
       if (o === undefined)
         return Promise.resolve({
           size: bytes.byteLength,
-          body: new Response(bytes).body,
+          body: streamOf(bytes),
         });
       if (o.range.offset > bytes.byteLength)
         return Promise.reject(
@@ -71,11 +78,11 @@ function bucket(): { packs: R2Bucket; stored: Map<string, Uint8Array> } {
       const part = bytes.slice(o.range.offset, o.range.offset + o.range.length);
       return Promise.resolve({
         size: bytes.byteLength,
-        body: new Response(part).body,
+        body: streamOf(part),
       });
     },
   };
-  return { packs: fake as unknown as R2Bucket, stored };
+  return { packs: fake, stored };
 }
 
 async function grant(
@@ -101,9 +108,6 @@ async function grant(
     rid: "test",
   });
 }
-
-const streamOf = (bytes: Uint8Array): ReadableStream<Uint8Array> =>
-  new Response(bytes).body as ReadableStream<Uint8Array>;
 
 /** The status a route answered, or the HttpError it threw. */
 async function statusOf(call: Promise<Response>): Promise<number> {

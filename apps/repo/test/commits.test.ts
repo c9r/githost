@@ -112,6 +112,7 @@ function owner(scopes: PathScope[] = []): CanAnswer {
       scopes,
       scopes.length > 0 ? "write" : "admin",
       (ref) => ref === "refs/heads/main",
+      false,
     ),
   };
 }

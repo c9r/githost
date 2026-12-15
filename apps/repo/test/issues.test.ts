@@ -444,7 +444,7 @@ describe("actingOf", () => {
         inside: true,
         subject: subject(accountId),
         bypass: null,
-        paths: pathGate([], role, () => false),
+        paths: pathGate([], role, () => false, false),
       });
       return [
         actingOf(access, answer(11, "write")).relation,

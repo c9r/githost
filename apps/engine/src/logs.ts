@@ -7,11 +7,6 @@
 //
 // Calls, each fixed: put 1; range 1; get 1.
 
-import type {
-  R2Bucket,
-  ReadableStream as R2Body,
-  WritableStream as R2Sink,
-} from "@cloudflare/workers-types";
 import type { IssuerKeys } from "@githost/lib/claims";
 import { HttpError } from "@githost/lib/http-error";
 import type { Purpose } from "./engine.ts";
@@ -26,8 +21,38 @@ export const LOG_SIZE_HEADER = "x-githost-log-size";
 
 /** A stream that passes exactly the bytes it was made for (workerd's FixedLengthStream). */
 export interface SizedStream {
-  readonly readable: R2Body<Uint8Array>;
-  readonly writable: R2Sink<Uint8Array>;
+  readonly readable: ReadableStream<Uint8Array>;
+  readonly writable: WritableStream;
+}
+
+/** A stored log as the bucket answers it: its whole size, and its bytes (or the range's). */
+export interface StoredLog {
+  readonly size: number;
+  readonly body: ReadableStream<Uint8Array>;
+}
+
+/**
+ * The bucket as these routes use it: R2Bucket in the Worker, a Map in a unit test. Its streams
+ * are the runtime's own globals, so R2's binding and Node's streams each satisfy it as they are.
+ */
+export interface LogStore {
+  put(
+    key: string,
+    value: ReadableStream<Uint8Array>,
+    options: { readonly httpMetadata: { readonly contentType: string } },
+  ): Promise<{ readonly size: number }>;
+  get(
+    key: string,
+    options?: {
+      readonly range: { readonly offset: number; readonly length: number };
+    },
+  ): Promise<StoredLog | null>;
+}
+
+/** What each route needs: the bucket, and the keys its grant verifies against. */
+export interface LogsContext {
+  readonly packs: LogStore;
+  readonly keys: IssuerKeys;
 }
 
 /** R2's error code for a range that starts past the object's end, in its binding's messages. */
@@ -67,7 +92,7 @@ const isCount = (v: unknown, most: number): v is number =>
 export async function storeLog(
   head: unknown,
   rest: ReadableStream<Uint8Array>,
-  ctx: { packs: R2Bucket; keys: IssuerKeys },
+  ctx: LogsContext,
   sized: (bytes: number) => SizedStream,
 ): Promise<Response> {
   const v = await verifyGranted(head, ctx.keys, PURPOSES);
@@ -96,7 +121,7 @@ export async function storeLog(
  */
 export async function logRangeRoute(
   body: unknown,
-  ctx: { packs: R2Bucket; keys: IssuerKeys },
+  ctx: LogsContext,
 ): Promise<Response> {
   const v = await verifyGranted(body, ctx.keys, PURPOSES);
   const field = (name: string): unknown => Reflect.get(Object(body), name);
@@ -106,7 +131,7 @@ export async function logRangeRoute(
   if (!isCount(from, MAX_LOG)) throw bad("from isn't a byte of a log");
   if (!isCount(length, MAX_LOG_RANGE) || length === 0)
     throw bad(`A range reads 1 to ${String(MAX_LOG_RANGE)} bytes`);
-  let found: Awaited<ReturnType<R2Bucket["get"]>>;
+  let found: StoredLog | null;
   try {
     found = await ctx.packs.get(key, { range: { offset: from, length } });
   } catch (e) {
@@ -125,9 +150,6 @@ export async function logRangeRoute(
   }
   if (found === null)
     throw new HttpError({ status: 404, message: `${key} isn't stored` });
-  if (!("body" in found)) {
-    throw new HttpError({ status: 502, message: `${key} answered no body` });
-  }
   return new Response(found.body, {
     headers: {
       "content-type": "application/octet-stream",
@@ -142,7 +164,7 @@ export async function logRangeRoute(
  */
 export async function logGetRoute(
   body: unknown,
-  ctx: { packs: R2Bucket; keys: IssuerKeys },
+  ctx: LogsContext,
 ): Promise<Response> {
   const v = await verifyGranted(body, ctx.keys, PURPOSES);
   const key = grantedLog(v, Reflect.get(Object(body), "key"));
