@@ -88,6 +88,7 @@ import { SELFTEST_CAPTURES, selfTest } from "./selftest.ts";
 import { scan as inlineBaseline } from "./inline-baseline.ts";
 import { findCommits, shots as allPages } from "../../scripts/ui-pages.ts";
 import type { Seed } from "../../scripts/ui-pages.ts";
+import { oldGateway } from "../../scripts/old-gateway.ts";
 
 /** A page the gate loads. `mask`: selectors hidden in the shot (what the seed can't freeze); `hide`: taking no space. */
 interface UiPage {
@@ -394,7 +395,7 @@ try {
     const port = await servePort();
     BASE = `http://127.0.0.1:${port}`;
     runner = await startFakeRunner<Dispatch>();
-    const srv = spawn(process.execPath, [script("serve")], {
+    const srv = spawn(process.execPath, oldGateway(), {
       cwd: root,
       env: {
         ...process.env,

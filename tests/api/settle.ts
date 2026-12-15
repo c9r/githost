@@ -23,6 +23,7 @@ import { fileURLToPath } from "node:url";
 import { servePort } from "../port.ts";
 import type { ChildProcess } from "node:child_process";
 import type { ShResult } from "./types.ts";
+import { oldGateway } from "../../scripts/old-gateway.ts";
 
 /** A principal made through POST /api/principals. */
 interface Account {
@@ -137,7 +138,7 @@ async function until<T>(
 
 async function serve(): Promise<ChildProcess> {
   const log = createWriteStream(join(tmp, "serve.log"));
-  const child = spawn("pnpm", ["acceptance:serve"], {
+  const child = spawn(process.execPath, oldGateway(), {
     cwd: root,
     env: {
       ...process.env,

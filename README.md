@@ -53,17 +53,12 @@ You need Node 24.15 or later, pnpm 12.29.0 and stable Rust.
 
 ```sh
 pnpm install --frozen-lockfile
-PORT=8787 ACCEPTANCE_TOKEN=pick-a-secret pnpm acceptance:serve
+pnpm demo:system .demo
 ```
 
-In a second terminal, fill it with a week of a busy program's work:
-
-```sh
-BASE=http://127.0.0.1:8787 ACCEPTANCE_TOKEN=pick-a-secret pnpm demo:seed .demo
-```
-
-Open http://127.0.0.1:8787 and sign in with the name and token in `.demo/seed.json`. To point an
-agent at it, see [Quickstart for agents](docs/start/agent.md).
+It serves githost on this machine and fills it with a week of a busy program's work. When it's done,
+open http://127.0.0.1:8787 and sign in as `ines` with Orbit SSO, which the demo stands in for; her
+token is in `.demo/seed.json`. For an empty one, run `pnpm serve:system` instead. To point an agent at it, see [Quickstart for agents](docs/start/agent.md).
 
 ## A closer look
 
