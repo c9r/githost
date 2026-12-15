@@ -18,6 +18,7 @@ import { place, placeAt, reassigned, titleOf, unread, withAssignees, withWritten
 import { viewerCan } from "./can";
 import { failure } from "./collab-forms";
 import { withKeys } from "../../../gateway/src/repo/front-matter";
+import { hasQualifier, matcher, setQualifier, valuesFor, type Context, type Item, type Query } from "../../../gateway/src/repo/view-query";
 import { repoParam } from "./format";
 import { load } from "./page";
 import { boardPath, holdsProjects, loadRecord, shortRef, type Board, type Card, type RecordProject } from "./record";
@@ -26,78 +27,119 @@ export type View = "board" | "list";
 export type Lanes = "none" | "assignee" | "project" | "parent";
 export type Group = "state" | "assignee" | "project" | "parent" | "none";
 export type Sort = "priority" | "due" | "updated" | "title";
-export type Filters = { assignee: string | null; label: string | null; project: string | null; q: string; due: string | undefined };
+/** The filters: the filter box's written query (apps/gateway/src/repo/view-query.ts). */
+export type Filters = { q: string };
 
-/** How the page is arranged, as its URL says. */
+/** How the page is arranged, as its URL says. `view` is the layout ("list" is the table). */
 export type Arrangement = { view: View; lanes: Lanes; group: Group; sort: Sort; filters: Filters };
 
 const pick = <T extends string>(v: string | null, all: readonly T[], d: T): T => (all as readonly string[]).includes(v ?? "") ? (v as T) : d;
+const validDay = (s: string) => /^\d{4}-\d{2}-\d{2}$/.test(s) && new Date(`${s}T00:00:00Z`).toISOString().startsWith(s);
+/** The longest query the page reads; longer is cut. */
+export const QUERY_MAX = 500;
 
-export function arrangementOf(params: URLSearchParams, me: string | undefined): Arrangement {
-  const dueRaw = params.get("due") ?? "";
-  const due = /^\d{4}-\d{2}-\d{2}$/.test(dueRaw) && new Date(`${dueRaw}T00:00:00Z`).toISOString().startsWith(dueRaw) ? dueRaw : undefined;
+/**
+ * The arrangement in a URL (views-ux DIRECTION §1): `layout` (board, table), `group` (the board's
+ * swimlanes, the table's groups), `sort`, and `q`, the written query. The keys before saved views
+ * still answer, so links in status files keep working: `view=list` is the table, `lanes=` and
+ * `by=assignees` are the board's group, and `assignee`, `label`, `project` and `due` fold into `q`.
+ */
+export function arrangementOf(params: URLSearchParams, _me?: string | undefined): Arrangement {
+  const layout = params.get("layout") ?? (params.get("view") === "list" ? "table" : null);
+  const view: View = layout === "table" ? "list" : "board";
+  const g = params.get("group");
+  const lanes: Lanes =
+    view === "board" && g !== null ? pick(g, ["none", "assignee", "project", "parent"], "none")
+    : params.get("by") === "assignees" ? "assignee"
+    : pick(params.get("lanes"), ["none", "assignee", "project", "parent"], "none");
+  let q = (params.get("q") ?? "").trim().slice(0, QUERY_MAX);
   const who = params.get("assignee");
-  const assignee = who === "@me" ? (me ?? null) : who !== null && /^@?[\w.-]{1,60}$|^none$/.test(who) ? who.replace(/^@/, "") : null;
+  if (who !== null && /^@?[\w.-]{1,60}$/.test(who)) q = who === "none" ? addToken(q, "no:assignee") : setQualifier(q, "assignee", who);
   const label = params.get("label");
+  if (label !== null && label.length <= 100) q = setQualifier(q, "label", label);
   const project = params.get("project");
+  if (project !== null && project.length <= 500) q = setQualifier(q, "project", project);
+  const due = params.get("due") ?? "";
+  if (validDay(due)) q = setQualifier(q, "due", `<=${due}`);
   return {
-    view: pick(params.get("view"), ["board", "list"], "board"),
-    // The old board by assignee (`by=assignees`) is lanes by assignee now.
-    lanes: params.get("by") === "assignees" ? "assignee" : pick(params.get("lanes"), ["none", "assignee", "project", "parent"], "none"),
-    group: pick(params.get("group"), ["state", "assignee", "project", "parent", "none"], "state"),
+    view,
+    lanes,
+    group: view === "list" ? pick(g, ["state", "assignee", "project", "parent", "none"], "state") : "state",
     sort: pick(params.get("sort"), ["priority", "due", "updated", "title"], "priority"),
-    filters: {
-      assignee,
-      label: label !== null && label.length <= 100 ? label : null,
-      project: project !== null && project.length <= 500 ? project : null,
-      q: (params.get("q") ?? "").trim().slice(0, 100),
-      due,
-    },
+    filters: { q },
   };
 }
+
+const addToken = (q: string, token: string) => (q.split(/\s+/).includes(token) ? q : `${q}${q !== "" ? " " : ""}${token}`);
+const dropToken = (q: string, token: string) => q.split(/\s+/).filter((t) => t !== "" && t !== token).join(" ");
 
 /** The arrangement as query pairs, each only where it isn't the default. */
 export function arrangementParams(a: Arrangement): [string, string][] {
   const q: [string, string][] = [];
-  if (a.view !== "board") q.push(["view", a.view]);
-  if (a.view === "board" && a.lanes !== "none") q.push(["lanes", a.lanes]);
+  if (a.view !== "board") q.push(["layout", "table"]);
+  if (a.view === "board" && a.lanes !== "none") q.push(["group", a.lanes]);
   if (a.view === "list" && a.group !== "state") q.push(["group", a.group]);
   if (a.view === "list" && a.sort !== "priority") q.push(["sort", a.sort]);
-  if (a.filters.assignee !== null) q.push(["assignee", a.filters.assignee]);
-  if (a.filters.label !== null) q.push(["label", a.filters.label]);
-  if (a.filters.project !== null) q.push(["project", a.filters.project]);
   if (a.filters.q !== "") q.push(["q", a.filters.q]);
-  if (a.filters.due !== undefined) q.push(["due", a.filters.due]);
   return q;
 }
 
-export const filtering = (f: Filters) => f.assignee !== null || f.label !== null || f.project !== null || f.q !== "" || f.due !== undefined;
+/** What the shortcuts read from the query: the one value each sets, if any. */
+export type Shortcuts = { assignee: string | null; mine: boolean; label: string | null; project: string | null };
+export function shortcutsOf(q: string): Shortcuts {
+  const one = (k: string) => (valuesFor(q, k).length === 1 ? valuesFor(q, k)[0]! : null);
+  const assignee = q.split(/\s+/).includes("no:assignee") ? "none" : one("assignee");
+  return { assignee, mine: hasQualifier(q, "assignee", "@me"), label: one("label"), project: one("project") };
+}
 
-const norm = (s: string) => s.replace(/^@/, "").toLowerCase();
-/** Does a card pass the page's filters (all but `due`, which the board read applies)? */
-export function passes(card: Card, f: Filters): boolean {
-  if (f.assignee === "none" ? card.assignees.length > 0 : f.assignee !== null && !card.assignees.some((a) => norm(a) === norm(f.assignee!))) return false;
-  if (f.label !== null && !card.labels.some((l) => l.toLowerCase() === f.label!.toLowerCase())) return false;
-  if (f.project !== null && card.project !== f.project && !card.project.startsWith(`${f.project}/`)) return false;
-  if (f.q !== "") {
-    const words = f.q.toLowerCase().split(/\s+/);
-    const hay = `${card.title} ${card.path}`.toLowerCase();
-    if (!words.every((w) => hay.includes(w))) return false;
+/** A shortcut's edit of the query: set (or, with null, clear) one of assignee, label, project. */
+export type Edit = { assignee?: string | null; label?: string | null; project?: string | null; q?: string };
+export function edited(q: string, e: Edit): string {
+  let next = e.q ?? q;
+  if (e.assignee !== undefined) {
+    next = setQualifier(dropToken(next, "no:assignee"), "assignee", null);
+    if (e.assignee === "none") next = addToken(next, "no:assignee");
+    else if (e.assignee !== null) next = setQualifier(next, "assignee", e.assignee);
   }
-  return true;
+  if (e.label !== undefined) next = setQualifier(next, "label", e.label);
+  if (e.project !== undefined) next = setQualifier(next, "project", e.project);
+  return next;
+}
+
+export const filtering = (f: Filters) => f.q.trim() !== "";
+
+/** A card as the query sees it; `closed` by the board's closed column. */
+export function itemOf(card: Card, closed: string | null): Item {
+  const start = (card as Card & { start?: string | null }).start ?? null;
+  return {
+    title: card.title,
+    path: card.path,
+    project: card.project,
+    state: card.state,
+    closed: closed !== null && card.column === closed,
+    assignees: card.assignees,
+    labels: card.labels,
+    parent: card.parent,
+    due: card.due,
+    start,
+    updated: card.updated,
+    fields: {},
+  };
 }
 
 /**
  * The board with only the cards that pass. Each column keeps its true size as `total`, and says
  * whether it's `partial`: more cards than the read returned, so a filter only saw the first ones.
  */
-export type Shown = Omit<Board, "columns"> & { columns: (Board["columns"][number] & { total: number; read: number; partial: boolean })[] };
-export function filtered(board: Board, f: Filters): Shown {
-  const on = filtering({ ...f, due: undefined });
+export type Shown = Omit<Board, "columns"> & { columns: (Board["columns"][number] & { total: number; read: number; partial: boolean })[]; query: Query };
+export function filtered(board: Board, f: Filters, ctx: Context): Shown {
+  const on = filtering(f);
+  const m = matcher(f.q, ctx);
   return {
     ...board,
+    query: m.query,
     columns: board.columns.map((c) => {
-      const cards = on ? c.cards.filter((k) => passes(k, f)) : c.cards;
+      const cards = on ? c.cards.filter((k) => m.test(itemOf(k, board.closed))) : c.cards;
       return { ...c, cards, count: on ? cards.length : c.count, total: c.count, read: c.cards.length, partial: on && c.count > c.cards.length };
     }),
   };
@@ -173,7 +215,7 @@ export type BoardPage = {
   start: StartForm | undefined;
   started: { path: string; as: string } | null;
   /** This page with another arrangement (filters kept unless replaced). */
-  href: (change: Partial<Omit<Arrangement, "filters">> & { filters?: Partial<Filters> }) => string;
+  href: (change: Partial<Omit<Arrangement, "filters">> & { filters?: Edit }) => string;
   /** Another project's board, keeping the view and its arrangement but not the filters. */
   scopeHref: (project: string) => string;
 };
@@ -184,7 +226,7 @@ export async function boardPage(Astro: AstroGlobal, project: string): Promise<Bo
   const { api } = Astro.locals;
   const me = Astro.locals.me?.name;
   const arrangement = arrangementOf(Astro.url.searchParams, me);
-  const due = arrangement.filters.due;
+  const due = undefined;
   const data = await load(Astro, () =>
     Promise.all([
       api.repo(name),
@@ -209,11 +251,12 @@ export async function boardPage(Astro: AstroGlobal, project: string): Promise<Bo
     return s !== "" ? `${here}?${s}` : here;
   };
   const href: BoardPage["href"] = (change) => {
-    const next: Arrangement = { ...arrangement, ...change, filters: { ...arrangement.filters, ...(change.filters ?? {}) } };
+    const { filters: e, ...rest } = change;
+    const next: Arrangement = { ...arrangement, ...rest, filters: { q: e !== undefined ? edited(arrangement.filters.q, e) : arrangement.filters.q } };
     return withQuery(arrangementParams(next));
   };
   const scopeHref = (p: string) => {
-    const kept: Arrangement = { ...arrangement, filters: { assignee: null, label: null, project: null, q: "", due: undefined } };
+    const kept: Arrangement = { ...arrangement, filters: { q: "" } };
     const s = new URLSearchParams(arrangementParams(kept)).toString();
     return `${boardPath(name, p)}${s !== "" ? `?${s}` : ""}`;
   };
@@ -382,7 +425,7 @@ export async function boardPage(Astro: AstroGlobal, project: string): Promise<Bo
     base,
     me,
     arrangement,
-    board: board !== null ? filtered(board, arrangement.filters) : null,
+    board: board !== null ? filtered(board, arrangement.filters, { me, today: new Date().toISOString().slice(0, 10) }) : null,
     all: board?.columns.flatMap((c) => c.cards) ?? [],
     unset: board === null ? { noProject } : null,
     about,
