@@ -581,6 +581,23 @@ void describe("server rendering", () => {
     assert.match(page, /href="\/acceptance\/atlas\/pull\/3"[^>]*>#3/);
   });
 
+  void test("every code page's header names the owner, the viewer's role and the open pulls", async () => {
+    for (const p of ["branches", "tags", "commits", "blob?path=README.md"]) {
+      const page = await (
+        await fetch(`${base}/acceptance/atlas/${p}`, {
+          headers: { cookie: `githost_session=${SESSION}` },
+        })
+      ).text();
+      assert.match(page, /class="repo-owner"[^>]*>acceptance</, p);
+      assert.match(page, /Your role: <\/span>/, p);
+      assert.match(
+        page,
+        /Pull requests<\/span>\s*<span class="counter"[^>]*><span class="sr-only">, <\/span>[1-9]/,
+        p,
+      );
+    }
+  });
+
   void test("Pull requests lists repo's pulls, naming their people from the directory", async () => {
     const get = async (q: string) =>
       (
