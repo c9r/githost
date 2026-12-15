@@ -1,4 +1,5 @@
-// The agents aspect's routes at an agent's own object (backend-routing): its grant.
+// The agents aspect's routes (backend-routing): at an agent's own object, its grant; at an
+// owner's, its agents.
 import type * as Account from "../account/account.ts";
 import * as AccountOps from "../account/account-ops.ts";
 import * as AgentsOps from "./agents-ops.ts";
@@ -21,4 +22,32 @@ async function putGrant(
   return AccountOps.json(await AgentsOps.setGrant(access, body, now));
 }
 
-export { getGrant, putGrant };
+/** GET /tree: the agent's place in its tree; its grant to the near. */
+async function getTree(access: Account.ContextAccess): Promise<Response> {
+  return AccountOps.json(await AgentsOps.getTree(access));
+}
+
+/** POST /agents: a person makes an agent of their own. */
+async function postAgents(
+  access: Account.ContextAccess,
+  request: Request,
+): Promise<Response> {
+  const now = Date.now();
+  const body = AgentsOps.parseAgentCreateBody(
+    await AccountOps.readJson(request),
+    now,
+  );
+  return AccountOps.json(await AgentsOps.createAgent(access, body, now), 201);
+}
+
+/** GET /agents: a page of the owner's agents. */
+function getAgents(access: Account.ContextAccess, url: URL): Response {
+  return AccountOps.json(AgentsOps.listAgents(access, url.searchParams));
+}
+
+/** GET /agents/:name: the live agent with that name. */
+function getAgent(access: Account.ContextAccess, name: string): Response {
+  return AccountOps.json(AgentsOps.resolveAgent(access, name));
+}
+
+export { getAgent, getAgents, getGrant, getTree, postAgents, putGrant };

@@ -2,7 +2,7 @@
 // caller checks every aspect's routes share. A check reads who is asking from the opened claims,
 // never from a field of the request; authority (an administrator, an owner) is read from rows: this
 // Account's, or the caller's own Account's, asked by auth.
-import type { Principal } from "@githost/lib/claims";
+import { MAX_CLAIMS_CHAIN, type Principal } from "@githost/lib/claims";
 import { HttpError } from "@githost/lib/http-error";
 import * as InboxClient from "@githost/repo/inbox";
 import * as TenantClient from "@githost/repo/tenant";
@@ -147,6 +147,7 @@ function publicView(entity: Account.Val): Account.PublicView {
     createdAt: entity.createdAt,
     revokedAt: entity.revokedAt,
     retiredAt: entity.retiredAt,
+    siteAdmin: entity.siteAdmin,
   };
 }
 
@@ -177,9 +178,34 @@ function parseAgentGrant(value: unknown): Agents.Grant {
   return grant;
 }
 
+/** An agent's creator and chain: the creator first in a chain of distinct ids, within the seal's cap. */
+function parseLineage(
+  creatorId: unknown,
+  chain: unknown,
+): { creatorId: number; chain: number[] } {
+  if (!isId(creatorId)) throw invalid("creatorId: who made the agent, by id");
+  const list: readonly unknown[] = Array.isArray(chain) ? chain : [];
+  const ids = list.filter(isId);
+  if (
+    !Array.isArray(chain) ||
+    ids.length !== list.length ||
+    ids.length === 0 ||
+    ids.length > MAX_CLAIMS_CHAIN ||
+    ids[0] !== creatorId ||
+    new Set(ids).size !== ids.length
+  )
+    throw invalid(
+      "chain: its creator first, up to the root, at most " +
+        MAX_CLAIMS_CHAIN +
+        " distinct ids",
+    );
+  return { creatorId, chain: ids };
+}
+
 function parseCreateBody(body: unknown): Account.CreateBody {
   if (!isRecord(body)) throw invalid("Expected an object");
   const { accountId, login, type, name, ownerId, firstOwner, grant } = body;
+  const { creatorId, chain } = body;
   if (!isId(accountId)) throw invalid("accountId: a positive integer");
   // The directory claimed the login first (its rules); this is the shape check a forged body meets.
   if (
@@ -193,13 +219,15 @@ function parseCreateBody(body: unknown): Account.CreateBody {
     case "User":
       if (ownerId !== undefined || firstOwner !== undefined)
         throw invalid("a person has no owner");
-      if (grant !== undefined) throw invalid("grant: agents only");
+      if (grant !== undefined || creatorId !== undefined || chain !== undefined)
+        throw invalid("grant, creatorId, chain: agents only");
       return { accountId, login, type, name };
     case "Organization":
       if (!isId(firstOwner))
         throw invalid("firstOwner: the person creating the organization");
       if (ownerId !== undefined) throw invalid("ownerId: agents only");
-      if (grant !== undefined) throw invalid("grant: agents only");
+      if (grant !== undefined || creatorId !== undefined || chain !== undefined)
+        throw invalid("grant, creatorId, chain: agents only");
       return { accountId, login, type, name, firstOwner };
     case "Bot":
       if (!isId(ownerId)) throw invalid("ownerId: an agent's owner, by id");
@@ -212,6 +240,7 @@ function parseCreateBody(body: unknown): Account.CreateBody {
         name,
         ownerId,
         grant: grant === null ? null : parseAgentGrant(grant),
+        ...parseLineage(creatorId, chain),
       };
     default:
       throw invalid("type: User, Organization or Bot");

@@ -31,6 +31,10 @@ const PORTED = new Set([
   "DELETE /tokens/:tokenId",
   "POST /tokens/:tokenId/rotate",
   "POST /service/credentials/verify",
+  "POST /agents",
+  "GET /agents",
+  "GET /agents/:name",
+  "GET /tree",
   "GET /grant",
   "PUT /grant",
 ]);
