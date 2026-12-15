@@ -8,6 +8,7 @@
 //   meanwhile. After: the transaction re-reads the row and refuses a deleting repository.
 // - await tenant.reserve (transfer): the same; the transaction re-checks owner and generation.
 import * as EventsSql from "../events/events-sql.ts";
+import * as IssuesSql from "../issues/issues-sql.ts";
 import * as ProtectionSql from "../protection/protection-sql.ts";
 import * as RefsSql from "../refs/refs-sql.ts";
 import { HttpError } from "@githost/lib/http-error";
@@ -89,6 +90,7 @@ async function viewRepo(access: Repo.ContextAccess): Promise<Repo.View> {
     empty: !RefsSql.hasRefs(sql),
     // Bounded: at most Protection.MAX_RULES rows.
     protectedRefs: ProtectionSql.list(sql).map((r) => r.pattern),
+    openPulls: IssuesSql.countOpenPulls(sql),
   };
 }
 
