@@ -1,0 +1,59 @@
+// Acting: who is doing a collab write and what they may do, built in one place from can()'s answer.
+// The issues and pulls ops decide their per-field rules from it inside one transaction (issues-ops.ts
+// says why they don't call can() themselves), so their trust in Acting is trust in can(): no route
+// assembles a role by hand.
+import type * as Issues from "../issues/issues.ts";
+import * as IssuesSql from "../issues/issues-sql.ts";
+import type { Answer as CanAnswer } from "./can.ts";
+import type * as Repo from "./repo.ts";
+
+/**
+ * The Acting of someone whose act was judged when they made it and is only written down now: a push's
+ * effects, a merge that landed, an import's history. Nothing here asks whether they may act: for a new
+ * act in someone's name, ask can(), canStill() or canNow(), and use actingOf.
+ */
+const recorded = (facts: Issues.ActingFacts): Issues.Acting => ({
+  ...facts,
+  [judged]: true,
+});
+
+/**
+ * GitHub's author_association, from what this repository knows: its owner; a collaborator (any role
+ * above read, or read on a private repository); a contributor (an author of a merged pull request
+ * here); first-time (an author of a pull request here, none merged); none. Organization membership
+ * isn't in can()'s answer, so an org member reads as a collaborator until the Tenant's role says it.
+ */
+function relationOf(
+  access: Repo.ContextAccess,
+  answer: CanAnswer,
+): Issues.AuthorRelation {
+  const { entity, sql } = access.context;
+  const id = answer.subject.accountId;
+  if (id === null) return "none";
+  if (id === entity.ownerId) return "owner";
+  if (answer.role !== "read" || entity.visibility !== "public")
+    return "collaborator";
+  const history = IssuesSql.selectAuthorHistory(sql, id);
+  if (history.mergedPulls > 0) return "contributor";
+  if (history.pulls > 0) return "first-time";
+  return "none";
+}
+
+/** The Acting for a caller can() answered; refuses no one (can() already did). */
+function actingOf(
+  access: Repo.ContextAccess,
+  answer: CanAnswer,
+): Issues.Acting {
+  const id = answer.subject.accountId;
+  if (id === null)
+    throw new Error("collab writes need an account; can() let none through");
+  return {
+    [judged]: true,
+    actor: { accountId: id, ownerId: answer.subject.ownerId },
+    act: answer.act,
+    role: answer.role,
+    relation: relationOf(access, answer),
+  };
+}
+
+export { actingOf, relationOf };
