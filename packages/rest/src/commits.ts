@@ -1,0 +1,239 @@
+// A commit, and a commit's provenance, as REST v3 gives them (GitHub's "Get a commit"; ours,
+// docs/api/record.md "Provenance"), from repo's code reads (RepoService /code/:action) on the
+// caller's `code` claim. The Repo object decides who may read (contents:read; others not found),
+// resolves the ref (a branch, a tag or a sha) and joins who pushed the commit; this shapes it.
+//
+// Bounded as the engine bounds it, and said where it is: a commit's files are the engine's first
+// MAX_FILES (by path), `total_files` all of them and `files_truncated` when some aren't listed; a
+// file whose patch the engine didn't make (binary, or past its size) has no `patch`, and
+// `patch_too_large` says which.
+import { MAX_LOOKUP, namedByIds, type Named } from "@githost/directory/read";
+import { commitPeople, type Person } from "@githost/directory/people";
+import type {
+  CodeActions,
+  CodeCommit,
+  CodeDiffFile,
+  CodeProvenance,
+  CodeSignature,
+} from "@githost/engine/contract";
+import { iso } from "@githost/github-shapes/time";
+import { HttpError } from "@githost/lib/http-error";
+import { codeClient } from "@githost/repo/code-client";
+import type { CodeAnswered, CodeFailed, Refused } from "@githost/repo/packs";
+import type { Deps } from "./deps.ts";
+
+/** Each function's subrequests at most: the code read, the people's 2 directory reads, the chain's names. */
+export const BOUNDS = { getCommit: 4, getProvenance: 2 } as const;
+
+/** Files a commit lists, at most: the engine's cap on one commit's diff. */
+export const MAX_FILES = 300;
+/** Files one page lists, at most (GitHub's per_page cap). */
+export const MAX_PER_PAGE = 100;
+
+/** A code read's answer as REST answers it: the value, or the failure or refusal as its HttpError. */
+function answered<T>(r: CodeAnswered<T> | CodeFailed | Refused): T {
+  if ("refused" in r)
+    throw new HttpError({
+      status:
+        r.refused === "auth" ? 401 : r.refused === "forbidden" ? 403 : 404,
+      type: r.refused === "not-found" ? "not-found" : r.refused,
+      message: r.refused === "not-found" ? "Not Found" : r.message,
+    });
+  if (!r.ok) {
+    const v = r.value;
+    const message = "error" in v ? v.error : v.message;
+    throw new HttpError({
+      // An unknown ref is GitHub's 422 "No commit found for SHA".
+      status: r.status === 404 ? 422 : r.status,
+      type: r.status === 404 ? "validation" : "unavailable",
+      message:
+        r.status === 404 ? "No commit found for SHA: " + message : message,
+    });
+  }
+  return r.value;
+}
+
+/** A repository's REST and page URLs. */
+function linksOf(origin: string, owner: string, name: string) {
+  const repo = encodeURIComponent(owner) + "/" + encodeURIComponent(name);
+  return {
+    api: origin + "/api/v3/repos/" + repo,
+    html: origin + "/" + repo,
+  };
+}
+
+/** Provenance with its chain named: the chain's ids as logins, or null where one isn't found. */
+function provenanceShape(p: CodeProvenance, named: Named) {
+  const chain =
+    p.chain !== null
+      ? p.chain
+      : p.chain_ids.every(
+            (id) => named.accounts.has(id) || named.agents.has(id),
+          )
+        ? p.chain_ids.map((id) => {
+            const a = named.accounts.get(id);
+            const agent = named.agents.get(id);
+            return a !== undefined
+              ? { login: a.login, id, type: "User" }
+              : { login: agent?.login ?? String(id), id, type: "Bot" };
+          })
+        : null;
+  return { ...p, chain };
+}
+
+/** The chain ids a provenance leaves to the front to name. */
+function chainIds(p: CodeProvenance): number[] {
+  return p.chain === null ? p.chain_ids.slice(0, MAX_LOOKUP) : [];
+}
+
+function commitShape(
+  links: { readonly api: string; readonly html: string },
+  c: CodeCommit & { readonly tree: string },
+  people: (email: string) => Person | null,
+  named: Named,
+) {
+  const person = (s: CodeSignature) => ({
+    name: s.name,
+    email: s.email,
+    date: iso(s.at),
+  });
+  return {
+    sha: c.oid,
+    node_id: c.oid,
+    commit: {
+      author: person(c.author),
+      committer: person(c.committer),
+      message: c.message.replace(/\n$/, ""),
+      tree: { sha: c.tree, url: links.api + "/git/trees/" + c.tree },
+      url: links.api + "/git/commits/" + c.oid,
+      comment_count: 0,
+      verification: {
+        verified: false,
+        reason: "unsigned",
+        signature: null,
+        payload: null,
+        verified_at: null,
+      },
+    },
+    url: links.api + "/commits/" + c.oid,
+    html_url: links.html + "/commit/" + c.oid,
+    comments_url: links.api + "/commits/" + c.oid + "/comments",
+    author: people(c.author.email),
+    committer: people(c.committer.email),
+    parents: c.parents.map((p) => ({
+      sha: p,
+      url: links.api + "/commits/" + p,
+      html_url: links.html + "/commit/" + p,
+    })),
+    // Ours: who pushed it, beside who authored it, and its provenance.
+    pushed_by: c.pushedBy,
+    provenance: provenanceShape(c.provenance, named),
+  };
+}
+
+function fileShape(
+  links: { readonly api: string; readonly html: string },
+  head: string,
+  f: CodeDiffFile,
+) {
+  const path = encodeURIComponent(f.path);
+  return {
+    sha: f.sha,
+    filename: f.path,
+    status: f.status === "deleted" ? "removed" : f.status,
+    additions: f.additions,
+    deletions: f.deletions,
+    changes: f.changes,
+    blob_url: links.html + "/blob?ref=" + head + "&path=" + path,
+    raw_url: links.html + "/raw?ref=" + head + "&path=" + path,
+    contents_url:
+      links.api + "/contents/" + path.replace(/%2F/g, "/") + "?ref=" + head,
+    ...(f.patch !== null ? { patch: f.patch } : {}),
+    ...(f.oldPath !== null ? { previous_filename: f.oldPath } : {}),
+    // Ours: a text file whose patch the engine didn't make (past its size) says so.
+    ...(f.patch === null && !f.binary && f.changes > 0
+      ? { patch_too_large: true }
+      : {}),
+  };
+}
+
+/** `?page=&per_page=` of a commit's files: the whole first MAX_FILES without them. */
+export interface FilesPage {
+  readonly page: number | null;
+  readonly perPage: number | null;
+}
+
+/**
+ * `GET /api/v3/repos/:owner/:repo/commits/:ref`: the commit at `ref` with its stats and files
+ * (MAX_FILES at most, `files_truncated` past them; `?page=&per_page=` pages those). 4 calls: the
+ * code read, the authors' accounts (2), the provenance chain's names.
+ */
+export async function getCommit(
+  deps: Deps,
+  owner: string,
+  name: string,
+  ref: string,
+  q: FilesPage,
+): Promise<Readonly<Record<string, unknown>>> {
+  const c = answered<CodeActions["commit"]["answer"]>(
+    await codeClient.read(await deps.code(), {
+      repo: { owner, name },
+      action: "commit",
+      params: { oid: ref },
+    }),
+  );
+  const [people, named] = await Promise.all([
+    commitPeople(deps.directory, deps.origin, [
+      c.author.email,
+      c.committer.email,
+    ]),
+    namedByIds(deps.directory, chainIds(c.provenance)),
+  ]);
+  const links = linksOf(deps.origin, owner, name);
+  const listed = c.files.slice(0, MAX_FILES);
+  const paged = q.page !== null || q.perPage !== null;
+  const perPage = Math.min(Math.max(q.perPage ?? 30, 1), MAX_PER_PAGE);
+  const page = Math.max(q.page ?? 1, 1);
+  const files = paged
+    ? listed.slice((page - 1) * perPage, page * perPage)
+    : listed;
+  return {
+    ...commitShape(links, c, people, named),
+    stats: c.stats,
+    files: files.map((f) => fileShape(links, c.oid, f)),
+    // Ours: how many files the commit changes, and whether the list stops short of them.
+    total_files: c.totalFiles,
+    files_truncated: c.filesTruncated || c.totalFiles > listed.length,
+  };
+}
+
+/**
+ * `GET /api/v3/repos/:owner/:repo/provenance/:ref`: who pushed the commit at `ref`, for whom, and
+ * its sessions, without the commit (the gateway's). 2 calls: the code read, the chain's names.
+ */
+export async function getProvenance(
+  deps: Deps,
+  owner: string,
+  name: string,
+  ref: string,
+): Promise<Readonly<Record<string, unknown>>> {
+  const [c] = answered<CodeActions["log"]["answer"]>(
+    await codeClient.read(await deps.code(), {
+      repo: { owner, name },
+      action: "log",
+      params: { ref, limit: 1 },
+    }),
+  );
+  if (c === undefined)
+    throw new HttpError({
+      status: 422,
+      type: "validation",
+      message: "No commit found for SHA: " + ref,
+    });
+  const named = await namedByIds(deps.directory, chainIds(c.provenance));
+  return {
+    sha: c.oid,
+    commit_url: linksOf(deps.origin, owner, name).api + "/commits/" + c.oid,
+    ...provenanceShape(c.provenance, named),
+  };
+}
