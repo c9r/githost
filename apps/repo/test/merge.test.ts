@@ -67,6 +67,7 @@ const base = {
 const approved = (authorId: number, authorOwnerId: number | null = null) => ({
   authorId,
   authorOwnerId,
+  authorChain: [] as number[],
   state: "APPROVED",
   revision: 1,
   teams: [] as number[],

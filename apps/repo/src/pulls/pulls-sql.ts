@@ -12,6 +12,7 @@ import type { SqlStorage } from "@cloudflare/workers-types";
 import type { Migration } from "@githost/lib/migrate";
 import migration0001 from "../../migrations/pulls/0001-pulls.sql";
 import migration0002 from "../../migrations/pulls/0002-sweep.sql";
+import migration0003 from "../../migrations/pulls/0003-review-delegated.sql";
 import type * as Issues from "../issues/issues.ts";
 import * as IssuesSql from "../issues/issues-sql.ts";
 import type * as Repo from "../repo/repo.ts";
@@ -20,6 +21,7 @@ import type * as Pulls from "./pulls.ts";
 const pullsMigrations: readonly Migration[] = [
   { aspect: "pulls", version: 1, name: "pulls", sql: migration0001 },
   { aspect: "pulls", version: 2, name: "sweep", sql: migration0002 },
+  { aspect: "pulls", version: 3, name: "review-delegated", sql: migration0003 },
 ];
 
 /** The aspect's versions table (@githost/lib/versions). */
@@ -74,6 +76,7 @@ type ReviewRow = {
   readonly revision: number;
   readonly commitOid: string;
   readonly teams: string;
+  readonly delegatedBy: string;
   readonly submittedAt: number;
   readonly version: number;
 };
@@ -81,7 +84,7 @@ type ReviewRow = {
 const REVIEW_COLUMNS =
   "review_id AS reviewId, number, author_id AS authorId, author_owner_id AS authorOwnerId, " +
   "author_relation AS authorRelation, state, body, revision, commit_oid AS commitOid, teams, " +
-  "submitted_at AS submittedAt, version";
+  "delegated_by AS delegatedBy, submitted_at AS submittedAt, version";
 
 type ReviewCommentRow = {
   readonly commentId: number;
@@ -228,6 +231,7 @@ function fromReviewRow(repoId: number, row: ReviewRow): Pulls.ReviewVal {
     body: row.body,
     commitOid: row.commitOid,
     submittedAt: row.submittedAt,
+    delegatedBy: numbersIn(row.delegatedBy),
     version: String(row.version),
   };
 }
@@ -756,6 +760,10 @@ type ReviewInsert = {
   readonly revision: number;
   readonly commitOid: Repo.Oid;
   readonly teams: readonly number[];
+  /** The reviewer's agent chain (can()'s), [] for a person. */
+  readonly chain: readonly Repo.AccountId[];
+  /** Who delegated it, when it was given through a decision. */
+  readonly delegatedBy: readonly Repo.AccountId[];
   readonly at: Repo.Millis;
 };
 
@@ -763,7 +771,7 @@ function insertReview(sql: SqlStorage, review: ReviewInsert): void {
   sql
     .exec(
       "INSERT INTO reviews (review_id, number, author_id, author_owner_id, author_relation, state, body, " +
-        "revision, commit_oid, teams, submitted_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING review_id",
+        "revision, commit_oid, teams, delegated_by, act, submitted_at, updated_at, reach) " +
       review.reviewId,
       review.number,
       review.author.accountId,
@@ -774,6 +782,7 @@ function insertReview(sql: SqlStorage, review: ReviewInsert): void {
       review.revision,
       review.commitOid,
       JSON.stringify(review.teams),
+      JSON.stringify(review.delegatedBy),
       review.at,
       review.at,
     )
@@ -874,6 +883,7 @@ function selectVerdicts(
 ): {
   readonly authorId: number;
   readonly authorOwnerId: number | null;
+  readonly authorChain: readonly number[];
   readonly state: string;
   readonly revision: number;
   readonly teams: readonly number[];
@@ -882,18 +892,22 @@ function selectVerdicts(
     .exec<{
       authorId: number;
       authorOwnerId: number | null;
+      authorChain: string;
       state: string;
       revision: number;
       teams: string;
     }>(
-      "SELECT r.author_id AS authorId, r.author_owner_id AS authorOwnerId, r.state, r.revision, r.teams " +
-        "FROM reviews r WHERE r.number = ? AND r.review_id = (SELECT MAX(w.review_id) FROM reviews w " +
-        "WHERE w.number = r.number AND w.author_id = r.author_id " +
-        "AND w.state IN ('APPROVED', 'CHANGES_REQUESTED', 'DISMISSED')) ORDER BY r.author_id",
+      "SELECT r.author_id AS authorId, r.author_owner_id AS authorOwnerId, a.chain AS authorChain, " +
+        "a.role_from AS roleFrom, a.role_from_login AS roleFromLogin, r.state, r.revision, r.teams " +
+        "FROM reviews r JOIN acts a ON a.id = r.act JOIN (SELECT MAX(review_id) AS id FROM reviews " +
       number,
     )
     .toArray()
-    .map((r) => ({ ...r, teams: numbersIn(r.teams) }));
+    .map(({ roleFrom, roleFromLogin, ...r }) => ({
+      ...r,
+      authorChain: numbersIn(r.authorChain),
+      teams: numbersIn(r.teams),
+    }));
 }
 
 /** Who pushed revision `revision` of pull `number`, if anyone is recorded. */

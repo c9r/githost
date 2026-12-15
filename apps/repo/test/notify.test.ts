@@ -148,6 +148,7 @@ describe("notify at ingest: the rule", () => {
     authorId: PERSON,
     assignees: [OTHER],
     mentions: [],
+    told: [],
     named: AGENT,
   };
 

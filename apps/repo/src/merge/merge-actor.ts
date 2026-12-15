@@ -14,6 +14,7 @@ import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
 import type * as Repo from "../repo/repo.ts";
 import { HttpError } from "@githost/lib/http-error";
+import * as DecisionsOps from "../decisions/decisions-ops.ts";
 import * as MergeQueueOps from "../merge-queue/merge-queue-ops.ts";
 import * as MergeQueuePath from "../merge-queue/merge-queue-path.ts";
 import * as PullsSql from "../pulls/pulls-sql.ts";
@@ -174,6 +175,13 @@ function receiveMergeAuto(
   // A base that merges through a queue: auto-merge enters it as its enabler (GitHub's behavior),
   // and the queue judges it (a head behind the base is the queue's to build on, so it isn't held
   // back here). A refusal (not ready yet, full) leaves auto-merge on for the next cause.
+  // Turned on by approving a merge decision: only while that decision holds for this head.
+  if (!DecisionsOps.autoMergeHolds(access, message.number)) {
+    console.info(
+      `merge/auto: pull ${String(message.number)} waits: the merge decision behind its auto-merge no longer holds`,
+    );
+    return Promise.resolve();
+  }
   const pull = PullsSql.selectRow(access.context.sql, message.number);
   if (
     pull !== undefined &&

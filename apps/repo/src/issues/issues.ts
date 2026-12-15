@@ -79,6 +79,8 @@ interface IssueActingFacts {
   readonly role: Role | null;
   /** The caller's relation, kept on what they write. */
   readonly relation: IssueAuthorRelation;
+  /** An agent's chain as can() answered it, creator first, ending at a person; absent or [] for a person. */
+  readonly chain?: readonly Repo.AccountId[] | undefined;
 }
 
 interface IssueRef extends Repo.Ref {
@@ -329,6 +331,28 @@ type IssueEventData =
       readonly event: "reviewed";
       readonly reviewId: number;
       readonly state: "COMMENTED" | "APPROVED" | "CHANGES_REQUESTED";
+    }
+  | {
+      /**
+       * A decision on it moved (the decisions aspect's, read by id for its chain): asked of its
+       * holder, handed on (`from` gave it to `holder`), taken back, decided, reopened by a new head,
+       * or withdrawn by its flow (the review request removed, the item closed).
+       */
+      readonly event: "decision";
+      readonly decision: number;
+      readonly action:
+        | "asked"
+        | "delegated"
+        | "taken_back"
+        | "decided"
+        | "reopened"
+        | "withdrawn"
+        | "restored";
+      readonly kind: "review" | "merge" | "run_approval" | "ask";
+      readonly holder: Repo.AccountId;
+      readonly from: Repo.AccountId | null;
+      readonly outcome: "approved" | "feedback" | null;
+      readonly note: string | null;
     }
   | {
       /** A prior version was restored from the history (undo). */

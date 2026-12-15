@@ -7,6 +7,7 @@ import type { Consumer, Route } from "@githost/lib/route-table";
 import { CI_ROUTES } from "./ci/ci-routes.ts";
 import { GIT_OBJECT_ROUTES, GIT_SERVICE_ROUTES } from "./git/git-table.ts";
 import { ISSUES_ROUTES } from "./issues/issues-routes.ts";
+import { DECISIONS_ROUTES } from "./decisions/decisions-routes.ts";
 import { MERGE_ROUTES } from "./merge/merge-routes.ts";
 import { MERGE_QUEUE_ROUTES } from "./merge-queue/merge-queue-routes.ts";
 import { PULLS_ROUTES } from "./pulls/pulls-routes.ts";
@@ -25,6 +26,7 @@ const OBJECT_ROUTES: Readonly<Record<string, readonly Route[]>> = {
     ...GIT_OBJECT_ROUTES,
     ...MERGE_ROUTES,
     ...MERGE_QUEUE_ROUTES,
+    ...DECISIONS_ROUTES,
     ...CI_ROUTES,
   ],
   TenantDomain: TENANT_ROUTES,

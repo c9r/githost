@@ -144,7 +144,14 @@ type CollabEventType =
   | "merge.auto_merge_restored"
   | "merge.checked"
   | "merge_queue.added"
-  | "merge_queue.removed";
+  | "merge_queue.removed"
+  | "decisions.asked"
+  | "decisions.delegated"
+  | "decisions.taken_back"
+  | "decisions.decided"
+  | "decisions.reopened"
+  | "decisions.withdrawn"
+  | "decisions.restored";
 
 type EventType = ShellEventType | CollabEventType;
 

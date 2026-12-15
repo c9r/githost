@@ -13,6 +13,7 @@ import * as Queue from "@githost/lib/queue";
 import * as CiSql from "../ci/ci-sql.ts";
 import * as QueueSql from "@githost/lib/queue-sql";
 import type * as Issues from "../issues/issues.ts";
+import * as DecisionsOps from "../decisions/decisions-ops.ts";
 import * as IssuesSql from "../issues/issues-sql.ts";
 import * as MergeOps from "../merge/merge-ops.ts";
 import type * as Merge from "../merge/merge.ts";
@@ -971,6 +972,8 @@ function headMoved(
 ): void {
   access.context.storage.transactionSync(() => {
     MergeOps.headMoved(access, by, move, now);
+    // A merge decision approved another head: it opens again for its holder.
+    DecisionsOps.headMoved(access, move.number, now);
     remove(
       access,
       path,
