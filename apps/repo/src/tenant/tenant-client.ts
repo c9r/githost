@@ -483,6 +483,22 @@ async function tenantPeople(
   ).json<Reach.PeopleAnswer>();
 }
 
+/** `GET /reach/grantees` (the Tenant's person, or an org's owner): the people in its repositories. */
+async function tenantGrantees(
+  access: Tenant.DomainAccess,
+  ref: Tenant.Ref,
+  q: Reach.GranteesQuery,
+): Promise<Reach.GranteesAnswer> {
+  return (
+    await callTenant(
+      access,
+      ref,
+      "GET",
+      "/reach/grantees" + query({ after: q.after, limit: q.limit }),
+    )
+  ).json<Reach.GranteesAnswer>();
+}
+
 /** `GET /reach/invitations` (a principal). */
 async function listTenantInvitations(
   access: Tenant.DomainAccess,
@@ -857,6 +873,7 @@ export {
   tenantAssignable as assignable,
   expandTenantTeams as expandTeams,
   tenantPeople as people,
+  tenantGrantees as grantees,
   tenantReposByName as reposByName,
   tenantReviews as reviews,
   tenantRole as role,

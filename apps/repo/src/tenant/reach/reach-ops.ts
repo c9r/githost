@@ -40,6 +40,8 @@ import {
   type RoleQuery,
   type Source,
   type PeopleQuery,
+  type GranteesQuery,
+  type GranteesAnswer,
   type InvitationsQuery,
   type RolesAnswer,
   type TeamsWhichAnswer,
@@ -856,6 +858,34 @@ async function ownersOf(
   return owners;
 }
 
+/**
+ * `GET /reach/grantees`: the people in this Tenant's repositories, by login: everyone holding a
+ * direct grant on one of them, with how many. For the person whose Tenant it is, or an org's
+ * owners. One window of PEOPLE_WINDOW logins a page, so a page may be short, even empty, with
+ * `next` to follow. No calls.
+ */
+function grantees(
+  access: Tenant.ContextAccess,
+  q: GranteesQuery,
+): GranteesAnswer {
+  TenantAuth.requireOwner(access);
+  const { sql } = access.context;
+  const after = loginKeyOf(q.after);
+  const through = ReachSql.loginsWindowEnd(sql, after, PEOPLE_WINDOW);
+  const found = ReachSql.granteesByLogin(sql, after, through, q.limit + 1);
+  const page = found.slice(0, q.limit);
+  const last = page.at(-1);
+  return {
+    people: page.map((g) => ({ accountId: g.accountId, repos: g.repos })),
+    next:
+      found.length > q.limit && last !== undefined
+        ? cursorOf(last)
+        : through === null
+          ? null
+          : cursorOf(through),
+  };
+}
+
 /** Most assignable ids one read answers: what the directory's assignable() names in one query. */
 const MAX_ASSIGNABLE_IDS = 500;
 /** Candidates one read ranks at most, kept or not: an org's members who can't be assigned still cost. */
@@ -1171,6 +1201,7 @@ export {
   invitations,
   invite,
   people,
+  grantees,
   putAccess,
   putBase,
   putMember,
