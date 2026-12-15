@@ -120,23 +120,31 @@ void describe("a kept tip removed for good", () => {
     (credential === null ? base : base.replace("://", `://x:${credential}@`)) +
     `/${REPO}.git`;
 
-  /** Whether a new clone can fetch `sha` by its id. */
+  /**
+   * Whether `sha` arrives in a new repository that fetches it by its id. What git says when it
+   * doesn't is the engine's to word; that nothing came is what's checked, and that a clone still
+   * works shows a refusal is of the commit, not of the repository.
+   */
   async function fetches(
     credential: string | null,
     sha: string,
   ): Promise<boolean> {
     const dir = mkdtempSync(join(tmp, "fetch-"));
     await git(dir, "init", "-q");
-    try {
-      await git(dir, "fetch", "-q", "--depth=1", gitUrl(credential), sha);
-      return true;
-    } catch (e) {
-      ok(
-        /not our ref|no such|missing|not found/i.test(String(e)),
-        "refused for what it is: " + String(e),
+    const took = (...args: string[]): Promise<boolean> =>
+      git(dir, ...args).then(
+        () => true,
+        () => false,
       );
-      return false;
-    }
+    const fetched = await took(
+      "fetch",
+      "-q",
+      "--depth=1",
+      gitUrl(credential),
+      sha,
+    );
+    strictEqual(await took("cat-file", "-e", sha), fetched);
+    return fetched;
   }
 
   /** Where a commit is served: every place that answered it, by name. */
