@@ -5552,10 +5552,10 @@ try {
         /Part of\s*<a href="\/acceptance\/brd\/issues\/launch\/issues\/goal\.md"[^>]*>Ship the docs<\/a>/.test(
           kid.html,
         ) &&
-          /launch\/issues\/gone\.md<\/code>\s*<span[^>]*>\(not found\)/.test(
+          />gone\.md<\/code>\s*<span[^>]*>\(not found\)/.test(
             stray.html,
           ),
-        "a child names the issue it's part of; a parent that isn't there reads as its path, not found",
+        "a child names the issue it's part of; a parent that isn't there reads as written, not found",
       );
       const gv = await audit(issue, g.html);
       expect(gv.length === 0, gv.join("\n    "));
@@ -5637,7 +5637,7 @@ try {
         "a card on the board opens its issue page",
       );
       // On the board, a card names the goal it's part of under its title, and a goal says how
-      // many of its children are done; a parent that isn't there reads as its path, not found.
+      // many of its children are done; a parent that isn't there reads as written, not found.
       const goalCard = fromBoard.html.slice(
         fromBoard.html.indexOf(">Ship the docs</a>"),
       );
@@ -5646,7 +5646,7 @@ try {
           /1 of 2<span[^>]*> done/.test(
             goalCard.slice(0, goalCard.indexOf("</li>")),
           ) &&
-          /Part of <code[^>]*>launch\/issues\/gone\.md<\/code> \(not found\)/.test(
+          /Part of <code[^>]*>gone\.md<\/code> \(not found\)/.test(
             fromBoard.html,
           ),
         `cards name their parent and a goal its progress: ${/<span class="board-progress[\s\S]*?<\/span><\/span>/.exec(fromBoard.html)?.[0].replace(/<[^>]*>/g, "") ?? "no progress"}`,
