@@ -497,7 +497,8 @@ enqueuer, the author, or anyone who may merge can do this. It returns the entry 
   - **Closing, retargeting, or turning auto-merge off** removes the entry (`MANUAL`).
   - **The branch moving outside the queue** (a bypass push) rebuilds every group.
 - **Events.** Each entry and removal is a `pull_request` event (`enqueued`, and `dequeued` with
-  GitHub's `reason`). The timeline gets `added_to_merge_queue` and `removed_from_merge_queue`.
+  GitHub's `reason`). The timeline gets `added_to_merge_queue` and
+  `removed_from_merge_queue` (`reason`, GitHub's, and `detail`).
 
 **Who owns the temporary refs.** They are the queue's alone: pushes to them are refused
 wherever the branch has a queue. Elsewhere such a name is an ordinary branch. Their creation,
