@@ -5558,8 +5558,8 @@ export const area: Area = {
         "GET /pulls/:n as diff/patch is capped at 300 files or 3 MB (406 past either), streamed without buffering.",
       system: null,
       status: "missing",
-      how: "Route not ported: no diff/patch media type on any pull route (pulls-routes.ts TODO).",
-      owner: "collab-port",
+      how: "Repo's half is built: POST /code/rawdiff with the body's `pull` is a stream action whose plan fixes maxFiles 300 and maxBytes 3 MiB (code-ops planRawdiff), piped by RepoService without buffering, the engine's 406 counts passed on whole. Missing until api serves GET /pulls/:n with the diff and patch media types on it (plat-fetch).",
+      owner: "plat-fetch",
     },
     {
       id: "A-460",
@@ -5569,8 +5569,8 @@ export const area: Area = {
         "GET /pulls/:n/commits lists at most PULL_COMMITS (250) commits, truncation flagged; GET /pulls/:n/files builds only one page (≤100) of files in the engine.",
       system: null,
       status: "missing",
-      how: "Routes not ported (pulls-routes.ts header TODO: files and commits join when the code aspect serves them).",
-      owner: "collab-port",
+      how: "Repo's half is built: POST /code/diff and /code/compare with the body's `pull` and no sides read the pull's own (code-ops pullSides), at most 100 a page, 3000 files and PULL_COMMITS = 250 commits, with truncated. Missing until api serves GET /pulls/:n/files and /commits on them (plat-fetch).",
+      owner: "plat-fetch",
     },
     {
       id: "A-461",

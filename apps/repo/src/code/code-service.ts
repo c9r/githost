@@ -5,7 +5,7 @@
 //
 // - A JSON action: 2 subrequests (D1, RepoDomain, which calls the engine itself). Its answer is
 //   RepoDomain's, unchanged.
-// - A streamed action (blob, archive): ≤ 5 (D1, RepoDomain's plan, then for a blob the cache's get;
+// - A streamed action (blob, archive, a pull's rawdiff): ≤ 5 (D1, RepoDomain's plan, then for a blob the cache's get;
 //   on a miss EngineDomain, and the cache's put for a blob of at most 1 MiB). The bytes are piped
 //   from the engine into the answer, never through a Domain (an archive's EngineDomain builds into
 //   R2 and reads back itself); the answer's headers say what they are
@@ -122,8 +122,9 @@ function bytesAnswer(
 }
 
 /**
- * The engine's JSON where bytes were asked for: its refusal (a 4xx, `{error}`: "file not found"),
- * passed on; anything else is the engine's fault, 502.
+ * The engine's JSON where bytes were asked for: its refusal (a 4xx, `{error, …}`: "file not
+ * found", or a pull's text past its caps with the counts it saw), passed on whole; anything else
+ * is the engine's fault, 502.
  */
 function engineFailure(status: number, value: unknown): CodeFailed {
   const error =
@@ -134,7 +135,14 @@ function engineFailure(status: number, value: unknown): CodeFailed {
       ? value.error
       : "engine error";
   if (status >= 400 && status < 500)
-    return { ok: false, status, value: { error } };
+    return {
+      ok: false,
+      status,
+      value: {
+        ...(typeof value === "object" && value !== null ? value : {}),
+        error,
+      },
+    };
   throw new HttpError({
     status: 502,
     type: "engine",
