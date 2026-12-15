@@ -14,6 +14,7 @@ import type * as Ci from "./ci.ts";
 import * as CiControlOps from "./ci-control-ops.ts";
 import * as CiDispatchOps from "./ci-dispatch-ops.ts";
 import * as CiJobsOps from "./ci-jobs-ops.ts";
+import * as CiLogsOps from "./ci-logs-ops.ts";
 import * as CiOps from "./ci-ops.ts";
 import { CI_ROUTES } from "./ci-routes.ts";
 import * as CiRunsSql from "./ci-runs-sql.ts";
@@ -206,6 +207,42 @@ async function routeCi(
         ),
       );
     }
+    case "POST /ci/dispatches/:id/jobs/:jobId(\\d+)/log": {
+      const id = Parse.param(params, "id");
+      requireDispatchFor(openedOf(access), repoId, id);
+      return json(
+        await CiLogsOps.logUpload(
+          access,
+          { dispatchId: id },
+          Parse.numberParam(params, "jobId"),
+        ),
+      );
+    }
+    case "POST /ci/dispatches/:id/jobs/:jobId(\\d+)/log/stored": {
+      const id = Parse.param(params, "id");
+      requireDispatchFor(openedOf(access), repoId, id);
+      const stored = CiLogsOps.parseLogStored(await readBody(request));
+      return json(
+        CiLogsOps.logStored(
+          access,
+          { dispatchId: id },
+          Parse.numberParam(params, "jobId"),
+          stored,
+          now,
+        ),
+      );
+    }
+    case "GET /ci/jobs/:id(\\d+)/log": {
+      await allows(access, "actions:read");
+      return json(
+        await CiLogsOps.readLog(
+          access,
+          Parse.numberParam(params, "id"),
+          Parse.queryInt(url, "from") ?? 0,
+          now,
+        ),
+      );
+    }
     case "POST /ci/checks": {
       const write = parseCheckWrite(await readBody(request));
       const acting = await writer(access, "checks:write");
@@ -385,13 +422,7 @@ async function routeCi(
         CiRunsSql.selectJob(sql, repoId, jobId)?.runId ??
         notFoundAs("job", jobId);
       return json(
-        CiControlOps.rerun(
-          access,
-          answer,
-          runId,
-          { kind: "job", jobId },
-          now,
-        ),
+        CiControlOps.rerun(access, answer, runId, { kind: "job", jobId }, now),
         201,
       );
     }

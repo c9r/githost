@@ -52,6 +52,24 @@ const CI_ROUTES: readonly Route[] = [
   {
     aspect: "ci",
     method: "POST",
+    path: "/ci/dispatches/:id/jobs/:jobId(\\d+)/log",
+    accepts: runner,
+    subrequests: 0,
+    summary:
+      "The grant the runner uploads a job's log under (that dispatch's claims only): {grant, scope, key, maxBytes}, a `log` grant that writes only `ci/<repo>/logs/<job id>`, for ten minutes. api's passthrough takes it to EngineService /logs/put.",
+  },
+  {
+    aspect: "ci",
+    method: "POST",
+    path: "/ci/dispatches/:id/jobs/:jobId(\\d+)/log/stored",
+    accepts: runner,
+    subrequests: 0,
+    summary:
+      "The runner's word that a job's log is stored (that dispatch's claims only): {bytes}, as the engine answered the put. The job, its log now `stored` with logExpiresAt.",
+  },
+  {
+    aspect: "ci",
+    method: "POST",
     path: "/ci/checks",
     accepts: write,
     subrequests: 1,
@@ -208,6 +226,15 @@ const CI_ROUTES: readonly Route[] = [
     subrequests: 1,
     summary:
       "Re-run the latest attempt's failed, cancelled and timed-out jobs and the jobs that need them (actions:write); the rest keep their results. As /rerun; 422 when none failed.",
+  },
+  {
+    aspect: "ci",
+    method: "GET",
+    path: "/ci/jobs/:id(\\d+)/log",
+    accepts: read,
+    subrequests: 2,
+    summary:
+      "One range of a job's stored log (actions:read through allows(): no Tenant call where the floor reads it): ?from=<byte> (0), at most 1 MiB, one EngineService /logs/range. {text, from, next, size}: text cut at a character, next the byte the following range starts at, or null at the end. 404 while the job has no log, 410 once it expired, 416 for from past its end.",
   },
   {
     aspect: "ci",
