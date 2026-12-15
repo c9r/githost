@@ -890,6 +890,19 @@ function selectInvitation(
     .toArray()[0];
 }
 
+/** A repository's invitations, invitee and id (a removal tells each home before they go). */
+function selectRepoInvitations(
+  sql: SqlStorage,
+  repoId: number,
+): { readonly inviteId: number; readonly inviteeId: number }[] {
+  return sql
+    .exec<{ readonly inviteId: number; readonly inviteeId: number }>(
+      "SELECT invite_id AS inviteId, invitee_id AS inviteeId FROM invitations WHERE repo_id = ?",
+      repoId,
+    )
+    .toArray();
+}
+
 function removeInvitation(
   sql: SqlStorage,
   inviteId: number,
@@ -1027,6 +1040,7 @@ export {
   putInvitation,
   selectInvitation,
   removeInvitation,
+  selectRepoInvitations,
   listInvitations,
   putGrant,
   selectGrant,
