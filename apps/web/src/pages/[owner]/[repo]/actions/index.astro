@@ -24,7 +24,7 @@ import ListState from "../../../../components/ListState.astro";
 import Time from "../../../../components/Time.astro";
 import Who from "../../../../components/Who.astro";
 import Layout from "../../../../layouts/Layout.astro";
-import { actionsPath, ciState, ciWord, runTitle, commitPath, ms, runPath, took as tookOf, DIDNT_START, repoParam } from "../../../../lib/format";
+import { actionsPath, ciState, ciWord, runTitle, commitPath, ms, runPath, took as tookOf, DIDNT_START, repoParam, repoSettingsPath } from "../../../../lib/format";
 import { flash, load } from "../../../../lib/page";
 import { HttpError } from "@githost/lib/http-error";
 import { viewerCan } from "../../../../lib/can";
@@ -116,6 +116,7 @@ const counted = data.total === null ? "Runs" : `${data.total.toLocaleString("en-
         ))}
       </ul>
       {(wfCursor !== undefined || data.wfNext !== null) && <Pagination label="Workflow pages" newest={wfCursor !== undefined ? withParam(Astro.url, "wf_cursor", null, "wf-h") : undefined} older={data.wfNext !== null ? withParam(Astro.url, "wf_cursor", data.wfNext, "wf-h") : undefined} />}
+      {viewerCan(repo, "secrets:write") && <p class="wf-more small"><a href={repoSettingsPath(name, "actions")}>Secrets and variables</a></p>}
     </nav>
     <div class="stack-lg">
       {note && <Flash variant={note.kind === "ok" ? "success" : "danger"} title={note.kind === "ok" ? "Done." : "Not done."} focus>{note.text}</Flash>}
@@ -174,6 +175,8 @@ const counted = data.total === null ? "Runs" : `${data.total.toLocaleString("en-
   .actions { display: grid; grid-template-columns: 15rem minmax(0, 1fr); gap: var(--space-6); align-items: start; }
   @media (max-width: 63.99rem) { .actions { grid-template-columns: minmax(0, 1fr); } }
   .wf-h { margin: 0 0 var(--space-2); padding: 0 var(--space-3); font-size: var(--text-sm); font-weight: var(--fw-medium); color: var(--fg-muted); }
+  .wf-more { margin: var(--space-3) 0 0; padding: 0 var(--space-3); }
+  .wf-more a { color: var(--fg-muted); }
   .wf-nav .nav-list a { min-height: 2.25rem; font-weight: var(--fw-normal); gap: var(--space-2); }
   .wf-nav .nav-list a[aria-current="page"] { font-weight: var(--fw-medium); }
   .wf-name { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

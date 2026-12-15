@@ -1,0 +1,218 @@
+---
+// Repository settings, secrets and variables: what its workflows read as `secrets` and `vars`. For
+// everyone who can write, as the API has it (so a writer who sees no other settings sees these). A
+// secret's value goes in and never comes back, a refused one included; a variable's is shown.
+// On repo's CI client (lib/ci/settings.ts): the names and values (2), the variable being changed
+// (1), and a write (1).
+import { HttpError } from "@githost/lib/http-error";
+import Button from "../../../../components/Button.astro";
+import Confirm from "../../../../components/Confirm.astro";
+import Flash from "../../../../components/Flash.astro";
+import Icon from "../../../../components/Icon.astro";
+import PageHeader from "../../../../components/PageHeader.astro";
+import Pagination from "../../../../components/Pagination.astro";
+import Time from "../../../../components/Time.astro";
+import SettingsLayout from "../../../../layouts/SettingsLayout.astro";
+import { viewerCan } from "../../../../lib/can";
+import { actionsSettings, deleteSecret, deleteVariable, saveSecret, saveVariable, variable, VARIABLES_LISTED } from "../../../../lib/ci/settings";
+import { repoParam, repoSettingsPath } from "../../../../lib/format";
+import { flash, load } from "../../../../lib/page";
+import { pageParam, withParam } from "../../../../lib/paging";
+import { repoPage } from "../../../../lib/repo/page";
+
+const found = await repoPage(Astro, repoParam(Astro.params));
+if (found instanceof Response) return found;
+const { services } = Astro.locals;
+const repo = found.detail;
+const name = repo.name;
+if (!viewerCan(repo, "secrets:write")) return Astro.rewrite("/404");
+const page = pageParam(Astro.url);
+const here = repoSettingsPath(name, "actions");
+const withQ = (q: Record<string, string>) => `${here}?${new URLSearchParams({ ...(page > 1 ? { page: String(page) } : {}), ...q })}`;
+const back = page > 1 ? withQ({}) : here;
+
+const data = await load(Astro, () => actionsSettings(services, found.repoId, page));
+if (data instanceof Response) return data;
+const { secrets, variables } = data;
+
+type Kind = "secret" | "variable";
+/** The form that's open: what it sets, and the one it changes (none: a new one). */
+let form: { kind: Kind; was: string | undefined; name: string; value: string; error?: string; again?: boolean } | undefined;
+if (Astro.request.method === "POST") {
+  const posted = await Astro.request.formData();
+  const action = String(posted.get("action") ?? "");
+  const kind: Kind = posted.get("kind") === "secret" ? "secret" : "variable";
+  const was = String(posted.get("was") ?? "") || undefined;
+  const to = (String(posted.get("name") ?? "").trim() || (was ?? "")).toUpperCase();
+  // A form sends a textarea's line breaks as CRLF; a key or a script is meant with LF.
+  const value = String(posted.get("value") ?? "").replace(/\r\n/g, "\n");
+  try {
+    if (action === "delete") {
+      await (kind === "secret" ? deleteSecret : deleteVariable)(services, found.repoId, to);
+      return Astro.redirect(withQ({ done: `${to} is deleted.` }), 303);
+    }
+    if (kind === "secret") {
+      if (was === undefined && secrets.secrets.some((x) => x.name === to)) throw new HttpError({ status: 409, type: "conflict", message: `${to} already exists: use Update on it to replace its value` });
+      await saveSecret(services, found.repoId, was ?? to, value);
+    } else await saveVariable(services, found.repoId, was, to, value);
+    return Astro.redirect(withQ({ done: `${to} is saved. Runs that start from now on use it.` }), 303);
+  } catch (e) {
+    // 503: an instance with no key to seal secrets with, which says so.
+    if (!(e instanceof HttpError) || (e.status >= 500 && e.status !== 503)) throw e;
+    const error = `${e.message.charAt(0).toUpperCase()}${e.message.slice(1)}.`;
+    if (action === "delete") return Astro.redirect(withQ({ failed: error }), 303);
+    form = { kind, was, name: to, value: kind === "secret" ? "" : value, error, again: kind === "secret" && e.status !== 409 };
+    Astro.response.status = e.status;
+  }
+}
+
+const q = Astro.url.searchParams;
+const asked = q.get("set");
+const askedName = q.get("name") ?? undefined;
+if (form === undefined && (asked === "secret" || asked === "variable")) {
+  if (askedName === undefined) form = { kind: asked, was: undefined, name: "", value: "" };
+  else if (asked === "secret") {
+    if (!secrets.secrets.some((x) => x.name === askedName)) return Astro.rewrite("/404");
+    form = { kind: asked, was: askedName, name: askedName, value: "" };
+  } else {
+    const v = await load(Astro, () => variable(services, found.repoId, askedName));
+    if (v instanceof Response) return v;
+    form = { kind: asked, was: v.name, name: v.name, value: v.value };
+  }
+}
+const confirming = (kind: Kind, n: string) => q.get("confirm") === kind && askedName === n;
+const last = Math.max(1, Math.ceil(variables.totalCount / VARIABLES_LISTED));
+const note = flash(Astro.url);
+const count = (n: number, one: string) => (n === 0 ? "None" : `${n} ${n === 1 ? one : `${one}s`}`);
+---
+<SettingsLayout title="Secrets and variables" repo={{ name, detail: repo, openPulls: found.openPulls }} current="actions">
+  <PageHeader title="Secrets and variables" description="What this repository's workflows can read besides its files: passwords and keys as secrets, plain settings as variables." />
+  <div class="stack-lg">
+    {note && form === undefined && <Flash variant={note.kind === "ok" ? "success" : "danger"} title={note.kind === "ok" ? "Done." : "Not done."} focus>{note.text}</Flash>}
+
+    {form !== undefined && (
+      <section class="set-sec" aria-labelledby="set-h" id="set">
+        <h2 id="set-h">{form.was !== undefined ? `Update ${form.was}` : `New ${form.kind}`}</h2>
+        <form method="post" action={back} class="set-sheet">
+          <div class="set-body">
+            {form.error !== undefined && <Flash variant="danger" title="Couldn't save." focus>{form.error}{form.again && " Enter the value again: githost doesn't send a secret back."}</Flash>}
+            <input type="hidden" name="kind" value={form.kind} />
+            {form.was !== undefined && <input type="hidden" name="was" value={form.was} />}
+            {/* A secret can't be renamed: nobody can read its value to move it. */}
+            {(form.kind === "variable" || form.was === undefined) && (
+              <div class="field">
+                <label for="set-name">Name</label>
+                <input id="set-name" name="name" type="text" class="mono av-name" required maxlength="255" pattern="[A-Za-z_][A-Za-z0-9_]*" title="Letters, digits and underscores, not starting with a digit" autocomplete="off" autocapitalize="characters" spellcheck="false" value={form.name} aria-describedby="set-name-hint" />
+                <span class="hint" id="set-name-hint">Letters, digits and underscores, kept in capitals. A workflow reads it as <code>{form.kind === "secret" ? "${{ secrets.NAME }}" : "${{ vars.NAME }}"}</code>.</span>
+              </div>
+            )}
+            <div class="field">
+              <label for="set-value">{form.was !== undefined && form.kind === "secret" ? "New value" : "Value"}</label>
+              {/* A textarea drops its first line break, so a value that starts with one gets another. */}
+              <textarea id="set-value" name="value" class="mono" rows="4" required={form.kind === "secret"} autocomplete="off" spellcheck="false" aria-describedby="set-value-hint">{form.value.startsWith("\n") ? `\n${form.value}` : form.value}</textarea>
+              <span class="hint" id="set-value-hint">{form.kind === "secret" ? "At most 48 KB. Once saved, nobody can read it here again, and logs show *** in its place." : "At most 48 KB. Anyone with a role in this repository can read it, and logs show it."}</span>
+            </div>
+          </div>
+          <div class="set-foot">
+            <Button href={back}>Cancel</Button>
+            <Button type="submit" variant="primary" name="action" value="save">{form.was !== undefined ? "Save" : `Add ${form.kind}`}</Button>
+          </div>
+        </form>
+      </section>
+    )}
+
+    <section class="set-sec" aria-labelledby="secrets-h">
+      <div class="set-head">
+        <h2 id="secrets-h">Secrets</h2>
+        <p class="set-count">{count(secrets.totalCount, "secret")}</p>
+        <Button size="sm" class="av-new" href={`${withQ({ set: "secret" })}#set`}>New secret</Button>
+      </div>
+      <div class="set-sheet">
+        {secrets.secrets.length === 0 ? (
+          <p class="set-empty"><Icon name="lock" /> No secrets. Add the passwords and keys a workflow needs, so they stay out of its file.</p>
+        ) : (
+          <ul class="set-rows" aria-labelledby="secrets-h">
+            {secrets.secrets.map((x) => (
+              <li>
+                <div class="set-row">
+                  <div class="set-who">
+                    <span class="set-icon" aria-hidden="true"><Icon name="lock" /></span>
+                    <div class="set-row-main">
+                      <p class="set-row-h av-key">{x.name}</p>
+                      <p class="set-row-d">Updated <Time at={x.updatedAt} /></p>
+                    </div>
+                  </div>
+                  {!confirming("secret", x.name) && (
+                    <div class="set-row-side">
+                      <Button size="sm" href={`${withQ({ set: "secret", name: x.name })}#set`} aria-label={`Update ${x.name}`}>Update…</Button>
+                      <Button size="sm" href={`${withQ({ confirm: "secret", name: x.name })}#delete`} aria-label={`Delete ${x.name}`}>Delete…</Button>
+                    </div>
+                  )}
+                </div>
+                {confirming("secret", x.name) && (
+                  <Confirm id="delete" title={`Delete ${x.name}?`} action={back} value="delete" confirm="Yes, delete the secret" cancel={back}>
+                    Workflows that read it get an empty value from their next run. Nobody can bring its value back.
+                    <Fragment slot="fields"><input type="hidden" name="kind" value="secret" /><input type="hidden" name="name" value={x.name} /></Fragment>
+                  </Confirm>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+      <p class="av-note">Runs for pull requests from forks get no secrets.</p>
+    </section>
+
+    <section class="set-sec" aria-labelledby="variables-h">
+      <div class="set-head">
+        <h2 id="variables-h">Variables</h2>
+        <p class="set-count">{count(variables.totalCount, "variable")}</p>
+        <Button size="sm" class="av-new" href={`${withQ({ set: "variable" })}#set`}>New variable</Button>
+      </div>
+      <div class="set-sheet">
+        {variables.variables.length === 0 ? (
+          <p class="set-empty"><Icon name="gear" /> {variables.totalCount > 0 ? "No variables on this page." : "No variables. Add settings that aren't secret, such as a region or a URL."}</p>
+        ) : (
+          <ul class="set-rows" aria-labelledby="variables-h">
+            {variables.variables.map((x) => (
+              <li>
+                <div class="set-row">
+                  <div class="set-who">
+                    <span class="set-icon" aria-hidden="true"><Icon name="gear" /></span>
+                    <div class="set-row-main">
+                      <p class="set-row-h av-key">{x.name}</p>
+                      <p class="set-row-d av-value">{x.value === "" ? "empty" : <span class="mono">{x.value.slice(0, 200)}</span>}</p>
+                    </div>
+                  </div>
+                  {!confirming("variable", x.name) && (
+                    <div class="set-row-side">
+                      <Button size="sm" href={`${withQ({ set: "variable", name: x.name })}#set`} aria-label={`Update ${x.name}`}>Update…</Button>
+                      <Button size="sm" href={`${withQ({ confirm: "variable", name: x.name })}#delete`} aria-label={`Delete ${x.name}`}>Delete…</Button>
+                    </div>
+                  )}
+                </div>
+                {confirming("variable", x.name) && (
+                  <Confirm id="delete" title={`Delete ${x.name}?`} action={back} value="delete" confirm="Yes, delete the variable" cancel={back}>
+                    Workflows that read it get an empty value from their next run.
+                    <Fragment slot="fields"><input type="hidden" name="kind" value="variable" /><input type="hidden" name="name" value={x.name} /></Fragment>
+                  </Confirm>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+      <Pagination label="Variable pages" page={page} last={last} href={(n) => withParam(new URL(here, Astro.url), "page", n, "variables-h")} />
+    </section>
+  </div>
+</SettingsLayout>
+<style>
+  .set-head :global(.av-new) { margin-inline-start: auto; }
+  .av-name { text-transform: uppercase; }
+  .av-key { font-family: var(--font-mono); font-size: var(--text-body); font-weight: var(--fw-medium); overflow-wrap: anywhere; }
+  .set-who { flex: 1 1 auto; }
+  .set-row-main { min-width: 0; }
+  /* A value's first line; its form has the whole. */
+  .av-value { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .av-note { margin: 0; font-size: var(--text-sm); color: var(--fg-muted); }
+</style>
