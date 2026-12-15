@@ -2802,7 +2802,7 @@ export const area: Area = {
       system: null,
       status: "missing",
       how: "The system's equivalent read passes repoIds [] (apps/web/src/lib/inbox/read.ts:287), which the Inbox treats as every repository (apps/repo/src/inbox/decisions/decisions-sql.ts:78), and the Inbox's GET /decisions applies no token scope (apps/repo/src/inbox/inbox-domain.ts:431): a decision's title/question stays listed after the viewer loses access to its repository.",
-      owner: "collab-port",
+      owner: "plat-git",
     },
     {
       id: "A-254",
@@ -2824,7 +2824,7 @@ export const area: Area = {
       system: null,
       status: "missing",
       how: "The Inbox's POST /messages accepts any principal claim, narrowed token included (apps/repo/src/inbox/inbox-domain.ts:402-405, 624-627; threads-ops.ts:130), and MCP send_message calls it for any caller (apps/mcp/src/tools/inbox-tools.ts:339): a repository-scoped token can message accounts.",
-      owner: "collab-port",
+      owner: "plat-git",
     },
     {
       id: "A-256",
@@ -2846,7 +2846,7 @@ export const area: Area = {
       system: null,
       status: "missing",
       how: "apps/repo/src/inbox/threads/threads-ops.ts:130-168 checks only that the recipient isn't the sender: any account or agent can message any person or any other owner's agent, landing in that agent's take channel (a prompt-injection path main closed).",
-      owner: "collab-port",
+      owner: "plat-git",
     },
     {
       id: "A-258",
@@ -2857,7 +2857,7 @@ export const area: Area = {
       system: null,
       status: "missing",
       how: "The Inbox does no revocation or type check (threads-ops.ts:130-168); fronts only resolve the login in the directory (apps/mcp/src/tools/inbox-tools.ts:322-333, apps/web/src/lib/inbox/read.ts:191-198), so a revoked agent's Inbox still receives messages.",
-      owner: "collab-port",
+      owner: "plat-git",
     },
     {
       id: "A-259",
@@ -3314,7 +3314,7 @@ export const area: Area = {
       system: null,
       status: "missing",
       how: "The Inbox's GET /watches (apps/repo/src/inbox/inbox-domain.ts:712) lists every watch with no token narrowing; the REST route is not ported (packages/rest listWatches unwired), and MCP/any principal seal with a narrowed token reads all watched repo ids and paths.",
-      owner: "collab-port",
+      owner: "plat-git",
     },
     {
       id: "A-301",
@@ -3325,7 +3325,7 @@ export const area: Area = {
       system: null,
       status: "missing",
       how: "The Inbox's GET /mutes (inbox-domain.ts:795) lists every mute regardless of the seal's token repos; REST route not ported (packages/rest listMutes unwired).",
-      owner: "collab-port",
+      owner: "plat-git",
     },
     {
       id: "A-302",
@@ -3336,7 +3336,7 @@ export const area: Area = {
       system: null,
       status: "missing",
       how: "The Inbox's PUT/DELETE /mutes/:kind/:key (inbox-domain.ts:807, :814) accept any principal seal, fine-grained token included; a narrowed token can mute or unmute any thread, subject or repository for the account. REST routes not ported.",
-      owner: "collab-port",
+      owner: "plat-git",
     },
     {
       id: "A-303",
@@ -7017,7 +7017,7 @@ export const area: Area = {
       system: null,
       status: "missing",
       how: "apps/repo/src/inbox/inbox-domain.ts:807-816 runs mutes with no token check and without the token's repository scope (computed at :410-414 but not applied): a token narrowed to one repository mutes/unmutes any thread or repository.",
-      owner: "collab-port",
+      owner: "plat-git",
     },
     {
       id: "A-640",
@@ -7028,7 +7028,7 @@ export const area: Area = {
       system: null,
       status: "missing",
       how: "apps/repo/src/inbox/inbox-domain.ts:841-860: own inbox only (:402-406), no token check: any fine-grained token registers, changes or deletes its person's push devices and sends test pushes.",
-      owner: "collab-port",
+      owner: "plat-git",
     },
     {
       id: "A-641",
@@ -7039,7 +7039,7 @@ export const area: Area = {
       system: null,
       status: "missing",
       how: "apps/repo/src/inbox/inbox-domain.ts:624-627 requires only some principal (:404 lets any principal post to another's inbox): a fine-grained token can message anyone its root allows.",
-      owner: "collab-port",
+      owner: "plat-git",
     },
     {
       id: "A-642",
@@ -7050,7 +7050,7 @@ export const area: Area = {
       system: null,
       status: "missing",
       how: "apps/repo/src/inbox/inbox-domain.ts:629: own inbox, no token check and no repository-scope narrowing.",
-      owner: "collab-port",
+      owner: "plat-git",
     },
     {
       id: "A-643",
@@ -7741,7 +7741,7 @@ export const area: Area = {
       system: null,
       status: "missing",
       how: "Tool not ported: apps/mcp/src/tools/tools.ts:49-97 registers no `pull_files`. No hole (nothing to call), but the check and the tool are absent.",
-      owner: "collab-port",
+      owner: "plat-record",
     },
     {
       id: "A-706",
@@ -7774,7 +7774,7 @@ export const area: Area = {
       system: null,
       status: "missing",
       how: "Tool not ported: apps/mcp/src/tools/tools.ts:49-97 registers no `board / schema`. No hole (nothing to call), but the check and the tool are absent.",
-      owner: "collab-port",
+      owner: "plat-record",
     },
     {
       id: "A-709",
@@ -7785,7 +7785,7 @@ export const area: Area = {
       system: null,
       status: "missing",
       how: "Tool not ported: apps/mcp/src/tools/tools.ts:49-97 registers no `decision`. No hole (nothing to call), but the check and the tool are absent.",
-      owner: "collab-port",
+      owner: "plat-record",
     },
     {
       id: "A-710",
@@ -7796,7 +7796,7 @@ export const area: Area = {
       system: null,
       status: "missing",
       how: "Tool not ported: apps/mcp/src/tools/tools.ts:49-97 registers no `promote`. No hole (nothing to call), but the check and the tool are absent.",
-      owner: "collab-port",
+      owner: "plat-record",
     },
     {
       id: "A-711",
