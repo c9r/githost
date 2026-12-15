@@ -363,7 +363,7 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     accepts: [service(["auth"], "tree")],
     subrequests: 0,
     summary:
-      "A creator records a child (a saga's step); one moving up from an agent that retired brings what that agent allotted it.",
+      "A creator records a child (a saga's step); one moving up from an agent that retired brings what that agent allotted it, and once it's rechained (`arrived`) hears this account's grant.",
   },
   {
     aspect: "tree",

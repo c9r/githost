@@ -128,6 +128,7 @@ const writes = (p: Permission) => order[p] <= order.push;
         <form method="post" action={here} class="set-sheet">
           <div class="set-body">
             {formError && <Flash variant="danger" title="Couldn't save." focus>{formError}</Flash>}
+            {readmit && <p class="set-row-d">Whatever role you give it, it can do no more here than <a href={accountPath(readmit.maker, "Bot")}>{readmit.maker}</a>, which made it.</p>}
             {editing ? (
               <input type="hidden" name="login" value={editing.login} />
             ) : (
@@ -168,7 +169,7 @@ const writes = (p: Permission) => order[p] <= order.push;
     <section aria-labelledby="direct-h" class="set-sec">
       <div class="set-head">
         <h2 id="direct-h">Users and agents</h2>
-        <p class="set-count"><Count n={directCount} why="Counted to this page: the rest are on the pages after it" /> with direct access</p>
+        <p class="set-count"><Count n={directCount} why="Counted to this page: the rest are on the pages after it" /> with direct access{collaborators.some((c) => c.maker !== null) && " or through the agent that made them"}</p>
       </div>
       <div class="set-sheet">
         {collaborators.length === 0 ? (
@@ -236,7 +237,7 @@ const writes = (p: Permission) => order[p] <= order.push;
       <section aria-labelledby="shut-h" class="set-sec">
         <div class="set-head">
           <h2 id="shut-h">Shut out</h2>
-          <p class="set-count">{view.shutOut.length === 1 ? "1 agent" : `${view.shutOut.length} agents`} kept out, whatever their maker can do here</p>
+          <p class="set-count">{view.shutOut.length === 1 ? "1 agent kept out, whatever its maker can do here" : `${view.shutOut.length} agents kept out, whatever their makers can do here`}</p>
         </div>
         <div class="set-sheet">
           <ul class="set-rows" aria-labelledby="shut-h">
