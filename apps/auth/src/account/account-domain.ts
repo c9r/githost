@@ -32,6 +32,8 @@ import * as ConnectorDomain from "../connector/connector-domain.ts";
 import * as ConnectorSql from "../connector/connector-sql.ts";
 import * as CredentialDomain from "../credential/credential-domain.ts";
 import * as CredentialSql from "../credential/credential-sql.ts";
+import * as NoticeOps from "../notice/notice-ops.ts";
+import * as NoticeSql from "../notice/notice-sql.ts";
 import * as PlanOps from "../plan/plan-ops.ts";
 import * as PlanSql from "../plan/plan-sql.ts";
 import * as RateLimitDomain from "../ratelimit/ratelimit-domain.ts";
@@ -73,6 +75,7 @@ const MIGRATIONS: readonly Migration[] = [
   ...TreeSql.migrations,
   ...PlanSql.migrations,
   ...BillingSql.migrations,
+  ...NoticeSql.migrations,
 ];
 
 const notFound = (): HttpError =>
@@ -370,6 +373,10 @@ class AccountDomain extends DurableObject<Env> {
             BillingOps.parsePointer(await AccountOps.readJson(request)),
           ),
         );
+      case "GET /notice":
+        return AccountOps.json(await NoticeOps.current(access));
+      case "GET /notices":
+        return AccountOps.json(await NoticeOps.list(access, url));
       case "GET /whoami":
         return this.whoAmI(access);
       default:
