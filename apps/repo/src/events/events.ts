@@ -137,7 +137,12 @@ type CollabEventType =
   | "pulls.thread_resolved"
   | "pulls.thread_unresolved"
   | "pulls.pending_discarded"
-  | "pulls.pending_restored";
+  | "pulls.pending_restored"
+  | "merge.auto_merge_enabled"
+  | "merge.auto_merge_disabled"
+  | "merge.auto_merge_refused"
+  | "merge.auto_merge_restored"
+  | "merge.checked";
 
 type EventType = ShellEventType | CollabEventType;
 

@@ -1,0 +1,515 @@
+// The merge aspect's ops: the gate over the Domain's own rows, keeping mergeability current
+// (merge/compute, coalesced per pull; merge/base pages a moved base's pulls), auto-merge, and the
+// merge box the pull page reads. The merge itself is plat-actors' MergePath, which runs `gate`
+// before the engine and PullsOps.recordMerged after, and is what merge/auto calls.
+//
+// Like the issues and pulls ops, these take Acting built by actingOf from the route's can() answer,
+// and decide inside one transaction.
+import * as ActsSql from "../acts/acts-sql.ts";
+import * as Acts from "../acts/acts.ts";
+import { HttpError } from "@githost/lib/http-error";
+import * as Queue from "@githost/lib/queue";
+import * as QueueSql from "@githost/lib/queue-sql";
+import {
+  recordVersion,
+  RESTORE_WINDOW_MS,
+  sweepVersions,
+} from "@githost/lib/versions";
+import type * as Events from "../events/events.ts";
+import * as IssuesOps from "../issues/issues-ops.ts";
+import * as IssuesSql from "../issues/issues-sql.ts";
+import type * as Issues from "../issues/issues.ts";
+import * as ProtectionSql from "../protection/protection-sql.ts";
+import type * as Protection from "../protection/protection.ts";
+import * as PullsOps from "../pulls/pulls-ops.ts";
+import * as PullsSql from "../pulls/pulls-sql.ts";
+import type * as Pulls from "../pulls/pulls.ts";
+import * as RefsSql from "../refs/refs-sql.ts";
+import type { Answer as CanAnswer } from "../repo/can.ts";
+import { mostSpecific } from "../repo/patterns.ts";
+import { recorded } from "../repo/acting.ts";
+import type * as Repo from "../repo/repo.ts";
+import * as StoredSql from "../stored/stored-sql.ts";
+import { evaluate } from "./merge-gate.ts";
+import * as MergeSql from "./merge-sql.ts";
+import type * as Merge from "./merge.ts";
+
+/** Open pulls into a moved base that one merge/base step marks for a compute. */
+const BASE_PAGE = 25;
+/** Pulls with auto-merge at one head that a check finishing reconsiders. */
+const AUTO_AT_HEAD = 20;
+
+function notFound(message: string): never {
+  throw new HttpError({ status: 404, type: "not-found", message });
+}
+
+function forbidden(message: string): never {
+  throw new HttpError({ status: 403, type: "forbidden", message });
+}
+
+function invalid(message: string): never {
+  throw new HttpError({ status: 422, type: "validation", message });
+}
+
+function fullRef(ref: string): string {
+  return ref.startsWith("refs/") ? ref : "refs/heads/" + ref;
+}
+
+function pullSubject(number: number): Events.Subject {
+  return { kind: "pull", id: String(number) };
+}
+
+// ---- the gate ----
+
+/** The rule that applies to `baseRef`: the most specific matching pattern's, as can() matches. */
+function ruleFor(
+  sql: Repo.Context["sql"],
+  baseRef: string,
+): { readonly pattern: string; readonly rule: Protection.Rule } | null {
+  const best = mostSpecific(fullRef(baseRef), ProtectionSql.list(sql));
+  return best === null ? null : { pattern: best.pattern, rule: best.rule };
+}
+
+/**
+ * The head's check states. TODO: CiSql.checkStates(sql, headOid), plat-actors' ci aspect, once it
+ * lands; until then no check has reported, so a rule's required checks read as pending.
+ */
+function checkStatesAt(
+  _sql: Repo.Context["sql"],
+  _head: Repo.Oid,
+): Merge.CheckState[] {
+  return [];
+}
+
+/** Who the gate is asked for, from can()'s answer for the pulls:merge action. */
+function whoOf(acting: Issues.Acting | null, answer: CanAnswer | null): Merge.Who {
+  return { acting, bypass: answer?.bypass != null };
+}
+
+/** The gate for pull `number`: rows only, no subrequests. */
+function gate(
+  access: Repo.ContextAccess,
+  who: Merge.Who,
+  number: number,
+): Merge.Gate {
+  const { sql } = access.context;
+  const pull =
+    PullsSql.selectRow(sql, number) ??
+    notFound("pull request " + String(number) + " not found");
+  const issue =
+    IssuesSql.selectRow(sql, number) ??
+    notFound("pull request " + String(number) + " not found");
+  return evaluate({
+    number,
+    protection: ruleFor(sql, pull.baseRef),
+    pull: {
+      author: issue.authorId,
+      baseRef: pull.baseRef,
+      head: pull.headOid,
+      revision: pull.revision,
+      draft: pull.draft !== 0,
+    },
+    tip: RefsSql.select(sql, fullRef(pull.baseRef))?.oid ?? null,
+    verdicts: PullsSql.selectVerdicts(sql, number),
+    pusher: PullsSql.selectPusher(sql, number, pull.revision),
+    checks: checkStatesAt(sql, pull.headOid),
+    unresolvedThreads: PullsSql.countUnresolvedThreads(sql, number),
+    check: MergeSql.selectCheck(sql, number),
+    who,
+  });
+}
+
+// ---- mergeability ----
+
+/** Queue merge/compute for `number` unless one is queued already. */
+function requestCompute(
+  access: Repo.ContextAccess,
+  number: number,
+  now: number,
+): void {
+  const { sql } = access.context;
+  if (MergeSql.markCompute(sql, number, now))
+    QueueSql.enqueue(
+      sql,
+      { type: "merge/compute", number },
+      { priority: Queue.PRIORITY_BACKGROUND },
+    );
+}
+
+/** A base branch moved: page its open pulls into merge/compute (merge/base), never all at once. */
+function baseMoved(
+  access: Repo.ContextAccess,
+  baseRef: string,
+  now: number,
+): void {
+  QueueSql.enqueue(
+    access.context.sql,
+    { type: "merge/base", baseRef, after: 0 },
+    { priority: Queue.PRIORITY_BACKGROUND, scheduled: now },
+  );
+}
+
+/** One merge/base step: the next BASE_PAGE open pulls into `baseRef`, and the rest as a next step. */
+function baseStep(
+  access: Repo.ContextAccess,
+  baseRef: string,
+  after: number,
+  now: number,
+): void {
+  const { context } = access;
+  context.storage.transactionSync(() => {
+    const numbers = context.sql
+      .exec<{ number: number }>(
+        "SELECT p.number FROM pulls p JOIN issues i ON i.number = p.number " +
+          "WHERE p.base_ref = ? AND i.state = 'open' AND p.number > ? ORDER BY p.number LIMIT ?",
+        baseRef,
+        after,
+        BASE_PAGE + 1,
+      )
+      .toArray()
+      .map((r) => r.number);
+    for (const n of numbers.slice(0, BASE_PAGE)) requestCompute(access, n, now);
+    const last = numbers[BASE_PAGE - 1];
+    if (numbers.length > BASE_PAGE && last !== undefined)
+      QueueSql.enqueue(
+        context.sql,
+        { type: "merge/base", baseRef, after: last },
+        { priority: Queue.PRIORITY_BACKGROUND },
+      );
+  });
+}
+
+/** What merge/compute asks the engine for pull `number`, or null when it's closed or merged. */
+function computeParams(
+  access: Repo.ContextAccess,
+  number: number,
+): {
+  readonly head: Repo.Oid;
+  readonly tip: Repo.Oid;
+  readonly owners: boolean;
+} | null {
+  const { sql } = access.context;
+  MergeSql.clearCompute(sql, number);
+  const pull = PullsSql.selectRow(sql, number);
+  const issue = IssuesSql.selectRow(sql, number);
+  if (pull === undefined || issue === undefined || issue.state !== "open")
+    return null;
+  const tip = RefsSql.select(sql, fullRef(pull.baseRef))?.oid;
+  if (tip === undefined) return null;
+  return {
+    head: pull.headOid,
+    tip,
+    owners: ruleFor(sql, pull.baseRef)?.rule.reviews?.codeOwners === true,
+  };
+}
+
+/**
+ * Record what the engine computed for (head, tip): the check, and the pull's facts. A head that
+ * moved meanwhile is ignored (its own compute is queued). A clean result reconsiders auto-merge.
+ */
+function recordCheck(
+  access: Repo.ContextAccess,
+  number: number,
+  check: Merge.Check,
+  facts: Omit<Pulls.Facts, "head" | "mergeable" | "rebaseable">,
+): boolean {
+  const { context } = access;
+  const recorded = context.storage.transactionSync(() => {
+    const pull = PullsSql.selectRow(context.sql, number);
+    if (pull === undefined || pull.headOid !== check.head) return false;
+    MergeSql.putCheck(context.sql, number, check);
+    return true;
+  });
+  if (!recorded) return false;
+  PullsOps.recordFacts(access, number, {
+    head: check.head,
+    mergeable:
+      check.methods.merge.state === "conflict" ? "conflicting" : "clean",
+    rebaseable:
+      check.methods.rebase.state === "unavailable"
+        ? null
+        : check.methods.rebase.state !== "conflict",
+    ...facts,
+  });
+  if (MergeSql.selectAutoMerge(context.sql, number) !== null)
+    requestAttempt(access, number, check.at);
+  return true;
+}
+
+// ---- auto-merge ----
+
+/** Queue merge/auto for `number` unless one is queued already. */
+function requestAttempt(
+  access: Repo.ContextAccess,
+  number: number,
+  now: number,
+): void {
+  const { sql } = access.context;
+  if (MergeSql.markAttempt(sql, number, now))
+    QueueSql.enqueue(
+      sql,
+      { type: "merge/auto", number },
+      { priority: Queue.PRIORITY_BACKGROUND },
+    );
+}
+
+/** A check finished at `head`: the pulls with auto-merge there are reconsidered. */
+function checksChanged(
+  access: Repo.ContextAccess,
+  head: Repo.Oid,
+  now: number,
+): void {
+  for (const n of MergeSql.selectAutoMergeAtHead(
+    access.context.sql,
+    head,
+    AUTO_AT_HEAD,
+  ))
+    requestAttempt(access, n, now);
+}
+
+/** Keep auto-merge's prior setting for `number` (null when it was off), and arm the sweep. */
+function keep(
+  access: Repo.ContextAccess,
+  acting: Issues.Acting | null,
+  number: number,
+  prior: Pulls.AutoMerge | null,
+  reason: string,
+  now: number,
+): void {
+  const { sql } = access.context;
+  const kept = recordVersion(sql, MergeSql.VERSIONS_TABLE, {
+    thingId: "pull/" + String(number) + "/automerge",
+    prior: JSON.stringify(prior),
+    actor: acting?.actor.accountId,
+    reason,
+    at: now,
+  });
+  StoredSql.addStoredBytes(sql, kept.bytes);
+  const due = now + RESTORE_WINDOW_MS;
+  if (MergeSql.armSweep(sql, due))
+    QueueSql.enqueue(
+      sql,
+      { type: "merge/sweep" },
+      { priority: Queue.PRIORITY_BACKGROUND, scheduled: due },
+    );
+}
+
+function timeline(
+  access: Repo.ContextAccess,
+  acting: Issues.Acting | null,
+  number: number,
+  data: Issues.EventData,
+  type: Events.Type,
+  now: number,
+): void {
+  IssuesSql.insertEvent(
+    access.context.sql,
+    number,
+    acting?.actor ?? null,
+    data,
+    now,
+  );
+  IssuesOps.emit(access, acting, type, pullSubject(number), { ...data }, now);
+}
+
+/**
+ * PUT /pulls/:n/auto-merge: merge as `acting` once the gate clears. The repository must allow it,
+ * the pull be open, and `acting` able to merge (write, which the route's can() checked).
+ */
+function enableAutoMerge(
+  access: Repo.ContextAccess,
+  acting: Issues.Acting,
+  number: number,
+  enable: Merge.AutoMergeEnable,
+  now: number,
+): Pulls.AutoMerge {
+  const { context } = access;
+  if (!context.entity.settings.allowAutoMerge)
+    invalid("auto-merge is turned off for this repository");
+  if (!IssuesOps.atLeast(acting, "write"))
+    forbidden("auto-merge needs write access");
+  const auto: Pulls.AutoMerge = {
+    enabledBy: acting.actor,
+    method: enable.method,
+    commitTitle: enable.commitTitle ?? null,
+    commitMessage: enable.commitMessage ?? null,
+  };
+  context.storage.transactionSync(() => {
+    const pull =
+      PullsSql.selectRow(context.sql, number) ??
+      notFound("pull request " + String(number) + " not found");
+    const issue = IssuesSql.selectRow(context.sql, number);
+    if (issue?.state !== "open" || pull.mergedAt !== null)
+      invalid("this pull request is closed");
+    const prior = MergeSql.selectAutoMerge(context.sql, number);
+    keep(access, acting, number, prior, "enable", now);
+    MergeSql.putAutoMerge(context.sql, number, auto, now);
+    timeline(
+      access,
+      acting,
+      number,
+      { event: "auto_merge_enabled", reason: null },
+      "merge.auto_merge_enabled",
+      now,
+    );
+    IssuesSql.update(context.sql, { number, updatedAt: now });
+    requestAttempt(access, number, now);
+  });
+  return auto;
+}
+
+/**
+ * DELETE /pulls/:n/auto-merge, or githost turning it off (`acting` null: the head moved under a
+ * rule that dismisses, the pull closed, or its enabler was retired, `handedFrom`). Kept as a
+ * version, so the page can offer it back. A no-op when it's off.
+ */
+function disableAutoMerge(
+  access: Repo.ContextAccess,
+  acting: Issues.Acting | null,
+  number: number,
+  reason: string | null,
+  now: number,
+): void {
+  const { context } = access;
+  context.storage.transactionSync(() => {
+    const prior = MergeSql.selectAutoMerge(context.sql, number);
+    if (prior === null) return;
+    if (
+      acting !== null &&
+      prior.enabledBy.accountId !== acting.actor.accountId &&
+      !IssuesOps.atLeast(acting, "write")
+    )
+      forbidden("auto-merge is its enabler's, or needs write access");
+    keep(access, acting, number, prior, "disable", now);
+    MergeSql.deleteAutoMerge(context.sql, number);
+    timeline(
+      access,
+      acting,
+      number,
+      { event: "auto_merge_disabled", reason },
+      "merge.auto_merge_disabled",
+      now,
+    );
+    IssuesSql.update(context.sql, { number, updatedAt: now });
+  });
+}
+
+/** MergePath refused auto-merge (a push hook): it's turned off, with the hook's reason. */
+function autoMergeRefused(
+  access: Repo.ContextAccess,
+  number: number,
+  lines: readonly string[],
+  now: number,
+): void {
+  const { context } = access;
+  context.storage.transactionSync(() => {
+    const prior = MergeSql.selectAutoMerge(context.sql, number);
+    if (prior === null) return;
+    keep(access, null, number, prior, "refused", now);
+    MergeSql.deleteAutoMerge(context.sql, number);
+    timeline(
+      access,
+      null,
+      number,
+      { event: "auto_merge_refused", reason: lines.join("\n") || null },
+      "merge.auto_merge_refused",
+      now,
+    );
+  });
+}
+
+/**
+ * merge/auto's question: is pull `number` ready to merge as its auto-merge's enabler now? The
+ * enabler's role is MergePath's to ask can() for; this asks the gate with no bypass (auto-merge
+ * waits for the rule, as GitHub's does), so only `you`-scoped blockers of the enabler are left
+ * to MergePath. Clears the attempt mark first, so a cause meanwhile queues another.
+ */
+function attemptDue(
+  access: Repo.ContextAccess,
+  number: number,
+): { readonly auto: Pulls.AutoMerge; readonly gate: Merge.Gate } | null {
+  const { sql } = access.context;
+  MergeSql.clearAttempt(sql, number);
+  const auto = MergeSql.selectAutoMerge(sql, number);
+  if (auto === null) return null;
+  const g = gate(access, { acting: null, bypass: false }, number);
+  return g.mergeableState === "clean" || g.mergeableState === "unstable"
+    ? { auto, gate: g }
+    : null;
+}
+
+// ---- the merge box ----
+
+function allowedMethods(entity: Repo.Context["entity"]): Pulls.MergeMethod[] {
+  const s = entity.settings;
+  return [
+    ...(s.allowMergeCommit ? ["merge" as const] : []),
+    ...(s.allowSquashMerge ? ["squash" as const] : []),
+    ...(s.allowRebaseMerge ? ["rebase" as const] : []),
+  ];
+}
+
+/** GET /pulls/:n/merge: the pull page's merge section for `who`. */
+function mergeBox(
+  access: Repo.ContextAccess,
+  who: Merge.Who,
+  number: number,
+): Merge.MergeBox {
+  const g = gate(access, who, number);
+  const writer =
+    who.acting !== null && IssuesOps.atLeast(who.acting, "write");
+  return {
+    gate: g,
+    allowed: allowedMethods(access.context.entity),
+    autoMerge: MergeSql.selectAutoMerge(access.context.sql, number),
+    canMerge: writer && g.blockers.length === 0,
+    canAutoMerge: writer && access.context.entity.settings.allowAutoMerge,
+  };
+}
+
+// ---- retention ----
+
+const SWEEP_PAGE = 100;
+
+/** merge/sweep's step: expired versions, bounded; the next due time, or null. */
+function sweep(
+  access: Repo.ContextAccess,
+  now: number,
+): { readonly bytes: number; readonly next: number | null } {
+  const { context } = access;
+  return context.storage.transactionSync(() => {
+    const swept = sweepVersions(context.sql, MergeSql.VERSIONS_TABLE, now, {
+      page: SWEEP_PAGE,
+    });
+    StoredSql.addStoredBytes(context.sql, -swept.bytes);
+    const next = swept.more ? now : MergeSql.selectNextSweepDue(context.sql);
+    MergeSql.setSweepDue(context.sql, next);
+    if (next !== null)
+      QueueSql.enqueue(
+        context.sql,
+        { type: "merge/sweep" },
+        { priority: Queue.PRIORITY_BACKGROUND, scheduled: next },
+      );
+    return { bytes: swept.bytes, next };
+  });
+}
+
+export {
+  BASE_PAGE,
+  ruleFor,
+  whoOf,
+  gate,
+  requestCompute,
+  baseMoved,
+  baseStep,
+  computeParams,
+  recordCheck,
+  requestAttempt,
+  checksChanged,
+  enableAutoMerge,
+  disableAutoMerge,
+  autoMergeRefused,
+  attemptDue,
+  mergeBox,
+  sweep,
+};

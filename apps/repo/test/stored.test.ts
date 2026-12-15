@@ -13,6 +13,7 @@ import type * as Repo from "../src/repo/repo.ts";
 import * as StoredSql from "../src/stored/stored-sql.ts";
 import { TEST_KEYS } from "./keys.ts";
 import { testSeal } from "./seal.ts";
+import { noEngine } from "./fixtures/engine-fake.ts";
 
 const OWNER = 11;
 let next = 7000;
@@ -43,6 +44,7 @@ async function repo(failures = 0): Promise<{
       },
       unlist: async () => {},
     },
+    engine: noEngine,
     directory: {
       markDeleting: async () => {},
       release: async () => {},

@@ -15,6 +15,7 @@ import { COLLAB_FIXTURES } from "./fixtures/collab.ts";
 import { ACCOUNTS, REPOS, type Caller } from "./fixtures/fixture.ts";
 import { TEST_KEYS } from "./keys.ts";
 import { testSeal } from "./seal.ts";
+import { noEngine } from "./fixtures/engine-fake.ts";
 
 const OWNER = 11;
 const OTHER = 22;
@@ -54,6 +55,7 @@ function fakes(
           calls.push(`unlist ${String(repoId)}`);
         },
       },
+      engine: noEngine,
       directory: {
         markDeleting: async (repoId) => {
           calls.push(`markDeleting ${String(repoId)}`);
