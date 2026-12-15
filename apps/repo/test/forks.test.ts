@@ -25,6 +25,7 @@ import * as PullsSql from "../src/pulls/pulls-sql.ts";
 import { codeGrant } from "../src/code/code-ops.ts";
 import { portsFromEnv } from "../src/repo/ports.ts";
 import type { RepoDomain } from "../src/repo/repo-domain.ts";
+import type * as Repo from "../src/repo/repo.ts";
 import * as RepoSql from "../src/repo/repo-sql.ts";
 import type * as Tenant from "../src/repo/tenant-port.ts";
 import { handleRepoService } from "../src/service.ts";
@@ -50,6 +51,7 @@ function user(id: number, login: string): Principal {
 /** A Tenant that reserves and settles everything: forks' admission is a create's. */
 const tenant: Tenant.Port = {
   role: () => Promise.reject(new Error("an owner's reads ask no role")),
+  roles: () => Promise.reject(new Error("no roles batch here")),
   grant: () => Promise.reject(new Error("no grant reads here")),
   reserve: async (_t, body) => ({
     ok: true,
@@ -595,17 +597,21 @@ describe("forks", () => {
     // A loan to a more widely read repository is refused, whichever way the network changed.
     const refused = await runInDurableObject(
       domain(forkId),
-      (instance: RepoDomain) => {
+      async (instance: RepoDomain) => {
         const context = instance.context;
         if (context === undefined) throw new Error("the fork isn't live");
         try {
-          ForksOps.lend(context, {
-            base: parentId,
-            networkId: parentId,
-            visibility: "public",
-            track: null,
-            ref: null,
-          });
+          await ForksOps.lend(
+            { context, claims: undefined, iss: undefined },
+            {
+              base: parentId,
+              networkId: parentId,
+              visibility: "public",
+              track: null,
+              ref: null,
+              reader: { accountId: OWNER, ownerId: null },
+            },
+          );
           return null;
         } catch (e) {
           return e instanceof Error ? e.message : String(e);
@@ -615,6 +621,78 @@ describe("forks", () => {
     expect(refused).toBe(
       "visibility: this private repository's objects can't be lent to a public one",
     );
+
+    // A collaborator reads the private parent while their grant stands: the parent lends to their
+    // fork, and answers them as a reader; once removed, neither (merge-upstream, a pull's head).
+    const COLLABORATOR = 4399;
+    const STAYING = 4398;
+    const granted = new Set([COLLABORATOR, STAYING]);
+    const asParent = async <T>(
+      run: (access: Repo.ContextAccess) => Promise<T>,
+    ): Promise<T | string> =>
+      runInDurableObject(domain(parentId), async (instance: RepoDomain) => {
+        const real = instance.portsOf();
+        instance.ports = {
+          ...real,
+          tenant: {
+            ...tenant,
+            role: async (_t, q) => ({
+              role: granted.has(q.accountId) ? "write" : null,
+              epoch: 1,
+              refs: [],
+              paths: [],
+              hooks: false,
+              grantVersion: null,
+              grant: null,
+              teams: [],
+            }),
+            roles: async (_t, body) => ({
+              roles: body.accounts
+                .filter((a) => granted.has(a))
+                .map((accountId) => ({
+                  repoId: parentId,
+                  accountId,
+                  role: "write" as const,
+                })),
+            }),
+          },
+        };
+        instance.context = undefined;
+        const context = instance.initContext();
+        if (context === undefined) throw new Error("the parent isn't live");
+        try {
+          return await run({ context, claims: undefined, iss: undefined });
+        } catch (e) {
+          return e instanceof Error ? e.message : String(e);
+        } finally {
+          instance.ports = real;
+          instance.context = undefined;
+        }
+      });
+    const loan = (reader: number) => (access: Repo.ContextAccess) =>
+      ForksOps.lend(access, {
+        base: forkId,
+        networkId: parentId,
+        visibility: "private",
+        track: null,
+        ref: "main",
+        reader: { accountId: reader, ownerId: null },
+      }).then((l) => l.keys.length >= 0);
+    const readers = (access: Repo.ContextAccess) =>
+      ForksOps.readersOf(access.context, [
+        { accountId: COLLABORATOR, ownerId: null },
+        { accountId: 4302, ownerId: null },
+      ]).then((a) => a.readers);
+    // (can() keeps a Tenant's answer a minute, so each loan here is its reader's first.)
+    expect(await asParent(loan(STAYING))).toBe(true);
+    expect(await asParent(readers)).toEqual([COLLABORATOR, 4302]);
+    granted.delete(COLLABORATOR);
+    expect(await asParent(loan(COLLABORATOR))).toBe(
+      "the reader can't read this repository",
+    );
+    expect(await asParent(readers)).toEqual([4302]);
+    // The owner reads it whatever the Tenant answers.
+    expect(await asParent(loan(4302))).toBe(true);
   });
 
   it("the ledger keeps a borrowed pack past its owner's release, and gives it up with the last borrow", async () => {
@@ -757,12 +835,81 @@ describe("forks", () => {
         JSON.parse(row.payload) as ForksOps.SyncOutgoingMessage,
       );
     });
-    const head = await runInDurableObject(
-      domain(parentId),
-      (_: RepoDomain, state: DurableObjectState) =>
-        PullsSql.selectRow(state.storage.sql, number)?.headOid,
-    );
-    expect(head).toBe(pushed);
+    // The base follows it in its own step, for the pulls whose authors still read the head: here
+    // its owner, who does. `readers`: what the head answers who read it (null: ask the head).
+    const follow = async (
+      readers: readonly number[] | null,
+    ): Promise<string | undefined> =>
+      runInDurableObject(domain(parentId), async (instance: RepoDomain) => {
+        const real = instance.portsOf();
+        instance.ports =
+          readers === null
+            ? real
+            : {
+                ...real,
+                forks: { ...real.forks, readers: async () => readers },
+              };
+        instance.context = undefined;
+        const context = instance.initContext();
+        if (context === undefined) throw new Error("no parent");
+        const rows = context.sql
+          .exec<{ id: number; payload: string }>(
+            "SELECT messageId AS id, payload FROM actor_queue WHERE type = 'forks/follow'",
+          )
+          .toArray();
+        for (const r of rows) {
+          await ForksOps.followStep(
+            context,
+            JSON.parse(r.payload) as ForksOps.FollowMessage,
+            Date.now(),
+          );
+          context.sql.exec("DELETE FROM actor_queue WHERE messageId = ?", r.id);
+        }
+        instance.ports = real;
+        instance.context = undefined;
+        return PullsSql.selectRow(context.sql, number)?.headOid;
+      });
+    expect(await follow(null)).toBe(pushed);
+
+    // The author can't read the head any longer (hardening M1): its next push moves nothing here.
+    const later = oid(0xbeef2);
+    await runInDurableObject(domain(forkId), async (instance: RepoDomain) => {
+      instance.context = undefined;
+      const context = instance.initContext();
+      if (context === undefined) throw new Error("no fork");
+      context.storage.transactionSync(() =>
+        RefsOps.apply(
+          { context, claims: undefined, iss: undefined },
+          [
+            {
+              name: "refs/heads/feature",
+              old: pushed,
+              new: later,
+              forced: false,
+            },
+          ],
+          {
+            act: actOf(4303),
+            reason: "push",
+            session: null,
+            chain: [],
+          },
+          Date.now(),
+          false,
+        ),
+      );
+      const [row] = context.sql
+        .exec<{ payload: string }>(
+          "SELECT payload FROM actor_queue WHERE type = 'forks/sync-outgoing' ORDER BY messageId DESC",
+        )
+        .toArray();
+      if (row === undefined) throw new Error("no synchronize queued");
+      await ForksOps.syncOutgoingStep(
+        context,
+        JSON.parse(row.payload) as ForksOps.SyncOutgoingMessage,
+      );
+    });
+    expect(await follow([])).toBe(pushed);
 
     // A head outside the network.
     const strangerId = await make("unrelated");

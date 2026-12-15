@@ -20,7 +20,8 @@ import * as PullsSql from "../pulls/pulls-sql.ts";
 import type * as Refs from "../refs/refs.ts";
 import { ZERO_OID } from "../refs/refs.ts";
 import * as RefsSql from "../refs/refs-sql.ts";
-import { allows, can, subjectOf } from "../repo/can.ts";
+import { allows, can, canAsCaller, canStill, subjectOf } from "../repo/can.ts";
+import * as IssuesSql from "../issues/issues-sql.ts";
 import type * as Repo from "../repo/repo.ts";
 import * as Forks from "./forks.ts";
 import * as ForksSql from "./forks-sql.ts";
@@ -186,7 +187,11 @@ function refsPage(
  * `networkId`. The call is repo's own (S(repo, "fork")), so the claim is taken; the check is that
  * this repository is in the same network. 403 otherwise.
  */
-function lend(context: Repo.Context, loan: Forks.Loan): Forks.Lent {
+async function lend(
+  access: Repo.ContextAccess,
+  loan: Forks.Loan,
+): Promise<Forks.Lent> {
+  const { context } = access;
   const { base, networkId, track, ref } = loan;
   if (
     base === context.entity.repoId ||
@@ -205,6 +210,21 @@ function lend(context: Repo.Context, loan: Forks.Loan): Forks.Lent {
       "visibility",
       `this ${own} repository's objects can't be lent to a ${loan.visibility} one`,
     );
+  // Only to someone who reads it here (the Tenant's role, 1; an agent's home grant, 1): a removed
+  // collaborator's fork, or a pull they opened, borrows nothing more from it.
+  try {
+    if (loan.caller !== null)
+      await canAsCaller(access, loan.caller, "contents:read");
+    else await canStill(access, loan.reader, "contents:read");
+  } catch (e) {
+    if (e instanceof HttpError && (e.status === 403 || e.status === 404))
+      throw new HttpError({
+        status: 403,
+        type: "unreadable",
+        message: "the reader can't read this repository",
+      });
+    throw e;
+  }
   // A pull opening from `track`: this repository's pushes to it tell the base (synchronize).
   if (track !== null)
     context.storage.transactionSync(() =>
@@ -237,17 +257,23 @@ async function borrowedFor(
     pull.headGoneAt !== null
   )
     return [];
-  return headKeys(context, pull.headRepoId, null);
+  // The author offered the head to this repository's readers, and lends it only while they read it.
+  return headKeys(context, pull.headRepoId, null, {
+    accountId: issue.authorId,
+    ownerId: issue.authorOwnerId,
+  });
 }
 
 /**
- * Head repository `headRepoId`'s live keys, lent to this one; 422 outside this network. `track`: the
- * branch a pull is opening from, which the head records for its pushes to tell this repository.
+ * Head repository `headRepoId`'s live keys, lent to this one for `reader` (a pull's author); 422
+ * outside this network or once the reader can't read the head. `track`: the branch a pull is
+ * opening from, which the head records for its pushes to tell this repository.
  */
 async function headKeys(
   context: Repo.Context,
   headRepoId: number,
   track: string | null,
+  reader: Repo.Actor,
 ): Promise<readonly string[]> {
   const networkId = ForksSql.selectNetwork(context.sql);
   const keys =
@@ -261,7 +287,10 @@ async function headKeys(
           },
           networkId,
           track,
+          reader,
         );
+  if (keys === "unreadable")
+    return invalid("head", "the pull's author can't read the head repository");
   if (keys === "refused")
     return invalid(
       "head",
@@ -498,14 +527,13 @@ async function syncOutgoingStep(
 }
 
 /**
- * POST /forks/synchronized, in a base: head repository `body.head`'s branch moved. Each open pull
- * it heads here follows it (MergeQueueOps.pushedHead, as a push here does), as whoever pushed.
- * No subrequest; the outdate and the compute are queued.
+ * POST /forks/synchronized, in a base: head repository `body.head`'s branch moved. When it heads
+ * open pulls here, one forks/follow is queued: each follows it while its author reads the head.
+ * No subrequest.
  */
 function synchronized(
   access: Repo.ContextAccess,
   body: Forks.Synchronized,
-  now: number,
 ): Forks.SynchronizedAnswer {
   const { context } = access;
   return context.storage.transactionSync(() => {
@@ -517,23 +545,129 @@ function synchronized(
     ).length;
     const { act, ...push } = body;
     if (open > 0)
-      MergeQueueOps.pushedHead(
-        access,
-        MergeQueuePath.domainPath,
-        body.by === null
-          ? null
-          : { actor: body.by, role: null, relation: "contributor", chain: [] },
+      QueueSql.enqueue<ForksFollowMessage>(
+        context.sql,
         {
-          branch: body.ref,
-          before: body.before,
-          after: body.after,
-          forced: body.forced,
+          type: "forks/follow",
+          ...push,
+          act: ActsSql.put(context.sql, ActsSql.hear(context.sql, act)),
         },
-        now,
-        body.head,
+        { priority: Queue.PRIORITY_BACKGROUND },
       );
     return { open };
   });
+}
+
+/** A head repository's push, which this base's pulls from it follow (forks/follow). */
+interface ForksFollowMessage extends Forks.Synchronized {
+  readonly type: "forks/follow";
+}
+
+/**
+ * forks/follow, in a base: the open pulls headed at `m.ref` in `m.head` follow its push
+ * (MergeQueueOps.pushedHead, as a push here does, as whoever pushed), each only while its author
+ * reads the head now (the head's forks/readers, ≤ 2 calls: MAX_TRACKING authors, MAX_READERS a
+ * call). Someone who opened a pull from a repository they could read then, and can't now, gets
+ * none of its later commits (hardening M1). A failed call throws, and the queue retries the step.
+ */
+async function followStep(
+  context: Repo.Context,
+  m: ForksFollowMessage,
+  now: number,
+): Promise<void> {
+  const numbers = PullsSql.selectOpenPullsWithHead(
+    context.sql,
+    m.head,
+    m.ref,
+    MAX_TRACKING,
+  );
+  const authorOf = new Map<number, Repo.AccountId>();
+  const authors = new Map<Repo.AccountId, Repo.Actor>();
+  for (const number of numbers) {
+    const issue = IssuesSql.selectRow(context.sql, number);
+    if (issue === undefined) continue;
+    authorOf.set(number, issue.authorId);
+    authors.set(issue.authorId, {
+      accountId: issue.authorId,
+      ownerId: issue.authorOwnerId,
+    });
+  }
+  const asked = [...authors.values()];
+  const reading = new Set<Repo.AccountId>();
+  for (let i = 0; i < asked.length; i += Forks.MAX_READERS) {
+    const answer = await context.ports.forks.readers(
+      m.head,
+      asked.slice(i, i + Forks.MAX_READERS),
+    );
+    // A head deleted since: its head-gone marks the pulls.
+    if (answer === "gone") return;
+    for (const id of answer) reading.add(id);
+  }
+  const follows = new Set(
+    numbers.filter((n) => {
+      const author = authorOf.get(n);
+      return author !== undefined && reading.has(author);
+    }),
+  );
+  if (follows.size === 0) return;
+  context.storage.transactionSync(() =>
+    MergeQueueOps.pushedHead(
+      { context, claims: undefined, iss: undefined },
+      MergeQueuePath.domainPath,
+      actor === null
+        ? null
+        : { actor: m.by, role: null, relation: "contributor", chain: [] },
+      {
+        branch: m.ref,
+        before: m.before,
+        after: m.after,
+        forced: m.forced,
+        act,
+      },
+      now,
+      m.head,
+      follows,
+    ),
+  );
+}
+
+/**
+ * POST /forks/readers, in a head: of `readers`, those who read this repository now. Everyone for
+ * a public one; the owner and the owner's agents; else whoever the Tenant answers a role for (1).
+ */
+async function readersOf(
+  context: Repo.Context,
+  readers: readonly Repo.Actor[],
+): Promise<Forks.ReadersAnswer> {
+  const repo = context.entity;
+  if (repo.state !== "live")
+    throw new HttpError({
+      status: 404,
+      type: "not-found",
+      message: "Not Found",
+    });
+  if (repo.visibility === "public")
+    return { readers: readers.map((r) => r.accountId) };
+  const owned = (r: Repo.Actor): boolean =>
+    r.accountId === repo.ownerId || r.ownerId === repo.ownerId;
+  const rest = readers.filter((r) => !owned(r)).map((r) => r.accountId);
+  const roles =
+    rest.length === 0
+      ? []
+      : (
+          await context.ports.tenant.roles(repo.tenantId, {
+            repos: [repo.repoId],
+            accounts: rest,
+          })
+        ).roles;
+  const roled = new Set(
+    roles.filter((r) => r.repoId === repo.repoId).map((r) => r.accountId),
+  );
+  return {
+    readers: readers
+      .filter((r) => owned(r) || roled.has(r.accountId))
+      .map((r) => r.accountId),
+  };
 }
 
 /**
@@ -650,12 +784,14 @@ export type {
   ForksHeadGoneMessage as HeadGoneMessage,
   ForksCopyRefsMessage as CopyRefsMessage,
   ForksSyncOutgoingMessage as SyncOutgoingMessage,
+  ForksFollowMessage as FollowMessage,
 };
 export {
   addPacks,
   borrowedFor,
   copyRefsStep,
   deleting,
+  followStep,
   headGone,
   headGoneStep,
   headPushed,
@@ -665,6 +801,7 @@ export {
   initFork,
   lend,
   listForks,
+  readersOf,
   refsPage,
   snapshot,
 };

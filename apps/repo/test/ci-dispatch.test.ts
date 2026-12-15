@@ -100,6 +100,7 @@ async function world(): Promise<World> {
       crossRefs: NO_CROSS_REFS,
       forks: unusedForks,
       tenant: {
+        roles: () => Promise.reject(new Error("no roles batch here")),
         role: (_t, q) =>
           w.roles.has(q.accountId)
             ? Promise.resolve({
@@ -126,7 +127,14 @@ async function world(): Promise<World> {
         usage: () =>
           Promise.resolve({
             limits: { unlimited: true as const, plan: "none" },
-            usage: { storageBytes: 0, reservedBytes: 0, repoCount: 0, ciSeconds: 0, period: "", engineSeconds: 0 },
+            usage: {
+              storageBytes: 0,
+              reservedBytes: 0,
+              repoCount: 0,
+              ciSeconds: 0,
+              period: "",
+              engineSeconds: 0,
+            },
             warnings: [],
           }),
         teamIds: () => Promise.resolve([]),

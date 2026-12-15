@@ -100,6 +100,7 @@ async function withRepo<T>(
           runner: NO_RUNNER,
           tenant: {
             role: () => Promise.reject(new Error("unused")),
+            roles: () => Promise.reject(new Error("no roles batch here")),
             grant: () => Promise.reject(new Error("no grant reads here")),
             reserve: () => Promise.reject(new Error("unused")),
             admitCi: () => Promise.resolve({ ok: true as const }),
@@ -108,7 +109,14 @@ async function withRepo<T>(
             usage: () =>
               Promise.resolve({
                 limits: { unlimited: true as const, plan: "none" },
-                usage: { storageBytes: 0, reservedBytes: 0, repoCount: 0, ciSeconds: 0, period: "", engineSeconds: 0 },
+                usage: {
+                  storageBytes: 0,
+                  reservedBytes: 0,
+                  repoCount: 0,
+                  ciSeconds: 0,
+                  period: "",
+                  engineSeconds: 0,
+                },
                 warnings: [],
               }),
             teamIds: () => Promise.reject(new Error("unused")),

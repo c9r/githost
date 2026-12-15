@@ -68,6 +68,7 @@ function fakes(
       forks: unusedForks,
       runner: NO_RUNNER,
       tenant: {
+        roles: () => Promise.reject(new Error("no roles batch here")),
         role: async (_t, q) => {
           calls.push(`role ${String(q.accountId)}`);
           return {
@@ -91,7 +92,14 @@ function fakes(
         usage: () =>
           Promise.resolve({
             limits: { unlimited: true as const, plan: "none" },
-            usage: { storageBytes: 0, reservedBytes: 0, repoCount: 0, ciSeconds: 0, period: "", engineSeconds: 0 },
+            usage: {
+              storageBytes: 0,
+              reservedBytes: 0,
+              repoCount: 0,
+              ciSeconds: 0,
+              period: "",
+              engineSeconds: 0,
+            },
             warnings: [],
           }),
         teamIds: async () => [],

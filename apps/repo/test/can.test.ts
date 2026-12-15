@@ -169,6 +169,7 @@ async function decideCounted(
             calls.role++;
             return answer;
           },
+          roles: () => Promise.reject(new Error("no roles batch here")),
           grant: async (homeId, accountId) => {
             calls.grants.push(homeId);
             if (home === undefined)
@@ -189,7 +190,14 @@ async function decideCounted(
           usage: () =>
             Promise.resolve({
               limits: { unlimited: true as const, plan: "none" },
-              usage: { storageBytes: 0, reservedBytes: 0, repoCount: 0, ciSeconds: 0, period: "", engineSeconds: 0 },
+              usage: {
+                storageBytes: 0,
+                reservedBytes: 0,
+                repoCount: 0,
+                ciSeconds: 0,
+                period: "",
+                engineSeconds: 0,
+              },
               warnings: [],
             }),
           teamIds: async () => [],
@@ -650,6 +658,7 @@ describe("can: path grants", () => {
           runner: NO_RUNNER,
           tenant: {
             role: async () => answer,
+            roles: () => Promise.reject(new Error("no roles batch here")),
             grant: () => Promise.reject(new Error("no grant reads here")),
             reserve: async () => ({ ok: true, reservationId: "r" }),
             admitCi: () => Promise.resolve({ ok: true as const }),
@@ -657,7 +666,14 @@ describe("can: path grants", () => {
             usage: () =>
               Promise.resolve({
                 limits: { unlimited: true as const, plan: "none" },
-                usage: { storageBytes: 0, reservedBytes: 0, repoCount: 0, ciSeconds: 0, period: "", engineSeconds: 0 },
+                usage: {
+                  storageBytes: 0,
+                  reservedBytes: 0,
+                  repoCount: 0,
+                  ciSeconds: 0,
+                  period: "",
+                  engineSeconds: 0,
+                },
                 warnings: [],
               }),
             teamIds: async () => [],
