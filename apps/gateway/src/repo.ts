@@ -2603,6 +2603,8 @@ export class Repo extends CountedDurableObject<Env> {
     to: { path: string } | { project: string },
     /** New issues' titles: the open issues like each (conversations/read.ts similarIssues). */
     titles: string[] = [],
+    /** New issues' parents: which of them the index holds (conversations/read.ts knownIssues). */
+    parents: string[] = [],
   ):
     | (Omit<convRead.FileTarget, "ref"> & {
         ref: string;
@@ -2611,6 +2613,7 @@ export class Repo extends CountedDurableObject<Env> {
         tip: string | null;
         packs: string[];
         similar: convRead.Similar[][];
+        parents: string[];
       })
     | null {
     const t =
@@ -2628,6 +2631,7 @@ export class Repo extends CountedDurableObject<Env> {
       tip: s.refs.find((r) => r.name === ref)?.oid ?? null,
       packs: s.packs,
       similar: convRead.similarIssues(this.sql, titles),
+      parents: convRead.knownIssues(this.sql, parents),
     };
   }
 

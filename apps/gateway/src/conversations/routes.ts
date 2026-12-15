@@ -47,6 +47,7 @@ import {
   type SubjectFilter,
   type SubjectId,
 } from "./model";
+import { parentPath, placementFront } from "./new-issue";
 import { SIMILAR, similarWithin } from "./read";
 import { withStates } from "../repo/issue-schema";
 import { columnsFile } from "../repo/record";
@@ -121,8 +122,9 @@ async function writable(
   c: CollabCtx,
   to: { path: string } | { project: string },
   titles: string[] = [],
+  parents: string[] = [],
 ): Promise<Target> {
-  const t = await c.stub.conversationTarget(to, titles);
+  const t = await c.stub.conversationTarget(to, titles, parents);
   if (t === null)
     return fail(
       404,
@@ -203,6 +205,10 @@ type NewIssue = {
   markdown: string;
   assignees: string[];
   labels: string[];
+  /** One of the project's columns (new-issue.ts); the schema's first when absent. */
+  state?: string | undefined;
+  /** An issue file's path, from the top (new-issue.ts parentPath). */
+  parent?: string | undefined;
 };
 
 function newIssue(v: Record<string, unknown>): NewIssue {
@@ -213,6 +219,10 @@ function newIssue(v: Record<string, unknown>): NewIssue {
     markdown: optStr(v.markdown, "markdown") ?? "",
     assignees: names(v.assignees, "assignees") ?? [],
     labels: names(v.labels, "labels") ?? [],
+    state: optStr(v.state, "state", 256),
+    parent: ((p) => (p === undefined ? undefined : parentPath(p)))(
+      optStr(v.parent, "parent", 1024),
+    ),
   };
 }
 
@@ -689,10 +699,15 @@ export const conversationRoutes: Route[] = [
         "",
       );
       const titles = items.map((i) => i.title);
+      const parents = [
+        ...new Set(
+          items.flatMap((i) => (i.parent === undefined ? [] : [i.parent])),
+        ),
+      ];
       const t =
         project === undefined
-          ? await c.stub.conversationTarget({ project: "" }, titles)
-          : await writable(c, { project }, titles);
+          ? await c.stub.conversationTarget({ project: "" }, titles, parents)
+          : await writable(c, { project }, titles, parents);
       if (t === null) {
         if (batch)
           return fail(
@@ -701,6 +716,11 @@ export const conversationRoutes: Route[] = [
           );
         const [one] = items;
         if (one === undefined) return fail(422, "no issue");
+        if (one.state !== undefined || one.parent !== undefined)
+          return fail(
+            422,
+            "state and parent place an issue file, and issue files are turned off in this repository (`issues: []` in .githost/config)",
+          );
         const o = await viaIssues(c, "POST", "/issues", {
           title: one.title,
           body: one.markdown,
@@ -720,7 +740,7 @@ export const conversationRoutes: Route[] = [
         items.map((i) => ({
           name: (n: number) => issuePath(dir, i.title, n),
           content: issueText(i.title, i.markdown, {
-            ...(at.opened === null ? {} : { [at.column]: at.opened }),
+            ...placementFront(i, at),
             assignees: i.assignees,
             labels: i.labels,
           }),

@@ -3604,6 +3604,8 @@ export type IssueKeys = {
   closed: string | null;
   /** A new issue's: the state's first value; null when the schema lists none. */
   opened: string | null;
+  /** The state's values in order (the board's columns); [] when the schema lists none. */
+  states: string[];
   /** The key naming an issue's parent: the schema's parent key. */
   parent: string;
   /** The key naming the date it's needed by: the schema's due key. */
@@ -3653,6 +3655,7 @@ export function issueKeys(sql: SqlStorage, project = ""): IssueKeys {
     order: s?.rank ?? "rank",
     closed: s?.state.closed ?? null,
     opened: values[0] ?? null,
+    states: values,
     parent: s?.parent ?? "parent",
     due: s?.due ?? "due",
   };
