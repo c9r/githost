@@ -208,6 +208,8 @@ function swapRepack(
     PacksSql.deletePack(sql, k);
     PacksSql.insertGarbage(sql, k, "repacked", now);
   }
+  // What only the dropped packs held (a rewrite's leftovers) is no longer served: nor cached.
+  if (job.inputs.length > 0) PacksSql.bumpCacheEpoch(sql);
   // Objects kept packs hold were left out, so it overlaps none of them; `merged` names what it
   // holds, so a push the engine checked against the packs it replaced isn't counted as overlapping
   // it (insertPack's `known`).
