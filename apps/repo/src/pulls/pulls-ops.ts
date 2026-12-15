@@ -2444,7 +2444,7 @@ function pullAllowances(
         ? refused("You can't approve your own pull request.", null)
         : !write
           ? refused(
-              "Only writers approve or request changes here.",
+              "Only people with write access to the base branch can approve or request changes.",
               "You can still comment.",
             )
           : ALLOWED,
