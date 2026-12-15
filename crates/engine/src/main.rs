@@ -119,11 +119,35 @@ fn body_grants(cfg: &Cfg, body: &[u8]) -> Cfg {
     }
 }
 
+/// How long one read or write of a gateway call may make no progress, and a connection may take:
+/// an egress that never answers fails its call instead of holding the request that made it (and
+/// the push or fetch waiting on that) for ever. githost.ai, 2026-12-15: a receive's pack upload
+/// never answered, ureq's default agent has no timeouts, and the push hung 51 minutes. Per read
+/// and write, not per call: a large pack over a slow egress moves the whole time and finishes.
+#[cfg(not(test))]
+const EGRESS_STALL: std::time::Duration = std::time::Duration::from_secs(120);
+#[cfg(test)]
+const EGRESS_STALL: std::time::Duration = std::time::Duration::from_secs(2);
+const EGRESS_CONNECT: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// The agent every call to the gateway goes through (EGRESS_STALL, EGRESS_CONNECT).
+pub(crate) fn gateway_http() -> &'static ureq::Agent {
+    static A: std::sync::OnceLock<ureq::Agent> = std::sync::OnceLock::new();
+    A.get_or_init(|| {
+        ureq::Agent::config_builder()
+            .timeout_connect(Some(EGRESS_CONNECT))
+            .timeout_per_read(Some(EGRESS_STALL))
+            .timeout_per_write(Some(EGRESS_STALL))
+            .build()
+            .new_agent()
+    })
+}
+
 /// A GET of `key` from the gateway's /internal: the request's token, and its grant for the key's
 /// storage prefix when it has one (another repository's: a fork's ancestors, a search's page).
 pub(crate) fn internal_get(cfg: &Cfg, url: &str, key: &str) -> ureq::RequestBuilder<ureq::typestate::WithoutBody> {
     let prefix = key.strip_prefix("search/").unwrap_or(key).split('/').next().unwrap_or("");
-    let r = ureq::get(url).header("x-githost-egress", &cfg.egress);
+    let r = gateway_http().get(url).header("x-githost-egress", &cfg.egress);
     match cfg.grants.get(prefix) {
         Some(g) => r.header("x-githost-grant", g),
         None => r,
@@ -412,7 +436,13 @@ fn handle(cfg: &Cfg, mut req: tiny_http::Request) {
                 }
             }
         }
+        let (key, started) = (r.key.clone(), std::time::Instant::now());
+        eprintln!("receive {repo} {key}: start, {} live packs, body {:?} bytes", r.packs.len(), r.body_len);
         let res = receive(cfg, &repo, r, req.as_reader());
+        match &res {
+            Ok(r) => eprintln!("receive {repo} {key}: done in {:?}, {} objects{}", started.elapsed(), r.objects, r.error.as_ref().map_or(String::new(), |e| format!(", refused: {e}"))),
+            Err(e) => eprintln!("receive {repo} {key}: failed in {:?}: {}", started.elapsed(), chain(&**e)),
+        }
         // A refusal can come before the whole pack was read (past the engine's class, an invalid
         // pack): read the rest, so git gets to read why.
         if res.is_err() {
@@ -710,7 +740,7 @@ impl<'a> Upload<'a> {
             Some(up) => up.clone(),
             None => {
                 let started: Started = serde_json::from_str(
-                    &ureq::post(format!("{}/uploads", self.base))
+                    &gateway_http().post(format!("{}/uploads", self.base))
                         .header("x-githost-egress", &self.cfg.egress)
                         .send_empty()?
                         .body_mut()
@@ -724,7 +754,7 @@ impl<'a> Upload<'a> {
         let n = self.parts.len() + 1;
         let tp = std::time::Instant::now();
         let part: serde_json::Value = serde_json::from_str(
-            &ureq::put(format!("{up}/{n}"))
+            &gateway_http().put(format!("{up}/{n}"))
                 .header("x-githost-egress", &self.cfg.egress)
                 .send(&self.buf[..])?
                 .body_mut()
@@ -741,7 +771,7 @@ impl<'a> Upload<'a> {
     pub(crate) fn finish(mut self) -> Res<u64> {
         match self.up.clone() {
             None => {
-                ureq::put(&self.base).header("x-githost-egress", &self.cfg.egress).send(&self.buf[..])?;
+                gateway_http().put(&self.base).header("x-githost-egress", &self.cfg.egress).send(&self.buf[..])?;
             }
             Some(up) => {
                 if !self.buf.is_empty() {
@@ -749,7 +779,7 @@ impl<'a> Upload<'a> {
                 }
                 let tc = std::time::Instant::now();
                 let _done = RunOnDrop(move || timing!("upload: complete in {:?}", tc.elapsed()));
-                ureq::post(format!("{up}/complete"))
+                gateway_http().post(format!("{up}/complete"))
                     .header("x-githost-egress", &self.cfg.egress)
                     .header("content-type", "application/json")
                     .send(&serde_json::to_vec(&self.parts)?[..])?;
@@ -779,7 +809,7 @@ impl Write for Upload<'_> {
 impl Drop for Upload<'_> {
     fn drop(&mut self) {
         if !self.done && let Some(up) = &self.up {
-            ureq::delete(up).header("x-githost-egress", &self.cfg.egress).call().ok();
+            gateway_http().delete(up).header("x-githost-egress", &self.cfg.egress).call().ok();
         }
     }
 }
@@ -1496,7 +1526,7 @@ fn receive(cfg: &Cfg, repo: &str, mut r: ReceiveReq, body: &mut dyn Read) -> Res
                 let egress = cfg.egress.clone();
                 let put = std::thread::spawn(move || -> Res<u64> {
                     let mut body = ChannelReader { rx, buf: Vec::new(), at: 0, sent: 0 };
-                    ureq::put(&url)
+                    gateway_http().put(&url)
                         .header("x-githost-egress", &egress)
                         .header("content-length", &len.to_string())
                         .send(ureq::SendBody::from_reader(&mut body))?;
@@ -1525,7 +1555,7 @@ fn receive(cfg: &Cfg, repo: &str, mut r: ReceiveReq, body: &mut dyn Read) -> Res
                 return Err(e);
             }
         };
-        timing!("receive {repo}: received and indexed in {:?}", ti.elapsed());
+        eprintln!("receive {repo} {}: pack received and indexed in {:?}", r.key, ti.elapsed());
         res.objects = o.index.num_objects;
         new_pack = Some((r.key.clone(), o, put));
     }
@@ -1783,7 +1813,7 @@ fn discard_upload(cfg: &Cfg, new_pack: Option<(String, gix_pack::bundle::write::
 /// Delete `packs/<key>` from R2 through the gateway (one R2 call); best effort, as is the
 /// gateway's own delete of a refused pack.
 fn delete_object(cfg: &Cfg, key: &str) {
-    if let Err(e) = ureq::delete(format!("{}/internal/packs/{}", cfg.gateway, key)).header("x-githost-egress", &cfg.egress).call() {
+    if let Err(e) = gateway_http().delete(format!("{}/internal/packs/{}", cfg.gateway, key)).header("x-githost-egress", &cfg.egress).call() {
         eprintln!("delete {key}: {e}");
     }
 }
@@ -2344,7 +2374,7 @@ fn import(cfg: &Cfg, repo: &str, body: &[u8]) -> Res<serde_json::Value> {
     if !r.object.strip_prefix(repo).is_some_and(|o| o.starts_with('/')) {
         return Err("invalid import object".into());
     }
-    let resp = ureq::get(format!("{}/internal/imports/{}", cfg.gateway, r.object))
+    let resp = gateway_http().get(format!("{}/internal/imports/{}", cfg.gateway, r.object))
         .header("x-githost-egress", &cfg.egress)
         .call()?;
     let mut reader = BufReader::with_capacity(1 << 20, resp.into_body().into_reader());
@@ -3220,6 +3250,36 @@ pub(crate) mod upload_tests {
     /// (method, path, body length) of each request so far.
     fn calls(seen: &Mutex<Vec<Call>>) -> Vec<(String, String, usize)> {
         seen.lock().unwrap().iter().map(|(m, p, b)| (m.clone(), p.clone(), b.len())).collect()
+    }
+
+    /// A gateway that accepts each connection, reads the request's head and never answers (the
+    /// egress that hung githost.ai's push): every call through `gateway_http()` fails within the stall
+    /// timeout instead of waiting for ever.
+    #[test]
+    fn an_egress_that_never_answers_fails_the_call() {
+        use std::io::Read as _;
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        std::thread::spawn(move || {
+            let mut held = Vec::new();
+            for s in listener.incoming().flatten() {
+                let mut s = s;
+                let mut head = [0u8; 512];
+                s.read(&mut head).ok();
+                held.push(s);
+            }
+        });
+        let cfg = cfg(&url);
+        let started = std::time::Instant::now();
+        let put = super::upload_to(&cfg, &format!("{url}/k"), "k", &{
+            let f = std::env::temp_dir().join(format!("stalled-egress-{}", std::process::id()));
+            std::fs::write(&f, b"PACK").unwrap();
+            f
+        });
+        assert!(put.is_err(), "the put fails");
+        let get = super::internal_get(&cfg, &format!("{url}/internal/packs/r1/k.pack"), "r1/k.pack").call();
+        assert!(get.is_err(), "the get fails");
+        assert!(started.elapsed() < std::time::Duration::from_secs(20), "within the stall timeout: {:?}", started.elapsed());
     }
 
     #[test]
