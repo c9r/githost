@@ -1208,6 +1208,61 @@ const CASES: readonly Case[] = [
       return w;
     },
   },
+  {
+    method: "GET",
+    route: "/api/admin/accounts/:name",
+    name: "an agent, with its tree, grant, caps, names and repositories",
+    // The caller's worst (a cached seal that no longer opens) isn't this cold one.
+    exact: false,
+    async run() {
+      const w = fakeWorld();
+      await call(w, "GET", "/api/admin/accounts/mona%2Fscout", {
+        auth: "Bearer " + w.accounts.admin.token,
+      });
+      return w;
+    },
+  },
+  {
+    method: "GET",
+    route: "/api/v3/admin/accounts/:login/plan",
+    name: "a site administrator",
+    exact: false,
+    async run() {
+      const w = fakeWorld();
+      await call(w, "GET", "/api/v3/admin/accounts/mona/plan", {
+        auth: "Bearer " + w.accounts.admin.token,
+      });
+      return w;
+    },
+  },
+  {
+    method: "PUT",
+    route: "/api/v3/admin/accounts/:login/plan",
+    name: "a site administrator",
+    exact: false,
+    async run() {
+      const w = fakeWorld();
+      await call(w, "PUT", "/api/v3/admin/accounts/mona/plan", {
+        auth: "Bearer " + w.accounts.admin.token,
+        body: { plan: "pro", reason: "restored" },
+      });
+      return w;
+    },
+  },
+  {
+    method: "PATCH",
+    route: "/api/v3/admin/users/:login/rate_limit",
+    name: "a site administrator",
+    exact: false,
+    async run() {
+      const w = fakeWorld();
+      await call(w, "PATCH", "/api/v3/admin/users/mona/rate_limit", {
+        auth: "Bearer " + w.accounts.admin.token,
+        body: { rate_limit: { core: 100 } },
+      });
+      return w;
+    },
+  },
   // REST v3: each read with a person's credential on a cold seal cache (the caller's worst). The
   // fakes answer what api's own steps reach; rest's own calls are bounded by its BOUNDS (below).
   {
@@ -1752,6 +1807,7 @@ describe("each route's subrequest bound", () => {
       "PUT /api/admin/signin": 4,
       "POST /api/admin/signin/invites": 5,
       "PUT /api/admin/instance": 4,
+      "GET /api/admin/accounts/:name": 10,
       "GET /api/repos/:owner/:repo/record": 3 + RecordRest.BOUNDS.getRecord,
       "GET /api/repos/:owner/:repo/projects": 3 + RecordRest.BOUNDS.getProjects,
       "POST /api/repos/:owner/:repo/projects":

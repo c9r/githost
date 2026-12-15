@@ -202,6 +202,42 @@ const ADMIN_ROUTES: readonly Route[] = [
     summary:
       "{name}: the caller, then auth's PUT /service/signin/instance (1). {name}.",
   },
+  {
+    aspect: "admin",
+    method: "GET",
+    path: "/api/admin/accounts/:name",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 7,
+    summary:
+      "An account as a backup carries it (`owner%2Fname` for an agent): the caller, auth's site-admin check (1), the directory (1), the Account object on the caller's seal (1); a person's rate caps (1) and sign-in identities (auth, 1); an agent's tree, grant and caps (3) and one directory batch for its owner's, creator's and repositories' names (1). 403 for anyone not a site administrator; 404 no such account.",
+  },
+  {
+    aspect: "admin",
+    method: "GET",
+    path: "/api/v3/admin/accounts/:login/plan",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "{account, plan, assignment}: the caller, auth's site-admin check (1), the directory (1), the Account's GET /plan/usage (1). 404 for anyone not a site administrator, or with plans off.",
+  },
+  {
+    aspect: "admin",
+    method: "PUT",
+    path: "/api/v3/admin/accounts/:login/plan",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "{plan, reason?, changed_at?}: an administrator's assignment (a restored one keeps its reason and time): the caller, the site-admin check (1), the directory (1), the Account's PUT /plan (1). 404 for anyone not a site administrator; 422 an unknown plan.",
+  },
+  {
+    aspect: "admin",
+    method: "PATCH",
+    path: "/api/v3/admin/users/:login/rate_limit",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "{rate_limit: {core?, graphql?, writesPerMinute?, writesPerHour?} | null}: the caller, the site-admin check (1), the directory (1), the Account's PUT /rate (1). 403 for anyone not a site administrator; 422 a cap that isn't a positive whole number.",
+  },
 ];
 
 /**

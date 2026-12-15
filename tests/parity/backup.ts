@@ -160,12 +160,11 @@ export const area: Area = {
       main: "apps/gateway/src/api.ts:240",
       check:
         "GET /api/repos/:r (backup.ts's check that a restore's repository doesn't exist yet) is authorized as every /api/repos/:r route (404 when the caller can't read it).",
-      system: null,
-      status: "missing",
-      how:
-        UNPORTED +
-        "; the system serves GET /api/v3/repos/:owner/:repo, which backup.ts can ask instead.",
-      owner: "plat-record",
+      system: "apps/api/src/rest/rest-ops.ts:307",
+      anchor: "async function getRepo(",
+      status: "same",
+      how: "backup.ts asks GET /api/v3/repos/:owner/:repo instead, which answers 404 both for no such repository and for one the caller can't read (the Repo's GET / refuses before anything is shown; packages/rest repos.ts getRepo), as every /api/repos/:r route did on main.",
+      owner: "plat-d1",
     },
     {
       id: "B-12",
@@ -173,12 +172,11 @@ export const area: Area = {
       main: "apps/gateway/src/api.ts:1898",
       check:
         "POST /api/repos (a restore's empty repository) takes a valid name (400), for the caller or an owner it may create under.",
-      system: null,
-      status: "missing",
-      how:
-        UNPORTED +
-        "; the system serves POST /api/v3/user/repos and /api/v3/orgs/:org/repos, which backup.ts can call instead.",
-      owner: "plat-record",
+      system: "apps/repo/src/repo/repo-ops.ts:80",
+      anchor: "if (!validName(def.name))",
+      status: "different",
+      how: "backup.ts makes the empty repository through GitHub's POST /api/v3/user/repos (the caller's own) or POST /api/v3/orgs/:org/repos (the org's Tenant decides who may create there, 403 otherwise). The name is checked as every create's (repo-ops.ts validName: 422, as GitHub answers, where main said 400). Main let a site administrator make one in anyone's namespace; GitHub has no way to create a repository in another person's account, so that person restores their own, and backup.ts says so when the create is refused.",
+      owner: "plat-d1",
     },
     {
       id: "B-13",
@@ -235,12 +233,11 @@ export const area: Area = {
       main: "apps/gateway/src/api.ts:1545",
       check:
         "GET /api/admin/accounts/:name (an account's profile, identities and an agent's creator and grant) is for administrators only (403).",
-      system: null,
-      status: "missing",
-      how:
-        UNPORTED +
-        "; backup.ts reads every account the export lists (E-27) through it, so the accounts export stops at its first account.",
-      owner: "plat-record",
+      system: "apps/api/src/admin/admin-account-backup.ts:90",
+      anchor: "async function getAdminAccount(",
+      status: "same",
+      how: "siteAdmin (admin-ops.ts) asks auth's site-administrator check acting for the caller and answers 403 for anyone else, before the account is looked up; an agent, a connector or a fine-grained token is refused first (adminCaller). The account is read on the administrator's own seal, with a person's sign-in identities from auth's GET /service/signin/accounts/:login/identities (requireSiteAdmin again), and an agent's owner, creator and granted repositories by name, so a restore on another instance finds them (test/admin.test.ts). An organization's base role reads null for now: its Tenant answers a non-member administrator null.",
+      owner: "plat-d1",
     },
     {
       id: "B-18",
@@ -248,12 +245,11 @@ export const area: Area = {
       main: "apps/gateway/src/api/plan.ts:93",
       check:
         "GET /api/v3/admin/accounts/:login/plan is for site administrators only (404).",
-      system: null,
-      status: "missing",
-      how:
-        UNPORTED +
-        "; backup.ts reads each account's plan with it (a 404 reads as plans off, so the export continues without them).",
-      owner: "plat-record",
+      system: "apps/api/src/admin/admin-account-backup.ts:180",
+      anchor: "async function getAdminPlan(",
+      status: "same",
+      how: "siteAdminOr404 turns the site-administrator refusal into 404, as main answers, so the export reads it as plans off and continues; the plan and its assignment come from the Account object on the administrator's seal (test/admin.test.ts).",
+      owner: "plat-d1",
     },
     {
       id: "B-19",
@@ -261,10 +257,11 @@ export const area: Area = {
       main: "apps/gateway/src/api/plan.ts:102",
       check:
         "PUT /api/v3/admin/accounts/:login/plan (a restore adds source and changed_at) is for site administrators only (404).",
-      system: null,
-      status: "missing",
-      how: UNPORTED + ".",
-      owner: "plat-record",
+      system: "apps/api/src/admin/admin-account-backup.ts:207",
+      anchor: "async function putAdminPlan(",
+      status: "different",
+      how: "The same 404 for anyone not a site administrator, and a restore keeps its reason and changed_at; but the assignment is always recorded as the administrator's, whatever its source was, because a plan bought through billing on one instance isn't billed on another, so claiming that source would misstate who pays (test/admin.test.ts).",
+      owner: "plat-d1",
     },
     {
       id: "B-20",
@@ -272,11 +269,11 @@ export const area: Area = {
       main: "apps/gateway/src/api/agents.ts:797",
       check:
         "PATCH /api/v3/admin/users/:login/rate_limit is for site administrators only (403), with the CSRF check for a cookie.",
-      system: null,
-      status: "missing",
-      how:
-        UNPORTED + "; backup.ts's restore sets each account's limit with it.",
-      owner: "plat-record",
+      system: "apps/api/src/admin/admin-account-backup.ts:244",
+      anchor: "async function patchRateLimit(",
+      status: "same",
+      how: "siteAdmin answers 403 for anyone not a site administrator before the Account object is touched; caps that aren't positive whole numbers are 422. There's no CSRF check because api takes bearer credentials only, never a cookie, so the cross-site request it guards against can't carry one (test/admin.test.ts).",
+      owner: "plat-d1",
     },
     {
       id: "B-21",

@@ -11,6 +11,7 @@ import * as AcceptanceOps from "./acceptance/acceptance-ops.ts";
 import * as AdminAccounts from "./admin/admin-accounts.ts";
 import * as AdminGrants from "./admin/admin-grants.ts";
 import * as AdminPitr from "./admin/admin-pitr.ts";
+import * as AdminAccountBackup from "./admin/admin-account-backup.ts";
 import * as AdminLists from "./admin/admin-lists.ts";
 import * as AdminSignIn from "./admin/admin-signin.ts";
 import * as AdminRepos from "./admin/admin-repos.ts";
@@ -188,6 +189,9 @@ async function routeAdmin(routing: ApiRouting): Promise<Response> {
     routing.request.method === "GET" || routing.request.method === "HEAD";
   if (s.length === 1 && s[0] === "repos")
     return get ? await AdminLists.getInstanceRepos(call) : notAllowed();
+  // One account as a backup carries it (an agent's `owner/name` as one segment, `owner%2Fname`).
+  if (s.length === 2 && s[0] === "accounts" && s[1] !== undefined)
+    return get ? await AdminAccountBackup.getAdminAccount(call, s[1]) : notAllowed();
   if (s.length === 2 && s[0] === "export" && s[1] === "accounts")
     return get ? await AdminLists.getAccountsExport(call) : notAllowed();
   if (s.length === 1 && s[0] === "pitr")
@@ -306,6 +310,31 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
     return await post(() => PrincipalsOps.postImpersonationToken(call, c));
   if (s.length === 2 && a === "admin" && b === "organizations")
     return await post(() => PrincipalsOps.postAdminOrganization(call));
+  // An administrator's plan and rate caps for one account (admin/admin-account-backup.ts).
+  if (
+    s.length === 4 &&
+    a === "admin" &&
+    b === "accounts" &&
+    c !== undefined &&
+    s[3] === "plan"
+  ) {
+    const m = routing.request.method;
+    return m === "GET"
+      ? await AdminAccountBackup.getAdminPlan(adminCall(routing), c)
+      : m === "PUT"
+        ? await AdminAccountBackup.putAdminPlan(adminCall(routing), c)
+        : notAllowed();
+  }
+  if (
+    s.length === 4 &&
+    a === "admin" &&
+    b === "users" &&
+    c !== undefined &&
+    s[3] === "rate_limit"
+  )
+    return routing.request.method === "PATCH"
+      ? await AdminAccountBackup.patchRateLimit(adminCall(routing), c)
+      : notAllowed();
   if (s.length === 2 && a === "user" && b === "agents")
     return await post(() => PrincipalsOps.postAgent(call, undefined));
   if (s.length === 3 && a === "orgs" && b !== undefined && c === "agents")
