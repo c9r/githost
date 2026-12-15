@@ -28,7 +28,7 @@ import {
   updatePullRequest,
 } from "./pull-tools.ts";
 import { repos } from "./repos-tool.ts";
-import { whoami } from "./session-tools.ts";
+import { reportUsage, whoami } from "./session-tools.ts";
 import type { Tool } from "./tool.ts";
 
 /** The agents' tools that are ported, in the gateway's AGENT_TOOLS order. */
@@ -52,6 +52,7 @@ const AGENT_TOOLS: readonly Tool[] = [
   ackDelivery,
   send,
   whoami,
+  reportUsage,
 ];
 
 /** A supervisor's tools (the gateway's supervise.ts): none until auth's client for them lands. */
