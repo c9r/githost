@@ -23,6 +23,8 @@ const personRepoEntry: Directory.RepoEntry = {
   ownerId: ACCOUNTS.person,
   ownerLogin: "mona",
   visibility: "public",
+  createdAt: 0,
+  role: null,
 };
 
 const limits: Usage.Limits = {
@@ -177,7 +179,10 @@ const TENANT_FIXTURES = {
     name: "Account lists a Tenant's repositories",
     method: "GET",
     route: "/directory/repos",
-    path: "/directory/repos?after=0&limit=100",
+    path:
+      "/directory/repos?sort=name&ownerId=" +
+      String(ACCOUNTS.person) +
+      "&limit=100",
     object: tenant("person"),
     caller: { kind: "service", iss: "auth", purpose: "list", for: null },
     body: null,

@@ -316,6 +316,7 @@ function applyEvent(
         name: e.name,
         ownerId: e.ownerId,
         visibility: e.visibility,
+        createdAt: e.at,
       });
       return true;
     case "repo/renamed":
