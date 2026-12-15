@@ -178,7 +178,7 @@ const historyHref = commitsPath(name, { ref: branch, path });
               <EventNote icon="history">Changes before these are in <a href={historyHref}>the file's history</a>.</EventNote>
             )}
             {timeline.map((x) => x.k === "event" ? <EventRow repo={name} e={x.e} /> : x.k === "comment" ? ((c) => (
-              <li class="tl-c"><Comment id={anchorOf(c.id)} user={userOf(c.author)} at={c.at} edited={c.edited} body={c.markdown} note={c === closing ? "The assignee's account" : undefined}
+              <li class="tl-c"><Comment id={anchorOf(c.id)} user={userOf(c.author)} at={c.at} edited={c.edited} body={c.markdown} html={c.body_html} note={c === closing ? "The assignee's account" : undefined}
                 actions={viewer.write && !c.truncated ? { edit: `${here}?edit-comment=${encodeURIComponent(keyOf(c.id))}#${anchorOf(c.id)}`, remove: `${here}?delete-comment=${encodeURIComponent(keyOf(c.id))}#${anchorOf(c.id)}-delete` } : undefined}
                 editing={viewer.write && editKey === keyOf(c.id) ? { action: here, entry: c.id, cancel: `${here}#${anchorOf(c.id)}` } : undefined}
                 deleting={viewer.write && deleteKey === keyOf(c.id) ? { action: here, entry: c.id, cancel: `${here}#${anchorOf(c.id)}`, consequence: "It's removed in a commit by you. The file's history keeps it." } : undefined}>

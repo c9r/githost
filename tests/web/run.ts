@@ -5369,7 +5369,7 @@ try {
       const gv = await audit(issue, g.html);
       expect(gv.length === 0, gv.join("\n    "));
       const closed = await b.post(issue, {
-        markdown: "Landed the start page; timed it twice.",
+        markdown: "Landed the start page; timed it **twice**.",
         action: "close",
       });
       let c = await b.get(closed.location ?? issue);
@@ -5380,6 +5380,8 @@ try {
       expect(
         closed.status === 303 &&
           c.html.includes("Landed the start page") &&
+          // An issue file's comment is Markdown drawn as HTML, as a database comment's is.
+          c.html.includes("<strong>twice</strong>") &&
           /The assignee(&#39;|&#x27;|')s account/.test(c.html) &&
           c.html.includes("githost ran no check named in") &&
           c.html.includes("Reopen with comment"),
