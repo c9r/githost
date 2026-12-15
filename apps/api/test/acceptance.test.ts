@@ -5,7 +5,6 @@ import { describe, expect, it } from "vitest";
 import {
   NEW_REPO_ID,
   READER_ID,
-  SCOUT_ID,
   TAKEN_AGENT,
   WRITER_ID,
   claimAt,
@@ -281,60 +280,25 @@ describe("POST /acceptance/repos", () => {
 });
 
 describe("GET /acceptance/repos/<name>/log", () => {
-  it("answers every update oldest first, each with its agent's bare name", async () => {
-    const w = fakeWorld({
-      log: [
-        update(1, WRITER_ID),
-        update(2, READER_ID),
-        update(3, SCOUT_ID),
-        update(4, 101),
-        update(5, null),
-      ],
-    });
+  it("streams repo's acceptance log through, as repo names it", async () => {
+    const log = [
+      update(1, "w"),
+      update(2, "r"),
+      update(3, "mona/scout"),
+      update(4, ""),
+    ];
+    const w = fakeWorld({ log });
     const r = await call(w, "GET", "/acceptance/repos/pin/log", {
       auth: ADMIN_AUTH,
     });
-    expect(r.status).toBe(200);
-    expect(r.body).toEqual([
-      {
-        agent: "w",
-        ref: "refs/heads/main",
-        old: "0".repeat(40),
-        new: update(1, null).new,
-      },
-      {
-        agent: "r",
-        ref: "refs/heads/main",
-        old: update(1, null).new,
-        new: update(2, null).new,
-      },
-      {
-        agent: "mona/scout",
-        ref: "refs/heads/main",
-        old: update(2, null).new,
-        new: update(3, null).new,
-      },
-      {
-        agent: "mona",
-        ref: "refs/heads/main",
-        old: update(3, null).new,
-        new: update(4, null).new,
-      },
-      {
-        agent: "",
-        ref: "refs/heads/main",
-        old: update(4, null).new,
-        new: update(5, null).new,
-      },
-    ]);
+    expect([r.status, r.body]).toEqual([200, log]);
     expect(w.sent.map((s) => [s.to, s.name, s.method, s.path])).toEqual([
       ["directory", "", "QUERY", expect.stringContaining("repo_redirects")],
-      ["repo", "r501", "GET", "/log?after=0&limit=1000"],
-      ["directory", "", "BATCH", "2"],
+      ["repo", "r501", "GET", "/log?format=acceptance"],
     ]);
-    const log = w.sent[1];
-    if (log === undefined) throw new Error("no log call");
-    expect(await claimAt(log, "repo")).toEqual({
+    const sent = w.sent[1];
+    if (sent === undefined) throw new Error("no log call");
+    expect(await claimAt(sent, "repo")).toEqual({
       iss: "api",
       purpose: "acceptance",
       acting: "anonymous",
@@ -349,31 +313,16 @@ describe("GET /acceptance/repos/<name>/log", () => {
     expect([r.status, r.body]).toEqual([200, []]);
   });
 
-  it("reads a long log in pages of 1,000, from where the last page ended", async () => {
+  it("takes a long log in the same two calls", async () => {
     const w = fakeWorld({
-      log: Array.from({ length: 2500 }, (_, i) => update(i + 1, WRITER_ID)),
+      log: Array.from({ length: 6000 }, (_, i) => update(i + 1, "w")),
     });
     const r = await call(w, "GET", "/acceptance/repos/pin/log", {
       auth: ADMIN_AUTH,
     });
     expect(r.status).toBe(200);
-    expect(Array.isArray(r.body) ? r.body.length : -1).toBe(2500);
-    expect(w.sent.filter((s) => s.to === "repo").map((s) => s.path)).toEqual([
-      "/log?after=0&limit=1000",
-      "/log?after=1000&limit=1000",
-      "/log?after=2000&limit=1000",
-    ]);
-  });
-
-  it("refuses a log longer than it reads in one request whole, never cut short", async () => {
-    const w = fakeWorld({
-      log: Array.from({ length: 5001 }, (_, i) => update(i + 1, WRITER_ID)),
-    });
-    const r = await call(w, "GET", "/acceptance/repos/pin/log", {
-      auth: ADMIN_AUTH,
-    });
-    expect(r.status).toBe(500);
-    expect(w.sent.filter((s) => s.to === "repo")).toHaveLength(5);
+    expect(Array.isArray(r.body) ? r.body.length : -1).toBe(6000);
+    expect(w.sent).toHaveLength(2);
   });
 
   it("answers 404 not found for an unknown repository", async () => {

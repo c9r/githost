@@ -6,12 +6,6 @@
 import { maxSubrequests, raw, type Route } from "@githost/lib/route-table";
 
 /**
- * The most pages of the ref log one acceptance log request reads (each repo's LOG_LIMIT_MAX,
- * 1,000, updates). Here, not in acceptance.ts, so the table config reads has no runtime imports.
- */
-export const LOG_PAGES = 5;
-
-/**
  * An authenticated caller's fixed calls before its route's own: the limiter (two when a cached seal
  * no longer opens: its credential's bucket, then its address's) and auth's verify on a cache miss.
  */
@@ -41,9 +35,9 @@ const ACCEPTANCE_ROUTES: readonly Route[] = [
     method: "GET",
     path: "/acceptance/repos/:name/log",
     accepts: [raw],
-    subrequests: 1 + LOG_PAGES + 1,
+    subrequests: 2,
     summary:
-      "ACCEPTANCE_TOKEN, then the repository by name (1), the ref log oldest first in pages of 1,000 (≤LOG_PAGES; longer is refused whole) and the updates' agents named in one directory batch (≤1). 200 [{agent, ref, old, new}]; 404 not found.",
+      "ACCEPTANCE_TOKEN, then the repository by name, one directory query (1), and repo's GET /log?format=acceptance (1), streamed through whatever its length: repo names each update's agent. 200 [{agent, ref, old, new}]; 404 not found.",
   },
 ];
 
