@@ -14,7 +14,7 @@ import Flash from "../../../../components/Flash.astro";
 import PageHeader from "../../../../components/PageHeader.astro";
 import Time from "../../../../components/Time.astro";
 import Who from "../../../../components/Who.astro";
-import { agentsByLogins } from "@githost/directory/read";
+import { accountByLogin, namedByIds } from "@githost/directory/read";
 import * as AnswersClient from "@githost/repo/answers-client";
 import * as CommitsClient from "@githost/repo/commits-client";
 import * as SaidClient from "@githost/repo/said-client";
@@ -37,9 +37,9 @@ const found = await repoPage(Astro, name);
 if (found instanceof Response) return found;
 const repo = found.detail;
 
-const agentAccount = (await agentsByLogins(await s.directory(), [ref.agent])).get(ref.agent.toLowerCase());
-if (agentAccount === undefined || agentAccount.ownerId === null) return Astro.rewrite("/404");
-const homeId = agentAccount.ownerId;
+const owner = ref.agent.slice(0, ref.agent.indexOf("/"));
+const homeId = owner.toLowerCase() === me.name.toLowerCase() ? s.viewerId : (await accountByLogin(await s.directory(), owner))?.id;
+if (homeId === undefined) return Astro.rewrite("/404");
 const { TenantDomain } = await s.env();
 /** Undefined where this viewer can't read it, or it isn't there. */
 const unread = (e: unknown): undefined => {
@@ -53,8 +53,8 @@ const readStatus = async () =>
     s.budget.spend("tenant status");
     return Tenant.status({ TenantDomain, token: on ?? undefined }, { tenantId: homeId }, ref.status);
   }).catch(unread));
-// The repository, the agent (1), then what was said here to this belief (1) and the status it's in
-// (1 or 2), together; a post adds the commit, and the page after it reads the file that commit made (1).
+// The repository, the agent's owner (1), then what was said here to this belief (1) and the status it's in
+// (1 or 2), together, and the agent (1); a post adds the commit, and the page after it reads the file that commit made (1).
 const data = await load(Astro, () =>
   Promise.all([onRepo(s, "repo answers", (a) => AnswersClient.about(a, found.repoId, [beliefKey(ref)])), readStatus()]),
 );
@@ -63,8 +63,12 @@ const [answers, status] = data;
 const answered = answers[0];
 if (answered !== undefined) return Astro.redirect(decisionPath(name, answered.path), 303);
 // A status that was removed has no beliefs left to answer; an id is its home's, so the agent has to match.
-const belief = status?.agentId === agentAccount.id ? status.assuming[ref.n - 1] : undefined;
+const belief = status?.assuming[ref.n - 1];
 if (status === undefined || belief === undefined) return Astro.rewrite("/404");
+const account = (await namedByIds(await s.directory(), [status.agentId])).agents.get(status.agentId);
+if (account?.login.toLowerCase() !== ref.agent.toLowerCase()) return Astro.rewrite("/404");
+// Its guess can outlive it: what it built is still there, and nobody is there to hear.
+const gone = account.retiredAt !== undefined || account.revoked;
 
 const agent = agentShown(ref.agent, me.name);
 const branch = (repo.defaultBranch ?? "refs/heads/main").replace(/^refs\/heads\//, "");
@@ -117,7 +121,7 @@ const keptSaid = typeof kept?.content === "string" ? frontValue(frontOf(kept.con
     {typeof keptSaid === "string" ? (
       <Flash variant="success" title="Sent." focus>
         <blockquote class="as-said">{keptSaid}</blockquote>
-        <p class="as-line">{agent} is being told now, and asked to find whose work it touches and pass it on. <a href={decisionPath(name, path)}>See who has been told</a>, or <a href={blobPath(name, branch, path)}>view the file</a>.</p>
+        <p class="as-line">{gone ? <>{agent} is retired, so nobody has been told yet. Any agent that can write here can look for the work this touches and pass it on.</> : <>{agent} is being told now, and asked to find whose work it touches and pass it on.</>} <a href={decisionPath(name, path)}>See who has been told</a>, or <a href={blobPath(name, branch, path)}>view the file</a>.</p>
       </Flash>
     ) : (
       <>
@@ -126,7 +130,7 @@ const keptSaid = typeof kept?.content === "string" ? frontValue(frontOf(kept.con
           <form method="post" action={here} class="stack-sm">
             <label for="as-box">What do you know about this?</label>
             <textarea id="as-box" name="said" rows="3" required maxlength={SAID_MAX} aria-describedby="as-hint">{last}</textarea>
-            <span id="as-hint" class="hint">A sentence is enough, and so is “that's right”. {agent} gets it as you wrote it, under your name, and so does everyone it passes it on to. It's kept in <code>{path}</code>{repo.visibility === "public" && <>, and this repository is public, so anyone can read it and what {agent} was assuming</>}.</span>
+            <span id="as-hint" class="hint">A sentence is enough, and so is “that's right”. {gone ? <>{agent} is retired, so it won't hear this; it's here for whoever works on this next.</> : <>{agent} gets it as you wrote it, under your name, and so does everyone it passes it on to.</>} It's kept in <code>{path}</code>{repo.visibility === "public" && <>, and this repository is public, so anyone can read it and what {agent} was assuming</>}.</span>
             <Button type="submit" variant="primary">Send</Button>
           </form>
         ) : <p class="small muted">An answer is kept in this repository, and you can't write here. Ask an admin for write access.</p>}

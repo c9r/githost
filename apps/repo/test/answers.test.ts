@@ -76,6 +76,7 @@ function decide(
       byId: PERSON,
       belief: AnswersOps.beliefIn(front),
       askerId: AGENT,
+      askerGone: false,
       toldIds: new Set([AGENT, OTHER]),
     },
     T0,

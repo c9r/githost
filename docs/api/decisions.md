@@ -28,12 +28,17 @@ for: [ana]                  # optional: whom it asks (logins); nobody named: the
 decided: friday             # the answer, written by whoever decides (a /files commit from its page)
 because: The fair is Monday.  # optional: why, in their words; one line, at most 500 characters
 reported: true              # optional: the answer was given in words and recorded by someone else
+assumed_by: ana/scribe      # only where the file answers something an agent was assuming: the agent
+status: 41.2                # and where it said so: its status's id, and which belief, from 1
 ---
 # Ship on Friday?
 
 ## friday
 What choosing it means.
 ```
+
+With `assumed_by`, the heading is what the agent was assuming and `decided` what someone said to it:
+the answer goes to that agent, not to whoever wrote the file.
 
 A file without `decided` is open. Who decided and when are never front-matter keys: they are the
 commit that set `decided` and `because` as they stand (the commit whose file says both while none of

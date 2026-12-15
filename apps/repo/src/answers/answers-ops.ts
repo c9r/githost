@@ -83,6 +83,8 @@ interface Answered extends Answers.Ref {
   readonly byId: Repo.AccountId | null;
   /** Whoever asked the question, or went ahead on the belief it corrects. */
   readonly askerId: Repo.AccountId | null;
+  /** They're revoked or retired, so nobody was told. */
+  readonly askerGone: boolean;
   /** The belief it answers; null for a question (beliefIn). */
   readonly belief: string | null;
   /** The accounts the pass's event tells, the asker aside. */
@@ -111,16 +113,18 @@ function answered(sql: SqlStorage, a: Answered, now: number): void {
   const tell = (
     accountId: Repo.AccountId,
     work: { readonly number: number | null; readonly why: string | null },
+    reached = true,
   ) =>
     AnswersSql.insertTold(sql, answer, {
       accountId,
       number: work.number,
       why: work.why,
       byId: null,
-      reached: true,
+      reached,
       at: now,
     });
-  if (a.askerId !== null) tell(a.askerId, { number: null, why: null });
+  if (a.askerId !== null)
+    tell(a.askerId, { number: null, why: null }, !a.askerGone);
   for (const t of was)
     if (t.accountId !== a.askerId && a.toldIds.has(t.accountId))
       tell(t.accountId, t);

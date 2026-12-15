@@ -178,7 +178,7 @@ const decision: Tool = {
   name: "decision",
   title: "A decision",
   description:
-    "One decision file: its question, options, recommendation and whom it asks; if decided, the answer, who decided (the commit that set it, and who pushed that commit as githost witnessed it), their reason in their own words (`because`), whether it was reported, who has been told of it and about which work (`told`), and what they said back (`replies`); its blob id and body; and whether you may decide it (`viewer.can_decide`). `record` and `project` list open and decided ones.",
+    "One decision file: its question, options, recommendation and whom it asks; if decided, the answer, who decided (the commit that set it, and who pushed that commit as githost witnessed it), their reason in their own words (`because`), whether it was reported, who has been told of it and about which work (`told`), and what they said back (`replies`); for something an agent was assuming, whose it was (`assumed_by`); its blob id and body; and whether you may decide it (`viewer.can_decide`). `record` and `project` list open and decided ones.",
   inputSchema: object({ repo: S.repo, path: DECISION_PATH }, ["repo", "path"]),
   annotations: { title: "A decision", ...READ },
   purpose: COLLAB_PURPOSE,
@@ -237,6 +237,8 @@ const decision: Tool = {
           : null,
       known: decided === null || facts.known,
       asked_by: whoOf(f.added, named),
+      /** The agent whose assumption the title is, and `decided` what someone said to it; null for a question. */
+      assumed_by: first(f.front["assumed_by"]) ?? null,
       // Feedback waits on the asker while the decision is open.
       feedback: decided === null ? whoOf(facts.feedback, named) : null,
       told: (c.after?.told ?? []).map((t) => ({

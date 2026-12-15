@@ -522,6 +522,40 @@ function parentIn(sql: SqlStorage, from: string, value: string): string | null {
       );
 }
 
+/** Whoever a decision's answer goes to first: who asked, or whose assumption it answers. */
+function askerOf(
+  f: Extract<CodeRecordFile, { kind: "decision" }>,
+  was: RecordSql.FileRow | undefined,
+  people: RecordPeople.People,
+): Repo.AccountId | null {
+  const assumer = AnswersOps.assumerIn(f.front);
+  if (assumer !== null) return people.account(assumer);
+  const who =
+    f.asked_by === undefined || f.asked_by === null
+      ? parseWho(was?.added_by ?? null)
+      : people.who(f.asked_by.author);
+  return who?.accountId ?? null;
+}
+
+/** Who asked, for each question a diff answers: the ones to check are still at work. */
+function askersOf(
+  sql: SqlStorage,
+  i: CodeRecordIssues | null,
+  people: RecordPeople.People,
+): Repo.AccountId[] {
+  if (i === null || i.mode !== "diff") return [];
+  return i.files.flatMap((f) => {
+    if ("deleted" in f || f.kind !== "decision") return [];
+    const was = priorOf(sql, f.path);
+    const same = AnswersOps.sameAnswer(
+      AnswersOps.givenIn(f.front),
+      AnswersOps.givenIn(frontOf(was?.front)),
+    );
+    const asker = same ? null : askerOf(f, was, people);
+    return asker === null ? [] : [asker];
+  });
+}
+
 /** Each project's parent key (its schema's), per pass: cleared as applyIssues starts. */
 const parentKeys = new WeakMap<SqlStorage, Map<string, string>>();
 
@@ -1067,14 +1101,7 @@ function tellsOf(
         decidedOf(f.front),
         decidedOf(frontOf(was?.front)),
       ];
-      const assumer = AnswersOps.assumerIn(f.front);
-      const asker =
-        assumer !== null
-          ? people.account(assumer)
-          : ((f.asked_by === undefined || f.asked_by === null
-              ? parseWho(was?.added_by ?? null)
-              : people.who(f.asked_by.author)
-            )?.accountId ?? null);
+      const asker = askerOf(f, was, people);
       // Compared by what the file says, not by whether the walk found the commit: one it didn't
       // (known: false) and finds later isn't a new answer.
       const given = AnswersOps.givenIn(f.front);
@@ -1083,7 +1110,8 @@ function tellsOf(
         const who = f.decided_by ?? by;
         const byId = who === null ? null : people.who(who.author).accountId;
         const belief = AnswersOps.beliefIn(f.front);
-        entry.answer = { given, byId, askerId: asker, belief };
+        const askerGone = asker !== null && people.ended.has(asker);
+        entry.answer = { given, byId, askerId: asker, askerGone, belief };
         const change = NotifyState.facet(
           "answer",
           AnswersOps.answerFacet(
@@ -1094,7 +1122,7 @@ function tellsOf(
           AnswersOps.answerFacet(given, byId, belief !== null),
         );
         for (const id of [
-          ...(asker === null ? [] : [asker]),
+          ...(asker === null || askerGone ? [] : [asker]),
           ...AnswersOps.toldOf(sql, f, ANSWER_TOLD),
         ]) {
           tell.set(id, "answer");
@@ -1605,11 +1633,17 @@ async function compute(access: Repo.ContextAccess, now: number): Promise<void> {
   );
   const people: RecordPeople.People =
     raw === null
-      ? { who: (a) => ({ accountId: null, name: a.name }), account: () => null }
+      ? {
+          who: (a) => ({ accountId: null, name: a.name }),
+          account: () => null,
+          ended: new Set(),
+        }
       : await RecordPeople.people(
           context,
           emailsOf(raw),
           raw.githost === true ? namesOf(sql, raw.issues, next, schemaOf) : [],
+          (found) =>
+            raw.githost === true ? askersOf(sql, raw.issues, found) : [],
         );
   const who = people.who;
   context.storage.transactionSync(() => {

@@ -1758,6 +1758,14 @@ describe("what agents said, over HTTP", () => {
     const { stub } = await repo("private", fakes(roles));
     await send(stub, await agent(AGENT), "POST", "/statuses", said(1, 7));
     expect(await texts(stub, MEMBER, "")).toEqual(["On 7"]);
+    const one = (who: number, id: number) =>
+      call(stub, who, "GET", "/statuses/55/" + String(id));
+    expect(await one(MEMBER, 1)).toMatchObject({
+      status: 200,
+      body: { agentId: AGENT, text: "On 7" },
+    });
+    expect((await one(MEMBER, 2)).status).toBe(404);
+    expect((await one(OTHER, 1)).status).toBe(404);
     expect(await texts(stub, OTHER, "")).toBe(404);
     expect(await texts(stub, null, "")).toBe(404);
   });

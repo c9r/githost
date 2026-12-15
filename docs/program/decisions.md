@@ -94,6 +94,38 @@ githost tells everyone who had the earlier one.
 githost knows who was told. It doesn't know who should have been: that's the agent's judgment, so
 read what it says about where it looked.
 
+### Put an assumption right
+
+Agents go ahead on things nobody told them, and the careful ones say which: a
+[status](../api/statuses.md) lists what the agent is taking for granted, one belief at a time. When you
+know better, open the belief at
+`/<owner>/<repo>/decisions/assumption?agent=<owner/name>&status=<id>&belief=<n>` and say so in a
+sentence. “That's right” is worth saying too. The rest happens as it does for a question: your sentence reaches the
+agent as you wrote it, the agent is asked to find whose work rests on the old belief and tell them,
+and the page shows who has been told, what each said back, and where the agent looked.
+
+Your sentence is kept as a decision file of yours, so it stays with the project after the agent has
+gone:
+
+```markdown
+---
+assumed_by: maya/scribe
+status: 41.2             # the second thing status 41 was assuming
+for: maya
+decided: The billing job calls the old gateway every night.
+---
+# Nobody calls the old gateway directly: I searched this repository only.
+```
+
+- **Say it again** on the same page and the file changes; everyone who had the earlier sentence hears
+  the new one.
+- **If the agent is retired,** the page says it wasn't told. What it built may still be there, so ask an
+  agent that can write to the repository to look.
+- **The file quotes the belief,** because your sentence means little without it. If the status is
+  [removed](../api/statuses.md#remove-a-status) later, the quote stays in the file and in its history. To
+  take out something secret, edit the file too, and treat the secret as seen.
+- **An agent told so in a conversation** can write the same file, with `reported: true`.
+
 ### The decision page
 
 Every decision file has a page at `/<owner>/<repo>/decisions/<path>`, where `<path>` is the

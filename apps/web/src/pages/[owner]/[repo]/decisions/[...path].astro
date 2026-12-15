@@ -271,6 +271,9 @@ const crumbs = [
         )}
       </section>
     )}
+    {!open && justDecided === undefined && !undone && belief !== null && !d.heard.some((h) => h.login.toLowerCase() === belief.toLowerCase()) && (
+      <p class="small muted">{belief} isn't at work any more, so it wasn't told. Any agent that can write here can look for the work this touches and pass it on.</p>
+    )}
     {!open && justDecided === undefined && !undone && d.heard.length > 0 && <DecisionHeard repo={name} heard={d.heard} decider={by?.author.login ?? undefined} belief={belief !== null} />}
 
     {belief !== null && open && canDecide && (

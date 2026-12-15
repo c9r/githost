@@ -24,6 +24,7 @@ import * as RecordBoard from "../src/record/record-board.ts";
 import * as RecordConfig from "../src/record/record-config.ts";
 import * as RecordCounts from "../src/record/record-counts.ts";
 import * as AnswersOps from "../src/answers/answers-ops.ts";
+import * as AnswersSql from "../src/answers/answers-sql.ts";
 import * as RecordOps from "../src/record/record-ops.ts";
 import * as RecordSchema from "../src/record/record-schema.ts";
 import * as RecordSql from "../src/record/record-sql.ts";
@@ -79,6 +80,7 @@ function withEngine(
   access: Repo.ContextAccess,
   engine: Engine.Port,
   codeOwners?: Repo.Context["ports"]["directory"]["codeOwners"],
+  ended?: Repo.Context["ports"]["directory"]["ended"],
 ): Repo.ContextAccess {
   const { context } = access;
   return {
@@ -91,6 +93,7 @@ function withEngine(
         directory: {
           ...context.ports.directory,
           ...(codeOwners === undefined ? {} : { codeOwners }),
+          ...(ended === undefined ? {} : { ended }),
         },
       },
     },
@@ -2115,6 +2118,85 @@ describe("record: the board, similar issues, and decision files", () => {
       [[7, null, null], passedOn],
       null,
     ]);
+  });
+
+  it("an answer goes to the agent that was assuming it, not to whoever wrote the file; to nobody once that agent is retired", async () => {
+    const wren = 2 ** 40 + 5;
+    const front = {
+      assumed_by: "acme/wren",
+      status: "41.2",
+      for: "dave",
+      decided: "Our phone app calls v1.",
+    };
+    const dave = commit(B, SECOND, "13+dave@noreply.127.0.0.1");
+    const file: CodeRecordFile = {
+      path: "decisions/nobody-calls-v1-wren-41-2.md",
+      project: "",
+      kind: "decision",
+      title: "Nobody outside calls v1",
+      front,
+      oid: B,
+      body: "",
+      body_truncated: false,
+      asked_by: dave,
+      decided_by: dave,
+      known: true,
+      changed_by: dave,
+    };
+    const run = (retired: boolean) =>
+      withCollab(async (plain) => {
+        const checked: (readonly number[])[] = [];
+        const access = withEngine(
+          plain,
+          scripted(
+            [full(A, index(A, [])), full(B, index(B, [file], "diff"))],
+            [],
+          ),
+          (_owner, names) =>
+            Promise.resolve({
+              owner: { login: "acme", organization: true },
+              ids: new Map(
+                names.flatMap((n): [string, number][] =>
+                  n === "dave"
+                    ? [[n, 13]]
+                    : n === "acme/wren"
+                      ? [[n, wren]]
+                      : [],
+                ),
+              ),
+            }),
+          (ids) => {
+            checked.push(ids);
+            return Promise.resolve(new Set(retired ? ids : []));
+          },
+        );
+        push(access, ZERO, A, T0);
+        for (let i = 0; i < 2; i += 1) await RecordOps.compute(access, T0 + i);
+        return {
+          checked,
+          tell: access.context.sql
+            .exec<{ payload: string }>(
+              "SELECT payload FROM repo_events WHERE type = 'record.file_changed'",
+            )
+            .toArray()
+            .map((r) => (JSON.parse(r.payload) as { tell: unknown }).tell),
+          told: RecordOps.conversation(access, file.path, "read").after?.told,
+          about: AnswersSql.selectAbout(access.context.sql, ["acme/wren#41.2"]),
+        };
+      });
+    const working = await run(false);
+    expect(working.checked).toEqual([[wren]]);
+    expect(working.tell).toEqual([
+      [{ accountId: wren, reason: "answer", reach: "now" }],
+    ]);
+    expect(working.told).toMatchObject([{ accountId: wren, reached: true }]);
+    expect(working.about).toMatchObject([
+      { said: front.decided, byId: 13, told: 1, replied: 0 },
+    ]);
+    const retired = await run(true);
+    expect(retired.tell.flat()).toEqual([]);
+    expect(retired.told).toMatchObject([{ accountId: wren, reached: false }]);
+    expect(retired.about).toMatchObject([{ told: 0 }]);
   });
 
   it("a decision an agent asks for is delivered as an agent's, though the commit names no owner", async () => {
