@@ -2911,12 +2911,18 @@ const comment: Tool = {
   name: "comment",
   title: "Comment on an issue",
   description:
-    "Adds a comment as you. On an issue file, the file issues/<slug>/<date>-<you>.md beside it, committed as you (a second the same day is -2); on a database issue, a comment row. Two comments at once both land.",
+    'Adds a comment as you. On an issue file, the file issues/<slug>/<date>-<you>.md beside it, committed as you (a second the same day is -2); on a database issue, a comment row. Two comments at once both land. An agent the markdown @-mentions hears it by `reach`, per login: "now" interrupts it if it\'s working or wakes it if it\'s asleep; "send" waits for its next pause. Only someone who can write to the repository may choose "now" (anyone else\'s is sent); a login you don\'t choose for gets the default for its state.',
   inputSchema: object(
     {
       repo: S.repo,
       subject: SUBJECT,
       markdown: { type: "string" },
+      reach: {
+        type: "object",
+        description:
+          'How each agent the markdown mentions hears it, by login: {"builder-7": "now"}. The first 5 mentioned count.',
+        additionalProperties: { type: "string", enum: ["now", "send"] },
+      },
     },
     ["repo", "subject", "markdown"],
   ),
@@ -2929,10 +2935,17 @@ const comment: Tool = {
     const markdown = str(a, "markdown");
     if (subject === undefined || markdown === undefined)
       return "subject and markdown are required";
+    const reach = a.reach;
+    if (
+      reach !== undefined &&
+      (typeof reach !== "object" || reach === null || Array.isArray(reach))
+    )
+      return 'reach must be an object of login to "now" or "send"';
     return {
       method: "POST",
       path: `${conversationPath(r, subject)}/entries`,
-      body: { markdown },
+      // The route judges it (issues/reach.ts).
+      body: { markdown, ...(reach !== undefined ? { reach } : {}) },
     };
   },
   shape(status, data, a, ctx) {

@@ -14,6 +14,7 @@ import type { Kind } from "../directory/directory";
 import type { Actor } from "../repo";
 import { turnAt } from "../pulls/turns";
 import type { FacetChange } from "../events/emit";
+import { type Choices, storedReach } from "./reach";
 
 export interface Db {
   sql: SqlStorage;
@@ -157,11 +158,13 @@ export type CommentRow = {
   resolvedByKind: Kind | null;
   /** The thread's state, for any of its comments (the root's resolved_at). */
   threadResolvedAt: number | null;
+  /** Its commenter's judged reach choices as stored, JSON (issues/reach.ts); null for none. */
+  reach: string | null;
 };
 export const COMMENT_COLS = `id, review AS issue, author, author_kind AS authorKind, author_id AS authorId, author_owner AS authorOwner, author_owner_type AS authorOwnerType, body, at, updated_at AS updatedAt, path, line, side,
   start_line AS startLine, start_side AS startSide, commit_id AS commitId, original_commit_id AS originalCommitId,
   original_line AS originalLine, original_start_line AS originalStartLine, in_reply_to AS inReplyTo, pull_review AS pullReview, revision, diff_hunk AS diffHunk,
-  resolved_at AS resolvedAt, resolved_by AS resolvedBy, resolved_by_kind AS resolvedByKind,
+  resolved_at AS resolvedAt, resolved_by AS resolvedBy, resolved_by_kind AS resolvedByKind, reach,
   CASE WHEN in_reply_to IS NULL THEN resolved_at ELSE (SELECT t.resolved_at FROM comments t WHERE t.id = comments.in_reply_to) END AS threadResolvedAt`;
 export type CommentData = CommentRow & { reactions: ReactionCounts };
 
@@ -662,6 +665,8 @@ export function record(
     self?: string | undefined;
     /** Participants' own state in the subject (events/slots.ts): an assignee's `assigned`. */
     mine?: [string, FacetChange][] | undefined;
+    /** How each mentioned login hears it, as judged (issues/reach.ts), by lowercased login. */
+    reach?: Choices | undefined;
   } = {},
 ): void {
   const participants = new Map<string, Reason>();
@@ -728,9 +733,11 @@ export function record(
         },
         participants: [...participants].map(([login, reason]) => {
           const mine = opts.mine?.find(([l]) => l === login)?.[1];
+          const reach = opts.reach?.[login.toLowerCase()];
           return {
             login,
             reason,
+            ...(reach !== undefined ? { reach } : {}),
             ...(selfReason !== undefined && login === a.name
               ? { self: true }
               : {}),
@@ -1363,6 +1370,8 @@ export function addComment(
   n: number,
   body: string,
   now: number,
+  /** How each mentioned agent hears it, judged (issues/reach.ts judgeReach). */
+  reach: Choices = {},
 ): number {
   const issue = mustIssue(db.sql, n);
   if (issue.locked === 1) refuse(403, "issue is locked");
@@ -1376,7 +1385,7 @@ export function addComment(
           .toArray()[0]?.revision ?? 0)
       : 0;
   db.sql.exec(
-    "INSERT INTO comments (review, author, author_kind, author_id, author_owner, author_owner_type, body, path, line, revision, at) VALUES (?, ?, ?, ?, ?, ?, ?, NULL, NULL, ?, ?)",
+    "INSERT INTO comments (review, author, author_kind, author_id, author_owner, author_owner_type, body, path, line, revision, at, reach) VALUES (?, ?, ?, ?, ?, ?, ?, NULL, NULL, ?, ?, ?)",
     n,
     a.name,
     a.kind,
@@ -1384,6 +1393,7 @@ export function addComment(
     body,
     revision,
     issue.pull === 1 ? turnAt(db.sql, n, now) : now,
+    storedReach(reach),
   );
   const id = db.sql
     .exec<{ id: number }>("SELECT last_insert_rowid() AS id")
@@ -1393,6 +1403,7 @@ export function addComment(
     timeline: false,
     text: body,
     reason: "comment",
+    reach,
   });
   crossReference(db, a, issue, body, now);
   return id;

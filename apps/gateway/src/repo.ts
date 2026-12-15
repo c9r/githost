@@ -84,6 +84,7 @@ import {
 } from "./accounts/ratelimit";
 import * as issues from "./issues/store";
 import { type Result, StoreError } from "./issues/store";
+import type { Choices } from "./issues/reach";
 import * as pending from "./pulls/pending";
 import * as pulls from "./pulls/store";
 import * as threads from "./pulls/threads";
@@ -338,6 +339,11 @@ export interface CommitRequest {
    * so a change to the hooks is one a grant naming .githost/ allows (pushhooks/write.ts).
    */
   hooksGranted?: boolean | undefined;
+  /**
+   * A comment's judged reach choices (issues/reach.ts): kept with each new file's comment id
+   * (record.ts commentFileId) once the commit lands, before the record pass tells anyone.
+   */
+  reach?: Choices | undefined;
 }
 
 export type CommitResult =
@@ -2698,6 +2704,10 @@ export class Repo extends CountedDurableObject<Env> {
   ): Promise<CommitResult> {
     const r = await this.commitFiles(a, req);
     if (!("ok" in r)) return r;
+    if (req.reach !== undefined)
+      for (const e of req.edits)
+        if (e.base === null && e.content !== null)
+          record.commentFileId(this.sql, e.path, req.reach);
     const dec = new TextDecoder();
     record.noteCommitted(this.sql, {
       sha: r.ok.commit,
@@ -8103,7 +8113,13 @@ export type CollabOp =
       mode: "add" | "set" | "remove";
     }
   | { op: "lock"; n: number; locked: boolean; reason: string | null }
-  | { op: "comment"; n: number; body: string }
+  | {
+      op: "comment";
+      n: number;
+      body: string;
+      /** How each mentioned agent hears it, judged by the route (issues/reach.ts). */
+      reach?: Choices | undefined;
+    }
   | { op: "editComment"; id: number; body: string }
   | { op: "deleteComment"; id: number }
   | {
@@ -8251,7 +8267,7 @@ function collabOp(
     case "lock":
       return issues.setLock(db, a, o.n, o.locked, o.reason, now);
     case "comment":
-      return issues.addComment(db, a, o.n, o.body, now);
+      return issues.addComment(db, a, o.n, o.body, now, o.reach ?? {});
     case "editComment":
       return issues.editComment(db, a, o.id, o.body, now);
     case "deleteComment":

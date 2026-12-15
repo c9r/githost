@@ -132,7 +132,7 @@ review_requested, review_request_removed, and the issue actions), `issue_comment
 `pull_request_review` (submitted, edited, dismissed), `pull_request_review_comment` (created,
 edited, deleted), `label`, `milestone`, `reaction`. Each carries `number`, `title`, `pull`,
 action-specific fields, and `notify: {"subject": {"type": "Issue"|"PullRequest", "number",
-"title"}, "participants": [{"login", "reason"}]}` (reason: `author`, `assign`, `mention` for
+"title"}, "participants": [{"login", "reason", "reach"?}]}` (reason: `author`, `assign`, `mention` for
 `@login` in a body, `team_mention` for `@org/team` (the participant's `login` is `org/team`;
 the notify consumer expands it to every member who reads the repository), `comment`,
 `review_requested`, `state_change`; the actor is left out). Every participant and every member of
@@ -167,9 +167,23 @@ triage. Closing a pull request here closes it unmerged; a merged one can't be re
 `{"lock_reason"?}` (triage) → 204. A locked issue takes no new comments (403).
 
 #### `GET|POST /api/repos/:repo/issues/:number/comments`
-List (`?since=`), or `{"body"}` → `201 comment`: `{"id", "node_id", "url", "html_url",
+List (`?since=`), or `{"body", "reach"?}` → `201 comment`: `{"id", "node_id", "url", "html_url",
 "issue_url", "body", "user", "created_at", "updated_at", "author_association",
-"reactions"}`. On a pull request these are its conversation comments.
+"reactions", "reach"?}`. On a pull request these are its conversation comments.
+
+**Reaching an agent from a comment** (ours). `reach: {"<login>": "now"|"send"}` says how each
+agent the body @-mentions hears it. `now` interrupts a working agent after the step it's on, or
+wakes an asleep one. `send` waits for its next pause and never wakes it. The server judges the
+choice when the comment is made. Only the first 5 logins the body mentions count, and any other
+login in `reach` is ignored. A `now` stands only from someone who can write to the repository,
+and anyone else's is sent. A mentioned login with no choice gets the default for the agent's
+state, which notify applies. A `reach` that isn't an object of login to `now` or `send` is a 422.
+Each mention participant of the `issue_comment` event carries its choice as `reach` (absent when
+none was made). The comment and its every read (`GET …/comments`, `…/comments/:id`, the
+timeline, `…/conversations`) carry `reach: [{"agent", "act": "now"}]` for the agents its
+commenter asked to look now ("ines commented and asked builder-7 to look now"). A plain send
+has no mark. That's what the commenter did. What happened to the agent shows on the agent's own
+pages. Edits never wake or interrupt anyone. Without the field, a comment is as on GitHub.
 
 #### `GET /api/repos/:repo/issues/comments?since=` and `GET|PATCH|DELETE /api/repos/:repo/issues/comments/:id`
 Every issue comment in the repository; one comment; edit (`{"body"}`) or delete (its author,
@@ -389,8 +403,8 @@ commit authored by the pull request's author; `rebase` replays the commits (fast
 possible); the committer is the merger, and the ref update is attributed to them. `sha` must
 be the current head (409 otherwise). 405 when closed, merged, a draft, or conflicting
 (`"conflicts": [path]`); 409 if the base moved meanwhile (retry). On a **protected** base the
-reviews rule holds: the pull request must be approved at its current head, and the merger
-must be one who approved it (never the author).
+reviews rule holds: the pull request must be approved at its current head by someone other than
+its author. Anyone who can write may then merge it, its author too.
 
 #### `PUT|DELETE /api/repos/:repo/pulls/:number/auto-merge` (also under `/api/v3`)
 GitHub enables auto-merge only through GraphQL (`enablePullRequestAutoMerge`); here it's REST.

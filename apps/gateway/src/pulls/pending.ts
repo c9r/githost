@@ -46,7 +46,7 @@ const COMMENT_COLS = `c.id, p.pull AS issue, p.by AS author, p.by_kind AS author
   p.by_owner_type AS authorOwnerType, c.body, c.created_at AS at, c.updated_at AS updatedAt, c.path, c.line, c.side,
   c.start_line AS startLine, c.start_side AS startSide, c.commit_id AS commitId, c.commit_id AS originalCommitId,
   c.line AS originalLine, c.start_line AS originalStartLine, c.in_reply_to AS inReplyTo, c.review AS pullReview,
-  c.revision, c.diff_hunk AS diffHunk, NULL AS resolvedAt, NULL AS resolvedBy, NULL AS resolvedByKind, NULL AS threadResolvedAt`;
+  c.revision, c.diff_hunk AS diffHunk, NULL AS resolvedAt, NULL AS resolvedBy, NULL AS resolvedByKind, NULL AS threadResolvedAt, NULL AS reach`;
 
 /**
  * The next id of `table`'s AUTOINCREMENT sequence, taken now: the table never hands it out, so a

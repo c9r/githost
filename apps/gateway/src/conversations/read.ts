@@ -3,6 +3,7 @@
 // knows where a shape C comment lives); database subjects from issues/store.ts.
 import type { SqlStorage } from "@cloudflare/workers-types";
 import * as record from "../repo/record";
+import { choicesOf, reachField } from "../issues/reach";
 import {
   getIssue,
   type IssueData,
@@ -91,6 +92,7 @@ function fileEntry(e: record.Entry, kind: string | null): Entry {
     markdown: e.markdown,
     truncated: e.truncated,
     edited: e.edited,
+    ...(e.reach !== undefined ? { reach: e.reach } : {}),
   };
 }
 
@@ -220,6 +222,7 @@ function issueConversation(
     truncated: false,
     edited:
       cm.updatedAt !== null && cm.updatedAt > cm.at ? iso(cm.updatedAt) : null,
+    ...reachField(choicesOf(cm.reach)),
   }));
   // This page's span of the timeline: from its first entry to the next page's first (≤ 4 × PAGE events).
   const from = page === 1 ? 0 : (items[0]?.at ?? Number.MAX_SAFE_INTEGER);

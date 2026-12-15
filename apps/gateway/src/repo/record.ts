@@ -34,6 +34,12 @@ import {
 } from "./issue-schema";
 import type { AccountRef } from "../directory/directory";
 import { lookupAccounts } from "../registry-client";
+import {
+  type Choices,
+  marksOf,
+  type ReachMark,
+  storedReach,
+} from "../issues/reach";
 
 /** How long after a ref update the summary is computed (later updates in the window ride along). */
 export const RECORD_DELAY_MS = 1500;
@@ -1273,13 +1279,25 @@ export const FILE_COMMENT_BASE = 1_500_000_000;
  * A comment file's id: given the first time its path is seen (the index, or githost's own write
  * that made it), the next after the last, and kept after. Two statements.
  */
-export function commentFileId(sql: SqlStorage, path: string): number {
+export function commentFileId(
+  sql: SqlStorage,
+  path: string,
+  /** Its commenter's judged reach choices (issues/reach.ts), kept with the id when given. */
+  reach?: Choices,
+): number {
   sql.exec(
     `INSERT OR IGNORE INTO file_comment_ids (id, path)
      SELECT MAX(COALESCE((SELECT MAX(id) FROM file_comment_ids), 0), ?) + 1, ?`,
     FILE_COMMENT_BASE,
     path,
   );
+  const stored = reach === undefined ? null : storedReach(reach);
+  if (stored !== null)
+    sql.exec(
+      "UPDATE file_comment_ids SET reach = ? WHERE path = ?",
+      stored,
+      path,
+    );
   return sql
     .exec<{ id: number }>(
       "SELECT id FROM file_comment_ids WHERE path = ?",
@@ -1322,7 +1340,7 @@ export function fileCommentById(
     .exec<
       EntryRow & { issue: string; number: number | null; kind: string | null }
     >(
-      `SELECT c.path, c.body, c.asked_author, c.asked_at, cp.agent, c.at, c.issue, fn.number,
+      `SELECT c.path, c.body, c.asked_author, c.asked_at, cp.agent, c.at, c.issue, fn.number, x.reach,
          json_extract(c.asked_author, '$.kind') AS kind
        FROM file_comment_ids x JOIN record_issues c ON c.path = x.path AND c.kind = 'comment'
        LEFT JOIN commit_pushes cp ON cp.oid = c.asked_sha
@@ -3036,6 +3054,8 @@ export type Entry = {
   truncated: boolean;
   /** When it last changed, if that was after the commit that added it (an edit); null otherwise. */
   edited: string | null;
+  /** The agents its commenter asked to look now (issues/reach.ts); absent when none. */
+  reach?: ReachMark[] | undefined;
 };
 /** One commit in an issue's history (docs/api/record.md "History"). */
 export type HistoryEntry = {
@@ -3149,11 +3169,14 @@ type EntryRow = {
   agent: string | null;
   /** When the file last changed (its own last commit). */
   at: number;
+  /** A comment's judged reach choices (file_comment_ids.reach, issues/reach.ts); null for an issue's opening. */
+  reach: string | null;
 };
 
 function entryOf(r: EntryRow): Entry {
   const body = r.body ?? "";
   const truncated = body.endsWith("\u0000");
+  const reach = marksOf(r.reach);
   return {
     path: r.path,
     author: askerOf(r.asked_author, r.asked_at, r.agent),
@@ -3161,6 +3184,7 @@ function entryOf(r: EntryRow): Entry {
     truncated,
     // Changed since the commit that added it: an edit, by git or through githost.
     edited: r.asked_at !== null && r.at > r.asked_at ? when(r.at) : null,
+    ...(reach.length > 0 ? { reach } : {}),
   };
 }
 
@@ -3185,7 +3209,7 @@ export function readConversation(
         diverged: number;
       }
     >(
-      `SELECT i.path, i.project, i.title, i.front, i.at, i.branch, i.diverged, i.body, i.asked_author, i.asked_at, cp.agent
+      `SELECT i.path, i.project, i.title, i.front, i.at, i.branch, i.diverged, i.body, i.asked_author, i.asked_at, cp.agent, NULL AS reach
        FROM record_issues i LEFT JOIN commit_pushes cp ON cp.oid = i.asked_sha
        WHERE i.path = ? AND i.kind = 'issue'`,
       path,
@@ -3194,9 +3218,10 @@ export function readConversation(
   if (issue === undefined) return null;
   const page = sql
     .exec<EntryRow & { total: number; sort: string }>(
-      `SELECT c.path, c.body, c.asked_author, c.asked_at, cp.agent, c.at, c.sort,
+      `SELECT c.path, c.body, c.asked_author, c.asked_at, cp.agent, c.at, c.sort, x.reach,
          (SELECT COUNT(*) FROM record_issues WHERE kind = 'comment' AND issue = ?) AS total
        FROM record_issues c LEFT JOIN commit_pushes cp ON cp.oid = c.asked_sha
+       LEFT JOIN file_comment_ids x ON x.path = c.path
        WHERE c.kind = 'comment' AND c.issue = ? AND c.sort > ?
        ORDER BY c.sort LIMIT ?`,
       path,

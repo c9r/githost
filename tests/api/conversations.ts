@@ -19,6 +19,7 @@ interface Entry {
   truncated: boolean;
   edited: string | null;
   body_html?: string;
+  reach?: { agent: string; act: "now" }[];
 }
 interface Subject {
   id: string;
@@ -1762,6 +1763,111 @@ export async function run(t: Helpers) {
         ],
         ["closed", true, false, ["file:projects/geo/issues/tiles.md"]],
         "shipped closes geo's issue: GET /issues and the Issues tab agree with the issue itself",
+      );
+    },
+  );
+  await check(
+    "conversations: a comment asks the agents it mentions to look now, as the server judges it",
+    async () => {
+      // An issue file's comment: `reach` per mentioned login; only mentions count, a `now` from a
+      // writer stands, and the read says who was asked to look now (a send is a plain comment).
+      const opened = await post(
+        "",
+        { title: "Reach the builder", markdown: "Who builds it?" },
+        writer,
+      );
+      eq(opened.status, 201, `open: ${opened.text}`);
+      const subject = opened.json.subject ?? "";
+      const bad = await post(
+        `/${enc(subject)}/entries`,
+        { markdown: "@kin look", reach: { kin: "soon" } },
+        writer,
+      );
+      eq(bad.status, 422, `a choice that isn't now or send: ${bad.text}`);
+      const said = await post(
+        `/${enc(subject)}/entries`,
+        {
+          markdown: "@kin, @yo and @zed: is it built?",
+          reach: { kin: "now", yo: "send", nobody: "now" },
+        },
+        writer,
+      );
+      eq(said.status, 201, `comment: ${said.text}`);
+      const v = (
+        await until(
+          () => read(subject),
+          (x) => x.status === 200 && x.json.count === 1,
+          "the comment indexed",
+        )
+      ).json;
+      eq(
+        v.entries[1]?.reach,
+        [{ agent: "kin", act: "now" }],
+        "the file comment's read: kin asked to look now",
+      );
+      eq(v.entries[0]?.reach, undefined, "the opening asks no one");
+      await git(
+        work,
+        "fetch",
+        "-q",
+        remote(R, writer),
+        "main:refs/remotes/origin/main",
+      );
+      const msg = await git(
+        work,
+        "log",
+        "-1",
+        "--format=%B",
+        said.json.commit ?? "",
+      );
+      expect(
+        msg.includes("\n\nReach-Now: kin"),
+        `the commit's trailer: ${msg}`,
+      );
+      // A database comment, over GitHub's route: the same field, on the comment and its reads.
+      const n = await ok<{ number: number }>("POST", `/api/repos/${R}/issues`, {
+        auth: bearer(writer),
+        body: { title: "Reach in rows", body: "." },
+      });
+      const refused = await call(
+        "POST",
+        `/api/repos/${R}/issues/${n.number}/comments`,
+        { auth: bearer(writer), body: { body: "@kin", reach: ["kin"] } },
+      );
+      eq(refused.status, 422, `reach as a list: ${refused.text}`);
+      const c = await ok<{ id: number; reach?: unknown }>(
+        "POST",
+        `/api/repos/${R}/issues/${n.number}/comments`,
+        {
+          auth: bearer(other),
+          body: {
+            body: "@Kin and @yo, a look?",
+            reach: { "@kin": "now", yo: "send" },
+          },
+        },
+      );
+      eq(c.reach, [{ agent: "kin", act: "now" }], "the made comment says so");
+      const got = await ok<{ reach?: unknown }>(
+        "GET",
+        `/api/repos/${R}/issues/comments/${c.id}`,
+        { auth: bearer(reader) },
+      );
+      eq(
+        got.reach,
+        [{ agent: "kin", act: "now" }],
+        "and its read, to a reader",
+      );
+      const plain = await ok<{ reach?: unknown }>(
+        "POST",
+        `/api/repos/${R}/issues/${n.number}/comments`,
+        { auth: bearer(other), body: { body: "@kin, when you can." } },
+      );
+      eq(plain.reach, undefined, "no choice: no mark");
+      const dbv = (await read(`issue:${n.number}`)).json;
+      eq(
+        dbv.entries.map((e) => e.reach),
+        [undefined, [{ agent: "kin", act: "now" }], undefined],
+        "the database conversation's entries",
       );
     },
   );

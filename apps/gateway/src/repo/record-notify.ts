@@ -37,6 +37,7 @@ import {
   teamMentions,
 } from "../issues/store";
 import type { Front, RawIssueFile } from "./record";
+import { type Choices, choicesOf } from "../issues/reach";
 
 /** A diff's files, at most (the engine's record/issues.rs MAX_FILES). */
 export const DIFF_FILES = 500;
@@ -320,7 +321,20 @@ function addTo(
         ? had.reason
         : reason,
     ...(merged !== undefined ? { state: merged } : {}),
+    ...(had?.reach !== undefined ? { reach: had.reach } : {}),
   });
+}
+
+/** A comment file's judged reach (file_comment_ids.reach, issues/reach.ts): none when it has no id or chose nothing. DO-local. */
+function fileCommentReach(sql: SqlStorage, path: string): Choices {
+  return choicesOf(
+    sql
+      .exec<{ reach: string | null }>(
+        "SELECT reach FROM file_comment_ids WHERE path = ?",
+        path,
+      )
+      .toArray()[0]?.reach,
+  );
 }
 
 /** Who filed an issue: the agent that pushed its adding commit, else its author's login. */
@@ -496,15 +510,29 @@ export function notifyAfter(
     // Mentions, as a database issue's (issues/store.ts record): each login and `@org/team` the
     // body or a comment file on it names that it didn't before. notify resolves them: a bare
     // `@name` in the owner's repository is the owner's agent of that name, `@owner/name` the agent.
-    const said: [string, string][] = [[old?.body ?? "", now.body]];
+    // A comment file written through githost carries its commenter's judged reach (issues/reach.ts,
+    // kept with its id): each mention it chose for is told how to hear it.
+    const said: [string, string, Choices][] = [[old?.body ?? "", now.body, {}]];
     for (const c of files)
       if (c.kind === "comment" && c.issue === path)
-        said.push([snap.rows.get(c.path)?.body ?? "", c.body]);
+        said.push([
+          snap.rows.get(c.path)?.body ?? "",
+          c.body,
+          // New only: an edit's added mention is sent, never woken (DESIGN.md).
+          snap.rows.get(c.path) === undefined
+            ? fileCommentReach(sql, c.path)
+            : {},
+        ]);
     let teams = 0;
-    for (const [was, is] of said) {
+    for (const [was, is, reach] of said) {
       const had = new Set(peopleMentions(was).map((l) => l.toLowerCase()));
       for (const m of peopleMentions(is))
-        if (!had.has(m.toLowerCase())) addTo(people, m, "mention", undefined);
+        if (!had.has(m.toLowerCase())) {
+          addTo(people, m, "mention", undefined);
+          const choice = reach[m.toLowerCase()];
+          const p = people.get(m.toLowerCase());
+          if (choice !== undefined && p !== undefined) p.reach = choice;
+        }
       const hadTeams = new Set(teamMentions(was));
       for (const t of teamMentions(is))
         // A database issue's bound, for the whole event: each team is ≤ 50 members in notify.
