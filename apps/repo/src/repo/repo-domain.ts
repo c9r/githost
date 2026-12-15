@@ -314,6 +314,10 @@ class RepoDomain extends DurableObject<Env> {
     const context = this.initContext();
     if (context === undefined || context.entity.state !== "live")
       return notFound();
+    requireAccepted(
+      matchRoute(REPO_ROUTES, routing.request.method, "/").route,
+      opened,
+    );
     const access: Repo.ContextAccess = {
       context,
       claims: opened?.claims,

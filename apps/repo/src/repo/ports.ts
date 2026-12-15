@@ -3,7 +3,10 @@
 // directory/repos-d1 moves into this Worker; the Port interface stays as it is).
 import type { Env } from "../cloudflare.ts";
 import { HttpError } from "@githost/lib/http-error";
+import { Conflict, reads } from "@githost/directory/d1";
 import * as DirectoryRead from "@githost/directory/read";
+import { renameRepo } from "@githost/directory/repos";
+import { DIRECTORY_MIGRATIONS } from "@githost/directory/schema";
 import type * as Engine from "./engine-port.ts";
 import * as InboxClient from "../inbox/inbox-client.ts";
 import * as TenantClient from "../tenant/tenant-client.ts";
@@ -172,6 +175,22 @@ function directoryPort(env: Env): Directory.Port {
       for (const [id, a] of named.accounts) out.set(id, a.login);
       for (const [id, g] of named.agents) out.set(id, g.login);
       return out;
+    },
+    async rename(repoId, name) {
+      try {
+        await renameRepo(
+          {
+            reads: reads(env.directory),
+            expected: DIRECTORY_MIGRATIONS.length,
+          },
+          repoId,
+          name,
+        );
+        return "renamed";
+      } catch (e) {
+        if (e instanceof Conflict) return "taken";
+        throw e;
+      }
     },
     async move(repoId, ownerId, tenantId) {
       await env.directory.batch([
