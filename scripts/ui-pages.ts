@@ -120,26 +120,36 @@ export function shots(s: Seed): Shot[] {
     },
     {
       id: "project",
-      title: "A project's page: geocoding in orbit (status, plan, its board)",
-      path: "/acceptance/orbit/projects/projects/geocoding",
+      title: "A project's overview: geocoding in orbit (status, plan, what's being worked)",
+      path: "/acceptance/orbit/projects/projects/geocoding/overview",
     },
     {
       id: "board",
       title:
-        "The board: orbit's issue files by state, rolled up from its projects",
-      path: "/acceptance/orbit/projects/board",
+        "Projects: every project's board in orbit, the picker and Board | List above it",
+      path: "/acceptance/orbit/projects",
+    },
+    {
+      id: "board-project",
+      title: "One project's board: geocoding in orbit, its status line under the picker",
+      path: "/acceptance/orbit/projects/projects/geocoding",
+    },
+    {
+      id: "board-list",
+      title: "The list: orbit's issues grouped by state, in priority order",
+      path: "/acceptance/orbit/projects?view=list",
     },
     {
       id: "board-lanes",
       title:
-        "The board by assignee: each person's open cards in orbit, as their queue",
-      path: "/acceptance/orbit/projects/board?by=assignees",
+        "The board in swimlanes by assignee: each person's open cards in orbit, as their queue",
+      path: "/acceptance/orbit/projects?lanes=assignee",
     },
     {
       id: "board-due",
       title:
         "The board due by a date: only cards with one on or before it, and the way back to every issue",
-      path: "/acceptance/orbit/projects/board?due=2099-12-31",
+      path: "/acceptance/orbit/projects?due=2099-12-31",
     },
     {
       id: "issue-file",
