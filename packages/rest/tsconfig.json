@@ -1,0 +1,15 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "target": "es2024",
+    "module": "nodenext",
+    "moduleResolution": "nodenext",
+    "lib": ["es2024"],
+    "types": ["@githost/lib/runtime", "node"],
+    "allowImportingTsExtensions": true,
+    "noEmit": true
+  },
+  // rest runs in the Workers and calls auth's and repo's clients, whose `response.json<T>()` is the
+  // runtime's (lib's runtime.d.ts); Node's types are for node:test and node:sqlite in the tests.
+  "include": ["src", "test"]
+}
