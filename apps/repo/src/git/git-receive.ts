@@ -222,6 +222,9 @@ function commitReceive(access: Repo.ContextAccess, req: ReceiveCommit): Report {
   const subject = subjectOf(access);
   return context.storage.transactionSync((): Report => {
     const now = Date.now();
+    // The engine retired the grant's forget keys before it checked anything, whatever it answered.
+    if (req.outcome.kind === "received")
+      PacksSql.dropForgotten(sql, req.outcome.forgotten);
     const receive = PacksSql.takeReceive(sql, req.id);
     // Gone: the expiry ran first, and released it.
     if (receive === undefined)
@@ -274,7 +277,13 @@ function commitReceive(access: Repo.ContextAccess, req: ReceiveCommit): Report {
     const going: Refs.Command[] = [];
     const bypass = new Set(req.bypass);
     for (const c of req.commands) {
-      const error = updateRefusal(c, facts, rules, req.scopes);
+      const error = updateRefusal(
+        c,
+        facts,
+        rules,
+        req.scopes,
+        bypass.has(c.ref),
+      );
       if (error !== null) refusals.push({ ref: c.ref, error });
       else
         going.push({
@@ -344,7 +353,6 @@ function commitReceive(access: Repo.ContextAccess, req: ReceiveCommit): Report {
         PacksSql.insertGarbage(sql, receive.packKey, "no ref applied", now);
       PacksActor.enqueueSettle(context, receive, 0);
     }
-    PacksSql.dropForgotten(sql, o.forgotten);
     return {
       unpack: "ok",
       refs: [
