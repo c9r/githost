@@ -527,9 +527,8 @@ describe("forks", () => {
       },
     );
     expect(hooked.status).toBe(403);
-    expect(await hooked.json()).toMatchObject({
-      message: expect.stringContaining(".githost/register.ts"),
-    });
+    const why = await hooked.json<{ message: string }>();
+    expect(why.message).toContain(".githost/register.ts");
     changedPaths = ["README.md"];
 
     const diverged = await sync();
