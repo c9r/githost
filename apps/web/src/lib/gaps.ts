@@ -163,6 +163,14 @@ export const GAPS = {
     closes:
       "plat-retire (a description on auth's Account profile, set by org owners)",
   },
+  "repo-people": {
+    missing:
+      "a repository's people for every reader (trimmed outside the org), each team by slug with each source's role, paged by login",
+    meanwhile:
+      "only the repository's admins see the list, a page by account id with how each reaches it; everyone else sees the owner",
+    closes:
+      "plat-git (Tenant's people: a reader rule, sources with team and role, a login cursor)",
+  },
 } as const satisfies Record<
   string,
   { missing: string; meanwhile: string; closes: string }
