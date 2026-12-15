@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import * as IssuesOps from "../src/issues/issues-ops.ts";
 import * as IssuesSql from "../src/issues/issues-sql.ts";
 import * as PullsOps from "../src/pulls/pulls-ops.ts";
+import * as PullsParse from "../src/pulls/pulls-parse.ts";
 import * as PullsSql from "../src/pulls/pulls-sql.ts";
 import type * as Pulls from "../src/pulls/pulls.ts";
 import type * as Repo from "../src/repo/repo.ts";
@@ -768,5 +769,255 @@ describe("pulls: linked pull requests on an issue page", () => {
         mergedAt: null,
       },
     ]);
+  });
+});
+
+describe("pulls: reach on reviews and line comments", () => {
+  it("judges a line comment's and a review's reach like a comment's, and a pending review's at submit", async () => {
+    const out = await withCollab((access) => {
+      const { sql } = access.context;
+      const n = open(access).number;
+      const asked = new Map<number, "now" | "send">([
+        [21, "now"],
+        [22, "send"],
+        [99, "now"],
+      ]);
+      const line = { path: "a.ts", body: "@a look", line: 3 };
+      const byWriter = PullsOps.commentOnLine(
+        access,
+        owner,
+        n,
+        { ...line, mentions: [21, 22], reach: asked },
+        T0 + 1,
+      );
+      // `now` stands only from someone who can write here.
+      const byReader = PullsOps.commentOnLine(
+        access,
+        reader,
+        n,
+        { ...line, mentions: [21, 22], reach: asked },
+        T0 + 2,
+      );
+      const review = PullsOps.submitReview(
+        access,
+        owner,
+        n,
+        {
+          event: "COMMENT",
+          body: "@a see",
+          mentions: [21],
+          reach: new Map([[21, "now"]]),
+        },
+        T0 + 3,
+      );
+      PullsOps.submitReview(
+        access,
+        owner,
+        n,
+        { body: "draft", comments: [line] },
+        T0 + 4,
+      );
+      const pending = PullsOps.submitPending(
+        access,
+        owner,
+        n,
+        "COMMENT",
+        undefined,
+        T0 + 5,
+        { mentions: [22], reach: new Map([[22, "now"]]) },
+      );
+      const payloads = (type: string) =>
+        sql
+          .exec<{ payload: string }>(
+            "SELECT payload FROM repo_events WHERE type = ? ORDER BY seq",
+            type,
+          )
+          .toArray()
+          .map((r) => (JSON.parse(r.payload) as { reach?: unknown }).reach);
+      return {
+        writer: byWriter.reach,
+        reader: "reach" in byReader,
+        review: review.reach,
+        pending: pending.reach,
+        reread: PullsSql.selectReviewComment(sql, 1001, byWriter.commentId)
+          ?.reach,
+        comments: payloads("pulls.review_comment_created"),
+        reviews: payloads("pulls.review_submitted"),
+      };
+    });
+    expect(out.writer).toEqual([{ accountId: 21, act: "now" }]);
+    expect(out.reader).toBe(false);
+    expect(out.review).toEqual([{ accountId: 21, act: "now" }]);
+    expect(out.pending).toEqual([{ accountId: 22, act: "now" }]);
+    expect(out.reread).toEqual([{ accountId: 21, act: "now" }]);
+    expect(out.comments).toEqual([
+      { "21": "now", "22": "send" },
+      { "21": "send", "22": "send" },
+      // The pending review's draft comment: its reach was asked for the review, at submit.
+      undefined,
+    ]);
+    expect(out.reviews).toEqual([{ "21": "now" }, { "22": "now" }]);
+  });
+
+  it("reads mentions and reach off the wire, the first fifty mentions once each", () => {
+    const many = [21, 21, ...Array.from({ length: 60 }, (_, i) => 100 + i)];
+    const line = PullsParse.parseLineComment({
+      path: "a.ts",
+      body: "@a look",
+      line: 3,
+      mentions: many,
+      reach: { "21": "now", "100": "send" },
+    });
+    const submit = PullsParse.parseSubmit({
+      event: "COMMENT",
+      mentions: [21],
+      reach: { "21": "now" },
+    });
+    const review = PullsParse.parseReview({
+      event: "COMMENT",
+      body: "see",
+      mentions: [22],
+      reach: { "22": "send" },
+      comments: [
+        {
+          path: "a.ts",
+          body: "x",
+          line: 1,
+          mentions: [23],
+          reach: { "23": "now" },
+        },
+      ],
+    });
+    expect(line.mentions).toEqual([21, ...many.slice(2, 51)]);
+    expect([...(line.reach ?? new Map())]).toEqual([
+      [21, "now"],
+      [100, "send"],
+    ]);
+    expect(submit.mentions).toEqual([21]);
+    expect([...submit.reach]).toEqual([[21, "now"]]);
+    expect(review.mentions).toEqual([22]);
+    expect([...(review.reach ?? new Map())]).toEqual([[22, "send"]]);
+    expect(review.comments?.[0]?.mentions).toEqual([23]);
+    expect([...(review.comments?.[0]?.reach ?? new Map())]).toEqual([
+      [23, "now"],
+    ]);
+  });
+
+  it("tells each account a review mentions once, records them as mentioned, and refuses them on a draft", async () => {
+    const out = await withCollab((access) => {
+      const { sql } = access.context;
+      const n = open(access).number;
+      const line = { path: "a.ts", body: "@a", line: 3, mentions: [21, 22] };
+      PullsOps.submitReview(
+        access,
+        owner,
+        n,
+        {
+          event: "COMMENT",
+          body: "@a @c",
+          mentions: [21, 23],
+          comments: [line, { ...line, mentions: [21, 24] }],
+        },
+        T0 + 1,
+      );
+      const draft = thrown(() =>
+        PullsOps.submitReview(
+          access,
+          owner,
+          n,
+          { body: "draft", comments: [{ ...line, reach: new Map() }] },
+          T0 + 2,
+        ),
+      ).status;
+      const events = sql
+        .exec<{ type: string; mentions: string | null }>(
+          "SELECT type, mentions FROM repo_events WHERE type IN ('pulls.review_comment_created', 'pulls.review_submitted') ORDER BY seq",
+        )
+        .toArray()
+        .map((r) => [
+          r.type,
+          r.mentions === null ? [] : (JSON.parse(r.mentions) as number[]),
+        ]);
+      const mentioned = sql
+        .exec<{ account_id: number }>(
+          "SELECT account_id FROM issue_mentions WHERE number = ? ORDER BY account_id",
+          n,
+        )
+        .toArray()
+        .map((r) => r.account_id);
+      return { draft, events, mentioned };
+    });
+    expect(out.events).toEqual([
+      ["pulls.review_comment_created", [21, 22]],
+      ["pulls.review_comment_created", [24]],
+      ["pulls.review_submitted", [23]],
+    ]);
+    expect(out.mentioned).toEqual([21, 22, 23, 24]);
+    expect(out.draft).toBe(422);
+  });
+
+  it("tells at most fifty accounts a review, each at the strongest reach any of its texts asked", async () => {
+    const out = await withCollab((access) => {
+      const { sql } = access.context;
+      const n = open(access).number;
+      const ids = (from: number) =>
+        Array.from({ length: 30 }, (_, i) => 100 + from + i);
+      PullsOps.submitReview(
+        access,
+        owner,
+        n,
+        {
+          event: "COMMENT",
+          body: "@a",
+          mentions: [21],
+          reach: new Map([[21, "now" as const]]),
+          comments: [
+            { path: "a.ts", body: "@a", line: 1, mentions: [21, ...ids(0)] },
+            { path: "a.ts", body: "x", line: 2, mentions: ids(30) },
+          ],
+        },
+        T0 + 1,
+      );
+      const rows = sql
+        .exec<{ type: string; mentions: string | null; payload: string }>(
+          "SELECT type, mentions, payload FROM repo_events WHERE type IN ('pulls.review_comment_created', 'pulls.review_submitted') ORDER BY seq",
+        )
+        .toArray();
+      const told = rows.flatMap((r) =>
+        r.mentions === null ? [] : (JSON.parse(r.mentions) as number[]),
+      );
+      const firstReach = (
+        JSON.parse(rows[0]?.payload ?? "{}") as {
+          reach?: Record<string, string>;
+        }
+      ).reach;
+      // A pending review refuses mentions on its summary, and on a draft added to it.
+      const summary = thrown(() =>
+        PullsOps.submitReview(
+          access,
+          owner,
+          n,
+          { body: "@a", mentions: [21] },
+          T0 + 2,
+        ),
+      ).status;
+      PullsOps.submitReview(access, owner, n, { body: "draft" }, T0 + 3);
+      const added = thrown(() =>
+        PullsOps.addPendingComment(
+          access,
+          owner,
+          n,
+          { path: "a.ts", body: "@a", line: 4, mentions: [21] },
+          T0 + 4,
+        ),
+      ).status;
+      return { told, firstReach, summary, added };
+    });
+    expect(new Set(out.told).size).toBe(50);
+    expect(out.told).toHaveLength(50);
+    // The comment named 21 without a reach; the summary asked "now", and the strongest stands.
+    expect(out.firstReach).toEqual({ "21": "now" });
+    expect(out.summary).toBe(422);
+    expect(out.added).toBe(422);
   });
 });
