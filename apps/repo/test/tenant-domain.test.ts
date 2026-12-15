@@ -2857,6 +2857,37 @@ describe("roles for an Inbox's settle", () => {
         })
       ).status,
     ).toBe(400);
+    // With limits, the branches a direct grant keeps writes to; nothing where the org gives write.
+    const narrow = (id: number) =>
+      runInDurableObject(
+        env.TenantDomain.getByName(o),
+        (_: TenantDomain, state: DurableObjectState) => {
+          state.storage.sql.exec(
+            "INSERT OR REPLACE INTO access (repo_id, account_id, role, refs, paths) VALUES (?, ?, 'write', ?, NULL)",
+            REPOS.orgRepo,
+            id,
+            JSON.stringify(["refs/heads/bot/**"]),
+          );
+        },
+      );
+    await narrow(A.stranger);
+    await narrow(A.person);
+    expect(
+      await ok(o, "POST", "/reach/roles", repoSvc("authorize"), {
+        repos: [REPOS.orgRepo],
+        accounts: [A.person, A.stranger],
+        limits: true,
+      }),
+    ).toEqual({
+      roles: [
+        { ...at(A.person, "admin"), refs: null, paths: null },
+        {
+          ...at(A.stranger, "write"),
+          refs: ["refs/heads/bot/**"],
+          paths: null,
+        },
+      ],
+    });
   });
 
   it("answers each pair's role in one call, leaves out the rest, and refuses past its bound", async () => {

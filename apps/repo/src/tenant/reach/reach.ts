@@ -136,6 +136,8 @@ interface RolesBody {
    * a collaborator, as GitHub's `GET /repos/:o/:r/collaborators/:username` asks.
    */
   readonly granted?: boolean | undefined;
+  /** Each pair's writes too: the branches and paths its direct grant keeps it to. */
+  readonly limits?: boolean | undefined;
 }
 
 const MAX_ROLES_REPOS = 20;
@@ -161,6 +163,12 @@ interface RolesAnswer {
     readonly repoId: number;
     readonly accountId: number;
     readonly role: Role;
+    /**
+     * With `limits`: the patterns its direct grant keeps its writes to (null: every branch, every
+     * path). Null too where something else gives it write, since grants add.
+     */
+    readonly refs?: readonly string[] | null | undefined;
+    readonly paths?: readonly string[] | null | undefined;
   }[];
 }
 

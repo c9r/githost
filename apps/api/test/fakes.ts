@@ -3457,6 +3457,16 @@ interface FakeReach {
   readonly exhausted: boolean;
   /** Each account's role on acceptance/pin; one not named has none. */
   readonly roles: Readonly<Record<number, string>>;
+  /** The branches a direct grant keeps an account's writes to; one not named has no limit. */
+  readonly refs?: Readonly<Record<number, readonly string[]>> | undefined;
+  /** What scout's own grant limits it to; undefined: nothing. */
+  readonly grant?:
+    | {
+        readonly repos: readonly number[] | "all";
+        readonly refs: readonly string[] | null;
+        readonly paths: readonly string[] | null;
+      }
+    | undefined;
 }
 
 const REACH_DEFAULT: FakeReach = {
@@ -3483,6 +3493,7 @@ async function fakeAccountReach(s: Sent, reach: FakeReach): Promise<Answer> {
       ownerId: 101,
       creatorId: 101,
       chain: [101],
+      grant: reach.grant ?? null,
       session: reach.session,
       exhausted: reach.exhausted,
       manage: viewer === 101,
@@ -3549,7 +3560,15 @@ async function fakeTenantRoles(s: Sent, reach: FakeReach): Promise<Answer> {
     const role = typeof id === "number" ? reach.roles[id] : undefined;
     return role === undefined || typeof id !== "number"
       ? []
-      : [{ repoId: 501, accountId: id, role }];
+      : [
+          {
+            repoId: 501,
+            accountId: id,
+            role,
+            refs: reach.refs?.[id] ?? null,
+            paths: null,
+          },
+        ];
   });
   return { status: 200, body: { roles } };
 }

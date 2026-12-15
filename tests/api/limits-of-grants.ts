@@ -185,6 +185,34 @@ async function main(system: System): Promise<void> {
     },
   );
 
+  await check(
+    "a collaborator's permission shows the limits beside the role",
+    async () => {
+      const bot = await system.agentOf(pia, "shown");
+      const shown = async () => {
+        const r = await send(
+          "GET",
+          `/repos/${repo}/collaborators/${encodeURIComponent(bot.login)}/permission`,
+          pia.token,
+        );
+        expect(r.status === 200, `read: ${String(r.status)} ${r.text}`);
+        const { permission, limits } = obj(r.json);
+        return JSON.stringify([permission, limits]);
+      };
+      const refs = ["refs/heads/shown/**"];
+      await give(bot.login, { permission: "push", refs, paths: ["docs/"] });
+      const limited = await shown();
+      const want = JSON.stringify([
+        "write",
+        [{ login: bot.login, ref_patterns: refs, paths: ["docs/"] }],
+      ]);
+      expect(limited === want, `said ${limited}, not ${want}`);
+      await give(bot.login, { permission: "push", refs: null, paths: null });
+      const lifted = await shown();
+      expect(lifted === `["write",[]]`, `after null: ${lifted}`);
+    },
+  );
+
   await check("an invitation's limits hold once it's accepted", async () => {
     const r = await give(gus.login, {
       permission: "push",
