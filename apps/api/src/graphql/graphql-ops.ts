@@ -9,6 +9,7 @@
 // 5. execute: resolvers (graphql-resolvers.ts) reach data only through GraphqlData, each read one
 //    Domain call on the caller's seal, so every Domain decides access as REST's do.
 // Subrequests: at most the plan's, and the plan's at most MAX_PLAN (routes.ts GRAPHQL_ROUTE).
+import { jobRefused } from "@githost/rest/names";
 import {
   GraphQLError,
   Kind,
@@ -108,11 +109,13 @@ async function bodyText(request: Request): Promise<string | undefined> {
 function creatorOf(
   call: RestCall,
   seal: string,
-  principal: NonNullable<RestCaller["principal"]>,
+  principal: RestCaller["principal"],
   rid: string,
   now: number,
 ): RepoCreate {
   return async (create) => {
+    // A CI job's token reaches its own repository alone.
+    if (principal === undefined) throw jobRefused();
     refuseNarrowCreate(principal);
     const token = await serviceClaim(
       call.env.SERVICE_KEYS,
@@ -210,8 +213,8 @@ async function postGraphql(call: RestCall): Promise<Response> {
     conditional: false,
   };
   const caller = await callerOf(call, meter);
-  const { seal, principal } = caller;
-  if (seal === undefined || principal === undefined)
+  const { seal, principal, job } = caller;
+  if (seal === undefined || (principal === undefined && job === undefined))
     throw new Error("graphql: a credential authenticated without a seal");
   const deps = await depsFor(call, caller);
   const data = new GraphqlData(deps);
@@ -220,7 +223,7 @@ async function postGraphql(call: RestCall): Promise<Response> {
   // 5. Execute the one operation.
   const ctx: GraphqlContext = {
     origin: originOf(call.env, call.url),
-    viewer: principal,
+    viewer: principal ?? null,
     scopes,
     data,
     plan,

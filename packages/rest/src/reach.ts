@@ -27,6 +27,7 @@ import { HttpError } from "@githost/lib/http-error";
 import * as IssuesClient from "@githost/repo/issues-client";
 import * as TenantClient from "@githost/repo/tenant";
 import type { Deps } from "./deps.ts";
+import { signedIn } from "./names.ts";
 
 /** Its subrequests past the caller's: two directory batches, the Account, the Tenant, the title. */
 const REACH_CALLS = 5;
@@ -101,13 +102,7 @@ async function agentReach(
   here: { readonly owner: string; readonly name: string },
   login: string,
 ): Promise<AgentReach> {
-  if (deps.viewer === undefined)
-    throw new HttpError({
-      status: 401,
-      type: "unauthenticated",
-      message: "Requires authentication",
-    });
-  const viewer = deps.viewer.accountId;
+  const viewer = signedIn(deps).accountId;
 
   const [repos, agents] = await batch(deps.directory, [
     repoByNameQuery(here.owner, here.name),
@@ -144,7 +139,11 @@ async function agentReach(
   const { roles } = await TenantClient.roles(
     await access.tenant(),
     { tenantId },
-    { repos: [repo.id], accounts: [viewer, agent.id, ...chain] },
+    {
+      repos: [repo.id],
+      accounts: [viewer, agent.id, ...chain],
+      chains: TenantClient.Reach.chainsOf([agent.id, ...chain]),
+    },
   );
   const roleOf = (id: number): number =>
     rankOf(roles.find((r) => r.accountId === id)?.role);

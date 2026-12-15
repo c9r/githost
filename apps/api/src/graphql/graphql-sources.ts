@@ -69,13 +69,29 @@ const SOURCE_LIST: readonly GraphqlSource[] = [
     3,
     "rest createUserRepo: repo's POST /repos, the directory's new row, the Repo's GET /",
   ),
-  S("createIssue", 2, "Repo POST /issues, names"),
-  S("addComment", 2, "Repo POST /issues/:n/comments, names"),
+  S(
+    "createIssue",
+    3,
+    "the directory's accounts its text @mentions, Repo POST /issues, names",
+  ),
+  S(
+    "addComment",
+    3,
+    "the directory's accounts its text @mentions, Repo POST /issues/:n/comments, names",
+  ),
   S("closeIssue", 2, "Repo PATCH /issues/:n, names"),
   S("reopenIssue", 2, "Repo PATCH /issues/:n, names"),
   S("closePullRequest", 2, "Repo PATCH /pulls/:n, names"),
-  S("updateIssue", 2, "Repo PATCH /issues/:n, names"),
-  S("updateIssueComment", 2, "Repo PATCH /issues/comments/:id, names"),
+  S(
+    "updateIssue",
+    3,
+    "the directory's accounts its text @mentions, Repo PATCH /issues/:n, names",
+  ),
+  S(
+    "updateIssueComment",
+    3,
+    "the directory's accounts its text @mentions, Repo PATCH /issues/comments/:id, names",
+  ),
   S("deleteIssueComment", 1, "Repo DELETE /issues/comments/:id"),
   S("addLabelsToLabelable", 2, "Repo POST /issues/:n/labels, names"),
   // Read, then replace: one PATCH whatever the number of labels removed.
@@ -90,8 +106,8 @@ const SOURCE_LIST: readonly GraphqlSource[] = [
   // Each part only when its fields are given; one names batch for the answer.
   S(
     "updatePullRequest",
-    4,
-    "Repo GET /pulls/:n (baseRefName, checked unchanged), PATCH /issues/:n (title, body, labels, assignees, milestone), PATCH /pulls/:n (state, maintainerCanModify), names",
+    5,
+    "Repo GET /pulls/:n (baseRefName, checked unchanged), the directory's accounts a new body @mentions, PATCH /issues/:n (title, body, labels, assignees, milestone), PATCH /pulls/:n (state, maintainerCanModify), names",
   ),
   // union: false replaces the requested set: read it, withdraw what goes, request what's new.
   S(
@@ -110,7 +126,11 @@ const SOURCE_LIST: readonly GraphqlSource[] = [
     4,
     "rest openStoredPull: the directory, a fork's row and tip, Repo POST /pulls",
   ),
-  S("addPullRequestReview", 2, "Repo POST /pulls/:n/reviews, names"),
+  S(
+    "addPullRequestReview",
+    3,
+    "the directory's accounts its text @mentions, Repo POST /pulls/:n/reviews, names",
+  ),
   S("mergePullRequest", 1, "Repo PUT /pulls/:n/merge"),
   S("enablePullRequestAutoMerge", 1, "Repo PUT /pulls/:n/auto-merge"),
   S("disablePullRequestAutoMerge", 1, "Repo DELETE /pulls/:n/auto-merge"),

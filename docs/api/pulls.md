@@ -411,12 +411,12 @@ be the current head (409 otherwise). 405 when closed, merged, a draft, or confli
 reviews rule holds: the pull request must be approved at its current head by someone other than
 its author. Anyone who can write may then merge it, its author too.
 
-#### `PUT|DELETE /api/repos/:repo/pulls/:number/auto-merge` (also under `/api/v3`)
+#### `PUT|DELETE /api/v3/repos/:owner/:repo/pulls/:number/auto-merge`
 GitHub enables auto-merge only through GraphQL (`enablePullRequestAutoMerge`); here it's REST.
 PUT `{"merge_method"?: "merge"|"squash"|"rebase", "commit_title"?, "commit_message"?}` (whoever
 may merge into the base) → `200 pull`, whose `auto_merge` is GitHub's `{"enabled_by": user,
 "merge_method", "commit_title", "commit_message"}` (`null` when off). 422 if the pull request is
-merged, closed or a draft. The repository then merges it **as the enabler**, with the enabler's
+merged, closed or a draft, or the repository doesn't allow it (`allow_auto_merge`, off until set). The repository then merges it **as the enabler**, with the enabler's
 merge blockers, as soon as it has none: re-checked when a review is submitted or dismissed, a
 check on the head changes, a thread is resolved, the head or base moves, or the protection rule
 changes. A change that touches many pull requests re-checks them all, 20 at a time, each page a
@@ -519,7 +519,7 @@ group's checks, which is `ALLGREEN`. `min_entries_to_merge` only
 holds the first build until that many entries wait (or the wait runs out). Estimated times are
 null.
 
-#### `GET|POST /api/repos/:repo/pulls/:number/reviews`, `GET|PUT …/reviews/:id`
+#### `GET|POST /api/v3/repos/:owner/:repo/pulls/:number/reviews`, `GET|PUT …/reviews/:id`
 `{"event": "APPROVE"|"REQUEST_CHANGES"|"COMMENT", "body"?, "commit_id"?, "comments"?: [{"path",
 "line", "side"?, "start_line"?, "start_side"?, "body"}]}` → review: `{"id", "user", "body",
 "state": "APPROVED"|"CHANGES_REQUESTED"|"COMMENTED"|"DISMISSED", "commit_id",
@@ -546,7 +546,7 @@ they're sent.
 - `POST …/reviews/:id/comments` (ours; GitHub does this in GraphQL) `{"path", "line", "side"?,
   "start_line"?, "start_side"?, "commit_id"?, "body"}` or `{"in_reply_to", "body"}` (a reply to
   a submitted thread) → `201` its comment. `PATCH|DELETE /pulls/comments/:id` edit or delete one.
-- `GET …/reviews` lists yours last; `GET …/reviews/:id` and `…/reviews/:id/comments` show it.
+- `GET …/reviews` lists yours last, after every submitted one; `GET …/reviews/:id` and `…/reviews/:id/comments` show it.
   `PUT …/reviews/:id` edits its body.
 - `POST …/reviews/:id/events` `{"event": "APPROVE"|"REQUEST_CHANGES"|"COMMENT", "body"?,
   "reach"?}` submits it, exactly as a review made in one call: the same rules, one
@@ -560,14 +560,14 @@ they're sent.
 - The pull request page's own read (`…/pulls/:n/page`) carries the viewer's as `pending_review`:
   `{review, comments}` or null.
 
-#### `PUT /api/repos/:repo/pulls/:number/reviews/:id/dismissals`
-`{"message"}` (write access) → the review, now `DISMISSED`; the state falls back to the
+#### `PUT /api/v3/repos/:owner/:repo/pulls/:number/reviews/:id/dismissals`
+`{"message", "event"?: "DISMISS"}` (write access) → the review, now `DISMISSED`; the state falls back to the
 latest remaining verdict, or `open`.
 
-#### `GET /api/repos/:repo/pulls/:number/reviews/:id/comments`
-The line comments submitted with that review.
+#### `GET /api/v3/repos/:owner/:repo/pulls/:number/reviews/:id/comments`
+The line comments submitted with that review, or the drafts in your own pending one.
 
-#### `GET|POST /api/repos/:repo/pulls/:number/comments`, `POST …/comments/:id/replies`
+#### `GET|POST /api/v3/repos/:owner/:repo/pulls/:number/comments`, `POST …/comments/:id/replies`
 Review comments on lines: `{"body", "path", "line", "side"?: "LEFT"|"RIGHT", "start_line"?,
 "start_side"?, "commit_id"?, "subject_type"?: "line"|"file", "in_reply_to"?}` → `201
 comment`: `{"id", "pull_request_review_id", "path", "line", "side", "start_line",
@@ -583,7 +583,7 @@ Each review comment also carries `"thread_id"` (its thread's first comment) and
 `"thread_resolved"` (githost). A comment or reply takes `reach`, and carries `reach` when it asked an
 agent to look now (see "Reaching an agent from a comment").
 
-#### `GET /api/repos/:repo/pulls/:number/threads[/:id]`, `PUT|DELETE …/threads/:id/resolution` (githost)
+#### `GET /api/v3/repos/:owner/:repo/pulls/:number/threads[/:id]`, `PUT|DELETE …/threads/:id/resolution` (githost)
 Conversations: a line comment that replies to nothing starts a review thread, and its replies
 join it. GitHub resolves threads only through GraphQL (`resolveReviewThread`); here it's REST in
 the same shape: a thread is `{"id" (its first comment's), "node_id", "path", "line",
@@ -591,15 +591,15 @@ the same shape: a thread is `{"id" (its first comment's), "node_id", "path", "li
 "is_resolved", "resolved_by": user|null, "resolved_at", "comments": [review comment] (the first
 100), "total_comments"}`, oldest first, paginated. `PUT …/resolution` resolves the thread and
 `DELETE` unresolves it; both answer `200 thread` and are idempotent (no change, no event). Who
-may: the pull request's author, the thread's author, or someone with triage access (`403`
-otherwise); on a locked conversation, triage only. A reply leaves a resolved thread resolved.
+may: the pull request's author, or someone with write access (`403` otherwise); on a locked
+conversation, write only. A reply leaves a resolved thread resolved.
 Each change is attributed and emitted as GitHub's `pull_request_review_thread` event
 (`resolved` / `unresolved`, `"thread": {"id", "path", "line", "comments": [id]}`; the thread's
 author is notified), and the timeline gets `review_thread_resolved` / `review_thread_unresolved`
 with the actor, `thread_id` and `path`.
 
-#### `POST /api/repos/:repo/pulls/:number/suggestions` (githost)
-`{"comments": [review comment id], "commit_message"?}` (1 to 100) → `201 {"sha", "applied":
+#### `POST /api/v3/repos/:owner/:repo/pulls/:number/suggestions` (githost)
+`{"comments": [review comment id], "commit_message"?}` (1 to 50) → `201 {"sha", "applied":
 [id], "revision"}`. Applies each comment's ```` ```suggestion ```` block (its lines replace the
 comment's `start_line`..`line` on the RIGHT side; an empty block deletes them) as **one commit**
 on the head: author and committer the applier, a `Co-authored-by:` trailer per suggester; the
@@ -611,7 +611,7 @@ reviewer of its base. 422 if a comment has no suggestion block, isn't on a line,
 LEFT side; 409 if the commented lines changed since (the suggestion is outdated) or the head
 moved meanwhile. GitHub applies suggestions only in its UI; this is the API for it.
 
-#### `GET /api/repos/:repo/pulls/comments` and `GET|PATCH|DELETE /api/repos/:repo/pulls/comments/:id`
+#### `GET /api/v3/repos/:owner/:repo/pulls/comments` and `GET|PATCH|DELETE /api/v3/repos/:owner/:repo/pulls/comments/:id`
 Every review comment in the repository; one; edit or delete (its author, or triage).
 Reactions: `…/pulls/comments/:id/reactions` as for issue comments.
 

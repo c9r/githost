@@ -363,10 +363,11 @@ const TENANT_FIXTURES = {
           limitedBy: null,
         },
       ],
+      shutOut: [],
       next: null,
       trimmed: false,
     },
-    match: ["people", "next", "trimmed"],
+    match: ["people", "shutOut", "next", "trimmed"],
   } satisfies Fixture<null, Reach.PeopleAnswer>,
   theOwnerListsTheOrgsUsers: {
     name: "the org's owner lists its Users, by login (members' unfilled logins first; the org's agent by its own copy): each with where they stand, and any repositories a grant gives more on",

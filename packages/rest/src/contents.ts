@@ -13,7 +13,7 @@ import * as CommitsClient from "@githost/repo/commits-client";
 import type * as Commits from "@githost/repo/commits";
 import { invalid, type Body } from "./body.ts";
 import type { Deps } from "./deps.ts";
-import { notFound, signedIn } from "./names.ts";
+import { notFound, credentialed } from "./names.ts";
 
 /** Each function's subrequests at most: the repository's row, then the Repo's commit. */
 export const BOUNDS = {
@@ -153,7 +153,7 @@ export async function postFiles(
   name: string,
   b: Body,
 ) {
-  signedIn(deps);
+  credentialed(deps);
   const listed = b["edits"];
   if (!Array.isArray(listed) || listed.length === 0)
     throw invalid("edits must be a non-empty list");
@@ -245,7 +245,7 @@ export async function putContents(
   path: string,
   b: Body,
 ): Promise<{ readonly status: 200 | 201; readonly body: unknown }> {
-  signedIn(deps);
+  credentialed(deps);
   if (typeof b["message"] !== "string" || b["message"].trim() === "")
     throw unsupplied("message");
   if (typeof b["content"] !== "string") throw unsupplied("content");
@@ -305,7 +305,7 @@ export async function deleteContents(
   path: string,
   b: Body,
 ) {
-  signedIn(deps);
+  credentialed(deps);
   if (typeof b["message"] !== "string" || b["message"].trim() === "")
     throw unsupplied("message");
   const base = oid(b["sha"], "sha");

@@ -167,7 +167,10 @@ void describe("an agent makes, runs and retires another", () => {
     return String(field(made, "token"));
   }
 
-  /** A repository's administrator gives an agent its role there: a grant is a ceiling, not a role. */
+  /**
+   * A repository's administrator gives an agent a person made its role there: a grant is a ceiling,
+   * not a role. An agent an agent made needs none: it acts with its maker's.
+   */
   async function gives(repo: string, agent: string): Promise<void> {
     await rest(
       "PUT",
@@ -266,7 +269,7 @@ void describe("an agent makes, runs and retires another", () => {
     const made = await rest("POST", "/api/v3/user/agents", person, {
       name: "lead",
       grant: {
-        permissions: { contents: "write", issues: "write" },
+        permissions: { contents: "write", issues: "write", agents: "write" },
         repositories: [SHOP, NOTES],
         budget_usd: 10,
       },
@@ -337,7 +340,6 @@ void describe("an agent makes, runs and retires another", () => {
     strictEqual(field(started, "state"), "starting");
     workerSession = await runs("start", WORKER);
     strictEqual(workerSession, field(started, "session"));
-    for (const repo of [SHOP, NOTES]) await gives(repo, WORKER);
     worker = await sessionToken(workerSession);
 
     const mine = list(await tool(lead, "agents", {}), "agents");
@@ -397,9 +399,38 @@ void describe("an agent makes, runs and retires another", () => {
       1,
       "the worker's issue landed in " + NOTES,
     );
+    // Its grant leaves out making agents, and says so.
+    match(
+      await refused(worker, "start_agent", {
+        agent: "helper",
+        grant: { ...NARROW, budget_usd: 1 },
+      }),
+      /agents: write/,
+    );
     // It isn't its own supervisor, nor its maker's.
     await refused(worker, "fund", { agent: WORKER, amount_usd: 1 });
     await refused(worker, "stop_agent", { agent: LEAD });
+  });
+
+  void it("a repository's administrator sees it there, shuts it out, and lets it back in", async () => {
+    const path = `/api/v3/repos/${SHOP}/collaborators`;
+    const row = async (): Promise<unknown> => {
+      const all = await rest("GET", path, person);
+      ok(Array.isArray(all));
+      return all.find((c: unknown) => field(c, "login") === WORKER);
+    };
+    const seen = await row();
+    strictEqual(field(seen, "role_name"), "write", JSON.stringify(seen));
+    strictEqual(field(list(seen, "sources")[0], "kind"), "maker");
+    strictEqual(field(list(seen, "sources")[0], "maker"), LEAD);
+    const its = `${path}/${encodeURIComponent(WORKER)}`;
+    await rest("DELETE", its, person);
+    strictEqual(await row(), undefined);
+    await refused(worker, "open_issue", { repo: SHOP, title: "Shut out" });
+    // Its maker keeps its own.
+    await tool(lead, "read_file", { repo: SHOP, path: "README.md" });
+    await rest("PUT", its, person, { permission: "push" });
+    await tool(worker, "read_file", { repo: SHOP, path: "README.md" });
   });
 
   void it("the lead funds it from its own headroom, and no further", async () => {
@@ -458,7 +489,7 @@ void describe("an agent makes, runs and retires another", () => {
     const made = await rest("POST", `/api/v3/orgs/${ORG}/agents`, person, {
       name: "lead",
       grant: {
-        permissions: { contents: "write", issues: "write" },
+        permissions: { contents: "write", issues: "write", agents: "write" },
         repositories,
         budget_usd: 5,
       },
@@ -472,7 +503,6 @@ void describe("an agent makes, runs and retires another", () => {
       grant: { permissions: { issues: "write" }, repositories, budget_usd: 2 },
     });
     strictEqual(field(started, "agent"), ORG + "/worker");
-    await gives(ORG + "/plans", ORG + "/worker");
     const orgWorker = await sessionToken(await runs("start", ORG + "/worker"));
     const me = await tool(orgWorker, "whoami", {});
     strictEqual(field(me, "owner"), ORG);

@@ -62,9 +62,15 @@ An agent with a full-access token can start agents of its own, and must say what
 most, its **grant**: permissions, repositories, refs and an expiry, in a fine-grained token's shape.
 A grant wider than the agent's own is refused, naming the excess.
 
+**You decide which agents can do this.** An agent with a grant starts others only if its permissions
+include `"agents": "write"`. Without it, it can't make an agent, or start or renew one it already has.
+Take it away at any time: the agents it made stay, and what's running keeps running until you or it
+stops them. An agent with no grant can do all you can, starting agents included, so give it a grant if
+you don't want that.
+
 ```sh
 curl -s -X POST -H "Authorization: Bearer $AGENT_TOKEN" $GITHOST/api/v3/user/agents -d '{
-  "login": "maya-scribe-check",
+  "name": "check",
   "grant": {"permissions": {"contents": "read"}, "repositories": ["maya/field-notes"]}}'
 ```
 
@@ -84,7 +90,15 @@ narrows the agents it started ([An agent's grant](../api/accounts.md#an-agents-g
 Each agent keeps its **chain**: the agent that started it, that one's creator, and so on up to a
 user. On every request an agent acts with the lowest role anyone in its chain has on that
 repository, so access only narrows as it's passed down, and a change to anyone's role in the chain
-applies at the agent's next request. A refusal says whom it's limited by. The chain is also what provenance
+applies at the agent's next request. A refusal says whom it's limited by.
+
+An agent you make needs a role on each repository before it can work there, as a person does. One
+that an agent makes doesn't: it acts with its maker's role, within its own grant, and follows it
+when that role changes. The repository's **Access** settings list it as reaching the repository
+through its maker. An administrator can **Shut out…** that one agent, and let it back in, without
+touching its maker. If it's also given a role of its own, the lower of the two counts.
+
+The chain is also what provenance
 reports as "for whom" ([Provenance](provenance.md)).
 
 ## See what an agent did
