@@ -484,6 +484,50 @@ export async function accountsPage(
   };
 }
 
+/**
+ * Every owned agent by `owner/name` (its owner's login, then its name, in any case), after `after`
+ * (exclusive: a key `next` gave, `<owner login lowered>/<name lowered>`, or "" for the first): the
+ * administrators' list of agents. One query: the owners in login order, each one's agents by its
+ * (owner_id, name_lc) index. Retired agents are left out, as Settings › Agents leaves them: their
+ * rows stay only so history still names them.
+ */
+export function agentsPageQuery(
+  after: string,
+  limit: number,
+): Query<AgentRow[]> {
+  const key = after.toLowerCase();
+  const slash = key.indexOf("/");
+  const owner = slash === -1 ? key : key.slice(0, slash);
+  const name = slash === -1 ? "" : key.slice(slash + 1);
+  return {
+    sql:
+      "SELECT g.id, g.owner_id, a.login AS owner, a.type AS owner_type, g.name, g.retired_at " +
+      "FROM accounts a JOIN agents g ON g.owner_id = a.id " +
+      // A range on login_lc (its index walks the owners in order), then past the key's name.
+      "WHERE a.login_lc >= ? AND (a.login_lc > ? OR g.name_lc > ?) AND g.retired_at IS NULL " +
+      "ORDER BY a.login_lc, g.name_lc LIMIT ?",
+    params: [owner, owner, name, Math.min(limit, MAX_LOOKUP) + 1],
+  };
+}
+
+export async function agentsPage(
+  r: Reads,
+  after: string,
+  limit: number,
+): Promise<KeyedPage<DirectoryAgent>> {
+  const n = Math.min(limit, MAX_LOOKUP);
+  const rows = await query(r, agentsPageQuery(after, n));
+  const items = rows.slice(0, n).map(agent);
+  const last = items.at(-1);
+  return {
+    items,
+    next:
+      rows.length > n && last !== undefined
+        ? last.login.toLowerCase()
+        : undefined,
+  };
+}
+
 /** One repository's tenant, by id (none when it has no row): for a front's batch. */
 export function repoTenantQuery(repoId: number): Query<{ tenant: number }[]> {
   return {

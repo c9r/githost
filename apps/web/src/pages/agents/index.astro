@@ -18,7 +18,7 @@ import { viewerOwner } from "../../lib/account/people-index";
 import { peopleIndex } from "../../lib/account/people-index";
 import { eventsPage, type EventsPage } from "../../lib/events/read";
 import { keyAt, keyLinks, nameKey } from "../../lib/paging";
-import { userKey } from "../../lib/account/people-index";
+import { agentKey, userKey } from "../../lib/account/people-index";
 import { ownersIn, refWords } from "../../lib/feedrows";
 import { shown } from "../../lib/feed";
 import { accountPath, describeUpdate, profilePath, repoPath, sessionPath, sessionsPath } from "../../lib/format";
@@ -32,13 +32,15 @@ const org = asked !== null ? (orgs.find((o) => o.toLowerCase() === asked.toLower
 // Whose: the org asked for, else the viewer's own; an agent's are its person's, as main showed it.
 const owner: AgentsOwner | null = org !== null ? await readOrg(services, org) : await viewerOwner(services);
 if (owner === null) return Astro.rewrite("/404");
-const agentsAt = keyAt(Astro.url, nameKey, "a");
+// A site administrator's own page lists every person and agent, as main's did: its agents page by
+// owner/name, not by the owner's own agents' names.
+const everyone = org === null && Astro.locals.me?.admin === true;
+const agentsAt = keyAt(Astro.url, everyone ? agentKey : nameKey, "a");
 const usersAt = keyAt(Astro.url, userKey, "u");
 // The latest events say what each one did last, for whoever acted lately (an older row has none).
 const none: EventsPage = { events: [], older: null, tail: null, omitted: 0 };
 const [index, recent] = await Promise.all([
-  // A site administrator's own page lists every person, as main's did.
-  peopleIndex(services, owner, agentsAt.after, usersAt.after, { everyone: org === null && Astro.locals.me?.admin === true }),
+  peopleIndex(services, owner, agentsAt.after, usersAt.after, { everyone }),
   eventsPage(services, { cursor: null, after: null, wait: 0, limit: 100 }).catch((): EventsPage => none),
 ]);
 const agentLinks = keyLinks(Astro.url, agentsAt, index.agents?.next ?? null, "a");
