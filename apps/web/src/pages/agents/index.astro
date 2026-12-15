@@ -53,7 +53,9 @@ const [index, recent, work] = await Promise.all([
 ]);
 const agentLinks = keyLinks(Astro.url, agentsAt, work.next, "a");
 const usersLinks = keyLinks(Astro.url, usersAt, index.users?.next ?? null, "u");
-const sessionOfAgent = index.sessions;
+// Sessions are read for the first page of agents by name. Where that isn't every agent the rows could
+// hold, none shows its state: on some rows alone, the others would read as not running.
+const sessionOfAgent = !work.byWord || index.agents?.next === null ? index.sessions : new Map<string, never>();
 const lastBy = new Map<string, GitEvent>();
 // shown() leaves out the merge queue's working refs (gh-readonly-queue/*): its act before them shows.
 for (const e of recent.events.filter(shown)) { const was = lastBy.get(e.agent); if (!was || e.at > was.at) lastBy.set(e.agent, e); }
