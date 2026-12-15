@@ -12,6 +12,7 @@ import type * as Reach from "../../src/tenant/reach/reach.ts";
 import type * as Reviews from "../../src/tenant/reviews/reviews.ts";
 import type * as Tenant from "../../src/tenant/tenant.ts";
 import type * as Usage from "../../src/tenant/usage/usage.ts";
+import type * as Views from "../../src/tenant/views/views.ts";
 import { ACCOUNTS, REPOS, type Fixture } from "./fixture.ts";
 
 const tenant = (as: keyof typeof ACCOUNTS) => ({
@@ -517,6 +518,46 @@ const TENANT_FIXTURES = {
     },
     match: ["type"],
   } satisfies Fixture<Reach.MemberPut, Reach.Member>,
+  anOrgTellsAHomeOfASource: {
+    name: "an org tells a member's home it's now a source, in outbox order",
+    method: "POST",
+    route: "/views/receive",
+    path: "/views/receive",
+    object: tenant("person"),
+    caller: { kind: "service", iss: "repo", purpose: "views", for: null },
+    body: {
+      from: ACCOUNTS.org,
+      first: 1,
+      items: [{ kind: "source", accountId: ACCOUNTS.person, role: "owner" }],
+    },
+    status: 200,
+    answer: { applied: 1 },
+    match: ["applied"],
+  } satisfies Fixture<Views.ReceiveBody, Views.ReceiveAnswer>,
+  theMergeReadsAHomesSources: {
+    name: "the merge reads the sources a reader's home holds",
+    method: "GET",
+    route: "/views/sources",
+    path: "/views/sources",
+    object: tenant("person"),
+    caller: { kind: "seal", as: "person" },
+    body: null,
+    status: 200,
+    answer: { sources: [] },
+    match: ["sources"],
+  } satisfies Fixture<null, Views.SourcesAnswer>,
+  theMergeSignsASourceItDoesntHold: {
+    name: "the merge can't sign a source the reader doesn't read",
+    method: "PUT",
+    route: "/views/sources/:sourceId",
+    path: "/views/sources/" + String(ACCOUNTS.org),
+    object: tenant("person"),
+    caller: { kind: "seal", as: "person" },
+    body: { sig: "s1", epoch: 1 },
+    status: 404,
+    answer: { type: "not-found", message: "Not found." },
+    match: ["type"],
+  } satisfies Fixture<Views.SourcePut, null>,
   aStrangerCantAddMembers: {
     name: "a stranger can't add members",
     method: "PUT",
