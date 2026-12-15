@@ -31,8 +31,6 @@ import * as PullsSql from "./pulls-sql.ts";
 import * as ReplicationOps from "../replication/replication-ops.ts";
 import * as RefsSql from "../refs/refs-sql.ts";
 
-/** Open pulls one branch may head (one per base): a push to it moves each, all in that push. */
-const MAX_TRACKING = 100;
 /** Rows a sweep step purges per table: a bounded page. */
 const SWEEP_PAGE = 100;
 /** Comments a thread read returns. */
@@ -352,15 +350,15 @@ function openPull(
       sql,
       head.repoId,
       head.ref,
-      MAX_TRACKING + 1,
+      Pulls.MAX_TRACKING + 1,
     );
     for (const n of tracking)
       if (PullsSql.selectRow(sql, n)?.baseRef === base.ref)
         invalid("a pull request already exists for " + head.ref);
-    if (tracking.length >= MAX_TRACKING)
+    if (tracking.length >= Pulls.MAX_TRACKING)
       invalid(
         "a branch heads at most " +
-          String(MAX_TRACKING) +
+          String(Pulls.MAX_TRACKING) +
           " open pull requests",
       );
     const number = IssuesSql.allocateNumber(sql, "pull", null, now);
@@ -447,20 +445,25 @@ function editPull(
       (patch.base !== undefined || patch.state !== undefined)
     )
       invalid("this pull request is merged");
-    if (patch.state === "open" && issue.state === "closed") {
-      const heads = PullsSql.selectOpenPullsWithHead(
-        context.sql,
-        row.headRepoId,
-        row.headRef,
-        MAX_TRACKING,
-      );
-      if (heads.length >= MAX_TRACKING)
-        invalid(
-          "a branch heads at most " +
-            String(MAX_TRACKING) +
-            " open pull requests",
-        );
-    }
+    // A closed pull keeps its base and its draft state until it's reopened, as main kept them.
+    if (
+      issue.state !== "open" &&
+      (patch.base !== undefined || patch.draft !== undefined)
+    )
+      invalid("this pull request is closed: reopen it first");
+    // A new base is a branch of this repository, at its tip now (main read it from the refs).
+    const base =
+      patch.base === undefined
+        ? undefined
+        : patch.base.repoId !== context.entity.repoId
+          ? invalid("base must be a branch of this repository")
+          : tipOf(
+              context.sql,
+              context.entity.repoId,
+              { ref: patch.base.ref, repoId: patch.base.repoId },
+              "base",
+            );
+    // Reopening's merged and MAX_TRACKING checks are applyIssueEdit's, for every route.
     IssuesOps.applyIssueEdit(
       access,
       acting,
@@ -471,7 +474,7 @@ function editPull(
       },
       now,
     );
-    if (patch.base !== undefined && patch.base.ref !== row.baseRef) {
+    if (base !== undefined && base.ref !== row.baseRef) {
       keep(
         access,
         acting,
@@ -480,12 +483,12 @@ function editPull(
         "edit",
         now,
       );
-      PullsSql.update(context.sql, { number: edit.number, base: patch.base });
+      PullsSql.update(context.sql, { number: edit.number, base });
       happened(
         access,
         acting,
         edit.number,
-        { event: "base_ref_changed", from: row.baseRef, to: patch.base.ref },
+        { event: "base_ref_changed", from: row.baseRef, to: base.ref },
         "pulls.base_changed",
         now,
       );
@@ -2424,7 +2427,6 @@ export type {
   WaitingFacts,
 };
 export {
-  MAX_TRACKING,
   readPullPage,
   readIssuePage,
   mayReadHistory,
@@ -2460,3 +2462,6 @@ export {
   restoreVersion,
   sweep,
 };
+
+/** Kept here for the aspects that read it from pulls-ops; it lives in pulls.ts. */
+export { MAX_TRACKING } from "./pulls.ts";
