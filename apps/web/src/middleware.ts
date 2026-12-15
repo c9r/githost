@@ -201,6 +201,35 @@ export const onRequest = defineMiddleware(async (ctx, next) => {
   // public pages, only ASKS_WHO's ask.
   let seal: string | null = null;
   let viewerId: number | null = null;
+  // The request's services (locals.services), for whoever it turned out to be: set before any
+  // page renders, the 429 page included.
+  const setServices = (): void => {
+    ctx.locals.services = services({
+      env: boundEnv,
+      seal,
+      viewerId,
+      rid,
+      budget,
+      address: { key: addressKey(ip), over },
+      bookmark: bookmarks.header(),
+      // A fresh seal for the same cookie, when a grant refusal asks for one (lib/grant.ts).
+      reverify: async () => {
+        if (session === null) return null;
+        const env = await boundEnv();
+        const again = await identify(
+          { cookie: session, ip, method: ctx.request.method, rid },
+          {
+            AccountDomain: env.AccountDomain,
+            AnonLimiter: env.AnonLimiter,
+            spend: () => undefined,
+            now: Date.now(),
+            over,
+          },
+        );
+        return again.kind === "viewer" ? again.seal : null;
+      },
+    });
+  };
   if (session !== null && (!isPublic || ASKS_WHO.has(path))) {
     const env = await boundEnv();
     const id = await identify(
@@ -214,6 +243,8 @@ export const onRequest = defineMiddleware(async (ctx, next) => {
       },
     );
     if (id.kind === "limited") {
+      // The 429 page renders the header, which reads services: they exist, with no viewer.
+      setServices();
       ctx.locals.retryAfter = id.retryAfter;
       ctx.locals.retryPath = path + ctx.url.search;
       return status("/429");
@@ -239,31 +270,7 @@ export const onRequest = defineMiddleware(async (ctx, next) => {
       );
     }
   }
-  ctx.locals.services = services({
-    env: boundEnv,
-    seal,
-    viewerId,
-    rid,
-    budget,
-    address: { key: addressKey(ip), over },
-    bookmark: bookmarks.header(),
-    // A fresh seal for the same cookie, when a grant refusal asks for one (lib/grant.ts).
-    reverify: async () => {
-      if (session === null) return null;
-      const env = await boundEnv();
-      const again = await identify(
-        { cookie: session, ip, method: ctx.request.method, rid },
-        {
-          AccountDomain: env.AccountDomain,
-          AnonLimiter: env.AnonLimiter,
-          spend: () => undefined,
-          now: Date.now(),
-          over,
-        },
-      );
-      return again.kind === "viewer" ? again.seal : null;
-    },
-  });
+  setServices();
   // A page still written against the gateway's API isn't served yet (lib/pending-pages.ts). A
   // stranger at / gets the front page (below), which is its own route.
   const strangerAtRoot =
