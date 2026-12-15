@@ -75,7 +75,10 @@ let failures = 0;
 
 // WEB_ONLY=a,b: run only the checks whose name contains one of these (a change's own checks, when
 // the whole suite won't finish in the time there is). Unset: every check.
-const only = (process.env.WEB_ONLY ?? "").split(",").map((s) => s.trim()).filter((s) => s !== "");
+const only = (process.env.WEB_ONLY ?? "")
+  .split(",")
+  .map((s) => s.trim())
+  .filter((s) => s !== "");
 async function check(name: string, fn: () => void | Promise<void>) {
   if (only.length > 0 && !only.some((s) => name.includes(s))) return;
   const t = Date.now();
@@ -4445,7 +4448,11 @@ try {
         form.html.includes("Start project"),
         "no Start project form for a writer",
       );
-      const r = await wb.post(page, { op: "start", name: "Field notes", parent: "" });
+      const r = await wb.post(page, {
+        op: "start",
+        name: "Field notes",
+        parent: "",
+      });
       expect(
         r.status === 303 &&
           (r.location ?? "").includes("made=field-notes%2FSTATUS.md"),
@@ -4462,7 +4469,11 @@ try {
       );
       const v = await audit(page, after.html);
       expect(v.length === 0, v.join("\n    "));
-      const again = await wb.post(page, { op: "start", name: "Field notes", parent: "" });
+      const again = await wb.post(page, {
+        op: "start",
+        name: "Field notes",
+        parent: "",
+      });
       expect(
         again.status === 200 &&
           again.html.includes("Not started.") &&
@@ -4743,7 +4754,10 @@ try {
           p.html.includes("Prefetch along routes is in review."),
         `the project's page, with its branch's status: ${p.status}`,
       );
-      const pv = await audit("/acceptance/rec/projects/projects/maps/overview", p.html);
+      const pv = await audit(
+        "/acceptance/rec/projects/projects/maps/overview",
+        p.html,
+      );
       expect(pv.length === 0, pv.join("\n    "));
       const missing = await b.get("/acceptance/rec/projects/projects/nowhere");
       expect(
@@ -5376,6 +5390,50 @@ try {
       );
       const lv = await audit(byWho, lanes.html);
       expect(lv.length === 0, lv.join("\n    "));
+      // The table: a real table, its columns the view's fields, each group a row group that ends
+      // with Add item; `fields=` picks and orders the columns, `sort=-key` sorts descending.
+      const table = await b.get(`${page}?view=list`);
+      const heads = (html: string) =>
+        [
+          ...(/<thead[^>]*>([\s\S]*?)<\/thead>/.exec(html)?.[1] ?? "").matchAll(
+            /class="bt-head-in"[^>]*>([^<]+)/g,
+          ),
+        ].map((m) => m[1]);
+      expect(
+        table.status === 200 &&
+          table.html.includes('<table class="btable"') &&
+          heads(table.html).join(",") ===
+            "Title,Assignees,Labels,Progress,Due,Project,Updated" &&
+          table.html.includes('scope="rowgroup"') &&
+          /class="bt-add-a"[^>]*>[\s\S]*?Add item/.test(table.html) &&
+          table.html.includes("issues/new?kind=file"),
+        `the table: ${table.status}, heads ${heads(table.html).join(",")}, table ${table.html.includes('<table class="btable"')}, rowgroup ${table.html.includes('scope="rowgroup"')}, add ${table.html.includes("issues/new?kind=file")}`,
+      );
+      const picked = await b.get(
+        `${page}?view=list&fields=due,title,nope&sort=-due`,
+      );
+      expect(
+        picked.status === 200 &&
+          heads(picked.html).join(",") === "Title,Due" &&
+          /aria-sort="descending"[^>]*>[\s\S]*?Due/.test(picked.html) &&
+          // Its head's menu moves it, hides it and sorts it back; each a link that keeps the rest.
+          picked.html.includes("sort=due") &&
+          picked.html.includes("fields=title"),
+        `fields and sort from the URL: ${picked.status}, heads ${heads(picked.html).join(",")}`,
+      );
+      // Grouped by a field, its column hides until chosen; grouping by another brings it back.
+      const byPerson = await b.get(`${page}?view=list&group=assignee`);
+      expect(
+        byPerson.status === 200 &&
+          heads(byPerson.html).join(",") ===
+            "Title,State,Labels,Progress,Due,Project,Updated" &&
+          heads(
+            (await b.get(`${page}?view=list&fields=title,state`)).html,
+          ).join(",") === "Title,State",
+        `the grouped-by field's column: ${heads(byPerson.html).join(",")}`,
+      );
+      const tablev = await audit(`${page}?view=list`, table.html);
+      expect(tablev.length === 0, tablev.join("\n    "));
       const given = await b.post(byWho, {
         path: "launch/issues/copy.md",
         assignee: "ada",
@@ -5414,7 +5472,8 @@ try {
           .filter(
             (k) => k.updated !== null && Date.parse(k.updated) > statusAt,
           ).length;
-        const html = (await b.get("/acceptance/brd/projects/launch/overview")).html;
+        const html = (await b.get("/acceptance/brd/projects/launch/overview"))
+          .html;
         const line = /Written by[\s\S]{0,8000}?<\/p>/.exec(html)?.[0] ?? "";
         const ok = Number.isFinite(statusAt)
           ? /(just now|ago)<\/time>/.test(line) &&
@@ -5577,12 +5636,97 @@ try {
       );
       expect(
         /Part of Ship the docs<\/span>/.test(fromBoard.html) &&
-          /1 of 2<span[^>]*> done/.test(goalCard.slice(0, goalCard.indexOf("</li>"))) &&
+          /1 of 2<span[^>]*> done/.test(
+            goalCard.slice(0, goalCard.indexOf("</li>")),
+          ) &&
           /Part of <code[^>]*>launch\/issues\/gone\.md<\/code> \(not found\)/.test(
             fromBoard.html,
           ),
         `cards name their parent and a goal its progress: ${/<span class="board-progress[\s\S]*?<\/span><\/span>/.exec(fromBoard.html)?.[0].replace(/<[^>]*>/g, "") ?? "no progress"}`,
       );
+    },
+  );
+
+  await check(
+    "a board column's menu: a writer sets its limit, color and description, each a commit, and the head shows them; anyone hides it; the closed column isn't deleted",
+    async () => {
+      const page = "/acceptance/brd/projects/launch";
+      const r = await b.get(page);
+      expect(
+        r.html.includes('aria-label="Doing column options"') &&
+          r.html.includes("Set limit") &&
+          r.html.includes("Edit details") &&
+          /href="[^"]*hide=doing"[^>]*>[\s\S]{0,3000}?Hide column/.test(r.html),
+        "each column's head has its menu: Set limit, Edit details, and Hide column linking the board without it",
+      );
+      const limited = await b.post(page, {
+        op: "limit",
+        from: "doing",
+        limit: "1",
+      });
+      const afterLimit = await b.get(limited.location ?? page);
+      const doing = (html: string) =>
+        /board-col-h"[^>]*>(?:<span[^>]*><\/span>)?Doing <span[^>]*>[\s\S]*?<\/h2>/.exec(
+          html,
+        )?.[0] ?? "";
+      expect(
+        limited.status === 303 &&
+          afterLimit.html.includes("Limit set:") &&
+          /count-over/.test(doing(afterLimit.html)) &&
+          doing(afterLimit.html).includes(" / 1") &&
+          doing(afterLimit.html).includes("over its limit of 1"),
+        `a limit is a commit, and a column over it says so in attention: ${limited.status} ${doing(afterLimit.html).replace(/<[^>]*>/g, "")}`,
+      );
+      const described = await b.post(page, {
+        op: "details",
+        from: "doing",
+        value: "doing",
+        color: "blue",
+        description: "Someone is on it",
+      });
+      const afterDetails = await b.get(described.location ?? page);
+      expect(
+        described.status === 303 &&
+          afterDetails.html.includes("Column updated:") &&
+          /col-dot col-blue/.test(doing(afterDetails.html)) &&
+          /board-col-desc[^>]*>Someone is on it</.test(afterDetails.html),
+        `color and description are a commit, shown in the head: ${described.status}`,
+      );
+      const schema = await api<{ content: string }>(
+        "GET",
+        "/api/repos/brd/blob?path=launch%2Fissues%2Fschema.yaml",
+      );
+      expect(
+        schema.content.includes(
+          "doing: {color: blue, description: Someone is on it, limit: 1}",
+        ),
+        `written in the project's schema file, beside its states: ${schema.content}`,
+      );
+      const closed = await b.post(page, { op: "delete", from: "done" });
+      expect(
+        closed.status === 200 && /closed column/.test(closed.html),
+        `the closed column isn't deleted, and the menu says why: ${closed.status}`,
+      );
+      const hidden = await b.get(`${page}?hide=doing`);
+      expect(
+        !/board-col-h"[^>]*>(?:<span[^>]*><\/span>)?Doing </.test(
+          hidden.html,
+        ) &&
+          /aria-label="Show Doing"/.test(hidden.html) &&
+          /board-col-h"[^>]*>Todo </.test(hidden.html),
+        "hidden, the column leaves the board and is named after the last, a link back",
+      );
+      const v = await audit(`${page}?hide=doing`, hidden.html);
+      expect(v.length === 0, v.join("\n    "));
+      // As it was, for the checks after.
+      await b.post(page, {
+        op: "details",
+        from: "doing",
+        value: "doing",
+        color: "",
+        description: "",
+      });
+      await b.post(page, { op: "limit", from: "doing", limit: "" });
     },
   );
 
@@ -6349,7 +6493,7 @@ try {
       );
       const list = await b.get("/agents");
       expect(
-        /critic[\s\S]{0,400}revoked/.test(list.html),
+        /critic[\s\S]{0,400}>Revoked</.test(list.html),
         "agents page doesn't show revoked",
       );
       const res = await fetch(BASE + "/agents/critic", {
@@ -6704,7 +6848,7 @@ try {
         "the revoked token still works",
       );
       expect(
-        (await b.get("/settings/tokens")).html.includes("revoked"),
+        (await b.get("/settings/tokens")).html.includes(">Revoked<"),
         "not shown as revoked",
       );
     },
@@ -7204,7 +7348,7 @@ try {
         `restore: ${rs.status} ${rs.location}`,
       );
       expect(
-        !row((await b.get(page)).html).includes(">revoked<"),
+        !row((await b.get(page)).html).includes(">Revoked<"),
         "still revoked after a restore",
       );
       const prof = "/settings/profile";
@@ -7304,7 +7448,7 @@ try {
       );
       const revoked = row((await b.get(page)).html);
       expect(
-        revoked.includes(">revoked<") &&
+        revoked.includes(">Revoked<") &&
           revoked.includes("until it's restored") &&
           revoked.includes("confirm=restore"),
         "not shown as revoked, with why and Restore",
@@ -7318,7 +7462,7 @@ try {
         `restore: ${rs.status} ${rs.location}`,
       );
       expect(
-        !row((await b.get(page)).html).includes(">revoked<"),
+        !row((await b.get(page)).html).includes(">Revoked<"),
         "still revoked after a restore",
       );
       // A member sees the list, read-only, and can't change it.

@@ -1533,6 +1533,26 @@ export async function ciChecks(t: Helpers) {
         [200, log, "true"],
         "stored log",
       );
+      // The job page reads a bounded tail: `Range: bytes=-N` is the log's last N bytes, and
+      // Content-Range says where they start and how long the whole log is.
+      const tail = await call("GET", `${V3}/actions/jobs/${b}/logs`, {
+        auth: bearer(rita),
+        headers: { range: "bytes=-5" },
+      });
+      eq(
+        [tail.status, tail.text, tail.headers.get("content-range")],
+        [
+          206,
+          "done\n",
+          `bytes ${log.length - 5}-${log.length - 1}/${log.length}`,
+        ],
+        "a stored log's tail",
+      );
+      const over = await call("GET", `${V3}/actions/jobs/${b}/logs`, {
+        auth: bearer(rita),
+        headers: { range: `bytes=-${log.length + 10}` },
+      });
+      eq([over.status, over.text], [200, log], "a tail longer than the log");
       eq(
         (
           await api<WorkflowRun>(

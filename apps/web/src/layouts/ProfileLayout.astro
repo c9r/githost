@@ -14,7 +14,7 @@
 import IdentityMark, { type MarkKind } from "../components/IdentityMark.astro";
 import Label from "../components/Label.astro";
 import UnderlineNav, { type UnderlineItem } from "../components/UnderlineNav.astro";
-import { orgPath } from "../lib/format";
+import { orgPath, profilePath } from "../lib/format";
 import type { SectionKey } from "../lib/nav";
 import Layout from "./Layout.astro";
 
@@ -31,12 +31,14 @@ interface Props {
   /** The global section to highlight: Agents for a person's or an agent's profile (they're listed
    *  under /agents); none for an organization (it isn't in the agents directory). */
   section?: SectionKey | null;
+  /** An agent's person, whose it is: "for <person>" under the kind. */
+  person?: string | null;
   /** Labels after the kind (e.g. "administrator", "revoked"). */
   labels?: { text: string; variant?: "default" | "danger" | "attention" | "accent" }[];
   /** The tabs, with the current one marked. */
   tabs: UnderlineItem[];
 }
-const { login, kind, name, owner, title, section = kind === "Organization" ? null : "agents", labels = [], tabs } = Astro.props;
+const { login, kind, name, owner, person, title, section = kind === "Organization" ? null : "agents", labels = [], tabs } = Astro.props;
 const kindWord = kind === "user" || kind === "User" ? "User" : kind === "Organization" ? "Organization" : kind === "admin" ? "Administrator" : "Agent";
 ---
 <Layout title={title ?? login} section={section}>
@@ -54,6 +56,7 @@ const kindWord = kind === "user" || kind === "User" ? "User" : kind === "Organiz
         <Label class={kindWord === "User" ? "kind-user" : kindWord === "Agent" ? "kind-agent" : undefined}>{kindWord}</Label>
         {labels.map((l) => <Label variant={l.variant ?? "default"}>{l.text}</Label>)}
       </p>
+      {person && <p class="profile-for">for <a href={profilePath(person)}>{person}</a></p>}
       {Astro.slots.has("facts") && <dl class="facts profile-facts"><slot name="facts" /></dl>}
       <slot name="aside" />
     </aside>
@@ -111,6 +114,15 @@ const kindWord = kind === "user" || kind === "User" ? "User" : kind === "Organiz
     color: var(--fg-muted);
   }
   .profile-owner a {
+    color: var(--fg-default);
+    font-weight: var(--fw-medium);
+  }
+  .profile-for {
+    margin: 0;
+    font-size: var(--text-sm);
+    color: var(--fg-muted);
+  }
+  .profile-for a {
     color: var(--fg-default);
     font-weight: var(--fw-medium);
   }

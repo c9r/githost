@@ -25,18 +25,33 @@ function normalizeName(n: string): string | undefined {
     : undefined;
 }
 
-/** The settings from their stored values (JSON-decoded, by key), as D1 holds them. */
-function settingsFrom(get: (key: string) => unknown): SignIn.Settings {
+/**
+ * The settings from their stored values (JSON-decoded, by key), as D1 holds them. `operatorJoin` is
+ * the operator's SIGNIN_JOIN: the join policy an instance has until an administrator sets one, and
+ * only once it's claimed, so the claim link, never open sign-up, makes the first administrator.
+ * An instance its operator opens also asks for a verified email until an administrator says not.
+ */
+function settingsFrom(
+  get: (key: string) => unknown,
+  operatorJoin?: string,
+): SignIn.Settings {
   const join = get("join");
   const domains = get("domains");
+  const verifiedEmail = get("verifiedEmail");
+  const claimed = (get("claimed") as SignIn.Claim | undefined) ?? null;
+  const opened =
+    join === undefined && operatorJoin === "open" && claimed !== null;
   return {
     join:
       join === "open" || join === "domains" || join === "invite"
         ? join
-        : DEFAULT_JOIN,
+        : opened
+          ? "open"
+          : DEFAULT_JOIN,
     domains: Array.isArray(domains) ? (domains as string[]) : [],
-    verifiedEmail: get("verifiedEmail") === true,
-    claimed: (get("claimed") as SignIn.Claim | undefined) ?? null,
+    verifiedEmail:
+      verifiedEmail === undefined ? opened : verifiedEmail === true,
+    claimed,
     name: (get("name") as string | undefined) ?? DEFAULT_NAME,
   };
 }

@@ -1,10 +1,11 @@
 ---
 // Open an issue. Where the repository keeps issue files (`issues:`), an issue file: a commit by the writer in a
 // project's issue folder, with a title, its text ("Done when" set out), assignees and labels; the
-// state is the schema's first. As the title is typed, an island lists open issues like it; without
+// state is the schema's first unless the link that opened it says (a board column's +, a table group's Add item). As the title is typed, an island lists open issues like it; without
 // JavaScript the form files the same. Elsewhere, a database issue: title and text for anyone who can
 // read the repository; labels, assignees and a milestone too for those who may triage (the API
 // drops them for others, so they aren't offered).
+import { titleOf } from "../../../../lib/board-order";
 import Button from "../../../../components/Button.astro";
 import Flash from "../../../../components/Flash.astro";
 import PageHeader from "../../../../components/PageHeader.astro";
@@ -28,7 +29,10 @@ const DONE_WHEN = "\n\n## Done when\n\n- ";
 // The form for an issue file says so in its action (?kind=file), so filing needs no read first.
 const asFile = Astro.url.searchParams.get("kind") === "file";
 let error: string | null = null;
-let values = { title: "", body: "", project: Astro.url.searchParams.get("project") ?? "", labels: "", assignees: [] as string[] };
+const q = Astro.url.searchParams;
+// A board column's + or a table group's "Add item" sets what it already says: the project, who it's
+// for, its state, the goal it's part of.
+let values = { title: "", body: "", project: q.get("project") ?? "", labels: "", assignees: q.getAll("assignee").map((a) => a.replace(/^@/, "")).filter((a) => a !== ""), state: q.get("state") ?? "", parent: q.get("parent") ?? "" };
 
 if (Astro.request.method === "POST") {
   const form = await Astro.request.formData();
@@ -39,7 +43,7 @@ if (Astro.request.method === "POST") {
   const all = (k: string) => form.getAll(k).filter((v): v is string => typeof v === "string" && v !== "");
   // Past a menu's first 100 the form takes names typed, separated by commas (`assignees_text`).
   const listed = (k: string) => text(k).split(",").map((v) => v.trim().replace(/^@/, "")).filter((v) => v !== "");
-  values = { title: text("title").trim(), body: text("body"), project: text("project"), labels: text("labels"), assignees: [...all("assignee"), ...listed("assignees_text")] };
+  values = { title: text("title").trim(), body: text("body"), project: text("project"), labels: text("labels"), assignees: [...all("assignee"), ...listed("assignees_text")], state: text("state"), parent: text("parent") };
   if (values.title === "") error = "Give the issue a title.";
   else if (asFile) {
     const labels = values.labels.split(",").map((l) => l.trim()).filter((l) => l !== "");
@@ -50,6 +54,8 @@ if (Astro.request.method === "POST") {
         ...(values.project !== "" ? { project: values.project } : {}),
         ...(values.assignees.length > 0 ? { assignees: values.assignees } : {}),
         ...(labels.length > 0 ? { labels } : {}),
+        ...(values.state !== "" ? { state: values.state } : {}),
+        ...(values.parent !== "" ? { parent: values.parent } : {}),
       });
       const done = new URLSearchParams({ done: `Opened “${values.title}”.` });
       // `file:<path>`, or `issue:<n>` where the repository turns out to have no `issues:`.
@@ -117,6 +123,11 @@ const body = values.body !== "" || Astro.request.method === "POST" ? values.body
             </select>
             <span class="hint" id="project-hint">It goes in that project's issue folder, on its branch when it has one.</span>
           </div>
+          {values.state !== "" && <input type="hidden" name="state" value={values.state} />}
+          {values.parent !== "" && <input type="hidden" name="parent" value={values.parent} />}
+          {(values.state !== "" || values.parent !== "") && (
+            <p class="hint">{values.state !== "" && <>It starts in <strong>{titleOf(values.state)}</strong>{values.parent !== "" ? ", " : "."}</>}{values.parent !== "" && <>{values.state !== "" ? "part" : "It's part"} of <code>{values.parent}</code>.</>}</p>
+          )}
           <div class="field">
             <label for="body">Description</label>
             <textarea id="body" name="body" rows="12" aria-describedby="body-hint">{body}</textarea>

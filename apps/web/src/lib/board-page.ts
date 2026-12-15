@@ -14,66 +14,167 @@
  */
 import type { AstroGlobal } from "astro";
 import { ApiError, type Blob, type Readme } from "./api";
-import { place, placeAt, reassigned, titleOf, unread, withAssignees, withWritten, writtenOf, writtenParams, type Move, type Placed, type Written } from "./board-order";
+import {
+  place,
+  placeAt,
+  reassigned,
+  titleOf,
+  unread,
+  withAssignees,
+  withWritten,
+  writtenOf,
+  writtenParams,
+  type Move,
+  type Placed,
+  type Written,
+} from "./board-order";
 import { viewerCan } from "./can";
 import { failure } from "./collab-forms";
 import { withKeys } from "../../../gateway/src/repo/front-matter";
-import { parseViews, writeViews, type SavedView, type ViewOp } from "../../../gateway/src/repo/views-file";
-import { changes, currentView, mergedParams, savedParams, settingsOf, settingsToSave, viewQuery, viewSaid } from "./views-page";
-import { hasQualifier, matcher, setQualifier, valuesFor, type Context, type Item, type Query } from "../../../gateway/src/repo/view-query";
+import {
+  parseViews,
+  writeViews,
+  type SavedView,
+  type ViewOp,
+} from "../../../gateway/src/repo/views-file";
+import {
+  hasQualifier,
+  matcher,
+  setQualifier,
+  valuesFor,
+  type Context,
+  type Item,
+  type Query,
+} from "../../../gateway/src/repo/view-query";
+import {
+  changes,
+  currentView,
+  mergedParams,
+  savedParams,
+  settingsOf,
+  settingsToSave,
+  viewQuery,
+  viewSaid,
+  type Change,
+} from "./views-page";
 import { repoParam } from "./format";
+import {
+  defaultFields,
+  fieldsOf,
+  sameFields,
+  sortOf,
+  sortParam,
+  type FieldKey,
+  type SortBy,
+} from "./table-fields";
 import { load } from "./page";
-import { boardPath, holdsProjects, loadRecord, shortRef, type Board, type Card, type RecordProject } from "./record";
+import {
+  boardPath,
+  COLUMN_COLORS,
+  holdsProjects,
+  loadRecord,
+  shortRef,
+  type Board,
+  type Card,
+  type ColumnColor,
+  type RecordProject,
+} from "./record";
 
 export type View = "board" | "list";
 export type Lanes = "none" | "assignee" | "project" | "parent";
 export type Group = "state" | "assignee" | "project" | "parent" | "none";
-export type Sort = "priority" | "due" | "updated" | "title";
+export type { SortBy as Sort } from "./table-fields";
 /** The filters: the filter box's written query (apps/gateway/src/repo/view-query.ts). */
 export type Filters = { q: string };
 
-/** How the page is arranged, as its URL says. `view` is the layout ("list" is the table). */
-export type Arrangement = { view: View; lanes: Lanes; group: Group; sort: Sort; filters: Filters };
+/**
+ * How the page is arranged, as its URL says. `view` is the layout ("list" is the table). `hide`:
+ * the board's columns left out, by state value (`hide=done,review`), a view's choice and not the
+ * schema's: anyone may hide one, and a saved view keeps it (projects/design/views-ux/DIRECTION.md
+ * §1 on the program repository).
+ */
+export type Arrangement = {
+  view: View;
+  lanes: Lanes;
+  group: Group;
+  sort: SortBy;
+  /** The table's columns as chosen; null: the defaults for its grouping (shownFields). */
+  fields: FieldKey[] | null;
+  filters: Filters;
+  hide: string[];
+};
 
-const pick = <T extends string>(v: string | null, all: readonly T[], d: T): T => (all as readonly string[]).includes(v ?? "") ? (v as T) : d;
-const validDay = (s: string) => /^\d{4}-\d{2}-\d{2}$/.test(s) && new Date(`${s}T00:00:00Z`).toISOString().startsWith(s);
+const pick = <T extends string>(v: string | null, all: readonly T[], d: T): T =>
+  (all as readonly string[]).includes(v ?? "") ? (v as T) : d;
+const validDay = (s: string) =>
+  /^\d{4}-\d{2}-\d{2}$/.test(s) &&
+  new Date(`${s}T00:00:00Z`).toISOString().startsWith(s);
 /** The longest query the page reads; longer is cut. */
 export const QUERY_MAX = 500;
 
 /**
  * The arrangement in a URL (views-ux DIRECTION §1): `layout` (board, table), `group` (the board's
- * swimlanes, the table's groups), `sort`, and `q`, the written query. The keys before saved views
- * still answer, so links in status files keep working: `view=list` is the table, `lanes=` and
- * `by=assignees` are the board's group, and `assignee`, `label`, `project` and `due` fold into `q`.
+ * swimlanes, the table's groups), `sort`, `fields`, `hide`, and `q`, the written query. The keys
+ * before saved views still answer, so links in status files keep working: `view=list` is the
+ * table, `lanes=` and `by=assignees` are the board's group, and `assignee`, `label`, `project` and
+ * `due` fold into `q`.
  */
-export function arrangementOf(params: URLSearchParams, _me?: string | undefined): Arrangement {
-  const layout = params.get("layout") ?? (params.get("view") === "list" ? "table" : null);
+export function arrangementOf(
+  params: URLSearchParams,
+  _me?: string | undefined,
+): Arrangement {
+  const layout =
+    params.get("layout") ?? (params.get("view") === "list" ? "table" : null);
   const view: View = layout === "table" ? "list" : "board";
   const g = params.get("group");
   const lanes: Lanes =
-    view === "board" && g !== null ? pick(g, ["none", "assignee", "project", "parent"], "none")
-    : params.get("by") === "assignees" ? "assignee"
-    : pick(params.get("lanes"), ["none", "assignee", "project", "parent"], "none");
+    view === "board" && g !== null
+      ? pick(g, ["none", "assignee", "project", "parent"], "none")
+      : params.get("by") === "assignees"
+        ? "assignee"
+        : pick(params.get("lanes"), ["none", "assignee", "project", "parent"], "none");
+  const group: Group =
+    view === "list"
+      ? pick(g, ["state", "assignee", "project", "parent", "none"], "state")
+      : "state";
   let q = (params.get("q") ?? "").trim().slice(0, QUERY_MAX);
   const who = params.get("assignee");
-  if (who !== null && /^@?[\w.-]{1,60}$/.test(who)) q = who === "none" ? addToken(q, "no:assignee") : setQualifier(q, "assignee", who);
+  if (who !== null && /^@?[\w.-]{1,60}$/.test(who))
+    q = who === "none" ? addToken(q, "no:assignee") : setQualifier(q, "assignee", who);
   const label = params.get("label");
   if (label !== null && label.length <= 100) q = setQualifier(q, "label", label);
   const project = params.get("project");
-  if (project !== null && project.length <= 500) q = setQualifier(q, "project", project);
+  if (project !== null && project.length <= 500)
+    q = setQualifier(q, "project", project);
   const due = params.get("due") ?? "";
   if (validDay(due)) q = setQualifier(q, "due", `<=${due}`);
+  // The table's defaults for its grouping are no choice at all, so a view keeps none.
+  const fields = fieldsOf(params.get("fields"));
   return {
     view,
     lanes,
-    group: view === "list" ? pick(g, ["state", "assignee", "project", "parent", "none"], "state") : "state",
-    sort: pick(params.get("sort"), ["priority", "due", "updated", "title"], "priority"),
+    group,
+    sort: sortOf(params.get("sort")),
+    fields: fields !== null && !sameFields(fields, defaultFields(group)) ? fields : null,
+    hide: [
+      ...new Set(
+        (params.get("hide") ?? "")
+          .split(",")
+          .map((v) => v.trim())
+          .filter((v) => v !== "" && v.length <= 64),
+      ),
+    ].slice(0, 50),
     filters: { q },
   };
 }
 
-const addToken = (q: string, token: string) => (q.split(/\s+/).includes(token) ? q : `${q}${q !== "" ? " " : ""}${token}`);
-const dropToken = (q: string, token: string) => q.split(/\s+/).filter((t) => t !== "" && t !== token).join(" ");
+const addToken = (q: string, token: string) =>
+  q.split(/\s+/).includes(token) ? q : `${q}${q !== "" ? " " : ""}${token}`;
+const dropToken = (q: string, token: string) =>
+  q
+    .split(/\s+/)
+    .filter((t) => t !== "" && t !== token)
+    .join(" ");
 
 /** The arrangement as query pairs, each only where it isn't the default. */
 export function arrangementParams(a: Arrangement): [string, string][] {
@@ -81,22 +182,45 @@ export function arrangementParams(a: Arrangement): [string, string][] {
   if (a.view !== "board") q.push(["layout", "table"]);
   if (a.view === "board" && a.lanes !== "none") q.push(["group", a.lanes]);
   if (a.view === "list" && a.group !== "state") q.push(["group", a.group]);
-  if (a.view === "list" && a.sort !== "priority") q.push(["sort", a.sort]);
+  const sort = sortParam(a.sort);
+  if (a.view === "list" && sort !== null) q.push(["sort", sort]);
+  if (a.view === "list" && a.fields !== null) q.push(["fields", a.fields.join(",")]);
+  if (a.hide.length > 0) q.push(["hide", a.hide.join(",")]);
   if (a.filters.q !== "") q.push(["q", a.filters.q]);
   return q;
 }
 
+/** The table's columns: as chosen, else the defaults for its grouping. */
+export const shownFields = (a: Arrangement): FieldKey[] =>
+  a.fields ?? defaultFields(a.group);
+
 /** What the shortcuts read from the query: the one value each sets, if any. */
-export type Shortcuts = { assignee: string | null; mine: boolean; label: string | null; project: string | null };
+export type Shortcuts = {
+  assignee: string | null;
+  mine: boolean;
+  label: string | null;
+  project: string | null;
+};
 export function shortcutsOf(q: string): Shortcuts {
-  const one = (k: string) => (valuesFor(q, k).length === 1 ? valuesFor(q, k)[0]! : null);
+  const one = (k: string) =>
+    valuesFor(q, k).length === 1 ? valuesFor(q, k)[0]! : null;
   const assignee = q.split(/\s+/).includes("no:assignee") ? "none" : one("assignee");
-  return { assignee, mine: hasQualifier(q, "assignee", "@me"), label: one("label"), project: one("project") };
+  return {
+    assignee,
+    mine: hasQualifier(q, "assignee", "@me"),
+    label: one("label"),
+    project: one("project"),
+  };
 }
 
 /** A shortcut's edit of the query: set (or, with null, clear) one of assignee, label, project. */
-export type Edit = { assignee?: string | null; label?: string | null; project?: string | null; q?: string };
-export function edited(q: string, e: Edit): string {
+export type Edit = {
+  assignee?: string | null;
+  label?: string | null;
+  project?: string | null;
+  q?: string;
+};
+export function queryEdited(q: string, e: Edit): string {
   let next = e.q ?? q;
   if (e.assignee !== undefined) {
     next = setQualifier(dropToken(next, "no:assignee"), "assignee", null);
@@ -133,7 +257,14 @@ export function itemOf(card: Card, closed: string | null): Item {
  * The board with only the cards that pass. Each column keeps its true size as `total`, and says
  * whether it's `partial`: more cards than the read returned, so a filter only saw the first ones.
  */
-export type Shown = Omit<Board, "columns"> & { columns: (Board["columns"][number] & { total: number; read: number; partial: boolean })[]; query: Query };
+export type Shown = Omit<Board, "columns"> & {
+  columns: (Board["columns"][number] & {
+    total: number;
+    read: number;
+    partial: boolean;
+  })[];
+  query: Query;
+};
 export function filtered(board: Board, f: Filters, ctx: Context): Shown {
   const on = filtering(f);
   const m = matcher(f.q, ctx);
@@ -141,26 +272,60 @@ export function filtered(board: Board, f: Filters, ctx: Context): Shown {
     ...board,
     query: m.query,
     columns: board.columns.map((c) => {
-      const cards = on ? c.cards.filter((k) => m.test(itemOf(k, board.closed))) : c.cards;
-      return { ...c, cards, count: on ? cards.length : c.count, total: c.count, read: c.cards.length, partial: on && c.count > c.cards.length };
+      const cards = on
+        ? c.cards.filter((k) => m.test(itemOf(k, board.closed)))
+        : c.cards;
+      return {
+        ...c,
+        cards,
+        count: on ? cards.length : c.count,
+        total: c.count,
+        read: c.cards.length,
+        partial: on && c.count > c.cards.length,
+      };
     }),
   };
 }
 
 /** What the picker lists: every project, nested, with its open issues as the board read counts them. */
-export type Pick = { path: string; name: string; depth: number; line: string | null; open: number | null };
+export type Pick = {
+  path: string;
+  name: string;
+  depth: number;
+  line: string | null;
+  open: number | null;
+};
 
-export function picks(projects: RecordProject[], board: Board | null, rootName: string): Pick[] {
+export function picks(
+  projects: RecordProject[],
+  board: Board | null,
+  rootName: string,
+): Pick[] {
   const closed = board?.closed ?? null;
   const open = new Map<string, number>();
   for (const c of board?.columns ?? []) {
     if (c.value !== null && c.value === closed) continue;
-    for (const k of c.cards) open.set(k.project, (open.get(k.project) ?? 0) + 1);
+    for (const k of c.cards)
+      open.set(k.project, (open.get(k.project) ?? 0) + 1);
   }
   // A project's count rolls up the projects below it, as its board does.
-  const under = (p: string) => [...open].reduce((n, [q, k]) => (p === "" || q === p || q.startsWith(`${p}/`) ? n + k : n), 0);
+  const under = (p: string) =>
+    [...open].reduce(
+      (n, [q, k]) => (p === "" || q === p || q.startsWith(`${p}/`) ? n + k : n),
+      0,
+    );
   const counted = board !== null && board.project === "";
-  const sorted = [...projects].sort((a, b) => (a.path === "" ? -1 : b.path === "" ? 1 : a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+  const sorted = [...projects].sort((a, b) =>
+    a.path === ""
+      ? -1
+      : b.path === ""
+        ? 1
+        : a.path < b.path
+          ? -1
+          : a.path > b.path
+            ? 1
+            : 0,
+  );
   const paths = new Set(sorted.map((p) => p.path));
   const depthOf = (p: RecordProject): number => {
     let d = 0;
@@ -173,15 +338,34 @@ export function picks(projects: RecordProject[], board: Board | null, rootName: 
   };
   return sorted.map((p) => ({
     path: p.path,
-    name: p.path === "" ? rootName : p.name !== "" ? p.name : (p.path.split("/").at(-1) ?? p.path),
+    name:
+      p.path === ""
+        ? rootName
+        : p.name !== ""
+          ? p.name
+          : (p.path.split("/").at(-1) ?? p.path),
     depth: depthOf(p),
     line: p.branch?.status_line ?? p.status_line,
     open: counted ? under(p.path) : null,
   }));
 }
 
-type ColumnForm = { op: "add" | "rename"; from: string; value: string; error: string };
-type StartForm = { name: string; parent: string; error: string | null; taken: string | null };
+/** A column form refused, shown again with what was typed: Add, Rename, and the column menu's Edit details, Set limit and Delete. */
+export type ColumnForm = {
+  op: "add" | "rename" | "details" | "limit" | "delete";
+  from: string;
+  value: string;
+  error: string;
+  color?: string;
+  description?: string;
+  limit?: string;
+};
+type StartForm = {
+  name: string;
+  parent: string;
+  error: string | null;
+  taken: string | null;
+};
 
 export type BoardPage = {
   name: string;
@@ -214,11 +398,16 @@ export type BoardPage = {
   columnForm: ColumnForm | undefined;
   added: string | null;
   renamed: { from: string; to: string; n: number } | null;
+  /** A column's details just written: its color and description, or its limit (null: removed). */
+  edited: { value: string; limit?: number | null } | null;
+  deleted: string | null;
   start: StartForm | undefined;
   started: { path: string; as: string } | null;
   /** This page with another arrangement (filters kept unless replaced). */
-  href: (change: Partial<Omit<Arrangement, "filters">> & { filters?: Edit }) => string;
-  /** Another project's board, keeping the view and its arrangement but not the filters. */
+  href: (
+    change: Partial<Omit<Arrangement, "filters">> & { filters?: Edit },
+  ) => string;
+  /** Another project's board: it opens on its own first view. */
   scopeHref: (project: string) => string;
   /** Saved views: the tabs, the current one, what the URL changed, and where they're written. */
   views: ViewsState;
@@ -233,7 +422,7 @@ export type ViewsState = {
   current: SavedView;
   index: number;
   /** The settings the URL changed from the view's: the tab's dot. */
-  changed: ("layout" | "group" | "sort" | "query")[];
+  changed: Change[];
   /** The file the tabs came from (the project's own, or a project's above it); null: none yet. */
   from: string | null;
   /** The file Save writes: this project's own. */
@@ -250,14 +439,16 @@ export type ViewsState = {
   /** What the last write said, from its redirect. */
   said: string | null;
   /** A refused write: what happened to it (its title, "Not saved."), then why, in words. */
-  /** A refused write: what happened to it (its title, "Not saved."), then why, in words. */
   error: { title: string; text: string; kind: "danger" | "attention" } | undefined;
   /** The New view and Rename forms' values after a refusal. */
   form: { op: string; name: string } | undefined;
 };
 
 /** Read the page (and handle its posts) for the project at `project` ("" for every project). */
-export async function boardPage(Astro: AstroGlobal, project: string): Promise<BoardPage | Response> {
+export async function boardPage(
+  Astro: AstroGlobal,
+  project: string,
+): Promise<BoardPage | Response> {
   const name = repoParam(Astro.params);
   const { api } = Astro.locals;
   const me = Astro.locals.me?.name;
@@ -269,7 +460,8 @@ export async function boardPage(Astro: AstroGlobal, project: string): Promise<Bo
   const viewsPath = `${folder(project)}/views.yaml`;
   const readBlob = (path: string) =>
     api.blob(name, { path }).catch((e: unknown) => {
-      if (e instanceof ApiError && (e.status === 404 || e.status === 422)) return null;
+      if (e instanceof ApiError && (e.status === 404 || e.status === 422))
+        return null;
       throw e;
     });
   const data = await load(Astro, () =>
@@ -284,14 +476,30 @@ export async function boardPage(Astro: AstroGlobal, project: string): Promise<Bo
     ]),
   );
   if (data instanceof Response) return data;
-  const [ownViews, repo, read, listed] = data as [Blob | null, BoardPage["repo"], Board | null, Awaited<ReturnType<typeof api.projects>> | null];
+  const [ownViews, repo, read, listed] = data as [
+    Blob | null,
+    BoardPage["repo"],
+    Board | null,
+    Awaited<ReturnType<typeof api.projects>> | null,
+  ];
   const rootViewsPath = `${folder("")}/views.yaml`;
-  const upViews = ownViews === null && project !== "" ? await readBlob(rootViewsPath) : null;
+  const upViews =
+    ownViews === null && project !== "" ? await readBlob(rootViewsPath) : null;
   const viewsBlob = ownViews ?? upViews;
-  const viewsFile = viewsBlob?.content != null ? parseViews(viewsBlob.content) : { views: [], warnings: [] };
-  const { view: cur, index: curIndex, missing } = currentView(viewsFile.views, Astro.url.searchParams);
+  const viewsFile =
+    viewsBlob?.content != null
+      ? parseViews(viewsBlob.content)
+      : { views: [], warnings: [] };
+  const {
+    view: cur,
+    index: curIndex,
+    missing,
+  } = currentView(viewsFile.views, Astro.url.searchParams);
   const savedArrangement = arrangementOf(savedParams(cur), me);
-  const arrangement = arrangementOf(mergedParams(cur, Astro.url.searchParams), me);
+  const arrangement = arrangementOf(
+    mergedParams(cur, Astro.url.searchParams),
+    me,
+  );
   // No board: a path that isn't a project is a 404; otherwise the record says which it is.
   const rec = read === null ? await loadRecord(api, name, project) : null;
   if (read === null && rec === null) return Astro.rewrite("/404");
@@ -303,41 +511,82 @@ export async function boardPage(Astro: AstroGlobal, project: string): Promise<Bo
     const s = new URLSearchParams(q).toString();
     return s !== "" ? `${here}?${s}` : here;
   };
-  const viewHref = (next: Arrangement) => withQuery(viewQuery(cur, curIndex === 0, savedArrangement, next));
+  const viewHref = (next: Arrangement) =>
+    withQuery(viewQuery(cur, curIndex === 0, savedArrangement, next));
   const href: BoardPage["href"] = (change) => {
     const { filters: e, ...rest } = change;
-    const next: Arrangement = { ...arrangement, ...rest, filters: { q: e !== undefined ? edited(arrangement.filters.q, e) : arrangement.filters.q } };
+    const next: Arrangement = {
+      ...arrangement,
+      ...rest,
+      filters: {
+        q: e !== undefined ? queryEdited(arrangement.filters.q, e) : arrangement.filters.q,
+      },
+    };
     return viewHref(next);
   };
   // Another project has views of its own (or its parent's), so it opens on its first.
   const scopeHref = (p: string) => boardPath(name, p);
-  const back = (q: [string, string][]) => withQuery([...viewQuery(cur, curIndex === 0, savedArrangement, arrangement), ...q]);
+  const back = (q: [string, string][]) =>
+    withQuery([
+      ...viewQuery(cur, curIndex === 0, savedArrangement, arrangement),
+      ...q,
+    ]);
 
-  const written: Written[] = read !== null ? unread(read, writtenOf(Astro.url.searchParams)) : [];
+  const written: Written[] =
+    read !== null ? unread(read, writtenOf(Astro.url.searchParams)) : [];
   const drawn = read !== null ? withWritten(read, written) : null;
-  const carry = (now: Written[]) => writtenParams([...written.filter((w) => !now.some((n) => n.path === w.path)), ...now]);
-  const canSteer = me !== undefined && read !== null && viewerCan(repo, "contents:write");
-  const canColumns = canSteer && read?.columns_editable === true;
-  const canStart = viewerCan(repo, "contents:write") && repo.defaultBranch !== null;
+  const carry = (now: Written[]) =>
+    writtenParams([
+      ...written.filter((w) => !now.some((n) => n.path === w.path)),
+      ...now,
+    ]);
+  const canSteer =
+    me !== undefined && read !== null && viewerCan(repo, "contents:write");
+  const canColumns = canSteer && read.columns_editable;
+  const canStart =
+    viewerCan(repo, "contents:write") && repo.defaultBranch !== null;
 
   let error: BoardPage["error"];
   let viewError: ViewsState["error"];
   let viewForm: ViewsState["form"];
-  const canSave = me !== undefined && viewerCan(repo, "contents:write") && repo.defaultBranch !== null;
-  const slugHref = (slug: string, first: boolean) => (first ? here : `${here}?${new URLSearchParams({ view: slug })}`);
+  const canSave =
+    me !== undefined &&
+    viewerCan(repo, "contents:write") &&
+    repo.defaultBranch !== null;
+  const slugHref = (slug: string, first: boolean) =>
+    first ? here : `${here}?${new URLSearchParams({ view: slug })}`;
 
   /**
-   * A write from the view menu: one commit to this project's views.yaml, as the viewer. It reads
-   * the file afresh, applies the one change (a save only if that view is as the page read it), and
-   * commits with the blob it read as `base`, so a write racing another is 409 and says so.
+   * A write from the view menu: one commit to this project's views.yaml, as the viewer. It applies
+   * the one change to the file this request read (a save only if that view is as the page read
+   * it), and commits with that blob as `base`, so a write racing another is 409 and says so.
    */
-  async function writeView(op: string, form: (k: string) => string): Promise<Response | { error: ViewsState["error"]; form: ViewsState["form"] }> {
+  async function writeView(
+    op: string,
+    form: (k: string) => string,
+  ): Promise<
+    Response | { error: ViewsState["error"]; form: ViewsState["form"] }
+  > {
     // The flash leads with what happened to the write ("Not saved."), then why.
-    const NOT: Record<string, string> = { "view-save": "Not saved.", "view-add": "Not added.", "view-rename": "Not renamed.", "view-move": "Not moved.", "view-delete": "Not deleted." };
+    const NOT: Record<string, string> = {
+      "view-save": "Not saved.",
+      "view-add": "Not added.",
+      "view-rename": "Not renamed.",
+      "view-move": "Not moved.",
+      "view-delete": "Not deleted.",
+    };
     const title = NOT[op] ?? "Views unchanged.";
-    const said = (text: string, kind: "danger" | "attention" = "danger", f?: ViewsState["form"]) => ({ error: { title, text, kind }, form: f });
-    const keepYours = "Your version is still here: Save again to replace theirs, or Discard to see theirs.";
-    if (!canSave) return said("You can't change this project's views. You can still change the view here and share its link.");
+    const said = (
+      text: string,
+      kind: "danger" | "attention" = "danger",
+      f?: ViewsState["form"],
+    ) => ({ error: { title, text, kind }, form: f });
+    const keepYours =
+      "Your version is still here: Save again to replace theirs, or Discard to see theirs.";
+    if (!canSave)
+      return said(
+        "You can't change this project's views. You can still change the view here and share its link.",
+      );
     const target = form("name");
     let change: ViewOp;
     switch (op) {
@@ -346,15 +595,28 @@ export async function boardPage(Astro: AstroGlobal, project: string): Promise<Bo
         try {
           was = JSON.parse(form("was")) as Omit<SavedView, "slug" | "name">;
         } catch {
-          return said("That save didn't say which version of the view it changed. Save again.");
+          return said(
+            "That save didn't say which version of the view it changed. Save again.",
+          );
         }
-        change = { op: "save", name: target, was, view: settingsToSave(cur, arrangement) };
+        change = {
+          op: "save",
+          name: target,
+          was,
+          view: settingsToSave(cur, arrangement),
+        };
         break;
       }
       case "view-add": {
         const blank = form("from") === "blank";
-        const base: SavedView = blank ? { name: "", slug: "", layout: "board", query: "" } : { ...cur, ...settingsToSave(cur, arrangement) };
-        change = { op: "add", view: { ...settingsOf(base), name: form("to") }, after: cur.name };
+        const base: SavedView = blank
+          ? { name: "", slug: "", layout: "board", query: "" }
+          : { ...cur, ...settingsToSave(cur, arrangement) };
+        change = {
+          op: "add",
+          view: { ...settingsOf(base), name: form("to") },
+          after: cur.name,
+        };
         break;
       }
       case "view-rename":
@@ -372,37 +634,81 @@ export async function boardPage(Astro: AstroGlobal, project: string): Promise<Bo
     // The read this request already made is fresh: a write that races it is the commit's 409 (`base`).
     const fresh = ownViews;
     // A project writing its first file keeps the views it showed (its parent's), then changes them.
-    const inherited = fresh === null && upViews?.content != null ? parseViews(upViews.content).views : [];
-    const w = writeViews(fresh?.content ?? null, change, fresh === null && inherited.length === 0 && viewsFile.views.length === 0 && op !== "view-add" ? [cur] : inherited);
-    const formBack = op === "view-add" || op === "view-rename" ? { op, name: form("to") } : undefined;
+    const inherited =
+      fresh === null && upViews?.content != null
+        ? parseViews(upViews.content).views
+        : [];
+    const w = writeViews(
+      fresh?.content ?? null,
+      change,
+      fresh === null &&
+        inherited.length === 0 &&
+        viewsFile.views.length === 0 &&
+        op !== "view-add"
+        ? [cur]
+        : inherited,
+    );
+    const formBack =
+      op === "view-add" || op === "view-rename"
+        ? { op, name: form("to") }
+        : undefined;
     if ("refused" in w)
       return said(
-        w.kind === "conflict" && op === "view-save" && w.refused.endsWith("since you opened it.") ? `Someone else changed ${target} after you opened it. ${keepYours}` : w.refused,
+        w.kind === "conflict" &&
+          op === "view-save" &&
+          w.refused.endsWith("since you opened it.")
+          ? `Someone else changed ${target} after you opened it. ${keepYours}`
+          : w.refused,
         w.kind === "conflict" ? "attention" : "danger",
         formBack,
       );
     try {
-      await api.commitFiles(name, { message: w.message, edits: [{ path: viewsPath, content: w.text, base: (fresh?.oid ?? null) as string }] });
+      await api.commitFiles(name, {
+        message: w.message,
+        edits: [
+          {
+            path: viewsPath,
+            content: w.text,
+            base: (fresh?.oid ?? null) as string,
+          },
+        ],
+      });
     } catch (e) {
       if (!(e instanceof ApiError)) throw e;
       if (e.status !== 409) return said(e.message);
-      return said(op === "view-save" ? `Someone else changed the views as you saved. ${keepYours}` : "Someone else changed the views at the same moment. Here they are as they stand now.", "attention", formBack);
+      return said(
+        op === "view-save"
+          ? `Someone else changed the views as you saved. ${keepYours}`
+          : "Someone else changed the views at the same moment. Here they are as they stand now.",
+        "attention",
+        formBack,
+      );
     }
-    const first = parseViews(w.text).views[0]?.slug === w.slug;
-    const to = op === "view-delete" ? slugHref(w.slug, first) : slugHref(w.slug, first);
-    return Astro.redirect(`${to}${to.includes("?") ? "&" : "?"}${new URLSearchParams({ vsaid: w.message })}`, 303);
+    const to = slugHref(w.slug, parseViews(w.text).views[0]?.slug === w.slug);
+    return Astro.redirect(
+      `${to}${to.includes("?") ? "&" : "?"}${new URLSearchParams({ vsaid: w.message })}`,
+      303,
+    );
   }
   let columnForm: ColumnForm | undefined;
   let start: StartForm | undefined;
   const columnSaid = (e: ApiError): string => {
-    if (e.status === 409) return "Someone changed the schema since the board loaded. Try again.";
+    if (e.status === 409)
+      return "Someone changed the schema since the board loaded. Try again.";
     const m = e.message.replace(/^value must/, "A column's name must");
     return `${m.charAt(0).toUpperCase()}${m.slice(1)}${/[.!?]$/.test(m) ? "" : "."}`;
   };
 
   if (Astro.request.method === "POST") {
     const form = await Astro.request.formData().catch(() => null);
-    if (form === null) return new Response("Send the board's Move form: application/x-www-form-urlencoded or multipart/form-data.\n", { status: 400, headers: { "content-type": "text/plain; charset=utf-8" } });
+    if (form === null)
+      return new Response(
+        "Send the board's Move form: application/x-www-form-urlencoded or multipart/form-data.\n",
+        {
+          status: 400,
+          headers: { "content-type": "text/plain; charset=utf-8" },
+        },
+      );
     const text = (k: string) => {
       const v = form.get(k);
       return typeof v === "string" ? v : "";
@@ -414,14 +720,27 @@ export async function boardPage(Astro: AstroGlobal, project: string): Promise<Bo
       viewError = outcome.error;
       viewForm = outcome.form;
     } else if (op === "start") {
-      const values = { name: text("name").trim(), parent: text("parent").trim() };
-      if (values.name === "") start = { ...values, error: "Give the project a name.", taken: null };
+      const values = {
+        name: text("name").trim(),
+        parent: text("parent").trim(),
+      };
+      if (values.name === "")
+        start = { ...values, error: "Give the project a name.", taken: null };
       else {
         try {
-          const made = await api.newProject(name, { name: values.name, ...(values.parent !== "" ? { parent: values.parent } : {}) });
-          return Astro.redirect(`${here}?${new URLSearchParams({ made: made.path, as: values.name })}`, 303);
+          const made = await api.newProject(name, {
+            name: values.name,
+            ...(values.parent !== "" ? { parent: values.parent } : {}),
+          });
+          return Astro.redirect(
+            `${here}?${new URLSearchParams({ made: made.path, as: values.name })}`,
+            303,
+          );
         } catch (e) {
-          const held = e instanceof ApiError && e.status === 409 ? /already holds a status file \(([^()]+)\)$/.exec(e.message)?.[1] : undefined;
+          const held =
+            e instanceof ApiError && e.status === 409
+              ? /already holds a status file \(([^()]+)\)$/.exec(e.message)?.[1]
+              : undefined;
           start = { ...values, error: failure(e), taken: held ?? null };
         }
       }
@@ -429,17 +748,99 @@ export async function boardPage(Astro: AstroGlobal, project: string): Promise<Bo
       const value = text("value").trim();
       const from = text("from");
       let said: string;
-      if (read === null || !canColumns) said = "You can't change this board's columns.";
+      if (read === null || !canColumns)
+        said = "You can't change this board's columns.";
       else {
         try {
-          const done = op === "add" ? await api.addColumn(name, project, value) : await api.renameColumn(name, project, from, value);
-          return Astro.redirect(back(op === "add" ? [["added", value]] : [["renamed", from], ["to", value], ["n", String(done.moved)]]), 303);
+          const done =
+            op === "add"
+              ? await api.addColumn(name, project, value)
+              : await api.editColumn(name, project, from, { value });
+          return Astro.redirect(
+            back(
+              op === "add"
+                ? [["added", value]]
+                : [
+                    ["renamed", from],
+                    ["to", value],
+                    ["n", String(done.moved)],
+                  ],
+            ),
+            303,
+          );
         } catch (e) {
           if (!(e instanceof ApiError)) throw e;
           said = columnSaid(e);
         }
       }
       columnForm = { op, from, value, error: said };
+    } else if (op === "details" || op === "limit" || op === "delete") {
+      const from = text("from");
+      const value = text("value").trim();
+      const color = text("color");
+      const description = text("description").trim();
+      const limitText = text("limit").trim();
+      const limit = limitText === "" ? null : Number(limitText);
+      let said: string;
+      if (read === null || !canColumns)
+        said = "You can't change this board's columns.";
+      else if (
+        op === "limit" &&
+        limit !== null &&
+        !(Number.isInteger(limit) && limit >= 1 && limit <= 10000)
+      )
+        said = "A limit is a whole number from 1 to 10000, or empty for none.";
+      else if (op === "details" && value === "")
+        said = "Give the column a name.";
+      else {
+        try {
+          if (op === "delete") {
+            await api.deleteColumn(name, project, from);
+            return Astro.redirect(back([["deleted", from]]), 303);
+          }
+          if (op === "limit") {
+            await api.editColumn(name, project, from, { limit });
+            return Astro.redirect(
+              back([
+                ["edited", from],
+                ["limit", limit === null ? "none" : String(limit)],
+              ]),
+              303,
+            );
+          }
+          const hue: ColumnColor | null =
+            COLUMN_COLORS.find((k) => k === color) ?? null;
+          const done = await api.editColumn(name, project, from, {
+            ...(value !== from ? { value } : {}),
+            color: hue,
+            description: description === "" ? null : description,
+          });
+          return Astro.redirect(
+            back(
+              value !== from
+                ? [
+                    ["renamed", from],
+                    ["to", value],
+                    ["n", String(done.moved)],
+                  ]
+                : [["edited", from]],
+            ),
+            303,
+          );
+        } catch (e) {
+          if (!(e instanceof ApiError)) throw e;
+          said = columnSaid(e);
+        }
+      }
+      columnForm = {
+        op,
+        from,
+        value: op === "details" ? value : from,
+        error: said,
+        color,
+        description,
+        limit: limitText,
+      };
     } else {
       const outcome = await steer({ form: text, drawn, read, canSteer });
       if (outcome instanceof Response) return outcome;
@@ -448,7 +849,12 @@ export async function boardPage(Astro: AstroGlobal, project: string): Promise<Bo
   }
 
   /** A move: the Move menu's, a reassignment, or a drop. Redirects when committed; else says why. */
-  async function steer(s: { form: (k: string) => string; drawn: Board | null; read: Board | null; canSteer: boolean }): Promise<Response | BoardPage["error"]> {
+  async function steer(s: {
+    form: (k: string) => string;
+    drawn: Board | null;
+    read: Board | null;
+    canSteer: boolean;
+  }): Promise<Response | BoardPage["error"]> {
     const { form, drawn, read } = s;
     const path = form("path");
     const to = form("to");
@@ -456,23 +862,62 @@ export async function boardPage(Astro: AstroGlobal, project: string): Promise<Bo
     const who = form("assignee");
     const into = form("into");
     const dropped = into !== "" || form("drop") === "1";
-    const card = drawn?.columns.flatMap((c) => c.cards).find((k) => k.path === path);
-    if (read === null || drawn === null || !s.canSteer) return { text: "You can't reorder this board.", kind: "danger" };
-    if (card === undefined) return { text: "That card isn't on this board now. Here it is as it stands.", kind: "attention" };
+    const card = drawn?.columns
+      .flatMap((c) => c.cards)
+      .find((k) => k.path === path);
+    if (read === null || drawn === null || !s.canSteer)
+      return { text: "You can't reorder this board.", kind: "danger" };
+    if (card === undefined)
+      return {
+        text: "That card isn't on this board now. Here it is as it stands.",
+        kind: "attention",
+      };
     const branch = card.branch !== null ? shortRef(card.branch) : base;
-    const conflict = { text: `Someone changed “${card.title}” since the board loaded, so it stayed where it was. Here's the board as it stands.`, kind: "attention" as const };
+    const conflict = {
+      text: `Someone changed “${card.title}” since the board loaded, so it stayed where it was. Here's the board as it stands.`,
+      kind: "attention" as const,
+    };
     if (who !== "") {
-      const next = reassigned(card.assignees, form("from") !== "" ? form("from") : null, who);
-      if (next === undefined) return { text: `“${card.title}” is already ${who}'s.`, kind: "attention" };
+      const next = reassigned(
+        card.assignees,
+        form("from") !== "" ? form("from") : null,
+        who,
+      );
+      if (next === undefined)
+        return {
+          text: `“${card.title}” is already ${who}'s.`,
+          kind: "attention",
+        };
       try {
         const blob = await api.blob(name, { ref: branch, path });
-        const content = blob.content !== null ? withKeys(blob.content, { assignees: next }) : undefined;
-        if (content === undefined) return { text: `${path} has no front matter, so there's nowhere to write who it's for.`, kind: "danger" };
-        await api.commitFiles(name, { message: `Reassigned to ${who}: ${card.title}`, ...(card.branch !== null ? { branch } : {}), edits: [{ path, content, base: blob.oid }] });
-        return Astro.redirect(back([["moved", path], ["said", `Reassigned to ${who}`], ...next.map((a): [string, string] => ["now", a]), ...carry([])]), 303);
+        const content =
+          blob.content !== null
+            ? withKeys(blob.content, { assignees: next })
+            : undefined;
+        if (content === undefined)
+          return {
+            text: `${path} has no front matter, so there's nowhere to write who it's for.`,
+            kind: "danger",
+          };
+        await api.commitFiles(name, {
+          message: `Reassigned to ${who}: ${card.title}`,
+          ...(card.branch !== null ? { branch } : {}),
+          edits: [{ path, content, base: blob.oid }],
+        });
+        return Astro.redirect(
+          back([
+            ["moved", path],
+            ["said", `Reassigned to ${who}`],
+            ...next.map((a): [string, string] => ["now", a]),
+            ...carry([]),
+          ]),
+          303,
+        );
       } catch (e) {
         if (!(e instanceof ApiError)) throw e;
-        return e.status === 409 ? conflict : { text: e.message, kind: "danger" };
+        return e.status === 409
+          ? conflict
+          : { text: e.message, kind: "danger" };
       }
     }
     let placed: Placed | undefined;
@@ -482,41 +927,126 @@ export async function boardPage(Astro: AstroGlobal, project: string): Promise<Bo
       const r = placeAt(drawn, path, target, after);
       if ("refused" in r) {
         if (r.refused === "same") return Astro.redirect(back(carry([])), 303);
-        const afterTitle = drawn.columns.flatMap((c) => c.cards).find((k) => k.path === after)?.title;
+        const afterTitle = drawn.columns
+          .flatMap((c) => c.cards)
+          .find((k) => k.path === after)?.title;
         return r.refused === "after"
-          ? { text: `“${afterTitle ?? after}” moved since you looked, so “${card.title}” stayed put. Drop it again.`, kind: "attention" }
+          ? {
+              text: `“${afterTitle ?? after}” moved since you looked, so “${card.title}” stayed put. Drop it again.`,
+              kind: "attention",
+            }
           : r.refused === "room"
-            ? { text: `There's no room for “${card.title}” there. Change a neighbor's rank: by hand.`, kind: "danger" }
-            : { text: `That column isn't on this board now, so “${card.title}” stayed put.`, kind: "attention" };
+            ? {
+                text: `There's no room for “${card.title}” there. Change a neighbor's rank: by hand.`,
+                kind: "danger",
+              }
+            : {
+                text: `That column isn't on this board now, so “${card.title}” stayed put.`,
+                kind: "attention",
+              };
       }
-      if (r.column !== card.column && r.column !== null && !(card.schema?.states ?? read.states).includes(r.column)) return { text: `“${card.title}” has no state ${titleOf(r.column)}.`, kind: "danger" };
+      if (
+        r.column !== card.column &&
+        r.column !== null &&
+        !(card.schema?.states ?? read.states).includes(r.column)
+      )
+        return {
+          text: `“${card.title}” has no state ${titleOf(r.column)}.`,
+          kind: "danger",
+        };
       placed = r;
     } else {
-      const move: Move | undefined = column !== "" ? { column } : to === "top" || to === "up" || to === "down" || to === "bottom" ? { to } : undefined;
-      if (move === undefined) return { text: "That card isn't on this board now. Here it is as it stands.", kind: "attention" };
-      if ("column" in move && !(card.schema?.states ?? read.states).includes(move.column)) return { text: `“${card.title}” has no state ${move.column}.`, kind: "danger" };
+      const move: Move | undefined =
+        column !== ""
+          ? { column }
+          : to === "top" || to === "up" || to === "down" || to === "bottom"
+            ? { to }
+            : undefined;
+      if (move === undefined)
+        return {
+          text: "That card isn't on this board now. Here it is as it stands.",
+          kind: "attention",
+        };
+      if (
+        "column" in move &&
+        !(card.schema?.states ?? read.states).includes(move.column)
+      )
+        return {
+          text: `“${card.title}” has no state ${move.column}.`,
+          kind: "danger",
+        };
       placed = place(drawn, path, move);
-      if (placed === undefined) return { text: `“${card.title}” can't go there from where it is now.`, kind: "attention" };
+      if (placed === undefined)
+        return {
+          text: `“${card.title}” can't go there from where it is now.`,
+          kind: "attention",
+        };
     }
     const cards = drawn.columns.flatMap((c) => c.cards);
     const moving = placed.column !== card.column;
     const edits = [
-      { path, keys: { [card.schema?.order ?? read.order]: placed.rank, ...(moving && placed.column !== null ? { [card.schema?.column ?? read.column]: placed.column } : {}) } },
-      ...placed.renumber.map((r) => ({ path: r.path, keys: { [cards.find((k) => k.path === r.path)?.schema?.order ?? read.order]: r.rank } })),
+      {
+        path,
+        keys: {
+          [card.schema?.order ?? read.order]: placed.rank,
+          ...(moving && placed.column !== null
+            ? { [card.schema?.column ?? read.column]: placed.column }
+            : {}),
+        },
+      },
+      ...placed.renumber.map((r) => ({
+        path: r.path,
+        keys: {
+          [cards.find((k) => k.path === r.path)?.schema?.order ?? read.order]:
+            r.rank,
+        },
+      })),
     ];
-    if (!placed.renumber.every((r) => cards.find((k) => k.path === r.path)?.branch === card.branch))
-      return { text: `There's no room for “${card.title}” there without renumbering cards on another branch. Change their rank: by hand.`, kind: "danger" };
+    if (
+      !placed.renumber.every(
+        (r) => cards.find((k) => k.path === r.path)?.branch === card.branch,
+      )
+    )
+      return {
+        text: `There's no room for “${card.title}” there without renumbering cards on another branch. Change their rank: by hand.`,
+        kind: "danger",
+      };
     try {
-      const blobs = await Promise.all(edits.map((e) => api.blob(name, { ref: branch, path: e.path })));
+      const blobs = await Promise.all(
+        edits.map((e) => api.blob(name, { ref: branch, path: e.path })),
+      );
       const files = edits.flatMap((e, i) => {
         const blob = blobs[i];
-        const content = blob !== undefined && blob.content !== null ? withKeys(blob.content, e.keys) : undefined;
-        return blob !== undefined && content !== undefined ? [{ path: e.path, content, base: blob.oid }] : [];
+        const content =
+          blob !== undefined && blob.content !== null
+            ? withKeys(blob.content, e.keys)
+            : undefined;
+        return blob !== undefined && content !== undefined
+          ? [{ path: e.path, content, base: blob.oid }]
+          : [];
       });
-      if (files.length < edits.length) return { text: `${path} has no front matter, so there's nowhere to write its place.`, kind: "danger" };
-      await api.commitFiles(name, { message: `${placed.said}: ${card.title}`, ...(card.branch !== null ? { branch } : {}), edits: files });
-      const now = [{ path, column: placed.column, rank: placed.rank }, ...placed.renumber.map((r) => ({ path: r.path, column: placed.column, rank: r.rank }))];
-      return Astro.redirect(back([["moved", path], ["said", placed.said], ...carry(now)]), 303);
+      if (files.length < edits.length)
+        return {
+          text: `${path} has no front matter, so there's nowhere to write its place.`,
+          kind: "danger",
+        };
+      await api.commitFiles(name, {
+        message: `${placed.said}: ${card.title}`,
+        ...(card.branch !== null ? { branch } : {}),
+        edits: files,
+      });
+      const now = [
+        { path, column: placed.column, rank: placed.rank },
+        ...placed.renumber.map((r) => ({
+          path: r.path,
+          column: placed.column,
+          rank: r.rank,
+        })),
+      ];
+      return Astro.redirect(
+        back([["moved", path], ["said", placed.said], ...carry(now)]),
+        303,
+      );
     } catch (e) {
       if (!(e instanceof ApiError)) throw e;
       return e.status === 409 ? conflict : { text: e.message, kind: "danger" };
@@ -524,22 +1054,65 @@ export async function boardPage(Astro: AstroGlobal, project: string): Promise<Bo
   }
 
   const params = Astro.url.searchParams;
-  const colName = (v: string | null) => (v !== null && /^[A-Za-z0-9][A-Za-z0-9 _.-]{0,63}$/.test(v) ? v : null);
+  const colName = (v: string | null) =>
+    v !== null && /^[A-Za-z0-9][A-Za-z0-9 _.-]{0,63}$/.test(v) ? v : null;
   const added = colName(params.get("added"));
+  const editedName = colName(params.get("edited"));
+  const limitRaw = params.get("limit");
+  const edited =
+    editedName === null
+      ? null
+      : limitRaw === null
+        ? { value: editedName }
+        : {
+            value: editedName,
+            limit:
+              limitRaw === "none"
+                ? null
+                : /^\d{1,5}$/.test(limitRaw)
+                  ? Number(limitRaw)
+                  : null,
+          };
   const rFrom = colName(params.get("renamed"));
   const rTo = colName(params.get("to"));
   const movedPath = params.get("moved") ?? undefined;
   const saidRaw = params.get("said") ?? "";
-  const said = /^(Moved (up|down|to the top|to the bottom|to [^<>]{1,60})|Reassigned to [\w.@-]{1,60})$/.test(saidRaw) ? saidRaw : "";
+  const said =
+    /^(Moved (up|down|to the top|to the bottom|to [^<>]{1,60})|Reassigned to [\w.@-]{1,60})$/.test(
+      saidRaw,
+    )
+      ? saidRaw
+      : "";
   // Who a just-reassigned card is now with, until the index has read it (`now`, not the assignee filter).
-  const assigned = params.getAll("now").filter((a) => /^@?[\w.-]{1,60}$/.test(a));
-  const movedCard = movedPath !== undefined ? drawn?.columns.flatMap((c) => c.cards).find((k) => k.path === movedPath) : undefined;
-  const board = drawn !== null && movedCard !== undefined && error === undefined && said.startsWith("Reassigned") && assigned.length > 0 ? withAssignees(drawn, movedCard.path, assigned) : drawn;
+  const assigned = params
+    .getAll("now")
+    .filter((a) => /^@?[\w.-]{1,60}$/.test(a));
+  const movedCard =
+    movedPath !== undefined
+      ? drawn?.columns.flatMap((c) => c.cards).find((k) => k.path === movedPath)
+      : undefined;
+  const board =
+    drawn !== null &&
+    movedCard !== undefined &&
+    error === undefined &&
+    said.startsWith("Reassigned") &&
+    assigned.length > 0
+      ? withAssignees(drawn, movedCard.path, assigned)
+      : drawn;
   const rootName = name.split("/").pop() ?? name;
-  const projectName = project !== "" ? (project.split("/").at(-1) ?? project) : rootName;
+  const projectName =
+    project !== "" ? (project.split("/").at(-1) ?? project) : rootName;
   const description = board?.description ?? null;
   const about: Readme | null =
-    description !== null ? await api.readme(name, { ref: description.branch !== null ? shortRef(description.branch) : base, path: description.path }).catch((): Readme | null => null) : null;
+    description !== null
+      ? await api
+          .readme(name, {
+            ref:
+              description.branch !== null ? shortRef(description.branch) : base,
+            path: description.path,
+          })
+          .catch((): Readme | null => null)
+      : null;
   const list = listed?.projects ?? [];
   const current = list.find((p) => p.path === project);
   const made = params.get("made");
@@ -547,40 +1120,64 @@ export async function boardPage(Astro: AstroGlobal, project: string): Promise<Bo
   return {
     name,
     project,
-    projectName: current !== undefined && current.name !== "" && project !== "" ? current.name : projectName,
+    projectName:
+      current !== undefined && current.name !== "" && project !== ""
+        ? current.name
+        : projectName,
     repo,
     base,
     me,
     arrangement,
-    board: board !== null ? filtered(board, arrangement.filters, { me, today: new Date().toISOString().slice(0, 10) }) : null,
+    board:
+      board !== null
+        ? filtered(board, arrangement.filters, {
+            me,
+            today: new Date().toISOString().slice(0, 10),
+          })
+        : null,
     all: board?.columns.flatMap((c) => c.cards) ?? [],
     unset: board === null ? { noProject } : null,
     about,
     description,
-    projects: picks(list, read !== null && project === "" ? read : null, rootName),
+    projects: picks(
+      list,
+      read !== null && project === "" ? read : null,
+      rootName,
+    ),
     projectsMore: listed?.next != null,
     line: current?.branch?.status_line ?? current?.status_line ?? null,
     canSteer,
     canColumns,
     canStart,
     action: back(writtenParams(written)),
-    moved: movedCard !== undefined && error === undefined && said !== "" ? { path: movedCard.path, said } : undefined,
+    moved:
+      movedCard !== undefined && error === undefined && said !== ""
+        ? { path: movedCard.path, said }
+        : undefined,
     error,
     columnForm,
     added,
-    renamed: rFrom !== null && rTo !== null ? { from: rFrom, to: rTo, n: Number(params.get("n") ?? "0") } : null,
+    renamed:
+      rFrom !== null && rTo !== null
+        ? { from: rFrom, to: rTo, n: Number(params.get("n") ?? "0") }
+        : null,
+    edited,
+    deleted: colName(params.get("deleted")),
     start,
     started: made !== null ? { path: made, as: params.get("as") ?? "" } : null,
     href,
     scopeHref,
-    keep: viewQuery(cur, curIndex === 0, savedArrangement, arrangement).filter(([k]) => k !== "q"),
+    keep: viewQuery(cur, curIndex === 0, savedArrangement, arrangement).filter(
+      ([k]) => k !== "q",
+    ),
     views: {
       list: viewsFile.views.length > 0 ? viewsFile.views : [cur],
       builtIn: viewsFile.views.length === 0,
       current: cur,
       index: curIndex,
       changed: changes(savedArrangement, arrangement),
-      from: ownViews !== null ? viewsPath : upViews !== null ? rootViewsPath : null,
+      from:
+        ownViews !== null ? viewsPath : upViews !== null ? rootViewsPath : null,
       path: viewsPath,
       warnings: viewsFile.warnings,
       missing,

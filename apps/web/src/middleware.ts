@@ -58,6 +58,23 @@ export function repositoryRead(method: string, path: string): boolean {
 }
 
 /**
+ * Whether a signed-out request may go on to a profile: a GET or HEAD of `/<login>` (a person's or an
+ * organization's page) or `/agents/<login>` (where a person's and an agent's profiles render), as on
+ * GitHub. The page shows what's public, and is the not-found page for a login that doesn't exist or
+ * in which the visitor can see nothing, so a private organization's existence doesn't leak. An
+ * agent's sessions stay behind sign-in. A stranger's profile renders at /-/profile/<login>, which
+ * the agents page rewrites them to.
+ */
+export function profileRead(method: string, path: string): boolean {
+  if (method !== "GET" && method !== "HEAD") return false;
+  const top = /^\/([^/]+)\/?$/.exec(path)?.[1];
+  if (top !== undefined) return !TOP.has(top) && /^[a-z0-9]/i.test(top);
+  if (/^\/-\/profile\/[^/]/.test(path)) return true;
+  const agent = /^\/agents\/([^/]+)(?:\/([^/]+))?\/?$/.exec(path);
+  return agent !== null && agent[2] !== "sessions";
+}
+
+/**
  * How long the edge cache serves a stranger's copy of a public repository's page (seconds): also
  * how long a repository just made private can still be read by strangers from it (docs/api/
  * rate-limits.md "Pages of the web UI"). Seconds, never more.
@@ -141,12 +158,13 @@ export const onRequest = defineMiddleware(async (ctx, next) => {
       unread.status === "fulfilled" ? unread.value : null;
     if (typeof count?.unread === "number") ctx.locals.unread = count.unread;
   }
-  // Signed out, a repository's page: the stranger's page-view limit, by the address Cloudflare saw
+  // Signed out, a repository's page or a profile: the stranger's page-view limit, by the address Cloudflare saw
   // (one call; no viewer, so locals.me stays null and pages leave out what's someone's own).
   const read =
     ctx.locals.me === null &&
     !isPublic &&
-    repositoryRead(ctx.request.method, path);
+    (repositoryRead(ctx.request.method, path) ||
+      profileRead(ctx.request.method, path));
   // A truly anonymous GET of a repository's page may be served from, and fill, the edge cache:
   // keyed by the URL alone, so only requests whose render depends on nothing but the URL may touch
   // it. That means no Authorization and no Cookie header at all, not just no session: a render can
@@ -252,7 +270,7 @@ export const onRequest = defineMiddleware(async (ctx, next) => {
   res.headers.set("x-frame-options", "DENY");
   if (!res.headers.has("cache-control"))
     res.headers.set("cache-control", "private, no-store");
-  // A stranger's 200 page of a repository (public: a private one is a 404 to them) that sets no
+  // A stranger's 200 page of a repository or a profile (public: a private one is a 404 to them) that sets no
   // cookie goes into the edge cache for STRANGER_TTL_S; a 404, a redirect or a cookie never does.
   if (
     cacheable &&

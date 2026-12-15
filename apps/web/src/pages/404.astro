@@ -8,7 +8,7 @@ import { dashboardPath, reposPath } from "../lib/format";
 import { COPY } from "../lib/brand-copy";
 Astro.response.status = 404;
 const signedIn = Astro.locals.me !== null;
-const back = `/signin?${new URLSearchParams({ next: Astro.url.pathname + Astro.url.search })}`;
+const back = `/signin?${new URLSearchParams({ next: Astro.originPathname + Astro.url.search })}`;
 ---
 <Layout title="Not found">
   <ErrorState status={404} title={COPY.notFound.title} icon="alert">

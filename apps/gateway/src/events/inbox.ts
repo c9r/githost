@@ -904,7 +904,7 @@ export class Inbox extends CountedDurableObject<Env> {
 
   /** Every message this Inbox puts on the wake queue goes here (1 subrequest). */
   private async sendWake(m: WakeMessage | TookMessage): Promise<void> {
-    if (this.env.WakeQueue !== undefined) await this.env.WakeQueue.send(m);
+    await this.env.WakeQueue.send(m);
   }
 
   /**
@@ -913,7 +913,6 @@ export class Inbox extends CountedDurableObject<Env> {
    * wake: on the alarm, retain's own backoff covers it; on a request, nothing else would arm it.
    */
   private async judgeWake(login: string | undefined, t: number): Promise<void> {
-    if (this.env.WakeQueue === undefined) return;
     let next: number | undefined;
     try {
       next = await this.wakeTurn(login, t);
@@ -1126,8 +1125,7 @@ export class Inbox extends CountedDurableObject<Env> {
           leaseLines(this.sql, id, now.lines, Date.now() + LEASE_MS);
           // Handed out, not yet acknowledged: if this session has gone, nothing acks it, so what
           // waits is judged for a wake once this take is a minute old (events/wake.ts).
-          if (this.env.WakeQueue !== undefined)
-            await retainBy(this.ctx.storage, "wake", begun + WAKE_AFTER_MS);
+          await retainBy(this.ctx.storage, "wake", begun + WAKE_AFTER_MS);
           return {
             delivery: {
               id,

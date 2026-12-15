@@ -31,22 +31,20 @@ export interface Env {
   /** The directory (program projects/platform/notebooks/registry-design.md; src/directory/): accounts, repositories, sign-in. */
   accounts: D1Database;
   /** Queues (MODEL.md §5, src/events/queue.ts). Repo DOs produce to EVENTS; the router to the rest. */
-  EVENTS?: Queue<QueueBody>;
-  INDEX_QUEUE?: Queue<QueueBody>;
-  CI_QUEUE?: Queue<QueueBody>;
-  COLLAB_QUEUE?: Queue<QueueBody>;
+  EVENTS: Queue<QueueBody>;
+  INDEX_QUEUE: Queue<QueueBody>;
+  CI_QUEUE: Queue<QueueBody>;
+  COLLAB_QUEUE: Queue<QueueBody>;
   /** register.ts's `pushed` reactions (pushhooks/consumer.ts). */
-  PUSHED_QUEUE?: Queue<QueueBody>;
-  NOTIFY_QUEUE?: Queue<NotifyMessage>;
-  NotifyDeliverQueue?: Queue<unknown>;
+  PUSHED_QUEUE: Queue<QueueBody>;
+  NOTIFY_QUEUE: Queue<NotifyMessage>;
+  NotifyDeliverQueue: Queue<unknown>;
   /** An agent has a delivery waiting and isn't taking (events/wake.ts); the runner consumes it. */
-  WakeQueue?: Queue<unknown>;
-  HOOKS_QUEUE?: Queue<QueueBody>;
-  HookDeliveriesQueue?: Queue<unknown>;
+  WakeQueue: Queue<unknown>;
+  HOOKS_QUEUE: Queue<QueueBody>;
+  HookDeliveriesQueue: Queue<unknown>;
   /** Webhook retry delays in seconds, comma-separated (default 60,300,1800,7200,21600). */
   HOOK_BACKOFF?: string;
-  /** `allow`: webhooks may deliver to loopback and private addresses (hooks/target.ts). Off by default. */
-  WEBHOOK_PRIVATE_TARGETS?: string;
   /** `allow`: the image proxy may fetch from loopback and private addresses (imageproxy.ts; tests' fixture servers). Off by default. */
   IMAGE_PROXY_PRIVATE_TARGETS?: string;
   /** `1`: the connector's client documents and redirects may be loopback http (tests only; oauth/oauth.ts). Off by default. */
@@ -72,10 +70,9 @@ export interface Env {
   ENGINE_URL: string;
   /**
    * Push hooks (src/pushhooks/): runs a repository's .githost/register.ts in a Dynamic Worker, no
-   * network, no bindings. Unbound, a push any program hook matches is refused (fail closed).
-   * Dynamic Workers are Workers Paid, billed per use: binding it in production is the owner's call.
+   * network, no bindings. Every instance binds it (cloudflare.config.ts): hooks have no off switch.
    */
-  HookLoader?: WorkerLoader | undefined;
+  HookLoader: WorkerLoader;
   /** Production: the engine as a Container, one instance per repository (src/container.ts). */
   EngineDomain?: DurableObjectNamespace<Engine>;
   /** Identifies this serve run, so its readiness probe can't be answered by another process. */
@@ -104,13 +101,18 @@ export interface Env {
   JOB_TOKEN_KEYS?: string;
   /** The web UI Worker (apps/web). Optional so the gateway runs without it. */
   WebService?: Fetcher;
-  /** Rate limits: anonymous callers per IP (the Workers rate-limiting binding; accounts/ratelimit.ts). */
-  AnonLimiter?: RateLimit;
+  /** Rate limits: anonymous callers per IP (the Workers rate-limiting binding; accounts/ratelimit.ts). Required: without it, anonymous callers are refused (auth/client.ts withinAnonLimit). */
+  AnonLimiter: RateLimit;
   /**
    * Plans (src/plans, docs/selfhost/deploy.md "Plans and limits"): JSON plan definitions.
    * Unset: no plans, no limits, no metering; githost as self-hosters know it.
    */
   PLANS?: string;
+  /**
+   * Sign-up (src/signin, docs/selfhost/signin.md): "open" lets anyone with a verified email join
+   * once the instance is claimed, until an administrator sets a policy. Unset: invite only.
+   */
+  SIGNIN_JOIN?: string;
   /** The engine container's idle time in ms before it sleeps (src/container.ts; default 120000, 2 minutes). */
   ENGINE_IDLE_MS?: string;
   /** The engine classes' object limits, "<basic>,<standard-1>[,…]" (engine-size.ts); tests make them tiny. */

@@ -34,7 +34,8 @@ const ICON: Record<SavedView["layout"], IconName> = { board: "project", table: "
 const LAYOUT: Record<SavedView["layout"], string> = { board: "Board", table: "Table", roadmap: "Roadmap" };
 const cur = v.current;
 const changed = v.changed.length > 0;
-const changedWords = v.changed.map((c) => (c === "query" ? "filter" : c)).join(", ");
+const WORDS: Record<ViewsState["changed"][number], string> = { layout: "layout", group: "grouping", sort: "sort", fields: "fields", hide: "hidden columns", query: "filter" };
+const changedWords = v.changed.map((c) => WORDS[c]).join(", ");
 const anchor = "--vt-anchor";
 const at = (id: string) => `position-anchor: ${id === "vt-new" ? "--vt-new-anchor" : anchor}`;
 const first = v.index === 0;

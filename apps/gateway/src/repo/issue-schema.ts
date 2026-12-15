@@ -272,27 +272,127 @@ export function resolveParent(from: string, value: string): string | undefined {
   return path.endsWith(".md") ? path : undefined;
 }
 
+/** The colors a column can be, by name: the page draws each with its own token, in both themes. */
+export const COLUMN_COLORS = [
+  "gray",
+  "blue",
+  "green",
+  "yellow",
+  "orange",
+  "red",
+  "pink",
+  "purple",
+] as const;
+export type ColumnColor = (typeof COLUMN_COLORS)[number];
+
+/**
+ * What a column says besides its name, kept beside the state's enum as `x-columns` (JSON Schema
+ * ignores `x-` keywords): its color, a line on what it holds, and how many issues it should hold at
+ * most. A limit never refuses a card; the board shows when a column is over it.
+ */
+export type ColumnDetails = {
+  color: ColumnColor | null;
+  description: string | null;
+  limit: number | null;
+};
+
+const isColor = (v: unknown): v is ColumnColor =>
+  typeof v === "string" && (COLUMN_COLORS as readonly string[]).includes(v);
+
+/** One column's details as written, or null where it says nothing that reads. */
+function detailsOf(v: unknown): ColumnDetails | null {
+  if (!isObject(v)) return null;
+  const d = v["description"];
+  const l = v["limit"];
+  const out: ColumnDetails = {
+    color: isColor(v["color"]) ? v["color"] : null,
+    description:
+      typeof d === "string" && d.trim() !== ""
+        ? d.trim().replace(/\s+/g, " ").slice(0, 200)
+        : null,
+    limit:
+      typeof l === "number" && Number.isInteger(l) && l > 0 && l <= 10000
+        ? l
+        : null,
+  };
+  return out.color === null && out.description === null && out.limit === null
+    ? null
+    : out;
+}
+
+/** Each column's details (`properties.<key>.x-columns`), by its value; a value without any is absent. */
+export function columnDetails(
+  schema: JsonObject,
+  key: string,
+): Map<string, ColumnDetails> {
+  const props = isObject(schema["properties"]) ? schema["properties"] : {};
+  const prop = props[key];
+  const x = isObject(prop) ? prop["x-columns"] : undefined;
+  const out = new Map<string, ColumnDetails>();
+  if (!isObject(x)) return out;
+  for (const [value, v] of Object.entries(x)) {
+    const d = detailsOf(v);
+    if (d !== null) out.set(value, d);
+  }
+  return out;
+}
+
+/** A column's details as written: only what it says, in a fixed order. */
+const written = (d: ColumnDetails): JsonObject => ({
+  ...(d.color !== null ? { color: d.color } : {}),
+  ...(d.description !== null ? { description: d.description } : {}),
+  ...(d.limit !== null ? { limit: d.limit } : {}),
+});
+
 /**
  * A schema file's text with `key`'s values set to `values` (the board's columns, in order), every
  * other line as it was: YAML keeps its comments and layout, the list written in flow style as the
  * default writes it; JSON is rewritten with two-space indents. Undefined when the text doesn't read.
+ *
+ * With `details`, the columns' `x-columns` are written too, each column's on one line, in the
+ * columns' order; a column without any is left out, and so is `x-columns` when none has any.
  */
 export function withStates(
   path: string,
   text: string,
   key: string,
   values: string[],
+  details?: Map<string, ColumnDetails>,
 ): string | undefined {
+  const entries =
+    details === undefined
+      ? undefined
+      : values.flatMap((v): [string, JsonObject][] => {
+          const d = details.get(v);
+          return d !== undefined && detailsOf(written(d)) !== null
+            ? [[v, written(d)]]
+            : [];
+        });
   if (path.endsWith(".json")) {
     const r = parseSchema(path, text);
     if ("error" in r) return undefined;
     const props = isObject(r.schema["properties"])
       ? r.schema["properties"]
       : {};
-    const prop = isObject(props[key]) ? props[key] : {};
+    const { ["x-columns"]: was, ...prop } = isObject(props[key])
+      ? props[key]
+      : {};
+    const columns =
+      entries === undefined
+        ? was
+        : entries.length > 0
+          ? Object.fromEntries(entries)
+          : undefined;
     const schema = {
       ...r.schema,
-      properties: { ...props, [key]: { ...prop, enum: values } },
+      properties: {
+        ...props,
+        [key]: {
+          ...prop,
+          enum: values,
+          ...(columns !== undefined ? { "x-columns": columns } : {}),
+        },
+      },
     };
     return `${JSON.stringify(schema, null, 2)}\n`;
   }
@@ -300,5 +400,14 @@ export function withStates(
   if (doc.errors.length > 0 || !isObject(doc.toJS())) return undefined;
   const list = doc.createNode(values, { flow: true });
   doc.setIn(["properties", key, "enum"], list);
+  if (entries !== undefined) {
+    if (entries.length === 0) doc.deleteIn(["properties", key, "x-columns"]);
+    else {
+      const map = doc.createNode({});
+      for (const [v, d] of entries)
+        map.add(doc.createPair(v, doc.createNode(d, { flow: true })));
+      doc.setIn(["properties", key, "x-columns"], map);
+    }
+  }
   return doc.toString({ flowCollectionPadding: false, lineWidth: 0 });
 }

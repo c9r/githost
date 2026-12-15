@@ -734,6 +734,8 @@ export type FileTarget = {
   closed: string | null;
   /** A new issue's column value (record.ts issueKeys); null when the schema lists none. */
   opened: string | null;
+  /** The schema's columns in order (record.ts issueKeys); [] when it lists none. */
+  states: string[];
   /** The schema's parent key (`parent` unless x-githost renames it). */
   parent: string;
 };
@@ -756,6 +758,7 @@ export function issueTarget(sql: SqlStorage, path: string): FileTarget | null {
         column: keys.column,
         closed: keys.closed,
         opened: keys.opened,
+        states: keys.states,
         parent: keys.parent,
       };
 }
@@ -775,6 +778,7 @@ export function newIssueTarget(
     column: keys.column,
     closed: keys.closed,
     opened: keys.opened,
+    states: keys.states,
     parent: keys.parent,
   };
   if (project === "") return { dir: keys.folder, ref: null, ...common };
@@ -790,6 +794,21 @@ export function newIssueTarget(
     dir: `${project}/${keys.folder}`,
     ref: p.branch === null ? null : `refs/heads/${p.branch}`,
   };
+}
+
+/** Which of `paths` (≤ a batch's) are issue files the index holds. One read. */
+export function knownIssues(
+  sql: SqlStorage,
+  paths: readonly string[],
+): string[] {
+  if (paths.length === 0) return [];
+  return sql
+    .exec<{ path: string }>(
+      "SELECT path FROM record_issues WHERE kind = 'issue' AND path IN (SELECT value FROM json_each(?))",
+      JSON.stringify(paths),
+    )
+    .toArray()
+    .map((r) => r.path);
 }
 
 /** Rows a subtree count reads at most, and how deep it follows parents (cycles stop there too). */

@@ -176,12 +176,13 @@ type Board = {
   schema: { source: string; warnings: string[] };   // where the columns come from (Issue schemas)
   closed: string | null;       // the closed column: the state's last value
   states: string[];            // the page's schema's state values: what its own cards move among
-  columns_editable: boolean;   // may the viewer add and rename columns: push to the schema file's branch, not protected, path grants reaching the file. The board page shows its column control only then
+  columns_editable: boolean;   // may the viewer add, edit and delete columns: push to the schema file's branch, not protected, path grants reaching the file. The board page shows its column control only then
   due: string | null;          // the `due` filter it was read with
   pending: boolean;            // a push isn't in the index yet, or it's being rebuilt: the cards are its last complete build
   built_from: string | null;   // the default branch's commit the index was built from
   columns: { value: string | null; count: number; cards: Card[] /* ≤ 50 */;
-             unlisted: boolean }[];   // unlisted: a state set that no schema here lists
+             unlisted: boolean;   // a state set that no schema here lists
+             color: ColumnColor | null; description: string | null; limit: number | null }[];   // the page's schema's x-columns (Column details); null for the others
   outside: { value: string; count: number }[];   // states in use their own schemas don't list, ≤ 20: suggestions
   outside_more: boolean;                         // more such states than 20: their cards stay in "No state"
   description: Description | null;   // the page's issue folder's README
@@ -204,25 +205,44 @@ writes `rank:` as a plain decimal between its neighbors (`3`, `1.5`, `-1`), renu
 neighbors in the same commit when a gap is crowded. A list where a single
 value belongs reads as its first item.
 
-**Adding and renaming a column.** A board's columns are its schema's state values, so changing
+**Column details.** Beside the state's `enum`, a schema may say what each column is: its color,
+a line on what it holds, and how many issues it should hold at most. JSON Schema ignores `x-`
+keywords, so they're `x-columns`, by value:
+
+```yaml
+  state:
+    enum: [todo, doing, review, done]
+    x-columns:
+      doing: {color: blue, description: Someone's on it, limit: 5}
+```
+
+`color` is one of `gray`, `blue`, `green`, `yellow`, `orange`, `red`, `pink`, `purple`; the page
+draws each in both themes. `description` is one line, at most 200 characters. `limit` is a whole
+number from 1 to 10000; it never refuses a card, and the board shows a column over it. What
+doesn't read is left out, and a value without any details has none.
+
+**Adding, editing and deleting a column.** A board's columns are its schema's state values, so changing
 them is a commit to the schema file, as the caller, on the project's branch. It needs a push's
 permission there, and a protected branch is 422. `POST /api/repos/:repo/board/columns[?project=<path>]`
 with `{value, before?}` adds a column before `before`, or before the closed one by default (the
 last value closes an issue, and stays last): 201. `PATCH …/board/columns/<value>[?project=<path>]`
-with `{value}` renames a column. In the same commit, every issue file in it moves to the new name:
+with any of `{value, color, description, limit}` edits a column: `null` clears a detail, and
+one left out stays as it is. A `value` renames it, its details going with it. In the same commit, every issue file in it moves to the new name:
 the state key set in place, every other line as it was. Those issues are the ones this schema
 governs: the project's own, and those of projects below it without a schema file of their own.
 At most 50 of them; past that it's 422, and the rename is git's to do. It's 422 as well when any of
 them in the column lives on another branch (a project's own, or the default branch when this one
 is a project's): one commit can't move those, and a rename here would split the column, so the
-answer says how many and on which branches, and the rename is done there too, or with git. Both answer
-`{project, schema, columns, moved, commit}`: the schema file written, the columns now, the issues
+answer says how many and on which branches, and the rename is done there too, or with git. `DELETE …/board/columns/<value>[?project=<path>]` deletes a column, its details with it: only one
+no issue is in, on any branch (move them first; 422 says how many), and never the closed one,
+which stays last (422). Each
+answers `{project, schema, columns, moved, commit}`: the schema file written, the columns now, the issues
 moved and the commit. The file is the project's own: the one it reads, when that's in its issue
 folder. Otherwise it's a new `schema.yaml` there, written out from the schema that applies (the
 default, or a file above it), and it then governs the projects below it as any schema file does. A YAML file
 keeps its comments and layout; a JSON file is rewritten with two-space indents. A value starts
 with a letter or digit, then letters, digits, spaces, `_`, `.` or `-`, at most 64 characters; one
-that's already a column is 422, and renaming one that isn't is 404. Every file is
+that's already a column is 422, and editing or deleting one that isn't is 404. Every file is
 compare-and-swapped against the blob read: a file changed meanwhile is read again once, then 409. At most 9 subrequests: `authorize`, then at most 2 rounds of one Repo DO read, one engine
 read of the schema file and the issues together, and the commit. The next board read has the
 new columns.
@@ -533,10 +553,15 @@ its GitHub route's (`POST …/issues`, `…/issues/:n/comments`, `PATCH …/issu
 permissions. Each is the repository's `authorize`, one Repo DO read and at most 4 more calls (8
 subrequests at most).
 
-- `POST …/conversations` with `{title, markdown?, project?, assignees?, labels?}` opens an issue:
+- `POST …/conversations` with `{title, markdown?, project?, assignees?, labels?, state?, parent?}` opens an issue:
   `<project>/<issues folder>/<slug>.md` (`-2`, `-3` when the name is taken), front matter with the
   state's first value in the project's schema (`todo` by default; none when the schema lists none), the assignees and labels, then `# Title` and the body, on the project's branch when it has one,
   with the message `Issue: <title>`. A repository without `issues:` opens a database issue.
+  `state` puts it in that column instead: one of the project's schema's state values, else 422
+  naming them. `parent` makes it a child of an issue file: its path from the repository's top
+  (`projects/web/issues/launch.md`; a leading `/` is fine), written as `parent: /<path>` under the
+  schema's parent key; 422 when the index holds no issue there. Both are refused (422) where issue
+  files are off. Each of `issues` takes them too.
   201 `{subject, commit, similar}` (`commit` null for a database issue).
   `{issues: [{title, markdown?, assignees?, labels?}], project?}` opens up to 20 in one commit as
   the caller (`Issues: <title>; <title>…`), each named as above (two with one title take `-2`), and

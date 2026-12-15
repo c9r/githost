@@ -6,7 +6,7 @@ import type {
 import { BINDINGS } from "./bindings";
 import { DEAD_BATCH, deadConsumer } from "./events/dead";
 import { answerStranger } from "./auth/strangers";
-import { CLIENT_IP_HEADER, clientKey } from "./auth/client";
+import { CLIENT_IP_HEADER, clientKey, withinAnonLimit } from "./auth/client";
 import { type Env, json, publicOrigin, repoStub, accountStub } from "./env";
 import { isJsonObject, type JsonObject, parseJson } from "./json";
 import { prewarm } from "./prewarm";
@@ -408,8 +408,12 @@ async function route(req: Request, env: Env): Promise<Response> {
   // The engine's and runner's door, on the public route only where they are native processes on
   // loopback (wrangler.jsonc, serve). With the EngineDomain Container binding (wrangler.production.jsonc)
   // it doesn't exist here at all: containers reach it through EngineEgress and RunnerEgress.
-  if (path.startsWith("/internal/") && env.EngineDomain === undefined)
-    return internal(req, env, url);
+  // With the binding, /internal/ is no route at all: it answers 404 here rather than falling
+  // through to the pages, which answered 200 for it (githost.ai's deploy check, 2026-12-15).
+  if (path.startsWith("/internal/"))
+    return env.EngineDomain === undefined
+      ? internal(req, env, url)
+      : new Response("not found\n", { status: 404 });
   // Signing in with GitHub, Google or OIDC: the redirects, callbacks and joining (signin/flow.ts).
   if (isSignInFlow(req.method, path, url.searchParams))
     return signInFlow(req, env, url);
@@ -706,19 +710,16 @@ export default handler;
 /**
  * A signed-out page view of a public repository (apps/web's middleware, once per page): the client
  * address's page-view limit, on the anonymous limiter under its own key (one call). 204 within it,
- * 429 with Retry-After past it; no address (local development) or no binding isn't limited.
+ * 429 with Retry-After past it; no address (local development) isn't limited.
  */
 async function anonymousPageView(
   env: Env,
   ip: string | null,
 ): Promise<Response> {
   const ok =
-    ip === null || ip === "" || env.AnonLimiter === undefined
+    ip === null || ip === ""
       ? true
-      : await env.AnonLimiter.limit({ key: `page:${clientKey(ip)}` }).then(
-          (r) => r.success,
-          () => true,
-        );
+      : await withinAnonLimit(env, `page:${clientKey(ip)}`);
   if (ok) return new Response(null, { status: 204 });
   return new Response(
     JSON.stringify({

@@ -14,7 +14,7 @@
 //   x-githost-subrequests on a clone's refs, a push's refs and a page; a shallow clone (wakes an
 //   engine); a ~90 MB push (timed) and a ~110 MB one (413 expected); subrequests on the large
 //   repository; and last, since it spends this machine's anonymous allowance, the rate limiter:
-//   61 quick anonymous requests to one page, the 61st 403.
+//   up to 70 quick anonymous API requests, one of them answered 403 after the 60th.
 // Node built-ins and the git binary only.
 import { execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
@@ -162,7 +162,11 @@ try {
     return t.slice(0, 80);
   });
   await check("internal routes closed", async () => {
-    const r = await fetch(`${base}/internal/`);
+    // A real internal route: bare /internal/ is a page path the web UI answers (a login's page).
+    const r = await fetch(`${base}/internal/mirror/sync`, {
+      method: "POST",
+      redirect: "manual",
+    });
     await r.arrayBuffer();
     // A deploy answers 404; a local serve, with no engine binding, 403. Either is closed.
     if (r.status !== 404 && r.status !== 403)
@@ -308,28 +312,33 @@ try {
         }),
     );
 
-  // Last: it uses up this machine's anonymous allowance for a minute.
-  await check("rate limiter: the 61st quick anonymous request", async () => {
-    const statuses: number[] = [];
-    for (let i = 0; i < 61; i++) {
-      const r = await fetch(`${base}/`);
-      await r.arrayBuffer();
-      statuses.push(r.status);
-    }
-    const last = statuses.at(-1);
-    const first403 = statuses.indexOf(403);
-    // A local serve has no rate limiter binding: nothing to check there.
-    if (last !== 403 && /^http:\/\/(127\.0\.0\.1|localhost)[:/]/.test(base))
-      return {
-        ok: null,
-        detail: `the 61st answered ${String(last)}: a local serve has no rate limiter`,
-      };
-    if (last !== 403)
-      throw new Error(
-        `the 61st answered ${String(last)}; ${first403 < 0 ? "none answered 403" : `the first 403 was request ${first403 + 1}`}`,
-      );
-    return `403 (first at request ${first403 + 1})`;
-  });
+  // Last: it uses up this machine's anonymous allowance for a minute. On the API, where anonymous
+  // callers are limited (60 a minute; the front page is the web UI's and isn't). Cloudflare's
+  // rate-limiting binding counts approximately, so the 403 may come a request or two late.
+  await check(
+    "rate limiter: a 403 after 60 quick anonymous requests",
+    async () => {
+      const statuses: number[] = [];
+      for (let i = 0; i < 70; i++) {
+        const r = await fetch(`${base}/api/v3/meta`);
+        await r.arrayBuffer();
+        statuses.push(r.status);
+        if (r.status === 403) break;
+      }
+      const first403 = statuses.indexOf(403);
+      // A local serve has no rate limiter binding: nothing to check there.
+      if (first403 < 0 && /^http:\/\/(127\.0\.0\.1|localhost)[:/]/.test(base))
+        return {
+          ok: null,
+          detail: "no 403 in 70: a local serve has no rate limiter",
+        };
+      if (first403 < 0)
+        throw new Error(
+          `none of 70 answered 403 (last: ${String(statuses.at(-1))})`,
+        );
+      return `403 at request ${first403 + 1}`;
+    },
+  );
 } catch (e) {
   out(`FAIL setup: ${redact((e as Error).message)}`);
   results.push({

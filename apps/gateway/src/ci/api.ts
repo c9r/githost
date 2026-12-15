@@ -341,20 +341,39 @@ async function liveText(
   return { text: texts.join(""), next: Math.max(from, to) };
 }
 
+/** A suffix range's length (`bytes=-N`, N ≥ 1), or undefined for none or any other form (served whole). */
+export function suffixRange(h: string | null): number | undefined {
+  const m = /^bytes=-(\d{1,15})$/.exec(h?.trim() ?? "");
+  const n = m !== null ? Number(m[1]) : 0;
+  return n >= 1 ? n : undefined;
+}
+
 async function jobLogs(c: CiCtx): Promise<Response> {
   const id = idParam(c, "job_id");
   const info = await op<LogInfo>(c, "logInfo", { id });
   if (info.expired) logExpired(info.days);
   if (info.stored) {
-    const obj = await c.env.packs.get(logKey(rkey(c), info.job));
-    if (obj !== null)
-      return new Response(obj.body, {
-        headers: {
-          "content-type": "text/plain; charset=utf-8",
-          "content-length": String(obj.size),
-          "x-githost-log-complete": "true",
-        },
+    // `Range: bytes=-N`: the log's last N bytes (the job page reads a bounded tail, not the whole).
+    const tail = suffixRange(c.req.headers.get("range"));
+    const obj = await c.env.packs.get(
+      logKey(rkey(c), info.job),
+      tail !== undefined ? { range: { suffix: tail } } : {},
+    );
+    if (obj !== null) {
+      const headers = new Headers({
+        "content-type": "text/plain; charset=utf-8",
+        "accept-ranges": "bytes",
+        "x-githost-log-complete": "true",
       });
+      if (tail === undefined || tail >= obj.size) {
+        headers.set("content-length", String(obj.size));
+        return new Response(obj.body, { headers });
+      }
+      const from = obj.size - tail;
+      headers.set("content-length", String(tail));
+      headers.set("content-range", `bytes ${from}-${obj.size - 1}/${obj.size}`);
+      return new Response(obj.body, { status: 206, headers });
+    }
   }
   // Not whole yet: the first page of live parts, and where to read on.
   const { text, next } = await liveText(c, info, 0);
