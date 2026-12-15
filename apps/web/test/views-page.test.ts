@@ -2,8 +2,9 @@
 // overrides, the tab's dot, and what Save writes.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { type Arrangement, BUILT_IN, changes, currentView, mergedParams, savedParams, settingsToSave, viewQuery, viewSaid } from "../src/lib/views-page.ts";
+import { type Arrangement, appliedText, BUILT_IN, withKeyFixed, changes, currentView, mergedParams, savedParams, settingsToSave, viewQuery, viewSaid } from "../src/lib/views-page.ts";
 import type { SavedView } from "../../gateway/src/repo/views-file.ts";
+import { parseQuery, strangeKeys } from "../../gateway/src/repo/view-query.ts";
 
 const VIEWS: SavedView[] = [
   { name: "Team backlog", slug: "team-backlog", layout: "board", query: "is:open", group: "assignee" },
@@ -77,4 +78,19 @@ test("the flash after a write says only what a write says", () => {
   assert.equal(viewSaid("Move view left: Roadmap"), "Moved Roadmap left");
   assert.equal(viewSaid("<script>"), null);
   assert.equal(viewSaid(null), null);
+});
+
+test("an empty result quotes the query as it applied, not the tokens it ignored", () => {
+  assert.equal(appliedText(parseQuery("is:opne  label:bug", "2026-12-15")), "label:bug");
+  assert.equal(appliedText(parseQuery("label:bug", "2026-12-15")), "label:bug");
+});
+
+test("Did you mean fixes the one key, in the token where it was written", () => {
+  const fix = (text: string) => {
+    const [h] = strangeKeys(parseQuery(text, "2026-12-15"), []);
+    return h !== undefined && h.suggest !== undefined ? withKeyFixed(text, h.token, h.key, h.suggest) : null;
+  };
+  assert.equal(fix("is:open lable:bug"), "is:open label:bug");
+  assert.equal(fix("-Lable:bug is:open"), "-label:bug is:open");
+  assert.equal(fix("has:lable"), "has:label");
 });

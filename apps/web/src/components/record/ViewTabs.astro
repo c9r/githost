@@ -50,10 +50,10 @@ const fileHref = v.from !== null ? blobPath(repo, base, v.from) : null;
           const current = i === v.index;
           return (
             <li class:list={["vt-tab", { "vt-current": current }]}>
-              <a href={v.href(t)} aria-current={current ? "page" : undefined} data-view-slug={t.slug}>
+              <a href={v.href(t)} aria-current={current ? "page" : undefined} aria-label={current && changed ? `${t.name}, changed` : undefined} data-view-slug={t.slug}>
                 <Icon name={ICON[t.layout]} />
                 <span class="underline-nav-label" data-text={t.name}>{t.name}</span>
-                {current && changed && <span class="vt-dot" title={`Changed here: ${changedWords}. ${v.canSave ? "Save to keep it." : "Only you see this."}`}><span class="sr-only">, changed</span></span>}
+                {current && changed && <span class="vt-dot" title={`Changed here: ${changedWords}. ${v.canSave ? "Save to keep it." : "Only you see this."}`}></span>}
               </a>
               {current && (
                 <button type="button" class="vt-caret pop-btn" popovertarget="vt-menu" aria-label={`${t.name}: view options`} style={`anchor-name: ${anchor}`}>
@@ -75,6 +75,19 @@ const fileHref = v.from !== null ? blobPath(repo, base, v.from) : null;
     <button type="button" class="tabstrip-more" data-dir="start" tabindex="-1" aria-hidden="true"><Icon name="chevron-left" /></button>
     <button type="button" class="tabstrip-more" data-dir="end" tabindex="-1" aria-hidden="true"><Icon name="chevron-right" /></button>
   </div>
+  {/* Discard and Save, at the tab row's end: the row's empty end belongs to the view, and here
+      they appear without moving anything in the toolbar under the person's eye. */}
+  {changed && (
+    <div class="vt-save">
+      <a class="btn btn-sm btn-invisible vt-discard" href={discard} aria-label={`Discard changes to ${cur.name}`}><Icon name="x" class="vt-discard-icon" /><span class="vt-discard-words">Discard</span></a>
+      {v.canSave ? (
+        <form method="post" action={action}>
+          <input type="hidden" name="op" value="view-save" /><input type="hidden" name="name" value={cur.name} /><input type="hidden" name="was" value={v.was} />
+          <button class="btn btn-sm" type="submit" aria-label={`Save ${cur.name}`}>Save</button>
+        </form>
+      ) : <a class="btn btn-sm" href="" data-copy-here title="This view's address, with your changes">Copy link</a>}
+    </div>
+  )}
 
   {/* The view menu. */}
   <div id="vt-menu" class="pop-panel menu-panel vt-menu align-start" popover="auto" style={at("vt-menu")}>
@@ -136,7 +149,7 @@ const fileHref = v.from !== null ? blobPath(repo, base, v.from) : null;
     <>
       {/* New view, and Save as a new view: a name first, then one commit. */}
       {[["vt-new", "New view", "", true], ["vt-new-from", "Save as a new view", "", false], ["vt-dup", "Duplicate", `Copy of ${cur.name}`, false]].map(([id, title, value, choose]) => (
-        <div id={id as string} class="pop-panel vt-form align-start" popover="auto" style={at(id as string)} {...(formOpen === "view-add" && v.form?.name !== undefined && id === "vt-new" ? { "data-open": "" } : {})}>
+        <div id={id as string} class:list={["pop-panel vt-form", id === "vt-new" ? "align-end" : "align-start"]} popover="auto" style={at(id as string)} {...(formOpen === "view-add" && v.form?.name !== undefined && id === "vt-new" ? { "data-open": "" } : {})}>
           <form method="post" action={action} class="stack-sm">
             <input type="hidden" name="op" value="view-add" />
             <label class="vt-label" for={`${id}-name`}>{title as string}</label>
@@ -174,8 +187,9 @@ const fileHref = v.from !== null ? blobPath(repo, base, v.from) : null;
   )}
 </div>
 <script>
-  // Copy link: the view's own address, copied; the link still works without a clipboard.
-  for (const a of document.querySelectorAll<HTMLAnchorElement>("[data-view-tabs] [data-copy-link]")) {
+  // Copy link (the menu's, and a reader's beside the tabs): this address, copied; the link still
+  // works without a clipboard.
+  for (const a of document.querySelectorAll<HTMLAnchorElement>("[data-view-tabs] :is([data-copy-link], [data-copy-here])")) {
     a.addEventListener("click", async (e) => {
       if (navigator.clipboard === undefined) return;
       e.preventDefault();
@@ -197,7 +211,12 @@ const fileHref = v.from !== null ? blobPath(repo, base, v.from) : null;
   }
 </script>
 <style>
-  .vt { min-width: 0; }
+  /* The tabs, then (while the view is changed) Discard and Save at the row's end. */
+  .vt { display: flex; align-items: center; gap: var(--space-2); min-width: 0; }
+  .vt-strip { flex: 1 1 auto; }
+  .vt-save { display: inline-flex; align-items: center; gap: var(--space-1); flex: none; }
+  .vt-save form { margin: 0; }
+  .vt-discard-icon { display: none; }
   .vt-nav ul { align-items: stretch; }
   .vt-tab { display: flex; align-items: stretch; }
   .vt-dot { display: inline-block; width: 8px; height: 8px; margin-inline-start: var(--space-1); border-radius: 50%; background: var(--fg-accent, var(--accent-fg)); align-self: center; flex: none; }
@@ -223,5 +242,10 @@ const fileHref = v.from !== null ? blobPath(repo, base, v.from) : null;
     .vt-new-words { display: none; }
     .vt-caret { min-width: 44px; }
     .vt-strip { margin-inline: calc(-1 * var(--space-4)); padding-inline: var(--space-4); }
+    /* Beside Save, the strip ends at the buttons, not the screen's edge. On a phone Discard is its ✕. */
+    .vt:has(.vt-save) .vt-strip { margin-inline-end: 0; padding-inline-end: 0; }
+    .vt-discard-words { display: none; }
+    .vt-discard-icon { display: inline-block; }
+    .vt-discard { min-width: 44px; justify-content: center; }
   }
 </style>

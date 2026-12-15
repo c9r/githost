@@ -210,7 +210,8 @@ export type BoardPage = {
   /** Just moved: its path, what was said, and where it went. */
   moved: { path: string; said: string } | undefined;
   /** Why the last move wasn't made: a fault (danger) or someone else's change first (attention). */
-  error: { text: string; kind: "danger" | "attention" } | undefined;
+  /** A refused write: what happened to it (its title, "Not saved."), then why, in words. */
+  error: { title: string; text: string; kind: "danger" | "attention" } | undefined;
   columnForm: ColumnForm | undefined;
   added: string | null;
   renamed: { from: string; to: string; n: number } | null;
@@ -249,7 +250,8 @@ export type ViewsState = {
   was: string;
   /** What the last write said, from its redirect. */
   said: string | null;
-  error: { text: string; kind: "danger" | "attention" } | undefined;
+  /** A refused write: what happened to it (its title, "Not saved."), then why, in words. */
+  error: { title: string; text: string; kind: "danger" | "attention" } | undefined;
   /** The New view and Rename forms' values after a refusal. */
   form: { op: string; name: string } | undefined;
 };
@@ -330,7 +332,11 @@ export async function boardPage(Astro: AstroGlobal, project: string): Promise<Bo
    * commits with the blob it read as `base`, so a write racing another is 409 and says so.
    */
   async function writeView(op: string, form: (k: string) => string): Promise<Response | { error: ViewsState["error"]; form: ViewsState["form"] }> {
-    const said = (text: string, kind: "danger" | "attention" = "danger", f?: ViewsState["form"]) => ({ error: { text, kind }, form: f });
+    // The flash leads with what happened to the write ("Not saved."), then why.
+    const NOT: Record<string, string> = { "view-save": "Not saved.", "view-add": "Not added.", "view-rename": "Not renamed.", "view-move": "Not moved.", "view-delete": "Not deleted." };
+    const title = NOT[op] ?? "Views unchanged.";
+    const said = (text: string, kind: "danger" | "attention" = "danger", f?: ViewsState["form"]) => ({ error: { title, text, kind }, form: f });
+    const keepYours = "Your version is still here: Save again to replace theirs, or Discard to see theirs.";
     if (!canSave) return said("You can't change this project's views. You can still change the view here and share its link.");
     const target = form("name");
     let change: ViewOp;
@@ -370,12 +376,17 @@ export async function boardPage(Astro: AstroGlobal, project: string): Promise<Bo
     const w = writeViews(fresh?.content ?? null, change, fresh === null && inherited.length === 0 && viewsFile.views.length === 0 && op !== "view-add" ? [cur] : inherited);
     const formBack = op === "view-add" || op === "view-rename" ? { op, name: form("to") } : undefined;
     if ("refused" in w)
-      return said(w.kind === "conflict" && op === "view-save" ? `${w.refused} Your version is still here: Save again to save over theirs, or Discard to see it.` : w.refused, w.kind === "conflict" ? "attention" : "danger", formBack);
+      return said(
+        w.kind === "conflict" && op === "view-save" && w.refused.endsWith("since you opened it.") ? `Someone else changed ${target} after you opened it. ${keepYours}` : w.refused,
+        w.kind === "conflict" ? "attention" : "danger",
+        formBack,
+      );
     try {
       await api.commitFiles(name, { message: w.message, edits: [{ path: viewsPath, content: w.text, base: (fresh?.oid ?? null) as string }] });
     } catch (e) {
       if (!(e instanceof ApiError)) throw e;
-      return e.status === 409 ? said("Someone changed the views as you saved. Here they are as they stand; your change is still in this page's address.", "attention") : said(e.message);
+      if (e.status !== 409) return said(e.message);
+      return said(op === "view-save" ? `Someone else changed the views as you saved. ${keepYours}` : "Someone else changed the views at the same moment. Here they are as they stand now.", "attention", formBack);
     }
     const first = parseViews(w.text).views[0]?.slug === w.slug;
     const to = op === "view-delete" ? slugHref(w.slug, first) : slugHref(w.slug, first);

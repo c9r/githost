@@ -30,6 +30,8 @@ import { titleOf } from "../../lib/board-order";
 import { filtering, shortcutsOf, type BoardPage, type Group, type Lanes, type Sort } from "../../lib/board-page";
 import { blobPath, repoPath, treePath } from "../../lib/format";
 import { recordPath, shortRef } from "../../lib/record";
+import { appliedText, withKeyFixed } from "../../lib/views-page";
+import { strangeKeys } from "../../../../gateway/src/repo/view-query";
 
 interface Props {
   page: BoardPage;
@@ -57,6 +59,15 @@ const startId = p.canStart ? "start-project" : undefined;
 const folders = p.projects.map((x) => x.path).filter((x) => x !== "");
 const LANES: [Lanes, string][] = [["none", "None"], ["assignee", "Assignee"], ["project", "Project"], ["parent", "Goal"]];
 const GROUPS: [Group, string][] = [["state", "State"], ["assignee", "Assignee"], ["project", "Project"], ["parent", "Goal"], ["none", "None"]];
+// The front-matter keys the filter box knows, for its "did you mean".
+const knownKeys = board !== null ? [board.column, board.order, "due", "parent"] : [];
+// An empty result quotes the query as it applied, and offers the one fix a typo'd key needs.
+const applied = board !== null ? appliedText(board.query) : "";
+const fix = board !== null ? strangeKeys(board.query, knownKeys).find((h) => h.suggest !== undefined) : undefined;
+// The board is behind a commit: if it's the one this person just made (a view saved), their own
+// flash says the board catches up, and the yellow, which reads as something gone wrong, is for
+// lag that isn't theirs.
+const ownLag = board?.pending === true && p.views.said !== null;
 const SORTS: [Sort, string][] = [["priority", "Priority"], ["due", "Due date"], ["updated", "Last updated"], ["title", "Title"]];
 const title = `${project !== "" ? `${p.projectName} · ` : ""}Projects · ${p.repo.name}`;
 const newIssue = `${repoPath(name)}/issues/new?${new URLSearchParams({ kind: "file", ...(project !== "" ? { project } : {}) })}`;
@@ -79,18 +90,7 @@ const newIssue = `${repoPath(name)}/issues/new?${new URLSearchParams({ kind: "fi
     <div class="pj-bar">
       {board !== null && (
         <div class="pj-tools">
-          <QueryBox query={board.query} keep={p.keep} shown={total} total={totalAll} filtered={filtered} keys={[board.column, board.order, "due", "parent"]} values={{ assignee: people, label: labels, project: projects, state: board.states }} />
-          {p.views.changed.length > 0 && (
-            <span class="pj-save">
-              <a class="btn btn-sm btn-invisible" href={p.views.href(p.views.current)}>Discard</a>
-              {p.views.canSave ? (
-                <form method="post" action={p.action}>
-                  <input type="hidden" name="op" value="view-save" /><input type="hidden" name="name" value={p.views.current.name} /><input type="hidden" name="was" value={p.views.was} />
-                  <button class="btn btn-sm" type="submit">Save</button>
-                </form>
-              ) : <a class="btn btn-sm" href="" data-copy-here title="This view's address, with your changes">Copy link</a>}
-            </span>
-          )}
+          <QueryBox query={board.query} keep={p.keep} shown={total} total={totalAll} filtered={filtered} keys={knownKeys} values={{ assignee: people, label: labels, project: projects, state: board.states }} />
           <div class="pj-filters">
           {p.me !== undefined && <a class:list={["btn btn-sm", { "pj-on": mine }]} href={p.href({ filters: { assignee: mine ? null : "@me" } })} aria-pressed={mine ? "true" : "false"} role="button">Mine</a>}
           <Menu label={f.assignee !== null && !mine ? `Assignee: ${f.assignee === "none" ? "No one" : f.assignee.replace(/^@/, "")}` : "Assignee"} caret summaryClass="btn btn-sm">
@@ -140,8 +140,8 @@ const newIssue = `${repoPath(name)}/issues/new?${new URLSearchParams({ kind: "fi
       )}
     </div>
 
-    {p.views.said !== null && <Flash variant="success">{p.views.said}, as a commit by you.</Flash>}
-    {p.views.error !== undefined && <Flash variant={p.views.error.kind} title="Views unchanged." focus>{p.views.error.text}</Flash>}
+    {p.views.said !== null && <Flash variant="success">{p.views.said}, as a commit by you.{ownLag && " The board catches up in a moment."}</Flash>}
+    {p.views.error !== undefined && <Flash variant={p.views.error.kind} title={p.views.error.title} focus>{p.views.error.text}</Flash>}
     {p.views.missing !== null && <Flash variant="attention">There's no view <code>{p.views.missing}</code> here now, so this is {p.views.current.name}. It may have been renamed or deleted.</Flash>}
     {p.views.warnings.length > 0 && <Flash variant="attention" title={`${p.views.from ?? "views.yaml"}:`}>{p.views.warnings.join(" ")}</Flash>}
 
@@ -170,7 +170,7 @@ const newIssue = `${repoPath(name)}/issues/new?${new URLSearchParams({ kind: "fi
           {p.added !== null && <Flash variant="success" title="Column added:" focus>{titleOf(p.added)}, as a commit by you.</Flash>}
           {p.renamed !== null && <Flash variant="success" title="Column renamed:" focus>{titleOf(p.renamed.from)} is now {titleOf(p.renamed.to)}{Number.isInteger(p.renamed.n) && p.renamed.n > 0 ? `, and ${p.renamed.n === 1 ? "1 issue" : `${p.renamed.n} issues`} moved with it` : ""}, in one commit by you.</Flash>}
         </div>
-        {board.pending && <p class="flash flash-attention small" role="status">Catching up with the latest push. This is the last complete board.</p>}
+        {board.pending && !ownLag && <p class="flash flash-attention small" role="status">Catching up with the latest push. This is the last complete board.</p>}
         <div class="pj-sum">
           <p class="small muted">
             {filtered ? <>{total} of {issues(totalAll)} match</> : <>{openAll === 1 ? "1 open issue" : `${openAll} open issues`}{doneAll > 0 && <> and {doneAll} done</>}</>}{project !== "" ? <> in {p.projectName}{p.projects.some((x) => x.path.startsWith(`${project}/`)) && " and the projects below it"}</> : <> in every project</>}{!list && a.lanes !== "none" && <>, in lanes by {a.lanes === "parent" ? "goal" : a.lanes}</>}{list && a.group !== "state" && <>, by {a.group === "parent" ? "goal" : a.group}</>}.
@@ -191,7 +191,8 @@ const newIssue = `${repoPath(name)}/issues/new?${new URLSearchParams({ kind: "fi
           <Blankslate icon="search" title="Nothing matches" level={2}>
             {/@me\b/i.test(f.q) && p.me === undefined
               ? <>Sign in to see issues assigned to you: <code>@me</code> is whoever's signed in.</>
-              : <>No issue here matches <code>{f.q}</code>.</>}{" "}
+              : <>No issue here matches <code>{applied}</code>.</>}{" "}
+            {fix !== undefined && <><a href={`?${new URLSearchParams([...p.keep, ["q", withKeyFixed(board.query.text, fix.token, fix.key, fix.suggest!)]])}`}>Did you mean <code>{fix.suggest}</code>?</a>{" "}</>}
             {p.views.changed.length > 0 && p.views.current.query !== f.q.trim() ? <a href={p.views.href(p.views.current)}>Back to {p.views.current.name} as saved</a> : <a href={p.href({ filters: { q: "" } })}>Clear the filter</a>}
           </Blankslate>
         ) : list ? (
@@ -221,10 +222,8 @@ const newIssue = `${repoPath(name)}/issues/new?${new URLSearchParams({ kind: "fi
   /* Lined up along the top: the filter box's help line grows its own column downward only. */
   .pj-tools { display: flex; flex-wrap: wrap; align-items: flex-start; gap: var(--space-2); }
   .pj-filters { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
-  .pj-save { display: inline-flex; align-items: center; gap: var(--space-1); flex: none; }
   /* Board | Table at the bar's size: a small button's height, border included, and its words. */
   .pj-tools :global(.pj-views a) { min-height: calc(var(--control-sm) - 2px); padding-block: max(0px, calc((var(--control-sm) - 2px - 1lh) / 2)); padding-inline: var(--space-2); font-size: var(--text-xs); }
-  .pj-save form { margin: 0; }
   /* The head (picker, tabs, bar) is one block: its rows sit close, so the work starts high. */
   .projects > :global(.vt) { margin-top: var(--space-2); }
   .projects > :global(.vt) + .pj-bar { margin-top: var(--space-2); }
