@@ -7,9 +7,10 @@
 //                 [--deployed <tag>]   (what an instance runs, when it predates the version record)
 //                 [--prune [--yes]]    (delete the D1 databases and queues this release no longer uses)
 //                 [--accept-reserved]  (deploy although accounts hold logins this release reserves)
-//                 [--rate-limit-namespace N]  (the anonymous rate limiter's id, unique in the account)
+//                 [--rate-limit-namespace N]  (the rate limiters' first id, N and N + 2 unused in the account)
 //                 [--env prod|staging]  (which of the secrets folder's files: githost-auth.<env>.env, githost-gateway.<env>.env)
 //                 [--check | --no-check]  (after the deploy, the checks and their summary; on with --acceptance)
+//                 [--no-contract]      (skip the contract check against the running commit: a rollback that can't wait)
 //                 [--secrets-dir DIR]  (where the instance's secret values are kept, outside the checkout;
 //                                       default ~/.config/githost/secrets/<hostname>)
 //
@@ -26,6 +27,8 @@
 //      (scripts/selfhost/preflight.ts): refuses uncommitted changes to tracked files, an account
 //      without R2, and a first deploy onto a hostname that already has a DNS record; warns off a
 //      release tag, or when the hostname's zone isn't on Cloudflare's nameservers
+//      then the contract check (scripts/selfhost/across.ts): scripts/contract.ts both ways against
+//      the commit the instance runs, from its own record; refuses on failure
 //   3. build what the gateway bundles: wire.wasm and the MCP views
 //   4. D1 databases, the R2 bucket and its lifecycle rules, queues (all read from
 //      apps/gateway/resources.ts, so a resource added there is created next run)
@@ -36,7 +39,8 @@
 //   7. apply D1 migrations, then `cf deploy` the gateway and the web UI (Durable Objects and
 //      containers deploy with the gateway)
 //   8. migrate: ask the deployed gateway to bring every store's schema up to date
-//   9. record the version it deployed (in the instance's bucket), print the URL, the first-admin
+//   9. record the version it deployed (in the instance's bucket), add the tag
+//      deployed/<host>/<YYYYMMDD-HHMM>-<sha> where the checkout's origin takes it, print the URL, the first-admin
 //      claim link, and what to register with sign-in providers
 //  10. with --acceptance, the checks (scripts/selfhost/check.ts): their summary holds no secrets
 //
@@ -108,6 +112,7 @@ import {
   writeEnvFile,
 } from "./selfhost/secrets.ts";
 import { startSyncStandIn } from "./selfhost/dry-sync.ts";
+import { contractPlan, deployTag, missingCommit } from "./selfhost/across.ts";
 import { StillFilling, migrate } from "./selfhost/migrate.ts";
 import { EPOCH_QUERY, epochRefusal, TABLES_QUERY } from "./selfhost/epoch.ts";
 import {
@@ -225,6 +230,8 @@ const { values: flags } = parseArgs({
     // After the deploy, the checks (scripts/selfhost/check.ts) against the instance, ending in a
     // summary with no secrets. On by default with --acceptance; --no-check skips them.
     check: { type: "boolean" },
+    // --no-contract: skip the contract check against the commit the instance runs.
+    contract: { type: "boolean" },
     yes: { type: "boolean", short: "y", default: false },
     help: { type: "boolean", short: "h", default: false },
   },
@@ -772,6 +779,34 @@ try {
     fail(
       `${refusals.map((f) => f.message).join("\n\n✗ ")}\n\nNothing was built or created.`,
     );
+
+  // ---- 2d. Contract: this commit's gateway and engine with the running commit's, both ways ----
+
+  step("Contract with the running commit");
+  const plan = contractPlan({
+    deployed,
+    target,
+    dryRun,
+    hasScript: existsSync(join(root, "scripts/contract.ts")),
+    skipFlag: flags.contract === false,
+  });
+  if (!plan.run) say(`  skipped: ${plan.why}`);
+  else {
+    const missing = missingCommit(git, plan.other);
+    if (missing !== undefined)
+      fail(`${missing}\n\nNothing was built or created.`);
+    say(`  node scripts/contract.ts --other ${short(plan.other)}`);
+    const c = spawnSync(
+      process.execPath,
+      [join(root, "scripts/contract.ts"), "--other", plan.other],
+      { cwd: root, stdio: ["ignore", "inherit", "inherit"] },
+    );
+    if (c.status !== 0)
+      fail(
+        `the contract check failed against ${short(plan.other)}, the commit the instance runs: this commit's gateway or engine can't run beside it (the output above says which pairing). Nothing was built or created.`,
+      );
+    say("  both pairings pass");
+  }
 
   // ---- 3. Build ----
 
@@ -1418,6 +1453,26 @@ try {
   step(dryRun ? "Dry run complete" : "Done");
   if (created.length > 0) say(`  created: ${created.join(", ")}`);
   else say("  nothing new to create: every resource already existed");
+  // What the instance now runs, as a tag on the checkout's origin (CI's contract check reads
+  // githost.ai's). Only where origin takes the push: a failed push never fails the deploy.
+  if (!dryRun) {
+    const tag = deployTag(cfg.host, target.commit, new Date());
+    const t = spawnSync(
+      "git",
+      ["push", "--quiet", "origin", `${target.commit}:refs/tags/${tag}`],
+      {
+        cwd: root,
+        encoding: "utf8",
+        timeout: 60_000,
+        env: { ...process.env, GIT_TERMINAL_PROMPT: "0" },
+      },
+    );
+    say(
+      t.status === 0
+        ? `  tagged ${tag} on origin`
+        : `  not tagged: origin didn't take ${tag} (fine for an instance deployed from a clone it can't push to)`,
+    );
+  }
   say(`\n  githost: ${origin}`);
   let claimed = null;
   if (!dryRun) claimed = await signinStatus(origin);
