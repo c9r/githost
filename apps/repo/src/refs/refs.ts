@@ -157,12 +157,17 @@ interface KeptRestored {
 const LOG_LIMIT_DEFAULT = 50;
 const LOG_LIMIT_MAX = 1000;
 
+/** A ref name's bytes, as main's wire crate held them (crates/wire: shorter than 1024 bytes). */
+const MAX_REF_BYTES = 1024;
+const utf8 = new TextEncoder();
+
 /**
  * Whether `name` is a full ref name git would take (git check-ref-format): under refs/, no empty,
  * dot-led or .lock component, none of `..`, `@{`, space, control characters or ~^:?*[\\.
  */
 function isRefName(name: string): boolean {
-  if (!name.startsWith("refs/") || name.length > 1024) return false;
+  if (!name.startsWith("refs/") || utf8.encode(name).length >= MAX_REF_BYTES)
+    return false;
   if (name.includes("..") || name.includes("@{")) return false;
   for (const ch of name) {
     const code = ch.charCodeAt(0);
