@@ -17,6 +17,9 @@ import type * as Reach from "../src/tenant/reach/reach.ts";
 import { TEST_KEYS } from "./keys.ts";
 import { testSeal } from "./seal.ts";
 import * as PacksActor from "../src/packs/packs-actor.ts";
+import * as RefsSql from "../src/refs/refs-sql.ts";
+
+const ZERO = "0".repeat(40);
 import { enginePacks } from "./fixtures/engine-fake.ts";
 import { NO_CROSS_REFS } from "./fixtures/cross-refs-fake.ts";
 import { NO_RUNNER } from "./fixtures/runner-fake.ts";
@@ -498,6 +501,53 @@ describe("Repo shell", () => {
     });
     expect(described.status).toBe(200);
     await described.text();
+    // Nor can they be deleted, by any admin (main's rule; rev-authority's A-338).
+    const deleted = await stub.fetch("https://repo/", {
+      method: "DELETE",
+      headers: await as(OWNER),
+    });
+    expect(deleted.status).toBe(422);
+    expect(await deleted.json()).toMatchObject({
+      message: "repository: acceptance repositories can't be deleted",
+    });
+  });
+
+  it("sets the default branch only to a branch that exists (rev-authority's A-337)", async () => {
+    const f = fakes(new Map([[OWNER, "admin"]]));
+    const { stub } = await repo("private", f);
+    await runInDurableObject(
+      stub,
+      (_i: RepoDomain, state: DurableObjectState) => {
+        RefsSql.apply(
+          state.storage.sql,
+          [{ name: "refs/heads/next", old: ZERO, new: "a".repeat(40) }],
+          { by: null, kind: "user", reason: "push", session: null, chain: [] },
+          Date.now(),
+          false,
+        );
+      },
+    );
+    const patch = async (defaultBranch: string) => {
+      const res = await stub.fetch("https://repo/", {
+        method: "PATCH",
+        headers: { ...(await as(OWNER)), "Content-Type": "application/json" },
+        body: JSON.stringify({ defaultBranch }),
+      });
+      return {
+        status: res.status,
+        body: await res.json<{ message?: string; defaultBranch?: string }>(),
+      };
+    };
+    for (const missing of ["nowhere", "refs/heads/next"]) {
+      const r = await patch(missing);
+      expect(r.status).toBe(422);
+      expect(r.body.message).toBe(
+        `default_branch: ${missing} is not a branch of this repository`,
+      );
+    }
+    const ok = await patch("next");
+    expect(ok.status).toBe(200);
+    expect(ok.body.defaultBranch).toBe("next");
   });
 
   it("purges the beacon once a public repository stops being public, and for nothing else", async () => {

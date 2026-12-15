@@ -16,6 +16,7 @@
 //
 // Not here yet, plainly: push hooks (Repo has no hook registration yet; git-receive.ts skips them the
 // same way).
+import * as DecisionsOps from "../decisions/decisions-ops.ts";
 import type { CodeActions } from "@githost/engine/contract";
 import { HttpError } from "@githost/lib/http-error";
 import * as Queue from "@githost/lib/queue";
@@ -55,6 +56,11 @@ interface MergeAs {
   readonly acting: Issues.Acting;
   readonly bypass: boolean;
   readonly paths: PathGate;
+  /**
+   * An auto-merge (merge/auto): one a merge decision turned on merges only while that decision
+   * holds for this head, checked again in the transaction that moves the base (main's store.ts).
+   */
+  readonly auto?: boolean;
 }
 
 /** The base and head a merge judged, and the gate it passed. */
@@ -423,6 +429,17 @@ function apply(
       return end(refused(409, "conflict", BASE_MOVED), "base moved");
     const gate = blocked(access, as, number);
     if (gate !== null) return end(gate, "gate refused");
+    // The decision may have been taken back or reopened while the engine merged (rev-authority's
+    // A-492): merge/auto checked it before, and this is the check that holds.
+    if (as.auto === true && !DecisionsOps.autoMergeHolds(access, number))
+      return end(
+        refused(
+          409,
+          "conflict",
+          "the merge decision behind this auto-merge no longer holds",
+        ),
+        "decision withdrawn",
+      );
     if (made.oid !== tip) {
       const write: Refs.Write = {
         by: as.acting.actor,
