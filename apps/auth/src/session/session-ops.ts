@@ -887,6 +887,35 @@ function getSession(access: Account.ContextAccess): Session.View {
   return Session.viewOf(newest);
 }
 
+/**
+ * GET /session/reach: the agent as a comment box sees it, for a front acting on a viewer's seal (no
+ * calls). The front has judged the viewer may read the comment's repository; this says only what
+ * the agent's own rows hold, and `manage` from the seal. 404 for a retired or revoked agent, or
+ * no viewer.
+ */
+function reachOf(access: Account.ContextAccess): Session.Reach {
+  const { context } = access;
+  const agent = context.entity;
+  const viewer = AccountOps.principalOf(access);
+  if (
+    agent.type !== "Bot" ||
+    viewer === undefined ||
+    agent.revokedAt !== null ||
+    agent.retiredAt !== null
+  )
+    throw notFound();
+  const tree = AgentsSql.selectTree(context.sql, agent.accountId);
+  const chain = tree?.chain ?? [];
+  const live = SessionSql.selectLive(context.sql, agent.accountId);
+  return {
+    ownerId: agent.ownerId,
+    creatorId: tree?.creatorId ?? null,
+    chain,
+    session: live === undefined ? null : { state: live.state, goal: live.goal },
+    manage: AccountOps.isPersonOwner(access) || chain.includes(viewer.id),
+  };
+}
+
 /** The agent's current session for whoami: its newest, or null. */
 function currentSession(context: Account.Context): Session.View | null {
   if (context.entity.type !== "Bot") return null;
@@ -1252,6 +1281,7 @@ export {
   putListed,
   sessionHeard,
   sessionMoved,
+  reachOf,
   sessionToken,
   setGoal,
   setRole,
