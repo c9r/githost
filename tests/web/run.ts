@@ -7411,6 +7411,19 @@ try {
         rowOf((await b.get(page)).html).includes("Read"),
         "the role didn't change to Read",
       );
+      // The Access panel beside the files lists who is added directly.
+      for (const at of ["/ada/e2e-new", "/ada/e2e-new/tree"]) {
+        const side = await b.get(at);
+        const panel =
+          side.html.split('id="access-h"')[1]?.split("</section>")[0] ?? "";
+        expect(
+          panel.includes(">ada-bot<") && panel.includes("reader"),
+          `${at}: the Access panel doesn't list ada-bot as a reader: ${panel
+            .replace(/<[^>]+>/g, " ")
+            .replace(/\s+/g, " ")
+            .slice(0, 300)}`,
+        );
+      }
       const c = await b.get(`${page}?confirm=remove&login=ada-bot`);
       expect(c.html.includes("Yes, remove access"), "no confirmation");
       const rm = await b.post(page, { action: "remove", login: "ada/ada-bot" });
