@@ -289,6 +289,16 @@ const CASES: Readonly<Record<keyof typeof F, Case>> = {
     f: F.aPushPastTheLimitIs,
     call: (a) => TenantClient.reserve(a, person, F.aPushPastTheLimitIs.body),
   },
+  repoReservesAMembersCreateInTheOrg: {
+    f: F.repoReservesAMembersCreateInTheOrg,
+    call: (a) =>
+      TenantClient.reserve(a, org, F.repoReservesAMembersCreateInTheOrg.body),
+  },
+  aStrangersCreateInTheOrgIsRefused: {
+    f: F.aStrangersCreateInTheOrgIsRefused,
+    call: (a) =>
+      TenantClient.reserve(a, org, F.aStrangersCreateInTheOrgIsRefused.body),
+  },
   repoSettlesThePushTwiceCounted: {
     f: F.repoSettlesThePushTwiceCounted,
     call: (a) =>
