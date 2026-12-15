@@ -10,6 +10,7 @@ import * as Acceptance from "./acceptance/acceptance.ts";
 import * as AcceptanceOps from "./acceptance/acceptance-ops.ts";
 import * as AdminOps from "./admin/admin-ops.ts";
 import * as PrincipalsOps from "./rest/principals-ops.ts";
+import * as CiOps from "./rest/ci-ops.ts";
 import * as IssuesOps from "./rest/issues-ops.ts";
 import * as PullsOps from "./rest/pulls-ops.ts";
 import * as RestOps from "./rest/rest-ops.ts";
@@ -199,7 +200,49 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
     const tail = s.slice(3);
     if (tail[0] === "pulls" || tail[0] === "merge-queue")
       return await routePulls(call, routing.request.method, b, c, tail);
+    if (
+      tail[0] === "check-runs" ||
+      tail[0] === "statuses" ||
+      tail[0] === "branches"
+    )
+      return await routeCi(call, routing.request.method, b, c, tail);
     return await routeIssues(call, routing.request.method, b, c, tail);
+  }
+  return notFound();
+}
+
+/**
+ * @route /api/v3/repos/:owner/:repo/{check-runs,statuses,branches}
+ */
+async function routeCi(
+  call: RestOps.RestCall,
+  method: string,
+  owner: string,
+  name: string,
+  s: readonly string[],
+): Promise<Response> {
+  const [a, b, c] = s;
+  const only = async (
+    m: string,
+    answer: () => Promise<Response>,
+  ): Promise<Response> => (method === m ? await answer() : notAllowed());
+  if (s.length === 1 && a === "check-runs")
+    return await only("POST", () => CiOps.postCheckRun(call, owner, name));
+  if (s.length === 2 && a === "statuses" && b !== undefined)
+    return await only("POST", () => CiOps.postStatus(call, owner, name, b));
+  if (
+    s.length === 3 &&
+    a === "branches" &&
+    b !== undefined &&
+    c === "protection"
+  ) {
+    if (method === "PUT")
+      return await CiOps.putProtection(call, owner, name, b);
+    if (method === "GET")
+      return await CiOps.getProtection(call, owner, name, b);
+    if (method === "DELETE")
+      return await CiOps.deleteProtection(call, owner, name, b);
+    return notAllowed();
   }
   return notFound();
 }
