@@ -16,6 +16,7 @@ import { applyAspectMigrations } from "@githost/lib/migrate";
 import { describe, expect, it } from "vitest";
 import * as RecordBoard from "../src/record/record-board.ts";
 import * as RecordOps from "../src/record/record-ops.ts";
+import * as RecordSchema from "../src/record/record-schema.ts";
 import * as RecordSql from "../src/record/record-sql.ts";
 import * as Record_ from "../src/record/record.ts";
 import * as RefsOps from "../src/refs/refs-ops.ts";
@@ -741,6 +742,222 @@ describe("record: the board, similar issues, and decision files", () => {
       "issues/a.md",
       "issues/c.md",
     ]);
+  });
+
+  it("a column's look, limit and sums, and a card's start and number fields, from the schema", async () => {
+    const fields: CodeRecordFile = {
+      ...schemaFile,
+      body:
+        "type: object\n" +
+        "x-githost:\n" +
+        "  columns:\n" +
+        "    doing: {color: yellow, description: Being worked on, limit: 2}\n" +
+        "    done: {color: magenta, limit: 0}\n" +
+        "properties:\n" +
+        "  state:\n    enum: [todo, doing, done]\n" +
+        "  rank:\n    type: number\n" +
+        "  estimate:\n    type: number\n" +
+        "  points:\n    type: integer\n",
+    };
+    const out = await withCollab(async (plain) => {
+      const cards = [
+        fields,
+        // Past the shown page of a column too: the sums count every card the board read.
+        ...Array.from({ length: Record_.PAGE_CARDS + 2 }, (_, i) =>
+          card("issues/t" + String(i).padStart(3, "0") + ".md", "Todo", {
+            state: "todo",
+            estimate: "1",
+          }),
+        ),
+        card("issues/a.md", "Wrap the header", {
+          state: "doing",
+          estimate: "2.5",
+          points: "3",
+          start: "2026-12-14",
+          due: "2026-12-20",
+        }),
+        card("issues/b.md", "Fix the footer", {
+          state: "doing",
+          estimate: "lots",
+          start: "soon",
+        }),
+      ];
+      const access = withEngine(
+        plain,
+        scripted([full(A, index(A, cards))], []),
+      );
+      push(access, ZERO, A, T0);
+      await RecordOps.compute(access, T0);
+      return RecordOps.board(access, "", null, Date.UTC(2026, 11, 15));
+    });
+    expect(out.schema).toMatchObject({
+      start: "start",
+      sums: ["estimate", "points"],
+    });
+    expect(out.schema?.warnings).toEqual([
+      "issues/schema.yaml: x-githost.columns.done.color is one of gray, blue, green, yellow, orange, red, pink, purple",
+      "issues/schema.yaml: x-githost.columns.done.limit is a whole number above 0",
+    ]);
+    const [todo, doing, done] = out.columns;
+    expect(todo).toMatchObject({
+      count: Record_.PAGE_CARDS + 2,
+      color: null,
+      limit: null,
+      sums: { estimate: Record_.PAGE_CARDS + 2, points: 0 },
+    });
+    expect(todo?.cards).toHaveLength(Record_.PAGE_CARDS);
+    expect(doing).toMatchObject({
+      color: "yellow",
+      description: "Being worked on",
+      limit: 2,
+      sums: { estimate: 2.5, points: 3 },
+    });
+    expect(done).toMatchObject({
+      color: null,
+      limit: null,
+      sums: { estimate: 0, points: 0 },
+    });
+    expect(doing?.cards.map((c) => [c.path, c.start, c.due, c.fields])).toEqual(
+      [
+        [
+          "issues/a.md",
+          "2026-12-14",
+          "2026-12-20",
+          { estimate: 2.5, points: 3 },
+        ],
+        ["issues/b.md", null, null, {}],
+      ],
+    );
+  });
+
+  it("sums only plain decimals, never the board's own keys, lists or booleans, and the first five number fields", async () => {
+    const fields: CodeRecordFile = {
+      ...schemaFile,
+      body:
+        "type: object\n" +
+        "x-githost:\n" +
+        "  columns:\n" +
+        "    doing: {color: blue}\n" +
+        "    blocked: {color: red}\n" +
+        "properties:\n" +
+        "  state:\n    type: integer\n    enum: [1, 2, 3]\n" +
+        "  parent:\n    type: integer\n" +
+        "  due:\n    type: number\n" +
+        "  start:\n    type: number\n" +
+        "  a:\n    type: number\n" +
+        "  b:\n    type: number\n" +
+        "  c:\n    type: number\n" +
+        "  d:\n    type: number\n" +
+        "  e:\n    type: number\n" +
+        "  f:\n    type: number\n",
+    };
+    const out = await withCollab(async (plain) => {
+      const access = withEngine(
+        plain,
+        scripted(
+          [
+            full(
+              A,
+              index(A, [
+                fields,
+                card("issues/x.md", "One", {
+                  state: "2",
+                  parent: "4",
+                  a: ["5"],
+                  b: "true",
+                  c: " 6",
+                  d: "7",
+                  e: "-1.5",
+                  f: "9",
+                }),
+                card("issues/y.md", "Two", { state: "2" }),
+              ]),
+            ),
+          ],
+          [],
+        ),
+      );
+      push(access, ZERO, A, T0);
+      await RecordOps.compute(access, T0);
+      // Typed values, as front matter written here (not read from the engine's strings) holds them.
+      access.context.sql.exec(
+        "UPDATE record_files SET front = json_set(front, '$.a', 3, '$.b', json('true'), '$.d', 2.5, '$.e', json('[1]')) WHERE path = 'issues/y.md'",
+      );
+      return RecordOps.board(access, "", null, Date.UTC(2026, 11, 15));
+    });
+    expect(out.schema?.sums).toEqual(["a", "b", "c", "d", "e"]);
+    expect(out.schema?.warnings).toEqual([
+      "issues/schema.yaml: the schema has 6 number fields: the first 5 are summed",
+      "issues/schema.yaml: x-githost.columns.doing isn't one of the states: it's ignored",
+      "issues/schema.yaml: x-githost.columns.blocked isn't one of the states: it's ignored",
+    ]);
+    const two = out.columns.find((c) => c.value === "2");
+    // A real number counts; a boolean and a list don't.
+    expect(two?.sums).toEqual({ a: 3, b: 0, c: 0, d: 9.5, e: -1.5 });
+    expect(two?.cards.map((c) => c.fields)).toEqual([
+      { d: 7, e: -1.5 },
+      { a: 3, d: 2.5 },
+    ]);
+  });
+
+  it("renames a column's look with the column, in YAML and in JSON", () => {
+    const yaml =
+      "type: object\n" +
+      "x-githost:\n" +
+      "  columns:\n" +
+      "    # Being worked on.\n" +
+      "    doing: {color: yellow}\n" +
+      "    done: {color: green}\n" +
+      "    active: {color: red}\n" +
+      "properties:\n" +
+      "  state:\n    enum: [todo, doing, done]\n";
+    const rename = { from: "doing", to: "active" };
+    expect(
+      RecordSchema.withStates(
+        "issues/schema.yaml",
+        yaml,
+        "state",
+        ["todo", "active", "done"],
+        rename,
+      ),
+    ).toBe(
+      "type: object\n" +
+        "x-githost:\n" +
+        "  columns:\n" +
+        "    # Being worked on.\n" +
+        "    active: {color: yellow}\n" +
+        "    done: {color: green}\n" +
+        "properties:\n" +
+        "  state:\n    enum: [todo, active, done]\n",
+    );
+    // A number-looking key moves too.
+    expect(
+      RecordSchema.withStates(
+        "issues/schema.yaml",
+        "x-githost:\n  columns:\n    1: {color: blue}\nproperties:\n  state:\n    enum: [1, 2]\n",
+        "state",
+        ["one", "2"],
+        { from: "1", to: "one" },
+      ),
+    ).toContain("    one: {color: blue}\n");
+    const json = RecordSchema.withStates(
+      "issues/schema.json",
+      JSON.stringify({
+        type: "object",
+        "x-githost": {
+          columns: { doing: { color: "yellow" }, active: { color: "red" } },
+        },
+        properties: { state: { enum: ["todo", "doing", "done"] } },
+      }),
+      "state",
+      ["todo", "active", "done"],
+      rename,
+    );
+    expect(JSON.parse(json ?? "null")).toMatchObject({
+      "x-githost": { columns: { active: { color: "yellow" } } },
+    });
+    expect(json).not.toContain("doing");
+    expect(json).not.toContain("red");
   });
 
   it("a decision file tells whom `for:` newly names, then its asker when it's decided", async () => {
