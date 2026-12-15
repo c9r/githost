@@ -1151,6 +1151,40 @@ function fakeCi(s: Sent): Answer | undefined {
         updatedAt: 0,
       },
     };
+  // A check run's annotations: check run 3 has one, past which it's the last page.
+  if (s.method === "GET" && s.path.startsWith("/ci/checks/3/annotations"))
+    return {
+      status: 200,
+      body: {
+        items: s.path.includes("cursor=")
+          ? []
+          : [
+              {
+                repoId: 501,
+                checkId: 3,
+                annotationId: 9,
+                path: "src/a b.ts",
+                startLine: 4,
+                endLine: 4,
+                startColumn: 2,
+                endColumn: 7,
+                level: "warning",
+                title: "Unused",
+                message: "x is never read",
+                rawDetails: null,
+              },
+            ],
+        next: s.path.includes("limit=1") ? "9" : null,
+        headOid: "e".repeat(40),
+        total: 1,
+        dropped: 0,
+      },
+    };
+  if (s.method === "GET" && /^\/ci\/checks\/\d+\/annotations/.test(s.path))
+    return {
+      status: 404,
+      body: { type: "not-found", message: "check run 4 not found" },
+    };
   if (s.method === "POST" && s.path.startsWith("/ci/statuses/"))
     return {
       status: 201,

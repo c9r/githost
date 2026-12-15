@@ -15,6 +15,7 @@ import migration0008 from "../../migrations/ci/0008-run-counts.sql";
 import migration0009 from "../../migrations/ci/0009-logs-zip.sql";
 import migration0010 from "../../migrations/ci/0010-dispatch-attempts.sql";
 import migration0011 from "../../migrations/ci/0011-log-retention.sql";
+import migration0012 from "../../migrations/ci/0012-annotations.sql";
 import type * as Merge from "../merge/merge.ts";
 import type * as Repo from "../repo/repo.ts";
 import type * as Ci from "./ci.ts";
@@ -36,6 +37,7 @@ const ciMigrations: readonly Migration[] = [
     sql: migration0010,
   },
   { aspect: "ci", version: 11, name: "log-retention", sql: migration0011 },
+  { aspect: "ci", version: 12, name: "annotations", sql: migration0012 },
 ];
 
 /** The most failing contexts besides the required ones that one read reports (GitHub's checks box). */
@@ -693,13 +695,11 @@ function selectRollup(
       oid,
     )
     .toArray()
-    .map(
-      (r): Ci.CheckCount => ({
-        status: r.status,
-        conclusion: r.conclusion,
-        count: r.n,
-      }),
-    );
+    .map((r): Ci.CheckCount => ({
+      status: r.status,
+      conclusion: r.conclusion,
+      count: r.n,
+    }));
   const statusCounts = sql
     .exec<{ state: Ci.StatusState; n: number }>(
       "SELECT s.state AS state, COUNT(*) AS n FROM ci_status_latest l " +
@@ -843,7 +843,169 @@ function checkStates(
   return out;
 }
 
+/** Annotations stored per check run (main's); past it they're counted, not stored. */
+const MAX_PER_CHECK = 1000;
+/** A commit's annotations one read answers at most (main's, the Files tab's). */
+const MAX_FOR_SHA = 500;
+
+type AnnotationRow = {
+  readonly annotationId: number;
+  readonly checkId: number;
+  readonly path: string;
+  readonly startLine: number;
+  readonly endLine: number;
+  readonly startColumn: number | null;
+  readonly endColumn: number | null;
+  readonly level: Ci.AnnotationLevel;
+  readonly title: string | null;
+  readonly message: string;
+  readonly rawDetails: string | null;
+};
+
+const ANNOTATION_COLUMNS =
+  "a.annotation_id AS annotationId, a.check_id AS checkId, a.path AS path, a.start_line AS startLine, " +
+  "a.end_line AS endLine, a.start_column AS startColumn, a.end_column AS endColumn, a.level AS level, " +
+  "a.title AS title, a.message AS message, a.raw_details AS rawDetails";
+
+const fromAnnotationRow = (
+  repoId: number,
+  r: AnnotationRow,
+): Ci.AnnotationVal => ({ repoId, ...r });
+
+/** What a check run counts of its annotations: stored, and past the cap. */
+type AnnotationCounts = {
+  readonly annotations: number;
+  readonly annotationsDropped: number;
+};
+
+/**
+ * Append `list` to check run `checkId`'s annotations, inside the caller's transaction: stored up to
+ * MAX_PER_CHECK, the rest counted in annotations_dropped. Its counts after.
+ */
+function appendAnnotations(
+  sql: SqlStorage,
+  checkId: number,
+  list: readonly Ci.AnnotationWrite[],
+): AnnotationCounts {
+  const before = sql
+    .exec<AnnotationCounts>(
+      "SELECT annotations, annotations_dropped AS annotationsDropped FROM ci_checks WHERE check_id = ?",
+      checkId,
+    )
+    .one();
+  if (list.length === 0) return before;
+  const keep = list.slice(0, Math.max(0, MAX_PER_CHECK - before.annotations));
+  for (const a of keep)
+    sql.exec(
+      "INSERT INTO ci_annotations (check_id, path, start_line, end_line, start_column, end_column, level, " +
+        "title, message, raw_details) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+      checkId,
+      a.path,
+      a.startLine,
+      a.endLine,
+      a.startColumn ?? null,
+      a.endColumn ?? null,
+      a.level,
+      a.title ?? null,
+      a.message,
+      a.rawDetails ?? null,
+    );
+  return sql
+    .exec<AnnotationCounts>(
+      "UPDATE ci_checks SET annotations = annotations + ?, annotations_dropped = annotations_dropped + ? " +
+        "WHERE check_id = ? RETURNING annotations, annotations_dropped AS annotationsDropped",
+      keep.length,
+      list.length - keep.length,
+      checkId,
+    )
+    .one();
+}
+
+/** Check run `checkId`'s stored annotations after `after`, in the order they were made, at most `limit`. */
+function selectAnnotations(
+  sql: SqlStorage,
+  repoId: number,
+  checkId: number,
+  after: number,
+  limit: number,
+): Ci.AnnotationVal[] {
+  return sql
+    .exec<AnnotationRow>(
+      "SELECT " +
+        ANNOTATION_COLUMNS +
+        " FROM ci_annotations a WHERE a.check_id = ? AND a.annotation_id > ? ORDER BY a.annotation_id LIMIT ?",
+      checkId,
+      after,
+      limit,
+    )
+    .toArray()
+    .map((r) => fromAnnotationRow(repoId, r));
+}
+
+type CommitAnnotationRow = AnnotationRow & {
+  readonly checkName: string;
+  readonly kind: "job" | "check";
+  readonly runId: number | null;
+  readonly conclusion: Ci.Conclusion | null;
+};
+
+/**
+ * The annotations of `oid`'s newest check run per name (ci_check_latest), only `path`'s when given:
+ * at most MAX_FOR_SHA, walked by name and then as made (ci_check_latest's key, then
+ * ci_annotations_check or ci_annotations_path, so the LIMIT stops the walk), answered by path and
+ * line. The counts are summed over the same newest check runs' rows.
+ */
+function selectCommitAnnotations(
+  sql: SqlStorage,
+  repoId: number,
+  oid: Repo.Oid,
+  path: string | undefined,
+): Ci.CommitAnnotations {
+  const rows = sql
+    .exec<CommitAnnotationRow>(
+      "SELECT " +
+        ANNOTATION_COLUMNS +
+        ", c.name AS checkName, c.kind AS kind, c.run_id AS runId, c.conclusion AS conclusion " +
+        "FROM ci_check_latest l JOIN ci_checks c ON c.check_id = l.check_id " +
+        "JOIN ci_annotations a ON a.check_id = l.check_id " +
+        "WHERE l.head_oid = ?" +
+        (path === undefined ? "" : " AND a.path = ?") +
+        " ORDER BY l.name, a.annotation_id LIMIT ?",
+      ...(path === undefined ? [oid] : [oid, path]),
+      MAX_FOR_SHA,
+    )
+    .toArray();
+  const { total, dropped } = sql
+    .exec<{ total: number; dropped: number }>(
+      "SELECT COALESCE(SUM(c.annotations), 0) AS total, COALESCE(SUM(c.annotations_dropped), 0) AS dropped " +
+        "FROM ci_check_latest l JOIN ci_checks c ON c.check_id = l.check_id WHERE l.head_oid = ?",
+      oid,
+    )
+    .one();
+  const items = rows
+    .map(
+      ({ checkName, kind, runId, conclusion, ...a }): Ci.CommitAnnotation => ({
+        ...fromAnnotationRow(repoId, a),
+        checkName,
+        kind,
+        runId,
+        conclusion,
+      }),
+    )
+    .sort((x, y) =>
+      x.path !== y.path
+        ? x.path < y.path
+          ? -1
+          : 1
+        : x.startLine !== y.startLine
+          ? x.startLine - y.startLine
+          : x.annotationId - y.annotationId,
+    );
+  return { oid, items, total, dropped };
+}
+
 export type {
+  AnnotationCounts,
   CheckInsert,
   CheckUpdate,
   StatusInsert,
@@ -880,4 +1042,9 @@ export {
   checkStates,
   parseRollupCursor,
   selectRollup,
+  MAX_PER_CHECK,
+  MAX_FOR_SHA,
+  appendAnnotations,
+  selectAnnotations,
+  selectCommitAnnotations,
 };

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import type { Shaping } from "../src/people.ts";
 import { describe, it } from "node:test";
 import {
+  annotationShape,
   checkRunList,
   checkRunPayload,
   checkRunShape,
@@ -84,6 +85,7 @@ const run: RunFacts = {
   suiteId: 1,
   cancelRequested: false,
   approved: null,
+  noSecrets: null,
   dispatch: null,
   createdAt: T0,
   updatedAt: T0 + 60_000,
@@ -333,6 +335,34 @@ void describe("check runs and suites", () => {
       checkSuiteShape(s, { ...suite, runId: null }).app.slug,
       "rita/fixer",
     );
+  });
+});
+
+void describe("check run annotations", () => {
+  void it("shapes an annotation as GitHub's, its blob_href the file at the check run's commit", () => {
+    const a = annotationShape(s, OID_B, {
+      path: "src/a b/#x.ts",
+      startLine: 3,
+      endLine: 3,
+      startColumn: 1,
+      endColumn: 4,
+      level: "warning",
+      title: null,
+      message: "m",
+      rawDetails: null,
+    });
+    assert.deepEqual(a, {
+      path: "src/a b/#x.ts",
+      blob_href: HTML + "/blob/" + OID_B + "/src/a%20b/%23x.ts",
+      start_line: 3,
+      start_column: 1,
+      end_line: 3,
+      end_column: 4,
+      annotation_level: "warning",
+      title: null,
+      message: "m",
+      raw_details: null,
+    });
   });
 });
 
