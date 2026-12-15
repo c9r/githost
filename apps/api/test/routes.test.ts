@@ -61,7 +61,7 @@ interface Case {
 /** Each principal route, a path that reaches it, and its body: each reaches its bound. */
 /** A route of the issues area: issues, their comments and reactions, labels, milestones. */
 const issuesRoute = (path: string): boolean =>
-  /\/repos\/:owner\/:repo\/(issues|labels|milestones)/.test(path);
+  /\/repos\/:owner\/:repo\/(issues|labels|milestones|assignees)/.test(path);
 
 const PIN_ = "/api/v3/repos/acceptance/pin";
 const R_ = "/api/v3/repos/:owner/:repo";
@@ -553,6 +553,126 @@ const ISSUE_CALLS: readonly (readonly [string, string, string, unknown])[] = [
     "/api/v3/repos/acceptance/pin/milestones",
     { title: "v1" },
   ],
+  [
+    "GET",
+    R_ + "/issues",
+    PIN_ + "/issues?assignee=mona&creator=mona/scout&mentioned=octo",
+    undefined,
+  ],
+  ["GET", R_ + "/issues/comments", PIN_ + "/issues/comments", undefined],
+  [
+    "GET",
+    R_ + "/issues/comments/:comment_id",
+    PIN_ + "/issues/comments/1",
+    undefined,
+  ],
+  [
+    "PATCH",
+    R_ + "/issues/comments/:comment_id",
+    PIN_ + "/issues/comments/1",
+    { body: "b" },
+  ],
+  [
+    "DELETE",
+    R_ + "/issues/comments/:comment_id",
+    PIN_ + "/issues/comments/1",
+    undefined,
+  ],
+  [
+    "GET",
+    R_ + "/issues/comments/:comment_id/reactions",
+    PIN_ + "/issues/comments/1/reactions",
+    undefined,
+  ],
+  [
+    "DELETE",
+    R_ + "/issues/comments/:comment_id/reactions/:reaction_id",
+    PIN_ + "/issues/comments/1/reactions/9",
+    undefined,
+  ],
+  [
+    "GET",
+    R_ + "/issues/:number/reactions",
+    PIN_ + "/issues/1/reactions",
+    undefined,
+  ],
+  [
+    "DELETE",
+    R_ + "/issues/:number/reactions/:reaction_id",
+    PIN_ + "/issues/1/reactions/9",
+    undefined,
+  ],
+  ["GET", R_ + "/issues/:number/labels", PIN_ + "/issues/1/labels", undefined],
+  [
+    "POST",
+    R_ + "/issues/:number/labels",
+    PIN_ + "/issues/1/labels",
+    { labels: ["bug"] },
+  ],
+  [
+    "PUT",
+    R_ + "/issues/:number/labels",
+    PIN_ + "/issues/1/labels",
+    { labels: ["bug"] },
+  ],
+  [
+    "DELETE",
+    R_ + "/issues/:number/labels",
+    PIN_ + "/issues/1/labels",
+    undefined,
+  ],
+  [
+    "DELETE",
+    R_ + "/issues/:number/labels/:name",
+    PIN_ + "/issues/1/labels/bug",
+    undefined,
+  ],
+  [
+    "POST",
+    R_ + "/issues/:number/assignees",
+    PIN_ + "/issues/1/assignees",
+    { assignees: ["mona", "mona/scout"] },
+  ],
+  [
+    "DELETE",
+    R_ + "/issues/:number/assignees",
+    PIN_ + "/issues/1/assignees",
+    { assignees: ["mona"] },
+  ],
+  [
+    "PUT",
+    R_ + "/issues/:number/lock",
+    PIN_ + "/issues/1/lock",
+    { lock_reason: "spam" },
+  ],
+  ["DELETE", R_ + "/issues/:number/lock", PIN_ + "/issues/1/lock", undefined],
+  ["GET", R_ + "/issues/:number/events", PIN_ + "/issues/1/events", undefined],
+  [
+    "GET",
+    R_ + "/issues/:number/timeline",
+    PIN_ + "/issues/1/timeline",
+    undefined,
+  ],
+  ["GET", R_ + "/labels", PIN_ + "/labels", undefined],
+  ["GET", R_ + "/labels/:name", PIN_ + "/labels/bug", undefined],
+  ["PATCH", R_ + "/labels/:name", PIN_ + "/labels/bug", { new_name: "defect" }],
+  ["DELETE", R_ + "/labels/:name", PIN_ + "/labels/bug", undefined],
+  ["GET", R_ + "/milestones", PIN_ + "/milestones?state=all", undefined],
+  ["GET", R_ + "/milestones/:number", PIN_ + "/milestones/1", undefined],
+  [
+    "PATCH",
+    R_ + "/milestones/:number",
+    PIN_ + "/milestones/1",
+    { state: "closed" },
+  ],
+  ["DELETE", R_ + "/milestones/:number", PIN_ + "/milestones/1", undefined],
+  ["GET", R_ + "/assignees", PIN_ + "/assignees", undefined],
+  [
+    "GET",
+    R_ + "/assignees/:assignee",
+    PIN_ + "/assignees/mona/scout",
+    undefined,
+  ],
 ];
 
 const PRINCIPAL_CALLS: readonly (readonly [string, string, unknown])[] = [
@@ -602,6 +722,10 @@ const REST_PATHS: readonly (readonly [string, string])[] = [
   [
     "/api/v3/search/code",
     "/api/v3/search/code?q=wrap+repo:a/b+repo:a/c+repo:a/d+repo:a/e+repo:a/f",
+  ],
+  [
+    "/api/v3/search/commits",
+    "/api/v3/search/commits?q=wrap+repo:a/b+repo:a/c+repo:a/d+repo:a/e+repo:a/f",
   ],
 ];
 
@@ -1321,6 +1445,7 @@ describe("each route's subrequest bound", () => {
       "/api/v3/repositories/:id": 3 + Repos.BOUNDS.getRepoById,
       "/api/v3/rate_limit": 3,
       "/api/v3/search/code": 3 + Search.BOUNDS.searchCode,
+      "/api/v3/search/commits": 3 + Search.BOUNDS.searchCommits,
       "/api/repos/:owner/:repo/record": 3 + RecordRest.BOUNDS.getRecord,
       "/api/repos/:owner/:repo/projects": 3 + RecordRest.BOUNDS.getProjects,
       "/api/repos/:owner/:repo/board/columns":
@@ -1531,6 +1656,63 @@ describe("each route's subrequest bound", () => {
       "POST /api/v3/repos/:owner/:repo/labels": 3 + Issues.BOUNDS.createLabel,
       "POST /api/v3/repos/:owner/:repo/milestones":
         3 + Issues.BOUNDS.createMilestone,
+      "GET /api/v3/repos/:owner/:repo/issues": 3 + Issues.BOUNDS.listIssues,
+      "GET /api/v3/repos/:owner/:repo/issues/comments":
+        3 + Issues.BOUNDS.listRepoComments,
+      "GET /api/v3/repos/:owner/:repo/issues/comments/:comment_id":
+        3 + Issues.BOUNDS.getComment,
+      "PATCH /api/v3/repos/:owner/:repo/issues/comments/:comment_id":
+        3 + Issues.BOUNDS.editComment,
+      "DELETE /api/v3/repos/:owner/:repo/issues/comments/:comment_id":
+        3 + Issues.BOUNDS.deleteComment,
+      "GET /api/v3/repos/:owner/:repo/issues/comments/:comment_id/reactions":
+        3 + Issues.BOUNDS.listReactions,
+      "DELETE /api/v3/repos/:owner/:repo/issues/comments/:comment_id/reactions/:reaction_id":
+        3 + Issues.BOUNDS.deleteReaction,
+      "GET /api/v3/repos/:owner/:repo/issues/:number/reactions":
+        3 + Issues.BOUNDS.listReactions,
+      "DELETE /api/v3/repos/:owner/:repo/issues/:number/reactions/:reaction_id":
+        3 + Issues.BOUNDS.deleteReaction,
+      "GET /api/v3/repos/:owner/:repo/issues/:number/labels":
+        3 + Issues.BOUNDS.listIssueLabels,
+      "POST /api/v3/repos/:owner/:repo/issues/:number/labels":
+        3 + Issues.BOUNDS.setIssueLabels,
+      "PUT /api/v3/repos/:owner/:repo/issues/:number/labels":
+        3 + Issues.BOUNDS.setIssueLabels,
+      "DELETE /api/v3/repos/:owner/:repo/issues/:number/labels":
+        3 + Issues.BOUNDS.setIssueLabels,
+      "DELETE /api/v3/repos/:owner/:repo/issues/:number/labels/:name":
+        3 + Issues.BOUNDS.removeIssueLabel,
+      "POST /api/v3/repos/:owner/:repo/issues/:number/assignees":
+        3 + Issues.BOUNDS.assignIssue,
+      "DELETE /api/v3/repos/:owner/:repo/issues/:number/assignees":
+        3 + Issues.BOUNDS.assignIssue,
+      "PUT /api/v3/repos/:owner/:repo/issues/:number/lock":
+        3 + Issues.BOUNDS.lockIssue,
+      "DELETE /api/v3/repos/:owner/:repo/issues/:number/lock":
+        3 + Issues.BOUNDS.lockIssue,
+      "GET /api/v3/repos/:owner/:repo/issues/:number/events":
+        3 + Issues.BOUNDS.listEvents,
+      "GET /api/v3/repos/:owner/:repo/issues/:number/timeline":
+        3 + Issues.BOUNDS.listTimeline,
+      "GET /api/v3/repos/:owner/:repo/labels": 3 + Issues.BOUNDS.listLabels,
+      "GET /api/v3/repos/:owner/:repo/labels/:name": 3 + Issues.BOUNDS.getLabel,
+      "PATCH /api/v3/repos/:owner/:repo/labels/:name":
+        3 + Issues.BOUNDS.editLabel,
+      "DELETE /api/v3/repos/:owner/:repo/labels/:name":
+        3 + Issues.BOUNDS.deleteLabel,
+      "GET /api/v3/repos/:owner/:repo/milestones":
+        3 + Issues.BOUNDS.listMilestones,
+      "GET /api/v3/repos/:owner/:repo/milestones/:number":
+        3 + Issues.BOUNDS.getMilestone,
+      "PATCH /api/v3/repos/:owner/:repo/milestones/:number":
+        3 + Issues.BOUNDS.editMilestone,
+      "DELETE /api/v3/repos/:owner/:repo/milestones/:number":
+        3 + Issues.BOUNDS.deleteMilestone,
+      "GET /api/v3/repos/:owner/:repo/assignees":
+        3 + Collaborators.BOUNDS.listCollaborators,
+      "GET /api/v3/repos/:owner/:repo/assignees/:assignee":
+        3 + Collaborator.BOUNDS.getAssignee,
     });
   });
 

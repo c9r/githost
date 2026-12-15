@@ -1,13 +1,16 @@
-// The search aspect's table (migrations/search): the code index's manifest, one row (code_index).
+// The search aspect's table (migrations/search): the code index's manifest, one row (code_index);
+// commit search's tables are commits-sql.ts's.
 // The index itself is R2 segments the engine builds (search.rs); this row says which commit they
 // index, and when a query last asked for a build (whether one is wanted is pack_work's `index`).
 import type { SqlStorage } from "@cloudflare/workers-types";
 import type { SearchSegment } from "@githost/engine/contract";
 import type { Migration } from "@githost/lib/migrate";
 import migration0001 from "../../migrations/search/0001-code.sql";
+import migration0002 from "../../migrations/search/0002-commits.sql";
 
 const searchMigrations: readonly Migration[] = [
   { aspect: "search", version: 1, name: "code", sql: migration0001 },
+  { aspect: "search", version: 2, name: "commits", sql: migration0002 },
 ];
 
 /** The code index: the default branch at `indexed`, as segments; null before the first build. */

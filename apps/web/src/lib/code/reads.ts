@@ -27,8 +27,8 @@ import type {
 } from "@githost/repo/packs";
 import { HttpError } from "@githost/lib/http-error";
 import { ApiError } from "../api-error.ts";
-import type { CodeSearch } from "../api.ts";
-import { blobPath, repoPath } from "../format.ts";
+import type { CodeSearch, SearchCommit, SearchPage } from "../api.ts";
+import { blobPath, commitPath, repoPath } from "../format.ts";
 import type { Person } from "../directory/people.ts";
 import type { TreeCommits } from "../api.ts";
 import {
@@ -598,6 +598,52 @@ export function codeReads(d: CodeReadDeps) {
       origin: string,
     ): Promise<CodeSearch> =>
       codeSearchOf(r, await json(d, r, "search", q), origin),
+    /**
+     * A page of commit search in `r` (its default branch's history, as its commit index holds it),
+     * as GitHub's /search/commits. A query it can't read is a 422 ApiError.
+     */
+    searchCommits: async (
+      r: string,
+      q: { q: string; page: number; per_page: number },
+      origin: string,
+    ): Promise<SearchPage<SearchCommit>> =>
+      commitSearchOf(r, await json(d, r, "searchCommits", q), origin),
+  };
+}
+
+/** The searchCommits action's answer as GitHub's /search/commits body (rest's search.ts). */
+function commitSearchOf(
+  r: string,
+  a: CodeActions["searchCommits"]["answer"],
+  origin: string,
+): SearchPage<SearchCommit> {
+  const { owner, name } = repoName(r);
+  const full = `${owner}/${name}`;
+  const date = (at: number): string =>
+    new Date(at).toISOString().replace(/\.\d{3}Z$/, "Z");
+  return {
+    total_count: a.total_count,
+    incomplete_results: a.incomplete_results,
+    items: a.items.map((it) => ({
+      sha: it.oid,
+      html_url: new URL(commitPath(r, it.oid), origin).href,
+      commit: {
+        message: it.message,
+        author: {
+          name: it.author.name,
+          email: it.author.email,
+          date: date(it.author.at),
+        },
+        committer: {
+          name: it.committer.name,
+          email: it.committer.email,
+          date: date(it.committer.at),
+        },
+      },
+      parents: it.parents.map((sha) => ({ sha })),
+      repository: { name, full_name: full, owner: { login: owner } },
+      score: it.score,
+    })),
   };
 }
 
