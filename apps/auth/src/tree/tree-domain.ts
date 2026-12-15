@@ -1,5 +1,5 @@
-// The tree aspect's routes in the Account Domain (backend-routing): revoke, restore, and the
-// creator's child records.
+// The tree aspect's routes in the Account Domain (backend-routing): revoke, restore, retire, and
+// the creator's child records.
 import * as AccountOps from "../account/account-ops.ts";
 import type * as Account from "../account/account.ts";
 import { HttpError } from "@githost/lib/http-error";
@@ -13,6 +13,33 @@ async function postRevoke(access: Account.ContextAccess): Promise<Response> {
 /** POST /restore: a revoked agent, that agent only, with a new token shown once. */
 async function postRestore(access: Account.ContextAccess): Promise<Response> {
   return AccountOps.json(await TreeOps.restore(access, Date.now()));
+}
+
+/** POST /retire: an agent ends for good; its hand-back runs after (202). */
+async function postRetire(
+  access: Account.ContextAccess,
+  request: Request,
+): Promise<Response> {
+  const body = await AccountOps.readJson(request);
+  const reason = AccountOps.isRecord(body) ? body["reason"] : undefined;
+  if (reason !== null && reason !== undefined && typeof reason !== "string")
+    throw new HttpError({
+      status: 422,
+      type: "invalid",
+      message: "reason: why, or null",
+    });
+  await TreeOps.retire(access, Date.now());
+  return new Response(null, { status: 202 });
+}
+
+/** POST /tree/rechain: a retired creator's child moves up. */
+async function postRechain(
+  access: Account.ContextAccess,
+  request: Request,
+): Promise<Response> {
+  const body = TreeOps.parseRechain(await AccountOps.readJson(request));
+  await TreeOps.rechain(access, body, Date.now());
+  return new Response(null, { status: 204 });
 }
 
 const invalidChild = (): HttpError =>
@@ -52,4 +79,11 @@ function deleteChild(access: Account.ContextAccess, id: string): Response {
   return new Response(null, { status: 204 });
 }
 
-export { deleteChild, postChild, postRestore, postRevoke };
+export {
+  deleteChild,
+  postChild,
+  postRechain,
+  postRestore,
+  postRetire,
+  postRevoke,
+};

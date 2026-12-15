@@ -64,13 +64,13 @@ function getAgent(access: Account.ContextAccess, name: string): Response {
   return AccountOps.json(AgentsOps.resolveAgent(access, name));
 }
 
-/** PUT /agents/revoked, at the owner: an agent's mark in the owner's list. */
-async function putRevoked(
+/** PUT /agents/listed, at the owner: an agent's row in the owner's list. */
+async function putListed(
   access: Account.ContextAccess,
   request: Request,
 ): Promise<Response> {
-  const mark = AgentsOps.parseRevokedMark(await AccountOps.readJson(request));
-  return AccountOps.json(AgentsOps.markRevoked(access, mark));
+  const mark = AgentsOps.parseListedMark(await AccountOps.readJson(request));
+  return AccountOps.json(await AgentsOps.markListed(access, mark));
 }
 
 export {
@@ -81,5 +81,5 @@ export {
   postAcceptanceAgents,
   postAgents,
   putGrant,
-  putRevoked,
+  putListed,
 };
