@@ -138,6 +138,33 @@ const PULLS_ROUTES: readonly Route[] = [
   },
   {
     aspect: "pulls",
+    method: "PATCH",
+    path: "/pulls/:number(\\d+)/reviews/pending/comments/:commentId(\\d+)",
+    accepts: [principal, COLLAB],
+    subrequests: 1,
+    summary:
+      "Change a draft comment's body ({body}) in the caller's pending review; 404 for one that isn't in it. Pulls.PendingReviewVal.",
+  },
+  {
+    aspect: "pulls",
+    method: "DELETE",
+    path: "/pulls/:number(\\d+)/reviews/pending/comments/:commentId(\\d+)",
+    accepts: [principal, COLLAB],
+    subrequests: 1,
+    summary:
+      "Remove a draft comment from the caller's pending review; 404 for one that isn't in it. Pulls.PendingReviewVal.",
+  },
+  {
+    aspect: "pulls",
+    method: "POST",
+    path: "/pulls/:number(\\d+)/suggestions",
+    accepts: [principal, COLLAB],
+    subrequests: 14,
+    summary:
+      "Apply review comments' suggestion blocks ({comments: [ids, ≤50], commit_message?}) as one commit on the head branch by the caller (contents:write on it), the suggesters co-authors. 201 {sha, applied, revision}; 409 the head moved or a file changed since an older comment; 422 an outdated, old-side (or starting there) or suggestion-less comment, overlapping lines, a head in another repository, a commit_message over 10,000 characters. An empty block deletes the lines; a CRLF file keeps CRLF. The pull follows its head as on a push. can() 1, the engine's blobs ≤4, the directory 1, then commitFiles' reserve 1, login ≤1 and per try (≤3) dirs and putPack.",
+  },
+  {
+    aspect: "pulls",
     method: "POST",
     path: "/pulls/:number(\\d+)/reviews/pending/events",
     accepts: [principal, COLLAB],

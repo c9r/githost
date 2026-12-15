@@ -13,7 +13,7 @@ import type { Key as AgentKey, Tree } from "@githost/auth/agents";
 import { reads, type D1Like } from "@githost/directory/read";
 import { HttpError } from "@githost/lib/http-error";
 import { toHttpErrorResponse } from "@githost/lib/http-error-response";
-import type { View as RepoView } from "@githost/repo/repo";
+import type * as Repo from "@githost/repo/repo";
 import type {
   Answer as TenantAnswer,
   Directory,
@@ -30,6 +30,7 @@ import { COLLAB_FIXTURES } from "../../../apps/repo/test/fixtures/collab.ts";
 import { REPOS as INBOX_REPOS } from "../../../apps/repo/test/fixtures/fixture.ts";
 import { repo as repoFixture } from "../../../apps/repo/test/fixtures/repo-values.ts";
 import { SqliteD1 } from "../../directory/test/sqlite-d1.ts";
+import { codeHandler } from "./code-fake.ts";
 import type { Deps, Viewer } from "../src/deps.ts";
 
 export const ORIGIN = "https://githost.test";
@@ -78,10 +79,11 @@ export interface Counts {
   reads: number;
   repo: number;
   inbox: number;
+  code: number;
 }
 
 export const total = (c: Counts): number =>
-  c.d1 + c.auth + c.tenant + c.reads + c.repo + c.inbox;
+  c.d1 + c.auth + c.tenant + c.reads + c.repo + c.inbox + c.code;
 
 /** Within the function's declared bound, and exactly the calls this case makes. */
 export function within(c: Counts, bound: number, made: number): void {
@@ -230,12 +232,23 @@ function treeFor(viewer: Viewer | undefined, near: Tree | undefined): Tree {
 }
 
 function authHandler(viewer: Viewer | undefined, near: Tree | undefined) {
-  return (object: string, method: string, url: URL): unknown => {
+  return (object: string, method: string, url: URL, body: unknown): unknown => {
     const id = Number(object.slice(1));
     if (method === "GET" && url.pathname === "/") {
       const v = profiles.get(id);
       if (v === undefined) throw notFound();
       return v;
+    }
+    // A profile change and a site administrator's flag, as auth answers them (the account itself).
+    if (method === "PATCH" && url.pathname === "/") {
+      const v = profiles.get(id);
+      if (v === undefined) throw notFound();
+      return { ...v, ...(body as object) };
+    }
+    if (method === "PUT" && url.pathname === "/site-admin") {
+      const v = profiles.get(id);
+      if (v === undefined) throw notFound();
+      return { ...v, ...(body as object) };
     }
     if (method === "GET" && url.pathname === "/agents/helper" && id === MONA)
       return AGENT_KEY;
@@ -281,6 +294,9 @@ const entry = (
   parentId: null,
   updatedAt: Date.UTC(2026, 0, (repoId % 28) + 1),
   pushedAt: null,
+  lastPush: null,
+  refs: 0,
+  openPulls: 0,
   role,
 });
 
@@ -312,6 +328,7 @@ const sources = new Map<number, Views.SourcesAnswer>([
         { sourceId: ACME, sig: "s", epoch: 1, role: "member" },
         { sourceId: ORG, sig: "s", epoch: 1, role: "owner" },
       ],
+      total: 2,
     },
   ],
 ]);
@@ -324,6 +341,69 @@ function tenantHandler(
 ): unknown {
   const id = Number(object.slice(1));
   const path = method + " " + url.pathname;
+  // A grant, and an invitation, as the owner's Tenant makes them.
+  if (method === "PUT" && url.pathname.startsWith("/reach/access/"))
+    return null;
+  if (path === "POST /reach/invitations")
+    return {
+      ...(body as object),
+      inviteId: 12,
+      invitedBy: MONA,
+      createdAt: 1_700_000_000_000,
+      expiresAt: 1_700_000_000_000 + 7 * 86_400_000,
+    };
+  // What stranger has received: Mona's invitation to kiosk (12, at her Tenant), and the org's
+  // invitation to join it (not GitHub's repository list).
+  if (path === "GET /views/invitations" && id === STRANGER)
+    return {
+      invitations: [
+        {
+          tenantId: MONA,
+          inviteId: 12,
+          kind: "repo",
+          repoId: KIOSK,
+          inviteeId: STRANGER,
+          role: "read",
+          invitedBy: MONA,
+          createdAt: 1_700_000_000_000,
+          expiresAt: 1_700_000_000_000 + 7 * 86_400_000,
+        },
+        {
+          tenantId: ORG,
+          inviteId: 3,
+          kind: "org",
+          repoId: null,
+          inviteeId: STRANGER,
+          role: "member",
+          invitedBy: MONA,
+          createdAt: 1_700_000_000_000,
+          expiresAt: 1_700_000_000_000 + 7 * 86_400_000,
+        },
+      ],
+      cursor: "next",
+    } satisfies Views.ReceivedAnswer;
+  // Accepting or declining at the inviting Tenant: only Mona's invitation 12 is the caller's.
+  const invitation = /^\/reach\/invitations\/(\d+)(\/accept)?$/.exec(
+    url.pathname,
+  );
+  if (
+    invitation !== null &&
+    (method === "DELETE" || invitation[2] !== undefined)
+  ) {
+    if (id !== MONA || invitation[1] !== "12")
+      throw new HttpError({
+        status: 403,
+        type: "not-the-invitee",
+        message: "this invitation is someone else's",
+      });
+    return method === "DELETE"
+      ? null
+      : ({
+          accountId: STRANGER,
+          role: "member",
+          state: "active",
+        } satisfies Reach.Member);
+  }
   // The org's Tenant, with a base role of read; a person's has none.
   if (path === "GET /")
     return {
@@ -351,6 +431,8 @@ function tenantHandler(
         rest.length > limit && last !== undefined
           ? last.name.toLowerCase()
           : null,
+      // rest's lists page by cursor; none reads the owner's count yet.
+      count: null,
     } satisfies Directory.ListReposAnswer;
   }
   if (path === "POST /reach/members/which") {
@@ -380,6 +462,8 @@ function tenantHandler(
     return {
       members: p.items,
       next: p.next,
+      // By id, as rest asks: the login cursor is null.
+      cursor: null,
       total: asked.length,
     } satisfies Reach.MembersAnswer;
   }
@@ -392,7 +476,10 @@ function tenantHandler(
     } satisfies Reach.TeamsAnswer;
   }
   if (path === "GET /views/sources")
-    return sources.get(id) ?? ({ sources: [] } satisfies Views.SourcesAnswer);
+    return (
+      sources.get(id) ??
+      ({ sources: [], total: 0 } satisfies Views.SourcesAnswer)
+    );
   throw notFound();
 }
 
@@ -419,7 +506,7 @@ export const SECRET_ERROR = new HttpError({
   type: "not-found",
   message: "Not Found",
 });
-const repoViews = new Map<number, RepoView>([
+const repoViews = new Map<number, Repo.View>([
   [
     WEB,
     {
@@ -504,6 +591,7 @@ const inboxMutes: readonly Inbox.Mute[] = [
     kind: "subject",
     label: "Your plan",
     key: "0|AccountNotice|plan",
+    target: "0|AccountNotice|plan",
     repoId: null,
     until: null,
     createdAt: 0,
@@ -577,6 +665,11 @@ function inboxHandler(calls: InboxCall[]): Handler {
       return {
         kind,
         key: p[2],
+        // A thread's subject key, as the Inbox keeps it; a repository's id or a subject's key as is.
+        target:
+          kind === "thread"
+            ? String(THREAD.repo?.repoId ?? 0) + "|Issue|" + p[2]
+            : p[2],
         label: put,
         repoId:
           kind === "repo"
@@ -622,15 +715,110 @@ export interface CollabCall {
   readonly object: string;
   readonly method: string;
   readonly path: string;
+  /** The query string, `?…` or "". */
+  readonly search: string;
   readonly body: unknown;
 }
 
 /** A Repo object's pulls: `POST /pulls` opens the collab fixture's pull, whatever it's asked. */
+/** The Repo object's ci and protection routes, answered as Repo would, its writer Mona. */
+function ci(
+  method: string,
+  path: string,
+  asked: Record<string, unknown>,
+): unknown {
+  const creator = { accountId: MONA, ownerId: null };
+  if (method === "POST" && path === "/ci/checks")
+    return {
+      repoId: KIOSK,
+      checkId: 3,
+      version: "1",
+      kind: "check",
+      runId: null,
+      attempt: null,
+      suiteId: 2,
+      key: null,
+      needs: [],
+      headOid: asked["headOid"],
+      headBranch: null,
+      name: asked["name"],
+      status: asked["status"] ?? "queued",
+      conclusion: asked["conclusion"] ?? null,
+      steps: [],
+      startedAt: asked["startedAt"] ?? null,
+      completedAt: asked["completedAt"] ?? null,
+      creator,
+      detailsUrl: asked["detailsUrl"] ?? null,
+      externalId: null,
+      output: {
+        title: null,
+        summary: null,
+        text: null,
+        annotations: 0,
+        annotationsDropped: 0,
+      },
+      log: "none",
+      logExpiresAt: null,
+      workflowName: null,
+      runEvent: null,
+      summaryBytes: null,
+      createdAt: 0,
+      updatedAt: 0,
+    };
+  if (method === "POST" && path.startsWith("/ci/statuses/"))
+    return {
+      repoId: KIOSK,
+      statusId: 4,
+      oid: path.slice("/ci/statuses/".length),
+      context: asked["context"] ?? "default",
+      state: asked["state"],
+      description: null,
+      targetUrl: asked["targetUrl"] ?? null,
+      creator,
+      createdAt: 0,
+      updatedAt: 0,
+    };
+  if (path.startsWith("/protection/")) {
+    const pattern = decodeURIComponent(path.slice("/protection/".length));
+    if (pattern === "unprotected") throw notFound();
+    if (method === "DELETE") return null;
+    const rule =
+      method === "PUT"
+        ? { ...asked, bypassTeams: [] }
+        : {
+            reviews: null,
+            checks: null,
+            enforceAdmins: false,
+            linearHistory: false,
+            forcePushes: false,
+            deletions: false,
+            lock: false,
+            conversationResolution: false,
+            bypass: [],
+            bypassTeams: [],
+            mergeQueue: null,
+          };
+    return {
+      pattern: "refs/heads/" + pattern,
+      rule,
+      migrated: false,
+      updatedBy: MONA,
+      updatedAt: 0,
+    };
+  }
+  return undefined;
+}
+
 function collabHandler(calls: CollabCall[]): Handler {
   return (object, method, url, body) => {
-    calls.push({ object, method, path: url.pathname, body });
-    if (method === "POST" && url.pathname === "/pulls")
-      return COLLAB_FIXTURES.anAgentOpensAPull.answer;
+    calls.push({
+      object,
+      method,
+      path: url.pathname,
+      search: url.search,
+      body,
+    });
+    const asked = (body ?? {}) as Record<string, unknown>;
     // The caller's watches: one, `agents`, on the default branch; `none` isn't one.
     if (url.pathname === "/watches" && method === "GET")
       return { watches: [REPO_WATCH] };
@@ -648,6 +836,138 @@ function collabHandler(calls: CollabCall[]): Handler {
       if (method === "GET") return REPO_WATCH;
       if (method === "DELETE") return null;
     }
+    // The ref log: Mona's agent makes a branch, then Mona merges into main; a page of 2 has more.
+    if (method === "GET" && url.pathname === "/log")
+      return {
+        items: [
+          {
+            seq: 6,
+            ref: "refs/heads/topic",
+            old: "0".repeat(40),
+            new: "a".repeat(40),
+            by: { accountId: AGENT, ownerId: MONA },
+            kind: "agent",
+            reason: "push",
+            session: null,
+            chain: [MONA],
+            at: Date.UTC(2026, 11, 14, 9, 0, 0),
+            kept: false,
+          },
+          {
+            seq: 7,
+            ref: "refs/heads/main",
+            old: "b".repeat(40),
+            new: "c".repeat(40),
+            by: { accountId: MONA, ownerId: null },
+            kind: "user",
+            reason: "merge",
+            session: null,
+            chain: [],
+            at: Date.UTC(2026, 11, 14, 9, 5, 0),
+            kept: false,
+          },
+        ],
+        next: url.searchParams.get("limit") === "2" ? "7" : null,
+      } satisfies Repo.Page<Repo.RefUpdate>;
+    // Kept tips: one, replaced by Mona's force push, and its restore.
+    if (method === "GET" && url.pathname === "/refs/kept")
+      return {
+        items: [
+          {
+            seq: 41,
+            ref: "refs/heads/topic",
+            oid: "c".repeat(40),
+            peeled: null,
+            at: Date.UTC(2026, 11, 14, 9, 30, 5),
+            expiresAt: Date.UTC(2026, 11, 14, 9, 30, 5) + 90 * 86_400_000,
+            reason:
+              url.searchParams.get("deleted") === "1"
+                ? "deletion"
+                : "force_push",
+            by: { accountId: MONA, ownerId: null },
+            kind: "user",
+          },
+        ],
+        next: url.searchParams.get("limit") === "1" ? 41 : null,
+      };
+    if (method === "POST" && /^\/refs\/kept\/\d+\/restore$/.test(url.pathname))
+      return { ref: asked["ref"], oid: "c".repeat(40) };
+    const ciAnswer = ci(method, url.pathname, asked);
+    if (ciAnswer !== undefined) return ciAnswer;
+    const pull = COLLAB_FIXTURES.anAgentOpensAPull.answer;
+    if (method === "POST" && url.pathname === "/pulls") return pull;
+    if (method === "GET" && url.pathname === "/pulls")
+      return {
+        items: [pull],
+        next: url.searchParams.get("limit") === "1" ? "5" : null,
+        counts: { open: 1, closed: 0 },
+      };
+    if (/^\/pulls\/\d+$/.test(url.pathname)) {
+      if (method === "GET")
+        return { ...pull, autoMerge: null, queue: null, queueRequired: false };
+      const patch = (body ?? {}) as Record<string, unknown>;
+      return { ...pull, issue: { ...pull.issue, body: patch["body"] ?? "" } };
+    }
+    if (method === "PUT" && /^\/pulls\/\d+\/merge$/.test(url.pathname))
+      return { ok: true, oid: "f".repeat(40), method: "rebase", merged: true };
+    if (method === "POST" && /^\/pulls\/\d+\/reviews$/.test(url.pathname))
+      return {
+        ...COLLAB_FIXTURES.theOwnerApproves.answer,
+        author: { accountId: MONA, ownerId: null },
+      };
+    if (/^\/pulls\/\d+\/comments$/.test(url.pathname)) {
+      const line = {
+        repoId: KIOSK,
+        commentId: 7,
+        pull: 5,
+        reviewId: null,
+        author: { accountId: MONA, ownerId: null },
+        authorRelation: "owner",
+        body: "Why?",
+        path: "a.ts",
+        line: 1,
+        side: "RIGHT",
+        startLine: null,
+        startSide: null,
+        commitOid: "e".repeat(40),
+        originalCommitOid: "e".repeat(40),
+        originalLine: 1,
+        originalStartLine: null,
+        diffHunk: "",
+        inReplyTo: null,
+        reactions: COLLAB_FIXTURES.anAgentComments.answer.reactions,
+        createdAt: 0,
+        updatedAt: null,
+        version: "1",
+      };
+      if (method === "GET") return { items: [line], next: null };
+      const asked = (body ?? {}) as Record<string, unknown>;
+      return {
+        ...line,
+        commentId: 8,
+        body: asked["body"],
+        inReplyTo: asked["inReplyTo"] ?? null,
+      };
+    }
+    const entry = {
+      number: 5,
+      base: "refs/heads/main",
+      position: 1,
+      state: "AWAITING_CHECKS",
+      enqueuer: { accountId: MONA, ownerId: null },
+      jump: false,
+      enqueuedAt: 0,
+      head: "e".repeat(40),
+      group: {
+        base: "a".repeat(40),
+        head: "b".repeat(40),
+        ref: "gh-readonly-queue/main/pr-5",
+      },
+    };
+    if (method === "PUT" && /^\/pulls\/\d+\/queue$/.test(url.pathname))
+      return entry;
+    if (method === "GET" && url.pathname === "/merge-queue")
+      return { base: "refs/heads/main", configuration: null, entries: [entry] };
     const issue = COLLAB_FIXTURES.aPersonOpensAnIssue.answer;
     if (method === "POST" && url.pathname === "/issues") return issue;
     if (/^\/issues\/\d+$/.test(url.pathname)) {
@@ -725,6 +1045,7 @@ export function world(viewer?: Viewer, options?: WorldOptions): World {
     reads: 0,
     repo: 0,
     inbox: 0,
+    code: 0,
   };
   const inboxCalls: InboxCall[] = [];
   const collabCalls: CollabCall[] = [];
@@ -790,6 +1111,13 @@ export function world(viewer?: Viewer, options?: WorldOptions): World {
       },
       token: "seal-repo",
     },
+    code: () =>
+      Promise.resolve({
+        RepoService: stub("code", codeHandler, () => {
+          counts.code++;
+        }),
+        claim: "claims-code",
+      }),
     viewer,
   };
   return { deps, counts, inboxCalls, collabCalls };

@@ -33,6 +33,7 @@ import type { RepoDomain } from "../../src/repo/repo-domain.ts";
 import type * as Repo from "../../src/repo/repo.ts";
 import { repo } from "./repo-values.ts";
 import { noEngine } from "./engine-fake.ts";
+import { NO_RUNNER } from "./runner-fake.ts";
 
 const T0 = Date.UTC(2026, 11, 14, 12);
 const OWNER = 11;
@@ -68,9 +69,11 @@ const onBranches = (
   withAct(acting, { credential: { ...acting.act.credential, refs } });
 
 const ports: Repo.Ports = {
+  runner: NO_RUNNER,
   tenant: {
     role: () => Promise.reject(new Error("collab ops never ask the Tenant")),
     reserve: () => Promise.reject(new Error("collab ops never reserve")),
+    admitCi: () => Promise.resolve({ ok: true as const }),
     settle: () => Promise.reject(new Error("collab ops never settle")),
     teamIds: () => Promise.resolve([]),
     expandTeams: () => Promise.resolve([]),
@@ -88,6 +91,7 @@ const ports: Repo.Ports = {
     codeOwners: () => Promise.resolve({ owner: null, ids: new Map() }),
     logins: async () => new Map(),
     move: () => Promise.reject(new Error("unused")),
+    takenNames: () => Promise.reject(new Error("unused")),
     rename: () => Promise.resolve("renamed" as const),
   },
 };

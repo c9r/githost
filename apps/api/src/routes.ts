@@ -86,6 +86,15 @@ const REST_ROUTES: readonly Route[] = [
   {
     aspect: "rest",
     method: "GET",
+    path: "/api/v3/users/:agent/reach",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 5,
+    summary:
+      "?repo=owner/name: what a comment box shows about an agent, for the viewer on that repository (rest/reach-ops.ts). The repository and the agent by name (one directory batch), the agent's Account GET /session/reach with S(api, reach) (1), its owner's and creator's names with the repository's Tenant (one batch), the Tenant's POST /reach/roles for the viewer, the agent and its chain (1), and an issue goal's title (1). 401 anonymous; 404 an agent or repository the viewer can't read; 422 no repo.",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
     path: "/api/v3/users/:username/repos",
     accepts: [raw, anonymous],
     subrequests: CALLER_CALLS + 2,
@@ -173,12 +182,308 @@ const REST_ROUTES: readonly Route[] = [
   },
   {
     aspect: "rest",
+    method: "GET",
+    path: "/api/v3/repos/:owner/:repo/archived-refs",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "?ref= or ?deleted=1: kept tips (ours), newest first, each named refs/archive/<ref>/<ts>Z-<seq>: rest archivedRefs (≤3). Link rel=next.",
+  },
+  {
+    aspect: "rest",
+    method: "POST",
+    path: "/api/v3/repos/:owner/:repo/archived-refs/restore",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "{archive, ref?}: a kept tip put back, a ref update like a push on the caller's seal: rest restoreArchived (≤2). {ref, sha}; 404 for a name that isn't kept.",
+  },
+  {
+    aspect: "rest",
+    method: "POST",
+    path: "/api/v3/orgs/:org/repos",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 4,
+    summary:
+      "{name, private?, visibility?, description?}: a repository in the organization, made by repo's service on S(api, create) on the caller's seal; the org's Tenant lets its owners, members and own agents create, as it reserves the slot: rest createOrgRepo (≤4). 201 with Location; 403 for one it doesn't let; 404 no such org; 422 for a name taken.",
+  },
+  {
+    aspect: "rest",
+    method: "POST",
+    path: "/api/v3/user/repos",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "{name, private?, visibility?, description?}: a repository under the caller's own account, made by repo's service on S(api, create) on the caller's seal: rest createUserRepo (≤3). 201 with Location; 422 for a name taken.",
+  },
+  {
+    aspect: "rest",
+    method: "PATCH",
+    path: "/api/v3/user",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "{name?, bio?}: the caller's own profile, at their Account object: rest updateViewer (≤2). 422 for a field githost doesn't keep.",
+  },
+  {
+    aspect: "rest",
+    method: "PUT",
+    path: "/api/v3/users/:username/site_admin",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "GitHub Enterprise's promote: auth's PUT /site-admin on the caller's seal, which admits only a site administrator: rest putSiteAdmin (≤2). 204.",
+  },
+  {
+    aspect: "rest",
+    method: "DELETE",
+    path: "/api/v3/users/:username/site_admin",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary: "GitHub Enterprise's demote, as PUT: rest putSiteAdmin (≤2). 204.",
+  },
+  {
+    aspect: "rest",
+    method: "PUT",
+    path: "/api/v3/repos/:owner/:repo/collaborators/:username",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "{permission?}: a person invited (201, GitHub's repository invitation) or an owned agent granted at once (204), by the owner's Tenant on the caller's seal: rest putCollaborator (≤3).",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/repos/:owner/:repo/activity",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "?direction=asc|desc&ref=&per_page=: the ref log as GitHub's repository activities ({id, before, after, ref, timestamp, activity_type, actor}), a page at a time with Link's next: directory repoByName (1), the Repo's GET /log, which decides who may read it (1), the actors' names (1) (rest listActivity).",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/user/repository_invitations",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "The caller's unexpired repository invitations as GitHub's, oldest first, in the home Tenant's pages: its GET /views/invitations and the names (rest listReceivedInvitations, ≤2). 401 signed out.",
+  },
+  {
+    aspect: "rest",
+    method: "PATCH",
+    path: "/api/v3/user/repository_invitations/:invitation_id",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 1,
+    summary:
+      "Accept, as the invitee: the inviting Tenant, named by the wire id, POST /reach/invitations/:inviteId/accept (rest acceptReceivedInvitation, 1). 204; 404 for someone else's or no invitation.",
+  },
+  {
+    aspect: "rest",
+    method: "DELETE",
+    path: "/api/v3/user/repository_invitations/:invitation_id",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 1,
+    summary:
+      "Decline, as the invitee: the inviting Tenant's DELETE /reach/invitations/:inviteId (rest declineReceivedInvitation, 1). 204; 404 for someone else's or no invitation.",
+  },
+  {
+    aspect: "rest",
+    method: "POST",
+    path: "/api/v3/repos/:owner/:repo/check-runs",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "{name, head_sha, status?, conclusion?, details_url?, external_id?, started_at?, completed_at?, output?}: a check run at a commit, its creator the caller: rest createCheckRun (≤3). 201 with Location; 422 for annotations (not stored yet).",
+  },
+  {
+    aspect: "rest",
+    method: "POST",
+    path: "/api/v3/repos/:owner/:repo/statuses/:sha",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "{state, context?, description?, target_url?}: a commit status: rest createCommitStatus (≤3). 201.",
+  },
+  {
+    aspect: "rest",
+    method: "PUT",
+    path: "/api/v3/repos/:owner/:repo/branches/:branch/protection",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "GitHub's classic rule on a branch or pattern, written whole, bypass logins as ids: rest putProtection (≤3). 422 for restrictions or an unknown login.",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/repos/:owner/:repo/branches/:branch/protection",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "A branch's rule as Repo shows the caller: rest getProtection (≤3). 404 when it isn't protected.",
+  },
+  {
+    aspect: "rest",
+    method: "DELETE",
+    path: "/api/v3/repos/:owner/:repo/branches/:branch/protection",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "Unprotect a branch: rest deleteProtection (≤2). 204; 404 when it isn't protected.",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/repos/:owner/:repo/pulls",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "?state=&head=&base=&sort=&direction=&cursor=&per_page=: a page of pull requests as the caller sees them: rest listPulls (≤3). Link rel=next.",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/repos/:owner/:repo/pulls/:number",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "A pull request with its auto-merge and place in the queue: rest getPull (≤3).",
+  },
+  {
+    aspect: "rest",
+    method: "PATCH",
+    path: "/api/v3/repos/:owner/:repo/pulls/:number",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "{title?, body?, state?, maintainer_can_modify?}: a pull request edited on the caller's seal: rest editPull (≤3). 422 for a new base (not yet).",
+  },
+  {
+    aspect: "rest",
+    method: "PUT",
+    path: "/api/v3/repos/:owner/:repo/pulls/:number/merge",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "{merge_method?, sha?, commit_title?, commit_message?}: a merge on the caller's seal: rest mergePull (≤2). {sha, merged, message}; 405 not mergeable, 409 the head moved.",
+  },
+  {
+    aspect: "rest",
+    method: "POST",
+    path: "/api/v3/repos/:owner/:repo/pulls/:number/reviews",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "{event?, body?, commit_id?, comments?}: a review, submitted or pending: rest createReview (≤3).",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/repos/:owner/:repo/pulls/:number/comments",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "A page of line comments, oldest first: rest listReviewComments (≤3). Link rel=next.",
+  },
+  {
+    aspect: "rest",
+    method: "POST",
+    path: "/api/v3/repos/:owner/:repo/pulls/:number/comments",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "{body, path, line, side?, start_line?, start_side?} or {body, in_reply_to}: a line comment or a reply: rest createReviewComment (≤3). 201 with Location.",
+  },
+  {
+    aspect: "rest",
+    method: "POST",
+    path: "/api/v3/repos/:owner/:repo/pulls/:number/comments/:comment_id/replies",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "{body}: a reply in the comment's thread, on its line: rest createReply (≤3). 201 with Location.",
+  },
+  {
+    aspect: "rest",
+    method: "PUT",
+    path: "/api/v3/repos/:owner/:repo/pulls/:number/queue",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "{expected_head_oid?, jump?}: the pull into its base's merge queue (ours; GitHub's is GraphQL's): rest enqueuePull (≤3). 201 with the entry.",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/repos/:owner/:repo/merge-queue",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "?branch=: a base's merge queue, its configuration and entries (ours): rest mergeQueue (≤3).",
+  },
+  {
+    aspect: "rest",
     method: "POST",
     path: "/api/v3/repos/:owner/:repo/issues",
     accepts: [raw],
     subrequests: CALLER_CALLS + 3,
     summary:
       "{title, body?, assignees?, labels?, milestone?}: an issue, opened by the Repo object on the caller's seal, its assignees' logins (people and owner/name agents) read as ids: rest createIssue (≤3). 201 with Location; 401 for anonymous; 422 invalid or an unknown login.",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/repos/:owner/:repo/commits/:ref",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 4,
+    summary:
+      "?page=&per_page=: the commit at a branch, tag or sha as GitHub's, with its stats and files (the engine's first 300; total_files and files_truncated say when there are more, patch_too_large where a text file has no patch) and ours: pushed_by and provenance, its chain named: the Repo's code read on the caller's code claim, which decides who may read (1), the authors' accounts (2), the chain's names (1) (rest getCommit). 422 for an unknown ref.",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/repos/:owner/:repo/provenance/:ref",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "The provenance of the commit at a branch, tag or sha: who pushed it, for whom, its chain named, its sessions: the Repo's code read (1), the chain's names (1) (rest getProvenance). 422 for an unknown ref.",
+  },
+  {
+    aspect: "rest",
+    method: "POST",
+    path: "/api/v3/repos/:owner/:repo/provenance/sessions",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "{commits (≤100 full SHAs), session}: attaches a session to commits whose push the Repo object recorded, all or nothing, once per commit; the caller must be each commit's pusher, its owner or a repository admin: rest attachSessions (≤2). 201 {session, via, commits}; 401 for anonymous; 403 or 422 naming the commits at fault.",
+  },
+  {
+    aspect: "rest",
+    method: "POST",
+    path: "/api/repos/:owner/:repo/projects",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      '{name, parent?}: a new project, <parent>/<slug(name)>/STATUS.md (the status file\'s name) holding "# <name>", one commit by the caller on the default branch: rest createProject (≤2). 201 {path, commit}; 401 anonymous; 403 no push there; 409 no commits yet or a status file already there; 422 the name, the parent, or status files off.',
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/repos/:owner/:repo/projects",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "?path=<path>: that project's page (the record page without the root's branches; path= the root's); else ?under=<path>&after=<path>: the projects at and below `under`, ≤100 in path order, `next` the cursor: rest getProjects (≤3). 404 for an unknown project.",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/repos/:owner/:repo/record",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "?project=<path>&brief=true: the repository's record page, the root's or a project's (its status, plan, projects, notes, branches, activity; an admin's for-you lines): rest getRecord (≤3). 404 for an unknown project.",
   },
   {
     aspect: "rest",
@@ -258,6 +563,15 @@ const PRINCIPAL_ROUTES: readonly Route[] = [
     subrequests: CALLER_CALLS + 1,
     summary:
       "{login, name?}: a person, for a site administrator: auth's POST /service/accounts with S(api, create) on the caller's seal (1). 201.",
+  },
+  {
+    aspect: "principals",
+    method: "POST",
+    path: "/api/v3/admin/users/:username/authorizations",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "{scopes?, note?}: an impersonation token, a person's full token made at their Account object on the caller's seal (auth admits the person, an owner or a site administrator): the directory (1), Account POST /tokens (1). 201 with the token, once; 404 for no such login, 422 for an organization or an agent.",
   },
   {
     aspect: "principals",

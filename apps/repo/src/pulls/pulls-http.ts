@@ -31,6 +31,7 @@ import * as PullsOps from "./pulls-ops.ts";
 import * as PullsParse from "./pulls-parse.ts";
 import { PULLS_ROUTES } from "./pulls-routes.ts";
 import * as PullsSql from "./pulls-sql.ts";
+import * as PullsSuggest from "./pulls-suggest.ts";
 import * as Pulls from "./pulls.ts";
 
 /** Branches one heads read names, and the pulls it answers, at most. */
@@ -82,14 +83,24 @@ async function routePulls(
   switch (route.method + " " + route.path) {
     case "GET /pulls": {
       await can(access, "pulls:read");
-      return json(
-        PullsSql.list(
-          sql,
-          repoId,
-          PullsParse.parsePullQuery(url, repoId),
-          Parse.queryLimit(url, DEFAULT_LIMIT),
-        ),
+      const page = PullsSql.list(
+        sql,
+        repoId,
+        PullsParse.parsePullQuery(url, repoId),
+        Parse.queryLimit(url, DEFAULT_LIMIT),
       );
+      const queued = MergeQueueOps.listedEntries(
+        access,
+        page.items.map((p) => p.issue.number),
+      );
+      const listed: Issues.List<Pulls.Listed> = {
+        ...page,
+        items: page.items.map((p) => ({
+          ...p,
+          queue: queued.get(p.issue.number) ?? null,
+        })),
+      };
+      return json(listed);
     }
     case "GET /pulls/heads": {
       await can(access, "pulls:read");
@@ -138,6 +149,11 @@ async function routePulls(
       );
       return json(
         PullsOps.readPullPage(access, readerOf(access, answer), number(), {
+          // Checked here (400), read again by the window.
+          timelineAfter:
+            Parse.timelineCursor(url, "timeline_after") === undefined
+              ? undefined
+              : (url.searchParams.get("timeline_after") ?? undefined),
           timelineFrom: Parse.queryInt(url, "timeline_from"),
         }),
       );
@@ -247,8 +263,57 @@ async function routePulls(
         201,
       );
     }
+    case "PATCH /pulls/:number(\\d+)/reviews/pending/comments/:commentId(\\d+)":
+    case "DELETE /pulls/:number(\\d+)/reviews/pending/comments/:commentId(\\d+)": {
+      const text =
+        request.method === "PATCH"
+          ? Parse.parseText(await readBody(request))
+          : null;
+      const acting = await writer(access, "pulls:review");
+      PullsOps.changePendingComment(
+        access,
+        acting,
+        number(),
+        commentId(),
+        text,
+        now,
+      );
+      return json(
+        PullsOps.pendingReview(access, acting, number()) ??
+          notFound("no pending review"),
+      );
+    }
+    case "POST /pulls/:number(\\d+)/suggestions": {
+      const b = Parse.record(await readBody(request));
+      const asked = b["comments"];
+      if (
+        !Array.isArray(asked) ||
+        !asked.every((x): x is number => Number.isSafeInteger(x) && x > 0)
+      )
+        throw new HttpError({
+          status: 422,
+          type: "validation",
+          message: "comments: a list of review comment ids",
+        });
+      const pull =
+        PullsSql.selectRow(sql, number()) ??
+        notFound("pull request " + String(number()) + " not found");
+      // Whoever may push to the head branch may apply suggestions to it.
+      const answer = await can(access, "contents:write", {
+        ref: "refs/heads/" + pull.headRef,
+      });
+      return json(
+        await PullsSuggest.applySuggestions(access, answer, number(), {
+          ids: asked,
+          message: Parse.optStr(b["commit_message"], "commit_message"),
+        }),
+        201,
+      );
+    }
     case "POST /pulls/:number(\\d+)/reviews/pending/events": {
-      const { event, body } = PullsParse.parseSubmit(await readBody(request));
+      const { event, body, mentions, reach } = PullsParse.parseSubmit(
+        await readBody(request),
+      );
       const acting = await writer(access, "pulls:review");
       return json(
         tx(() => {
@@ -259,6 +324,7 @@ async function routePulls(
             event,
             body,
             now,
+            { mentions, reach },
           );
           settled(access, acting, r, now);
           MergeOps.reconsider(access, number(), now);
@@ -343,15 +409,15 @@ async function routePulls(
     case "GET /pulls/comments/:commentId(\\d+)/reactions": {
       await can(access, "pulls:read");
       PullsOps.mustReviewComment(access, commentId());
-      return json({
-        items: IssuesSql.selectReactions(
+      return json(
+        IssuesSql.selectReactions(
           sql,
           "review-comment",
           commentId(),
           Parse.queryLimit(url, DEFAULT_LIMIT),
+          Parse.reactionsCursor(url),
         ),
-        next: null,
-      });
+      );
     }
     case "POST /pulls/comments/:commentId(\\d+)/reactions": {
       const content = Parse.parseReaction(await readBody(request));

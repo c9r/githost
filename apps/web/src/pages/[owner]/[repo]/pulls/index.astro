@@ -17,6 +17,7 @@ import { kindOf, ms, ownersOf } from "../../../../lib/collab";
 import { waitOf } from "../../../../lib/pull-row";
 import { comparePath, pullPath, queuePath, repoIssuesPath, repoPullsPath, repoParam } from "../../../../lib/format";
 import { viewerCan } from "../../../../lib/can";
+import { cursorAt, cursorLinks, withCursor } from "../../../../lib/cursor-trail";
 import { gap } from "../../../../lib/gaps";
 import { flash, load } from "../../../../lib/page";
 import { onRepo, people, pullIds, pullOf } from "../../../../lib/repo/collab";
@@ -28,7 +29,9 @@ const s = Astro.locals.services;
 const { me } = Astro.locals;
 const sp = Astro.url.searchParams;
 const state = sp.get("state") === "closed" ? "closed" : sp.get("state") === "all" ? "all" : "open";
-const cursor = sp.get("cursor") ?? undefined;
+// The page, by repo's cursor, with the cursors of the pages before it (lib/cursor-trail.ts).
+const pageAt = cursorAt(Astro.url);
+const cursor = pageAt.cursor;
 // The repository (2), a page of its pull requests with both states' counts (1), and the people
 // they name (1): 4 subrequests, whatever the repository's size.
 const found = await repoPage(Astro, name);
@@ -47,7 +50,8 @@ const pushes = gap("recent-pushes", { shown: [], more: 0 });
 const nOpen = data.page.counts.open;
 const nClosed = data.page.counts.closed;
 const note = flash(Astro.url);
-const at = (s: string, c?: string) => repoPullsPath(name, { state: s === "open" ? undefined : s, cursor: c });
+const at = (s: string) => repoPullsPath(name, { state: s === "open" ? undefined : s });
+const paging = cursorLinks(pageAt, data.page.next, (c, t) => withCursor(at(state), c, t));
 const canReview = viewerCan(repo, "pulls:review");
 // Branches whose merge queue has a pull request on this page in it (no extra call: the list carries
 // each one's entry), to link their queue pages from the head.
@@ -99,7 +103,7 @@ const caption = `${state === "all" ? "All" : state === "open" ? "Open" : "Closed
         </PullRow>
       ))}
     </ListSheet>}
-    <Pagination label="Pull request pages" newest={cursor !== undefined ? at(state) : undefined} older={data.page.next !== null ? at(state, data.page.next) : undefined} />
+    <Pagination label="Pull request pages" newest={paging.newest} newer={paging.newer} older={paging.older} />
     {canOpen && <p class="small muted agents-way">Agents open pull requests with <code>git push origin HEAD:refs/for/&lt;branch&gt;</code> or <code>POST /pulls</code>.</p>}
   </div>
 </Layout>
