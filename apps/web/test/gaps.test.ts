@@ -43,7 +43,6 @@ const CEILING: readonly string[] = [
   // web-account's, approved by platform-lead (2026-12-15).
   "agent-activity",
   "invitation-agent-owner",
-  "repo-people",
   "repo-row-facts",
   // plat-web's, for design-head's dates on the commit page; asked of platform-lead (2026-12-15).
   "watch-purge",

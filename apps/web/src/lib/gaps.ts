@@ -197,13 +197,6 @@ export const GAPS = {
     closes:
       "plat-retire (a description on auth's Account profile, set by org owners)",
   },
-  "repo-people": {
-    missing:
-      "the teams granted a repository, for its maintainers (Tenant.repoTeams answers its admins only)",
-    meanwhile:
-      "a maintainer's Access page says the teams are there, not which; People, with its sources, teams and login paging, is the Tenant's own",
-    closes: "plat-git (Tenant.repoTeams for a repository's maintainers)",
-  },
   "repo-row-facts": {
     missing:
       "a repository's last push (who and to which ref), its ref count and its open pull requests, on the directory's entry",
