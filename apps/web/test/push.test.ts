@@ -4,6 +4,7 @@
 import { describe, test } from "node:test";
 import assert from "node:assert/strict";
 import type * as Inbox from "@githost/repo/inbox";
+import { HttpError } from "@githost/lib/http-error";
 import { ApiError } from "../src/lib/api-error.ts";
 import { answered } from "./fake-domain.ts";
 import { deviceIdOf, pushReads } from "../src/lib/inbox/push.ts";
@@ -233,6 +234,20 @@ void describe("devices", () => {
         e.status === 422 &&
         e.message.startsWith("at most 10 devices"),
     );
+  });
+
+  void test("a grant refusal stays repo's own, for withGrant to retry", async () => {
+    for (const [status, type] of [
+      [401, "grant-stale"],
+      [503, "grant-pending"],
+    ] as const) {
+      const r = reads(() => ({ status, body: { type, message: type } }));
+      await assert.rejects(r.push.pushDevices(), (e) => {
+        assert.ok(e instanceof HttpError && !(e instanceof ApiError));
+        assert.deepEqual([e.status, e.type], [status, type]);
+        return true;
+      });
+    }
   });
 
   void test("rename and quiet hours patch only what was given; clearing quiet hours sends null", async () => {
