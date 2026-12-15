@@ -39,7 +39,7 @@ export type ForkCreate = (body: {
  * `POST /repos/:owner/:repo/forks {organization?, name?, default_branch_only?}`: a fork under the
  * caller's own account or an org's, named as the parent unless `name` says otherwise. A fork in
  * the parent's own owner (where its name is taken) defaults to `<repo>-<caller's login>`. repo's
- * service decides the rest: 422 a name taken or a public fork of a private parent, 403 another's
+ * service decides the rest: 422 a name taken, 403 another's
  * account or over the limit, 404 a parent the caller can't read, 409 retry. The fork keeps its
  * parent's visibility. Calls: directory repoByName (1); the org, or the caller's login when the
  * name defaults in the parent's owner (≤1); repo's POST /forks (1); the new row (1); its Repo (1).

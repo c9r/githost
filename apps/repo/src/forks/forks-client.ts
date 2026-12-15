@@ -53,8 +53,8 @@ interface ForksServiceAccess {
 
 /**
  * RepoService `POST /forks`: fork `body.parent` into `body.owner` as `body.name`. 202 with the new
- * repository (its refs past the first 1000 still copying). 422 name taken or a public fork of a
- * private parent, 403 another's account or over the limit, 404 no such owner or parent (or one the
+ * repository, with its parent's visibility (its refs past the first 1000 still copying). 422 name
+ * taken, 403 another's account or over the limit, 404 no such owner or parent (or one the
  * caller can't read), 409 the parent has too many packs until its next repack (retry).
  */
 async function createFork(

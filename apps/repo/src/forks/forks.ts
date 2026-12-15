@@ -32,7 +32,6 @@ interface ForkSnapshotRequest {
     readonly repoId: number;
     readonly ownerId: number;
     readonly name: string;
-    readonly visibility: Repo.Visibility;
   };
   /** Copy the default branch only (GitHub's default_branch_only). */
   readonly defaultBranchOnly: boolean;
@@ -52,6 +51,8 @@ interface ForkSnapshot extends ForkRefsPage {
   readonly parentId: number;
   readonly defaultBranch: string;
   readonly description: string | null;
+  /** The parent's: a fork has its parent's visibility, and keeps it (forks.md, "Visibility"). */
+  readonly visibility: Repo.Visibility;
 }
 
 /** What construction takes beside the repository's own definition (RepoService's fork). */
@@ -60,6 +61,24 @@ interface ForkInit {
   readonly refs: readonly ForkRef[];
   readonly after: string | null;
   readonly packs: readonly ForkPack[];
+}
+
+/** POST /forks/lend's body: who borrows, in which network, and for what. */
+interface ForkLoan {
+  readonly base: number;
+  readonly networkId: number;
+  /** The borrower's: a loan to a repository more widely read than the lender is refused. */
+  readonly visibility: Repo.Visibility;
+  /** A branch a pull is opening from, which the lender records for its pushes (synchronize). */
+  readonly track: string | null;
+  /** A branch whose tip the loan answers too (merge-upstream). */
+  readonly ref: string | null;
+}
+
+/** The repository a loan is for: its id and its visibility, which the lender checks. */
+interface ForkBorrower {
+  readonly repoId: number;
+  readonly visibility: Repo.Visibility;
 }
 
 /** POST /forks/lend's answer: the head's live pack keys, for one call's grant at the base. */
@@ -115,7 +134,6 @@ interface ForkCreateBody {
   readonly parent: { readonly id: number };
   readonly owner: { readonly id: number };
   readonly name: string;
-  readonly visibility?: Repo.Visibility | undefined;
   readonly defaultBranchOnly?: boolean | undefined;
 }
 
@@ -129,10 +147,12 @@ interface ForkCreated {
 }
 
 export type {
+  ForkBorrower as Borrower,
   ForkCreateBody as CreateBody,
   ForkCreated as Created,
   ForkInit as Init,
   ForkLent as Lent,
+  ForkLoan as Loan,
   ForkMergedUpstream as MergedUpstream,
   ForkList as List,
   ForkPack as Pack,

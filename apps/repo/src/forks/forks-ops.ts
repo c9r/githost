@@ -29,6 +29,13 @@ import * as ForksSql from "./forks-sql.ts";
 const HEADS = "refs/heads/";
 const TAGS = "refs/tags/";
 
+/** Who can read a repository of each visibility, as an order: a loan never goes up it. */
+const REACH: Readonly<Record<Repo.Visibility, number>> = {
+  private: 0,
+  internal: 1,
+  public: 2,
+};
+
 const invalid = (field: string, message: string): never => {
   throw new HttpError({
     status: 422,
@@ -88,11 +95,6 @@ async function snapshot(
 ): Promise<Forks.Snapshot> {
   await can(access, "contents:read");
   const { context } = access;
-  if (
-    req.fork.visibility === "public" &&
-    context.entity.visibility !== "public"
-  )
-    return invalid("visibility", "a fork of a private repository is private");
   if (req.fork.repoId === context.entity.repoId)
     return invalid("parent", "a repository can't fork itself");
   const subject = subjectOf(access);
@@ -103,7 +105,7 @@ async function snapshot(
       repoId: req.fork.repoId,
       ownerId: req.fork.ownerId,
       name: req.fork.name,
-      visibility: req.fork.visibility,
+      visibility: entity.visibility,
       createdAt: now,
     });
     RecordEvent.event(
@@ -135,6 +137,7 @@ async function snapshot(
       parentId: entity.repoId,
       defaultBranch: entity.defaultBranch,
       description: entity.description,
+      visibility: entity.visibility,
     };
   });
 }
@@ -184,13 +187,8 @@ function refsPage(
  * `networkId`. The call is repo's own (S(repo, "fork")), so the claim is taken; the check is that
  * this repository is in the same network. 403 otherwise.
  */
-function lend(
-  context: Repo.Context,
-  base: number,
-  networkId: number,
-  track: string | null,
-  ref: string | null,
-): Forks.Lent {
+function lend(context: Repo.Context, loan: Forks.Loan): Forks.Lent {
+  const { base, networkId, track, ref } = loan;
   if (
     base === context.entity.repoId ||
     ForksSql.selectNetwork(context.sql) !== networkId
@@ -200,6 +198,14 @@ function lend(
       type: "forbidden",
       message: "not in that fork network",
     });
+  // A loan never shows objects to more readers than their own repository does: a fork keeps its
+  // parent's visibility, but a parent's can change after (forks.md, "Visibility").
+  const own = context.entity.visibility;
+  if (REACH[loan.visibility] > REACH[own])
+    return invalid(
+      "visibility",
+      `this ${own} repository's objects can't be lent to a ${loan.visibility} one`,
+    );
   // A pull opening from `track`: this repository's pushes to it tell the base (synchronize).
   if (track !== null)
     context.storage.transactionSync(() =>
@@ -244,7 +250,7 @@ async function mergeUpstream(
     });
   const upstream = await context.ports.forks.upstream(
     parentId,
-    context.entity.repoId,
+    { repoId: context.entity.repoId, visibility: context.entity.visibility },
     networkId,
     branch,
   );
@@ -296,9 +302,13 @@ async function mergeUpstream(
       access,
       [{ name: ref, old: ours, new: theirs, forced: false }],
       {
-        by: answer.subject.accountId === null
-          ? null
-          : { accountId: answer.subject.accountId, ownerId: answer.subject.ownerId },
+        by:
+          answer.subject.accountId === null
+            ? null
+            : {
+                accountId: answer.subject.accountId,
+                ownerId: answer.subject.ownerId,
+              },
         kind: answer.subject.ownerId === null ? "user" : "agent",
         reason: "merge",
         session: null,
@@ -348,7 +358,10 @@ async function headKeys(
       ? "refused"
       : await context.ports.forks.lend(
           headRepoId,
-          context.entity.repoId,
+          {
+            repoId: context.entity.repoId,
+            visibility: context.entity.visibility,
+          },
           networkId,
           track,
         );
