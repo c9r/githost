@@ -92,6 +92,11 @@ interface StatusLatest {
   readonly agentId: number;
   readonly status: StatusVal | null;
   /**
+   * Its last status before that on the same issue that was assuming something, when `status` says no
+   * assumptions: a status that leaves a guess out doesn't say anyone checked it. Null otherwise.
+   */
+  readonly earlier: StatusVal | null;
+  /**
    * When it last acted in the repository asked about, in the 90 days its activity is kept; null when
    * it hasn't, or when none was asked about.
    */

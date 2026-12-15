@@ -1745,7 +1745,14 @@ async function fakeTenant(
       status: 200,
       body: s.path.startsWith("/statuses/latest")
         ? {
-            agents: [{ agentId: said.agentId, status: said, actedAt: null }],
+            agents: [
+              {
+                agentId: said.agentId,
+                status: said,
+                earlier: null,
+                actedAt: null,
+              },
+            ],
             next: null,
           }
         : { statuses: [said], next: 4 },

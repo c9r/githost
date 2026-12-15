@@ -17,6 +17,7 @@ import { BLOCK_SIZE, blockOf } from "@githost/directory/read";
 import * as QueueOps from "@githost/lib/queue-ops";
 import { addAccount, applyDirectory } from "./directory.ts";
 import * as DirectoryCursor from "../src/tenant/directory/directory-cursor.ts";
+import * as StatusSql from "../src/tenant/status/status-sql.ts";
 import * as DirectorySql from "../src/tenant/directory/directory-sql.ts";
 import * as Feed from "../src/tenant/feed/feed.ts";
 import type * as Ingest from "../src/tenant/ingest/ingest.ts";
@@ -4500,6 +4501,57 @@ describe("the feed and reviews, as a reader sees them", () => {
     ).toMatchObject({ statuses: [{ text: "On it" }] });
   });
 
+  it("gives with the latest what the agent was last assuming on the same issue, when it no longer says", async () => {
+    const home = tenantName("person");
+    const issue = { repoId: REPOS.personRepo, repo: "person/r", number: 7 };
+    const say = async (
+      text: string,
+      on: unknown,
+      ...assuming: string[]
+    ): Promise<void> => {
+      await ok(home, "POST", "/statuses", as("agent"), {
+        text,
+        issue: on,
+        assuming,
+      });
+    };
+    const earlier = async (): Promise<unknown> => {
+      const page: unknown = await ok(
+        home,
+        "GET",
+        "/statuses/latest",
+        as("person"),
+      );
+      const agents: unknown = Reflect.get(Object(page), "agents");
+      const a: unknown = Array.isArray(agents)
+        ? agents.find(
+            (x: unknown) => Reflect.get(Object(x), "agentId") === A.agent,
+          )
+        : undefined;
+      const e: unknown = Reflect.get(Object(a), "earlier");
+      return e === null ? null : Reflect.get(Object(e), "text");
+    };
+    await say("Older", issue, "One server.");
+    await say("Starting", issue, "Nobody calls it.");
+    expect(await earlier()).toBeNull();
+    await say("Halfway", issue);
+    await say("Done", issue);
+    expect(await earlier()).toBe("Starting");
+    // Other work, or none named: what was guessed there isn't about this.
+    await say("Next", { ...issue, number: 8 });
+    expect(await earlier()).toBeNull();
+    await say("Resting", null);
+    expect(await earlier()).toBeNull();
+    const file = {
+      repoId: issue.repoId,
+      repo: issue.repo,
+      path: "issues/x.md",
+    };
+    await say("On a file", file, "It's the only one.");
+    await say("Done there", file);
+    expect(await earlier()).toBe("On a file");
+  });
+
   it("reads the latest with whoever spoke last first across pages, and the silent after them", async () => {
     const home = tenantName("person");
     const made = [31, 32, 33].map((n) => 2 ** 40 + n);
@@ -4570,7 +4622,9 @@ describe("the feed and reviews, as a reader sees them", () => {
     const latest = (q: string): Promise<unknown> =>
       ok(home, "GET", "/statuses/latest" + q, as("person"));
     const quiet = {
-      agents: [{ agentId: A.agent, status: null, actedAt: null }],
+      agents: [
+        { agentId: A.agent, status: null, earlier: null, actedAt: null },
+      ],
       next: null,
     };
     expect(await latest("")).toEqual(quiet);
@@ -4663,6 +4717,12 @@ describe("the feed and reviews, as a reader sees them", () => {
             9,
           ),
         ).toMatch(/SEARCH status USING .*status_creator/);
+        expect(
+          plan(
+            "SELECT (" + StatusSql.EARLIER + ") FROM status s WHERE s.seq = ?",
+            1,
+          ),
+        ).toMatch(/SEARCH e USING .*status_assuming.*issue_path=\? AND seq</);
         expect(
           plan("SELECT MAX(seq) FROM status WHERE agent_id = ?", 1),
         ).toMatch(/SEARCH status USING .*status_agent/);

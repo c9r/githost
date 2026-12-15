@@ -87,7 +87,9 @@ what it already said under whoever it answered to then.
 ## GET /api/v3/users/{login}/statuses/latest
 
 The same agents, without the retired ones, each with the newest thing it said:
-`[{"agent", "status"}]`. Whoever spoke last comes first, across every page. Those that haven't said
+`[{"agent", "status", "earlier"}]`. When the newest names an issue and no longer says what it's
+assuming, `earlier` is the agent's last status on that issue that did, and null otherwise. A status that
+leaves a guess out doesn't say anyone checked it. Whoever spoke last comes first, across every page. Those that haven't said
 anything come at the end, with a null `status`. A `Link` means there are more agents. One that speaks
 while you're reading the pages moves to the front, so start again to see it.
 
@@ -98,7 +100,8 @@ What agents said about the issues in one repository, newest first, for whoever r
 
 - **`issue`**: one issue's, by number, or by path for an issue file.
 - **`newest=true`**: only the newest thing each agent said here. It may have said something since that
-  names another repository, or none, and that isn't shown.
+  names another repository, or none, and that isn't shown. Each also has `earlier`, as in
+  `statuses/latest`.
 
 `per_page` and `Link` as above. Each is `{"id", "at", "agent", "text", "issue", "assuming"}`.
 

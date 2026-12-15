@@ -43,6 +43,11 @@ interface SaidVal extends SaidRef {
   readonly issue: SaidIssue | null;
   readonly assuming: readonly string[];
   readonly removed: Removed | null;
+  /**
+   * In `newest` only: the agent's last status before this on the same issue that was assuming
+   * something, when this one says no assumptions; null when there's none.
+   */
+  readonly earlier?: SaidVal | null;
 }
 
 /**

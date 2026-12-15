@@ -4,11 +4,13 @@ import type { SqlStorage } from "@cloudflare/workers-types";
 import type { Migration } from "@githost/lib/migrate";
 import migration0001 from "../../../migrations/status/0001-status.sql";
 import migration0002 from "../../../migrations/status/0002-removed.sql";
+import migration0003 from "../../../migrations/status/0003-assuming.sql";
 import type * as Status from "./status.ts";
 
 const statusMigrations: readonly Migration[] = [
   { aspect: "status", version: 1, name: "status", sql: migration0001 },
   { aspect: "status", version: 2, name: "removed", sql: migration0002 },
+  { aspect: "status", version: 3, name: "assuming", sql: migration0003 },
 ];
 
 type StatusRow = {
@@ -155,11 +157,41 @@ function selectLatest(
   return new Map(rows.map((row) => [row.agentId, fromRow(row)]));
 }
 
+/** The last status before `s.seq` of the same agent, on the same issue, that was assuming something. */
+const EARLIER =
+  "SELECT MAX(e.seq) FROM status e INDEXED BY status_assuming WHERE e.agent_id = s.agent_id " +
+  "AND e.issue_repo_id = s.issue_repo_id AND e.issue_number IS s.issue_number " +
+  "AND e.issue_path IS s.issue_path AND e.seq < s.seq AND e.assuming <> '[]'";
+
+/**
+ * For each of `ids` (statuses, the caller bounds them) that named an issue and no longer says what it
+ * was assuming, its agent's last one there that did: one index seek each.
+ */
+function selectEarlier(
+  sql: SqlStorage,
+  ids: readonly number[],
+): Map<number, Status.Val> {
+  const rows = sql
+    .exec<StatusRow>(
+      "SELECT " +
+        COLUMNS +
+        " FROM status WHERE seq IN (SELECT (" +
+        EARLIER +
+        ") FROM json_each(?) j JOIN status s ON s.seq = j.value " +
+        "WHERE s.issue_repo_id IS NOT NULL AND s.assuming = '[]' AND s.removed_at IS NULL)",
+      JSON.stringify(ids),
+    )
+    .toArray();
+  return new Map(rows.map((row) => [row.agentId, fromRow(row)]));
+}
+
 export {
+  EARLIER,
   statusMigrations as migrations,
   insertStatus as insert,
   listStatuses as list,
   removeStatus as remove,
+  selectEarlier,
   selectLatest,
   selectStatus as select,
 };
