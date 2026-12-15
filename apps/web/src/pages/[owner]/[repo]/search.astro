@@ -1,6 +1,6 @@
 ---
 // A repository's search: its code, commits, issues and pull requests. Issues and pull requests are
-// repo's merged reviews of this repository (words in titles, bodies and comments, and main's qualifiers); code and
+// this repository's reviews, read from its own Tenant for any viewer (words in titles, bodies and comments, and main's qualifiers); code and
 // commits aren't served on the target clients yet (the code-search gap, plat-pack's), so a query
 // there shows the empty sheet and says why. Inside the repository's shell, under none of its tabs,
 // as on GitHub. The header's field lands here when its scope chip is on. Calls: the repository's
@@ -9,7 +9,7 @@ import PageHeader from "../../../components/PageHeader.astro";
 import SearchView, { type SearchKind } from "../../../components/SearchView.astro";
 import Layout from "../../../layouts/Layout.astro";
 import type { CodeSearch, SearchCommit, SearchIssue, SearchPage } from "../../../lib/api";
-import { commitsPath, repoIssuesPath, repoParam, repoPath, repoPullsPath, repoSearchPath, searchPath } from "../../../lib/format";
+import { commitsPath, repoParam, repoPath, repoSearchPath, searchPath } from "../../../lib/format";
 import { gap } from "../../../lib/gaps";
 import { repoPage } from "../../../lib/repo/page";
 import { issueQuery, searchIssues } from "../../../lib/search/read";
@@ -52,11 +52,9 @@ let issues: SearchPage<SearchIssue> | null = null;
 let unknown: readonly string[] = [];
 let next: string | null = null;
 let error: string | null = null;
-// The merged reviews read the viewer's own sources, with a seal: a stranger, and a reader who
-// reaches this repository only because it's public or internal (not inside), would get a false empty.
-const reached = gap("issue-search-reach", Astro.locals.me !== null && found.view.inside);
-const issuesOut = !isCode && !reached;
-if (!isCode && reached && q !== "") {
+// One repository's reviews are read from its own Tenant, as it ranks the viewer: a stranger and a
+// reader outside it search a public one too.
+if (!isCode && q !== "") {
   if (q.length > MAX_QUERY) error = `A search can be at most ${MAX_QUERY} characters.`;
   else {
     const r = await load(Astro, () => searchIssues(s, asIssues, found.repoId, cursor));
@@ -70,8 +68,6 @@ const ignored = isCode ? [] : asIssues.ignored;
 const pageAt = (c: string | null) => (c === null ? here() : `${here()}&${new URLSearchParams({ cursor: c })}`);
 const start = isCode
   ? gap("code-search", { title: "Searching code and commits isn't available yet", text: "Browse them meanwhile." })
-  : issuesOut
-  ? gap("issue-search-reach", { title: `Searching ${type === "pulls" ? "pull requests" : "issues"} here isn't available yet`, text: "Filter the list meanwhile." })
   : { title: `Search ${short}'s ${type === "pulls" ? "pull requests" : "issues"}`, text: "Type words above, or a qualifier alone." };
 const K = KINDS.find((k) => k.key === type) ?? KINDS[0]!;
 ---
@@ -92,12 +88,11 @@ const K = KINDS.find((k) => k.key === type) ?? KINDS[0]!;
     issues={issues}
     error={error}
     within={name}
-    unavailable={isCode || issuesOut}
+    unavailable={isCode}
     label={`Search ${K.label.toLowerCase()} in ${full}`}
     start={start}
   >
     {isCode && <p slot="start" class="sr-start-links"><a href={repoPath(name)}>Browse the code</a> · <a href={commitsPath(name)}>Commit history</a></p>}
-    {issuesOut && <p slot="start" class="sr-start-links">{type === "pulls" ? <a href={repoPullsPath(name)}>Pull requests</a> : <a href={repoIssuesPath(name)}>Issues</a>}</p>}
     {unknown.length > 0 && (
       <p slot="lines" class="sr-line" role="status">
         Nothing matches {unknown.map((t, i) => <>{i > 0 && ", "}<span class="mono">{t}</span></>)}: {unknown.length === 1 ? "nothing here goes by that name." : "nothing here goes by those names."}

@@ -16,6 +16,7 @@ import {
   addAccount,
   addRepo as addDirectoryRepo,
   applyDirectory,
+  placeRepo,
 } from "./directory.ts";
 import { expectFixtureAnswer } from "./domain-replay.ts";
 import { ACCOUNTS as A, REPOS } from "./fixtures/fixture.ts";
@@ -122,6 +123,7 @@ async function addRepo(
   name: string,
   visibility: "public" | "private",
 ): Promise<void> {
+  await placeRepo(env.directory, repoId, tenantId);
   await deliver(tenantId, { kind: "repo", id: repoId }, [
     {
       type: "repo/created",
@@ -515,6 +517,101 @@ describe("the merged reads", () => {
       await readsClaim("member"),
     );
     expect(long.status).toBe(400);
+  });
+
+  it("reads one repository's reviews where it lives, for a stranger and a reader outside it too", async () => {
+    const issue = (
+      repoId: number,
+      number: number,
+      updatedAt: number,
+    ): Ingest.StreamEvent => ({
+      type: "review/upsert",
+      added: { mentioned: [], commenter: null },
+      seq: number + 1,
+      at: updatedAt,
+      entry: {
+        repoId,
+        number,
+        kind: "issue",
+        state: "open",
+        title: "Issue " + String(number),
+        authorId: A.person,
+        involved: [],
+        assignees: [],
+        requested: [],
+        labelIds: [],
+        createdAt: 0,
+        closedAt: null,
+        mergedAt: null,
+        queue: null,
+        updatedAt,
+        comments: 0,
+        pull: null,
+      },
+    });
+    await deliver(A.person, { kind: "repo", id: REPOS.personRepo }, [
+      issue(REPOS.personRepo, 1, 100),
+      issue(REPOS.personRepo, 2, 200),
+    ]);
+    await deliver(A.org, { kind: "repo", id: REPOS.orgRepo }, [
+      issue(REPOS.orgRepo, 1, 300),
+    ]);
+    const stranger = (): Promise<string> =>
+      testSeal({
+        iss: "api",
+        key: TEST_KEYS.apiPrivate,
+        sub: { kind: "service", purpose: "reads", anonymous: true },
+      });
+    const read = async (
+      token: string,
+      q: string,
+    ): Promise<Reads.ReviewsAnswer> => {
+      const res = await service("GET", "/reads/reviews?" + q, token);
+      expect(res.status).toBe(200);
+      return res.json<Reads.ReviewsAnswer>();
+    };
+    const numbers = (a: Reads.ReviewsAnswer): number[] =>
+      a.reviews.map((r) => r.number);
+    const kiosk = "state=all&repoId=" + String(REPOS.personRepo);
+    // member isn't in kiosk's Tenant's sources: it reads kiosk because kiosk is public.
+    expect(numbers(await read(await readsClaim("member"), kiosk))).toEqual([
+      2, 1,
+    ]);
+    expect(numbers(await read(await stranger(), kiosk))).toEqual([2, 1]);
+    // A page at a time, with a count on the first.
+    const first = await read(await stranger(), kiosk + "&limit=1&count=1");
+    expect(numbers(first)).toEqual([2]);
+    expect(first.total).toEqual({ count: 2, capped: false });
+    expect(first.cursor).not.toBeNull();
+    const second = await read(
+      await stranger(),
+      kiosk + "&limit=1&cursor=" + String(first.cursor),
+    );
+    expect(numbers(second)).toEqual([1]);
+    const third =
+      second.cursor === null
+        ? { reviews: [], cursor: null }
+        : await read(
+            await stranger(),
+            kiosk + "&limit=1&cursor=" + second.cursor,
+          );
+    expect(third).toEqual({ reviews: [], cursor: null });
+    // The private ledger: its member reads it, a stranger reads nothing, as if it weren't there.
+    const ledger = "state=all&repoId=" + String(REPOS.orgRepo);
+    expect(numbers(await read(await readsClaim("member"), ledger))).toEqual([
+      1,
+    ]);
+    expect(numbers(await read(await stranger(), ledger))).toEqual([]);
+    // A repository the directory doesn't know: nothing.
+    expect(await read(await stranger(), "repoId=999999")).toEqual({
+      reviews: [],
+      cursor: null,
+    });
+    // Across sources is a reader's own: a stranger has none.
+    expect(
+      (await service("GET", "/reads/reviews?state=all", await stranger()))
+        .status,
+    ).toBeGreaterThanOrEqual(400);
   });
 
   it("merges open pull requests across sources the longest waiting first, a page at a time", async () => {
