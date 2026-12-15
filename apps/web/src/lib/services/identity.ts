@@ -92,8 +92,8 @@ function isOver(over: Map<string, number>, key: string, now: number): boolean {
 
 /**
  * Charge `key` one request on the AnonLimiter: whether it's still under. Every web binds it
- * (resources.ts); a limiter that fails lets the request through, as @githost/lib/shed does: it only
- * protects the objects.
+ * (resources.ts). A limiter that fails refuses (fails closed, as main's did, client.ts): a stranger
+ * is never served unlimited. The address isn't held for it, so the next request asks again.
  */
 export async function chargeAddress(
   key: string,
@@ -104,7 +104,7 @@ export async function chargeAddress(
   try {
     ok = (await deps.AnonLimiter.limit({ key })).success;
   } catch {
-    return true;
+    return false;
   }
   if (!ok) {
     if (deps.over.size >= OVER_MAX) deps.over.clear();
