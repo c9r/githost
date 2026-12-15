@@ -490,6 +490,48 @@ describe("shedding (platform-lead: only a credential that verifies earns its own
     expect(asked.verify).toEqual(["ghp_x", "ghp_x"]);
   });
 
+  it("a cached seal older than its agent's grant is verified afresh, and the request goes on", async () => {
+    const { deps, asked } = world({
+      charge: () => ({ refused: "grant-stale" }),
+    });
+    const call = () =>
+      serveGit(
+        new Request(URL_REFS, {
+          headers: { authorization: basic("u", "gha_agent") },
+        }),
+        deps,
+        "r",
+      );
+    expect((await call()).status).toBe(200);
+    // Never a challenge: git would tell its helper to forget a token that still stands.
+    expect((await call()).status).toBe(200);
+    expect(asked.verify).toEqual(["gha_agent", "gha_agent"]);
+    expect(asked.claims).toEqual(["fetch:seal-1", "fetch:seal-2"]);
+    // It verified within the minute: its address isn't charged for it again.
+    expect(asked.verifyIp).toBe(1);
+  });
+
+  it("a revoked token whose seal is stale is still challenged, and repo isn't asked", async () => {
+    const { deps, asked } = world({
+      charge: () => ({ refused: "grant-stale" }),
+      verify: (_c, n) =>
+        n === 1
+          ? { seal: "seal-1", exp: Date.now() + 60_000 }
+          : { refused: "credential" },
+    });
+    const call = () =>
+      serveGit(
+        new Request(URL_REFS, {
+          headers: { authorization: basic("u", "gha_agent") },
+        }),
+        deps,
+        "r",
+      );
+    expect((await call()).status).toBe(200);
+    expect((await call()).status).toBe(401);
+    expect(asked.refs).toHaveLength(1);
+  });
+
   it("a verified credential over its own bucket is shed, and repo isn't asked", async () => {
     const { deps, asked } = world({ admitCredential: false });
     const call = () =>
@@ -554,18 +596,23 @@ describe("grant-stale: one retry with a fresh seal, never more", () => {
     expect(asked.waits).toEqual([2000, 2000]);
   });
 
-  it("the worst case, uncached, stale then pending, is the route table's bound, within the ceiling", async () => {
+  it("the worst case, a cached seal stale at auth, then at repo, then pending, is the route table's bound, within the ceiling", async () => {
     const { deps, asked } = world({
-      refs: (_c, n) => (n === 1 ? STALE : PENDING),
+      charge: () => ({ refused: "grant-stale" }),
+      refs: (_c, n) => (n === 1 ? OK_REFS : n === 2 ? STALE : PENDING),
     });
-    await serveGit(req(), deps, "r");
-    const made =
+    const made = () =>
       asked.verifyIp +
+      asked.credential.length +
+      asked.charged.length +
       asked.verify.length +
       asked.refs.length +
       asked.fetch.length +
       asked.receive.length;
-    expect(made).toBe(maxSubrequests());
+    await serveGit(req(), deps, "r");
+    const before = made();
+    await serveGit(req(), deps, "r");
+    expect(made() - before).toBe(maxSubrequests());
     expect(maxSubrequests()).toBeLessThanOrEqual(SUBREQUEST_CEILING / 2);
   });
 

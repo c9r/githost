@@ -301,6 +301,19 @@ describe("git's charge of a cached seal", () => {
   });
 });
 
+describe("a charge auth refuses", () => {
+  it("tells a seal older than its agent's grant from a credential that no longer stands", async () => {
+    const seal = await sealFor(Date.now() + 60_000, ["repo", "auth"]);
+    const answer = async (type: string) =>
+      await gitDeps(
+        env(fakeAuth([], 401, { type, message: "refused" })),
+        NO_PACKS,
+      ).chargeSeal("ghp_agent", seal, "r22");
+    expect(await answer("grant-stale")).toEqual({ refused: "grant-stale" });
+    expect(await answer("bad_credentials")).toEqual({ refused: "credential" });
+  });
+});
+
 describe("git's claims to repo", () => {
   it("acts on the seal, opens at repo as git's, and is cached per purpose", async () => {
     const seal = await sealFor(Date.now() + 60_000);
