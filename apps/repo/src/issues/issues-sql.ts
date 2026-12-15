@@ -225,14 +225,58 @@ function fromCommentRow(
   };
 }
 
-/** A stored event's data: written by insertEvent from a typed EventData, so its shape is known. */
-function fromEventRow(row: EventRow): Issues.EventVal {
+/** A stored event, with a cross-reference's source read beside it. */
+function fromEventRow(
+  sql: SqlStorage,
+  repoId: number,
+  row: EventRow,
+): Issues.EventVal {
+  const data = eventData(row.data);
   return {
     eventId: row.eventId,
     issue: row.number,
     actor: row.actorId === null ? null : actorOf(row.actorId, row.actorOwnerId),
     at: row.at,
-    data: eventData(row.data),
+    data,
+    source:
+      data.event === "cross-referenced"
+        ? selectSource(sql, repoId, data.sourceRepoId, data.sourceNumber)
+        : null,
+  };
+}
+
+/**
+ * A cross-reference's source: read here when it's in this repository, else only its ids. `draft` is
+ * the pulls aspect's, which fills it (PullsOps.withDrafts); this aspect leaves it null.
+ */
+function selectSource(
+  sql: SqlStorage,
+  repoId: number,
+  sourceRepoId: number,
+  number: number,
+): Issues.Source {
+  const row =
+    sourceRepoId === repoId
+      ? sql
+          .exec<{
+            title: string;
+            isPull: number;
+            state: string;
+            mergedAt: number | null;
+          }>(
+            "SELECT title, is_pull AS isPull, state, merged_at AS mergedAt FROM issues WHERE number = ?",
+            number,
+          )
+          .toArray()[0]
+      : undefined;
+  return {
+    repoId: sourceRepoId,
+    number,
+    title: row?.title ?? null,
+    isPull: row === undefined ? null : row.isPull !== 0,
+    state: row === undefined ? null : oneOf(STATES, row.state, "open"),
+    draft: null,
+    mergedAt: row?.mergedAt ?? null,
   };
 }
 
@@ -1422,6 +1466,7 @@ function insertEvent(
 /** One page of an issue's timeline events, oldest first, after event `after`. */
 function selectEvents(
   sql: SqlStorage,
+  repoId: number,
   number: number,
   after: number,
   limit: number,
@@ -1438,7 +1483,7 @@ function selectEvents(
     .toArray();
   const page = rows.slice(0, limit);
   return {
-    items: page.map(fromEventRow),
+    items: page.map((row) => fromEventRow(sql, repoId, row)),
     next:
       rows.length > limit ? String(page[page.length - 1]?.eventId ?? 0) : null,
   };
@@ -1485,13 +1530,14 @@ function selectTimeline(
       const comment = selectComment(sql, repoId, key.id);
       return comment === undefined ? [] : [{ kind: "comment", comment }];
     }
-    const event = selectEvent(sql, key.id);
+    const event = selectEvent(sql, repoId, key.id);
     return event === undefined ? [] : [{ kind: "event", event }];
   });
 }
 
 function selectEvent(
   sql: SqlStorage,
+  repoId: number,
   eventId: number,
 ): Issues.EventVal | undefined {
   const row = sql
@@ -1500,7 +1546,7 @@ function selectEvent(
       eventId,
     )
     .toArray()[0];
-  return row === undefined ? undefined : fromEventRow(row);
+  return row === undefined ? undefined : fromEventRow(sql, repoId, row);
 }
 
 /**

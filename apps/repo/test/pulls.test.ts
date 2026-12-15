@@ -2,6 +2,7 @@
 // decision, stale approvals on a push, pending reviews, threads, waiting-on, merging, and undo.
 import { describe, expect, it } from "vitest";
 import * as IssuesOps from "../src/issues/issues-ops.ts";
+import * as IssuesSql from "../src/issues/issues-sql.ts";
 import * as PullsOps from "../src/pulls/pulls-ops.ts";
 import * as PullsSql from "../src/pulls/pulls-sql.ts";
 import type * as Pulls from "../src/pulls/pulls.ts";
@@ -431,5 +432,64 @@ describe("pulls: the page read", () => {
     expect(out.reader.approve.allowed).toBe(true);
     expect(out.reader.dismiss.allowed).toBe(false);
     expect(out.anonymous.review.hint).toBe("Sign in to review.");
+  });
+});
+
+describe("pulls: linked pull requests on an issue page", () => {
+  it("reads a same-repository source with its draft, and a foreign one as ids only", async () => {
+    const out = await withCollab((access) => {
+      const issue = IssuesOps.openIssue(
+        access,
+        owner,
+        { create: { title: "Header" }, mentions: [] },
+        T0,
+      ).number;
+      const pull = open(access, "feature", true).number;
+      for (const [repoId, number] of [
+        [1001, pull],
+        [2002, 7],
+      ] as const)
+        IssuesSql.insertEvent(
+          access.context.sql,
+          issue,
+          agent.actor,
+          {
+            event: "cross-referenced",
+            sourceRepoId: repoId,
+            sourceNumber: number,
+          },
+          T0 + 2,
+        );
+      return PullsOps.readIssuePage(
+        access,
+        null,
+        issue,
+        {},
+      ).timeline.head.flatMap((item) =>
+        item.kind === "event" && item.event.source !== null
+          ? [item.event.source]
+          : [],
+      );
+    });
+    expect(out).toEqual([
+      {
+        repoId: 1001,
+        number: 2,
+        title: "Wrap the header",
+        isPull: true,
+        state: "open",
+        draft: true,
+        mergedAt: null,
+      },
+      {
+        repoId: 2002,
+        number: 7,
+        title: null,
+        isPull: null,
+        state: null,
+        draft: null,
+        mergedAt: null,
+      },
+    ]);
   });
 });

@@ -131,6 +131,7 @@ describe("issues: editing", () => {
         ).status,
         timeline: IssuesSql.selectEvents(
           access.context.sql,
+          1001,
           n,
           0,
           10,

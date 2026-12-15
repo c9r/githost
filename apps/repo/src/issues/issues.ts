@@ -223,6 +223,16 @@ interface MilestoneSave {
 }
 
 /**
+ * Set when a retired agent's work was handed back: the agent it came from, which the page names
+ * ("handed back from X, who was retired"). A Repo.Actor, written as a type literal so it stays
+ * assignable to an event's JSON.
+ */
+type IssueHandedFrom = {
+  readonly accountId: Repo.AccountId;
+  readonly ownerId: Repo.AccountId | null;
+};
+
+/**
  * A timeline event and its facts, one shape per event, so readers (github-shapes, the pages) switch
  * on `event` and know each key. Accounts are ids.
  */
@@ -242,6 +252,7 @@ type IssueEventData =
   | {
       readonly event: "assigned" | "unassigned";
       readonly assignee: Repo.AccountId;
+      readonly handedFrom?: IssueHandedFrom;
     }
   | {
       readonly event: "milestoned" | "demilestoned";
@@ -279,6 +290,7 @@ type IssueEventData =
       /** A person or agent, or a team: exactly one is set. */
       readonly reviewer: Repo.AccountId | null;
       readonly team: number | null;
+      readonly handedFrom?: IssueHandedFrom;
     }
   | {
       readonly event: "review_dismissed";
@@ -292,12 +304,25 @@ type IssueEventData =
     }
   | { readonly event: "ready_for_review" | "convert_to_draft" }
   | {
-      readonly event: "auto_merge_enabled" | "auto_merge_disabled";
+      readonly event: "auto_merge_enabled";
       readonly reason: string | null;
     }
   | {
-      readonly event: "added_to_merge_queue" | "removed_from_merge_queue";
+      readonly event: "auto_merge_disabled";
       readonly reason: string | null;
+      readonly handedFrom?: IssueHandedFrom;
+    }
+  | {
+      /** A push hook refused auto-merge; the page shows the hook's reason. */
+      readonly event: "auto_merge_refused";
+      readonly reason: string | null;
+    }
+  | { readonly event: "added_to_merge_queue" }
+  | {
+      readonly event: "removed_from_merge_queue";
+      readonly code: QueueRemoval;
+      /** The hook's lines for BRANCH_PROTECTIONS, else null. */
+      readonly detail: string | null;
     }
   | {
       /** A review was submitted: the pulls aspect's review, read by id. */
@@ -314,12 +339,40 @@ type IssueEventData =
 
 type IssueEventName = IssueEventData["event"];
 
+/** Why a pull left the merge queue: GitHub's MergeQueueEntry removal reasons. */
+type QueueRemoval =
+  | "UNKNOWN_REMOVAL_REASON"
+  | "MANUAL"
+  | "MERGE_CONFLICT"
+  | "CI_FAILURE"
+  | "CI_TIMEOUT"
+  | "ALREADY_MERGED"
+  | "QUEUE_CLEARED"
+  | "BRANCH_PROTECTIONS";
+
+/**
+ * A cross-reference's source as the page shows it. One here is read in the same object (title,
+ * whether it's a pull, state, draft, mergedAt); one in another repository is only its repoId and
+ * number, which the front names as owner/repo#n from one directory read.
+ */
+interface IssueSource {
+  readonly repoId: number;
+  readonly number: number;
+  readonly title: string | null;
+  readonly isPull: boolean | null;
+  readonly state: IssueState | null;
+  readonly draft: boolean | null;
+  readonly mergedAt: Repo.Millis | null;
+}
+
 interface IssueEventVal {
   readonly eventId: number;
   readonly issue: number;
   readonly actor: Repo.Actor | null;
   readonly at: Repo.Millis;
   readonly data: IssueEventData;
+  /** A cross-referenced event's source, read with the event; null for every other event. */
+  readonly source: IssueSource | null;
 }
 
 /**
@@ -451,6 +504,9 @@ export type {
   IssueEventData as EventData,
   IssueEventName as EventName,
   IssueEventVal as EventVal,
+  IssueSource as Source,
+  IssueHandedFrom as HandedFrom,
+  QueueRemoval,
   IssueTimelineItem as TimelineItem,
   IssueTimelineWindow as TimelineWindow,
   IssueViewerAction as ViewerAction,
