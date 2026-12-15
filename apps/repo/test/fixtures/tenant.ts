@@ -765,7 +765,12 @@ const TENANT_FIXTURES = {
     name: "a person reads their agent's activity at its home: newest first, from what's kept (none yet)",
     method: "GET",
     route: "/views/activity",
-    path: "/views/activity?accountId=" + String(ACCOUNTS.agent) + "&limit=100",
+    path:
+      "/views/activity?accountId=" +
+      String(ACCOUNTS.agent) +
+      "&chain=" +
+      String(ACCOUNTS.person) +
+      "&limit=100",
     object: tenant("person"),
     caller: { kind: "seal", as: "person" },
     body: null,
