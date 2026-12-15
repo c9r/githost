@@ -1,0 +1,283 @@
+// The credential aspect's contract fixtures: verify, sign-in, sessions and tokens.
+
+import type * as Account from "../../src/account/account.ts";
+import type * as Credential from "../../src/credential/credential.ts";
+import type * as Rate from "../../src/ratelimit/ratelimit.ts";
+import { ACCOUNTS, type Fixture } from "./fixture.ts";
+
+const person: Account.Val = {
+  accountId: ACCOUNTS.person,
+  login: "mona",
+  type: "User",
+  name: "Mona",
+  siteAdmin: false,
+  ownerId: null,
+  bio: "",
+  createdAt: 0,
+  revokedAt: null,
+  retiredAt: null,
+};
+
+const bucket = (limit: number, used: number): Rate.Bucket => ({
+  limit,
+  used,
+  remaining: limit - used,
+  reset: 0,
+});
+
+const charged: Rate.State = {
+  core: bucket(5000, 1),
+  graphql: bucket(5000, 0),
+  web: bucket(2000, 0),
+  resource: "core",
+  refused: null,
+  retryAfter: 0,
+};
+
+const coreMeter: Rate.Meter = {
+  resource: "core",
+  cost: 1,
+  write: false,
+  conditional: false,
+};
+
+const fullToken: Credential.View = {
+  accountId: ACCOUNTS.person,
+  tokenId: "t1",
+  kind: "p",
+  name: "laptop",
+  full: true,
+  permissions: {},
+  repositories: "all",
+  refs: null,
+  paths: null,
+  expiresAt: null,
+  lastUsedAt: null,
+  revokedAt: null,
+  createdAt: 0,
+};
+
+const CREDENTIAL_FIXTURES: readonly (
+  | Fixture<Credential.VerifyBody, Credential.Verified>
+  | Fixture<null, Credential.SessionOpened>
+  | Fixture<null, null>
+  | Fixture<null, Credential.TokenList>
+  | Fixture<Credential.TokenCreateBody, Credential.TokenCreated>
+)[] = [
+  {
+    name: "verify a personal token: a seal for the named objects, charged",
+    method: "POST",
+    route: "/verify",
+    path: "/verify",
+    account: "person",
+    caller: { kind: "raw", as: "person", token: "personal" },
+    body: { aud: ["r7", "t101"], rid: "req-1", meter: coreMeter },
+    status: 200,
+    answer: {
+      seal: "v2.…",
+      account: person,
+      kind: "p",
+      token: fullToken,
+      rate: charged,
+    },
+    match: ["account", "kind", "rate"],
+  },
+  {
+    name: "verify a session: no token limits",
+    method: "POST",
+    route: "/verify",
+    path: "/verify",
+    account: "person",
+    caller: { kind: "raw", as: "person", token: "session" },
+    body: { aud: ["a101"], rid: "req-2", meter: null },
+    status: 200,
+    answer: {
+      seal: "v2.…",
+      account: person,
+      kind: "s",
+      token: null,
+      rate: null,
+    },
+    match: ["kind", "token", "rate"],
+  },
+  {
+    name: "a revoked token is the one 401",
+    method: "POST",
+    route: "/verify",
+    path: "/verify",
+    account: "person",
+    caller: { kind: "raw", as: "person", token: "revoked" },
+    body: { aud: ["r7"], rid: "req-3", meter: coreMeter },
+    status: 401,
+    answer: { type: "bad_credentials", message: "Bad credentials" },
+    match: ["type", "message"],
+  },
+  {
+    name: "a seal as the bearer is refused: verify takes raw tokens only",
+    method: "POST",
+    route: "/verify",
+    path: "/verify",
+    account: "person",
+    caller: { kind: "seal", as: "person", token: "full" },
+    body: { aud: ["r7"], rid: "req-4", meter: null },
+    status: 401,
+    answer: { type: "bad_credentials", message: "Bad credentials" },
+    match: ["type"],
+  },
+  {
+    name: "an aud that isn't 1 to 5 object names is the caller's error",
+    method: "POST",
+    route: "/verify",
+    path: "/verify",
+    account: "person",
+    caller: { kind: "raw", as: "person", token: "personal" },
+    body: {
+      aud: ["a1", "a2", "a3", "a4", "a5", "a6"],
+      rid: "req-5",
+      meter: null,
+    },
+    status: 422,
+    answer: { type: "invalid", message: "aud: 1 to 5 object names" },
+    match: ["type"],
+  },
+  {
+    name: "sign in with a full personal token",
+    method: "POST",
+    route: "/sessions",
+    path: "/sessions",
+    account: "person",
+    caller: { kind: "raw", as: "person", token: "personal" },
+    body: null,
+    status: 201,
+    answer: {
+      session: "gho_….1.101",
+      expiresAt: 0,
+      account: {
+        accountId: ACCOUNTS.person,
+        login: "mona",
+        type: "User",
+        name: "Mona",
+        bio: "",
+        createdAt: 0,
+        retiredAt: null,
+      },
+    },
+    match: ["account"],
+  },
+  {
+    name: "a fine-grained token can't sign in",
+    method: "POST",
+    route: "/sessions",
+    path: "/sessions",
+    account: "person",
+    caller: { kind: "raw", as: "person", token: "fine-grained" },
+    body: null,
+    status: 401,
+    answer: { type: "bad_credentials", message: "Bad credentials" },
+    match: ["type"],
+  },
+  {
+    name: "auth's sign-in opens a session for the account it resolved",
+    method: "POST",
+    route: "/sessions/oidc",
+    path: "/sessions/oidc",
+    account: "person",
+    caller: { kind: "service", iss: "auth", purpose: "sign-in", for: "person" },
+    body: null,
+    status: 201,
+    answer: {
+      session: "gho_….1.101",
+      expiresAt: 0,
+      account: {
+        accountId: ACCOUNTS.person,
+        login: "mona",
+        type: "User",
+        name: "Mona",
+        bio: "",
+        createdAt: 0,
+        retiredAt: null,
+      },
+    },
+    match: ["account"],
+  },
+  {
+    name: "sign out with the session's own token",
+    method: "DELETE",
+    route: "/sessions/current",
+    path: "/sessions/current",
+    account: "person",
+    caller: { kind: "raw", as: "person", token: "session" },
+    body: null,
+    status: 204,
+    answer: null,
+    match: [],
+  },
+  {
+    name: "the account lists its tokens",
+    method: "GET",
+    route: "/tokens",
+    path: "/tokens",
+    account: "person",
+    caller: { kind: "seal", as: "person", token: "session" },
+    body: null,
+    status: 200,
+    answer: { tokens: [fullToken], more: false },
+    match: ["more"],
+  },
+  {
+    name: "a stranger can't list them",
+    method: "GET",
+    route: "/tokens",
+    path: "/tokens",
+    account: "person",
+    caller: { kind: "seal", as: "stranger", token: "session" },
+    body: null,
+    status: 403,
+    answer: { type: "forbidden", message: "Not allowed" },
+    match: ["type"],
+  },
+  {
+    name: "make a fine-grained token",
+    method: "POST",
+    route: "/tokens",
+    path: "/tokens",
+    account: "person",
+    caller: { kind: "seal", as: "person", token: "session" },
+    body: {
+      name: "ci",
+      full: false,
+      permissions: { contents: "read" },
+      repositories: [7],
+      refs: null,
+      paths: null,
+      expiresAt: null,
+    },
+    status: 201,
+    answer: {
+      token: "ghp_….1.101",
+      view: {
+        ...fullToken,
+        tokenId: "t2",
+        name: "ci",
+        full: false,
+        permissions: { contents: "read" },
+        repositories: [7],
+      },
+    },
+    match: [],
+  },
+  {
+    name: "an agent's person owner revokes the agent's token",
+    method: "DELETE",
+    route: "/tokens/:tokenId",
+    path: "/tokens/t1",
+    account: "agent",
+    caller: { kind: "seal", as: "person", token: "session" },
+    body: null,
+    status: 204,
+    answer: null,
+    match: [],
+  },
+];
+
+export { CREDENTIAL_FIXTURES };

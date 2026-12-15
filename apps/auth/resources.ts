@@ -8,6 +8,14 @@ import {
   consumer,
   type ResourcesOf,
 } from "../../config/resources.ts";
+import { CONSUMERS } from "./src/routes.ts";
+
+/** A consumer's batch, as auth's route table bounds it (its subrequests are per message). */
+const batch = (queue: string): number => {
+  const c = CONSUMERS.find((q) => q.queue === queue);
+  if (c === undefined) throw new Error("auth consumes no queue " + queue);
+  return c.maxBatchSize;
+};
 
 export const resources: ResourcesOf = (mode) => ({
   ...NONE,
@@ -25,8 +33,22 @@ export const resources: ResourcesOf = (mode) => ({
     producers: [],
     consumers: [
       // Wakes are worth nothing late: no dead letters.
-      consumer(mode, "githost-wake", 3, 3, 3, undefined),
-      consumer(mode, "githost-session-moved", 8, 8, 10, DEAD),
+      consumer(
+        mode,
+        "githost-wake",
+        batch("githost-wake"),
+        batch("githost-wake"),
+        3,
+        undefined,
+      ),
+      consumer(
+        mode,
+        "githost-session-moved",
+        batch("githost-session-moved"),
+        batch("githost-session-moved"),
+        10,
+        DEAD,
+      ),
     ],
   },
   secrets: [
