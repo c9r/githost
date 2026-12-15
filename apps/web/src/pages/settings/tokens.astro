@@ -178,7 +178,7 @@ const now = Date.now();
                       <span class="set-icon" aria-hidden="true"><Icon name="key" /></span>
                       <div class="set-row-main">
                         <p class="set-row-h"><span class="token-name">{t.name}</span> {t.revokedAt ? <Label size="sm" variant="danger">revoked</Label> : expired ? <Label size="sm" variant="attention">expired</Label> : null}</p>
-                        <p class="set-row-d token-what">{describePermissions(t)} · {t.repositories === "all" ? "all repositories" : [...t.repositories, ...(t.unnamed > 0 ? [t.unnamed === 1 ? "a deleted repository" : `${t.unnamed} deleted repositories`] : [])].join(", ")}{t.refs?.length ? ` · refs ${t.refs.join(", ")}` : ""}</p>
+                        <p class="set-row-d token-what">{describePermissions(t)} · {t.repositories === "all" ? "all repositories" : [...t.repositories, ...(t.deleted > 0 ? [t.deleted === 1 ? "a deleted repository" : `${t.deleted} deleted repositories`] : []), ...(t.unread > 0 ? [`and ${t.unread} more`] : [])].join(", ")}{t.refs?.length ? ` · refs ${t.refs.join(", ")}` : ""}</p>
                         <p class="set-row-d">
                           {t.expiresAt === null ? "Never expires" : expiresSoon(t.expiresAt, now) && !t.revokedAt ? <Label size="sm" variant="attention">Expires <Time at={t.expiresAt} format="words" /></Label> : <>{expired ? "Expired" : "Expires"} <Time at={t.expiresAt} format="date" /></>}
                           {" · "}{t.lastUsedAt ? <>Last used <Time at={t.lastUsedAt} /></> : "Never used"}

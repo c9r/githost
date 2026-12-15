@@ -107,7 +107,8 @@ if (Astro.request.method === "POST") {
       }
     }
   } catch (e) {
-    if (!(e instanceof HttpError) || e.status >= 500) throw e;
+    // 502: Stripe refused or couldn't be reached (auth's billing), which the page says in words.
+    if (!(e instanceof HttpError) || (e.status >= 500 && e.status !== 502)) throw e;
     return Astro.redirect(back({ failed: `That didn't work: ${e.message}.` }), 303);
   }
 }
@@ -123,7 +124,7 @@ const [people, teamList, owners, plan, billing] = await Promise.all([
   on.plans && team === null ? planOf(services, o.id, o.login) : Promise.resolve(null),
   on.billing && team === null ? billingOf(services, o.id) : Promise.resolve(null),
 ]);
-const { members: memberList, team: teamMemberList, invites } = people;
+const { members: memberList, team: teamMemberList, invites, invitesMore } = people;
 const membersLinks = keyLinks(Astro.url, atMembers, memberList.next === null ? null : String(memberList.next), "m");
 const teamsLinks = keyLinks(Astro.url, atTeams, teamList.next === null ? null : String(teamList.next), "t");
 const teamLinks = teamMemberList === null ? null : keyLinks(Astro.url, atTeam, teamMemberList.next === null ? null : String(teamMemberList.next), "tm");
@@ -225,12 +226,13 @@ const soleOwner = owners === 1;
         ) : <p class="set-empty">No members yet.</p>}
         {invites.length > 0 && (
           <>
-            <h3 class="set-sub-h" id="invited-h">Invited <span class="set-count">{invites.length} waiting to accept</span></h3>
+            <h3 class="set-sub-h" id="invited-h">Invited <span class="set-count"><Count n={invitesMore ? atLeast(invites.length) : exactly(invites.length)} why="The Tenant lists its first 100 invitations, the org's and its repositories' together" /> waiting to accept</span></h3>
             <ul class="set-rows inv-rows" aria-labelledby="invited-h">
               {invites.map((i) => (
                 <InvitedRow login={i.login} owner={i.owner} inviter={i.inviter} created={i.createdAt} expires={i.expiresAt} cancelHref={`${orgSettingsPath(o.login, { confirm: "cancel-invite", id: String(i.id) })}#cancel-invite`} confirming={canceling === i} action={here} id={i.id} join />
               ))}
             </ul>
+            {invitesMore && <p class="set-row-d">More invitations are out than one read lists; answered or withdrawn ones make room for the rest.</p>}
           </>
         )}
         <form method="post" action={here} class="set-add">

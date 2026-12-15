@@ -12,8 +12,8 @@ import Button from "./Button.astro";
 interface Props {
   /** Where the form posts. */
   action: string;
-  /** The invitation's id (repository invitations); org invitations are named by the org. */
-  id?: number;
+  /** The invitation's id, posted back with the answer. */
+  id?: number | undefined;
   /** Whose invitation it is. */
   invitee: string;
   /** Whether it's the viewer's own (else the viewer answers for their agent). */
