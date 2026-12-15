@@ -64,7 +64,7 @@ const READS_FIXTURES = {
     match: ["assignees", "more"],
   } satisfies Fixture<null, Reads.AssignableAnswer>,
   webSearchesAMembersRepositories: {
-    name: "web searches a member's repositories, merged with the org's, by repo id",
+    name: "web searches a member's repositories, merged with the org's, in the search's order",
     method: "GET",
     route: "/reads/search",
     path: "/reads/search?q=edg&limit=30",

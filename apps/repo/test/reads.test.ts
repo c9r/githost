@@ -1030,6 +1030,95 @@ describe("the merged reads", () => {
     expect(seen).toEqual([REPOS.orgRepo, 601, 602]);
   });
 
+  it("orders a search by how names meet the words, then pushed, across sources; narrows and counts", async () => {
+    await addRepo(A.member, 611, "ledger-notes", "public");
+    await addRepo(A.org, 612, "old-ledger", "private");
+    await addRepo(A.org, 613, "ledgerly", "private");
+    await addRepo(A.org, 614, "zeta", "private");
+    const facts = (
+      repoId: number,
+      pushedAt: number,
+      description: string | null,
+    ): Ingest.StreamEvent => ({
+      type: "repo/facts",
+      seq: 2,
+      at: pushedAt,
+      repoId,
+      description,
+      defaultBranch: "main",
+      parentId: null,
+      updatedAt: pushedAt,
+      pushedAt,
+      lastPush: null,
+      refs: 1,
+      openPulls: 0,
+    });
+    // The newer push leads within a tier, whichever Tenant holds it.
+    await deliver(A.member, { kind: "repo", id: 611 }, [facts(611, 100, null)]);
+    await deliver(A.org, { kind: "repo", id: 613 }, [facts(613, 200, null)]);
+    await deliver(A.org, { kind: "repo", id: 614 }, [
+      facts(614, 300, "A ledger of zeta things"),
+    ]);
+    const search = async (
+      query: string,
+    ): Promise<{ ids: number[]; total: Reads.SearchAnswer["total"] }> => {
+      const ids: number[] = [];
+      let total: Reads.SearchAnswer["total"];
+      let cursor: string | null = null;
+      for (let i = 0; i < 10; i++) {
+        const res = await service(
+          "GET",
+          "/reads/search?" +
+            query +
+            "&limit=2" +
+            (cursor === null ? "" : "&cursor=" + cursor),
+          await readsClaim("member"),
+        );
+        expect(res.status).toBe(200);
+        const a = await res.json<Reads.SearchAnswer>();
+        if (i === 0) total = a.total;
+        ids.push(...a.repos.map((r) => r.repoId));
+        cursor = a.cursor;
+        if (cursor === null) break;
+      }
+      return { ids, total };
+    };
+    // Exact, then prefix (pushed newest first), then within, then the description only.
+    expect(await search("q=Ledger&count=1")).toEqual({
+      ids: [REPOS.orgRepo, 613, 611, 612, 614],
+      total: { count: 5, capped: false },
+    });
+    expect((await search("q=ledger&in=name")).ids).toEqual([
+      REPOS.orgRepo,
+      613,
+      611,
+      612,
+    ]);
+    expect((await search("q=ledger&in=description")).ids).toEqual([614]);
+    // Every word matches, in any order, each in the name or the description.
+    expect((await search("q=ZETA%20%20ledger")).ids).toEqual([614]);
+    expect((await search("q=ledger%20zeta&in=name")).ids).toEqual([]);
+    expect((await search("q=50%25")).ids).toEqual([]);
+    expect((await search("q=ledger&owner=" + LOGINS.org.toUpperCase())).ids).toEqual(
+      [REPOS.orgRepo, 613, 612, 614],
+    );
+    expect((await search("q=ledger&pushed=150..250")).ids).toEqual([613]);
+    expect((await search("q=&pushed=1..&count=1")).total).toEqual({
+      count: 3,
+      capped: false,
+    });
+    for (const bad of ["in=title", "pushed=..", "count=2", "cursor=9.1.1"])
+      expect(
+        (
+          await service(
+            "GET",
+            "/reads/search?q=ledger&" + bad,
+            await readsClaim("member"),
+          )
+        ).status,
+      ).toBe(400);
+  });
+
   it("refuses a principal's own seal and a cursor it didn't give", async () => {
     expect(
       (await service("GET", "/reads/repos", await principalSeal("member")))

@@ -287,16 +287,23 @@ async function pull(
       return { repos: page.repos, cursor: page.next, ...ranked };
     }
     case "search": {
-      // By repo id: ids are global, so the merge orders every source's matches the same way.
+      // In directory-narrow.ts's order: every source keys a match the same way, so the merge
+      // interleaves them exactly.
       const page = DirectoryOps.search(
         context,
         reader,
         q.q ?? "",
+        q.search ?? {},
         q.cursor,
         q.limit,
         now,
       );
-      return { repos: page.repos, cursor: page.cursor, ...ranked };
+      return {
+        repos: page.repos,
+        cursor: page.cursor,
+        ...(page.total === undefined ? {} : { total: page.total }),
+        ...ranked,
+      };
     }
     case "reviews":
     case "waiting": {

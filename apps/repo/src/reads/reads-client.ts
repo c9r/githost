@@ -8,6 +8,7 @@ import {
   type DomainResponse,
 } from "@githost/lib/domain-fetch";
 import { fromHttpErrorResponse } from "@githost/lib/http-error";
+import * as DirectoryNarrow from "../tenant/directory/directory-narrow.ts";
 import * as ReviewsNarrow from "../tenant/reviews/reviews-narrow.ts";
 import type * as Reads from "./reads.ts";
 
@@ -110,7 +111,15 @@ async function readSearch(
     await callReads(
       access,
       "GET",
-      "/reads/search" + query({ q: q.q, cursor: q.cursor, limit: q.limit }),
+      "/reads/search" +
+        query({
+          q: q.q,
+          ...(q.narrow === undefined
+            ? {}
+            : DirectoryNarrow.searchParams(q.narrow)),
+          cursor: q.cursor,
+          limit: q.limit,
+        }),
     )
   ).json<Reads.SearchAnswer>();
 }

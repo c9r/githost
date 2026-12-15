@@ -13,6 +13,7 @@ import type * as Directory from "./directory/directory.ts";
 import type * as Feed from "./feed/feed.ts";
 import type * as Ingest from "./ingest/ingest.ts";
 import type * as Reach from "./reach/reach.ts";
+import * as DirectoryNarrow from "./directory/directory-narrow.ts";
 import * as ReviewsNarrow from "./reviews/reviews-narrow.ts";
 import type * as Reviews from "./reviews/reviews.ts";
 import type * as Tenant from "./tenant.ts";
@@ -136,7 +137,15 @@ async function searchTenantRepos(
       access,
       ref,
       "GET",
-      "/directory/search" + query({ q: q.q, cursor: q.cursor, limit: q.limit }),
+      "/directory/search" +
+        query({
+          q: q.q,
+          ...(q.narrow === undefined
+            ? {}
+            : DirectoryNarrow.searchParams(q.narrow)),
+          cursor: q.cursor,
+          limit: q.limit,
+        }),
     )
   ).json<Directory.SearchAnswer>();
 }
@@ -697,6 +706,9 @@ async function pullTenantFeed(
           repoId: q.repoId,
           actorId: q.actorId,
           ...(q.narrow === null ? {} : ReviewsNarrow.narrowParams(q.narrow)),
+          ...(q.search === undefined
+            ? {}
+            : DirectoryNarrow.searchParams(q.search)),
         }),
     )
   ).json<Feed.PullAnswer>();
