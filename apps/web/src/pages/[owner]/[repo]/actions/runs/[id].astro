@@ -99,7 +99,7 @@ const apiUrl = `${Astro.url.origin}${ciApiPath(name)}/actions/runs/${run.id}`;
   <div class="stack-lg">
     <div class="stack">
       {note && <Flash variant={note.kind === "ok" ? "success" : "danger"} title={note.kind === "ok" ? "Done." : "Not done."} focus>{note.text}</Flash>}
-      <PageHeader title={`${run.name} #${run.run_number}`}>
+      <div class="run-head"><PageHeader title={`${run.name} #${run.run_number}`}>
         <StateLabel kind="run" slot="status" state={st} label={waiting ? "not yet approved" : ciWord(st)} />
         <Fragment slot="actions">
           {writer && !attempt && (
@@ -118,7 +118,7 @@ const apiUrl = `${Astro.url.origin}${ciApiPath(name)}/actions/runs/${run.id}`;
           )}
         </Fragment>
         <Fragment slot="description"><a class="run-path mono" href={actionsPath(name, { workflow: run.workflow_id })}>{run.path}</a></Fragment>
-      </PageHeader>
+      </PageHeader></div>
       {waiting && (
         <Flash variant="attention" title="This run is from a fork and hasn't started.">
           It comes from a pull request from a fork by <Who name={run.actor.login} kind={run.actor.type === "Bot" ? "Bot" : "User"} />, who can't write to this repository, so its workflows start once someone who can approves them.
@@ -183,7 +183,7 @@ const apiUrl = `${Astro.url.origin}${ciApiPath(name)}/actions/runs/${run.id}`;
       <h2 id="agents-h">API</h2>
       <div class="stack-sm agent-ids" data-copy-scope>
         <span class="input-group"><label for="run-api" class="sr-only">The run's API URL</label><input id="run-api" class="input mono run-api" type="text" readonly value={apiUrl} /><button type="button" class="btn btn-sm" data-copy="run-api" hidden><Icon name="copy" /><span class="sr-only">Copy the run's API URL</span></button></span>
-        <span class="small muted">As <code>gh run view {run.id} -R {fullName}</code> takes it, or GET the URL with a token.{!live && <> <a href={`${ciApiPath(name)}/actions/runs/${run.id}/logs`} download>Download all logs (ZIP)</a>.</>}</span>
+        <span class="small muted">For scripts: <code>gh run view {run.id} -R {fullName}</code>, or this URL with a token.{!live && <> <a href={`${ciApiPath(name)}/actions/runs/${run.id}/logs`} download>Download all logs (ZIP)</a>.</>}</span>
         <span class="sr-only" role="status"><span class="copy-status"></span></span>
       </div>
     </section>
@@ -217,7 +217,8 @@ const apiUrl = `${Astro.url.origin}${ciApiPath(name)}/actions/runs/${run.id}`;
     overflow-x: auto;
     padding-bottom: var(--space-2);
   }
-  /* A quiet connector from one stage to the next: a line with an arrowhead in the gap. */
+  /* A connector from one stage to the next: a line with an arrowhead in the gap, in the subtle ink
+     (a border's tone was too faint to read as an arrow). */
   .stage { position: relative; }
   .stage + .stage::before {
     content: "";
@@ -225,7 +226,7 @@ const apiUrl = `${Astro.url.origin}${ciApiPath(name)}/actions/runs/${run.id}`;
     top: calc(var(--space-2) + 1.25rem + 1.3rem);
     left: calc(-1 * var(--space-6) + var(--space-1));
     width: calc(var(--space-6) - var(--space-2));
-    border-top: 1px solid var(--border-default);
+    border-top: 1px solid var(--fg-subtle);
   }
   .stage + .stage::after {
     content: "";
@@ -233,12 +234,18 @@ const apiUrl = `${Astro.url.origin}${ciApiPath(name)}/actions/runs/${run.id}`;
     top: calc(var(--space-2) + 1.25rem + 1.3rem - 3.5px);
     left: calc(-1 * var(--space-1) - 4px);
     border: 4px solid transparent;
-    border-left: 6px solid var(--border-default);
+    border-left: 6px solid var(--fg-subtle);
   }
   @media (max-width: 47.99rem) {
     .stages { grid-auto-flow: row; grid-auto-columns: auto; gap: var(--space-5); }
-    .stage + .stage::before { top: calc(-1 * var(--space-5) + var(--space-1)); left: var(--space-4); width: 0; height: calc(var(--space-5) - var(--space-2)); border-top: 0; border-left: 1px solid var(--border-default); }
-    .stage + .stage::after { top: calc(-1 * var(--space-1) - 4px); left: calc(var(--space-4) - 3.5px); border: 4px solid transparent; border-top: 6px solid var(--border-default); }
+    .stage + .stage::before { top: calc(-1 * var(--space-5) + var(--space-1)); left: var(--space-4); width: 0; height: calc(var(--space-5) - var(--space-2)); border-top: 0; border-left: 1px solid var(--fg-subtle); }
+    .stage + .stage::after { top: calc(-1 * var(--space-1) - 4px); left: calc(var(--space-4) - 3.5px); border: 4px solid transparent; border-top: 6px solid var(--fg-subtle); }
+  }
+  /* On a phone the re-run buttons take a line of their own: after the workflow's file, which says
+     what the run is, not between it and the title. */
+  @media (max-width: 47.99rem) {
+    .run-head :global(.page-header-desc) { order: 1; }
+    .run-head :global(.page-header-actions) { order: 2; margin-left: 0; }
   }
   .agent-ids .input-group { display: flex; align-items: center; gap: var(--space-2); max-width: 40rem; }
   .run-api { flex: 1 1 auto; min-width: 0; }
