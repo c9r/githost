@@ -22,7 +22,7 @@ const { me } = Astro.locals;
 const sp = Astro.url.searchParams;
 const view = sp.get("state") === "closed" ? "closed" : sp.get("state") === "all" ? "all" : "open";
 const after = sp.get("after");
-const page = await load(Astro, () => reviewsPage(s, { filter: "all", state: view, kind: "pull", cursor: after, limit: 50 }));
+const page = await load(Astro, () => reviewsPage(s, { filter: "all", state: view, kind: "pull", repoId: null, cursor: after, limit: 50 }));
 if (page instanceof Response) return page;
 const list = page.rows;
 const at = (cursor?: string) => {
