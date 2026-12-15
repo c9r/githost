@@ -3,6 +3,7 @@
 // on the Account stream before it answers (system-design.md, claims). Every narrowing bumps the
 // version, so a seal minted before it is refused at repo (401 grant-stale).
 import { DIRECTORY_MIGRATIONS } from "@githost/directory/schema";
+import type { SqlStorage } from "@cloudflare/workers-types";
 import { HttpError } from "@githost/lib/http-error";
 import { reads } from "@githost/directory/d1";
 import { putAgent, takeIdBlock } from "@githost/directory/accounts";
@@ -16,6 +17,7 @@ import { signService } from "../sign.ts";
 import * as Session from "../session/session.ts";
 import * as SessionSql from "../session/session-sql.ts";
 import * as StreamOps from "../stream/stream-ops.ts";
+import * as TreeSql from "../tree/tree-sql.ts";
 import * as AgentsSql from "./agents-sql.ts";
 import * as Agents from "./agents.ts";
 
@@ -244,8 +246,8 @@ async function getTree(access: Account.ContextAccess): Promise<Agents.Tree> {
     creatorId: tree.creatorId,
     chain: tree.chain,
     retiredAt: entity.retiredAt,
-    // Cascades (retire, revoke) and stops come with their sagas.
-    cascade: null,
+    // A revocation running through its children; retirement's and stops come with their sagas.
+    cascade: cascadeOf(context.sql),
     stopped: null,
   };
   const caller = AccountOps.principalOf(access);
@@ -491,8 +493,15 @@ async function makeOwned(
     agentRef,
     FIRST_TOKEN,
   );
-  const made = AgentsSql.markMade(context.sql, held.accountId) ?? held;
-  return { agent: keyOf(context.entity, made), token };
+  // Made: it counts among the owner's agents, and its creator (here, the owner) records the child a
+  // revoke reaches it through.
+  const made = context.storage.transactionSync(() => {
+    const marked = AgentsSql.markMade(context.sql, held.accountId);
+    if (creatorId === owner.accountId)
+      TreeSql.insertChild(context.sql, held.accountId, now);
+    return marked;
+  });
+  return { agent: keyOf(context.entity, made ?? held), token };
 }
 
 /** The owner itself, or a front acting on it, may list and resolve its agents. */
@@ -548,6 +557,56 @@ function resolveAgent(access: Account.ContextAccess, name: string): Agents.Key {
   return keyOf(access.context.entity, agent);
 }
 
+/** GET /tree's cascade: a revocation running through this account's children (TreeState). */
+function cascadeOf(sql: SqlStorage): Agents.Cascade | null {
+  const state = TreeSql.selectState(sql);
+  return state.cascadeAt === null
+    ? null
+    : { kind: "revoke", startedAt: state.cascadeAt, revoked: state.reached };
+}
+
+/** PUT /agents/revoked's body: the agent's mark, as of `at` (its clock). */
+function parseRevokedMark(body: unknown): Agents.RevokedMark {
+  const revoked = AccountOps.isRecord(body) ? body["revoked"] : undefined;
+  const at = AccountOps.isRecord(body) ? body["at"] : undefined;
+  if (typeof revoked !== "boolean") throw invalid("revoked: a boolean");
+  if (typeof at !== "number" || !Number.isSafeInteger(at) || at <= 0)
+    throw invalid("at: the agent's time of the mark, in milliseconds");
+  return { revoked, at };
+}
+
+/**
+ * PUT /agents/revoked, at the owner: the agent auth acts for marks itself revoked or live in the
+ * owner's list (its tree/step saga). An older mark than the last changes nothing; an agent the
+ * owner hasn't made is 404.
+ */
+function markRevoked(
+  access: Account.ContextAccess,
+  mark: Agents.RevokedMark,
+): Agents.RevokedMarked {
+  const { caller, context } = access;
+  if (
+    caller.kind !== "claims" ||
+    caller.opened.iss !== "auth" ||
+    caller.opened.claims.kind !== "service" ||
+    caller.opened.claims.acting.kind !== "for"
+  )
+    throw forbidden();
+  const applied = AgentsSql.markRevoked(
+    context.sql,
+    caller.opened.claims.acting.id,
+    mark.revoked,
+    mark.at,
+  );
+  if (applied === undefined)
+    throw new HttpError({
+      status: 404,
+      type: "not-found",
+      message: "Not Found",
+    });
+  return { applied };
+}
+
 export {
   bumpGrantVersion,
   constructGrant,
@@ -556,6 +615,8 @@ export {
   createAcceptanceAgent,
   createAgent,
   listAgents,
+  markRevoked,
+  parseRevokedMark,
   parseAcceptanceAgentBody,
   parseAgentCreateBody,
   resolveAgent,
