@@ -6,11 +6,14 @@
 //   bytes a push added, or 0 to release what it reserved; or a create's repository slot, counted.
 //   Enqueued in the transaction that decided it, so a settle is never lost and never sent for an
 //   undecided write. A failed call schedules its own retry, doubling from 2 s up to an hour.
+// - packs/repack and packs/swap: a Container job's start and end (jobs-ops.ts).
 import type { SqlStorage } from "@cloudflare/workers-types";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
 import type * as Repo from "../repo/repo.ts";
 import { storageKey } from "../git/git-fetch.ts";
+import type * as Jobs from "./jobs.ts";
+import * as JobsOps from "./jobs-ops.ts";
 import * as PacksSql from "./packs-sql.ts";
 
 interface PacksReceiveExpireMessage {
@@ -34,7 +37,11 @@ interface PacksSettleMessage {
   readonly failures: number;
 }
 
-type PacksMessage = PacksReceiveExpireMessage | PacksSettleMessage;
+type PacksMessage =
+  | PacksReceiveExpireMessage
+  | PacksSettleMessage
+  | Jobs.RepackMessage
+  | Jobs.SwapMessage;
 
 const SETTLE_FIRST_MS = 2_000;
 const SETTLE_MAX_MS = 3_600_000;
@@ -130,6 +137,10 @@ async function receivePacksMessage(
       return receiveExpire(access.context, message);
     case "packs/settle":
       return receiveSettle(access.context, message);
+    case "packs/repack":
+      return JobsOps.repack(access.context);
+    case "packs/swap":
+      return JobsOps.swap(access.context, message);
   }
 }
 
@@ -190,6 +201,16 @@ const packsPolicies: Queue.Policies<PacksMessage> = {
     kind: "must-not-be-lost",
     why: "A push's usage, decided in its commit's transaction, or a create's slot, in its construction's: lost, the payer's count is wrong forever. Queued so neither makes the call, and retried by itself.",
     cost: 1,
+  },
+  "packs/repack": {
+    kind: "may-be-dropped",
+    why: "A merge repackPlan says is due, marked by a pack insert: ordered against the swap that lists its output. Lost, the next insert marks it again, and only streaming efficiency waits. Its one call starts the Container job.",
+    cost: 1,
+  },
+  "packs/swap": {
+    kind: "must-not-be-lost",
+    why: "A job's end, on its report or at its deadline: only it lists the output or makes it garbage, and frees the repository for its next job. One transaction, no call; every failure is recorded as a refusal.",
+    cost: 0,
   },
 };
 

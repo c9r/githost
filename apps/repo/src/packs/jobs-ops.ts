@@ -1,0 +1,315 @@
+// The pack jobs' ops (design/repo-packs.md, "A Container job"; the gateway's repo.ts repack, split
+// at its await): a job is one message that starts it, a job row, and one message that ends it.
+//
+// 1. A pack insert marks a repack due when repackPlan says so (noteInsert, in the insert's
+//    transaction), and enqueues packs/repack when the mark goes from unset to set.
+// 2. packs/repack clears the mark, re-reads the live list, plans, and records the job (running, with
+//    its deadline) beside a packs/swap scheduled at the deadline, in one transaction; then asks
+//    EngineDomain to start it under a job grant (one subrequest), and returns on its 202. At most
+//    one job runs: a second start finds it and returns, and its swap marks the next.
+// 3. The engine reports on githost-pack-jobs; repo's consumer hands it to POST /packs/jobs/:job_id,
+//    which records it on a running job only (a repeat or a late one changes nothing) and enqueues
+//    packs/swap.
+// 4. packs/swap holds the queue for one transaction, no await: it re-validates against what landed
+//    while the job ran (every merged pack still listed, the repository not deleted), then swaps
+//    (inputs to pack_garbage, the output listed, duplicates 0) or refuses (the output to garbage).
+//    A job still running past its deadline is refused the same way.
+//
+// While a job runs the live list is unchanged and the output isn't listed, so reads and pushes see
+// the old packs; a push checked against them stays valid after the swap, since a repack drops only
+// duplicates.
+import type { PackJobReport, RepackResult } from "@githost/engine/contract";
+import { HttpError } from "@githost/lib/http-error";
+import * as Queue from "@githost/lib/queue";
+import * as QueueSql from "@githost/lib/queue-sql";
+import type { SqlStorage } from "@cloudflare/workers-types";
+import { grantFor, storageKey } from "../git/git-fetch.ts";
+import type * as Repo from "../repo/repo.ts";
+import {
+  JOB_DEADLINE_MS,
+  type RepackMessage,
+  type SwapMessage,
+} from "./jobs.ts";
+import * as PacksSql from "./packs-sql.ts";
+import {
+  MAX_STREAM_PACKS,
+  REPACK_MAX_BYTES,
+  mergedCut,
+  objectsOf,
+  repackPlan,
+} from "./plan.ts";
+
+type JobResult = PackJobReport["result"];
+
+/**
+ * After a pack is listed, in the same transaction: mark a repack due when one is, and enqueue
+ * packs/repack only when the mark goes from unset to set.
+ */
+function noteInsert(sql: SqlStorage, now: number): void {
+  if (
+    repackPlan(PacksSql.select(sql), MAX_STREAM_PACKS, REPACK_MAX_BYTES) ===
+    null
+  )
+    return;
+  if (PacksSql.markWork(sql, "repack", now))
+    QueueSql.enqueue<RepackMessage>(
+      sql,
+      { type: "packs/repack" },
+      { priority: Queue.PRIORITY_BACKGROUND },
+    );
+}
+
+/**
+ * packs/repack: start the planned merge as a Container job. The mark clears first, so a drop leaves
+ * the next insert free to set it again. A start that fails ends its job and throws: the message's
+ * retry plans again.
+ */
+async function repack(context: Repo.Context): Promise<void> {
+  const { sql } = context;
+  const now = Date.now();
+  const started = context.storage.transactionSync(() => {
+    PacksSql.clearWork(sql, "repack");
+    if (context.entity.state !== "live" || PacksSql.selectJobRunning(sql))
+      return undefined;
+    const packs = PacksSql.select(sql);
+    const plan = repackPlan(packs, MAX_STREAM_PACKS, REPACK_MAX_BYTES);
+    if (plan === null) return undefined;
+    const merge = plan.flatMap((i) => {
+      const p = packs[i];
+      return p === undefined ? [] : [p.key];
+    });
+    const key = `${storageKey(context.entity.repoId)}/${String(now)}-${crypto.randomUUID()}.pack`;
+    const job: PacksSql.JobDef = {
+      jobId: crypto.randomUUID(),
+      kind: "repack",
+      inputs: merge,
+      outputKey: key,
+      startedAt: now,
+      deadline: now + JOB_DEADLINE_MS,
+    };
+    PacksSql.insertJob(sql, job);
+    QueueSql.enqueue<SwapMessage>(
+      sql,
+      { type: "packs/swap", jobId: job.jobId },
+      { priority: Queue.PRIORITY_BACKGROUND, scheduled: job.deadline },
+    );
+    return { job, packs, merge, key };
+  });
+  if (started === undefined) return;
+  const { job, packs, merge, key } = started;
+  try {
+    const accepted = await context.ports.engine.startJob({
+      ...(await grantFor(context, "job", null, packs)),
+      // The repository's objects and bytes, which size its engine (engine-size.ts).
+      objects: objectsOf(packs),
+      bytes: packs.reduce((n, p) => n + p.bytes, 0),
+      job_id: job.jobId,
+      job: { kind: "repack", merge, key },
+    });
+    context.storage.transactionSync(() => {
+      PacksSql.dropForgotten(sql, accepted.forgotten);
+    });
+  } catch (error) {
+    context.storage.transactionSync(() => {
+      refuse(
+        context,
+        job.jobId,
+        "not started: " + messageOf(error),
+        Date.now(),
+      );
+    });
+    throw error;
+  }
+}
+
+/**
+ * A report, as POST /packs/jobs/:job_id has it: recorded on a running job, with its swap enqueued.
+ * The job's state after, or undefined for a job this repository never started.
+ */
+function recordReport(
+  context: Repo.Context,
+  jobId: string,
+  report: PackJobReport,
+): PacksSql.JobState | undefined {
+  const { sql } = context;
+  return context.storage.transactionSync(() => {
+    const job = PacksSql.selectJob(sql, jobId);
+    if (job === undefined) return undefined;
+    if (job.kind !== report.kind)
+      throw new HttpError({
+        status: 422,
+        type: "validation",
+        message: `job ${jobId} is a ${job.kind}, not a ${report.kind}`,
+      });
+    if (!PacksSql.reportJob(sql, jobId, JSON.stringify(report.result)))
+      return job.state;
+    QueueSql.enqueue<SwapMessage>(
+      sql,
+      { type: "packs/swap", jobId },
+      { priority: Queue.PRIORITY_BACKGROUND },
+    );
+    return "reported";
+  });
+}
+
+/**
+ * packs/swap: one transaction, no await. A job ended already, or running before its deadline, is
+ * left as it is; else it swaps or is refused. Never throws: every failure is a refusal, recorded.
+ */
+function swap(context: Repo.Context, message: SwapMessage): void {
+  const { sql } = context;
+  context.storage.transactionSync(() => {
+    const now = Date.now();
+    const job = PacksSql.selectJob(sql, message.jobId);
+    if (job === undefined) return;
+    if (job.state === "running") {
+      if (now >= job.deadline)
+        refuse(context, job.jobId, "no report by its deadline", now);
+      return;
+    }
+    if (job.state !== "reported") return;
+    let result: JobResult;
+    try {
+      result = parseResult(JSON.parse(job.result ?? "null"));
+    } catch (error) {
+      refuse(context, job.jobId, "report: " + messageOf(error), now);
+      return;
+    }
+    if (!result.ok) refuse(context, job.jobId, "engine: " + result.error, now);
+    else if (context.entity.state !== "live")
+      refuse(context, job.jobId, "the repository is being deleted", now);
+    else if (result.kind !== "repack")
+      refuse(context, job.jobId, `no swap for a ${result.kind} job yet`, now);
+    else swapRepack(context, job, result.value, now);
+  });
+}
+
+/** A repack's swap: every merged pack still listed, and the output the key it was given. */
+function swapRepack(
+  context: Repo.Context,
+  job: PacksSql.JobVal,
+  value: RepackResult,
+  now: number,
+): void {
+  const { sql } = context;
+  const live = PacksSql.select(sql);
+  const listed = new Set(live.map((p) => p.key));
+  const gone = job.inputs.filter((k) => !listed.has(k));
+  if (gone.length > 0) {
+    refuse(context, job.jobId, "no longer listed: " + gone.join(", "), now);
+    return;
+  }
+  if (value.key !== job.outputKey) {
+    refuse(context, job.jobId, "the engine stored " + value.key, now);
+    return;
+  }
+  const cut = mergedCut(live, new Set(job.inputs));
+  for (const k of job.inputs) {
+    PacksSql.deletePack(sql, k);
+    PacksSql.insertGarbage(sql, k, "repacked", now);
+  }
+  // Objects kept packs hold were left out, so it overlaps none of them; `merged` names what it
+  // holds, so a push the engine checked against the packs it replaced isn't counted as overlapping
+  // it (insertPack's `known`).
+  if (value.objects > 0)
+    PacksSql.insert(
+      sql,
+      {
+        key: value.key,
+        objects: value.objects,
+        bytes: value.bytes,
+        duplicates: 0,
+        agent: "githost",
+        cut,
+        merged: job.inputs,
+      },
+      null,
+      now,
+    );
+  else PacksSql.insertGarbage(sql, value.key, "repack stored nothing", now);
+  PacksSql.endJob(sql, job.jobId, "swapped", null);
+  noteInsert(sql, now);
+}
+
+/**
+ * End a job refused: its output, if it named one, is garbage (deleting a key never stored is
+ * harmless). A refusal doesn't mark the next repack: the next pack insert does, so an engine that
+ * keeps failing isn't asked again at once.
+ */
+function refuse(
+  context: Repo.Context,
+  jobId: string,
+  reason: string,
+  now: number,
+): void {
+  const job = PacksSql.selectJob(context.sql, jobId);
+  if (job === undefined) return;
+  console.warn(
+    `packs: job ${jobId} (${job.kind}) of r${String(context.entity.repoId)} refused: ${reason}`,
+  );
+  PacksSql.endJob(context.sql, jobId, "refused", reason);
+  if (job.outputKey !== null)
+    PacksSql.insertGarbage(context.sql, job.outputKey, "job refused", now);
+}
+
+const isRecord = (v: unknown): v is Record<string, unknown> =>
+  typeof v === "object" && v !== null && !Array.isArray(v);
+
+const count = (v: unknown): v is number =>
+  typeof v === "number" && Number.isSafeInteger(v) && v >= 0;
+
+/** A report's result, checked as far as a swap reads it; a 400 when it isn't one. */
+function parseResult(v: unknown): JobResult {
+  const bad = (message: string): never => {
+    throw new HttpError({ status: 400, type: "contract", message });
+  };
+  if (!isRecord(v)) return bad("result must be an object");
+  if (v.ok === false)
+    return typeof v.error === "string"
+      ? { ok: false, error: v.error }
+      : bad("a failed result names its error");
+  if (v.ok !== true) return bad("result.ok must be a boolean");
+  const value = v.value;
+  if (!isRecord(value)) return bad("result.value must be an object");
+  switch (v.kind) {
+    case "repack":
+    case "rewrite":
+      if (
+        typeof value.key !== "string" ||
+        !count(value.objects) ||
+        !count(value.bytes)
+      )
+        return bad("a stored pack names its key, objects and bytes");
+      return v.kind === "repack"
+        ? {
+            ok: true,
+            kind: "repack",
+            value: {
+              key: value.key,
+              objects: value.objects,
+              bytes: value.bytes,
+            },
+          }
+        : {
+            ok: true,
+            kind: "rewrite",
+            value: {
+              key: value.key,
+              objects: value.objects,
+              bytes: value.bytes,
+              deduplicated: count(value.deduplicated) ? value.deduplicated : 0,
+            },
+          };
+    case "scan":
+      // Reclaim's scan isn't started here yet: its report's check lands with it.
+      return bad("no scan is started here yet");
+    default:
+      return bad("result.kind must be repack, scan or rewrite");
+  }
+}
+
+function messageOf(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+export { noteInsert, parseResult, recordReport, repack, swap };

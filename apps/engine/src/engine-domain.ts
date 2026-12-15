@@ -176,10 +176,11 @@ function jobOf(raw: unknown, v: Verified): Job {
       const merge = get("merge");
       if (
         !strings(merge) ||
-        merge.length < 2 ||
+        merge.length === 0 ||
         !merge.every((k) => live.has(k))
       )
-        return bad("A repack merges two or more live packs");
+        // One pack is enough: a pack overlapping older ones is merged alone (repo's repackPlan).
+        return bad("A repack merges live packs");
       return { kind, merge, key: newKey() };
     }
     case "scan":

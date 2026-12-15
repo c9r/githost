@@ -41,6 +41,8 @@ async function mintRepoSeal(
 
 /** A request's pack grant lives this long at most: the engine refuses a longer one (repo-packs.md). */
 const REQUEST_GRANT_MS = 10 * 60_000;
+/** A Container job's grant lives this long (repo-packs.md): the job reads and writes through it. */
+const JOB_GRANT_MS = 6 * 3600_000;
 
 interface GrantParams {
   readonly purpose: PacksPurpose;
@@ -52,6 +54,8 @@ interface GrantParams {
   readonly write: string | null;
   readonly scope: PacksScope;
   readonly rid: string;
+  /** How long it lives: REQUEST_GRANT_MS, or JOB_GRANT_MS for a Container job. */
+  readonly ttlMs?: number | undefined;
 }
 
 /**
@@ -77,10 +81,10 @@ async function mintPacksGrant(
       digest: await packsDigest(p.scope),
     },
     aud: PACKS_AUD,
-    exp: Date.now() + REQUEST_GRANT_MS,
+    exp: Date.now() + (p.ttlMs ?? REQUEST_GRANT_MS),
     rid: p.rid,
   });
 }
 
 export type { GrantParams, MintParams };
-export { REQUEST_GRANT_MS, mintPacksGrant, mintRepoSeal };
+export { JOB_GRANT_MS, REQUEST_GRANT_MS, mintPacksGrant, mintRepoSeal };

@@ -1,10 +1,17 @@
 // What the Repo Domain needs of its engine, as one interface, so tests fake it with no namespace:
 // one JSON code action against this repository's own packs, one DO subrequest to EngineDomain; and
-// collection's list and delete, one EngineService subrequest each.
+// collection's list and delete, one EngineService subrequest each; a server-side pack's put; and a
+// pack job's start, one EngineDomain subrequest.
 // The caller mints the pack grant from the Domain's own packs (the code aspect's codeGrant), and the
 // real port calls EngineDomainClient.code with it (ports.ts). merge/compute asks `mergeability`;
 // the /code path every read action; MergePath `mergeability` and `merge`, under a push grant.
-import type { CodeAction, Granted, ListPage } from "@githost/engine/contract";
+import type {
+  CodeAction,
+  Granted,
+  JobAccepted,
+  JobRequest,
+  ListPage,
+} from "@githost/engine/contract";
 
 /**
  * An action's answer, or the engine's refusal as a value (422 a merge base too far, 404 an oid).
@@ -46,6 +53,12 @@ interface EnginePort {
    * put, so R2 has one writer for packs. A key already stored is a 409 HttpError. One subrequest.
    */
   putPack(granted: Granted, key: string, pack: Uint8Array): Promise<void>;
+  /**
+   * Start a Container job (a repack) under a job grant: EngineDomain POST /jobs, answered once the
+   * engine accepts it (202); its end comes back as a PackJobReport on githost-pack-jobs. A refusal
+   * or no answer is a throw. One subrequest.
+   */
+  startJob(req: JobRequest): Promise<JobAccepted>;
 }
 
 /**
