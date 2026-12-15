@@ -239,12 +239,35 @@ export const GAPS = {
     closes:
       "plat-retire (a description on auth's Account profile, set by org owners)",
   },
+  "repo-people": {
+    missing:
+      "the teams granted a repository, for its maintainers (Tenant.repoTeams answers its admins only)",
+    meanwhile:
+      "a maintainer's Access page says the teams are there, not which; People, with its sources, teams and login paging, is the Tenant's own",
+    closes: "plat-git (Tenant.repoTeams for a repository's maintainers)",
+  },
   "token-repo-check": {
     missing:
       "which of a list of repositories the viewer can read, in one bounded read (to check a token's typed names)",
     meanwhile:
       "a token lists at most 8 repositories by name, each read as the viewer may see it",
     closes: "plat-git (a batched visibility read on repo's reads)",
+  },
+  "repo-row-facts": {
+    missing:
+      "a repository's last push (who and to which ref), its ref count and its open pull requests, on the directory's entry",
+    meanwhile:
+      "/repos rows say when a repository was last pushed, not who pushed or where, and no ref or pull request counts",
+    closes:
+      "plat-git (repo/facts into Directory.RepoEntry: lastPush, refs, openPulls)",
+  },
+  "repo-access-limits": {
+    missing:
+      "what caps a grant: an agent's cap by its owner's own role on the repository, and ref and path limits on a repository invitation",
+    meanwhile:
+      "Access doesn't say what caps an agent's grant, and a person's ref limits are set with Change once they accept",
+    closes:
+      "plat-git (an agent's owner cap in Tenant.people; refs and paths on InvitationCreate)",
   },
 } as const satisfies Record<
   string,
