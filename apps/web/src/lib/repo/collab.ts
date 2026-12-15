@@ -20,6 +20,7 @@ import { bodiesHtml, candidates } from "@githost/rest/bodies";
 import type * as Issues from "@githost/repo/issues";
 import * as IssuesClient from "@githost/repo/issues-client";
 import * as PullsClient from "@githost/repo/pulls-client";
+import * as ReadsClient from "@githost/repo/reads";
 import type * as Pulls from "@githost/repo/pulls";
 import type * as Merge from "@githost/repo/merge";
 import type * as MergeQueue from "@githost/repo/merge-queue";
@@ -354,6 +355,44 @@ export function timelineIds(w: Issues.TimelineWindow): number[] {
   });
 }
 
+/**
+ * The other repositories the window's cross-references come from, for the page's one readable
+ * read (readableNames): at most MAX_READABLE, the rest left unnamed and so undrawn.
+ */
+export function sourceRepoIds(
+  w: Issues.TimelineWindow,
+  hereId: number,
+): number[] {
+  const ids = new Set<number>();
+  for (const t of windowItems(w))
+    if (
+      t.kind === "event" &&
+      t.event.source !== null &&
+      t.event.source.repoId !== hereId
+    )
+      ids.add(t.event.source.repoId);
+  return [...ids].slice(0, ReadsClient.MAX_READABLE);
+}
+
+/**
+ * Which of `ids` the viewer reads now, each by its current `owner/name`: one readable read, none
+ * for none. A repository they can't read is absent exactly as one that's gone (cross-repo-titles).
+ */
+export async function readableNames(
+  s: Services,
+  ids: readonly number[],
+): Promise<ReadonlyMap<number, string>> {
+  if (ids.length === 0) return new Map();
+  return s.withSeal(async (on) => {
+    s.budget.spend("repo reads readable");
+    const { reads } = await s.rest(on);
+    const { found } = await ReadsClient.readable(reads, { names: [], ids });
+    return new Map(
+      found.map((f) => [f.repo.repoId, f.repo.ownerLogin + "/" + f.repo.name]),
+    );
+  });
+}
+
 const windowItems = (w: Issues.TimelineWindow): Issues.TimelineItem[] => [
   ...w.head,
   ...(w.middle?.items ?? []),
@@ -397,17 +436,21 @@ export function commentOf(
 export interface Places {
   readonly origin: string;
   readonly here: { readonly repoId: number; readonly full: string };
+  /** Other repositories the viewer reads, by id, to their `owner/name` (readableNames). */
+  readonly readable?: ReadonlyMap<number, string> | undefined;
 }
 
 function sourceOf(
   src: Issues.Source,
   places: Places,
 ): IssueEvent["source"] | undefined {
-  // Another repository may be one the viewer can't read, and nothing here says which: its
-  // mentions are left out rather than name it (cross-repo-titles).
-  if (src.repoId !== places.here.repoId)
-    return gap("cross-repo-titles", undefined);
-  const full = places.here.full;
+  // Another repository is named only when the page's readable read says the viewer reads it; a
+  // mention from one they can't read is left out, so it names nothing they can't see.
+  const full =
+    src.repoId === places.here.repoId
+      ? places.here.full
+      : places.readable?.get(src.repoId);
+  if (full === undefined) return undefined;
   const pull = src.isPull === true;
   const path = `/${full}/${pull ? "pull" : "issues"}/${src.number}`;
   return {

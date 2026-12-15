@@ -58,14 +58,6 @@ export const GAPS = {
       "a release lists only its uploaded assets, so an upload in progress or stuck isn't seen on the page",
     closes: "plat-actors (the release pages: an uploading row for writers)",
   },
-  "cross-repo-titles": {
-    missing:
-      "an issue or pull request in another repository that mentions this one: its name and title, and whether the viewer may read it",
-    meanwhile:
-      "mentions from other repositories are left out, so none names a repository the viewer can't read",
-    closes:
-      "collab-port (Issues.Source with the source's name and title, given only when the viewer may read it)",
-  },
   "milestone-search": {
     missing:
       "a search of a repository's closed milestones (repo's /milestones?q= reads open ones only)",

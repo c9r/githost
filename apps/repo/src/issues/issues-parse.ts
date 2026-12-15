@@ -3,6 +3,7 @@
 // fields are ignored (tolerant readers). The pulls aspect reuses the field readers.
 import { HttpError } from "@githost/lib/http-error";
 import { MAX_PAGE } from "../repo/repo.ts";
+import type * as CrossRefsPort from "../repo/cross-refs-port.ts";
 import type * as Repo from "../repo/repo.ts";
 import { MAX_MENTION_TEAMS } from "../tenant/reach/reach.ts";
 import * as Issues from "./issues.ts";
@@ -258,6 +259,20 @@ function parseIssuePatch(body: unknown): {
   };
 }
 
+/** POST /issues/:n/cross-references: the source as another Repo sends it (issues-xref.ts). */
+function parseCrossReference(body: unknown): CrossRefsPort.Source {
+  const b = record(body);
+  const title = str(b["title"], "title");
+  if (title.length > Issues.MAX_TITLE)
+    contract("title is at most " + String(Issues.MAX_TITLE) + " characters");
+  return {
+    repoId: id(b["repoId"], "repoId"),
+    number: id(b["number"], "number"),
+    title,
+    isPull: bool(b["isPull"], "isPull"),
+  };
+}
+
 /** PUT /issues/:n/lock (an empty body locks without a reason). */
 function parseLock(body: unknown): Issues.Lock {
   const b = body === null ? {} : record(body);
@@ -415,6 +430,7 @@ export {
   timelineCursor,
   parseIssueOpen,
   parseIssuePatch,
+  parseCrossReference,
   parseLock,
   parseText,
   parseLabelNames,

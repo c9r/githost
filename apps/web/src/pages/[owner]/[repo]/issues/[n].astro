@@ -26,7 +26,7 @@ import { abilities, kindOf, ms, names, ownersOf, type IssueEvent } from "../../.
 import { after, failure, issueAction } from "../../../../lib/collab-forms";
 import { assignable } from "../../../../lib/repo/assignable";
 import type { User } from "../../../../lib/collab";
-import { bodies, issueIds, issueOf, labelOf, milestoneOf, onRepo, people as named, timelineIds, windowOf } from "../../../../lib/repo/collab";
+import { bodies, issueIds, issueOf, labelOf, milestoneOf, onRepo, people as named, readableNames, sourceRepoIds, timelineIds, windowOf } from "../../../../lib/repo/collab";
 import { repoIssueWrites } from "../../../../lib/repo/collab-writes";
 import { repoPage } from "../../../../lib/repo/page";
 import * as IssuesClient from "@githost/repo/issues-client";
@@ -61,8 +61,9 @@ const menuQ = menuQuery(Astro.url);
 const timelineAfter = timelineCursor(Astro.url.searchParams.get(TIMELINE_AFTER));
 // The repository (2); the conversation in one read, with the first 100 labels and milestones
 // (…/issues/:n/page, 1); each menu narrowed by what was typed in its filter (…/issues/:n/lists, 1
-// each, only then); then, in parallel, the people it names (1) and its bodies as HTML (at most 3).
-// At most 9.
+// each, only then); then, in parallel, the people it names (1), its bodies as HTML (at most 3), and
+// which other repositories its cross-references come from the viewer reads (1, only when there
+// are any). At most 10.
 const data = await load(Astro, async () => {
   const page = await onRepo(s, "repo issue page", (a) => IssuesClient.page(a, found.repoId, num, timelineAfter === undefined ? {} : { timelineAfter }));
   if (page.issue.isPull) return null;
@@ -71,15 +72,17 @@ const data = await load(Astro, async () => {
   const [byLabel, byOther] = await Promise.all([narrowed(menuQ.labels), menuQ.milestones === menuQ.labels ? null : narrowed(menuQ.milestones)]);
   const byMilestone = menuQ.milestones === menuQ.labels ? byLabel : byOther;
   const comments = [...page.timeline.head, ...(page.timeline.middle?.items ?? []), ...page.timeline.tail].flatMap((t) => (t.kind === "comment" ? [t.comment] : []));
-  const [who, html] = await Promise.all([
+  const [who, html, readable] = await Promise.all([
     named(s, [...issueIds(page.issue), ...timelineIds(page.timeline)]),
     bodies(s, place, [page.issue.body, ...comments.map((c) => c.body)]),
+    readableNames(s, sourceRepoIds(page.timeline, found.repoId)),
   ]);
   return {
     page,
     labels: byLabel?.labels ?? page.labels,
     milestones: byMilestone?.milestones ?? page.milestones,
     who,
+    readable,
     html: new Map(comments.map((c, i): [number, string | undefined] => [c.commentId, html[i + 1]])),
     issueHtml: html[0],
   };
@@ -87,7 +90,7 @@ const data = await load(Astro, async () => {
 if (data instanceof Response) return data;
 if (data === null) return Astro.redirect(pullPath(name, num), 301);
 const issue = issueOf(data.page.issue, data.who, data.page.viewer, data.issueHtml);
-const win = windowOf(data.page.timeline, data.who, { origin: Astro.url.origin, here: place }, data.html);
+const win = windowOf(data.page.timeline, data.who, { origin: Astro.url.origin, here: place, readable: data.readable }, data.html);
 // The menus as the Sidebar reads them: one page each, with repo's totals.
 const menuList = <T,>(items: T[], total: number) => ({ items, page: 1, next: total > items.length ? 2 : null, last: 1, total });
 const labels = menuList(data.labels.items.map(labelOf), data.labels.total);

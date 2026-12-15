@@ -244,6 +244,34 @@ export async function reposByNames(
   });
 }
 
+/**
+ * reposByNames and reposByIds together, in one batch (one subrequest): ≤ MAX_LOOKUP names and ids
+ * in all. A name undefined where none is found; an id absent where none is ready.
+ */
+export async function reposByNamesAndIds(
+  r: Reads,
+  names: readonly { readonly owner: string; readonly name: string }[],
+  ids: readonly number[],
+): Promise<{
+  byName: (DirectoryRepo | undefined)[];
+  byId: Map<number, DirectoryRepo>;
+}> {
+  if (names.length + ids.length > MAX_LOOKUP)
+    throw new TooMany(names.length + ids.length);
+  const unique = [...new Set(ids)];
+  const rows = await batch(r, [
+    ...names.map((n) => repoByNameQuery(n.owner, n.name)),
+    ...(unique.length === 0 ? [] : [reposByIdsQuery(unique)]),
+  ]);
+  return {
+    byName: rows.slice(0, names.length).map((found) => {
+      const [row] = found;
+      return row === undefined ? undefined : repo(row);
+    }),
+    byId: new Map((rows[names.length] ?? []).map((x) => [x.id, repo(x)])),
+  };
+}
+
 /** Ready repositories by id, with their owners' names: one query. */
 export function reposByIdsQuery(ids: readonly number[]): Query<RepoRow[]> {
   return {

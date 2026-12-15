@@ -35,7 +35,7 @@ import * as OverlapClient from "@githost/repo/overlap-client";
 import * as PullsClient from "@githost/repo/pulls-client";
 import { gap } from "../../../../../lib/gaps";
 import { assignable } from "../../../../../lib/repo/assignable";
-import { bodies, decisionIds, decisionOf, labelOf, lineCommentOf, milestoneOf, onRepo, overlapIds, overlapOf, pendingOf, people as nameAll, provenanceOf, pullIds, pullOf, pullQueueEntry, pullViewerOf, queueIds, reactionsOf, reviewIds as reviewerIds, reviewOf, timelineIds, windowOf, withMergeBox } from "../../../../../lib/repo/collab";
+import { bodies, decisionIds, decisionOf, labelOf, lineCommentOf, milestoneOf, onRepo, overlapIds, overlapOf, pendingOf, people as nameAll, provenanceOf, pullIds, pullOf, pullQueueEntry, pullViewerOf, queueIds, reactionsOf, readableNames, reviewIds as reviewerIds, reviewOf, sourceRepoIds, timelineIds, windowOf, withMergeBox } from "../../../../../lib/repo/collab";
 import { repoIssueWrites } from "../../../../../lib/repo/collab-writes";
 import { repoPage } from "../../../../../lib/repo/page";
 import { repoPullWrites } from "../../../../../lib/repo/pull-writes";
@@ -80,8 +80,9 @@ const timelineAfter = timelineCursor(Astro.url.searchParams.get(TIMELINE_AFTER))
 // the first 100 labels and milestones (1); then, in parallel, its merge box (1), the decision the
 // viewer holds on it (1, signed in), each menu narrowed by what was typed (1 each, only then), and
 // GET pull for its newest sessions and queue standing (1), and the other work changing its files
-// (1); then the people all of it names (1) and its bodies as HTML (at most 3: link facts, account
-// kinds and the render). At most 14.
+// (1); then the people all of it names (1), its bodies as HTML (at most 3: link facts, account
+// kinds and the render), and which other repositories its cross-references come from the viewer
+// reads (1, only when there are any). At most 15.
 const data = await load(Astro, async () => {
   const page = await onRepo(s, "repo pull page", (a) => PullsClient.page(a, found.repoId, num, timelineAfter === undefined ? {} : { timelineAfter }));
   const narrowed = (q: string) => (q === "" ? null : onRepo(s, "repo triage lists", (a) => IssuesClient.readLists(a, found.repoId, num, q, 100)));
@@ -97,7 +98,7 @@ const data = await load(Astro, async () => {
   const sessions = whole.sessions ?? [];
   const lineComments = page.threads.items.flatMap((t) => t.comments);
   const comments = [...page.timeline.head, ...(page.timeline.middle?.items ?? []), ...page.timeline.tail].flatMap((t) => (t.kind === "comment" ? [t.comment] : []));
-  const [who, html] = await Promise.all([
+  const [who, html, readable] = await Promise.all([
     nameAll(s, [
       ...pullIds(page.pull),
       ...timelineIds(page.timeline),
@@ -110,6 +111,7 @@ const data = await load(Astro, async () => {
       ...(whole.queueEntry === null ? [] : queueIds([whole.queueEntry])),
     ]),
     bodies(s, place, [page.pull.issue.body, ...comments.map((c) => c.body), ...page.reviews.map((r) => r.body), ...lineComments.map((c) => c.body)]),
+    readableNames(s, sourceRepoIds(page.timeline, found.repoId)),
   ]);
   return {
     page,
@@ -121,6 +123,7 @@ const data = await load(Astro, async () => {
     queue: { required: whole.queueRequired, queued: whole.queue !== null },
     whole,
     who,
+    readable,
     labels: byLabel?.labels ?? page.labels,
     milestones: (menuQ.milestones === menuQ.labels ? byLabel : byOther)?.milestones ?? page.milestones,
     html: {
@@ -161,7 +164,7 @@ const reviewComments = {
 };
 const pending = page.pending === null ? null : pendingOf(page.pending, who, Date.now());
 const held = data.held === null ? null : decisionOf(data.held, who);
-const win = windowOf(page.timeline, who, { origin: Astro.url.origin, here: place }, data.html.comments, (id) => {
+const win = windowOf(page.timeline, who, { origin: Astro.url.origin, here: place, readable: data.readable }, data.html.comments, (id) => {
   const r = byId.get(id);
   return r === undefined ? undefined : asEntry(r);
 });
