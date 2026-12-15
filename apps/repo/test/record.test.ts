@@ -25,6 +25,7 @@ const ZERO = "0".repeat(40);
 const A = "a".repeat(40);
 const B = "b".repeat(40);
 const C = "c".repeat(40);
+const D = "d".repeat(40);
 const SIG = "sig-1";
 /** git's times are whole seconds: these two commits share one. */
 const SECOND = 1_700_000_000_000;
@@ -124,7 +125,10 @@ function index(
 }
 
 /** A full answer at `builtFrom`: the root a project with a status file, and the index's part. */
-function full(builtFrom: string, issues: CodeRecordIssues): CodeRecordAnswer {
+function full(
+  builtFrom: string,
+  issues: CodeRecordIssues | null,
+): CodeRecordAnswer {
   return {
     githost: true,
     config: { tree: null, parsed: { keys: {}, warnings: [] } },
@@ -169,11 +173,12 @@ function push(
   old: string,
   oid: string,
   at: number,
+  name = "refs/heads/main",
 ): void {
   access.context.storage.transactionSync(() =>
     RefsOps.apply(
       access,
-      [{ name: "refs/heads/main", old, new: oid }],
+      [{ name, old, new: oid }],
       {
         act: actOf(1),
         reason: "push",
@@ -488,5 +493,188 @@ describe("record: reading it", () => {
       },
     ]);
     expect(out.closed).toBe(1);
+  });
+});
+
+describe("record: what a pass must not lose (plat-actors' review of /9)", () => {
+  const entry = (
+    subject: string,
+    sha: string,
+    at: number,
+    over: {
+      created?: boolean;
+      changed?: Record<string, { old: string | null; new: string | null }>;
+    },
+  ) => ({
+    subject,
+    sha,
+    at,
+    author: { name: "Alice", email: "7+alice@noreply.127.0.0.1" },
+    changed: over.changed ?? {},
+    body: false,
+    comments: [],
+    created: over.created ?? false,
+  });
+
+  it("keeps history in the order it happened, through a pass with no index, and prunes only what a finished rebuild lacks", async () => {
+    const out = await withCollab(async (plain) => {
+      const wrap = issue("issues/wrap.md", {
+        added_by: commit(A, SECOND),
+        changed_by: commit(A, SECOND),
+      });
+      const access = withEngine(
+        plain,
+        scripted(
+          [
+            full(A, index(A, [wrap])),
+            // One push, two commits: the engine walks newest first.
+            full(
+              B,
+              index(B, [wrap], "diff", {
+                entries: [
+                  entry("issues/wrap.md", C, SECOND + 2_000, {
+                    changed: { state: { old: "open", new: "closed" } },
+                  }),
+                  entry("issues/gone.md", B, SECOND + 1_000, { created: true }),
+                  entry("issues/wrap.md", B, SECOND + 1_000, {
+                    changed: { labels: { old: null, new: "bug" } },
+                  }),
+                ],
+                cut: [],
+              }),
+            ),
+            // A passing state: issues turned off by a config typo.
+            full(C, null),
+            // Fixed again: a rebuild, which has wrap.md and not gone.md.
+            full(D, index(D, [wrap])),
+          ],
+          [],
+        ),
+      );
+      const shas = (subject: string): string[] =>
+        RecordSql.selectHistory(access.context.sql, subject).map((e) => e.sha);
+      push(access, ZERO, A, T0);
+      await RecordOps.compute(access, T0);
+      await RecordOps.compute(access, T0 + 1);
+      const ordered = shas("issues/wrap.md");
+      await RecordOps.compute(access, T0 + 2);
+      const offline = shas("issues/wrap.md");
+      await RecordOps.compute(access, T0 + 3);
+      return {
+        ordered,
+        offline,
+        kept: shas("issues/wrap.md"),
+        gone: shas("issues/gone.md"),
+      };
+    });
+    expect(out.ordered).toEqual([B, C]);
+    expect(out.offline).toEqual([B, C]);
+    expect(out.kept).toEqual([B, C]);
+    expect(out.gone).toEqual([]);
+  });
+
+  it("pins every rebuild's tips, so pushes meanwhile neither restart it nor go untold", async () => {
+    const calls: RecordParams[] = [];
+    const out = await withCollab(async (plain) => {
+      const access = withEngine(
+        plain,
+        scripted(
+          [
+            full(A, index(A, [issue("issues/a.md")])),
+            // The engine's sig changed: a rebuild in two pages, at B.
+            full(B, index(B, [issue("issues/a.md")], { next: "issues/a.md" })),
+            {
+              githost: true,
+              places: {
+                from: B,
+                sig: "places",
+                projects: [""],
+                truncated: false,
+              },
+              built_from: B,
+              issues: index(B, [issue("issues/b.md")], { next: null }),
+            },
+            // The catch-up: what was filed while it ran, as a diff that tells.
+            full(
+              C,
+              index(
+                C,
+                [
+                  issue("issues/c.md", {
+                    added_by: commit(C, SECOND),
+                    changed_by: commit(C, SECOND),
+                  }),
+                ],
+                "diff",
+              ),
+            ),
+          ],
+          calls,
+        ),
+      );
+      push(access, ZERO, A, T0);
+      await RecordOps.compute(access, T0);
+      push(access, A, B, T0 + 10);
+      await RecordOps.compute(access, T0 + 20);
+      push(access, B, C, T0 + 30);
+      await RecordOps.compute(access, T0 + 40);
+      const armed = queued(access).some((m) => m.type === "record/compute");
+      await RecordOps.compute(access, T0 + 50);
+      return {
+        armed,
+        paths: RecordOps.files(access, {
+          kind: "issue",
+          project: "",
+          state: null,
+          after: "",
+          limit: 30,
+        }).items.map((f) => f.path),
+      };
+    });
+    expect(calls[2]).toMatchObject({
+      tips: [["refs/heads/main", B]],
+      issues: { cursor: "issues/a.md" },
+    });
+    expect(out.armed).toBe(true);
+    expect(calls[3]).toMatchObject({
+      tips: [["refs/heads/main", C]],
+      issues: { from: B, sig: SIG },
+    });
+    expect(out.paths).toEqual(["issues/a.md", "issues/b.md", "issues/c.md"]);
+  });
+
+  it("builds first at the push that brought the default branch, when another branch came before it", async () => {
+    const calls: RecordParams[] = [];
+    await withCollab(async (plain) => {
+      const access = withEngine(
+        plain,
+        scripted(
+          [
+            { built_from: null, ref: null },
+            full(B, index(B, [])),
+            full(C, index(C, [], "diff")),
+          ],
+          calls,
+        ),
+      );
+      push(access, ZERO, A, T0, "refs/heads/feature");
+      await RecordOps.compute(access, T0);
+      push(access, ZERO, B, T0 + 10);
+      // An issue filed before the pass runs.
+      push(access, B, C, T0 + 20);
+      await RecordOps.compute(access, T0 + 30);
+      await RecordOps.compute(access, T0 + 40);
+    });
+    expect(calls[1]?.tips).toEqual([
+      ["refs/heads/feature", A],
+      ["refs/heads/main", B],
+    ]);
+    expect(calls[2]).toMatchObject({
+      tips: [
+        ["refs/heads/feature", A],
+        ["refs/heads/main", C],
+      ],
+      issues: { from: B, sig: SIG },
+    });
   });
 });
