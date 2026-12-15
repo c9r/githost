@@ -937,10 +937,14 @@ class TenantDomain extends DurableObject<Env> {
           201,
         );
       case "DELETE /reach/invitations/:inviteId":
-        ReachOps.removeInvitation(access, param(params, "inviteId"));
+        await ReachOps.removeInvitation(access, param(params, "inviteId"));
         return noContent();
       case "POST /reach/invitations/:inviteId/accept": {
-        const member = ReachOps.accept(access, param(params, "inviteId"), now);
+        const member = await ReachOps.accept(
+          access,
+          param(params, "inviteId"),
+          now,
+        );
         return member === null ? noContent() : json(member);
       }
       default:
