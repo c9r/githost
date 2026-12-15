@@ -1030,6 +1030,43 @@ export class InboxDomain {
         until: null,
       });
     if (path.startsWith("/marks/")) return json({ previous: null });
+    // The viewer's watches, by watch id: atlas's src/ on main, its whole on no branch, and one in a
+    // repository the directory no longer has (left out of the page).
+    if (request.method === "GET" && path === "/watches")
+      return json({
+        watches: [
+          {
+            watchId: "w1",
+            repoId: 7,
+            ref: "refs/heads/main",
+            paths: ["src/**"],
+            createdAt: now - 3 * H,
+            updatedAt: now - 3 * H,
+            lastRangAt: now - H,
+          },
+          {
+            watchId: "w2",
+            repoId: 7,
+            ref: null,
+            paths: ["**"],
+            createdAt: now - 2 * H,
+            updatedAt: now - 2 * H,
+            lastRangAt: null,
+          },
+          {
+            watchId: "w3",
+            repoId: 999,
+            ref: null,
+            paths: ["**"],
+            createdAt: now - H,
+            updatedAt: now - H,
+            lastRangAt: null,
+          },
+        ],
+        next: null,
+      });
+    if (request.method === "DELETE" && /^\/watches\/[\w.~-]+$/.test(path))
+      return new Response(null, { status: 204 });
     if (path === "/messages") return json({ messageId: "m2" });
     if (
       request.method === "POST" &&

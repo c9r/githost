@@ -113,6 +113,7 @@ const PAGES: readonly (readonly [path: string, heading: string])[] = [
   ["/settings/runners/r1", "laptop"],
   ["/orgs/acceptance/settings/runners", "Acceptance"],
   ["/orgs/acceptance/agents", "Acceptance"],
+  ["/settings/watching", "Watching"],
   ["/orgs/acceptance/agents?new=1", "Acceptance"],
   ["/orgs/acceptance/settings/runners/r2", "Acceptance"],
   ["/settings/agents", "Agents"],
@@ -946,6 +947,39 @@ void describe("server rendering", () => {
     });
     assert.equal(restored.status, 200);
     assert.match(await restored.text(), /ghp_shownonce/);
+  });
+
+  void test("Watching lists the viewer's Inbox watches by repository, and unwatches one", async () => {
+    const cookie = `githost_session=${SESSION}`;
+    const page = await (
+      await fetch(`${base}/settings/watching`, { headers: { cookie } })
+    ).text();
+    // Named through the directory, linked as a folder on its branch and as the whole repository.
+    assert.match(page, /acceptance\/atlas/);
+    assert.match(page, />src\/</);
+    assert.match(page, />Everything</);
+    assert.match(page, /Last notified/);
+    // A repository the directory no longer has is left out.
+    assert.doesNotMatch(page, /value="w3"/);
+    const gone = await fetch(`${base}/settings/watching`, {
+      method: "POST",
+      body: new URLSearchParams({
+        action: "unwatch",
+        repo: "acceptance/atlas",
+        id: "w1",
+      }),
+      headers: {
+        cookie,
+        origin: base,
+        "content-type": "application/x-www-form-urlencoded",
+      },
+      redirect: "manual",
+    });
+    assert.equal(gone.status, 303);
+    assert.match(
+      gone.headers.get("location") ?? "",
+      /done=Unwatched\+in\+acceptance%2Fatlas/,
+    );
   });
 
   void test("the profile reads and writes the viewer's own Account on auth", async () => {
