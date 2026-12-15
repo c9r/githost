@@ -344,6 +344,23 @@ function code(action: string, p: Record<string, unknown>): Response {
           html: '<h1>Quote-aware fields</h1>\n<p>Commas inside quotes stay in their field.</p>\n<ul class="contains-task-list">\n<li class="task-list-item"><label><input type="checkbox" disabled=""> Doubled quotes</label></li>\n</ul>\n',
           truncated: false,
         });
+      // The decided decisions' own text (the stand-in's record serves their files).
+      if (path === "decisions/launch.md" || path === "decisions/naming.md") {
+        const launch = path === "decisions/launch.md";
+        return answered({
+          ref,
+          commit: oid(0xa0),
+          path,
+          name: launch ? "launch.md" : "naming.md",
+          oid: oid(0xb2),
+          size: 80,
+          markup: "markdown",
+          html: launch
+            ? "<h1>Launch on Monday?</h1>\n<p>The parser fix and its docs are both in.</p>\n"
+            : "<h1>Call it atlas?</h1>\n<p>The toolkit needs a name before 0.2 ships.</p>\n",
+          truncated: false,
+        });
+      }
       // A project's status, and its board's description, as their own files.
       if (path === "csv/status.md" || path === "issues/csv/README.md") {
         const status = path === "csv/status.md";
@@ -2681,7 +2698,7 @@ export class RepoDomain {
         "decisions/naming.md": {
           pushedBy: null,
           title: "Call it atlas?",
-          value: "Ship",
+          value: "atlas",
         },
       };
       const settled = decidedIn[path];
@@ -2710,7 +2727,13 @@ export class RepoDomain {
             id: null,
             issue: null,
             title: settled.title,
-            front: { options: ["Ship", "Wait"], decided: settled.value },
+            front: {
+              options:
+                path === "decisions/naming.md"
+                  ? ["atlas", "csvkit"]
+                  : ["Ship", "Wait"],
+              decided: settled.value,
+            },
             state: null,
             branch: null,
             diverged: false,
