@@ -167,7 +167,7 @@ const CI_FIXTURES = {
     caller: { kind: "anonymous" },
     body: null,
     status: 200,
-    answer: [{ oid: HEAD, state: "success" }],
+    answer: [{ oid: HEAD, state: "success", total: 1, failing: 0, pending: 0 }],
     match: [],
   } satisfies Fixture<null, Ci.CommitState[]>,
 };

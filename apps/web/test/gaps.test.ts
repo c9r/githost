@@ -33,8 +33,6 @@ const CEILING: readonly string[] = [
   "pull-suggestions",
   "pending-comments",
   "ci-log-download",
-  "ci-run-actor",
-  "ci-run-count",
   "ci-live",
   // web-account's, approved by platform-lead (2026-12-15).
   "invitation-agent-owner",
