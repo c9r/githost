@@ -2190,6 +2190,39 @@ describe("who's asking", () => {
     expect(wakes()).toEqual([[[A.stranger, A.member], []]]);
   });
 
+  it("doesn't wake an agent for a register.ts's notice, though the agent's own person set the hook off", async () => {
+    // The notice names who did it as its actor: waking on it would be on their say-so, with
+    // another's words (hooks-lead). pushhooks-effects.ts sends it so; the same without `reach` wakes.
+    const said = (
+      event: string,
+      reach?: Inbox.ReachChoice,
+    ): Inbox.Delivery => ({
+      ...delivery(1, {
+        event,
+        actor: { accountId: A.person, kind: "User", ownerId: null },
+        ...(reach === undefined ? {} : { reach }),
+      }),
+      subject: {
+        type: "Hook",
+        path: `triage|${event}`,
+        title: "look at this",
+        url: "/repos/1/issues/7",
+      },
+      reason: "hook",
+      state: { v: 1, now: { "said:triage": "x" }, was: { "said:triage": "" } },
+    });
+    const name = await gone();
+    await deliver(name, said("h1", "send"));
+    await settle(name);
+    await settle(name, 5 * 60_000);
+    expect(wakes()).toEqual([]);
+    expect(await reachOf(name)).toBe("send");
+    const without = await gone();
+    await deliver(without, said("h2"));
+    await settle(without);
+    expect(wakes()).toEqual([[[A.person], []]]);
+  });
+
   it("forgets how a change asked to be heard once it has been", async () => {
     const name = await gone();
     await deliver(

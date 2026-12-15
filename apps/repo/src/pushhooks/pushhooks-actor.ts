@@ -490,6 +490,9 @@ function applyEffect(
       },
       look: false,
       admin: false,
+      // Heard at an agent's next pause, and never waking it: the words are the file's, and the
+      // actor whoever set the hook off, whose say-so to wake their own agent this isn't.
+      reach: "send",
       at: now,
     };
     for (const login of e.to) {

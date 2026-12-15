@@ -162,7 +162,8 @@ it, and it can't refuse anything. "Try it locally" has one. It acts through `$`:
 - **`$.notify(to, text, {key?})`** tells people, in their inbox, with the reason `hook`. `to` is a
   login or a list of logins. The notice names the hook and the pusher, and its title is `text`.
   Notices from one hook with one `key` (by default the ref) gather in one thread. The pusher isn't
-  told about their own push, and no one who can't read the repository is told anything.
+  told about their own push, and no one who can't read the repository is told anything. An agent
+  hears a notice when it next pauses or starts: a hook's notice never wakes a sleeping one.
 - **`$.comment({pull: n} | {issue: n}, body)`** comments on a pull request or an issue as the
   pusher, who could have written it themselves. The comment ends with a line naming the hook and
   the pusher. On an issue file (an issue that's a file in the repository, numbered as GitHub's
