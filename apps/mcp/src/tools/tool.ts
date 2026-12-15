@@ -76,13 +76,102 @@ interface Tool {
 /** The most a result's text may be: under claude.ai's ~150,000 characters and Claude Code's 25,000-token default, with room. */
 const MAX_TEXT = 90_000;
 
-/** A tool result: the data as JSON text for the model, and the same as structured content. */
+/** No text field is cut shorter than this to make a result fit. */
+const MIN_FIELD = 200;
+const CUT_MARK = "… (cut: ";
+const CUT_NOTE =
+  "long text fields were cut to fit this result: ask for less (a smaller page, one item) to read them whole";
+
+/** Whether a string is one fitResult cut. */
+function isCut(s: string): boolean {
+  return s.includes(CUT_MARK) && s.endsWith(" more characters)");
+}
+
+/** How many strings in `v` fitResult cut. */
+function cutCount(v: unknown): number {
+  if (typeof v === "string") return isCut(v) ? 1 : 0;
+  if (Array.isArray(v)) return v.reduce((n: number, x) => n + cutCount(x), 0);
+  if (v !== null && typeof v === "object")
+    return Object.values(v).reduce((n: number, x) => n + cutCount(x), 0);
+  return 0;
+}
+
+/** `v` with every string longer than `limit` cut to it, saying how much went. */
+function cutTo(v: unknown, limit: number): unknown {
+  if (typeof v === "string")
+    return v.length > limit
+      ? v.slice(0, limit) +
+          CUT_MARK +
+          String(v.length - limit) +
+          " more characters)"
+      : v;
+  if (Array.isArray(v)) return v.map((x) => cutTo(x, limit));
+  if (v !== null && typeof v === "object")
+    return Object.fromEntries(
+      Object.entries(v).map(([k, x]) => [k, cutTo(x, limit)]),
+    );
+  return v;
+}
+
+/** The longest string in `v`. */
+function longestString(v: unknown): number {
+  if (typeof v === "string") return v.length;
+  if (Array.isArray(v))
+    return v.reduce((n: number, x) => Math.max(n, longestString(x)), 0);
+  if (v !== null && typeof v === "object")
+    return Object.values(v).reduce(
+      (n: number, x) => Math.max(n, longestString(x)),
+      0,
+    );
+  return 0;
+}
+
+/**
+ * `data` with its longest strings cut, all to one length, so its JSON fits in `max` characters,
+ * and how many were cut; undefined when even that can't fit it (its structure alone is too big).
+ * A cut string ends "… (cut: N more characters)": nothing is cut without saying so.
+ */
+function fitResult(
+  data: Readonly<Record<string, unknown>>,
+  max: number,
+): { data: Record<string, unknown>; cut: number } | undefined {
+  const size = (v: unknown) => JSON.stringify(v).length;
+  if (size(data) <= max) return { data: { ...data }, cut: 0 };
+  if (size(cutTo(data, MIN_FIELD)) > max) return undefined;
+  // The size only grows with the length kept: a binary search finds the longest that fits.
+  let lo = MIN_FIELD;
+  let hi = longestString(data);
+  while (lo < hi) {
+    const mid = Math.ceil((lo + hi) / 2);
+    if (size(cutTo(data, mid)) <= max) lo = mid;
+    else hi = mid - 1;
+  }
+  const out = cutTo(data, lo) as Record<string, unknown>;
+  return { data: out, cut: cutCount(out) };
+}
+
+/**
+ * A tool result: the data as JSON text for the model, and the same as structured content. Over
+ * MAX_TEXT, its longest text fields are cut to fit and `cut` says how many (fitResult); only a
+ * result whose structure alone is over is refused, with how to ask for less.
+ */
 function toolResult(
   isError: boolean,
-  data: Readonly<Record<string, unknown>>,
+  given: Readonly<Record<string, unknown>>,
   lead?: string,
 ): ToolResult {
+  let data: Readonly<Record<string, unknown>> = given;
   let text = JSON.stringify(data);
+  if (text.length > MAX_TEXT) {
+    const fit = fitResult(
+      { ...given, cut: { fields: 0, note: CUT_NOTE } },
+      MAX_TEXT,
+    );
+    if (fit !== undefined) {
+      data = { ...fit.data, cut: { fields: fit.cut, note: CUT_NOTE } };
+      text = JSON.stringify(data);
+    }
+  }
   if (text.length > MAX_TEXT) {
     const msg =
       "the result is over " +
@@ -157,4 +246,14 @@ function int(
 }
 
 export type { Tool, ToolArgs, ToolBindings, ToolContext, ToolResult };
-export { MAX_TEXT, READ, badArguments, failed, int, object, str, toolResult };
+export {
+  MAX_TEXT,
+  READ,
+  badArguments,
+  failed,
+  fitResult,
+  int,
+  object,
+  str,
+  toolResult,
+};

@@ -516,6 +516,9 @@ const renewAgent: Tool = {
 
 // ---- transcript ----
 
+/** Bytes one transcript read asks for: JSON-escaped, a page stays within a tool result. */
+const TRANSCRIPT_BYTES = 40_000;
+
 const transcript: Tool = {
   name: "transcript",
   title: "A report's transcript",
@@ -576,7 +579,8 @@ const transcript: Tool = {
         at(ctx, token),
         { accountId: report.id },
         id,
-        { from: offset },
+        // A page a result holds (MAX_TEXT 90,000 characters, escaping counted): as main's 40,000.
+        { from: offset, limit: TRANSCRIPT_BYTES },
       ),
     );
     return toolResult(false, {
