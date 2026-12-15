@@ -9,11 +9,13 @@
 // So the rule's SQL reads the rows as they are: no tombstones, no `present` flags.
 import type { SqlStorage } from "@cloudflare/workers-types";
 import migration0001 from "../../../migrations/reach/0001-reach.sql";
+import migration0002 from "../../../migrations/reach/0002-agent-grants.sql";
 import type { Migration } from "@githost/lib/migrate";
 import type * as Reach from "./reach.ts";
 
 const reachMigrations: readonly Migration[] = [
   { aspect: "reach", version: 1, name: "reach", sql: migration0001 },
+  { aspect: "reach", version: 2, name: "agent-grants", sql: migration0002 },
 ];
 
 const RANKED: readonly Reach.Role[] = [
@@ -699,37 +701,61 @@ function listInvitations(
     .toArray();
 }
 
-// ---- grant versions ----
+// ---- agent grants ----
 
-/** Keep the highest version delivered for an agent (deliveries may repeat). */
-function putGrantVersion(
+/** An agent's grant row: its version, and its limits as JSON (null: unrestricted). */
+type GrantRow = {
+  readonly version: number;
+  readonly limits: string | null;
+};
+
+/**
+ * Keep the newest grant delivered for an agent: a delivery at its row's version or newer replaces
+ * it (a repeat is the same grant), an older one changes nothing. Returns the row as it stands.
+ */
+function putGrant(
   sql: SqlStorage,
   accountId: number,
   version: number,
-): number {
-  return sql
-    .exec<{ readonly version: number }>(
-      "INSERT INTO grant_versions (account_id, version) VALUES (?, ?) " +
-        "ON CONFLICT (account_id) DO UPDATE SET version = MAX(version, excluded.version) " +
-        "RETURNING version",
+  limits: string | null,
+): GrantRow {
+  sql
+    .exec(
+      "INSERT INTO agent_grants (account_id, version, limits) VALUES (?, ?, ?) " +
+        "ON CONFLICT (account_id) DO UPDATE SET version = excluded.version, limits = excluded.limits " +
+        "WHERE excluded.version >= agent_grants.version RETURNING account_id",
       accountId,
       version,
+      limits,
     )
-    .one().version;
+    .toArray();
+  return sql
+    .exec<GrantRow>(
+      "SELECT version, limits FROM agent_grants WHERE account_id = ?",
+      accountId,
+    )
+    .one();
 }
 
-function selectGrantVersion(sql: SqlStorage, accountId: number): number {
-  return (
-    sql
-      .exec<{ readonly version: number }>(
-        "SELECT version FROM grant_versions WHERE account_id = ?",
-        accountId,
-      )
-      .toArray()[0]?.version ?? 0
-  );
+/** An agent's grant row here; undefined when none was delivered. */
+function selectGrant(sql: SqlStorage, accountId: number): GrantRow | undefined {
+  return sql
+    .exec<GrantRow>(
+      "SELECT version, limits FROM agent_grants WHERE account_id = ?",
+      accountId,
+    )
+    .toArray()[0];
 }
 
-export type { AccessRow, InvitationRow, MemberRow, Rank, RankOptions, TeamRow };
+export type {
+  AccessRow,
+  GrantRow,
+  InvitationRow,
+  MemberRow,
+  Rank,
+  RankOptions,
+  TeamRow,
+};
 export {
   reachMigrations as migrations,
   rankOf,
@@ -766,6 +792,6 @@ export {
   selectInvitation,
   removeInvitation,
   listInvitations,
-  putGrantVersion,
-  selectGrantVersion,
+  putGrant,
+  selectGrant,
 };

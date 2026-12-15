@@ -45,19 +45,51 @@ interface RoleAnswer {
   /** Folders and files narrowing writes; empty when no grant narrows them. */
   readonly paths: readonly GrantScope[];
   /**
-   * For an agent, its latest grant version (0 if never narrowed): read from this Tenant's own rows
-   * when it's the agent's home, else from the home's `GET /reach/grants/:accountId` inside this
-   * route (one Tenant → Tenant call). Null for a person.
+   * For an agent, its grant's version at its home Tenant: read from this Tenant's own rows when
+   * it's the agent's home, else from the home's `GET /reach/grants/:accountId` inside this route
+   * (one Tenant → Tenant call). Null for a person.
    */
   readonly grantVersion: number | null;
+  /**
+   * For an agent with a grant, the grant and its version: the limit its owner set, which can()
+   * applies beside the token's own (an expired one reads as no reach). Null for an unrestricted
+   * agent and for a person. An agent whose home holds no grant row isn't answered: 403 `no-grant`.
+   */
+  readonly grant: RoleGrant | null;
   /** The principal's teams in the org that owns the repository (protection's team bypass); empty otherwise. */
   readonly teams: readonly number[];
 }
 
-/** `GET /reach/grants/:accountId`: an agent homed here, its latest grant version. 404 for any other account. */
-interface GrantVersionAnswer {
+/**
+ * An agent's grant (system-design.md, claims): the limit its owner set, shaped like a token's own
+ * limits and within the same caps. It lives in the agent's home Tenant, delivered whole by auth on
+ * the Account stream (account/grant), and is read there on every call: never sealed.
+ */
+interface AgentGrant {
+  /** Permissions by GitHub name: `{contents: "write", issues: "read"}`. */
+  readonly scopes: Readonly<Record<string, "read" | "write">>;
+  /** Repository ids (at most MAX_GRANT_REPOS), or every repository the agent reaches. */
+  readonly repos: readonly number[] | "all";
+  /** Ref patterns narrowing writes (at most MAX_GRANT_REFS); null: every ref. */
+  readonly refs: readonly string[] | null;
+  /** Folders and files narrowing writes (at most MAX_GRANT_PATHS); null: every path. */
+  readonly paths: readonly string[] | null;
+  /** ms since the epoch; null: it doesn't expire. Expired reads as no reach, never as no limit. */
+  readonly expiresAt: number | null;
+}
+
+/** A grant as /reach/role answers it: with its version. */
+type RoleGrant = AgentGrant & { readonly version: number };
+
+/**
+ * `GET /reach/grants/:accountId`: an agent homed here, its grant's version and the grant (null:
+ * unrestricted). 404 for any other account, and for an agent whose grant hasn't been delivered:
+ * the caller refuses it (fail closed).
+ */
+interface GrantAnswer {
   readonly accountId: number;
   readonly version: number;
+  readonly grant: AgentGrant | null;
 }
 
 /** `POST /reach/members/which`: which of these accounts are the org's members, and which its owners. */
@@ -211,7 +243,9 @@ export type {
   RoleQuery,
   RoleAnswer,
   GrantScope,
-  GrantVersionAnswer,
+  AgentGrant,
+  GrantAnswer,
+  RoleGrant,
   WhichBody,
   WhichAnswer,
   MemberPut,

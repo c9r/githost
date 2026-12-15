@@ -2,8 +2,8 @@
 // another Tenant and the merge in repo; the fronts with a principal seal). The world: person's and
 // org's Tenants constructed, person owns org (its first owner), member is its member (invited and
 // accepted), personRepo is public in person's Tenant and orgRepo private in org's, the org's base
-// role is read, person's plan is delivered, person's agent is at grant version 3, and stranger
-// holds invitation 1 to org. test/tenant-domain.test.ts builds it through the routes.
+// role is read, person's plan is delivered, person's agent is at grant version 3 with AGENT_GRANT, org's
+// agent is unrestricted at version 0, and stranger holds invitation 1 to org. test/tenant-domain.test.ts builds it through the routes.
 
 import type * as Directory from "../../src/tenant/directory/directory.ts";
 import type * as Ingest from "../../src/tenant/ingest/ingest.ts";
@@ -32,6 +32,15 @@ const limits: Usage.Limits = {
   storageBytes: 1_000_000_000,
   repoCount: 100,
   ciSeconds: 120_000,
+};
+
+/** Person's agent's grant in the world: what its owner let it do. */
+const AGENT_GRANT: Reach.AgentGrant = {
+  scopes: { contents: "write", issues: "read" },
+  repos: "all",
+  refs: ["refs/heads/agent/*"],
+  paths: null,
+  expiresAt: null,
 };
 
 const TENANT_FIXTURES = {
@@ -201,6 +210,7 @@ const TENANT_FIXTURES = {
       refs: [],
       paths: [],
       grantVersion: null,
+      grant: null,
       teams: [],
     },
     match: ["role"],
@@ -230,6 +240,7 @@ const TENANT_FIXTURES = {
       refs: [],
       paths: [],
       grantVersion: null,
+      grant: null,
       teams: [],
     },
     match: ["role"],
@@ -262,12 +273,13 @@ const TENANT_FIXTURES = {
       refs: [],
       paths: [],
       grantVersion: 3,
+      grant: { ...AGENT_GRANT, version: 3 },
       teams: [],
     },
-    match: ["role"],
+    match: ["role", "grantVersion", "grant"],
   } satisfies Fixture<null, Reach.RoleAnswer>,
-  repoReadsAnAgentsGrantVersion: {
-    name: "Repo reads an agent's grant version at its home",
+  repoReadsAnAgentsGrant: {
+    name: "Repo reads an agent's grant at its home",
     method: "GET",
     route: "/reach/grants/:accountId",
     path: "/reach/grants/" + String(ACCOUNTS.agent),
@@ -280,9 +292,9 @@ const TENANT_FIXTURES = {
     },
     body: null,
     status: 200,
-    answer: { accountId: ACCOUNTS.agent, version: 3 },
-    match: ["accountId", "version"],
-  } satisfies Fixture<null, Reach.GrantVersionAnswer>,
+    answer: { accountId: ACCOUNTS.agent, version: 3, grant: AGENT_GRANT },
+    match: ["accountId", "version", "grant"],
+  } satisfies Fixture<null, Reach.GrantAnswer>,
   accountAsksWhichAccountsAreThe: {
     name: "Account asks which accounts are the org's members",
     method: "POST",
@@ -487,4 +499,4 @@ const TENANT_FIXTURES = {
   } satisfies Fixture<null, Usage.UsageAnswer>,
 };
 
-export { TENANT_FIXTURES };
+export { AGENT_GRANT, TENANT_FIXTURES };
