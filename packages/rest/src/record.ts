@@ -22,6 +22,8 @@ export const BOUNDS = {
   getProjects: 3,
   createProject: 2,
   changeColumns: 2,
+  getIssueSchema: 2,
+  getValueCounts: 2,
 } as const;
 
 /** An id's login, else its id as text (an account the directory no longer has). */
@@ -313,6 +315,38 @@ export async function getRecord(
   const summary = await RecordClient.readRecord(deps.collab, repo.id, project);
   const named = await namedByIds(deps.directory, authorIds(summary));
   return recordShape(summary, named, pageOf(deps.origin, repo, project), brief);
+}
+
+/**
+ * `GET /api/repos/:owner/:repo/issues/schema?project=`: the schema a project's issues follow, its
+ * text, and where the project's own file goes (the Repo's GET /record/schema, contents:read there).
+ * 2 calls: the repository, the schema.
+ */
+export async function getIssueSchema(
+  deps: Deps,
+  owner: string,
+  name: string,
+  project: string,
+): Promise<Record_.Schema> {
+  const repo = await repoByName(deps.directory, owner, name);
+  if (repo === undefined) throw notFound();
+  return RecordClient.readSchema(deps.collab, repo.id, project);
+}
+
+/**
+ * `GET /api/repos/:owner/:repo/issues/counts?project=`: what a project's issues' front matter
+ * holds, counted (the Repo's GET /record/counts, contents:read there). 2 calls: the repository,
+ * the counts.
+ */
+export async function getValueCounts(
+  deps: Deps,
+  owner: string,
+  name: string,
+  project: string,
+): Promise<Record_.ValueCounts> {
+  const repo = await repoByName(deps.directory, owner, name);
+  if (repo === undefined) throw notFound();
+  return RecordClient.readCounts(deps.collab, repo.id, project);
 }
 
 /** A record page's URL: the repository's Record tab, or a project's. */

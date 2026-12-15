@@ -107,4 +107,48 @@ async function columns(
   return json({ message: "Method Not Allowed" }, 405);
 }
 
-export { columns, getProjects, getRecord, postProject };
+/** `?project=`: a project's path, the root's when empty; slashes around it are ignored. */
+function projectOf(call: RestCall): string {
+  return (call.url.searchParams.get("project") ?? "").replace(/^\/+|\/+$/g, "");
+}
+
+/** @route GET /api/repos/:owner/:repo/issues/schema */
+async function getIssueSchema(
+  call: RestCall,
+  owner: string,
+  name: string,
+): Promise<Response> {
+  return json(
+    await Record_.getIssueSchema(
+      await depsOf(call, READ_METER),
+      owner,
+      name,
+      projectOf(call),
+    ),
+  );
+}
+
+/** @route GET /api/repos/:owner/:repo/issues/counts */
+async function getValueCounts(
+  call: RestCall,
+  owner: string,
+  name: string,
+): Promise<Response> {
+  return json(
+    await Record_.getValueCounts(
+      await depsOf(call, READ_METER),
+      owner,
+      name,
+      projectOf(call),
+    ),
+  );
+}
+
+export {
+  columns,
+  getIssueSchema,
+  getProjects,
+  getRecord,
+  getValueCounts,
+  postProject,
+};

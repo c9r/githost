@@ -909,6 +909,19 @@ async function routeRepos(routing: ApiRouting): Promise<Response> {
     s.length <= at + 2
   )
     return await RecordOps.columns(call, owner, name, s[at + 1]);
+  // A project's issue schema and its front matter counted (main's issues/schema, issues/counts).
+  if (
+    s.length === 4 &&
+    owner !== undefined &&
+    name !== undefined &&
+    area === "issues" &&
+    (s[3] === "schema" || s[3] === "counts")
+  ) {
+    if (routing.request.method !== "GET") return notAllowed();
+    return s[3] === "schema"
+      ? await RecordOps.getIssueSchema(call, owner, name)
+      : await RecordOps.getValueCounts(call, owner, name);
+  }
   if (
     s.length === 3 &&
     owner !== undefined &&
