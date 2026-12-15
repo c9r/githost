@@ -26,9 +26,9 @@ const DECISIONS_ROUTES: readonly Route[] = [
     method: "POST",
     path: "/decisions",
     accepts: write,
-    subrequests: 1,
+    subrequests: 3,
     summary:
-      "Ask a decision (issues:write): {kind: ask|merge, subject, askedOf, question}. An ask needs a question; a merge is asked on an open pull request. The same open question to the same account answers the one asked. 201 with Decisions.Read.",
+      "Ask a decision (issues:write): {kind: ask|merge, subject, askedOf, question}. askedOf is a person or agent who reads here (the Tenant's reach 1), not revoked or retired (the directory 1), else 422. An ask needs a question; a merge is asked on an open pull request. The same open question to the same account answers the one asked. 201 with Decisions.Read.",
   },
   {
     aspect: "decisions",
@@ -44,9 +44,9 @@ const DECISIONS_ROUTES: readonly Route[] = [
     method: "POST",
     path: "/decisions/:id(\\d+)",
     accepts: write,
-    subrequests: 1,
+    subrequests: 3,
     summary:
-      'Act on a decision (issues:write; the decision\'s rules decide the rest): {action: approve|feedback|delegate|take_back, to?: account id or "asker", note?}. Approving a review submits it as you; approving a merge turns on auto-merge as you, for the head approved; feedback needs a note. 200 with Decisions.Read.',
+      'Act on a decision (issues:write; the decision\'s rules decide the rest): {action: approve|feedback|delegate|take_back, to?: account id or "asker", note?}. An account `to` is checked as an ask\'s askedOf (the Tenant\'s reach 1, the directory 1). Approving a review submits it as you; approving a merge turns on auto-merge as you, for the head approved; feedback needs a note. 200 with Decisions.Read.',
   },
   {
     aspect: "decisions",
