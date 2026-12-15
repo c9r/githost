@@ -9,6 +9,7 @@ import type { Env } from "../../cloudflare";
 import type { Budget } from "../budget";
 import { serviceClaim } from "./claims";
 import { chargeAddress } from "./identity";
+import { reads, type Reads } from "@githost/directory/read";
 
 /** The caller's address as the anonymous limit counts it, and this isolate's memory of those over. */
 export interface Address {
@@ -30,6 +31,8 @@ export interface Services {
   signInInfo(): Promise<Service.SignInInfo>;
   /** Charge the caller's address one refusal on the AnonLimiter: whether it's still under. */
   chargeAddress(): Promise<boolean>;
+  /** The directory's reads (names for ids, display only), from the browser's read-your-writes bookmark. */
+  directory(): Promise<Reads>;
 }
 
 export function services(
@@ -38,7 +41,9 @@ export function services(
   rid: string,
   budget: Budget,
   address: Address,
+  bookmark: string | null,
 ): Services {
+  let dir: Reads | undefined;
   let info: Promise<Service.SignInInfo> | undefined;
   const claim = async (
     aud: "repo" | "auth",
@@ -68,6 +73,10 @@ export function services(
         });
       })();
       return info;
+    },
+    async directory() {
+      dir ??= reads((await env()).directory, bookmark ?? undefined);
+      return dir;
     },
     async chargeAddress() {
       const e = await env();

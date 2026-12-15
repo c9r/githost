@@ -6,6 +6,7 @@ import { HttpError } from "@githost/lib/http-error";
 import { toHttpErrorResponse } from "@githost/lib/http-error-response";
 import { nextPathSegment, type Routing } from "@githost/lib/routing";
 import type { Env } from "./cloudflare.ts";
+import { routeCodeService } from "./code/code-service.ts";
 import { routeGitService } from "./git/git-service.ts";
 import { engineFromEnv, type EnginePort } from "./packs/engine-port.ts";
 import { portsFromEnv } from "./repo/ports.ts";
@@ -24,6 +25,8 @@ async function routeService(
 ): Promise<Response> {
   const [segment, path] = nextPathSegment(routing.path);
   switch (segment) {
+    case "code":
+      return await routeCodeService({ ...routing, path }, ports.engine);
     case "git":
       return await routeGitService({ ...routing, path }, ports.engine);
     case "repos":

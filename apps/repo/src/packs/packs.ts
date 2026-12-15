@@ -207,10 +207,10 @@ export interface SurfaceAccess {
 /**
  * A code read: RepoService resolves the repository, the Repo DO authorizes the claim's principal to
  * read it, resolves refs named in `params` and fills in what is Repo state (branch and tag tips,
- * the default branch, protection, an archive's prefix), and EngineDomain answers; for commits, log,
- * history and blame the Repo DO joins who pushed each commit. Calls in RepoService: 2 for those
- * joined actions (D1, then the DO, which calls the engine itself), 3 for every other action and
- * every stream (D1, the DO, EngineDomain); 1 in the surface. Each action's params and answer are the engine's contract's (CodeActions, CodeStreams).
+ * the default branch, protection), and EngineDomain answers; for commits, log, history, compare
+ * and blame the Repo DO joins who pushed each commit. Calls in RepoService: 2 for a JSON action (D1,
+ * then the DO, which calls the engine itself), 3 for a stream (D1, the DO's plan, EngineDomain,
+ * whose bytes RepoService pipes); 1 in the surface (code-client.ts). Each action's params and answer are the engine's contract's (CodeActions, CodeStreams).
  */
 export interface CodeReadRequest<
   A extends keyof CodeActions = keyof CodeActions,

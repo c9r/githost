@@ -33,7 +33,11 @@ import {
   stopBuilds,
 } from "./build.ts";
 import { env } from "./env.ts";
-import { buildSystem, systemProjects } from "./system.ts";
+import { RESOURCES } from "../config/all-resources.ts";
+import { LOCAL_ORIGIN } from "../config/resources.ts";
+import { type Role, WORKERS } from "../config/workers.ts";
+import { applyD1Migrations } from "./d1-migrations.ts";
+import { buildSystem, systemProjects, systemRoles } from "./system.ts";
 import { startWorkers } from "./workers.ts";
 
 const port = Number(env("PORT") ?? 8787);
@@ -184,21 +188,33 @@ log(`built (${since()})`);
 // ---- the Workers, router first, and the engine Worker's egress socket ----
 
 const keys = makeKeys();
-const projects = systemProjects({
-  acceptanceToken: token,
-  keys,
-  vars: { engine: { ENGINE_URL: `http://127.0.0.1:${String(enginePort)}` } },
-}).map((p) =>
-  p.dir.endsWith("/apps/engine")
-    ? {
-        ...p,
-        dev: {
-          unsafeDirectSockets: [
-            { host: "127.0.0.1", port: egressPort, entrypoint: "EngineEgress" },
-          ],
-        },
-      }
-    : p,
+// Every var config fills with the local origin (PUBLIC_ORIGIN, mcp's MCP_ORIGIN) names the origin
+// this serve answers on, so the URLs the host hands out (a repository's clone url) reach it.
+const origin = `http://127.0.0.1:${String(port)}`;
+const vars: Partial<Record<Role, Readonly<Record<string, string>>>> = {};
+for (const role of systemRoles())
+  for (const [name, value] of Object.entries(RESOURCES[role]("local").vars))
+    if (value === LOCAL_ORIGIN) vars[role] = { ...vars[role], [name]: origin };
+vars.engine = {
+  ...vars.engine,
+  ENGINE_URL: `http://127.0.0.1:${String(enginePort)}`,
+};
+const projects = systemProjects({ acceptanceToken: token, keys, vars }).map(
+  (p) =>
+    p.dir.endsWith("/apps/engine")
+      ? {
+          ...p,
+          dev: {
+            unsafeDirectSockets: [
+              {
+                host: "127.0.0.1",
+                port: egressPort,
+                entrypoint: "EngineEgress",
+              },
+            ],
+          },
+        }
+      : p,
 );
 try {
   miniflare = await startWorkers({
@@ -214,6 +230,26 @@ try {
   await shutdown(1);
 }
 log(`Workers up (${since()})`);
+
+// Each D1 a system Worker owns, migrated as a deploy migrates it: a local D1 starts empty.
+try {
+  for (const role of systemRoles()) {
+    const dir = WORKERS.find((w) => w.role === role)?.dir ?? "";
+    for (const d of RESOURCES[role]("local").d1) {
+      const db = await miniflare?.getD1Database(d.binding, `githost-${role}`);
+      if (db === undefined) continue;
+      const applied = await applyD1Migrations(
+        db,
+        join(import.meta.dirname, "..", dir, d.migrationsDir),
+      );
+      if (applied.length > 0)
+        log(`${role}'s ${d.binding}: applied ${applied.join(", ")}`);
+    }
+  }
+} catch (e) {
+  log(`migrating the D1 databases failed: ${String(e)}`);
+  await shutdown(1);
+}
 
 // ---- the native engine, standing in for the Container ----
 

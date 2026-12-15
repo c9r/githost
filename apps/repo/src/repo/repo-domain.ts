@@ -19,6 +19,7 @@ import type { Env } from "../cloudflare.ts";
 import { routeCi } from "../ci/ci-http.ts";
 import { routeDecisions } from "../decisions/decisions-http.ts";
 import * as DecisionsSql from "../decisions/decisions-sql.ts";
+import { routeCode } from "../code/code-routes.ts";
 import * as CiSql from "../ci/ci-sql.ts";
 import * as EventsSql from "../events/events-sql.ts";
 import { routeIssues } from "../issues/issues-http.ts";
@@ -108,6 +109,7 @@ const ASPECT_ROUTES: Readonly<Record<string, AspectRouter>> = {
   // segment over when it lands, and hands that one row to routePulls.
   commits: routePulls,
   git: GitRoutes.routeGit,
+  code: routeCode,
   ci: routeCi,
 };
 

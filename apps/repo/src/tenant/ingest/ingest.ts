@@ -144,6 +144,21 @@ interface RepoVisibilityEvent extends StreamEventBase {
   readonly visibility: Directory.Visibility;
 }
 
+/**
+ * Repo's facts about a repository, as they stand after a change: sent with repo/created, after an
+ * edit, and after a push. Each replaces the last.
+ */
+interface RepoFactsEvent extends StreamEventBase {
+  readonly type: "repo/facts";
+  readonly repoId: number;
+  readonly description: string | null;
+  readonly defaultBranch: string | null;
+  readonly parentId: number | null;
+  readonly updatedAt: number;
+  /** The last push to any ref; null before the first. */
+  readonly pushedAt: number | null;
+}
+
 /** The repository left this Tenant (deleted, or transferred to another owner, whose Tenant gets `repo/created`). */
 interface RepoRemovedEvent extends StreamEventBase {
   readonly type: "repo/removed";
@@ -176,6 +191,7 @@ type RepoEvent =
   | RepoCreatedEvent
   | RepoRenamedEvent
   | RepoVisibilityEvent
+  | RepoFactsEvent
   | RepoDeletedEvent
   | RepoRemovedEvent
   | FeedEvent
@@ -219,6 +235,7 @@ export type {
   RepoCreatedEvent,
   RepoRenamedEvent,
   RepoVisibilityEvent,
+  RepoFactsEvent,
   RepoDeletedEvent,
   RepoRemovedEvent,
   FeedEvent,
