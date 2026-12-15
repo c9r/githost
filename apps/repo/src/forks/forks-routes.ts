@@ -39,9 +39,18 @@ const FORKS_ROUTES: readonly Route[] = [
     method: "POST",
     path: "/forks/lend",
     accepts: [FORK],
-    subrequests: 0,
+    subrequests: 2,
     summary:
-      "In a pull's head repository (or a fork's parent), for the other's read ({base, networkId, visibility, track?, ref?} → {keys, tip?, packs?}): its live pack keys, for one grant over both (forks.md, fork reads). 403 when it isn't in that network; 422 when the borrower's visibility is wider than its own (a loan never shows objects to more readers). Checked on every loan, never cached. `track`: a branch the base opens a pull from; its pushes then tell the base (forks/sync-outgoing). `ref`: a branch whose tip it answers, with its packs whole (merge-upstream).",
+      "In a pull's head repository (or a fork's parent), for the other's read ({base, networkId, visibility, reader, track?, ref?} → {keys, tip?, packs?}): its live pack keys, for one grant over both (forks.md, fork reads). 403 when it isn't in that network; 422 when the borrower's visibility is wider than its own (a loan never shows objects to more readers). Checked on every loan, never cached, and only while `reader` (merge-upstream's caller, or a pull's author) reads it here: can() for them, the Tenant's role 1 and an agent's home grant 1; 403 `unreadable` otherwise. `track`: a branch the base opens a pull from; its pushes then tell the base (forks/sync-outgoing). `ref`: a branch whose tip it answers, with its packs whole (merge-upstream).",
+  },
+  {
+    aspect: "forks",
+    method: "POST",
+    path: "/forks/readers",
+    accepts: [FORK],
+    subrequests: 1,
+    summary:
+      "In a pull's head repository, for a base following its push ({readers: [{accountId, ownerId}] ≤ 64} → {readers}): those who read it here now. Everyone for a public repository; the owner and the owner's agents; else the Tenant's roles 1. A pull follows its head only while its author reads it (hardening M1).",
   },
   {
     aspect: "forks",
@@ -59,7 +68,7 @@ const FORKS_ROUTES: readonly Route[] = [
     accepts: [FORK],
     subrequests: 0,
     summary:
-      "In a base, from a head repository whose branch moved ({head, ref, before, after, forced, by} → {open}): each open pull that branch heads here follows it, as a push here would (the outdate and the compute queued). `open` 0 tells the head to forget this base.",
+      "In a base, from a head repository whose branch moved ({head, ref, before, after, forced, by} → {open}): its open pulls from that branch follow it in one queued forks/follow, each while its author still reads the head (hardening M1), as a push here would move them (the outdate and the compute queued). `open` 0 tells the head to forget this base.",
   },
   {
     aspect: "forks",

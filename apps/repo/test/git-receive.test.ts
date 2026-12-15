@@ -115,6 +115,7 @@ async function repository(
       forks: unusedForks,
       runner: NO_RUNNER,
       tenant: {
+        roles: () => Promise.reject(new Error("no roles batch here")),
         role: async () => ({
           role: tenant.role,
           epoch: 1,
