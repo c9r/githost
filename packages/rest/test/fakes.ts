@@ -404,7 +404,6 @@ function tenantHandler(
       // By id, as rest asks: the login cursor is null.
       cursor: null,
       total: asked.length,
-      cursor: null,
     } satisfies Reach.MembersAnswer;
   }
   if (path === "GET /reach/teams" && id === ORG) {
