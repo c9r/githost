@@ -5,6 +5,7 @@ import * as IssuesSql from "../issues/issues-sql.ts";
 import * as PullsSql from "../pulls/pulls-sql.ts";
 import type * as Events from "../events/events.ts";
 import type * as Repo from "../repo/repo.ts";
+import { SEARCH_TEXT } from "../tenant/ingest/ingest.ts";
 import type * as Reviews from "../tenant/reviews/reviews.ts";
 import { MAX_FEED_PAYLOAD, type Outgoing } from "./replication.ts";
 import type { SqlStorage } from "@cloudflare/workers-types";
@@ -54,6 +55,25 @@ function pullOf(
   };
 }
 
+/** Comments one item's search text reads at most; the text stops sooner at SEARCH_TEXT characters. */
+const SEARCH_COMMENTS = 100;
+
+/**
+ * What the Tenant's search finds words in: the body, then the comments oldest first, to
+ * SEARCH_TEXT characters (never half a surrogate pair).
+ */
+function searchText(sql: SqlStorage, number: number, body: string): string {
+  let text = body;
+  for (const c of IssuesSql.selectCommentBodies(sql, number, SEARCH_COMMENTS)) {
+    if (text.length >= SEARCH_TEXT) break;
+    text += "\n" + c;
+  }
+  if (text.length <= SEARCH_TEXT) return text;
+  const cut = text.slice(0, SEARCH_TEXT);
+  const last = cut.charCodeAt(cut.length - 1);
+  return last >= 0xd800 && last <= 0xdbff ? cut.slice(0, -1) : cut;
+}
+
 /** An issue or pull request as the Tenant's review index keeps it; removed once it's gone. */
 function review(sql: SqlStorage, repoId: number, number: number): Outgoing {
   const row = IssuesSql.selectRow(sql, number);
@@ -75,7 +95,11 @@ function review(sql: SqlStorage, repoId: number, number: number): Outgoing {
     comments: row.comments,
     pull: row.isPull !== 0 ? pullOf(sql, repoId, number) : null,
   };
-  return { type: "review/upsert", entry };
+  return {
+    type: "review/upsert",
+    entry,
+    text: searchText(sql, number, row.body),
+  };
 }
 
 /** A feed payload, without its fields when they'd outgrow a feed row. */
@@ -132,6 +156,21 @@ function translate(
     default:
       break;
   }
+  // An issue or pull request, or a comment on one (its payload names which): the entry it changes
+  // goes with the row, so the Tenant's count, order and search text follow every comment.
+  const onIssue = Reflect.get(event.payload, "issue");
+  const number =
+    event.subject.kind === "issue-comment"
+      ? typeof onIssue === "number"
+        ? onIssue
+        : 0
+      : Number(event.subject.id);
+  const about =
+    (event.subject.kind === "issue" ||
+      event.subject.kind === "pull" ||
+      event.subject.kind === "issue-comment") &&
+    Number.isSafeInteger(number) &&
+    number > 0;
   const feed: Outgoing = {
     type: "feed/event",
     repoId,
@@ -139,12 +178,10 @@ function translate(
     kind: event.type,
     payload: feedPayload(event.payload),
     involved: event.mentions ?? [],
+    subject: { kind: event.subject.kind, id: event.subject.id },
+    // The title as it stands at the event, so every row names what it's about.
+    title: about ? (IssuesSql.selectRow(sql, number)?.title ?? null) : null,
   };
-  const number = Number(event.subject.id);
-  const about =
-    (event.subject.kind === "issue" || event.subject.kind === "pull") &&
-    Number.isSafeInteger(number) &&
-    number > 0;
   if (about) return [feed, review(sql, repoId, number)];
   // A push moves pushedAt, which the Tenant's `pushed` order reads.
   return event.type === "refs.pushed" ? [feed, facts(repo)] : [feed];

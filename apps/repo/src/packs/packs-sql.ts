@@ -6,10 +6,12 @@ import type { Job } from "@githost/engine/contract";
 import type { Migration } from "@githost/lib/migrate";
 import migration0001 from "../../migrations/packs/0001-packs.sql";
 import migration0002 from "../../migrations/packs/0002-pack-jobs.sql";
+import migration0003 from "../../migrations/packs/0003-receive-seal.sql";
 
 const packsMigrations: readonly Migration[] = [
   { aspect: "packs", version: 1, name: "packs", sql: migration0001 },
   { aspect: "packs", version: 2, name: "pack-jobs", sql: migration0002 },
+  { aspect: "packs", version: 3, name: "receive-seal", sql: migration0003 },
 ];
 
 /** A pack's cut: the commits it starts from and the tips it reaches (the stream plan's). */
@@ -47,6 +49,9 @@ interface ReceiveVal {
   readonly packKey: string;
   readonly reservation: string;
   readonly exp: number;
+  /** The SHA-256 (hex) of the claim token that started it, and when: its commit may present it late. */
+  readonly sealHash: string | null;
+  readonly startedAt: number;
 }
 
 type PackRow = {
@@ -64,6 +69,8 @@ type ReceiveRow = {
   readonly pack_key: string;
   readonly reservation: string;
   readonly exp: number;
+  readonly seal_hash: string | null;
+  readonly started_at: number | null;
 };
 
 const split = (s: string): string[] => (s === "" ? [] : s.split(","));
@@ -153,19 +160,41 @@ function insertGarbage(
 
 function insertReceive(sql: SqlStorage, r: ReceiveVal): void {
   sql.exec(
-    "INSERT INTO receives (id, pack_key, reservation, exp) VALUES (?, ?, ?, ?)",
+    "INSERT INTO receives (id, pack_key, reservation, exp, seal_hash, started_at) " +
+      "VALUES (?, ?, ?, ?, ?, ?)",
     r.id,
     r.packKey,
     r.reservation,
     r.exp,
+    r.sealHash,
+    r.startedAt,
   );
+}
+
+/** The claim a live receive was started under, and when: undefined once it's gone or past its expiry. */
+function receiveSeal(
+  sql: SqlStorage,
+  id: string,
+  now: number,
+): { sealHash: string; startedAt: number } | undefined {
+  const [row] = sql
+    .exec<{ seal_hash: string | null; started_at: number | null }>(
+      "SELECT seal_hash, started_at FROM receives WHERE id = ? AND exp >= ?",
+      id,
+      now,
+    )
+    .toArray();
+  return row === undefined || row.seal_hash === null || row.started_at === null
+    ? undefined
+    : { sealHash: row.seal_hash, startedAt: row.started_at };
 }
 
 /** Take the receive `id` out: what start recorded, or undefined when it's gone (committed or expired). */
 function takeReceive(sql: SqlStorage, id: string): ReceiveVal | undefined {
   const [row] = sql
     .exec<ReceiveRow>(
-      "DELETE FROM receives WHERE id = ? RETURNING id, pack_key, reservation, exp",
+      "DELETE FROM receives WHERE id = ? " +
+        "RETURNING id, pack_key, reservation, exp, seal_hash, started_at",
       id,
     )
     .toArray();
@@ -176,6 +205,8 @@ function takeReceive(sql: SqlStorage, id: string): ReceiveVal | undefined {
         packKey: row.pack_key,
         reservation: row.reservation,
         exp: row.exp,
+        sealHash: row.seal_hash,
+        startedAt: row.started_at ?? 0,
       };
 }
 
@@ -373,6 +404,7 @@ export {
   insertPack as insert,
   insertGarbage,
   insertReceive,
+  receiveSeal,
   takeReceive,
   selectForget,
   dropForgotten,

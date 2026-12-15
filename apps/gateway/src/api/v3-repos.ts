@@ -20,7 +20,7 @@ import { ownValue } from "../own";
 import { feedRow, NOT_IN_FEED, type OutEvent } from "../events/feed";
 import { actorId, REPO_EVENTS_MAX } from "../events/emit";
 import { normalizePattern, validPattern } from "../patterns";
-import type { AccountRef } from "../registry";
+import type { AccountRef } from "../directory/directory";
 import type { Actor } from "../repo";
 import { permissionsOf } from "./permissions";
 import { iso, repoShape, simpleUser } from "./shapes";
@@ -42,11 +42,8 @@ import {
   type V3Ctx,
 } from "./v3";
 import { param } from "./param";
-import {
-  accountsForWrite,
-  lookupAccounts,
-  lookupAccountsWithChain,
-} from "../registry-client";
+import { accountsForWrite } from "../directory/accounts-d1";
+import { lookupAccounts, lookupAccountsWithChain } from "../registry-client";
 import { hideRemoved, tenantOfRepo } from "../events/tenant-reads";
 import { ACCEPTANCE_TENANT, bySourceRole, type PeopleSource } from "../tenant";
 
@@ -124,7 +121,7 @@ const gitUrl = (c: V3Ctx) => {
 /**
  * The repository as GitHub answers it, for the caller: the Repo DO's access table and summary, in
  * parallel (2 calls). The owner's id is kept there; a repository from before it was kept gets it
- * from the Registry once, and keeps it (2 more calls, that one time).
+ * from the directory once, and keeps it (2 more calls, that one time).
  */
 export async function repoNow(c: V3Ctx) {
   const [info, sum] = await Promise.all([

@@ -52,7 +52,7 @@ const next = path
 const paged = !!(after || cursor);
 const timedOut = "timedOut" in page;
 ---
-<Layout title={`${path ? `History of ${path}` : "Commits"} · ${name}`} repo={{ name, tab: "code", code: "commits" }}>
+<Layout title={`${path ? `History of ${path}` : "Commits"} · ${name}`} repo={{ name, tab: "code", code: "commits", detail: found.detail, openPulls: found.openPulls }}>
   <PageHeader title={path ? `History of ${path}` : "Commits"} named={!path}>{branches.length === 0 && <Fragment slot="description">on {shown}</Fragment>}</PageHeader>
   <div class="stack">
     {branches.length > 0 && (

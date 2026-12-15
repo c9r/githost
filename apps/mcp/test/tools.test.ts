@@ -28,6 +28,7 @@ import { at, callTool, rpc } from "./rpc.ts";
 const VALID_ARGS: Readonly<Record<string, Readonly<Record<string, unknown>>>> =
   {
     repos: { limit: 30 },
+    record: { repo: "mona/kiosk" },
     notifications: { reason: "watch", all: true },
     read_notification: { id: "7" },
     ack_delivery: { id: "d-1" },
@@ -193,6 +194,8 @@ const WHO: Account.WhoAmI = {
     goalSetBy: 101,
     goalVersion: 0,
     endedBy: null,
+    wokenBy: null,
+    wokenAt: null,
     kept: null,
     guide: null,
   },
@@ -231,6 +234,8 @@ const SCOUT_SESSION: Session.View = {
   goalSetBy: 101,
   goalVersion: 1,
   endedBy: null,
+  wokenBy: null,
+  wokenAt: null,
   kept: null,
   guide: null,
 };
@@ -375,6 +380,106 @@ const REVIEWS_BLOCKER = {
 };
 
 /** The Repo's answers to the issue, pull and merge tools' calls. */
+/** A root record page, as the repository object answers it (one branch past the list). */
+const RECORD_COMMIT = {
+  sha: HEAD,
+  subject: "Wrap the header",
+  at: Date.UTC(2026, 11, 3),
+  author: { accountId: 101, name: "Mona" },
+};
+const RECORD_PROJECT = {
+  path: "web",
+  name: "web",
+  parent: "",
+  statusPath: "web/STATUS.md",
+  statusLine: "Shipping the header.",
+  plan: null,
+  last: RECORD_COMMIT,
+  authors: [{ accountId: 101, name: "Mona" }],
+  branch: null,
+  below: 2,
+};
+const RECORD = {
+  pending: false,
+  computedAt: Date.UTC(2026, 11, 3),
+  config: {
+    status: ["STATUS.md"],
+    plan: ["PLAN.md"],
+    include: [],
+    exclude: [],
+    branch: "project/{name}",
+    issues: "issues",
+    decisions: "decisions",
+  },
+  ref: "refs/heads/main",
+  builtFrom: HEAD,
+  configError: null,
+  configWarnings: [],
+  status: {
+    path: "STATUS.md",
+    branch: "refs/heads/main",
+    markdown: "# Kiosk",
+    html: "<h1>Kiosk</h1>",
+    truncated: false,
+    tooLarge: null,
+    last: RECORD_COMMIT,
+  },
+  plan: null,
+  projectsTruncated: false,
+  notes: [],
+  branches: [
+    {
+      name: "refs/heads/wrap",
+      sha: HEAD,
+      ahead: 2,
+      behind: 1000,
+      capped: true,
+      aheadCapped: false,
+      behindCapped: true,
+      last: RECORD_COMMIT,
+    },
+  ],
+  branchesTotal: 3,
+  branchesTruncated: true,
+  activity: [{ ...RECORD_COMMIT, branch: "refs/heads/main", project: "web" }],
+  forYou: [],
+  project: null,
+  projects: [RECORD_PROJECT],
+  projectsTotal: 1,
+  projectActivity: [],
+  activityMore: false,
+  decisions: {
+    open: [
+      {
+        path: "decisions/width.md",
+        project: "",
+        kind: "decision",
+        number: null,
+        id: null,
+        issue: null,
+        title: "Header width",
+        front: { for: "@mona", options: ["wrap", "clip"] },
+        state: null,
+        branch: null,
+        diverged: false,
+        added: {
+          sha: HEAD,
+          at: RECORD_COMMIT.at,
+          author: RECORD_COMMIT.author,
+        },
+        changed: null,
+        edited: false,
+        decision: { oid: null, decided: null, known: true, feedback: null },
+      },
+    ],
+    openTotal: 1,
+    forYou: [],
+    decided: [],
+    decidedMore: false,
+  },
+  issues: { forYou: [], forYouMore: false },
+};
+
 function repoAnswer(s: Sent): Answer {
   if (s.path === "/pulls/7/merge" && s.method === "PUT")
     return at(s.body, "sha") === BLOCKED
@@ -461,6 +566,8 @@ function repoAnswer(s: Sent): Answer {
         version: "v1",
       },
     };
+  if (s.path === "/record" || s.path.startsWith("/record?"))
+    return { status: 200, body: RECORD };
   if (s.path.startsWith("/issues?"))
     return {
       status: 200,
@@ -974,6 +1081,74 @@ describe("the merge tools", () => {
     ]);
     const tool = ALL_TOOLS.find((t) => t.name === "merge_pull_request");
     expect(w.repoCalls().length).toBeLessThanOrEqual(tool?.bound ?? 0);
+  });
+
+  it("record reads the page in one Repo call, names its authors, and keeps the top when brief", async () => {
+    const w = fakeWorld({ repo: repoAnswer });
+    const r = await callTool(w, w.accounts.agent.token, "record", {
+      repo: "mona/kiosk",
+    });
+    expect(at(r.body, "result", "isError")).toBeUndefined();
+    expect(at(r.body, "result", "structuredContent")).toMatchObject({
+      pending: false,
+      config: { decisions: "decisions" },
+      status: { path: "STATUS.md", markdown: "# Kiosk" },
+      branches: [
+        { name: "refs/heads/wrap", ahead_capped: false, behind_capped: true },
+      ],
+      branches_total: 3,
+      branches_truncated: true,
+      projects: [
+        {
+          path: "web",
+          status_line: "Shipping the header.",
+          below: 2,
+          last: { author: { login: "mona", name: "Mona" } },
+        },
+      ],
+      activity: [{ sha: HEAD, author: { login: "mona" }, project: "web" }],
+      activity_more: false,
+      decisions: {
+        open: [
+          {
+            path: "decisions/width.md",
+            options: ["wrap", "clip"],
+            for: ["@mona"],
+            decided: null,
+            decided_by: null,
+            known: true,
+            asked_by: { login: "mona", name: "Mona", pushed_by: null },
+            feedback: null,
+          },
+        ],
+        open_total: 1,
+        decided_more: false,
+      },
+      issues: { for_you: [], for_you_more: false },
+    });
+    expect(
+      w
+        .repoCalls()
+        .filter((c) => c.to === "repo")
+        .map((c) => c.method + " " + c.path),
+    ).toEqual(["GET /record"]);
+    const tool = ALL_TOOLS.find((t) => t.name === "record");
+    expect(w.repoCalls().length).toBeLessThanOrEqual(tool?.bound ?? 0);
+    const brief = await callTool(w, w.accounts.agent.token, "record", {
+      repo: "mona/kiosk",
+      project: "/web/",
+      brief: true,
+    });
+    const top = at(brief.body, "result", "structuredContent");
+    expect(top).toMatchObject({
+      brief: true,
+      status: { path: "STATUS.md" },
+      projects: [{ path: "web", below: 2 }],
+    });
+    expect(at(top, "branches")).toBeUndefined();
+    expect(at(top, "activity")).toBeUndefined();
+    expect(at(top, "page")).toMatch(/\/mona\/kiosk\/record\?project=web$/);
+    expect(w.repoCalls().map((c) => c.path)).toContain("/record?project=web");
   });
 
   it("cancel_merge turns auto-merge off, or takes the pull out of the merge queue", async () => {

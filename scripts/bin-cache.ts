@@ -14,10 +14,13 @@
 //
 // Layout: <dir>/<name>/<key>/<name>, key = <source hash>-<host triple>-<rustc commit, 12 hex>.
 // Publishing copies to a temporary name beside it, fsyncs and renames: a reader sees the whole
-// binary or none. One builder per set of keys: <dir>/locks/<id> is taken by mkdir (atomic); the
-// others wait for what it publishes, and take a lock that is older than STALE_MS or whose owner
-// has exited. Each publish evicts entries unused for KEEP_DAYS, and all but the newest KEEP of
-// each binary.
+// binary or none. One builder per set of keys: <dir>/locks/<id> is taken by mkdir (atomic), and
+// its owner file is rewritten every HEARTBEAT_MS while the build runs. The others wait for what it
+// publishes, however long the build takes, and take the lock over only when its heartbeat has
+// stopped for STALE_MS or its owner has exited. A build under load can take most of an hour, so a
+// lock is judged by its heartbeat, never by its age: judged by age, a second checkout would
+// compile the same sources alongside a builder that was still working. Each publish evicts
+// entries unused for KEEP_DAYS, and all but the newest KEEP of each binary.
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
@@ -42,7 +45,10 @@ import { isAbsolute, join } from "node:path";
 /** Environment that changes what cargo builds without changing the source hash. */
 const UNCOVERED =
   /^(RUSTFLAGS|RUSTDOCFLAGS|CARGO_ENCODED_RUSTFLAGS|CARGO_BUILD_RUSTFLAGS|CARGO_BUILD_TARGET|CARGO_PROFILE_.*|CARGO_TARGET_.*_RUSTFLAGS|CARGO_TARGET_.*_LINKER)$/;
-export const STALE_MS = 30 * 60_000;
+/** How often a builder rewrites its lock's owner file. */
+export const HEARTBEAT_MS = 30_000;
+/** A lock whose heartbeat is this old is its owner's no longer: the owner was killed or hung. */
+export const STALE_MS = 5 * 60_000;
 export const KEEP_DAYS = 7;
 export const KEEP = 40;
 /** The default directory's KEEP: a person's few branches, not a program's many agents. */
@@ -152,9 +158,10 @@ export interface CacheOptions {
   hash: (name: string) => string;
   toolchain: string;
   log: (s: string) => void;
+  /** How long a lock's heartbeat may be silent before it is taken over (STALE_MS). */
   staleMs?: number;
-  /** How long to wait for another builder before building alongside it (without publishing). */
-  waitMs?: number;
+  /** How often this builder's heartbeat rewrites its lock (HEARTBEAT_MS). */
+  heartbeatMs?: number;
   pollMs?: number;
   /** How many entries of each binary to keep (KEEP by default). */
   keep?: number;
@@ -174,13 +181,17 @@ interface Owner {
   at: number;
 }
 
-const keyOf = (o: CacheOptions, name: string): string =>
+/** What names a cache entry: the source hash and the toolchain. */
+type Keyed = Pick<CacheOptions, "dir" | "hash" | "toolchain">;
+const keyOf = (o: Keyed, name: string): string =>
   `${o.hash(name)}-${o.toolchain}`;
-const entry = (o: CacheOptions, name: string): string =>
+const entry = (o: Keyed, name: string): string =>
   join(o.dir, name, keyOf(o, name));
 
 /** Every binary's cached path, touched (for eviction), or null if any is missing. */
-function lookup(o: CacheOptions): Record<string, string> | null {
+export function lookup(
+  o: Pick<CacheOptions, "dir" | "names" | "hash" | "toolchain">,
+): Record<string, string> | null {
   const paths: Record<string, string> = {};
   for (const n of o.names) {
     const p = join(entry(o, n), n);
@@ -197,7 +208,7 @@ function lookup(o: CacheOptions): Record<string, string> | null {
   return paths;
 }
 
-/** Whether a lock's owner is gone: too old, or its process exited (on this host). */
+/** Whether a lock's owner is gone: its heartbeat stopped, or its process exited (on this host). */
 function stale(lock: string, staleMs: number): boolean {
   let owner: Owner;
   try {
@@ -222,6 +233,22 @@ function stale(lock: string, staleMs: number): boolean {
   }
 }
 
+/** Write this process as the lock's owner, as of now: taking it, and each heartbeat. */
+function own(lock: string): void {
+  const owner = join(lock, "owner");
+  const tmp = `${owner}.${process.pid}.tmp`;
+  writeFileSync(
+    tmp,
+    JSON.stringify({
+      pid: process.pid,
+      host: hostname(),
+      at: Date.now(),
+    } satisfies Owner),
+  );
+  // Renamed into place, so a waiter never reads a half-written owner and judges it by the directory's age.
+  renameSync(tmp, owner);
+}
+
 /** Take the lock for this set of keys: true if taken, false if someone else holds it. */
 function tryLock(lock: string): boolean {
   try {
@@ -229,14 +256,7 @@ function tryLock(lock: string): boolean {
   } catch {
     return false;
   }
-  writeFileSync(
-    join(lock, "owner"),
-    JSON.stringify({
-      pid: process.pid,
-      host: hostname(),
-      at: Date.now(),
-    } satisfies Owner),
-  );
+  own(lock);
   return true;
 }
 
@@ -286,13 +306,13 @@ export function evict(
 /**
  * Each binary's path from the cache; if any is missing, `build` runs (it returns the built
  * binaries' paths) and its output is published, unless another builder of the same keys is at
- * work: then this waits for what that one publishes.
+ * work: then this waits for what that one publishes, for as long as its heartbeat lasts.
  */
 export async function cachedBuild(
   o: CacheOptions,
   build: () => Promise<Record<string, string>>,
 ): Promise<CacheResult> {
-  const { staleMs = STALE_MS, waitMs = 60 * 60_000, pollMs = 2000 } = o;
+  const { staleMs = STALE_MS, heartbeatMs = HEARTBEAT_MS, pollMs = 2000 } = o;
   const hit = lookup(o);
   if (hit !== null) return { paths: hit, built: false };
   const id = createHash("sha256")
@@ -301,7 +321,6 @@ export async function cachedBuild(
     .slice(0, 24);
   mkdirSync(join(o.dir, "locks"), { recursive: true });
   const lock = join(o.dir, "locks", id);
-  const t0 = Date.now();
   let said = false;
   while (!tryLock(lock)) {
     const done = lookup(o);
@@ -311,12 +330,6 @@ export async function cachedBuild(
       rmSync(lock, { recursive: true, force: true });
       continue;
     }
-    if (Date.now() - t0 > waitMs) {
-      o.log(
-        `bin cache: waited ${Math.round(waitMs / 60_000)} min for another build; building here, not publishing`,
-      );
-      return { paths: await build(), built: true };
-    }
     if (!said) {
       o.log(
         "bin cache: another checkout is building these binaries; waiting for it",
@@ -325,6 +338,12 @@ export async function cachedBuild(
     }
     await new Promise((r) => setTimeout(r, pollMs));
   }
+  const beat = setInterval(() => {
+    try {
+      own(lock);
+    } catch {}
+  }, heartbeatMs);
+  beat.unref();
   try {
     // Published while this one was taking the lock.
     const done = lookup(o);
@@ -348,6 +367,7 @@ export async function cachedBuild(
     evict(o.dir, o.names, Date.now(), o.keep ?? KEEP);
     return { paths, built: true };
   } finally {
+    clearInterval(beat);
     rmSync(lock, { recursive: true, force: true });
   }
 }

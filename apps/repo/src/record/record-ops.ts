@@ -35,6 +35,7 @@ import * as IssuesReach from "../issues/issues-reach.ts";
 import * as IssuesSql from "../issues/issues-sql.ts";
 import type * as Repo from "../repo/repo.ts";
 import * as RecordBoard from "./record-board.ts";
+import { configOf } from "./record-config.ts";
 import * as RecordPeople from "./record-people.ts";
 import * as RecordSchema from "./record-schema.ts";
 import * as RecordSql from "./record-sql.ts";
@@ -208,28 +209,6 @@ function docOf(
   };
 }
 
-/**
- * An index folder as record.rs reads it: the convention's when the config doesn't name it, the first
- * non-empty name (slashes trimmed) when it does; null when it's turned off (`issues: []`) or the
- * config doesn't parse.
- */
-function folderOf(
-  parsed: Extract<CodeRecordAnswer, { config: unknown }>["config"]["parsed"],
-  key: "issues" | "decisions",
-): string | null {
-  if ("error" in parsed) return null;
-  const v = parsed.keys[key];
-  if (v === undefined) return key;
-  const list = typeof v === "string" ? [v] : Array.isArray(v) ? v : [];
-  return (
-    list
-      .flatMap((x) =>
-        typeof x === "string" ? [x.replace(/^\/+|\/+$/g, "")] : [],
-      )
-      .find((f) => f !== "") ?? null
-  );
-}
-
 /** The summary and projects one full answer stores. */
 function shape(
   raw: Extract<CodeRecordAnswer, { config: unknown }>,
@@ -247,8 +226,7 @@ function shape(
   const top = (p: string | null): string | null => (p === "" ? null : p);
   return {
     body: {
-      issuesFolder: folderOf(parsed, "issues"),
-      decisionsFolder: folderOf(parsed, "decisions"),
+      config: configOf(parsed),
       ref: raw.ref,
       builtFrom: raw.built_from,
       configError: "error" in parsed ? parsed.error : null,
@@ -268,6 +246,8 @@ function shape(
         ahead: b.ahead,
         behind: b.behind,
         capped: b.capped,
+        aheadCapped: b.ahead_capped,
+        behindCapped: b.behind_capped,
         last: commit(b.last),
       })),
       branchesTotal: raw.branches_total,
@@ -301,6 +281,8 @@ function shape(
                 ahead: p.branch.ahead,
                 behind: p.branch.behind,
                 capped: p.branch.capped,
+                aheadCapped: p.branch.ahead_capped,
+                behindCapped: p.branch.behind_capped,
                 last: commit(p.branch.last),
                 statusLine: p.branch.status_line,
               },
@@ -922,6 +904,101 @@ function reachOf(stored: string | null): {
   return reach.length > 0 ? { reach } : {};
 }
 
+/** A decision file's facts, as the summary and the file read both give them. */
+function factsOf(r: RecordSql.ListedRow): Record_.DecisionFacts {
+  return {
+    oid: r.oid,
+    decided: signedOf(r.decided_sha, r.decided_at, r.decided_by),
+    known: r.known !== 0,
+    feedback: signedOf(r.feedback_sha, r.feedback_at, r.feedback_by),
+  };
+}
+
+function decisionOf(r: RecordSql.ListedRow): Record_.Decision {
+  return { ...fileOf(r), decision: factsOf(r) };
+}
+
+/** A front value as a list: a string is one item. */
+function valuesOf(
+  v: string | readonly string[] | undefined,
+): readonly string[] {
+  return v === undefined ? [] : typeof v === "string" ? [v] : v;
+}
+
+/** `login` as `for:` and `assignees:` name it: case aside, an "@" allowed. */
+function namesLogin(name: string, login: string): boolean {
+  return name.replace(/^@/, "").toLowerCase() === login.toLowerCase();
+}
+
+/**
+ * An open decision waits on `viewer` when `for:` names them (or names nobody and they administer
+ * the repository), or they asked it and someone has left feedback since.
+ */
+function waitsOn(d: Record_.Decision, viewer: Record_.Viewer): boolean {
+  const asked = valuesOf(d.front["for"]);
+  const named =
+    asked.length === 0
+      ? viewer.owner
+      : viewer.login !== null &&
+        asked.some(
+          (name) => viewer.login !== null && namesLogin(name, viewer.login),
+        );
+  const asker = d.added?.author.accountId ?? null;
+  return (
+    named ||
+    (d.decision.feedback !== null &&
+      asker !== null &&
+      asker === viewer.accountId)
+  );
+}
+
+/** A page's decisions (Record_.Decisions): two pages of rows and a count, under `project`. */
+function decisionsOf(
+  sql: SqlStorage,
+  project: string,
+  viewer: Record_.Viewer,
+): Record_.Decisions {
+  const open = RecordSql.selectDecisions(
+    sql,
+    project,
+    true,
+    Record_.DECISIONS_OPEN,
+  ).map(decisionOf);
+  const decided = RecordSql.selectDecisions(
+    sql,
+    project,
+    false,
+    Record_.DECISIONS_DECIDED + 1,
+  ).map(decisionOf);
+  return {
+    open,
+    openTotal: RecordSql.countOpenDecisions(sql, project),
+    forYou: open.filter((d) => waitsOn(d, viewer)),
+    decided: decided.slice(0, Record_.DECISIONS_DECIDED),
+    decidedMore: decided.length > Record_.DECISIONS_DECIDED,
+  };
+}
+
+/** The viewer's open issues under `project` (Record_.Issues); none for an anonymous viewer. */
+function assignedOf(
+  sql: SqlStorage,
+  project: string,
+  viewer: Record_.Viewer,
+): Record_.Issues {
+  if (viewer.login === null) return { forYou: [], forYouMore: false };
+  const rows = RecordSql.selectAssigned(
+    sql,
+    project,
+    viewer.login,
+    Record_.CLOSED_STATE,
+    Record_.ASSIGNED + 1,
+  );
+  return {
+    forYou: rows.slice(0, Record_.ASSIGNED).map(fileOf),
+    forYouMore: rows.length > Record_.ASSIGNED,
+  };
+}
+
 function fullOf(r: RecordSql.ListedRow): Record_.FileFull {
   return {
     ...fileOf(r),
@@ -931,7 +1008,38 @@ function fullOf(r: RecordSql.ListedRow): Record_.FileFull {
 }
 
 /** GET /record (?project=): the root's page or one project's. Fixed reads. */
-function summary(access: Repo.ContextAccess, project: string): Record_.Summary {
+/** Newest first, each commit once (a commit on two projects' branches counts once). */
+function newestOnce(activity: readonly Record_.Activity[]): Record_.Activity[] {
+  const seen = new Set<string>();
+  const out: Record_.Activity[] = [];
+  for (const a of [...activity].sort((x, y) => y.at - x.at)) {
+    if (seen.has(a.sha)) continue;
+    seen.add(a.sha);
+    out.push(a);
+  }
+  return out;
+}
+
+/** What a pass read of `.githost/config` before any pass: nothing yet. */
+const NO_CONFIG: Record_.Config = {
+  status: [],
+  plan: [],
+  include: [],
+  exclude: [],
+  branch: null,
+  issues: null,
+  decisions: null,
+};
+
+/**
+ * GET /record (?project=): the root's page or a project's. The for-you lines are an owner's to read
+ * (a repository admin's, `viewer.owner`); everyone else's page has none.
+ */
+function summary(
+  access: Repo.ContextAccess,
+  project: string,
+  viewer: Record_.Viewer,
+): Record_.Summary {
   const { sql } = access.context;
   const row = RecordSql.selectSummary(sql);
   const stored: Record_.Stored | null =
@@ -951,11 +1059,22 @@ function summary(access: Repo.ContextAccess, project: string): Record_.Summary {
     Record_.PAGE_PROJECTS,
   );
   const root = project === "";
+  const config = stored?.config ?? NO_CONFIG;
+  const within = (p: string | null): boolean =>
+    root || p === project || (p?.startsWith(project + "/") ?? false);
+  const branches = root ? (stored?.branches ?? []) : [];
+  const branchesTotal = root ? (stored?.branchesTotal ?? 0) : 0;
+  // A project page: its own work and its sub-projects', on any branch.
+  const projectActivity = root
+    ? []
+    : newestOnce([
+        ...(here?.activity ?? []),
+        ...RecordSql.selectActivityBelow(sql, project),
+      ]);
   return {
     pending: row === undefined,
     computedAt: row?.computed_at ?? null,
-    issuesFolder: stored?.issuesFolder ?? null,
-    decisionsFolder: stored?.decisionsFolder ?? null,
+    config,
     ref: stored?.ref ?? null,
     builtFrom: stored?.builtFrom ?? null,
     configError: stored?.configError ?? null,
@@ -963,25 +1082,25 @@ function summary(access: Repo.ContextAccess, project: string): Record_.Summary {
     status: root ? (stored?.status ?? null) : (here?.doc ?? null),
     plan: root ? (stored?.plan ?? null) : (here?.project.plan ?? null),
     projectsTruncated: stored?.projectsTruncated ?? false,
-    notes: (stored?.notes ?? []).filter(
-      (n) =>
-        root ||
-        n.project === project ||
-        (n.project?.startsWith(project + "/") ?? false),
-    ),
-    branches: root ? (stored?.branches ?? []) : [],
-    branchesTotal: root ? (stored?.branchesTotal ?? 0) : 0,
+    notes: (stored?.notes ?? []).filter((n) => within(n.project)),
+    branches,
+    branchesTotal,
+    branchesTruncated: branchesTotal > branches.length,
     activity: root ? (stored?.activity ?? []) : [],
-    forYou: (stored?.forYou ?? []).filter(
-      (f) =>
-        root ||
-        f.project === project ||
-        (f.project?.startsWith(project + "/") ?? false),
-    ),
-    project: here?.project ?? null,
+    forYou: viewer.owner
+      ? (stored?.forYou ?? []).filter((f) => within(f.project))
+      : [],
+    project:
+      here === undefined
+        ? null
+        : { ...here.project, below: RecordSql.countBelow(sql, project) },
     projects: children.items,
     projectsTotal: children.total,
-    projectActivity: here?.activity ?? [],
+    projectActivity: projectActivity.slice(0, Record_.PAGE_ACTIVITY),
+    activityMore: projectActivity.length > Record_.PAGE_ACTIVITY,
+    decisions:
+      config.decisions === null ? null : decisionsOf(sql, project, viewer),
+    issues: config.issues === null ? null : assignedOf(sql, project, viewer),
   };
 }
 
@@ -1020,15 +1139,7 @@ function conversation(
       : [];
   return {
     file: fullOf(r),
-    decision:
-      r.kind === "decision"
-        ? {
-            oid: r.oid,
-            decided: signedOf(r.decided_sha, r.decided_at, r.decided_by),
-            known: r.known !== 0,
-            feedback: signedOf(r.feedback_sha, r.feedback_at, r.feedback_by),
-          }
-        : null,
+    decision: r.kind === "decision" ? factsOf(r) : null,
     comments: comments.slice(0, Record_.PAGE_COMMENTS).map(fullOf),
     commentsMore: comments.length > Record_.PAGE_COMMENTS,
     history: r.kind === "issue" ? RecordSql.selectHistory(sql, path) : [],
@@ -1039,7 +1150,7 @@ function conversation(
 function issuesFolderOf(sql: SqlStorage): string | null {
   const row = RecordSql.selectSummary(sql);
   if (row === undefined || row.githost === 0) return null;
-  return (JSON.parse(row.body) as Record_.Stored).issuesFolder;
+  return (JSON.parse(row.body) as Record_.Stored).config.issues;
 }
 
 /** GET /record/board: 404 for a project the record doesn't have. */

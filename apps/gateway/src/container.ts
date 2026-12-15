@@ -8,8 +8,9 @@
 // the runtime routes to EngineEgress below: the gateway's /internal/packs routes, served with
 // this Worker's R2 binding, one R2 call per request.
 
-import type { Container } from "@cloudflare/workers-types";
+import type { Container, Fetcher } from "@cloudflare/workers-types";
 import { CEILINGS } from "./ceilings";
+import { StartOnce, type StartPlan } from "./container-start";
 import { engineInbound, engineProxyKey } from "./engine-auth";
 import {
   budgetEntryPoints,
@@ -51,7 +52,7 @@ export class Engine extends CountedDurableObject<Env> {
     budgetEntryPoints(this, CEILINGS.Engine);
   }
 
-  private starting: Promise<void> | null = null;
+  private readonly starts = new StartOnce();
   /** Requests in flight, and a stop waiting for them (engine-size.ts). */
   private readonly quiesce = new Quiesce();
   private stopping: Promise<void> | null = null;
@@ -77,44 +78,37 @@ export class Engine extends CountedDurableObject<Env> {
     return c;
   }
 
-  private async start(): Promise<void> {
+  /** How this repository's engine starts: sized by its objects and bytes (engine-size.ts). */
+  private plan(): StartPlan<Fetcher> {
     const c = this.container();
-    if (!c.running) {
-      const egress = loopbackFetcher(
-        this.ctx.exports,
-        "EngineEgress",
-        "Engine",
-      );
-      await c.interceptOutboundHttp(EGRESS_HOST, egress);
-      const image = c.images.engine;
-      // Sized by the repository's objects and bytes (engine-size.ts); the largest when unknown.
-      const cls = classFor(this.size(), engineClasses(this.env));
-      this.ctx.storage.kv.put("instance", cls.instance);
-      this.ctx.storage.kv.put("ingested", 0);
-      c.start({
-        ...(image !== undefined ? { image } : {}),
-        instance: cls.instance,
-        enableInternet: false,
-        // Keys derived from INTERNAL_SECRET, never the secret: the engine parses anyone's packs
-        // (engine-auth.ts). Its calls back to /internal carry each call's egress token instead.
-        env: {
-          GITHOST_ENGINE_SECRET: await engineInbound(this.env),
-          GITHOST_PROXY_KEY: await engineProxyKey(this.env),
-        },
-      });
-      await c.setInactivityTimeout(engineIdleMs(this.env));
-    }
-    // Ready when the engine answers /health.
-    for (let i = 0; i < 300; i++) {
-      try {
-        const r = await c.getTcpPort(PORT).fetch("http://engine/health");
-        if (r.ok) return;
-      } catch {
-        // not listening yet
-      }
-      await new Promise((r) => setTimeout(r, 100));
-    }
-    throw new Error("Engine: container did not become healthy");
+    return {
+      name: "Engine",
+      host: EGRESS_HOST,
+      egress: () => loopbackFetcher(this.ctx.exports, "EngineEgress", "Engine"),
+      options: async () => {
+        const image = c.images.engine;
+        // The largest class when the size is unknown.
+        const cls = classFor(this.size(), engineClasses(this.env));
+        this.ctx.storage.kv.put("instance", cls.instance);
+        this.ctx.storage.kv.put("ingested", 0);
+        return {
+          ...(image !== undefined ? { image } : {}),
+          instance: cls.instance,
+          enableInternet: false,
+          // Keys derived from INTERNAL_SECRET, never the secret: the engine parses anyone's packs
+          // (engine-auth.ts). Its calls back to /internal carry each call's egress token instead.
+          env: {
+            GITHOST_ENGINE_SECRET: await engineInbound(this.env),
+            GITHOST_PROXY_KEY: await engineProxyKey(this.env),
+          },
+        };
+      },
+      idleMs: engineIdleMs(this.env),
+      healthy: async () =>
+        (await c.getTcpPort(PORT).fetch("http://engine/health")).ok,
+      tries: 300,
+      waitMs: 100,
+    };
   }
 
   override async fetch(req: Request): Promise<Response> {
@@ -127,12 +121,8 @@ export class Engine extends CountedDurableObject<Env> {
     if (this.container().running && outgrown(this.running(), size)) this.stop();
     // A stop in progress (a restart): wait for it, and start the next container after it.
     while (this.stopping !== null) await this.stopping;
-    if (!this.container().running) this.starting = null;
-    this.starting ??= this.start().catch((e) => {
-      this.starting = null;
-      throw e;
-    });
-    await this.starting;
+    // One start, however many calls arrive while the engine comes up (container-start.ts).
+    await this.starts.ready(this.container(), this.plan());
     this.quiesce.begin();
     let res: Response;
     try {
@@ -228,7 +218,7 @@ export class Engine extends CountedDurableObject<Env> {
       if (timer !== null) clearTimeout(timer);
       this.go = null;
       this.quiesce.reset();
-      this.starting = null;
+      this.starts.forget();
       void this.container()
         .destroy()
         .catch(() => {})
