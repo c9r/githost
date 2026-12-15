@@ -620,6 +620,23 @@ function listTeamMembers(
     .map((r) => r.accountId);
 }
 
+/** Whether `accountId` is on team `teamId`. */
+function isTeamMember(
+  sql: SqlStorage,
+  teamId: number,
+  accountId: number,
+): boolean {
+  return (
+    sql
+      .exec(
+        "SELECT 1 FROM team_members WHERE team_id = ? AND account_id = ?",
+        teamId,
+        accountId,
+      )
+      .toArray().length > 0
+  );
+}
+
 function putTeamGrant(
   sql: SqlStorage,
   repoId: number,
@@ -1448,6 +1465,7 @@ export {
   putTeamMember,
   removeTeamMember,
   listTeamMembers,
+  isTeamMember,
   teamsOf,
   ownsHere,
   hasAccess,

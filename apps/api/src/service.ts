@@ -371,6 +371,21 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
       return await get(() => RestOps.getOrgMembers(call, b));
     if (s.length === 3 && c === "teams")
       return await get(() => RestOps.getOrgTeams(call, b));
+    const d = s[3];
+    if (s.length === 4 && c === "members" && d !== undefined)
+      return await get(() => RestOps.getOrgMember(call, b, d));
+    if (s.length === 4 && c === "memberships" && d !== undefined)
+      return await get(() => RestOps.getOrgMembership(call, b, d));
+    if (c === "teams" && d !== undefined) {
+      const e = s[4];
+      const f = s[5];
+      if (s.length === 4)
+        return await get(() => RestOps.getOrgTeam(call, b, d));
+      if (s.length === 5 && e === "members")
+        return await get(() => RestOps.getOrgTeamMembers(call, b, d));
+      if (s.length === 6 && e === "memberships" && f !== undefined)
+        return await get(() => RestOps.getOrgTeamMembership(call, b, d, f));
+    }
   }
   if (s.length === 2 && a === "search" && b === "code")
     return await get(() => CodeOps.searchCode(call));
