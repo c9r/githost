@@ -185,16 +185,18 @@ function selectWatchesOn(
   sql: SqlStorage,
   watchRef: string,
   after: Watches.Ref | null,
+  except: number | null,
   limit: number,
 ): Watches.Ref[] {
   return sql
     .exec<{ accountId: number; watchId: string }>(
       "SELECT DISTINCT account_id AS accountId, watch_id AS watchId FROM watch_globs " +
         "INDEXED BY watch_globs_ref_watch WHERE ref = ? AND (account_id, watch_id) > (?, ?) " +
-        "ORDER BY account_id, watch_id LIMIT ?",
+        "AND account_id IS NOT ? ORDER BY account_id, watch_id LIMIT ?",
       watchRef,
       after?.accountId ?? -1,
       after?.watchId ?? "",
+      except,
       limit,
     )
     .toArray();
