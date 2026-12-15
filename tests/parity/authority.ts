@@ -2137,7 +2137,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/agents.ts:582",
       check:
         "DELETE …/agents/:login and POST …/restore act only on an agent in the owner's own list (ownsAgent, 404 otherwise; agents.ts:740).",
-      system: "apps/api/src/rest/principals-ops.ts:270",
+      system: "apps/api/src/rest/principals-ops.ts:278",
       anchor:
         "const key = await resolveAgent(access, { accountId: o.id }, name);",
       status: "same",
