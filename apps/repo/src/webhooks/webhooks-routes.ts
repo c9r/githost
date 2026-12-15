@@ -105,9 +105,9 @@ const WEBHOOKS_ROUTES: readonly Route[] = [
     method: "POST",
     path: "/webhooks/:webhook_id(\\d+)/prepare",
     accepts: consumerOnly,
-    subrequests: 1,
+    subrequests: 3,
     summary:
-      "For the delivery consumer: Webhooks.DeliveryMessage in, the signed request out (WebhooksOps.Prepared), or 204 when there's nothing to send. One directory read for the names the body carries.",
+      "For the delivery consumer: Webhooks.DeliveryMessage in, the signed request out (WebhooksOps.Prepared), or 204 when there's nothing to send. One directory read for the names the body carries; a push reads its commits from the engine in 1 or 2 more, and a workflow_run, check_suite or status its commit in 1.",
   },
   {
     aspect: "webhooks",
