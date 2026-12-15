@@ -25,7 +25,7 @@ import {
   mintEgress,
   mintKeyGrants,
 } from "./egress-auth.ts";
-import { SEARCH_MAX_SEGMENTS } from "./engine.ts";
+import { JOB_DEADLINE_MS, SEARCH_MAX_SEGMENTS } from "./engine.ts";
 import type {
   IndexResult,
   Job,
@@ -58,6 +58,7 @@ import {
 } from "./engine-size.ts";
 import { commandList, nativeHead } from "./framing.ts";
 import { restartAt } from "./restart.ts";
+import { jobKey, type JobRecord, LAUNCH_MS, pollDelay } from "./job-poll.ts";
 import {
   packKey,
   readWhole,
@@ -148,6 +149,9 @@ export async function readFramed(
   }
   return { head, rest: body };
 }
+
+/** The most job polls one alarm turn makes (one engine call each): repo runs one job at a time. */
+const POLLS_PER_TURN = 4;
 
 /** repo's pack_jobs ids: a UUID, or anything as plain. */
 const JOB_ID = /^[A-Za-z0-9-]{1,64}$/;
@@ -342,8 +346,6 @@ export class EngineDomain extends DurableObject<EngineEnv> {
   private stopping: Promise<void> | null = null;
   /** The stop in progress, when one waits for calls in flight. */
   private go: (() => void) | null = null;
-  /** Jobs running (runJob), by job id: when each started. */
-  private readonly jobs = new Map<string, number>();
   /** A memory restart held for the jobs running (restart), and its deadline's timer. */
   private restartHeld: ReturnType<typeof setTimeout> | null = null;
 
@@ -403,11 +405,39 @@ export class EngineDomain extends DurableObject<EngineEnv> {
     return Uploads.nextUploadDue(sql);
   }
 
-  /** The Domain's only alarm: the uploads' sweep. */
+  /** The Domain's alarm: the uploads' sweep, and a poll of each job due (pollJob). */
   override async alarm(): Promise<void> {
-    const next = await this.sweepUploads(Date.now());
-    if (next !== undefined)
+    const now = Date.now();
+    const uploads = await this.sweepUploads(now);
+    // At most POLLS_PER_TURN polls a turn, the earliest due first; the rest are due at once after.
+    const due = this.jobRecords()
+      .filter((j) => j.due <= now)
+      .sort((a, b) => a.due - b.due)
+      .slice(0, POLLS_PER_TURN);
+    for (const job of due)
+      try {
+        await this.pollJob(job, now);
+      } catch (e) {
+        // Its report wasn't sent (the queue refused it): the record stays, and is polled again.
+        console.warn(
+          `jobs: ${job.jobId} of ${job.repo}: ${e instanceof Error ? e.message : String(e)}`,
+        );
+        if (this.ctx.storage.kv.get<JobRecord>(jobKey(job.jobId)) !== undefined)
+          this.ctx.storage.kv.put(jobKey(job.jobId), {
+            ...job,
+            due: now + pollDelay(job.polls, engineIdleMs(this.env)),
+          });
+      }
+    const dues = this.jobRecords().map((j) => j.due);
+    const next = Math.min(uploads ?? Infinity, ...dues);
+    if (Number.isFinite(next))
       await this.ctx.storage.setAlarm(Math.max(next, Date.now()));
+  }
+
+  /** The alarm by `at`, unless one is already set sooner. */
+  private async armAt(at: number): Promise<void> {
+    const set = await this.ctx.storage.getAlarm();
+    if (set === null || set > at) await this.ctx.storage.setAlarm(at);
   }
 
   /** The alarm at the earliest open deadline, unless one is already set sooner. */
@@ -739,8 +769,23 @@ export class EngineDomain extends DurableObject<EngineEnv> {
                 },
                 rootsKey: job.rootsKey,
               };
-    this.jobs.set(jobId, Date.now());
-    this.ctx.waitUntil(this.runJob(v, jobId, job.kind, headers, native));
+    const kv = this.ctx.storage.kv;
+    // A start repeated (repo's lost answer): the job runs once, and is answered the same.
+    if (kv.get<JobRecord>(jobKey(jobId)) === undefined) {
+      const now = Date.now();
+      const record: JobRecord = {
+        jobId,
+        repo: v.claim.repo,
+        kind: job.kind,
+        startedAt: now,
+        launched: false,
+        polls: 0,
+        due: now + LAUNCH_MS,
+      };
+      kv.put(jobKey(jobId), record);
+      await this.armAt(record.due);
+      this.ctx.waitUntil(this.launch(v, record, headers, native));
+    }
     // The forget list is retired when the job runs, after this answer: nothing is confirmed yet.
     return Response.json(
       { job_id: jobId, forgotten: [] } satisfies JobAccepted,
@@ -748,15 +793,18 @@ export class EngineDomain extends DurableObject<EngineEnv> {
     );
   }
 
-  /** The job's run, then its report: never a throw (a failure is the report's). */
-  private async runJob(
+  /**
+   * Start the job on the engine (`x-githost-job`: jobs.rs runs it and keeps its answer by id): a
+   * short call, answered 202 once it runs. Then the alarm polls it (pollJob). Never a throw: a
+   * start refused or failed is the job's report.
+   */
+  private async launch(
     v: Verified,
-    jobId: string,
-    kind: Job["kind"],
+    record: JobRecord,
     headers: Headers,
     native: { body: Record<string, unknown>; rootsKey?: string | undefined },
   ): Promise<void> {
-    let result: PackJobReport["result"];
+    const { kind } = record;
     try {
       const body =
         native.rootsKey === undefined
@@ -764,30 +812,151 @@ export class EngineDomain extends DurableObject<EngineEnv> {
           : await withRoots(this.env.packs, native.body, native.rootsKey);
       // The index build is the engine's search route (search.rs), the others its own.
       const path = kind === "index" ? "/search/index" : `/${kind}`;
+      headers.set("x-githost-job", record.jobId);
       const res = await this.forward(v, path, headers, body);
       const value: unknown = await res.json();
-      result = res.ok
-        ? jobResult(kind, value)
-        : { ok: false, error: errorOf(value, res.status) };
-    } catch (e) {
-      result = { ok: false, error: e instanceof Error ? e.message : String(e) };
-    } finally {
-      this.jobs.delete(jobId);
-      // The last job ended: a restart held for it goes now.
-      if (this.jobs.size === 0 && this.restartHeld !== null) {
-        clearTimeout(this.restartHeld);
-        this.restartHeld = null;
-        const c = this.container();
-        if (c?.running === true) this.stop(c);
+      if (res.status !== 202) {
+        await this.endJob(record, {
+          ok: false,
+          error: errorOf(value, res.status),
+        });
+        return;
       }
+      const now = Date.now();
+      const launched: JobRecord = {
+        ...record,
+        launched: true,
+        due: now + pollDelay(0, engineIdleMs(this.env)),
+      };
+      // Ended meanwhile (reported by a poll that found it lost): nothing to put back.
+      if (
+        this.ctx.storage.kv.get<JobRecord>(jobKey(record.jobId)) === undefined
+      )
+        return;
+      this.ctx.storage.kv.put(jobKey(record.jobId), launched);
+      await this.armAt(launched.due);
+    } catch (e) {
+      await this.endJob(record, {
+        ok: false,
+        error: e instanceof Error ? e.message : String(e),
+      });
     }
+  }
+
+  /**
+   * One poll of a job due at `now`: collected and reported when it has ended; reported as failed
+   * when the engine lost it (a Container stopped or restarted: 404, or none running) or it's past
+   * repo's deadline; else polled again, later. A poll never starts a Container.
+   */
+  private async pollJob(record: JobRecord, now: number): Promise<void> {
+    if (now > record.startedAt + JOB_DEADLINE_MS) {
+      await this.endJob(record, {
+        ok: false,
+        error: "past the job's deadline",
+      });
+      return;
+    }
+    if (!record.launched) {
+      if (now > record.startedAt + LAUNCH_MS)
+        await this.endJob(record, {
+          ok: false,
+          error: "the job never started",
+        });
+      else
+        this.ctx.storage.kv.put(jobKey(record.jobId), {
+          ...record,
+          due: record.startedAt + LAUNCH_MS,
+        });
+      return;
+    }
+    const c = this.container();
+    if (c !== undefined && !c.running) {
+      await this.endJob(record, {
+        ok: false,
+        error: "the engine stopped: the job was lost",
+      });
+      return;
+    }
+    let collected: { status: number; answer: unknown } | undefined;
+    try {
+      const res = await this.send(
+        `/repos/${record.repo}/job`,
+        new Headers({
+          "x-githost-secret": await engineInbound(
+            engineSecrets(this.env.SERVICE_KEYS),
+          ),
+          "content-type": "application/json",
+        }),
+        JSON.stringify({ id: record.jobId }),
+      );
+      const value: unknown = await res.json();
+      if (res.status === 404) {
+        await this.endJob(record, {
+          ok: false,
+          error: "the engine doesn't know the job: it restarted",
+        });
+        return;
+      }
+      if (res.status === 200 && typeof value === "object" && value !== null)
+        collected = {
+          status: Number(Reflect.get(value, "status")),
+          answer: Reflect.get(value, "answer"),
+        };
+    } catch (e) {
+      console.warn(
+        `jobs: ${record.jobId} of ${record.repo}: poll failed: ${e instanceof Error ? e.message : String(e)}`,
+      );
+    }
+    if (collected === undefined) {
+      // Running, or the poll failed: again later, bounded by the deadline.
+      const polls = record.polls + 1;
+      this.ctx.storage.kv.put(jobKey(record.jobId), {
+        ...record,
+        polls,
+        due: now + pollDelay(polls, engineIdleMs(this.env)),
+      });
+      return;
+    }
+    await this.endJob(
+      record,
+      collected.status >= 200 && collected.status < 300
+        ? jobResult(record.kind, collected.answer)
+        : { ok: false, error: errorOf(collected.answer, collected.status) },
+    );
+  }
+
+  /**
+   * A job's end: reported on githost-pack-jobs, then forgotten, and a restart held for it goes. A
+   * send that fails leaves the record for the alarm's next poll, so the report isn't lost; repo
+   * checks each report against its pack_jobs row, so one sent twice is harmless.
+   */
+  private async endJob(
+    record: JobRecord,
+    result: PackJobReport["result"],
+  ): Promise<void> {
     const report: PackJobReport = {
-      repo: v.claim.repo,
-      job_id: jobId,
-      kind,
+      repo: record.repo,
+      job_id: record.jobId,
+      kind: record.kind,
       result,
     };
     await this.env.PackJobQueue.send(report);
+    this.ctx.storage.kv.delete(jobKey(record.jobId));
+    // The last job ended: a restart held for it goes now.
+    if (this.jobRecords().length === 0 && this.restartHeld !== null) {
+      clearTimeout(this.restartHeld);
+      this.restartHeld = null;
+      const c = this.container();
+      if (c?.running === true) this.stop(c);
+    }
+  }
+
+  /** The jobs running, as recorded. */
+  private jobRecords(): JobRecord[] {
+    return Array.from(
+      this.ctx.storage.kv.list<JobRecord>({ prefix: "job:" }),
+      ([, job]) => job,
+    );
   }
 
   /** POST /receive-pack: framed (ReceiveHead, then the pack bytes after the command list). */
@@ -1314,7 +1483,10 @@ export class EngineDomain extends DurableObject<EngineEnv> {
    * outgrown or a push refused isn't held: the job would fail there anyway, and fails fast.
    */
   private restart(c: Container): void {
-    const at = restartAt(this.jobs.values(), Date.now());
+    const at = restartAt(
+      this.jobRecords().map((j) => j.startedAt),
+      Date.now(),
+    );
     if (at === undefined) {
       if (this.restartHeld !== null) clearTimeout(this.restartHeld);
       this.restartHeld = null;

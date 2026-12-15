@@ -63,6 +63,7 @@ mod config;
 mod mirror;
 mod reclaim;
 mod logzip;
+mod jobs;
 #[cfg(test)]
 mod maintenance_bench;
 
@@ -337,6 +338,12 @@ fn handle(cfg: &Cfg, mut req: tiny_http::Request) {
                 return respond_json(req, 400, &serde_json::json!({"error": e.to_string()}));
             }
             let cfg = &body_grants(cfg, &body);
+            // An index build as a job collected by id (jobs.rs): answered 202 at once.
+            if let (Some(id), "index") = (header(&req, "x-githost-job"), op.as_str()) {
+                let (c, r) = (cfg.clone(), repo.clone());
+                let (status, v) = jobs::start(&repo, id, move || search::handle(&c, &r, "index", &body));
+                return respond_json(req, status, &v);
+            }
             let (status, v) = search::handle(cfg, &repo, &op, &body);
             return respond_json(req, status, &v);
         }
@@ -509,7 +516,19 @@ fn handle(cfg: &Cfg, mut req: tiny_http::Request) {
         return;
     }
     let cfg = &body_grants(cfg, &body);
+    // A job (scan, rewrite, repack) collected by id (jobs.rs): started on its own thread and
+    // answered 202 at once; `job` collects it.
+    if let Some(id) = header(&req, "x-githost-job").map(str::to_owned)
+        && let Some(run) = job_of(cfg, &repo, &action, body.clone())
+    {
+        let (status, v) = jobs::start(&repo, &id, run);
+        return respond_json(req, status, &v);
+    }
     match action.as_str() {
+        "job" => {
+            let (status, v) = jobs::collect(&repo, &body);
+            respond_json(req, status, &v)
+        }
         "upload-pack" => {
             // A framed head: the packs (and the egress grants) come in the body, never a header.
             let (keys, body, cfg): (Vec<String>, Vec<u8>, &Cfg) = if header(&req, "x-githost-framed") == Some("1") {
@@ -563,6 +582,26 @@ fn handle(cfg: &Cfg, mut req: tiny_http::Request) {
         "log" | "commits" | "tree" | "blob" | "highlight" | "diff" | "rawdiff" | "merge" | "tags" | "mergeability" | "hunks" | "suggest" | "dirs" | "tree-delta" | "push-hooks" => respond_api(req, api::handle(cfg, &repo, &action, &body)),
         _ => respond_json(req, 404, &serde_json::json!({"error": "not found"})),
     }
+}
+
+/// A job route's work, for jobs::start: its status and answer as its call would have had them.
+fn job_of(cfg: &Cfg, repo: &str, action: &str, body: Vec<u8>) -> Option<impl FnOnce() -> (u16, serde_json::Value) + Send + 'static> {
+    let err = |e: Box<dyn std::error::Error + Send + Sync>| (500, serde_json::json!({"error": e.to_string()}));
+    let kind = match action {
+        "scan" | "rewrite" | "repack" => action.to_owned(),
+        _ => return None,
+    };
+    let (cfg, repo) = (cfg.clone(), repo.to_owned());
+    Some(move || match kind.as_str() {
+        "scan" => reclaim::scan(&cfg, &repo, &body).map(|v| (200, serde_json::json!(v))).unwrap_or_else(err),
+        // The rewrite's own job, waited for whatever it takes (`wait`): this thread is the caller.
+        "rewrite" => match reclaim::rewrite(&cfg, &repo, &body) {
+            Ok(Some(v)) => (200, v),
+            Ok(None) => (409, serde_json::json!({"error": "the rewrite is running under another call"})),
+            Err(e) => err(e),
+        },
+        _ => repack(&cfg, &repo, &body).map(|v| (200, serde_json::json!(v))).unwrap_or_else(err),
+    })
 }
 
 /// Pack keys look like `<repo>/<name>.pack`, with a URL- and path-safe name.
