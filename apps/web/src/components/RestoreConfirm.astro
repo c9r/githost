@@ -20,8 +20,8 @@ interface Props {
   /** The kept tip's name (refs/archive/…). */
   archive: string;
   sha: string;
-  /** Who replaced the tip, from the update that kept it. */
-  who?: { name: string; kind?: Kind | undefined } | undefined;
+  /** Who replaced the tip, from the update that kept it; an agent's `owner` shortens its name, as main reads it. */
+  who?: { name: string; kind?: Kind | undefined; owner?: string | undefined } | undefined;
   /** The update deleted the branch (it doesn't exist now). */
   deleted?: boolean;
   /** Where the form posts, and Cancel's link. */
@@ -40,7 +40,7 @@ const b = refName(ref);
 const toNew = newBranch !== undefined;
 ---
 <Confirm title={deleted ? `Restore the deleted branch ${b}?` : `Restore ${b} to ${short(sha)}?`} action={action} value="restore" confirm={toNew ? "Restore to new branch" : "Restore branch"} cancel={cancel} neutral level={level} id="restore" focus={nameError === undefined}>
-  {deleted ? <>{b} will be created again at </> : <>{b} will point at </>}<Oid oid={sha} href={commitPath(repo, sha)} />{deleted ? "" : " again"}{who && kept && <>, as before <Who name={who.name} kind={who.kind} size={16} /> {deleted ? "deleted it" : "replaced it"} <Time at={kept.at} /></>}.
+  {deleted ? <>{b} will be created again at </> : <>{b} will point at </>}<Oid oid={sha} href={commitPath(repo, sha)} />{deleted ? "" : " again"}{who && kept && <>, as before <Who name={who.name} kind={who.kind} size={16} saidFor={who.owner} /> {deleted ? "deleted it" : "replaced it"} <Time at={kept.at} /></>}.
   {!deleted && <> The tip it has now is kept for {RESTORE_WINDOW_DAYS} days, so this can be undone the same way.</>}
   <Fragment slot="fields">
     <input type="hidden" name="archive" value={archive} />

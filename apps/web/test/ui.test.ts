@@ -1592,7 +1592,9 @@ void describe("server rendering", () => {
     assert.match(page, /<td class="num muted"[^>]*>17<\/td>/);
     assert.doesNotMatch(page, /<td class="num muted"[^>]*>16<\/td>/);
     assert.match(page, /topic\/000/);
-    assert.match(page, />builder-1<\/a>|builder-1/);
+    // Who reads "builder-1", as main's ref log does; the full name stays in the link's title.
+    assert.match(page, /title="ada\/builder-1"[^>]*>builder-1<\/a>/);
+    assert.doesNotMatch(page, />ada\/builder-1</);
     // builder-1's force push kept the tip it replaced: until when, and Restore… for ada, a writer.
     assert.match(page, /Kept until/);
     assert.match(page, />force push</);
@@ -1636,6 +1638,11 @@ void describe("server rendering", () => {
       )
     ).text();
     assert.match(confirm, /Restore agents\/builder-1\/csv to /);
+    // "as before builder-1 replaced it": the agent by its own name, as in the table.
+    assert.match(
+      confirm,
+      /as before <span class="who"[\s\S]*?>builder-1<\/a>[\s\S]*? replaced it/,
+    );
     const post = (form: Record<string, string>) =>
       fetch(`${base}/acceptance/atlas/log`, {
         method: "POST",
