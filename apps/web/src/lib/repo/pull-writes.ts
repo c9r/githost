@@ -2,6 +2,7 @@
 // line comments on the pulls client, the merge on the merge client, the queue on the merge-queue
 // client, and decisions on the decisions client. Each write is one call with the viewer's seal
 // (onRepo); naming someone (a decision handed on) adds one directory read for their id.
+import { noOne } from "./collab-writes";
 import { HttpError } from "@githost/lib/http-error";
 import * as DecisionsClient from "@githost/repo/decisions-client";
 import * as MergeClient from "@githost/repo/merge-client";
@@ -67,7 +68,7 @@ export function repoPullWrites(
   /** Whom a form names, as an account id: a 422 for no one by that name. */
   const idFor = async (login: string): Promise<number> => {
     const id = (await accountIds(s, [login])).get(login.toLowerCase());
-    if (id === undefined) throw refused(`No one goes by ${login}`);
+    if (id === undefined) throw refused(noOne([login]));
     return id;
   };
   const act = async (
