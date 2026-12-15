@@ -466,7 +466,37 @@ const agentKey = (owner: string, ownerId: number, name: string) => ({
  * An Account object, on whatever seal it's given: `POST /agents` makes the agent, `GET
  * /agents/:name` names it, and the agent's own `POST /revoke` and `POST /restore`.
  */
+/**
+ * A Domain's point-in-time recovery: `POST /pitr` answers a bookmark and its undo, or 422 for a
+ * moment the storage refuses (the bookmark "gone"); `POST /pitr/restart` always fails, as the
+ * object's session ends. Undefined for any other route.
+ */
+function fakePitr(s: Sent): Answer | undefined {
+  if (s.method !== "POST") return undefined;
+  if (s.path === "/pitr/restart")
+    return { status: 500, body: { message: "the session ended" } };
+  if (s.path !== "/pitr") return undefined;
+  if (field(s.body, "bookmark") === "gone")
+    return {
+      status: 422,
+      body: {
+        type: "pitr-refused",
+        message: "point-in-time recovery refused: no such bookmark",
+      },
+    };
+  const at = field(s.body, "at");
+  return {
+    status: 200,
+    body: {
+      bookmark: typeof at === "number" ? "at-" + String(at) : "b",
+      undo: "undo-b",
+    },
+  };
+}
+
 function fakeAccount(s: Sent): Answer {
+  const pitr = fakePitr(s);
+  if (pitr !== undefined) return pitr;
   const token = { token: "ghp_agentnew", view: {} };
   if (s.method === "POST" && s.path === "/agents")
     return {
@@ -815,6 +845,8 @@ async function fakeRepo(
   log: readonly Refs.AcceptanceLogEntry[],
   hidden = false,
 ): Promise<Answer> {
+  const pitr = fakePitr(s);
+  if (pitr !== undefined) return pitr;
   if (s.method === "GET" && s.path === "/")
     return hidden ? NOT_FOUND : { status: 200, body: REPO_VIEW };
   if (s.method === "GET" && s.path === "/issues/7")

@@ -487,3 +487,141 @@ describe("an administrator's restored grant (PUT /api/admin/repos/:r/grants/:log
     ).toBe(405);
   });
 });
+
+describe("an administrator's point-in-time recovery (POST /api/admin/pitr)", () => {
+  const PITR = "/api/admin/pitr";
+  const AT = "2026-12-01T00:00:00Z";
+
+  it("recovers a repository's object to a time, then ends its session, for a site administrator", async () => {
+    const w = fakeWorld();
+    const auth = "Bearer " + w.accounts.admin.token;
+    const r = await call(w, "POST", PITR, {
+      auth,
+      body: { object: "repo", name: "Acceptance/Pin", at: AT },
+    });
+    expect(r.status).toBe(200);
+    expect(r.body).toEqual({
+      object: "repo",
+      name: "acceptance/pin",
+      bookmark: "at-" + String(Date.parse(AT)),
+      undo: "undo-b",
+    });
+    expect(w.sent.map((s) => [s.to, s.name, s.method, s.path])).toEqual([
+      ["auth", "", "POST", "/service/credentials/verify"],
+      ["auth", "", "GET", "/service/site-admin"],
+      ["directory", "", expect.any(String), expect.any(String)],
+      ["repo", "r501", "POST", "/pitr"],
+      ["repo", "r501", "POST", "/pitr/restart"],
+    ]);
+    const pitr = w.sent[3];
+    if (pitr === undefined) throw new Error("no call");
+    expect(pitr.body).toEqual({ at: Date.parse(AT) });
+    expect(await claimAt(pitr, "repo")).toEqual({
+      iss: "api",
+      purpose: "admin",
+      acting: "for",
+    });
+  });
+
+  it("recovers an account's or an agent's object to a bookmark", async () => {
+    const w = fakeWorld();
+    const auth = "Bearer " + w.accounts.admin.token;
+    const person = await call(w, "POST", PITR, {
+      auth,
+      body: { object: "account", name: "mona", bookmark: "b" },
+    });
+    expect(person.body).toEqual({
+      object: "account",
+      name: "mona",
+      bookmark: "b",
+      undo: "undo-b",
+    });
+    const agent = await call(w, "POST", PITR, {
+      auth,
+      body: { object: "account", name: "acceptance-agents/w", bookmark: "b" },
+    });
+    expect(agent.status).toBe(200);
+    const objects = w.sent
+      .filter((s) => s.to === "account" && s.path.startsWith("/pitr"))
+      .map((s) => [s.name, s.path]);
+    expect(objects).toEqual([
+      ["a101", "/pitr"],
+      ["a101", "/pitr/restart"],
+      ["a" + String(2 ** 40 + 1), "/pitr"],
+      ["a" + String(2 ** 40 + 1), "/pitr/restart"],
+    ]);
+    const first = w.sent.find((s) => s.path === "/pitr");
+    if (first === undefined) throw new Error("no call");
+    expect(await claimAt(first, "auth")).toEqual({
+      iss: "api",
+      purpose: "admin",
+      acting: "for",
+    });
+  });
+
+  it("refuses a malformed ask (400) before reading anything, and no such name (404)", async () => {
+    const w = fakeWorld();
+    const auth = "Bearer " + w.accounts.admin.token;
+    const status = async (body: unknown) =>
+      (await call(w, "POST", PITR, { auth, body })).status;
+    const registry = await call(w, "POST", PITR, {
+      auth,
+      body: { object: "registry", at: AT },
+    });
+    expect(registry.status).toBe(400);
+    expect(JSON.stringify(registry.body)).toContain("time-travel");
+    for (const body of [
+      { object: "tenant", name: "mona", at: AT },
+      { object: "repo", name: "acceptance/pin" },
+      { object: "repo", name: "acceptance/pin", at: "yesterday" },
+      { object: "repo", name: "acceptance/pin", bookmark: "" },
+      { object: "repo", name: "pin", at: AT },
+      { object: "repo", name: "a/" + "x".repeat(199), at: AT },
+      { object: "account", name: "m".repeat(101), at: AT },
+      ["repo"],
+    ])
+      expect([body, await status(body)]).toEqual([body, 400]);
+    expect(w.sent.some((s) => s.to === "directory")).toBe(false);
+    expect(
+      await status({ object: "repo", name: "acceptance/nope", at: AT }),
+    ).toBe(404);
+    expect(await status({ object: "account", name: "nobody", at: AT })).toBe(
+      404,
+    );
+    expect(w.sent.some((s) => s.path.startsWith("/pitr"))).toBe(false);
+  });
+
+  it("answers 422 with the storage's reason when it refuses the moment, and doesn't restart", async () => {
+    const w = fakeWorld();
+    const r = await call(w, "POST", PITR, {
+      auth: "Bearer " + w.accounts.admin.token,
+      body: { object: "repo", name: "acceptance/pin", bookmark: "gone" },
+    });
+    expect(r.status).toBe(422);
+    expect(JSON.stringify(r.body)).toContain("no such bookmark");
+    expect(w.sent.some((s) => s.path === "/pitr/restart")).toBe(false);
+  });
+
+  it("refuses everyone but a site administrator, before reading anything", async () => {
+    const w = fakeWorld();
+    const body = { object: "repo", name: "acceptance/pin", at: AT };
+    expect((await call(w, "POST", PITR, { body })).status).toBe(401);
+    for (const who of ["person", "agent", "connector"] as const) {
+      const r = await call(w, "POST", PITR, {
+        auth: "Bearer " + w.accounts[who].token,
+        body,
+      });
+      expect([who, r.status]).toEqual([who, 403]);
+    }
+    expect(w.sent.some((s) => s.to === "directory" || s.to === "repo")).toBe(
+      false,
+    );
+    expect(
+      (
+        await call(w, "GET", PITR, {
+          auth: "Bearer " + w.accounts.admin.token,
+        })
+      ).status,
+    ).toBe(405);
+  });
+});

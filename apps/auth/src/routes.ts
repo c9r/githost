@@ -33,6 +33,24 @@ const ACCOUNT_ROUTES: readonly Route[] = [
   },
   {
     aspect: "account",
+    method: "POST",
+    path: "/pitr",
+    accepts: [service(["api"], "admin")],
+    subrequests: 0,
+    summary:
+      "{at} | {bookmark}: point-in-time recovery (a site administrator, through api): the next session starts at that moment. 200 {bookmark, undo}; 422 when the storage refuses the moment (no history, past 30 days). Served before the account's own state is read.",
+  },
+  {
+    aspect: "account",
+    method: "POST",
+    path: "/pitr/restart",
+    accepts: [service(["api"], "admin")],
+    subrequests: 0,
+    summary:
+      "End this session after /pitr, so the next request opens the recovered one. The call always fails.",
+  },
+  {
+    aspect: "account",
     method: "GET",
     path: "/",
     accepts: [anonymous, principal, service(FRONTS, "profile")],

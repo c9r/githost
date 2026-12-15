@@ -959,3 +959,40 @@ describe("Repo shell", () => {
     ]);
   });
 });
+
+describe("point-in-time recovery (S(api, admin))", () => {
+  it("is api's administrator seal's alone, and says when the storage refuses the moment", async () => {
+    const f = fakes();
+    const { stub } = await repo("private", f);
+    const admin = {
+      Authorization:
+        "Bearer " +
+        (await testSeal({
+          iss: "api",
+          key: TEST_KEYS.apiPrivate,
+          sub: { kind: "service", purpose: "admin", for: 1 },
+        })),
+    };
+    const pitr = (
+      headers: Record<string, string>,
+      body: unknown,
+    ): Promise<Response> =>
+      stub.fetch("https://repo/pitr", {
+        method: "POST",
+        headers: { ...headers, "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+    // The repository's own admin is not a site administrator.
+    expect((await pitr(await as(OWNER), { at: Date.now() })).status).toBe(401);
+    for (const bad of [{}, { at: "yesterday" }, { bookmark: "" }, []])
+      expect([bad, (await pitr(admin, bad)).status]).toEqual([bad, 400]);
+    // workerd keeps no history: the moment is refused with the storage's reason, not a 500.
+    for (const to of [{ at: Date.now() - 60_000 }, { bookmark: "nonsense" }]) {
+      const refused = await pitr(admin, to);
+      expect([to, refused.status]).toEqual([to, 422]);
+      expect(await refused.text()).toContain("point-in-time recovery refused");
+    }
+    // POST /pitr/restart calls ctx.abort(), which the Workers pool can't watch from its own isolate
+    // (the abort ends the test's too); api's admin.test sees it called, after a recovery only.
+  });
+});
