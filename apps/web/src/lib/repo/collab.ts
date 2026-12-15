@@ -688,10 +688,12 @@ export function viewerOf(v: Issues.Viewer): Viewer {
   for (const [k, a] of map) {
     const c = v.can[a];
     out[k] = c.allowed;
+    // Labels, assignees and milestone: the Repo's triage refusal is about every triage action
+    // (its hint, "ask a maintainer", would win in abilities()); the role rule names what's withheld.
     if (!c.allowed)
       reasons[k] = {
         reason: c.reason ?? "",
-        ...(c.hint === null ? {} : { hint: c.hint }),
+        ...(c.hint === null || k === "can_label" ? {} : { hint: c.hint }),
       };
   }
   return out;
