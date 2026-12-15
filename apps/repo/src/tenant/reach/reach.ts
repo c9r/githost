@@ -40,8 +40,8 @@ interface GrantScope {
 interface RoleAnswer {
   readonly role: Role | null;
   /**
-   * The principal and each link hold a role from somewhere other than the repository being public.
-   * `role` counts a public repository's read, so it can't say who is inside.
+   * The principal and each link hold a role here: `role` isn't null. Neither counts what a public
+   * repository lets anyone read, which the repository itself adds (repo/can.ts).
    */
   readonly inside: boolean;
   readonly epoch: number;

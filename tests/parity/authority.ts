@@ -4155,7 +4155,7 @@ export const area: Area = {
       kind: "authorization",
       main: "apps/gateway/src/accounts/account.ts:408",
       check: "An agent's chain is at most MAX_CHAIN (8) links.",
-      system: "apps/repo/src/tenant/reach/reach-ops.ts:100",
+      system: "apps/repo/src/tenant/reach/reach-ops.ts:105",
       anchor: "if (q.chain.length > MAX_CHAIN)",
       status: "same",
       how: "",

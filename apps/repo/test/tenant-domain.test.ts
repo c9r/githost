@@ -612,12 +612,12 @@ describe("the one rule", () => {
           String(homeId),
         repoSvc("authorize"),
       );
-    // person's agent on person's public repository, ungranted: the public floor, alone and acting
-    // for person.
+    // person's agent on person's public repository, ungranted: nothing, alone and acting for
+    // person. That it's public is the repository's own to say (can.ts).
     expect(
       await role(tenantName("person"), REPOS.personRepo, A.agent, [], A.person),
     ).toMatchObject({
-      role: "read",
+      role: null,
       inside: false,
       grantVersion: 3,
     });
@@ -629,7 +629,7 @@ describe("the one rule", () => {
         [A.person],
         A.person,
       ),
-    ).toMatchObject({ role: "read", inside: false });
+    ).toMatchObject({ role: null, inside: false });
     // org's agent on org's private repository, ungranted: nothing, alone and with a member in its
     // chain.
     expect(
@@ -678,8 +678,8 @@ describe("the one rule", () => {
         A.person,
       ),
     ).toMatchObject({ role: "admin", inside: true });
-    // Someone with no role on the public repository reads it and isn't inside, and neither is the
-    // granted agent acting for them.
+    // Someone with no role on the public repository has none here, and neither does the granted agent
+    // acting for them: that they read it is the repository's own to say.
     expect(
       await ok(
         tenantName("person"),
@@ -691,7 +691,7 @@ describe("the one rule", () => {
           "&chain=",
         repoSvc("authorize"),
       ),
-    ).toMatchObject({ role: "read", inside: false });
+    ).toMatchObject({ role: null, inside: false });
     expect(
       await role(
         tenantName("person"),
@@ -700,7 +700,7 @@ describe("the one rule", () => {
         [A.stranger],
         A.person,
       ),
-    ).toMatchObject({ role: "read", inside: false });
+    ).toMatchObject({ role: null, inside: false });
     expect(
       await role(tenantName("org"), REPOS.orgRepo, A.orgAgent, [], A.org),
     ).toMatchObject({
@@ -860,7 +860,8 @@ describe("ingest", () => {
         "&chain=",
       repoSvc("authorize"),
     );
-    expect(before).toMatchObject({ role: "read" });
+    // Public or not, a stranger has no role here: the repository's own row says who may read it.
+    expect(before).toMatchObject({ role: null });
     expect(after).toMatchObject({ role: null });
     expect(Reflect.get(Object(after), "epoch")).toBeGreaterThan(
       Number(Reflect.get(Object(before), "epoch")),
@@ -6974,6 +6975,75 @@ describe("a role change holds on the next read of every repository that held the
     expect(await reads(703, "member")).toBe(404);
   });
 
+  it("a public repository made private, for a signed-in reader who asked while it was public", async () => {
+    await repository(704);
+    const at = (method: string, path: string, who: Account, body?: unknown) =>
+      (async (): Promise<number> => {
+        const res = await env.RepoDomain.getByName("r704").fetch(
+          "https://repo" + path,
+          {
+            method,
+            headers: {
+              authorization: "Bearer " + String(await sealFor(as(who))),
+              "content-type": "application/json",
+            },
+            ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+          },
+        );
+        await res.text();
+        return res.status;
+      })();
+    await ok(t(), "DELETE", "/reach/members/" + String(A.member), as("person"));
+    expect(await at("PATCH", "/", "person", { visibility: "public" })).toBe(
+      200,
+    );
+    // The view asks the Tenant for the exact role, and its answer is held.
+    // The Tenant hears it's public, so only what it answers, not its lag, decides.
+    const repo = env.RepoDomain.getByName("r704");
+    for (let n = 0; n < 5 && (await runDurableObjectAlarm(repo)); n++);
+    expect(
+      await runInDurableObject(
+        env.TenantDomain.getByName(t()),
+        (_: TenantDomain, state: DurableObjectState) =>
+          DirectorySql.selectRepo(state.storage.sql, 704)?.visibility,
+      ),
+    ).toBe("public");
+    const view = await env.RepoDomain.getByName("r704").fetch("https://repo/", {
+      headers: {
+        authorization: "Bearer " + String(await sealFor(as("member"))),
+      },
+    });
+    const seen: unknown = await view.json();
+    expect(await at("GET", "/issues", "member")).toBe(200);
+    expect(await at("PATCH", "/", "person", { visibility: "private" })).toBe(
+      200,
+    );
+    expect(await at("GET", "/issues", "member")).toBe(404);
+    expect(await at("GET", "/", "member")).toBe(404);
+    // It had read as anyone does, not as someone with a role here.
+    expect(seen).toMatchObject({ permission: "read", inside: false });
+  });
+
+  it("an agent's grant replaced at this Tenant, for a seal that still names the old one", async () => {
+    await repository(705);
+    await ok(
+      t(),
+      "PUT",
+      "/reach/access/705/" + String(A.orgAgent),
+      as("person"),
+      {
+        role: "read",
+      },
+    );
+    expect(await reads(705, "orgAgent")).toBe(200);
+    await deliver(t(), { kind: "account", id: A.orgAgent }, [
+      grantEvent(3, A.orgAgent, 1, null),
+    ]);
+    await runDurableObjectAlarm(env.TenantDomain.getByName(t()));
+    // The seal names version 0: grant-stale, for the front to fetch a fresh one.
+    expect(await reads(705, "orgAgent")).toBe(401);
+  });
+
   it("more repositories than one request tells: the one named at once, the rest from the queue", async () => {
     const ids = [711, 712, 713, 714, 715, 716, 717, 718, 719, 720];
     for (const id of ids) await repository(id);
@@ -6987,8 +7057,11 @@ describe("a role change holds on the next read of every repository that held the
     const left = await runInDurableObject(
       stub,
       (_: TenantDomain, state: DurableObjectState) =>
-        state.storage.sql.exec("SELECT repo_id FROM role_askers").toArray()
-          .length,
+        state.storage.sql
+          .exec(
+            "SELECT repo_id FROM role_askers WHERE epoch < (SELECT epoch FROM tenant)",
+          )
+          .toArray().length,
     );
     expect(left).toBe(0);
   });

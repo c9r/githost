@@ -282,6 +282,7 @@ async function factsOf(
     subject.accountId,
     subject,
     read ? base.grantVersion : undefined,
+    floor !== null,
   );
   // An owner's agent holds no role from ownership, as on main: the Tenant's answer, what it was
   // granted (rev-authority's A-339), or the visibility's floor.
@@ -321,16 +322,17 @@ const heldBy = new WeakMap<object, Map<string, HeldReach>>();
  * by a member or collaborator asked the Tenant again (program
  * projects/platform/notebooks/choke-points.md).
  *
- * Only an answer that lets the caller in is held. A refusal is asked again every time: someone
- * just granted (an invitation accepted, a member added) reads at once, where a held "no role"
- * would answer 404 for up to a minute after the grant. Holding is for the many reads of those who
- * may read; a stranger's 404 costs the one call its route counts anyway.
+ * "No role" is held only where the repository's own visibility lets the caller read (`open`), so
+ * a public one's many signed-in readers don't each ask; made private, it's asked again. A refusal
+ * is asked every time: someone just granted reads at once, whether or not the Tenant could reach
+ * this repository. A stranger's 404 costs the one call its route counts anyway.
  */
 async function reachOf(
   access: Repo.ContextAccess,
   accountId: Repo.AccountId,
   subject: CanSubject,
   seal: number | null | undefined,
+  open: boolean,
 ): Promise<Reach.RoleAnswer> {
   const repo = access.context.entity;
   let held = heldBy.get(access.context.state);
@@ -350,6 +352,7 @@ async function reachOf(
   if (
     seal !== undefined &&
     kept !== undefined &&
+    (open || kept.answer.role !== null) &&
     now - kept.at < REACH_TTL_MS &&
     (seal === null || seal <= (kept.answer.grantVersion ?? 0))
   )
@@ -360,7 +363,7 @@ async function reachOf(
     chain: subject.chain,
     homeId: subject.ownerId,
   });
-  if (answer.role === null) {
+  if (answer.role === null && !open) {
     held.delete(key);
     return answer;
   }
@@ -925,8 +928,7 @@ function canAsCaller(
 
 /**
  * Whether the caller holds a role here rather than reading by the visibility's floor: a job of this
- * repository, the owner or the owner's agent, or anyone the Tenant says holds one (its
- * `role` counts a public repository's read, which makes no one an insider).
+ * repository, the owner or the owner's agent, or anyone the Tenant says holds one.
  */
 function insideOf(f: CanFacts, repo: Repo.Val): boolean {
   if (f.jobPerms !== null) return f.role !== null;

@@ -92,9 +92,11 @@ function loginOf(context: Tenant.Context, accountId: number): string {
 }
 
 /**
- * `GET /reach/role`: the lowest role over the principal and each link of its chain, each link's
- * direct-grant narrowing where its other sources give less than write, the principal's teams, and
- * an agent's grant version (read at its home when that isn't this Tenant: one call).
+ * `GET /reach/role`: no role where a repository is only public, since its own row says whether it
+ * still is (repo/can.ts adds that floor; this Tenant hears of a change later). Else the lowest role
+ * over the principal and each link of its chain, each link's direct-grant narrowing where its other
+ * sources give less than write, the principal's teams, and an agent's grant version (read at its home
+ * when that isn't this Tenant: one call).
  */
 async function role(
   context: Tenant.Context,
@@ -109,15 +111,12 @@ async function role(
   const sql = context.sql;
   const accounts = [q.accountId, ...q.chain];
   let lowest = 5;
-  let inside = true;
   const refs: GrantScope[] = [];
   const paths: GrantScope[] = [];
   let hooks = false;
   for (const id of accounts) {
-    inside &&=
-      ReachSql.rankOn(sql, q.repoId, id, { public: false, direct: true }) > 0;
     const rank = ReachSql.rankOn(sql, q.repoId, id, {
-      public: true,
+      public: false,
       direct: true,
     });
     lowest = Math.min(lowest, rank);
@@ -142,14 +141,15 @@ async function role(
   }
   const { epoch } = context.entity;
   // Before the await below, with the rows just read: a change during it is one to tell.
-  if (lowest > 0) ReachAskersOps.asked(context, q.repoId, Date.now());
+  // No role is noted too: the repository may hold that while it's public.
+  ReachAskersOps.asked(context, q.repoId, Date.now());
   const home =
     q.homeId === null
       ? null
       : await TenantAuth.homeGrant(context, q.accountId, q.homeId);
   return {
     role: ReachSql.roleAt(lowest),
-    inside,
+    inside: lowest > 0,
     epoch,
     refs,
     paths,
