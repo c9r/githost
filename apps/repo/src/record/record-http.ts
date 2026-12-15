@@ -51,6 +51,30 @@ async function routeRecord(
       return json(RecordOps.summary(access, projectParam(url)));
     case "GET /record/files":
       return json(RecordOps.files(access, parseFiles(url)));
+    case "GET /record/board": {
+      const due = url.searchParams.get("due");
+      if (due !== null && due !== "" && !/^\d{4}-\d{2}-\d{2}$/.test(due))
+        throw new HttpError({
+          status: 400,
+          type: "validation",
+          message: "due: a date, YYYY-MM-DD",
+        });
+      return json(
+        RecordOps.board(
+          access,
+          projectParam(url),
+          due === null || due === "" ? null : due,
+          Date.now(),
+        ),
+      );
+    }
+    case "GET /record/similar":
+      return json(
+        RecordOps.similar(
+          access,
+          (url.searchParams.get("title") ?? "").slice(0, 256),
+        ),
+      );
     case "GET /record/file": {
       const path = url.searchParams.get("path");
       if (path === null || path === "")

@@ -36,6 +36,7 @@
   "dependencies": {
     "@githost/directory": "workspace:*",
     "@githost/engine": "workspace:*",
-    "@githost/lib": "workspace:*"
+    "@githost/lib": "workspace:*",
+    "yaml": "catalog:"
   }
 }

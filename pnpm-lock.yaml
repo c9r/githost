@@ -628,6 +628,9 @@ importers:
       '@githost/lib':
         specifier: workspace:*
         version: link:../../packages/lib
+      yaml:
+        specifier: 'catalog:'
+        version: 2.9.1
     devDependencies:
       '@cloudflare/vitest-plugin':
         specifier: 'catalog:'
