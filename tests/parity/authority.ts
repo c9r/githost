@@ -5155,7 +5155,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/routes.ts:1926",
       check:
         "PUT /pulls/:n/reviews/:id/dismissals requires pulls:triage (route) and can(pulls:review, target): write role, pull_requests:write, and the target inside the caller's ref scope.",
-      system: "apps/repo/src/pulls/pulls-http.ts:498",
+      system: "apps/repo/src/pulls/pulls-http.ts:524",
       anchor:
         'await can(access, "pulls:review", { ref: "refs/heads/" + base }),',
       status: "same",
@@ -5551,7 +5551,7 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/routes.ts:1261",
       check:
         "GET /pulls/:n/page includes the base's required checks only when the caller has checks:read.",
-      system: "apps/repo/src/pulls/pulls-ops.ts:2475",
+      system: "apps/repo/src/pulls/pulls-ops.ts:2517",
       anchor:
         "* GET /pulls/:n/page: the pull, what the caller may do, the issue part's timeline window with the",
       status: "different",
@@ -5588,9 +5588,10 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/routes.ts:1000",
       check:
         "GET /pulls/comments, GET /pulls/comments/:id, GET /pulls/:n/merge, GET /pulls/:n/reviews/:id, GET /pulls/:n/reviews/:id/comments, GET /pulls/:n/threads/:id, GET /pulls/:n/requested_reviewers are served under pulls:read.",
-      system: null,
-      status: "missing",
-      how: "Gap, written up (collab-lead's call; the api routes are plat-fetch's). Repo serves today: GET /pulls/:n/comments, /threads, /reviews, /view (its requested reviewers) and /merge (the merge box), each under pulls:read. Repo pieces still to build, each one read under pulls:read: GET /pulls/comments (the repository's line comments, paged by id), GET /pulls/comments/:id, GET /pulls/:n/reviews/:id and its /comments, GET /pulls/:n/threads/:id. GET /pulls/:n/requested_reviewers and REST's GET /pulls/:n/merge (204 or 404) api can answer from /view and GET /pulls/:n without a Repo route.",
+      system: "apps/repo/src/pulls/pulls-http.ts:580",
+      anchor: 'case "GET /pulls/comments": {',
+      status: "different",
+      how: "Each of the seven is served under pulls:read (Repo's allows or can, at most 1): GET /pulls/comments and /pulls/comments/:id, /pulls/:n/reviews/:id (a submitted review, or the caller's own pending one; another's pending is 404) and its /comments, /pulls/:n/threads/:id (ours, as main's), /pulls/:n/requested_reviewers (from the pull GET /pulls/:n reads) and GET /pulls/:n/merge (204 merged, else 404). Narrower than main in one place: a pending review's draft comments aren't read through /pulls/comments/:id or /reviews/:id/comments (main gave them to their author there); the same read refuses the same callers.",
       owner: "plat-fetch",
     },
     {
@@ -7496,7 +7497,7 @@ export const area: Area = {
       main: "apps/gateway/src/index.ts:661",
       check:
         "Every successful JSON answer under /api/ to a request with no (readable) credential is scrubbed by forStranger (auth/strangers.ts): agent_owner, on_behalf_of, delegated_by, a user's creator/chain removed, a repository's grants/teams nulled — one rule for every route, so a new route can't forget it.",
-      system: "apps/api/src/service.ts:931",
+      system: "apps/api/src/service.ts:937",
       anchor: "await answerStranger(",
       status: "same",
       how: "",
@@ -7545,7 +7546,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3.ts:666",
       check:
         "An /api/v3 request that matches no route (404/405) still authenticates and is charged to the caller's meter (or its IP), and is refused 429 when over.",
-      system: "apps/api/src/service.ts:858",
+      system: "apps/api/src/service.ts:864",
       anchor: "? await RunnerOps.postJobLog(routing, id, jobId)",
       status: "same",
       how: "",
