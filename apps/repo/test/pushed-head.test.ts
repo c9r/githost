@@ -327,6 +327,7 @@ describe("a push to a pull's head", () => {
         commitOid: H1,
         teams: [],
         chain: [],
+        refs: [],
         delegatedBy: [],
         at: T0 + 1,
         reach: null,
