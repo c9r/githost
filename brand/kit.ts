@@ -1,12 +1,18 @@
 // The upload files: one per slot on another service, each held to that service's rules as its documentation states
-// them (brand/kit/README.md quotes each, with the link). brand/render.ts draws them; brand/test/kit.test.ts checks
-// them. Every one is the same drawing, the night app icon run full bleed with the critter inside the central 80%,
-// because every one of these slots crops it: to a circle (Google, GitHub's badge), a rounded square (GitHub's
-// organization avatar, Claude), or a size of its own choosing.
+// them (brand/kit/README.md quotes each, with the link). brand/render.ts draws them with resvg; brand/test/kit.test.ts
+// checks them. Two drawings (the owner's spec, 2026-12-14):
+//   icon       the night app icon, square, full bleed and opaque (apps/web/public/icon-night-512.png's drawing), for a
+//              platform that pads or rounds it itself: GitHub puts "a square logo image inside of a circular badge",
+//              and shows an organization as a rounded square
+//   floating   the same drawing with the critter inside the central 80% and no tile: transparent, for Google, which
+//              doesn't pad
+
+export type Drawing = "icon" | "floating";
 
 export interface Upload {
   /** From the repository's root. */
   file: string;
+  drawing: Drawing;
   width: number;
   height: number;
   format: "png";
@@ -19,59 +25,36 @@ export interface Upload {
 /** 1 MB as Google and GitHub count it: a decimal megabyte, the stricter reading. */
 const MB = 1_000_000;
 
+const icon = (
+  file: string,
+  side: number,
+  maxBytes: number,
+  minSide: number,
+): Upload => ({
+  file: `brand/kit/${file}`,
+  drawing: "icon",
+  width: side,
+  height: side,
+  format: "png",
+  maxBytes,
+  minSide,
+});
+
 export const UPLOADS: readonly Upload[] = [
-  // Google: "square and 120px by 120px", "not larger than 1MB", "JPG, PNG, and BMP".
+  // Google: "square and 120px by 120px for the best display results", "not larger than 1MB", "JPG, PNG, and BMP".
+  // 512 is the owner's call: square, and Google scales it down.
   {
-    file: "brand/kit/githost-oauth-google-120.png",
-    width: 120,
-    height: 120,
-    format: "png",
-    maxBytes: MB,
-    minSide: 120,
+    ...icon("githost-oauth-google-512.png", 512, MB, 120),
+    drawing: "floating",
   },
   // GitHub: "PNG, JPG, or GIF file under 1 MB", "at least 200px x 200px".
-  {
-    file: "brand/kit/githost-oauth-github-512.png",
-    width: 512,
-    height: 512,
-    format: "png",
-    maxBytes: MB,
-    minSide: 200,
-  },
+  icon("githost-oauth-github-512.png", 512, MB, 200),
   // GitHub, for profiles: "PNG, JPG, or GIF", "less than 1 MB", "smaller than 3000 by 3000 pixels", about 500 × 500.
-  {
-    file: "brand/kit/githost-github-org-500.png",
-    width: 500,
-    height: 500,
-    format: "png",
-    maxBytes: MB,
-    minSide: 500,
-  },
+  icon("githost-github-org-500.png", 500, MB, 500),
   // Stripe: "JPG or PNG format, less than 512kb in size, and equal to or greater than 128px by 128px".
-  {
-    file: "brand/kit/githost-stripe-icon-512.png",
-    width: 512,
-    height: 512,
-    format: "png",
-    maxBytes: 512 * 1000,
-    minSide: 128,
-  },
+  icon("githost-stripe-icon-512.png", 512, 512 * 1000, 128),
   // Claude's Connectors Directory publishes no rule for the listing's icon: square, large, and small enough for any.
-  {
-    file: "brand/kit/githost-claude-directory-512.png",
-    width: 512,
-    height: 512,
-    format: "png",
-    maxBytes: MB,
-    minSide: 512,
-  },
+  icon("githost-claude-directory-512.png", 512, MB, 512),
   // Claude, an MCP App's icon: a data: URI, "64 to 128 px and under 10 KB".
-  {
-    file: "brand/kit/githost-mcp-app-icon-128.png",
-    width: 128,
-    height: 128,
-    format: "png",
-    maxBytes: 10 * 1000,
-    minSide: 64,
-  },
+  icon("githost-mcp-app-icon-64.png", 64, 10 * 1000, 64),
 ];

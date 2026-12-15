@@ -217,7 +217,7 @@ export function gCritter(mode: Mode, size: number, o: Opts = {}) {
   const clip =
     ground === "round"
       ? `<circle cx="50" cy="50" r="50"/>`
-      : ground === "square"
+      : ground === "square" || ground === "none"
         ? `<rect width="100" height="100"/>`
         : `<path d="${sq}"/>`;
   const fill =

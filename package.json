@@ -35,6 +35,7 @@
     "@modelcontextprotocol/client": "2.5.0",
     "@octokit/plugin-throttling": "^11.0.5",
     "@octokit/rest": "^22.0.1",
+    "@resvg/resvg-js": "^2.6.2",
     "@types/node": "24.19.5",
     "oxfmt": "0.82.0",
     "oxlint": "1.97.0",
