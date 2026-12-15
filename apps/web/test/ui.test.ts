@@ -956,6 +956,11 @@ void describe("server rendering", () => {
     assert.match(job, /Run tests/);
     assert.match(job, /parse::quoted_newline \.\.\. FAILED/);
     assert.match(job, /Process completed with exit code 101/);
+    // The whole log is a link: streamed through api, never read by the page.
+    assert.match(
+      job,
+      /href="[^"]*\/actions\/jobs\/22\/logs"[^>]*>View the raw log</,
+    );
     const long = await (await get("/acceptance/atlas/actions/jobs/21")).text();
     // One range per response, cut after its last whole line; Show more of the log opens the next.
     assert.match(long, /Compiling part 1</);

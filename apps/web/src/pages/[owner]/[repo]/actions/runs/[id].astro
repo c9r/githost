@@ -3,7 +3,7 @@
 // the jobs it `needs`), and for writers re-run / re-run failed / cancel, or approve a fork's run
 // that waits for them. Earlier attempts with ?attempt=<n>. On repo's CI client (lib/ci/read.ts): the repository (2), the run and a page of
 // its jobs (2), the people they name (1). A writer's re-run, cancel or approval is one more call.
-// Its logs as one download aren't served yet (ci-log-download).
+// Its logs as one ZIP aren't served yet (ci-log-download); each job's page links its raw log.
 import Button from "../../../../../components/Button.astro";
 import Flash from "../../../../../components/Flash.astro";
 import Icon from "../../../../../components/Icon.astro";
