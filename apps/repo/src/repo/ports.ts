@@ -163,6 +163,16 @@ function directoryPort(env: Env): Directory.Port {
         ids,
       };
     },
+    async logins(ids) {
+      const named = await DirectoryRead.namedByIds(
+        DirectoryRead.reads(env.directory),
+        ids,
+      );
+      const out = new Map<number, string>();
+      for (const [id, a] of named.accounts) out.set(id, a.login);
+      for (const [id, g] of named.agents) out.set(id, g.login);
+      return out;
+    },
     async move(repoId, ownerId, tenantId) {
       await env.directory.batch([
         env.directory

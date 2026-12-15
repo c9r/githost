@@ -108,6 +108,7 @@ async function withRepo<T>(
             release: () => Promise.reject(new Error("unused")),
             move: () => Promise.reject(new Error("unused")),
             codeOwners: () => Promise.reject(new Error("unused")),
+            logins: async () => new Map(),
           },
           engine: noEngine,
         },
