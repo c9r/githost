@@ -229,6 +229,11 @@ const CASES: Readonly<Record<keyof typeof F, Case>> = {
     call: (a) =>
       TenantClient.membersWhich(a, org, F.accountAsksWhichAccountsAreThe.body),
   },
+  accountPagesTheOrgsOwners: {
+    f: F.accountPagesTheOrgsOwners,
+    call: (a) =>
+      TenantClient.members(a, org, { after: 0, limit: 8, role: "owner" }),
+  },
   moreIdsThanAPageIs: {
     f: F.moreIdsThanAPageIs,
     call: (a) => TenantClient.membersWhich(a, org, F.moreIdsThanAPageIs.body),
