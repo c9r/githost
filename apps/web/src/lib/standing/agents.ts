@@ -53,21 +53,24 @@ function statusesHere(
   repoId: number,
   repo: string,
 ): (Status & { readonly agentId: number; readonly ownerId: number })[] {
-  return (list?.statuses ?? []).flatMap((s) =>
-    s.removed !== null || s.issue === null
+  return (list?.statuses ?? []).flatMap((s) => {
+    const status = statusHere(s, repoId, repo);
+    return status === null
       ? []
-      : [
-          {
-            id: s.statusId,
-            at: s.at,
-            text: s.text,
-            issue: { repoId, repo, ...s.issue },
-            assuming: s.assuming,
-            agentId: s.agentId,
-            ownerId: s.homeId,
-          },
-        ],
-  );
+      : [{ ...status, agentId: s.agentId, ownerId: s.homeId }];
+  });
+}
+
+function statusHere(s: Said.Val, repoId: number, repo: string): Status | null {
+  return s.removed !== null || s.issue === null
+    ? null
+    : {
+        id: s.statusId,
+        at: s.at,
+        text: s.text,
+        issue: { repoId, repo, ...s.issue },
+        assuming: s.assuming,
+      };
 }
 
 /**
@@ -115,12 +118,21 @@ export async function agentsNow(
   ]);
   const own = pages.flatMap((p) => p.agents);
   const known = new Set(own.map((a) => a.agentId));
-  const others = statusesHere(said, repoId, repo).flatMap(
-    ({ agentId, ownerId: home, ...status }) =>
-      known.has(agentId)
-        ? []
-        : [{ agentId, ownerId: home, status, actedAt: null }],
-  );
+  const others = (said?.statuses ?? []).flatMap((s) => {
+    const status = statusHere(s, repoId, repo);
+    return status === null || known.has(s.agentId)
+      ? []
+      : [
+          {
+            agentId: s.agentId,
+            ownerId: s.homeId,
+            status,
+            earlier:
+              s.earlier == null ? null : statusHere(s.earlier, repoId, repo),
+            actedAt: null,
+          },
+        ];
+  });
   return {
     agents: [...own, ...others],
     more: pages.some((p) => p.more) || (said?.next ?? null) !== null,

@@ -17,6 +17,7 @@ import { readReviews, reviewIds } from "../reviews/read";
 import type { Services } from "../services/request";
 import { onTenant } from "../standing/agents";
 import { isReady } from "../standing/read";
+import { assumedIn } from "../standing/standing";
 import type { AgentsOwner } from "./agents";
 import { openByAgent, type OpenItem } from "./open-items";
 import { agentStats, INDEX_PAGE, type PeopleIndex } from "./people-index";
@@ -31,6 +32,8 @@ export interface Words {
   readonly issue: { readonly href: string; readonly text: string } | null;
   /** What it's assuming, in the order it said. */
   readonly assuming: readonly string[];
+  /** When it said so, where that was before its newest words, which leave it out; else null. */
+  readonly assumedAt: number | null;
   /** Where the work it's on stands, which shows every assumption; null where the issue isn't linked. */
   readonly standing: string | null;
 }
@@ -173,15 +176,19 @@ export async function agentsAtWork(
   ]);
 
   const saidBy = new Map<string, Words>();
-  for (const { agentId, status } of spoken)
+  for (const a of spoken) {
+    const { agentId, status } = a;
+    const from = assumedIn(a);
     if (status !== null && status.removed === null)
       saidBy.set(who(agentId).login, {
         text: status.text,
         at: status.at,
         issue: issueLink(status.issue, repos),
-        assuming: status.assuming,
+        assuming: from?.assuming ?? [],
+        assumedAt: from === null || from === status ? null : from.at,
         standing: standingOf(status.issue, repos),
       });
+  }
   const rowOf = (agent: Principal): WorkRow => ({
     agent,
     said: saidBy.get(agent.name) ?? null,

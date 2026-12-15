@@ -44,7 +44,9 @@ const agent = (
     assuming?: string[];
   } | null,
   actedAt: number | null = NOW - MIN,
+  earlier: AgentNow["earlier"] = null,
 ): AgentNow => ({
+  earlier,
   agentId,
   ownerId: 9,
   actedAt,
@@ -236,6 +238,30 @@ void test("assumptions come in their card's order, then newest, each addressed b
       ["old", 0],
       ["d", 0],
       ["free", 0],
+    ],
+  );
+});
+
+void test("a guess the newest status leaves out is still shown, from the status that made it", () => {
+  const earlier = {
+    id: 7,
+    at: NOW - 60 * MIN,
+    text: "before",
+    issue: at("move"),
+    assuming: ["nobody calls v1"],
+  };
+  const s = stand(
+    [move, docs],
+    [
+      agent(1, { issue: at("move") }, NOW, earlier),
+      agent(2, { issue: at("docs"), assuming: ["d"] }, NOW, earlier),
+    ],
+  );
+  assert.deepEqual(
+    s.assuming.map((a) => [a.agentId, a.said.id, a.text]),
+    [
+      [1, 7, "nobody calls v1"],
+      [2, 2, "d"],
     ],
   );
 });

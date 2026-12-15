@@ -2025,6 +2025,15 @@ await says(
     "December's busiest tiles are the same as November's. I only had November's logs to look at.",
   ],
 );
+// Its next status leaves the guess out, as agents often do when a piece is done. Nobody checked it.
+await says(
+  builder,
+  "Finding which fonts drop the accents from street labels at zoom 16.",
+  `${geo}/issues/diacritics.md`,
+  [
+    "The fonts we ship all have the accented letters. I opened two of the five.",
+  ],
+);
 await says(
   builder,
   "Keeping the accents on street labels at zoom 16, while radius search is in review.",

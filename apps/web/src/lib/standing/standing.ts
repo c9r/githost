@@ -33,6 +33,8 @@ export interface AgentNow {
   /** Whose agent it is: the account its statuses sit with. */
   readonly ownerId: number;
   readonly status: Status | null;
+  /** Its last status on the same issue that was assuming something, when `status` no longer says. */
+  readonly earlier: Status | null;
   readonly actedAt: number | null;
 }
 
@@ -48,6 +50,20 @@ export interface BoardCard {
   readonly assignees: readonly string[];
   readonly parent: { readonly path: string } | null;
 }
+
+/**
+ * The status an agent's assumptions are read from: its newest, or the last one there that had any.
+ * Leaving a guess out of a status doesn't say anyone checked it, so it's shown with its own date.
+ */
+export const assumedIn = <
+  S extends { readonly assuming: readonly string[] },
+>(a: {
+  readonly status: S | null;
+  readonly earlier: S | null;
+}): S | null =>
+  a.status === null || a.status.assuming.length > 0
+    ? a.status
+    : (a.earlier ?? a.status);
 
 /** An agent on a card: `said` is the status that names it. */
 export interface OnCard {
@@ -74,6 +90,7 @@ export interface Elsewhere<C extends BoardCard> {
 /** One belief, as one agent said it, with the card it was said under. */
 export interface Assumption<C extends BoardCard> {
   readonly agentId: number;
+  /** The status it's in, which may be older than the agent's newest (assumedIn). */
   readonly said: Status;
   /** Its place in `said.assuming`. */
   readonly index: number;
@@ -234,16 +251,19 @@ export function standingOf<C extends BoardCard>(
       ? order.length
       : (place.get(ranked.path) ?? order.length);
   };
-  const assuming = said
-    .flatMap((x) =>
-      x.said.assuming.map((text, index) => ({
-        agentId: x.agentId,
-        said: x.said,
-        index,
-        text,
-        card: x.card,
-      })),
-    )
+  const assuming = here
+    .flatMap((a) => {
+      const from = assumedIn(a);
+      return from === null
+        ? []
+        : from.assuming.map((text, index) => ({
+            agentId: a.agentId,
+            said: from,
+            index,
+            text,
+            card: cardOf(from),
+          }));
+    })
     .sort((a, b) =>
       firstDifference(
         places(a.card) - places(b.card),

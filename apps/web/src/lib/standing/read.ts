@@ -22,7 +22,13 @@ import { readReviews, reviewIds, type Listed } from "../reviews/read";
 import type { Services } from "../services/request";
 import { agentsNow } from "./agents";
 import { assumedFor } from "./assumed";
-import { countWords, putFirst, standingOf, type Standing } from "./standing";
+import {
+  assumedIn,
+  countWords,
+  putFirst,
+  standingOf,
+  type Standing,
+} from "./standing";
 
 /** The open pull requests read to find those ready for the viewer. */
 const PULLS_READ = 30;
@@ -205,7 +211,7 @@ export async function readStanding(
       updatedAt: e.updatedAt,
       assuming: assumedFor(
         said.agents.flatMap((a) =>
-          a.agentId === e.authorId && a.status !== null ? [a.status] : [],
+          a.agentId === e.authorId ? (assumedIn(a) ?? []) : [],
         ),
         // The list holds no body, so a status about another issue than one only the body names is
         // still shown here; the pull request's own page knows better.
