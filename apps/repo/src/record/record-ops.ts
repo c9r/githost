@@ -781,6 +781,45 @@ function namesOf(
   return [...out];
 }
 
+/**
+ * Who assigned each name a diff adds to an issue file's assignees: the pusher of the commit that
+ * changed it (provenance's commit_pushes, the first push), else its author. Names it drops are
+ * forgotten, and a deleted file's all. Before the rows change: the prior row is what it named.
+ */
+function assignedByOf(
+  sql: SqlStorage,
+  files: readonly CodeRecordFile[],
+  who: Who,
+): void {
+  const pushes = ProvenanceSql.selectCommitPushes(
+    sql,
+    files.flatMap((f) =>
+      "deleted" in f || f.kind !== "issue" || f.changed_by === undefined
+        ? []
+        : f.changed_by === null
+          ? []
+          : [f.changed_by.sha],
+    ),
+  );
+  for (const f of files) {
+    if ("deleted" in f) {
+      RecordSql.keepAssignedBy(sql, f.path, []);
+      continue;
+    }
+    if (f.kind !== "issue") continue;
+    const now = assigneesOf(f.front);
+    RecordSql.keepAssignedBy(sql, f.path, now);
+    const by = f.changed_by ?? null;
+    if (by === null) continue;
+    const assigner =
+      pushes.get(by.sha)?.agentId ?? who(by.author).accountId ?? null;
+    if (assigner === null) continue;
+    const had = new Set(assigneesOf(frontOf(priorOf(sql, f.path)?.front)));
+    for (const n of now)
+      if (!had.has(n)) RecordSql.putAssignedBy(sql, f.path, n, assigner);
+  }
+}
+
 interface Told {
   readonly accountId: Repo.AccountId;
   readonly reason: Inbox.Reason;
@@ -793,13 +832,19 @@ const TELL_MAX = 20;
 
 /**
  * Whom a diff tells, by issue file: each @name its body or a comment's names that it didn't before
- * (mention: an edit tells only whom it adds), each assignee added (assign), a new comment's issue's
- * assignees and filer (comment), and a close or reopen to each assignee's confirmer: whoever filed
- * the issue, else its parent's first assignee, never that assignee (goal_closed on a close,
- * state_change on a reopen; the gateway's record-notify rule, assigned_by aside until the record
- * knows who assigned). Closed is the issue's project's schema's closed value. The
- * first reason given an account is its own; the commit's author (the actor) is never told. Read
- * before the diff is applied: the live rows are what the files were.
+ * (mention: an edit tells only whom it adds), each assignee added (assign), and a new comment's
+ * issue's assignees and filer (comment). A close or a reopen (by the issue's project's schema's
+ * closed value) tells:
+ * - each assignee's confirmer, the first of whoever assigned them (record_assigned), the filer, and
+ *   the parent's assignees in order that isn't that assignee: whoever handed out the work is the
+ *   one waiting on it, and an assignee doesn't confirm their own work (goal_closed on a close,
+ *   state_change on a reopen; one tell an account, however many assignees it confirms);
+ * - on a close nobody holds, the filer (goal_closed): the goal was theirs, and with no assignee no
+ *   confirmer would hear it;
+ * - on a reopen, each assignee (state_change): the work is back with them.
+ * The first reason given an account is its own; the commit's author (the actor) is never told, so
+ * whoever closed or reopened it hears nothing of their own act. Read before the diff is applied:
+ * the live rows are what the files were.
  */
 function tellsOf(
   sql: SqlStorage,
@@ -901,14 +946,24 @@ function tellsOf(
           parentPath === null
             ? []
             : accounts(assigneesOf(frontOf(live(parentPath)?.front)));
-        for (const a of holders) {
-          const confirmer =
-            filer !== null && filer !== a
-              ? filer
-              : parentAssignees.find((p) => p !== a);
-          if (confirmer !== undefined)
-            tell([confirmer], isClosed ? "goal_closed" : "state_change");
+        const assignedBy = RecordSql.selectAssignedBy(sql, f.path);
+        const reason = isClosed ? "goal_closed" : "state_change";
+        for (const name of assigneesOf(f.front)) {
+          const a = people.account(name);
+          if (a === null) continue;
+          const by = assignedBy.get(name);
+          const confirmer = [
+            ...(by === undefined ? [] : [by]),
+            ...(filer === null ? [] : [filer]),
+            ...parentAssignees,
+          ].find((c) => c !== a);
+          if (confirmer !== undefined) tell([confirmer], reason);
         }
+        // Nobody holds it: a close tells its filer, whose goal it was.
+        if (isClosed && holders.length === 0 && filer !== null)
+          tell([filer], "goal_closed");
+        // A reopen hands the work back: each assignee hears it.
+        if (!isClosed) tell(holders, "state_change");
       }
     } else if (was === undefined) {
       tell([...holders, ...(filer === null ? [] : [filer])], "comment");
@@ -1026,6 +1081,7 @@ function applyIssues(
     // Who is told, read before the rows change: what each file names that it didn't.
     const tells = tellsOf(sql, i.files, people, schemaOf);
     renamesOf(sql, i.files, i.built_from, now);
+    assignedByOf(sql, i.files, who);
     // The decision feed's marks: each decision file the diff added, changed or deleted.
     const decisions: string[] = [];
     for (const f of i.files) {
@@ -1124,6 +1180,7 @@ function applyIssues(
     return;
   }
   RecordSql.swapNext(sql);
+  RecordSql.pruneAssignedBy(sql);
   // The index is new whole: the feed compares every decision with what it told.
   RecordFeed.markedAll(sql, true, now);
   // A rebuild the engine cut short leaves files out that still exist: their history stays.
@@ -1642,6 +1699,11 @@ function conversation(
       r.kind === "decision" ? factsOf(r, decidedPushes(sql, [r])) : null,
     comments: comments.slice(0, Record_.PAGE_COMMENTS).map(fullOf),
     commentsMore: comments.length > Record_.PAGE_COMMENTS,
+    // Counted only past a page: a page that isn't full is the whole thread.
+    commentsTotal:
+      comments.length > Record_.PAGE_COMMENTS
+        ? RecordSql.countComments(sql, path)
+        : comments.length,
     history: r.kind === "issue" ? RecordSql.selectHistory(sql, path) : [],
     ...(r.kind === "issue"
       ? familyOf(sql, r)
