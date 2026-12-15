@@ -78,7 +78,8 @@ function rowOf(
     },
     createdAt: r.createdAt,
     publishedAt: r.publishedAt,
-    bodyHtml: html,
+    // An empty render (no notes) is none.
+    bodyHtml: html === "" ? undefined : html,
     body: r.body,
     // Only an uploaded asset downloads. One still uploading isn't listed, its uploader's included
     // (gap uploading-assets).
