@@ -4,6 +4,7 @@
 // minutes is refused before a runner starts. A dispatch no runner takes is tried again with backoff,
 // and fails at DISPATCH_HORIZON_MS. The runner reads the workflow files at the commit and decides
 // which run: Repo never reads trees here.
+import { capPerms } from "@githost/lib/claims";
 import * as Queue from "@githost/lib/queue";
 import { HttpError } from "@githost/lib/http-error";
 import * as QueueSql from "@githost/lib/queue-sql";
@@ -282,8 +283,9 @@ function parseRegister(body: unknown): Dispatch.RegisterBody {
     return contract("jobs must be a list of 1 to " + String(MAX_JOBS));
   const keys = new Set<string>();
   const parsed = jobs.map((j: unknown): Dispatch.RegisterJob => {
-    if (!isRecord(j)) return contract("each job is {key, name, needs?}");
-    const { key, name, needs } = j;
+    if (!isRecord(j))
+      return contract("each job is {key, name, needs?, permissions?}");
+    const { key, name, needs, permissions } = j;
     if (typeof key !== "string" || !JOB_KEY.test(key) || keys.has(key))
       contract("each job needs its own key (letters, digits, - and _)");
     if (typeof name !== "string" || name === "" || name.length > MAX_NAME)
@@ -291,11 +293,21 @@ function parseRegister(body: unknown): Dispatch.RegisterBody {
     const list = needs === undefined ? [] : needs;
     if (!Array.isArray(list) || !list.every((n) => typeof n === "string"))
       contract("a job's needs are its jobs' keys");
+    if (
+      permissions !== undefined &&
+      permissions !== null &&
+      !isRecord(permissions)
+    )
+      contract("a job's permissions are {scope: read | write}");
     keys.add(key as string);
     return {
       key: key as string,
       name: name as string,
       needs: list as string[],
+      perms:
+        permissions === undefined || permissions === null
+          ? null
+          : capPerms(permissions),
     };
   });
   for (const j of parsed)
@@ -407,6 +419,7 @@ function registerRun(
             attempt: 1,
             key: j.key,
             needs: j.needs,
+            perms: j.perms,
           },
         },
         now,
