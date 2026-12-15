@@ -2230,6 +2230,8 @@ async function main() {
     }
   } finally {
     if (SERVER !== null) await stopServer(SERVER);
+    // The mock IdP is an HTTP server in this process: left open, it keeps the run from exiting.
+    await IDP?.close();
     // A failure keeps the serve log, which would otherwise go with the temp dir: what the host
     // said is often the only account of what went wrong.
     const serveLog = path.join(tmp, "serve.log");
