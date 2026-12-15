@@ -1,0 +1,220 @@
+// Organizations as the org pages read them, on the target clients with the viewer's seal: the
+// org's name in the directory, its profile from its Account (auth), and its membership and teams
+// from its Tenant (repo), never the Account's. The shapes are lib/orgs.ts's, so the pages render
+// as they did on the gateway.
+//
+// Bounds, in subrequests: readOrg 3 (the directory's login lookup, then the Account's profile
+// and the Tenant's members/which, together), 4 with the base role (the Tenant's GET /, for a
+// member); orgMembers 2 (the Tenant's members, the directory's names); orgTeams 1 (the Tenant's
+// teams); myOrgs 2 (the viewer's home Tenant's sources, the directory's names).
+
+import * as AccountClient from "@githost/auth/account-client";
+import {
+  accountByLogin,
+  accountsByIds,
+  isAgentId,
+  MAX_LOOKUP,
+  namedByIds,
+} from "@githost/directory/read";
+import * as Tenant from "@githost/repo/tenant";
+import type { Org, OrgMember, OrgTeam } from "../orgs";
+import type { Services } from "../services/request";
+
+/** An org as the directory names it. */
+export interface OrgRef {
+  readonly id: number;
+  readonly login: string;
+}
+
+/** An org read for its pages: lib/orgs.ts's Org, and its id for the Tenant's reads. */
+export interface OrgRead extends Org {
+  readonly id: number;
+}
+
+/** A page of a list read by key: its items, the next page's key, and how many there are. */
+export interface KeyPage<T> {
+  readonly items: readonly T[];
+  /** The key the next page starts after; null on the last. */
+  readonly next: number | null;
+  readonly total: number;
+}
+
+/** How many members, or teams, an org page lists. */
+export const ORG_PAGE = 50;
+
+const tenantAccess = async (
+  s: Services,
+  on: string | null,
+): Promise<Tenant.DomainAccess> => ({
+  TenantDomain: (await s.env()).TenantDomain,
+  token: on ?? undefined,
+});
+
+/**
+ * The base role as the org pages offer it: none, read, write or admin. The Tenant also knows
+ * triage and maintain, which no page sets; one set elsewhere reads as unknown (null).
+ */
+function baseRoleOf(base: Tenant.Reach.Role | null): Org["baseRole"] {
+  if (base === null) return "none";
+  return base === "read" || base === "write" || base === "admin" ? base : null;
+}
+
+/** The org `login` names; undefined for no account, or one that isn't an organization. */
+async function orgNamed(
+  s: Services,
+  login: string,
+): Promise<OrgRef | undefined> {
+  s.budget.spend("directory account by login");
+  const a = await accountByLogin(await s.directory(), login);
+  return a?.type === "Organization" ? { id: a.id, login: a.login } : undefined;
+}
+
+/**
+ * The org `login` names, with the viewer's standing; null when there's no such org. With `base`,
+ * a member also reads the role every member has on every org repository.
+ */
+export async function readOrg(
+  s: Services,
+  login: string,
+  opts: { readonly base: boolean } = { base: false },
+): Promise<OrgRead | null> {
+  const org = await orgNamed(s, login);
+  if (org === undefined) return null;
+  const e = await s.env();
+  const viewer = s.viewerId;
+  const [profile, which] = await s.withSeal(async (on) => {
+    s.budget.spend("auth account");
+    s.budget.spend("tenant members which");
+    const tenant = await tenantAccess(s, on);
+    return Promise.all([
+      AccountClient.getAccount(
+        { AccountDomain: e.AccountDomain, token: on ?? undefined },
+        { accountId: org.id },
+      ),
+      viewer === null
+        ? null
+        : Tenant.membersWhich(tenant, { tenantId: org.id }, { ids: [viewer] }),
+    ]);
+  });
+  const viewerRole =
+    viewer === null || which === null
+      ? null
+      : which.owners.includes(viewer)
+        ? "owner"
+        : which.members.includes(viewer)
+          ? "member"
+          : null;
+  const base =
+    opts.base && viewerRole !== null
+      ? await s.withSeal(async (on) => {
+          s.budget.spend("tenant get");
+          return (
+            await Tenant.get(await tenantAccess(s, on), { tenantId: org.id })
+          ).base;
+        })
+      : null;
+  return {
+    id: org.id,
+    login: org.login,
+    name: profile.name !== "" ? profile.name : null,
+    description: null,
+    createdAt: profile.createdAt,
+    publicRepos: null,
+    viewerRole,
+    baseRole: viewerRole === null ? null : baseRoleOf(base),
+  };
+}
+
+/** A page of the org's active members, by account id, each with their role. Members only. */
+export async function orgMembers(
+  s: Services,
+  org: OrgRef,
+  after: number,
+): Promise<KeyPage<OrgMember>> {
+  const answer = await s.withSeal(async (on) => {
+    s.budget.spend("tenant members");
+    return Tenant.members(
+      await tenantAccess(s, on),
+      { tenantId: org.id },
+      { after, limit: ORG_PAGE, role: null },
+    );
+  });
+  const active = answer.members.filter((m) => m.state === "active");
+  s.budget.spend("directory names by id");
+  const named = await namedByIds(
+    await s.directory(),
+    active.map((m) => m.accountId),
+  );
+  const items: OrgMember[] = [];
+  for (const m of active) {
+    const agent = isAgentId(m.accountId)
+      ? named.agents.get(m.accountId)
+      : undefined;
+    const person = named.accounts.get(m.accountId);
+    const login = agent?.login ?? person?.login;
+    if (login === undefined) continue;
+    items.push({
+      login,
+      type: agent !== undefined ? "Bot" : "User",
+      role: m.role === "owner" ? "owner" : "member",
+    });
+  }
+  return { items, next: answer.next, total: answer.total };
+}
+
+/** A page of the org's teams, by id, each with how many members it has. Members only. */
+export async function orgTeams(
+  s: Services,
+  org: OrgRef,
+  after: number,
+): Promise<KeyPage<OrgTeam>> {
+  const answer = await s.withSeal(async (on) => {
+    s.budget.spend("tenant teams");
+    return Tenant.teams(
+      await tenantAccess(s, on),
+      { tenantId: org.id },
+      { after, limit: ORG_PAGE },
+    );
+  });
+  return {
+    items: answer.teams.map((t) => ({
+      slug: t.slug,
+      name: t.name,
+      description: null,
+      members: t.members,
+      repos: null,
+    })),
+    next: answer.next,
+    total: answer.total,
+  };
+}
+
+/**
+ * The organizations the viewer belongs to, by login, with their role in each: the orgs their home
+ * Tenant hears from. An agent has no home of its own, so it lists none.
+ */
+export async function myOrgs(
+  s: Services,
+): Promise<{ org: string; role: "owner" | "member" }[]> {
+  const viewer = s.viewerId;
+  if (viewer === null || isAgentId(viewer)) return [];
+  const { sources } = await s.withSeal(async (on) => {
+    s.budget.spend("tenant view sources");
+    return Tenant.viewSources(await tenantAccess(s, on), { tenantId: viewer });
+  });
+  // The directory names at most MAX_LOOKUP at once: past that many orgs, the first of them.
+  const listed = sources.slice(0, MAX_LOOKUP);
+  if (listed.length === 0) return [];
+  s.budget.spend("directory accounts by id");
+  const names = await accountsByIds(
+    await s.directory(),
+    listed.map((x) => x.sourceId),
+  );
+  const out: { org: string; role: "owner" | "member" }[] = [];
+  for (const x of listed) {
+    const a = names.get(x.sourceId);
+    if (a?.type === "Organization")
+      out.push({ org: a.login, role: x.role === "owner" ? "owner" : "member" });
+  }
+  return out.sort((a, b) => (a.org < b.org ? -1 : a.org > b.org ? 1 : 0));
+}

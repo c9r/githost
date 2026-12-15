@@ -13,6 +13,7 @@ import * as PrincipalsOps from "./rest/principals-ops.ts";
 import * as CiOps from "./rest/ci-ops.ts";
 import * as IssuesOps from "./rest/issues-ops.ts";
 import * as PullsOps from "./rest/pulls-ops.ts";
+import * as ReachOps from "./rest/reach-ops.ts";
 import * as ReposOps from "./rest/repos-ops.ts";
 import * as RestOps from "./rest/rest-ops.ts";
 import type { Bindings, Env } from "./cloudflare.ts";
@@ -178,6 +179,17 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
     return await post(() => PrincipalsOps.postAgentState(call, b, c, act));
   if (s.length === 2 && a === "users" && b !== undefined)
     return await get(() => RestOps.getUser(call, b));
+  // An agent's reach, its `owner/name` one segment (%2F) or two.
+  if (s.length === 3 && a === "users" && b !== undefined && c === "reach")
+    return await get(() => ReachOps.getReach(call, b));
+  if (
+    s.length === 4 &&
+    a === "users" &&
+    b !== undefined &&
+    c !== undefined &&
+    s[3] === "reach"
+  )
+    return await get(() => ReachOps.getReach(call, b + "/" + c));
   if (s.length === 3 && a === "users" && b !== undefined && c === "repos")
     return await get(() => RestOps.getUserRepos(call, b));
   if (s.length === 2 && a === "user" && b === "repos") {

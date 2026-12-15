@@ -557,6 +557,8 @@ async function fakeRepo(
 ): Promise<Answer> {
   if (s.method === "GET" && s.path === "/")
     return { status: 200, body: REPO_VIEW };
+  if (s.method === "GET" && s.path === "/issues/7")
+    return { status: 200, body: { number: 7, title: "Write the plan" } };
   if (s.method === "POST" && s.path === "/pulls")
     return { status: 201, body: COLLAB_FIXTURES.anAgentOpensAPull.answer };
   const pulls = fakePulls(s);
@@ -865,6 +867,10 @@ function jsonParam(params: readonly unknown[]): unknown[] {
 /** The directory's reads, answered from DIRECTORY by which of read.ts's statements is asked. */
 function directoryRows(sql: string, params: readonly unknown[]): unknown[] {
   const lc = (x: unknown) => (typeof x === "string" ? x.toLowerCase() : "");
+  if (sql.includes("FROM repo_tenants WHERE id = ?"))
+    return DIRECTORY.repos
+      .filter((r) => r.id === params[0])
+      .map((r) => ({ tenant: r.owner_id }));
   if (sql.includes("repo_redirects")) {
     const [owner, , , name] = params;
     return DIRECTORY.repos.flatMap((r) => {
@@ -1007,6 +1013,70 @@ interface FakeOptions {
   readonly anonAllow?: number | undefined;
   /** How many grant calls the Tenant fails (503) before it answers. */
   readonly grantFailures?: number | undefined;
+  /** What mona/scout's Account and the repository's Tenant say for the reach read. */
+  readonly reach?: FakeReach | undefined;
+}
+
+/** The reach read's answers: scout's live session, whether it's spent, and roles on acceptance/pin. */
+interface FakeReach {
+  readonly session: {
+    readonly state: "starting" | "running" | "asleep" | "stopping";
+    readonly goal:
+      | { readonly repo: string; readonly number: number }
+      | { readonly repo: string; readonly path: string }
+      | null;
+  } | null;
+  readonly exhausted: boolean;
+  /** Each account's role on acceptance/pin; one not named has none. */
+  readonly roles: Readonly<Record<number, string>>;
+}
+
+const REACH_DEFAULT: FakeReach = {
+  session: { state: "running", goal: { repo: "acceptance/pin", number: 7 } },
+  exhausted: false,
+  roles: {},
+};
+
+const REACH: Accept = { iss: ["api"], purpose: "reach" };
+
+/** scout's Account `GET /session/reach`: S(api, reach) on the viewer's seal. */
+async function fakeAccountReach(s: Sent, reach: FakeReach): Promise<Answer> {
+  if (s.method !== "GET" || s.path !== "/session/reach") return NOT_FOUND;
+  const opened = await claimsOr(s, "auth", REACH);
+  if (isAnswer(opened)) return opened;
+  const acting = opened.claims.kind === "service" ? opened.claims.acting : null;
+  const viewer =
+    acting !== null && acting.kind === "on" && "id" in acting.claims
+      ? acting.claims.id
+      : null;
+  return {
+    status: 200,
+    body: {
+      ownerId: 101,
+      creatorId: 101,
+      chain: [101],
+      session: reach.session,
+      exhausted: reach.exhausted,
+      manage: viewer === 101,
+    },
+  };
+}
+
+/** A Tenant's `POST /reach/roles` for the reach read: S(api, reach). */
+async function fakeTenantRoles(s: Sent, reach: FakeReach): Promise<Answer> {
+  const opened = await claimsOr(s, "repo", REACH);
+  if (isAnswer(opened)) return opened;
+  const repos = field(s.body, "repos");
+  const accounts = field(s.body, "accounts");
+  if (!Array.isArray(repos) || !Array.isArray(accounts))
+    return { status: 400, body: { message: "repos and accounts" } };
+  const roles = accounts.flatMap((id: unknown) => {
+    const role = typeof id === "number" ? reach.roles[id] : undefined;
+    return role === undefined || typeof id !== "number"
+      ? []
+      : [{ repoId: 501, accountId: id, role }];
+  });
+  return { status: 200, body: { roles } };
 }
 
 function fakeWorld(options: FakeOptions = {}): FakeWorld {
@@ -1024,7 +1094,11 @@ function fakeWorld(options: FakeOptions = {}): FakeWorld {
       RepoService: fakeStub("repo-service", "", sent, fakeRepoService),
       AccountDomain: {
         getByName: (name: string) =>
-          fakeStub("account", name, sent, fakeAccount),
+          fakeStub("account", name, sent, (st) =>
+            st.path === "/session/reach"
+              ? fakeAccountReach(st, options.reach ?? REACH_DEFAULT)
+              : fakeAccount(st),
+          ),
       },
       InboxDomain: {
         getByName: (name: string) =>
@@ -1032,7 +1106,11 @@ function fakeWorld(options: FakeOptions = {}): FakeWorld {
       },
       TenantDomain: {
         getByName: (name: string) =>
-          fakeStub("tenant", name, sent, (s) => fakeTenant(s, grantFailures)),
+          fakeStub("tenant", name, sent, (s) =>
+            s.path === "/reach/roles"
+              ? fakeTenantRoles(s, options.reach ?? REACH_DEFAULT)
+              : fakeTenant(s, grantFailures),
+          ),
       },
       RepoDomain: {
         getByName: (name: string) =>
@@ -1090,7 +1168,7 @@ async function claimAt(
   };
 }
 
-export type { AccountName, Answer, FakeWorld, Sent };
+export type { AccountName, Answer, FakeReach, FakeWorld, Sent };
 export {
   ADMIN,
   DIRECTORY,

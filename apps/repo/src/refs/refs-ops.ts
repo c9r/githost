@@ -3,8 +3,10 @@
 // transaction re-reads the kept tip and the ref and moves it with RefsSql.apply. What the restore
 // replaces is kept in turn, so a restore is undone the same way.
 import { HttpError } from "@githost/lib/http-error";
+import * as RecordOps from "../record/record-ops.ts";
 import * as MergeQueueOps from "../merge-queue/merge-queue-ops.ts";
 import * as MergeQueuePath from "../merge-queue/merge-queue-path.ts";
+import { recordedSession } from "../provenance/session.ts";
 import { can, decidingClaims } from "../repo/can.ts";
 import type * as Repo from "../repo/repo.ts";
 import type * as Refs from "./refs.ts";
@@ -37,6 +39,13 @@ function applyRefs(
   // A branch that moved (or was deleted) recomputes its pulls' mergeability and rebuilds (or, when
   // deleted, clears) its merge queue (MergeQueueOps.baseMoved); the queue's own refs aren't bases.
   const byName = new Map(commands.map((c) => [c.name, c]));
+  // Any branch moving (the queue's own refs aside) may change the record: one armed pass.
+  if (
+    results.some(
+      (r) => r.ok && r.name.startsWith(HEADS) && !r.name.startsWith(QUEUE_REFS),
+    )
+  )
+    RecordOps.refsMoved(access, now);
   for (const r of results) {
     const c = byName.get(r.name);
     if (
@@ -102,9 +111,13 @@ async function restoreKept(
     });
   if (current?.oid === kept.oid) return { ref: target, oid: kept.oid };
   const claims = decidingClaims(access.claims);
-  const session =
-    claims !== undefined && "session" in claims ? claims.session : null;
   const subject = answer.subject;
+  const session = recordedSession(
+    context.env.PUBLIC_ORIGIN,
+    null,
+    subject.login,
+    claims !== undefined && "session" in claims ? claims.session : null,
+  );
   return context.storage.transactionSync(() => {
     // Re-read both after the await: expiry, a push or another restore may have run.
     if (RefsSql.selectKept(context.sql, seq) === undefined) notKept();
