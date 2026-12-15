@@ -835,6 +835,15 @@ describe("membership", () => {
         repoSvc("authorize"),
       );
     expect(await role()).toMatchObject({ role: "write", teams: [teamId] });
+    // A team is the owners' to arrange: a member doesn't leave one alone, but may leave the org.
+    const leaveTeam = await call(
+      t(),
+      "DELETE",
+      "/reach/teams/" + String(teamId) + "/members/" + String(A.member),
+      as("member"),
+    );
+    expect(leaveTeam.status).toBe(403);
+    await leaveTeam.text();
     await ok(t(), "DELETE", "/reach/members/" + String(A.member), as("member"));
     expect(await role()).toMatchObject({ role: null, teams: [] });
     expect(
