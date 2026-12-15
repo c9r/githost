@@ -31,7 +31,7 @@ import type {
   DecisionKind,
   PrincipalRef,
 } from "./auth/can";
-import type { Kind } from "./registry";
+import type { Kind } from "./directory/directory";
 import type { IndexedReview, RepoSummaryRow } from "./events/feed";
 import { advertisePage, lsRefsPage, validRefName, ZERO_ID } from "./wire";
 import * as cg from "./commitwasm";
@@ -84,6 +84,7 @@ import {
 } from "./accounts/ratelimit";
 import * as issues from "./issues/store";
 import { type Result, StoreError } from "./issues/store";
+import type { Choices, ReachAsk } from "./issues/reach";
 import * as pending from "./pulls/pending";
 import * as pulls from "./pulls/store";
 import * as threads from "./pulls/threads";
@@ -338,6 +339,11 @@ export interface CommitRequest {
    * so a change to the hooks is one a grant naming .githost/ allows (pushhooks/write.ts).
    */
   hooksGranted?: boolean | undefined;
+  /**
+   * A comment's judged reach choices (issues/reach.ts): kept with each new file's comment id
+   * (record.ts commentFileId) once the commit lands, before the record pass tells anyone.
+   */
+  reach?: Choices | undefined;
 }
 
 export type CommitResult =
@@ -517,7 +523,7 @@ function planWarningsOf(text: string): PlanWarningRow[] {
   });
 }
 
-/** What the Registry last heard of a repository's facts (meta `registry_sent`, JSON). */
+/** What the directory last heard of a repository's facts (meta `registry_sent`, JSON). */
 type SentMark = { d: string | null; b: string | null; p: number | null };
 
 /** Meta `registry_sent`: undefined when there's none, or it isn't a mark ("null": the facts go whole). */
@@ -893,6 +899,10 @@ export class Repo extends CountedDurableObject<Env> {
   private schema(): void {
     applyAspectMigrations(this.ctx.storage, REPO_MIGRATIONS);
     markSchemaReady(this.sql);
+    // A snapshot open across an upgrade keeps its old triggers: install this code's instead.
+    this.ctx.storage.transactionSync(() =>
+      exp.refreshSnapshotTriggers(this.sql),
+    );
     this.outbox = new Outbox({
       sql: this.sql,
       queue: this.env.EVENTS,
@@ -937,6 +947,16 @@ export class Repo extends CountedDurableObject<Env> {
   }
 
   // ---- access (platform: repo/access.ts) ----
+
+  /**
+   * The id this repository was created with, or undefined if it hasn't been: the directory's sweep
+   * (src/directory/sweep.ts) settles a create whose request ended after initRepo, and releases one
+   * that ended before it.
+   */
+  async createdId(): Promise<number | undefined> {
+    if (readMeta(this.sql) === undefined) return undefined;
+    return repoIdentity(this.sql)?.id;
+  }
 
   /** Create the repository: its access table, and the names it goes by. False if it exists. */
   async initRepo(
@@ -1629,7 +1649,6 @@ export class Repo extends CountedDurableObject<Env> {
       );
       await this.flush();
       if (
-        this.env.EVENTS !== undefined &&
         this.sql
           .exec("SELECT 1 FROM repo_events WHERE sent = 0 LIMIT 1")
           .toArray().length > 0
@@ -1956,11 +1975,11 @@ export class Repo extends CountedDurableObject<Env> {
   }
 
   /**
-   * What the Registry's repository search should hear (registry.ts repo_facts), or undefined if nothing
+   * What the directory's repository search should hear (directory/facts-d1.ts repo_facts), or undefined if nothing
    * it shows changed since the last state message that carried it (meta `registry_sent`, set once
    * that message is sent): the description or default branch changed, or the last push is an hour
    * or more past the pushed_at sent. So at most one message an hour per repository carries it
-   * for pushes, and the Registry is asked only for those (events/queue.ts indexConsumer).
+   * for pushes, and the directory is asked only for those (events/queue.ts indexConsumer).
    */
   private registryFacts(
     s: RepoSummaryRow,
@@ -2003,7 +2022,7 @@ export class Repo extends CountedDurableObject<Env> {
     return storedEvent(this.sql, seq);
   }
 
-  /** A review as the Registry indexes it. */
+  /** A review as the directory indexes it. */
   private indexed(id: number): IndexedReview | undefined {
     const r = this.review(id);
     if (r === undefined) return undefined;
@@ -2684,6 +2703,10 @@ export class Repo extends CountedDurableObject<Env> {
   ): Promise<CommitResult> {
     const r = await this.commitFiles(a, req);
     if (!("ok" in r)) return r;
+    if (req.reach !== undefined)
+      for (const e of req.edits)
+        if (e.base === null && e.content !== null)
+          record.commentFileId(this.sql, e.path, req.reach);
     const dec = new TextDecoder();
     record.noteCommitted(this.sql, {
       sha: r.ok.commit,
@@ -2837,8 +2860,8 @@ export class Repo extends CountedDurableObject<Env> {
   private async recordFeedPass(now: number): Promise<number | undefined> {
     const id = repoIdentity(this.sql)?.id;
     const q = this.env.NotifyDeliverQueue;
-    // A repository without an id has no key in any Inbox; a host without the queue has no Inboxes to feed.
-    if (id === undefined || q === undefined) {
+    // A repository without an id has no key in any Inbox.
+    if (id === undefined) {
       feedDrop(this.sql);
       return undefined;
     }
@@ -2858,7 +2881,6 @@ export class Repo extends CountedDurableObject<Env> {
     if (page === null || repo === undefined) return undefined;
     if (page.items.length > 0) {
       const notify = this.env.NOTIFY_QUEUE;
-      if (notify === undefined) return undefined;
       const handle = this.meta("name") ?? handleOf(repo.full_name);
       await notify.sendBatch(
         involveMessages(repo, handle, page.items, now).map((body) => ({
@@ -8089,7 +8111,13 @@ export type CollabOp =
       mode: "add" | "set" | "remove";
     }
   | { op: "lock"; n: number; locked: boolean; reason: string | null }
-  | { op: "comment"; n: number; body: string }
+  | {
+      op: "comment";
+      n: number;
+      body: string;
+      /** How each mentioned agent hears it, judged by the route (issues/reach.ts). */
+      reach?: Choices | undefined;
+    }
   | { op: "editComment"; id: number; body: string }
   | { op: "deleteComment"; id: number }
   | {
@@ -8139,6 +8167,8 @@ export type CollabOp =
       commitId: string | null;
       comments: pulls.LineComment[];
       teams?: string[];
+      /** How each agent it mentions hears it (issues/reach.ts), judged for each text. */
+      reach?: ReachAsk | undefined;
     }
   | { op: "editReview"; n: number; id: number; body: string }
   // Pending reviews (pulls/pending.ts): only their author ever reaches them.
@@ -8166,9 +8196,15 @@ export type CollabOp =
       event: pulls.ReviewEvent;
       body: string | null;
       teams?: string[];
+      reach?: ReachAsk | undefined;
     }
   | { op: "dismissReview"; n: number; id: number; message: string }
-  | { op: "lineComment"; n: number; comment: pulls.LineComment }
+  | {
+      op: "lineComment";
+      n: number;
+      comment: pulls.LineComment;
+      reach?: ReachAsk | undefined;
+    }
   | {
       op: "resolveThread";
       n: number;
@@ -8237,7 +8273,7 @@ function collabOp(
     case "lock":
       return issues.setLock(db, a, o.n, o.locked, o.reason, now);
     case "comment":
-      return issues.addComment(db, a, o.n, o.body, now);
+      return issues.addComment(db, a, o.n, o.body, now, o.reach ?? {});
     case "editComment":
       return issues.editComment(db, a, o.id, o.body, now);
     case "deleteComment":
@@ -8291,7 +8327,7 @@ function collabOp(
     case "dismissReview":
       return pulls.dismissReview(db, a, o.n, o.id, o.message, now);
     case "lineComment":
-      return pulls.addLineComment(db, a, o.n, o.comment, now);
+      return pulls.addLineComment(db, a, o.n, o.comment, now, o.reach);
     case "resolveThread":
       return threads.resolveThread(db, a, o.n, o.id, o.resolved, o.triage, now);
     case "enableAutoMerge":

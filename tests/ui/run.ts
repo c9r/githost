@@ -69,6 +69,7 @@ import {
   squareRule,
   centerRule,
   seatRule,
+  trailRule,
   h1Rule,
   rowRule,
   widthRule,
@@ -473,6 +474,28 @@ try {
     writeFileSync(seedFile, JSON.stringify(demo));
     say("seeded");
   }
+  // The platform's endpoints close a connection left idle for minutes, as one is through a seed:
+  // an engine whose browser went away connects again before the pages, rather than failing them.
+  for (const e of ENGINES) {
+    if (e.browser.isConnected()) continue;
+    const { chromium, webkit } = await import("playwright-core");
+    const again =
+      e.engine === "chromium"
+        ? given(process.env.PROGRAM_BROWSER)
+          ? await chromium.connectOverCDP(process.env.PROGRAM_BROWSER, {
+              timeout: 180_000,
+            })
+          : undefined
+        : given(process.env.PROGRAM_WEBKIT)
+          ? await webkit.connect(process.env.PROGRAM_WEBKIT, {
+              timeout: 180_000,
+            })
+          : undefined;
+    if (again === undefined) continue;
+    say(`${e.engine}: connected again after the seed`);
+    e.browser = again;
+    browsers.push(again);
+  }
   const seed = JSON.parse(readFileSync(seedFile, "utf8")) as DemoSeed;
   const session = (await (
     await fetch(`${BASE}/api/session`, {
@@ -562,7 +585,9 @@ try {
   // normalize()'s 30 s bound on aria-busy. One page with a diagram (atlas's README), drawn here
   // with a generous bound, and every page after it gets the chunks warm. A miss only costs time.
   {
-    const warm = await b.newContext({ viewport: { width: 1440, height: 900 } });
+    const warm = await (ENGINES[0]?.browser ?? b).newContext({
+      viewport: { width: 1440, height: 900 },
+    });
     await warm.addCookies([
       { name: "githost_session", value: session.session, url: BASE },
     ]);
@@ -681,6 +706,11 @@ try {
                         `${p.id} (${p.path}) ${view}: a pill out of its line: ${v.selector} ${v.text}`,
                       );
                   if (RULE !== "overflow")
+                    for (const v of await page.evaluate(trailRule, {}))
+                      baselines.push(
+                        `${p.id} (${p.path}) ${view}: ${v.offset > 0 ? "+" : ""}${v.offset}px a head's last control off its content's edge: ${v.selector} ${v.text}`,
+                      );
+                  if (RULE !== "overflow")
                     for (const v of await page.evaluate(h1Rule))
                       baselines.push(
                         `${p.id} (${p.path}) ${view}: one h1 per page, not ${v.selector}: ${v.text}`,
@@ -788,6 +818,10 @@ try {
                 for (const v of await page.evaluate(seatRule, {}))
                   baselines.push(
                     `${p.id} (${p.path}) ${view}: a pill out of its line: ${v.selector} ${v.text}`,
+                  );
+                for (const v of await page.evaluate(trailRule, {}))
+                  baselines.push(
+                    `${p.id} (${p.path}) ${view}: ${v.offset > 0 ? "+" : ""}${v.offset}px a head's last control off its content's edge: ${v.selector} ${v.text}`,
                   );
                 for (const v of await page.evaluate(h1Rule))
                   baselines.push(

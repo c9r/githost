@@ -6,6 +6,7 @@ import {
   type ResourcesOf,
   LOCAL_ORIGIN,
 } from "../../config/resources.ts";
+import { webMaxSubrequests } from "./src/routes.ts";
 
 export const resources: ResourcesOf = (mode) => ({
   ...NONE,
@@ -22,6 +23,8 @@ export const resources: ResourcesOf = (mode) => ({
   ],
   ratelimits: [anonLimiter(mode)],
   secrets: ["SERVICE_KEYS", "IMAGE_PROXY_KEYS"],
+  // Its route table's largest bound (src/routes.ts): a page's Budget.
+  subrequests: webMaxSubrequests(),
   vars: {
     ...VERIFY_VARS,
     PUBLIC_ORIGIN: LOCAL_ORIGIN,

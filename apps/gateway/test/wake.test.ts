@@ -16,7 +16,14 @@ import type { Delivery, Inbox } from "../src/events/inbox";
 import { inboxStub } from "../src/events/notify";
 import { RETRY_FIRST_MS, retainBy } from "../src/retention";
 import { patchEnv } from "./interleave";
-import { deliverSlot, fireSlot, SETTLE, slotKey } from "../src/events/slots";
+import {
+  deliverSlot,
+  fireSlot,
+  foldReach,
+  readyLines,
+  SETTLE,
+  slotKey,
+} from "../src/events/slots";
 import {
   checkWake,
   REWAKE_MS,
@@ -219,6 +226,116 @@ describe("waking an agent that isn't taking", () => {
       // Said; the runner reports the session asleep again: the next wake needn't wait a backoff.
       sleptNow(sql, T + 4_000);
       expect(checkWake(sql, login, false, T + 5_000).wake?.at).toBe(T + 5_000);
+    });
+  });
+});
+
+describe("a comment's reach: a mention only sent never wakes (issues/reach.ts)", () => {
+  /** Settle a mention of version v on issue 1, with the commenter's reach, into a line that waits. */
+  const reached = (
+    sql: SqlStorage,
+    login: string,
+    v: number,
+    t: number,
+    reach: "now" | "send" | undefined,
+  ) => {
+    deliverSlot(
+      sql,
+      {
+        ...mention(login, 1, "ana", v, t),
+        repo: REPO,
+        reason: "mention",
+        reach,
+      },
+      t,
+      SETTLE,
+    );
+    fireSlot(sql, slotKey(REPO, issue(1), undefined), t + 10_000);
+  };
+
+  it("folds: now wins, then no choice; send only when every pending line was sent", () => {
+    expect(foldReach(undefined, "send")).toBe("send");
+    expect(foldReach(undefined, undefined)).toBeNull();
+    expect(foldReach("send", "send")).toBe("send");
+    expect(foldReach("send", "now")).toBe("now");
+    expect(foldReach("now", "send")).toBe("now");
+    expect(foldReach("send", undefined)).toBeNull();
+    expect(foldReach(null, "send")).toBeNull();
+    expect(foldReach(null, "now")).toBe("now");
+  });
+
+  it("a send waits for the agent's pause and never wakes it; a now on the same subject does; once heard, a send is a send again", async () => {
+    const { login, run } = inbox();
+    await run((sql) => {
+      const T = 6_000_000;
+      tookNow(sql, login, T);
+      reached(sql, login, 1, T + 1_000, "send");
+      // Offered to the agent, marked for its pause; nothing wakes it.
+      expect(readyLines(sql, T + 20_000).lines.map((l) => l.reach)).toEqual([
+        "send",
+      ]);
+      expect(checkWake(sql, login, false, T + 10 * WAKE_AFTER_MS)).toEqual({
+        next: undefined,
+      });
+      // The commenter asks again, now: the pending change is a now, and wakes.
+      reached(sql, login, 2, T + 11 * WAKE_AFTER_MS, "now");
+      const at = T + 12 * WAKE_AFTER_MS;
+      expect(checkWake(sql, login, false, at).wake?.authors).toEqual(["ana"]);
+      expect(readyLines(sql, at).lines[0]?.reach).toBe("now");
+      // Heard and opened: nothing is pending, so the next send is only a send.
+      sql.exec("UPDATE slots SET delivered = fired");
+      sql.exec("UPDATE threads SET unread = 0");
+      tookNow(sql, login, at + 1_000);
+      reached(sql, login, 3, at + 2_000, "send");
+      expect(readyLines(sql, at + 20_000).lines[0]?.reach).toBe("send");
+      expect(checkWake(sql, login, false, at + 10 * WAKE_AFTER_MS)).toEqual({
+        next: undefined,
+      });
+    });
+  });
+
+  it("a now names its writers and their repository, for the consumer's one check; send and no choice don't", async () => {
+    const { login, run } = inbox("Builder");
+    await run((sql) => {
+      const T = 8_000_000;
+      tookNow(sql, login, T);
+      const at = (i: number) => T + i * 1_000;
+      const on = (n: number, by: string, reach: "now" | "send" | undefined) => {
+        deliverSlot(
+          sql,
+          {
+            ...mention(login, n, by, 1, at(n)),
+            repo: REPO,
+            reason: "mention",
+            reach,
+          },
+          at(n),
+          SETTLE,
+        );
+        fireSlot(sql, slotKey(REPO, issue(n), undefined), at(n) + 10_000);
+      };
+      on(1, "Rhea", "now");
+      on(2, "bo", "send");
+      on(3, "cy", undefined);
+      on(4, "builder", "now");
+      const wake = checkWake(sql, login, false, T + 2 * WAKE_AFTER_MS).wake;
+      expect(wake?.repo).toBe("acme/web");
+      // Its own comment's "now" never makes the agent its own teammate.
+      expect(wake?.writers).toEqual(["rhea"]);
+      expect(wake?.authors).toEqual(["rhea", "cy", "builder"]);
+    });
+  });
+
+  it("no choice keeps today's behavior: the line carries no reach, and wakes", async () => {
+    const { login, run } = inbox();
+    await run((sql) => {
+      const T = 7_000_000;
+      tookNow(sql, login, T);
+      reached(sql, login, 1, T + 1_000, undefined);
+      expect(readyLines(sql, T + 20_000).lines[0]).not.toHaveProperty("reach");
+      expect(
+        checkWake(sql, login, false, T + WAKE_AFTER_MS).wake?.reasons,
+      ).toEqual(["mention"]);
     });
   });
 });

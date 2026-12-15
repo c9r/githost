@@ -4,7 +4,10 @@
 // CLAIMS_MS.
 import {
   CLAIMS_MS,
+  MAX_DISPATCH_CLAIMS_MS,
+  MAX_JOB_CLAIMS_MS,
   type IssuerName,
+  type JobPerms,
   PACKS_AUD,
   type PacksPurpose,
   type PacksScope,
@@ -87,4 +90,67 @@ async function mintPacksGrant(
 }
 
 export type { GrantParams, MintParams };
-export { JOB_GRANT_MS, REQUEST_GRANT_MS, mintPacksGrant, mintRepoSeal };
+
+/**
+ * A CI dispatch's claims for its runner, until its jobs have their own: `{kind: "dispatch"}` for this
+ * repository and dispatch only, presented at api (which passes it on) and repo, for the dispatch's
+ * horizon. The routes that take it read what they need from the dispatch's row, never the request.
+ */
+async function mintDispatchClaims(
+  serviceKeys: string,
+  p: { readonly repoId: number; readonly dispatch: string },
+): Promise<string> {
+  const key = await importSigningKey(serviceKeys, {
+    iss: "repo",
+    ring: "service",
+  });
+  return signClaims(key, {
+    sub: { kind: "dispatch", repoId: p.repoId, dispatch: p.dispatch },
+    aud: ["api", "repo"],
+    exp: Date.now() + MAX_DISPATCH_CLAIMS_MS,
+    rid: crypto.randomUUID(),
+  });
+}
+
+/**
+ * A running job's own claims (`{kind: "job"}`): its GITHUB_TOKEN, for this repository, run, attempt
+ * and job, with the permissions its workflow asked (capped). Presented at api and repo; the routes
+ * that take it check the job is still its run's current attempt and not completed.
+ */
+async function mintJobClaims(
+  serviceKeys: string,
+  p: {
+    readonly repoId: number;
+    readonly run: number;
+    readonly job: number;
+    readonly attempt: number;
+    readonly perms: JobPerms;
+  },
+): Promise<string> {
+  const key = await importSigningKey(serviceKeys, {
+    iss: "repo",
+    ring: "service",
+  });
+  return signClaims(key, {
+    sub: {
+      kind: "job",
+      repoId: p.repoId,
+      run: p.run,
+      job: p.job,
+      attempt: p.attempt,
+      perms: p.perms,
+    },
+    aud: ["api", "repo"],
+    exp: Date.now() + MAX_JOB_CLAIMS_MS,
+    rid: crypto.randomUUID(),
+  });
+}
+
+export {
+  JOB_GRANT_MS,
+  REQUEST_GRANT_MS,
+  mintPacksGrant,
+  mintRepoSeal,
+  mintDispatchClaims,
+  mintJobClaims,
+};
