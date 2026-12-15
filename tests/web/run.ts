@@ -5182,7 +5182,7 @@ try {
       // The history is read a moment after the push: read the page until it has the last move.
       const filePage = "/acceptance/brd/issues/launch/issues/copy.md";
       const boardRows = (html: string) =>
-        html.match(/(moved|reordered) this[^<]*/g) ?? [];
+        (html.match(/(moved|reordered) this[^<]*/g) ?? []).map((l) => l.trim());
       let story = await b.get(filePage);
       for (
         let i = 0;
