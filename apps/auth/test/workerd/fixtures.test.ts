@@ -23,6 +23,7 @@ import {
   matched,
   principalSeal,
   send,
+  storeRunner,
   stubOf,
   type AnyFixture,
 } from "./replay.ts";
@@ -73,6 +74,13 @@ const PORTED = new Set([
   "POST /budget/fundable",
   "POST /budget/give",
   "POST /budget/land",
+  "POST /runners",
+  "GET /runners",
+  "GET /runners/:id",
+  "PUT /runners/:id/capacity",
+  "DELETE /runners/:id",
+  "POST /runner/verify",
+  "POST /runners/pick",
 ]);
 
 /** A fixture waiting on another aspect's port, by name, with why. */
@@ -144,8 +152,19 @@ const turn = (
   ],
 });
 
+/** The person's runner `r1`, registered. */
+const personsRunner = async (): Promise<void> => {
+  await storeRunner("person", false);
+};
+
 /** What a fixture's world has beyond the usual, by name. */
 const SETUP: Readonly<Record<string, () => Promise<void>>> = {
+  "a person lists their runners": personsRunner,
+  "a person reads one of their runners": personsRunner,
+  "a person sizes their runner": personsRunner,
+  "a capacity past 64 is refused": personsRunner,
+  "a person removes their runner": personsRunner,
+  "the owner's one runner is picked, though it hasn't been seen": personsRunner,
   "an administrator reads the sign-in settings": async () => {
     await seedSignIn(
       "INSERT INTO settings (key, value) VALUES ('verifiedEmail', 'true'), ('claimed', ?)",

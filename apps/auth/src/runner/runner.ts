@@ -73,7 +73,18 @@ function isRunnerKind(value: unknown): value is RunnerKind {
 /** A row as a runner; a row that doesn't decode throws rather than pass for one. */
 function fromRunnerRow(row: RunnerRow): RunnerVal {
   if (!isRunnerKind(row.kind)) throw new Error("runner row: malformed kind");
-  return { ...row, kind: row.kind };
+  return {
+    accountId: row.accountId,
+    id: row.id,
+    name: row.name,
+    kind: row.kind,
+    capacity: row.capacity,
+    hash: row.hash,
+    createdBy: row.createdBy,
+    createdAt: row.createdAt,
+    lastUsedAt: row.lastUsedAt,
+    revokedAt: row.revokedAt,
+  };
 }
 
 /** A runner as its owner sees it: never its hash. */
@@ -92,14 +103,14 @@ function viewOfRunner(runner: RunnerVal): RunnerView {
 
 /**
  * Where an owned agent's live session runs, at its owner: what pick counts a runner's load by. The
- * session aspect writes it as a session starts and ends (RunnerSql `place`).
+ * session aspect writes it as a session starts and ends (RunnerSql `place`). A type, so it is a row.
  */
-interface RunnerPlacement {
+type RunnerPlacement = {
   readonly accountId: number;
   readonly agentId: number;
   readonly runnerId: string;
   readonly since: number;
-}
+};
 
 /** A runner with its load, as pick weighs it. */
 interface RunnerLoad {
@@ -162,6 +173,44 @@ type RunnerPick =
     }
   | { readonly picked: false; readonly why: "none" | "full" | "offline" };
 
+/** How a runner stands, as pick answers it. */
+function pickedOf(load: RunnerLoad, now: number): RunnerPick {
+  const seenAt = load.runner.lastUsedAt;
+  return {
+    picked: true,
+    id: load.runner.id,
+    name: load.runner.name,
+    capacity: load.runner.capacity,
+    live: load.live,
+    seenAt,
+    online: seenAt !== null && now - seenAt < ONLINE_MS,
+  };
+}
+
+/**
+ * The runner a start that names none goes to (the gateway's pick): an online one with room, the one
+ * with the most room, then the most recently seen; else the most recently seen, online or not, full
+ * or not, because its queue holds the start until it has a place. Ties go to the lower id. Only an
+ * owner with no runner gets none.
+ */
+function chooseRunner(loads: readonly RunnerLoad[], now: number): RunnerPick {
+  const online = (l: RunnerLoad): boolean =>
+    l.runner.lastUsedAt !== null && now - l.runner.lastUsedAt < ONLINE_MS;
+  const roomy = (l: RunnerLoad): boolean =>
+    online(l) && l.live < l.runner.capacity;
+  const room = (l: RunnerLoad): number => l.runner.capacity - l.live;
+  const seen = (l: RunnerLoad): number => l.runner.lastUsedAt ?? -1;
+  const best = [...loads].sort((x, y) => {
+    if (roomy(x) !== roomy(y)) return roomy(x) ? -1 : 1;
+    if (roomy(x) && room(x) !== room(y)) return room(y) - room(x);
+    if (seen(x) !== seen(y)) return seen(y) - seen(x);
+    return x.runner.id < y.runner.id ? -1 : 1;
+  })[0];
+  return best === undefined
+    ? { picked: false, why: "none" }
+    : pickedOf(best, now);
+}
+
 export type {
   RunnerRef as Ref,
   RunnerDef as Def,
@@ -186,7 +235,9 @@ export {
   MAX_RUNNERS,
   ONLINE_MS,
   RUNNER_KINDS,
+  chooseRunner as choose,
   fromRunnerRow as fromRow,
+  pickedOf,
   isRunnerKind as isKind,
   viewOfRunner as viewOf,
 };

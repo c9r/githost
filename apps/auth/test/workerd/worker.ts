@@ -35,6 +35,13 @@ class FakeRepoDomainBase extends DurableObject<Env> {
           { status: 409 },
         );
       await this.ctx.storage.put("constructed", true);
+      // An organization's Tenant: its first owner is its one member (whichMembers below).
+      const firstOwner: unknown =
+        typeof sent.body === "object" && sent.body !== null
+          ? Reflect.get(sent.body, "firstOwner")
+          : null;
+      if (typeof firstOwner === "number")
+        await this.ctx.storage.put("owners", [firstOwner]);
       return Response.json({ createdAt: Date.now() }, { status: 201 });
     }
     // A delivery (repo's ingest), answered as the Tenant does: a batch that follows on the stream's
@@ -66,6 +73,24 @@ class FakeRepoDomainBase extends DurableObject<Env> {
       const last = seqs.at(-1) ?? acked;
       await this.ctx.storage.put(key, last);
       return Response.json({ acked: last, refused: [] });
+    }
+    // whichMembers, as the Tenant answers it: of the ids asked, its members and its owners. An
+    // organization's are its first owner and those a test adds (`owners`, `members`).
+    if (request.method === "POST" && url.pathname === "/reach/members/which") {
+      const ids: unknown =
+        typeof sent.body === "object" && sent.body !== null
+          ? Reflect.get(sent.body, "ids")
+          : [];
+      const asked = Array.isArray(ids) ? ids : [];
+      const owners = (await this.ctx.storage.get<number[]>("owners")) ?? [];
+      const members = [
+        ...owners,
+        ...((await this.ctx.storage.get<number[]>("members")) ?? []),
+      ];
+      return Response.json({
+        members: asked.filter((id) => members.includes(Number(id))),
+        owners: asked.filter((id) => owners.includes(Number(id))),
+      });
     }
     return new Response(null, { status: 204 });
   }
