@@ -339,6 +339,41 @@ void describe("EngineDomain", () => {
     );
   });
 
+  void it("builds an archive into tmp/ and streams it back, its size alone for head", async () => {
+    const scope: GrantScope = { read: [REPO], keys: [packKey], forget: [] };
+    const call = async (head: boolean): Promise<Response> =>
+      domain(
+        "/code/archive",
+        JSON.stringify({
+          grant: await grant("code", scope),
+          scope,
+          action: "archive",
+          params: {
+            commit: tip,
+            format: "tar.gz",
+            prefix: "acme-r-main/",
+            ...(head ? { head: true } : {}),
+          },
+        }),
+      );
+    const res = await call(false);
+    assert.equal(res.status, 200, await res.clone().text());
+    assert.equal(res.headers.get("content-type"), "application/x-gzip");
+    assert.equal(res.headers.get("x-githost-oid"), tip);
+    const bytes = new Uint8Array(await res.arrayBuffer());
+    assert.equal(res.headers.get("x-githost-size"), String(bytes.byteLength));
+    const file = join(tmp, "archive.tar.gz");
+    writeFileSync(file, bytes);
+    assert.equal(
+      execFileSync("tar", ["-tzf", file], { encoding: "utf8" }).trim(),
+      "acme-r-main/README.md",
+    );
+    const sized = await call(true);
+    assert.equal(sized.status, 200);
+    assert.equal(sized.headers.get("x-githost-size"), String(bytes.byteLength));
+    assert.equal((await sized.arrayBuffer()).byteLength, 0);
+  });
+
   void it("refuses a call whose grant is for another purpose, or whose scope was changed", async () => {
     const scope: GrantScope = { read: [REPO], keys: [packKey], forget: [] };
     const fetchGrant = await grant("fetch", scope);

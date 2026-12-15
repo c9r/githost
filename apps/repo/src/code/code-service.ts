@@ -6,7 +6,8 @@
 // - A JSON action: 2 subrequests (D1, RepoDomain, which calls the engine itself). Its answer is
 //   RepoDomain's, unchanged.
 // - A streamed action (blob, archive): 3 (D1, RepoDomain's plan, EngineDomain). The bytes are piped
-//   from the engine into the answer, never through a Domain; the answer's headers say what they are
+//   from the engine into the answer, never through a Domain (an archive's EngineDomain builds into
+//   R2 and reads back itself); the answer's headers say what they are
 //   (`x-githost-oid`, `x-githost-size`, `x-githost-ref`), and a refusal or failure is JSON without
 //   them.
 import {
