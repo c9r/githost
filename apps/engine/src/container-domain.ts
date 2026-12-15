@@ -39,12 +39,26 @@ const isFetcher = (v: unknown): v is Fetcher =>
   v !== null &&
   typeof Reflect.get(v, "fetch") === "function";
 
+/** The longest an agent's container runs at a stretch, when the setting doesn't say: a day. */
+const MAX_MINUTES = 24 * 60;
+
+function maxMsOf(setting: string): number {
+  const minutes = setting === "" ? MAX_MINUTES : Number(setting);
+  if (!Number.isFinite(minutes) || minutes <= 0)
+    throw new Error("AGENT_MAX_MINUTES: a number of minutes, or empty");
+  return minutes * 60_000;
+}
+
 /** The Worker's own calls out: to githost's public origin, and to Claude. */
 function githostOf(env: EngineEnv): AgentGithost.Githost {
   return {
     origin: env.RUNNER_GATEWAY,
     serviceKeys: env.SERVICE_KEYS,
     claudeKeys: env.CLAUDE_KEYS,
+    claudeToken: {
+      account: env.CLAUDE_TOKEN_ACCOUNT,
+      token: env.CLAUDE_TOKEN,
+    },
     send: (request) => fetch(request),
   };
 }
@@ -61,14 +75,14 @@ class ContainerDomain extends DurableObject<EngineEnv> {
     const { kv } = ctx.storage;
     const life = new ContainerLife.ContainerLife({
       container,
-      start: (of) =>
+      start: (of, claude) =>
         this.starts.ready(container, {
           name: "ContainerDomain",
           out: { host: GATEWAY_HOST, egress: () => this.egress(of) },
           internet: true,
           options: () =>
             Promise.resolve(
-              agentStart(container.images["agent"], env.RUNNER_GATEWAY),
+              agentStart(container.images["agent"], env.RUNNER_GATEWAY, claude),
             ),
           idleMs: ContainerLife.INACTIVE_MS,
           healthy: null,
@@ -84,6 +98,7 @@ class ContainerDomain extends DurableObject<EngineEnv> {
       alarmAt: (ms) =>
         ms === null ? ctx.storage.deleteAlarm() : ctx.storage.setAlarm(ms),
       now: () => Date.now(),
+      maxMs: maxMsOf(env.AGENT_MAX_MINUTES),
       githost: githostOf(env),
     });
     this.life = life;

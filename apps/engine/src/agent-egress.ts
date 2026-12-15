@@ -150,8 +150,11 @@ async function claude(
       who: "agent " + String(egress.of.agentId),
       path,
       search: url.search,
-      add: { "x-api-key": spend.key },
-      using: "claude-key",
+      add:
+        spend.kind === "key"
+          ? { "x-api-key": spend.key }
+          : { authorization: "Bearer " + spend.key },
+      using: "claude-" + spend.kind,
       hide: [spend.key],
     },
     egress.githost.send,

@@ -23,6 +23,7 @@ const keys = makeKeys();
 const CLAUDE_KEYS = keys.shared["CLAUDE_KEYS"] ?? "";
 const CLAUDE_PUBLIC_KEYS = keys.shared["CLAUDE_PUBLIC_KEYS"] ?? "";
 const KEY = "sk-ant-api03-not-a-real-key";
+const TOKEN = "sk-ant-oat01-not-a-real-token";
 const MINE = { runnerId: "runner-a", ownerId: 101, agentId: 7 };
 const OTHER = { runnerId: "runner-b", ownerId: 102, agentId: 8 };
 
@@ -114,6 +115,8 @@ before(async () => {
         PRINCIPAL_PUBLIC_KEYS: keys.principalPublic,
         CLAUDE_KEYS,
         CLAUDE_API: claudeApi,
+        CLAUDE_TOKEN: TOKEN,
+        CLAUDE_TOKEN_ACCOUNT: String(MINE.ownerId),
         RUNNER_GATEWAY: githost,
         RUNNER_SECRET: "s".repeat(40),
       }),
@@ -299,6 +302,30 @@ void describe("ContainerEgress", () => {
     };
     assert.equal((await call("POST", "/claude/v1/messages", SENT)).status, 403);
     assert.equal(claude.length, 1);
+  });
+
+  void it("calls Claude on the operator's own token for their account's agents, and for nobody else's", async () => {
+    const onToken = (ownerId: number) => ({
+      status: 200,
+      body: JSON.stringify({ may: true, ownerId, box: null }),
+    });
+    spend = onToken(MINE.ownerId);
+    says = { status: 400, body: `bad token ${TOKEN}` };
+    assert.deepEqual(await call("POST", "/claude/v1/messages", SENT), {
+      status: 400,
+      body: "bad token [hidden]",
+    });
+    assert.equal(claude.at(-1)?.headers.authorization, "Bearer " + TOKEN);
+    assert.equal(claude.at(-1)?.headers["x-api-key"], undefined);
+    claude.length = 0;
+    // Another account's agent, whatever auth's answer says.
+    for (const ownerId of [MINE.ownerId, OTHER.ownerId]) {
+      spend = onToken(ownerId);
+      const r = await call("POST", "/claude/v1/messages", SENT, "Other");
+      assert.equal(r.status, 403);
+      assert.match(r.body, /no Claude token for this account/);
+    }
+    assert.equal(claude.length, 0);
   });
 
   void it("opens no key sealed for another account", async () => {

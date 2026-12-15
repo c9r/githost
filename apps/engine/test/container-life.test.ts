@@ -16,6 +16,8 @@ const box = await sealBox(
   "sk-ant-not-a-real-key",
 );
 
+const MAX_MS = 60 * Life.CHECK_MS;
+
 const settle = async (): Promise<void> => {
   for (let i = 0; i < 10; i++) await new Promise((ok) => setTimeout(ok, 0));
 };
@@ -80,9 +82,11 @@ class World {
         return Promise.resolve();
       },
       now: () => this.now,
+      maxMs: MAX_MS,
       githost: {
         origin: "https://githost.example",
         serviceKeys: ring,
+        claudeToken: { account: "", token: undefined },
         claudeKeys: keys.shared["CLAUDE_KEYS"] ?? "",
         send: (request) => {
           const { pathname } = new URL(request.url);
@@ -226,6 +230,23 @@ void describe("an agent's container", () => {
     for (let i = 0; i < enough; i++) await w.tick();
     assert.deepEqual([w.signals, w.destroyed], [[], 0]);
     assert.equal(w.alarm, w.now + Life.CHECK_MS);
+  });
+
+  void it("stops one that has run its longest, though it says it's working", async () => {
+    const w = new World();
+    w.work = { open_jobs: 0, sessions: [{ state: "stopping" }] };
+    await w.life.boot(OF);
+    for (let i = 0; i < 59; i++) await w.tick();
+    assert.deepEqual([w.signals, w.destroyed], [[], 0]);
+    await w.tick();
+    assert.deepEqual([w.signals, w.destroyed], [[15], 0]);
+    for (let i = 0; i < Life.STOP_CHECKS; i++) await w.tick();
+    assert.deepEqual([w.signals, w.destroyed], [[15], 1]);
+    assert.equal(w.calls.at(-1), REPORT);
+    // A message wakes it, with its time to itself again.
+    assert.equal((await w.life.boot(OF)).kind, "up");
+    await w.tick();
+    assert.deepEqual([w.signals, w.starts], [[15], 2]);
   });
 
   void it("asks an idle one to stop, then ends it, and tells githost", async () => {

@@ -117,14 +117,21 @@ function spend(access: Account.ContextAccess): Claude.Spend {
   )
     return refused("owner", "The account this agent belongs to is closed");
   const agent = AgentsSql.selectOwned(context.sql, agentId);
+  const runner = RunnerSql.selectByAgent(context.sql, owner.accountId, agentId);
   if (
     agent === undefined ||
     !agent.made ||
     agent.revokedAt !== null ||
-    RunnerSql.selectByAgent(context.sql, owner.accountId, agentId) === undefined
+    runner === undefined ||
+    runner.revokedAt !== null
   )
     return refused("agent", "This agent is revoked, or has no container here");
   const key = ClaudeSql.selectKey(context.sql, owner.accountId);
+  if (
+    key === undefined &&
+    Claude.runsOnToken(context.env.CLAUDE_TOKEN_ACCOUNT, owner.accountId)
+  )
+    return { may: true, ownerId: owner.accountId, box: null };
   if (key === undefined)
     return refused(
       "no-key",

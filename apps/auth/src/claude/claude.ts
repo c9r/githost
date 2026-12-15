@@ -15,6 +15,15 @@ function boxContext(accountId: number): string {
   return "claude-key a" + String(accountId);
 }
 
+/**
+ * Whether `accountId` is the one whose agents run on the operator's own Claude sign-in token: an
+ * operator running their own agents on their own deployment (CLAUDE_TOKEN_ACCOUNT, unset otherwise).
+ * The engine Worker has the token as a secret; nothing here does.
+ */
+function runsOnToken(setting: string, accountId: number): boolean {
+  return setting !== "" && setting === String(accountId);
+}
+
 /** PUT /claude-key. */
 interface ClaudeKeyBody {
   readonly key: string;
@@ -44,7 +53,12 @@ type ClaudeKeyRow = {
  * the agent's session shows. A spent budget is refused here too, once containers' spend is counted.
  */
 type ClaudeSpend =
-  | { readonly may: true; readonly ownerId: number; readonly box: string }
+  | {
+      readonly may: true;
+      readonly ownerId: number;
+      /** The key, sealed to the engine; null for the engine's own token (runsOnToken). */
+      readonly box: string | null;
+    }
   | { readonly may: false; readonly why: string; readonly message: string };
 
 export type {
@@ -54,4 +68,4 @@ export type {
   ClaudeKeyView as KeyView,
   ClaudeSpend as Spend,
 };
-export { CLAUDE_KEY, CLAUDE_OAUTH, MAX_CLAUDE_KEY, boxContext };
+export { CLAUDE_KEY, CLAUDE_OAUTH, MAX_CLAUDE_KEY, boxContext, runsOnToken };

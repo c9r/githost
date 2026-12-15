@@ -43,6 +43,16 @@ interface EngineEnv {
    * one call at a time (agent-githost.ts). auth keeps them, sealed, and can't open them.
    */
   readonly CLAUDE_KEYS: string;
+  /**
+   * The operator's own Claude sign-in token, for their own account's agents and no one else's, when
+   * they run githost for themselves (auth's claude.ts runsOnToken). Never in a container, and never
+   * kept by githost for anybody: the operator sets and removes it as this Worker's secret.
+   */
+  readonly CLAUDE_TOKEN?: string | undefined;
+  /** The account it's for, as auth's; "" for none. */
+  readonly CLAUDE_TOKEN_ACCOUNT: string;
+  /** The longest an agent's container runs at a stretch, in minutes; "" for a day. */
+  readonly AGENT_MAX_MINUTES: string;
   /** Claude's API's origin: https://api.anthropic.com, or a test's stand-in. */
   readonly CLAUDE_API: string;
 }

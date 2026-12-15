@@ -27,6 +27,7 @@ import * as AccountSql from "../account/account-sql.ts";
 import * as AgentsSql from "../agents/agents-sql.ts";
 import * as Credential from "../credential/credential.ts";
 import * as CredentialOps from "../credential/credential-ops.ts";
+import * as Claude from "../claude/claude.ts";
 import * as ClaudeSql from "../claude/claude-sql.ts";
 import { signService } from "../sign.ts";
 import * as Runner from "./runner.ts";
@@ -435,7 +436,11 @@ function pickRunner(
     return { picked: false, why: "none" };
   if (
     body.runner === null &&
-    ClaudeSql.selectKey(context.sql, context.entity.accountId) !== undefined
+    (ClaudeSql.selectKey(context.sql, context.entity.accountId) !== undefined ||
+      Claude.runsOnToken(
+        context.env.CLAUDE_TOKEN_ACCOUNT,
+        context.entity.accountId,
+      ))
   )
     return pickContainer(context, body, now);
   const loads = RunnerSql.selectLoads(context.sql, context.entity.accountId);

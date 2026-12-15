@@ -23,12 +23,24 @@ interface AgentGithost {
   readonly serviceKeys: string;
   /** What opens a Claude key (CLAUDE_KEYS). */
   readonly claudeKeys: string;
+  /** The operator's own token and the one account it's for (CLAUDE_TOKEN). */
+  readonly claudeToken: {
+    readonly account: string;
+    readonly token: string | undefined;
+  };
   readonly send: (request: Request) => Promise<Response>;
 }
 
-/** May the agent call Claude: with this key, or not, and why, in words its person can act on. */
+/**
+ * May the agent call Claude: with this API key, or the operator's own token; or not, and why, in words
+ * its person can act on.
+ */
 type AgentSpend =
-  | { readonly may: true; readonly key: string }
+  | {
+      readonly may: true;
+      readonly kind: "key" | "token";
+      readonly key: string;
+    }
   | { readonly may: false; readonly message: string };
 
 /** The headers a call for this agent's container carries: the claim, and the account to ask. */
@@ -110,6 +122,20 @@ async function spendOf(
     };
   }
   const box = part("box");
+  if (box === null) {
+    // auth said whose agent it is, from its own record. Checked against this Worker's setting too, so
+    // neither one alone gives the token to an account.
+    const { account, token } = githost.claudeToken;
+    return token !== undefined &&
+      token !== "" &&
+      account === String(of.ownerId) &&
+      part("ownerId") === of.ownerId
+      ? { may: true, kind: "token", key: token }
+      : {
+          may: false,
+          message: "This githost has no Claude token for this account's agents",
+        };
+  }
   const key =
     typeof box === "string"
       ? await openBox(githost.claudeKeys, boxContext(of.ownerId), box)
@@ -120,7 +146,7 @@ async function spendOf(
         message:
           "githost can't open the Claude key it was given: give it again",
       }
-    : { may: true, key };
+    : { may: true, kind: "key", key };
 }
 
 export type { AgentGithost as Githost, AgentOf as Of, AgentSpend as Spend };

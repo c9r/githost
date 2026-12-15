@@ -274,6 +274,20 @@ describe("a start's pick", () => {
 });
 
 describe("the engine's claim for a container", () => {
+  it("stops calling Claude once its container is removed", async () => {
+    await world();
+    await give("person", "person");
+    await pick();
+    expect((await spend(await container())).body).toMatchObject({ may: true });
+    await runInDurableObject(stubOf("person"), (_i, state) => {
+      state.storage.sql.exec("UPDATE Runner SET revokedAt = 1");
+    });
+    expect((await spend(await container())).body).toMatchObject({
+      may: false,
+      why: "agent",
+    });
+  });
+
   it("opens its own agent's runner, and no other", async () => {
     await world();
     await give("person", "person");

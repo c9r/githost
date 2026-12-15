@@ -11,6 +11,7 @@ const AGENT_INSTANCE = "standard-1";
 function agentStart(
   image: string | undefined,
   origin: string,
+  claude: "key" | "token",
 ): ContainerStartupOptions {
   return {
     ...(image !== undefined ? { image } : {}),
@@ -18,6 +19,8 @@ function agentStart(
     env: {
       GITHOST_URL: origin,
       GITHOST_GATEWAY: "http://" + GATEWAY_HOST,
+      // What Claude Code is to think it runs on, so it sends what goes with that. It gets a stand-in.
+      GITHOST_CLAUDE: claude,
       // githostd sends one with each call, and ContainerEgress drops it.
       GITHOSTD_TOKEN: "added-outside",
     },

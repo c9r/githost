@@ -41,8 +41,9 @@ export const resources: ResourcesOf = (mode) => ({
         ]
       : [],
   // RUNNER_SECRET: the runner's door, and its Container's environment (runner-domain.ts).
+  // CLAUDE_TOKEN: the operator's own Claude token, for CLAUDE_TOKEN_ACCOUNT's agents; optional.
   // CLAUDE_KEYS: what opens a Claude key someone gave, for one call at a time (agent-githost.ts).
-  secrets: ["SERVICE_KEYS", "RUNNER_SECRET", "CLAUDE_KEYS"],
+  secrets: ["SERVICE_KEYS", "RUNNER_SECRET", "CLAUDE_KEYS", "CLAUDE_TOKEN"],
   required: ["SERVICE_KEYS", "RUNNER_SECRET", "CLAUDE_KEYS"],
   // Its route table's largest bound (src/routes.ts): EngineDomain's archive, by the Container's start.
   subrequests: engineMaxSubrequests(),
@@ -58,6 +59,8 @@ export const resources: ResourcesOf = (mode) => ({
     RUNNER_URL: "",
     // The origin serving /api/runner: an instance sets its own public origin, as api's PUBLIC_ORIGIN.
     RUNNER_GATEWAY: LOCAL_ORIGIN,
+    CLAUDE_TOKEN_ACCOUNT: "",
+    AGENT_MAX_MINUTES: "",
     CLAUDE_API: "https://api.anthropic.com",
   },
 });

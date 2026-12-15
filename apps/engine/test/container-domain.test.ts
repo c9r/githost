@@ -94,10 +94,14 @@ void describe("ContainerDomain", () => {
   });
 
   void it("starts a container with no secret in its environment", () => {
-    assert.deepEqual(agentStart("image", "https://githost.example").env, {
-      GITHOST_URL: "https://githost.example",
-      GITHOST_GATEWAY: "http://gateway.internal",
-      GITHOSTD_TOKEN: "added-outside",
-    });
+    assert.deepEqual(
+      agentStart("image", "https://githost.example", "key").env,
+      {
+        GITHOST_URL: "https://githost.example",
+        GITHOST_GATEWAY: "http://gateway.internal",
+        GITHOST_CLAUDE: "key",
+        GITHOSTD_TOKEN: "added-outside",
+      },
+    );
   });
 });

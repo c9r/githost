@@ -11,6 +11,8 @@
 //   so the container, from being taken for idle. One with none for IDLE_CHECKS is asked to stop
 //   (SIGTERM, on which githostd saves), and one still there STOP_CHECKS later is ended. That's for a
 //   githostd that's stuck: a container is billed by the second whatever it does.
+// - one that has run for `maxMs` is stopped the same way, working or not, so that nothing stuck spends
+//   for ever. Its session is asleep then, and a message wakes it.
 // - when it's gone, githost is told its runner runs nothing, so a session that was running there is
 //   asleep, and a wake starts it again. Told by the alarm if telling fails, or if this object wasn't in
 //   memory to see it go.
@@ -40,8 +42,12 @@ interface LifeRecord {
   readonly start: number;
   /** A container was started and githost hasn't been told it ended. */
   readonly up: boolean;
+  /** When it was started, ms. */
+  readonly at: number;
   /** Checks in a row that found no work. */
   readonly idle: number;
+  /** Checks since it was asked to stop; null when it hasn't been. */
+  readonly stopping: number | null;
   /** How the last one failed; null when it exited as it should. */
   readonly failed: string | null;
 }
@@ -56,13 +62,18 @@ interface LifePorts {
     setInactivityTimeout(ms: number): Promise<void>;
   };
   /** Start it for `of` (container-start.ts), returning once the platform has taken the start. */
-  readonly start: (of: AgentGithost.Of) => Promise<void>;
+  readonly start: (
+    of: AgentGithost.Of,
+    claude: "key" | "token",
+  ) => Promise<void>;
   /** It's gone: the next start starts another (StartOnce.forget). */
   readonly forget: () => void;
   readonly read: () => LifeRecord | undefined;
   readonly write: (record: LifeRecord) => void;
   readonly alarmAt: (ms: number | null) => Promise<void>;
   readonly now: () => number;
+  /** The longest one container runs, ms. */
+  readonly maxMs: number;
   readonly githost: AgentGithost.Githost;
 }
 
@@ -127,7 +138,9 @@ class ContainerLife {
       of,
       start: (before?.start ?? 0) + 1,
       up: true,
+      at: ports.now(),
       idle: 0,
+      stopping: null,
       failed,
     };
     // Written before the start: an object that dies between them finds it, and tells an end that
@@ -135,7 +148,7 @@ class ContainerLife {
     ports.write(record);
     await ports.alarmAt(ports.now() + CHECK_MS);
     try {
-      await ports.start(of);
+      await ports.start(of, spend.kind);
       await ports.container.setInactivityTimeout(INACTIVE_MS);
     } catch (error) {
       ports.forget();
@@ -204,7 +217,7 @@ class ContainerLife {
     }
     const now = ports.read();
     if (now === undefined || now.start !== record.start) return heard;
-    if (heard) ports.write({ ...now, up: false, idle: 0 });
+    if (heard) ports.write({ ...now, up: false });
     await ports.alarmAt(heard ? null : ports.now() + TELL_AGAIN_MS);
     return heard;
   }
@@ -225,11 +238,24 @@ class ContainerLife {
     const now = ports.read();
     if (now === undefined || now.start !== record.start || !now.up) return;
     const idle = busy ? 0 : now.idle + 1;
-    ports.write({ ...now, idle });
+    const over = ports.now() - now.at >= ports.maxMs;
+    // Once asked to stop it isn't asked again, nor let off: githostd is on its way out.
+    const ask = now.stopping === null && (over || idle >= IDLE_CHECKS);
+    const stopping = ask ? 0 : now.stopping === null ? null : now.stopping + 1;
+    ports.write({ ...now, idle, stopping });
     await ports.alarmAt(ports.now() + CHECK_MS);
     if (!ports.container.running) return;
-    if (idle >= IDLE_CHECKS + STOP_CHECKS) await ports.container.destroy();
-    else if (idle === IDLE_CHECKS) ports.container.signal(SIGTERM);
+    if (ask) {
+      console.log(
+        JSON.stringify({
+          event: "container-stop",
+          agent: now.of.agentId,
+          why: over ? "ran-its-longest" : "idle",
+        }),
+      );
+      ports.container.signal(SIGTERM);
+    } else if (stopping !== null && stopping >= STOP_CHECKS)
+      await ports.container.destroy();
   }
 
   /**
