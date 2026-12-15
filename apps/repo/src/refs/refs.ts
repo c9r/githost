@@ -141,16 +141,24 @@ interface KeptRestore {
   readonly ref?: string | undefined;
 }
 
-/** What a restore did: the ref and the tip it points at now. */
 /** POST /refs/kept/expire's answer (202): the cutoff it took, and how many kept tips there are now. */
 interface KeptExpired {
   readonly before: string;
   readonly kept: number;
 }
 
+/** What a restore did: the ref and the tip it points at now. */
 interface KeptRestored {
   readonly ref: string;
   readonly oid: Repo.Oid;
+}
+
+/** `DELETE /refs?ref=`'s answer: the ref deleted and the tip it had, kept for RESTORE_WINDOW_DAYS. */
+interface RefDeleted {
+  readonly ref: string;
+  readonly oid: Repo.Oid;
+  /** The kept tip's seq: `POST /refs/kept/:seq/restore` puts it back. */
+  readonly kept: number;
 }
 
 /** GET /log's limit: the gateway's (1 to 1,000, 50 by default). */
@@ -196,5 +204,6 @@ export type {
   KeptRestore,
   KeptRestored,
   KeptExpired,
+  RefDeleted as Deleted,
 };
 export { isRefName, ZERO_OID, LOG_LIMIT_DEFAULT, LOG_LIMIT_MAX };

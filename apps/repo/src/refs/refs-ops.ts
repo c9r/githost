@@ -21,6 +21,9 @@ import type * as Refs from "./refs.ts";
 import { isRefName, ZERO_OID } from "./refs.ts";
 import * as RefsSql from "./refs-sql.ts";
 import * as OverlapOps from "../overlap/overlap-ops.ts";
+import * as ProtectionSql from "../protection/protection-sql.ts";
+import { summary as protectionSummary } from "../protection/protection.ts";
+import { mostSpecific } from "../repo/patterns.ts";
 import * as WatchesOps from "../watches/watches-ops.ts";
 
 const HEADS = "refs/heads/";
@@ -253,4 +256,160 @@ async function restoreKept(
   });
 }
 
-export { applyRefs as apply, restoreKept };
+const unprocessable = (message: string): never => {
+  throw new HttpError({ status: 422, type: "validation", message });
+};
+
+/**
+ * Delete `ref` (GitHub's `DELETE /git/refs/{ref}`), checked as a push of its deletion would be:
+ * contents:write on the ref, and protection's allow_deletions. The default branch is refused (make
+ * another the default first), and a ref that doesn't exist is 422 "Reference does not exist", as
+ * GitHub answers; both only after the write check, so only a writer learns which refs exist. The
+ * tip is kept (kept_tips), so `POST /refs/kept/:seq/restore` undoes it. 409 when the ref moved
+ * between the check and the write.
+ */
+async function deleteRef(
+  access: Repo.ContextAccess,
+  ref: string,
+  now: number,
+): Promise<Refs.Deleted> {
+  const { context } = access;
+  const current = isRefName(ref) ? RefsSql.select(context.sql, ref) : undefined;
+  if (current === undefined) {
+    await can(access, "contents:write");
+    return unprocessable("Reference does not exist");
+  }
+  if (ref === HEADS + context.entity.defaultBranch) {
+    await can(access, "contents:write");
+    return unprocessable(
+      "Cannot delete the default branch: make another branch the default first",
+    );
+  }
+  const answer = await can(access, "contents:write", { ref, delete: true });
+  const claims = decidingClaims(access.claims);
+  const subject = answer.subject;
+  const session = recordedSession(
+    context.env.PUBLIC_ORIGIN,
+    null,
+    subject.login,
+    claims !== undefined && "session" in claims ? claims.session : null,
+  );
+  return context.storage.transactionSync(() => {
+    // Re-read after the await: a push or a restore may have moved it.
+    const now2 = RefsSql.select(context.sql, ref)?.oid ?? ZERO_OID;
+    if (now2 !== current.oid)
+      throw new HttpError({
+        status: 409,
+        type: "conflict",
+        message: `${ref} moved while deleting: it's at ${now2} now`,
+      });
+    const by: Repo.Actor | null =
+      subject.accountId === null
+        ? null
+        : { accountId: subject.accountId, ownerId: subject.ownerId };
+    const reason = answer.bypass !== null ? "bypass" : "push";
+    const [result] = applyRefs(
+      access,
+      [{ name: ref, old: current.oid, new: ZERO_OID, forced: false }],
+      {
+        by,
+        kind: subject.kind === "agent" ? "agent" : "user",
+        reason,
+        session,
+        chain: subject.chain,
+        login: subject.login,
+      },
+      now,
+      true,
+    );
+    if (result?.ok !== true)
+      throw new HttpError({
+        status: 409,
+        type: "conflict",
+        message: `${ref} moved while deleting`,
+      });
+    RecordEvent.event(
+      context,
+      {
+        type: "refs.pushed",
+        actor: by,
+        subject: { kind: "ref", id: ref },
+        payload: {
+          ref,
+          old: current.oid,
+          new: ZERO_OID,
+          forced: false,
+          reason,
+          session,
+        },
+      },
+      now,
+    );
+    return { ref, oid: current.oid, kept: RefsSql.lastLogSeq(context.sql) };
+  });
+}
+
+/**
+ * The repository's delete_branch_on_merge, inside the merge's transaction (synchronous): delete the
+ * merged pull's head branch when it's this repository's (a fork's head isn't ours to delete), is
+ * still at the merged head (a push since keeps it), isn't the default branch, isn't another open
+ * pull's base, and protection allows its deletion. Written as the merge's own update, by the merger;
+ * the tip is kept, so it can be restored. Whether it was deleted.
+ */
+function deleteMergedHead(
+  access: Repo.ContextAccess,
+  write: Refs.Write,
+  head: { readonly ref: string; readonly oid: Repo.Oid },
+  now: number,
+): boolean {
+  const { sql, entity } = access.context;
+  if (!entity.settings.deleteBranchOnMerge) return false;
+  const short = head.ref.startsWith(HEADS)
+    ? head.ref.slice(HEADS.length)
+    : head.ref;
+  const ref = HEADS + short;
+  if (short === entity.defaultBranch) return false;
+  if (RefsSql.select(sql, ref)?.oid !== head.oid) return false;
+  const base = sql
+    .exec(
+      "SELECT 1 FROM pulls p JOIN issues i ON i.number = p.number " +
+        "WHERE p.base_ref IN (?, ?) AND i.state = 'open' LIMIT 1",
+      short,
+      ref,
+    )
+    .toArray();
+  if (base.length > 0) return false;
+  const rule = mostSpecific(
+    ref,
+    ProtectionSql.list(sql).map(protectionSummary),
+  );
+  if (rule !== null && (rule.lock || !rule.deletions)) return false;
+  const [result] = applyRefs(
+    access,
+    [{ name: ref, old: head.oid, new: ZERO_OID, forced: false }],
+    write,
+    now,
+    true,
+  );
+  if (result?.ok !== true) return false;
+  RecordEvent.event(
+    access.context,
+    {
+      type: "refs.pushed",
+      actor: write.by,
+      subject: { kind: "ref", id: ref },
+      payload: {
+        ref,
+        old: head.oid,
+        new: ZERO_OID,
+        forced: false,
+        reason: write.reason,
+        session: write.session,
+      },
+    },
+    now,
+  );
+  return true;
+}
+
+export { applyRefs as apply, deleteMergedHead, deleteRef, restoreKept };
