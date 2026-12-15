@@ -165,7 +165,12 @@ function agentActivity(
   sql: SqlStorage,
   agentId: number,
   cap: number,
-): { events: number; lastAt: number | null } {
+): {
+  events: number;
+  lastAt: number | null;
+  lastPushAt: number | null;
+  repos: number;
+} {
   const events = sql
     .exec<{ readonly n: number }>(
       "SELECT COUNT(*) AS n FROM (SELECT 1 FROM feed_events WHERE actor_id = ? LIMIT ?)",
@@ -180,7 +185,25 @@ function agentActivity(
         agentId,
       )
       .toArray()[0]?.at ?? null;
-  return { events, lastAt };
+  const lastPushAt =
+    sql
+      .exec<{ readonly at: number }>(
+        "SELECT at FROM feed_events WHERE actor_id = ? AND kind = 'refs.pushed' " +
+          "ORDER BY seq DESC LIMIT 1",
+        agentId,
+      )
+      .toArray()[0]?.at ?? null;
+  // Direct grants and its teams' grants, each repository once.
+  const repos = sql
+    .exec<{ readonly n: number }>(
+      "SELECT COUNT(*) AS n FROM (SELECT repo_id FROM access WHERE account_id = ? " +
+        "UNION SELECT g.repo_id FROM team_members AS m " +
+        "JOIN team_grants AS g ON g.team_id = m.team_id WHERE m.account_id = ?)",
+      agentId,
+      agentId,
+    )
+    .one().n;
+  return { events, lastAt, lastPushAt, repos };
 }
 
 /**

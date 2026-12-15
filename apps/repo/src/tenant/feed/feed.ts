@@ -98,7 +98,11 @@ interface AgentStats {
   readonly agentId: number;
   /** Counted to at most 1,000: a busier agent reads 1000. */
   readonly events: number;
+  /** Its latest event in the feed's window, and its latest push. */
   readonly lastAt: number | null;
+  readonly lastPushAt: number | null;
+  /** The repositories here it holds a grant on, directly or through a team. */
+  readonly repos: number;
 }
 
 interface AgentsAnswer {
