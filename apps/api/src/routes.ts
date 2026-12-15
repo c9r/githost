@@ -3,7 +3,6 @@
 // take a raw bearer (an account's credential, which auth's verify turns into a seal, or the
 // acceptance interface's ACCEPTANCE_TOKEN, which api checks itself) and turn it into service
 // claims. config's `limits.subrequests` for api is the most of these (resources.ts).
-import * as Tags from "@githost/rest/tags";
 import {
   anonymous,
   dispatch,
@@ -1308,7 +1307,7 @@ const REST_ROUTES: readonly Route[] = [
     method: "GET",
     path: "/api/v3/repos/:owner/:repo/tags",
     accepts: [raw, anonymous],
-    subrequests: CALLER_CALLS + Tags.BOUNDS.listTags,
+    subrequests: CALLER_CALLS + 2,
     summary:
       "The repository's tags by name, each with the commit it names (peeled), paged by cursor, per_page at most 100 (rest listTags: the directory 1, the Repo's GET /refs 1). contents:read: others not found.",
   },
@@ -1317,7 +1316,7 @@ const REST_ROUTES: readonly Route[] = [
     method: "GET",
     path: "/api/v3/repos/:owner/:repo/git/refs/tags",
     accepts: [raw, anonymous],
-    subrequests: CALLER_CALLS + Tags.BOUNDS.getGitRefs,
+    subrequests: CALLER_CALLS + 3,
     summary:
       "The git refs under refs/tags/, paged by cursor (rest getGitRefs: the directory 1, the Repo's GET /refs 1).",
   },
@@ -1326,7 +1325,7 @@ const REST_ROUTES: readonly Route[] = [
     method: "GET",
     path: "/api/v3/repos/:owner/:repo/git/refs/tags/*rest",
     accepts: [raw, anonymous],
-    subrequests: CALLER_CALLS + Tags.BOUNDS.getGitRefs,
+    subrequests: CALLER_CALLS + 3,
     summary:
       "One tag ref by its name, else the tag refs starting with it, 404 for none (rest getGitRefs: the directory 1, the exact name 1, the page 1).",
   },
@@ -1335,7 +1334,7 @@ const REST_ROUTES: readonly Route[] = [
     method: "GET",
     path: "/api/v3/repos/:owner/:repo/git/matching-refs/tags",
     accepts: [raw, anonymous],
-    subrequests: CALLER_CALLS + Tags.BOUNDS.getGitRefs,
+    subrequests: CALLER_CALLS + 3,
     summary:
       "The tag refs, maybe none (rest getGitRefs: the directory 1, the Repo's GET /refs 1).",
   },
@@ -1344,7 +1343,7 @@ const REST_ROUTES: readonly Route[] = [
     method: "GET",
     path: "/api/v3/repos/:owner/:repo/git/matching-refs/tags/*rest",
     accepts: [raw, anonymous],
-    subrequests: CALLER_CALLS + Tags.BOUNDS.getGitRefs,
+    subrequests: CALLER_CALLS + 3,
     summary:
       "The tag refs starting with the name, maybe none (rest getGitRefs: the directory 1, the Repo's GET /refs 1).",
   },
@@ -1353,7 +1352,7 @@ const REST_ROUTES: readonly Route[] = [
     method: "GET",
     path: "/api/v3/repos/:owner/:repo/git/ref/tags/*rest",
     accepts: [raw, anonymous],
-    subrequests: CALLER_CALLS + Tags.BOUNDS.getGitRefs,
+    subrequests: CALLER_CALLS + 3,
     summary:
       "One tag ref by its name, 404 for none (rest getGitRefs: the directory 1, the exact name 1).",
   },
@@ -1362,7 +1361,7 @@ const REST_ROUTES: readonly Route[] = [
     method: "GET",
     path: "/api/v3/repos/:owner/:repo/git/tags/:sha",
     accepts: [raw, anonymous],
-    subrequests: CALLER_CALLS + Tags.BOUNDS.getGitTag,
+    subrequests: CALLER_CALLS + 1,
     summary:
       "An annotated tag object by its id, 404 unless it's 40 hex and a tag (rest getGitTag: the code read 1, the engine's tags action for one oid).",
   },
