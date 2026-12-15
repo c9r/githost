@@ -632,6 +632,9 @@ async function fakeTenant(
   }
   if (s.method === "DELETE" && grant !== null)
     return { status: 204, body: null };
+  // A site administrator's restored grant (S(api, admin)).
+  if (s.method === "PUT" && s.path.startsWith("/reach/restore/"))
+    return { status: 204, body: null };
   if (s.method === "POST" && s.path === "/reach/invitations")
     return {
       status: 201,

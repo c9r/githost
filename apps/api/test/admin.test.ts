@@ -363,3 +363,127 @@ describe("an administrator's expiry of kept tips (POST /api/admin/repos/:repo/ke
     expect(w.sent.some((s) => s.to === "repo")).toBe(false);
   });
 });
+
+describe("an administrator's restored grant (PUT /api/admin/repos/:r/grants/:login)", () => {
+  const PIN = "/api/admin/repos/" + encodeURIComponent("acceptance/pin");
+  const grant = { role: "writer", refs: ["main"], paths: ["docs"] };
+
+  it("restores a person's and an agent's grant with no invitation, on the Tenant's restore route", async () => {
+    const w = fakeWorld();
+    const auth = "Bearer " + w.accounts.admin.token;
+    const person = await call(w, "PUT", PIN + "/grants/Acceptance-Agents", {
+      auth,
+      body: grant,
+    });
+    expect(person.status).toBe(200);
+    expect(person.body).toEqual({
+      name: "acceptance-agents",
+      role: "writer",
+      permission: "write",
+      refs: ["refs/heads/main"],
+      paths: ["docs"],
+      restore: true,
+    });
+    expect(w.sent.map((s) => [s.to, s.method, s.path])).toEqual([
+      ["auth", "POST", "/service/credentials/verify"],
+      ["auth", "GET", "/service/site-admin"],
+      ["directory", expect.any(String), expect.any(String)],
+      ["directory", expect.any(String), expect.any(String)],
+      ["tenant", "PUT", "/reach/restore/501/2"],
+    ]);
+    const restore = w.sent[4];
+    if (restore === undefined) throw new Error("no call");
+    expect(restore.name).toBe("t1");
+    expect(restore.body).toEqual({
+      role: "write",
+      refs: ["refs/heads/main"],
+      paths: ["docs"],
+    });
+    expect(await claimAt(restore, "repo")).toEqual({
+      iss: "api",
+      purpose: "admin",
+      acting: "for",
+    });
+
+    // An agent by `owner/name`; refs and paths absent are every one.
+    const agent = await call(
+      w,
+      "PUT",
+      PIN + "/grants/" + encodeURIComponent("acceptance-agents/w"),
+      { auth, body: { role: "maintain" } },
+    );
+    expect(agent.body).toEqual({
+      name: "acceptance-agents/w",
+      role: "writer",
+      permission: "maintain",
+      refs: null,
+      paths: null,
+      restore: true,
+    });
+    expect(w.sent.at(-1)?.path).toBe(
+      "/reach/restore/501/" + String(2 ** 40 + 1),
+    );
+  });
+
+  it("answers 404 for a name that doesn't parse, no such repository, an organization or no one", async () => {
+    const w = fakeWorld();
+    const auth = "Bearer " + w.accounts.admin.token;
+    const put = async (path: string) =>
+      (await call(w, "PUT", path, { auth, body: grant })).status;
+    expect(await put("/api/admin/repos/pin/grants/mona")).toBe(404);
+    expect(
+      await put(
+        "/api/admin/repos/" +
+          encodeURIComponent("acceptance/nope") +
+          "/grants/mona",
+      ),
+    ).toBe(404);
+    expect(await put(PIN + "/grants/acceptance")).toBe(404);
+    expect(await put(PIN + "/grants/nobody")).toBe(404);
+    expect(
+      await put(
+        PIN + "/grants/" + encodeURIComponent("acceptance-agents/gone"),
+      ),
+    ).toBe(404);
+    expect(w.sent.some((s) => s.to === "tenant")).toBe(false);
+  });
+
+  it("refuses a malformed grant (400) before reading anything", async () => {
+    const w = fakeWorld();
+    const auth = "Bearer " + w.accounts.admin.token;
+    for (const body of [
+      { role: "owner" },
+      { role: "write", refs: [] },
+      { role: "write", refs: "main" },
+      { role: "write", paths: ["../x"] },
+      ["write"],
+    ]) {
+      const r = await call(w, "PUT", PIN + "/grants/mona", { auth, body });
+      expect([body, r.status]).toEqual([body, 400]);
+    }
+    expect(w.sent.some((s) => s.to === "directory")).toBe(false);
+  });
+
+  it("refuses everyone but a site administrator, before reading anything", async () => {
+    const w = fakeWorld();
+    const path = PIN + "/grants/mona";
+    expect((await call(w, "PUT", path, { body: grant })).status).toBe(401);
+    for (const who of ["person", "agent", "connector"] as const) {
+      const r = await call(w, "PUT", path, {
+        auth: "Bearer " + w.accounts[who].token,
+        body: grant,
+      });
+      expect([who, r.status]).toEqual([who, 403]);
+    }
+    expect(w.sent.some((s) => s.to === "directory" || s.to === "tenant")).toBe(
+      false,
+    );
+    expect(
+      (
+        await call(w, "GET", path, {
+          auth: "Bearer " + w.accounts.admin.token,
+        })
+      ).status,
+    ).toBe(405);
+  });
+});

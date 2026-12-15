@@ -69,6 +69,15 @@ const ADMIN_ROUTES: readonly Route[] = [
   },
   {
     aspect: "admin",
+    method: "PUT",
+    path: "/api/admin/repos/:repo/grants/:login",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 4,
+    summary:
+      "{role, refs?, paths?}: a direct grant restored from a backup, with no invitation (the repository as `owner%2Fname`, an agent as `owner/name`). After the caller and auth's site-admin (1): the repository and grantee from the directory's primary (1), its Tenant (1), the Tenant's PUT /reach/restore (1). 200 {name, role, permission, refs, paths, restore: true}; 400 for a malformed grant; 404 for no such repository, user or agent.",
+  },
+  {
+    aspect: "admin",
     method: "POST",
     path: "/api/admin/repos/:repo/kept/expire",
     accepts: [raw],
