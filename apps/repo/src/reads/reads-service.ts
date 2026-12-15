@@ -358,6 +358,8 @@ async function mergedPage<T, R>(
   readonly tail: string | null;
   /** Sources past MAX_SOURCES, not read. */
   readonly omitted: number;
+  /** withheldOf over the sources that answered. */
+  readonly withheld: Withheld;
 }> {
   const before = Merge.decodeCursor(q.cursor);
   const { ids, omitted, sigs } = await sourcesOf(env, reader);
@@ -378,6 +380,7 @@ async function mergedPage<T, R>(
       total: counting ? { count: 0, capped: false } : undefined,
       tail: null,
       omitted,
+      withheld: {},
     };
   const answer = await ReadsClient.sources(
     { RepoService: ports.self, token: await onSeal(env, reader, "sources") },
@@ -452,6 +455,7 @@ async function mergedPage<T, R>(
         ? Merge.encodeCursor(heads)
         : null,
     omitted,
+    withheld: withheldOf(answer.pages.map((p) => p.page)),
   };
 }
 
@@ -493,6 +497,7 @@ async function repoPage<T, R>(
   readonly total: Reviews.Total;
   /** The Tenant's head, on a first page it answered with one. */
   readonly tail: string | null;
+  readonly withheld: Withheld;
 } | null> {
   const before = Merge.decodeCursor(q.cursor);
   const tenantId = await repoTenantOf(env, q.repoId);
@@ -538,6 +543,7 @@ async function repoPage<T, R>(
       q.cursor === null && page.head !== undefined
         ? Merge.encodeCursor(new Map([[tenantId, String(page.head)]]))
         : null,
+    withheld: withheldOf([page]),
   };
 }
 
@@ -588,6 +594,7 @@ async function repoEventsPage(
     events: page?.items ?? [],
     cursor: page?.cursor ?? null,
     tail: page?.tail ?? null,
+    ...page?.withheld,
   };
 }
 
@@ -624,6 +631,15 @@ async function sourcesOf(
     omitted: Math.max(0, 1 + others - MAX_SOURCES),
     sigs: new Map(held.sources.map((s) => [s.sourceId, s])),
   };
+}
+
+/** `withheld` for an answer, as it's spread in. */
+type Withheld = Pick<Reads.EventsAnswer, "withheld">;
+
+/** Every permission a source said its events were left out for, each once; absent for none. */
+function withheldOf(pages: readonly (Feed.PullAnswer | null)[]): Withheld {
+  const all = new Set(pages.flatMap((p) => p?.withheld ?? []));
+  return all.size === 0 ? {} : { withheld: [...all].sort() };
 }
 
 /** `omitted` for an answer: present only when sources were left out. */
@@ -750,7 +766,8 @@ async function follow(
   const step = Math.min(PROBE_EVERY_S, q.wait / 2) * 1000;
   for (let n = 1; ; n++) {
     const pages: (Merge.SourcePage<Feed.Item> & { head: number })[] = [];
-    for (const { tenantId, page } of await probe(positions)) {
+    const answered = await probe(positions);
+    for (const { tenantId, page } of answered) {
       // One that failed keeps its position, or is joined by the next read.
       if (page === null) continue;
       const joins = !positions.has(tenantId);
@@ -770,6 +787,7 @@ async function follow(
         cursor: null,
         tail: Merge.encodeCursor(positions) ?? q.after,
         ...(joined.length === 0 ? {} : { joined }),
+        ...withheldOf(answered.map((a) => a.page)),
       };
     await scheduler.wait(step);
   }
@@ -1606,6 +1624,7 @@ async function routeReadsService(
         cursor: page.cursor,
         tail: page.tail,
         ...omittedOf(page.omitted),
+        ...page.withheld,
       };
       return json(answer);
     }

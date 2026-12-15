@@ -119,6 +119,11 @@ interface EventsAnswer {
    * held before isn't here; a first page has it. Absent when there were none.
    */
   readonly joined?: readonly number[];
+  /**
+   * The permissions the reader's token or grant lacks, by GitHub's names: events that ask for them
+   * aren't here, but for a public repository's. Absent when it lacks none.
+   */
+  readonly withheld?: readonly string[];
 }
 
 interface SearchQuery {

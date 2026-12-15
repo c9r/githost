@@ -61,6 +61,8 @@ type Reader =
       readonly grant: Reach.AgentGrant | null;
       /** A fine-grained token's repositories (null: it names none, or there's no token). */
       readonly tokenRepos: readonly number[] | null;
+      /** A fine-grained token's permissions, by GitHub's names (null: there's no token). */
+      readonly tokenScopes: Readonly<Record<string, "read" | "write">> | null;
     };
 
 /** An account the Tenant knows: its own, its agents', its members', and its grantees'. */

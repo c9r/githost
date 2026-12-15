@@ -949,6 +949,8 @@ describe("the merged reads", () => {
     at: number,
     repoId: number,
     actorId: number = A.person,
+    kind: string = "issues.opened",
+    payload: Readonly<Record<string, unknown>> = { n: seq },
   ): Ingest.StreamEvent => ({
     type: "feed/event",
     seq,
@@ -956,8 +958,8 @@ describe("the merged reads", () => {
     repoId,
     actorId,
     actorHome: null,
-    kind: "issues.opened",
-    payload: { n: seq },
+    kind,
+    payload,
     involved: [],
     subject: null,
     title: null,
@@ -1048,6 +1050,112 @@ describe("the merged reads", () => {
       nobody,
     );
     expect(all.status).toBe(401);
+  });
+
+  it("shows a narrowed token only the events its permissions open, says what's left out, and a public repository's whole", async () => {
+    await addRepo(A.member, 601, "notes", "public");
+    const claimOf = async (
+      scopes: Readonly<Record<string, "read" | "write">>,
+      repos: readonly number[] | "all" = "all",
+    ): Promise<string> =>
+      testSeal({
+        iss: "api",
+        key: TEST_KEYS.apiPrivate,
+        sub: {
+          kind: "service",
+          purpose: "reads",
+          on: await testSeal({
+            iss: "auth",
+            key: TEST_KEYS.authPrivate,
+            sub: {
+              ...user("member"),
+              token: {
+                id: "t1",
+                scopes,
+                repos,
+                refs: null,
+                paths: null,
+                expiresAt: null,
+                agentsOrg: null,
+              },
+            },
+          }),
+        },
+      });
+    const bare = await claimOf({ metadata: "read" });
+    const start = (await eventsOf(bare, "")).tail ?? "";
+    const of = (
+      seq: number,
+      repoId: number,
+      kind: string,
+      payload: Readonly<Record<string, unknown>>,
+    ) => opened(seq, seq * 100, repoId, A.person, kind, payload);
+    const kinds = [
+      ["refs.pushed", {}],
+      ["issues.opened", {}],
+      ["issues.comment_created", { isPull: false }],
+      ["issues.comment_created", { isPull: true }],
+      ["pulls.review_submitted", {}],
+      ["runs.completed", {}],
+      ["statuses.created", {}],
+      ["decisions.decided", {}],
+    ] as const;
+    await deliver(
+      A.org,
+      { kind: "repo", id: REPOS.orgRepo },
+      kinds.map(([k, p], i) => of(i + 2, REPOS.orgRepo, k, p)),
+    );
+    await deliver(
+      A.member,
+      { kind: "repo", id: 601 },
+      kinds.map(([k, p], i) => of(i + 2, 601, k, p)),
+    );
+    const inOrg = (a: Reads.EventsAnswer): string[] =>
+      a.events.filter((e) => e.repoId === REPOS.orgRepo).map((e) => e.kind);
+    // By a page, by the tail, and by the one repository: the same rule.
+    for (const q of [
+      "limit=100",
+      "limit=100&after=" + encodeURIComponent(start),
+    ]) {
+      const none = await eventsOf(bare, q);
+      expect(inOrg(none)).toEqual([]);
+      // The public repository's are all there, as a visitor reads them.
+      expect(none.events).toHaveLength(kinds.length);
+      expect(none.withheld).toEqual([
+        "actions",
+        "administration",
+        "checks",
+        "contents",
+        "issues",
+        "pull_requests",
+        "repository_hooks",
+      ]);
+    }
+    const inRepo = "limit=100&repoId=" + String(REPOS.orgRepo);
+    expect((await eventsOf(bare, inRepo)).events).toEqual([]);
+    const issues = await eventsOf(await claimOf({ issues: "read" }), inRepo);
+    expect(inOrg(issues).toSorted()).toEqual([
+      "decisions.decided",
+      "issues.comment_created",
+      "issues.opened",
+    ]);
+    expect(issues.events.some((e) => e.payload["isPull"] === true)).toBe(false);
+    expect(issues.withheld).not.toContain("issues");
+    const pulls = await eventsOf(
+      await claimOf({ pull_requests: "write" }),
+      inRepo,
+    );
+    expect(inOrg(pulls).toSorted()).toEqual([
+      "issues.comment_created",
+      "pulls.review_submitted",
+    ]);
+    const open = await eventsOf(bare, "limit=100&repoId=601");
+    expect(open.events).toHaveLength(kinds.length);
+    expect(open.withheld).toBeUndefined();
+    // A signed-in person is narrowed by nothing.
+    const whole = await eventsOf(await readsClaim("member"), inRepo);
+    expect(whole.events).toHaveLength(kinds.length);
+    expect(whole.withheld).toBeUndefined();
   });
 
   it("moves a filtered tail on past events its filter leaves out", async () => {

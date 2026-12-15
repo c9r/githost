@@ -117,7 +117,11 @@ function searchCursor(q: string, r: Directory.RepoEntry): string {
 function searchKeyOf(cursor: string): SearchKey | undefined {
   const m = /^([0-3])\.(\d{1,16})\.(\d{1,16})$/.exec(cursor);
   if (m === null) return undefined;
-  const k = { tier: Number(m[1]), pushedAt: Number(m[2]), repoId: Number(m[3]) };
+  const k = {
+    tier: Number(m[1]),
+    pushedAt: Number(m[2]),
+    repoId: Number(m[3]),
+  };
   return Number.isSafeInteger(k.pushedAt) && Number.isSafeInteger(k.repoId)
     ? k
     : undefined;

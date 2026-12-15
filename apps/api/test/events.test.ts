@@ -159,8 +159,15 @@ describe("GET /api/events", () => {
     expect(text).not.toMatch(/secret|hooks\.example|protection|tell|holder/);
   });
 
-  it("says how many owners it left out, and which it follows only from now", async () => {
-    const { w, auth } = feedWorld(page([], { omitted: 3, joined: [1] }));
+  it("says what it left out: owners, permissions it lacks, and what came before it followed one", async () => {
+    const { w, auth } = feedWorld(
+      page([], {
+        omitted: 3,
+        joined: [1],
+        // No event is ever given for a webhook, so there's nothing of one's to say is withheld.
+        withheld: ["issues", "repository_hooks"],
+      }),
+    );
     const r = await call(w, "GET", "/api/events?after=c1.here", { auth });
     expect(r.body).toEqual({
       events: [],
@@ -168,6 +175,7 @@ describe("GET /api/events", () => {
       older: null,
       omitted: 3,
       joined: ["acceptance"],
+      withheld: ["issues"],
     });
   });
 

@@ -11,6 +11,7 @@ import * as ReachSql from "../reach/reach-sql.ts";
 import * as ReviewsOps from "../reviews/reviews-ops.ts";
 import type * as Tenant from "../tenant.ts";
 import * as ViewsSql from "../views/views-sql.ts";
+import * as FeedPermissions from "./feed-permissions.ts";
 import * as FeedSql from "./feed-sql.ts";
 import type * as Feed from "./feed.ts";
 import { NO_SIG, SHARED_LISTED } from "./feed.ts";
@@ -56,6 +57,42 @@ function itemOf(r: FeedSql.EventRow): Feed.Item {
 }
 
 /**
+ * An event as the reader is shown it, or null: its repository is theirs to read, and its kind is
+ * theirs too, by their token's and grant's permissions, unless any visitor reads it.
+ */
+function shown(
+  r: FeedSql.EventRow,
+  granted: readonly number[] | null,
+  lacks: ReadonlySet<FeedPermissions.FeedPermission>,
+): Feed.Item | null {
+  if (!DirectoryOps.readerSees(r, granted)) return null;
+  const item = itemOf(r);
+  if (lacks.size === 0 || r.open === 1) return item;
+  return FeedPermissions.needed(item.kind, item.payload).some((p) =>
+    lacks.has(p),
+  )
+    ? null
+    : item;
+}
+
+/** The permissions whose events a read leaves out for the reader, as an answer says them once. */
+function withheldFrom(
+  context: Tenant.Context,
+  reader: Directory.Reader,
+  repoId: number | null,
+  now: number,
+): { readonly withheld?: readonly string[] } {
+  const lacks = FeedPermissions.missing(
+    DirectoryOps.readerOn(context, reader, repoId, now),
+  );
+  return lacks.size === 0 ||
+    (repoId !== null &&
+      DirectorySql.selectRepo(context.sql, repoId)?.visibility === "public")
+    ? {}
+    : { withheld: [...lacks] };
+}
+
+/**
  * `GET /feed/events`: the events the reader sees, newest first, a page of at most `limit`. The
  * cursor resumes below the last row scanned (null once the feed is done); one from before the
  * window is 410 `cursor-gone`, so a reader knows it missed what was pruned.
@@ -77,6 +114,7 @@ function events(
   const as = DirectoryOps.readerOn(context, reader, q.repoId, now);
   const rank = DirectoryOps.readerRank(as);
   const granted = DirectoryOps.readerGrants(as, now);
+  const lacks = FeedPermissions.missing(as);
   const out: Feed.Item[] = [];
   let scanned = 0;
   while (out.length < q.limit && scanned < MAX_SCAN) {
@@ -90,7 +128,8 @@ function events(
     for (const r of rows) {
       scanned++;
       before = r.seq;
-      if (DirectoryOps.readerSees(r, granted)) out.push(itemOf(r));
+      const item = shown(r, granted, lacks);
+      if (item !== null) out.push(item);
       if (out.length === q.limit) break;
     }
     if (rows.length < STEP && out.length < q.limit)
@@ -128,6 +167,7 @@ function tail(
   const as = DirectoryOps.readerOn(context, reader, q.repoId, now);
   const rank = DirectoryOps.readerRank(as);
   const granted = DirectoryOps.readerGrants(as, now);
+  const lacks = FeedPermissions.missing(as);
   const out: Feed.Item[] = [];
   let head = q.after;
   let scanned = 0;
@@ -142,7 +182,8 @@ function tail(
     for (const r of rows) {
       scanned++;
       head = r.seq;
-      if (DirectoryOps.readerSees(r, granted)) out.push(itemOf(r));
+      const item = shown(r, granted, lacks);
+      if (item !== null) out.push(item);
       if (out.length === q.limit)
         return { events: out, cursor: String(head), head };
     }
@@ -263,6 +304,8 @@ async function signature(
           ? "all"
           : sorted(reader.grant.repos),
     token: reader.tokenRepos === null ? null : sorted(reader.tokenRepos),
+    // Which events a narrowed reader is shown; the same for two who lack the same.
+    lacks: [...FeedPermissions.missing(reader)],
   });
   const digest = await crypto.subtle.digest(
     "SHA-256",
@@ -368,6 +411,7 @@ async function pull(
       };
     }
     case "events": {
+      const withheld = withheldFrom(context, reader, q.repoId, now);
       if (q.after !== null) {
         const t = tail(
           context,
@@ -380,7 +424,7 @@ async function pull(
           },
           now,
         );
-        return { ...t, ...ranked };
+        return { ...t, ...withheld, ...ranked };
       }
       const page = events(
         context,
@@ -397,6 +441,7 @@ async function pull(
         events: page.events,
         cursor: page.cursor,
         head: FeedSql.selectHead(context.sql).seq,
+        ...withheld,
         ...ranked,
       };
     }

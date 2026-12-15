@@ -401,6 +401,15 @@ function feedShape(s: EventShaping, e: MergedEvent) {
   return t === null ? null : { ...envelope(s, e), ...t };
 }
 
+/** The permissions the events given here ask for (repo's feed-permissions.ts): the rest, no event is given for anyway. */
+const SHAPED: ReadonlySet<string> = new Set([
+  "actions",
+  "checks",
+  "contents",
+  "issues",
+  "pull_requests",
+]);
+
 /** The longest a read waits for something new, in seconds: the merged reads' own limit. */
 export const FEED_MAX_WAIT_S = 25;
 
@@ -427,6 +436,11 @@ export interface FeedAnswer {
   readonly older: string | null;
   /** Owners this read left out, past the 16 one read covers. */
   readonly omitted?: number;
+  /**
+   * The permissions the caller's token or grant lacks, whose events aren't here except a public
+   * repository's: so a short feed isn't taken for a quiet one.
+   */
+  readonly withheld?: readonly string[];
   /** Owners followed from now on: what happened there before isn't in `events`. */
   readonly joined?: readonly string[];
 }
@@ -494,7 +508,8 @@ function tailOf(answer: EventsAnswer): string {
  * `GET /api/events`: what happened in the repositories the caller reads, oldest first. Without
  * `after`, the newest `limit`, and the cursor to follow from; with it, what came since, waiting up to
  * `wait` seconds when nothing has. Every event is ranked for the caller as they stand at this read,
- * wherever the cursor is from, so a repository they've lost shows nothing. 4 calls: the repository
+ * wherever the cursor is from, so a repository they've lost shows nothing, and a token or grant
+ * shows only what its permissions would on the event's own page. 4 calls: the repository
  * and the actor by name (1), Repo for who reads that repository (1), the reads (1), and the names a
  * page shows, or the feed's head when the position is gone (1).
  */
@@ -542,6 +557,7 @@ export async function feed(deps: Deps, q: FeedQuery): Promise<FeedResult> {
   }
   const cursor = q.before === undefined ? tailOf(answer) : null;
   const joined = answer.joined ?? [];
+  const withheld = (answer.withheld ?? []).filter((p) => SHAPED.has(p));
   const names = await namesOf(
     deps,
     answer.events.map((e) => e.repoId),
@@ -568,6 +584,7 @@ export async function feed(deps: Deps, q: FeedQuery): Promise<FeedResult> {
       cursor,
       older: answer.cursor,
       ...(answer.omitted === undefined ? {} : { omitted: answer.omitted }),
+      ...(withheld.length === 0 ? {} : { withheld }),
       ...(joined.length === 0
         ? {}
         : { joined: joined.map((id) => people(id).login) }),
