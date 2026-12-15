@@ -235,7 +235,6 @@ export function apexOwner(path: string): Role | undefined {
 export const UNBOUNDED: ReadonlySet<Role> = new Set<Role>([
   "web",
   "api",
-  "mcp",
   "git",
   "repo",
   "engine",
