@@ -7,13 +7,14 @@
 // Bounds, in subrequests: ruleView 3 (the rules, the default branch's tip, its checks); saveRule 1.
 
 import * as CiClient from "@githost/repo/ci-client";
+import { HttpError } from "@githost/lib/http-error";
 import type * as Protection from "@githost/repo/protection";
+import { mostSpecific } from "@githost/repo/patterns";
 import * as ProtectionClient from "@githost/repo/protection-client";
 import * as RefsClient from "@githost/repo/refs-client";
 import type { RequiredRow } from "../protection";
 import type { Services } from "../services/request";
 import type { FoundRepo } from "./page";
-import { covers } from "./read";
 
 /** Checks read at the default branch's tip for the job names: one page. */
 const CHECKS_READ = 100;
@@ -71,9 +72,10 @@ export async function ruleView(
       ProtectionClient.listRules(a, r.repoId),
       branch === null ? Promise.resolve([]) : jobNames(s, a, r.repoId, branch),
     ]);
+    // Its own rule, else the one that applies as merge and push choose it: the most specific
+    // pattern that matches, ties to the first in protection's stored order.
     const own = rules.find((x) => x.pattern === full(pattern));
-    const found =
-      own ?? rules.find((x) => covers(x.pattern, full(pattern))) ?? null;
+    const found = own ?? mostSpecific(full(pattern), rules);
     return { found, own: own !== undefined, jobs };
   });
 }
@@ -96,8 +98,11 @@ async function jobNames(
     return [
       ...new Set(page.items.filter((c) => c.kind === "job").map((c) => c.name)),
     ].sort();
-  } catch {
-    return [];
+  } catch (e) {
+    // No such branch or checks for the viewer (a 4xx): no job names. Anything else is the error
+    // it is, so a check never quietly defaults to "anyone with write can report it".
+    if (e instanceof HttpError && e.status < 500) return [];
+    throw e;
   }
 }
 

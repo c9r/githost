@@ -2334,12 +2334,9 @@ void describe("server rendering", () => {
     assert.match(page, />src\/</);
     assert.match(page, />Everything</);
     assert.match(page, /Last notified/);
-    // A watch whose repository is gone is listed last, unlinked, and goes with the repository's
-    // record: its Repo can't end it, so there's no Unwatch to press.
-    assert.match(
-      page,
-      /Deleted repositories[\s\S]*Goes when the repository is purged/,
-    );
+    // A watch whose repository is gone is listed last, unlinked: its Repo can't end it, so
+    // there's no Unwatch to press.
+    assert.match(page, /Deleted repositories[\s\S]*Its repository was deleted/);
     assert.doesNotMatch(page, /value="w3"/);
     const gone = await fetch(`${base}/settings/watching`, {
       method: "POST",
