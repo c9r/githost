@@ -168,6 +168,109 @@ describe("ci checks and statuses", () => {
     ).toBe(422);
   });
 
+  it("pages check runs by cursor, by name or failing first", async () => {
+    const stub = await fresh("ci-check-pages");
+    const report = async (name: string, conclusion: string | null) =>
+      post(stub, "/ci/checks", {
+        name,
+        headOid: HEAD,
+        ...(conclusion === null ? { status: "in_progress" } : { conclusion }),
+      });
+    await report("a-lint", "success");
+    await report("b-build", "failure");
+    await report("c-docs", null);
+    await report("d-test", "failure");
+    await report("e-types", "success");
+    const walk = async (order: string): Promise<string[]> => {
+      const names: string[] = [];
+      let cursor: string | null = null;
+      for (let i = 0; i < 10; i++) {
+        const q = new URLSearchParams({ limit: "2" });
+        if (order !== "") q.set("order", order);
+        if (cursor !== null) q.set("cursor", cursor);
+        const page = await (
+          await stub.fetch(
+            "https://repo/ci/commits/" + HEAD + "/checks?" + q.toString(),
+          )
+        ).json<Repo.Page<Ci.CheckVal>>();
+        names.push(...page.items.map((c) => c.name));
+        cursor = page.next;
+        if (cursor === null) break;
+      }
+      return names;
+    };
+    expect(await walk("")).toEqual([
+      "a-lint",
+      "b-build",
+      "c-docs",
+      "d-test",
+      "e-types",
+    ]);
+    expect(await walk("state")).toEqual([
+      "b-build",
+      "d-test",
+      "c-docs",
+      "a-lint",
+      "e-types",
+    ]);
+    const bad = await stub.fetch(
+      "https://repo/ci/commits/" + HEAD + "/checks?order=state&cursor=x",
+    );
+    expect(bad.status).toBe(400);
+    await bad.text();
+  });
+
+  it("rolls up each commit's state over its check runs and statuses", async () => {
+    const stub = await fresh("ci-commit-states");
+    const THIRD = "c".repeat(40);
+    const NONE = "d".repeat(40);
+    await post(stub, "/ci/checks", {
+      name: "build",
+      headOid: HEAD,
+      conclusion: "success",
+    });
+    await post(stub, "/ci/statuses/" + HEAD, {
+      state: "pending",
+      context: "deploy",
+    });
+    await post(stub, "/ci/checks", {
+      name: "build",
+      headOid: OTHER_HEAD,
+      conclusion: "success",
+    });
+    await post(stub, "/ci/statuses/" + OTHER_HEAD, {
+      state: "success",
+      context: "deploy",
+    });
+    await post(stub, "/ci/checks", {
+      name: "build",
+      headOid: THIRD,
+      conclusion: "failure",
+    });
+    const res = await stub.fetch(
+      "https://repo/ci/states?oids=" +
+        [HEAD, OTHER_HEAD, THIRD, NONE, HEAD].join(","),
+    );
+    expect(res.status).toBe(200);
+    expect(await res.json<Ci.CommitState[]>()).toEqual([
+      { oid: HEAD, state: "pending" },
+      { oid: OTHER_HEAD, state: "success" },
+      { oid: THIRD, state: "failure" },
+      { oid: NONE, state: null },
+    ]);
+    const tooMany = await stub.fetch(
+      "https://repo/ci/states?oids=" +
+        Array.from({ length: 101 }, (_, i) =>
+          i.toString(16).padStart(40, "0"),
+        ).join(","),
+    );
+    expect(tooMany.status).toBe(400);
+    await tooMany.text();
+    const notAnOid = await stub.fetch("https://repo/ci/states?oids=main");
+    expect(notAnOid.status).toBe(422);
+    await notAnOid.text();
+  });
+
   it("posts statuses and combines them: failure over pending over success", async () => {
     const stub = await fresh("ci-statuses");
     const combined = async (): Promise<Ci.CombinedStatus> =>

@@ -11,7 +11,8 @@
     "./notifications": "./src/notifications.ts",
     "./watches": "./src/watches.ts",
     "./bodies": "./src/bodies.ts",
-    "./deleted": "./src/deleted.ts"
+    "./deleted": "./src/deleted.ts",
+    "./pulls": "./src/pulls.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",
