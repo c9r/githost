@@ -17,7 +17,10 @@ import { describe, expect, it } from "vitest";
 import type { HookChanges } from "@githost/engine/contract";
 import type { HooksService } from "@githost/hooks/client";
 import { sandboxRuntime } from "@githost/hooks/sandbox";
-import type { SandboxEventInput } from "@githost/hooks/types";
+import type {
+  SandboxEventInput,
+  SandboxPushedInput,
+} from "@githost/hooks/types";
 import { EVENTS, ISSUE_ACTIONS } from "@githost/hooks/types";
 import type { Account } from "@githost/github-shapes/users";
 import { webhookEvents } from "@githost/github-shapes/webhooks";
@@ -27,6 +30,7 @@ import * as IssuesOps from "../src/issues/issues-ops.ts";
 import type * as Issues from "../src/issues/issues.ts";
 import * as IssuesSql from "../src/issues/issues-sql.ts";
 import { checkRegistered } from "../src/pushhooks/pushhooks-check.ts";
+import * as PushHooksActor from "../src/pushhooks/pushhooks-actor.ts";
 import * as PushHooksEvents from "../src/pushhooks/pushhooks-events.ts";
 import * as PushHooksLanding from "../src/pushhooks/pushhooks-landing.ts";
 import * as PushHooksSql from "../src/pushhooks/pushhooks-sql.ts";
@@ -158,10 +162,12 @@ async function inWorld<T>(
                 result: await sandboxRuntime().register({ register }),
               }),
             };
-          const body = JSON.parse(init.body) as {
-            readonly input: SandboxEventInput;
+          const { input } = JSON.parse(init.body) as {
+            readonly input: SandboxEventInput & SandboxPushedInput;
           };
-          const result = await sandboxRuntime().event({ register }, body.input);
+          const result = url.endsWith("/pushed")
+            ? await sandboxRuntime().pushed({ register }, input)
+            : await sandboxRuntime().event({ register }, input);
           return {
             ok: true,
             status: 200,
@@ -209,7 +215,6 @@ async function inWorld<T>(
                 epoch: 1,
                 refs: [],
                 paths: [],
-                hooks: false,
                 grantVersion: 0,
                 grant: null,
                 teams: [],
@@ -408,6 +413,51 @@ describe("a hook on an issue", () => {
     // The payload's names, the leaf, whoever it writes as.
     expect(got.calls).toEqual(["names", "leaf", "role 44"]);
     expect(got.again).toEqual([]);
+  });
+
+  it("after a push comments as whoever landed register.ts, never as whoever pushed", async () => {
+    const onPush: Register = (on) => {
+      on("pushed", function thanks($: Dollar) {
+        $.comment({ issue: 1 }, "Landed");
+      });
+    };
+    const got = await inWorld(onPush, async (w) => {
+      // wren's code; ada, an admin, only pushes.
+      await land(w, onPush, landedBy(WRITER));
+      bug(w, WRITER);
+      const pushed = (seq: number) =>
+        PushHooksActor.receivePushed(w.access, {
+          type: "pushhooks/pushed",
+          event: `${String(seq)}:refs/heads/main`,
+          ref: "refs/heads/main",
+          old: OLD,
+          new: NEW,
+          pusher: {
+            name: "ada",
+            kind: "user",
+            accountId: ADMIN,
+            ownerId: null,
+          },
+          attempt: 1,
+        });
+      await pushed(1);
+      const first = comments(w);
+      // And only while wren may: ada's own access lends the code nothing.
+      w.roles.delete(WRITER);
+      await pushed(2);
+      return { first, after: comments(w).length, runs: runs(w) };
+    });
+    expect(got.first).toEqual([
+      {
+        by: WRITER,
+        body: "<sub>register.ts's hook thanks, on ada's push</sub>\n\nLanded",
+      },
+    ]);
+    expect(got.after).toBe(1);
+    expect(got.runs[0]).toMatchObject({ hook: "thanks", outcome: "threw" });
+    expect(got.runs[0]?.message).toContain(
+      "wren landed register.ts and may not",
+    );
   });
 
   it("hears every action with `issues`, and what it logs is its run's message", async () => {

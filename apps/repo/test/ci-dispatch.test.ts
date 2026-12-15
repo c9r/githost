@@ -144,7 +144,6 @@ async function world(): Promise<World> {
                 epoch: 1,
                 refs: [],
                 paths: [],
-                hooks: false,
                 grantVersion: w.versions.get(q.accountId) ?? null,
                 grant: null,
                 teams: [],
@@ -1328,7 +1327,7 @@ const ownerAnswer: CanAnswer = {
   },
   pushes: true,
   bypass: null,
-  paths: pathGate([], "admin", () => false, false),
+  paths: pathGate([]),
 };
 
 /** Run `fn` over the constructed object's ContextAccess. */

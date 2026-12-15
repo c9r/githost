@@ -45,7 +45,6 @@ async function repo(failures = 0): Promise<{
         epoch: 1,
         refs: [],
         paths: [],
-        hooks: false,
         grantVersion: null,
         grant: null,
         teams: [],

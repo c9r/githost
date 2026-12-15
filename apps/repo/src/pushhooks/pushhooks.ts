@@ -22,8 +22,6 @@ const BUILTIN = "keep-comments";
 const MODULE = "register.ts";
 /** githost itself, for its own refusals (who may change the hooks). */
 const HOST = "githost";
-/** The report-status reason of a change to the hooks by someone who may not make it. */
-const HOOKS_ADMIN_ONLY = "refused: only an admin can change the hooks";
 
 /** Runs kept per repository, newest first; older ones go in the transaction that adds new ones. */
 const RUNS_MAX = 10_000;
@@ -58,8 +56,6 @@ interface Start {
   readonly registering: Registering;
   /** The pusher is an admin. */
   readonly admin: boolean;
-  /** A grant naming .githost/ lets this pusher change the hooks (path-gate.ts hooksGranted). */
-  readonly hooksGranted: boolean;
   /** `-o githost.hooks=skip`, already allowed by start (an admin's, the only value). */
   readonly skip: boolean;
 }
@@ -159,7 +155,6 @@ export type {
 };
 export {
   BUILTIN,
-  HOOKS_ADMIN_ONLY,
   HOST,
   MAX_GLOBS,
   MAX_MATCHERS,

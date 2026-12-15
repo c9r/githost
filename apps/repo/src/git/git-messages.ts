@@ -335,7 +335,6 @@ function parseReceiveCommit(body: unknown): ReceiveCommit {
     refused: refReports(body.refused, "refused"),
     bypass: strings(body.bypass, "bypass"),
     scopes: scopes(body.scopes),
-    hooksRule: strings(body.hooksRule, "hooksRule"),
     admin: bool(body.admin, "admin"),
     outcome: outcome(body.outcome),
     hooks: parseVerdict(body.hooks),

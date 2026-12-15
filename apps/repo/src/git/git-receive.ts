@@ -46,7 +46,6 @@ import * as ProvenanceSql from "../provenance/provenance-sql.ts";
 import { recordedSession } from "../provenance/session.ts";
 import { can, decidingClaims, subjectOf } from "../repo/can.ts";
 import { mintPacksGrant, REQUEST_GRANT_MS } from "../repo/mint.ts";
-import type { PathGate } from "../repo/path-gate.ts";
 import type * as Repo from "../repo/repo.ts";
 import type * as Refs from "../refs/refs.ts";
 import * as PullsOps from "../pulls/pulls-ops.ts";
@@ -328,7 +327,6 @@ async function startReceive(
     },
     {
       admin,
-      hooksGranted: paths.hooksGranted,
       skip: req.hooksOption === "skip",
     },
     now,
@@ -352,24 +350,10 @@ async function startReceive(
       refused,
       bypass,
       scopes: paths.scopes,
-      hooksRule: hooksRuled(paths, allowed),
       admin,
       hooks,
     },
   };
-}
-
-/**
- * The refs of `commands` where the writer may not change the hooks: the default branch, for a
- * writer who isn't an admin and has no grant naming `.githost/` (path-gate.ts). A path-limited
- * writer is the engine's path grant check's instead.
- */
-function hooksRuled(
-  paths: PathGate,
-  commands: readonly EngineCommand[],
-): string[] {
-  if (paths.hooksGranted) return [];
-  return commands.filter((c) => paths.needed(c.ref)).map((c) => c.ref);
 }
 
 /**
@@ -527,7 +511,6 @@ function applyReceive(
       changed: new Map(o.changed.map((c) => [c.ref, c.changed])),
     };
     const changed = facts.changed;
-    const hooksRule = new Set(req.hooksRule);
     const rules = ProtectionSql.list(sql).map(Protection.summary);
     const refusals: RefReport[] = [];
     const going: Refs.Command[] = [];
@@ -553,14 +536,7 @@ function applyReceive(
         else refusals.push({ ref: c.ref, error: NOT_A_COMMIT });
         continue;
       }
-      const error = updateRefusal(
-        c,
-        facts,
-        rules,
-        req.scopes,
-        req.admin,
-        hooksRule.has(c.ref),
-      );
+      const error = updateRefusal(c, facts, rules, req.scopes, req.admin);
       // githost's own policy first, then the hooks (main's order).
       const refusal = error ?? hookRefused.get(c.ref) ?? null;
       if (refusal !== null) refusals.push({ ref: c.ref, error: refusal });
@@ -911,7 +887,6 @@ function pushFanout(
 }
 
 export {
-  hooksRuled,
   pushFanout,
   applyReceive,
   commitReceive,

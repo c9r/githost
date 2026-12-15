@@ -32,7 +32,6 @@ import * as PushHooksEffects from "./pushhooks-effects.ts";
 import * as PushHooksLanding from "./pushhooks-landing.ts";
 import * as PushHooksOps from "./pushhooks-ops.ts";
 import * as PushHooksSql from "./pushhooks-sql.ts";
-import type { Landing } from "./pushhooks.ts";
 
 /** Tries of one message when a call it makes doesn't answer. */
 const TRIES = 11;
@@ -144,23 +143,6 @@ async function react(
   });
 }
 
-/** Who the file's comments are written as: its landing's, checked now; asked only when one is made. */
-async function writerOf(
-  access: Repo.ContextAccess,
-  runs: readonly CheckedReaction[],
-  landing: Landing | null,
-): Promise<PushHooksEffects.Reaction["writer"]> {
-  if (!runs.some((r) => r.effects.some((x) => x.kind === "comment")))
-    return { refused: "it made no comment" };
-  return "refused" in as
-    ? as
-    : {
-        accountId: as.actor.accountId,
-        ownerId: as.actor.ownerId,
-        role: as.role,
-      };
-}
-
 /** pushhooks/event: never lets a throw out. */
 async function receiveEvent(
   access: Repo.ContextAccess,
@@ -205,7 +187,7 @@ async function receiveEvent(
       hooks.length === 0
         ? []
         : await react(context, e, { ...reg, bundle }, code, hooks, payload);
-    writer = await writerOf(
+    writer = await PushHooksLanding.writerOf(
       access,
       runs,
       landed?.landing ?? null,
@@ -251,6 +233,7 @@ async function receiveEvent(
       by: { login: sender, actor: e.by },
       credit: `when ${sender} ${DID[e.action] ?? e.action} #${String(e.number)}`,
       writer,
+      ...PushHooksLanding.filesOf(landing),
       run: { ref: "", old: "", new: "", event: e.name, cause },
     },
     runs,

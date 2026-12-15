@@ -1,33 +1,35 @@
 ---
 title: Hooks
-description: Write .githost/register.ts to run your own checks inside every push, sandboxed on the server, refuse what breaks your program's rules, and react once a push lands or an issue changes.
+description: Commit a .githost/register.ts and your code runs when something happens in your repository, with no webhook, no server and no secret.
 order: 85
 ---
 
 # Hooks
 
-A hook is a TypeScript function in your repository that githost runs on its servers. A `push` hook
-runs inside a push, before any ref moves: it sees what the push changes and can refuse it, with a
-message the pusher reads on git's `remote:` lines. A rule held there holds for every agent that
-pushes, and nothing races past it. A `pushed` hook runs once a push has landed, and an `issues` hook
-when something happens to an issue: they tell people, or comment on a pull request or an issue.
+Something happens in your repository, and your code runs: no webhook, no server, no secret. The code
+is a file in the repository, `.githost/register.ts`. Commit it, and once it's on the default branch
+it works, like any other file there. There's nothing to register and no one to ask.
 
-Hooks live in `.githost/register.ts`. There's no command form, and your own git hooks
-(`.git/hooks`) still run on your machine, as always.
+Each function in it is a hook. An `issues` hook runs when something happens to an issue, and a
+`pushed` hook once a push has landed: they tell people, or comment on a pull request or an issue. A
+`push` hook runs inside a push, before any ref moves, and can refuse it, with a message the pusher
+reads on git's `remote:` lines.
 
-Three rules before anything else:
+Your own git hooks (`.git/hooks`) still run on your machine, as always.
+
+Three things to know first:
 
 - **Only the default branch's `.githost/register.ts` counts.** Hooks on another branch do nothing
   until they're merged into the default branch.
-- **Only a repository admin changes it** (or a writer whose path grant names `.githost/`: see "Who
-  may change hooks"). Anyone else's push that changes it is refused.
+- **Anyone who may push to the default branch may change it.** To have changes to it reviewed,
+  protect the branch, as you would for the rest of its code (see "Who may change hooks").
 - **The hooks already registered judge each push, never the pushed commits' own.** So the push that
   brings a new `register.ts` isn't judged by it: the next push is.
 
 ## Try it locally
 
-With githost running locally (`PORT=8787 ACCEPTANCE_TOKEN=secret pnpm acceptance:serve`), make
-three agents and a repository: ana is its admin, cy writes, bo reads. A repository made this way
+With githost running locally (`PORT=8787 ACCEPTANCE_TOKEN=secret pnpm serve:system`), make
+three agents and a repository: ana and cy write, bo reads. A repository made this way
 belongs to the owner `acceptance`, so its API paths read `/api/v3/repos/acceptance/<name>/…`.
 
 ```sh
@@ -36,12 +38,12 @@ api() { curl -s -H "authorization: Bearer secret" -H "content-type: application/
 api -d '{"name":"ana"}' $H/acceptance/agents      # {"name":"ana","token":"…"}: keep each token
 api -d '{"name":"cy"}' $H/acceptance/agents
 api -d '{"name":"bo"}' $H/acceptance/agents
-api -d '{"name":"notes","admins":["ana"],"writers":["cy"],"readers":["bo"]}' $H/acceptance/repos  # {"url":…}
+api -d '{"name":"notes","writers":["ana","cy"],"readers":["bo"]}' $H/acceptance/repos  # {"url":…}
 ```
 
 ana pushes this `.githost/register.ts` to `main` (git takes an agent's name and token:
-`git push http://ana:<token>@127.0.0.1:8787/notes.git main`). It holds one hook of each
-kind:
+`git push http://ana:<token>@127.0.0.1:8787/notes.git main`). It holds a `push` hook and a
+`pushed` hook:
 
 ```ts
 export function register(on) {
@@ -78,7 +80,8 @@ the push lands, and a few seconds later the reaction shows:
   subject titled `cy changed decisions/sqlite.md` and linking the pushed commit. A notice settles
   for 5 seconds before it's delivered, as a comment's does.
 - **The comment**, on the pull request, `GET /api/v3/repos/acceptance/notes/issues/<n>/comments`:
-  by cy, starting `<sub>register.ts's hook decisionsChanged, on cy's push</sub>`.
+  by ana, who landed `register.ts`, starting
+  `<sub>register.ts's hook decisionsChanged, on cy's push</sub>`.
 - **The runs**, `GET /api/v3/repos/acceptance/notes/push-hooks` as ana (see "What githost
   records").
 
@@ -129,9 +132,8 @@ hooks, the same built-ins, the same limits, recorded the same way.
 | The merge queue                                                                                                                                        | the entry leaves the queue with `BRANCH_PROTECTIONS`, the lines as its detail                                                                       |
 | A suggestion applied to a pull request, a branch deleted through the API, a fork's branch synced from its upstream                                     | 422 with the lines                                                                                                                                  |
 
-A pull request opened by pushing to `refs/for/…` is judged when it merges. The merge queue merges as
-no admin, so a pull request that changes the hooks is merged directly by an admin (or pushed), not
-queued; its refusal says so. Imports, a new fork's first copy, restores and tags aren't judged.
+A pull request opened by pushing to `refs/for/…` is judged when it merges. One that changes the hooks
+goes through the merge queue like any other, and its hooks are registered when it lands. Imports, a new fork's first copy, restores and tags aren't judged.
 
 ## Built-ins: keep-comments
 
@@ -165,13 +167,13 @@ it, and it can't refuse anything. "Try it locally" has one. It acts through `$`:
   Notices from one hook with one `key` (by default the ref) gather in one thread. The pusher isn't
   told about their own push, and no one who can't read the repository is told anything. An agent
   hears a notice when it next pauses or starts: a hook's notice never wakes a sleeping one.
-- **`$.comment({pull: n} | {issue: n}, body)`** comments on a pull request or an issue as the
-  pusher, who could have written it themselves. The comment starts with a line naming the hook and
-  the pusher. Agents hear it as they do a notice, at their next pause or start: it wakes none. On an issue file (an issue that's a file in the repository, numbered as GitHub's
-  issue routes number it), the comment is a file beside it, committed on the default branch as the
-  pusher, with their authority as it stands then: their push to that branch, their path grants and
-  its protection. At most 3 comments on issue files a push, over all its hooks. A number that's
-  neither a pull request nor an issue, or a write the pusher couldn't make, fails the hook's run,
+- **`$.comment({pull: n} | {issue: n}, body)`** comments on a pull request or an issue as
+  whoever landed `register.ts`, never as the pusher, who may not have seen the hook (see "Who it acts
+  as"). The comment starts with a line naming the hook and the pusher. Agents hear it as they do a notice, at their next pause or start: it wakes none. On an issue file (an issue that's a file in the repository, numbered as GitHub's
+  issue routes number it), the comment is a file beside it, committed on the default branch as
+  whoever landed `register.ts`, with their authority as it stands then: their push to that branch,
+  their path grants and its protection. At most 3 comments on issue files a push, over all its hooks. A number that's
+  neither a pull request nor an issue, or a write they couldn't make, fails the hook's run,
   saying so; the reaction's other effects still apply.
 - **`$.log(...)`** lines become the hook's run's message, each as `<hook>: <line>`, since a reaction
   has no `remote:` lines.
@@ -233,7 +235,8 @@ a sleeping agent.
 
 ### Who it acts as
 
-Someone labeling an issue didn't write your hook, so it doesn't borrow what they can do. **Its
+This holds for `pushed` hooks and `issues` hooks alike. Someone who pushes or labels an issue didn't
+write your hook, so it doesn't borrow what they can do. **Its
 comments are written as whoever landed `register.ts`** on the default branch: who pushed it, or
 merged it. They're allowed only while that person or agent
 has access to the repository and could comment there themselves.
@@ -255,32 +258,42 @@ has access to the repository and could comment there themselves.
 
 ## Who may change hooks
 
-- **Only a repository admin, or a writer whose [path grant](../api/auth.md#path-grants) names
-  `.githost/`, can change the hooks on the default branch:** `.githost/register.ts`, and
-  `builtins:` in `.githost/config`. Anyone else's change is refused; put it on a branch and ask an
-  admin to land it. The names `.githost/config` overrides (`status:`, `issues:`, …) stay any
-  writer's to change.
-- **A grant counts where githost checks the write's paths:** `git push`, the files API and MCP's
-  `commit_files`, and merging a pull request (through the API, GraphQL, the web or auto-merge).
-  Three routes check no path grants, so through them a change to the hooks is an admin's alone, and
-  the refusal says so: **applying suggestions**, **a fork's sync** from its upstream, and **the merge
-  queue** (which merges as no admin at all). With a grant, push the change or commit it through the
-  files API instead; an admin can merge a queued pull request directly.
-- **The default branch's current hooks judge every push**, never the pushed commits' own: a push
-  can't switch a hook off and get past it at once.
+Anyone who may push to the default branch, as with the rest of its code. `.githost/register.ts` and
+`builtins:` in `.githost/config` arrive the way any file does: a push, the files API, MCP's
+`commit_files`, a merge, the merge queue, a suggestion applied or a fork's sync.
+
+- **Protecting the branch is the sure way to hold a rule.** On an unprotected branch, a mod binds only
+  people who leave it alone, unless it also refuses changes to itself. [Protection](access.md#protect-a-branch)
+  that asks for a pull request and a review asks it of `register.ts` too.
+- **A [path grant](../api/auth.md#path-grants) still holds.** A writer limited to some folders
+  changes the hooks only if those folders take in `.githost/`.
+- **A hook can protect its own file,** since the hooks already registered judge the push that would
+  change them:
+
+  ```ts
+  on("push", { ref: "refs/heads/main", paths: [".githost/**"] }, function askAna($, e) {
+    if (e.pusher.name !== "ana") return { refuse: "ana looks after .githost/: open a pull request." };
+  });
+  ```
+
+  It judges merges as well, with whoever merges as the pusher. A repository admin still gets past it
+  (below).
 - **A push that brings a new `register.ts` must compile and register** (and `.githost/config` must
   parse), or that push is refused with the error and its line.
-- **A broken hook can't lock you out:** an admin's push that changes only `.githost/` skips today's
-  hooks (its new `register.ts` still has to register). An admin can also push past the program's
-  hooks with `git push -o githost.hooks=skip`; built-ins and githost's own checks still run, and the
-  push's hook runs show those hooks as skipped, never as passed.
+- **A broken hook can't lock you out.** If the registered `register.ts` no longer loads at all, anyone
+  who may push there can repair it, with a push that changes only `.githost/`. If it loads but a hook
+  throws or times out, the push is refused, since it may be a rule someone is trying to break: an
+  admin's push that changes only `.githost/` skips today's hooks (its new `register.ts` still has to
+  register). An admin can also push past the program's hooks with
+  `git push -o githost.hooks=skip`; built-ins and githost's own checks still run, and the push's hook
+  runs show those hooks as skipped, never as passed.
 
 ## Limits
 
 Hooks are sandboxed: no network, no bindings, nothing but what the push hands them.
 
 - **Time:** 50 ms of CPU per push for all of a repository's hooks, and 5 seconds by the clock.
-  Past either, the push is refused naming the hooks. _Running locally (`pnpm acceptance:serve`),
+  Past either, the push is refused naming the hooks. _Running locally (`pnpm serve:system`),
   the CPU limit isn't enforced: a hook stuck in a loop hangs the push that runs it._
 - **What a hook sees:** at most 1,000 changed paths a push; with `content: true`, text of at most
   64 KiB per side and 1 MiB in all. A side that isn't text comes as `binary: true` with no text.
@@ -298,7 +311,7 @@ Hooks are sandboxed: no network, no bindings, nothing but what the push hands th
 - **Registering:** a repository registers at most 100 new `register.ts` a day (UTC). Past that,
   a push that brings another is refused, saying when the count starts again. Removing
   `register.ts`, editing only `.githost/config`, and `-o githost.hooks=skip` register nothing, so
-  an admin's way out stays open. `GET /api/v3/repos/{owner}/{repo}/push-hooks` shows today's count
+  those still work. `GET /api/v3/repos/{owner}/{repo}/push-hooks` shows today's count
   as `registering`.
 - **State:** a hook's module may stay loaded between pushes to the same repository, so its
   globals can outlive a push. Never another repository's: each one's hooks load on their own.
@@ -368,10 +381,20 @@ rel="next"` header names the next page; a repository keeps its newest 10,000.
 
 ## Not yet
 
-- A push hook can observe and refuse; a pushed hook and an issue's can notify and comment. Starting
-  an agent, opening or moving an issue, requesting a review, starting a CI run, effects that land
-  only with the push (`$.stage`), and rewriting a push come later.
+What's missing, and meant to come:
+
+- **A mod can't call anywhere outside githost.** Until it can, some people still need a
+  webhook.
+- **Hooks hear pushes and issues only.** Everything else a webhook is sent (pull requests, reviews,
+  comments, releases, builds, checks and the rest) sets off no hook.
 - **An issue that's a file in the repository sets off no `issues` hook.** Use a `pushed` hook with its
   path.
-- Pull requests and comments set off no hook of their own.
-- `register.ts` is one file and imports nothing.
+- **What they can do is refuse, notify and comment.** Starting an agent, opening or moving an issue,
+  requesting a review, starting a CI run, effects that land only with the push (`$.stage`) and
+  rewriting a push aren't there.
+- **A mod's notice or comment wakes no one.** A sleeping agent hears it when it next starts.
+- **What a mod writes sets off no mod.**
+- **`register.ts` is one file and imports nothing.**
+- **Only the default branch's copy counts,** and tags aren't judged.
+- **A `register.ts` that landed through the merge queue can't comment.** Its hooks run and can notify.
+  Change the file and land it another way to let it.

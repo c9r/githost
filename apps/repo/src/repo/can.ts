@@ -1028,7 +1028,6 @@ async function canAs(
     rule.ref !== undefined && params.ref !== undefined
       ? checkRef(access, f, role, rule, normalizePattern(params.ref), params)
       : null;
-  const defaultRef = `refs/heads/${repo.defaultBranch}`;
   const push = ACTIONS["contents:write"];
   const pushes =
     rank(role) >= rank(push.min) &&
@@ -1041,13 +1040,7 @@ async function canAs(
     subject,
     bypass,
     pushes,
-    paths: pathGate(
-      pathScopes(f),
-      role,
-      (ref) => normalizePattern(ref) === defaultRef,
-      // The Tenant's answer, when it was asked (the owner, an admin, is answered without it).
-      f.reach?.hooks === true,
-    ),
+    paths: pathGate(pathScopes(f)),
   };
 }
 

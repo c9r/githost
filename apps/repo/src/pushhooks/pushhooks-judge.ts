@@ -32,8 +32,6 @@ import {
 } from "./pushhooks-check.ts";
 import {
   BUILTIN,
-  HOOKS_ADMIN_ONLY,
-  HOST,
   MAX_GLOBS,
   MAX_MATCHERS,
   MAX_SPEC,
@@ -72,13 +70,18 @@ function matchers(reg: Registration, event: HookEvent = "push"): HookSpec["m"] {
 }
 
 /** The engine's spec for `reg`, null without one: what ReceiveHead.hooks carries. */
-function specOf(reg: Registration | null, event: HookEvent = "push"): HookSpec | null {
+function specOf(
+  reg: Registration | null,
+  event: HookEvent = "push",
+): HookSpec | null {
   return reg === null ? null : { m: matchers(reg, event) };
 }
 
 /** The spec's size as main measured it (its header): the cap a registration must fit. */
 function specSize(reg: Registration): number {
-  const m = matchers(reg).map((x) => (x.b ? { p: x.p, c: x.c, b: true } : { p: x.p, c: x.c }));
+  const m = matchers(reg).map((x) =>
+    x.b ? { p: x.p, c: x.c, b: true } : { p: x.p, c: x.c },
+  );
   return encodeURIComponent(JSON.stringify({ m })).length;
 }
 
@@ -126,7 +129,9 @@ const isObject = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v);
 
 /** `.githost/config` as the engine parsed it (config.rs), read as main's types have it. */
-function configOf(v: { [k: string]: unknown } | undefined): EngineConfig | undefined {
+function configOf(
+  v: { [k: string]: unknown } | undefined,
+): EngineConfig | undefined {
   if (v === undefined) return undefined;
   if (typeof v.error === "string") return { error: v.error };
   return {
@@ -205,7 +210,7 @@ function pastRegistering(a: Registering, now: number): string {
   const left = Math.max(0, a.resets - now);
   const h = Math.floor(left / 3_600_000);
   const m = Math.ceil((left % 3_600_000) / 60_000);
-  return `this repository has registered ${String(a.count)} new register.ts today, the most a day (${String(a.limit)}). The count starts again at ${new Date(a.resets).toISOString().slice(11, 16)} UTC, in ${h > 0 ? `${String(h)} h ` : ""}${String(m)} min. Until then an admin can still push past today's hooks with -o ${SKIP_OPTION}=skip, or remove .githost/register.ts: neither registers anything.`;
+  return `this repository has registered ${String(a.count)} new register.ts today, the most a day (${String(a.limit)}). The count starts again at ${new Date(a.resets).toISOString().slice(11, 16)} UTC, in ${h > 0 ? `${String(h)} h ` : ""}${String(m)} min. Until then, removing .githost/register.ts still works, and an admin can push past today's hooks with -o ${SKIP_OPTION}=skip: neither registers anything.`;
 }
 
 interface Registered {
@@ -304,33 +309,30 @@ interface JudgeInput {
   readonly updates: readonly Update[];
   readonly pusher: { readonly name: string; readonly kind: string };
   readonly admin: boolean;
-  /** A grant naming .githost/ lets this writer change the hooks. */
-  readonly hooksGranted: boolean;
   /** `-o githost.hooks=skip`, an admin's. */
   readonly skip: boolean;
   readonly registering: Registering;
 }
 
-const refusalLine = (ref: string, v: { refuse: string; by: string }): string => {
+const refusalLine = (
+  ref: string,
+  v: { refuse: string; by: string },
+): string => {
   const who =
-    v.by === HOST
-      ? HOST
-      : v.by === BUILTIN
-        ? `githost's ${BUILTIN} (built in)`
-        : v.by === MODULE
-          ? MODULE
-          : `${MODULE}'s hook ${v.by}`;
+    v.by === BUILTIN
+      ? `githost's ${BUILTIN} (built in)`
+      : v.by === MODULE
+        ? MODULE
+        : `${MODULE}'s hook ${v.by}`;
   return `${who} refused ${ref}:\n  ${v.refuse.split("\n").join("\n  ")}`;
 };
 
 const ngOf = (v: { by: string }): string =>
-  v.by === HOST
-    ? HOOKS_ADMIN_ONLY
-    : v.by === BUILTIN
-      ? `refused by ${BUILTIN}`
-      : v.by === MODULE
-        ? `refused: ${MODULE} failed`
-        : `refused by hook ${v.by}`;
+  v.by === BUILTIN
+    ? `refused by ${BUILTIN}`
+    : v.by === MODULE
+      ? `refused: ${MODULE} failed`
+      : `refused by hook ${v.by}`;
 
 /** Judge `x.updates` by the stored registration, and register what the push changes in .githost/. */
 async function judge(x: JudgeInput): Promise<Verdict> {
@@ -353,53 +355,38 @@ async function judge(x: JudgeInput): Promise<Verdict> {
     registered,
   });
   const g = x.engine?.githost;
-  // The registration this push makes, if it changes .githost/ on the default branch: an admin's.
+  // The registration this push makes, if it changes .githost/ on the default branch: code in the
+  // repository, so it's whoever's may push there.
   if (g !== undefined && x.updates.some((u) => u.ref === g.ref)) {
-    // What judges pushes (register.ts, config's built-ins) is an admin's to change; the record's
-    // places in .githost/config (status:, issues:, …) stay any writer's.
-    const next = g.tree === undefined ? undefined : builtinsOf(g.config);
-    const changing =
-      (g.register?.oid ?? null) !== (x.reg?.bundle ?? null) ||
-      (typeof next !== "string" &&
-        JSON.stringify(next ?? NO_BUILTINS) !==
-          JSON.stringify(x.reg?.builtins ?? NO_BUILTINS));
-    if (changing && !x.admin && !x.hooksGranted) {
-      refuse(g.ref, {
-        refuse: `only a repository admin, or a grant naming .githost/, can change the hooks (.githost/register.ts, or builtins: in .githost/config) on ${g.ref.replace(/^refs\/heads\//, "")}. Put the change on a branch and ask an admin to land it.`,
-        by: HOST,
-      });
-    } else {
-      let made: Registered | string;
-      try {
-        made = await register(x.leaf, g, x.reg, x.registering);
-      } catch (e) {
-        made = `register.ts couldn't run: ${e instanceof Error ? e.message : String(e)}`;
-      }
-      if (typeof made === "string") refuse(g.ref, { refuse: made, by: MODULE });
-      else {
-        registration = made.write;
-        registered = made.loaded;
-        lines.push(...made.warnings);
-      }
+    let made: Registered | string;
+    try {
+      made = await register(x.leaf, g, x.reg, x.registering);
+    } catch (e) {
+      made = `register.ts couldn't run: ${e instanceof Error ? e.message : String(e)}`;
+    }
+    if (typeof made === "string") refuse(g.ref, { refuse: made, by: MODULE });
+    else {
+      registration = made.write;
+      registered = made.loaded;
+      lines.push(...made.warnings);
     }
   }
   const reg = x.reg;
   if (reg === null) return verdict();
-  // A stored registration that fails the checks: register.ts failed. Every judged update is
-  // refused, but for an admin's way out, which works as ever.
+  // A stored registration that fails the checks: register.ts doesn't load. Every judged update is
+  // refused but a repair (a push that changes only .githost/), whoever's: no push can make the
+  // stored one fail, so this lets no one past a rule, where a hook that throws on a push would.
   const broken = registrationProblem(reg);
   const skipLine = (ref: string, recovery: boolean): string =>
-    `hooks skipped for ${ref}: ${recovery ? "an admin's push that changes only .githost/" : `-o ${SKIP_OPTION}=skip by an admin`}`;
+    `hooks skipped for ${ref}: ${recovery ? "a push that changes only .githost/" : `-o ${SKIP_OPTION}=skip by an admin`}`;
   if (broken !== null) {
     for (const u of x.updates) {
       if (!judged(u.ref) || refused.has(u.ref)) continue;
-      const recovery =
-        x.admin && g !== undefined && g.ref === u.ref && !g.outside;
-      if (x.skip || recovery)
-        lines.push(skipLine(u.ref, recovery));
+      const recovery = g !== undefined && g.ref === u.ref && !g.outside;
+      if (x.skip || recovery) lines.push(skipLine(u.ref, recovery));
       else
         refuse(u.ref, {
-          refuse: `the registered hooks are invalid (${broken}). An admin can push a fix to .githost/ on its own, or push with -o ${SKIP_OPTION}=skip.`,
+          refuse: `the registered hooks are invalid (${broken}). Push a fix to .githost/ on its own, or an admin can push with -o ${SKIP_OPTION}=skip.`,
           by: MODULE,
         });
     }
@@ -499,7 +486,9 @@ async function judge(x: JudgeInput): Promise<Verdict> {
     const first = blind[0];
     if (first !== undefined) {
       for (const b of blind)
-        runs.push(run(u, b.h, "cut", `couldn't see all of this push: ${b.why}`));
+        runs.push(
+          run(u, b.h, "cut", `couldn't see all of this push: ${b.why}`),
+        );
       refuse(u.ref, {
         refuse: `couldn't see all of this push: ${first.why}. Push in smaller pieces, or, if the hook can judge part of a push, set partial: true in its matcher.`,
         by: first.h,

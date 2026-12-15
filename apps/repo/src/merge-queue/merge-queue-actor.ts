@@ -84,8 +84,8 @@ const mergeQueuePolicies: Queue.Policies<MergeQueueMessage> = {
   },
   "merge-queue/land": {
     kind: "may-be-dropped",
-    why: "Lands the first entry once its group passed. A lost landing leaves its entry locked past the stall time, and the base's tick queues it again. MergePath's prepare: can() for the enqueuer, its changed paths when path-limited, and the push hooks.",
-    cost: 4,
+    why: "Lands the first entry once its group passed. A lost landing leaves its entry locked past the stall time, and the base's tick queues it again. MergePath's prepare: can() for the enqueuer, its changed paths when path-limited (2), and the hooks it registers (2).",
+    cost: 5,
   },
   "merge-queue/tick": {
     kind: "may-be-dropped",

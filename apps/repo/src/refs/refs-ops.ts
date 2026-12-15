@@ -95,6 +95,7 @@ function applyRefs(
       // A moved branch joins the overlap index (overlap/fold, armed here; a deleted one leaves it).
       OverlapOps.refMoved(access, write, c, now);
       // The registration's `pushed` hooks react to it, off this write (pushhooks/pushed).
+      PushHooksActor.refMoved(access, write, c, now);
     }
     // The default branch moved (not created or deleted): what it gained may close issues.
     if (
@@ -202,9 +203,6 @@ async function restoreKept(
     old: current?.oid ?? ZERO_OID,
     new: kept.oid,
     admin: answer.role === "admin",
-    hooksGranted: answer.paths.hooksGranted,
-    adminOnly:
-      "a restore checks no path grants: putting back a tip whose .githost/ differs is an admin's",
   });
   const claims = decidingClaims(access.claims);
   const subject = answer.subject;
@@ -393,15 +391,12 @@ async function deleteRef(
     );
   }
   const answer = await deletionAllowed(access, ref);
-  // Judged by the push hooks as git's deletion is. It changes no paths, so the hooks' admin rule
-  // never applies here (main's deleteRef).
+  // Judged by the push hooks as git's deletion is. It changes no paths.
   const hooks = await judged(access, {
     ref,
     old: current.oid,
     new: ZERO_OID,
     admin: answer.role === "admin",
-    hooksGranted: answer.paths.hooksGranted,
-    adminOnly: null,
     paths: [],
   });
   const claims = decidingClaims(access.claims);

@@ -567,7 +567,7 @@ describe("actingOf", () => {
         subject: subject(accountId),
         pushes: true,
         bypass: null,
-        paths: pathGate([], role, () => false, false),
+        paths: pathGate([]),
       });
       return [
         actingOf(access, answer(11, "write")).relation,
@@ -593,7 +593,7 @@ describe("actingOf", () => {
           },
           pushes: true,
           bypass: null,
-          paths: pathGate([], "write", () => false, false),
+          paths: pathGate([]),
         });
         return "let through";
       } catch (e) {

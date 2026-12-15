@@ -114,12 +114,7 @@ function owner(scopes: PathScope[] = []): CanAnswer {
     },
     pushes: true,
     bypass: null,
-    paths: pathGate(
-      scopes,
-      scopes.length > 0 ? "write" : "admin",
-      (ref) => ref === "refs/heads/main",
-      false,
-    ),
+    paths: pathGate(scopes),
   };
 }
 

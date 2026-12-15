@@ -1,40 +1,22 @@
 import { describe, expect, it } from "vitest";
-import { HOOKS_PATH, pathGate } from "../src/repo/path-gate.ts";
+import { pathGate } from "../src/repo/path-gate.ts";
 
-const MAIN = "refs/heads/main";
-const toDefault = (ref: string): boolean => ref === MAIN;
+const HOOKS = ".githost/register.ts";
 
-describe("pathGate: grants add", () => {
-  it("lets an unrestricted writer whose own grant names .githost/ change the hooks", () => {
-    const gate = pathGate([], "write", toDefault, true);
-    expect(gate).toMatchObject({ limited: false, hooksGranted: true });
-    expect(gate.check(MAIN, [HOOKS_PATH, "README.md"], true)).toEqual({
-      ok: true,
-    });
+describe("pathGate", () => {
+  it("lets an unrestricted writer change any file, the hooks among them", () => {
+    const gate = pathGate([]);
+    expect(gate.limited).toBe(false);
+    expect(gate.check([HOOKS, "README.md"], true)).toEqual({ ok: true });
+    expect(gate.check([], false)).toEqual({ ok: true });
   });
 
-  it("refuses the hooks to an unrestricted writer without such a grant", () => {
-    const gate = pathGate([], "write", toDefault, false);
-    expect(gate.hooksGranted).toBe(false);
-    expect(gate.check(MAIN, [HOOKS_PATH], true)).toMatchObject({
+  it("holds the hooks to a limit as it does any file", () => {
+    const gate = pathGate([{ source: "this token", paths: ["docs/"] }]);
+    expect(gate.limited).toBe(true);
+    expect(gate.check([HOOKS], true)).toMatchObject({
       ok: false,
-      path: HOOKS_PATH,
-    });
-    // Off the default branch, the hooks judge nothing.
-    expect(gate.check("refs/heads/topic", [HOOKS_PATH], true)).toEqual({
-      ok: true,
-    });
-  });
-
-  it("keeps every other limit binding: a token limited to docs/ can't change the hooks", () => {
-    const gate = pathGate(
-      [{ source: "this token", paths: ["docs/"] }],
-      "write",
-      toDefault,
-      true,
-    );
-    expect(gate.check(MAIN, [HOOKS_PATH], true)).toMatchObject({
-      ok: false,
+      path: HOOKS,
       source: "this token",
     });
   });

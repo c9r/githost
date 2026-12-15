@@ -404,7 +404,7 @@ async function routeRecord(
           q.trim() === "" ? null : { q, me: me ?? undefined },
           answer === null
             ? null
-            : (path) => answer.paths.check(ref, [path], true).ok,
+            : (path) => answer.paths.check([path], true).ok,
         ),
       );
     }

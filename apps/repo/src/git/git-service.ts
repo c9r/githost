@@ -260,7 +260,6 @@ async function postReceive(
       refused: s.refused,
       bypass: s.bypass,
       scopes: s.scopes,
-      hooksRule: s.hooksRule,
       admin: s.admin,
       outcome:
         engineAnswer === STALLED
@@ -324,7 +323,6 @@ async function judgePush(
     updates: s.engine.commands,
     pusher: h.pusher,
     admin: h.admin,
-    hooksGranted: h.hooksGranted,
     skip: h.skip,
     registering: h.registering,
   });

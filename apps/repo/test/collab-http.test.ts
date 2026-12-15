@@ -112,7 +112,6 @@ function fakes(
               })),
             paths: [],
             // Production's answer for an unrestricted agent (and ignored for a person).
-            hooks: false,
             grantVersion: 0,
             grant: null,
             teams: [],

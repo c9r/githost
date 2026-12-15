@@ -497,8 +497,8 @@ describe("forks", () => {
     ).toBe(mine);
     await linearRule(false);
 
-    // #5: a writer who isn't an admin brings no change to the hooks in (main's adminOnly rule; a
-    // grant naming .githost/ would): the paths dry run finds .githost/register.ts, and it's refused.
+    // #5: a writer limited to some folders brings in no change outside them, the hooks' file among
+    // them: the paths dry run finds .githost/register.ts, and it's refused.
     const WRITER = 4310;
     await addAccount(env.directory, { id: WRITER, login: "writer" });
     await runInDurableObject(domain(forkId), (instance: RepoDomain) => {
@@ -512,8 +512,9 @@ describe("forks", () => {
             inside: true,
             epoch: 1,
             refs: [],
-            paths: [],
-            hooks: false,
+            paths: [
+              { accountId: WRITER, login: "writer", patterns: ["README.md"] },
+            ],
             grantVersion: null,
             grant: null,
             teams: [],
@@ -535,7 +536,6 @@ describe("forks", () => {
             epoch: 1,
             refs: [],
             paths: [],
-            hooks: false,
             grantVersion: null,
             grant: null,
             teams: [],
@@ -1144,7 +1144,6 @@ describe("forks", () => {
               epoch: 1,
               refs: [],
               paths: [],
-              hooks: false,
               grantVersion: q.accountId === HELPER ? 3 : null,
               grant: null,
               teams: [],

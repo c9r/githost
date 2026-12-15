@@ -8,11 +8,7 @@ import type {
   TipInfo,
 } from "@githost/engine/contract";
 import type * as Protection from "../protection/protection.ts";
-import {
-  hooksAllowed,
-  pathsAllowed,
-  type PathScope,
-} from "../repo/path-gate.ts";
+import { pathsAllowed, type PathScope } from "../repo/path-gate.ts";
 import { mostSpecific, normalizePattern } from "../repo/patterns.ts";
 import { ZERO_OID } from "../refs/refs.ts";
 import type { Command } from "../packs/packs.ts";
@@ -80,9 +76,7 @@ interface PushFacts {
  * Why `c` may not apply, given the engine's answer, or null: a branch must point to a commit, a
  * protected ref's force and merge rules hold, and a path-limited writer's branch stays in its
  * scopes. `rules`: the repository's protection rules, most specific wins. `admin`: the writer is
- * an admin (protectedPush). `hooksRule`: the writer may not change the hooks here (git-receive.ts hooksRuled),
- * so a push that changes `.githost/` on it may not change `.githost/register.ts`, and fails closed
- * when its paths couldn't be read whole (main's pushhooks judge(), from the engine's same answer).
+ * an admin (protectedPush).
  */
 function updateRefusal(
   c: Command,
@@ -90,7 +84,6 @@ function updateRefusal(
   rules: readonly Protection.Summary[],
   scopes: readonly PathScope[],
   admin = false,
-  hooksRule = false,
 ): string | null {
   const branch = c.ref.startsWith("refs/heads/");
   if (branch && c.new !== ZERO_OID && facts.tips.get(c.new)?.kind !== "commit")
@@ -102,11 +95,6 @@ function updateRefusal(
   }
   if (scopes.length > 0 && branch && c.new !== ZERO_OID)
     return pathRefusal(scopes, facts.outside.get(c.ref));
-  if (hooksRule && c.new !== ZERO_OID && facts.githost === c.ref) {
-    const ch = facts.changed.get(c.ref) ?? null;
-    const r = hooksAllowed(ch?.paths ?? [], ch !== null && !ch.truncated);
-    if (!r.ok) return r.reason;
-  }
   return null;
 }
 

@@ -108,7 +108,6 @@ interface Tenant {
   role: Role | null;
   paths: readonly string[];
   /** The caller's own grant names `.githost/` (the Tenant's `hooks`). */
-  hooks: boolean;
 }
 
 let next = 950;
@@ -126,7 +125,6 @@ async function repository(
     overLimit: false,
     role: "write",
     paths: [],
-    hooks: false,
   };
   const stub = domain(repoId);
   await runInDurableObject(stub, (instance: RepoDomain) => {
@@ -153,7 +151,6 @@ async function repository(
                     patterns: tenant.paths,
                   },
                 ],
-          hooks: tenant.hooks,
           grantVersion: null,
           grant: null,
           teams: [],
@@ -302,7 +299,7 @@ async function drain(repoId: number): Promise<void> {
     domain(repoId),
     async (instance: RepoDomain, state: DurableObjectState) => {
       state.storage.sql.exec("UPDATE actor_queue SET scheduled = 0");
-      for (let i = 0; i < 5; i++) {
+      for (let i = 0; i < 20; i++) {
         await instance.alarm();
         const due = state.storage.sql
           .exec<{ n: number }>(
@@ -2110,40 +2107,6 @@ describe("RepoService POST /git/receive", () => {
     expect(JSON.stringify(got)).not.toContain('"ok":true');
   });
 
-  it("refuses a writer's change to .githost/register.ts on the default branch, unless an admin's or a grant's names .githost/", async () => {
-    const hooksPush = (h: EngineReceiveHead) =>
-      stored(h, {
-        paths: [{ ref: "refs/heads/main", paths: [".githost/register.ts"] }],
-        hooks: { githost: { ref: "refs/heads/main", outside: false } },
-      });
-    const main = [{ ref: "refs/heads/main", old: ZERO_OID, new: A }];
-    const refusedFor = async (set: (t: Tenant) => void) => {
-      const r = await repository("private");
-      set(r.tenant);
-      const { engine } = fakeEngine(hooksPush);
-      const got = JSON.stringify(
-        await push(await pushClaim(OTHER), r.name, main, engine),
-      );
-      const ref = await sql(r.repoId, (s) =>
-        RefsSql.select(s, "refs/heads/main"),
-      );
-      return { got, moved: ref?.oid === A };
-    };
-    const writer = await refusedFor(() => undefined);
-    expect(writer.got).toContain(
-      "only a repository admin, or a grant naming .githost/, can change the hooks",
-    );
-    expect(writer.moved).toBe(false);
-    for (const set of [
-      (t: Tenant) => (t.role = "admin"),
-      (t: Tenant) => (t.hooks = true),
-    ]) {
-      const ok = await refusedFor(set);
-      expect(ok.got).toContain('"ok":true');
-      expect(ok.moved).toBe(true);
-    }
-  });
-
   it("releases a receive no commit took when it expires, and a late commit is told its window passed", async () => {
     const r = await repository("private");
     const { engine } = fakeEngine((h) => stored(h));
@@ -2454,11 +2417,10 @@ describe("push hooks on a push", () => {
     expect(runs[0]?.outcome).toBe("skipped");
   });
 
-  it("refuses a writer's change to builtins: by name, and lets an admin's .githost/-only push past a broken registration", async () => {
+  it("takes a writer's change to the hooks as any file's, and lets a writer's .githost/-only push repair a registration that doesn't load", async () => {
     const r = await registered();
     const { leaf } = fakeLeaf({ register: { hooks: [HOOK] }, push: () => [] });
-    // register.ts unchanged, keep-comments switched on in .githost/config: the path gate lets
-    // .githost/config through (the record's places are any writer's), and the judge refuses it.
+    // register.ts unchanged, keep-comments switched on in .githost/config.
     const fe = fakeEngine((h) =>
       stored(h, {
         paths: [{ ref: MAIN, paths: [".githost/config"] }],
@@ -2485,10 +2447,11 @@ describe("push hooks on a push", () => {
         leaf,
       ),
     );
-    expect(writer).toContain(
-      '"error":"refused: only an admin can change the hooks"',
-    );
-    expect(writer).toContain("builtins: in .githost/config");
+    expect(writer).toContain('"ok":true');
+    expect(
+      (await sql(r.repoId, (s) => PushHooksSql.selectRegistration(s)))
+        ?.registration.builtins,
+    ).toEqual({ "keep-comments": ["issues/**"] });
     // A registration stored broken (two hooks of one name) refuses every judged update ...
     await sql(r.repoId, (s) =>
       s.exec(
@@ -2514,13 +2477,12 @@ describe("push hooks on a push", () => {
     expect(topic).toContain(
       "the registered hooks are invalid (two hooks are named no-secrets)",
     );
-    // ... but an admin's push that changes only .githost/ on main, which fixes it.
-    r.tenant.role = "admin";
+    // ... but a push that changes only .githost/ on main, which fixes it: the same writer's.
     const fixed = JSON.stringify(
       await push(
-        await pushClaim(OWNER),
+        await pushClaim(OTHER),
         r.name,
-        [{ ref: MAIN, old: A, new: C }],
+        [{ ref: MAIN, old: B, new: C }],
         fakeEngine((h) =>
           stored(h, {
             hooks: {
@@ -2540,7 +2502,7 @@ describe("push hooks on a push", () => {
       ),
     );
     expect(fixed).toContain('"ok":true');
-    expect(fixed).toContain("an admin's push that changes only .githost/");
+    expect(fixed).toContain("a push that changes only .githost/");
     const reg = await sql(r.repoId, (s) => PushHooksSql.selectRegistration(s));
     expect(reg?.registration.bundle).toBe(B);
   });
@@ -2693,6 +2655,16 @@ describe("pushed reactions", () => {
       instance.ports = {
         ...ports,
         hooks: leaf,
+        // Who wrote register.ts: the commit that landed it, which its pusher pushed.
+        engine: {
+          ...ports.engine,
+          code: async <T>(
+            ...asked: Parameters<Engine.Port["code"]>
+          ): Promise<Engine.Answer<T>> =>
+            asked[1] === "history"
+              ? { ok: true, value: { commits: [{ oid: A }], next: null } as T }
+              : ports.engine.code<T>(...asked),
+        },
         directory: {
           ...ports.directory,
           logins: async () => new Map([[OWNER_ID, "acme"]]),
@@ -2896,40 +2868,6 @@ describe("updateRefusal", () => {
         [],
       ),
     ).toContain("more updates than this host checks in one push");
-  });
-
-  it("holds the hooks rule where it applies, on a push that changes .githost/, failing closed", () => {
-    const changing = (
-      paths: string[] | null,
-      truncated = false,
-      githost: string | null = "refs/heads/main",
-    ) => ({
-      ...facts(false, false),
-      githost,
-      changed: new Map([
-        [
-          "refs/heads/main",
-          paths === null
-            ? null
-            : { paths, reverted: [], oids: null, truncated },
-        ],
-      ]),
-    });
-    const refuse = (f: ReturnType<typeof changing>, ruled = true) =>
-      updateRefusal(update, f, [], [], false, ruled);
-    expect(refuse(changing([".githost/register.ts", "README.md"]))).toContain(
-      "only a repository admin, or a grant naming .githost/, can change the hooks",
-    );
-    // Not ruled here (an admin, a grant naming .githost/, or another branch): it lands.
-    expect(refuse(changing([".githost/register.ts"]), false)).toBeNull();
-    // .githost/ changes, but not the hooks: it lands.
-    expect(refuse(changing([".githost/config"]))).toBeNull();
-    // The paths couldn't be read whole: it fails closed, only when .githost/ changes.
-    expect(refuse(changing(null))).toContain("larger than githost checks");
-    expect(refuse(changing(["README.md"], true))).toContain(
-      "larger than githost checks",
-    );
-    expect(refuse(changing(null, false, null))).toBeNull();
   });
 });
 

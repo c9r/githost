@@ -11,6 +11,7 @@ import type {
   CodeAction,
   CodeActions,
   Granted,
+  HookChanges,
 } from "@githost/engine/contract";
 import { describe, expect, it } from "vitest";
 import * as MergeActor from "../src/merge/merge-actor.ts";
@@ -119,6 +120,8 @@ function world(
   base: Repo.ContextAccess,
   merge: (params: Record<string, unknown>) => Engine.Answer<EngineMerge>,
   dry: Mergeability | Engine.Answer<Mergeability> = CLEAN,
+  /** What the default branch's `.githost/` would be, as push-hooks answers it. */
+  githost?: HookChanges["githost"],
 ): World {
   const calls: World["calls"] = [];
   const tenant: string[] = [];
@@ -139,7 +142,9 @@ function world(
             ? "ok" in dry
               ? dry
               : { ok: true as const, value: dry }
-            : undefined;
+            : action === "push-hooks"
+              ? { ok: true as const, value: { refs: [], githost } }
+              : undefined;
       if (answer === undefined)
         return Promise.reject(new Error("unexpected engine call: " + action));
       // The fake's answers are the engine's JSON for each action, which the caller types.
@@ -213,7 +218,7 @@ function openPull(
 const asOwner: MergePath.As = {
   acting: acting(OWNER, "admin"),
   bypass: false,
-  paths: pathGate([], "admin", (ref) => ref === "refs/heads/main", false),
+  paths: pathGate([]),
 };
 
 const merged = (pack = true): Engine.Answer<EngineMerge> => ({
@@ -981,12 +986,7 @@ describe("MergePath", () => {
         {
           acting: acting(AGENT, "write", OWNER),
           bypass: false,
-          paths: pathGate(
-            scopes,
-            "write",
-            (ref) => ref === "refs/heads/main",
-            false,
-          ),
+          paths: pathGate(scopes),
         },
         n,
         { method: "merge" },
@@ -997,8 +997,7 @@ describe("MergePath", () => {
   });
 
   it("refuses a path-limited caller the queue for a change outside its grant, and asks nothing of a full writer", async () => {
-    const gate = (scopes: PathScope[]) =>
-      pathGate(scopes, "write", (ref) => ref === "refs/heads/main", false);
+    const gate = (scopes: PathScope[]) => pathGate(scopes);
     const out = await withCollab(async (base) => {
       const w = world(base, () => merged(), {
         ...CLEAN,
@@ -1051,7 +1050,6 @@ describe("MergePath", () => {
         epoch: 1,
         refs: [],
         paths: [{ accountId: OTHER, login: "helper", patterns: ["docs/"] }],
-        hooks: false,
         grantVersion: null,
         grant: null,
         teams: [],
@@ -1142,6 +1140,70 @@ describe("MergePath", () => {
     ]);
   });
 
+  it("a queue's landing registers the hooks its pull brought, as its enqueuer landed them, and building the group doesn't", async () => {
+    const register = { oid: D, source: "export function register() {}" };
+    const out = await withCollab(async (base) => {
+      const w = world(base, () => merged(), CLEAN, {
+        ref: "refs/heads/main",
+        tree: "e".repeat(40),
+        outside: true,
+        register,
+      });
+      const { context } = w.access;
+      const access: Repo.ContextAccess = {
+        ...w.access,
+        context: {
+          ...context,
+          ports: {
+            ...context.ports,
+            hooks: {
+              fetch: async () => ({
+                ok: true,
+                status: 200,
+                json: async () => ({ ran: true, ms: 1, result: { hooks: [] } }),
+              }),
+            },
+          },
+        },
+      };
+      const n = openPull(access);
+      const registered = () =>
+        PushHooksSql.selectRegistration(context.sql)?.registration.bundle ??
+        null;
+      const ask = {
+        number: n,
+        base: "main",
+        head: B,
+        groupBase: A,
+        groupHead: C,
+        method: "merge" as const,
+        enqueuer: { accountId: OWNER, ownerId: null },
+        by: actOf(OWNER),
+      };
+      const verdict = await MergePath.queuePrepareLand(access, ask);
+      const before = registered();
+      const landed = MergePath.queueApplyLand(access, ask);
+      return {
+        verdict: verdict.ok,
+        before,
+        landed,
+        after: registered(),
+        landing: PushHooksSql.selectLanding(context.sql)?.landing,
+      };
+    });
+    expect(out).toMatchObject({
+      verdict: true,
+      before: null,
+      landed: "ok",
+      after: D,
+      landing: {
+        act: { accountId: OWNER },
+        old: A,
+        new: C,
+      },
+    });
+  });
+
   it("merge/auto merges as the enabler once the gate passes", async () => {
     const out = await withCollab(async (base) => {
       const w = world(base, () => merged());
@@ -1191,8 +1253,8 @@ describe("MergePath", () => {
                   epoch: 1,
                   refs: [],
                   paths: [],
-                  hooks: false,
-                  grantVersion: home,
+                  // Its grant has changed since, whatever it says now.
+                  grantVersion: 4,
                   grant: null,
                   teams: [],
                 }),

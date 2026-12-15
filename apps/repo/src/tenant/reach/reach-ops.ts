@@ -17,8 +17,6 @@ import {
   ownersOfAgents,
 } from "@githost/directory/read";
 import { mintRepoSeal } from "../../repo/mint.ts";
-import { HOOKS_PATH } from "../../repo/path-gate.ts";
-import { inside as covers } from "../../repo/paths.ts";
 import * as DirectorySql from "../directory/directory-sql.ts";
 import * as TenantClient from "../tenant-client.ts";
 import * as TenantAuth from "../tenant-auth.ts";
@@ -115,7 +113,6 @@ async function role(
   let lowest = 5;
   const refs: GrantScope[] = [];
   const paths: GrantScope[] = [];
-  let hooks = false;
   for (const id of accounts) {
     const rank = ReachSql.rankOn(sql, q.repoId, id, {
       public: false,
@@ -124,11 +121,6 @@ async function role(
     lowest = Math.min(lowest, rank);
     const grant = ReachSql.selectAccess(sql, q.repoId, id);
     if (grant === undefined) continue;
-    // The principal's own grant naming the hooks gives them, whatever else gives it write.
-    if (id === q.accountId)
-      hooks =
-        ReachSql.patterns(grant.paths)?.some((e) => covers(HOOKS_PATH, e)) ===
-        true;
     const others = ReachSql.rankOn(sql, q.repoId, id, {
       public: true,
       direct: false,
@@ -155,7 +147,6 @@ async function role(
     epoch,
     refs,
     paths,
-    hooks,
     grantVersion: home?.version ?? null,
     grant:
       home === null || home.grant === null

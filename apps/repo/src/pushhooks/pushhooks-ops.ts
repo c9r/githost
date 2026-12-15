@@ -37,7 +37,7 @@ function startOf(
   sql: SqlStorage,
   repoId: number,
   pusher: Start["pusher"],
-  gate: { admin: boolean; hooksGranted: boolean; skip: boolean },
+  gate: { admin: boolean; skip: boolean },
   now: number,
 ): Start {
   const stored = PushHooksSql.selectRegistration(sql);
@@ -116,7 +116,8 @@ function recorded(
   const action = issueActionOf(event);
   if (action === null) return;
   const reg = PushHooksSql.selectRegistration(sql)?.registration ?? null;
-  if (reg === null || !reg.hooks.some((h) => reactsTo(h, `issues.${action}`))) return;
+  if (reg === null || !reg.hooks.some((h) => reactsTo(h, `issues.${action}`)))
+    return;
   QueueSql.enqueue<PushHooksEvents.EventMessage>(
     sql,
     {

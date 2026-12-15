@@ -178,7 +178,6 @@ function withFake(base: Repo.ContextAccess, fake: Fake): Repo.ContextAccess {
               epoch: 1,
               refs: [],
               paths: [],
-              hooks: false,
               grantVersion: q.accountId === AGENT ? 3 : null,
               grant: null,
               teams: [],
@@ -208,7 +207,7 @@ function owner(): CanAnswer {
     },
     pushes: true,
     bypass: null,
-    paths: pathGate([], "admin", (ref) => ref === "refs/heads/main", false),
+    paths: pathGate([]),
   };
 }
 
@@ -637,12 +636,7 @@ describe("record: writes", () => {
     const limited: CanAnswer = {
       ...owner(),
       role: "write",
-      paths: pathGate(
-        [{ source: "this token", paths: ["src/"] }],
-        "write",
-        (ref) => ref === "refs/heads/main",
-        false,
-      ),
+      paths: pathGate([{ source: "this token", paths: ["src/"] }]),
     };
     const out = await withCollab(async (plain) => {
       const access = withFake(plain, fake);
@@ -1737,7 +1731,7 @@ describe("record: writes", () => {
 
 // Suggestions commit through the same commit path these fakes serve (commits-ops.ts commitFiles).
 describe("record: a pushed hook's comment on an issue file", () => {
-  it("commits it as the pusher, naming the hook, sets off no pushed hook, and marks the run when a write is refused", async () => {
+  it("commits it as the writer it names, naming the hook, sets off no pushed hook, and marks the run when a write is refused", async () => {
     const fake: Fake = {
       files: new Map([
         ["STATUS.md", { text: "# Web\n", oid: await blobOid("# Web\n") }],
@@ -1822,6 +1816,21 @@ describe("record: a pushed hook's comment on an issue file", () => {
             code: "export default () => {};",
           },
           T0,
+          {
+            by: { accountId: OWNER, ownerId: null },
+            login: "octo",
+            carried: {
+              kind: "session",
+              id: null,
+              scopes: null,
+              narrowed: false,
+              chain: [],
+            },
+            ref: "refs/heads/main",
+            old: ZERO,
+            new: A,
+            pull: null,
+          },
         ),
       );
       const queued = (type: string) =>
@@ -1846,7 +1855,7 @@ describe("record: a pushed hook's comment on an issue file", () => {
         attempt: 1,
       });
       const files = queued("pushhooks/comment-file");
-      // The first as the pusher, who may; the second as a stranger, who may not.
+      // The first as whoever landed it, who may; the second as a stranger, who may not.
       const [mine, theirs] = files;
       if (mine === undefined || theirs === undefined)
         throw new Error("two file comments queued");
@@ -1870,7 +1879,7 @@ describe("record: a pushed hook's comment on an issue file", () => {
         return count() - before;
       };
       const agents = [await byAgent(2), await byAgent(null), await byAgent(3)];
-      // The push itself keeps that version, from the seal it was made with.
+      // The push says who set the hook off, which is all its reaction takes from it.
       sql.exec("DELETE FROM actor_queue WHERE type = 'pushhooks/pushed'");
       const sealed: Repo.ContextAccess = {
         ...access,
@@ -1910,7 +1919,7 @@ describe("record: a pushed hook's comment on an issue file", () => {
         .map(
           (r) =>
             (JSON.parse(r.payload) as PushHooksActor.PushedMessage).pusher
-              .grantVersion,
+              .accountId,
         );
       sql.exec("DELETE FROM actor_queue WHERE type = 'pushhooks/pushed'");
       return {
@@ -1941,7 +1950,7 @@ describe("record: a pushed hook's comment on an issue file", () => {
     expect(out.before).toBe(1);
     expect(out.agents).toEqual([0, 1]);
     expect(out.comments).toHaveLength(2);
-    expect(out.armed).toEqual([3]);
+    expect(out.armed).toEqual([AGENT]);
     expect(out.loops).toBe(0);
     expect(out.runs).toEqual([
       [

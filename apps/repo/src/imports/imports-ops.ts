@@ -28,7 +28,6 @@ import { opened, type RefReport, type Report } from "../git/git.ts";
 import { storageKey, readPrefixes } from "../git/git-fetch.ts";
 import {
   applyReceive,
-  hooksRuled,
   MAX_REF_UPDATES,
   refCheck,
   REVIEWS_NOT_YET,
@@ -398,7 +397,6 @@ async function commit(
         ],
     bypass,
     scopes: paths.scopes,
-    hooksRule: hooksRuled(paths, allowed),
     admin: role === "admin",
     outcome: req.outcome,
     // An import brings history into a repository before it has hooks: nothing judges it.

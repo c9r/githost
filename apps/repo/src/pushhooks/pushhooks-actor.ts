@@ -10,7 +10,8 @@
 // hand (the merge queue's): ≤ 8. A transient engine failure schedules the update
 // again, up to PUSHED_TRIES; the last records the runs as failed, so the hook's owner sees it.
 //
-// Its effects are pushhooks-effects.ts's, written as the pusher. Nothing a hook does sets off a
+// Its effects are pushhooks-effects.ts's, written as whoever landed register.ts
+// (pushhooks-landing.ts; 1): the pusher only set it off. Nothing a hook does sets off a
 // `pushed` hook (Refs.Write.hook).
 import { react as leafReact } from "@githost/hooks/client";
 import { HOOKS_WALL_MS } from "@githost/hooks/contract";
@@ -56,7 +57,6 @@ interface PushedMessage {
     readonly kind: string;
     readonly accountId: number | null;
     readonly ownerId: number | null;
-    readonly grantVersion?: number | null | undefined;
   };
   /** This try, from 1. */
   readonly attempt: number;
@@ -318,12 +318,16 @@ async function receiveCommentFile(
   }
 }
 
-/** The update as its hooks' effects are written: as the pusher, who could have written them. */
+/**
+ * The update as its hooks' effects are written: as whoever landed register.ts, as an `issues` hook's are. Never as the pusher, who didn't write the code.
+ */
 function reactionOf(
   context: Repo.Context,
   m: NamedUpdate,
+  writer: PushHooksEffects.Reaction["writer"],
+  landed: ReturnType<typeof PushHooksSql.selectLanding>,
 ): PushHooksEffects.Reaction {
-  const { accountId, ownerId, name, grantVersion } = m.pusher;
+  const { accountId, ownerId, name } = m.pusher;
   return {
     event: m.event,
     url: `/repos/${String(context.entity.repoId)}/commits/${m.new}`,
@@ -332,16 +336,10 @@ function reactionOf(
       actor: accountId === null ? null : { accountId, ownerId },
     },
     credit: `on ${name}'s push`,
-    writer:
-      accountId === null
-        ? { refused: "no pusher to write as" }
-        : {
-            accountId,
-            ownerId,
-            role: "write",
-            grantVersion: grantVersion ?? null,
-          },
-    also: [],
+    writer,
+    ...PushHooksLanding.filesOf(
+      landed?.landing ?? null,
+    ),
     run: { ref: m.ref, old: m.old, new: m.new, event: "pushed" },
   };
 }
@@ -360,6 +358,10 @@ async function receivePushed(
     (i) => !done.has(reg.hooks[i]?.name ?? ""),
   );
   if (hooks.length === 0) return;
+  const landed = PushHooksSql.selectLanding(context.sql);
+  let writer: PushHooksEffects.Reaction["writer"] = {
+    refused: "it made no comment",
+  };
   let runs: CheckedReaction[];
   let update: NamedUpdate = {
     ...m,
@@ -368,6 +370,11 @@ async function receivePushed(
   try {
     update = await named(context, m);
     runs = await react(context, update, reg, stored.code, hooks);
+    writer = await PushHooksLanding.writerOf(
+      access,
+      runs,
+      landed?.landing ?? null,
+    );
   } catch (error) {
     const why = error instanceof Error ? error.message : String(error);
     if (m.attempt < PUSHED_TRIES) {
@@ -400,7 +407,7 @@ async function receivePushed(
   );
   PushHooksEffects.apply(
     access,
-    reactionOf(context, update),
+    reactionOf(context, update, writer, landed),
     runs,
     readers,
     reg.bundle,
@@ -428,11 +435,10 @@ const pushHooksPolicies: Queue.Policies<PushHooksMessage> = {
   "pushhooks/pushed": {
     kind: "must-not-be-lost",
     why: "A `pushed` hook's reaction to one ref update, off the write that moved it: the engine's change lists, the leaf's /pushed, the notices' readers, then its effects applied once per hook. Records a failure on the hook's runs and schedules its own retry; never throws.",
-    cost: 4 + 4,
   },
   "pushhooks/comment-file": {
     kind: "must-not-be-lost",
-    why: "A hook's comment on an issue file: a commit as the pusher, or as whoever landed the hook, too costly to share the reaction's alarm. Taken with its hook, so it's made at most once; a refusal marks the hook's run. Never throws.",
+    why: "A hook's comment on an issue file: a commit as whoever landed the hook, too costly to share the reaction's alarm. Taken with its hook, so it's made at most once; a refusal marks the hook's run. Never throws.",
   },
 };
 
