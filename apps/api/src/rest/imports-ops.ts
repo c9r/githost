@@ -22,6 +22,37 @@ const PART = 64 << 20;
 /** complete's body at most: 10,000 parts' {partNumber, etag} and 5,000 updates fit well under it. */
 const MAX_COMPLETE = 2 << 20;
 
+/**
+ * `body` as text when it's at most `max` bytes; undefined past it, read no further. A chunked body
+ * has no length to refuse up front, so it's counted as it arrives, never buffered past the cap.
+ */
+async function textAtMost(
+  body: ReadableStream<Uint8Array> | null,
+  max: number,
+): Promise<string | undefined> {
+  if (body === null) return "";
+  const reader = body.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > max) {
+      await reader.cancel();
+      return undefined;
+    }
+    chunks.push(value);
+  }
+  const all = new Uint8Array(size);
+  let at = 0;
+  for (const c of chunks) {
+    all.set(c, at);
+    at += c.byteLength;
+  }
+  return new TextDecoder().decode(all);
+}
+
 const notFound = (): HttpError =>
   new HttpError({ status: 404, type: "not-found", message: "Not Found" });
 
@@ -113,8 +144,11 @@ async function importsRoute(
   if (what === "complete" && rest.length === 2) {
     if (method !== "POST") throw notAllowed();
     const declared = Number(call.request.headers.get("content-length") ?? 0);
-    const text = declared > MAX_COMPLETE ? "" : await call.request.text();
-    if (declared > MAX_COMPLETE || text.length > MAX_COMPLETE)
+    const text =
+      declared > MAX_COMPLETE
+        ? undefined
+        : await textAtMost(call.request.body, MAX_COMPLETE);
+    if (text === undefined)
       throw new HttpError({
         status: 413,
         type: "too-large",

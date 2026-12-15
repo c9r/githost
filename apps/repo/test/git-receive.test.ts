@@ -54,6 +54,10 @@ import { addRepo } from "./directory.ts";
 import { TEST_KEYS } from "./keys.ts";
 import { testSeal } from "./seal.ts";
 import { noEngine } from "./fixtures/engine-fake.ts";
+import {
+  MAX_OPEN_IMPORTS,
+  TOO_MANY_IMPORT_UPDATES,
+} from "../src/imports/imports.ts";
 import { NO_RUNNER } from "./fixtures/runner-fake.ts";
 import { NO_BEACON } from "./fixtures/beacon-fake.ts";
 import { NO_CROSS_REFS } from "./fixtures/cross-refs-fake.ts";
@@ -1751,6 +1755,39 @@ describe("RepoService /imports", () => {
     expect(
       await sql(r.repoId, (s) => RefsSql.select(s, "refs/heads/main")?.oid),
     ).toBe(A);
+    // The refusal keeps the upload: the same import completes again, with what's allowed, and
+    // takes the object as it stands (the parts aren't completed twice).
+    expect(
+      await sql(r.repoId, (s) =>
+        s
+          .exec<{ size: number | null; receive: string | null }>(
+            "SELECT size, receive FROM imports",
+          )
+          .toArray(),
+      ),
+    ).toEqual([{ size: bytes.byteLength, receive: null }]);
+    const again = await imports(
+      claim,
+      `acme/${r.name}/${id}/complete`,
+      {
+        method: "POST",
+        body: JSON.stringify({
+          parts: [part],
+          updates: [{ ref: "refs/heads/main", new: B }],
+        }),
+      },
+      engine,
+    );
+    expect(again.status, await again.clone().text()).toBe(200);
+    expect(
+      await sql(r.repoId, (s) => RefsSql.select(s, "refs/heads/main")?.oid),
+    ).toBe(B);
+    expect(
+      await sql(r.repoId, (s) => s.exec("SELECT * FROM imports").toArray()),
+    ).toEqual([]);
+    expect(
+      await env.packs.head(`tmp/imports/r${String(r.repoId)}/${id}`),
+    ).toBeNull();
 
     r.tenant.role = "read";
     const reader = await imports(
@@ -1761,6 +1798,61 @@ describe("RepoService /imports", () => {
     );
     expect(reader.status).toBe(403);
     await reader.body?.cancel();
+  });
+
+  it("holds at most MAX_OPEN_IMPORTS open, and refuses more than 5,000 updates before the engine", async () => {
+    const r = await repository("private");
+    const claim = await importClaim(OWNER);
+    const { engine, calls } = importEngine((req) => bundled(req, []));
+    const ids: string[] = [];
+    for (let i = 0; i < MAX_OPEN_IMPORTS; i += 1) {
+      const res = await imports(
+        claim,
+        `acme/${r.name}`,
+        { method: "POST" },
+        engine,
+      );
+      expect(res.status).toBe(201);
+      ids.push((await res.json<{ id: string }>()).id);
+    }
+    const fifth = await imports(
+      claim,
+      `acme/${r.name}`,
+      { method: "POST" },
+      engine,
+    );
+    expect(fifth.status).toBe(409);
+    expect(await fifth.text()).toContain(
+      `at most ${String(MAX_OPEN_IMPORTS)} imports open`,
+    );
+    const bytes = encoder.encode("PACK");
+    const [id = ""] = ids;
+    const part = await (
+      await imports(
+        claim,
+        `acme/${r.name}/${id}/parts/1`,
+        { method: "PUT", body: bytes, length: bytes.byteLength },
+        engine,
+      )
+    ).json<{ partNumber: number; etag: string }>();
+    const many = await imports(
+      claim,
+      `acme/${r.name}/${id}/complete`,
+      {
+        method: "POST",
+        body: JSON.stringify({
+          parts: [part],
+          updates: Array.from({ length: 5_001 }, (_, i) => ({
+            ref: "refs/tags/v" + String(i),
+            new: A,
+          })),
+        }),
+      },
+      engine,
+    );
+    expect(many.status).toBe(413);
+    expect(await many.text()).toContain(TOO_MANY_IMPORT_UPDATES);
+    expect(calls).toEqual([]);
   });
 
   it("answers 422 when the engine rejects the import, and applies nothing", async () => {

@@ -3,9 +3,11 @@
 import type { SqlStorage } from "@cloudflare/workers-types";
 import type { Migration } from "@githost/lib/migrate";
 import migration0001 from "../../migrations/imports/0001-imports.sql";
+import migration0002 from "../../migrations/imports/0002-completed.sql";
 
 const importsMigrations: readonly Migration[] = [
   { aspect: "imports", version: 1, name: "imports", sql: migration0001 },
+  { aspect: "imports", version: 2, name: "completed", sql: migration0002 },
 ];
 
 interface OpenImport {
@@ -14,6 +16,17 @@ interface OpenImport {
   readonly objectKey: string;
   readonly until: number;
 }
+
+/** An import as it stands: its upload, and once completed its size and any receive open for it. */
+interface ImportRow extends OpenImport {
+  /** The completed object's bytes; null while the upload is open. */
+  readonly size: number | null;
+  /** The receive a complete has open for it; null for none. */
+  readonly receive: string | null;
+}
+
+const COLUMNS =
+  "import_id AS importId, upload_id AS uploadId, object_key AS objectKey, until, size, receive";
 
 function insertImport(sql: SqlStorage, row: OpenImport): void {
   sql
@@ -30,38 +43,76 @@ function insertImport(sql: SqlStorage, row: OpenImport): void {
 function selectImport(
   sql: SqlStorage,
   importId: string,
-): OpenImport | undefined {
+): ImportRow | undefined {
   return sql
     .exec<{
       importId: string;
       uploadId: string;
       objectKey: string;
       until: number;
-    }>(
-      "SELECT import_id AS importId, upload_id AS uploadId, object_key AS objectKey, until FROM imports WHERE import_id = ?",
-      importId,
-    )
+      size: number | null;
+      receive: string | null;
+    }>("SELECT " + COLUMNS + " FROM imports WHERE import_id = ?", importId)
     .toArray()[0];
 }
 
-/** The import, taken: it's no longer open. Undefined when it wasn't. */
-function takeImport(sql: SqlStorage, importId: string): OpenImport | undefined {
+/** The upload completed as an object of `size` bytes. */
+function completed(sql: SqlStorage, importId: string, size: number): void {
+  sql.exec("UPDATE imports SET size = ? WHERE import_id = ?", size, importId);
+}
+
+/** The receive a complete opened for the import; null when none is open. */
+function setReceive(
+  sql: SqlStorage,
+  importId: string,
+  receive: string | null,
+): void {
+  sql.exec(
+    "UPDATE imports SET receive = ? WHERE import_id = ?",
+    receive,
+    importId,
+  );
+}
+
+/** The import's receive, cleared only if it's still `receive` (a later complete's stays). */
+function clearReceive(
+  sql: SqlStorage,
+  importId: string,
+  receive: string,
+): void {
+  sql.exec(
+    "UPDATE imports SET receive = NULL WHERE import_id = ? AND receive = ?",
+    importId,
+    receive,
+  );
+}
+
+/** How many imports the repository has open. */
+function countOpen(sql: SqlStorage): number {
+  return sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM imports").one().n;
+}
+
+/** The import, taken: applied, or expired. Undefined when it wasn't there. */
+function takeImport(sql: SqlStorage, importId: string): ImportRow | undefined {
   return sql
     .exec<{
       importId: string;
       uploadId: string;
       objectKey: string;
       until: number;
-    }>(
-      "DELETE FROM imports WHERE import_id = ? RETURNING import_id AS importId, upload_id AS uploadId, object_key AS objectKey, until",
-      importId,
-    )
+      size: number | null;
+      receive: string | null;
+    }>("DELETE FROM imports WHERE import_id = ? RETURNING " + COLUMNS, importId)
     .toArray()[0];
 }
 
-export type { OpenImport };
+export type { ImportRow, OpenImport };
 export {
   importsMigrations as migrations,
+  clearReceive,
+  completed,
+  countOpen,
+  setReceive,
   insertImport as insert,
   selectImport as select,
   takeImport as take,

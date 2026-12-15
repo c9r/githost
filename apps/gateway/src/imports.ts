@@ -54,6 +54,13 @@ type Who = {
 };
 
 const err = (status: number, error: string) => json({ error }, status);
+
+/**
+ * Most ref updates one import applies, as a push (crates/engine MAX_REF_UPDATES): the Repo DO
+ * applies them in one transaction, and its CPU limit sets the count.
+ */
+const MAX_IMPORT_UPDATES = 5_000;
+const TOO_MANY_UPDATES = `this host accepts at most ${String(MAX_IMPORT_UPDATES)} ref updates in one import`;
 const HEX40 = /^[0-9a-f]{40}$/;
 
 /** Session ids carry the R2 upload id, so parts need no lookup: `<uuid>.<base64url(uploadId)>`. */
@@ -210,6 +217,7 @@ export async function importRoutes(
       asked = askedUpdates(fields.updates);
       if (asked === undefined)
         return err(400, "updates must be [{ref, old?, new}] with 40-hex ids");
+      if (asked.length > MAX_IMPORT_UPDATES) return err(413, TOO_MANY_UPDATES);
     }
     await upload.complete(parts);
     await who.stub.uploadEnded(s.uploadId);
@@ -271,6 +279,9 @@ export async function importRoutes(
         "",
         "nothing to update: give updates, or upload a bundle with refs",
       );
+    // A bundle's own refs past the cap (the engine refuses them too): none applies.
+    if (wanted.length > MAX_IMPORT_UPDATES)
+      for (const u of wanted) errors.set(u.ref, TOO_MANY_UPDATES);
 
     const pack = checked.stored
       ? {
