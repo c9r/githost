@@ -346,8 +346,24 @@ const atlasEntry = {
   role: "admin",
 };
 
-/** atlas's pull requests as the merged reviews list them: builder-1's open #3, ada's merged #2. */
+/**
+ * atlas's issues and pull requests as the merged reviews list them: builder-1's open #3, ada's
+ * merged #2, and ada's open issue #5.
+ */
 const reviewEntries = [
+  {
+    repoId: 7,
+    number: 5,
+    kind: "issue",
+    state: "open",
+    title: "Quoted newlines split rows",
+    authorId: 101,
+    involved: [101],
+    updatedAt: now - 5 * H,
+    comments: 1,
+    role: "admin",
+    pull: null,
+  },
   {
     repoId: 7,
     number: 3,
@@ -410,10 +426,17 @@ export default {
     if (request.method === "GET" && url.pathname === "/reads/reviews") {
       const state = url.searchParams.get("state");
       const kind = url.searchParams.get("kind");
+      const repoId = url.searchParams.get("repoId");
+      const words = (url.searchParams.get("q") ?? "")
+        .toLowerCase()
+        .split(/\s+/)
+        .filter((w) => w !== "");
       return json({
         reviews: reviewEntries.filter(
           (e) =>
             (kind === null || kind === "" || e.kind === kind) &&
+            (repoId === null || repoId === "" || String(e.repoId) === repoId) &&
+            words.every((w) => e.title.toLowerCase().includes(w)) &&
             (state === "open"
               ? e.state === "open"
               : state === "closed"
