@@ -9,7 +9,7 @@ import PageHeader from "../../components/PageHeader.astro";
 import Time from "../../components/Time.astro";
 import SettingsLayout from "../../layouts/SettingsLayout.astro";
 import { HttpError } from "@githost/lib/http-error";
-import { WATCH_PAGE, myWatches, unwatch, watchKey, type MyWatch } from "../../lib/account/watching";
+import { myWatches, unwatch, watchKey, type MyWatch } from "../../lib/account/watching";
 import { blobPath, repoPath, settingsPath, treePath } from "../../lib/format";
 import { flash } from "../../lib/page";
 
@@ -47,13 +47,15 @@ try {
 }
 const links = keyLinks(Astro.url, at, watchPage.next);
 const list = watchPage.items;
-// Counted to this page: every page before it was full; exact on the last.
-const before = (at.after === null ? 0 : at.trail.length + 1) * WATCH_PAGE;
-const total = watchPage.next === null ? exactly(before + watchPage.items.length) : atLeast(before + watchPage.items.length + 1);
+// The Inbox gives no total: the first page counts exactly when it's the only one, else at least
+// what it holds and one more; a later page counts only its own (the trail is the browser's to send).
+const n = watchPage.items.length;
+const total = at.after === null ? (watchPage.next === null ? exactly(n) : atLeast(n + 1)) : atLeast(n);
+const why = at.after === null ? "Counted to this page: the rest are on the pages after it" : "Counted on this page: the ones before it aren't counted again";
 const note = flash(Astro.url);
-// By repository within the page, by name; watches whose repository is gone last, unlinked, so
+// By repository, as the Inbox lists them; watches whose repository is gone last, unlinked, so
 // they can still be ended.
-const named = [...new Set(list.flatMap((w) => (w.repo !== null ? [w.repo] : [])))].sort();
+const named = [...new Set(list.flatMap((w) => (w.repo !== null ? [w.repo] : [])))];
 const repos: (string | null)[] = list.some((w) => w.repo === null) ? [...named, null] : named;
 const branchOf = (w: MyWatch) => (w.ref !== null ? w.ref.replace(/^refs\/heads\//, "") : null);
 // Where a glob points: a folder's tree, a file's page, the repository for everything; on its
@@ -83,7 +85,7 @@ const words = (glob: string): string => {
   <div class="stack-lg">
     {note && <Flash variant={note.kind === "ok" ? "success" : "danger"} title={note.kind === "ok" ? "Done." : "Not done."} focus>{note.text}</Flash>}
 
-    {list.length > 0 && <p class="set-count"><Count n={total} one="watch" many="watches" why="Counted to this page: the rest are on the pages after it" /></p>}
+    {list.length > 0 && <p class="set-count"><Count n={total} one="watch" many="watches" why={why} /></p>}
     {list.length === 0 ? (
       <section class="set-sec" aria-label="Watching">
         <div class="set-sheet">

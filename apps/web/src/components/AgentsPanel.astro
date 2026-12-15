@@ -76,7 +76,7 @@ const QUIET_MS = 90 * 86_400_000;
     </span>
     <CloneUrl id="agent-token" url={shown.secret} label={`Token for ${shown.agent}`} labelHidden copyLabel="Copy token" />
     {/* Its expiry, and where to change what it may do: making an agent in one step mustn't leave a stronger token than two (design-head). */}
-    <span class="ap-terms">{shown.view.expiresAt !== null ? <>Expires <Time at={shown.view.expiresAt} format="date" /></> : "Never expires"} · <a href={tokensFor(shown.agent)}>change it in Tokens</a></span>
+    <span class="ap-terms">{shown.view.expiresAt !== null ? <>Expires <Time at={shown.view.expiresAt} format="date" /></> : "Doesn't expire"} · <a href={tokensFor(shown.agent)}>change it in Tokens</a></span>
   </Flash>
 )}
 

@@ -24,8 +24,10 @@ export interface Token {
   name: string;
   fullAccess: boolean;
   permissions: Partial<Record<TokenPermission, Access>>;
-  /** "all", or `owner/name`s. */
+  /** "all", or the `owner/name`s the directory names. */
   repositories: "all" | string[];
+  /** Repositories it names that the directory doesn't: deleted ones (or past one read). */
+  unnamed: number;
   refs: string[] | null;
   expiresAt: number | null;
   lastUsedAt: number | null;

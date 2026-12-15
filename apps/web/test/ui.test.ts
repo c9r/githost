@@ -1257,11 +1257,18 @@ void describe("server rendering", () => {
       await (await get("/settings/tokens?for=ada/builder-1")).text(),
       /deploy/,
     );
-    // An agent the viewer doesn't own: auth refuses, so the page isn't found.
+    // The org's agent: ada owns the org, so auth lets her manage its tokens.
+    assert.match(
+      await (await get("/settings/tokens?for=acceptance/scout")).text(),
+      /scout-ci/,
+    );
+    // An agent nobody has: the page isn't found.
     assert.equal(
-      (await get("/settings/tokens?for=acceptance/scout")).status,
+      (await get("/settings/tokens?for=acceptance/nobody")).status,
       404,
     );
+    // A repository since deleted is said, not shown as a number.
+    assert.match(mine, /acceptance\/atlas, a deleted repository/);
     const made = await post("/settings/tokens", {
       action: "create",
       name: "deploy",
