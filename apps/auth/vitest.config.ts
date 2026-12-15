@@ -1,0 +1,65 @@
+// auth's workerd suite (test/workerd/), in vitest's Workers pool: the Account Domain runs as itself,
+// with fresh claims keys made here in Node (config/keys.ts, as serve makes them) and no network.
+// Its entry (test/workerd/worker.ts) is auth's own beside fakes of the repo Domains auth calls,
+// which answer as their contracts do and keep what they were sent. Everything else in auth runs
+// under node --test.
+import { cloudflareTest } from "@cloudflare/vitest-plugin";
+import { defineConfig } from "vitest/config";
+import { makeKeys } from "../../config/keys.ts";
+import { COMPATIBILITY_DATE } from "../../config/worker-config.ts";
+
+const keys = makeKeys();
+
+/** The rings tests sign with, by issuer: principal seals as auth, service claims as each front. */
+const rings = {
+  principal: keys.principal,
+  auth: keys.service.auth ?? "",
+  api: keys.service.api ?? "",
+  web: keys.service.web ?? "",
+  mcp: keys.service.mcp ?? "",
+  git: keys.service.git ?? "",
+  repo: keys.service.repo ?? "",
+};
+
+export default defineConfig({
+  test: { include: ["test/workerd/**/*.test.ts"], provide: { rings } },
+  plugins: [
+    cloudflareTest({
+      main: "./test/workerd/worker.ts",
+      miniflare: {
+        compatibilityDate: COMPATIBILITY_DATE,
+        compatibilityFlags: ["nodejs_compat"],
+        modulesRules: [
+          { type: "Text", include: ["**/*.sql"], fallthrough: true },
+        ],
+        durableObjects: {
+          AccountDomain: { className: "AccountDomain", useSQLite: true },
+          TenantDomain: { className: "FakeTenantDomain", useSQLite: true },
+          InboxDomain: { className: "FakeInboxDomain", useSQLite: true },
+          RepoDomain: { className: "FakeRepoDomain", useSQLite: true },
+          RunnerQueueDomain: {
+            className: "FakeRunnerQueueDomain",
+            useSQLite: true,
+          },
+        },
+        d1Databases: ["signin", "directory"],
+        r2Buckets: ["transcripts"],
+        outboundService: (req: Request) => {
+          throw new Error(`tests reach no network: ${req.method} ${req.url}`);
+        },
+        bindings: {
+          PRINCIPAL_KEYS: keys.principal,
+          SERVICE_KEYS: rings.auth,
+          AUTH_SEAL_KEYS: keys.shared["AUTH_SEAL_KEYS"] ?? "",
+          PRINCIPAL_PUBLIC_KEYS: keys.principalPublic,
+          SERVICE_PUBLIC_KEYS: keys.servicePublic,
+          PUBLIC_ORIGIN: "http://127.0.0.1:8787",
+          AUTH_GITHUB_URL: "",
+          AUTH_GITHUB_API_URL: "",
+          AUTH_OIDC_ISSUER: "",
+          AUTH_OIDC_NAME: "",
+        },
+      },
+    }),
+  ],
+});

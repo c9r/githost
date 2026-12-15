@@ -3,8 +3,17 @@
 // organizations and agents are one Domain with a kind. An organization's membership, teams, base
 // role and invitations are its Tenant's, never this Domain's.
 //
-// This file holds the aspect's entity types and the wire types of its routes: the contract its
-// callers code against. The Context type joins it when the Domain's body is ported.
+// This file holds the aspect's entity types, the wire types of its routes (the contract its callers
+// code against) and the Domain's Context.
+
+import type {
+  DurableObjectStorage,
+  SqlStorage,
+} from "@cloudflare/workers-types";
+import type * as Budget from "../budget/budget.ts";
+import type { Env } from "../cloudflare.ts";
+import type { Caller } from "../route-guard.ts";
+import type * as Session from "../session/session.ts";
 
 /** An account's address: the id the directory issued. Its object is `"a" + accountId`. */
 interface AccountRef {
@@ -103,6 +112,77 @@ interface AccountProfileChange {
 /** GET /: everything for the account itself, its person owner or an administrator; else the public view. */
 type AccountView = AccountVal | AccountPublicView;
 
+/**
+ * GET /whoami: the caller's own account, its current session and its budget, in one answer from the
+ * one object that holds all three (mcp's whoami tool). Only the account itself asks it.
+ */
+interface AccountWhoAmI {
+  readonly account: AccountVal;
+  /** An agent's current session; null for a person, or an agent with none. */
+  readonly session: Session.View | null;
+  /** An agent's budget; null for a person. */
+  readonly budget: Budget.State | null;
+}
+
+/** The Domain's state for one invocation (backend-types): what every aspect's ops read and write. */
+interface AccountContext {
+  readonly env: Env;
+  readonly storage: DurableObjectStorage;
+  readonly sql: SqlStorage;
+  /** This object's name, `a<accountId>`. */
+  readonly selfName: string;
+  /** The account row: every write that changes it reassigns it. */
+  entity: AccountVal;
+  /** The queued message running now, if any (lib's actor queue). */
+  activeStream: AbortController | undefined;
+}
+
+/** The Context, and who is calling (route-guard.ts): what a route's ops take. */
+interface AccountContextAccess {
+  readonly context: AccountContext;
+  readonly caller: Caller;
+  /** The request's id, carried into the seals it signs. */
+  readonly rid: string;
+}
+
+/** GET /site-admin: whether this account is a site administrator (auth's own check). */
+interface AccountSiteAdmin {
+  readonly siteAdmin: boolean;
+}
+
+/** The SQL row: siteAdmin as 0 or 1. */
+type AccountRow = {
+  readonly accountId: number;
+  readonly login: string;
+  readonly type: AccountType;
+  readonly name: string;
+  readonly bio: string;
+  readonly siteAdmin: number;
+  readonly ownerId: number | null;
+  readonly createdAt: number;
+  readonly revokedAt: number | null;
+  readonly retiredAt: number | null;
+};
+
+function fromAccountRow(row: AccountRow): AccountVal {
+  const base = {
+    accountId: row.accountId,
+    login: row.login,
+    name: row.name,
+    bio: row.bio,
+    siteAdmin: row.siteAdmin !== 0,
+    createdAt: row.createdAt,
+    revokedAt: row.revokedAt,
+    retiredAt: row.retiredAt,
+  };
+  // The table's CHECK ties ownerId to Bot; a row that breaks it is a bug, not a kind.
+  if (row.type === "Bot" && row.ownerId !== null)
+    return { ...base, type: "Bot", ownerId: row.ownerId };
+  if (row.type !== "Bot" && row.ownerId === null)
+    return { ...base, type: row.type, ownerId: null };
+  throw new Error("account: a row whose owner doesn't match its kind");
+}
+
 /** The prefix of an Account object's name, and of its entry in a seal's `aud`. */
 const ACCOUNT_NAME_PREFIX = "a";
 
@@ -116,6 +196,7 @@ const MAX_NAME = 255;
 const MAX_BIO = 160;
 
 export type {
+  AccountRow as Row,
   AccountRef as Ref,
   AccountType as Type,
   AccountDef as Def,
@@ -128,8 +209,13 @@ export type {
   AccountCreateBody as CreateBody,
   AccountProfileChange as ProfileChange,
   AccountView as View,
+  AccountWhoAmI as WhoAmI,
+  AccountContext as Context,
+  AccountContextAccess as ContextAccess,
+  AccountSiteAdmin as SiteAdmin,
 };
 export {
+  fromAccountRow as fromRow,
   ACCOUNT_NAME_PREFIX as NAME_PREFIX,
   accountObjectName as objectName,
   MAX_NAME,

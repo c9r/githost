@@ -1,0 +1,267 @@
+// The Account Domain's Durable Object (backend-domain): one object per account, `a<accountId>`,
+// users, organizations and agents alike (design/account.md). Its routes are routes.ts's
+// ACCOUNT_ROUTES, and that table drives the edge.
+//
+// The edge, in order: match the route; read the caller once (a raw credential on the exchange
+// routes, else claims opened with lib, addressed to auth); check it against the row's `accepts`;
+// an Account never constructed answers 404 to everything but `POST /`, and writes nothing, so a
+// guessed or forged id allocates no state; dispatch by the row's aspect; errors become responses;
+// an unread body is drained.
+//
+// Interleaving: a request's awaits are the claims' open, a seal's signing, a token's hash and its
+// calls out (repo's Tenant and Inbox, another Account). After each, the route re-reads what it
+// writes on (initContext reassigns the entity), and its writes run in the synchronous stretch that
+// follows, so no write rests on a read from before an await.
+import { DurableObject } from "cloudflare:workers";
+import type { DurableObjectState } from "@cloudflare/workers-types";
+import { importIssuerKeys } from "@githost/lib/claims";
+import { HttpError, toHttpErrorResponse } from "@githost/lib/http-error";
+import { applyAspectMigrations, type Migration } from "@githost/lib/migrate";
+import * as QueueOps from "@githost/lib/queue-ops";
+import * as QueueSql from "@githost/lib/queue-sql";
+import type { Env } from "../cloudflare.ts";
+import * as CredentialDomain from "../credential/credential-domain.ts";
+import * as CredentialSql from "../credential/credential-sql.ts";
+import * as RateLimitDomain from "../ratelimit/ratelimit-domain.ts";
+import * as RateLimitSql from "../ratelimit/ratelimit-sql.ts";
+import { matchRoute, readCaller, requireAccepted } from "../route-guard.ts";
+import { ACCOUNT_ROUTES, maxSubrequests, type Route } from "../routes.ts";
+import * as Account from "./account.ts";
+import * as AccountActor from "./account-actor.ts";
+import * as AccountOps from "./account-ops.ts";
+import * as AccountSql from "./account-sql.ts";
+
+/** Every aspect's migrations, in the order they apply. A new aspect adds its spread here. */
+const MIGRATIONS: readonly Migration[] = [
+  ...QueueSql.migrations,
+  ...AccountSql.migrations,
+  ...CredentialSql.migrations,
+  ...RateLimitSql.migrations,
+];
+
+const notFound = (): HttpError =>
+  new HttpError({ status: 404, type: "not-found", message: "Not Found" });
+
+/** A route the port hasn't reached yet: its contract stands, its body comes. */
+const notPorted = (route: Route): HttpError =>
+  new HttpError({
+    status: 501,
+    type: "not-ported",
+    message: route.method + " " + route.path + " isn't ported yet",
+  });
+
+class AccountDomain extends DurableObject<Env> {
+  context: Account.Context | undefined;
+
+  constructor(ctx: DurableObjectState, env: Env) {
+    super(ctx, env);
+    this.context = undefined;
+  }
+
+  override async fetch(request: Request): Promise<Response> {
+    try {
+      return await this.route(request);
+    } catch (error) {
+      if (!(error instanceof HttpError) || error.status === 500)
+        console.error(error);
+      return toHttpErrorResponse(error);
+    } finally {
+      if (!request.bodyUsed) await request.body?.pipeTo(new WritableStream());
+      if (this.context !== undefined)
+        await QueueOps.scheduleNextAlarm(this.context, Date.now());
+    }
+  }
+
+  /** The actor queue's drain: one message at a time, each within what the invocation has left. */
+  override async alarm(): Promise<void> {
+    const context = this.initContext();
+    if (context === undefined) return;
+    let left = maxSubrequests();
+    try {
+      await QueueOps.drain<Account.Context, AccountActor.Message>(context, {
+        entity: "account:" + context.selfName,
+        receive: async (access, message) => {
+          left -= AccountActor.policies[message.type].cost;
+          await AccountActor.receive(access, message);
+        },
+        policies: AccountActor.policies,
+        budgetLeft: () => left,
+        retryAfter: (attempts, retry) =>
+          Math.min(retry.baseMs * 2 ** Math.max(0, attempts - 1), retry.capMs),
+      });
+    } finally {
+      await QueueOps.scheduleNextAlarm(context, Date.now());
+    }
+  }
+
+  /** This object's name, `a<accountId>`: the one it was reached by. */
+  self(): string {
+    const name = this.ctx.id.name;
+    if (name === undefined)
+      throw new HttpError({
+        status: 500,
+        message: "An Account is reached by name",
+      });
+    return name;
+  }
+
+  /**
+   * The Context if constructed, else undefined. Reads the row afresh each time, so a route that
+   * awaited sees what another request wrote meanwhile. A fresh object has no tables, and reading
+   * none writes none.
+   */
+  initContext(): Account.Context | undefined {
+    const entity = AccountSql.select(this.ctx.storage.sql);
+    if (entity === undefined) return undefined;
+    applyAspectMigrations(this.ctx.storage, MIGRATIONS);
+    if (this.context !== undefined) {
+      this.context.entity = entity;
+      return this.context;
+    }
+    this.context = {
+      env: this.env,
+      storage: this.ctx.storage,
+      sql: this.ctx.storage.sql,
+      selfName: this.self(),
+      entity,
+      activeStream: undefined,
+    };
+    return this.context;
+  }
+
+  async route(request: Request): Promise<Response> {
+    const url = new URL(request.url);
+    const rid = request.headers.get("X-Request-Id") ?? crypto.randomUUID();
+    const { route, params } = matchRoute(
+      ACCOUNT_ROUTES,
+      request.method,
+      url.pathname,
+    );
+    const keys = await importIssuerKeys(
+      this.env.PRINCIPAL_PUBLIC_KEYS,
+      this.env.SERVICE_PUBLIC_KEYS,
+    );
+    const caller = await readCaller(request, route, keys);
+    requireAccepted(route, caller);
+    const key = route.method + " " + route.path;
+    if (key === "POST /") return await this.construct(request, rid);
+    const context = this.initContext();
+    if (context === undefined) throw notFound();
+    const access: Account.ContextAccess = { context, caller, rid };
+    switch (key) {
+      case "GET /":
+        return await this.getAccount(access);
+      case "PATCH /":
+        return await this.patchAccount(access, request);
+      case "POST /verify":
+        return await CredentialDomain.postVerify(access, request);
+      case "POST /sessions":
+        return await CredentialDomain.postSessions(access);
+      case "POST /sessions/oidc":
+        return await CredentialDomain.postSessionsOidc(access);
+      case "DELETE /sessions/current":
+        return await CredentialDomain.deleteSessionCurrent(access);
+      case "GET /tokens":
+        return await CredentialDomain.getTokens(access);
+      case "POST /tokens":
+        return await CredentialDomain.postTokens(access, request);
+      case "DELETE /tokens/:tokenId":
+        return await CredentialDomain.deleteToken(
+          access,
+          params["tokenId"] ?? "",
+        );
+      case "POST /tokens/:tokenId/rotate":
+        return await CredentialDomain.postTokenRotate(
+          access,
+          params["tokenId"] ?? "",
+        );
+      case "POST /rate/late":
+        return await RateLimitDomain.postLate(access, request);
+      case "GET /rate":
+        return await RateLimitDomain.getRate(access);
+      case "PUT /rate":
+        return await RateLimitDomain.putRate(access, request);
+      case "GET /site-admin":
+        return AccountOps.json({ siteAdmin: context.entity.siteAdmin });
+      case "GET /whoami":
+        // An agent's session and budget come with their aspects' port.
+        if (context.entity.type === "Bot") throw notPorted(route);
+        return this.whoAmI(access);
+      default:
+        throw notPorted(route);
+    }
+  }
+
+  /**
+   * Construct the account (auth's create, after the directory claim): its Tenant and Inbox first,
+   * then its row. The object's own name must be the body's id's, so a body can't construct one
+   * account under another's name.
+   */
+  async construct(request: Request, rid: string): Promise<Response> {
+    if (this.initContext() !== undefined) throw exists();
+    const body = AccountOps.parseCreateBody(await AccountOps.readJson(request));
+    if (Account.objectName(body) !== this.self())
+      throw new HttpError({
+        status: 400,
+        type: "wrong-account",
+        message: "accountId isn't this object's",
+      });
+    await AccountOps.constructExternal({ env: this.env }, body, rid);
+    // After the awaits: a concurrent construction may have won.
+    if (this.initContext() !== undefined) throw exists();
+    applyAspectMigrations(this.ctx.storage, MIGRATIONS);
+    const entity = AccountSql.insert(
+      this.ctx.storage.sql,
+      AccountOps.newAccount(body, Date.now()),
+    );
+    this.initContext();
+    return AccountOps.json(entity, 201);
+  }
+
+  /** Everything to itself, its person owner and an administrator; the public view to anyone else. */
+  async getAccount(access: Account.ContextAccess): Promise<Response> {
+    const full =
+      AccountOps.isSelf(access) ||
+      AccountOps.isPersonOwner(access) ||
+      (await AccountOps.isSiteAdmin(access));
+    const context = this.initContext();
+    if (context === undefined) throw notFound();
+    return AccountOps.json(
+      full ? context.entity : AccountOps.publicView(context.entity),
+    );
+  }
+
+  /** The account itself changes its profile. */
+  async patchAccount(
+    access: Account.ContextAccess,
+    request: Request,
+  ): Promise<Response> {
+    AccountOps.requireSelf(access);
+    const change = AccountOps.parseProfileChange(
+      await AccountOps.readJson(request),
+    );
+    const context = this.initContext();
+    if (context === undefined) throw notFound();
+    return AccountOps.json(AccountOps.setProfile(context, change));
+  }
+
+  /** The caller's own account, session and budget: itself only. */
+  async whoAmI(access: Account.ContextAccess): Promise<Response> {
+    AccountOps.requireSelf(access);
+    const answer: Account.WhoAmI = {
+      account: access.context.entity,
+      session: null,
+      budget: null,
+    };
+    return AccountOps.json(answer);
+  }
+}
+
+const exists = (): HttpError =>
+  new HttpError({
+    status: 409,
+    type: "constructed",
+    message: "This account is already constructed",
+  });
+
+export { AccountDomain };

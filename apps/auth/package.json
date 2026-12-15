@@ -28,16 +28,19 @@
     "./fixtures/*": "./test/fixtures/*.ts"
   },
   "scripts": {
-    "typecheck": "tsc --noEmit -p . && tsc --noEmit -p test",
-    "test": "node --test --test-reporter=spec 'test/*.test.ts'"
+    "typecheck": "tsc --noEmit -p . && tsc --noEmit -p test && tsc --noEmit -p test/workerd",
+    "test": "node --test --test-reporter=spec 'test/*.test.ts' && vitest run"
   },
   "dependencies": {
-    "@githost/lib": "workspace:*"
+    "@githost/lib": "workspace:*",
+    "@githost/repo": "workspace:*"
   },
   "devDependencies": {
+    "@cloudflare/vitest-plugin": "catalog:",
     "@cloudflare/workers-types": "catalog:",
     "cf": "catalog:",
     "typescript": "catalog:",
+    "vitest": "catalog:",
     "wrangler": "catalog:"
   }
 }

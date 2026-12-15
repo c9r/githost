@@ -1,0 +1,60 @@
+// The auth Worker's environment, named so it can't collide with another Worker's (backend-domain,
+// "Worker entrypoint files"). Its bindings are config/workers.ts's auth entry (it defines
+// AccountDomain and binds repo's Domains) and resources.ts (D1, R2, queues, limiters, secrets and
+// vars): binding names PascalCase for DOs, services, queues and limiters, lowercase for D1 and R2,
+// SCREAMING_SNAKE for secrets and vars.
+import type {
+  D1Database,
+  DurableObjectNamespace,
+  R2Bucket,
+  RateLimit,
+} from "@cloudflare/workers-types";
+
+interface AuthEnv {
+  /** The Domain this Worker defines. */
+  readonly AccountDomain: DurableObjectNamespace;
+  /** repo's Domains (auth → repo): an account's Tenant and Inbox, the agents' RunnerQueue. */
+  readonly RepoDomain: DurableObjectNamespace;
+  readonly TenantDomain: DurableObjectNamespace;
+  readonly InboxDomain: DurableObjectNamespace;
+  readonly RunnerQueueDomain: DurableObjectNamespace;
+  /** D1: sign-in's identities, settings and invites (auth's own), and the directory (accounts' writer). */
+  readonly signin: D1Database;
+  readonly directory: D1Database;
+  /** R2: agents' session transcripts. */
+  readonly transcripts: R2Bucket;
+  /** Shedding on auth's public paths: by IP before anything is verified, and by credential. */
+  readonly AnonLimiter: RateLimit;
+  readonly CredentialLimiter: RateLimit;
+
+  /** The principal signing ring (auth only): `[{kid, privateJwk}]`, newest first. */
+  readonly PRINCIPAL_KEYS: string;
+  /** auth's service signing ring. */
+  readonly SERVICE_KEYS: string;
+  /** Seals auth's own short-lived state (sign-in flows, OAuth codes' forms). */
+  readonly AUTH_SEAL_KEYS: string;
+  /** auth's principal public keys, `{kid: jwk}`, and every issuer's service ones, `{role: {kid: jwk}}`. */
+  readonly PRINCIPAL_PUBLIC_KEYS: string;
+  readonly SERVICE_PUBLIC_KEYS: string;
+  /** Sign-in providers, each on when both of its pair are set (providers.ts). */
+  readonly GITHUB_CLIENT_ID?: string | undefined;
+  readonly GITHUB_CLIENT_SECRET?: string | undefined;
+  readonly GOOGLE_CLIENT_ID?: string | undefined;
+  readonly GOOGLE_CLIENT_SECRET?: string | undefined;
+  readonly OIDC_CLIENT_ID?: string | undefined;
+  readonly OIDC_CLIENT_SECRET?: string | undefined;
+  /** The one-time code that claims the instance's first administrator. */
+  readonly ADMIN_CLAIM?: string | undefined;
+  readonly STRIPE_SECRET_KEY?: string | undefined;
+  readonly STRIPE_WEBHOOK_SECRET?: string | undefined;
+  /** The instance's public origin. */
+  readonly PUBLIC_ORIGIN: string;
+  /** GitHub Enterprise Server's (or the local mock's) origins; "" is github.com. */
+  readonly AUTH_GITHUB_URL: string;
+  readonly AUTH_GITHUB_API_URL: string;
+  /** A generic OIDC provider's issuer and the name its button says; "" is unset. */
+  readonly AUTH_OIDC_ISSUER: string;
+  readonly AUTH_OIDC_NAME: string;
+}
+
+export type { AuthEnv as Env };

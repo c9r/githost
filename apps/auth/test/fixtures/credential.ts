@@ -122,7 +122,8 @@ const CREDENTIAL_FIXTURES = {
       rate: charged,
       viewer: null,
     },
-    match: ["principal", "kind", "limits", "scopes", "rate"],
+    // `rate` holds the window's reset, a time: its shape is the ratelimit aspect's to check.
+    match: ["principal", "kind", "limits", "scopes"],
   } satisfies Fixture<Credential.VerifyBody, Credential.Verified>,
   verifyASessionNoTokenLimits: {
     name: "verify a session: no token limits",
@@ -244,19 +245,19 @@ const CREDENTIAL_FIXTURES = {
     match: ["type"],
   } satisfies Fixture<Credential.VerifyBody, Credential.Verified>,
   anAudThatIsnT1To5WorkersIsTheCallerSError: {
-    name: "an aud that isn't 1 to 5 Workers is the caller's error",
+    name: "an aud that names no Worker, or one twice, is the caller's error",
     method: "POST",
     route: "/verify",
     path: "/verify",
     account: "person",
     caller: { kind: "raw", as: "person", token: "personal" },
     body: {
-      aud: ["repo", "auth", "api", "mcp", "web", "git"],
+      aud: ["repo", "repo"],
       rid: "req-5",
       meter: null,
     },
     status: 422,
-    answer: { type: "invalid", message: "aud: 1 to 5 Workers" },
+    answer: { type: "invalid", message: "aud: 1 to 7 Workers, each once" },
     match: ["type"],
   } satisfies Fixture<Credential.VerifyBody, Credential.Verified>,
   signInWithAFullPersonalToken: {

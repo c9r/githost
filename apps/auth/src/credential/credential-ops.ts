@@ -1,0 +1,566 @@
+// The credential aspect's ops (design/account.md, "Verify"): verify, the one place a principal seal is
+// minted; tokens; and web sessions. A raw credential is hashed and found by its hash: its text is
+// never stored. Every refusal of a credential is the same 401, so none says more than another.
+//
+// Interleaving: hashing and signing are the awaits. After the hash, the account row is read again
+// (refreshEntity) and the token row read fresh, so a revocation that landed meanwhile decides; the
+// charge and the touch are written in the synchronous stretch that follows. The seal is signed
+// last, from values already read.
+import {
+  CLAIMS_MS,
+  ISSUER_NAMES,
+  MAX_SEAL_AUD,
+  type IssuerName,
+  type Principal,
+} from "@githost/lib/claims";
+import { importSigningKey, signClaims } from "@githost/lib/claims-sign";
+import { HttpError } from "@githost/lib/http-error";
+import * as QueueSql from "@githost/lib/queue-sql";
+import * as Queue from "@githost/lib/queue";
+import type * as Rate from "@githost/lib/ratelimit";
+import type * as Account from "../account/account.ts";
+import * as AccountOps from "../account/account-ops.ts";
+import * as AccountSql from "../account/account-sql.ts";
+import * as RateLimitOps from "../ratelimit/ratelimit-ops.ts";
+import * as Credential from "./credential.ts";
+import * as CredentialSql from "./credential-sql.ts";
+
+const badCredentials = (): HttpError =>
+  new HttpError({ status: 401, ...Credential.BAD_CREDENTIALS });
+
+const invalid = (message: string): HttpError =>
+  new HttpError({ status: 422, type: "invalid", message });
+
+/** Read the account row again after an await: what landed meanwhile decides. */
+function refreshEntity(context: Account.Context): Account.Val {
+  const entity = AccountSql.select(context.sql);
+  if (entity === undefined)
+    throw new HttpError({
+      status: 404,
+      type: "not-found",
+      message: "Not Found",
+    });
+  context.entity = entity;
+  return entity;
+}
+
+/**
+ * The live stored token a raw credential is, in this account: its tail must name this account,
+ * its kind be one this aspect stores, and its row be live; anything else is the one 401.
+ */
+async function liveToken(
+  context: Account.Context,
+  credential: string,
+  now: number,
+): Promise<Credential.Val> {
+  const parsed = Credential.verifiable(credential);
+  if (
+    parsed === null ||
+    parsed.accountId !== context.entity.accountId ||
+    (parsed.kind !== "p" && parsed.kind !== "s")
+  )
+    throw badCredentials();
+  const hash = await Credential.hash(credential);
+  const entity = refreshEntity(context);
+  if (
+    entity.type === "Organization" ||
+    entity.revokedAt !== null ||
+    entity.retiredAt !== null
+  )
+    throw badCredentials();
+  const token = CredentialSql.selectByHash(context.sql, hash);
+  if (
+    token === undefined ||
+    token.accountId !== entity.accountId ||
+    token.kind !== parsed.kind ||
+    !Credential.isLive(token, now)
+  )
+    throw badCredentials();
+  return token;
+}
+
+/** A fine-grained token's narrowing; null for a session or a full token. */
+function limitsOf(token: Credential.Val): Credential.Limits | null {
+  if (token.kind === "s" || token.full) return null;
+  return {
+    permissions: token.permissions,
+    repositories: token.repositories,
+    refs: token.refs,
+    paths: token.paths,
+  };
+}
+
+/** The principal a token's seal names: who, and the token's own ceiling. Never authority. */
+function principalOf(entity: Account.Val, token: Credential.Val): Principal {
+  const limits = limitsOf(token);
+  return {
+    kind: entity.type === "Bot" ? "agent" : "user",
+    id: entity.accountId,
+    login: entity.login,
+    owner: entity.ownerId,
+    // An agent's chain is the tree aspect's; until it lands, an agent names none beyond its owner.
+    chain: [],
+    token:
+      limits === null
+        ? null
+        : {
+            id: token.tokenId,
+            scopes: limits.permissions,
+            repos: limits.repositories,
+            refs: limits.refs,
+            paths: limits.paths,
+          },
+    session: null,
+  };
+}
+
+function isIssuerName(value: unknown): value is IssuerName {
+  return ISSUER_NAMES.some((name) => name === value);
+}
+
+function isMeter(value: unknown): value is Rate.Meter {
+  if (!AccountOps.isRecord(value)) return false;
+  const { resource, cost, write, conditional } = value;
+  return (
+    (resource === "core" || resource === "graphql" || resource === "web") &&
+    typeof cost === "number" &&
+    Number.isSafeInteger(cost) &&
+    cost >= 0 &&
+    typeof write === "boolean" &&
+    typeof conditional === "boolean"
+  );
+}
+
+/** POST /verify's body: 422 on anything malformed (the caller's error, never a 401). */
+function parseVerifyBody(body: unknown): Credential.VerifyBody {
+  if (!AccountOps.isRecord(body)) throw invalid("Expected an object");
+  const { aud, rid, meter } = body;
+  if (
+    !Array.isArray(aud) ||
+    aud.length === 0 ||
+    aud.length > MAX_SEAL_AUD ||
+    new Set(aud).size !== aud.length ||
+    !aud.every(isIssuerName)
+  )
+    throw invalid("aud: 1 to " + MAX_SEAL_AUD + " Workers, each once");
+  if (typeof rid !== "string" || rid.length === 0 || rid.length > 128)
+    throw invalid("rid: the request's id");
+  if (meter !== null && !isMeter(meter)) throw invalid("meter");
+  return { aud, rid, meter };
+}
+
+/** What verify is asked: the raw credential, the Workers the seal is for, the request's id and meter. */
+interface CredentialVerifyParams extends Credential.VerifyBody {
+  readonly credential: string;
+  readonly now: number;
+}
+
+/**
+ * Verify a raw credential, charge its request, and mint its seal. A refused charge answers with no
+ * seal and the state to report. The seal's expiry is this object's clock plus lib's CLAIMS_MS: no
+ * caller supplies a time that reaches it.
+ */
+async function verify(
+  context: Account.Context,
+  params: CredentialVerifyParams,
+): Promise<Credential.Verified> {
+  const token = await liveToken(context, params.credential, params.now);
+  const entity = context.entity;
+  if (
+    token.lastUsedAt === null ||
+    params.now - token.lastUsedAt > Credential.TOUCH_MS
+  )
+    CredentialSql.touch(context.sql, token, params.now);
+  const rate =
+    params.meter === null
+      ? null
+      : RateLimitOps.charge(context.sql, {
+          accountId: entity.accountId,
+          meter: params.meter,
+          tokenId: token.kind === "s" ? null : token.tokenId,
+          now: params.now,
+        });
+  const answer = {
+    principal: {
+      accountId: entity.accountId,
+      login: entity.login,
+      type: entity.type,
+      ownerId: entity.ownerId,
+    },
+    kind: token.kind,
+    limits: limitsOf(token),
+    scopes: null,
+    expiresAt: token.expiresAt,
+    rate,
+    viewer: token.kind === "s" ? { siteAdmin: entity.siteAdmin } : null,
+  };
+  if (rate !== null && rate.refused !== null) return { seal: null, ...answer };
+  const key = await importSigningKey(context.env.PRINCIPAL_KEYS, {
+    iss: "auth",
+    ring: "principal",
+  });
+  const seal = await signClaims(
+    key,
+    {
+      sub: principalOf(entity, token),
+      aud: params.aud,
+      exp: params.now + CLAIMS_MS,
+      rid: params.rid,
+    },
+    params.now,
+  );
+  return { seal, ...answer };
+}
+
+const MAX_TOKEN_NAME = 255;
+const MAX_TOKEN_REPOSITORIES = 1000;
+const MAX_TOKEN_PATTERNS = 100;
+const MAX_PATTERN = 255;
+
+function isPatterns(value: unknown): value is string[] {
+  return (
+    Array.isArray(value) &&
+    value.length <= MAX_TOKEN_PATTERNS &&
+    value.every(
+      (p) => typeof p === "string" && p.length > 0 && p.length <= MAX_PATTERN,
+    )
+  );
+}
+
+function isPermissions(
+  value: unknown,
+): value is Record<string, "read" | "write"> {
+  return (
+    AccountOps.isRecord(value) &&
+    Object.values(value).every((p) => p === "read" || p === "write")
+  );
+}
+
+function isRepositories(value: unknown): value is "all" | number[] {
+  return (
+    value === "all" ||
+    (Array.isArray(value) &&
+      value.length <= MAX_TOKEN_REPOSITORIES &&
+      value.every(
+        (r) => typeof r === "number" && Number.isSafeInteger(r) && r > 0,
+      ))
+  );
+}
+
+/** POST /tokens' body: 422 on a bad field. `expiresAt` null takes the default; a year at most. */
+function parseTokenBody(
+  body: unknown,
+  now: number,
+): Credential.TokenCreateBody {
+  if (!AccountOps.isRecord(body)) throw invalid("Expected an object");
+  const { name, full, permissions, repositories, refs, paths, expiresAt } =
+    body;
+  if (typeof name !== "string" || name.length > MAX_TOKEN_NAME)
+    throw invalid("name");
+  if (typeof full !== "boolean") throw invalid("full");
+  if (!isPermissions(permissions))
+    throw invalid("permissions: names to read or write");
+  if (!isRepositories(repositories))
+    throw invalid('repositories: "all" or repository ids');
+  if (refs !== null && !isPatterns(refs))
+    throw invalid("refs: at most " + MAX_TOKEN_PATTERNS + " patterns");
+  if (paths !== null && !isPatterns(paths))
+    throw invalid("paths: at most " + MAX_TOKEN_PATTERNS + " patterns");
+  if (
+    expiresAt !== null &&
+    (typeof expiresAt !== "number" ||
+      !Number.isSafeInteger(expiresAt) ||
+      expiresAt <= now ||
+      expiresAt > now + Credential.MAX_TOKEN_MS)
+  )
+    throw invalid("expiresAt: within a year");
+  return { name, full, permissions, repositories, refs, paths, expiresAt };
+}
+
+/** A token as its listing shows it: never its hash. */
+function viewOf(token: Credential.Val): Credential.View {
+  return {
+    accountId: token.accountId,
+    tokenId: token.tokenId,
+    kind: token.kind,
+    name: token.name,
+    full: token.full,
+    permissions: token.permissions,
+    repositories: token.repositories,
+    refs: token.refs,
+    paths: token.paths,
+    expiresAt: token.expiresAt,
+    lastUsedAt: token.lastUsedAt,
+    revokedAt: token.revokedAt,
+    createdAt: token.createdAt,
+  };
+}
+
+/** What a new stored token is: its kind and limits, and the token that opened it (a session's). */
+interface CredentialMint extends Credential.TokenCreateBody {
+  readonly kind: Credential.StoredKind;
+  readonly openedBy: string | null;
+}
+
+/** A token as minted: its text, shown once, and its row. */
+interface CredentialMinted {
+  readonly token: string;
+  readonly val: Credential.Val;
+}
+
+const revoked = (): HttpError =>
+  new HttpError({
+    status: 409,
+    type: "revoked",
+    message: "The account is revoked",
+  });
+
+/** Mint a token. An organization holds none (422); a revoked or retired account gets none (409). */
+async function mint(
+  context: Account.Context,
+  params: CredentialMint,
+  now: number,
+): Promise<CredentialMinted> {
+  if (context.entity.type === "Organization")
+    throw new HttpError({
+      status: 422,
+      type: "organization",
+      message: "An organization holds no tokens",
+    });
+  const text = Credential.mint(params.kind, context.entity.accountId);
+  const hash = await Credential.hash(text);
+  const entity = refreshEntity(context);
+  if (entity.revokedAt !== null || entity.retiredAt !== null) throw revoked();
+  const { sql } = context;
+  if (params.kind === "s")
+    CredentialSql.deleteExpiredSessions(sql, entity.accountId, now);
+  else if (
+    CredentialSql.countLive(sql, entity.accountId, now) >=
+    CredentialSql.MAX_LIVE_TOKENS
+  )
+    throw new HttpError({
+      status: 422,
+      type: "too_many_tokens",
+      message:
+        "The account holds " +
+        CredentialSql.MAX_LIVE_TOKENS +
+        " live tokens; revoke one first",
+    });
+  const val = CredentialSql.insert(sql, {
+    accountId: entity.accountId,
+    tokenId: crypto.randomUUID(),
+    kind: params.kind,
+    name: params.name,
+    hash,
+    full: params.full,
+    permissions: params.permissions,
+    repositories: params.repositories,
+    refs: params.refs,
+    paths: params.paths,
+    expiresAt: params.expiresAt,
+    openedBy: params.openedBy,
+    createdAt: now,
+  });
+  if (params.kind === "p") scheduleRetentionAfterChange(context);
+  return { token: text, val };
+}
+
+/** A personal token: its default expiry when it names none. */
+async function createToken(
+  context: Account.Context,
+  body: Credential.TokenCreateBody,
+  now: number,
+): Promise<Credential.TokenCreated> {
+  const minted = await mint(
+    context,
+    {
+      ...body,
+      kind: "p",
+      openedBy: null,
+      expiresAt: body.expiresAt ?? now + Credential.DEFAULT_TOKEN_MS,
+    },
+    now,
+  );
+  return { token: minted.token, view: viewOf(minted.val) };
+}
+
+/** A web session for the account, opened by `openedBy`'s sign-in (null: sign-in's own). */
+async function openSession(
+  context: Account.Context,
+  openedBy: string | null,
+  now: number,
+): Promise<Credential.SessionOpened> {
+  const expiresAt = now + Credential.SESSION_MS;
+  const minted = await mint(
+    context,
+    {
+      kind: "s",
+      name: "",
+      full: true,
+      permissions: {},
+      repositories: "all",
+      refs: null,
+      paths: null,
+      expiresAt,
+      openedBy,
+    },
+    now,
+  );
+  return {
+    session: minted.token,
+    expiresAt,
+    account: AccountOps.publicView(context.entity),
+  };
+}
+
+/** Sign in with a full personal token: a web session. Any other credential is the one 401. */
+async function signIn(
+  context: Account.Context,
+  credential: string,
+  now: number,
+): Promise<Credential.SessionOpened> {
+  const token = await liveToken(context, credential, now);
+  if (token.kind !== "p" || !token.full) throw badCredentials();
+  return await openSession(context, token.tokenId, now);
+}
+
+/** End the web session the caller holds: its own raw token is the authority. Anything else: nothing. */
+async function endSession(
+  context: Account.Context,
+  credential: string,
+): Promise<void> {
+  const parsed = Credential.verifiable(credential);
+  if (parsed?.kind !== "s" || parsed.accountId !== context.entity.accountId)
+    return;
+  const hash = await Credential.hash(credential);
+  CredentialSql.deleteSession(context.sql, context.entity.accountId, hash);
+}
+
+const noSuchToken = (): HttpError =>
+  new HttpError({
+    status: 404,
+    type: "no-such-token",
+    message: "No such live token",
+  });
+
+/** Revoke a personal token; the sessions its sign-in opened end with it. */
+function revokeToken(
+  context: Account.Context,
+  tokenId: string,
+  now: number,
+): void {
+  const ref = { accountId: context.entity.accountId, tokenId };
+  const token = CredentialSql.select(context.sql, ref);
+  if (
+    token === undefined ||
+    token.kind !== "p" ||
+    !Credential.isLive(token, now)
+  )
+    throw noSuchToken();
+  CredentialSql.revoke(context.sql, ref, now);
+  CredentialSql.deleteSessionsOpenedBy(context.sql, ref);
+  scheduleRetentionAfterChange(context);
+}
+
+/** A new personal token in a live one's place, with its limits and its expiry's length; the old one ends. */
+async function rotateToken(
+  context: Account.Context,
+  tokenId: string,
+  now: number,
+): Promise<Credential.TokenRotated> {
+  const ref = { accountId: context.entity.accountId, tokenId };
+  const old = CredentialSql.select(context.sql, ref);
+  if (old === undefined || old.kind !== "p" || !Credential.isLive(old, now))
+    throw noSuchToken();
+  const minted = await mint(
+    context,
+    {
+      kind: "p",
+      name: old.name,
+      full: old.full,
+      permissions: old.permissions,
+      repositories: old.repositories,
+      refs: old.refs,
+      paths: old.paths,
+      expiresAt:
+        old.expiresAt === null ? null : now + (old.expiresAt - old.createdAt),
+      openedBy: null,
+    },
+    now,
+  );
+  // After the await: the old token may have been revoked meanwhile; ending it again changes nothing.
+  CredentialSql.revoke(context.sql, ref, now);
+  const sessions = CredentialSql.deleteSessionsOpenedBy(context.sql, ref);
+  scheduleRetentionAfterChange(context);
+  return {
+    token: minted.token,
+    view: viewOf(minted.val),
+    ended: { tokenId, sessions },
+  };
+}
+
+/**
+ * Say ended tokens are due to go at `dueAt`: set the wake mark and enqueue, unless it's already due
+ * as soon. An earlier time takes a new generation, so the message queued for the later one finds
+ * itself stale and does nothing.
+ */
+function scheduleRetention(context: Account.Context, dueAt: number): void {
+  const { sql, entity } = context;
+  const mark = CredentialSql.selectRetention(sql, entity.accountId);
+  if (mark !== undefined && mark.dueAt <= dueAt) return;
+  const generation = (mark?.generation ?? 0) + 1;
+  CredentialSql.upsertRetention(sql, {
+    accountId: entity.accountId,
+    dueAt,
+    generation,
+  });
+  QueueSql.enqueue(
+    sql,
+    { type: "credential/retention", generation },
+    { priority: Queue.PRIORITY_BACKGROUND, scheduled: dueAt },
+  );
+}
+
+/** Schedule retention for the account's ended tokens as they now stand. */
+function scheduleRetentionAfterChange(context: Account.Context): void {
+  const due = CredentialSql.nextEndedDue(context.sql, context.entity.accountId);
+  if (due !== null) scheduleRetention(context, due);
+}
+
+/**
+ * The retention message: stale (its generation isn't the mark's) does nothing. Otherwise the mark
+ * is cleared first, so a drop leaves it unset, then a page of ended tokens goes and the mark is set
+ * for the next.
+ */
+function retain(
+  context: Account.Context,
+  generation: number,
+  now: number,
+): void {
+  const { sql, entity } = context;
+  const mark = CredentialSql.selectRetention(sql, entity.accountId);
+  if (mark?.generation !== generation) return;
+  CredentialSql.deleteRetention(sql, entity.accountId);
+  const deleted = CredentialSql.pruneEnded(sql, now);
+  if (deleted >= CredentialSql.RETENTION_PAGE) scheduleRetention(context, now);
+  else scheduleRetentionAfterChange(context);
+}
+
+export type {
+  CredentialMint as Mint,
+  CredentialMinted as Minted,
+  CredentialVerifyParams as VerifyParams,
+};
+export {
+  createToken,
+  endSession,
+  openSession,
+  parseTokenBody,
+  parseVerifyBody,
+  retain,
+  revokeToken,
+  rotateToken,
+  signIn,
+  verify,
+  viewOf,
+};

@@ -28,7 +28,79 @@ const personPublic: Account.PublicView = {
   revokedAt: null,
 };
 
+const agentVal: Account.Val = {
+  ...personVal,
+  accountId: ACCOUNTS.agent,
+  login: "mona/helper",
+  type: "Bot",
+  name: "helper",
+  ownerId: ACCOUNTS.person,
+};
+
 const ACCOUNT_FIXTURES = {
+  authAsksWhetherAnAccountIsASiteAdministrator: {
+    name: "auth asks whether an account is a site administrator",
+    method: "GET",
+    route: "/site-admin",
+    path: "/site-admin",
+    account: "admin",
+    caller: {
+      kind: "service",
+      iss: "auth",
+      purpose: "site-admin",
+      for: "person",
+    },
+    body: null,
+    status: 200,
+    answer: { siteAdmin: true },
+    match: ["siteAdmin"],
+  } satisfies Fixture<null, Account.SiteAdmin>,
+  anAgentAsksWhoItIsItsAccountSessionAndBudget: {
+    name: "an agent asks who it is: its account, session and budget",
+    method: "GET",
+    route: "/whoami",
+    path: "/whoami",
+    account: "agent",
+    caller: { kind: "seal", as: "agent", token: "full" },
+    body: null,
+    status: 200,
+    answer: {
+      account: agentVal,
+      session: null,
+      budget: {
+        budget: null,
+        spent: 0,
+        allotted: 0,
+        unpriced: [],
+        exhaustedAt: null,
+      },
+    },
+    match: ["session", "budget"],
+  } satisfies Fixture<null, Account.WhoAmI>,
+  aPersonAsksWhoTheyAreNoSessionNoBudget: {
+    name: "a person asks who they are: no session, no budget",
+    method: "GET",
+    route: "/whoami",
+    path: "/whoami",
+    account: "person",
+    caller: { kind: "seal", as: "person", token: "session" },
+    body: null,
+    status: 200,
+    answer: { account: personVal, session: null, budget: null },
+    match: ["session", "budget"],
+  } satisfies Fixture<null, Account.WhoAmI>,
+  whoamiIsTheAccountItselfOnly: {
+    name: "whoami is the account itself only",
+    method: "GET",
+    route: "/whoami",
+    path: "/whoami",
+    account: "person",
+    caller: { kind: "seal", as: "stranger", token: "session" },
+    body: null,
+    status: 403,
+    answer: { type: "forbidden", message: "Only the account itself" },
+    match: ["type"],
+  } satisfies Fixture<null, Account.WhoAmI>,
   constructAPerson: {
     name: "construct a person",
     method: "POST",
@@ -114,7 +186,7 @@ const ACCOUNT_FIXTURES = {
       name: "Mona",
     },
     status: 409,
-    answer: { type: "exists", message: "The account exists" },
+    answer: { type: "constructed", message: "The account exists" },
     match: ["type"],
   } satisfies Fixture<Account.CreateBody, Account.Val>,
   constructionFromAFrontIsRefused: {
@@ -167,7 +239,7 @@ const ACCOUNT_FIXTURES = {
     caller: { kind: "anonymous" },
     body: null,
     status: 404,
-    answer: { type: "not_found", message: "Not found" },
+    answer: { type: "not-found", message: "Not found" },
     match: ["type"],
   } satisfies Fixture<null, Account.View>,
   theAccountChangesItsOwnProfile: {

@@ -70,6 +70,7 @@ const row: Credential.Row = {
   lastUsedAt: null,
   revokedAt: null,
   createdAt: 0,
+  openedBy: null,
 };
 
 void describe("fromRow", () => {

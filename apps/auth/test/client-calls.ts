@@ -53,6 +53,16 @@ const CALLS = {
     const ref = refOf(f);
     return AccountClient.updateProfile(access, ref, f.body);
   },
+  "GET /whoami": (f: AnyFixture, sent: Sent[]) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+    return AccountClient.whoAmI(access, ref);
+  },
+  "GET /site-admin": (f: AnyFixture, sent: Sent[]) => {
+    const access = account(f, sent);
+    const ref = refOf(f);
+    return AccountClient.getSiteAdmin(access, ref);
+  },
   "PUT /site-admin": (
     f: Fixture<{ readonly siteAdmin: boolean }, unknown>,
     sent: Sent[],
