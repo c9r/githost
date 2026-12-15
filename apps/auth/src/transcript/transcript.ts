@@ -6,6 +6,8 @@ import type * as Session from "../session/session.ts";
 
 /** One append at most: the runner sends 4 MiB pieces. */
 const MAX_PIECE = 4 << 20;
+/** The most one read returns, whatever `limit` asks: a part can be MAX_PIECE or more (merged). */
+const PAGE_BYTES = 1 << 20;
 /** The bytes kept of a transcript: past this, its oldest parts go. */
 const MAX_BYTES = 512 << 20;
 /**
@@ -157,6 +159,7 @@ export {
   MOVE_PER_PASS,
   MAX_PIECE,
   OPEN_AFTER_END_MS,
+  PAGE_BYTES,
   SMALL,
   TRANSCRIPT_DAYS,
 };

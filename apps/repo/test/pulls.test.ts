@@ -180,6 +180,11 @@ describe("pulls: reviews", () => {
         T0 + 2,
       );
       const approved = PullsSql.select(access.context.sql, 1001, n);
+      const verdictsBefore = PullsSql.selectLatestVerdicts(
+        access.context.sql,
+        n,
+        31,
+      );
       PullsOps.moveHead(
         access,
         agent,
@@ -201,8 +206,30 @@ describe("pulls: reviews", () => {
         n,
         review.reviewId,
       )?.state;
-      return { ownApproval, approved, moved, dismissed };
+      const verdictsAfter = PullsSql.selectLatestVerdicts(
+        access.context.sql,
+        n,
+        31,
+      );
+      return {
+        ownApproval,
+        approved,
+        moved,
+        dismissed,
+        verdictsBefore,
+        verdictsAfter,
+        revisionAfter: PullsSql.selectRevision(access.context.sql, n),
+      };
     });
+    // What the Tenant's review list carries: each reviewer's latest, at the revision it was given;
+    // the head's move makes the pull's revision 2, so the dismissal is plainly not current.
+    expect(out.verdictsBefore).toEqual([
+      { authorId: OWNER, state: "APPROVED", revision: 1 },
+    ]);
+    expect(out.verdictsAfter).toEqual([
+      { authorId: OWNER, state: "DISMISSED", revision: 1 },
+    ]);
+    expect(out.revisionAfter).toBe(2);
     expect(out.ownApproval).toBe(422);
     expect(out.approved?.reviewState).toBe("approved");
     expect(out.approved?.waitingOn).toEqual({
