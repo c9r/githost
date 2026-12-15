@@ -11,6 +11,7 @@ import type { SearchIssue, SearchPage, SearchRepo } from "../api";
 import { repoPath } from "../format";
 import { gap } from "../gaps";
 import { reviewsPage } from "../reviews/read";
+import type { IssueQuery } from "./issue-query";
 import type { Services } from "../services/request";
 
 /** Results a page lists. */
@@ -83,56 +84,7 @@ export async function recentRepos(
   return page.repos.map((r) => ({ name: `${r.ownerLogin}/${r.name}` }));
 }
 
-/** An issue search as repo answers it: words in titles, and the qualifiers it maps onto filters. */
-export interface IssueQuery {
-  /** The words, without qualifiers; null for none. */
-  readonly words: string | null;
-  readonly state: "open" | "closed" | "all";
-  readonly kind: "issue" | "pull" | null;
-  readonly filter: "involved" | "authored" | "all";
-  /** Qualifiers repo doesn't answer yet, as typed: searched without them. */
-  readonly ignored: readonly string[];
-}
-
-/**
- * `q` as repo's reviews read takes it: is:open, is:closed, is:merged, is:issue, is:pr,
- * author:@me and involves:@me narrow the read; any other qualifier is ignored (and said so).
- * `base` is the page's own narrowing: Involving you starts from involves:@me.
- */
-export function issueQuery(
-  q: string,
-  base: Pick<IssueQuery, "filter" | "kind" | "state">,
-): IssueQuery {
-  let { state, kind, filter } = base;
-  const words: string[] = [];
-  const ignored: string[] = [];
-  for (const t of q.split(/\s+/).filter((w) => w !== "")) {
-    const m = /^(-?[a-z-]+):(.+)$/i.exec(t);
-    if (m === null) {
-      words.push(t);
-      continue;
-    }
-    const [, key, value] = m;
-    const k = key!.toLowerCase();
-    const v = value!.toLowerCase();
-    if (k === "is" && (v === "open" || v === "closed")) state = v;
-    else if (k === "is" && v === "merged") {
-      state = "closed";
-      kind = "pull";
-    } else if (k === "is" && v === "issue") kind = "issue";
-    else if (k === "is" && (v === "pr" || v === "pull")) kind = "pull";
-    else if (k === "author" && v === "@me") filter = "authored";
-    else if (k === "involves" && v === "@me") filter = "involved";
-    else ignored.push(t);
-  }
-  return {
-    words: words.length > 0 ? words.join(" ") : null,
-    state,
-    kind,
-    filter,
-    ignored,
-  };
-}
+export { issueQuery, type IssueQuery } from "./issue-query";
 
 /** Issues and pull requests matching `q` (lib/search/read.ts issueQuery), newest update first. */
 export async function searchIssues(
@@ -151,12 +103,17 @@ export async function searchIssues(
     limit: SEARCH_LISTED,
   });
   const iso = (ms: number) => new Date(ms).toISOString();
+  // is:merged: repo's state "closed" holds merged and unmerged alike; keep the merged. A page can
+  // come up short, which cursor paging tolerates.
+  const rows = q.merged
+    ? found.rows.filter((r) => r.entry.state === "merged")
+    : found.rows;
   return {
     page: {
       // No count: the merged reviews page by cursor and don't total.
-      total_count: gap("issue-search-body", found.rows.length),
+      total_count: gap("issue-search-body", rows.length),
       incomplete_results: false,
-      items: found.rows.map(({ entry: e, repo, author }) => {
+      items: rows.map(({ entry: e, repo, author }) => {
         const [owner = "", name = repo] = repo.split("/");
         return {
           number: e.number,
