@@ -7,13 +7,10 @@ import type * as Dispatch from "../ci/ci-dispatch.ts";
 
 interface RunnerPort {
   /**
-   * Hand `dispatch` to its Runner. `token` is the runner's credential until its jobs have their own:
-   * a `dispatch` claim for this dispatch only (plat-record's), null until lib states it.
+   * Hand `dispatch` (of repository `repoId`) to its Runner, with the runner's credential until its
+   * jobs have their own: `dispatch` claims for this dispatch only, minted by the port.
    */
-  dispatch(
-    dispatch: Dispatch.Wire,
-    token: string | null,
-  ): Promise<Dispatch.Sent>;
+  dispatch(dispatch: Dispatch.Wire, repoId: number): Promise<Dispatch.Sent>;
 }
 
 export type { RunnerPort as Port };
