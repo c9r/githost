@@ -104,7 +104,7 @@ function parseConfig(
   } catch {
     return unprocessable("config.url is not a URL");
   }
-  const refused = hookTargetRefusal(u, c.env);
+  const refused = hookTargetRefusal(u);
   if (refused !== null) unprocessable(`config.url ${refused}`);
   const ct = o.content_type ?? prev?.content_type ?? "form";
   if (ct !== "json" && ct !== "form")
