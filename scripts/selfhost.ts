@@ -8,6 +8,11 @@
 //                 [--deployed <tag>]   (what an instance runs, when it predates the version record)
 //                 [--prune [--yes]]    (delete the D1 databases and queues this release no longer uses)
 //                 [--accept-reserved]  (deploy although accounts hold logins this release reserves)
+//                 [--rate-limit-namespace N]  (the anonymous rate limiter's id, unique in the account)
+//                 [--env prod|staging]  (which of the secrets folder's files: githost-auth.<env>.env, githost-gateway.<env>.env)
+//                 [--auth-env prod|staging]  (whose githost-auth file the sign-in pairs come from; default --env's)
+//                 [--sign-in google[,github,oidc]]  (only these providers, though the auth file has others)
+//                 [--check | --no-check]  (after the deploy, the checks and their summary; on with --acceptance)
 //                 [--secrets-dir DIR]  (where the instance's secret values are kept, outside the checkout;
 //                                       default ~/.config/githost/secrets/<hostname>)
 //
@@ -15,7 +20,10 @@
 // `git pull` is the upgrade. It talks to Cloudflare only through `cf` (scripts/selfhost/cf.ts).
 // In order:
 //   1. the instance's settings (githost.config.jsonc: asked for once, then read)
-//   2. the Cloudflare account (cf auth whoami), and the version the instance runs: refuses to go
+//   2. the Cloudflare account: cf's profile `githost` (CLOUDFLARE_AUTH_PROFILE names another),
+//      signed in once with `cf auth create githost`; the account is the one holding the host's
+//      zone, refused when the profile can't reach it; the profile is bound to this checkout
+//      (`cf auth activate`), and the version the instance runs: refuses to go
 //      past a required stop it hasn't run (scripts/selfhost/stops.ts), or over accounts whose
 //      logins this release reserves (scripts/selfhost/reserved.ts); then the preflight, read-only
 //      (scripts/selfhost/preflight.ts): refuses uncommitted changes to tracked files, an account
@@ -25,7 +33,8 @@
 //   4. D1 databases, the R2 bucket and its lifecycle rules, queues (all read from
 //      apps/gateway/resources.ts, so a resource added there is created next run)
 //   5. container images: CI's prebuilt image for this checkout, copied into the account's registry
-//      and pinned by digest (or built with Docker, --images docker)
+//      and pinned by digest; one that can't be read without a token is built by the deploy when
+//      Docker is running (or every one, --images docker)
 //   6. resolve the instance (scripts/selfhost/instance.ts: what both Workers' cloudflare.config.ts
 //      read); generate the secrets that don't exist yet; build the web UI for it
 //   7. apply D1 migrations, then `cf deploy` the gateway and the web UI (Durable Objects and
@@ -33,12 +42,14 @@
 //   8. migrate: ask the deployed gateway to bring every store's schema up to date
 //   9. record the version it deployed (in the instance's bucket), print the URL, the first-admin
 //      claim link, and what to register with sign-in providers
+//  10. with --acceptance, the checks (scripts/selfhost/check.ts): their summary holds no secrets
 //
 // --dry-run runs all of it with the real `cf` against a stand-in for Cloudflare's API on loopback
 // (scripts/selfhost/dry-api.ts) and a local stand-in registry, and deploys with `cf deploy
 // --dry-run`, which builds and checks each Worker: everything short of uploading. Its pretend
 // account persists in .cloudflare/selfhost-dry-run.json, so a second dry run shows what a rerun
 // would do (nothing new).
+import { spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import {
   chmodSync,
@@ -91,7 +102,9 @@ import { INSTANCE_ENV } from "./selfhost/instance.ts";
 import {
   PROVIDER_KEYS,
   defaultSecretsDir,
+  SECRETS_ENVS,
   envFileName,
+  type SecretsEnv,
   inside,
   providerCredentials,
   readEnvFile,
@@ -136,6 +149,7 @@ import {
   dryCf,
   isNotFound,
   jsonOf,
+  authProfile,
   realCf,
   said,
   type CfResult,
@@ -193,6 +207,7 @@ const { values: flags } = parseArgs({
     prefix: { type: "string" },
     images: { type: "string" },
     "image-source": { type: "string" },
+    "rate-limit-namespace": { type: "string" },
     acceptance: { type: "boolean" },
     "new-claim": { type: "boolean", default: false },
     rotate: { type: "string", multiple: true, default: [] },
@@ -208,6 +223,18 @@ const { values: flags } = parseArgs({
     prune: { type: "boolean", default: false },
     "accept-reserved": { type: "boolean", default: false },
     "secrets-dir": { type: "string" },
+    // Which of the folder's environments this instance's files are: githost-auth.<env>.env and
+    // githost-gateway.<env>.env. A staging instance's keys never touch production's.
+    env: { type: "string", default: "prod" },
+    // The environment whose auth file the sign-in pairs come from, when not --env's own: a staging
+    // instance can sign in through production's Google client (its callback added there).
+    "auth-env": { type: "string" },
+    // Only these providers (comma-separated), though the auth file has others: a GitHub app's
+    // single callback can't serve a second host.
+    "sign-in": { type: "string" },
+    // After the deploy, the checks (scripts/selfhost/check.ts) against the instance, ending in a
+    // summary with no secrets. On by default with --acceptance; --no-check skips them.
+    check: { type: "boolean" },
     yes: { type: "boolean", short: "y", default: false },
     help: { type: "boolean", short: "h", default: false },
   },
@@ -229,6 +256,13 @@ const fail: (msg: string) => never = (msg) => {
 /** A flag's or an environment variable's value; given empty (""), it reads as not given. */
 const given = (v: string | undefined): string | undefined =>
   v === "" ? undefined : v;
+/** Docker is running here: `cf deploy` builds an image it isn't given from its Dockerfile. */
+const dockerRunning = (): boolean =>
+  spawnSync("docker", ["info"], { stdio: "ignore", timeout: 20_000 }).status ===
+  0;
+/** An account id as output shows it: enough to tell accounts apart, not the whole id. */
+const masked = (id: string | undefined): string =>
+  id === undefined || id === "" ? "(none)" : `${id.slice(0, 4)}…`;
 
 if (flags.help) {
   const lines = readFileSync(new URL(import.meta.url), "utf8")
@@ -265,6 +299,12 @@ if (imagesFlag !== undefined) cfg.images.from = imagesFlag;
 if (sourceFlag !== undefined)
   cfg.images.source = sourceFlag.replace(/\/+$/, "");
 if (flags.acceptance !== undefined) cfg.acceptance = flags.acceptance;
+const nsFlag = given(flags["rate-limit-namespace"]);
+if (nsFlag !== undefined) {
+  if (!/^[1-9][0-9]*$/.test(nsFlag))
+    fail(`--rate-limit-namespace ${nsFlag}: a positive whole number.`);
+  cfg.rateLimitNamespace = nsFlag;
+}
 // The config file may leave the hostname and the account out or empty: both read as unset.
 if (cfg.host === undefined || cfg.host === "") {
   if (!interactive())
@@ -312,19 +352,30 @@ if (
   fail(
     `sourceRepo "${cfg.sourceRepo}" must be a repository's https:// URL (its docs' source links go there).`,
   );
-if (
-  given(process.env.GITHOST_GHCR_TOKEN) !== undefined &&
-  given(process.env.GITHOST_GHCR_USER) === undefined
-)
+if (!(SECRETS_ENVS as readonly string[]).includes(flags.env))
+  fail(`--env ${flags.env}: one of ${SECRETS_ENVS.join(", ")}.`);
+const secretsEnv = flags.env as SecretsEnv;
+if (flags.check === true && !cfg.acceptance)
   fail(
-    "GITHOST_GHCR_TOKEN is set without GITHOST_GHCR_USER: set it to the GitHub user the token belongs to.",
+    "--check needs the acceptance interface (--acceptance): the checks sign in with its token.",
   );
+const authEnvFlag = given(flags["auth-env"]) ?? secretsEnv;
+if (!(SECRETS_ENVS as readonly string[]).includes(authEnvFlag))
+  fail(`--auth-env ${authEnvFlag}: one of ${SECRETS_ENVS.join(", ")}.`);
+const authEnv = authEnvFlag as SecretsEnv;
+const signInOnly = given(flags["sign-in"])
+  ?.split(",")
+  .map((s) => s.trim())
+  .filter((s) => s !== "");
+for (const id of signInOnly ?? [])
+  if (!PROVIDERS.some((p) => p.id === id))
+    fail(`--sign-in ${id}: one of ${PROVIDERS.map((p) => p.id).join(", ")}.`);
 // A provider's client id is a secret: none is committed, or kept in this config.
 for (const id of ["github", "google", "oidc"] as const) {
   const block: object | undefined = cfg.signin?.[id];
   if (block !== undefined && "clientId" in block)
     fail(
-      `signin.${id}.clientId: a client id is a secret, kept in the secrets folder with its client secret. Move it to ${envFileName("auth", "prod")} as ${id.toUpperCase()}_CLIENT_ID (docs/selfhost/signin.md), and remove it from ${flags.config}.`,
+      `signin.${id}.clientId: a client id is a secret, kept in the secrets folder with its client secret. Move it to ${envFileName("auth", secretsEnv)} as ${id.toUpperCase()}_CLIENT_ID (docs/selfhost/signin.md), and remove it from ${flags.config}.`,
     );
 }
 // The secrets folder: outside the checkout. A dry run writes only to its own (beside its pretend
@@ -337,10 +388,33 @@ if (!dryRun && inside(secretsDir, root))
   fail(
     `--secrets-dir ${secretsDir} is inside the checkout: secrets are kept outside it, so no commit or copy of the checkout carries them.`,
   );
-const authFile = join(secretsDir, envFileName("auth", "prod"));
-const gatewayFile = join(secretsDir, envFileName("gateway", "prod"));
-const creds = providerCredentials(authFile);
-if ("error" in creds) fail(creds.error);
+const authFile = join(secretsDir, envFileName("auth", authEnv));
+const gatewayFile = join(secretsDir, envFileName("gateway", secretsEnv));
+// GHCR's read:packages token, for private image packages (CI): GITHOST_GHCR_USER and
+// GITHOST_GHCR_TOKEN. Without one, the images are pulled anonymously, or built with Docker
+// (step 5). Used only for the registry's token endpoint; never written.
+const ghcrUser = given(process.env.GITHOST_GHCR_USER);
+const ghcrToken = given(process.env.GITHOST_GHCR_TOKEN);
+if (ghcrToken !== undefined && ghcrUser === undefined)
+  fail(
+    "GITHOST_GHCR_TOKEN is set without GITHOST_GHCR_USER: set it to the GitHub user the token belongs to.",
+  );
+const allCreds = providerCredentials(authFile);
+if ("error" in allCreds) fail(allCreds.error);
+const creds = allCreds;
+if (signInOnly !== undefined) {
+  for (const id of signInOnly)
+    if (!creds.on.some((c) => c.keys.id === id))
+      fail(
+        `--sign-in ${id}: ${authFile} has no ${id.toUpperCase()}_CLIENT_ID and ${id.toUpperCase()}_CLIENT_SECRET.`,
+      );
+  const off = creds.on.filter((c) => !signInOnly.includes(c.keys.id));
+  creds.on = creds.on.filter((c) => signInOnly.includes(c.keys.id));
+  if (off.length > 0)
+    say(
+      `  sign-in: only ${signInOnly.join(", ")} (--sign-in); ${off.map((c) => c.keys.id).join(", ")} in ${envFileName("auth", authEnv)} left off`,
+    );
+}
 const providersOn = new Set(creds.on.map((c) => c.keys.id));
 if (providersOn.has("oidc") && (cfg.signin?.oidc?.issuer ?? "") === "")
   fail(
@@ -380,26 +454,71 @@ const dry = dryRun
 const cf = dry ?? realCf(givenAccountOpt);
 // The dry run's DNS is its pretend account's, so it never depends on the network.
 const lookup = dry !== undefined ? dryLookup(dry.state) : dnsLookup();
+// From the checkout's root, which holds no cloudflare.config.ts (each app's folder does, and cf
+// loads it first there). The profile is the second guard: realCf sets it on every call.
+const profile = authProfile();
 const who = await cf.run(["auth", "whoami", "--json"]);
 const whoami =
   who.code === 0
     ? jsonOf<{
         authenticated?: boolean;
+        error?: string;
         accounts?: { id: string; name: string }[];
       }>(who, "cf auth whoami")
     : {};
 if (whoami.authenticated !== true)
   fail(
-    "cf isn't signed in. Run `pnpm exec cf auth login` (or set CLOUDFLARE_API_TOKEN), then rerun.",
+    `cf's profile ${profile} isn't signed in (cf said: ${who.code === 0 ? (whoami.error ?? "not authenticated") : said(who)}). Run \`cf auth create ${profile}\` (from this checkout: \`pnpm exec cf auth create ${profile}\`), then rerun.`,
   );
 const accounts = whoami.accounts ?? [];
+// The account that holds the host's zone: the only one a Worker can take the hostname on. A
+// profile signed in to another account is refused here, before anything is created.
+const zoneOf = async (): Promise<
+  { name: string; account: { id: string; name?: string } } | undefined
+> => {
+  const labels = host.split(".");
+  for (let i = 0; i <= labels.length - 2; i++) {
+    const name = labels.slice(i).join(".");
+    const z = await cf.run(["zones", "list", "--name", name]);
+    if (z.code !== 0) fail(`cf zones list --name ${name} failed:\n${said(z)}`);
+    const zones = jsonOf<
+      | { name: string; account: { id: string; name?: string } }[]
+      | { result?: { name: string; account: { id: string; name?: string } }[] }
+    >(z, "cf zones list");
+    const list = Array.isArray(zones) ? zones : (zones.result ?? []);
+    const found = list.find((x) => x.name === name);
+    if (found !== undefined) return found;
+  }
+  return undefined;
+};
+const zone = await zoneOf();
+if (zone === undefined)
+  fail(
+    `cf's profile ${profile} reaches no zone for ${host}: it's signed in to an account that doesn't hold ${host.split(".").slice(-2).join(".")}. Sign it in to the one that does: \`cf auth create ${profile}\`.`,
+  );
+if (
+  cfg.accountId !== undefined &&
+  cfg.accountId !== "" &&
+  cfg.accountId !== zone.account.id
+)
+  fail(
+    `${zone.name} is on account ${masked(zone.account.id)}, not ${masked(cfg.accountId)} (--account or ${flags.config}): a Worker takes a hostname only on its zone's account.`,
+  );
+if (accounts.some((a) => a.id === zone.account.id))
+  cfg.accountId = zone.account.id;
+// Bind the profile to this checkout, so a `cf` run by hand here signs in as the deploy does, not
+// with the machine's default login. Idempotent: binding it again changes nothing.
+if (!dryRun) {
+  const a = await cf.run(["auth", "activate", profile, root]);
+  if (a.code !== 0) fail(`cf auth activate ${profile} failed:\n${said(a)}`);
+}
 if (
   cfg.accountId !== undefined &&
   cfg.accountId !== "" &&
   !accounts.some((a) => a.id === cfg.accountId)
 )
   fail(
-    `account ${cfg.accountId} (githost.config.jsonc) isn't one this login can use.`,
+    `account ${masked(cfg.accountId)} (githost.config.jsonc) isn't one this login can use.`,
   );
 if (cfg.accountId === undefined || cfg.accountId === "") {
   const [only] = accounts;
@@ -420,7 +539,9 @@ if (cfg.accountId === undefined || cfg.accountId === "") {
 }
 cf.setAccount(cfg.accountId);
 const accountName = accounts.find((a) => a.id === cfg.accountId)?.name ?? "";
-say(`  ${accountName} (${cfg.accountId})`);
+say(
+  `  ${accountName} (${masked(cfg.accountId)}), through cf's profile ${profile}`,
+);
 // A dry run's account is pretend: it never saves one, so the real run that follows asks the real login.
 if (saveConfig(flags.config, dryRun ? withAccount(cfg, givenAccount) : cfg)) {
   const shown = relative(process.cwd(), flags.config);
@@ -683,7 +804,7 @@ try {
   step("Preflight");
   const findings = [
     ...checkCheckout(git, { dryRun }),
-    checkR2(r2List, `${accountName} (${cfg.accountId})`),
+    checkR2(r2List, `${accountName} (${masked(cfg.accountId)})`),
     ...(await checkHostname(cfg.host, lookup, { first: !instanceExists })),
   ];
   for (const l of findingLines(findings)) say(`  ${l}`);
@@ -862,10 +983,6 @@ try {
       dstBase = `https://${CF_REGISTRY}`;
     let sourceBase = `https://${cfg.images.source.split("/")[0]}`;
     const sourcePath = cfg.images.source.split("/").slice(1).join("/");
-    // A private package (GHCR): a token with read:packages, and the user it belongs to, for the
-    // registry's token endpoint only. Never written anywhere.
-    const ghcrToken = given(process.env.GITHOST_GHCR_TOKEN);
-    const ghcrUser = given(process.env.GITHOST_GHCR_USER);
     const sourceAuth =
       ghcrToken !== undefined
         ? { token: `${ghcrUser ?? ""}:${ghcrToken}` }
@@ -921,19 +1038,31 @@ try {
             tag,
             name: `${CF_REGISTRY}/${dstRepo}`,
           },
-          log: (s) => say(`    ${s}`),
+          log: (s) =>
+            say(`    ${s.replaceAll(cfg.accountId!, masked(cfg.accountId))}`),
         });
       } catch (e) {
-        if (/^no image /.test((e as Error).message))
+        const msg = (e as Error).message;
+        const unreadable =
+          /^no image /.test(msg) || /token 40[13]|private package/.test(msg);
+        // Not readable without a token (a private package), or not published: built here
+        // instead, by the deploy, when Docker is running.
+        if (unreadable && ghcrToken === undefined && dockerRunning()) {
+          say(
+            `  ${img.key}: not readable from ${cfg.images.source} without a token; the deploy builds it with Docker`,
+          );
+          continue;
+        }
+        if (unreadable)
           fail(
-            `${(e as Error).message}. CI hasn't published the ${img.key} image for this checkout yet (.github/workflows/images.yml builds it on every push to main that changes it), or the package is private and ${ghcrToken !== undefined ? "GITHOST_GHCR_TOKEN's user can't see it" : "needs GITHOST_GHCR_TOKEN"} (GitHub can answer "not found" for both). Wait for the workflow, see docs/selfhost/index.md "Container images", or build it yourself with --images docker (needs Docker).`,
+            `${msg}. CI hasn't published the ${img.key} image for this checkout yet (.github/workflows/images.yml builds it on every push to main that changes it), or the package is private${ghcrToken !== undefined ? " and GITHOST_GHCR_TOKEN's user can't see it" : ""} (GitHub can answer "not found" for both). Make the packages public, start Docker (Docker Desktop or OrbStack) so the deploy builds the images itself, or see docs/selfhost/index.md "Container images".`,
           );
         throw e;
       }
       images[`${img.className}/${img.key}`] =
         `${CF_REGISTRY}/${dstRepo}@${digest}`;
       say(
-        `  ${img.key} ${tag} -> ${CF_REGISTRY}/${dstRepo}@${digest.slice(0, 19)}…`,
+        `  ${img.key} ${tag} -> ${CF_REGISTRY}/${masked(cfg.accountId)}/${rn(`githost-${img.key}`)}@${digest.slice(0, 19)}…`,
       );
     }
   } else
@@ -1010,7 +1139,7 @@ try {
     say(`  kept in ${dryRun ? relative(root, gatewayFile) : gatewayFile}`);
   } else
     say(
-      `  ${secretsDir}: read only (a dry run writes nothing to a folder it's given); would keep ${Object.keys(keepNow).join(", ")} in ${envFileName("gateway", "prod")}`,
+      `  ${secretsDir}: read only (a dry run writes nothing to a folder it's given); would keep ${Object.keys(keepNow).join(", ")} in ${envFileName("gateway", secretsEnv)}`,
     );
   // This run's uploads reach cf in a file only this user can read, removed as soon as the deploy ends.
   const uploadDir = mkdtempSync(join(tmpdir(), "githost-selfhost-"));
@@ -1103,7 +1232,18 @@ try {
   ) => {
     say(`  cf deploy ${what}`);
     const r = await cf.deploy(d);
-    if (r.code !== 0) fail(`cf deploy (${what}) failed:\n${said(r)}`);
+    // The whole of it, kept: a deploy that fails partway can say why well before its last lines.
+    const logFile = join(
+      root,
+      ".cloudflare/logs",
+      `${d.worker}-${new Date().toISOString().replace(/[:.]/g, "-")}.log`,
+    );
+    mkdirSync(join(logFile, ".."), { recursive: true });
+    writeFileSync(logFile, `${r.stdout}\n---- stderr ----\n${r.stderr}`);
+    if (r.code !== 0)
+      fail(
+        `cf deploy (${what}) failed; its whole log: ${relative(root, logFile)}\n${said(r)}`,
+      );
   };
   const gateway = (instanceFile: string, withSecrets: boolean) =>
     deploy(`the gateway (${gatewayName})`, {
@@ -1292,6 +1432,30 @@ try {
     say("  then rerun with --prune to delete them.");
   } else if (flags.prune && named.length === 0)
     say("\n  --prune: nothing this release no longer uses.");
+  // The checks, against what was just deployed: the battery, the push limits, subrequest counts,
+  // the rate limiter. Their summary holds no secrets (scripts/selfhost/check.ts).
+  const checkArgs = [
+    "--host",
+    host,
+    "--env",
+    secretsEnv,
+    ...(secretsDirFlag !== undefined ? ["--secrets-dir", secretsDir] : []),
+  ];
+  if (flags.check ?? cfg.acceptance) {
+    step("Checks");
+    if (dryRun)
+      say(
+        `  a dry run deploys nothing to check; the real run ends with: node scripts/selfhost/check.ts ${checkArgs.join(" ")}`,
+      );
+    else {
+      const c = spawnSync(
+        process.execPath,
+        [join(root, "scripts/selfhost/check.ts"), ...checkArgs],
+        { stdio: "inherit" },
+      );
+      if (c.status !== 0) process.exitCode = 1;
+    }
+  }
   if (dry !== undefined) {
     const count = (e: string) => dry.log.filter((l) => l.effect === e).length;
     say(

@@ -24,8 +24,11 @@ import {
 import { homedir } from "node:os";
 import { join, relative, resolve } from "node:path";
 
-/** The two environments a Worker's secrets are kept for. */
-export type SecretsEnv = "dev" | "prod";
+/** The environments a Worker's secrets are kept for. */
+export type SecretsEnv = "dev" | "staging" | "prod";
+
+/** Every environment a folder can keep files for: each instance's keys stay in its own. */
+export const SECRETS_ENVS: readonly SecretsEnv[] = ["dev", "staging", "prod"];
 
 /** Values by name. */
 export type SecretValues = Record<string, string>;
@@ -145,23 +148,23 @@ export function providerCredentials(
 /** What each file in the folder is, for its README. */
 const KNOWN: { match: RegExp; what: string; readBy: string }[] = [
   {
-    match: /^githost-auth\.(dev|prod)\.env$/,
-    what: "Sign-in providers' client ids and secrets (GITHUB_CLIENT_ID, GITHUB_CLIENT_SECRET, GOOGLE_…, OIDC_…), from each provider's app registration. A provider is on when both of its keys are here.",
+    match: /^githost-auth\.(dev|staging|prod)\.env$/,
+    what: "One environment's sign-in providers' client ids and secrets (GITHUB_CLIENT_ID, GITHUB_CLIENT_SECRET, GOOGLE_…, OIDC_…), from each provider's app registration; a provider is on when both of its keys are here.",
     readBy:
-      "prod: `pnpm selfhost`, which sets them as the gateway's AUTH_*_CLIENT_ID and AUTH_*_CLIENT_SECRET secrets. dev: local runs.",
+      "`pnpm selfhost --env <env>` (or `--auth-env <env>`, for another instance's), which sets the providers' pairs as the gateway's AUTH_*_CLIENT_ID and AUTH_*_CLIENT_SECRET secrets. dev: local runs.",
   },
   {
-    match: /^githost-gateway\.(dev|prod)\.env$/,
+    match: /^githost-gateway\.(dev|staging|prod)\.env$/,
     what: "The gateway's keys, made by `pnpm selfhost`: INTERNAL_SECRET, AUTH_SECRET, JOB_TOKEN_KEYS, VAPID_KEYS, and ADMIN_CLAIM and ACCEPTANCE_TOKEN when issued. AUTH_SECRET signs every session and VAPID_KEYS is what push subscriptions were made with: lose them and every session or subscription goes too.",
     readBy: "`pnpm selfhost`, which uploads them to the gateway Worker.",
   },
   {
-    match: /^githost-[a-z]+\.(dev|prod)\.env$/,
+    match: /^githost-[a-z]+\.(dev|staging|prod)\.env$/,
     what: "One Worker's secrets for one environment.",
-    readBy: "`pnpm selfhost` (prod) and local runs (dev).",
+    readBy: "`pnpm selfhost` (prod, staging) and local runs (dev).",
   },
   {
-    match: /^google-oauth-(dev|prod)\.json$/,
+    match: /^google-oauth-(dev|staging|prod)\.json$/,
     what: "Google's OAuth client, as downloaded from Google Cloud.",
     readBy:
       "Nothing: kept for reference. Its id and secret are in githost-auth.<env>.env.",

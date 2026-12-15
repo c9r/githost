@@ -951,6 +951,121 @@ await check(
 );
 
 await check(
+  "staging: --env staging keeps its keys apart from prod's; --auth-env prod --sign-in google takes only Google from prod's auth file; a profile on another account is refused before anything is made",
+  () => {
+    const state = join(dir, "staging-state.json");
+    const folder = secretsFolder(state);
+    const google = `${fake()}.apps.googleusercontent.com`;
+    writeAuth(folder, {
+      GOOGLE_CLIENT_ID: google,
+      GOOGLE_CLIENT_SECRET: fake(),
+      GITHUB_CLIENT_ID: "Iv1.prod",
+      GITHUB_CLIENT_SECRET: fake(),
+    });
+    const prodAuth = readFileSync(
+      join(folder, "githost-auth.prod.env"),
+      "utf8",
+    );
+    const args = (extra: string[], st = state) => [
+      "--host",
+      "staging.example.com",
+      "--prefix",
+      "stg",
+      "--acceptance",
+      "--env",
+      "staging",
+      "--auth-env",
+      "prod",
+      "--config",
+      join(dir, "staging.jsonc"),
+      "--state",
+      st,
+      ...extra,
+    ];
+    const r = selfhost("staging", args(["--sign-in", "google"]));
+    assert(
+      r.put.includes("AUTH_GOOGLE_CLIENT_ID") &&
+        r.put.includes("AUTH_GOOGLE_CLIENT_SECRET") &&
+        !r.put.some((k) => k.startsWith("AUTH_GITHUB_")),
+      `staging's sign-in isn't Google only: ${r.put.join(", ")}`,
+    );
+    assert(
+      /github in githost-auth\.prod\.env left off/.test(r.stdout),
+      "the run didn't say GitHub was left off",
+    );
+    const kept = readFileSync(
+      join(folder, "githost-gateway.staging.env"),
+      "utf8",
+    );
+    assert(
+      /^ACCEPTANCE_TOKEN=/m.test(kept) && /^AUTH_SECRET=/m.test(kept),
+      "staging's keys aren't in githost-gateway.staging.env",
+    );
+    assert(
+      !existsSync(join(folder, "githost-gateway.prod.env")) &&
+        readFileSync(join(folder, "githost-auth.prod.env"), "utf8") ===
+          prodAuth,
+      "a staging run wrote production's files",
+    );
+    assert(
+      !r.stdout.includes(google) && !/0123456789abcdef0123/.test(r.stdout),
+      "the run printed a client id or the whole account id",
+    );
+    assert(
+      /through cf's profile githost/.test(r.stdout) &&
+        /▸ Checks\n {2}a dry run deploys nothing to check; the real run ends with: node scripts\/selfhost\/check\.ts --host staging\.example\.com --env staging/.test(
+          r.stdout,
+        ),
+      "the run doesn't name its profile, or doesn't end with the checks",
+    );
+    const refused = (name: string, a: string[], st?: object) => {
+      const f = join(dir, `${name}-state.json`);
+      if (st !== undefined)
+        writeFileSync(
+          f,
+          JSON.stringify({
+            account: {
+              id: "0123456789abcdef0123456789abcdef",
+              name: "Dry run",
+            },
+            d1: [],
+            r2: {},
+            queues: [],
+            workers: {},
+            ...st,
+          }),
+        );
+      try {
+        selfhost(name, args(a, f));
+        return "";
+      } catch (e) {
+        return (e as Error).message;
+      }
+    };
+    const noOidc = refused("staging-oidc", ["--sign-in", "oidc"]);
+    assert(
+      /--sign-in oidc: .*githost-auth\.prod\.env has no OIDC_CLIENT_ID and OIDC_CLIENT_SECRET/.test(
+        noOidc,
+      ),
+      `--sign-in a provider the file lacks: ${noOidc}`,
+    );
+    const foreign = refused("staging-foreign", [], {
+      otherZones: ["example.com"],
+    });
+    assert(
+      /cf's profile githost reaches no zone for staging\.example\.com/.test(
+        foreign,
+      ) && /`cf auth create githost`/.test(foreign),
+      `a profile on another account: ${foreign}`,
+    );
+    assert(
+      stateOf(join(dir, "staging-foreign-state.json")).d1.length === 0,
+      "something was made before the refusal",
+    );
+  },
+);
+
+await check(
   "settings: defaults stay in the code, never saved; a GHCR token needs its user; each instance has its own instance file",
   () => {
     const saved = readFileSync(acmeCfg, "utf8");

@@ -1,0 +1,362 @@
+#!/usr/bin/env node
+// `pnpm selfhost:check`: after `pnpm selfhost --acceptance`, check the deployed instance from the
+// operator's machine, and print a summary to paste: pass or fail per check, its time, the
+// x-githost-subrequests counts, and the failing output. The summary holds no secret: the
+// ACCEPTANCE_TOKEN is read from the instance's githost-gateway.<env>.env and never printed, and
+// every value from the secrets folder, and every agent token made here, is redacted from all
+// output before it's shown.
+//
+//   pnpm selfhost:check --host staging.example.com --env staging [--secrets-dir DIR] [--url URL]
+//                       [--no-battery] [--no-large]
+//
+// The checks (projects/selfhost first-deploy.md's table, the parts no browser is needed for):
+//   healthz; /internal/ closed; the battery (tests/battery/run.ts, strict); a small push, then
+//   x-githost-subrequests on a clone's refs, a push's refs and a page; a shallow clone (wakes an
+//   engine); a ~90 MB push (timed) and a ~110 MB one (413 expected); subrequests on the large
+//   repository; and last, since it spends this machine's anonymous allowance, the rate limiter:
+//   61 quick anonymous requests to one page, the 61st 403.
+// Node built-ins and the git binary only.
+import { execFile } from "node:child_process";
+import { randomBytes } from "node:crypto";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { parseArgs } from "node:util";
+import { root } from "./images.ts";
+import { defaultSecretsDir, envFileName, readEnvFile } from "./secrets.ts";
+
+const { values: flags } = parseArgs({
+  options: {
+    host: { type: "string" },
+    env: { type: "string", default: "prod" },
+    "secrets-dir": { type: "string" },
+    url: { type: "string" },
+    battery: { type: "boolean", default: true },
+    large: { type: "boolean", default: true },
+  },
+  allowNegative: true,
+});
+
+const out = (s = "") => process.stdout.write(`${s}\n`);
+const die = (s: string): never => {
+  process.stderr.write(`✗ ${s}\n`);
+  process.exit(2);
+};
+
+if (flags.host === undefined && flags.url === undefined)
+  die("--host <hostname> (or --url) names the instance to check.");
+const base = (flags.url ?? `https://${flags.host}`).replace(/\/+$/, "");
+const secretsDir = flags["secrets-dir"] ?? defaultSecretsDir();
+const keysFile = join(secretsDir, envFileName("gateway", flags.env as "prod"));
+const kept = readEnvFile(keysFile);
+const token = kept.ACCEPTANCE_TOKEN ?? "";
+if (token === "")
+  die(
+    `${keysFile} has no ACCEPTANCE_TOKEN: deploy with \`pnpm selfhost --acceptance --env ${flags.env}\` first.`,
+  );
+
+/** Every secret this run knows of: none of them may reach the summary. */
+const secrets = new Set<string>(
+  [
+    ...Object.values(kept),
+    ...Object.values(
+      readEnvFile(join(secretsDir, envFileName("auth", flags.env as "prod"))),
+    ),
+  ].filter((v) => v.length >= 6),
+);
+const redact = (s: string): string => {
+  let r = s;
+  for (const v of secrets) r = r.split(v).join("<redacted>");
+  return r;
+};
+
+interface Result {
+  name: string;
+  ok: boolean | null;
+  ms: number;
+  detail: string;
+}
+const results: Result[] = [];
+async function check(
+  name: string,
+  fn: () => Promise<string | { ok: boolean | null; detail: string }>,
+): Promise<void> {
+  const t = Date.now();
+  let r: Result;
+  try {
+    const v = await fn();
+    r =
+      typeof v === "string"
+        ? { name, ok: true, ms: Date.now() - t, detail: v }
+        : { name, ms: Date.now() - t, ...v };
+  } catch (e) {
+    r = { name, ok: false, ms: Date.now() - t, detail: (e as Error).message };
+  }
+  r.detail = redact(r.detail);
+  results.push(r);
+  out(
+    `${r.ok === null ? "NOTE" : r.ok ? "PASS" : "FAIL"} ${name} (${(r.ms / 1000).toFixed(1)} s) ${r.detail.split("\n")[0] ?? ""}`,
+  );
+}
+
+const admin = { authorization: `Bearer ${token}` };
+async function post<T>(path: string, body: unknown): Promise<T> {
+  const r = await fetch(`${base}${path}`, {
+    method: "POST",
+    headers: { ...admin, "content-type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  if (!r.ok)
+    throw new Error(
+      `POST ${path}: ${r.status} ${(await r.text()).slice(0, 300)}`,
+    );
+  return (await r.json()) as T;
+}
+
+/** git, with the agent's credentials in a header only (never in a URL, a remote or the output). */
+function git(
+  args: string[],
+  opts: { cwd?: string; auth?: string } = {},
+): Promise<{ code: number; text: string }> {
+  return new Promise((resolve) => {
+    const pre =
+      opts.auth !== undefined
+        ? ["-c", `http.extraHeader=Authorization: Basic ${opts.auth}`]
+        : [];
+    execFile(
+      "git",
+      [...pre, ...args],
+      {
+        cwd: opts.cwd,
+        maxBuffer: 64 << 20,
+        env: { ...process.env, GIT_TERMINAL_PROMPT: "0" },
+      },
+      (e, stdout, stderr) =>
+        resolve({
+          code: e === null ? 0 : typeof e.code === "number" ? e.code : 1,
+          text: `${stdout}${stderr}`,
+        }),
+    );
+  });
+}
+
+/** x-githost-subrequests of one GET. */
+async function subrequests(path: string, auth?: string): Promise<string> {
+  const r = await fetch(`${base}${path}`, {
+    headers: auth !== undefined ? { authorization: `Basic ${auth}` } : {},
+  });
+  await r.arrayBuffer();
+  return `${r.status} subrequests=${r.headers.get("x-githost-subrequests") ?? "none"}`;
+}
+
+const work = mkdtempSync(join(tmpdir(), "githost-check-"));
+const run = randomBytes(3).toString("hex");
+try {
+  out(`githost check: ${base}, ${new Date().toISOString()}`);
+
+  await check("healthz", async () => {
+    const r = await fetch(`${base}/healthz`);
+    const t = (await r.text()).trim();
+    if (r.status !== 200 || !/^ok\b/.test(t))
+      throw new Error(`${r.status} ${t.slice(0, 200)}`);
+    return t.slice(0, 80);
+  });
+  await check("internal routes closed", async () => {
+    const r = await fetch(`${base}/internal/`);
+    await r.arrayBuffer();
+    // A deploy answers 404; a local serve, with no engine binding, 403. Either is closed.
+    if (r.status !== 404 && r.status !== 403)
+      throw new Error(`answered ${r.status}: open`);
+    return String(r.status);
+  });
+
+  // An agent and two repositories of this run's own.
+  const name = `check-${run}`;
+  const agent = await post<{ name: string; token: string }>(
+    "/acceptance/agents",
+    { name },
+  );
+  secrets.add(agent.token);
+  const auth = Buffer.from(`${agent.name}:${agent.token}`).toString("base64");
+  secrets.add(auth);
+  const small = await post<{ url: string }>("/acceptance/repos", {
+    name: `check-small-${run}`,
+    writers: [name],
+    readers: [],
+  });
+  const repoPath = new URL(small.url).pathname.replace(/\.git$/, "");
+
+  const src = join(work, "small");
+  await check("push, small", async () => {
+    await git(["init", "-q", "-b", "main", src]);
+    writeFileSync(join(src, "README.md"), `check ${run}\n`);
+    await git(["-C", src, "add", "."]);
+    await git([
+      "-C",
+      src,
+      "-c",
+      "user.name=check",
+      "-c",
+      "user.email=check@example.com",
+      "commit",
+      "-qm",
+      "check",
+    ]);
+    const r = await git(["-C", src, "push", "-q", small.url, "main"], { auth });
+    if (r.code !== 0) throw new Error(r.text);
+    return "pushed";
+  });
+  await check("subrequests: clone refs, small", () =>
+    subrequests(`${repoPath}.git/info/refs?service=git-upload-pack`, auth),
+  );
+  await check("subrequests: push refs, small", () =>
+    subrequests(`${repoPath}.git/info/refs?service=git-receive-pack`, auth),
+  );
+  await check("subrequests: page, small", () => subrequests(repoPath, auth));
+  await check("shallow clone (wakes an engine)", async () => {
+    const r = await git(
+      ["clone", "-q", "--depth", "1", small.url, join(work, "shallow")],
+      { auth },
+    );
+    if (r.code !== 0) throw new Error(r.text);
+    return "cloned";
+  });
+
+  if (flags.large) {
+    const big = await post<{ url: string }>("/acceptance/repos", {
+      name: `check-large-${run}`,
+      writers: [name],
+      readers: [],
+    });
+    const bigPath = new URL(big.url).pathname.replace(/\.git$/, "");
+    const push = async (mb: number, dir: string) => {
+      await git(["init", "-q", "-b", "main", dir]);
+      // Random bytes: incompressible, so the request body is about this size.
+      writeFileSync(join(dir, "blob.bin"), randomBytes(mb << 20));
+      await git(["-C", dir, "add", "."]);
+      await git([
+        "-C",
+        dir,
+        "-c",
+        "user.name=check",
+        "-c",
+        "user.email=check@example.com",
+        "commit",
+        "-qm",
+        `${mb} MB`,
+      ]);
+      return git(["-C", dir, "push", "-q", big.url, "main"], { auth });
+    };
+    await check("push, about 90 MB (default edge settings)", async () => {
+      const r = await push(90, join(work, "b90"));
+      if (r.code !== 0) throw new Error(r.text);
+      return "pushed";
+    });
+    await check("push over 100 MB is refused (413)", async () => {
+      const r = await push(110, join(work, "b110"));
+      if (r.code === 0)
+        throw new Error("accepted: the edge's 100 MB cap didn't apply");
+      if (!/413|too large/i.test(r.text))
+        return {
+          ok: null,
+          detail: `refused, but not with 413: ${r.text.slice(0, 400)}`,
+        };
+      return "413";
+    });
+    await check("subrequests: clone refs, large", () =>
+      subrequests(`${bigPath}.git/info/refs?service=git-upload-pack`, auth),
+    );
+    await check("subrequests: page, large", () => subrequests(bigPath, auth));
+  }
+
+  if (flags.battery)
+    await check(
+      "battery (tests/battery, strict)",
+      () =>
+        new Promise((resolve) => {
+          execFile(
+            process.execPath,
+            [join(root, "tests/battery/run.ts")],
+            {
+              cwd: root,
+              maxBuffer: 256 << 20,
+              env: {
+                ...process.env,
+                BATTERY_URL: base,
+                ACCEPTANCE_TOKEN: token,
+                BATTERY_STRICT: "1",
+                BATTERY_LOCK: "0",
+              },
+            },
+            (e, stdout, stderr) => {
+              const text = redact(`${stdout}${stderr}`);
+              const lines = text.split("\n");
+              const fails = lines.filter((l) => l.startsWith("FAIL"));
+              const tally =
+                lines.find((l) => /^\d+ passed, \d+ failed/.test(l)) ??
+                "no tally";
+              resolve({
+                ok: e === null,
+                detail: [
+                  tally,
+                  ...fails,
+                  ...(e !== null && fails.length === 0 ? lines.slice(-30) : []),
+                ].join("\n"),
+              });
+            },
+          );
+        }),
+    );
+
+  // Last: it uses up this machine's anonymous allowance for a minute.
+  await check("rate limiter: the 61st quick anonymous request", async () => {
+    const statuses: number[] = [];
+    for (let i = 0; i < 61; i++) {
+      const r = await fetch(`${base}/`);
+      await r.arrayBuffer();
+      statuses.push(r.status);
+    }
+    const last = statuses.at(-1);
+    const first403 = statuses.indexOf(403);
+    // A local serve has no rate limiter binding: nothing to check there.
+    if (last !== 403 && /^http:\/\/(127\.0\.0\.1|localhost)[:/]/.test(base))
+      return {
+        ok: null,
+        detail: `the 61st answered ${String(last)}: a local serve has no rate limiter`,
+      };
+    if (last !== 403)
+      throw new Error(
+        `the 61st answered ${String(last)}; ${first403 < 0 ? "none answered 403" : `the first 403 was request ${first403 + 1}`}`,
+      );
+    return `403 (first at request ${first403 + 1})`;
+  });
+} catch (e) {
+  out(`FAIL setup: ${redact((e as Error).message)}`);
+  results.push({
+    name: "setup",
+    ok: false,
+    ms: 0,
+    detail: redact((e as Error).message),
+  });
+} finally {
+  rmSync(work, { recursive: true, force: true });
+}
+
+const failed = results.filter((r) => r.ok === false);
+out("\n---- summary (no secrets; paste this) ----");
+const notes = results.filter((r) => r.ok === null).length;
+out(
+  `${base}  ${results.filter((r) => r.ok === true).length}/${results.length - notes} passed${notes > 0 ? `, ${notes} noted` : ""}`,
+);
+for (const r of results)
+  out(
+    `${r.ok === null ? "NOTE" : r.ok ? "PASS" : "FAIL"}  ${(r.ms / 1000).toFixed(1).padStart(6)} s  ${r.name}: ${r.detail.split("\n")[0] ?? ""}`,
+  );
+for (const r of failed) {
+  out(`\n## ${r.name}`);
+  out(r.detail.split("\n").slice(0, 60).join("\n"));
+}
+out(
+  "\nBy hand (a browser): the claim link, sign-in, CI isolation after claiming.",
+);
+process.exit(failed.length > 0 ? 1 : 0);
