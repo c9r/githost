@@ -1,54 +1,61 @@
 ---
 /**
- * A board's columns, in order: on the board page whole, and on a project page compact (the open
- * columns' top cards, the done column folded away). Order is priority: each open state's top card
- * is marked Next (No state, and a state no schema lists, aren't queues, so they have none), and
- * someone who may reorder gets a Move menu on every card, offering only the moves the board page
- * will make (lib/board-order.ts `place`). Someone who may write the schema file can rename a column
- * from its head (the board page adds one, BoardAddColumn): a commit to the schema, said before
- * it's made.
+ * A board's columns, in order: on the Projects page whole, and on a project's overview compact (the
+ * open columns' top cards, the done column folded away). Order is priority: each open state's top
+ * card is marked Next, and someone who may reorder gets a Move menu on every card and, with
+ * JavaScript, drags them (BoardDrag reads `data-board`, `data-column` and `data-lane`). A column's
+ * head has its name, its count (with the true size where a filter narrowed it), and, for someone
+ * who may write, a + that files a new issue in that state. Someone who may write the schema file
+ * can rename a column from its head.
+ *
+ * Swimlanes (`lanes`): the same columns, once for each assignee, project or parent, each lane with
+ * its own head. A card is in each of its assignees' lanes. Drops stay within their lane.
+ *
+ * On a phone the columns are side by side still, one at a time: each nearly the screen's width,
+ * snapping into place as the board scrolls, with a strip of the columns' names above to jump
+ * between them.
  *
  * @example <BoardColumns repo="acme/plans" board={board} base="main" me="ada" steer={{ action }} />
  */
 import BoardCard from "./BoardCard.astro";
 import Icon from "../Icon.astro";
 import Popover from "../Popover.astro";
-import { plural } from "../../lib/format";
+import { plural, repoPath } from "../../lib/format";
 import { closedOf, inOrder, place, titleOf } from "../../lib/board-order";
-import { shortRef, type Board } from "../../lib/record";
+import { shortRef, type Board, type Card } from "../../lib/record";
+import type { Lanes } from "../../lib/board-page";
 
+type Column = Board["columns"][number] & { total?: number; read?: number; partial?: boolean };
 interface Props {
   repo: string;
-  board: Board;
+  board: Omit<Board, "columns"> & { columns: Column[] };
   base: string;
   me?: string | undefined;
   /** Compact: at most this many cards per column, and the done column left out. */
   max?: number;
   /** Heading level for the column titles. */
   level?: 2 | 3;
+  /** Swimlanes: the columns again for each value of this. */
+  lanes?: Lanes;
   /** Reordering, for someone who may: where Move posts, and the card just moved (its menu takes focus). */
   steer?: { action: string; focus?: string | undefined } | undefined;
-  /**
-   * Changing the columns, for someone who may write the schema file: where the forms post, and the
-   * form to show open again (with what was typed and why it wasn't done) after one that failed.
-   */
+  /** Changing the columns, for someone who may write the schema file. */
   edit?: { action: string; open?: { op: "add" | "rename"; from: string; value: string; error: string } | undefined } | undefined;
+  /** New issue in a column: the project it's filed in. */
+  file?: { project: string } | undefined;
+  /** The list, narrowed to one state: where "and N more" goes. */
+  more?: ((state: string | null) => string) | undefined;
 }
-const { repo, base, me, max, level = 2, steer, edit } = Astro.props;
-// Each column in the board's order: rank as a number, lower first, then cards without one.
+const { repo, base, me, max, level = 2, lanes = "none", steer, edit, file, more } = Astro.props;
 const board = inOrder(Astro.props.board);
 const H = level === 2 ? "h2" : "h3";
 const label = titleOf;
-// The closed column (done) folds; every other is open.
 const done = closedOf(board);
 const folded = (v: string | null) => v === done;
 const columns = max !== undefined ? board.columns.filter((c) => !folded(c.value)) : board.columns;
 const doneCount = board.columns.find((c) => folded(c.value))?.count ?? 0;
-// What a rename would do, said before anyone confirms. It moves the column's issues this schema
-// governs (a project below with its own states keeps its own). One of those read from a project's
-// branch can't move in the same commit, so the rename is refused: the note says where they are and
-// there's no Rename to press. Counted from the cards when all are here; past 50 it's git's anyway.
-const renameNote = (c: Board["columns"][number], value: string): { said: string; can: boolean } => {
+const slug = board.project.replace(/\W+/g, "-");
+const renameNote = (c: Column, value: string): { said: string; can: boolean } => {
   if (c.count === 0) return { said: "Renames the column, as a commit by you.", can: true };
   if (c.count > c.cards.length || c.count > 50) return { said: `Its ${c.count} issues are more than one commit moves: rename it with git, or move some out first.`, can: false };
   const governed = c.cards.filter((k) => k.schema === null);
@@ -66,117 +73,227 @@ const renameNote = (c: Board["columns"][number], value: string): { said: string;
   };
 };
 const renaming = (v: string) => edit?.open?.op === "rename" && edit.open.from === v ? edit.open : undefined;
+
+// The lanes: each value's cards, in the board's columns. A card goes in each lane it belongs to.
+type Lane = { key: string; name: string; cards: Set<string> };
+const allCards = board.columns.flatMap((c) => c.cards);
+const laneOf = (k: Card): (string | null)[] =>
+  lanes === "assignee" ? (k.assignees.length > 0 ? k.assignees.map((a) => a.replace(/^@/, "")) : [null])
+  : lanes === "project" ? [k.project]
+  : lanes === "parent" ? [k.parent?.path ?? null]
+  : [""];
+const laneList: Lane[] = [];
+for (const k of allCards) {
+  for (const v of laneOf(k)) {
+    const key = v ?? ":none";
+    let lane = laneList.find((l) => l.key === key);
+    if (lane === undefined) {
+      const name = v === null ? (lanes === "assignee" ? "No one assigned" : lanes === "parent" ? "Not part of a goal" : "") : lanes === "project" ? (v === "" ? repo.split("/").pop() ?? repo : v) : lanes === "parent" ? (k.parent?.title ?? v) : v;
+      lane = { key, name, cards: new Set() };
+      laneList.push(lane);
+    }
+    lane.cards.add(k.path);
+  }
+}
+// Everyone with a lane by assignee: whom a card can be reassigned to.
+const people = lanes === "assignee" ? laneList.map((l) => l.key).filter((k) => k !== ":none").sort((x, y) => x.localeCompare(y)) : [];
+// Named lanes by name, the "nobody" lane last; with no lanes, one lane of every card.
+laneList.sort((a, b) => (a.key === ":none" ? 1 : b.key === ":none" ? -1 : a.name.localeCompare(b.name)));
+const drawnLanes: Lane[] = lanes === "none" || laneList.length === 0 ? [{ key: "", name: "", cards: new Set(allCards.map((k) => k.path)) }] : laneList;
+const laned = lanes !== "none" && laneList.length > 0;
+const value = (v: string | null) => v ?? ":none";
+const newIssue = (state: string | null) => `${repoPath(repo)}/issues/new?${new URLSearchParams({ kind: "file", ...(file?.project ? { project: file.project } : {}), ...(state !== null ? { state } : {}) })}`;
 ---
-<div class:list={["board-cols", { compact: max !== undefined }]}>
-  {columns.map((c, i) => {
-    const id = `col-${board.project.replace(/\W+/g, "-")}-${i}`;
-    const cards = max !== undefined ? c.cards.slice(0, max) : c.cards;
-    const open = !folded(c.value);
-    const list = (
-      <>
-        <ol class="board-list" aria-labelledby={id}>
-          {cards.map((card, n) => (
-            <BoardCard
-              repo={repo}
-              card={card}
-              base={base}
-              page={board.project}
-              me={me}
-              next={open && c.value !== null && !c.unlisted && n === 0}
-              steer={steer !== undefined && card.movable ? {
-                can: { top: place(board, card.path, { to: "top" }) !== undefined, up: place(board, card.path, { to: "up" }) !== undefined, down: place(board, card.path, { to: "down" }) !== undefined, bottom: place(board, card.path, { to: "bottom" }) !== undefined },
-                // Its own schema's states (a project below with one of its own), else the board's.
-                others: (card.schema?.states ?? board.states).filter((v) => v !== c.value),
-                action: steer.action,
-                focus: steer.focus === card.path,
-              } : undefined}
-            />
-          ))}
-        </ol>
-        {c.count > cards.length && <p class="small muted">and {c.count - cards.length} more</p>}
-      </>
-    );
-    const col = folded(c.value) && c.count > 0 ? (
-      <details class="board-col">
-        <summary><H id={id} class="board-col-h">{label(c.value)}{" "}<span class="count">{c.count}</span></H></summary>
-        {list}
-      </details>
-    ) : (
-      <section class="board-col" aria-labelledby={id}>
-        <H id={id} class="board-col-h">{label(c.value)}{" "}<span class="count">{c.count}</span></H>
-        {c.unlisted && <p class="small muted">Not one of this project's states</p>}
-        {c.count === 0 ? <p class="small muted">None</p> : list}
-      </section>
-    );
-    // Renaming, on the column's own head: a schema state ("No state" and unlisted ones aren't).
-    const value = c.value;
-    const renamable = edit !== undefined && max === undefined && value !== null && !c.unlisted && board.states.includes(value);
-    const refused = value !== null ? renaming(value) : undefined;
-    const note = value !== null ? renameNote(c, value) : undefined;
-    const slot = (
-      <div class="board-slot">
-        {col}
-        {edit !== undefined && renamable && (
-          <Popover class="col-edit" label={`Rename column “${label(value)}”`} buttonClass="btn btn-sm btn-invisible col-edit-b" align="end" open={refused !== undefined}>
-            <Icon slot="button" name="pencil" />
-            {note?.can === true ? (
-              <form method="post" action={edit.action} class="col-edit-form stack-sm">
-                <input type="hidden" name="op" value="rename" />
-                <input type="hidden" name="from" value={value} />
-                <label for={`${id}-name`}>Rename column</label>
-                <input type="text" id={`${id}-name`} name="value" value={refused?.value ?? value} required maxlength={64} autocomplete="off" aria-describedby={`${id}-note`} {...(refused !== undefined ? { "aria-invalid": "true", "aria-errormessage": `${id}-err`, "data-focus-on-load": "" } : {})} />
-                {refused !== undefined && <p class="col-edit-err small" id={`${id}-err`}>{refused.error}</p>}
-                <p class="small muted" id={`${id}-note`}>{note.said}</p>
-                <p class="col-edit-acts"><button type="submit" class="btn btn-sm btn-primary">Rename</button></p>
-              </form>
-            ) : (
-              <div class="col-edit-form stack-sm">
-                <p class="col-edit-h">Rename column</p>
-                <p class="small muted">{note?.said}</p>
+<div class:list={["board", { compact: max !== undefined, laned }]} data-board={steer !== undefined ? "" : undefined} data-action={steer?.action}>
+  {max === undefined && !laned && (
+    <nav class="board-jump" aria-label="Columns">
+      <ul>
+        {columns.map((c, i) => <li><a href={`#colbox-${slug}-${i}`} data-jump={`colbox-${slug}-${i}`}>{label(c.value)} <span class="count">{c.count}</span></a></li>)}
+      </ul>
+    </nav>
+  )}
+  {drawnLanes.map((lane, li) => {
+    const laneCount = lane.cards.size;
+    const cols = (
+      <div class="board-cols" data-lane={lane.key}>
+        {columns.map((c, i) => {
+          const id = `col-${slug}-${laned ? `${li}-` : ""}${i}`;
+          // In lanes, a column is named with its lane ("Todo, ada"): each lane repeats the columns.
+          const named = laned ? `${id} lane-${slug}-${li}` : id;
+          const inLane = c.cards.filter((k) => lane.cards.has(k.path));
+          const cards = max !== undefined ? inLane.slice(0, max) : inLane;
+          const count = laned ? inLane.length : c.count;
+          const open = !folded(c.value);
+          const unseen = laned ? 0 : c.count - cards.length;
+          const list = (
+            <>
+              <ol class="board-list" aria-labelledby={named} data-column={value(c.value)}>
+                {cards.map((card, n) => (
+                  <BoardCard
+                    repo={repo}
+                    card={card}
+                    base={base}
+                    page={board.project}
+                    me={me}
+                    next={open && c.value !== null && !c.unlisted && n === 0 && !laned}
+                    landed={steer?.focus === card.path}
+                    steer={steer !== undefined && card.movable ? {
+                      can: { top: place(board, card.path, { to: "top" }) !== undefined, up: place(board, card.path, { to: "up" }) !== undefined, down: place(board, card.path, { to: "down" }) !== undefined, bottom: place(board, card.path, { to: "bottom" }) !== undefined },
+                      others: (card.schema?.states ?? board.states).filter((v) => v !== c.value),
+                      // In a lane by assignee: reassign to anyone else with a lane, from this lane's person.
+                      lane: lanes === "assignee" && laned ? {
+                        from: lane.key === ":none" ? null : lane.key,
+                        to: people.filter((who) => !card.assignees.some((a) => a.replace(/^@/, "") === who)),
+                      } : undefined,
+                      action: steer.action,
+                      focus: steer.focus === card.path,
+                    } : undefined}
+                  />
+                ))}
+              </ol>
+              {unseen > 0 && <p class="small muted board-more">and {unseen} more{more !== undefined && <> · <a href={more(c.value)}>Show in the list</a></>}</p>}
+              {c.partial && <p class="small muted">Matching among the first {c.read} of {c.total} in {label(c.value)}.</p>}
+            </>
+          );
+          const head = (
+            <H id={id} class="board-col-h">{label(c.value)}{" "}<span class="count">{count}{c.total !== undefined && c.total !== c.count && !laned && <span class="sr-only"> of {c.total}</span>}</span></H>
+          );
+          const v = c.value;
+          const renamable = edit !== undefined && max === undefined && !laned && v !== null && !c.unlisted && board.states.includes(v);
+          const refused = v !== null ? renaming(v) : undefined;
+          const note = v !== null ? renameNote(c, v) : undefined;
+          const rename = renamable && v !== null && edit !== undefined && (
+            <Popover class="col-edit" label={`Rename column “${label(v)}”`} buttonClass="btn btn-sm btn-invisible col-edit-b" align="end" open={refused !== undefined}>
+              <Icon slot="button" name="pencil" />
+              {note?.can === true ? (
+                <form method="post" action={edit.action} class="col-edit-form stack-sm">
+                  <input type="hidden" name="op" value="rename" />
+                  <input type="hidden" name="from" value={v} />
+                  <label for={`${id}-name`}>Rename column</label>
+                  <input type="text" id={`${id}-name`} name="value" value={refused?.value ?? v} required maxlength={64} autocomplete="off" aria-describedby={`${id}-note`} {...(refused !== undefined ? { "aria-invalid": "true", "aria-errormessage": `${id}-err`, "data-focus-on-load": "" } : {})} />
+                  {refused !== undefined && <p class="col-edit-err small" id={`${id}-err`}>{refused.error}</p>}
+                  <p class="small muted" id={`${id}-note`}>{note.said}</p>
+                  <p class="col-edit-acts"><button type="submit" class="btn btn-sm btn-primary">Rename</button></p>
+                </form>
+              ) : (
+                <div class="col-edit-form stack-sm">
+                  <p class="col-edit-h">Rename column</p>
+                  <p class="small muted">{note?.said}</p>
+                </div>
+              )}
+            </Popover>
+          );
+          const isFolded = folded(c.value) && count > 0 && max === undefined;
+          const col = isFolded ? (
+            <details class="board-col" id={laned ? undefined : `colbox-${slug}-${i}`} data-col>
+              <summary>{head}</summary>
+              {list}
+            </details>
+          ) : (
+            <section class="board-col" aria-labelledby={named} data-col>
+              {/* The head's controls sit in its row, + last, so the last one's edge is the cards' edge. */}
+              <div class="board-col-head">
+                {head}
+                <span class="board-col-acts">
+                  {rename}
+                  {file !== undefined && c.value !== null && !c.unlisted && max === undefined && (
+                    <a class="btn btn-sm btn-invisible board-add" href={newIssue(c.value)} aria-label={`New issue in ${label(c.value)}`} title={`New issue in ${label(c.value)}`}><Icon name="plus" /></a>
+                  )}
+                </span>
               </div>
-            )}
-          </Popover>
-        )}
+              {c.unlisted && <p class="small muted">{board.project === "" ? "A state only some projects use" : "Not one of this project's states; a project below it uses it"}</p>}
+              {count === 0 && <p class="small muted board-none">None</p>}
+              {list}
+            </section>
+          );
+          return (
+            <div class="board-slot" id={laned || folded(c.value) ? undefined : `colbox-${slug}-${i}`}>
+              {col}
+              {/* A folded column (done) has no head row to hold it: it sits over the fold's corner. */}
+              {isFolded && rename}
+            </div>
+          );
+        })}
       </div>
     );
-    return slot;
+    return laned ? (
+      <details class="board-lane" open>
+        <summary><H class="board-lane-h"><span id={`lane-${slug}-${li}`}>{lane.name}</span>{" "}<span class="count">{laneCount}</span></H></summary>
+        {cols}
+      </details>
+    ) : cols;
   })}
 </div>
 {max !== undefined && doneCount > 0 && <p class="small muted board-done">{doneCount} {label(done)} · on the board</p>}
+<p id="board-drag-hint" hidden>Press Space to pick it up, then the arrow keys to move it, and Space to drop it. Escape puts it back.</p>
 <style>
-  /* Side by side where there's room, each column its own height; stacked on a phone. Open columns
-     share the width, at least 16rem each; a folded one (done) takes only its head's width, so a
-     board of four open states and done fits the page whole instead of scrolling done half out of view. */
-  .board-cols { display: grid; gap: var(--space-4); align-items: start; }
-  @media (min-width: 720px) {
-    .board-cols { display: flex; align-items: flex-start; overflow-x: auto; padding-bottom: var(--space-2); }
-    .board-cols > .board-slot { flex: 1 1 0; min-width: 16rem; }
-    .board-cols > .board-slot:has(> details.board-col:not([open])) { flex: 0 0 auto; min-width: 0; }
-  }
-  .board-col { display: grid; gap: var(--space-2); align-content: start; padding: var(--space-3); background: var(--bg-subtle); border-radius: var(--radius-container); }
+  /* Side by side where there's room, each column its own height. Open columns share the width, at
+     least 17rem each; a folded one (done) takes only its head's width. */
+  .board { display: grid; gap: var(--space-3); }
+  /* A lane is a grid item: without this it grows to its columns' width and the page scrolls sideways. */
+  .board > * { min-width: 0; }
+  .board-cols { display: flex; align-items: flex-start; gap: var(--space-3); overflow-x: auto; padding-bottom: var(--space-2); scroll-padding-inline: var(--space-1); }
+  .board-cols > .board-slot { flex: 1 1 0; min-width: 15rem; }
+  .board-cols > .board-slot:has(> details.board-col:not([open])) { flex: 0 0 auto; min-width: 0; }
+  .board-col { display: grid; gap: var(--space-2); align-content: start; padding: var(--space-2); background: var(--bg-subtle); border-radius: var(--radius-container); min-height: 6rem; }
+  .board-col-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); min-height: 32px; padding-inline-start: calc(var(--head-inset) - var(--space-2) + var(--space-3)); padding-inline-end: 0; }
+  .board-col-acts { display: inline-flex; align-items: center; gap: var(--space-1); }
   .board-col-h { display: flex; align-items: baseline; gap: var(--space-2); margin: 0; font-size: var(--text-md); font-weight: var(--fw-semibold); }
-  .board-col-h .count { font-size: var(--text-sm); font-weight: var(--fw-normal); color: var(--fg-muted); }
-  /* Heads, and the notes under the cards, start where a card's words do (the card is the sheet:
-     its border, then --sheet-inset). A folded column's marker hangs in that inset. */
-  section.board-col > .board-col-h, .board-col p.small { padding-inline: var(--head-inset); }
-  /* The fold's marker is drawn here, in the inset before the head, not left to each engine's
-     outside marker (Chrome hangs that past the column's edge). */
-  details.board-col > summary { cursor: pointer; position: relative; padding-inline-start: var(--head-inset); list-style: none; }
+  .board-col-h .count, .board-lane-h .count { font-size: var(--text-sm); font-weight: var(--fw-normal); color: var(--fg-muted); }
+  .board-add { padding-inline: var(--space-1); color: var(--fg-muted); }
+  .board-col p.small { padding-inline: calc(var(--head-inset) - var(--space-2) + var(--space-3)); }
+  details.board-col > summary { cursor: pointer; position: relative; padding: var(--space-1) 0 var(--space-1) var(--head-inset); list-style: none; min-height: 32px; display: flex; align-items: center; }
   details.board-col > summary::-webkit-details-marker { display: none; }
   details.board-col > summary::before { content: "▸"; position: absolute; inset-inline-start: 0; width: var(--head-inset); text-align: center; color: var(--fg-muted); }
   details.board-col[open] > summary::before { content: "▾"; }
-  details.board-col > summary .board-col-h { display: inline; }
-  details.board-col[open] > summary { margin-bottom: var(--space-2); }
-  .board-list { display: grid; gap: var(--space-2); margin: 0; padding: 0; list-style: none; }
+  details.board-col > summary .board-col-h { display: inline-flex; }
+  .board-list { display: grid; gap: var(--space-2); margin: 0; padding: 0; list-style: none; min-height: 2.5rem; align-content: start; }
   .board-col > p { margin: 0; }
+  .board-none { display: none; }
+  .board-col:has(.board-list:empty) .board-none { display: block; }
   .board-done { margin: var(--space-2) 0 0; }
-  /* A board whose columns can change: the add control's track as wide as it needs. */
-  /* Renaming: a pencil at the head's right, quiet until the column is hovered or holds focus (on
-     touch, always); its form drops below it, over the cards, as the Move menu's does. */
+  .board-lane { border-top: 1px solid var(--border-muted); padding-top: var(--space-2); }
+  .board-lane > summary { cursor: pointer; display: flex; align-items: center; min-height: 32px; margin-bottom: var(--space-2); }
+  .board-lane-h { display: inline-flex; align-items: baseline; gap: var(--space-2); margin: 0 0 0 var(--space-1); font-size: var(--text-body); font-weight: var(--fw-semibold); }
+  /* Lanes are rows of cells under one row of column heads, as in Linear: the heads show in the first
+     lane only (later lanes keep them for screen readers), and an empty cell stays a slim drop target. */
+  /* Side by side, one row of heads serves every lane; on a phone, one column at a time, each lane
+     names its column. */
+  @media (min-width: 720px) {
+    .laned .board-lane + .board-lane .board-col-head { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  }
+  .laned .board-col { min-height: 3rem; }
+  .laned .board-col:has(.board-list:empty) .board-none { display: none; }
+  /* An empty cell in a lane is just the gap: the cards carry the eye. A drag still outlines it. */
+  @media (min-width: 720px) {
+    .laned .board-lane + .board-lane .board-col:has(.board-list:empty) { background: transparent; min-height: 2.5rem; }
+  }
+  .laned .board-lane + .board-lane .board-slot :global(.col-edit) { display: none; }
+  .laned .board-lane + .board-lane .board-col > p.small:not(.board-more) { display: none; }
+  /* The done column, last, is a narrow rail in every lane, open or empty, so the cells line up. */
+  @media (min-width: 720px) {
+    .laned .board-cols > .board-slot:last-child:not(:has(> details[open])) { flex: 0 0 7.5rem; min-width: 0; }
+    .laned .board-cols > .board-slot:last-child > section.board-col { overflow: hidden; }
+  }
+  /* The column strip: a phone's way between columns. */
+  .board-jump { display: none; }
+  @media (max-width: 719.98px) {
+    .board-jump { display: block; overflow-x: auto; margin-inline: calc(-1 * var(--space-4)); padding-inline: var(--space-4); scrollbar-width: none; }
+    .board-jump ul { display: flex; gap: var(--space-1); margin: 0; padding: 0; list-style: none; }
+    .board-jump a { display: inline-flex; align-items: baseline; gap: var(--space-1); padding: var(--space-1) var(--space-3); min-height: 32px; box-sizing: border-box; align-items: center; border-radius: var(--radius-full); color: var(--fg-muted); text-decoration: none; white-space: nowrap; font-size: var(--text-sm); }
+    .board-jump a[aria-current="true"] { background: var(--bg-neutral-muted, var(--bg-subtle)); color: var(--fg-default); font-weight: var(--fw-medium); }
+    .board-jump .count { color: var(--fg-muted); }
+    /* One column at a time, the next peeking in at the edge, snapping as it scrolls. */
+    .board-cols { margin-inline: calc(-1 * var(--space-4)); padding-inline: var(--space-4); scroll-snap-type: x mandatory; scroll-padding-inline: var(--space-4); gap: var(--space-2); scrollbar-width: none; }
+    .board-cols > .board-slot, .board-cols > .board-slot:has(> details.board-col:not([open])) { flex: 0 0 86%; min-width: 0; scroll-snap-align: start; }
+    .board-cols > .board-slot:has(> details.board-col) > details { display: grid; }
+    .compact .board-cols { margin-inline: 0; padding-inline: 0; scroll-snap-type: none; flex-direction: column; align-items: stretch; }
+    .compact .board-cols > .board-slot { flex: none; }
+  }
+  .compact .board-cols { overflow: visible; }
   .board-slot { position: relative; min-width: 0; }
-  /* A Popover (in the top layer, so the column can't clip it). Rendered open after a refused
-     rename, it stands under its button over the column, its field focused. */
-  .board-slot :global(.col-edit) { position: absolute; top: var(--space-2); right: var(--space-2); z-index: 2; }
+  .board-slot > :global(.col-edit) { position: absolute; top: var(--space-2); right: var(--space-2); z-index: 2; }
+  .board-col-acts :global(.col-edit) { position: relative; }
   .board-slot :global(.col-edit:has(> .pop-panel:not([popover]))) { z-index: 4; }
   .board-slot :global(.col-edit-b) { padding-inline: var(--space-1); color: var(--fg-muted); }
   @media (pointer: fine) {
@@ -184,7 +301,6 @@ const renaming = (v: string) => edit?.open?.op === "rename" && edit.open.from ==
     .board-slot:hover :global(.col-edit), .board-slot:focus-within :global(.col-edit) { opacity: 1; }
   }
   .col-edit-form { width: min(18rem, calc(100vw - 2 * var(--space-4))); padding: var(--space-3); }
-  /* The stack spaces the form's parts; a paragraph adds none of its own below. */
   .col-edit-form p { margin-bottom: 0; }
   .col-edit-form label, .col-edit-h { font-weight: var(--fw-semibold); font-size: var(--text-sm); }
   .col-edit-err { color: var(--fg-danger); }

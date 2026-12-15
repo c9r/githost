@@ -106,6 +106,31 @@ function selectBase(sql: SqlStorage, base: string): MergeQueue.Entry[] {
   return entriesOf(sql, rows);
 }
 
+/**
+ * Where each of `numbers` stands in its base's queue (1 first), for those queued: one read over the
+ * bases they're queued on, each at most MAX_ENTRIES entries.
+ */
+function selectPositions(
+  sql: SqlStorage,
+  numbers: readonly number[],
+): (MergeQueue.Entry & { readonly position: number })[] {
+  const rows = sql
+    .exec<EntryRow & { position: number }>(
+      "SELECT * FROM (SELECT " +
+        COLUMNS +
+        ", ROW_NUMBER() OVER (PARTITION BY base ORDER BY seq) AS position FROM merge_queue_entries " +
+        "WHERE base IN (SELECT base FROM merge_queue_entries WHERE number IN (SELECT value FROM json_each(?)))) " +
+        "WHERE number IN (SELECT value FROM json_each(?))",
+      JSON.stringify(numbers),
+      JSON.stringify(numbers),
+    )
+    .toArray();
+  return entriesOf(sql, rows).map((e, i) => ({
+    ...e,
+    position: rows[i]?.position ?? 0,
+  }));
+}
+
 /** The bases with a queue after `after`, by name (merge_queue_order): a protection change's page. */
 function selectBasesAfter(
   sql: SqlStorage,
@@ -357,6 +382,7 @@ export {
   MAX_ENTRIES,
   selectEntry,
   selectBase,
+  selectPositions,
   selectBasesAfter,
   selectGroupsAt,
   countBase,

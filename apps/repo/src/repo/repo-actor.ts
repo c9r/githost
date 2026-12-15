@@ -224,7 +224,11 @@ type TransferRow = {
   readonly failures: number;
 };
 
-/** repo/transfer: settle the old payer, move the directory row, settle the new payer's reservation. */
+/**
+ * repo/transfer: settle the old payer, list the directory row at the owner this object holds now
+ * (POST /transfer moved it already; this converges a raced or interrupted move), settle the new
+ * payer's reservation. Within one payer only the relist runs.
+ */
 async function receiveRepoTransfer(
   context: Repo.Context,
   message: RepoTransferMessage,
@@ -256,7 +260,22 @@ async function receiveRepoTransfer(
       mark("uncounted");
     }
     if (job.relisted === 0) {
-      await context.ports.directory.move(repoId, job.toId, job.toTenant);
+      const { ownerId, tenantId } = context.entity;
+      const moved = await context.ports.directory.move(
+        repoId,
+        ownerId,
+        tenantId,
+      );
+      // Nothing to retry: the owner this object holds has the name taken or is gone. Kept on the
+      // row for whoever reads it; the object stays reachable by id.
+      if (moved !== "moved")
+        console.error(
+          "repo/transfer: relisting",
+          repoId,
+          "at owner",
+          ownerId,
+          moved,
+        );
       mark("relisted");
     }
     if (job.settled === 0) {

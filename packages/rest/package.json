@@ -13,7 +13,15 @@
     "./bodies": "./src/bodies.ts",
     "./deleted": "./src/deleted.ts",
     "./pulls": "./src/pulls.ts",
-    "./issues": "./src/issues.ts"
+    "./issues": "./src/issues.ts",
+    "./ci": "./src/ci.ts",
+    "./protection": "./src/protection.ts",
+    "./collaborators": "./src/collaborators.ts",
+    "./activity": "./src/activity.ts",
+    "./archived": "./src/archived.ts",
+    "./provenance": "./src/provenance.ts",
+    "./invitations": "./src/invitations.ts",
+    "./record": "./src/record.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",

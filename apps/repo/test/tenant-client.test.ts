@@ -71,6 +71,16 @@ const CASES: Readonly<Record<keyof typeof F, Case>> = {
     f: F.anInboxAsksWhoCanDoWhat,
     call: (a) => TenantClient.roles(a, org, F.anInboxAsksWhoCanDoWhat.body),
   },
+  apiReachSeesWhatItsViewerMay: {
+    f: F.apiReachSeesWhatItsViewerMay,
+    call: (a) =>
+      TenantClient.roles(a, org, F.apiReachSeesWhatItsViewerMay.body),
+  },
+  apiReachLearnsNothingForAStranger: {
+    f: F.apiReachLearnsNothingForAStranger,
+    call: (a) =>
+      TenantClient.roles(a, org, F.apiReachLearnsNothingForAStranger.body),
+  },
   acceptanceGrantsWritersAndReaders: {
     f: F.acceptanceGrantsWritersAndReaders,
     call: (a) =>
@@ -127,6 +137,7 @@ const CASES: Readonly<Record<keyof typeof F, Case>> = {
         state: "open",
         repoId: null,
         kind: null,
+        q: null,
         cursor: null,
         limit: 10,
       }),
@@ -158,6 +169,26 @@ const CASES: Readonly<Record<keyof typeof F, Case>> = {
         ACCOUNTS.org,
         F.theMergeSignsASourceItDoesntHold.body,
       ),
+  },
+  authWakeAsksItsAgentsRole: {
+    f: F.authWakeAsksItsAgentsRole,
+    call: (a) =>
+      TenantClient.role(a, org, {
+        repoId: REPOS.orgRepo,
+        accountId: ACCOUNTS.member,
+        chain: [],
+        homeId: null,
+      }),
+  },
+  authWakeIsRefusedAnothersRole: {
+    f: F.authWakeIsRefusedAnothersRole,
+    call: (a) =>
+      TenantClient.role(a, org, {
+        repoId: REPOS.orgRepo,
+        accountId: ACCOUNTS.member,
+        chain: [],
+        homeId: null,
+      }),
   },
   repoAsksAMembersRoleOn: {
     f: F.repoAsksAMembersRoleOn,
@@ -197,6 +228,11 @@ const CASES: Readonly<Record<keyof typeof F, Case>> = {
     f: F.accountAsksWhichAccountsAreThe,
     call: (a) =>
       TenantClient.membersWhich(a, org, F.accountAsksWhichAccountsAreThe.body),
+  },
+  accountPagesTheOrgsOwners: {
+    f: F.accountPagesTheOrgsOwners,
+    call: (a) =>
+      TenantClient.members(a, org, { after: 0, limit: 8, role: "owner" }),
   },
   moreIdsThanAPageIs: {
     f: F.moreIdsThanAPageIs,
@@ -257,6 +293,16 @@ const CASES: Readonly<Record<keyof typeof F, Case>> = {
   aPushPastTheLimitIs: {
     f: F.aPushPastTheLimitIs,
     call: (a) => TenantClient.reserve(a, person, F.aPushPastTheLimitIs.body),
+  },
+  repoReservesAMembersCreateInTheOrg: {
+    f: F.repoReservesAMembersCreateInTheOrg,
+    call: (a) =>
+      TenantClient.reserve(a, org, F.repoReservesAMembersCreateInTheOrg.body),
+  },
+  aStrangersCreateInTheOrgIsRefused: {
+    f: F.aStrangersCreateInTheOrgIsRefused,
+    call: (a) =>
+      TenantClient.reserve(a, org, F.aStrangersCreateInTheOrgIsRefused.body),
   },
   repoSettlesThePushTwiceCounted: {
     f: F.repoSettlesThePushTwiceCounted,

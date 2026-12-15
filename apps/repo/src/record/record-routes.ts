@@ -2,12 +2,15 @@
 // record pass keeps (record-ops.ts). can() once (one subrequest), then fixed local reads.
 import {
   anonymous,
+  FRONTS,
   job,
   principal,
   type Route,
+  service,
 } from "@githost/lib/route-table";
 
-const read = [anonymous, principal, job];
+/** The fronts' reads (api's REST record, mcp's `record` tool, web's pages) on the caller's seal. */
+const read = [anonymous, principal, job, service(FRONTS, "collab")];
 const write = [principal];
 /** can() 1, the caller's login ≤ 1, the engine's blobs ≤ 1, commitFiles ≤ 9 (record-writes.ts). */
 const WRITE_SUBREQUESTS = 12;
@@ -30,6 +33,25 @@ const RECORD_ROUTES: readonly Route[] = [
     subrequests: 1,
     summary:
       "Issue or decision files (contents:read): ?kind=issue|decision (issue), project=<path> (the root: all), state, after=<path>, per_page (≤100); by path, `next` the cursor. Record.FilesPage.",
+  },
+  {
+    aspect: "record",
+    method: "GET",
+    path: "/record/projects",
+    accepts: read,
+    subrequests: 1,
+    summary:
+      "The projects (contents:read) at and below ?under=<path> (the root: every one, itself first), by path after ?after=<path>, ≤100, each with how many are below it; `next` the cursor, `truncated` when the pass stopped at its cap. 404 for an unknown `under`. Record.ProjectList.",
+  },
+  {
+    aspect: "record",
+    method: "POST",
+    path: "/record/projects",
+    // The fronts' writes (api's POST …/projects, the web's New project) on the caller's seal.
+    accepts: [principal, job, service(FRONTS, "collab")],
+    subrequests: 9,
+    summary:
+      "{name, parent?}: a new project, <parent>/<slug(name)>/<status file> holding \"# <name>\", one commit by the caller on the default branch's tip (commits-ops.ts commitFiles: contents:write there, path grants, the plan). 201 Record.ProjectMade; 409 no commits yet, or a status file already there; 422 the name, the parent, or status files turned off. can() 1, then commitFiles' own ≤8.",
   },
   {
     aspect: "record",
@@ -61,15 +83,6 @@ const RECORD_ROUTES: readonly Route[] = [
   {
     aspect: "record",
     method: "POST",
-    path: "/record/projects",
-    accepts: write,
-    subrequests: WRITE_SUBREQUESTS,
-    summary:
-      'Start a project (contents:write on the default branch), {parent: <path>|"", name}: one commit writing <parent>/<slug>/STATUS.md. 409 when a project is there. 201 with Record.Written.',
-  },
-  {
-    aspect: "record",
-    method: "POST",
     path: "/record/issues",
     accepts: write,
     subrequests: WRITE_SUBREQUESTS,
@@ -84,6 +97,33 @@ const RECORD_ROUTES: readonly Route[] = [
     subrequests: WRITE_SUBREQUESTS,
     summary:
       "Comment on an issue file (contents:write), {issue: <path>, body}: one commit writing <issue dir>/<slug>/<date>-<login>.md. 201 with Record.Written.",
+  },
+  {
+    aspect: "record",
+    method: "POST",
+    path: "/record/board/columns",
+    accepts: write,
+    subrequests: WRITE_SUBREQUESTS,
+    summary:
+      "Add a board column (contents:write), ?project=<path>, {value, before?}: one commit writing the project's schema file with the state value added before `before` (else before the last, which closes). 201 with Record.ColumnsWritten.",
+  },
+  {
+    aspect: "record",
+    method: "PATCH",
+    path: "/record/board/columns",
+    accepts: write,
+    subrequests: WRITE_SUBREQUESTS,
+    summary:
+      "Rename a board column (contents:write), ?project=<path>, {from, to}: one commit writing the schema file and moving the issue files in it that the schema governs (at most 50, within the board's read: past that, 422, git's to do). Record.ColumnsWritten.",
+  },
+  {
+    aspect: "record",
+    method: "POST",
+    path: "/record/promote",
+    accepts: write,
+    subrequests: WRITE_SUBREQUESTS,
+    summary:
+      "Make an issue file's unticked checklist item a child issue (contents:write), {path, item, title?, body?}: one commit writing the child beside it (its parent key naming the file, its state the schema's first) and the item made a link to it. 422 when there's no such item, 409 when either file changed meanwhile. 201 with Record.Written (the child).",
   },
   {
     aspect: "record",

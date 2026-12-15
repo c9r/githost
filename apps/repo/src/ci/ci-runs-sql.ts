@@ -4,6 +4,7 @@
 import * as ActsSql from "../acts/acts-sql.ts";
 import * as Acts from "../acts/acts.ts";
 import type { SqlStorage } from "@cloudflare/workers-types";
+import { capPerms, type JobPerms } from "@githost/lib/claims";
 import type * as Repo from "../repo/repo.ts";
 import type * as Ci from "./ci.ts";
 import * as CiSql from "./ci-sql.ts";
@@ -413,7 +414,97 @@ function selectJob(
   return found?.kind === "job" ? found : undefined;
 }
 
-export type { WorkflowInsert, RunInsert, RunFilter };
+/** What a runner's report sets on a job: its state, its steps, and when it started and ended. */
+interface JobUpdate {
+  readonly status: Ci.Status;
+  readonly conclusion: Ci.Conclusion | null;
+  readonly steps: readonly Ci.Step[];
+  readonly startedAt: number | null;
+  readonly completedAt: number | null;
+}
+
+/** A job's report, with its rank at its head kept, as CiSql.updateCheck keeps a check run's. */
+function updateJob(
+  sql: SqlStorage,
+  repoId: number,
+  before: Ci.CheckVal,
+  u: JobUpdate,
+  now: number,
+): Ci.CheckVal {
+  sql.exec(
+    "UPDATE ci_checks SET status = ?, conclusion = ?, steps = ?, started_at = ?, completed_at = ?, " +
+      "version = version + 1, updated_at = ? WHERE check_id = ? AND kind = 'job'",
+    u.status,
+    u.conclusion,
+    JSON.stringify(u.steps),
+    u.startedAt,
+    u.completedAt,
+    now,
+    before.checkId,
+  );
+  sql.exec(
+    "UPDATE ci_check_latest SET rank = ? WHERE head_oid = ? AND name = ? AND check_id = ?",
+    CiSql.checkRank(u.status, u.conclusion),
+    before.headOid,
+    before.name,
+    before.checkId,
+  );
+  const after = CiSql.selectCheck(sql, repoId, before.checkId);
+  if (after === undefined) throw new Error("job missing after update");
+  return after;
+}
+
+/** A job's claims permissions as registered, null for the default. */
+function selectJobPerms(sql: SqlStorage, jobId: number): JobPerms | null {
+  const row = sql
+    .exec<{ perms: string | null }>(
+      "SELECT perms FROM ci_checks WHERE check_id = ? AND kind = 'job'",
+      jobId,
+    )
+    .toArray()[0];
+  return row?.perms === undefined || row.perms === null
+    ? null
+    : capPerms(JSON.parse(row.perms));
+}
+
+/** Where one job of a run stands, for the run's rollup. */
+interface JobState {
+  readonly status: Ci.Status;
+  readonly conclusion: Ci.Conclusion | null;
+}
+
+/** Every job of a run's attempt, by the run's index: at most a run's 256. */
+function selectJobStates(
+  sql: SqlStorage,
+  runId: number,
+  attempt: number,
+): JobState[] {
+  return sql
+    .exec<{ status: Ci.Status; conclusion: Ci.Conclusion | null }>(
+      "SELECT status, conclusion FROM ci_checks WHERE run_id = ? AND attempt = ? AND kind = 'job'",
+      runId,
+      attempt,
+    )
+    .toArray();
+}
+
+/** A run's status and conclusion, as its jobs settled them. */
+function updateRunState(
+  sql: SqlStorage,
+  runId: number,
+  state: JobState,
+  now: number,
+): void {
+  sql.exec(
+    "UPDATE ci_runs SET status = ?, conclusion = ?, version = version + 1, updated_at = ? WHERE run_id = ?",
+    state.status,
+    state.conclusion,
+    now,
+    runId,
+  );
+}
+
+export type { WorkflowInsert, RunInsert, RunFilter, JobUpdate, JobState };
 export {
   RUN_WINDOW,
   MAX_JOBS_PAGE,
@@ -425,4 +516,8 @@ export {
   selectRuns,
   selectJobs,
   selectJob,
+  updateJob,
+  selectJobPerms,
+  selectJobStates,
+  updateRunState,
 };

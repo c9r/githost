@@ -1,26 +1,31 @@
 ---
-// An organization's teams (target URL `/orgs/<org>/teams`). Off until platform's org API lands.
+// An organization's teams (target URL `/orgs/<org>/teams`): its Tenant's, to its members only, by
+// id, each with how many members it has (lib/account/orgs.ts).
 import Blankslate from "../../../../components/Blankslate.astro";
 import Box from "../../../../components/Box.astro";
 import ProfileLayout from "../../../../layouts/ProfileLayout.astro";
 import { plural } from "../../../../lib/format";
 import { orgTabs } from "../../../../lib/nav";
-import { loadOrg, loadOrgTeams } from "../../../../lib/orgs";
+import { orgTeams, readOrg } from "../../../../lib/account/orgs";
 import Count from "../../../../components/Count.astro";
 import Pagination from "../../../../components/Pagination.astro";
-import { pageParam, withParam } from "../../../../lib/paging";
+import { exactly, keyAt, keyLinks } from "../../../../lib/paging";
 
 const org = Astro.params.org!;
-const at = pageParam(Astro.url);
-const [o, list] = await Promise.all([loadOrg(Astro.locals.api, org), loadOrgTeams(Astro.locals.api, org, at, 50)]);
-// The API refuses outsiders their teams (401/404 → null): so does this page.
-if (!o || !list) return Astro.rewrite("/404");
+const at = keyAt(Astro.url);
+const { services } = Astro.locals;
+const o = await readOrg(services, org);
+// Teams are for members: an outsider gets the page an org without them would.
+if (o === null || o.viewerRole === null) return Astro.rewrite("/404");
+const list = await orgTeams(services, o, at.after === null ? 0 : Number(at.after));
 const teams = list.items;
-const tabs = orgTabs(o.login, o.viewerRole ?? "member").map((t) => ({ label: t.label, href: t.href, icon: t.icon, current: t.key === "teams", count: t.key === "teams" ? list.total : null }));
+const total = exactly(list.total);
+const links = keyLinks(Astro.url, at, list.next === null ? null : String(list.next));
+const tabs = orgTabs(o.login, o.viewerRole).map((t) => ({ label: t.label, href: t.href, icon: t.icon, current: t.key === "teams", count: t.key === "teams" ? total : null }));
 ---
 <ProfileLayout login={o.login} name={o.name} kind="Organization" title={`Teams · ${o.login}`} tabs={tabs}>
   <div class="stack">
-  {list.total.n > 0 ? <div class="sec-head"><h2>Teams <Count n={list.total} quiet /></h2></div> : <h2 class="sr-only">Teams</h2>}
+  {total.n > 0 ? <div class="sec-head"><h2>Teams <Count n={total} quiet /></h2></div> : <h2 class="sr-only">Teams</h2>}
   {!teams.length ? (
     <Blankslate icon="people" title="No teams yet">Teams group members so a repository can be granted to all of them at once.</Blankslate>
   ) : (
@@ -35,6 +40,6 @@ const tabs = orgTabs(o.login, o.viewerRole ?? "member").map((t) => ({ label: t.l
       </ul>
     </Box>
   )}
-  <Pagination label="Team pages" page={list.page} last={list.last} next={list.next} href={(n) => withParam(Astro.url, "page", n)} />
+  <Pagination label="Team pages" previous={links.previous} following={links.next} />
   </div>
 </ProfileLayout>
