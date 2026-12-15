@@ -502,6 +502,20 @@ const milestones = [
     updatedAt: now - 72 * H,
     closedAt: null,
   },
+  {
+    repoId: 7,
+    number: 2,
+    title: "v0.9",
+    description: null,
+    dueOn: null,
+    state: "closed",
+    creator: { accountId: ADA, ownerId: null },
+    openIssues: 1,
+    closedIssues: 0,
+    createdAt: now - 72 * H,
+    updatedAt: now - 72 * H,
+    closedAt: null,
+  },
 ];
 
 /** A list's page with both states' counts, as GET /issues and GET /pulls answer. */
@@ -749,8 +763,21 @@ export class RepoDomain {
     }
     if (url.pathname === "/labels")
       return json({ items: [BUG, DOCS], next: null });
-    if (url.pathname === "/milestones")
-      return json({ items: milestones, next: null });
+    if (url.pathname === "/milestones") {
+      // Searched, repo reads open ones only (a Picker); listed, those of the state asked for.
+      const q = url.searchParams.get("q");
+      if (q !== null) {
+        const items = milestones.filter(
+          (m) => m.state === "open" && m.title.includes(q),
+        );
+        return json({ items, total: items.length });
+      }
+      const state = url.searchParams.get("state") ?? "open";
+      return json({
+        items: milestones.filter((m) => state === "all" || m.state === state),
+        next: null,
+      });
+    }
     if (url.pathname === "/pulls")
       return listed(pulls, (p) => p.issue.state, url.searchParams.get("state"));
     if (url.pathname === "/refs") {
