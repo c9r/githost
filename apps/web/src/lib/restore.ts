@@ -12,10 +12,13 @@ export const RESTORE_WINDOW_DAYS = 90;
 const DAY_MS = 86_400_000;
 
 /** A kept tip's name: refs/archive/<ref without refs/>/<yyyymmddThhmmssZ>[-n]. */
-const KEPT = /^refs\/archive\/(.+)\/(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z(?:-\d+)?$/;
+const KEPT =
+  /^refs\/archive\/(.+)\/(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z(?:-\d+)?$/;
 
 /** The ref a kept tip was on, when it was replaced and until when it can be restored (ms), or null. */
-export function keptTip(name: string): { ref: string; at: number; until: number } | null {
+export function keptTip(
+  name: string,
+): { ref: string; at: number; until: number } | null {
   const m = KEPT.exec(name);
   if (m === null) return null;
   const n = (i: number) => Number(m[i]);
@@ -46,8 +49,11 @@ export type RestoreResult = { redirect: string } | { refusal: Refusal };
  * `canWrite`: whether the viewer may write the repository at all (an offer of a new branch only
  * helps someone who may push one).
  */
+/** The two calls a restore makes, so a test can stand in for them without the whole client. */
+export type RestoreApi = Pick<Api, "restoreArchived" | "branchExists">;
+
 export async function restoreAction(
-  api: Api,
+  api: RestoreApi,
   repo: string,
   form: FormData,
   done: (ref: string, note: string) => string,
@@ -57,15 +63,27 @@ export async function restoreAction(
   const kept = keptTip(archive);
   if (kept === null) return { refusal: gone(archive) };
   const toNew = formText(form, "to") === "new";
-  const typed = formText(form, "branch").trim().replace(/^refs\/heads\//, "");
+  const typed = formText(form, "branch")
+    .trim()
+    .replace(/^refs\/heads\//, "");
   const sha = formText(form, "sha");
   const offer = { archive, branch: restoredName(kept.ref, sha) };
   if (toNew && typed === "")
-    return { refusal: { status: 422, text: "Name the new branch to restore this tip to.", offer, field: true } };
+    return {
+      refusal: {
+        status: 422,
+        text: "Name the new branch to restore this tip to.",
+        offer,
+        field: true,
+      },
+    };
   const target = toNew ? `refs/heads/${typed}` : kept.ref;
   const b = refName(target);
   try {
-    const r = await api.restoreArchived(repo, toNew ? { archive, ref: target } : { archive });
+    const r = await api.restoreArchived(
+      repo,
+      toNew ? { archive, ref: target } : { archive },
+    );
     return {
       redirect: done(
         r.ref,
@@ -78,22 +96,35 @@ export async function restoreAction(
     };
   } catch (e) {
     // An ApiError (lib/api.ts), read by its shape: this module stays importable without the client.
-    if (!(e instanceof Error) || typeof (e as { status?: unknown }).status !== "number") throw e;
-    const { status, body = {} } = e as Error & { status: number; body?: Record<string, unknown> };
+    if (
+      !(e instanceof Error) ||
+      typeof (e as { status?: unknown }).status !== "number"
+    )
+      throw e;
+    const { status, body = {} } = e as Error & {
+      status: number;
+      body?: Record<string, unknown>;
+    };
     switch (status) {
       case 403:
         return {
           refusal: {
             status: 403,
-            text: canWrite && !toNew
-              ? `Restoring a tip is a push, and you can't push to ${b}. Restore it to a new branch instead, or ask someone who can push to ${b}.`
-              : `Restoring a tip is a push, and you can't push to ${b}. Someone with write access to it can restore this tip.`,
+            text:
+              canWrite && !toNew
+                ? `Restoring a tip is a push, and you can't push to ${b}. Restore it to a new branch instead, or ask someone who can push to ${b}.`
+                : `Restoring a tip is a push, and you can't push to ${b}. Someone with write access to it can restore this tip.`,
             ...(canWrite && !toNew ? { offer } : {}),
           },
         };
       case 422:
         if (toNew && /already exists/i.test(e.message)) {
-          const free = await freeName(api, repo, typed, restoredName(kept.ref, sha));
+          const free = await freeName(
+            api,
+            repo,
+            typed,
+            restoredName(kept.ref, sha),
+          );
           return {
             refusal: {
               status: 422,
@@ -138,7 +169,12 @@ export async function restoreAction(
  * A name no branch has, to suggest after "already exists": the usual `<branch>-restored-<sha>`, or,
  * when that's the one taken, the typed name with a suffix. One call checks it; null if it's taken too.
  */
-async function freeName(api: Api, repo: string, typed: string, usual: string): Promise<string | null> {
+async function freeName(
+  api: Pick<Api, "branchExists">,
+  repo: string,
+  typed: string,
+  usual: string,
+): Promise<string | null> {
   const name = typed === usual ? `${typed}-2` : usual;
   try {
     return (await api.branchExists(repo, name)) ? null : name;
