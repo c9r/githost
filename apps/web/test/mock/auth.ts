@@ -132,8 +132,8 @@ const refused = (status: number, type: string, message: string): Response =>
 /**
  * An agents answer, as auth's agents routes give it: the owner's, or an agent's own. The caller is
  * always ada (101), and auth's checks hold: an owner's list and create only for the Account itself
- * (requireOwnerReader, requireCreator: the org's a1 answers 403), revoke and restore only for the
- * agent's person owner.
+ * or an owner of the org (ada owns the acceptance org, a1), revoke and restore only for the agent's
+ * person owner or an owner of its org owner; any other owner answers 403.
  */
 async function agentRoutes(
   at: AccountDomain,
@@ -153,8 +153,9 @@ async function agentRoutes(
   });
   const forbidden = () => refused(403, "forbidden", "Forbidden");
   if (Object.keys(page).length > 0) {
+    // ada's own (the Account itself), or the acceptance org's, which she owns.
     if (path === "/agents" || path.startsWith("/agents/"))
-      if (at.name !== "a101") return forbidden();
+      if (at.name !== "a101" && at.name !== "a1") return forbidden();
     if (method === "GET" && path === "/agents")
       return json(JSON.stringify(page));
     if (method === "POST" && path === "/agents") {
@@ -192,7 +193,7 @@ async function agentRoutes(
   });
   const key = all.find((k) => k.accountId === id);
   if (key === undefined) return undefined;
-  if (key.ownerId !== 101) return forbidden();
+  if (key.ownerId !== 101 && key.ownerId !== 1) return forbidden();
   if (method === "POST" && path === "/revoke")
     return json(JSON.stringify({ accountId: id, revokedAt: Date.now() }));
   if (method === "POST" && path === "/restore")
