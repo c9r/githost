@@ -2,6 +2,7 @@
 // The issues and pulls ops decide their per-field rules from it inside one transaction (issues-ops.ts
 // says why they don't call can() themselves), so their trust in Acting is trust in can(): no route
 // assembles a role by hand.
+import { HttpError } from "@githost/lib/http-error";
 import type * as Issues from "../issues/issues.ts";
 import * as IssuesSql from "../issues/issues-sql.ts";
 import type * as Refs from "../refs/refs.ts";
@@ -46,8 +47,14 @@ function actingOf(
   answer: CanAnswer,
 ): Issues.Acting {
   const id = answer.subject.accountId;
+  // A caller with no account (a job's claim) may be let through can(), but writes are someone's:
+  // refused as main's needUser refused it, never a 500.
   if (id === null)
-    throw new Error("collab writes need an account; can() let none through");
+    throw new HttpError({
+      status: 401,
+      type: "unauthenticated",
+      message: "authentication required",
+    });
   return {
     [judged]: true,
     actor: { accountId: id, ownerId: answer.subject.ownerId },
