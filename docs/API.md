@@ -27,7 +27,6 @@ The API reference now lives in [`docs/api/`](api/index.md), one page per part, a
 - gh (the GitHub CLI): [api/gh.md](api/gh.md)
 - GraphQL (POST /api/graphql): [api/graphql.md](api/graphql.md#graphql-post-apigraphql)
 - Plan and usage (plans, a githost extension): [api/billing.md](api/billing.md#plan-and-usage-plans-a-githost-extension)
-- Development only: the demo seed's clock: [api/index.md](api/index.md#development-only-the-demo-seeds-clock)
 - REST API v3 (GitHub's shapes): [api/v3.md](api/v3.md#rest-api-v3-githubs-shapes)
 - Code search (/api/v3, GitHub's shapes): [api/code.md](api/code.md#code-search-apiv3-githubs-shapes)
 - Actions, checks and statuses (CI): [api/ci.md](api/ci.md)

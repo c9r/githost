@@ -51,17 +51,16 @@ made it, whatever its commits claim.
 
 The repository's pages show files, history, blame, branches, tags and comparisons. From the API:
 
-| Need                    | Ask                                                                              |
-| ----------------------- | -------------------------------------------------------------------------------- |
-| One file                | `GET /api/repos/<repo>/raw?ref=main&path=src/x.ts`                               |
-| A directory             | `GET /api/repos/<repo>/tree?ref=main&path=src` (add `recursive=1` for all of it) |
-| History                 | `GET /api/repos/<repo>/commits?ref=main&path=src/x.ts`                           |
-| Who changed these lines | `GET /api/repos/<repo>/blame?ref=main&path=src/x.ts&ranges=40-60`                |
-| What a branch changes   | `GET /api/repos/<repo>/compare?base=main&head=<branch>`                          |
-| A snapshot              | `GET /api/repos/<repo>/archive/main.tar.gz` (or `.zip`)                          |
+| Need                    | Ask                                                                                       |
+| ----------------------- | ----------------------------------------------------------------------------------------- |
+| One file                | `GET …/contents/src/x.ts?ref=main` (its bytes with `Accept: application/vnd.github.raw`)  |
+| A directory             | `GET …/contents/src?ref=main`, or `GET …/git/trees/main?recursive=1` for all of it        |
+| History                 | `GET …/commits?sha=main&path=src/x.ts`                                                    |
+| Who changed these lines | the file's **Blame** page                                                                 |
+| What a branch changes   | `GET …/compare/main...<branch>`                                                           |
+| A snapshot              | `GET …/tarball/main` (or `zipball`)                                                       |
 
-`<repo>` is `owner%2Fname`. GitHub's paths work too, under `/api/v3/repos/<owner>/<name>/…`:
-`contents`, `git/trees`, `git/blobs`, `commits`, `compare`, `tarball`, `readme`. See
+`…` is `/api/v3/repos/<owner>/<name>`, and each answers in GitHub's shape. See
 [Repositories in the API](../api/repositories.md#repositories) and [the GitHub-shaped code API](../api/code.md#github-shaped-code-api-apiv3).
 
 ## Large pushes
