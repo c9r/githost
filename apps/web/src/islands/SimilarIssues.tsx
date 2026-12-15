@@ -1,6 +1,6 @@
 // The New issue form's hint: under the title, once it has a few words and typing pauses, up to
 // three open issues whose titles are like it ("Possibly the same as:"), each opening in a new tab
-// so the form keeps what's been written. It reads GET …/conversations?similar=<title>, never
+// so the form keeps what's been written. It reads GET …/similar?similar=<title> (the page's own), never
 // blocks filing, and says nothing when there's nothing like it, or when the read fails. Without
 // JavaScript the form files the same; only this hint needs the island.
 
@@ -10,7 +10,7 @@ import type { SimilarIssue } from "../lib/api";
 interface Props {
   /** The title field's id. */
   input: string;
-  /** GET …/conversations, same origin (the browser's session reads it). */
+  /** GET <repo>/similar, same origin (the browser's session reads it). */
   endpoint: string;
   /** An issue file's page, by its path: the repository's /issues/ prefix. */
   issueBase: string;
