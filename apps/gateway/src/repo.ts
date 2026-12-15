@@ -3219,8 +3219,6 @@ export class Repo extends CountedDurableObject<Env> {
   async expireKept(before: number): Promise<{ kept: number }> {
     this.setMeta("archive_expire_before", String(before));
     this.setMeta("archive_expiry_cursor", "");
-    // Asked for now: the rewrite that follows isn't held to RECLAIM_EVERY_MS since the last scan.
-    this.setMeta("reclaim_at", "");
     await retainBy(this.ctx.storage, "archive_expiry", Date.now());
     return {
       kept: this.sql
@@ -3272,6 +3270,10 @@ export class Repo extends CountedDurableObject<Env> {
         );
       }
       if (expired.length > 0) this.setMeta("reclaim_due", "1");
+      // Asked for now: the scan that follows isn't held to RECLAIM_EVERY_MS since the last one.
+      // A mark of its own, not reclaim_at cleared, which a scan in flight when the administrator
+      // asked would set again on finishing, holding the purge a day (the kept-tips test's stall).
+      if (expired.length > 0 && asked > 0) this.setMeta("reclaim_now", "1");
       const last = rows.at(-1)?.name;
       const more = rows.length === ARCHIVE_EXPIRY_PAGE && last !== undefined;
       this.setMeta("archive_expiry_cursor", more ? last : "");
@@ -3409,6 +3411,7 @@ export class Repo extends CountedDurableObject<Env> {
         .toArray().length > 0;
     if (unsettled) return retry;
     if (this.meta("reclaim_due") !== "1") return null;
+    if (this.meta("reclaim_now") === "1") return retry;
     return Math.max(
       retry,
       Number(this.meta("reclaim_at") ?? 0) + RECLAIM_EVERY_MS,
@@ -3651,13 +3654,17 @@ export class Repo extends CountedDurableObject<Env> {
             older: keys.slice(0, Math.max(keys.indexOf(pick), 0)),
           }
         : undefined);
+    let asked = false;
     try {
       const roots = this.reclaimRoots();
       if (forget !== undefined) {
         await this.forgetReplaced(forget.keys, call);
       } else if (target === undefined) {
-        // A deletion or forced update while the scan runs sets it due again.
+        // A deletion or forced update while the scan runs sets it due again; an expiry asked
+        // for now, reclaim_now.
+        asked = this.meta("reclaim_now") === "1";
         this.setMeta("reclaim_due", "");
+        this.setMeta("reclaim_now", "");
         const res = await call("scan", { packs: keys, roots });
         if (!res.ok)
           throw new Error(`scan: engine ${res.status}: ${await res.text()}`);
@@ -3688,8 +3695,10 @@ export class Repo extends CountedDurableObject<Env> {
         await this.rewriteStep(target, roots, keys, call, repo, now);
       }
     } catch (e) {
-      if (forget === undefined && target === undefined)
+      if (forget === undefined && target === undefined) {
         this.setMeta("reclaim_due", "1");
+        if (asked) this.setMeta("reclaim_now", "1");
+      }
       // A rewrite's job stays (reclaim_job): the engine keeps running it whether or not this call
       // came back, and the next call collects it by key.
       this.setMeta(
