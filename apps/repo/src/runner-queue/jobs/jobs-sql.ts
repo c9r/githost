@@ -1,0 +1,274 @@
+// The jobs aspect's tables: the jobs githost asks of the runner, their leases, and the retention
+// mark. Only this module writes them. Every read is bounded.
+import type { SqlStorage } from "@cloudflare/workers-types";
+import migration0001 from "../../../migrations/runner-queue/jobs/0001-jobs.sql";
+import type { Migration } from "../../lib/migrate.ts";
+import type * as RunnerQueue from "../runner-queue.ts";
+import { readResult, readSpec } from "../stored.ts";
+
+const jobsMigrations: readonly Migration[] = [
+  { aspect: "jobs", version: 1, name: "jobs", sql: migration0001 },
+];
+
+/** How long a taken job is the runner's before it's offered again. */
+const LEASE_MS = 120_000;
+/** Leases a job may lapse before it fails, as the runner's answer would. */
+const MAX_TRIES = 10;
+/** Done jobs kept for the runner's page. */
+const KEEP_DONE = 200;
+/** Most jobs waiting at once on one runner; past it, enqueue refuses. */
+const MAX_OPEN_JOBS = 1_000;
+
+/** Jobs that take a place among the runner's running sessions: they wait while it's full. */
+const NEEDS_ROOM: readonly RunnerQueue.JobKind[] = ["start", "wake", "resume"];
+
+type JobRow = {
+  readonly seq: number;
+  readonly id: string;
+  readonly kind: RunnerQueue.JobKind;
+  readonly agentId: number;
+  readonly agentLogin: string;
+  readonly session: string;
+  readonly spec: string;
+  readonly state: "queued" | "leased" | "done";
+  readonly leaseUntil: number | null;
+  readonly tries: number;
+  readonly createdAt: number;
+  readonly doneAt: number | null;
+  readonly result: string | null;
+};
+
+const COLUMNS =
+  "seq, job_id AS id, kind, agent_id AS agentId, agent_login AS agentLogin, session, spec, state, " +
+  "lease_until AS leaseUntil, tries, created_at AS createdAt, done_at AS doneAt, result";
+
+/** A job as the contract shows it. */
+function stored(r: JobRow): RunnerQueue.StoredJob {
+  return {
+    id: r.id,
+    kind: r.kind,
+    agentId: r.agentId,
+    session: r.session,
+    state: r.state,
+    tries: r.tries,
+    createdAt: r.createdAt,
+    doneAt: r.doneAt,
+    result: r.result === null ? null : readResult(r.result),
+    spec: readSpec(r.spec),
+  };
+}
+
+function selectJob(sql: SqlStorage, id: string): JobRow | undefined {
+  return sql
+    .exec<JobRow>("SELECT " + COLUMNS + " FROM jobs WHERE job_id = ?", id)
+    .toArray()[0];
+}
+
+/** The newest jobs, open and done (1 to 100). */
+function selectRecent(sql: SqlStorage, limit: number): JobRow[] {
+  return sql
+    .exec<JobRow>(
+      "SELECT " + COLUMNS + " FROM jobs ORDER BY seq DESC LIMIT ?",
+      Math.max(1, Math.min(limit, 100)),
+    )
+    .toArray();
+}
+
+function countOpen(sql: SqlStorage): number {
+  return sql
+    .exec<{ readonly n: number }>(
+      "SELECT count(*) AS n FROM jobs WHERE state != 'done'",
+    )
+    .one().n;
+}
+
+/** A wake still waiting for the session: many deliveries wake a session once. */
+function selectOpenWake(sql: SqlStorage, session: string): string | undefined {
+  return sql
+    .exec<{ readonly id: string }>(
+      "SELECT job_id AS id FROM jobs WHERE session = ? AND kind = 'wake' AND state != 'done' LIMIT 1",
+      session,
+    )
+    .toArray()[0]?.id;
+}
+
+/** Whether a job for the session is queued or leased, not yet answered. */
+function inFlight(sql: SqlStorage, session: string): boolean {
+  return (
+    sql
+      .exec<{ readonly one: number }>(
+        "SELECT 1 AS one FROM jobs WHERE session = ? AND state != 'done' LIMIT 1",
+        session,
+      )
+      .toArray().length > 0
+  );
+}
+
+function insertJob(
+  sql: SqlStorage,
+  job: {
+    readonly id: string;
+    readonly agentId: number;
+    readonly spec: RunnerQueue.JobSpec;
+  },
+  now: number,
+): JobRow {
+  return sql
+    .exec<JobRow>(
+      "INSERT INTO jobs (job_id, kind, agent_id, agent_login, session, spec, state, created_at) " +
+        "VALUES (?, ?, ?, ?, ?, ?, 'queued', ?) RETURNING " +
+        COLUMNS,
+      job.id,
+      job.spec.kind,
+      job.agentId,
+      job.spec.agent.login.toLowerCase(),
+      job.spec.session,
+      JSON.stringify(job.spec),
+      now,
+    )
+    .one();
+}
+
+/**
+ * Places taken: sessions running, and starts the runner has taken but not answered. A start still
+ * queued takes none: it's what waits for a place.
+ */
+function busy(sql: SqlStorage): number {
+  return sql
+    .exec<{ readonly n: number }>(
+      "SELECT (SELECT count(*) FROM sessions WHERE state = 'running') + " +
+        "(SELECT count(*) FROM jobs WHERE state = 'leased' AND kind IN ('start', 'resume')) AS n",
+    )
+    .one().n;
+}
+
+/**
+ * The next job the runner may take at `now`: in seq order, one at a time per agent (a stop never
+ * overtakes its agent's start), queued or with its lease lapsed; one needing room only if `room`.
+ */
+function selectNext(
+  sql: SqlStorage,
+  now: number,
+  room: number,
+): JobRow | undefined {
+  return sql
+    .exec<JobRow>(
+      "SELECT " +
+        COLUMNS +
+        " FROM jobs j WHERE j.state != 'done' AND (j.state = 'queued' OR j.lease_until <= ?) " +
+        "AND NOT EXISTS (SELECT 1 FROM jobs e WHERE e.agent_id = j.agent_id AND e.state != 'done' " +
+        "AND e.seq < j.seq) AND (j.kind NOT IN (" +
+        NEEDS_ROOM.map(() => "?").join(", ") +
+        ") OR ? > 0) ORDER BY j.seq LIMIT 1",
+      now,
+      ...NEEDS_ROOM,
+      room,
+    )
+    .toArray()[0];
+}
+
+function lease(sql: SqlStorage, seq: number, until: number): JobRow {
+  return sql
+    .exec<JobRow>(
+      "UPDATE jobs SET state = 'leased', lease_until = ?, tries = tries + 1 WHERE seq = ? RETURNING " +
+        COLUMNS,
+      until,
+      seq,
+    )
+    .one();
+}
+
+/** Leases that lapsed for the last time (at most 20 a call). */
+function selectDead(sql: SqlStorage, now: number): JobRow[] {
+  return sql
+    .exec<JobRow>(
+      "SELECT " +
+        COLUMNS +
+        " FROM jobs WHERE state = 'leased' AND lease_until <= ? AND tries >= ? LIMIT 20",
+      now,
+      MAX_TRIES,
+    )
+    .toArray();
+}
+
+function markDone(
+  sql: SqlStorage,
+  id: string,
+  result: RunnerQueue.JobResult,
+  now: number,
+): JobRow {
+  return sql
+    .exec<JobRow>(
+      "UPDATE jobs SET state = 'done', done_at = ?, result = ?, lease_until = NULL WHERE job_id = ? " +
+        "RETURNING " +
+        COLUMNS,
+      now,
+      JSON.stringify(result),
+      id,
+    )
+    .one();
+}
+
+/** Done jobs past KEEP_DONE go, 20 a call, and the newest gone is remembered. */
+function pruneDone(sql: SqlStorage): void {
+  const gone = sql
+    .exec<{ readonly doneAt: number | null }>(
+      "DELETE FROM jobs WHERE seq IN (SELECT seq FROM jobs WHERE state = 'done' " +
+        "ORDER BY done_at DESC LIMIT 20 OFFSET ?) RETURNING done_at AS doneAt",
+      KEEP_DONE,
+    )
+    .toArray()
+    .flatMap((g) => (g.doneAt === null ? [] : [g.doneAt]));
+  if (gone.length > 0)
+    sql
+      .exec<{ readonly before: number }>(
+        "INSERT INTO jobs_pruned (k, before) VALUES (1, ?) " +
+          "ON CONFLICT (k) DO UPDATE SET before = max(before, excluded.before) RETURNING before",
+        Math.max(...gone),
+      )
+      .toArray();
+}
+
+function selectPrunedBefore(sql: SqlStorage): number | null {
+  return (
+    sql
+      .exec<{ readonly before: number }>(
+        "SELECT before FROM jobs_pruned WHERE k = 1",
+      )
+      .toArray()[0]?.before ?? null
+  );
+}
+
+/** How many jobs the runner could take now (for the channel's ready frame). */
+function countQueued(sql: SqlStorage, now: number): number {
+  return sql
+    .exec<{ readonly n: number }>(
+      "SELECT count(*) AS n FROM jobs WHERE state = 'queued' OR (state = 'leased' AND lease_until <= ?)",
+      now,
+    )
+    .one().n;
+}
+
+export type { JobRow };
+export {
+  KEEP_DONE,
+  LEASE_MS,
+  MAX_OPEN_JOBS,
+  MAX_TRIES,
+  jobsMigrations as migrations,
+  busy,
+  countOpen,
+  countQueued,
+  inFlight,
+  insertJob,
+  lease,
+  markDone,
+  pruneDone,
+  selectDead,
+  selectJob,
+  selectNext,
+  selectOpenWake,
+  selectPrunedBefore,
+  selectRecent,
+  stored,
+};

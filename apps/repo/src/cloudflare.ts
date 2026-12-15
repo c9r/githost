@@ -28,6 +28,8 @@ interface RepoEnv {
   readonly rendered: KVNamespace;
   /** Webhook deliveries, consumed by this Worker. */
   readonly HookDeliveriesQueue: Queue;
+  /** RunnerQueue's session moves, consumed in auth (Account applies each past its last seq). */
+  readonly SessionMovedQueue: Queue;
 
   /** repo's own Ed25519 ring (secrets.md): service claims, grants, job tokens. */
   readonly SERVICE_KEYS: string;

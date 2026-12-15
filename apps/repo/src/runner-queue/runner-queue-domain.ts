@@ -1,0 +1,398 @@
+// The RunnerQueue Domain's Durable Object (backend-domain): one per registered runner, `r<runnerId>`.
+// Program design: design/runner-queue.md; its routes are runner-queue-routes.ts, which drive the
+// edge.
+//
+// The edge, in order: read the claims once (addressed to this object); match the route and check
+// the claims against its `accepts`; a queue not constructed answers 404 to everything but `POST /`;
+// then the caller is checked against the row: the owner (a person, an org's owner, or the owner's
+// agent with a fresh grant), the runner (its seal names this runner and its owner, and the row
+// isn't revoked), or a service (whose job names the row's owner). Errors become responses, an
+// unread body is drained, and the `finally` arms the alarm from the actor queue.
+//
+// The runner waits on a Hibernatable WebSocket (`GET /channel`) in place of a long-poll: a job
+// queued, a lease freed or a place opened sends "ready", and the runner takes over HTTP, so a
+// dropped socket loses nothing. The fetch path makes no outside call but the owner check's one
+// Tenant read. Moves go to the outbox, and only the alarm's drain sends them.
+//
+// Interleaving
+// - await getAuthClaims: not storage, so the input gate opens. After it, initContext re-reads.
+// - await the owner check (a Tenant read): after it, initContext re-reads the row.
+// - await the alarm's drain: one message at a time; requests interleave at its send.
+// - Every write runs in one transactionSync.
+import { DurableObject } from "cloudflare:workers";
+import type { DurableObjectState } from "@cloudflare/workers-types";
+import type { Env } from "../cloudflare.ts";
+import {
+  getAuthClaims,
+  importIssuerKeys,
+  type OpenedClaims,
+} from "../lib/claims.ts";
+import { HttpError } from "../lib/http-error.ts";
+import { toHttpErrorResponse } from "../lib/http-error-response.ts";
+import { applyAspectMigrations, type Migration } from "../lib/migrate.ts";
+import type * as Queue from "../lib/queue.ts";
+import * as QueueOps from "../lib/queue-ops.ts";
+import * as QueueSql from "../lib/queue-sql.ts";
+import { isService, matchRoute, requireAccepted } from "../route-guard.ts";
+import { readObject } from "../tenant/tenant-parse.ts";
+import * as JobsOps from "./jobs/jobs-ops.ts";
+import * as JobsSql from "./jobs/jobs-sql.ts";
+import * as OutboxActor from "./outbox/outbox-actor.ts";
+import * as OutboxSql from "./outbox/outbox-sql.ts";
+import type * as Ctx from "./runner-queue-context.ts";
+import * as Parse from "./runner-queue-parse.ts";
+import { portsFromEnv } from "./runner-queue-ports.ts";
+import { RUNNER_QUEUE_ROUTES } from "./runner-queue-routes.ts";
+import * as RunnerSql from "./runner-queue-sql.ts";
+import * as RunnerQueue from "./runner-queue.ts";
+import * as SessionsOps from "./sessions/sessions-ops.ts";
+import * as SessionsSql from "./sessions/sessions-sql.ts";
+
+/** Every aspect's migrations, in the order they apply. */
+const MIGRATIONS: readonly Migration[] = [
+  ...QueueSql.migrations,
+  ...RunnerSql.migrations,
+  ...JobsSql.migrations,
+  ...SessionsSql.migrations,
+  ...OutboxSql.migrations,
+];
+
+/** The Domain's messages: only the outbox's send. */
+type RunnerQueueMessage = OutboxActor.Message;
+
+async function receive(
+  access: Queue.ReceiveAccess<Ctx.Context>,
+  message: RunnerQueueMessage,
+): Promise<void> {
+  const slash = message.type.indexOf("/");
+  switch (slash === -1 ? undefined : message.type.slice(0, slash)) {
+    case "outbox":
+      return OutboxActor.receive(access, message);
+    default:
+      throw new Error("Unknown actor-queue prefix: " + message.type);
+  }
+}
+
+const POLICIES: Queue.Policies<RunnerQueueMessage> = {
+  ...OutboxActor.policies,
+};
+
+const json = (body: unknown, status = 200): Response =>
+  new Response(JSON.stringify(body), {
+    status,
+    headers: { "Content-Type": "application/json" },
+  });
+
+const noContent = (): Response => new Response(null, { status: 204 });
+
+const notFound = (): never => {
+  throw new HttpError({ status: 404, type: "not-found", message: "Not Found" });
+};
+
+class RunnerQueueDomain extends DurableObject<Env> {
+  context: Ctx.Context | undefined;
+  /** The ports the context carries: built once from env, or given by a test. */
+  ports: Ctx.Ports | undefined;
+
+  constructor(ctx: DurableObjectState, env: Env) {
+    super(ctx, env);
+    this.context = undefined;
+    this.ports = undefined;
+  }
+
+  override async fetch(request: Request): Promise<Response> {
+    try {
+      return await this.route(request);
+    } catch (error) {
+      if (!(error instanceof HttpError) || error.status === 500)
+        console.error(error);
+      return toHttpErrorResponse(error);
+    } finally {
+      if (!request.bodyUsed) await request.body?.pipeTo(new WritableStream());
+      if (this.context !== undefined)
+        await QueueOps.scheduleNextAlarm(this.context, Date.now());
+    }
+  }
+
+  override async alarm(): Promise<void> {
+    const context = this.initContext();
+    if (context === undefined) return;
+    try {
+      await QueueOps.drain<Ctx.Context, RunnerQueueMessage>(context, {
+        entity: "runner-queue:" + this.self(),
+        receive,
+        policies: POLICIES,
+        budgetLeft: () => Number.POSITIVE_INFINITY,
+        retryAfter: (attempts, retry) =>
+          Math.min(retry.baseMs * 2 ** Math.max(0, attempts - 1), retry.capMs),
+      });
+    } finally {
+      await QueueOps.scheduleNextAlarm(context, Date.now());
+    }
+  }
+
+  /** The Domain's context if constructed, else undefined. */
+  initContext(): Ctx.Context | undefined {
+    applyAspectMigrations(this.ctx.storage, MIGRATIONS);
+    const entity = RunnerSql.select(this.ctx.storage.sql);
+    if (entity === undefined) return undefined;
+    if (this.context !== undefined) {
+      this.context.entity = entity;
+      return this.context;
+    }
+    this.ports ??= portsFromEnv(this.env);
+    this.context = {
+      env: this.env,
+      state: this.ctx,
+      storage: this.ctx.storage,
+      sql: this.ctx.storage.sql,
+      entity,
+      activeStream: undefined,
+      ports: this.ports,
+    };
+    return this.context;
+  }
+
+  self(): string {
+    return this.ctx.id.name ?? this.ctx.id.toString();
+  }
+
+  async route(request: Request): Promise<Response> {
+    const url = new URL(request.url);
+    const keys = await importIssuerKeys(
+      this.env.PRINCIPAL_PUBLIC_KEYS,
+      this.env.SERVICE_PUBLIC_KEYS,
+    );
+    const opened = await getAuthClaims(request, { keys, self: this.self() });
+    const { route, params } = matchRoute(
+      RUNNER_QUEUE_ROUTES,
+      request.method,
+      url.pathname,
+    );
+    requireAccepted(route, opened);
+    const key = route.method + " " + route.path;
+    if (key === "POST /") return this.construct(request, opened);
+    if (this.initContext() === undefined) return notFound();
+    const kind = opened?.claims.kind;
+    if (kind === "runner") this.requireRunner(opened, key !== "GET /");
+    else if (!isService(opened)) {
+      const row = this.context?.entity;
+      if (row === undefined) return notFound();
+      await this.requireOwner(opened, row.ownerId, row.ownerType);
+    }
+    const context = this.initContext();
+    if (context === undefined) return notFound();
+    const now = Date.now();
+    const storage = context.storage;
+    switch (key) {
+      case "GET /":
+        return json(this.view(context));
+      case "POST /revoke": {
+        const entity = storage.transactionSync(() =>
+          RunnerSql.revoke(context.sql, now),
+        );
+        if (entity !== undefined) context.entity = entity;
+        return noContent();
+      }
+      case "PUT /capacity": {
+        const capacity = Parse.parseCapacity(await readObject(request));
+        const entity = storage.transactionSync(() =>
+          RunnerSql.setCapacity(context.sql, capacity),
+        );
+        if (entity !== undefined) context.entity = entity;
+        this.ready(context);
+        return json(context.entity);
+      }
+      case "POST /jobs": {
+        const body = Parse.parseEnqueue(await readObject(request));
+        const answer = storage.transactionSync(() =>
+          JobsOps.enqueue(context, body, now),
+        );
+        this.ready(context);
+        return json(answer, 201);
+      }
+      case "GET /channel":
+        return this.channel(request, context);
+      case "POST /jobs/take":
+        return json(storage.transactionSync(() => JobsOps.take(context, now)));
+      case "POST /jobs/:jobId/ack": {
+        const result = Parse.parseResult(await readObject(request));
+        const jobId = params.jobId ?? "";
+        const answer = storage.transactionSync(() =>
+          JobsOps.ack(context, jobId, result, now),
+        );
+        this.ready(context);
+        return json(answer);
+      }
+      case "PUT /sessions/:sessionId/state": {
+        const state = Parse.parseState(await readObject(request));
+        const sessionId = params.sessionId ?? "";
+        const out = storage.transactionSync(() =>
+          SessionsOps.sessionState(context, sessionId, state, now),
+        );
+        if (!out.found) return notFound();
+        if (out.moved !== undefined) this.ready(context);
+        return noContent();
+      }
+      case "GET /sessions/:sessionId/agent": {
+        const s = SessionsSql.selectSession(
+          context.sql,
+          params.sessionId ?? "",
+        );
+        return s === undefined ? notFound() : json({ agentId: s.agentId });
+      }
+      case "POST /report": {
+        const report = Parse.parseReport(await readObject(request));
+        const out = storage.transactionSync(() =>
+          SessionsOps.reconcile(context, report, now),
+        );
+        if (out.moved.length > 0) this.ready(context);
+        return json(out.answer);
+      }
+      default:
+        return notFound();
+    }
+  }
+
+  /** `POST /`: the owner registers the runner; the body must name this object. */
+  async construct(
+    request: Request,
+    opened: OpenedClaims | undefined,
+  ): Promise<Response> {
+    const def = Parse.parseDef(await readObject(request));
+    if (RunnerQueue.objectName(def) !== this.self())
+      throw new HttpError({
+        status: 400,
+        type: "wrong-runner",
+        message: "The body names another runner.",
+      });
+    await this.requireOwner(opened, def.ownerId, def.ownerType);
+    applyAspectMigrations(this.ctx.storage, MIGRATIONS);
+    const sql = this.ctx.storage.sql;
+    const made = this.ctx.storage.transactionSync(() =>
+      RunnerSql.insert(sql, def, Date.now()),
+    );
+    if (made === undefined)
+      throw new HttpError({
+        status: 409,
+        type: "constructed",
+        message: "This runner is already registered.",
+      });
+    this.initContext();
+    return json(made, 201);
+  }
+
+  /**
+   * The owner, or 404: the person on the row; an owner of the org on the row (one read of its
+   * Tenant); or an agent the owner owns, whose seal's grant version is current at its home (one
+   * read, 401 grant-stale when older).
+   */
+  async requireOwner(
+    opened: OpenedClaims | undefined,
+    ownerId: number,
+    ownerType: "User" | "Organization",
+  ): Promise<void> {
+    const c = opened?.claims;
+    this.ports ??= portsFromEnv(this.env);
+    const ports = this.ports;
+    if (c?.kind === "user") {
+      if (
+        ownerType === "User"
+          ? c.id === ownerId
+          : (await ports.orgOwners(ownerId, [c.id])).includes(c.id)
+      )
+        return;
+    } else if (c?.kind === "agent" && c.owner === ownerId) {
+      const latest = await ports.grantVersion(c.id, c.owner);
+      if (latest !== 0 && (c.grantVersion === null || c.grantVersion < latest))
+        throw new HttpError({
+          status: 401,
+          type: "grant-stale",
+          message:
+            "This agent's grant has changed: fetch a fresh seal and retry once.",
+        });
+      return;
+    }
+    notFound();
+  }
+
+  /**
+   * The runner: its seal names this runner and the owner on the row (the notebook's conditions;
+   * aud was checked when the claims were read). A revoked runner may still read its view, and
+   * nothing else.
+   */
+  requireRunner(opened: OpenedClaims | undefined, live: boolean): void {
+    const c = opened?.claims;
+    const row = this.context?.entity;
+    if (
+      c?.kind !== "runner" ||
+      row === undefined ||
+      c.runner !== row.runnerId ||
+      c.owner !== row.ownerId
+    )
+      throw new HttpError({
+        status: 401,
+        type: "unauthenticated",
+        message: "This seal is for another runner",
+      });
+    if (live && row.revokedAt !== null)
+      throw new HttpError({
+        status: 403,
+        type: "revoked",
+        message: "This runner was removed",
+      });
+  }
+
+  view(context: Ctx.Context): RunnerQueue.ViewAnswer {
+    const sql = context.sql;
+    return {
+      runner: context.entity,
+      sessions: SessionsSql.selectLive(sql).map(SessionsSql.view),
+      folders: SessionsSql.selectFolders(sql),
+      jobs: JobsSql.selectRecent(sql, 20).map(JobsSql.stored),
+      jobsPrunedBefore: JobsSql.selectPrunedBefore(sql),
+    };
+  }
+
+  /** `GET /channel`: accept the runner's socket and hibernate; say at once if work is ready. */
+  channel(request: Request, context: Ctx.Context): Response {
+    if (request.headers.get("Upgrade")?.toLowerCase() !== "websocket")
+      throw new HttpError({
+        status: 426,
+        type: "upgrade",
+        message: "The channel is a WebSocket",
+      });
+    const pair = new WebSocketPair();
+    const client = pair[0];
+    const server = pair[1];
+    this.ctx.acceptWebSocket(server);
+    const queued = JobsSql.countQueued(context.sql, Date.now());
+    if (queued > 0) server.send(JSON.stringify(this.frame(queued)));
+    return new Response(null, { status: 101, webSocket: client });
+  }
+
+  frame(queued: number): RunnerQueue.ChannelFrame {
+    return { kind: "ready", queued };
+  }
+
+  /** Tell every connected socket what's ready to take, if anything is. */
+  ready(context: Ctx.Context): void {
+    const queued = JobsSql.countQueued(context.sql, Date.now());
+    if (queued === 0) return;
+    const text = JSON.stringify(this.frame(queued));
+    for (const ws of this.ctx.getWebSockets())
+      try {
+        ws.send(text);
+      } catch (error) {
+        console.error(
+          "runner-queue " + this.self() + ": a channel send failed",
+          error,
+        );
+      }
+  }
+
+  /** The runner says nothing on the channel that matters; a ping is answered by the runtime. */
+  override webSocketMessage(): void {}
+}
+
+export { MIGRATIONS, RunnerQueueDomain };
