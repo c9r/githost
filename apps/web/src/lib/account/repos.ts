@@ -2,7 +2,9 @@
 // updated first, from repo's merged reads (GET /reads/repos?sort=updated) with web's "reads" claim
 // on the viewer's seal. A row has what the directory's entry holds: the name, the viewer's role,
 // when it was last pushed and its default branch. Who pushed last and where, how many refs it has
-// and its open pull requests ride on repo's facts later (gap repo-row-facts).
+// and its open pull requests ride on repo's facts later (gap repo-row-facts); meanwhile the row
+// names its default branch always, where main named it only when it wasn't the last push's ref.
+// Past the reads' 16 sources (accounts), the rest are left out, and the page says how many.
 //
 // Bounds, in subrequests: 1 (the merged reads).
 
@@ -33,7 +35,7 @@ export interface MyRepo {
 export async function myRepos(
   s: Services,
   after: string | null,
-): Promise<{ items: MyRepo[]; next: string | null }> {
+): Promise<{ items: MyRepo[]; next: string | null; omitted: number }> {
   const page = await s.withSeal(async (on) => {
     const { reads } = await s.rest(on);
     s.budget.spend("repo reads repos");
@@ -56,5 +58,6 @@ export async function myRepos(
       })),
     ),
     next: page.cursor,
+    omitted: page.omitted ?? 0,
   };
 }

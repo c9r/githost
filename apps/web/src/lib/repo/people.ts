@@ -23,15 +23,19 @@ import type { FoundRepo } from "./page";
 /** People a page lists. */
 export const PEOPLE_PAGE = 100;
 
-/** How the Tenant says someone reaches the repository, as main's row names its source. */
-const SOURCE: Record<Tenant.Reach.Via, PersonSource["kind"]> = {
-  owner: "owner",
-  "org-owner": "org",
-  base: "org",
-  team: "team",
-  direct: "direct",
+/**
+ * How the Tenant says someone reaches the repository, as main's row names its source. An org's
+ * owner is its admin through the org, so the row says so ("admin, as an owner of acme"), not
+ * "as a member".
+ */
+const SOURCE: Record<Tenant.Reach.Via, PersonSource> = {
+  owner: { kind: "owner" },
+  "org-owner": { kind: "org", role: "admin" },
+  base: { kind: "org" },
+  team: { kind: "team" },
+  direct: { kind: "direct" },
   // An agent reaches it through its owner's role: its owner's, as the owner's own row says.
-  "agent-owner": "owner",
+  "agent-owner": { kind: "owner" },
 };
 
 /** A page of the repository's people after account id `after` (0: the first). */
@@ -51,8 +55,9 @@ export async function repoPeople(
       );
     });
   } catch (e) {
-    if (!(e instanceof HttpError) || (e.status !== 403 && e.status !== 404))
-      throw e;
+    // 403: the viewer reads the repository but isn't its admin. A 404 (the Tenant doesn't hold the
+    // repository, or the viewer has no rank on it) is the error it is.
+    if (!(e instanceof HttpError) || e.status !== 403) throw e;
     const own: Person = {
       login:
         r.detail.owner ?? r.detail.name.slice(0, r.detail.name.indexOf("/")),
@@ -84,7 +89,12 @@ export async function repoPeople(
     if (login === undefined) return [];
     // Each way it reaches the repository, once; which team, and each one's own role, wait on
     // the Tenant (gap repo-people).
-    const kinds = [...new Set(p.via.map((v) => SOURCE[v]))];
+    const sources = [...new Set(p.via)]
+      .map((v) => SOURCE[v])
+      .filter(
+        (x, i, all) =>
+          all.findIndex((y) => y.kind === x.kind && y.role === x.role) === i,
+      );
     return [
       {
         login,
@@ -93,7 +103,7 @@ export async function repoPeople(
         role: p.role,
         sources: gap(
           "repo-people",
-          kinds.map((kind) => ({ kind })),
+          sources.map((x) => ({ ...x })),
         ),
         refs: p.refs === null ? undefined : [...p.refs],
       },

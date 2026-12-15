@@ -15,6 +15,7 @@ import Time from "../components/Time.astro";
 import ActivityFeed from "../islands/ActivityFeed.tsx";
 import Layout from "../layouts/Layout.astro";
 import { myRepos, readsKey } from "../lib/account/repos";
+import { leftOut } from "../lib/reviews/read";
 import { eventsPage, type EventsPage } from "../lib/events/read";
 import { activityPath, repoPath } from "../lib/format";
 import { atLeast, exactly, keyAt, keyLinks } from "../lib/paging";
@@ -37,9 +38,9 @@ const ROLE: Record<string, string> = { read: "read", triage: "triage", write: "w
   <div class="rp">
     <section aria-labelledby="repos-h" class="rp-main">
       <h2 id="repos-h" class="sr-only">All repositories</h2>
-      {repos.length === 0 ? (
+      {repos.length === 0 && page.omitted === 0 ? (
         <Blankslate icon="repo" title="No repositories yet">A repository holds a project's files and their history. Create one here, or have an agent create one through the API with <code>POST /user/repos</code>.<Button slot="action" variant="primary" href="/new">New repository</Button></Blankslate>
-      ) : (
+      ) : repos.length > 0 && (
         <ul class="rp-sheet">
           {repos.map((r) => (
             <li class="rp-row">
@@ -55,6 +56,7 @@ const ROLE: Record<string, string> = { read: "read", triage: "triage", write: "w
           ))}
         </ul>
       )}
+      {leftOut(page.omitted) !== null && <p class="hint">{leftOut(page.omitted)}</p>}
       <Pagination previous={links.previous} following={links.next} label="Repositories pages" />
     </section>
     <section aria-labelledby="recent-h" class="rp-recent">
