@@ -12,6 +12,11 @@ import { chargeAddress } from "./identity";
 import { reads, type Reads } from "@githost/directory/read";
 import * as RepoClient from "@githost/repo/repo-client";
 import type * as Rest from "@githost/rest/deps";
+import { codeClient } from "@githost/repo/code-client";
+import type { CodeClient } from "@githost/repo/packs";
+import { codeReads, type CodeReads } from "../code/reads";
+import { commitPeople } from "../directory/people";
+import { gap } from "../gaps";
 
 /** The caller's address as the anonymous limit counts it, and this isolate's memory of those over. */
 export interface Address {
@@ -40,6 +45,8 @@ export interface Services {
    * viewer's seal, repo's merged reads with web's "reads" claim, the directory and the origin.
    */
   rest(): Promise<Rest.Deps>;
+  /** The code reads (lib/code/reads.ts) over repo's /code, with web's "code" claim. */
+  code(): Promise<CodeReads>;
 }
 
 export function services(
@@ -55,6 +62,7 @@ export function services(
   let dir: Reads | undefined;
   let deps: Promise<Rest.Deps> | undefined;
   let info: Promise<Service.SignInInfo> | undefined;
+  let code: Promise<CodeReads> | undefined;
   const claim = async (
     aud: "repo" | "auth",
     purpose: string,
@@ -104,6 +112,44 @@ export function services(
         };
       })();
       return deps;
+    },
+    code() {
+      code ??= (async () => {
+        const e = await env();
+        // Each /code call is one subrequest, counted as it's made.
+        const client: CodeClient = {
+          read: (access, req) => {
+            budget.spend(`repo code ${req.action}`);
+            return codeClient.read(access, req);
+          },
+          stream: (access, req) => {
+            budget.spend(`repo code ${req.action}`);
+            return codeClient.stream(access, req);
+          },
+        };
+        return codeReads({
+          client,
+          access: {
+            RepoService: e.RepoService,
+            claim: await claim("repo", "code"),
+          },
+          joins: {
+            people: async (emails) => {
+              budget.spend("directory people");
+              budget.spend("directory agents");
+              return commitPeople(
+                await this.directory(),
+                e.PUBLIC_ORIGIN,
+                emails,
+              );
+            },
+            pullsForHeads: () => Promise.resolve(gap("branch-pulls", [])),
+            releasesForTags: () => Promise.resolve(gap("tag-releases", [])),
+          },
+          session: seal !== null,
+        });
+      })();
+      return code;
     },
     async directory() {
       dir ??= reads((await env()).directory, bookmark ?? undefined);
