@@ -8,10 +8,20 @@ import { MAX_LIMIT, type Page, type PageQuery } from "@githost/rest/page";
 /** GitHub's media type, on every answer. */
 const MEDIA_TYPE = "github.v3; format=json";
 
+/**
+ * What a conditional answer carries, as main's: caching stays private to the caller who was
+ * authorized, so no shared cache replays one caller's private issue to another.
+ */
+const CACHE_HEADERS = {
+  "Cache-Control": "private, max-age=60, s-maxage=60",
+  Vary: "Accept, Authorization, Cookie",
+};
+
 function headers(extra: Record<string, string> = {}): Headers {
   return new Headers({
     "Content-Type": "application/json; charset=utf-8",
     "X-GitHub-Media-Type": MEDIA_TYPE,
+    ...("ETag" in extra ? CACHE_HEADERS : {}),
     ...extra,
   });
 }
@@ -94,7 +104,11 @@ function notModified(request: Request, etag: string): boolean {
 function notModifiedResponse(etag: string): Response {
   return new Response(null, {
     status: 304,
-    headers: { ETag: etag, "X-GitHub-Media-Type": MEDIA_TYPE },
+    headers: {
+      ETag: etag,
+      "X-GitHub-Media-Type": MEDIA_TYPE,
+      ...CACHE_HEADERS,
+    },
   });
 }
 

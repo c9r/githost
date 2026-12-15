@@ -2,7 +2,12 @@
 
 import type * as Agents from "../../src/agents/agents.ts";
 import type * as Rate from "@githost/lib/ratelimit";
-import { ACCOUNTS, type Fixture } from "./fixture.ts";
+import {
+  ACCOUNTS,
+  credentialHash,
+  type Error as FixtureError,
+  type Fixture,
+} from "./fixture.ts";
 
 const bucket = (limit: number, used: number): Rate.Bucket => ({
   limit,
@@ -41,11 +46,35 @@ const RATELIMIT_FIXTURES = {
       for: null,
       on: "person",
     },
-    body: { meter },
+    body: { meter, credential: credentialHash("person", "personal") },
     status: 200,
     answer: { ...fresh, core: bucket(5000, 1) },
     match: ["resource", "refused", "retryAfter"],
-  } satisfies Fixture<{ readonly meter: Rate.Meter }, Rate.State>,
+  } satisfies Fixture<
+    { readonly meter: Rate.Meter; readonly credential: string },
+    Rate.State
+  >,
+  aChargeOnARevokedCredentialIsRefused: {
+    name: "a charge for a credential revoked since its seal was made is refused 401",
+    method: "POST",
+    route: "/rate/charge",
+    path: "/rate/charge",
+    account: "person",
+    caller: {
+      kind: "service",
+      iss: "api",
+      purpose: "rate",
+      for: null,
+      on: "person",
+    },
+    body: { meter, credential: credentialHash("person", "revoked") },
+    status: 401,
+    answer: { type: "bad_credentials", message: "Bad credentials" },
+    match: ["type"],
+  } satisfies Fixture<
+    { readonly meter: Rate.Meter; readonly credential: string },
+    FixtureError
+  >,
   aChargeOnAnotherAccountSSealIsRefused: {
     name: "a charge on another account's seal is refused",
     method: "POST",
@@ -59,11 +88,14 @@ const RATELIMIT_FIXTURES = {
       for: null,
       on: "stranger",
     },
-    body: { meter },
+    body: { meter, credential: credentialHash("person", "personal") },
     status: 403,
     answer: { type: "forbidden", message: "Not allowed" },
     match: ["type"],
-  } satisfies Fixture<{ readonly meter: Rate.Meter }, Rate.State>,
+  } satisfies Fixture<
+    { readonly meter: Rate.Meter; readonly credential: string },
+    Rate.State
+  >,
   aFrontChargesAConditionalRequestThatAnswered200: {
     name: "a front charges a conditional request that answered 200",
     method: "POST",

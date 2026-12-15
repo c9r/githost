@@ -91,6 +91,23 @@ async function postCharge(
   const meter: unknown = AccountOps.isRecord(body) ? body.meter : undefined;
   if (!CredentialOps.isMeter(meter))
     throw new HttpError({ status: 422, type: "invalid", message: "meter" });
+  // The credential the seal was made for, by its hash: refused once it no longer stands (revoked,
+  // expired, its account ended), so a cached seal outlives none of them.
+  const credential: unknown = AccountOps.isRecord(body)
+    ? body.credential
+    : undefined;
+  if (typeof credential !== "string" || !/^[0-9a-f]{64}$/.test(credential))
+    throw new HttpError({
+      status: 422,
+      type: "invalid",
+      message: "credential: the credential's SHA-256, hex",
+    });
+  if (!CredentialOps.standsByHash(context, credential, Date.now()))
+    throw new HttpError({
+      status: 401,
+      type: "bad_credentials",
+      message: "Bad credentials",
+    });
   const state: Rate.State = RateLimitOps.charge(context.sql, {
     accountId: context.entity.accountId,
     meter,
