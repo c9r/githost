@@ -308,6 +308,21 @@ describe("merge queue: entering", () => {
           e.author,
         ]),
         entered: MergeQueueOps.entryVal(access, b)?.title,
+        pageEntry: (() => {
+          const stored = PullsSql.select(access.context.sql, 1001, b);
+          if (stored === undefined) throw new Error("b is stored");
+          const v = MergeQueueOps.pullVal(access, stored);
+          return [
+            v.queueEntry?.position,
+            v.queueEntry?.state,
+            v.queueEntry?.title,
+          ];
+        })(),
+        notQueued: (() => {
+          const stored = PullsSql.select(access.context.sql, 1001, c);
+          if (stored === undefined) throw new Error("c is stored");
+          return MergeQueueOps.pullVal(access, stored).queueEntry;
+        })(),
         b: listed.get(b),
         c: listed.has(c),
         revision: PullsSql.select(access.context.sql, 1001, a)?.revision,
@@ -322,6 +337,9 @@ describe("merge queue: entering", () => {
       [2, "Change b", { accountId: AGENT, ownerId: OWNER }],
     ]);
     expect(out.entered).toBe("Change b");
+    // A pull's own page reads its whole entry (GET /pulls/:n), and none when it isn't queued.
+    expect(out.pageEntry).toEqual([2, "QUEUED", "Change b"]);
+    expect(out.notQueued).toBeNull();
     expect(out.revision).toBe(1);
   });
 
