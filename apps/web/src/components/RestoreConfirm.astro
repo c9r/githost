@@ -45,6 +45,7 @@ const toNew = newBranch !== undefined;
   <Fragment slot="fields">
     <input type="hidden" name="archive" value={archive} />
     <input type="hidden" name="sha" value={sha} />
+    {deleted && <input type="hidden" name="deleted" value="1" />}
     <fieldset class="restore-to">
       <legend>Restore to</legend>
       <label class="restore-opt"><input type="radio" name="to" value="here" checked={!toNew} /> <span><span class="ref"><span class="ref-t">{b}</span></span>{deleted ? ", as it was" : ", where it was"}</span></label>

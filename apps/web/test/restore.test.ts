@@ -46,7 +46,7 @@ void test("a restore to its branch posts the kept tip alone, then goes on with a
   const { api, asked } = fake(null);
   const r = await restoreAction(api, "o/r", form({ archive: NAME, sha: SHA, to: "here" }), done, true);
   assert.deepEqual(asked, [{ archive: NAME }]);
-  assert.ok("redirect" in r && r.redirect.includes("Restored. feature/x points at 4f2a9c1e again."));
+  assert.ok("redirect" in r && r.redirect.includes("Restored. feature/x points at 4f2a9c1e again. The tip it replaced is kept for 90 days"));
 });
 
 void test("a restore to a new branch names it", async () => {
@@ -94,4 +94,9 @@ void test("a new branch's name that's taken is refused beside the field, keeping
   assert.deepEqual(r.refusal.offer, { archive: NAME, branch: "rescued" });
   assert.deepEqual(checked, ["feature/x-restored-4f2a9c1"]);
   assert.equal(r.refusal.text, "rescued already exists, and restoring to it would replace its tip. Pick a name no branch has, such as feature/x-restored-4f2a9c1.");
+});
+
+void test("a deleted branch restored says it's back", async () => {
+  const r = await restoreAction(fake(null).api, "o/r", form({ archive: NAME, sha: SHA, to: "here", deleted: "1" }), done, true);
+  assert.ok("redirect" in r && r.redirect.includes("Restored. feature/x is back, at 4f2a9c1e."));
 });

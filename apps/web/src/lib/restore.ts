@@ -69,7 +69,11 @@ export async function restoreAction(
     return {
       redirect: done(
         r.ref,
-        `Restored. ${refName(r.ref)} points at ${short(r.sha)}${toNew ? "" : " again"}. Whatever tip it replaced is kept for ${RESTORE_WINDOW_DAYS} days, so this can be undone the same way.`,
+        toNew
+          ? `Restored to a new branch: ${refName(r.ref)} points at ${short(r.sha)}.`
+          : formText(form, "deleted") === "1"
+            ? `Restored. ${refName(r.ref)} is back, at ${short(r.sha)}.`
+            : `Restored. ${refName(r.ref)} points at ${short(r.sha)} again. The tip it replaced is kept for ${RESTORE_WINDOW_DAYS} days, so this can be undone the same way.`,
       ),
     };
   } catch (e) {
