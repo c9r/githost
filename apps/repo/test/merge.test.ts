@@ -12,6 +12,7 @@ import * as MergeSql from "../src/merge/merge-sql.ts";
 import type * as Merge from "../src/merge/merge.ts";
 import * as PullsOps from "../src/pulls/pulls-ops.ts";
 import * as PullsSql from "../src/pulls/pulls-sql.ts";
+import * as RefsOps from "../src/refs/refs-ops.ts";
 import * as Protection from "../src/protection/protection.ts";
 import type * as Repo from "../src/repo/repo.ts";
 import {
@@ -540,6 +541,40 @@ describe("merge: the hooks", () => {
     expect(out.listed).toEqual([out.n]);
     // Already marked by the step, so a second cause doesn't enqueue again.
     expect(out.marked).toBe(false);
+  });
+});
+
+describe("merge: the one door for ref writes", () => {
+  it("a branch's move queues its pulls' mergeability; a merge-queue ref's doesn't", async () => {
+    const out = await withCollab((access) => {
+      const write = {
+        act: actOf(OWNER),
+        reason: "push" as const,
+        session: null,
+        chain: [],
+      };
+      const zero = "0".repeat(40);
+      access.context.storage.transactionSync(() =>
+        RefsOps.apply(
+          access,
+          [
+            { name: "refs/heads/main", old: zero, new: A, forced: false },
+            {
+              name: "refs/heads/gh-readonly-queue/main/pr-1-" + B,
+              old: zero,
+              new: B,
+              forced: false,
+            },
+            { name: "refs/tags/v1", old: zero, new: A, forced: false },
+          ],
+          write,
+          T0,
+          true,
+        ),
+      );
+      return queued(access).map((m) => m.type);
+    });
+    expect(out).toEqual(["merge/base"]);
   });
 });
 

@@ -1,0 +1,151 @@
+// Restoring a kept tip: the one write the refs aspect makes itself. Checked as a push of that tip
+// would be (contents:write on the ref; a create, or a force over the tip there now), then one
+// transaction re-reads the kept tip and the ref and moves it with RefsSql.apply. What the restore
+// replaces is kept in turn, so a restore is undone the same way.
+import { HttpError } from "@githost/lib/http-error";
+import * as MergeQueueOps from "../merge-queue/merge-queue-ops.ts";
+import * as MergeQueuePath from "../merge-queue/merge-queue-path.ts";
+import { can, decidingClaims } from "../repo/can.ts";
+import type * as Repo from "../repo/repo.ts";
+import type * as Refs from "./refs.ts";
+import { isRefName, ZERO_OID } from "./refs.ts";
+import * as RefsSql from "./refs-sql.ts";
+
+const HEADS = "refs/heads/";
+const QUEUE_REFS = "refs/heads/gh-readonly-queue/";
+
+/**
+ * Every ref write's one door, inside the caller's transaction (synchronous, no await): RefsSql.apply,
+ * then what follows a moved ref in this Domain. The push (/git/receive/commit), a restore, a merge
+ * and the merge queue's group refs all write through here, so what a moved branch sets off (the
+ * merge aspect's baseMoved: mergeability, the queue, auto-merge) can't be missed by one of them.
+ */
+function applyRefs(
+  access: Repo.ContextAccess,
+  commands: readonly Refs.Command[],
+  write: Refs.Write,
+  now: number,
+  atomic: boolean,
+): Refs.Result[] {
+  const results = RefsSql.apply(
+    access.context.sql,
+    commands,
+    write,
+    now,
+    atomic,
+  );
+  // A branch that moved (or was deleted) recomputes its pulls' mergeability and rebuilds (or, when
+  // deleted, clears) its merge queue (MergeQueueOps.baseMoved); the queue's own refs aren't bases.
+  for (const r of results) {
+    const c = commands.find((x) => x.name === r.name);
+    if (
+      r.ok &&
+      c !== undefined &&
+      r.name.startsWith(HEADS) &&
+      !r.name.startsWith(QUEUE_REFS)
+    )
+      MergeQueueOps.baseMoved(
+        access,
+        MergeQueuePath.domainPath,
+        r.name.slice(HEADS.length),
+        c.new === ZERO_OID ? null : c.new,
+        now,
+      );
+  }
+  return results;
+}
+
+const notKept = (): never => {
+  throw new HttpError({
+    status: 404,
+    type: "not-found",
+    message: "no kept tip with that id: it was never kept, or it expired",
+  });
+};
+
+/**
+ * Put kept tip `seq` back at its ref, or at `restore.ref`. To its own ref it replaces whatever is
+ * there (force); to another ref, that ref must not exist (422). 409 when the ref moved between the
+ * check and the write.
+ */
+async function restoreKept(
+  access: Repo.ContextAccess,
+  seq: number,
+  restore: Refs.KeptRestore,
+  now: number,
+): Promise<Refs.KeptRestored> {
+  const { context } = access;
+  const kept = RefsSql.selectKept(context.sql, seq);
+  const target = restore.ref ?? kept?.ref;
+  if (kept === undefined || target === undefined || !isRefName(target)) {
+    // Checked first, so only a writer learns whether the tip is kept.
+    await can(access, "contents:write");
+    if (kept === undefined) return notKept();
+    throw new HttpError({
+      status: 422,
+      type: "validation",
+      message: `${target ?? ""} is not a valid ref name`,
+    });
+  }
+  const current = RefsSql.select(context.sql, target);
+  const answer = await can(access, "contents:write", {
+    ref: target,
+    create: current === undefined,
+    force: current !== undefined,
+  });
+  if (target !== kept.ref && current !== undefined)
+    throw new HttpError({
+      status: 422,
+      type: "validation",
+      message: `${target} already exists: restore to a new ref, or to ${kept.ref}`,
+    });
+  if (current?.oid === kept.oid) return { ref: target, oid: kept.oid };
+  const claims = decidingClaims(access.claims);
+  const session =
+    claims !== undefined && "session" in claims ? claims.session : null;
+  const subject = answer.subject;
+  return context.storage.transactionSync(() => {
+    // Re-read both after the await: expiry, a push or another restore may have run.
+    if (RefsSql.selectKept(context.sql, seq) === undefined) notKept();
+    const now2 = RefsSql.select(context.sql, target)?.oid ?? ZERO_OID;
+    if (now2 !== (current?.oid ?? ZERO_OID))
+      throw new HttpError({
+        status: 409,
+        type: "conflict",
+        message: `${target} moved while restoring: it's at ${now2} now`,
+      });
+    const [result] = applyRefs(
+      access,
+      [
+        {
+          name: target,
+          old: now2,
+          new: kept.oid,
+          peeled: kept.peeled,
+          forced: true,
+        },
+      ],
+      {
+        by:
+          subject.accountId === null
+            ? null
+            : { accountId: subject.accountId, ownerId: subject.ownerId },
+        kind: subject.kind === "agent" ? "agent" : "user",
+        reason: answer.bypass !== null ? "bypass" : "restore",
+        session,
+        chain: subject.chain,
+      },
+      now,
+      true,
+    );
+    if (result?.ok !== true)
+      throw new HttpError({
+        status: 409,
+        type: "conflict",
+        message: `${target} moved while restoring`,
+      });
+    return { ref: target, oid: kept.oid };
+  });
+}
+
+export { applyRefs as apply, restoreKept };

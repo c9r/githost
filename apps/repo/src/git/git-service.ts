@@ -6,6 +6,9 @@
 // - `POST /git/fetch`: at most 4 (D1, RepoDomain's plan, then EngineService concat; or EngineDomain
 //   upload-pack and EngineService tmp, for the pack the engine stored). The pack never passes
 //   through a Domain: RepoService pipes the engine's stream into its answer.
+// - `POST /git/receive`: 4 (D1, RepoDomain's start, EngineDomain receive-pack with the pack piped,
+//   RepoDomain's commit). Push hooks will add their one call when repo has a registration. A push
+//   that dies after start is released by the receive's expiry (packs-actor.ts).
 import {
   getAuthClaims,
   importIssuerKeys,
@@ -19,10 +22,30 @@ import type { ReadableStream } from "@cloudflare/workers-types";
 import type { Env } from "../cloudflare.ts";
 import type { EnginePort } from "../packs/engine-port.ts";
 import { readFrame } from "../packs/frame.ts";
-import type { FetchLine, Refused, RepoName } from "../packs/packs.ts";
-import { type FetchPlan, GIT_FETCH, GIT_PUSH } from "./git.ts";
+import type {
+  Command,
+  FetchLine,
+  ReceiveLine,
+  Refused,
+  RepoName,
+} from "../packs/packs.ts";
+import {
+  type FetchPlan,
+  GIT_FETCH,
+  GIT_PUSH,
+  type ReceiveCommit,
+  type ReceiveOutcome,
+  type ReceiveStart,
+  type ReceiveStarted,
+  type Report,
+} from "./git.ts";
+import type { ReceiveAnswer } from "@githost/engine/contract";
 import { storageKey } from "./git-fetch.ts";
-import { parseFetchHead, parseRefsRequest } from "./git-messages.ts";
+import {
+  parseFetchHead,
+  parseReceiveHead,
+  parseRefsRequest,
+} from "./git-messages.ts";
 
 const notFound = (): never => {
   throw new HttpError({ status: 404, type: "not-found", message: "Not Found" });
@@ -46,6 +69,8 @@ async function routeGitService(
       return await postRefs(routing);
     case "fetch":
       return await postFetch(routing, engine);
+    case "receive":
+      return await postReceive(routing, engine);
     default:
       return notFound();
   }
@@ -140,9 +165,107 @@ async function postFetch(
   ]);
 }
 
+/** A push's body is at most this (git's own cap): what's reserved when its length isn't declared. */
+const MAX_PUSH_BYTES = 100 * 1024 * 1024;
+
+/**
+ * `POST /git/receive`: RepoDomain opens the receive and grants the push; the engine checks and
+ * stores the pack, piped from git; RepoDomain commits what it answered. The answer is one line, a
+ * refusal or the report, in the commands' order.
+ */
+async function postReceive(
+  routing: Routing<Env>,
+  engine: EnginePort,
+): Promise<Response> {
+  const { env, request } = routing;
+  const anonymous = await gitClaim(env, request, true);
+  const declared = Number(request.headers.get("Content-Length"));
+  const { head: raw, rest } = await readFrame(request.body);
+  const head = parseReceiveHead(raw);
+  const repoId = await resolve(env, head.repo);
+  if (repoId === undefined) return answer([line(missing(anonymous))]);
+  const repo = env.RepoDomain.getByName(storageKey(repoId));
+  const call = async (
+    path: string,
+    body: ReceiveStart | ReceiveCommit,
+  ): Promise<Response> => {
+    const res = await repo.fetch("https://repo/git/receive/" + path, {
+      method: "POST",
+      headers: {
+        Authorization: request.headers.get("Authorization") ?? "",
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify(body),
+    });
+    if (!res.ok) throw await fromHttpErrorResponse(res);
+    return res;
+  };
+  const atomic = head.options.atomic;
+  const started = await (
+    await call("start", {
+      commands: head.commands,
+      atomic,
+      bytes:
+        Number.isSafeInteger(declared) && declared > 0
+          ? Math.min(declared, MAX_PUSH_BYTES)
+          : MAX_PUSH_BYTES,
+    })
+  ).json<ReceiveStarted>();
+  if ("refused" in started) return answer([line(started)]);
+  if ("report" in started)
+    return answer([line({ report: inOrder(head.commands, started.report) })]);
+  const s = started.started;
+  const engineAnswer = await engine.domain.receivePack(
+    { EngineDomain: env.EngineDomain },
+    s.engine,
+    rest,
+  );
+  const committed = await (
+    await call("commit", {
+      id: s.id,
+      atomic,
+      commands: s.engine.commands,
+      refused: s.refused,
+      bypass: s.bypass,
+      scopes: s.scopes,
+      outcome: outcomeOf(engineAnswer),
+    })
+  ).json<{ report: Report }>();
+  return answer([line({ report: inOrder(head.commands, committed.report) })]);
+}
+
+/** What commit reads of the engine's answer. */
+function outcomeOf(a: ReceiveAnswer): ReceiveOutcome {
+  if (a.kind === "too-large") return { kind: "too-large", error: a.error };
+  return {
+    kind: "received",
+    error: a.error,
+    stored: a.stored,
+    objects: a.objects,
+    bytes: a.bytes,
+    duplicates: a.duplicates,
+    tips: a.tips,
+    used: a.used,
+    cut: a.cut ?? null,
+    protect: a.protected ?? [],
+    outside: a.paths_outside ?? [],
+    forgotten: a.forgotten,
+  };
+}
+
+/** The report's refs in the order the client sent its commands. */
+function inOrder(commands: readonly Command[], report: Report): Report {
+  const at = new Map(commands.map((c, i) => [c.ref, i]));
+  const rank = (ref: string): number => at.get(ref) ?? commands.length;
+  return {
+    unpack: report.unpack,
+    refs: [...report.refs].sort((a, b) => rank(a.ref) - rank(b.ref)),
+  };
+}
+
 const encoder = new TextEncoder();
 
-function line(l: FetchLine): Uint8Array {
+function line(l: FetchLine | ReceiveLine): Uint8Array {
   return encoder.encode(JSON.stringify(l) + "\n");
 }
 
