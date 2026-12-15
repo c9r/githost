@@ -754,3 +754,142 @@ describe("the sign-in settings (B-14..B-16)", () => {
     expect(w.sent.at(-1)?.body).toEqual({ email: "new@example.com" });
   });
 });
+
+describe("an account as a backup carries it (B-17..B-20)", () => {
+  it("reads a person whole: profile, rate caps and sign-in identities", async () => {
+    const w = fakeWorld();
+    const r = await call(w, "GET", "/api/admin/accounts/mona", {
+      auth: "Bearer " + w.accounts.admin.token,
+    });
+    expect(r.status).toBe(200);
+    expect(r.body).toEqual({
+      login: "mona",
+      id: 101,
+      type: "User",
+      name: "Mona",
+      bio: "octo",
+      siteAdmin: true,
+      revoked: false,
+      createdAt: 1,
+      baseRole: null,
+      owner: null,
+      rateLimit: {
+        core: 9000,
+        graphql: null,
+        writesPerMinute: null,
+        writesPerHour: null,
+      },
+      identities: [
+        {
+          provider: "github",
+          issuer: "https://github.com",
+          subject: "583231",
+          email: null,
+          createdAt: 1,
+          lastUsedAt: 2,
+        },
+      ],
+    });
+  });
+
+  it("reads an agent with its owner, creator and grant by repository name, a repository gone left out", async () => {
+    const w = fakeWorld();
+    const r = await call(w, "GET", "/api/admin/accounts/mona%2Fscout", {
+      auth: "Bearer " + w.accounts.admin.token,
+    });
+    expect(r.status).toBe(200);
+    expect(r.body).toMatchObject({
+      login: "mona/scout",
+      type: "Bot",
+      owner: "mona",
+      creator: "mona",
+      grant: { scopes: { contents: "write" }, repos: ["acceptance/pin"] },
+    });
+  });
+
+  it("refuses someone not an administrator: 403, and 404 on the plan routes as GitHub's admin routes", async () => {
+    const w = fakeWorld();
+    const auth = "Bearer " + w.accounts.person.token;
+    expect(
+      (await call(w, "GET", "/api/admin/accounts/mona", { auth })).status,
+    ).toBe(403);
+    expect(
+      (await call(w, "GET", "/api/v3/admin/accounts/mona/plan", { auth }))
+        .status,
+    ).toBe(404);
+    expect(
+      (
+        await call(w, "PATCH", "/api/v3/admin/users/mona/rate_limit", {
+          auth,
+          body: { rate_limit: null },
+        })
+      ).status,
+    ).toBe(403);
+    expect(w.sent.map((x) => x.path)).not.toContain("/rate");
+  });
+
+  it("is 404 for no such account", async () => {
+    const w = fakeWorld();
+    const r = await call(w, "GET", "/api/admin/accounts/nobody", {
+      auth: "Bearer " + w.accounts.admin.token,
+    });
+    expect(r.status).toBe(404);
+  });
+
+  it("reads and sets a plan; a restored one is an administrator's, keeping its reason and time", async () => {
+    const w = fakeWorld();
+    const auth = "Bearer " + w.accounts.admin.token;
+    const got = await call(w, "GET", "/api/v3/admin/accounts/mona/plan", {
+      auth,
+    });
+    expect(got.body).toEqual({
+      account: "mona",
+      plan: "team",
+      assignment: {
+        plan: "team",
+        source: "stripe",
+        reason: "bought",
+        changed_at: "1970-01-01T00:00:00.000Z",
+      },
+    });
+    const set = await call(w, "PUT", "/api/v3/admin/accounts/mona/plan", {
+      auth,
+      body: {
+        plan: "team",
+        source: "stripe",
+        reason: "bought",
+        changed_at: "2026-01-01T00:00:00.000Z",
+      },
+    });
+    expect(set.body).toEqual({ account: "mona", plan: "team" });
+    expect(w.sent.at(-1)?.body).toEqual({
+      plan: "team",
+      source: "admin",
+      reason: "bought",
+      at: Date.parse("2026-01-01T00:00:00.000Z"),
+    });
+  });
+
+  it("sets rate caps, and refuses a malformed one before asking", async () => {
+    const w = fakeWorld();
+    const auth = "Bearer " + w.accounts.admin.token;
+    const r = await call(w, "PATCH", "/api/v3/admin/users/mona/rate_limit", {
+      auth,
+      body: { rate_limit: { core: 10 } },
+    });
+    expect(r.body).toEqual({
+      login: "mona",
+      rate_limit: {
+        core: 10,
+        graphql: null,
+        writesPerMinute: null,
+        writesPerHour: null,
+      },
+    });
+    const bad = await call(w, "PATCH", "/api/v3/admin/users/mona/rate_limit", {
+      auth,
+      body: { rate_limit: { core: -1 } },
+    });
+    expect(bad.status).toBe(422);
+  });
+});

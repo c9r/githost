@@ -252,6 +252,22 @@ async function getIdentities(access: SignInAccess): Promise<Response> {
   return AccountOps.json(answer);
 }
 
+/** GET /service/signin/accounts/:login/identities: a person's, for an administrator. */
+async function getIdentitiesOf(
+  access: SignInAccess,
+  login: string,
+): Promise<Response> {
+  await requireSiteAdmin(access);
+  const person = await personByLogin(access, login);
+  const answer: Service.IdentityList = {
+    identities: await SignInOps.identitiesOf(
+      reads(access.env.signin),
+      person.id,
+    ),
+  };
+  return AccountOps.json(answer);
+}
+
 /** DELETE /service/signin/identities/:provider/:subject: unlink one, never the last way in. */
 async function deleteIdentity(
   access: SignInAccess,
@@ -288,6 +304,7 @@ export {
   postLink,
   enabledIssuers,
   getIdentities,
+  getIdentitiesOf,
   getInfo,
   getSettings,
   postInvite,

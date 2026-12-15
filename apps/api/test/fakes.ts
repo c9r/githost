@@ -540,6 +540,25 @@ async function fakeAuth(
   if (s.path.startsWith("/service/signin/links"))
     return await fakeSignInLinks(s);
   if (
+    s.method === "GET" &&
+    s.path === "/service/signin/accounts/mona/identities"
+  )
+    return {
+      status: 200,
+      body: {
+        identities: [
+          {
+            provider: "github",
+            issuer: "https://github.com",
+            subject: "583231",
+            email: null,
+            createdAt: 1,
+            lastUsedAt: 2,
+          },
+        ],
+      },
+    };
+  if (
     s.path === "/service/signin/settings" ||
     s.path === "/service/signin/instance" ||
     s.path === "/service/signin/invites"
@@ -605,9 +624,104 @@ function fakePitr(s: Sent): Answer | undefined {
   };
 }
 
+/** An administrator's reads of an account (B-17..B-20): mona (101) and her agent scout. */
+function fakeAdminAccount(s: Sent): Answer | undefined {
+  const id = Number(s.name.replace(/^\D+/, ""));
+  const agent = id === SCOUT_ID;
+  if (s.method === "GET" && s.path === "/")
+    return {
+      status: 200,
+      body: agent
+        ? {
+            accountId: id,
+            login: "mona/scout",
+            type: "Bot",
+            ownerId: 101,
+            name: "Scout",
+            bio: "",
+            siteAdmin: false,
+            createdAt: 5,
+            revokedAt: null,
+            retiredAt: null,
+          }
+        : {
+            accountId: 101,
+            login: "mona",
+            type: "User",
+            ownerId: null,
+            name: "Mona",
+            bio: "octo",
+            siteAdmin: true,
+            createdAt: 1,
+            revokedAt: null,
+            retiredAt: null,
+          },
+    };
+  if (s.method === "GET" && s.path === "/rate")
+    return {
+      status: 200,
+      body: {
+        caps: {
+          core: 9000,
+          graphql: null,
+          writesPerMinute: null,
+          writesPerHour: null,
+        },
+        state: {},
+      },
+    };
+  if (s.method === "PUT" && s.path === "/rate")
+    return { status: 200, body: { caps: field(s.body, "caps"), state: {} } };
+  if (s.method === "GET" && s.path === "/tree")
+    return {
+      status: 200,
+      body: {
+        accountId: id,
+        creatorId: 101,
+        chain: [101],
+        ownerId: 101,
+        retiredAt: null,
+        cascade: null,
+        stopped: null,
+      },
+    };
+  if (s.method === "GET" && s.path === "/grant")
+    return {
+      status: 200,
+      body: {
+        grant: {
+          scopes: { contents: "write" },
+          repos: [501, 777],
+          refs: null,
+          paths: null,
+          expiresAt: null,
+        },
+        version: 3,
+      },
+    };
+  if (s.method === "GET" && s.path === "/plan/usage")
+    return {
+      status: 200,
+      body: {
+        plan: { name: "team", label: "Team", description: null, price: null },
+        assignment: {
+          plan: "team",
+          source: "stripe",
+          reason: "bought",
+          changedAt: 0,
+        },
+      },
+    };
+  if (s.method === "PUT" && s.path === "/plan")
+    return { status: 200, body: { plan: field(s.body, "plan") } };
+  return undefined;
+}
+
 function fakeAccount(s: Sent): Answer {
   const pitr = fakePitr(s);
   if (pitr !== undefined) return pitr;
+  const admin = fakeAdminAccount(s);
+  if (admin !== undefined) return admin;
   const token = { token: "ghp_agentnew", view: {} };
   if (s.method === "POST" && s.path === "/agents")
     return {
