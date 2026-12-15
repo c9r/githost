@@ -1,10 +1,14 @@
 // The one error a Domain's routes throw and its clients receive (the owner's backend-routing: "every
 // non-2xx outcome throws HttpError({ status, type?, message })"). A Domain's fetch handler turns it
-// into a response (toHttpErrorResponse) and logs what isn't a client error; its clients turn the
-// response back into it (fromHttpErrorResponse), so it round-trips whole. Anything else thrown is a
-// 500 that says nothing more: one error model.
+// into a response (toHttpErrorResponse, in the server-only http-error-response) and logs what isn't a
+// client error; its clients turn the response back into it (fromHttpErrorResponse), so it
+// round-trips whole. Anything else thrown is a 500 that says nothing more: one error model.
+//
+// A client module: it reads a response structurally (DomainResponse) and constructs none, so it
+// compiles under the DOM lib as under Workers' types.
 //
 // This is the Domains' error. The v3 API has its own HttpError (api's http.ts), which answers outside callers in GitHub's shapes and doesn't cross a Domain's edge.
+import type { DomainResponse } from "./domain-fetch.ts";
 
 interface HttpErrorInit {
   readonly status: number;
@@ -30,22 +34,19 @@ class HttpError extends Error {
   }
 }
 
-/** An error as a response: an HttpError as itself; anything else a 500 that says nothing more. */
-function toHttpErrorResponse(error: unknown): Response {
-  const body: HttpErrorBody =
-    error instanceof HttpError
-      ? error.type === undefined
-        ? { message: error.message }
-        : { type: error.type, message: error.message }
-      : { message: "Internal error" };
-  return new Response(JSON.stringify(body), {
-    status: error instanceof HttpError ? error.status : 500,
-    headers: { "Content-Type": "application/json" },
-  });
-}
+/**
+ * What fromHttpErrorResponse reads: any DomainResponse, and Node's Response too, whose types give
+ * `json()` as `Promise<unknown>` rather than DomainResponse's generic. It reads the body as unknown
+ * and checks it either way.
+ */
+type HttpErrorResponse = Pick<DomainResponse, "status"> & {
+  json(): Promise<unknown>;
+};
 
 /** The HttpError a non-2xx response stands for (the client side of toHttpErrorResponse). */
-async function fromHttpErrorResponse(response: Response): Promise<HttpError> {
+async function fromHttpErrorResponse(
+  response: HttpErrorResponse,
+): Promise<HttpError> {
   let body: unknown;
   try {
     body = await response.json();
@@ -64,14 +65,13 @@ async function fromHttpErrorResponse(response: Response): Promise<HttpError> {
         "type" in body && typeof body.type === "string" ? body.type : undefined,
       message: body.message,
     });
+  // Not our error's body (a platform error page, an empty 502): the status is all there is.
+  // DomainResponse has no statusText, which HTTP/2 doesn't carry anyway.
   return new HttpError({
     status: response.status,
-    message:
-      response.statusText !== ""
-        ? response.statusText
-        : "Status " + String(response.status),
+    message: "Status " + String(response.status),
   });
 }
 
-export type { HttpErrorInit, HttpErrorBody };
-export { HttpError, toHttpErrorResponse, fromHttpErrorResponse };
+export type { HttpErrorInit, HttpErrorBody, HttpErrorResponse };
+export { HttpError, fromHttpErrorResponse };
