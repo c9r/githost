@@ -7,7 +7,10 @@
 // [G-rest-57]) so a row traces back to the inventory's failure case. `main` is at MAIN (d9bd88c9f);
 // `system` was located on project/platform after 5aaf72cb6, with the fixes merged since the
 // inventories (0d78ddfad, 3b5ff0185, 911bbfe97, 235c15d1f, 9efb7708e, cd92214d6, fdb1f5e70,
-// f748e689e, 52b2305d4, 269de2fec, f5edf1eb6) taken in.
+// f748e689e, 52b2305d4, 269de2fec, f5edf1eb6) taken in; the rows those merged after closed were
+// checked again on a5faa48cd (18fc3be05, 52897c266, e0d5a5684, 043c9bcb8, 3cd7c8a23, 93d1101f6,
+// 938812e2f, 077d9326c, 9f6033dd2, c69f99a72, 629516244, 99d418923, 1c59e83be, 5e6ebcc19,
+// c3722b0f4, 8ff2691b9, ca4d01ec2, 273be01b0).
 //
 // A check the system makes more weakly than main (a revoked token honoured ~60 s, a limit charged
 // only on a cache miss, a cap per context instead of per commit, a check with the caller's claims
@@ -23,10 +26,10 @@ const GIT: readonly Row[] = [
     main: "apps/gateway/src/index.ts:603",
     check:
       "A claims seal presented from outside is refused before anything reads the request.",
-    system: "apps/auth/src/credential/credential-ops.ts:178",
-    anchor: "credential.length > MAX_CREDENTIAL_LENGTH",
+    system: "apps/git/src/serve.ts:452",
+    anchor: "if (isSeal(credential))",
     status: "different",
-    how: '[G-git-1] As strong: a seal (or any Basic password over 256 characters) presented to git is still refused, never verified, and is charged to verify:<ip> first (stricter). Only the answer differs: auth\'s 422 reaches the client as a 500 "internal error" (apps/git/src/deps.ts maps only 401 and 429), where main answered 401.',
+    how: "[G-git-1] As strong since git-caller-auth-1 (18fc3be05) and git-job-seal-1 (043c9bcb8): identify refuses any seal presented from outside with git's 401 challenge before the body is read, except a job's seal, which is the system's job token (main's ghs_) and goes to repo to be verified whole and held to its live job (can.ts); a Basic, Bearer or token credential past 256 characters is refused by auth (422), which git now answers with the same 401 challenge, never a 500.",
     owner: "plat-retire",
   },
   {
@@ -118,9 +121,10 @@ const GIT: readonly Row[] = [
     main: "apps/gateway/src/auth/credentials.ts:89",
     check:
       'Credential places: Bearer, `token`, Basic, session cookie, and the ACCEPTANCE_TOKEN admin bearer. A malformed Authorization header is "invalid", so 401.',
-    system: null,
-    status: "missing",
-    how: "[G-git-9] Weaker in part: a malformed Authorization header is served anonymously (a public repository answers 200) where main refused it with 401, so a request main refused gets through. The rest fails closed: `Authorization: Bearer <token>` (http.extraHeader, actions/checkout) is ignored, so a private repository answers a 401 challenge, and the acceptance admin bearer has no path over git (apps/git/src/serve.ts basicCredential reads Basic only).",
+    system: "apps/git/src/serve.ts:429",
+    anchor: "if (credential === MALFORMED) return challenge();",
+    status: "different",
+    how: "[G-git-9] As strong since git-caller-auth-1 (18fc3be05): git reads Basic, `Bearer <t>` and `token <t>`, and a header nothing reads (another scheme, bad base64, a blank token) gets the 401 challenge, never anonymous service. Differences, none adding authority: a Basic pair without `:` is taken as a token alone (main refused it 401), so it still has to verify; a session cookie is not read over git, so its caller is anonymous (public reads only, which dropping the cookie gets anyway); the acceptance admin bearer has no git path and is challenged (stricter; nothing in the battery clones with it).",
     owner: "plat-retire",
   },
   {
@@ -140,11 +144,10 @@ const GIT: readonly Row[] = [
     main: "apps/gateway/src/auth/credentials.ts:156",
     check:
       "Job token (`ghs_`, Basic with any username) acts on its own repository only while its job is live.",
-    system: "apps/auth/src/credential/credential.ts:13",
-    anchor:
-      "// before phase 2 (login-tailed), a job token (`ghs_`, repo's; it never reaches auth), a runner",
-    status: "different",
-    how: "[G-git-11] Stricter: auth refuses `ghs_` job tokens on sight, so a running CI job's `git clone https://x-access-token:$GITHUB_TOKEN@host/o/r` gets a 401 challenge where main served it (the Repo's can() checks jobLive for job claims, but git never mints them). Breaks CI checkout with the job token.",
+    system: "apps/repo/src/repo/can.ts:197",
+    anchor: "CiRunsSql.jobLive(access.context.sql, c.run, c.job, c.attempt)",
+    status: "same",
+    how: "[G-git-11] Same since git-job-seal-1 (043c9bcb8) and job-push-1 (3cd7c8a23): a job's token (its seal, in Basic with any username or as Bearer) goes from git to repo, which holds it to its own repository and to its job being live in the run's current attempt; a superseded attempt's is refused.",
     owner: "plat-retire",
   },
   {
@@ -167,7 +170,7 @@ const GIT: readonly Row[] = [
       "Token live (not revoked or expired) is checked by Account DO verify on every request; token expiry is checked again in can()",
     system: null,
     status: "declined",
-    how: '[G-git-13] Declined (architect and platform-lead, 2026-12-14; program projects/platform/notebooks/account-domain.md, "The revocation window: kept, with a number"): a seal carries its principal\'s authority for at most 60 s, so a revoked or expired token stops within that; checking liveness on every git request would cost a subrequest to auth per request.',
+    how: "[G-git-13] Declined (architect and platform-lead, 2026-12-14; program projects/platform/notebooks/account-domain.md, \"The revocation window: kept, with a number\"): a seal carries its principal's authority for at most 60 s, so a revoked or expired token stops within that; checking liveness on every git request would cost a subrequest to auth per request. api-parity-1 (1c59e83be) made revocation immediate for api and mcp only (auth's POST /rate/charge asks standsByHash on each cached-seal request); git's cached path (apps/git/src/serve.ts identify, cachedSeal) still charges only CredentialLimiter, so for git the decline stands.",
     owner: "plat-retire",
   },
   {
@@ -215,7 +218,7 @@ const GIT: readonly Row[] = [
       "Account core rate limit (5,000/h per token) charged on every git request inside verify; refusals are 403 primary or 429 secondary with X-RateLimit-* headers.",
     system: null,
     status: "missing",
-    how: "[G-git-17] Weaker: the 5,000/h core limit is charged only when verify runs, on a seal-cache miss (apps/auth/src/credential/credential-ops.ts); cached-seal requests go only to CredentialLimiter at 50 per 10 s, so a token making 10,000 git requests an hour on a warm isolate is never refused (up to 18,000/h passes). Refusals are 429 with no X-RateLimit headers.",
+    how: "[G-git-17] Weaker: the 5,000/h core limit is charged only when verify runs, on a seal-cache miss (apps/git/src/deps.ts METER); cached-seal requests go only to CredentialLimiter at 50 per 10 s, so a token making 10,000 git requests an hour on a warm isolate is never refused (up to 18,000/h passes). Refusals are 429 with no X-RateLimit headers. rate-charge-1 (99d418923) charges every request on api and mcp, not git.",
     owner: "plat-retire",
   },
   {
@@ -329,10 +332,9 @@ const GIT: readonly Row[] = [
     main: "apps/gateway/src/git.ts:724",
     check:
       'Ref name validity per ref (crates/wire); a bad one is refused alone as "funny refname".',
-    system: "apps/git/src/protocol.ts:338",
-    anchor: "repo: RepoName,",
-    status: "different",
-    how: "[G-git-27] Stricter, not weaker: one ref name git wouldn't accept fails the whole push with HTTP 400, where main refused that ref alone in report-status. It lets nothing through main refused; it breaks a push that mixes one bad ref with good ones. receive-report-1 (plat-d1) brings main's per-ref answer.",
+    system: null,
+    status: "missing",
+    how: "[G-git-27] Weaker at the length edge since receive-report-1 (93d1101f6): a bad ref is now refused alone as \"funny refname\", as main, but by repo's isRefName (apps/repo/src/refs/refs.ts) in place of crates/wire's valid_ref_name, and isRefName refuses only names over 1024 UTF-16 units where main refused 1024 bytes or more: a 1024-character ASCII name, or a non-ASCII one up to about 3 KiB, is accepted where main refused it. (It is stricter on `.lock`: any component, not only the end.)",
     owner: "plat-d1",
   },
   {
@@ -600,10 +602,11 @@ const GIT: readonly Row[] = [
     main: "crates/engine/src/main.rs:1382",
     check:
       "Command list at most 1 MiB, refused as report-status `unpack <reason>` so git prints it.",
-    system: "apps/git/src/protocol.ts:64",
-    anchor: "export const MAX_RECEIVE_HEAD = 1024 * 1024;",
-    status: "different",
-    how: "[G-git-51] Stricter in form, as strong in effect: a command list over 1 MiB is refused (R3's head size fixed, repo's frame takes 2 MiB), but with HTTP 400 rather than main's report-status, so git prints an RPC failure instead of the reason. receive-report-1 (plat-d1) brings main's report-status answer.",
+    system: "apps/git/src/serve.ts:363",
+    anchor:
+      'if (e instanceof ListTooLong && e.capabilities.includes("report-status"))',
+    status: "same",
+    how: "[G-git-51] Same since receive-report-1 (93d1101f6): a command list over 1 MiB is refused in report-status (`unpack command list over … bytes`, side-band when asked) so git prints it; 400 only to a client that asked for no report-status.",
     owner: "plat-d1",
     finding: "R3",
   },
@@ -685,9 +688,10 @@ const GIT: readonly Row[] = [
     main: "apps/gateway/src/git.ts:666",
     check:
       "A stored pack bigger than the storage left is refused whole after the engine answers.",
-    system: null,
-    status: "missing",
-    how: '[G-git-58] Weaker: a chunked push reserves 16 MiB (UNDECLARED_PUSH_BYTES) and settles the stored bytes afterwards with no comparison against what\'s left, so an account with 20 MB left pushes an 80 MB pack (git sends bodies over http.postBuffer chunked) and ends about 60 MB past its refusal point; main refused it with "storage limit". receive-overrun-1 (plat-d1) is proposed, not merged.',
+    system: "apps/repo/src/git/git-receive.ts:349",
+    anchor: "if (!more.ok) return applyReceive(access, req, more.message);",
+    status: "same",
+    how: '[G-git-58] Same since receive-overrun-1 (938812e2f): a stored pack bigger than its start\'s reservation reserves the rest at the Tenant before anything applies; refused, every ref gets "storage limit" and nothing moves.',
     owner: "plat-d1",
   },
   {
@@ -696,9 +700,10 @@ const GIT: readonly Row[] = [
     main: "apps/gateway/src/push-deadline.ts:15",
     check:
       "The push's engine call is held to progress: 10 min with no body chunk taken and no answer ends it with git's report-status \"stalled\", before any ref moves.",
-    system: null,
-    status: "missing",
-    how: '[G-git-59] R4 fixed in 0d78ddfad: the receive window follows the body (at least 10 min, sized at 256 kbit/s, 53 min when chunked), checked at commit. Still missing: nothing watches the engine call itself (apps/repo/src/git/git-service.ts has no abort or stall watch), so if the engine stops reading or answering the push hangs until the runtime ends the request, where main answered report-status "stalled" after 10 min with no progress. No ref moves either way.',
+    system: "apps/repo/src/git/git-service.ts:234",
+    anchor: "const engineAnswer = await watched(",
+    status: "same",
+    how: '[G-git-59] Same since receive-stall-1 (52897c266): the engine call is watched for 10 minutes without a body chunk taken or an answer (ENGINE_STALL_MS), its body then cancelled, and the commit refuses every ref "stalled" in report-status before any ref moves (git-receive.ts).',
     owner: "plat-d1",
     finding: "R4",
   },
@@ -768,9 +773,10 @@ const GIT: readonly Row[] = [
     main: "apps/gateway/src/repo.ts:5299",
     check:
       "Fan-out per push: tags get no events past 3 in one push, other refs past 5,000, and only the first 20 refs start workflows; the pusher is told.",
-    system: null,
-    status: "missing",
-    how: "[G-git-65] Pushing 500 tags (or 500 branches that carry workflows) records 500 events and up to 500 CI dispatches, each a Tenant admission plus a Runner call. MAIN emitted no tag events past 3 and started workflows for at most 20 refs.",
+    system: "apps/repo/src/git/git-receive.ts:526",
+    anchor: "const fanout = pushFanout(",
+    status: "same",
+    how: "[G-git-65] Same since push-fanout-2 (e0d5a5684): a push of more than 3 tags records no events for its tags, refs past the first 20 (the default branch apart) get events marked workflowsSkipped that start no run, and the pusher is told; main's 5,000-ref event cap is met by the 5,000-update cap (MAX_REF_UPDATES).",
     owner: "plat-d1",
   },
 ];
@@ -829,9 +835,10 @@ const IMPORTS: readonly Row[] = [
     main: "apps/gateway/src/imports.ts:51",
     check:
       "At most 4 open imports per repository, counted and recorded in one DO step.",
-    system: null,
-    status: "missing",
-    how: "[G-import-5] Weaker: the count (ImportsSql.countOpen) is read before the awaited R2 createMultipartUpload and the row is inserted only after it, so concurrent POSTs all pass the check and each opens an R2 upload nothing reserves; main counted and recorded in one DO step. imports-start-race-1 (plat-d1) is proposed, not merged. Completed-but-unapplied rows also count for up to 24 h.",
+    system: "apps/repo/src/imports/imports-ops.ts:108",
+    anchor: "if (full()) return false;",
+    status: "same",
+    how: "[G-import-5] Same since imports-start-race-1 (077d9326c): the open count is checked again in the transaction that records the import, and a start that loses the race aborts its R2 upload and gets 409.",
     owner: "plat-d1",
     finding: "I4",
   },
@@ -1387,9 +1394,10 @@ const FORKS: readonly Row[] = [
     main: "apps/gateway/src/forks/routes.ts:271",
     check:
       "The caller must be able to read the parent now, checked by `authorize(c.req, parent)` with the caller's own credential: token repo list, agent grant, chain caps.",
-    system: null,
-    status: "missing",
-    how: "[G-fork-18] Weaker: F1 is fixed for the account (911bbfe97), but the parent is asked through canFor (apps/repo/src/forks/forks-ops.ts → apps/repo/src/repo/can.ts canFor, `claims: undefined`, `chain: []`), so the caller's token, seal grant version and chain caps are dropped. A fine-grained token limited to `repos: [fork]` held by a person who can read the private parent merges upstream and the parent's packs land in the fork; main refused with 404. Same for an agent whose creator lost the parent.",
+    system: "apps/repo/src/forks/forks-ops.ts:233",
+    anchor: 'await canAsCaller(access, loan.caller, "contents:read");',
+    status: "same",
+    how: "[G-fork-18] Fixed in 8ff2691b9 (fork-caller-1): merge-upstream sends the caller's own claims (forks-upstream.ts:111, sameCaller(callerOf(access), reader)) and the parent's lend decides with canAsCaller, token, grant version and chain included; refused 403 \"you can't read this fork's parent repository\" where main answered 404.",
     owner: "plat-actors",
     finding: "F1",
   },
@@ -1447,9 +1455,10 @@ const FORKS: readonly Row[] = [
     main: "apps/gateway/src/forks/adopt.ts:21",
     check:
       "Only objects the upstream head reaches beyond the fork's tips are brought in.",
-    system: null,
-    status: "missing",
-    how: "[G-fork-23] Weaker: merge-upstream borrows the parent's whole live packs that the fork doesn't list and lists them in the fork for good (forks-upstream.ts, `upstream.packs` → borrow → addPacks), checked by visibility level only; main adopted only what the upstream head reaches beyond the fork. On a private fork of a private parent, the fork's collaborators who can't read the parent can then fetch by id any object pushed to the parent since the fork was made.",
+    system: "apps/repo/src/forks/forks-upstream.ts:136",
+    anchor: 'const carry = context.entity.visibility !== "public";',
+    status: "same",
+    how: "[G-fork-23] Fixed in ca4d01ec2 (fork-upstream-carry-1): a non-public fork borrows the parent's packs for the call's grants only and the engine's merge carries just what the parent's branch reaches and the fork lacks (carry: true, as a pull's merge from a fork); only a public fork, whose parent is public, lists the parent's packs.",
     owner: "plat-actors",
   },
   {
@@ -1517,9 +1526,10 @@ const FORKS: readonly Row[] = [
     main: "apps/gateway/src/pulls/routes.ts:122",
     check:
       "The caller must read the head fork now: `authorize(c.req, fork)` for `contents:read` with the caller's credential.",
-    system: null,
-    status: "missing",
-    how: "[G-fork-28] Weaker: opening a pull from a fork asks the head through canFor with the acting account (headKeys → apps/repo/src/repo/can.ts canFor, claims and chain dropped), so a token or agent narrowed away from the head opens a pull that brings the head's objects into the base whenever its account can read the head; main authorized the caller's own credential.",
+    system: "apps/repo/src/forks/forks-ops.ts:233",
+    anchor: 'await canAsCaller(access, loan.caller, "contents:read");',
+    status: "same",
+    how: "[G-fork-28] Fixed in 8ff2691b9 (fork-caller-1): opening a pull from a fork passes the caller's claims to the head's lend (pulls-http.ts:170, sameCaller(callerOf(access), acting.actor)), which decides with canAsCaller; refused 422 as main.",
     owner: "plat-actors",
     finding: "F1",
   },
@@ -1723,9 +1733,10 @@ const RELEASES: readonly Row[] = [
     main: "apps/gateway/src/releases/routes.ts:378",
     check:
       "tag_name: string ≤250, non-empty, refs/tags/<tag> a valid ref name.",
-    system: null,
-    status: "missing",
-    how: "[G-release-6] Weaker by five characters: validTag takes 1..255 characters where main refused past 250, so a 251-255 character tag_name is accepted. Low.",
+    system: "apps/repo/src/releases/releases-ops.ts:294",
+    anchor: "tag: 250,",
+    status: "same",
+    how: "[G-release-6] Fixed in 629516244 (release-parity-2): boundText refuses tag_name past 250 characters on create and update (:331, :368), before validTag.",
     owner: "plat-fetch",
   },
   {
@@ -1745,9 +1756,10 @@ const RELEASES: readonly Row[] = [
     main: "apps/gateway/src/releases/routes.ts:385",
     check:
       "target_commitish ≤250 chars and must be a branch, tag, full ref or existing commit when the tag is to be created.",
-    system: null,
-    status: "missing",
-    how: "[G-release-8] Weaker in part: target_commitish has no length cap, and when the tag already exists it's never checked (settleTag returns early), so `PATCH {target_commitish: <1 MB string>}` is stored where main answered 422 past 250. Stricter in part: only a branch or a branch's tip is taken, so an older commit sha or a tag name gets 422 where main created the tag there.",
+    system: "apps/repo/src/releases/releases-ops.ts:295",
+    anchor: "target: 250,",
+    status: "different",
+    how: "[G-release-8] Length same since 629516244 (release-parity-2): boundText refuses target_commitish past 250 on create and every update, the tag existing or not. Stricter in part: only a branch or a branch's tip is taken (targetTip), so an older commit sha or a tag name gets 422 where main created the tag there.",
     owner: "plat-fetch",
   },
   {
@@ -1756,9 +1768,10 @@ const RELEASES: readonly Row[] = [
     main: "apps/gateway/src/releases/routes.ts:387",
     check:
       "Release name ≤1000 chars, body ≤125,000 chars; request bodies over 100 MB refused 413.",
-    system: null,
-    status: "missing",
-    how: '[G-release-9] A writer `POST /releases {tag_name:"x", body:<1.9 MB>}` succeeds (MAIN 422). The Repo object keeps it; every GET /releases page (up to 100 releases, each with its body) and the web releases page then carry ~2 MB per release, so 50 such releases make one page ~100 MB and break the list for every reader.',
+    system: "apps/repo/src/releases/releases-ops.ts:297",
+    anchor: "body: 125_000,",
+    status: "same",
+    how: "[G-release-9] Fixed in 629516244 (release-parity-2): name ≤1,000 and body ≤125,000 characters, 422, on create and update. A body over 100 MB is still refused (422 by these bounds), but buffered first: api's missing 100 MB request cap is G-325 (G-rest-50)'s row.",
     owner: "plat-fetch",
   },
   {
@@ -1858,10 +1871,11 @@ const RELEASES: readonly Row[] = [
     main: "apps/gateway/src/releases/store.ts:311",
     check:
       "Asset name unique per release; an unfinished (starter) asset of the same name is taken over at once, its upload aborted.",
-    system: "apps/repo/src/releases/releases-ops.ts:558",
-    anchor: "): Promise<Releases.AssetReserved> {",
+    system: "apps/repo/src/releases/releases-ops.ts:602",
+    anchor:
+      'if (same.state !== "uploading" || same.updatedAt + STALE_UPLOAD_MS > now)',
     status: "different",
-    how: "[G-release-18] Stricter: an `uploading` asset of the same name is replaced only after STALE_UPLOAD_MS (1 h), so retrying a failed upload within the hour gets 422 already_exists where main took it over at once; the client must delete the dead asset first.",
+    how: "[G-release-18] Stricter, less so since 629516244 (release-parity-2): a failed upload is aborted at once (releases-service.ts abort → abortAsset), so a retry right after a failure takes the name as on main; only an upload whose Worker died before aborting holds the name until STALE_UPLOAD_MS (1 h), getting 422 already_exists where main took it over at once.",
     owner: "plat-fetch",
   },
   {
@@ -1918,9 +1932,10 @@ const RELEASES: readonly Row[] = [
     main: "apps/gateway/src/releases/store.ts:50",
     check:
       "An unfinished multipart upload is aborted after RELEASE_UPLOAD_MS (1 day) and on release/asset delete.",
-    system: null,
-    status: "missing",
-    how: "[G-release-23] Weaker: nothing sweeps an abandoned upload; a stale `uploading` row is replaced only when the same name is uploaded again, so a client that disconnects partway through keeps its reserved bytes (up to 2 GiB) settled against the owner's storage until someone deletes it. Main aborted unfinished multipart uploads after a day and on delete. No R2 bytes are kept.",
+    system: "apps/repo/src/releases/releases-actor.ts:73",
+    anchor: 'if (asset === undefined || asset.state !== "uploading") return;',
+    status: "different",
+    how: "[G-release-23] Stricter since 629516244 (release-parity-2): every reserve queues releases/expire-upload, which removes an upload still unfinished STALE_UPLOAD_MS (1 h) later, its bytes uncounted and R2 key deleted; a failed upload is aborted at once, and release/asset delete uncounts every asset. Breaks an upload that takes over an hour (a 2 GiB asset under ~0.6 MB/s), which main's 1-day multipart allowed.",
     owner: "plat-fetch",
   },
   {
@@ -1929,9 +1944,10 @@ const RELEASES: readonly Row[] = [
     main: "apps/gateway/src/releases/routes.ts:706",
     check:
       "Download answers `Content-Disposition: attachment` and `X-Content-Type-Options: nosniff`, because the uploader chose the content type.",
-    system: null,
-    status: "missing",
-    how: "[G-release-24] An asset uploaded with `Content-Type: text/plain` holding JS can be loaded as `<script src=…/releases/download/…>` from another page, and the browser sniffs and runs it (MAIN: blocked). attachment() still stops in-browser rendering of text/html. Low.",
+    system: "apps/repo/src/releases/releases-service.ts:261",
+    anchor: '"X-Content-Type-Options": "nosniff",',
+    status: "same",
+    how: "[G-release-24] Fixed in 629516244 (release-parity-2): the download answers nosniff beside attachment(); the web front's middleware sets nosniff on every response too.",
     owner: "plat-fetch",
   },
   {
@@ -2144,7 +2160,7 @@ const CI: readonly Row[] = [
     check: "CI REST body capped at 1 MiB.",
     system: null,
     status: "missing",
-    how: "[G-ci-11] POST check-runs with a 50 MB JSON body → parsed whole in api and repo (memory/CPU) instead of 413.",
+    how: "[G-ci-11] Weaker: since ci-bounds-1 repo refuses a CI body over 1 MiB (ci-http.ts readBody), but api reads the REST body whole with request.json() (rest-ops.ts bodyOf) and forwards only the fields it knows, so POST check-runs with a 50 MB unknown field is parsed in api and the check run made (201) where main answered 413.",
     owner: "plat-md",
   },
   {
@@ -2176,7 +2192,7 @@ const CI: readonly Row[] = [
     check: "details_url ≤2048, external_id ≤255.",
     system: null,
     status: "missing",
-    how: "[G-ci-14] details_url of 1.5 MB → stored in the DO row (main: 422). Combined with G-186 it grows storage without bound.",
+    how: "[G-ci-14] Weaker in part: since ci-bounds-1 details_url is capped at 2,048 as main's, but external_id at 1,024 (ci-ops.ts MAX_TEXT), so an external_id of 256 to 1,024 characters is stored where main answered 422.",
     owner: "plat-md",
   },
   {
@@ -2195,9 +2211,10 @@ const CI: readonly Row[] = [
     kind: "size",
     main: "apps/gateway/src/ci/store.ts:2819",
     check: "At most 1000 check runs per commit.",
-    system: null,
-    status: "missing",
-    how: "[G-ci-16] A writer (or any agent with checks:write) loops POST check-runs on one sha → unbounded rows, each up to ~200 KB of output, and every merge-queue/rollup read of that head scans them (main: 422 after 1000).",
+    system: "apps/repo/src/ci/ci-ops.ts:134",
+    anchor: "if (n >= MAX_CHECKS_PER_COMMIT)",
+    status: "same",
+    how: "[G-ci-16] Same since ci-bounds-1 (c3722b0f4): at most 1,000 check runs (kind check) per commit, counted in the insert's transaction, 422 past it.",
     owner: "plat-md",
   },
   {
@@ -2252,9 +2269,11 @@ const CI: readonly Row[] = [
     kind: "validation",
     main: "apps/gateway/src/ci/api.ts:736",
     check: "Status target_url ≤2048, description ≤1024.",
-    system: null,
-    status: "missing",
-    how: "[G-ci-21] description of 1 MB → stored (main 422).",
+    system: "apps/repo/src/ci/ci-ops.ts:278",
+    anchor:
+      'const description = textOf(create.description, "description", MAX_TEXT);',
+    status: "same",
+    how: "[G-ci-21] Same since ci-bounds-1 (c3722b0f4): description at most 1,024 and target_url at most 2,048 characters, 422 past them.",
     owner: "plat-md",
   },
   {
@@ -2264,7 +2283,7 @@ const CI: readonly Row[] = [
     check: "At most 1000 statuses per commit, all contexts together.",
     system: null,
     status: "missing",
-    how: "[G-ci-22] Weaker: the cap is 1,000 per (commit, context), so contexts are unbounded: POST statuses/:sha with contexts c1..c100000 makes 100k rows on one commit, each with an unbounded description; main stopped at 1,000 per commit, all contexts together.",
+    how: "[G-ci-22] Weaker: ci-bounds-1 added a per-commit cap, but at 10,000 statuses (ci-ops.ts MAX_STATUSES_PER_COMMIT) where main stopped at 1,000, so statuses 1,001 to 10,000 on one commit are stored where main answered 422.",
     owner: "plat-md",
   },
   {
@@ -2417,9 +2436,11 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/ci/store.ts:1111",
     check:
       "Fork PR run held for approval unless its author writes here, author capped by its agent chain.",
-    system: null,
-    status: "missing",
-    how: "[G-ci-36] Weaker: the fork PR author's write is asked through canFor with `chain: []` (apps/repo/src/repo/can.ts canFor), so the author's agent chain isn't applied: a fork PR from an agent whose chain can't write here, or from an owner's sub-agent, runs at once without approval where main held it.",
+    system: "apps/repo/src/ci/ci-http.ts:227",
+    anchor:
+      'await canFor(access, author.actor, "contents:write", {}, author.chain);',
+    status: "same",
+    how: "[G-ci-36] Same since ci-attempts-1 (8f7c53138 in 5e6ebcc19): the fork author's write is asked with the agent chain recorded when the pull was opened (pulls author_chain), which caps the role as a seal's would; a pull opened before the column reads uncapped, as main's did.",
     owner: "plat-md",
   },
   {
@@ -2448,9 +2469,10 @@ const CI: readonly Row[] = [
     kind: "size",
     main: "apps/gateway/src/repo.ts:750",
     check: "At most 20 refs of one push start runs.",
-    system: null,
-    status: "missing",
-    how: "[G-ci-39] `git push origin refs/heads/b{1..500}` → 500 dispatches, each a runner start (only the payer's CI-minutes admission, ci-dispatch-ops.ts:221, stands in the way); main starts 20.",
+    system: "apps/repo/src/git/git-receive.ts:640",
+    anchor: "let left = MAX_PUSH_WORKFLOWS;",
+    status: "same",
+    how: "[G-ci-39] Same since push-fanout-2 (e0d5a5684): past a push's first 20 refs (the default branch apart) refs.pushed carries workflowsSkipped and ci-dispatch-ops dispatchFor starts no run for it.",
     owner: "plat-md",
   },
   {
@@ -2458,9 +2480,11 @@ const CI: readonly Row[] = [
     kind: "size",
     main: "apps/gateway/src/ci/store.ts:105",
     check: "At most 20 dispatches in flight per repository, the rest held.",
-    system: null,
-    status: "missing",
-    how: "[G-ci-40] Same storm as G-209 → all sent within minutes; main queues beyond 20. Concurrent-jobs caps per payer are fork B's (admitCi).",
+    system: "apps/repo/src/ci/ci-dispatch-ops.ts:206",
+    anchor:
+      "CiDispatchSql.countInFlight(sql, now - UNREGISTERED_MS, MAX_IN_FLIGHT);",
+    status: "same",
+    how: "[G-ci-40] Same since ci-attempts-1 (5e6ebcc19): sendDue, the only sender, sends only into room under 20 in flight per repository (runs not completed, plus dispatches sent in the last 10 minutes that no run registered); the rest wait pending and are looked at again in 30 s.",
     owner: "plat-md",
   },
   {
@@ -2524,8 +2548,8 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/ci/dispatchtoken.ts:24",
     check:
       "Runner door: dispatch token covers only its repository and its dispatchId (221)",
-    system: "packages/lib/src/claims.ts:161",
-    anchor: "const MAX_DISPATCH_CLAIMS_MS = MAX_JOB_CLAIMS_MS;",
+    system: "packages/lib/src/claims.ts:1375",
+    anchor: "if (sealed.repoId !== repoId || sealed.dispatch !== dispatch)",
     status: "same",
     how: "[G-ci-46] ",
     owner: "plat-md",
@@ -2537,7 +2561,7 @@ const CI: readonly Row[] = [
     check: "Dispatch token dead once its runs completed + 15 min grace.",
     system: null,
     status: "missing",
-    how: "[G-ci-47] Weaker: dispatch claims stay valid to their exp (6 h from the send) whatever the run's state; job report and log routes check only registration, so a dispatch keeps reporting jobs and minting log-upload grants for hours after its run ended, where main refused 15 min after.",
+    how: "[G-ci-47] Weaker: dispatch claims now live 24 h from the send (ci-attempts-1) whatever the run's state. A job report on a finished attempt changes nothing (ci-jobs-ops applyJobReport), but log upload checks only the registration (ci-logs-ops dispatchJob), so a dispatch keeps minting log-upload grants and rewriting its jobs' logs for up to 24 h after its run ended, where main refused 15 min after.",
     owner: "plat-md",
   },
   {
@@ -2546,9 +2570,10 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/ci/store.ts:3597",
     check:
       "Runner may touch a job only if the job's run's CURRENT dispatch is the token's.",
-    system: null,
-    status: "missing",
-    how: '[G-ci-48] After a re-run, attempt-1\'s dispatch still "registers" the run: POST /ci/dispatches/<old>/jobs/<attempt-2 job> {status:"in_progress"} → passes (ci-jobs-ops.ts:190 attempt matches) and mints that job\'s token with its write perms; {status:"completed",conclusion:"success"} → marks the new attempt\'s job green. Main refused ("that job isn\'t this token\'s dispatch\'s").',
+    system: "apps/repo/src/ci/ci-jobs-ops.ts:186",
+    anchor: "!CiDispatchSql.registeredRun(sql, ref, runId, before.attempt)",
+    status: "same",
+    how: "[G-ci-48] Same since ci-attempts-1 (2fe06f6e5 in 5e6ebcc19): a registration names its attempt, a job report is refused (403) unless the dispatch registered that job's attempt, and a superseded attempt's own jobs answer cancel with no write and no token (line 195).",
     owner: "plat-md",
   },
   {
@@ -2558,7 +2583,7 @@ const CI: readonly Row[] = [
     check: "Log write only for current attempt and not a carried job.",
     system: null,
     status: "missing",
-    how: "[G-ci-49] Old dispatch (G-218) or a late runner overwrites a completed or newer-attempt job's stored log at ci/<repo>/logs/<job>; main answered {cancel:true} and stored nothing.",
+    how: "[G-ci-49] Weaker in part: since ci-attempts-1 a dispatch reaches only the attempts it registered, so attempt 1's runner can't write attempt 2's logs; but dispatchJob doesn't ask that the job's attempt is the run's current one, so after a re-run the superseded attempt's runner still gets an upload grant and overwrites its own jobs' stored logs, where main answered {cancel:true} and stored nothing.",
     owner: "plat-md",
   },
   {
@@ -2578,9 +2603,10 @@ const CI: readonly Row[] = [
     kind: "size",
     main: "apps/gateway/src/ci/internal.ts:77",
     check: "Runner JSON bodies ≤1 MiB.",
-    system: null,
-    status: "missing",
-    how: "[G-ci-51] Low: caller must hold dispatch claims.",
+    system: "apps/repo/src/ci/ci-http.ts:63",
+    anchor: "const MAX_BODY = 1024 * 1024;",
+    status: "same",
+    how: "[G-ci-51] Same since ci-bounds-1 (c3722b0f4): every CI JSON body repo reads, the runner's dispatch register, job report and log-stored included, is read as it streams and refused (413) past 1 MiB.",
     owner: "plat-md",
   },
   {
@@ -2923,7 +2949,7 @@ const CI: readonly Row[] = [
       "a job result's strings are capped (native_id 200, workdir 1000, error 2000, why 500, kept repo/ref 300, sha 64, notes 3×300, swept command 500); kept and swept are cut to 50.",
     system: null,
     status: "missing",
-    how: "[G-ci-81] readObject has no body cap either (tenant-parse.ts:23-31). An ack with `error` set to a multi-MB string, or kept[].notes with thousands of entries, is stored in the job row and the session's why, then sent to the agent's Account through the outbox. MAIN cuts each to its cap.",
+    how: "[G-ci-81] Weaker: since 4208b85b6 (5e6ebcc19) every string on the runner's wire is capped, but at 4,096 characters, kept and swept at 100 entries and notes at 20, where main cut native_id to 200, workdir 1,000, error 2,000, why 500, repo/ref 300, sha 64, notes to 3 of 300, swept command 500 and kept/swept to 50: an ack's 4,000-character error or 100 kept entries of 20 4,096-character notes are stored where main kept far less.",
     owner: "plat-md",
   },
   {
@@ -2934,7 +2960,7 @@ const CI: readonly Row[] = [
       "report: ≤200 sessions and ≤500 folders (413); session id ≤64, agent ≤100; a folder's bytes ≥ 0.",
     system: null,
     status: "missing",
-    how: '[G-ci-82] The count caps match (217-230). There are no string length caps, and folder bytes may be negative (isInt): `{"agent":"a","bytes":-1e15}` is stored and shown on the owner\'s page. MAIN answers 422.',
+    how: "[G-ci-82] Weaker in part: the count caps match and folder bytes must now be non-negative (4208b85b6 in 5e6ebcc19), but session id and agent are capped at 4,096 characters (runner-queue-parse.ts isText) where main refused past 64 and 100 (422).",
     owner: "plat-md",
   },
   {
@@ -3143,9 +3169,10 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/plans/plans-ci.ts:22",
     check:
       "every completed run attempt is charged to the owner's monthly CI minutes, once by key, with 80%/100% notices.",
-    system: null,
-    status: "missing",
-    how: "[G-ci-100] No CI time is ever charged. On a free plan (500 min), runs totalling 10,000 minutes leave ciSeconds at 0, so admitCi (G-268/G-269) never refuses, no warning is sent, and plan-ops.ts:389 reports 0 minutes used.",
+    system: "apps/repo/src/ci/ci-jobs-ops.ts:285",
+    anchor: "CiChargeOps.queueCharge(context, runId, run.attempt, now);",
+    status: "different",
+    how: "[G-ci-100] As strong for the reserve since ci-attempts-1 (8646689e5 in 5e6ebcc19): the transaction that completes an attempt queues its charge, sent to the payer's Tenant and applied once by its key (ci:<repo>:run:<run>:<attempt>), so admitCi sees the minutes. The 80%/100% notices are recorded once a period (usage-ops ciCharge) but not yet delivered (tenant-domain.ts: delivery lands with the event path); a notice refuses nothing.",
     owner: "plat-md",
   },
   {
@@ -3154,9 +3181,10 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/plans/plans-ci.ts:31",
     check:
       'the charge unit is each job\'s run time rounded up to a whole minute (at least 1), excluding carried jobs and the "(runner)" job.',
-    system: null,
-    status: "missing",
-    how: "[G-ci-101] Moot until the charge is wired (the CI-minutes charge row), and then weaker unless its caller rounds: the Tenant charges seconds rounded once per charge, so 100 jobs of 5 s cost about 9 minutes where main charged 100 (each job rounded up to a whole minute, carried jobs and the runner job excluded).",
+    system: "apps/repo/src/ci/ci-runs-sql.ts:569",
+    anchor: "SUM(MAX(1, (c.completed_at - c.started_at + 59999) / 60000))",
+    status: "same",
+    how: "[G-ci-101] Same since ci-attempts-1 (8646689e5 in 5e6ebcc19): each job's run time rounded up to a whole minute (at least 1) on its own, jobs carried from an earlier attempt (started before it) and the fork-approval stand-in excluded.",
     owner: "plat-md",
   },
   {
@@ -3165,9 +3193,11 @@ const CI: readonly Row[] = [
     main: "apps/gateway/src/ci/store.ts:105",
     check:
       "at most MAX_INFLIGHT_DISPATCHES (20, or CI_MAX_INFLIGHT_DISPATCHES) dispatches in flight per repository; the rest wait.",
-    system: null,
-    status: "missing",
-    how: "[G-ci-102] 200 pushes, each triggering a workflow, send 200 dispatches, so 200 Runner containers run at once for one repository. MAIN holds 180 of them until runs complete. Nothing else caps concurrent containers per repo or account (apps/engine/resources.ts:25-30 sets no instance cap).",
+    system: "apps/repo/src/ci/ci-dispatch-ops.ts:206",
+    anchor:
+      "CiDispatchSql.countInFlight(sql, now - UNREGISTERED_MS, MAX_IN_FLIGHT);",
+    status: "same",
+    how: "[G-ci-102] Same since ci-attempts-1 (5e6ebcc19): at most 20 dispatches in flight per repository, the rest held pending. There is no CI_MAX_INFLIGHT_DISPATCHES override (main's could only change the number or lift it).",
     owner: "plat-md",
   },
   {
@@ -3201,8 +3231,8 @@ const CI: readonly Row[] = [
       "the dispatch token lives 24 h, ended early by the Repo DO's liveness check.",
     system: "packages/lib/src/claims.ts:161",
     anchor: "const MAX_DISPATCH_CLAIMS_MS = MAX_JOB_CLAIMS_MS;",
-    status: "different",
-    how: "[G-ci-105] Stricter: dispatch claims live 6 h from the send and are never renewed, where main's token lived 24 h (ended early by the liveness check), so a run whose jobs run past 6 h loses its log and completion to 401. The run's-end half is the dispatch-lifetime row.",
+    status: "same",
+    how: "[G-ci-105] Same since ci-attempts-1 (3be0b0604 in 5e6ebcc19): dispatch claims live 24 h, as main's token. The liveness half (ended with its run) is G-217's, still missing.",
     owner: "plat-md",
   },
   {
@@ -3375,9 +3405,10 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/accounts/account.ts:1321",
     check:
       "Revoked/retired account: every credential refused on the next request, except a stopping agent's session for an hour.",
-    system: null,
-    status: "missing",
-    how: "[G-rest-9] Weaker: auth refuses at verify, but api serves cached seals (packages/lib/src/claims.ts, 60 s; cached until 10 s before exp), so a credential revoked at t keeps working on that isolate until about t+50 s; main asked the Account DO on every request.",
+    system: "apps/auth/src/ratelimit/ratelimit-domain.ts:105",
+    anchor: "if (!CredentialOps.standsByHash(context, credential, Date.now()))",
+    status: "different",
+    how: "[G-rest-9] Stricter since api-parity-1 (1c59e83be): every api request served on a cached seal is charged at the account, which first asks standsByHash (account not revoked or retired, the token or session live), so a revoked or retired account's credentials stop on the next request. Stricter: standsByHash refuses a retired or revoked agent's stopping session too, so its runner's api calls in its last hour get 401 after the first, where main served them (its push over git is unaffected).",
     owner: "plat-retire",
   },
   {
@@ -3386,9 +3417,11 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/accounts/account.ts:1330",
     check:
       'Expired/revoked PAT refused, and a fine-grained token\'s expiry rechecked in can() -> 401 "token expired".',
-    system: null,
-    status: "missing",
-    how: "[G-rest-10] Weaker: expiry is checked only at verify, so through the seal cache a token past expiresAt acts for up to about 50 s more; main refused the next request.",
+    system: "apps/auth/src/credential/credential-ops.ts:955",
+    anchor:
+      "token.accountId === entity.accountId && Credential.isLive(token, now)",
+    status: "same",
+    how: "[G-rest-10] Same since api-parity-1 (1c59e83be): each api request on a cached seal asks auth whether the token is still live (revoked, expired), so it is refused 401 on its next request.",
     owner: "plat-retire",
   },
   {
@@ -3806,9 +3839,10 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/accounts/ratelimit.ts:71",
     check:
       "Primary limit: 5000 core requests/h per account (shared by all its tokens), charged on every request in the Account DO.",
-    system: null,
-    status: "missing",
-    how: "[G-rest-46] Weaker: the 5,000/h core limit is charged only in auth's verify, on a seal-cache miss (about once per 50 s per credential per isolate); cached hits go only to CredentialLimiter, 50/10 s per credential (about 18,000/h) and per credential, not per account. An account with 3 tokens doing 10,000 GETs/h: main refuses after 5,000; the system serves them all.",
+    system: "apps/auth/src/ratelimit/ratelimit-ops.ts:141",
+    anchor: ": bucket.used + meter.cost > bucket.limit",
+    status: "same",
+    how: "[G-rest-46] Same since rate-charge-1 (99d418923): every authenticated api request, cached seal or not, is charged to the account's core bucket (5,000/h) in the Account Domain (POST /rate/charge).",
     owner: "plat-retire",
   },
   {
@@ -3817,9 +3851,10 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/accounts/ratelimit.ts:218",
     check:
       "Secondary limit: 80 writes/min and 500 writes/h per account, with 429 Retry-After.",
-    system: null,
-    status: "missing",
-    how: "[G-rest-47] Weaker: WRITE_METER reaches auth only on a verify, so 200 writes in a minute from one token pass (CredentialLimiter allows about 300/min) where main refused after 80.",
+    system: "apps/auth/src/ratelimit/ratelimit-ops.ts:151",
+    anchor: "minute.count >= perMinute",
+    status: "same",
+    how: "[G-rest-47] Same since rate-charge-1 (99d418923): every write is charged with WRITE_METER at the account, 80 a minute and 500 an hour, refused 429 with Retry-After.",
     owner: "plat-retire",
   },
   {
@@ -3831,7 +3866,7 @@ const REST: readonly Row[] = [
     system: "apps/api/src/rest/rest-ops.ts:60",
     anchor: 'resource: "core",',
     status: "different",
-    how: "[G-rest-48] As strong or stricter: every request is charged (a 304 too) and every refusal is 429; there's no /rate_limit route and no X-RateLimit-* headers, so clients keyed on GitHub's 403 with x-ratelimit-remaining=0 won't back off correctly.",
+    how: "[G-rest-48] Stricter: GET /rate_limit is free (FREE_METER), primary refusals are 403 and secondary 429 with X-RateLimit-* headers (rate-charge-1, 99d418923), but a conditional request is charged as any (a 304 too), so a client polling with If-None-Match spends its 5,000/h where main's 304s were free.",
     owner: "plat-fetch",
   },
   {
@@ -3839,9 +3874,10 @@ const REST: readonly Row[] = [
     kind: "rate",
     main: "apps/gateway/src/accounts/ratelimit.ts:363",
     check: "Site-admin/owner rate caps on accounts (validCaps)",
-    system: null,
-    status: "missing",
-    how: "[G-rest-49] Weaker: an account's caps are read only on verify, so a lowered cap isn't enforced on cached seals (the core-limit row).",
+    system: "apps/auth/src/ratelimit/ratelimit-ops.ts:122",
+    anchor: "const caps = capsOf(sql, accountId);",
+    status: "same",
+    how: "[G-rest-49] Same since rate-charge-1 (99d418923): caps are validated as main's validCaps (parseCapsChange: positive integers, past the default or the secondary limit a site administrator's only) and read on every charge, cached seal or not.",
     owner: "plat-retire",
   },
   {
@@ -3923,9 +3959,10 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/accounts/names.ts:108",
     check:
       "Create: repository name `^[A-Za-z0-9_-][A-Za-z0-9._-]{0,99}$` and not ending `.git`.",
-    system: null,
-    status: "missing",
-    how: '[G-rest-56] Weaker: NAME `^[A-Za-z0-9._-]{1,100}$` allows a leading dot and a `.git` suffix: POST /user/repos {"name":"foo.git"} is created, so `/<owner>/foo.git` names two repositories, and {"name":".."} is created with URLs that resolve to the owner\'s page; main 422.',
+    system: "apps/repo/src/repo/repo-ops.ts:66",
+    anchor: 'NAME.test(name) && !name.toLowerCase().endsWith(".git");',
+    status: "different",
+    how: '[G-rest-56] Since rest-parity-2 (9f6033dd2): the Repo\'s NAME is main\'s pattern (no leading dot) and every create, fork and rename runs it (repo-service.ts createRepo, forks-service.ts, editRepo). Stricter: a `.git` suffix is refused in any case, so {"name":"x.GIT"}, which main created, gets 422; a client relying on that breaks.',
     owner: "plat-fetch",
   },
   {
@@ -3934,9 +3971,10 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/api/v3-orgs.ts:511",
     check:
       'Create: default visibility private unless `visibility:"public"` or `private:false`.',
-    system: null,
-    status: "missing",
-    how: '[G-rest-57] Weaker, fails open: packages/rest/src/repos.ts falls back to "public", so POST /user/repos {"name":"secrets"} from a client written against main creates a public repository readable by anyone; main made it private.',
+    system: "packages/rest/src/repos.ts:157",
+    anchor: '(priv === false ? "public" : "private")',
+    status: "same",
+    how: '[G-rest-57] Same since rest-parity-2 (9f6033dd2): visibilityOf defaults to private unless visibility:"public" or private:false, for user and org creates.',
     owner: "plat-fetch",
   },
   {
@@ -3955,9 +3993,10 @@ const REST: readonly Row[] = [
     kind: "authorization",
     main: "apps/gateway/src/api/v3-orgs.ts:515",
     check: "Create: acceptance-org repositories always private.",
-    system: null,
-    status: "missing",
-    how: '[G-rest-59] An owner of the acceptance org: POST /orgs/acceptance/repos {"name":"x"} -> public (and public is now the default, G-332); MAIN 422. Low reach (acceptance org owners only).',
+    system: "packages/rest/src/repos.ts:142",
+    anchor: 'throw invalid("acceptance repositories are always private");',
+    status: "same",
+    how: "[G-rest-59] Same since rest-parity-2 (9f6033dd2): POST /orgs/acceptance/repos asking public is 422.",
     owner: "plat-fetch",
   },
   {
@@ -4110,9 +4149,10 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/api/v3-repos.ts:239",
     check:
       "PATCH repo: default_branch a non-empty, non-`refs/` name that is an existing branch.",
-    system: null,
-    status: "missing",
-    how: '[G-rest-73] Route not served; the check must come with it: 405. When a route is added, Repo\'s PATCH would take default_branch "nope" or "refs/heads/x" (MAIN 422).',
+    system: "apps/repo/src/repo/repo-ops.ts:184",
+    anchor: "`${edit.defaultBranch} is not a branch of this repository`,",
+    status: "different",
+    how: "[G-rest-73] As strong since authority-rows-1 (273be01b0): the Repo's editRepo refuses an empty, `refs/`-prefixed or nonexistent default_branch for every front that edits (web, mcp), as authority's A-337. One request main refused passes: naming the current default when that branch doesn't exist (an empty repository) is a no-op 200 where main answered 422; nothing changes. REST PATCH /repos/:o/:r itself is still not served (405, G-342).",
     owner: "plat-fetch",
   },
   {
@@ -4140,9 +4180,10 @@ const REST: readonly Row[] = [
     kind: "authorization",
     main: "apps/gateway/src/api/v3-repos.ts:274",
     check: "DELETE repo: acceptance repositories can't be deleted.",
-    system: null,
-    status: "missing",
-    how: "[G-rest-76] Route not served; the check must come with it. Repo's own DELETE / would delete an acceptance repo for its admin (MAIN 403) once any front routes it.",
+    system: "apps/repo/src/repo/repo-ops.ts:256",
+    anchor: "if (context.entity.ownerId === ACCEPTANCE_ORG_ID)",
+    status: "same",
+    how: "[G-rest-76] Fixed in 273be01b0 (authority-rows-1): Repo's DELETE refuses the acceptance org's repositories (directory id 1) whatever front routes it; 422 after members:admin, where main's v3 answered 403 (REST DELETE itself is still 405).",
     owner: "plat-fetch",
   },
   {
@@ -4325,7 +4366,7 @@ const REST: readonly Row[] = [
       "PUT collaborator: a person who already holds the role or more is changed AT ONCE (incl. downgrades); only raises need an invitation.",
     system: null,
     status: "missing",
-    how: "[G-rest-92] Weaker: every PUT for a person becomes an invitation (packages/rest/src/collaborators.ts), so an admin demoting alice from admin to pull only invites her and she stays admin unless she accepts; main changed it at once. With no DELETE route, REST can't reduce a person's access at all.",
+    how: "[G-rest-92] Weaker still, though rest-parity-2 (9f6033dd2) made changes direct: the Tenant (reach-ops.ts putAccess) changes any existing direct grant at once, a demotion included as main did, but a raise too (read to admin with no invitation), and grants an org member new to the repository directly at any role; main applied only a change to the role held or lower and invited for every raise, so a raise main left to the invitee's acceptance takes effect without it.",
     owner: "plat-fetch",
   },
   {
@@ -4345,9 +4386,10 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/api/v3-repos.ts:951",
     check:
       "DELETE collaborators/:username requires members:admin; removes grant and hides it from the index at once.",
-    system: null,
-    status: "missing",
-    how: "[G-rest-94] Route not served; the check must come with it: DELETE -> 405. Fail-closed for abuse, but an admin can't revoke a collaborator's (or agent's) access through REST.",
+    system: "apps/repo/src/tenant/reach/reach-ops.ts:816",
+    anchor: "TenantAuth.requireRepoAdmin(access, repoId);",
+    status: "same",
+    how: "[G-rest-94] Same since rest-parity-2 (9f6033dd2): DELETE collaborators/:username is served; the owner's Tenant withdraws the grant only for a repository admin within the token (removeAccess) and delivers the grantee's home before answering (main's hideRemoved). An unknown login answers 422 (404 to a stranger) where main answered 204.",
     owner: "plat-fetch",
   },
   {
@@ -4400,9 +4442,10 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/api.ts:553",
     check:
       "Legacy DELETE /api/repos/:name: members:admin; acceptance repos 422.",
-    system: null,
-    status: "missing",
-    how: "[G-rest-99] Route not served; the check must come with it: 404. Fail-closed.",
+    system: "apps/repo/src/repo/repo-ops.ts:256",
+    anchor: "if (context.entity.ownerId === ACCEPTANCE_ORG_ID)",
+    status: "same",
+    how: "[G-rest-99] Fixed in 273be01b0 (authority-rows-1): Repo's DELETE asks members:admin (:253) then refuses acceptance repositories with 422, main's legacy order and answer, whatever front routes it (the legacy route itself is still 404).",
     owner: "plat-fetch",
   },
   {
@@ -5471,9 +5514,10 @@ const REST: readonly Row[] = [
     kind: "authorization",
     main: "apps/gateway/src/pulls/protection.ts:934",
     check: "PUT .../branches/*rest/protection requires settings:write.",
-    system: null,
-    status: "missing",
-    how: "[G-rest-198] Weaker: rest resolves the bypass logins in the directory (packages/rest/src/protection.ts writeNames, no visibility filter) before the Repo's can(), so a signed-in stranger's PUT …/branches/main/protection naming an unknown login gets 422 when the private repository exists and 404 when it doesn't: an existence oracle. Main authorized first: 404 both ways.",
+    system: "packages/rest/src/names.ts:195",
+    anchor: "await deps.repo.get({ repoId: found.repo.id });",
+    status: "different",
+    how: "[G-rest-198] As strong since 9f6033dd2 (rest-parity-2): an unknown bypass login is answered only after the Repo has read the repository to the caller, so a stranger gets 404 whether or not the private repository exists, as on main; settings:write is then the Repo's (G-472). Only a reader without settings:write who names an unknown login gets 422 where main said 403: refused either way, and nothing they can't read is disclosed.",
     owner: "plat-actors",
   },
   {
@@ -5551,9 +5595,10 @@ const REST: readonly Row[] = [
     kind: "validation",
     main: "apps/gateway/src/pulls/protection.ts:428",
     check: "dismissal_restrictions with any non-empty list refused 422.",
-    system: null,
-    status: "missing",
-    how: '[G-rest-205] {required_pull_request_reviews:{dismissal_restrictions:{users:["alice"]}}} -> SYSTEM 200, restriction silently dropped; the admin believes only alice may dismiss reviews, anyone with write can. MAIN 422.',
+    system: "packages/rest/src/protection.ts:96",
+    anchor: 'throw invalid("dismissal_restrictions aren\'t supported");',
+    status: "same",
+    how: "[G-rest-205] Fixed in 9f6033dd2 (rest-parity-2): main's test, 422.",
     owner: "plat-actors",
   },
   {
@@ -5937,9 +5982,10 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/api/v3.ts:738",
     check:
       "PUT collaborators/:username: authorize()+can(members:admin) run before any lookup of the login, so a caller who can't read the repo gets 404 whatever the body.",
-    system: null,
-    status: "missing",
-    how: "[G-rest-241] Weaker: rest resolves the repository and the login in the directory (repoAndLogins, no visibility filter) before the Tenant's admin check, so a signed-in stranger's PUT /repos/acme/secret/collaborators/zz-nobody gets 422 when the private repository exists and 404 when it doesn't; main answered 404 in every case.",
+    system: "packages/rest/src/names.ts:195",
+    anchor: "await deps.repo.get({ repoId: found.repo.id });",
+    status: "different",
+    how: "[G-rest-241] Since rest-parity-2 (9f6033dd2, c69f99a72), as strong: every answer that depends on the repository existing comes after a read to the caller: an unknown login and an agent-owned repository are read by the Repo first (404 to a stranger), and a known login reaches the Tenant's requireRepoAdmin, rank 0 is 404. Only a malformed body is refused (422) before any lookup, the same for a missing repository, so it reveals nothing; main answered that 404 to a stranger.",
     owner: "plat-fetch",
   },
   {
