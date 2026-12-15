@@ -480,6 +480,47 @@ function selectActed(
     .toArray();
 }
 
+/**
+ * An agent's activity at its home, wherever it acted: its events counted to at most `cap` (so
+ * `cap` reads as "at least"), its latest event's time and its latest push's, each over its own
+ * index range.
+ */
+function actedSummary(
+  sql: SqlStorage,
+  accountId: number,
+  cap: number,
+): { events: number; lastAt: number | null; lastPushAt: number | null } {
+  const events = sql
+    .exec<{ readonly n: number }>(
+      "SELECT COUNT(*) AS n FROM (SELECT 1 FROM actor_feed WHERE account_id = ? LIMIT ?)",
+      accountId,
+      cap,
+    )
+    .one().n;
+  const latest = (kind: string | null): number | null =>
+    sql
+      .exec<{ readonly at: number }>(
+        "SELECT at FROM actor_feed WHERE account_id = ?" +
+          (kind === null ? "" : " AND kind = ?") +
+          " ORDER BY at DESC LIMIT 1",
+        accountId,
+        ...(kind === null ? [] : [kind]),
+      )
+      .toArray()[0]?.at ?? null;
+  return { events, lastAt: latest(null), lastPushAt: latest("refs.pushed") };
+}
+
+/** How many grants another Tenant told this home of, counted to at most `cap`. */
+function countGrants(sql: SqlStorage, accountId: number, cap: number): number {
+  return sql
+    .exec<{ readonly n: number }>(
+      "SELECT COUNT(*) AS n FROM (SELECT 1 FROM received_grants WHERE account_id = ? LIMIT ?)",
+      accountId,
+      cap,
+    )
+    .one().n;
+}
+
 /** Prune activity from before `cutoff`, oldest first, at most `limit` rows. How many went. */
 function pruneActed(sql: SqlStorage, cutoff: number, limit: number): number {
   return sql
@@ -508,6 +549,8 @@ function patterns(stored: string | null): readonly string[] | null {
 
 export type { ActedRow, CursorRow, GrantRow, ReceivedRow, SourceRow };
 export {
+  actedSummary,
+  countGrants,
   putActed,
   selectActed,
   pruneActed,
