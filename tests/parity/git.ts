@@ -4274,7 +4274,7 @@ const REST: readonly Row[] = [
     system: "apps/api/src/rest/collaborator-ops.ts:152",
     anchor: "status: 204",
     status: "different",
-    how: "[G-rest-82] Served: 204 when the login has a role by any grant (team, organization, chain capped), 404 otherwise or for an unknown login. Asking about another account needs push access, as on GitHub; main let any metadata:read caller ask.",
+    how: "[G-rest-82] Served: 204 when the login has a role by any grant (team, organization, chain capped), 404 otherwise or for an unknown login. Asking about another account needs push access, as on GitHub; main let any metadata:read caller ask, so a read-only collaborator asking about someone else now gets 403 where main answered.",
     owner: "plat-fetch",
   },
   {
@@ -4286,7 +4286,7 @@ const REST: readonly Row[] = [
     system: "apps/api/src/rest/collaborator-ops.ts:133",
     anchor: "Must have push access",
     status: "different",
-    how: "[G-rest-83] Served with GitHub's shape (permission, role_name, user.permissions); an agent's role is the minimum over its chain. A reader may ask only about themselves; another account needs push access (403), as on GitHub, where main needed only metadata:read.",
+    how: "[G-rest-83] Served with GitHub's shape (permission, role_name, user.permissions); an agent's role is the minimum over its chain. A reader may ask only about themselves; another account needs push access (403), as on GitHub, where main needed only metadata:read: a read-only collaborator asking about someone else now gets 403 where main answered.",
     owner: "plat-fetch",
   },
   {
