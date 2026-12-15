@@ -3265,7 +3265,7 @@ export const area: Area = {
       main: "apps/gateway/src/tenant.ts:1746",
       check:
         "repoPage/ownerRepoPage read at most 1,101 rows per call; principals pages at most 100 (tenant.ts:2176).",
-      system: "apps/repo/src/tenant/tenant-domain.ts:642",
+      system: "apps/repo/src/tenant/tenant-domain.ts:648",
       anchor: "limit: limitParam(url, MAX_LIST_REPOS),",
       status: "different",
       how: "limitParam caps a page at MAX_LIST_REPOS (100) and listRepos scans at most MAX_SCAN 2,000 rows (directory-ops.ts:16): tighter.",
@@ -3362,7 +3362,7 @@ export const area: Area = {
       main: "apps/gateway/src/events/tenant-reads.ts:118",
       check:
         "hideRemoved on member removal (DELETE org members/memberships via accounts/orgs.ts:24, admin restore in api.ts:593): the org's Tenant revokes at once (tenant.ts:1644) and the removed person's home hides its fed copies in the same request (tenant.ts:1603).",
-      system: "apps/repo/src/tenant/tenant-domain.ts:786",
+      system: "apps/repo/src/tenant/tenant-domain.ts:792",
       anchor:
         "if (home !== null) await ViewsOps.deliver(access.context, home);",
       status: "different",
@@ -3401,7 +3401,7 @@ export const area: Area = {
       main: "apps/gateway/src/tenant.ts:483",
       check:
         "tenantId(): every write (ingest, receive, hide, revoke) asserts the object is tenant `to` and throws if it was written as another tenant (isolation).",
-      system: "apps/repo/src/tenant/tenant-domain.ts:568",
+      system: "apps/repo/src/tenant/tenant-domain.ts:574",
       anchor: 'type: "wrong-tenant",',
       status: "different",
       how: "The Tenant is constructed once with a body that must name this object (400 wrong-tenant); every later route reads its entity from that construction, and ingest/views routes take only service claims.",
@@ -3881,7 +3881,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3-invitations.ts:308",
       check:
         "GET /user/repository_invitations, /user/memberships/orgs[/:org]: only invitations the caller holds as invitee or as the invited agent's owner.",
-      system: "apps/repo/src/tenant/tenant-domain.ts:1005",
+      system: "apps/repo/src/tenant/tenant-domain.ts:1010",
       anchor: "return json(",
       status: "same",
       how: "",
@@ -4002,7 +4002,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3-repos.ts:963",
       check:
         "GET /repos/:o/:r/teams requires metadata:read (any reader, public included).",
-      system: "apps/repo/src/tenant/tenant-domain.ts:903",
+      system: "apps/repo/src/tenant/tenant-domain.ts:909",
       anchor: 'param(params, "repoId"),',
       status: "different",
       how: "REST route not ported; Tenant GET /reach/repos/:repoId/teams requires maintain or admin (requireRepoMaintainer), stricter than main.",
@@ -4315,7 +4315,7 @@ export const area: Area = {
       main: "apps/gateway/src/accounts/account.ts:2985",
       check:
         "ownerView (authorize()'s org standing for every repository route on an org's repositories) looks up memberships for at most MAX_CHAIN (8) links of an agent's chain.",
-      system: "apps/repo/src/tenant/tenant-domain.ts:691",
+      system: "apps/repo/src/tenant/tenant-domain.ts:697",
       anchor: "if (chain.length > MAX_CHAIN)",
       status: "different",
       how: "GET /reach/role refuses a chain of more than MAX_CHAIN (8) links with 400 chain-too-long (also reach-ops.ts:95) where main silently truncated. Same bound, and refusing is at least as strong.",
@@ -4327,7 +4327,7 @@ export const area: Area = {
       main: "apps/gateway/src/accounts/names.ts:112",
       check:
         "validTeamSlug (/^[a-z0-9][a-z0-9_-]{0,99}$/) guards every team route's slug (create, get, delete, members, memberships, repos), so no slug can break `@org/slug` mentions, CODEOWNERS or paths.",
-      system: "apps/repo/src/tenant/tenant-domain.ts:255",
+      system: "apps/repo/src/tenant/tenant-domain.ts:259",
       anchor:
         "if (!isStr(body.slug) || !/^[a-z0-9][a-z0-9-]{0,99}$/.test(body.slug))",
       status: "different",
@@ -4537,7 +4537,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3-orgs.ts:133",
       check:
         "PATCH /orgs/:org default_repository_permission (and /api/orgs baseRole, orgs.ts:28) must be none, read, write or admin; anything else is refused.",
-      system: "apps/repo/src/tenant/tenant-domain.ts:791",
+      system: "apps/repo/src/tenant/tenant-domain.ts:797",
       anchor: "if (body.base !== null && !isRole(body.base))",
       status: "different",
       how: "PUT /reach/base takes null or any of the five repository roles (reach.ts:11), so triage and maintain are accepted as well. Only an owner sets it, and every value is a real role no higher than admin, so no invalid rank can result.",
@@ -4549,7 +4549,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3-orgs.ts:199",
       check:
         "PUT /orgs/:org/memberships/:u role must be member or admin (orgs.ts:35, member or owner).",
-      system: "apps/repo/src/tenant/tenant-domain.ts:766",
+      system: "apps/repo/src/tenant/tenant-domain.ts:772",
       anchor: "if (!isMemberRole(body.role))",
       status: "same",
       how: "",
@@ -4573,7 +4573,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3-orgs.ts:246",
       check:
         "POST /orgs/:org/teams (and /api/orgs teams, orgs.ts:252): a team name is required, non-blank, and at most 100 characters.",
-      system: "apps/repo/src/tenant/tenant-domain.ts:257",
+      system: "apps/repo/src/tenant/tenant-domain.ts:261",
       anchor:
         'if (!isStr(body.name) || body.name.trim() === "" || body.name.length > 100)',
       status: "same",
@@ -4586,7 +4586,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3-orgs.ts:472",
       check:
         "PUT team repo grant: permission must be pull, triage, push, maintain or admin (422 otherwise).",
-      system: "apps/repo/src/tenant/tenant-domain.ts:276",
+      system: "apps/repo/src/tenant/tenant-domain.ts:280",
       anchor:
         'return isRole(v) ? v : contract("role must be a repository role");',
       status: "same",
