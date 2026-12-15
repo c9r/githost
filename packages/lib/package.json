@@ -19,6 +19,7 @@
     "./domain-fetch-stream": "./src/domain-fetch-stream.ts",
     "./migrate": "./src/migrate.ts",
     "./queue": "./src/queue.ts",
+    "./queue-name": "./src/queue-name.ts",
     "./queue-sql": "./src/queue-sql.ts",
     "./queue-ops": "./src/queue-ops.ts",
     "./claims": "./src/claims.ts",
