@@ -270,54 +270,59 @@ export async function jobPage(
   return { job: jobOf(job), run: runOf(run, who) };
 }
 
-/** The most ranges of a job's log a page reads (1 MiB each, repo's): a longer log says where it stops. */
-export const LOG_RANGES_READ = 4;
-
-/** A job's stored log as a page shows it: what it read, and whether that's the whole. */
-export type JobLogRead =
+/**
+ * A job's stored log as a page shows it: one range (repo's, at most 1 MiB), cut after its last
+ * whole line so the next range starts on a line of its own.
+ */
+export type JobLogRange =
   | {
       readonly state: "stored";
       readonly text: string;
-      /** It read the whole log; otherwise it stops at `shown` of `size` bytes. */
-      readonly complete: boolean;
-      readonly shown: number;
+      /** The byte this range starts at, and where the next starts (null: it reaches the end). */
+      readonly from: number;
+      readonly next: number | null;
+      /** The whole log's size, in bytes. */
       readonly size: number;
     }
-  /** No log yet (a job that hasn't finished uploading one), or one past its retention. */
-  | { readonly state: "none" | "expired" };
+  /** No log (a job that hasn't stored one), one past its retention, or a start past its end. */
+  | { readonly state: "none" | "expired" | "past" };
 
 /**
- * A job's log from repo's CI client, a range at a time from the start: at most LOG_RANGES_READ
- * calls, one after another (each range says where the next starts).
+ * One range of a job's log from repo's CI client, from byte `from`: one call. A page draws one
+ * range per response (the first, and the one "Show more of the log" asks for), so no page waits
+ * on a whole log.
  */
-export async function jobLogRead(
+export async function jobLogRange(
   s: Services,
   repoId: number,
   jobId: number,
-): Promise<JobLogRead> {
-  let text = "";
-  let from = 0;
-  let size = 0;
-  for (let i = 0; i < LOG_RANGES_READ; i++) {
-    let page: Ci.LogPage;
-    try {
-      page = await onRepo(s, "repo ci job log", (a) =>
-        CiClient.jobLog(a, repoId, jobId, from),
-      );
-    } catch (e) {
-      if (i === 0 && e instanceof HttpError && e.status === 404)
-        return { state: "none" };
-      if (i === 0 && e instanceof HttpError && e.status === 410)
-        return { state: "expired" };
-      throw e;
-    }
-    text += page.text;
-    size = page.size;
-    if (page.next === null)
-      return { state: "stored", text, complete: true, shown: size, size };
-    from = page.next;
+  from = 0,
+): Promise<JobLogRange> {
+  let page: Ci.LogPage;
+  try {
+    page = await onRepo(s, "repo ci job log", (a) =>
+      CiClient.jobLog(a, repoId, jobId, from),
+    );
+  } catch (e) {
+    if (e instanceof HttpError && e.status === 404) return { state: "none" };
+    if (e instanceof HttpError && e.status === 410) return { state: "expired" };
+    if (e instanceof HttpError && e.status === 416) return { state: "past" };
+    throw e;
   }
-  return { state: "stored", text, complete: false, shown: from, size };
+  const { text, next, size } = page;
+  // A range ends at a character, often mid-line: it keeps its whole lines, and the next range
+  // starts after them (a range without a line break is kept whole).
+  const cut = text.lastIndexOf("\n") + 1;
+  if (next === null || cut === 0 || cut === text.length)
+    return { state: "stored", text, from: page.from, next, size };
+  const kept = text.slice(0, cut);
+  return {
+    state: "stored",
+    text: kept,
+    from: page.from,
+    next: page.from + new TextEncoder().encode(kept).length,
+    size,
+  };
 }
 
 /** What a writer asks of a run from its page. */
