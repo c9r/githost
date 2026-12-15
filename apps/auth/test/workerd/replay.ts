@@ -475,7 +475,9 @@ async function send(
 
 /** Fields that hold a time: a fixture holds no time, so these compare by shape (a number or null). */
 const TIMES = new Set([
+  "at",
   "createdAt",
+  "exhaustedAt",
   "expiresAt",
   "lastUsedAt",
   "revokedAt",
