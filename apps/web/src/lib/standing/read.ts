@@ -180,7 +180,10 @@ export async function readStanding(
     words:
       standing.count === null
         ? null
-        : countWords(standing.count, { more: said.more }),
+        : countWords(standing.count, {
+            more: said.more,
+            yours: said.agents.every((a) => a.ownerId === s.viewerId),
+          }),
     unranked: open.length - standing.rows.length,
     pending: board?.pending ?? false,
     decisions: asked.map((d) => decisionOf(d, d.decision, who)),

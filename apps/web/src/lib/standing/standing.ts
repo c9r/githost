@@ -25,6 +25,8 @@ export interface Status {
 /** An agent as the statuses' reader answers: its newest status, and when it last acted in this repository. */
 export interface AgentNow {
   readonly agentId: number;
+  /** Whose agent it is: the account its statuses sit with. */
+  readonly ownerId: number;
   readonly status: Status | null;
   readonly actedAt: number | null;
 }
@@ -301,15 +303,17 @@ const capital = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1);
  */
 export function countWords(
   c: Count,
-  opts: { readonly more: boolean },
+  opts: { readonly more: boolean; readonly yours: boolean },
 ): string | null {
   const { total, onFirst, other, unnamed, silent } = c;
   if (silent === total) return null;
+  const agents = opts.yours ? "of your" : "of";
+  const one = opts.yours ? "Your one agent here" : "The one agent here";
   if (total === 1 && !opts.more) {
-    if (onFirst === 1) return "The one agent here is on it.";
+    if (onFirst === 1) return `${one} is on it.`;
     if (other === 1)
-      return `The one agent here is on ${c.otherOnBoard ? "another card" : "other work"}.`;
-    return "The one agent here hasn't said which card it's on.";
+      return `${one} is on ${c.otherOnBoard ? "another card" : "other work"}.`;
+    return `${one} hasn't said which card it's on.`;
   }
   const all = `${opts.more ? "at least " : ""}${word(total)}`;
   const otherWork = c.otherOnBoard
@@ -328,12 +332,12 @@ export function countWords(
   ].filter((x) => x !== "");
   const lead =
     onFirst === 0
-      ? "None has said it's on it yet."
-      : `${capital(word(onFirst))} of ${all} agents ${onFirst === 1 ? "is" : "are"} on it.`;
+      ? "Nobody has said they're on it yet."
+      : `${capital(word(onFirst))} ${agents} ${all} agents ${onFirst === 1 ? "is" : "are"} on it.`;
   if (clauses.length === 0) return lead;
   const rest = listed(clauses);
   return onFirst === 0
-    ? `${lead} Of ${all} agents, ${rest}.`
+    ? `${lead} ${capital(agents)} ${all} agents, ${rest}.`
     : `${lead} ${capital(rest)}.`;
 }
 

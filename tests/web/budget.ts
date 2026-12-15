@@ -60,6 +60,7 @@ export const CEILINGS: Record<string, number> = {
   // card's blob read and the commit, and redirects before the README; Start a project adds POST
   // /projects. Filters, swimlanes and the list are drawn from the same board read.
   "[owner]/[repo]/projects/index.astro": 9,
+  "[owner]/[repo]/standing.astro": 12, // repo (2), its board, record, open pulls and the agents' statuses, the first card's history, which other repositories may be named, people (lib/standing/read.ts), plus the shell's fixed calls
   "[owner]/[repo]/projects/[...path].astro": 11, // a project's board (9, above), or its overview: repo, its record summary (one Repo DO read), the status rendered, the read marker, the watches, its plan rendered, its board, plus the shell's fixed calls
   "[owner]/[repo]/issues/[...path].astro": 7, // an issue file (…/issues/<path>.md): repo, its conversation, who has worked here (whose agent a bare assignee is), the file rendered (a comment, close or reopen: the entry and the state, then a redirect), plus the shell's fixed calls
   "[owner]/[repo]/decisions/[...path].astro": 10,

@@ -17,13 +17,16 @@ interface Props {
   assumed?: boolean;
 }
 const { agent, text, at, assumed = false } = Astro.props;
+// An agent writes the belief, then how it knows. The dotted line is the belief's, so it stops at the
+// first sentence when there's another after it. Both are in full ink: what nobody checked is often last.
+const cut = assumed ? /^.+?[.?!](?=\s+["“(]?\p{Lu})/su.exec(text)?.[0].length ?? text.length : text.length;
 const shown = agent.type === "Bot" ? agentShown(agent.login, agent.agent_owner?.login) : agent.login;
 ---
 <div class="said">
   <IdentityMark name={agent.login} kind={agent.type} size={32} />
   <div class="said-main">
     <p class="said-who"><a href={accountPath(agent.login, agent.type === "Bot" ? "agent" : "user")} title={agent.login}>{shown}</a> · <Time at={at} /></p>
-    <p class="said-words"><span class:list={{ assumed }}>{text}</span></p>
+    <p class="said-words"><span class:list={{ assumed }}>{text.slice(0, cut)}</span>{cut < text.length && text.slice(cut)}</p>
     <slot />
   </div>
 </div>

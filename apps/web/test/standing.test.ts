@@ -45,6 +45,7 @@ const agent = (
   actedAt: number | null = NOW - MIN,
 ): AgentNow => ({
   agentId,
+  ownerId: 9,
   actedAt,
   status:
     said === null
@@ -228,7 +229,8 @@ test("the first line's words", () => {
     silent: 0,
     ...x,
   });
-  const say = (x: Partial<Count>, more = false) => countWords(c(x), { more });
+  const say = (x: Partial<Count>, more = false, yours = false) =>
+    countWords(c(x), { more, yours });
   assert.equal(
     say({ total: 8, onFirst: 3, other: 2, unnamed: 1, silent: 2 }),
     "Three of eight agents are on it. Two are on other cards, one hasn't said which card it's on, and there's no word yet from two.",
@@ -241,7 +243,11 @@ test("the first line's words", () => {
   // Nobody has said so, which isn't the same as nobody being on it.
   assert.equal(
     say({ total: 12, other: 1, otherOnBoard: false, silent: 11 }, true),
-    "None has said it's on it yet. Of at least 12 agents, one is on other work and there's no word yet from 11.",
+    "Nobody has said they're on it yet. Of at least 12 agents, one is on other work and there's no word yet from 11.",
+  );
+  assert.equal(
+    say({ total: 3, onFirst: 2, silent: 1 }, false, true),
+    "Two of your three agents are on it. There's no word yet from one.",
   );
   // Nobody has said anything: nothing to count.
   assert.equal(say({ total: 4, silent: 4 }), null);
