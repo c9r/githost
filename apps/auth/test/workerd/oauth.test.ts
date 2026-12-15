@@ -154,6 +154,26 @@ async function verify(
   };
 }
 
+/** A POST straight to mona's Account, as a Worker bound to AccountDomain could make one. */
+async function atAccount(
+  path: string,
+  authorization: string,
+  body: unknown,
+): Promise<Response> {
+  const response = await env.AccountDomain.getByName(
+    Account.objectName({ accountId: ACCOUNTS.person }),
+  ).fetch("https://auth" + path, {
+    method: "POST",
+    headers: {
+      Authorization: authorization,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify(body),
+  });
+  await response.body?.cancel();
+  return response;
+}
+
 /** `seal` as repo opens it inside mcp's service claim (S(mcp, collab), on the seal). */
 async function openedAtRepo(seal: string) {
   const key = await importSigningKey(inject("rings").mcp, {
@@ -232,6 +252,34 @@ describe("connecting an OAuth client to mcp", () => {
       401,
     );
     expect((await verify(access, ["repo"])).status).toBe(401);
+    // Nor can a Worker bound to the Account go round the service scope: the raw /verify takes no
+    // `via` (a connector there is bad credentials), and /verify/front takes only auth's own claim
+    // (another's is 403, claims the route doesn't take).
+    expect(
+      (
+        await atAccount("/verify", "Bearer " + access, {
+          aud: MCP_AUD,
+          rid: "test",
+          meter: null,
+          via: "mcp",
+        })
+      ).status,
+    ).toBe(401);
+    expect(
+      (
+        await atAccount(
+          "/verify/front",
+          "Bearer " + (await serviceSeal("mcp", "verify", { anonymous: true })),
+          {
+            credential: access,
+            aud: MCP_AUD,
+            rid: "test",
+            meter: null,
+            via: "mcp",
+          },
+        )
+      ).status,
+    ).toBe(403);
     // The seal reaches repo as mcp's: nested in mcp's service claim, a connector.
     const opened = await openedAtRepo(String(verified.seal));
     expect(opened?.iss).toBe("mcp");

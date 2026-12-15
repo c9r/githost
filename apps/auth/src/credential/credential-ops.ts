@@ -162,23 +162,37 @@ function parseVerifyBody(body: unknown): Credential.VerifyBody {
   return { aud, rid, meter };
 }
 
-/**
- * POST /verify's body at the Account: a front's, and `via`, the Worker that asked, when named (auth's
- * service scope sets it from the caller's claim; absent, only a connector is refused).
- */
-function parseAccountVerifyBody(body: unknown): Credential.AccountVerifyBody {
-  const parsed = parseVerifyBody(body);
+/** A credential's text is at most this long: a token is far shorter, and anything longer is junk. */
+const MAX_CREDENTIAL_LENGTH = 256;
+
+/** POST /service/credentials/verify's body: a front's, with the raw credential in it. */
+function parseServiceVerifyBody(body: unknown): Credential.ServiceVerifyBody {
+  if (!AccountOps.isRecord(body)) throw invalid("Expected an object");
+  const { credential } = body;
+  if (
+    typeof credential !== "string" ||
+    credential.length === 0 ||
+    credential.length > MAX_CREDENTIAL_LENGTH
+  )
+    throw invalid("credential: the raw token");
+  return { ...parseVerifyBody(body), credential };
+}
+
+/** POST /verify/front's body: the front's, and `via`, the front auth's service scope verified for. */
+function parseFrontVerifyBody(body: unknown): Credential.FrontVerifyBody {
+  const parsed = parseServiceVerifyBody(body);
   const via: unknown = AccountOps.isRecord(body) ? body["via"] : undefined;
-  if (via === undefined) return parsed;
-  if (!isIssuerName(via)) throw invalid("via: the Worker that asked");
+  if (!isIssuerName(via)) throw invalid("via: the front verified for");
   return { ...parsed, via };
 }
 
 /**
- * What verify is asked: the raw credential, the Worker that asked, the Workers the seal is for, the
- * request's id and meter.
+ * What verify is asked: the raw credential, the front it's verified for, the Workers the seal is
+ * for, the request's id and meter.
  */
-interface CredentialVerifyParams extends Credential.AccountVerifyBody {
+interface CredentialVerifyParams extends Credential.VerifyBody {
+  /** The front auth verifies for (POST /verify/front), or undefined at the raw /verify. */
+  readonly via?: IssuerName | undefined;
   readonly credential: string;
   readonly now: number;
 }
@@ -848,7 +862,8 @@ export {
   endSession,
   openSession,
   parseTokenBody,
-  parseAccountVerifyBody,
+  parseFrontVerifyBody,
+  parseServiceVerifyBody,
   parseVerifyBody,
   retain,
   revokeToken,

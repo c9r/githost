@@ -88,6 +88,15 @@ const ACCOUNT_ROUTES: readonly Route[] = [
   {
     aspect: "credential",
     method: "POST",
+    path: "/verify/front",
+    accepts: [service(["auth"], "verify")],
+    subrequests: 0,
+    summary:
+      "auth's service scope verifying a raw token for a front: {credential, aud, rid, meter, via}, `via` the front's iss from its own claim. As /verify, and a connector token only via mcp.",
+  },
+  {
+    aspect: "credential",
+    method: "POST",
     path: "/sessions",
     accepts: [raw],
     subrequests: 0,
