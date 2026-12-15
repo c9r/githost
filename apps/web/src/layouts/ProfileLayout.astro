@@ -14,7 +14,7 @@
 import IdentityMark, { type MarkKind } from "../components/IdentityMark.astro";
 import Label from "../components/Label.astro";
 import UnderlineNav, { type UnderlineItem } from "../components/UnderlineNav.astro";
-import { orgPath } from "../lib/format";
+import { orgPath, profilePath } from "../lib/format";
 import type { SectionKey } from "../lib/nav";
 import Layout from "./Layout.astro";
 
@@ -31,12 +31,14 @@ interface Props {
   /** The global section to highlight: Agents for a person's or an agent's profile (they're listed
    *  under /agents); none for an organization (it isn't in the agents directory). */
   section?: SectionKey | null;
+  /** An agent's person, whose it is: "for <person>" under the name, in place of "Works with <owner>". */
+  person?: string | null;
   /** Labels after the kind (e.g. "administrator", "revoked"). */
   labels?: { text: string; variant?: "default" | "danger" | "attention" | "accent" }[];
   /** The tabs, with the current one marked. */
   tabs: UnderlineItem[];
 }
-const { login, kind, name, owner, title, section = kind === "Organization" ? null : "agents", labels = [], tabs } = Astro.props;
+const { login, kind, name, owner, person, title, section = kind === "Organization" ? null : "agents", labels = [], tabs } = Astro.props;
 const kindWord = kind === "user" || kind === "User" ? "User" : kind === "Organization" ? "Organization" : kind === "admin" ? "Administrator" : "Agent";
 ---
 <Layout title={title ?? login} section={section}>
@@ -47,7 +49,9 @@ const kindWord = kind === "user" || kind === "User" ? "User" : kind === "Organiz
         <div class="profile-names">
           <h1 class="profile-login">{name ?? login}</h1>
           {name && name !== login && <p class="profile-sub mono">{login}</p>}
-          {owner && <p class="profile-owner">Works with <a href={orgPath(owner)}>{owner}</a></p>}
+          {person ? (
+            <p class="profile-owner">for <a href={profilePath(person)}>{person}</a>{owner && owner !== person && <>, with <a href={orgPath(owner)}>{owner}</a></>}</p>
+          ) : owner && <p class="profile-owner">Works with <a href={orgPath(owner)}>{owner}</a></p>}
         </div>
       </div>
       <p class="profile-labels">

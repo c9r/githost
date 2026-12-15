@@ -174,6 +174,23 @@ function tokens(): {
         ],
         more: false,
       },
+      // grace's: ada reads them as a site administrator.
+      a102: {
+        tokens: [
+          {
+            ...full,
+            accountId: 102,
+            tokenId: "t7",
+            name: "workstation",
+            createdAt: at,
+            lastUsedAt: at,
+            expiresAt: Date.UTC(2027, 1, 1),
+          },
+        ],
+        more: false,
+      },
+      // old-bot's: revoked, so none live; ada may still read the list.
+      [`a${String(AGENT + 3)}`]: { tokens: [], more: false },
     },
     created: made,
   };
@@ -271,6 +288,8 @@ function sessions(): Record<
  */
 function agents(): {
   readonly owners: Record<string, Agents.Page>;
+  /** By creator's id: the agents builder-1 made, which its Revoke confirm names. */
+  readonly made: Record<string, Agents.Page>;
   readonly created: Agents.Created;
 } {
   const row = AGENTS_FIXTURES.list.answer.agents[0];
@@ -306,6 +325,14 @@ function agents(): {
         listed(AGENT + 3, 101, "ada/old-bot", true, "old-bot"),
       ]),
       a1: page([listed(AGENT + 2, 1, "acceptance/scout", false, "scout")]),
+    },
+    made: {
+      [String(AGENT + 1)]: page(
+        [
+          listed(AGENT + 4, 101, "ada/helper", false, "helper"),
+          listed(AGENT + 5, 101, "ada/ledger-bot", false, "ledger-bot"),
+        ].map((a) => ({ ...a, creatorId: AGENT + 1 })),
+      ),
     },
     created: AGENTS_FIXTURES.create.answer,
   };

@@ -5,12 +5,10 @@
 // the gateway, read from the source. When it's empty, web is ready for the switch.
 
 export const PENDING_PAGES: ReadonlySet<string> = new Set([
-  "/-/profile/[...name]",
   "/[owner]/[repo]/compare",
   "/[owner]/[repo]/log",
   "/[owner]/[repo]/releases",
   "/[owner]/[repo]/releases/tag/[...tag]",
-  "/agents/[...name]",
   "/organizations/new",
 ]);
 
