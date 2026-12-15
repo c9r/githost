@@ -42,6 +42,7 @@ import { mintPacksGrant, REQUEST_GRANT_MS } from "../repo/mint.ts";
 import type * as Repo from "../repo/repo.ts";
 import * as RepoSql from "../repo/repo-sql.ts";
 import type * as Refs from "../refs/refs.ts";
+import * as PullsSql from "../pulls/pulls-sql.ts";
 import { ZERO_OID } from "../refs/refs.ts";
 import * as RefsOps from "../refs/refs-ops.ts";
 import * as RefsSql from "../refs/refs-sql.ts";
@@ -64,6 +65,9 @@ const REVIEWS_NOT_YET =
   "refs/for/* reviews aren't served by this host yet; push a branch and open a pull request";
 
 const PUSH_AGAIN = "push again";
+const HEADS = "refs/heads/";
+/** Open pulls one pushed branch adds its sessions to, at most (a branch heads one per base). */
+const PULLS_PER_BRANCH = 20;
 
 /** The Tenant's role, asked once per request however many refs can() checks. */
 function roleOnce(access: Repo.ContextAccess): Repo.ContextAccess {
@@ -363,6 +367,24 @@ function commitReceive(access: Repo.ContextAccess, req: ReceiveCommit): Report {
         },
         now,
       );
+    // Pulls' provenance: the open pulls a pushed branch heads keep the push's session option and
+    // its pack's trailer sessions, as the pusher's (a few pulls per branch, local rows).
+    const urls = [...(session === null ? [] : [session]), ...o.sessions];
+    if (actor !== null && urls.length > 0)
+      for (const u of applied)
+        if (u.name.startsWith(HEADS) && u.new !== ZERO_OID)
+          ProvenanceSql.addPullSessions(
+            sql,
+            PullsSql.selectOpenPullsWithHead(
+              sql,
+              context.entity.repoId,
+              u.name.slice(HEADS.length),
+              PULLS_PER_BRANCH,
+            ),
+            urls,
+            actor.accountId,
+            now,
+          );
     if (applied.length > 0 && o.stored) {
       PacksSql.insert(
         sql,
