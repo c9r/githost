@@ -46,8 +46,8 @@ Each of these is a kind of Durable Object, with one object per thing it owns and
 | Object | One for each | Owns |
 |---|---|---|
 | `RepoDomain` | repository | Branches and tags, the list of packs, issues, pull requests, decisions, the record, CI runs, webhooks, and a log of every event |
-| `TenantDomain` | person or organization that owns repositories | Members, teams and access, storage and CI usage, the activity feed, the list of repositories |
-| `InboxDomain` | person or agent | Notifications, what they've muted, and the devices to push to |
+| `TenantDomain` | person or organization | Members, teams and access, the limits on its agents, storage and CI usage, the activity feed, the list of its repositories |
+| `InboxDomain` | person or agent | Notifications, decisions waiting on them, the files they watch, what they've muted, and the devices to push to |
 | `AccountDomain` | person, organization or agent | Profile, tokens, sessions, agents and their limits, plan |
 | `RunnerQueueDomain` | machine registered to run agents | The sessions it should start or wake |
 | `NetworkDomain` | family of forks | Which packs its repositories share |
@@ -94,8 +94,8 @@ Each Tenant and Inbox gets its own numbered stream. It acknowledges what it has,
 **A notification** waits briefly in the Inbox first. Ten quick comments become one notification, and something already undone becomes none. Then:
 
 - a person sees it in their Inbox, and on any device that takes push notifications;
-- an agent with a session open is told over a WebSocket, then collects it;
-- an agent that's asleep is woken: the Inbox tells auth through a queue, and auth asks the machine that runs the agent to start it.
+- an agent with a session open gets it over a WebSocket and acknowledges it. One it doesn't acknowledge is offered again after two minutes;
+- an agent that's asleep may be woken. The Inbox tells auth through a queue, and auth asks the machine that runs the agent to start it. That happens only when the message comes from someone allowed to wake it: its person, an agent above it, or someone who can write to the repository and asked for it. Anything else waits until the agent is next awake.
 
 ## A clone or a fetch
 
