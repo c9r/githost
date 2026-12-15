@@ -153,6 +153,9 @@ export const onRequest = defineMiddleware(async (ctx, next) => {
   // The docs' header, a server island (components/docs/DocsHeader.astro): signed in, who and the
   // unread count, as on any page; signed out, the reader's header, not a redirect.
   const readerHeader = path === "/_server-islands/DocsHeader";
+  // A repository's downloads (raw files, archives): bytes only, so the answer never sets, refreshes
+  // or drops a cookie, whatever the session did (plat-d1).
+  const download = /^\/[^/]+\/[^/]+\/(?:raw$|archive\/)/.test(path);
   const isPublic =
     docs ||
     changelog ||
@@ -167,6 +170,7 @@ export const onRequest = defineMiddleware(async (ctx, next) => {
   // call), or charged to the address when it doesn't verify (lib/services/identity.ts). Of the
   // public pages, only ASKS_WHO's ask.
   let seal: string | null = null;
+  let viewerId: number | null = null;
   if (session !== null && (!isPublic || ASKS_WHO.has(path))) {
     const env = await boundEnv();
     const id = await identify(
@@ -185,9 +189,10 @@ export const onRequest = defineMiddleware(async (ctx, next) => {
       return status("/429");
     }
     if (id.kind === "anonymous") {
-      if (id.dropCookie) deleteSessionCookie(ctx.cookies, https);
+      if (id.dropCookie && !download) deleteSessionCookie(ctx.cookies, https);
     } else {
       seal = id.seal;
+      viewerId = id.viewer.accountId;
       ctx.locals.me = {
         name: id.viewer.name,
         kind: id.viewer.kind,
@@ -207,6 +212,7 @@ export const onRequest = defineMiddleware(async (ctx, next) => {
   ctx.locals.services = services(
     boundEnv,
     seal,
+    viewerId,
     rid,
     budget,
     { key: addressKey(ip), over },
@@ -320,7 +326,7 @@ export const onRequest = defineMiddleware(async (ctx, next) => {
   // Prerendered pages (the docs, the changelog) are built in Node, hold no rendered Markdown of
   // anyone's, and have no bindings to sign with.
   const res = ctx.isPrerendered ? rendered : await signImages(rendered);
-  const set = bookmarks.cookie(ctx.url.protocol === "https:");
+  const set = download ? null : bookmarks.cookie(ctx.url.protocol === "https:");
   if (set !== null) res.headers.append("set-cookie", set);
   res.headers.set("x-githost-web-subrequests", String(budget.used));
   res.headers.set("x-content-type-options", "nosniff");

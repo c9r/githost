@@ -1,0 +1,383 @@
+// test/mock's stand-in for repo as a Worker, as ui.test and the review serve run it beside web: the
+// repository atlas (acceptance/atlas, id 7) as the code pages read it. RepoDomain answers the
+// repository's view (GET /) and its refs (GET /refs); RepoService answers the code reads
+// (POST /code/:action) in the engine's shapes. A caller with no seal is refused the view as repo
+// refuses a private repository (404). Its types are stripped before Miniflare loads it, so it
+// imports nothing but the runtime.
+
+const H = 3600_000;
+const now = Date.UTC(2026, 11, 9, 12, 0, 0);
+const oid = (n: number): string => n.toString(16).padStart(2, "0").repeat(20);
+const sig = (name: string, at: number) => ({
+  name,
+  email: `${name.toLowerCase().replace(/\s+/g, ".")}@example.com`,
+  at,
+});
+const json = (body: unknown, status = 200): Response =>
+  Response.json(body, { status });
+
+const provenance = (login: string | null) => ({
+  pushed_by:
+    login === null
+      ? null
+      : { login, id: null, type: "Bot", kind: "agent" as const },
+  chain: [],
+  sessions: [],
+});
+
+const commits = [
+  {
+    oid: oid(0xa1),
+    parents: [oid(0xa0)],
+    author: sig("Builder One", now - 2 * H),
+    committer: sig("Builder One", now - 2 * H),
+    message:
+      "parse: split on commas outside quotes\n\nQuoted fields with commas were split in two. Closes the bug reported in review 2.",
+    pushedBy: { agent: "builder-1", at: now - 2 * H, seq: 3 },
+    provenance: provenance("builder-1"),
+  },
+  {
+    oid: oid(0xa0),
+    parents: [oid(0x9f)],
+    author: sig("Ada Lovelace", now - 26 * H),
+    committer: sig("Ada Lovelace", now - 26 * H),
+    message: "Add parse()",
+    pushedBy: { agent: "builder-1", at: now - 25 * H, seq: 2 },
+    provenance: provenance("builder-1"),
+  },
+  {
+    oid: oid(0x9f),
+    parents: [],
+    author: sig("Ada Lovelace", now - 50 * H),
+    committer: sig("Ada Lovelace", now - 50 * H),
+    message: "Initial commit",
+    pushedBy: null,
+    provenance: provenance(null),
+  },
+];
+
+const patch = `@@ -1,6 +1,8 @@
+ export function parse(input: string) {
+-  const parts = input.split(",");
++  // Split on commas outside quotes.
++  const parts = splitOutsideQuotes(input, ",");
++  if (parts.length === 0) return [];
+   return parts.map((p) => p.trim());
+ }
+
+ export default parse;
+\\ No newline at end of file`;
+
+const files = [
+  {
+    path: "src/parse.ts",
+    oldPath: null,
+    status: "modified",
+    additions: 3,
+    deletions: 1,
+    changes: 4,
+    binary: false,
+    patch,
+    sha: oid(0x14),
+  },
+  {
+    path: "src/quotes.ts",
+    oldPath: null,
+    status: "added",
+    additions: 2,
+    deletions: 0,
+    changes: 2,
+    binary: false,
+    patch:
+      "@@ -0,0 +1,2 @@\n+export function splitOutsideQuotes(s: string, sep: string) {\n+}",
+    sha: oid(0x15),
+  },
+  {
+    path: "assets/logo.png",
+    oldPath: null,
+    status: "added",
+    additions: 0,
+    deletions: 0,
+    changes: 0,
+    binary: true,
+    patch: null,
+    sha: oid(0x16),
+  },
+];
+
+const README =
+  '# atlas\n\nA CSV toolkit written by agents.\n\n```\nparse("a,b")\n```\n';
+
+const refs = [
+  { name: "refs/heads/agents/builder-1/csv", oid: oid(0xa1), peeled: null },
+  { name: "refs/heads/main", oid: oid(0xa0), peeled: null },
+  { name: "refs/tags/v0.1", oid: oid(0x9f), peeled: null },
+];
+
+const tip = (name: string, c: (typeof commits)[number]) => ({
+  name,
+  oid: c.oid,
+  author: c.author,
+  committedAt: c.committer.at,
+  ahead: name === "refs/heads/main" ? 0 : 1,
+  behind: 0,
+  countsCapped: false,
+  aheadCapped: false,
+  behindCapped: false,
+  protected: name === "refs/heads/main",
+});
+
+const tree = (path: string) =>
+  path === ""
+    ? [
+        {
+          name: "src",
+          path: "src",
+          type: "tree",
+          mode: "040000",
+          oid: oid(0x11),
+          size: null,
+        },
+        {
+          name: "README.md",
+          path: "README.md",
+          type: "blob",
+          mode: "100644",
+          oid: oid(0x12),
+          size: 1834,
+        },
+        {
+          name: "build.sh",
+          path: "build.sh",
+          type: "blob",
+          mode: "100755",
+          oid: oid(0x13),
+          size: 210,
+        },
+      ]
+    : path === "src"
+      ? [
+          {
+            name: "parse.ts",
+            path: "src/parse.ts",
+            type: "blob",
+            mode: "100644",
+            oid: oid(0x14),
+            size: 120,
+          },
+        ]
+      : null;
+
+const failed = (status: number, error: string) =>
+  json({ ok: false, status, value: { error } });
+const answered = (value: unknown) => json({ ok: true, value });
+
+/** One /code action, as RepoService answers it after the Repo DO and the engine. */
+function code(action: string, p: Record<string, unknown>): Response {
+  const ref = typeof p.ref === "string" ? p.ref : "refs/heads/main";
+  const path = typeof p.path === "string" ? p.path : "";
+  switch (action) {
+    case "log":
+      return answered(commits);
+    case "history":
+      return answered({ commits: commits.slice(0, 1), next: null, scanned: 3 });
+    case "commit": {
+      const c = commits.find((x) => x.oid === p.oid);
+      return c === undefined
+        ? failed(404, "commit not found")
+        : answered({
+            ...c,
+            stats: { additions: 5, deletions: 1, total: 6 },
+            files,
+            filesTruncated: false,
+            totalFiles: files.length,
+          });
+    }
+    case "tree": {
+      const entries = tree(path);
+      return entries === null
+        ? failed(404, "directory not found")
+        : answered({
+            ref,
+            commit: oid(0xa0),
+            path,
+            entries,
+            truncated: false,
+            total: entries.length,
+          });
+    }
+    case "readme":
+      return answered({
+        ref,
+        commit: oid(0xa0),
+        path: "README.md",
+        name: "README.md",
+        oid: oid(0x12),
+        size: README.length,
+        markup: "markdown",
+        html: "<h1>atlas</h1>\n<p>A CSV toolkit written by agents.</p>\n",
+        truncated: false,
+      });
+    case "highlight":
+      return answered({
+        ref,
+        commit: oid(0xa0),
+        oid: oid(0x12),
+        language: null,
+        lines: null,
+      });
+    case "blame": {
+      const lines = README.replace(/\n$/, "").split("\n").length;
+      const c = commits[1]!;
+      return answered({
+        ref,
+        commit: oid(0xa0),
+        path,
+        lines,
+        ranges: [
+          { start: 1, lines, commit: c.oid, origStart: 1, origPath: path },
+        ],
+        commits: {
+          [c.oid]: {
+            oid: c.oid,
+            parents: c.parents,
+            author: c.author,
+            committer: c.committer,
+            message: c.message,
+            provenance: c.provenance,
+          },
+        },
+        stats: { commitsTraversed: 2, blobsDiffed: 1, ms: 3 },
+        cached: false,
+      });
+    }
+    case "branches":
+      return answered({
+        default: "refs/heads/main",
+        total: 2,
+        page: 1,
+        perPage: 30,
+        branches: [
+          tip("refs/heads/main", commits[1]!),
+          tip("refs/heads/agents/builder-1/csv", commits[0]!),
+        ],
+      });
+    case "tags":
+      return answered({
+        default: null,
+        total: 1,
+        page: 1,
+        perPage: 30,
+        branches: [
+          { ...tip("refs/tags/v0.1", commits[2]!), ahead: null, behind: null },
+        ],
+      });
+  }
+  return failed(400, `no action ${action}`);
+}
+
+/** A streamed action's bytes: the blob, its oid and size in the headers. */
+function blob(p: Record<string, unknown>): Response {
+  if (p.path !== "README.md" && p.path !== "src/parse.ts")
+    return failed(404, "file not found");
+  const bytes = new TextEncoder().encode(README);
+  return new Response(bytes, {
+    headers: {
+      "content-type": "application/octet-stream",
+      "x-githost-oid": oid(0x12),
+      "x-githost-size": String(bytes.length),
+      "x-githost-ref": "refs/heads/main",
+    },
+  });
+}
+
+/** An archive of the tree at the ref: a few stand-in bytes, named by the ref's tip. */
+function archive(p: Record<string, unknown>): Response {
+  const bytes = new TextEncoder().encode("PK stand-in");
+  return new Response(p.head === true ? null : bytes, {
+    headers: {
+      "content-type": "application/octet-stream",
+      "x-githost-oid": oid(0xa0),
+      "x-githost-size": String(bytes.length),
+      "x-githost-ref": "refs/heads/main",
+    },
+  });
+}
+
+export default {
+  async fetch(request: Request): Promise<Response> {
+    const url = new URL(request.url);
+    const action = /^\/code\/([a-z]+)$/.exec(url.pathname)?.[1];
+    if (request.method !== "POST" || action === undefined)
+      return json({ message: "Not Found" }, 404);
+    const body = (await request.json()) as {
+      repo: { owner: string; name: string };
+      params: Record<string, unknown>;
+    };
+    if (body.repo.owner !== "acceptance" || body.repo.name !== "atlas")
+      return json({ refused: "not-found", message: "repository not found" });
+    if (action === "archive") return archive(body.params);
+    return action === "blob" ? blob(body.params) : code(action, body.params);
+  },
+};
+
+/** The repository's object: its view and its refs, to a caller with a seal. */
+export class RepoDomain {
+  fetch(request: Request): Response {
+    if (request.headers.get("authorization") === null)
+      return json({ type: "not-found", message: "Not Found" }, 404);
+    const url = new URL(request.url);
+    if (url.pathname === "/")
+      return json({
+        repo: {
+          repoId: 7,
+          ownerId: 1,
+          tenantId: 1,
+          name: "atlas",
+          description: "A CSV toolkit written by agents.",
+          homepage: null,
+          visibility: "private",
+          defaultBranch: "main",
+          state: "live",
+          generation: 0,
+          parentId: null,
+          settings: {
+            hasIssues: true,
+            hasProjects: true,
+            hasWiki: false,
+            archived: false,
+            allowMergeCommit: true,
+            allowSquashMerge: true,
+            allowRebaseMerge: true,
+            allowAutoMerge: false,
+            deleteBranchOnMerge: false,
+          },
+          version: "1",
+          createdAt: now - 72 * H,
+          updatedAt: now - 2 * H,
+          pushedAt: now - 2 * H,
+        },
+        permission: "admin",
+        empty: false,
+        protectedRefs: ["refs/heads/main"],
+        openPulls: 2,
+      });
+    if (url.pathname === "/refs") {
+      const prefix = url.searchParams.get("prefix") ?? "";
+      return json({
+        items: refs.filter((r) => r.name.startsWith(prefix)),
+        next: null,
+      });
+    }
+    return json({ type: "not-found", message: "Not Found" }, 404);
+  }
+}
+
+/** The rest of repo's objects web binds: none is read by a page the stand-in serves. */
+export class TenantDomain {
+  fetch(): Response {
+    return json({ type: "not-found", message: "Not Found" }, 404);
+  }
+}
+export class InboxDomain extends TenantDomain {}
+export class RunnerQueueDomain extends TenantDomain {}
