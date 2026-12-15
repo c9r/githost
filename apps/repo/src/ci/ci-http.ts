@@ -131,6 +131,7 @@ function parseRunFilter(
     branch: text("branch"),
     event: text("event"),
     status: Parse.queryOneOf(url, "status", RUN_STATUSES),
+    actorId: Parse.queryInt(url, "actor"),
   };
 }
 
@@ -382,15 +383,18 @@ async function routeCi(
         CiRunsSql.selectWorkflow(sql, repoId, workflowId) === undefined
       )
         notFoundAs("workflow", workflowId);
-      return json(
-        CiRunsSql.selectRuns(
+      const filter = parseRunFilter(url, workflowId);
+      const page: Ci.RunsPage = {
+        ...CiRunsSql.selectRuns(
           sql,
           repoId,
-          parseRunFilter(url, workflowId),
+          filter,
           runCursor(url),
           Parse.queryLimit(url, MAX_PAGE),
         ),
-      );
+        total: CiRunsSql.runTotal(sql, filter),
+      };
+      return json(page);
     }
     case "GET /ci/runs/:id(\\d+)": {
       await allows(access, "actions:read");
@@ -419,7 +423,11 @@ async function routeCi(
         Parse.queryAfter(url),
         limit,
       );
-      return json(pageOf(items, limit, (j) => String(j.checkId)));
+      const page: Ci.JobsPage = {
+        ...pageOf(items, limit, (j) => String(j.checkId)),
+        total: CiRunsSql.countJobs(sql, id, attempt),
+      };
+      return json(page);
     }
     case "GET /ci/jobs/:id(\\d+)": {
       await allows(access, "actions:read");

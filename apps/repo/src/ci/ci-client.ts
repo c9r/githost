@@ -213,12 +213,13 @@ async function listRuns(
   access: CollabAccess,
   repoId: number,
   q: Ci.RunQuery,
-): Promise<Repo.Page<Ci.RunVal>> {
+): Promise<Ci.RunsPage> {
   const params = query({
     branch: q.branch ?? null,
     event: q.event ?? null,
     status: q.status ?? null,
     head: q.headOid ?? null,
+    actor: q.actorId ?? null,
     cursor: q.cursor ?? null,
     limit: q.limit ?? null,
   });
@@ -226,9 +227,9 @@ async function listRuns(
     q.workflowId === undefined
       ? "/ci/runs"
       : "/ci/workflows/" + seg(q.workflowId) + "/runs";
-  return (await callRepo(access, repoId, "GET", path + params)).json<
-    Repo.Page<Ci.RunVal>
-  >();
+  return (
+    await callRepo(access, repoId, "GET", path + params)
+  ).json<Ci.RunsPage>();
 }
 
 /** `GET /ci/runs/:id`. */
@@ -248,15 +249,15 @@ async function listJobs(
   repoId: number,
   runId: number,
   q: JobListParams,
-): Promise<Repo.Page<Ci.CheckVal>> {
+): Promise<Ci.JobsPage> {
   const path =
     "/ci/runs/" +
     seg(runId) +
     (q.attempt === undefined ? "" : "/attempts/" + seg(q.attempt)) +
     "/jobs";
-  return (await callRepo(access, repoId, "GET", path + pageQuery(q))).json<
-    Repo.Page<Ci.CheckVal>
-  >();
+  return (
+    await callRepo(access, repoId, "GET", path + pageQuery(q))
+  ).json<Ci.JobsPage>();
 }
 
 /** Which jobs a re-run runs: every job, the failed ones, or one job (by its id). */
