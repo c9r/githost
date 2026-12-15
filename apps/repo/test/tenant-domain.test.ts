@@ -2633,6 +2633,7 @@ describe("the feed and reviews, as a reader sees them", () => {
       involved: [],
       assignees: [],
       requested: [],
+      labelIds: [],
       updatedAt: T0 + seq,
       comments: 0,
       pull: null,
@@ -3200,6 +3201,77 @@ describe("the feed and reviews, as a reader sees them", () => {
     // involves: is the author too.
     expect(await numbers("&involvesId=" + String(A.person))).toEqual([1]);
     for (const bad of ["&requestedId=x", "&noAssignee=yes"])
+      expect(
+        (await call(t, "GET", "/reviews?state=all" + bad, as("person"))).status,
+      ).toBe(400);
+  });
+
+  it("narrows by label (any of a group, every group, none) and lists labels as they're named now", async () => {
+    const t = tenantName("org");
+    const label = (
+      seq: number,
+      labelId: number,
+      name: string,
+      deleted = false,
+    ): Ingest.StreamEvent => ({
+      type: "repo/label",
+      seq,
+      at: T0 + seq,
+      repoId: REPOS.orgRepo,
+      label: { labelId, name, color: "d73a4a", deleted },
+    });
+    await deliver(t, orgStream, [
+      label(2, 1, "Bug"),
+      label(3, 2, "good first issue"),
+      review(4, 1, { kind: "issue", labelIds: [1, 2] }),
+      review(5, 2, { labelIds: [2] }),
+      review(6, 3, {}),
+    ]);
+    const labels = (groups: string[][]): string =>
+      "&labels=" + encodeURIComponent(JSON.stringify(groups));
+    const numbers = async (q: string) =>
+      reviewsOf(
+        await ok(t, "GET", "/reviews?state=all" + q, as("person")),
+      ).reviews.map((r) => r.number);
+    expect(await numbers(labels([["bug"]]))).toEqual([1]);
+    expect(await numbers(labels([["bug", "Good First Issue"]]))).toEqual([
+      2, 1,
+    ]);
+    expect(await numbers(labels([["bug"], ["good first issue"]]))).toEqual([1]);
+    expect(await numbers("&noLabel=true")).toEqual([3]);
+    const listed = reviewsOf(
+      await ok(t, "GET", "/reviews?state=all", as("person")),
+    ).reviews.map((r) => [r.number, r.labels.map((l) => l.name)]);
+    expect(listed).toEqual([
+      [3, []],
+      [2, ["good first issue"]],
+      [1, ["Bug", "good first issue"]],
+    ]);
+    // A rename is one event, and every entry carrying the label follows it; a deleted label is
+    // hidden everywhere, and a restore shows it again, though no entry was sent.
+    await deliver(t, orgStream, [
+      label(7, 1, "Defect"),
+      label(8, 2, "good first issue", true),
+    ]);
+    expect(await numbers(labels([["bug"]]))).toEqual([]);
+    expect(await numbers(labels([["defect"]]))).toEqual([1]);
+    expect(await numbers(labels([["good first issue"]]))).toEqual([]);
+    expect(await numbers("&noLabel=true")).toEqual([3, 2]);
+    // An update while it's deleted doesn't take the label off; the restore brings it back.
+    await deliver(t, orgStream, [
+      review(9, 2, { labelIds: [] }),
+      label(10, 2, "good first issue"),
+    ]);
+    expect(await numbers(labels([["good first issue"]]))).toEqual([2, 1]);
+    for (const bad of [
+      "&labels=x",
+      "&labels=" + encodeURIComponent("[[]]"),
+      "&labels=" +
+        encodeURIComponent(
+          '[["a"],["b"],["c"],["d"],["e"],["f"],["g"],["h"],["i"],["j"],["k"]]',
+        ),
+      "&noLabel=1",
+    ])
       expect(
         (await call(t, "GET", "/reviews?state=all" + bad, as("person"))).status,
       ).toBe(400);
@@ -3843,6 +3915,7 @@ describe("retention", () => {
           involved: [A.person],
           assignees: [A.person],
           requested: [],
+          labelIds: [],
           updatedAt: old,
           comments: 0,
           pull: null,
@@ -3863,6 +3936,7 @@ describe("retention", () => {
           involved: [],
           assignees: [],
           requested: [],
+          labelIds: [],
           updatedAt: old,
           comments: 0,
           pull: null,
