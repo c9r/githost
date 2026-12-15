@@ -282,7 +282,7 @@ export function staleBinary(name: string, bin: string): string | null {
     : `${name} built from other sources (${bin} is ${got}, this checkout is ${want}): rebuild (pnpm build)`;
 }
 
-/** apps/gateway/build/wire.wasm and commit.wasm, and apps/git/build/wire.wasm. */
+/** apps/gateway/build/wire.wasm and commit.wasm, and apps/git/build/wire.wasm and apps/engine/build/wire.wasm. */
 export async function buildWasm(): Promise<void> {
   const t0 = performance.now();
   // githost-commit beside wire: the Repo DO's server-side commits (apps/gateway/src/commitwasm.ts).
@@ -296,11 +296,13 @@ export async function buildWasm(): Promise<void> {
     "-p",
     "githost-commit",
   ]);
-  // wire.wasm goes to the git Worker too: its protocol (apps/git/src/wire/wire.ts).
+  // wire.wasm goes to the git Worker too: its protocol (apps/git/src/wire/wire.ts); and to the
+  // engine Worker, whose EngineService concatenates stored packs (apps/engine/src/wire.ts).
   const wasm: readonly (readonly [crate: string, file: string, app: string])[] =
     [
       ["githost_wire", "wire.wasm", "gateway"],
       ["githost_wire", "wire.wasm", "git"],
+      ["githost_wire", "wire.wasm", "engine"],
       ["githost_commit", "commit.wasm", "gateway"],
     ];
   for (const [crate, file, app] of wasm) {
