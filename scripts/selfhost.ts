@@ -1013,14 +1013,16 @@ try {
       }
       docker(["push", name]);
       m = await to.manifest(dstRepo, tag);
-      // Pushed, the local copy and its build cache are only disk: images are large, and built
-      // only for a deploy or a release.
+      // Pushed, the local copy and its build cache are only disk: images are large (a cross-built
+      // amd64 cache runs to many GB), and built only for a deploy or a release. The whole build
+      // cache goes (--all: plain --force keeps most of it) and dangling images; other images on the
+      // machine aren't the deploy's to remove.
       say(
         `  ${img.key} ${tag}: pushed; pruning the local image and build cache`,
       );
       for (const args of [
         ["image", "rm", name],
-        ["builder", "prune", "--force"],
+        ["builder", "prune", "--all", "--force"],
         ["image", "prune", "--force"],
       ])
         spawnSync("docker", args, { stdio: "ignore", timeout: 120_000 });
