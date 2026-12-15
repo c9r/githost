@@ -240,17 +240,19 @@ const createPersonRefused = {
 } satisfies Fixture<Service.AccountCreateBody, Service.AccountCreated>;
 
 const consent = {
-  name: "a person approves an OAuth client",
+  name: "consenting to a request that expired (or was never /oauth/authorize's) is gone",
   method: "POST",
   route: "/service/oauth/consent",
   path: "/service/oauth/consent",
   account: null,
   caller: { kind: "service", iss: "web", purpose: "consent", for: "person" },
   body: { request: "signed-request", approve: true },
-  status: 200,
-  answer: { location: "http://127.0.0.1:33418/callback?code=c&state=s" },
-  match: [],
-} satisfies Fixture<Service.OAuthConsent, Service.OAuthRedirect>;
+  status: 410,
+  answer: {
+    message: "This request has expired: start connecting again from the client",
+  },
+  match: ["message"],
+} satisfies Fixture<Service.OAuthConsent, null>;
 
 const connections = {
   name: "a person lists their connections",
