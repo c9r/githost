@@ -123,6 +123,15 @@ function viewOf(
   return v;
 }
 
+/** Why views.yaml's text doesn't read as YAML, or undefined when it does. */
+export function unreadable(text: string): string | undefined {
+  const doc = parseDocument(text, { prettyErrors: true });
+  const e = doc.errors[0];
+  if (e === undefined) return undefined;
+  const line = e.linePos?.[0]?.line;
+  return `views.yaml doesn't read as YAML${line !== undefined ? ` at line ${line}` : ""}: ${e.message.split("\n")[0]}`;
+}
+
 /** Read views.yaml's text. Never throws: what doesn't read is a warning. */
 export function parseViews(text: string): ViewsFile {
   const warnings: string[] = [];

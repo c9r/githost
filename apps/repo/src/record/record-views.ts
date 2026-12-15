@@ -120,11 +120,25 @@ async function changeViews(
       "validation",
       `${own} is too large to change here: change it with git`,
     );
-  // A project with no file of its own starts one from the views it inherits.
-  const inherited =
-    !fromOwn && nearest !== undefined && nearest.text !== null
-      ? ViewsFile.parseViews(nearest.text).views
-      : [];
+  // A project with no file of its own starts one from the views it inherits: one it can't read
+  // would start a file that hides every one of them, so that's refused.
+  let inherited: ViewsFile.SavedView[] = [];
+  if (!fromOwn && nearest !== undefined) {
+    if (nearest.text === null)
+      RecordWrites.fail(
+        422,
+        "validation",
+        `${nearest.path} is too large to start this project's views from: change it with git`,
+      );
+    const broken = ViewsFile.unreadable(nearest.text);
+    if (broken !== undefined)
+      RecordWrites.fail(
+        422,
+        "validation",
+        `${nearest.path}: ${broken} Fix it with git before this project saves views of its own.`,
+      );
+    inherited = ViewsFile.parseViews(nearest.text).views;
+  }
   const w = ViewsFile.writeViews(
     fromOwn ? ownFile.text : null,
     change,
