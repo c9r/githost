@@ -32,6 +32,22 @@ export function streamFrom(
   });
 }
 
+/**
+ * repo's bytes as a Response body. At runtime the client hands over the runtime's own stream, which
+ * is passed through untouched so workerd pipes it without JS per chunk; anything else (a test's
+ * stand-in) is re-streamed.
+ */
+export function bodyOf(bytes: CodeBytes): ReadableStream<Uint8Array> {
+  return ownStream(bytes) ? bytes : streamFrom(bytes.getReader());
+}
+
+/** Whether repo's bytes are this runtime's stream; its chunks are CodeBytes', so Uint8Array. */
+function ownStream(
+  bytes: CodeBytes,
+): bytes is CodeBytes & ReadableStream<Uint8Array> {
+  return bytes instanceof ReadableStream;
+}
+
 /** Blobs up to this size are inlined in the JSON; past it, `content` is null (the raw link serves it). */
 export const INLINE = 1 << 20;
 
@@ -219,7 +235,8 @@ export function rawHeaders(
 /**
  * A raw file's response: its first chunks are read until BINARY_PEEK bytes (or the end) to tell
  * text from binary, then given back ahead of the rest, which streams as it comes. So web holds at
- * most BINARY_PEEK bytes plus one chunk, whatever the file's size. Images aren't peeked.
+ * most BINARY_PEEK bytes plus one chunk, whatever the file's size. Images aren't peeked, and pass
+ * through as repo's own stream.
  */
 export async function rawResponse(
   body: CodeBytes,
@@ -227,11 +244,11 @@ export async function rawResponse(
   oid: string,
   session: boolean,
 ): Promise<Response> {
-  const reader = body.getReader();
   if (IMAGE_TYPES[extension(path)] !== undefined)
-    return new Response(streamFrom(reader), {
+    return new Response(bodyOf(body), {
       headers: rawHeaders(path, oid, false, session),
     });
+  const reader = body.getReader();
   const head: Uint8Array[] = [];
   let seen = 0;
   let binary = false;
