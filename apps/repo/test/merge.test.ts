@@ -18,6 +18,7 @@ import * as RefsOps from "../src/refs/refs-ops.ts";
 import * as ReplicationTranslate from "../src/replication/replication-translate.ts";
 import { NONE_ADDED } from "../src/replication/replication-translate.ts";
 import type * as Reviews from "../src/tenant/reviews/reviews.ts";
+import * as PullsChecks from "../src/pulls/pulls-checks.ts";
 import * as ProtectionSql from "../src/protection/protection-sql.ts";
 import * as Protection from "../src/protection/protection.ts";
 import type * as Repo from "../src/repo/repo.ts";
@@ -732,7 +733,11 @@ describe("merge: auto-merge", () => {
           { acting: owner, bypass: false },
           n,
         ).gate.blockers.map((b) => [b.rule, b.reason]);
+      const states = () =>
+        MergeOps.mergeBox(access, { acting: owner, bypass: false }, n).gate
+          .requiredChecks;
       const absent = read();
+      const absentStates = states();
       CiOps.createCheck(
         access,
         agent,
@@ -740,6 +745,10 @@ describe("merge: auto-merge", () => {
         T0,
       );
       const failed = read();
+      const failedStates = states();
+      const failedRow = PullsChecks.listedChecks(access.context.sql, [
+        { baseRef: "main", headOid: B },
+      ]);
       CiOps.createStatus(
         access,
         agent,
@@ -762,7 +771,14 @@ describe("merge: auto-merge", () => {
       );
       return {
         absent,
+        absentStates,
         failed,
+        failedStates,
+        failedRow,
+        passedStates: states(),
+        passedRow: PullsChecks.listedChecks(access.context.sql, [
+          { baseRef: "main", headOid: B },
+        ]),
         either,
         passed: read(),
         failing: MergeOps.mergeBox(access, { acting: owner, bypass: false }, n)
@@ -783,6 +799,23 @@ describe("merge: auto-merge", () => {
       "required_status_checks",
     );
     expect(out.failing).toEqual(["lint"]);
+    // The merge box lists each required check as the gate read it.
+    expect(out.absentStates).toEqual([
+      { context: "ci/test", runner: false, state: "pending" },
+    ]);
+    expect(out.failedStates).toEqual([
+      { context: "ci/test", runner: false, state: "failure" },
+    ]);
+    expect(out.passedStates).toEqual([
+      { context: "ci/test", runner: false, state: "success" },
+    ]);
+    // A list row: rolled up, and its failing checks named, required first.
+    expect(out.failedRow).toEqual([
+      { state: "failure", failing: [{ context: "ci/test", required: true }] },
+    ]);
+    expect(out.passedRow).toEqual([
+      { state: "failure", failing: [{ context: "lint", required: false }] },
+    ]);
   });
 
   it("a failing required check makes the pull wait on its author, named on its Tenant entry, until it passes", async () => {

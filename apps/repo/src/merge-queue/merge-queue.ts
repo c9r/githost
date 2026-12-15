@@ -3,6 +3,7 @@
 // the gateway's pulls/queue.ts; GitHub's merge queue is the contract (ALLGREEN grouping).
 import type * as Acts from "../acts/acts.ts";
 import type * as Issues from "../issues/issues.ts";
+import type * as Merge from "../merge/merge.ts";
 import type * as Repo from "../repo/repo.ts";
 
 type EntryState =
@@ -56,6 +57,17 @@ interface EntryVal {
     readonly head: Repo.Oid;
     readonly ref: string;
   } | null;
+  /** The group's required checks at its head, as the queue weighs them; null before it's built. */
+  readonly checks: GroupChecks | null;
+}
+
+/**
+ * A merge group's required checks at its head: each of the rule's contexts with its state, and
+ * the verdict the queue lands it on (failure when one fails, pending while one hasn't passed).
+ */
+interface GroupChecks {
+  readonly state: "success" | "failure" | "pending";
+  readonly contexts: readonly Merge.RequiredCheck[];
 }
 
 /** GET /merge-queue: a base's queue, with its configuration. */
@@ -104,6 +116,7 @@ export type {
   EntryState,
   Entry,
   EntryVal,
+  GroupChecks,
   QueueVal,
   Enqueue,
   Removal,

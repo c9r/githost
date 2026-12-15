@@ -623,6 +623,8 @@ describe("merge queue: building and landing", () => {
       MergeQueueOps.enqueue(access, path, owner, a, {}, T0);
       await drain(access, path, 2);
       const waiting = MergeQueueSql.selectEntry(access.context.sql, a)?.state;
+      // The queue page's entry: its group's required checks, waiting on the group's head.
+      const shown = MergeQueueOps.readQueue(access, "main").entries[0];
       const checksAt =
         MergeQueueSql.selectEntry(access.context.sql, a)?.checksAt ?? 0;
       const due = checksAt + config.timeout * 60_000;
@@ -638,6 +640,7 @@ describe("merge queue: building and landing", () => {
         pending: [pending.status, pending.message],
         failing: [failing.status, failing.message],
         waiting,
+        shown: shown?.checks,
         due,
         ticks,
         after: MergeQueueSql.selectEntry(access.context.sql, a),
@@ -652,6 +655,10 @@ describe("merge queue: building and landing", () => {
       expect.stringMatching(/required checks failed .*ci\/test/),
     ]);
     expect(out.waiting).toBe("awaiting_checks");
+    expect(out.shown).toEqual({
+      state: "pending",
+      contexts: [{ context: "ci/test", state: "pending", runner: false }],
+    });
     expect(out.ticks.map((t) => t.scheduled)).toContain(out.due);
     expect(out.after).toBeUndefined();
   });

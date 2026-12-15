@@ -9,12 +9,11 @@
 
 export const GAPS = {
   "commit-checks": {
-    missing:
-      "a pull request head's check runs, statuses and required checks; each listed pull's and queue entry's checks; a head's check annotations",
+    missing: "a head's check-run annotations on Files changed",
     meanwhile:
-      "no checks in a pull request's merge box or Files changed, and no failing checks on the pull list's rows or the merge queue's entries (the commit page and commit list show theirs, lib/ci/read.ts)",
+      "Files changed shows the diff without check annotations (the merge box, the pull list's rows and the merge queue's entries show their checks)",
     closes:
-      "web: the pull page's check runs and combined status (two calls, the people in its one naming batch); repo: a pull list's checks in its page read, the queue entry's group checks, and annotations",
+      "plat-md: annotations stored with their check run (repo's ci aspect) and read at the pull's head",
   },
   watches: {
     missing: "the viewer's watches in one repository",

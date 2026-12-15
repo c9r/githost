@@ -141,13 +141,7 @@ async function pullView(
   return {
     pull: MergeQueueOps.pullVal(access, stored),
     reviews: PullsSql.selectReviews(sql, repoId, number, 0, Pulls.VIEW_PAGE),
-    comments: IssuesSql.selectComments(
-      sql,
-      repoId,
-      number,
-      0,
-      Pulls.VIEW_PAGE,
-    ),
+    comments: IssuesSql.selectComments(sql, repoId, number, 0, Pulls.VIEW_PAGE),
     commentsLast: IssuesSql.selectLastComments(
       sql,
       repoId,
@@ -200,11 +194,21 @@ async function routePulls(
         access,
         page.items.map((p) => p.issue.number),
       );
+      const checks = (await readsChecks(access))
+        ? PullsChecks.listedChecks(
+            sql,
+            page.items.map((p) => ({
+              baseRef: p.base.ref,
+              headOid: p.head.oid,
+            })),
+          )
+        : null;
       const listed: Issues.List<Pulls.Listed> = {
         ...page,
-        items: page.items.map((p) => ({
+        items: page.items.map((p, i) => ({
           ...p,
           queue: queued.get(p.issue.number) ?? null,
+          checks: checks?.[i] ?? null,
         })),
       };
       return json(listed);
@@ -279,7 +283,11 @@ async function routePulls(
         number(),
       );
       return json(
-        await pullView(access, PullsOps.mustPull(access, number()), checksCursor),
+        await pullView(
+          access,
+          PullsOps.mustPull(access, number()),
+          checksCursor,
+        ),
       );
     }
     case "GET /pulls/:number(\\d+)/page": {
