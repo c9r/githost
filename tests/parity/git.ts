@@ -4454,9 +4454,10 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/api.ts:241",
     check:
       "Legacy /api/repos/:name/*: repo name parse 404, bad credentials 401, cookie CSRF (JSON + same origin), metadata:read else 404.",
-    system: null,
-    status: "missing",
-    how: "[G-rest-97] Route not served; the check must come with it. Whole legacy repo API not served: 404. Fail-closed. CSRF itself n/a on SYSTEM: api takes bearer credentials only.",
+    system: "apps/repo/src/repo/can.ts:738",
+    anchor: "if (role === null) return notFound();",
+    status: "different",
+    how: "[G-rest-97] On GitHub's GET /repos/:owner/:repo and every repository route: a name the directory doesn't hold is 404 (packages/rest/src/repos.ts), a refused credential 401 \"Bad credentials\" (api's rest-ops), and a caller who can't read the repository gets the same 404 a missing one does (Repo's can()). CSRF is moot: api takes bearer credentials only. The legacy route itself is 404.",
     owner: "plat-fetch",
   },
   {
@@ -4465,9 +4466,10 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/api.ts:522",
     check:
       "Legacy GET /api/repos/:name: grants listed only to callers inside the repo; teams only to org members/writers/site admins; first LISTED_GRANTS=500.",
-    system: null,
-    status: "missing",
-    how: "[G-rest-98] Route not served; the check must come with it: 404. Fail-closed.",
+    system: "apps/repo/src/tenant/reach/reach-ops.ts:888",
+    anchor: "if (own === 0)",
+    status: "different",
+    how: "[G-rest-98] Stricter: GET /repos/:owner/:repo carries no grants or teams. Grants are listed only by GET /repos/:owner/:repo/collaborators, which refuses a reader with no role of their own (403 \"Must have push access\"), outsiders seeing direct grants only, paged at most 100 at a time rather than cut at 500; teams by GET …/teams, which only the repository's maintainers read (narrower than main's org members and writers). The legacy route itself is 404.",
     owner: "plat-fetch",
   },
   {
@@ -4488,9 +4490,11 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/api.ts:572",
     check:
       "Legacy PATCH /api/repos/:name: members:admin; visibility enum 400; acceptance always private.",
-    system: null,
-    status: "missing",
-    how: "[G-rest-100] Route not served; the check must come with it: 404. Fail-closed. Note MAIN's legacy PATCH lacks v3's private-fork check (G-347).",
+    system: "apps/repo/src/repo/repo-ops.ts:200",
+    anchor:
+      'return invalid("visibility", "acceptance repositories are always private");',
+    status: "different",
+    how: "[G-rest-100] PATCH /repos/:owner/:repo: Repo's edit asks members:admin, refuses a visibility outside the enum with 422 (main 400) and an acceptance repository that isn't private with 422; and a fork's visibility can't change, which main's legacy PATCH didn't check. The legacy route itself is 404.",
     owner: "plat-fetch",
   },
   {
@@ -4499,9 +4503,10 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/api.ts:589",
     check:
       "Legacy PUT/DELETE /api/repos/:name/grants/:login: members:admin; role enum; refs patterns; paths (parsePaths); org 404; H6 via inviteOrAdd.",
-    system: null,
-    status: "missing",
-    how: "[G-rest-101] Route not served; the check must come with it: 404. Fail-closed.",
+    system: "apps/repo/src/tenant/reach/reach-ops.ts:716",
+    anchor: "TenantAuth.requireRepoAdmin(access, repoId);",
+    status: "different",
+    how: "[G-rest-101] PUT and DELETE /repos/:owner/:repo/collaborators/:username (and invitations): the repository's admin in the Tenant; the role enum, ref_patterns and paths validated (packages/rest/src/collaborators.ts), an organization 404, H6 for agents. A malformed value is 422 where main said 400, and main's reader/writer role names aren't taken (GitHub's are). The legacy route itself is 404.",
     owner: "plat-fetch",
   },
   {
@@ -4510,9 +4515,10 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/api.ts:659",
     check:
       "Legacy PUT/DELETE /api/repos/:name/teams/:slug: members:admin; org repos only; slug valid.",
-    system: null,
-    status: "missing",
-    how: "[G-rest-102] Route not served; the check must come with it: 404. Fail-closed (no REST team-grant route at all on SYSTEM).",
+    system: "apps/repo/src/tenant/reach/reach-ops.ts:663",
+    anchor: 'TenantAuth.requireOwner(access, "write");',
+    status: "different",
+    how: "[G-rest-102] Stricter: a team's grant is set through the org Tenant's PUT /reach/teams/:teamId/grants/:repoId (web's access page; GitHub's PUT /orgs/:org/teams/:team_slug/repos/:owner/:repo isn't served in REST), which takes org repositories only (404 otherwise), the repository, and an org owner on a full credential, more than main's repository admin; an unknown slug is 422. The legacy route itself is 404.",
     owner: "plat-fetch",
   },
   {
@@ -4521,9 +4527,10 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/api.ts:671",
     check:
       "Legacy PUT /api/repos/:name/protected: settings:write; patterns valid; at most MAX_RULES=100.",
-    system: null,
-    status: "missing",
-    how: "[G-rest-103] Route not served; the check must come with it: 404. Fail-closed.",
+    system: "apps/repo/src/protection/protection-ops.ts:124",
+    anchor: "if (had === undefined && ProtectionSql.count(sql) >= MAX_RULES)",
+    status: "different",
+    how: "[G-rest-103] PUT /repos/:owner/:repo/branches/:branch/protection writes one pattern's rule at a time rather than replacing the list: Repo asks settings:write, checks the pattern, and refuses a 101st with 422 (MAX_RULES=100), main's limit. The legacy route itself is 404.",
     owner: "plat-fetch",
   },
   {
@@ -4532,9 +4539,10 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/api.ts:678",
     check:
       "Legacy export/restore: members:admin; JSON bodies capped 4 MiB manifest, 2*PAGE_BYTES rows, 1 MiB parts.",
-    system: null,
-    status: "missing",
-    how: "[G-rest-104] Route not served; the check must come with it: 404. Fail-closed; backup/restore of a repo unavailable.",
+    system: "apps/repo/src/export/restore-service.ts:113",
+    anchor: 'await bounded(request, MANIFEST_BYTES, "a manifest"),',
+    status: "same",
+    how: "[G-rest-104] Served at main's own paths (/api/repos/:repo/export… and /restore…, apps/api/src/rest/export-ops.ts): each asks members:admin in Repo (export-ops, restore-ops), and bodies are capped as main's were: the manifest 4 MiB, a table's rows 2×PAGE_BYTES, a parts list 1 MiB.",
     owner: "plat-fetch",
   },
   {
@@ -4543,9 +4551,10 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/api.ts:694",
     check:
       "Legacy GET /api/repos/:name/refs: contents:read; at most REF_LIST=100 branches and 100 tags; viewerCanPush per ref via can(contents:write, ref)",
-    system: null,
-    status: "missing",
-    how: "[G-rest-105] Route not served; the check must come with it: 404. Fail-closed.",
+    system: "apps/repo/src/refs/refs-domain.ts:337",
+    anchor: 'await allows(access, "contents:read");',
+    status: "different",
+    how: "[G-rest-105] Repo's GET /refs (web's ref picker) asks contents:read and pages at most 100 refs at a time (400 past it) rather than cutting at 100 branches and 100 tags. viewerCanPush isn't answered: it isn't GitHub's, and every push is judged by can(contents:write, ref) when made. GitHub's GET /branches and /tags are their own rows. The legacy route itself is 404.",
     owner: "plat-fetch",
   },
   {
@@ -4554,9 +4563,10 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/api.ts:719",
     check:
       "Legacy GET /api/repos/:name/log: contents:read; `ref` must be a full `refs/` name (422); limit <= 1000; integer params 400.",
-    system: null,
-    status: "missing",
-    how: "[G-rest-106] Route not served; the check must come with it: 404. Fail-closed.",
+    system: "apps/repo/src/refs/refs-domain.ts:159",
+    anchor: 'else await allows(access, "contents:read");',
+    status: "different",
+    how: "[G-rest-106] Main's legacy log is the ref log; its REST form is GET /repos/:owner/:repo/activity on Repo's GET /log: contents:read, limit 1 to 1000 with 400 for a non-integer, per_page at most 100 (422). A short `ref` is qualified to refs/heads/<name> as GitHub does rather than refused 422; it stays within the repository. The legacy route itself is 404.",
     owner: "plat-fetch",
   },
   {
@@ -4565,9 +4575,11 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/api.ts:1173",
     check:
       "Legacy POST /api/repos create: fine-grained only with repositories all + administration:write.",
-    system: null,
-    status: "missing",
-    how: "[G-rest-107] Route not served; the check must come with it: 404 (v3 POST /user/repos covers it, G-330).",
+    system: "apps/repo/src/repo/creator.ts:14",
+    anchor:
+      '(token.repos === "all" && token.scopes.administration === "write")',
+    status: "same",
+    how: "[G-rest-107] POST /user/repos and /orgs/:org/repos: a fine-grained token creates only with repositories all and administration:write, checked by api and again by Repo's creatorOf, as G-330. The legacy route itself is 404.",
     owner: "plat-fetch",
   },
   {
@@ -4576,9 +4588,11 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/api.ts:1898",
     check:
       "Legacy POST /api/repos: name validRepoName 400; owner must be self, site admin, or org owner 403.",
-    system: null,
-    status: "missing",
-    how: "[G-rest-108] Route not served; the check must come with it: 404. Fail-closed.",
+    system: "apps/repo/src/tenant/reach/reach-ops.ts:1228",
+    anchor:
+      'return ReachSql.selectMember(context.sql, accountId)?.role === "owner";',
+    status: "different",
+    how: "[G-rest-108] Stricter: POST /user/repos creates only under the caller's own account, and /orgs/:org/repos only for the org's owners (the Tenant's mayCreate as it reserves the name, 403); a site administrator has no create-anywhere exemption. An invalid name is 422 where main said 400. The legacy route itself is 404.",
     owner: "plat-fetch",
   },
   {
@@ -4587,9 +4601,10 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/api.ts:1915",
     check:
       "Legacy POST /api/repos: writers/readers/collaborators shape 400, refs patterns, paths, role enum; visibility enum; acceptance private; protected <= MAX_RULES.",
-    system: null,
-    status: "missing",
-    how: "[G-rest-109] Route not served; the check must come with it: 404. Fail-closed.",
+    system: "packages/rest/src/repos.ts:145",
+    anchor: 'throw invalid("acceptance repositories are always private");',
+    status: "different",
+    how: "[G-rest-109] POST /user/repos and /orgs/:org/repos take GitHub's body: no writers, readers, collaborators or protected patterns at creation. Grants go through PUT …/collaborators/:username and rules through branch protection (MAX_RULES there), each with its own checks; visibility outside the enum is 422, and a public repository in the acceptance org 422. The legacy route itself is 404.",
     owner: "plat-fetch",
   },
   {
@@ -4598,9 +4613,10 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/api.ts:1978",
     check:
       "Legacy POST /api/repos (H6): initial grants may name only agents the creator or owner owns (422 otherwise)",
-    system: null,
-    status: "missing",
-    how: "[G-rest-110] Route not served; the check must come with it: 404. Fail-closed.",
+    system: "apps/repo/src/repo/repo-messages.ts:335",
+    anchor: 'description: description(body["description"]) ?? null,',
+    status: "different",
+    how: "[G-rest-110] Creation takes no initial grants (parseCreate reads owner, name, visibility and description only, as A-288 found), so there's nothing to name an agent in; every grant goes through PUT …/collaborators/:username, where H6 holds for everyone. The legacy route itself is 404.",
     owner: "plat-fetch",
   },
   {
@@ -5215,9 +5231,10 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/api.ts:910",
     check:
       "Legacy /api/repos/:repo/{commits,compare,tree,blob,raw,blame,archive,highlight,readme,branches,tags}: metadata:read in repoCtx then contents:read.",
-    system: null,
-    status: "missing",
-    how: "[G-rest-163] Route not served; the check must come with it: GET /api/repos/o/r/tree -> 404 (fail-closed).",
+    system: "apps/repo/src/code/code-routes.ts:71",
+    anchor: 'await allows(access, "contents:read");',
+    status: "same",
+    how: "[G-rest-163] The code reads REST serves (commits, compare, git/trees, git/blobs, contents and raw by Accept, blame, tarball and zipball, readme) all go through Repo's /code route, which asks the CODE_READ claim and then contents:read before reading; a caller who can't read gets the 404 a missing repository does. Branches and tags are their own rows. The legacy route itself is 404.",
     owner: "plat-fetch",
   },
   {
