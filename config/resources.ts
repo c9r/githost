@@ -286,6 +286,22 @@ export function anonLimiter(mode: Mode): RateLimitResource {
 }
 
 /**
+ * A stranger's raw files per IP (an IPv6 client is its /64), apart from AnonLimiter: the images a
+ * README or a Markdown file embeds load through `raw`, about ten on a well-illustrated page, so
+ * charging them as page views turned a stranger away after five or six pages. GitHub serves them
+ * from a host of its own with its own limits. 600 a minute, ten for each page view AnonLimiter
+ * allows; spending it never spends the address's page views or API calls, nor the reverse.
+ */
+export function rawLimiter(mode: Mode): RateLimitResource {
+  return {
+    binding: "RawLimiter",
+    namespaceId: localNamespace(mode, "1005"),
+    limit: 600,
+    period: 60,
+  };
+}
+
+/**
  * Anonymous git's POSTs per IP (an IPv6 client is its /64), apart from AnonLimiter: git clones and
  * fetches come in bursts (a clone is about 3 requests; ls-remote 2), and CI boxes and NATs put many
  * behind one address, so 300 in 10 s, three for each conversation gitStartLimiter admits; spending

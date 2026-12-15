@@ -62,6 +62,8 @@ The administrator token sees the defaults, never decreasing. Anonymous callers g
 
 **Anonymous callers** are limited per client by the Workers rate-limiting binding (`AnonLimiter`), which counts per Cloudflare location and allows a 10- or 60-second period only. So the limit is 60 a minute, not GitHub's 60 an hour ([Rate limits](../selfhost/deploy.md#rate-limits-anonymous-callers)). A client is an IPv4 address, or an IPv6 /64 (a subscriber usually holds a whole one); an IPv4-mapped IPv6 address is its IPv4. A request with no `CF-Connecting-IP` header came from inside, not from a client: the web UI's server side, through its service binding. It is not limited, because Cloudflare sets that header on every request from outside.
 
+**A stranger's raw files** (`/<owner>/<repo>/raw`, the images a README or a Markdown file embeds) have their own limit per client, `RawLimiter`: 600 a minute, ten for each page view. They don't spend the client's 60 page views or API calls, nor the reverse, so a stranger reading a well-illustrated README isn't turned away after a few pages. GitHub serves these from a host of its own, with its own limits. Archives and release downloads stay on `AnonLimiter`. Signed in, a raw file is a page view of the account's own 2,000 an hour. Past either per-client limit, the 429 page says that requests from the visitor's network address were paused for a minute, and that others sharing the connection count too.
+
 **Cost in subrequests.** The counting is part of a call each request makes anyway:
 
 - for a user or agent, the Account DO's `verify()`, or, when the API already holds that credential's verified seal (for up to a minute), the Account's `POST /rate/charge` in its place;

@@ -2723,6 +2723,21 @@ void describe("server rendering", () => {
     assert.doesNotMatch(page, /The first \d+ tags/);
   });
 
+  void test("a stranger's raw files are charged on their own limit, not as page views", async () => {
+    // A README's images load through raw: ten on a page would spend a stranger's 60 page views a
+    // minute in six pages. Raw has its own limit (RawLimiter, 600 a minute), so 70 in a row pass.
+    const statuses = new Set<number>();
+    for (let i = 0; i < 70; i++) {
+      const res = await fetch(
+        `${base}/grace/notes/raw?ref=refs%2Fheads%2Fmain&path=img-${i}.png`,
+        { redirect: "manual" },
+      );
+      await res.arrayBuffer();
+      statuses.add(res.status);
+    }
+    assert.equal(statuses.has(429), false, [...statuses].join(","));
+  });
+
   void test("raw files and archives download next to the pages, as bytes that set no cookie", async () => {
     const cookie = `githost_session=${SESSION}`;
     const raw = await fetch(
