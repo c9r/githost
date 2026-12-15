@@ -2,9 +2,15 @@
 // subrequest), then local SQL; a write's Inbox copy follows on the outbox stream, in its transaction,
 // so nothing here calls out. Readers may watch (contents:read), as on the gateway; a watch is always
 // the caller's own.
-import { principal, type Route } from "@githost/lib/route-table";
+import {
+  FRONTS,
+  principal,
+  type Route,
+  service,
+} from "@githost/lib/route-table";
 
-const mine = [principal];
+/** The caller's own seal, or a front's call on it (mcp's watch tools): can() checks the caller either way. */
+const mine = [principal, service(FRONTS, "collab")];
 
 const WATCHES_ROUTES: readonly Route[] = [
   {

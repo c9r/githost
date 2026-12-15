@@ -43,6 +43,8 @@ import { consequence, decisionHtml, decisionText } from "../../../../lib/record-
 
 const name = repoParam(Astro.params);
 const path = (Astro.params.path ?? "").replace(/^\/+|\/+$/g, "");
+// No file named (an address cut short): the Overview lists the decisions that are open.
+if (path === "") return Astro.redirect(recordPath(name));
 const here = decisionPath(name, path);
 const found = await repoPage(Astro, name);
 if (found instanceof Response) return found;

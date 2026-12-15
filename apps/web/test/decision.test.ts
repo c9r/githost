@@ -13,7 +13,8 @@ const users = new Map<number, User>([
   [AUTHOR, { login: "ines", type: "User" }],
   [AGENT, { login: "builder-7", type: "Bot" }],
 ]);
-const who = (id: number): User => users.get(id) ?? { login: String(id), type: "User" };
+const who = (id: number): User =>
+  users.get(id) ?? { login: String(id), type: "User" };
 
 const file: Record_.File = {
   path: "decisions/launch.md",
@@ -28,22 +29,43 @@ const file: Record_.File = {
   state: null,
   branch: null,
   diverged: false,
-  added: { sha: "a".repeat(40), at: 1_000, author: { accountId: AUTHOR, name: "Ines" } },
-  changed: { sha: "b".repeat(40), at: 2_000, author: { accountId: AUTHOR, name: "Ines" } },
+  added: {
+    sha: "a".repeat(40),
+    at: 1_000,
+    author: { accountId: AUTHOR, name: "Ines" },
+  },
+  changed: {
+    sha: "b".repeat(40),
+    at: 2_000,
+    author: { accountId: AUTHOR, name: "Ines" },
+  },
   edited: true,
 };
 const facts = (
   pushedBy: { accountId: number; ownerId: number | null } | null,
 ): Record_.DecisionFacts => ({
   oid: "f".repeat(40),
-  decided: { sha: "b".repeat(40), at: 2_000, author: { accountId: AUTHOR, name: "Ines" }, pushedBy },
+  decided: {
+    sha: "b".repeat(40),
+    at: 2_000,
+    author: { accountId: AUTHOR, name: "Ines" },
+    pushedBy,
+  },
   known: true,
   feedback: null,
 });
 
 test("decided_by names the deciding commit's pusher where repo recorded one, else none", () => {
-  const pushed = decisionOf(file, facts({ accountId: AGENT, ownerId: AUTHOR }), who);
-  assert.deepEqual(pushed.decided_by?.pusher, { login: "builder-7", kind: "agent", at: null });
+  const pushed = decisionOf(
+    file,
+    facts({ accountId: AGENT, ownerId: AUTHOR }),
+    who,
+  );
+  assert.deepEqual(pushed.decided_by?.pusher, {
+    login: "builder-7",
+    kind: "agent",
+    at: null,
+  });
   assert.equal(pushed.decided_by?.author.login, "ines");
   const before = decisionOf(file, facts(null), who);
   assert.equal(before.decided_by?.pusher, null);
@@ -52,7 +74,10 @@ test("decided_by names the deciding commit's pusher where repo recorded one, els
 test("decisionPeople names the pusher with the authors, for the page's one people batch", () => {
   const decision = facts({ accountId: AGENT, ownerId: AUTHOR });
   assert.deepEqual(
-    decisionPeople({ file: { ...file, body: "", bodyTruncated: false }, decision }),
+    decisionPeople({
+      file: { ...file, body: "", bodyTruncated: false },
+      decision,
+    }),
     [AUTHOR, AUTHOR, AGENT],
   );
 });

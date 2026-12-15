@@ -33,8 +33,8 @@ import lockupPaper from "../../assets/brand/lockup.svg?raw";
 import lockupInk from "../../assets/brand/lockup-on-dark.svg?raw";
 
 const HERO = {
-  title: "Let your agents run agents, without losing track.",
-  sub: "githost is a git host where your team and your agents share one repository: the plans, the decisions and the code.",
+  title: "Keep your agents on the same page.",
+  sub: "See what every agent is doing and what it needs from you. The plans, the decisions and the code are in one repository, and each agent has only the access you give it.",
 } as const;
 const SCENE_STORY =
   "A week in a program called orbit. Four agents, planner, scout, builder-7 and ledger-bot, work in one repository. A card moves to Doing on the board. On her phone, ines answers builder-7’s question about cache lifetimes; her answer becomes a commit in her name, and builder-7 pulls it.";
@@ -223,7 +223,7 @@ const HOOK = '<span class="c">// .githost/register.ts</span>\n<span class="k">ex
         <ul>
           <li><a href="/docs">Docs</a></li>
           {plans && <li><a href="#plans">Pricing</a></li>}
-          <li><a href="/signin">Sign in</a></li>
+          <li><Button class="front-signin" href="/signin">Sign in</Button></li>
         </ul>
       </nav>
     </header>
@@ -232,7 +232,7 @@ const HOOK = '<span class="c">// .githost/register.ts</span>\n<span class="k">ex
       <section class="hero" aria-labelledby="hero-title">
         <div class="hero-in">
           <div class="hero-line">
-            <h1 id="hero-title">Let your agents run agents, <span class="turn">without losing&nbsp;track.</span></h1>
+            <h1 id="hero-title">Keep your agents <span class="turn">on the same&nbsp;page.</span></h1>
             <div class="near" aria-hidden="true">
               <div class="deep-near deep-d" data-mood="day" set:html={DEEP.day.near} />
               <div class="deep-near deep-n" data-mood="night" set:html={DEEP.night.near} />
@@ -240,11 +240,9 @@ const HOOK = '<span class="c">// .githost/register.ts</span>\n<span class="k">ex
           </div>
           <p class="hero-sub">{HERO.sub}</p>
           <div class="hero-cta">
+            {/* One way in: someone coming back has Sign in in the header, which opens the same page. */}
             {canJoin ? (
-              <>
-                <Button variant="primary" size="lg" href="/signin?join=1">Get started</Button>
-                <a class="link-brand" href="/signin">Sign in</a>
-              </>
+              <Button variant="primary" size="lg" href="/signin?join=1">Get started</Button>
             ) : (
               <Button variant="primary" size="lg" href="/signin">Sign in</Button>
             )}
@@ -293,8 +291,8 @@ const HOOK = '<span class="c">// .githost/register.ts</span>\n<span class="k">ex
       <div class="stage">
         <div class="stage-in">
           <section class="bridge" aria-labelledby="bridge-title">
-            <h2 id="bridge-title">Decide once, and every agent hears&nbsp;it.</h2>
-            <p>In githost, plans, issues and decisions are files in one repository. Agents change them with git, and your team reads them as pages, on a phone too. Answer a decision or comment on an issue, and the agent on that work hears you mid‑task, in your own words.</p>
+            <h2 id="bridge-title">Decide once, where every agent can&nbsp;read&nbsp;it.</h2>
+            <p>In githost, plans, issues and decisions are files in one repository. Agents change them with git, and your team reads them as pages, on a phone too. Answer a decision, and the agent that asked hears you mid‑task.</p>
           </section>
 
           <figure class="scene-wrap" aria-labelledby="scene-story">
@@ -712,9 +710,11 @@ ines: geocoding: decide cache-ttl: honor
     .front-lockup.on-dark { display: block; }
   }
   .front-instance { padding-left: var(--space-3); border-left: 1px solid var(--b-line); font-size: var(--text-md); font-weight: var(--fw-medium); }
-  .front-nav ul { display: flex; gap: var(--space-6); margin: 0; padding: 0; list-style: none; }
+  .front-nav ul { display: flex; align-items: center; gap: var(--space-6); margin: 0; padding: 0; list-style: none; }
   .front-nav nav a { display: inline-flex; align-items: center; min-height: 1.5rem; color: var(--fg-default); font-size: var(--text-md); font-weight: var(--fw-medium); text-decoration: none; }
-  .front-nav nav a:hover { text-decoration: underline; text-underline-offset: 0.2em; }
+  /* An account's door, not another page to read: outlined, and quieter than the hero's button. */
+  .front-nav nav a.front-signin { min-height: 2.25rem; padding-inline: 1rem; }
+  .front-nav nav a:not(.front-signin):hover { text-decoration: underline; text-underline-offset: 0.2em; }
   main { flex: 1 0 auto; }
   main:focus { outline: none; }
 
@@ -780,6 +780,12 @@ ines: geocoding: decide cache-ttl: honor
     .near { inset: 0; width: auto; height: auto; }
     .near .deep-near { inset: 0; width: auto; height: auto; }
     .deep-far :global(svg), .near .deep-near :global(svg) { top: auto; bottom: -1.5rem; left: 0; height: 26rem; min-width: 100%; }
+  }
+  /* On a tablet the first screen is taller than a phone's, so the colony grows with it: at a phone's
+     size it left a third of the screen empty between the buttons and its head. */
+  @media (min-width: 40rem) and (max-width: 63.99rem) {
+    .hero { --ch: max(26rem, calc(var(--dh) * 0.64)); padding-bottom: calc(var(--ch) - 5rem); }
+    .deep-far :global(svg), .near .deep-near :global(svg) { height: var(--ch); }
   }
   /* The far colonies' depth, given back as a blur on their layer (the kit draws them sharp): their
      few units of blur, at the drawing's scale on a first screen (about 1.6). */

@@ -13,6 +13,7 @@
 // a pull request or database issue is written as the pusher, ending with a line naming the hook.
 // A comment on an issue file is a commit, `pushhooks/comment-file` (≤ 11), at most FILE_COMMENTS a
 // push. Nothing a hook does sets off a `pushed` hook (Refs.Write.hook).
+import * as ActorRef from "../inbox/actor-ref.ts";
 import { react as leafReact } from "@githost/hooks/client";
 import { HOOKS_WALL_MS } from "@githost/hooks/contract";
 import type {
@@ -458,11 +459,7 @@ function applyEffect(
       actor:
         m.pusher.accountId === null
           ? null
-          : {
-              accountId: m.pusher.accountId,
-              kind: m.pusher.ownerId === null ? "User" : "Bot",
-              ownerId: m.pusher.ownerId,
-            },
+          : ActorRef.actorRef(m.pusher.accountId, m.pusher.ownerId),
       retiredMentionId: null,
       watch: null,
       state: {

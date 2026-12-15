@@ -129,7 +129,9 @@ function repoName(
 ): { readonly owner: string; readonly name: string } | undefined {
   const part = /^[A-Za-z0-9._-]+$/;
   const agentOwner = /^[A-Za-z0-9._-]+(\/[A-Za-z0-9._-]+)?$/;
-  return agentOwner.test(owner) && part.test(name) ? { owner, name } : undefined;
+  return agentOwner.test(owner) && part.test(name)
+    ? { owner, name }
+    : undefined;
 }
 
 /** Whether a field's type is a list (not a connection): its objects are many. */
@@ -264,7 +266,8 @@ function planOf(
       const key = owner + "." + name;
       // A fork's head (createPullRequest's headRepositoryId) is rest createPull's to read on the
       // caller's seal, not ours to open.
-      const fork = key === "Mutation.createPullRequest" && isForkPull(a["input"]);
+      const fork =
+        key === "Mutation.createPullRequest" && isForkPull(a["input"]);
       for (const [k, v] of Object.entries(a))
         scanIds(
           fork && k === "input" && typeof v === "object" && v !== null
@@ -487,9 +490,11 @@ function planOf(
   });
 
   const repos: GraphqlRepoAsk[] = [
-    ...[...names.values()].map(
-      (n): GraphqlRepoAsk => ({ kind: "name", owner: n.owner, name: n.name }),
-    ),
+    ...[...names.values()].map((n): GraphqlRepoAsk => ({
+      kind: "name",
+      owner: n.owner,
+      name: n.name,
+    })),
     ...[...ids].map((id): GraphqlRepoAsk => ({ kind: "id", id })),
   ];
   if (depthSeen > MAX_DEPTH)

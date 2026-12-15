@@ -11,6 +11,8 @@
 //   Inbox decides whether a delivery rings (slots): a new or read thread turns unread; an unread one
 //   only widens. An update whose paths are unknown asks the engine once (cost 1); one whose paths
 //   are truncated rings every watch on the ref (wide), so an unlisted change is never missed.
+import * as Acts from "../acts/acts.ts";
+import * as ActorRef from "../inbox/actor-ref.ts";
 import { HttpError } from "@githost/lib/http-error";
 import * as Queue from "@githost/lib/queue";
 import * as QueueSql from "@githost/lib/queue-sql";
@@ -690,13 +692,7 @@ function ringPage(access: Repo.ContextAccess, now: number): boolean {
       visibility: entity.visibility,
     };
     const actor: Inbox.ActorRef | null =
-      p.actor === null
-        ? null
-        : {
-            accountId: p.actor,
-            kind: p.actorOwner === null ? "User" : "Bot",
-            ownerId: p.actorOwner,
-          };
+      p.actor === null ? null : ActorRef.actorRef(p.actor, p.actorOwner);
     for (const m of ringing) {
       const total = m.paths.length;
       const delivery: Inbox.Delivery = {

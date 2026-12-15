@@ -830,6 +830,30 @@ function fakeAdminAccount(s: Sent): Answer | undefined {
   return undefined;
 }
 
+/**
+ * auth's refusal of a full token asked at another account's object (credential-domain.ts
+ * postTokens): only the account itself makes one, whoever else may make its fine-grained ones.
+ */
+async function fullTokenRefused(s: Sent): Promise<Answer | undefined> {
+  if (s.method !== "POST" || s.path !== "/tokens") return undefined;
+  if (field(s.body, "full") !== true) return undefined;
+  const claims = (await openAt(s.authorization, "auth"))?.claims;
+  if (
+    claims !== undefined &&
+    "id" in claims &&
+    s.name === "a" + String(claims.id)
+  )
+    return undefined;
+  return {
+    status: 403,
+    body: {
+      type: "forbidden",
+      message:
+        "Only the account itself makes or rotates a full-access token: make a fine-grained one",
+    },
+  };
+}
+
 function fakeAccount(s: Sent): Answer {
   const pitr = fakePitr(s);
   if (pitr !== undefined) return pitr;
@@ -879,6 +903,22 @@ function fakeAccount(s: Sent): Answer {
         bio: field(s.body, "bio") ?? "",
         siteAdmin: field(s.body, "siteAdmin") === true,
         createdAt: 0,
+      },
+    };
+  if (s.method === "POST" && s.path === "/tokens/full")
+    return {
+      status: 201,
+      body: {
+        token: "ghp_impersonated1",
+        view: {
+          accountId: 0,
+          tokenId: "t1",
+          kind: "p",
+          name: String(field(s.body, "name")),
+          full: true,
+          createdAt: 1_700_000_000_000,
+          expiresAt: 1_707_776_000_000,
+        },
       },
     };
   if (s.method === "POST" && s.path === "/tokens")
@@ -1719,7 +1759,15 @@ async function fakeTenant(
               "A person gains access to a repository by accepting an invitation: invite them",
           },
         }
-      : { status: 204, body: null };
+      : {
+          status: 200,
+          // One already granted holds a limit on refs, which a change leaving it out keeps.
+          body: {
+            refs: granted.includes(id) ? ["refs/heads/bot/**"] : null,
+            paths: null,
+            ...(s.body as object),
+          },
+        };
   }
   if (s.method === "DELETE" && grant !== null)
     return { status: 204, body: null };
@@ -3486,7 +3534,7 @@ function fakeWorld(options: FakeOptions = {}): FakeWorld {
                         options.rateRefused ?? null,
                         options.revoked ?? false,
                       )
-                    : fakeAccount(st)),
+                    : fullTokenRefused(st).then((no) => no ?? fakeAccount(st))),
           ),
       },
       RunnerQueueDomain: {

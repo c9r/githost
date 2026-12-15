@@ -6,8 +6,8 @@ export interface Agent {
   name: string;
   token: string;
   /**
-   * Its login as the host names it (GraphQL's viewer): the name on main's gateway,
-   * `acceptance-agents/<name>` on the split system, where an agent's login names its holder.
+   * Its login as the host names it (GraphQL's viewer), which names its holder:
+   * `acceptance-agents/<name>`, or `<owner>/<name>`. A person's is their name.
    */
   login: string;
 }
@@ -56,8 +56,6 @@ export interface GhCtx {
   /** This run's suffix: every repository's name, and every principal's. */
   R: string;
   BASE: string;
-  /** True on the split system (`--system`), false on main's gateway. */
-  SYSTEM: boolean;
   PORT: number;
   GH_VERSION: string;
   /** This run's scratch directory. */
@@ -69,8 +67,7 @@ export interface GhCtx {
     body?: unknown,
   ) => Promise<T>;
   /**
-   * A call as the repository's administrator: the acceptance token on main's gateway, `agent` on
-   * the split system, where it must be among the repository's `admins`.
+   * A call as the repository's administrator: `agent`, one of the repository's `admins`.
    */
   repoAdmin: <T = unknown>(
     agent: Agent,
@@ -78,15 +75,14 @@ export interface GhCtx {
     path: string,
     body?: unknown,
   ) => Promise<T>;
+  /** An agent of the acceptance interface's, which owns no repository. */
   mkAgent: (name: string) => Promise<Agent>;
+  /** An agent of `owner`'s: a repository it creates goes in the owner's account. */
+  mkOwnedAgent: (name: string) => Promise<Agent>;
+  /** The person who claimed the host. */
+  owner: Agent;
   ghUser: (agent: Agent) => GhUser;
   check: (name: string, fn: () => unknown) => Promise<void>;
-  /** check(), unless `key` is pending: then it's reported as PENDING and not run. */
-  checkUnlessPending: (
-    key: string,
-    name: string,
-    fn: () => unknown,
-  ) => Promise<void>;
   expect: (c: boolean, msg: string) => asserts c;
   eq: (a: unknown, b: unknown, what: string) => void;
   root: string;
