@@ -79,6 +79,34 @@ export interface Invocation {
    * start of its object's id, so two calls can be told apart (the trace doesn't name the class).
    */
   readonly calls: readonly string[];
+  /** When it started, and ended (null while running), in the trace's ms. */
+  readonly start: number;
+  readonly end: number | null;
+}
+
+/**
+ * Routes whose count may include calls the trace mis-parents, while the attribution can't yet tell
+ * them apart, by route (`<role> <METHOD> <path>`). Within one Durable Object, workerd parents a call
+ * its running alarm makes under a request the object took meanwhile, so a request that overlaps an
+ * alarm can look over its bound with calls that aren't its own. Such a request is waived only when
+ * an alarm of its Worker ran during it; otherwise it's held to its bound as any other. Each waiver
+ * names its cause and owner, and goes once the count credits each call to the invocation that
+ * started it.
+ */
+const WAIVERS: Readonly<Record<string, { cause: string; owner: string }>> = {
+  "repo GET /ci/dispatches/:id/workflows": {
+    cause:
+      "the Repo's alarm sending the next CI dispatch (sendDue: admitCi at the Tenant, the placeholder, RunnerDomain) while the first one's runner reads its workflows; the read itself makes 1 call",
+    owner: "sys-battery",
+  },
+};
+
+/** A request over its bound that a waiver covers, with an alarm of its Worker running during it. */
+export interface Waived {
+  readonly invocation: Invocation;
+  readonly bound: number;
+  readonly cause: string;
+  readonly owner: string;
 }
 
 /** An invocation over its bound, or one no table covers. */
@@ -93,6 +121,8 @@ export interface Excess {
 export interface Count {
   readonly invocations: readonly Invocation[];
   readonly over: readonly Excess[];
+  /** Requests over their bound that a waiver covers (see WAIVERS), reported, not failed. */
+  readonly waived: readonly Waived[];
   /** Fetches no route of their Worker's table matched (the table is missing a route). */
   readonly unrouted: readonly Invocation[];
   /** Each Worker's routes no invocation reached, `<role> <METHOD> <path>`. */
@@ -102,6 +132,7 @@ export interface Count {
 const SQL = `
 SELECT i.span_id AS id, i.service AS worker, i.name AS name,
        json_extract(i.attributes, '$."url.full"') AS url,
+       i.start_ms AS start, i.duration_ms AS duration,
        (SELECT group_concat(c.name || coalesce('@' ||
                  substr(json_extract(c.attributes, '$.objectId'), 1, 12), ''), ' ') FROM spans c
          WHERE c.trace_id = i.trace_id AND c.parent_id = i.span_id
@@ -156,8 +187,21 @@ export async function countSubrequests(base: string): Promise<Count> {
       url: r.url,
       subrequests: calls.length,
       calls,
+      start: r.start,
+      end: r.duration === null ? null : r.start + r.duration,
     };
   });
+  const alarms = invocations.filter((i) => i.name === "alarm");
+  /** Whether an alarm of `inv`'s Worker ran at some point while `inv` did. */
+  const alarmDuring = (inv: Invocation): boolean =>
+    alarms.some(
+      (a) =>
+        a !== inv &&
+        a.worker === inv.worker &&
+        a.start <= (inv.end ?? Infinity) &&
+        inv.start <= (a.end ?? Infinity),
+    );
+  const waived: Waived[] = [];
   const over: Excess[] = [];
   const unrouted: Invocation[] = [];
   const reached = new Set<Route>();
@@ -182,13 +226,18 @@ export async function countSubrequests(base: string): Promise<Count> {
       bound = table.alarm;
       by = `${role}'s alarm budget`;
     }
-    if (inv.subrequests > bound) over.push({ invocation: inv, bound, by });
+    if (inv.subrequests > bound) {
+      const waiver = WAIVERS[`${role} ${by}`];
+      if (waiver !== undefined && alarmDuring(inv))
+        waived.push({ invocation: inv, bound, ...waiver });
+      else over.push({ invocation: inv, bound, by });
+    }
   }
   const unreached: string[] = [];
   for (const [role, table] of Object.entries(TABLES))
     for (const r of table.routes)
       if (!reached.has(r)) unreached.push(`${role} ${r.method} ${r.path}`);
-  return { invocations, over, unrouted, unreached };
+  return { invocations, over, waived, unrouted, unreached };
 }
 
 /** Rows of the collector's answer: `{result: {columns, rows}}`. */
@@ -197,6 +246,8 @@ function rowsOf(body: unknown):
       worker: string;
       name: string;
       url: string | null;
+      start: number;
+      duration: number | null;
       calls: string | null;
     }[]
   | undefined {
@@ -215,6 +266,7 @@ function rowsOf(body: unknown):
   if (!Array.isArray(columns) || !Array.isArray(rows)) return undefined;
   const at = (name: string): number => columns.indexOf(name);
   const str = (v: unknown): string | null => (typeof v === "string" ? v : null);
+  const num = (v: unknown): number | null => (typeof v === "number" ? v : null);
   return rows.flatMap((row: unknown) => {
     if (!Array.isArray(row)) return [];
     const worker = str(row[at("worker")]);
@@ -225,6 +277,8 @@ function rowsOf(body: unknown):
         worker,
         name,
         url: str(row[at("url")]),
+        start: num(row[at("start")]) ?? 0,
+        duration: num(row[at("duration")]),
         calls: str(row[at("calls")]),
       },
     ];
@@ -252,6 +306,10 @@ export function summarizeCount(c: Count): string[] {
   }
   return [
     ...[...most].map(([k, n]) => `${k}: ${String(n)}`),
+    ...c.waived.map(
+      (w) =>
+        `waived (${w.owner}): ${w.invocation.worker} ${w.invocation.name} ${w.invocation.url ?? ""}: ${String(w.invocation.subrequests)} (${w.invocation.calls.join(", ")}), bound ${String(w.bound)}: ${w.cause}`,
+    ),
     `${String(c.unreached.length)} routes not reached`,
   ];
 }
