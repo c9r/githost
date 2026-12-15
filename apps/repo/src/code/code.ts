@@ -38,6 +38,7 @@ const READ_ACTIONS = [
   "tags",
   "search",
   "searchCommits",
+  "searchIndex",
 ] as const satisfies readonly (keyof CodeActions)[];
 type ReadAction = (typeof READ_ACTIONS)[number];
 

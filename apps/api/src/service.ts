@@ -549,6 +549,15 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
     return await get(() => CodeOps.searchCode(call));
   if (s.length === 2 && a === "search" && b === "commits")
     return await get(() => CodeOps.searchCommits(call));
+  const indexed = s[3];
+  if (
+    s.length === 4 &&
+    a === "search" &&
+    b === "index" &&
+    c !== undefined &&
+    indexed !== undefined
+  )
+    return await get(() => CodeOps.searchIndex(call, c, indexed));
   if (s.length === 2 && a === "search" && b === "issues")
     return await get(() => CodeOps.searchIssues(call));
   if (s.length === 2 && a === "search" && b === "repositories")

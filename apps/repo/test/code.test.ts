@@ -892,6 +892,55 @@ describe("RepoService /code", () => {
     });
   });
 
+  it("tells what the code index holds from its own manifest: nothing before the first build, then its sums", async () => {
+    await repository(3133, "indexed", "public", REFS, () => {
+      throw new Error("the index's status needs no engine");
+    });
+    const status = () =>
+      codeClient.read(access(stranger, serviceEngine([])), {
+        repo: { owner: "acme", name: "indexed" },
+        action: "searchIndex",
+        params: {},
+      });
+    expect(await status()).toEqual({
+      ok: true,
+      value: {
+        indexed: null,
+        updatedAt: null,
+        segments: 0,
+        documents: 0,
+        bytes: 0,
+        stats: null,
+      },
+    });
+    await runInDurableObject(
+      stub(3133),
+      (_: RepoDomain, state: DurableObjectState) => {
+        state.storage.sql.exec(
+          "INSERT INTO code_index (id, indexed, segments, updated_at, stats) VALUES (1, ?, ?, ?, ?)",
+          MAIN,
+          JSON.stringify([
+            { key: "a", docs: 3, bytes: 100 },
+            { key: "b", docs: 2, bytes: 50 },
+          ]),
+          1_700_000_000_000,
+          JSON.stringify({ files: 5 }),
+        );
+      },
+    );
+    expect(await status()).toEqual({
+      ok: true,
+      value: {
+        indexed: MAIN,
+        updatedAt: 1_700_000_000_000,
+        segments: 2,
+        documents: 5,
+        bytes: 150,
+        stats: { files: 5 },
+      },
+    });
+  });
+
   it("streams a blob by its id as the engine's object, base64 when asked, and refuses a malformed one", async () => {
     await repository(3112, "object", "public", REFS, () => {
       throw new Error("a blob's bytes skip the Domain's engine");

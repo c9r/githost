@@ -2142,6 +2142,15 @@ const REST_ROUTES: readonly Route[] = [
   {
     aspect: "rest",
     method: "GET",
+    path: "/api/v3/search/index/:owner/:repo",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 1,
+    summary:
+      "Ours: what the code index holds for a repository the caller reads, {repository, indexed, updated_at, segments, documents, bytes, stats}: `indexed` is the default-branch commit it reflects (null before the first build), so an agent can tell when its push is searchable. The Repo's own manifest, one call (rest searchIndex); 404 for one the caller can't read.",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
     path: "/api/v3/search/issues",
     accepts: [raw, anonymous],
     subrequests: CALLER_CALLS + 5,
