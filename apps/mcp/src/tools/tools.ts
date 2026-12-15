@@ -55,6 +55,12 @@ import {
 import { commitFiles } from "./commit-tools.ts";
 import { board, promote, schema } from "./board-tools.ts";
 import { overlaps } from "./overlap-tool.ts";
+import {
+  askDecision,
+  decide,
+  decision,
+  recordReportedDecision,
+} from "./decision-tools.ts";
 import { unwatch, watch } from "./watch-tools.ts";
 
 /** The agents' tools that are ported, in the gateway's AGENT_TOOLS order. */
@@ -79,6 +85,10 @@ const AGENT_TOOLS: readonly Tool[] = [
   schema,
   promote,
   overlaps,
+  decision,
+  askDecision,
+  decide,
+  recordReportedDecision,
   pullRequest,
   pullFiles,
   openPullRequest,

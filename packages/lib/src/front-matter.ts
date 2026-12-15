@@ -1,5 +1,5 @@
-// Copied from the gateway (repo/front-matter.ts) for web's port: web no longer imports the
-// gateway's source. mcp's views keep their own copy; both follow issues.rs front_matter.
+// A decision or issue file's front matter, read and rewritten as the engine reads it (issues.rs
+// front_matter): web's decision page and board, and mcp's decision tools, write through this.
 
 /**
  * A decision file's front matter, read and rewritten as the engine reads it (issues.rs

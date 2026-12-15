@@ -1837,7 +1837,7 @@ function conversation(
 /** Every record write is a commit on the default branch: contents:write, whichever it is. */
 function viewerOf(role: Role): Record_.ConversationViewer {
   const write = role === "write" || role === "maintain" || role === "admin";
-  return { write, comment: write, triage: write };
+  return { admin: role === "admin", write, comment: write, triage: write };
 }
 
 /** The keys `project`'s effective schema reads its issues by; the defaults without a pass. */

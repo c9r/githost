@@ -5,6 +5,7 @@
   "type": "module",
   "exports": {
     "./bytes": "./src/bytes.ts",
+    "./front-matter": "./src/front-matter.ts",
     "./client-ip": "./src/client-ip.ts",
     "./http-error": "./src/http-error.ts",
     "./http-error-response": "./src/http-error-response.ts",

@@ -8123,7 +8123,7 @@ export const area: Area = {
       main: "apps/gateway/src/mcp/mcp.ts:189",
       check:
         "The tools a caller may list and call depend on its credential: an agent/person token gets AGENT_TOOLS + SUPERVISOR_TOOLS; a connector only CONNECTOR_TOOLS, plus VIEW_TOOLS when its client draws views; tools/call of any other name is 'unknown tool' (mcp.ts:479-489).",
-      system: "apps/mcp/src/tools/tools.ts:133",
+      system: "apps/mcp/src/tools/tools.ts:143",
       anchor:
         "function toolsFor(connector: boolean, views: boolean): readonly Tool[] {",
       status: "same",
@@ -8461,7 +8461,7 @@ export const area: Area = {
       main: "apps/gateway/src/mcp/tools.ts:493",
       check:
         "MCP `read_file` acts as the caller through GET /api/repos/:repo/blob, so that route's authorization applies to the tool.",
-      system: "apps/mcp/src/tools/code-tools.ts:247",
+      system: "apps/mcp/src/tools/code-tools.ts:280",
       anchor: "codeClient.stream(code(ctx, token)",
       status: "same",
       how: "",
@@ -8473,7 +8473,7 @@ export const area: Area = {
       main: "apps/gateway/src/mcp/tools.ts:564",
       check:
         "MCP `list_tree` acts as the caller through GET /api/repos/:repo/tree (limit 1..2000, tools.ts:589), so that route's authorization applies to the tool.",
-      system: "apps/mcp/src/tools/code-tools.ts:334",
+      system: "apps/mcp/src/tools/code-tools.ts:367",
       anchor: '"tree"',
       status: "same",
       how: "",
@@ -8485,7 +8485,7 @@ export const area: Area = {
       main: "apps/gateway/src/mcp/tools.ts:607",
       check:
         "MCP `log` acts as the caller through GET /api/repos/:repo/commits (limit 1..100, tools.ts:633), so that route's authorization applies to the tool.",
-      system: "apps/mcp/src/tools/code-tools.ts:405",
+      system: "apps/mcp/src/tools/code-tools.ts:438",
       anchor: '"history"',
       status: "same",
       how: "",
@@ -8497,7 +8497,7 @@ export const area: Area = {
       main: "apps/gateway/src/mcp/tools.ts:658",
       check:
         "MCP `compare` acts as the caller through GET /api/repos/:repo/compare (page 1..1000, per_page 1..100; patches cut at MAX_PATCH 8,000 chars, tools.ts:390), so that route's authorization applies to the tool.",
-      system: "apps/mcp/src/tools/code-tools.ts:477",
+      system: "apps/mcp/src/tools/code-tools.ts:510",
       anchor: "files: true",
       status: "same",
       how: "",
@@ -8509,7 +8509,7 @@ export const area: Area = {
       main: "apps/gateway/src/mcp/tools.ts:783",
       check:
         "MCP `pull_files` acts as the caller through GET …/pulls/:n/files (page 1..1000, per_page 1..100), so that route's authorization applies to the tool.",
-      system: "apps/mcp/src/tools/code-tools.ts:536",
+      system: "apps/mcp/src/tools/code-tools.ts:569",
       anchor: "PullsClient.get(collab(ctx, token)",
       status: "different",
       how: "Two reads as the caller, each authorized by the Repo object: the pull (S(mcp, collab)), then its diff on the code surface (S(mcp, code)) with the pull named, as the pull's files page reads it; main's one REST route did both. apps/mcp/test/tools.test.ts",
@@ -8557,9 +8557,10 @@ export const area: Area = {
       main: "apps/gateway/src/mcp/tools.ts:1631",
       check:
         "MCP `decision` acts as the caller through GET /api/repos/:repo/decisions/:path, so that route's authorization applies to the tool.",
-      system: null,
-      status: "missing",
-      how: "Tool not ported: apps/mcp/src/tools/tools.ts:49-97 registers no `decision`. No hole (nothing to call), but the check and the tool are absent.",
+      system: "apps/mcp/src/tools/decision-tools.ts:152",
+      anchor: "RecordClient.readRecordFile(collab(ctx, token), repoId, path)",
+      status: "same",
+      how: "decision reads the file from the Repo's GET /record/file as the caller (S(mcp, collab)), so the route's contents:read is the tool's; a file that isn't a decision answers 404. viewer.can_decide is the gateway's rule as web's page keeps it: asked by for: (an administrator when it names nobody, from the record's viewer.admin) and able to write.",
       owner: "plat-record",
     },
     {
@@ -8604,7 +8605,7 @@ export const area: Area = {
       main: "apps/gateway/src/mcp/tools.ts:1329",
       check:
         "MCP `search` refuses a query that names its own `repo:` (the repository must be the tool's repo argument, which is appended as repo:<full>), so a tool call can't widen past the named repository; page 1..100, per_page 1..100, at most 100 matches and 300-char fragments (tools.ts:1295-1316).",
-      system: "apps/mcp/src/tools/code-tools.ts:606",
+      system: "apps/mcp/src/tools/code-tools.ts:639",
       anchor: "repo:/.test(q)",
       status: "different",
       how: "The query naming its own repo: is refused before any read, as main's; the tool's repository is the code surface's `repo` (RepoService resolves it and the Repo authorizes the caller), so the search can't widen past it whatever the query says. Main's caps hold (5 matches a file, 100 in all, 300-character fragments), with the engine's line and ranges in place of GitHub's text_matches. apps/mcp/test/tools.test.ts",
@@ -8616,9 +8617,10 @@ export const area: Area = {
       main: "apps/gateway/src/mcp/tools.ts:1908",
       check:
         "MCP `decide` (agent) and the connector's `decide` (tools.ts:3353) first read the decision and refuse unless its viewer.can_decide is true (the decision asks the caller and the caller can write), so the tool, the page and `decision` agree; only then is decided: committed against the blob read (409 on change).",
-      system: null,
-      status: "missing",
-      how: "Tools not ported: no `decide` in AGENT_TOOLS or CONNECTOR_TOOLS (apps/mcp/src/tools/tools.ts:50-94). A person's connector can't decide at all; nothing in mcp enforces 'asks you'.",
+      system: "apps/mcp/src/tools/decision-tools.ts:458",
+      anchor: "if (!viewer.can_decide) {",
+      status: "same",
+      how: "decide reads the decision first and refuses (403, with not_asked or no_write) unless viewer.can_decide, before anything is written; then it reads the file's text and blob (S(mcp, code)) and commits decided: through POST /commits against that blob as the caller, so a concurrent change is refused (409). record_reported_decision skips the asked check, as main's did.",
       owner: "plat-record",
     },
     {
@@ -8627,9 +8629,10 @@ export const area: Area = {
       main: "apps/gateway/src/mcp/tools.ts:1672",
       check:
         "Decision-writing tools (ask_decision, decide, record_reported_decision) refuse a path that isn't a relative .md file or has empty/./.. segments, and an option/answer that is empty, multi-line or over 200 chars (choiceError, tools.ts:1664).",
-      system: null,
-      status: "missing",
-      how: "Tools not ported (apps/mcp/src/tools/tools.ts:49-97).",
+      system: "apps/mcp/src/tools/decision-tools.ts:88",
+      anchor: "function decisionPathError(path: string): string | null {",
+      status: "same",
+      how: "The three decision-writing tools refuse a path that isn't a relative .md file or has empty, . or .. segments, and an option or answer that is empty, multi-line or over 200 characters (choiceError), before anything is sent.",
       owner: "plat-record",
     },
     {
@@ -8638,9 +8641,10 @@ export const area: Area = {
       main: "apps/gateway/src/mcp/tools.ts:1749",
       check:
         "ask_decision refuses options outside 2..20 or not distinct, a recommend not among the options, `for` entries that aren't logins (tools.ts:1770), and `means` keys that aren't options (tools.ts:1781); decide refuses an answer not among the file's options (tools.ts:1954).",
-      system: null,
-      status: "missing",
-      how: "Tools not ported (apps/mcp/src/tools/tools.ts:49-97).",
+      system: "apps/mcp/src/tools/decision-tools.ts:237",
+      anchor: "function askedFile(",
+      status: "same",
+      how: "ask_decision refuses options outside 2..20 or not distinct, a recommend not among them, for entries that aren't logins, and means keys that aren't options; decide and record_reported_decision refuse an answer not among the file's options.",
       owner: "plat-record",
     },
     {
@@ -8650,8 +8654,8 @@ export const area: Area = {
       check:
         "A connector's decision commit carries Via:/Via-Client: trailers with the client name's control characters replaced and cut to 100 chars, so a client name can't forge a trailer; the connector's decide takes no message of its own.",
       system: null,
-      status: "missing",
-      how: "Connector `decide` and `view_decide` not ported (apps/mcp/src/tools/tools.ts:94-97).",
+      status: "declined",
+      how: "plat-record: the connector has no decide tool; the person a decision asks decides on the decision's page, where the commit is theirs. Without a connector commit there is no Via trailer to forge. Agents decide with decide, and pass on an answer given in words with record_reported_decision.",
       owner: "plat-record",
     },
     {

@@ -40,7 +40,7 @@ import {
 } from "./board-order";
 import { viewerCan } from "./can";
 import { failure } from "./collab-forms";
-import { withKeys } from "./record-text/front-matter";
+import { withKeys } from "@githost/lib/front-matter";
 import { repoParam } from "./format";
 import { load } from "./page";
 import {
