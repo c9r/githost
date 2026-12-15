@@ -23,7 +23,6 @@ const CEILING: readonly string[] = [
   "uploading-assets",
   "cross-repo-titles",
   "milestone-search",
-  "pull-suggestions",
   "ci-log-download",
   "ci-live",
   // web-account's, approved by platform-lead (2026-12-15).
