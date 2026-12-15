@@ -30,12 +30,6 @@ import type * as ForksPort from "./forks-port.ts";
 
 const CREATE = { iss: ["api", "mcp", "web"], purpose: "create" } as const;
 
-const VISIBILITIES: readonly Repo.Visibility[] = [
-  "public",
-  "private",
-  "internal",
-];
-
 const contract = (message: string): never => {
   throw new HttpError({ status: 400, type: "contract", message });
 };
@@ -51,11 +45,10 @@ interface ForkRequest {
   readonly parent: { readonly id: number };
   readonly owner: { readonly id: number };
   readonly name: string;
-  readonly visibility: Repo.Visibility;
   readonly defaultBranchOnly: boolean;
 }
 
-/** `POST /forks`'s body (Forks.CreateBody), or 400. Visibility defaults to private. */
+/** `POST /forks`'s body (Forks.CreateBody), or 400. The fork's visibility is its parent's. */
 function parseFork(body: unknown): ForkRequest {
   if (typeof body !== "object" || body === null)
     return contract("Body must be an object");
@@ -65,9 +58,6 @@ function parseFork(body: unknown): ForkRequest {
   if (!isId(parent)) return contract("parent must be {id}");
   if (!isId(owner)) return contract("owner must be {id}");
   if (typeof b["name"] !== "string") return contract("name must be a string");
-  const visibility = b["visibility"] ?? "private";
-  if (!VISIBILITIES.includes(visibility as Repo.Visibility))
-    return contract("visibility must be public, private or internal");
   const only = b["defaultBranchOnly"] ?? false;
   if (typeof only !== "boolean")
     return contract("defaultBranchOnly must be a boolean");
@@ -75,7 +65,6 @@ function parseFork(body: unknown): ForkRequest {
     parent: { id: parent },
     owner: { id: owner },
     name: b["name"],
-    visibility: visibility as Repo.Visibility,
     defaultBranchOnly: only,
   };
 }
@@ -131,8 +120,8 @@ async function postForks(
   const { repoId, tenantId, reservationId } = claim;
   const w: Writer = claim.writer;
 
-  // The parent, on the caller's own seal: a refusal (can't read it, not live, a public fork of a
-  // private one) gives the name back at once; the reservation expires by itself.
+  // The parent, on the caller's own seal: a refusal (can't read it, not live) gives the name back
+  // at once; the reservation expires by itself. The fork takes the parent's visibility.
   const answered = await env.RepoDomain.getByName(
     storageKey(fork.parent.id),
   ).fetch("https://repo/forks/snapshot", {
@@ -146,7 +135,6 @@ async function postForks(
         repoId,
         ownerId: fork.owner.id,
         name: fork.name,
-        visibility: fork.visibility,
       },
       defaultBranchOnly: fork.defaultBranchOnly,
     } satisfies Forks.SnapshotRequest),
@@ -176,7 +164,7 @@ async function postForks(
     ownerId: fork.owner.id,
     tenantId,
     name: fork.name,
-    visibility: fork.visibility,
+    visibility: snapshot.visibility,
     description: snapshot.description,
     defaultBranch: snapshot.defaultBranch,
     parentId: snapshot.parentId,

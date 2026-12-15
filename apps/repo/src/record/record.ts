@@ -592,6 +592,8 @@ interface IssueEdit {
 /** POST /record/promote: issue file `path`'s unticked checklist item `item` made a child issue. */
 interface Promotion {
   readonly path: string;
+  /** The issue file's blob as the caller read it: a change since is a 409. */
+  readonly base: string;
   readonly item: string;
   /** The child's title; the item's text when not given. */
   readonly title: string;

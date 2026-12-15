@@ -60,7 +60,7 @@ const title = `${project !== "" ? `${p.projectName} · ` : ""}Projects · ${p.re
 const newIssue = `${repoPath(name)}/issues/new?${new URLSearchParams({ kind: "file", ...(project !== "" ? { project } : {}) })}`;
 const keep = (skip: string) => Object.entries({ view: list ? "list" : "", lanes: !list && a.lanes !== "none" ? a.lanes : "", group: list && a.group !== "state" ? a.group : "", sort: list && a.sort !== "priority" ? a.sort : "", assignee: f.assignee ?? "", label: f.label ?? "", project: f.project ?? "", due: f.due ?? "" }).filter(([k, v]) => v !== "" && k !== skip);
 ---
-<Layout title={title} repo={{ name, tab: "projects", detail: p.repo }}>
+<Layout title={title} repo={{ name, tab: "projects", detail: p.repo, openPulls: p.openPulls }}>
   <div class="projects stack">
     <h1 class="sr-only">{project !== "" ? `${p.projectName}: ${list ? "list" : "board"}` : `Every project: ${list ? "list" : "board"}`}</h1>
     <div class="pj-bar">

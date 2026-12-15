@@ -459,6 +459,7 @@ async function routeWrite(
           answer,
           {
             path: Parse.str(b["path"], "path"),
+            base: Parse.str(b["base"], "base"),
             item,
             title,
             body: Parse.optStr(b["body"], "body") ?? "",

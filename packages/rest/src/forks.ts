@@ -8,7 +8,10 @@ import { repoByName, reposByIds } from "@githost/directory/read";
 import { repoMinimalShape } from "@githost/github-shapes/repos";
 import { iso } from "@githost/github-shapes/time";
 import type { Account } from "@githost/github-shapes/users";
-import { listForks as listForksAt } from "@githost/repo/forks-client";
+import {
+  listForks as listForksAt,
+  mergeUpstream as mergeUpstreamAt,
+} from "@githost/repo/forks-client";
 import { flag, invalid, text, type Body } from "./body.ts";
 import type { Deps } from "./deps.ts";
 import { cloneUrl, namesOf, notFound, orgNamed, signedIn } from "./names.ts";
@@ -19,6 +22,7 @@ import { found, type RepoFound } from "./repos.ts";
 export const BOUNDS = {
   createFork: 5,
   listForks: 3,
+  mergeUpstream: 3,
 } as const;
 
 export type { Body } from "./body.ts";
@@ -39,7 +43,7 @@ export type ForkCreate = (body: {
  * `POST /repos/:owner/:repo/forks {organization?, name?, default_branch_only?}`: a fork under the
  * caller's own account or an org's, named as the parent unless `name` says otherwise. A fork in
  * the parent's own owner (where its name is taken) defaults to `<repo>-<caller's login>`. repo's
- * service decides the rest: 422 a name taken or a public fork of a private parent, 403 another's
+ * service decides the rest: 422 a name taken, 403 another's
  * account or over the limit, 404 a parent the caller can't read, 409 retry. The fork keeps its
  * parent's visibility. Calls: directory repoByName (1); the org, or the caller's login when the
  * name defaults in the parent's owner (≤1); repo's POST /forks (1); the new row (1); its Repo (1).
@@ -147,5 +151,39 @@ export async function listForks(
       ),
     ),
     next: page.next === null ? null : cursorOf("forks", page.next),
+  };
+}
+
+/**
+ * `POST /repos/:owner/:repo/merge-upstream {branch}`: bring a fork's branch up to its parent's, as
+ * GitHub's "Sync fork" does. The fork's Repo decides (write on the fork): a branch level with its
+ * parent's is `none`, one behind is fast-forwarded, a diverged one is 409 (no merge commit yet);
+ * 422 not a fork or no such branch upstream, 404 no such branch here. Calls: directory
+ * repoByName (1), the fork's POST /forks/merge-upstream (1), the parent's name (1).
+ */
+export async function mergeUpstream(
+  deps: Deps,
+  owner: string,
+  name: string,
+  b: Body,
+) {
+  signedIn(deps);
+  const branch = text(b, "branch");
+  if (branch === undefined || branch === "")
+    throw invalid("branch is required");
+  const d = await repoByName(deps.directory, owner, name);
+  if (d === undefined) throw notFound();
+  const merged = await mergeUpstreamAt(deps.collab, d.id, branch);
+  const parent = (await namesOf(deps, [merged.parentId], [])).repos.get(
+    merged.parentId,
+  );
+  const base = (parent?.owner ?? "ghost") + ":" + merged.branch;
+  return {
+    message:
+      merged.mergeType === "none"
+        ? "This branch is not behind the upstream " + base + "."
+        : "Successfully fetched and fast-forwarded from upstream " + base + ".",
+    merge_type: merged.mergeType,
+    base_branch: base,
   };
 }

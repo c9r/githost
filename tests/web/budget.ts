@@ -8,8 +8,10 @@
 //   - a request went past its page's ceiling, or
 //   - a page, requested again after the worst-case seeding (more repositories than a page holds,
 //     long feeds, many issues and notifications), costs more than it did on the same URL before.
-// A stranger's page from the edge cache is held to CACHE_HIT; a stranger's miss to its page's
-// ceiling plus the cache's two calls.
+// A stranger's profile from the named cache is held to CACHE_HIT; a miss to its page's ceiling plus
+// the cache's two calls. A stranger's page of a public repository, forwarded to the cache-enabled
+// entrypoint (apps/web/src/lib/stranger-pages.ts), is held to PAGES_FORWARD in the default entry,
+// and its render (x-githost-pages-subrequests, its own invocation) to its page's ceiling.
 // Ceilings are what each page was measured at, at the worst cases; docs/contributing/ui.md "Budget" explains.
 import { readdirSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
@@ -19,6 +21,8 @@ export const HEADER = "x-githost-web-subrequests";
 const CACHE_HIT = 2;
 /** What a stranger's miss adds to its page: the cache's match and put. */
 const CACHE_CALLS = 2;
+/** A forwarded stranger's page, in the default entry: the page-view charge, the beacon, the forward. */
+const PAGES_FORWARD = 3;
 
 /** Server islands: rendered by the Worker at /_server-islands/<name>, audited by their component
  *  (relative to apps/web/src/pages, as the pages are). */
@@ -286,7 +290,20 @@ export function budgetRecorder(pagesDir: string) {
           );
         return;
       }
-      const n = Number(h) - (cache === "miss" ? CACHE_CALLS : 0);
+      // Forwarded: the default entry's own calls here, and the render's against its page below.
+      let n = Number(h) - (cache === "miss" ? CACHE_CALLS : 0);
+      if (cache === "pages") {
+        if (Number(h) > PAGES_FORWARD)
+          over.push(
+            `${method} ${url}: ${h} > ${PAGES_FORWARD} (a forwarded stranger's page)`,
+          );
+        const rendered = res.headers.get("x-githost-pages-subrequests");
+        if (rendered === null || !/^\d+$/.test(rendered)) {
+          missing.push(`${method} ${url} (${res.status}, its render's count)`);
+          return;
+        }
+        n = Number(rendered);
+      }
       // A page that answers 404 (Astro.rewrite) is still that page's invocation: count it there.
       const file = docsMiss(url, res.status)
         ? "-/docs-missing.astro"

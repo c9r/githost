@@ -205,6 +205,23 @@ const pullDiff = [
   },
 ];
 
+/** The board's cards as files: their front matter and blob. */
+const BOARD_CARDS = new Map(
+  (
+    [
+      ["issues/csv/quoting/escapes.md", "Backslash escapes", "todo", 0xb1],
+      ["issues/csv/quoting.md", "Quote-aware fields", "doing", 0xc1],
+      ["issues/csv/quoting/bom.md", "Skip a BOM", "done", 0xb3],
+    ] satisfies [string, string, string, number][]
+  ).map(([path, title, state, blob]) => [
+    path,
+    {
+      oid: oid(blob),
+      text: `---\ntitle: ${title}\nstate: ${state}\nrank: "1"\n---\n\n${title}.\n`,
+    },
+  ]),
+);
+
 /** One /code action, as RepoService answers it after the Repo DO and the engine. */
 function code(action: string, p: Record<string, unknown>): Response {
   const ref = typeof p.ref === "string" ? p.ref : "refs/heads/main";
@@ -265,7 +282,8 @@ function code(action: string, p: Record<string, unknown>): Response {
             total: entries.length,
           });
     }
-    // An issue file rendered: its title, text and checklist, as the engine renders Markdown.
+    // An issue file rendered: its title, text and checklist, as the engine renders Markdown (each
+    // box in its item's label, as markdown.rs writes it and the sanitizer keeps it).
     case "readme":
       if (path === "issues/csv/quoting.md")
         return answered({
@@ -276,9 +294,26 @@ function code(action: string, p: Record<string, unknown>): Response {
           oid: oid(0xc1),
           size: 120,
           markup: "markdown",
-          html: '<h1>Quote-aware fields</h1>\n<p>Commas inside quotes stay in their field.</p>\n<ul class="contains-task-list">\n<li class="task-list-item"><input type="checkbox" disabled> Doubled quotes</li>\n</ul>\n',
+          html: '<h1>Quote-aware fields</h1>\n<p>Commas inside quotes stay in their field.</p>\n<ul class="contains-task-list">\n<li class="task-list-item"><label><input type="checkbox" disabled=""> Doubled quotes</label></li>\n</ul>\n',
           truncated: false,
         });
+      // A project's status, and its board's description, as their own files.
+      if (path === "csv/status.md" || path === "issues/csv/README.md") {
+        const status = path === "csv/status.md";
+        return answered({
+          ref,
+          commit: oid(0xa0),
+          path,
+          name: status ? "status.md" : "README.md",
+          oid: oid(status ? 0xc5 : 0xc6),
+          size: 40,
+          markup: "markdown",
+          html: status
+            ? "<h1>CSV</h1>\n<p>Quoting is next: quote-aware fields, then escapes.</p>\n"
+            : "<p>Work on the CSV parser.</p>\n",
+          truncated: false,
+        });
+      }
       return answered({
         ref,
         commit: oid(0xa0),
@@ -649,13 +684,15 @@ function legacyRepo(request: Request): Response {
 
 /** A streamed action's bytes: the blob, its oid and size in the headers. */
 function blob(p: Record<string, unknown>): Response {
-  if (p.path !== "README.md" && p.path !== "src/parse.ts")
+  // The board's cards, as files with front matter a move rewrites.
+  const card = BOARD_CARDS.get(String(p.path));
+  if (p.path !== "README.md" && p.path !== "src/parse.ts" && card === undefined)
     return failed(404, "file not found");
-  const bytes = new TextEncoder().encode(README);
+  const bytes = new TextEncoder().encode(card?.text ?? README);
   return new Response(bytes, {
     headers: {
       "content-type": "application/octet-stream",
-      "x-githost-oid": oid(0x12),
+      "x-githost-oid": card?.oid ?? oid(0x12),
       "x-githost-size": String(bytes.length),
       "x-githost-ref": "refs/heads/main",
     },
@@ -1830,12 +1867,274 @@ export class RepoDomain {
         ],
       });
     }
+    // The record's projects: the root and csv, which keeps a status file and issues. Its board's
+    // three cards: quoting (doing), escapes (todo, part of quoting) and bom (done).
+    const recordCommit = (at: number) => ({
+      sha: oid(0xd4),
+      subject: "csv: quoting is next",
+      at,
+      author: { accountId: ADA, name: "Ada" },
+    });
+    const csvProject = {
+      path: "csv",
+      name: "csv",
+      parent: "",
+      statusPath: "csv/status.md",
+      statusLine: "Quoting is next.",
+      plan: null,
+      last: recordCommit(now - 2 * H),
+      authors: [{ accountId: ADA, name: "Ada" }],
+      branch: null,
+      below: 0,
+    };
+    if (request.method === "GET" && url.pathname === "/record/projects")
+      return json({
+        projects: [csvProject],
+        next: null,
+        truncated: false,
+        pending: false,
+      });
+    if (request.method === "POST" && url.pathname === "/record/projects")
+      return json({ path: "parsers/status.md", commit: oid(0xe2) }, 201);
+    if (url.pathname === "/record/board/columns")
+      return json({
+        project: url.searchParams.get("project") ?? "",
+        schema: "issues/csv/.schema.json",
+        columns: ["todo", "doing", "review", "done"],
+        moved: request.method === "PATCH" ? 2 : 0,
+        commit: oid(0xe3),
+      });
+    if (request.method === "GET" && url.pathname === "/record/board") {
+      const asked = url.searchParams.get("project") ?? "";
+      if (asked !== "" && asked !== "csv")
+        return json(
+          { type: "not-found", message: `no project at ${asked}` },
+          404,
+        );
+      const card = (
+        path: string,
+        title: string,
+        column: string,
+        rank: string,
+        extra: object,
+      ) => ({
+        path,
+        project: "csv",
+        number: null,
+        title,
+        column,
+        state: column,
+        rank,
+        assignees: column === "todo" ? [] : ["builder-1"],
+        labels: [],
+        changedAt: now - H,
+        branch: null,
+        diverged: false,
+        comments: 0,
+        due: null,
+        pastDue: false,
+        start: null,
+        fields: {},
+        parent: null,
+        children: null,
+        movable: true,
+        schema: null,
+        ...extra,
+      });
+      const column = (value: string, cards: object[]) => ({
+        value,
+        count: cards.length,
+        cards,
+        unlisted: false,
+        color: null,
+        description: null,
+        limit: null,
+        sums: {},
+      });
+      return json({
+        project: url.searchParams.get("project") ?? "",
+        schema: {
+          source: "issues/csv/.schema.json",
+          warnings: [],
+          column: "state",
+          order: "rank",
+          due: "due",
+          start: "start",
+          sums: [],
+          states: ["todo", "doing", "done"],
+          closed: "done",
+        },
+        due: null,
+        pending: false,
+        builtFrom: oid(0xd4),
+        columns: [
+          column("todo", [
+            card(
+              "issues/csv/quoting/escapes.md",
+              "Backslash escapes",
+              "todo",
+              "1",
+              {
+                parent: {
+                  path: "issues/csv/quoting.md",
+                  title: "Quote-aware fields",
+                },
+              },
+            ),
+          ]),
+          column("doing", [
+            card("issues/csv/quoting.md", "Quote-aware fields", "doing", "1", {
+              children: { total: 2, closed: 1, late: 0 },
+              due: "2026-12-20",
+            }),
+          ]),
+          column("done", [
+            card("issues/csv/quoting/bom.md", "Skip a BOM", "done", "1", {}),
+          ]),
+        ],
+        outside: [],
+        outsideMore: false,
+        truncated: false,
+        query: null,
+        // csv's board describes itself; the every-project board has no description.
+        description:
+          asked === ""
+            ? null
+            : {
+                path: "issues/csv/README.md",
+                markdown: "Work on the CSV parser.",
+                truncated: false,
+                branch: null,
+              },
+        columnsEditable: true,
+      });
+    }
+    if (request.method === "GET" && url.pathname === "/record") {
+      const project = url.searchParams.get("project") ?? "";
+      if (project !== "" && project !== "csv")
+        return json(
+          { type: "not-found", message: `no project at ${project}` },
+          404,
+        );
+      const csv = project === "csv";
+      return json({
+        config: {
+          status: ["status.md"],
+          plan: ["plan.md"],
+          include: [],
+          exclude: [],
+          branch: null,
+          issues: "issues",
+          decisions: "decisions",
+        },
+        ref: "refs/heads/main",
+        builtFrom: oid(0xd4),
+        configError: null,
+        configWarnings: [],
+        status: csv
+          ? {
+              path: "csv/status.md",
+              branch: "refs/heads/main",
+              markdown: "# CSV\n\nQuoting is next.\n",
+              html: "<h1>CSV</h1>\n<p>Quoting is next.</p>\n",
+              truncated: false,
+              tooLarge: null,
+              last: recordCommit(now - 2 * H),
+            }
+          : null,
+        plan: null,
+        projectsTruncated: false,
+        notes: [],
+        branches: [],
+        branchesTotal: 0,
+        activity: [
+          {
+            ...recordCommit(now - 2 * H),
+            branch: "refs/heads/main",
+            project: "csv",
+          },
+        ],
+        forYou: [],
+        pending: false,
+        computedAt: now - H,
+        project: csv ? csvProject : null,
+        projects: csv ? [] : [csvProject],
+        projectsTotal: csv ? 0 : 1,
+        branchesTruncated: false,
+        projectActivity: csv
+          ? [
+              {
+                ...recordCommit(now - 2 * H),
+                branch: "refs/heads/main",
+                project: "csv",
+              },
+            ]
+          : [],
+        activityMore: false,
+        decisions: null,
+        issues: csv
+          ? {
+              forYou: [
+                {
+                  path: "issues/csv/quoting.md",
+                  project: "csv",
+                  kind: "issue",
+                  number: null,
+                  id: null,
+                  issue: null,
+                  title: "Quote-aware fields",
+                  front: { state: "doing", assignees: ["ada"] },
+                  state: "doing",
+                  branch: null,
+                  diverged: false,
+                  oid: oid(0xc1),
+                  added: null,
+                  changed: null,
+                  edited: false,
+                  column: "doing",
+                  due: "2026-12-20",
+                  pastDue: false,
+                },
+              ],
+              forYouMore: false,
+            }
+          : null,
+      });
+    }
     // The record's writes: a comment, an issue's or comment's edit (409 when the blob it read has
     // changed), a comment's removal and a checklist line promoted, each one commit.
     const written = (path: string) =>
       json({ path, commit: oid(0xe1), number: null }, 201);
     if (request.method === "POST" && url.pathname === "/record/comments")
       return written("issues/csv/quoting/2.md");
+    // A commit of edits (CommitsClient.commitFiles): refused (409) unless each base is the card's blob.
+    if (request.method === "POST" && url.pathname === "/commits") {
+      const b: unknown = await request.json();
+      const edits =
+        typeof b === "object" &&
+        b !== null &&
+        "edits" in b &&
+        Array.isArray(b.edits)
+          ? b.edits
+          : [];
+      const stale = edits.some(
+        (e: unknown) =>
+          typeof e !== "object" ||
+          e === null ||
+          !("path" in e) ||
+          !("base" in e) ||
+          BOARD_CARDS.get(String(e.path))?.oid !== e.base,
+      );
+      return stale
+        ? json(
+            { type: "conflict", message: "a file changed since it was read" },
+            409,
+          )
+        : json(
+            { commit: oid(0xe4), tree: oid(0xe5), old: oid(0xd4), blobs: {} },
+            201,
+          );
+    }
     if (request.method === "POST" && url.pathname === "/record/promote")
       return written("issues/csv/escapes.md");
     if (

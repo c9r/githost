@@ -33,6 +33,8 @@ interface Fakes {
   /** The engine's R2 (enginePacks): the keys stored, and its list and delete calls. */
   readonly stored: Set<string>;
   readonly packCalls: string[];
+  /** The beacon's purges, by repository id; `ok` false: each is refused (the purge rate). */
+  readonly beacon: { ok: boolean; readonly purged: number[] };
   readonly ports: Repo.Ports;
 }
 
@@ -45,13 +47,21 @@ function fakes(
   const sent: { readonly type: string; readonly createdAt?: number }[] = [];
   const stored = new Set<string>();
   const packCalls: string[] = [];
+  const beacon = { ok: true, purged: [] as number[] };
   return {
     calls,
     tenant,
     stored,
     packCalls,
     sent,
+    beacon,
     ports: {
+      beacon: {
+        purge: async (repoId) => {
+          beacon.purged.push(repoId);
+          return beacon.ok;
+        },
+      },
       forks: unusedForks,
       runner: NO_RUNNER,
       tenant: {
@@ -398,6 +408,100 @@ describe("Repo shell", () => {
     await wrong.text();
   });
 
+  it("purges the beacon once a public repository stops being public, and for nothing else", async () => {
+    const f = fakes();
+    const { stub, repoId } = await repo("public", f);
+    const edit = async (body: Repo.Edit): Promise<void> => {
+      const res = await stub.fetch("https://repo/", {
+        method: "PATCH",
+        headers: {
+          ...(await as(OWNER)),
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify(body),
+      });
+      expect(res.status).toBe(200);
+    };
+    // Still public (a description, a rename): no cache holds anything a stranger may not read.
+    await edit({ description: "the same" });
+    await edit({ name: "renamed" });
+    await drain(stub);
+    expect(f.beacon.purged).toEqual([]);
+    // Private: purged once, after the change committed.
+    await edit({ visibility: "private" });
+    await drain(stub);
+    expect(f.beacon.purged).toEqual([repoId]);
+    // Public again needs none: "not public" is never kept.
+    await edit({ visibility: "public" });
+    await drain(stub);
+    expect(f.beacon.purged).toEqual([repoId]);
+
+    // Deleted while public: purged. Deleted while private: nothing to purge.
+    const shown = await repo("public", f);
+    const hidden = await repo("private", f);
+    for (const r of [shown, hidden]) {
+      const del = await r.stub.fetch("https://repo/", {
+        method: "DELETE",
+        headers: await as(OWNER),
+      });
+      expect(del.status).toBe(204);
+      await drain(r.stub);
+    }
+    expect(f.beacon.purged).toEqual([repoId, shown.repoId]);
+  });
+
+  it("retries a refused purge, and stops once the beacon's max-age has done its work", async () => {
+    const f = fakes();
+    const { stub, repoId } = await repo("public", f);
+    f.beacon.ok = false;
+    const res = await stub.fetch("https://repo/", {
+      method: "PATCH",
+      headers: { ...(await as(OWNER)), "Content-Type": "application/json" },
+      body: JSON.stringify({ visibility: "private" }),
+    });
+    expect(res.status).toBe(200);
+    const pending = (): Promise<string[]> =>
+      runInDurableObject(stub, (_i: RepoDomain, state: DurableObjectState) =>
+        state.storage.sql
+          .exec<{ payload: string }>(
+            "SELECT payload FROM actor_queue WHERE type = 'repo/beacon-purge'",
+          )
+          .toArray()
+          .map((r) => r.payload),
+      );
+    // One pass: the purge made due now, the alarm run once.
+    const once = (): Promise<void> =>
+      runInDurableObject(
+        stub,
+        async (instance: RepoDomain, state: DurableObjectState) => {
+          state.storage.sql.exec(
+            "UPDATE actor_queue SET scheduled = 0, heldUntil = NULL WHERE type = 'repo/beacon-purge'",
+          );
+          await instance.alarm();
+        },
+      );
+    // Refused: tried, and rescheduled with its next attempt.
+    await once();
+    expect(f.beacon.purged).toEqual([repoId]);
+    const [first] = await pending();
+    expect(JSON.parse(first ?? "{}")).toMatchObject({ attempt: 1 });
+    await once();
+    expect(f.beacon.purged).toEqual([repoId, repoId]);
+    expect(await pending()).toHaveLength(1);
+    // Made a minute ago: every kept "public" has expired, so the next refusal is the last.
+    await runInDurableObject(
+      stub,
+      (_i: RepoDomain, state: DurableObjectState) => {
+        state.storage.sql.exec(
+          "UPDATE actor_queue SET payload = json_set(payload, '$.since', 0) WHERE type = 'repo/beacon-purge'",
+        );
+      },
+    );
+    await once();
+    expect(f.beacon.purged).toHaveLength(3);
+    expect(await pending()).toEqual([]);
+  });
+
   it("deletes into the window: 204 at once, not-found after, the name held, nothing wiped", async () => {
     const f = fakes();
     const { stub, repoId } = await repo("private", f);
@@ -414,7 +518,9 @@ describe("Repo shell", () => {
     // The saga marks the directory first, then waits: the Tenant hasn't acked the deleted event.
     await drain(stub);
     // The directory learns who deleted it: the restore page names them.
-    expect(f.calls).toEqual([`markDeleted ${String(repoId)} by ${String(OWNER)}`]);
+    expect(f.calls).toEqual([
+      `markDeleted ${String(repoId)} by ${String(OWNER)}`,
+    ]);
     f.tenant.up = true;
     await drain(stub);
     expect(f.calls).toEqual([

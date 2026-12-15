@@ -23,7 +23,7 @@ const FORKS_ROUTES: readonly Route[] = [
     accepts: [CREATE],
     subrequests: 1,
     summary:
-      "In the parent, for RepoService's create: the caller may read it (can()); joins the network, records the fork and repo.forked, answers {networkId, parentId, defaultBranch, description, refs, after, packs}: the first 1000 heads and tags (or the default branch alone), and the live packs. 422 a public fork of a private parent; 409 over 1000 live packs.",
+      "In the parent, for RepoService's create: the caller may read it (can()); joins the network, records the fork and repo.forked, answers {networkId, parentId, defaultBranch, description, visibility, refs, after, packs}: the first 1000 heads and tags (or the default branch alone), the live packs, and the visibility the fork takes. 409 over 1000 live packs.",
   },
   {
     aspect: "forks",
@@ -41,16 +41,16 @@ const FORKS_ROUTES: readonly Route[] = [
     accepts: [FORK],
     subrequests: 0,
     summary:
-      "In a pull's head repository (or a fork's parent), for the other's read ({base, networkId, track?, ref?} → {keys, tip?, packs?}): its live pack keys, for one grant over both (forks.md, fork reads). 403 when it isn't in that network. Checked on every loan, never cached. `track`: a branch the base opens a pull from; its pushes then tell the base (forks/sync-outgoing). `ref`: a branch whose tip it answers, with its packs whole (merge-upstream).",
+      "In a pull's head repository (or a fork's parent), for the other's read ({base, networkId, visibility, track?, ref?} → {keys, tip?, packs?}): its live pack keys, for one grant over both (forks.md, fork reads). 403 when it isn't in that network; 422 when the borrower's visibility is wider than its own (a loan never shows objects to more readers). Checked on every loan, never cached. `track`: a branch the base opens a pull from; its pushes then tell the base (forks/sync-outgoing). `ref`: a branch whose tip it answers, with its packs whole (merge-upstream).",
   },
   {
     aspect: "forks",
     method: "POST",
     path: "/forks/merge-upstream",
     accepts: [principal, COLLAB],
-    subrequests: 4,
+    subrequests: 5,
     summary:
-      "In a fork ({branch} → {mergeType, branch, parentId}), GitHub's merge-upstream: bring the branch up to its parent's. can(contents:write on the branch) 1, the parent's loan of its keys and tip 1, the ledger's borrow of packs not listed yet 1, the engine's mergeability 1. \"none\" when it has them, \"fast-forward\" when it moved; 409 when it diverged (no merge commit here yet), 422 not a fork or no such branch upstream, 404 no such branch here.",
+      "In a fork ({branch} → {mergeType, branch, parentId}), GitHub's merge-upstream: bring the branch up to its parent's. can(contents:write on the branch) 1, the parent's loan of its keys and tip 1, the ledger's borrow of packs not listed yet 1, the payer's reserve 1, the engine's merge 1. \"none\" when it has them, \"fast-forward\" when it moved, \"merge\" when it had diverged and a merge commit joins them; 409 on conflicts (nothing changes) or a branch that moved meanwhile, 422 not a fork or no such branch upstream, 404 no such branch here.",
   },
   {
     aspect: "forks",
@@ -80,7 +80,7 @@ const FORKS_SERVICE_ROUTES: readonly Route[] = [
     accepts: [CREATE],
     subrequests: 6,
     summary:
-      "Fork ({parent: {id}, owner: {id}, name, visibility?, defaultBranchOnly?} → 202 {repoId, name, owner, parentId, networkId}): D1 claims the name, the payer's Tenant reserves the slot, the parent snapshots (on the caller's seal), the network's ledger borrows its packs, the fork's RepoDomain constructs with them, D1 settles. The refs past the first 1000 copy by themselves. 422 name taken or a public fork of a private parent, 403 another's account or over the limit, 404 no such owner or parent.",
+      "Fork ({parent: {id}, owner: {id}, name, defaultBranchOnly?} → 202 {repoId, name, owner, parentId, networkId}, with its parent's visibility): D1 claims the name, the payer's Tenant reserves the slot, the parent snapshots (on the caller's seal), the network's ledger borrows its packs, the fork's RepoDomain constructs with them, D1 settles. The refs past the first 1000 copy by themselves. 422 name taken, 403 another's account or over the limit, 404 no such owner or parent.",
   },
 ];
 

@@ -31,6 +31,7 @@ import {
   type SwapMessage,
 } from "./jobs.ts";
 import * as PacksSql from "./packs-sql.ts";
+import * as ReclaimOps from "./reclaim-ops.ts";
 import {
   MAX_STREAM_PACKS,
   REPACK_MAX_BYTES,
@@ -46,6 +47,10 @@ type JobResult = PackJobReport["result"];
  * packs/repack only when the mark goes from unset to set.
  */
 function noteInsert(sql: SqlStorage, now: number): void {
+  // A frozen pack that may overlap older ones, never scanned: a merge never takes it in, so the
+  // scan's exact count settles it, now rather than on reclaim's cadence.
+  if (PacksSql.selectUnsettled(sql, REPACK_MAX_BYTES / 2))
+    ReclaimOps.markReclaim(sql, now);
   if (
     repackPlan(PacksSql.select(sql), MAX_STREAM_PACKS, REPACK_MAX_BYTES) ===
     null
@@ -117,6 +122,7 @@ async function repack(context: Repo.Context): Promise<void> {
         "not started: " + messageOf(error),
         Date.now(),
       );
+      ReclaimOps.afterJob(sql, Date.now());
     });
     throw error;
   }
@@ -163,8 +169,10 @@ function swap(context: Repo.Context, message: SwapMessage): void {
     const job = PacksSql.selectJob(sql, message.jobId);
     if (job === undefined) return;
     if (job.state === "running") {
-      if (now >= job.deadline)
+      if (now >= job.deadline) {
         refuse(context, job.jobId, "no report by its deadline", now);
+        ReclaimOps.afterJob(sql, now);
+      }
       return;
     }
     if (job.state !== "reported") return;
@@ -176,11 +184,19 @@ function swap(context: Repo.Context, message: SwapMessage): void {
       return;
     }
     if (!result.ok) refuse(context, job.jobId, "engine: " + result.error, now);
-    else if (context.entity.state !== "live")
+    else if (context.entity.state !== "live") {
+      if (result.kind === "rewrite")
+        for (const x of result.value.extras)
+          PacksSql.insertGarbage(sql, x.key, "job refused", now);
       refuse(context, job.jobId, "the repository is being deleted", now);
-    else if (result.kind !== "repack")
-      refuse(context, job.jobId, `no swap for a ${result.kind} job yet`, now);
-    else swapRepack(context, job, result.value, now);
+    } else if (result.kind === "scan")
+      ReclaimOps.swapScan(sql, job, result.value, now);
+    else if (result.kind === "rewrite") {
+      if (ReclaimOps.swapRewrite(sql, job, result.value, now))
+        noteInsert(sql, now);
+    } else swapRepack(context, job, result.value, now);
+    // A reclaim that found this job running goes now.
+    ReclaimOps.afterJob(sql, now);
   });
 }
 
@@ -250,8 +266,14 @@ function refuse(
     `packs: job ${jobId} (${job.kind}) of r${String(context.entity.repoId)} refused: ${reason}`,
   );
   PacksSql.endJob(context.sql, jobId, "refused", reason);
-  if (job.outputKey !== null)
+  // A rewrite's key stays while reclaim will collect it again (reclaim-collect): the engine keeps
+  // the job by key, and the next start of it collects what's stored.
+  if (
+    job.outputKey !== null &&
+    PacksSql.selectCollect(context.sql)?.key !== job.outputKey
+  )
     PacksSql.insertGarbage(context.sql, job.outputKey, "job refused", now);
+  if (job.kind !== "repack") ReclaimOps.refused(context.sql, now);
 }
 
 const isRecord = (v: unknown): v is Record<string, unknown> =>
@@ -315,8 +337,34 @@ function parseResult(v: unknown): JobResult {
             },
           };
     case "scan":
-      // Reclaim's scan isn't started here yet: its report's check lands with it.
-      return bad("no scan is started here yet");
+      if (!Array.isArray(value.packs))
+        return bad("a scan's report lists its packs");
+      return {
+        ok: true,
+        kind: "scan",
+        value: {
+          packs: value.packs.map((p: unknown) =>
+            isRecord(p) &&
+            typeof p.key === "string" &&
+            count(p.bytes) &&
+            count(p.live) &&
+            count(p.unreachable) &&
+            count(p.duplicates)
+              ? {
+                  key: p.key,
+                  bytes: p.bytes,
+                  live: p.live,
+                  unreachable: p.unreachable,
+                  duplicates: p.duplicates,
+                }
+              : bad(
+                  "a scanned pack names its key, bytes, live, unreachable and duplicates",
+                ),
+          ),
+          reachable: count(value.reachable) ? value.reachable : 0,
+          missing: count(value.missing) ? value.missing : 0,
+        },
+      };
     default:
       return bad("result.kind must be repack, scan or rewrite");
   }

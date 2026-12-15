@@ -891,6 +891,16 @@ function collabHandler(calls: CollabCall[]): Handler {
     }
     // A parent's forks, newest first: Mona's public one, and one whose owner the directory hasn't
     // (named ghost); the first page says there's more, the page after it doesn't.
+    // A fork's sync: `behind` is fast-forwarded from web's, any other branch is level.
+    if (method === "POST" && url.pathname === "/forks/merge-upstream") {
+      const b = asked.branch;
+      const branch = typeof b === "string" ? b : "";
+      return {
+        mergeType: branch === "behind" ? "fast-forward" : "none",
+        branch,
+        parentId: WEB,
+      };
+    }
     if (method === "GET" && url.pathname === "/forks")
       return url.searchParams.get("cursor") === null
         ? {
@@ -972,6 +982,13 @@ function collabHandler(calls: CollabCall[]): Handler {
     const ciAnswer = ci(method, url.pathname, asked);
     if (ciAnswer !== undefined) return ciAnswer;
     const pull = COLLAB_FIXTURES.anAgentOpensAPull.answer;
+    // A repository's refs by prefix: every repository's `patch` branch is at f…f; no other branch.
+    if (method === "GET" && url.pathname === "/refs") {
+      const prefix = url.searchParams.get("prefix") ?? "";
+      return prefix === "refs/heads/patch"
+        ? { items: [{ name: prefix, oid: "f".repeat(40) }], next: null }
+        : { items: [], next: null };
+    }
     if (method === "POST" && url.pathname === "/pulls") return pull;
     if (method === "GET" && url.pathname === "/pulls")
       return {

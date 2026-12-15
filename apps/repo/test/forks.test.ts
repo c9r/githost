@@ -259,7 +259,11 @@ describe("forks", () => {
     // The parent lists it, newest first, by keyset.
     const listed = await domain(parentId).fetch(
       "https://repo/forks?per_page=10",
-      { headers: { authorization: "Bearer " + (await seal(user(OWNER, "upstreamer"))) } },
+      {
+        headers: {
+          authorization: "Bearer " + (await seal(user(OWNER, "upstreamer"))),
+        },
+      },
     );
     expect(listed.status).toBe(200);
     const list = await listed.json<Forks.List>();
@@ -283,18 +287,45 @@ describe("forks", () => {
       },
     );
     const asked: unknown[] = [];
+    const reserved: number[] = [];
+    // The engine's merge: a fast-forward first; then, after both sides moved, a merge commit.
+    let merged: {
+      method: string;
+      oid: string;
+      pack?: object;
+      conflicts?: string[];
+    } = {
+      method: "fast-forward",
+      oid: ahead,
+    };
     await runInDurableObject(domain(forkId), (instance: RepoDomain) => {
       const ports = instance.portsOf();
       instance.ports = {
         ...ports,
+        tenant: {
+          ...ports.tenant,
+          reserve: async (_t, body) => {
+            reserved.push(body.repoId);
+            return { ok: true, reservationId: "res-sync", warnings: [] };
+          },
+          settle: async () => {},
+        },
         engine: {
           ...ports.engine,
-          code: async <T,>(_g: unknown, action: string, params: unknown) => {
-            asked.push({ action, params });
+          code: async <T>(_g: unknown, action: string, params: unknown) => {
+            const {
+              key: _key,
+              now: _now,
+              ...rest
+            } = params as Record<string, unknown>;
+            asked.push({ action, params: rest });
             return {
               ok: true as const,
               value: {
-                merge: { state: "fast-forward", conflicts: [], conflictsTotal: 0 },
+                conflicts: [],
+                conflictsTotal: 0,
+                rewritten: [],
+                ...merged,
               } as T,
             };
           },
@@ -302,29 +333,41 @@ describe("forks", () => {
       };
       instance.context = undefined;
     });
-    const synced = await domain(forkId).fetch(
-      "https://repo/forks/merge-upstream",
-      {
+    const sync = async (): Promise<Response> =>
+      domain(forkId).fetch("https://repo/forks/merge-upstream", {
         method: "POST",
         headers: {
           authorization: "Bearer " + (await seal(user(OWNER, "upstreamer"))),
           "content-type": "application/json",
         },
         body: JSON.stringify({ branch: "main" }),
-      },
-    );
+      });
+    const synced = await sync();
     expect(synced.status).toBe(200);
     expect(await synced.json()).toEqual({
       mergeType: "fast-forward",
       branch: "main",
       parentId,
     });
+    const identity = {
+      name: "upstreamer",
+      email: `${String(OWNER)}+upstreamer@noreply.${new URL(env.PUBLIC_ORIGIN).hostname}`,
+    };
     expect(asked).toEqual([
       {
-        action: "mergeability",
-        params: { ours: oid(9999), theirs: ahead, methods: ["merge"] },
+        action: "merge",
+        params: {
+          ours: oid(9999),
+          theirs: ahead,
+          method: "merge",
+          fastForward: true,
+          dryRun: false,
+          message: "Merge branch 'main' of its parent repository into main",
+          ...identity,
+        },
       },
     ]);
+    expect(reserved).toEqual([forkId]);
     const after = await runInDurableObject(
       domain(forkId),
       (_: RepoDomain, state: DurableObjectState) => ({
@@ -335,64 +378,178 @@ describe("forks", () => {
     expect(after).toEqual({ main: ahead, packs: [first, second, third] });
     expect(await borrows(parentId)).toContain(`${third}@${String(forkId)}`);
 
+    // Both moved: the fork's main has a commit of its own, the parent's another. The engine's
+    // merge commit is the fork's main now, and its pack is the fork's own.
+    const mine = oid(0xb22);
+    const theirs = oid(0xc33);
+    const joined = oid(0xd44);
+    await runInDurableObject(
+      domain(forkId),
+      (_: RepoDomain, state: DurableObjectState) => {
+        RefsSql.apply(
+          state.storage.sql,
+          [{ name: "refs/heads/main", old: ahead, new: mine }],
+          { by: null, kind: "user", reason: "push", session: null, chain: [] },
+          Date.now(),
+          false,
+        );
+      },
+    );
+    await runInDurableObject(
+      domain(parentId),
+      (_: RepoDomain, state: DurableObjectState) => {
+        RefsSql.apply(
+          state.storage.sql,
+          [{ name: "refs/heads/main", old: ahead, new: theirs }],
+          { by: null, kind: "user", reason: "push", session: null, chain: [] },
+          Date.now(),
+          false,
+        );
+      },
+    );
+    merged = {
+      method: "merge",
+      oid: joined,
+      pack: { key: "ignored", objects: 2, bytes: 300 },
+    };
+    const diverged = await sync();
+    expect(diverged.status).toBe(200);
+    expect(await diverged.json()).toEqual({
+      mergeType: "merge",
+      branch: "main",
+      parentId,
+    });
+    const joinedState = await runInDurableObject(
+      domain(forkId),
+      (_: RepoDomain, state: DurableObjectState) => ({
+        main: RefsSql.select(state.storage.sql, "refs/heads/main")?.oid,
+        own: PacksSql.select(state.storage.sql)
+          .map((p) => p.key)
+          .filter((k) => k.startsWith(`r${String(forkId)}/`)).length,
+      }),
+    );
+    expect(joinedState).toEqual({ main: joined, own: 1 });
+
+    // Conflicts: a 409, and the branch stays where it was.
+    await runInDurableObject(
+      domain(parentId),
+      (_: RepoDomain, state: DurableObjectState) => {
+        RefsSql.apply(
+          state.storage.sql,
+          [{ name: "refs/heads/main", old: theirs, new: oid(0xe55) }],
+          { by: null, kind: "user", reason: "push", session: null, chain: [] },
+          Date.now(),
+          false,
+        );
+      },
+    );
+    merged = { method: "merge", oid: oid(0xf66), conflicts: ["README.md"] };
+    const conflicted = await sync();
+    expect(conflicted.status).toBe(409);
+    const kept = await runInDurableObject(
+      domain(forkId),
+      (_: RepoDomain, state: DurableObjectState) =>
+        RefsSql.select(state.storage.sql, "refs/heads/main")?.oid,
+    );
+    expect(kept).toBe(joined);
+
     // The parent's purge: it releases each page to the ledger and deletes only what no fork holds.
     const own = `r${String(parentId)}/p3.pack`;
     const deleted: string[] = [];
-    await runInDurableObject(
-      domain(parentId),
-      async (instance: RepoDomain) => {
-        const ports = instance.portsOf();
-        instance.ports = {
-          ...ports,
-          engine: {
-            ...ports.engine,
-            listPacks: async (_repo, cursor) =>
-              cursor === null
-                ? {
-                    objects: [first, second, own].map((key) => ({
-                      key,
-                      uploaded: 0,
-                      size: 1,
-                    })),
-                    cursor: null,
-                  }
-                : { objects: [], cursor: null },
-            deletePacks: async (_repo, keys) => {
-              deleted.push(...keys);
-              return keys.length;
-            },
+    await runInDurableObject(domain(parentId), async (instance: RepoDomain) => {
+      const ports = instance.portsOf();
+      instance.ports = {
+        ...ports,
+        engine: {
+          ...ports.engine,
+          listPacks: async (_repo, cursor) =>
+            cursor === null
+              ? {
+                  objects: [first, second, own].map((key) => ({
+                    key,
+                    uploaded: 0,
+                    size: 1,
+                  })),
+                  cursor: null,
+                }
+              : { objects: [], cursor: null },
+          deletePacks: async (_repo, keys) => {
+            deleted.push(...keys);
+            return keys.length;
           },
-        };
-        instance.context = undefined;
-        const context = instance.initContext();
-        if (context === undefined) throw new Error("no parent");
-        expect(await PacksActor.purgeStep(context, 0, Date.now())).toBe("done");
-      },
-    );
+        },
+      };
+      instance.context = undefined;
+      const context = instance.initContext();
+      if (context === undefined) throw new Error("no parent");
+      expect(await PacksActor.purgeStep(context, 0, Date.now())).toBe("done");
+    });
     expect(deleted).toEqual([own]);
   });
 
-  it("refuses a public fork of a private repository, giving the name back", async () => {
+  it("makes a fork with its parent's visibility, which it keeps, and lends nothing to a wider audience", async () => {
     await addAccount(env.directory, { id: 4302, login: "quiet" });
-    const claim = await createClaim(user(4302, "quiet"));
+    const who = user(4302, "quiet");
+    const claim = await createClaim(who);
     const made = await service("/repos", claim, {
       owner: { id: 4302 },
       name: "hidden",
       visibility: "private",
     });
     const parentId = (made.body as { repoId: number }).repoId;
-    const refused = await service("/forks", claim, {
+    // A visibility in the body is no part of GitHub's fork request, and is ignored.
+    const forked = await service("/forks", claim, {
       parent: { id: parentId },
       owner: { id: 4302 },
       name: "hidden-fork",
       visibility: "public",
     });
-    expect(refused.status).toBe(422);
-    const row = await env.directory
-      .prepare("SELECT id FROM repos WHERE owner_id = ? AND name_lc = ?")
-      .bind(4302, "hidden-fork")
-      .first();
-    expect(row).toBeNull();
+    expect(forked.status).toBe(202);
+    const forkId = (forked.body as Forks.Created).repoId;
+    const visibility = await runInDurableObject(
+      domain(forkId),
+      (_: RepoDomain, state: DurableObjectState) =>
+        RepoSql.select(state.storage.sql)?.visibility,
+    );
+    expect(visibility).toBe("private");
+
+    // The fork keeps it: it shows its parent's packs to whoever can read it.
+    const edit = await domain(forkId).fetch("https://repo/", {
+      method: "PATCH",
+      headers: {
+        Authorization: "Bearer " + (await seal(who)),
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ visibility: "public" }),
+    });
+    expect(edit.status).toBe(422);
+    expect(await edit.json()).toMatchObject({
+      message: "visibility: a fork's visibility can't be changed",
+    });
+
+    // A loan to a more widely read repository is refused, whichever way the network changed.
+    const refused = await runInDurableObject(
+      domain(forkId),
+      (instance: RepoDomain) => {
+        const context = instance.context;
+        if (context === undefined) throw new Error("the fork isn't live");
+        try {
+          ForksOps.lend(context, {
+            base: parentId,
+            networkId: parentId,
+            visibility: "public",
+            track: null,
+            ref: null,
+          });
+          return null;
+        } catch (e) {
+          return e instanceof Error ? e.message : String(e);
+        }
+      },
+    );
+    expect(refused).toBe(
+      "visibility: this private repository's objects can't be lent to a public one",
+    );
   });
 
   it("the ledger keeps a borrowed pack past its owner's release, and gives it up with the last borrow", async () => {
@@ -486,8 +643,10 @@ describe("forks", () => {
 
     // The fork's push to the branch moves the pull on the base: the head told it.
     expect(
-      await runInDurableObject(domain(forkId), (_: RepoDomain, state: DurableObjectState) =>
-        ForksSql.selectOutgoing(state.storage.sql, "feature", 0, 10),
+      await runInDurableObject(
+        domain(forkId),
+        (_: RepoDomain, state: DurableObjectState) =>
+          ForksSql.selectOutgoing(state.storage.sql, "feature", 0, 10),
       ),
     ).toEqual([parentId]);
     const pushed = oid(0xbeef);
@@ -498,7 +657,14 @@ describe("forks", () => {
       context.storage.transactionSync(() =>
         RefsOps.apply(
           { context, claims: undefined, iss: undefined },
-          [{ name: "refs/heads/feature", old: feature, new: pushed, forced: false }],
+          [
+            {
+              name: "refs/heads/feature",
+              old: feature,
+              new: pushed,
+              forced: false,
+            },
+          ],
           {
             by: { accountId: 4303, ownerId: null },
             kind: "user",

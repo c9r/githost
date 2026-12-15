@@ -57,6 +57,11 @@ export interface WorkerSpec {
   readonly local?: readonly string[] | undefined;
   /** It holds the instance's host and also answers `www.<host>`, redirecting in its own code. */
   readonly www?: boolean | undefined;
+  /**
+   * Its named WorkerEntrypoints with Workers Caching enabled (program notebooks/edge-cache.md):
+   * the default entrypoint stays uncached. Each is exported by name from the Worker's entry.
+   */
+  readonly cached?: readonly string[] | undefined;
 }
 
 /** repo's Domains, as the Workers that call them directly bind them. */
@@ -86,6 +91,8 @@ export const WORKERS: readonly WorkerSpec[] = [
     defines: [],
     // The apex's custom domain is web's (page views are most of its traffic), so www's is too.
     www: true,
+    // Strangers' pages of public repositories (apps/web/src/lib/stranger-pages.ts).
+    cached: ["Pages"],
     binds: [
       edge("auth", ["AccountDomain"]),
       edge("repo", REPO_DOMAINS),
@@ -143,6 +150,8 @@ export const WORKERS: readonly WorkerSpec[] = [
     dir: "apps/repo",
     // NetworkDomain, a fork network's ledger, is repo's alone: no other Worker binds it.
     defines: [...REPO_DOMAINS, "NetworkDomain"],
+    // The visibility beacon (src/repo/beacon.ts).
+    cached: ["Beacon"],
     binds: [edge("hooks"), edge("engine", ["EngineDomain", "RunnerDomain"])],
   },
   {
