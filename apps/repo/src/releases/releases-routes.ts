@@ -150,6 +150,15 @@ const RELEASES_ROUTES: readonly Route[] = [
   {
     aspect: "releases",
     method: "POST",
+    path: "/releases/assets/:assetId(\\d+)/abort",
+    accepts: [ASSETS],
+    subrequests: 0,
+    summary:
+      "RepoService only, for the uploader: an upload that failed, removed at once (its bytes uncounted and deleted by the queue) so its name may be uploaded again: 204. An uploaded asset is left alone.",
+  },
+  {
+    aspect: "releases",
+    method: "POST",
     path: "/releases/assets/:assetId(\\d+)/download",
     accepts: [ASSETS],
     subrequests: 1,

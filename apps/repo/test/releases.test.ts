@@ -14,6 +14,7 @@ import { describe, expect, it } from "vitest";
 import type { Principal, Sub } from "@githost/lib/claims";
 import * as RefsSql from "../src/refs/refs-sql.ts";
 import type * as Releases from "../src/releases/releases.ts";
+import { STALE_UPLOAD_MS } from "../src/releases/releases.ts";
 import type { RepoDomain } from "../src/repo/repo-domain.ts";
 import type * as Repo from "../src/repo/repo.ts";
 import type * as Reach from "../src/tenant/reach/reach.ts";
@@ -699,6 +700,70 @@ describe("releases", () => {
     await drainDeletes(stub);
     expect(await env.packs.head(keyOf(two))).toBeNull();
     expect(await queuedDeletes(stub)).toEqual([]);
+  });
+
+  it("frees a failed upload's name at once, and removes an upload left unfinished once it's stale", async () => {
+    const f = fakes();
+    const repoId = nextRepo++;
+    const stub = await repo(repoId, f);
+    await as(stub, OWNER, "POST", "/releases", { tag: "v1" });
+    const upload = (body: string, length: number): Promise<Response> =>
+      service(
+        OWNER,
+        "POST",
+        "/repos/" + String(repoId) + "/releases/1/assets?name=a.txt",
+        {
+          body: new TextEncoder().encode(body),
+          headers: {
+            "Content-Type": "text/plain",
+            "Content-Length": String(length),
+          },
+        },
+      );
+    // A body shorter than its length fails, and its name is free for the retry, not for an hour.
+    expect((await upload("abc", 10)).status).toBe(400);
+    expect((await upload("abcdefghij", 10)).status).toBe(201);
+
+    // A reserve whose upload never comes back: gone STALE_UPLOAD_MS later, its bytes uncounted.
+    const onOwner = await repoClaim({
+      kind: "service",
+      purpose: "assets",
+      on: await sealOf(OWNER),
+    });
+    const reserved = await call(
+      stub,
+      onOwner,
+      "POST",
+      "/releases/1/assets/reserve",
+      { name: "b.bin", contentType: "application/octet-stream", bytes: 7 },
+    );
+    expect(reserved.status).toBe(201);
+    const { asset } = reserved.body as Releases.AssetReserved;
+    await sqlOf(stub, (sql) => {
+      // As if the hour had passed: the asset untouched since, its expiry due.
+      sql.exec(
+        "UPDATE release_assets SET updated_at = updated_at - ? WHERE asset_id = ?",
+        STALE_UPLOAD_MS + 1,
+        asset.assetId,
+      );
+      sql.exec(
+        "UPDATE actor_queue SET scheduled = 0 WHERE type = 'releases/expire-upload' AND payload LIKE ?",
+        '%"assetId":' + String(asset.assetId) + "%",
+      );
+    });
+    for (let i = 0; i < 3; i++) await runDurableObjectAlarm(stub);
+    const left = await sqlOf(stub, (sql) =>
+      sql
+        .exec<{ name: string }>(
+          "SELECT name FROM release_assets WHERE release_id = 1 ORDER BY asset_id",
+        )
+        .toArray()
+        .map((r) => r.name),
+    );
+    expect(left).toEqual(["a.txt"]);
+    expect(f.calls).toContain(
+      "settle asset-gone:" + String(asset.assetId) + " -7 -",
+    );
   });
 
   it("counts an asset's bytes to the owner's storage while its row exists, and refuses one past the plan", async () => {

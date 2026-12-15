@@ -112,7 +112,10 @@ async function routeReleases(
       return json(await ReleasesOps.getRelease(access, { kind: "latest" }));
     case "GET /releases/tags":
       return json(
-        await ReleasesOps.releasesOfTags(access, url.searchParams.getAll("tag")),
+        await ReleasesOps.releasesOfTags(
+          access,
+          url.searchParams.getAll("tag"),
+        ),
       );
     case "GET /releases/tags/:tag":
       return json(
@@ -176,6 +179,9 @@ async function routeReleases(
           now,
         ),
       );
+    case "POST /releases/assets/:assetId(\\d+)/abort":
+      ReleasesOps.abortAsset(access, assetId(), uploaderOf(access), now);
+      return new Response(null, { status: 204 });
     case "POST /releases/assets/:assetId(\\d+)/download":
       return json(await ReleasesOps.downloadAsset(access, assetId(), now));
     default:
