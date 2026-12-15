@@ -11,11 +11,30 @@ import type * as Credential from "./credential.ts";
 async function verifyCredential(
   access: Client.AccountAccess,
   ref: Account.Ref,
-  body: Credential.AccountVerifyBody,
+  body: Credential.VerifyBody,
 ): Promise<Credential.Verified> {
   const response = await Client.callAccount(access, ref, "POST", "/verify", {
     json: body,
   });
+  return response.json<Credential.Verified>();
+}
+
+/**
+ * `POST /verify/front`: auth's service scope verifying `body.credential` for the front `body.via`,
+ * with auth's own service claim (purpose `verify`) as `access.token`.
+ */
+async function verifyForFront(
+  access: Client.AccountAccess,
+  ref: Account.Ref,
+  body: Credential.FrontVerifyBody,
+): Promise<Credential.Verified> {
+  const response = await Client.callAccount(
+    access,
+    ref,
+    "POST",
+    "/verify/front",
+    { json: body },
+  );
   return response.json<Credential.Verified>();
 }
 
@@ -117,6 +136,7 @@ async function rotateToken(
 
 export {
   verifyCredential,
+  verifyForFront,
   openSession,
   openOidcSession,
   endSession,

@@ -43,6 +43,7 @@ async function repo(failures = 0): Promise<{
         settles.push(s);
       },
       teamIds: async () => [],
+      expandTeams: async () => [],
       deliver: async (_t, b) => ({
         acked: b.events.at(-1)?.seq ?? 0,
         refused: [],
@@ -63,6 +64,7 @@ async function repo(failures = 0): Promise<{
       codeOwners: async () => ({ owner: null, ids: new Map() }),
       logins: async () => new Map(),
       move: async () => {},
+      rename: () => Promise.resolve("renamed" as const),
     },
   };
   const stub = env.RepoDomain.getByName(

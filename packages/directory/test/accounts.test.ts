@@ -24,6 +24,8 @@ import {
   ownersOfAgents,
   namedByIds,
   agentsByLogins,
+  assignable,
+  assignableQuery,
   tenantsOf,
 } from "../src/read.ts";
 import { DIRECTORY_MIGRATIONS } from "../src/schema.ts";
@@ -249,6 +251,51 @@ void describe("accounts' writes", () => {
       accounts: new Map(),
       agents: new Map(),
     });
+  });
+
+  void it("lists who can be assigned, by login prefix, live only", async () => {
+    const { w } = fresh();
+    const octo = (await createAccount(w, { login: "Octo", type: "User" })).id;
+    const acme = (
+      await createAccount(w, { login: "acme", type: "Organization" })
+    ).id;
+    const gone = (await createAccount(w, { login: "oscar", type: "User" })).id;
+    const bad = (await createAccount(w, { login: "o_x", type: "User" })).id;
+    await setRetired(w, gone, 9);
+    await setRevoked(w, bad, true);
+    const block = await takeIdBlock(w, acme);
+    assert.notEqual(block, undefined);
+    if (block === undefined) return;
+    const { first } = block;
+    await putAgent(w, { id: first, ownerId: acme, name: "Otto" });
+    await putAgent(w, { id: first + 1, ownerId: acme, name: "builder" });
+    await putAgent(w, { id: first + 2, ownerId: acme, name: "old" });
+    await retireAgent(w, first + 2, 5);
+    const ids = [octo, acme, gone, bad, first, first + 1, first + 2, 999];
+    const rows = (prefix?: string, limit?: number) =>
+      assignable(w.reads, ids, prefix, limit).then((xs) =>
+        xs.map((x) => x.login + ":" + x.type),
+      );
+    assert.deepEqual(await rows(), [
+      "acme:Organization",
+      "acme/builder:Bot",
+      "acme/Otto:Bot",
+      "Octo:User",
+    ]);
+    // An agent matches by its owner, its name, or the whole login; the prefix is literal.
+    assert.deepEqual(await rows("O"), ["acme/Otto:Bot", "Octo:User"]);
+    assert.deepEqual(await rows("ACME/b"), ["acme/builder:Bot"]);
+    assert.deepEqual(await rows("o_"), []);
+    assert.deepEqual(await rows("", 2), [
+      "acme:Organization",
+      "acme/builder:Bot",
+    ]);
+    assert.deepEqual(await assignable(w.reads, []), []);
+    assert.throws(
+      () => assignableQuery(new Array<number>(501).fill(1)),
+      RangeError,
+    );
+    assert.throws(() => assignableQuery([1], "", 101), RangeError);
   });
 
   void it("exports every account in pages", async () => {

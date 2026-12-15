@@ -17,11 +17,13 @@ import { DurableObject } from "cloudflare:workers";
 import type { DurableObjectState } from "@cloudflare/workers-types";
 import type { Env } from "../cloudflare.ts";
 import { routeCi } from "../ci/ci-http.ts";
+import { routeProtection } from "../protection/protection-http.ts";
 import { routeDecisions } from "../decisions/decisions-http.ts";
 import * as DecisionsSql from "../decisions/decisions-sql.ts";
 import { routeRecord } from "../record/record-http.ts";
 import * as RecordSql from "../record/record-sql.ts";
 import { routeCode } from "../code/code-routes.ts";
+import { routePacks } from "../packs/jobs-routes.ts";
 import { ownsCommitsPath, routeCommits } from "../commits/commits-http.ts";
 import * as CiSql from "../ci/ci-sql.ts";
 import * as EventsSql from "../events/events-sql.ts";
@@ -118,6 +120,8 @@ const ASPECT_ROUTES: Readonly<Record<string, AspectRouter>> = {
   git: GitRoutes.routeGit,
   code: routeCode,
   ci: routeCi,
+  packs: routePacks,
+  protection: routeProtection,
 };
 
 /** The service claims construction takes: repo's own create (RepoService). */
@@ -318,6 +322,10 @@ class RepoDomain extends DurableObject<Env> {
     const context = this.initContext();
     if (context === undefined || context.entity.state !== "live")
       return notFound();
+    requireAccepted(
+      matchRoute(REPO_ROUTES, routing.request.method, "/").route,
+      opened,
+    );
     const access: Repo.ContextAccess = {
       context,
       claims: opened?.claims,
