@@ -15,6 +15,7 @@ import type {
 } from "../packs/packs.ts";
 import type { PathScope } from "../repo/path-gate.ts";
 import type {
+  ProposeOptions,
   ReceiveCommit,
   PushChanged,
   ReceiveOutcome,
@@ -194,6 +195,9 @@ function tips(v: unknown): TipInfo[] {
     oid: str(t.oid, at + ".oid"),
     kind: str(t.kind, at + ".kind"),
     peeled: nullableStr(t.peeled, at + ".peeled"),
+    ...(t.subject === undefined
+      ? {}
+      : { subject: str(t.subject, at + ".subject") }),
   }));
 }
 
@@ -331,6 +335,18 @@ function parseReceiveCommit(body: unknown): ReceiveCommit {
     // Absent from an older RepoService: no session named.
     session:
       body.session === undefined ? null : nullableStr(body.session, "session"),
+    propose: proposeOptions(body.propose),
+  };
+}
+
+/** `propose`: the push's refs/for options; absent from an older RepoService, none given. */
+function proposeOptions(v: unknown): ProposeOptions {
+  if (v === undefined) return { title: null, description: null, topic: null };
+  if (!isRecord(v)) return contract("propose must be an object");
+  return {
+    title: nullableStr(v.title, "propose.title"),
+    description: nullableStr(v.description, "propose.description"),
+    topic: nullableStr(v.topic, "propose.topic"),
   };
 }
 

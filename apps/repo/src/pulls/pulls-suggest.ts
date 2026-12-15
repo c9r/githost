@@ -145,6 +145,12 @@ async function applySuggestions(
       "validation",
       "the head branch is in another repository: apply the suggestion there and push",
     );
+  if (pull.topic !== null)
+    fail(
+      422,
+      "validation",
+      "this pull request has no head branch to commit to",
+    );
   const head = pull.headOid;
   if (RefsSql.select(sql, "refs/heads/" + pull.headRef)?.oid !== head)
     fail(409, "conflict", "the head branch has moved: review it and try again");

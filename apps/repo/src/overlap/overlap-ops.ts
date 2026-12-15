@@ -85,7 +85,7 @@ function indexed(context: Context, ref: string): boolean {
 
 /** A pull request's own ref: its branch when its head is here, else refs/pull/<n>/head. */
 function ownRefOf(context: Context, row: PullsSql.PullRow): string {
-  return row.headRepoId === context.entity.repoId
+  return row.headRepoId === context.entity.repoId && row.topic === null
     ? HEADS + row.headRef
     : "refs/pull/" + String(row.number) + "/head";
 }
@@ -271,7 +271,11 @@ function watchedPage(
   now: number,
 ): boolean {
   const { sql, entity } = context;
-  const agents = OverlapSql.selectAgentsAfter(sql, row.cursor, Overlap.WATCH_PAGE);
+  const agents = OverlapSql.selectAgentsAfter(
+    sql,
+    row.cursor,
+    Overlap.WATCH_PAGE,
+  );
   const paths = OverlapSql.strings(row.paths);
   const box = ReplicationOps.inboxOutbox(context, entity, now);
   const actor: Inbox.ActorRef | null =
@@ -726,7 +730,12 @@ function pullClosed(
   const { context } = access;
   queueForget(context, "refs/pull/" + String(number) + "/head", now);
   const row = PullsSql.selectRow(context.sql, number);
-  if (row === undefined || row.headRepoId !== context.entity.repoId) return;
+  if (
+    row === undefined ||
+    row.headRepoId !== context.entity.repoId ||
+    row.topic !== null
+  )
+    return;
   const others = PullsSql.selectOpenPullsWithHead(
     context.sql,
     context.entity.repoId,
@@ -849,7 +858,10 @@ function pushLines(
       : [
           branch + " compared with " + entity.defaultBranch,
           "/compare?" +
-            new URLSearchParams({ base: entity.defaultBranch, head: branch }).toString(),
+            new URLSearchParams({
+              base: entity.defaultBranch,
+              head: branch,
+            }).toString(),
         ];
   const text =
     others.size > 1

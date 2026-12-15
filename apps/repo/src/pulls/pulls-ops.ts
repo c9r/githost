@@ -361,52 +361,150 @@ function openPull(
           String(Pulls.MAX_TRACKING) +
           " open pull requests",
       );
-    const number = IssuesSql.allocateNumber(sql, "pull", null, now);
-    IssuesSql.insert(sql, {
-      repoId: context.entity.repoId,
-      number,
-      title,
-      body,
-      author: acting.actor,
-      isPull: true,
-      authorRelation: acting.relation,
-      milestone: null,
-      createdAt: now,
-    });
-    IssuesSql.insertMentions(sql, number, open.mentions);
-    IssuesXref.outgoing(context, { number, title, isPull: true }, body, now);
-    const draft = create.draft ?? false;
-    PullsSql.insert(sql, {
-      number,
-      head,
-      base,
-      draft,
-      maintainerCanModify: create.maintainerCanModify ?? false,
-      authorChain: acting.chain ?? [],
-      waitingOn: draft
-        ? { kind: "author", accounts: [acting.actor.accountId] }
-        : { kind: "reviewers", accounts: [] },
-    });
-    PullsSql.insertRevision(
-      sql,
-      number,
-      1,
-      head.oid,
-      base.oid,
-      acting.actor,
-      now,
-    );
-    IssuesOps.emit(
+    const number = insertOpened(
       access,
       acting,
-      "pulls.opened",
-      pullSubject(number),
-      { title, draft, head: head.ref, base: base.ref },
-      now,
+      {
+        title,
+        body,
+        head,
+        base,
+        draft: create.draft ?? false,
+        maintainerCanModify: create.maintainerCanModify ?? false,
+        topic: null,
+      },
       open.mentions,
       open.teamMentions,
+      now,
     );
     return mustPull(access, number);
+  });
+}
+
+/** A new pull's rows, in the caller's transaction: its issue part, the pull, revision 1, the event. */
+interface PullOpened {
+  readonly title: string;
+  readonly body: string;
+  readonly head: Pulls.Branch;
+  readonly base: Pulls.Branch;
+  readonly draft: boolean;
+  readonly maintainerCanModify: boolean;
+  /** A proposal's topic; null for a branch's pull. */
+  readonly topic: string | null;
+}
+
+function insertOpened(
+  access: Repo.ContextAccess,
+  acting: Issues.Acting,
+  pull: PullOpened,
+  mentions: readonly Repo.AccountId[],
+  teamMentions: readonly Repo.AccountId[] | undefined,
+  now: number,
+): number {
+  const { context } = access;
+  const { sql } = context;
+  const { title, body, head, base, draft } = pull;
+  const number = IssuesSql.allocateNumber(sql, "pull", null, now);
+  IssuesSql.insert(sql, {
+    repoId: context.entity.repoId,
+    number,
+    title,
+    body,
+    author: acting.actor,
+    isPull: true,
+    authorRelation: acting.relation,
+    milestone: null,
+    createdAt: now,
+  });
+  IssuesSql.insertMentions(sql, number, mentions);
+  IssuesXref.outgoing(context, { number, title, isPull: true }, body, now);
+  PullsSql.insert(sql, {
+    number,
+    head,
+    base,
+    draft,
+    maintainerCanModify: pull.maintainerCanModify,
+    topic: pull.topic,
+    authorChain: acting.chain ?? [],
+    waitingOn: draft
+      ? { kind: "author", accounts: [acting.actor.accountId] }
+      : { kind: "reviewers", accounts: [] },
+  });
+  PullsSql.insertRevision(
+    sql,
+    number,
+    1,
+    head.oid,
+    base.oid,
+    acting.actor,
+    now,
+  );
+  IssuesOps.emit(
+    access,
+    acting,
+    "pulls.opened",
+    pullSubject(number),
+    {
+      title,
+      draft,
+      head: pull.topic === null ? head.ref : Pulls.proposalRef(number),
+      base: base.ref,
+    },
+    now,
+    mentions,
+    teamMentions,
+  );
+  return number;
+}
+
+/**
+ * A push to refs/for/<base> with no open proposal of its author's there under its topic: a pull
+ * request whose head is the pushed commit and no branch (head ref '', fetched at
+ * refs/pull/<n>/head). In the push's transaction; the caller lists it for mergeability
+ * (MergeOps.opened). Refused like openPull: a blank or long title, a base that isn't a branch here,
+ * or no commits between it and the head.
+ */
+function openProposal(
+  access: Repo.ContextAccess,
+  acting: Issues.Acting,
+  proposal: {
+    readonly base: string;
+    readonly topic: string;
+    readonly head: Repo.Oid;
+    readonly title: string;
+    readonly body: string;
+  },
+  now: number,
+): number {
+  const { context } = access;
+  const title = IssuesOps.checkTitle(proposal.title);
+  const body = IssuesOps.checkBody(proposal.body);
+  const here = context.entity.repoId;
+  return context.storage.transactionSync(() => {
+    const base = tipOf(
+      context.sql,
+      here,
+      { ref: proposal.base, repoId: here },
+      "base",
+    );
+    if (base.oid === proposal.head)
+      invalid("no commits between " + base.ref + " and " + proposal.head);
+    return insertOpened(
+      access,
+      acting,
+      {
+        title,
+        body,
+        head: { ref: "", oid: proposal.head, repoId: here },
+        base,
+        draft: false,
+        maintainerCanModify: false,
+        topic: proposal.topic,
+      },
+      [],
+      undefined,
+      now,
+    );
   });
 }
 
@@ -2438,6 +2536,7 @@ export {
   refreshWaiting,
   checksChanged,
   openPull,
+  openProposal,
   editPull,
   moveHead,
   recordFacts,

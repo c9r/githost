@@ -16,13 +16,15 @@ const LAST = String.fromCodePoint(0x10ffff);
 
 /**
  * Every ref a client sees, by name: review refs (`refs/reviews/*`) are the server's and stay out, as
- * on today's gateway. With `prefixes`, only refs under one of them (ls-refs' ref-prefix), each a
+ * on today's gateway, and each pull request whose head is here shows as refs/pull/<n>/head (main's,
+ * and GitHub's), which a proposal's head (refs/for) is fetched by. `repoId`: this repository's. With `prefixes`, only refs under one of them (ls-refs' ref-prefix), each a
  * range of the names' index, so a narrow fetch reads only the refs it names. ref-prefix only ever
  * narrows what a client must be told, so past MAX_PREFIXES the advertisement is whole. `peel`: an
  * annotated tag's target too.
  */
 function selectAdvertised(
   sql: SqlStorage,
+  repoId: number,
   prefixes: readonly string[] | undefined,
   peel: boolean,
 ): Ref[] {
@@ -31,12 +33,20 @@ function selectAdvertised(
     prefixes.length > 0 &&
     prefixes.length <= MAX_PREFIXES;
   const ranges = narrow ? prefixes.map(() => "(name >= ? AND name < ?)") : [];
+  const within = narrow ? " AND (" + ranges.join(" OR ") + ")" : "";
+  const bounds = narrow ? prefixes.flatMap((p) => [p, p + LAST]) : [];
+  // Each side narrowed on its own, so the refs side keeps its index.
   const rows = sql
     .exec<AdvertisedRow>(
       "SELECT name, oid, peeled FROM refs WHERE name NOT LIKE 'refs/reviews/%'" +
-        (narrow ? " AND (" + ranges.join(" OR ") + ")" : "") +
+        within +
+        " UNION ALL SELECT name, oid, peeled FROM (SELECT 'refs/pull/' || number || '/head' AS name, " +
+        "head_oid AS oid, NULL AS peeled FROM pulls WHERE head_repo_id = ?) WHERE 1" +
+        within +
         " ORDER BY name",
-      ...(narrow ? prefixes.flatMap((p) => [p, p + LAST]) : []),
+      ...bounds,
+      repoId,
+      ...bounds,
     )
     .toArray();
   return rows.map((r) =>
