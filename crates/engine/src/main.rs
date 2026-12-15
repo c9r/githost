@@ -2457,6 +2457,33 @@ struct ImportReq {
     packs: Vec<String>,
     /// Ref values the import must provide (besides a bundle's own refs).
     tips: Vec<String>,
+    /// The updates asked for, (ref, old, new) with old resolved (zeros: a creation); absent: the
+    /// bundle's own refs are the updates, their old values from `current`.
+    #[serde(default)]
+    updates: Option<Vec<(String, String, String)>>,
+    /// Current values (ref, oid) of the refs a bundle's own updates may move, as far as the checks
+    /// below need them; a ref not here is a creation.
+    #[serde(default)]
+    current: Vec<(String, String)>,
+    /// A path-limited writer's scopes, as `x-githost-paths` carries them for a push (pathgrant.rs).
+    #[serde(default)]
+    paths: Option<String>,
+    /// "<default branch ref> <tip>", as `x-githost-head` carries it: what new branches' paths are
+    /// compared against.
+    #[serde(default)]
+    head: Option<String>,
+}
+
+/// An import's updates, as a push's command list would be: the ones asked for, else the bundle's
+/// own refs from their current values.
+fn import_updates(asked: Option<Vec<(String, String, String)>>, current: &[(String, String)], bundle: &[(String, String)]) -> Vec<(String, String, String)> {
+    asked.unwrap_or_else(|| {
+        let now: std::collections::HashMap<&str, &str> = current.iter().map(|(r, o)| (r.as_str(), o.as_str())).collect();
+        bundle
+            .iter()
+            .map(|(name, oid)| (name.clone(), now.get(name.as_str()).map_or_else(|| "0".repeat(40), |o| (*o).to_owned()), oid.clone()))
+            .collect()
+    })
 }
 
 /// Ingest an uploaded pack or git bundle (v2 or v3) like a push: stage, index, check
@@ -2471,7 +2498,16 @@ fn import(cfg: &Cfg, repo: &str, body: &[u8]) -> Res<serde_json::Value> {
         .header("x-githost-egress", &cfg.egress)
         .call()?;
     let mut reader = BufReader::with_capacity(1 << 20, resp.into_body().into_reader());
+    // The checks a push gets that need the objects: force pushes and merges on protected refs
+    // (protect.rs) and a path-limited writer's scopes (pathgrant.rs). A bad spec is the gateway's
+    // bug: refused, never ignored (ignoring it would pass the import).
+    let grant_spec = r.paths.as_deref().map(pathgrant::Spec::parse).transpose()?;
+    let head = r.head.as_deref().and_then(|v| {
+        let (name, tip) = v.split_once(' ')?;
+        Some((name.to_owned(), ObjectId::from_hex(tip.as_bytes()).ok()?))
+    });
     let mut refs = Vec::new();
+    let mut named = Vec::new();
     let mut tips = r.tips.clone();
     if reader.fill_buf()?.starts_with(b"# v") {
         // Each header line is bounded (an id, a space and a ref name), and so is their count: a
@@ -2500,11 +2536,17 @@ fn import(cfg: &Cfg, repo: &str, body: &[u8]) -> Res<serde_json::Value> {
                     return Err(format!("this host accepts at most {MAX_REF_UPDATES} ref updates in one import").into());
                 }
                 tips.push(oid.to_owned());
+                named.push((name.to_owned(), oid.to_owned()));
                 refs.push(serde_json::json!({"ref": name, "oid": oid}));
             }
         }
     }
-    let res = receive(cfg, repo, ReceiveReq { body_len: None, skip_parsed: 0, key: r.key, skip: 0, packs: r.packs, tips, protect: Vec::new(), paths: Vec::new(), objects: 0, max_objects: None, hooks: None, grant: None, default_update: None, updates: Vec::new() }, &mut reader)?;
+    let all = import_updates(r.updates, &r.current, &named);
+    let zero = |s: &str| s.bytes().all(|b| b == b'0');
+    let protect = all.iter().filter(|(_, o, n)| !zero(o) && !zero(n)).take(protect::MAX_REFS).cloned().collect();
+    let head_ref = head.as_ref().map(|(n, t)| (n.as_str(), *t));
+    let grant = grant_spec.map(|spec| (spec, pathgrant::wants(&all, head_ref)));
+    let res = receive(cfg, repo, ReceiveReq { body_len: None, skip_parsed: 0, key: r.key, skip: 0, packs: r.packs, tips, protect, paths: Vec::new(), objects: 0, max_objects: None, hooks: None, grant, default_update: None, updates: Vec::new() }, &mut reader)?;
     let mut v = serde_json::to_value(&res)?;
     v["refs"] = serde_json::Value::Array(refs);
     Ok(v)
@@ -3571,7 +3613,20 @@ mod ref_delta_tests {
 
 #[cfg(test)]
 mod import_header_tests {
-    use super::{read_header_line, MAX_BUNDLE_LINE};
+    use super::{import_updates, read_header_line, MAX_BUNDLE_LINE};
+
+    #[test]
+    fn an_imports_updates_are_the_asked_ones_else_the_bundles_from_current() {
+        let (a, b) = ("a".repeat(40), "b".repeat(40));
+        let asked = vec![("refs/heads/x".to_owned(), a.clone(), b.clone())];
+        assert_eq!(import_updates(Some(asked.clone()), &[], &[]), asked);
+        let current = vec![("refs/heads/main".to_owned(), a.clone())];
+        let bundle = vec![("refs/heads/main".to_owned(), b.clone()), ("refs/heads/new".to_owned(), b.clone())];
+        assert_eq!(
+            import_updates(None, &current, &bundle),
+            vec![("refs/heads/main".to_owned(), a, b.clone()), ("refs/heads/new".to_owned(), "0".repeat(40), b)]
+        );
+    }
     use std::io::BufReader;
 
     #[test]

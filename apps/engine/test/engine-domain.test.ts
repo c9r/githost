@@ -931,7 +931,11 @@ void describe("engine clients", () => {
     await r2.put(`tmp/imports/${object}`, readFileSync(bundle));
     const key = `${REPO}/1700000000004-0000-import.pack`;
     const scope: GrantScope = { read: [REPO], keys: [], forget: [] };
-    const call = async (obj: string): Promise<Response> =>
+    const main = git(work, "rev-parse", "main");
+    const call = async (
+      obj: string,
+      updates: [string, string, string][] | null = null,
+    ): Promise<Response> =>
       client("importPack", {
         grant: await grant("push", scope, REPO),
         scope,
@@ -940,15 +944,26 @@ void describe("engine clients", () => {
         object: obj,
         key,
         tips: [],
+        updates,
+        current: [],
+        head: null,
+        pathGrant: null,
       });
     const res = await call(object);
     assert.equal(res.status, 200, await res.clone().text());
     const v = record(await res.json());
     assert.equal(v.error, null);
     assert.equal(v.stored, true);
-    const main = git(work, "rev-parse", "main");
     assert.deepEqual(v.refs, [{ ref: "refs/heads/main", oid: main }]);
     assert.ok((await r2.head(`packs/${key}`)) !== null, "the pack is stored");
+    // An update gets a push's protect check (protect.rs), answered beside the refs.
+    const checked = record(
+      await (await call(object, [["refs/heads/main", main, main]])).json(),
+    );
+    assert.equal(checked.error, null);
+    assert.deepEqual(checked.protected, [
+      { ref: "refs/heads/main", forced: false, merges: false },
+    ]);
     const other = await call("r999999/00000000-0000-4000-8000-000000000001");
     assert.equal(other.status, 403);
     await other.body?.cancel();

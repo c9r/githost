@@ -1261,6 +1261,17 @@ export interface ImportRequest extends Granted, Sizing {
   key: string;
   /** Ids the import must provide besides a bundle's own refs (the asked updates' new values). */
   tips: string[];
+  /**
+   * The checks a push gets that need the objects (receive-pack's protect and path grants), for
+   * the import's updates: the asked ones as [ref, old, new] with old resolved (null: the bundle's
+   * own refs, their old values from `current`, a ref not there a creation).
+   */
+  updates: [string, string, string][] | null;
+  current: [string, string][];
+  /** The default branch and its tip: what new branches compare against; null: unborn. */
+  head: { ref: string; oid: string } | null;
+  /** A path-limited writer's scopes (pathgrant.rs Spec: `{s: paths[][]}`), for one only. */
+  pathGrant: { s: string[][] } | null;
 }
 /** A bundle's own refs, which are the updates when none are asked. */
 export interface ImportedRef {

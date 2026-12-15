@@ -853,11 +853,56 @@ export class EngineDomain extends DurableObject<EngineEnv> {
       if (typeof n === "number" && Number.isSafeInteger(n) && n >= 0)
         headers.set(name, String(n));
     }
+    // The repository's own facts for the checks a push gets (ImportRequest), passed on as the
+    // native import takes them: the strings receive-pack's headers carry. A malformed one is the
+    // caller's bug: refused, never dropped (dropping it would pass the import unchecked).
+    const strings = (n: number) => (x: unknown) =>
+      Array.isArray(x) &&
+      x.length === n &&
+      x.every((y) => typeof y === "string");
+    const updates = field("updates") ?? null;
+    const current = field("current") ?? [];
+    const head = field("head") ?? null;
+    const pathGrant = field("pathGrant") ?? null;
+    if (
+      !(
+        updates === null ||
+        (Array.isArray(updates) && updates.every(strings(3)))
+      ) ||
+      !(Array.isArray(current) && current.every(strings(2))) ||
+      !(
+        head === null ||
+        (typeof head === "object" &&
+          typeof Reflect.get(head, "ref") === "string" &&
+          typeof Reflect.get(head, "oid") === "string")
+      ) ||
+      !(pathGrant === null || typeof pathGrant === "object")
+    )
+      throw new HttpError({
+        status: 400,
+        message:
+          "updates, current, head and pathGrant must be as ImportRequest gives them",
+      });
     return this.forward(
       v,
       "/import",
       headers,
-      JSON.stringify({ object, key, packs: v.scope.keys, tips }),
+      JSON.stringify({
+        object,
+        key,
+        packs: v.scope.keys,
+        tips,
+        updates,
+        current,
+        ...(head !== null
+          ? {
+              head: `${String(Reflect.get(head, "ref"))} ${String(Reflect.get(head, "oid"))}`,
+            }
+          : {}),
+        ...(pathGrant !== null
+          ? { paths: encodeURIComponent(JSON.stringify(pathGrant)) }
+          : {}),
+      }),
     );
   }
 
