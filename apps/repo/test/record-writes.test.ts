@@ -377,6 +377,103 @@ describe("record: writes", () => {
     );
   });
 
+  it("promotes a checklist item to a child issue in one commit, the item a link to it", async () => {
+    const parentText = RecordText.issueText(
+      "Wrap the header",
+      "- [x] Measure it\n\n```\n- [ ] Shrink the logo\n```\n\n- [ ] Shrink the logo",
+      { state: "doing" },
+    );
+    const fake: Fake = {
+      files: new Map([
+        ["STATUS.md", { text: "# Web\n", oid: await blobOid("# Web\n") }],
+      ]),
+      records: [first()],
+      calls: [],
+    };
+    const out = await withCollab(async (plain) => {
+      const access = withFake(plain, fake);
+      await started(access);
+      const parent = await RecordWrites.openIssue(
+        access,
+        owner(),
+        {
+          project: "",
+          title: "Wrap the header",
+          body: parentText.slice(parentText.indexOf("\n- [x]") + 1),
+          state: "doing",
+          assignees: [],
+          labels: [],
+        },
+        T0 + 2_000,
+      );
+      await keep(fake, parent.path, parentText);
+      const plainNew = await RecordWrites.openIssue(
+        access,
+        owner(),
+        {
+          project: "",
+          title: "Unstated",
+          body: "",
+          state: null,
+          assignees: [],
+          labels: [],
+        },
+        T0 + 2_050,
+      );
+      const missing = await refused(
+        RecordWrites.promote(
+          access,
+          owner(),
+          {
+            path: parent.path,
+            item: "Measure it",
+            title: "Measure it",
+            body: "",
+          },
+          T0 + 2_100,
+        ),
+      );
+      fake.calls.length = 0;
+      const child = await RecordWrites.promote(
+        access,
+        owner(),
+        {
+          path: parent.path,
+          item: "Shrink the logo",
+          title: "Shrink the logo",
+          body: "Half the height.",
+        },
+        T0 + 2_200,
+      );
+      const row = (path: string) =>
+        RecordSql.selectFileRow(access.context.sql, "record_files", path);
+      return {
+        missing,
+        child,
+        calls: [...fake.calls],
+        tip: RefsSql.select(access.context.sql, "refs/heads/main")?.oid,
+        childFront: row(child.path)?.front,
+        parentBody: row(parent.path)?.body,
+        unstated: row(plainNew.path)?.front,
+      };
+    });
+    // A ticked item, or one in fenced code, isn't promoted.
+    expect(out.missing).toBe(422);
+    expect(out.child.path).toBe("issues/shrink-the-logo.md");
+    expect(out.child.number).toBeGreaterThan(0);
+    expect(out.tip).toBe(out.child.commit);
+    expect(out.calls.filter((c) => c === "put")).toHaveLength(1);
+    expect(JSON.parse(out.childFront ?? "{}")).toEqual({
+      state: "todo",
+      parent: "wrap-the-header.md",
+    });
+    expect(out.parentBody).toContain(
+      "```\n- [ ] Shrink the logo\n```\n\n- [Shrink the logo](shrink-the-logo.md)",
+    );
+    // A new issue without a state takes the schema's first.
+    expect(JSON.parse(out.unstated ?? "{}")).toEqual({ state: "todo" });
+  });
+
   it("the pass after a write still tells: its diff compares against what the row was, then forgets it", async () => {
     const fake: Fake = {
       files: new Map([

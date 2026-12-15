@@ -87,6 +87,15 @@ const RECORD_ROUTES: readonly Route[] = [
   },
   {
     aspect: "record",
+    method: "POST",
+    path: "/record/promote",
+    accepts: write,
+    subrequests: WRITE_SUBREQUESTS,
+    summary:
+      "Make an issue file's unticked checklist item a child issue (contents:write), {path, item, title?, body?}: one commit writing the child beside it (its parent key naming the file, its state the schema's first) and the item made a link to it. 422 when there's no such item, 409 when either file changed meanwhile. 201 with Record.Written (the child).",
+  },
+  {
+    aspect: "record",
     method: "PATCH",
     path: "/record/file",
     accepts: write,
