@@ -257,9 +257,12 @@ const heldBy = new WeakMap<object, Map<string, HeldReach>>();
 /**
  * The owner's Tenant's answer for `subject` here (`/reach/role`, one call). A read (`seal` is the
  * caller's seal grant version, or null) takes an answer at most REACH_TTL_MS old, unless the seal
- * names a newer grant than it holds; anything else asks, so a revoked role or narrowed grant holds
- * from the next write, and from reads within a minute. Without it each request by a member or
- * collaborator asked the Tenant again (program projects/platform/notebooks/choke-points.md).
+ * names a newer grant than it holds (a grant widened since: its new seal asks); anything else asks,
+ * so a revoked role or narrowed grant holds from the next write, and from reads within a minute.
+ * That minute is the window: an agent whose grant was narrowed, still on its old seal, reads as
+ * before until the held answer expires, since both name the old version. Without it each request
+ * by a member or collaborator asked the Tenant again (program
+ * projects/platform/notebooks/choke-points.md).
  */
 async function reachOf(
   access: Repo.ContextAccess,
