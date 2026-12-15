@@ -47,6 +47,8 @@ interface AuthEnv {
   readonly ADMIN_CLAIM?: string | undefined;
   readonly STRIPE_SECRET_KEY?: string | undefined;
   readonly STRIPE_WEBHOOK_SECRET?: string | undefined;
+  /** The operator's plans, JSON (plan/plan-config.ts); "" is off: nothing is limited. */
+  readonly PLANS: string;
   /** The instance's public origin. */
   readonly PUBLIC_ORIGIN: string;
   /** mcp's origin: a connector token is for exactly `<MCP_ORIGIN>/mcp` (config/worker-config.ts). */

@@ -625,19 +625,19 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     aspect: "plan",
     method: "GET",
     path: "/plan/usage",
-    accepts: [principal, service(FRONTS, "plan")],
-    subrequests: 2,
+    accepts: [principal, service(FRONTS, "plan"), service(["auth"], "plan")],
+    subrequests: 3,
     summary:
-      "Usage against the plan: the payer's Tenant's GET /usage, and for an agent its payer's Account.",
+      "Usage against the plan, with plans on (404 off): the payer's Tenant's GET /usage (1), after its reader rule: itself, an org's member (whichMembers, 1), one of its agents' Accounts (auth `plan`), or an administrator (1). At an agent: itself, its person owner or an administrator (1), then its payer's Account (1).",
   },
   {
     aspect: "plan",
     method: "PUT",
     path: "/plan",
     accepts: [principal, service(["auth"], "stripe")],
-    subrequests: 1,
+    subrequests: 2,
     summary:
-      "Set the plan: an administrator, or billing. `account/plan` reaches the Tenant, acked, before this answers.",
+      "Set a payer's plan: an administrator (1), or billing. `account/plan` reaches the Tenant, acked (1), before this answers; 503 when it hasn't, with the plan set and its delivery queued.",
   },
   {
     aspect: "billing",
