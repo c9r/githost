@@ -1382,6 +1382,10 @@ void describe("server rendering", () => {
     const activity = page.slice(page.indexOf('id="activity-h"'));
     assert.match(activity, /topic\/000/);
     assert.match(activity, /#3/);
+    // An agent reads by its own name in a sentence, as main had it: "builder-1 pushed to #3", the
+    // full name kept in the link's title.
+    assert.match(activity, /title="ada\/builder-1"[^>]*>builder-1<\/a>/);
+    assert.doesNotMatch(activity, />ada\/builder-1</);
     // ada's new branch, an hour old with no pull request, is offered; builder-1's, the head of #3, isn't.
     assert.match(page, /Compare &amp; pull request: topic\/000/);
     assert.doesNotMatch(page, /Compare &amp; pull request: agents/);
@@ -1392,6 +1396,11 @@ void describe("server rendering", () => {
     );
     // The open pull requests, as repo lists them.
     assert.match(page, /href="\/acceptance\/atlas\/pull\/3"/);
+    // Its author by their own name too: "by builder-1 into main".
+    assert.match(
+      page,
+      /title="ada\/builder-1"[^>]*>builder-1<\/span>(<span[^>]*> \(agent\)<\/span>)?<\/span> into/,
+    );
     // identify, the unread count, the repository (2), refs (2) and their counts, log, pulls, README,
     // record, people, the read marker and the watches (the root has no status file).
     assert.equal(res.headers.get("x-githost-web-subrequests"), "14");
