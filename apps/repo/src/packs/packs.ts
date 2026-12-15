@@ -8,7 +8,11 @@
 // request and answer are in test/fixtures/packs/, which callers' tests replay.
 
 import type { Fetcher, ReadableStream } from "@cloudflare/workers-types";
-import type { CodeAction, CodeResult } from "@githost/engine/contract";
+import type {
+  CodeActions,
+  CodeResult,
+  CodeStreams,
+} from "@githost/engine/contract";
 
 /**
  * What git holds to call repo: RepoService alone (config/workers.ts: git binds no Domain and no
@@ -195,20 +199,59 @@ export interface SurfaceAccess {
 
 /**
  * A code read: RepoService resolves the repository, the Repo DO authorizes the claim's principal to
- * read it and states the pack grant, and EngineDomain answers (3 calls in RepoService, 1 in the
- * surface). `params` are the action's own, as today; each action's answer type lives in the engine's
- * contract (apps/engine/src/engine.ts), added by whoever ports its first caller.
+ * read it, resolves refs named in `params` and fills in what is Repo state (branch and tag tips,
+ * the default branch, protection, an archive's prefix), and EngineDomain answers; for commits, log,
+ * history and blame the Repo DO joins who pushed each commit (3 calls in RepoService, 1 in the
+ * surface). Each action's params and answer are the engine's contract's (CodeActions, CodeStreams).
  */
-export interface CodeReadRequest {
+export interface CodeReadRequest<
+  A extends keyof CodeActions = keyof CodeActions,
+> {
   repo: RepoName;
-  action: CodeAction;
-  params: { [k: string]: unknown };
+  action: A;
+  params: CodeActions[A]["params"];
+}
+
+/** A streamed read (blob, archive): its params are the engine contract's CodeStreams. */
+export interface CodeStreamRequest<
+  A extends keyof CodeStreams = keyof CodeStreams,
+> {
+  repo: RepoName;
+  action: A;
+  params: CodeStreams[A];
+}
+
+/** A JSON action's answer. */
+export interface CodeAnswered<T> {
+  ok: true;
+  value: T;
+}
+
+/** A streamed action's answer: the bytes, and the blob's or commit's oid, size and resolved ref. */
+export type CodeStreamed = { ok: true } & Omit<
+  Extract<CodeResult, { kind: "stream" }>,
+  "kind"
+>;
+
+/**
+ * A read the repository could answer but the action couldn't: the engine's `{error}` (404
+ * "directory not found", 422 a timeout) or the Repo DO's `{message}` (404 "unknown ref X").
+ */
+export interface CodeFailed {
+  ok: false;
+  status: number;
+  value: unknown;
 }
 
 export interface CodeClient {
-  /** RepoService POST /code/:action: the engine's answer, or a refusal (not-found for missing and unreadable alike). */
-  read(
+  /** RepoService POST /code/:action for a JSON action: its answer, a failure, or a refusal (not-found for missing and unreadable alike). */
+  read<A extends keyof CodeActions>(
     access: SurfaceAccess,
-    req: CodeReadRequest,
-  ): Promise<CodeResult | Refused>;
+    req: CodeReadRequest<A>,
+  ): Promise<CodeAnswered<CodeActions[A]["answer"]> | CodeFailed | Refused>;
+  /** RepoService POST /code/:action for a streamed action (blob, archive). */
+  stream<A extends keyof CodeStreams>(
+    access: SurfaceAccess,
+    req: CodeStreamRequest<A>,
+  ): Promise<CodeStreamed | CodeFailed | Refused>;
 }
