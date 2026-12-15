@@ -2360,4 +2360,50 @@ describe("record: issue files by number", () => {
       expect((await asked(access, "GET", "/issues/999")).status).toBe(404);
     });
   });
+
+  it("adds an assignee written bare under its login, once, and takes one off, leaving other names", async () => {
+    const fake: Fake = {
+      files: new Map([
+        ["STATUS.md", { text: "# Web\n", oid: await blobOid("# Web\n") }],
+      ]),
+      records: [first()],
+      calls: [],
+    };
+    await withCollab(async (plain) => {
+      const access = withFake(plain, fake);
+      await started(access);
+      const front = {
+        state: "todo",
+        assignees: ["Helper", "bob", "nobody-here"],
+        labels: [],
+      };
+      const made = await RecordWrites.openIssue(
+        access,
+        owner(),
+        { project: "", title: "Ship", body: "", parent: null, ...front },
+        T0,
+      );
+      await keep(fake, made.path, RecordText.issueText("Ship", "", front));
+      const path = `/issues/${String(made.number)}/assignees`;
+      const added = await asked(access, "POST", path, { assignees: [AGENT] });
+      expect(at(added.json, "file", "assignees")).toEqual([
+        "bob",
+        "nobody-here",
+        "octo/helper",
+      ]);
+      await keep(
+        fake,
+        made.path,
+        RecordText.issueText("Ship", "", {
+          ...front,
+          assignees: ["bob", "nobody-here", "octo/helper"],
+        }),
+      );
+      const removed = await asked(access, "DELETE", path, { assignees: [9] });
+      expect(at(removed.json, "file", "assignees")).toEqual([
+        "nobody-here",
+        "octo/helper",
+      ]);
+    });
+  });
 });

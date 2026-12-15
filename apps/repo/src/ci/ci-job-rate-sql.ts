@@ -1,4 +1,4 @@
-// What running jobs' tokens have used of the API (migrations/ci 0020). Only ci-job-rate-ops.ts
+// What running jobs' tokens have used of the API (migrations/ci 0022). Only ci-job-rate-ops.ts
 // writes it, inside its own transaction.
 import type { SqlStorage } from "@cloudflare/workers-types";
 

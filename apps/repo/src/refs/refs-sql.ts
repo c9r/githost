@@ -145,6 +145,19 @@ function targetsWithPrefix(sql: SqlStorage, prefix: string): string[] {
   return second === undefined ? [first] : [first, second];
 }
 
+/** The branches whose tip is `oid`, by name, at most `limit`: a seek of refs_target. */
+function branchesAt(sql: SqlStorage, oid: string, limit: number): string[] {
+  return sql
+    .exec<{ name: string }>(
+      "SELECT name FROM refs WHERE COALESCE(peeled, oid) = ? AND name >= 'refs/heads/' " +
+        "AND name < 'refs/heads0' ORDER BY name LIMIT ?",
+      oid,
+      limit,
+    )
+    .toArray()
+    .map((r) => r.name);
+}
+
 type RefCountsRow = { readonly branches: number; readonly tags: number };
 
 /** How many branches and tags: two ranges of the primary key. */
@@ -596,6 +609,7 @@ export {
   hasRefs,
   selectRefs as selectMany,
   targetsWithPrefix,
+  branchesAt,
   countRefs as count,
   selectFacts,
   applyRefCommands as apply,

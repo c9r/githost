@@ -156,7 +156,7 @@ export const area: Area = {
       main: "apps/gateway/src/api.ts:240",
       check:
         "GET /api/repos/:r (backup.ts's check that a restore's repository doesn't exist yet) is authorized as every /api/repos/:r route (404 when the caller can't read it).",
-      system: "apps/api/src/rest/rest-ops.ts:409",
+      system: "apps/api/src/rest/rest-ops.ts:457",
       anchor: "async function getRepo(",
       status: "same",
       how: "backup.ts asks GET /api/v3/repos/:owner/:repo instead, which answers 404 both for no such repository and for one the caller can't read (the Repo's GET / refuses before anything is shown; packages/rest repos.ts getRepo), as every /api/repos/:r route did on main.",
@@ -242,7 +242,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/plan.ts:93",
       check:
         "GET /api/v3/admin/accounts/:login/plan is for site administrators only (404).",
-      system: "apps/api/src/admin/admin-account-backup.ts:180",
+      system: "apps/api/src/admin/admin-account-backup.ts:188",
       anchor: "async function getAdminPlan(",
       status: "same",
       how: "siteAdminOr404 turns the site-administrator refusal into 404, as main answers, so the export reads it as plans off and continues; the plan and its assignment come from the Account object on the administrator's seal (test/admin.test.ts).",
@@ -254,7 +254,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/plan.ts:102",
       check:
         "PUT /api/v3/admin/accounts/:login/plan (a restore adds source and changed_at) is for site administrators only (404).",
-      system: "apps/api/src/admin/admin-account-backup.ts:207",
+      system: "apps/api/src/admin/admin-account-backup.ts:215",
       anchor: "async function putAdminPlan(",
       status: "different",
       how: "The same 404 for anyone not a site administrator, and a restore keeps its reason and changed_at; but the assignment is always recorded as the administrator's, whatever its source was, because a plan bought through billing on one instance isn't billed on another, so claiming that source would misstate who pays (test/admin.test.ts).",
@@ -266,7 +266,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/agents.ts:797",
       check:
         "PATCH /api/v3/admin/users/:login/rate_limit is for site administrators only (403), with the CSRF check for a cookie.",
-      system: "apps/api/src/admin/admin-account-backup.ts:255",
+      system: "apps/api/src/admin/admin-account-backup.ts:262",
       anchor: "async function patchRateLimit(",
       status: "same",
       how: "siteAdmin answers 403 for anyone not a site administrator before the Account object is touched; caps that aren't positive whole numbers are 422. There's no CSRF check because api takes bearer credentials only, never a cookie, so the cross-site request it guards against can't carry one (test/admin.test.ts).",
@@ -290,7 +290,7 @@ export const area: Area = {
       main: "apps/gateway/src/api.ts:1393",
       check:
         "PUT /api/admin/accounts/:login/grant (an agent's grant, by repository name) is for administrators only, and never a fine-grained token's (403).",
-      system: "apps/api/src/admin/admin-accounts.ts:264",
+      system: "apps/api/src/admin/admin-accounts.ts:276",
       anchor: "const { caller, req } = await siteAdmin(call);",
       status: "same",
       how: "api's PUT /api/admin/accounts/:login/grant (admin/admin-accounts.ts) asks auth's site-admin (403) after adminCaller refuses an agent, a connector or a fine-grained token (403), as main. It takes main's grant shape (422 with main's words), resolves its repositories by name on the directory's primary (422 for one not here), and the agent's Account sets it on PUT /grant with S(api, admin) only: once, while it has the restore's empty grant (409 after), and within its creator's when that's an agent (422), as main's (test/admin.test.ts, auth test/workerd/agents.test.ts).",

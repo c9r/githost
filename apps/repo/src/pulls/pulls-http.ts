@@ -38,6 +38,7 @@ import * as MergeQueueOps from "../merge-queue/merge-queue-ops.ts";
 import * as MergeQueuePath from "../merge-queue/merge-queue-path.ts";
 import * as Path from "../merge-queue/merge-queue-path.ts";
 import * as PullsChecks from "./pulls-checks.ts";
+import { withHunks } from "./pulls-hunks.ts";
 import * as PullsOps from "./pulls-ops.ts";
 import * as PullsParse from "./pulls-parse.ts";
 import { PULLS_ROUTES } from "./pulls-routes.ts";
@@ -390,8 +391,17 @@ async function routePulls(
       );
     }
     case "POST /pulls/:number(\\d+)/reviews": {
-      const review = PullsParse.parseReview(await readBody(request));
-      const acting = await reviewer(access, number(), review.event);
+      const asked = PullsParse.parseReview(await readBody(request));
+      const acting = await reviewer(access, number(), asked.event);
+      const review = {
+        ...asked,
+        comments: await withHunks(
+          access,
+          number(),
+          asked.comments ?? [],
+          asked.commitOid ?? null,
+        ),
+      };
       return json(
         tx(() => {
           const r = PullsOps.submitReview(
@@ -416,8 +426,17 @@ async function routePulls(
       );
     }
     case "POST /pulls/:number(\\d+)/reviews/pending/comments": {
-      const comment = PullsParse.parseLineComment(await readBody(request));
+      const asked = PullsParse.parseLineComment(await readBody(request));
       const acting = await writer(access, "pulls:review");
+      const review = PullsSql.selectPendingReview(
+        sql,
+        number(),
+        acting.actor.accountId,
+      );
+      const [comment = asked] =
+        review === undefined
+          ? []
+          : await withHunks(access, number(), [asked], review.commitOid);
       PullsOps.addPendingComment(access, acting, number(), comment, now);
       return json(
         PullsOps.pendingReview(access, acting, number()) ??
@@ -573,8 +592,14 @@ async function routePulls(
       );
     }
     case "POST /pulls/:number(\\d+)/comments": {
-      const comment = PullsParse.parseLineComment(await readBody(request));
+      const asked = PullsParse.parseLineComment(await readBody(request));
       const acting = await writerOrJob(access, "pulls:write");
+      const [comment = asked] = await withHunks(
+        access,
+        number(),
+        [asked],
+        null,
+      );
       return json(
         PullsOps.commentOnLine(access, acting, number(), comment, now),
         201,

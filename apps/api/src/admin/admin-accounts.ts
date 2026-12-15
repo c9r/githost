@@ -48,6 +48,7 @@ import { parsePaths } from "@githost/repo/paths";
 import { normalizePattern, validPattern } from "@githost/repo/patterns";
 import type { IdentityRestoreBody } from "@githost/auth/service";
 import { HttpError } from "@githost/lib/http-error";
+import { unknownFields } from "@githost/rest/body";
 import {
   adminAccess,
   adminCaller,
@@ -171,6 +172,15 @@ async function deletePrincipalToken(
 /** main's grant limits: repositories and ref patterns. */
 const MAX_GRANT_REPOS = 100;
 const MAX_GRANT_REFS = 20;
+/** `expiresAt`: main's older name for `expires_at`. */
+const GRANT_FIELDS = [
+  "permissions",
+  "repositories",
+  "refs",
+  "paths",
+  "expires_at",
+  "expiresAt",
+] as const;
 const REQUIRED = "grant: required (an agent's grant can't be removed)";
 
 const unprocessable = (message: string): never => {
@@ -192,6 +202,8 @@ function grantInputOf(v: unknown, now: number): GrantInput {
     return unprocessable(
       'grant must be an object: {"permissions", "repositories", "refs"?, "paths"?, "expires_at"?}',
     );
+  const unknown = unknownFields(v, GRANT_FIELDS);
+  if (unknown !== undefined) return unprocessable("grant: " + unknown);
   const p = v["permissions"];
   if (!isRecord(p))
     return unprocessable(
@@ -312,7 +324,7 @@ async function putAccountGrant(
       token: (await adminAccess(call.env, caller, req)).token,
     },
     { accountId: agent.id },
-    { grant },
+    { grant, version: null },
   );
   const set = view.grant ?? grant;
   return Response.json({

@@ -762,9 +762,7 @@ export async function namedByIds(
   if (unique.length > MAX_NAMED) throw new TooMany(unique.length);
   const people = unique.filter((id) => !isAgentId(id) && id !== JOB_ID);
   const owned = unique.filter(isAgentId);
-  const job: [number, NamedAccount][] = unique.includes(JOB_ID)
-    ? [[JOB_ID, jobAccount]]
-    : [];
+  const job = jobIn(unique);
   if (people.length === 0 && owned.length === 0)
     return { accounts: new Map(job), agents: new Map() };
   const [a, g] = await batch(r, [accountsIn(people), agentsIn(owned)] as const);
@@ -774,6 +772,36 @@ export async function namedByIds(
       ...a.map((x): [number, NamedAccount] => [x.id, account(x)]),
     ]),
     agents: new Map(g.map((x) => [x.id, agent(x)])),
+  };
+}
+
+/** A CI job's token, if `ids` names it: it has no row to read. */
+const jobIn = (ids: readonly number[]): [number, NamedAccount][] =>
+  ids.includes(JOB_ID) ? [[JOB_ID, jobAccount]] : [];
+
+/**
+ * namedByIds, and ready repositories by id (at most MAX_LOOKUP) with their owners' names, in the same
+ * one batch: what a webhook's body names, a pull request from a fork included.
+ */
+export async function namedByIdsWithRepos(
+  r: Reads,
+  ids: readonly number[],
+  repoIds: readonly number[],
+): Promise<Named & { readonly repos: Map<number, DirectoryRepo> }> {
+  const unique = [...new Set(ids)];
+  if (unique.length > MAX_NAMED) throw new TooMany(unique.length);
+  const [a, g, found] = await batch(r, [
+    accountsIn(unique.filter((id) => !isAgentId(id) && id !== JOB_ID)),
+    agentsIn(unique.filter(isAgentId)),
+    reposByIdsQuery([...new Set(repoIds)]),
+  ] as const);
+  return {
+    accounts: new Map([
+      ...jobIn(unique),
+      ...a.map((x): [number, NamedAccount] => [x.id, account(x)]),
+    ]),
+    agents: new Map(g.map((x) => [x.id, agent(x)])),
+    repos: new Map(found.map((x) => [x.id, repo(x)])),
   };
 }
 

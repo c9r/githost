@@ -31,6 +31,26 @@ void test("an issue's entries leave out its opening and come in time order", () 
   );
 });
 
+void test("a merge's closed event, which names no commit, has no row; an earlier close keeps its own", () => {
+  const got = pullEntries({
+    comments: [],
+    events: [
+      ev(10, "closed", 2),
+      ev(11, "reopened", 3),
+      ev(12, "closed", 9),
+      ev(13, "merged", 9, "abc"),
+    ],
+    reviews: [],
+    loose: [],
+    withThreads: new Set<number>(),
+    merged: true,
+  });
+  assert.deepEqual(
+    got.map((x) => (x.k === "event" ? `${x.e.event}:${String(x.e.id)}` : x.k)),
+    ["closed:10", "reopened:11"],
+  );
+});
+
 void test("a merged pull request says its merge once, and an empty commenting review says nothing", () => {
   const got = pullEntries({
     comments: [comment(1, 2)],

@@ -53,27 +53,51 @@ const TOLD_REASONS: readonly Inbox.Reason[] = [
   "comment",
   "decision",
   "state_change",
+  "goal_closed",
+  "next",
 ];
 
 /** Whom an event tells by name: its payload's `tell`, `[{accountId, reason}]`, as far as it reads. */
 /** The most accounts one event's `tell` reaches; the rest are dropped. */
 const TELL_MAX = 20;
 
-function toldOf(
+/** Whom an event tells by name, and how a comment that mentions them asked to be heard. */
+interface Told {
+  readonly accountId: number;
+  readonly reason: Inbox.Reason;
+  readonly reach: Inbox.ReachChoice | null;
+}
+
+const reachOf = (v: unknown): Inbox.ReachChoice | null =>
+  v === "now" || v === "send" ? v : null;
+
+/**
+ * How `accountId` was asked to hear an event's text: its payload's judged choices (issues-reach.ts),
+ * which name only those it mentions.
+ */
+function choiceFor(
   event: Events.Val,
-): { readonly accountId: number; readonly reason: Inbox.Reason }[] {
+  accountId: number,
+): Inbox.ReachChoice | null {
+  const reach = event.payload.reach;
+  return typeof reach === "object" && reach !== null
+    ? reachOf(Reflect.get(reach, String(accountId)))
+    : null;
+}
+
+function toldOf(event: Events.Val): Told[] {
   const tell = event.payload.tell;
   if (!Array.isArray(tell)) return [];
   // Bounded so a payload can't fan out without limit: a decision names a handful of accounts.
   const items: readonly unknown[] = tell.slice(0, TELL_MAX);
-  const out: { accountId: number; reason: Inbox.Reason }[] = [];
+  const out: Told[] = [];
   for (const t of items) {
     if (typeof t !== "object" || t === null) continue;
     const accountId: unknown = Reflect.get(t, "accountId");
     const given: unknown = Reflect.get(t, "reason");
     const reason = TOLD_REASONS.find((r) => r === given);
     if (typeof accountId === "number" && reason !== undefined)
-      out.push({ accountId, reason });
+      out.push({ accountId, reason, reach: reachOf(Reflect.get(t, "reach")) });
   }
   return out;
 }
@@ -93,6 +117,7 @@ function recordFile(
     typeof event.payload.title === "string" ? event.payload.title : path;
   const number =
     typeof event.payload.number === "number" ? event.payload.number : undefined;
+  const told = toldOf(event);
   const recipients = NotifyRecipients.recipients({
     type: event.type,
     actorId: event.actor?.accountId ?? null,
@@ -102,7 +127,7 @@ function recordFile(
     // A file's team mentions are folded into its tells by the record pass (plat-md's shape).
     teamMentions: [],
     named: null,
-    told: toldOf(event),
+    told,
   });
   const base: Inbox.Delivery = {
     event: "r" + String(entity.repoId) + "." + String(event.seq),
@@ -142,11 +167,34 @@ function recordFile(
     admin: false,
     at: event.at,
   };
+  const stateOf = (
+    accountId: number,
+    reason: Inbox.Reason | null,
+  ): Inbox.SlotState => {
+    const { subject, own } = NotifyState.fileChange(event, accountId);
+    return NotifyState.stateFor(event, base.event, subject, own, reason);
+  };
   for (const [accountId, reason] of recipients)
     outbox.put(Notify.inboxDest(accountId), {
       type: "inbox/delivery",
       at: event.at,
-      delivery: { ...base, reason },
+      delivery: {
+        ...base,
+        reason,
+        state: stateOf(accountId, reason),
+        reach: told.find((x) => x.accountId === accountId)?.reach ?? null,
+      },
+    });
+  // The actor's own change, where it's one of the file's people: a look, as on an issue.
+  if (event.actor !== null && event.payload.look === true)
+    outbox.put(Notify.inboxDest(event.actor.accountId), {
+      type: "inbox/delivery",
+      at: event.at,
+      delivery: {
+        ...base,
+        look: true,
+        state: stateOf(event.actor.accountId, null),
+      },
     });
 }
 
@@ -233,7 +281,12 @@ function record(
     outbox.put(Notify.inboxDest(accountId), {
       type: "inbox/delivery",
       at: event.at,
-      delivery: { ...base, reason, state: stateOf(accountId, reason) },
+      delivery: {
+        ...base,
+        reason,
+        state: stateOf(accountId, reason),
+        reach: choiceFor(event, accountId),
+      },
     });
   // The actor's own change is a look: their thread on the item is read up to it. A job's token has no inbox.
   if (event.actor !== null && event.actor.accountId > 0)

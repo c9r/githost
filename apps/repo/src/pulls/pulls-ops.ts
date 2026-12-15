@@ -745,6 +745,7 @@ function recordFacts(
     if (row.headOid !== facts.head) return false;
     const shown =
       row.mergeable !== facts.mergeable ||
+      row.commits !== facts.commits ||
       row.additions !== facts.additions ||
       row.deletions !== facts.deletions ||
       row.changedFiles !== facts.changedFiles;

@@ -44,6 +44,7 @@ import * as FeedSql from "./feed/feed-sql.ts";
 import * as IngestOps from "./ingest/ingest-ops.ts";
 import * as FeedOps from "./feed/feed-ops.ts";
 import * as IngestSql from "./ingest/ingest-sql.ts";
+import * as ReachAskersOps from "./reach/reach-askers-ops.ts";
 import * as ReachOps from "./reach/reach-ops.ts";
 import * as ReachSql from "./reach/reach-sql.ts";
 import {
@@ -51,7 +52,8 @@ import {
   isRole,
   type AgentGrant,
   type BulkAccessBody,
-  type InvitationCreate,
+  type GrantPut,
+  type InvitationAsk,
   type InvitationsAnswer,
   type MemberRole,
   type MembersAnswer,
@@ -249,6 +251,20 @@ function refsOf(v: unknown): readonly string[] | null {
     : contract("refs must be a non-empty list of ref patterns, or null");
 }
 
+/** A limit a change may leave out, to stay as it is: undefined when it does. */
+function ifGiven<T>(v: unknown, read: (v: unknown) => T): T | undefined {
+  return v === undefined ? undefined : read(v);
+}
+
+/** A restored grant's limits, each said: one left out could only be lost. */
+function bothLimits(body: Json): Pick<GrantPut, "refs" | "paths"> {
+  if (body.refs === undefined || body.paths === undefined)
+    return contract(
+      "refs and paths must each be a list, or null for every one",
+    );
+  return { refs: refsOf(body.refs), paths: pathsOf(body.paths) };
+}
+
 /** A grant's or invitation's folders and files: normalized, or null for every path. */
 function pathsOf(v: unknown): readonly string[] | null {
   if (v === undefined || v === null) return null;
@@ -285,7 +301,7 @@ function roleOf(v: unknown): Role {
   return isRole(v) ? v : contract("role must be a repository role");
 }
 
-function invitationOf(body: Json): InvitationCreate {
+function invitationOf(body: Json): InvitationAsk {
   if (!isInt(body.inviteeId)) return contract("inviteeId must be an id");
   if (body.kind === "org") {
     if (!isMemberRole(body.role))
@@ -306,8 +322,8 @@ function invitationOf(body: Json): InvitationCreate {
       repoId: body.repoId,
       inviteeId: body.inviteeId,
       role: roleOf(body.role),
-      refs: refsOf(body.refs),
-      paths: pathsOf(body.paths),
+      refs: ifGiven(body.refs, refsOf),
+      paths: ifGiven(body.paths, pathsOf),
     };
   }
   return contract("kind must be org or repo");
@@ -518,8 +534,18 @@ class TenantDomain extends DurableObject<Env> {
         return json(IngestOps.deliver(context, await readObject(request)));
       case "directory":
         return this.directory(access, key, url, params, request);
-      case "reach":
-        return this.reach(access, key, url, params, request);
+      case "reach": {
+        const { epoch } = context.entity;
+        const answer = await this.reach(access, key, url, params, request);
+        // A change here holds on the next read of the repositories told, before this answers; the
+        // queue tells any more of them (reach-askers-ops.ts).
+        if (request.method !== "GET" && context.entity.epoch !== epoch)
+          await ReachAskersOps.tell(
+            context,
+            params["repoId"] === undefined ? null : param(params, "repoId"),
+          );
+        return answer;
+      }
       case "usage":
         return this.usage(access, key, request);
       case "feed":
@@ -1061,17 +1087,17 @@ class TenantDomain extends DurableObject<Env> {
       }
       case "PUT /reach/access/:repoId/:accountId": {
         const body = await readObject(request);
-        await ReachOps.putAccess(
+        const grant: GrantPut = await ReachOps.putAccess(
           access,
           param(params, "repoId"),
           param(params, "accountId"),
           {
             role: roleOf(body.role),
-            refs: refsOf(body.refs),
-            paths: pathsOf(body.paths),
+            refs: ifGiven(body.refs, refsOf),
+            paths: ifGiven(body.paths, pathsOf),
           },
         );
-        return noContent();
+        return json(grant);
       }
       case "PUT /reach/restore/base": {
         const body = await readObject(request);
@@ -1088,8 +1114,7 @@ class TenantDomain extends DurableObject<Env> {
           param(params, "accountId"),
           {
             role: roleOf(body.role),
-            refs: refsOf(body.refs),
-            paths: pathsOf(body.paths),
+            ...bothLimits(body),
           },
         );
         return noContent();

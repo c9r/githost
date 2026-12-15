@@ -202,7 +202,13 @@ void describe("pulls: list, read, edit, merge", () => {
       ORIGIN + "/api/v3/repos/mona/kiosk/pulls/" + String(p.number),
     );
     assert.equal(p.base.repo.private, false);
-    within(counts, BOUNDS.getPull, 4);
+    // What the merge gate says: GitHub's mergeable_state, and each blocker with what to do.
+    assert.equal(p.mergeable_state, "blocked");
+    assert.deepEqual(
+      p.merge_blockers?.map((b) => [b.rule, b.reason, b.scope]),
+      [["required_pull_request_reviews", "approval required", "pull"]],
+    );
+    within(counts, BOUNDS.getPull, 5);
     const e = await editPull(deps, "mona", "kiosk", 5, { body: "Shorter." });
     assert.equal(e.body, "Shorter.");
     await assert.rejects(

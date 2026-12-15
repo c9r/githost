@@ -63,13 +63,15 @@ type ShellEventType =
   | "releases.edited"
   | "releases.deleted"
   | "runs.requested"
+  /** A fork's held run approved, by its approver. Ours: GitHub has no event for it. */
+  | "runs.approved"
   | "runs.in_progress"
   | "runs.completed"
   | "jobs.queued"
   | "jobs.waiting"
   | "jobs.in_progress"
   | "jobs.completed"
-  | "suites.requested"
+  /** The one suite event GitHub sends a repository's webhooks: `requested` goes only to Apps. */
   | "suites.completed"
   | "checks.created"
   | "checks.completed"
