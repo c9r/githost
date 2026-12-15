@@ -24,9 +24,24 @@ interface RoleQuery {
 
 const MAX_CHAIN = 8;
 
+/**
+ * A direct grant's narrowing, for can(): its refs or paths apply when the account's other sources
+ * give less than write (gateway auth/can.ts refScopes and pathScopes). One per account, the
+ * principal's first, then each chain link's; `login` is for the refusal ("builder-7's grant").
+ */
+interface GrantScope {
+  readonly accountId: number;
+  readonly login: string;
+  readonly patterns: readonly string[];
+}
+
 interface RoleAnswer {
   readonly role: Role | null;
   readonly epoch: number;
+  /** Ref patterns narrowing writes; empty when no grant narrows them. */
+  readonly refs: readonly GrantScope[];
+  /** Folders and files narrowing writes; empty when no grant narrows them. */
+  readonly paths: readonly GrantScope[];
 }
 
 /** `POST /reach/members/which`: which of these accounts are the org's members, and which its owners. */
@@ -66,6 +81,10 @@ interface Team extends TeamPut {
 
 interface GrantPut {
   readonly role: Role;
+  /** Ref patterns the grant's writes are limited to; null: every ref. */
+  readonly refs: readonly string[] | null;
+  /** Folders and files the grant's writes are limited to; null: every path. */
+  readonly paths: readonly string[] | null;
 }
 
 type InvitationKind = "org" | "repo";
@@ -145,6 +164,7 @@ export type {
   MemberRole,
   RoleQuery,
   RoleAnswer,
+  GrantScope,
   WhichBody,
   WhichAnswer,
   MemberPut,
