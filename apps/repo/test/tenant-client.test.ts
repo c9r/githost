@@ -81,6 +81,11 @@ const CASES: Readonly<Record<keyof typeof F, Case>> = {
     call: (a) =>
       TenantClient.roles(a, org, F.apiReachLearnsNothingForAStranger.body),
   },
+  webReachLearnsNothingForAStranger: {
+    f: F.webReachLearnsNothingForAStranger,
+    call: (a) =>
+      TenantClient.roles(a, org, F.webReachLearnsNothingForAStranger.body),
+  },
   acceptanceGrantsWritersAndReaders: {
     f: F.acceptanceGrantsWritersAndReaders,
     call: (a) =>
