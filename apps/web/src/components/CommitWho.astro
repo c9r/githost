@@ -1,7 +1,7 @@
 ---
 /**
  * Who a commit is from: its author first, as the record summary says it (on a mirror the pusher is
- * the sync identity, never the headline), then "pushed by" the pusher only when that's someone else
+ * the sync identity, never the headline), when it was committed, then "pushed by" the pusher only when that's someone else
  * (verified: the host recorded the push), whom they act for, and the session behind it. One line,
  * the same wherever a commit is listed (the Code tab, a file, commits, a commit).
  *
@@ -43,13 +43,15 @@ const linked = Astro.locals.me !== null;
   <span class="cw-who" title={by || !pusher ? `${c.author.email}: the author the commit names` : pushedTitle}>
     <Who name={author} kind={pusher === author ? kind : undefined} link={pusher === author} forWhom={pusher === author ? owner : undefined} size={size} />
   </span>
+  {/* The date beside the author it belongs to, before who pushed it: after the push it read as the
+     push's (design-head, 2026-12-15). */}
+  {when && <span class="cw-when"><Time at={at} title={`committed ${absolute(at)}`} /></span>}
   {by && (
     <span class="cw-by" title={pushedTitle}>
       pushed by {linked ? <a href={profilePath(by)}>{by}</a> : by}{owner !== undefined && <> for {linked ? <a href={profilePath(owner)}>{owner}</a> : owner}</>}
     </span>
   )}
   {!pusher && <span class="cw-none" title="This commit arrived in the same push as a newer one; the ref log names who pushed it.">within a push</span>}
-  {when && <span class="cw-when"><Time at={at} title={`committed ${absolute(at)}`} /></span>}
   {session && sessionUrl && <Session url={sessionUrl} commit={c.oid} />}
 </span>
 <style>
