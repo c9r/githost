@@ -16,6 +16,7 @@ import { expectFixtureAnswer } from "./domain-replay.ts";
 import { CI_FIXTURES } from "./fixtures/ci.ts";
 import { PROTECTION_FIXTURES } from "./fixtures/protection.ts";
 import { COLLAB_FIXTURES } from "./fixtures/collab.ts";
+import { COMMITS_FIXTURES } from "./fixtures/commits.ts";
 import { ACCOUNTS, REPOS, type Caller } from "./fixtures/fixture.ts";
 import { TEST_KEYS } from "./keys.ts";
 import { testSeal } from "./seal.ts";
@@ -565,6 +566,7 @@ describe("the collab fixtures, replayed against the Domain", () => {
     ...Object.values(COLLAB_FIXTURES),
     ...Object.values(CI_FIXTURES),
     ...Object.values(PROTECTION_FIXTURES),
+    ...Object.values(COMMITS_FIXTURES),
   ]) {
     it(f.name, async () => {
       const stub = await world();
