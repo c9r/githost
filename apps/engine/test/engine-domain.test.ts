@@ -518,4 +518,32 @@ void describe("engine clients", () => {
     assert.deepEqual(record(await res.json()), { deleted: 1 });
     assert.deepEqual(await listed(), [packKey]);
   });
+
+  void it("puts a pack Repo built under its own push grant, once, and nowhere else", async () => {
+    const scope: GrantScope = { read: [REPO], keys: [], forget: [] };
+    const push = await grant("push", scope, REPO);
+    const key = `${REPO}/1700000000999-commit.pack`;
+    // A real pack of the pushed history, as commit.wasm's would be: the engine stores bytes as given.
+    const pack = new Uint8Array(
+      execFileSync("git", ["-C", work, "pack-objects", "--stdout", "--revs"], {
+        input: "HEAD\n",
+      }),
+    );
+    const put = (g: string, k: string): Promise<Response> =>
+      client("put", { grant: g, scope, key: k }, pack);
+    const res = await put(push, key);
+    assert.equal(res.status, 200, await res.clone().text());
+    assert.deepEqual(record(await res.json()), { key, bytes: pack.byteLength });
+    const stored = await (
+      await mf.getR2Bucket("packs", "githost-engine")
+    ).get(`packs/${key}`);
+    assert.ok(stored !== null);
+    assert.deepEqual(new Uint8Array(await stored.arrayBuffer()), pack);
+    assert.equal((await put(push, key)).status, 409);
+    assert.equal(
+      (await put(await grant("fetch", scope), `${REPO}/other.pack`)).status,
+      403,
+    );
+    assert.equal((await put(push, "r999999/other.pack")).status, 403);
+  });
 });
