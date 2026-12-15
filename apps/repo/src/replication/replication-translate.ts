@@ -2,6 +2,7 @@
 // translated in the transaction that records it, into the Tenant's shapes (tenant/ingest/ingest.ts).
 // It reads only this repository's rows (the repository, an issue or pull request), never a call.
 import * as IssuesSql from "../issues/issues-sql.ts";
+import * as MergeQueueSql from "../merge-queue/merge-queue-sql.ts";
 import * as PullsSql from "../pulls/pulls-sql.ts";
 import * as RefsSql from "../refs/refs-sql.ts";
 import type * as Events from "../events/events.ts";
@@ -122,6 +123,26 @@ function searchText(sql: SqlStorage, number: number, body: string): string {
   return last >= 0xd800 && last <= 0xdbff ? cut.slice(0, -1) : cut;
 }
 
+/** A pull's merge queue entry as the Tenant keeps it: its base and seq place it, at read. */
+function queueOf(sql: SqlStorage, number: number): Reviews.Queue | null {
+  const e = MergeQueueSql.selectEntry(sql, number);
+  if (e === undefined) return null;
+  return {
+    base: e.base,
+    seq: e.seq,
+    state:
+      e.state === "queued" || e.state === "failed"
+        ? e.state
+        : e.state === "locked"
+          ? "landing"
+          : "building",
+    enqueuedAt: e.enqueuedAt,
+  };
+}
+
+/** What an event adds to no one: a queue step's, or any change the Repo sends outside an event. */
+const NONE_ADDED: Reviews.PeopleAdded = { mentioned: [], commenter: null };
+
 /** An issue or pull request as the Tenant's review index keeps it; removed once it's gone. */
 function review(
   sql: SqlStorage,
@@ -153,9 +174,13 @@ function review(
     labelIds: IssuesSql.selectIssueLabels(sql, repoId, number).map(
       (l) => l.labelId,
     ),
+    createdAt: row.createdAt,
     updatedAt: row.updatedAt,
+    closedAt: row.closedAt,
+    mergedAt: row.mergedAt,
     comments: row.comments,
     pull: row.isPull !== 0 ? pullOf(sql, repoId, number) : null,
+    queue: row.isPull !== 0 ? queueOf(sql, number) : null,
   };
   return {
     type: "review/upsert",
@@ -289,4 +314,4 @@ function translate(
   return out;
 }
 
-export { created, facts, translate };
+export { NONE_ADDED, created, facts, review, translate };

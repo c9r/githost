@@ -39,8 +39,11 @@ export interface IssueQuery {
   /** is:draft or draft:true (true), draft:false (false); undefined for either. */
   readonly draft: boolean | undefined;
   readonly comments: Range | undefined;
-  /** updated: in ms since the epoch. */
+  /** updated:, created:, closed: and merged: in ms since the epoch. */
   readonly updated: Range | undefined;
+  readonly created: Range | undefined;
+  readonly closed: Range | undefined;
+  readonly mergedAt: Range | undefined;
   /** Qualifiers repo doesn't answer yet, or whose value didn't read, as typed: searched without them. */
   readonly ignored: readonly string[];
 }
@@ -61,7 +64,8 @@ const TOKEN = /[^\s:"]+:(?:"[^"]*"|[^\s"])+|\S+/g;
  * is:pr and is:draft, author:, assignee:, review-requested:, mentions:, commenter: and involves:
  * (a login or @me; author:@me is `filter`), no:assignee, label: (a name, quoted when it has
  * spaces, or names joined by commas for any of them) and no:label, repo:, draft:,
- * comments: and updated: (GitHub's ranges: >n, >=n, <n, <=n, a..b with * for open, or n; a bare
+ * comments:, and updated:, created:, closed: and merged: (GitHub's ranges: >n, >=n, <n, <=n,
+ * a..b with * for open, or n; a bare
  * date is its whole day, in UTC) narrow the read; any other qualifier, or one whose value doesn't
  * read, is ignored (and said so). `base` is the page's own narrowing: Involving you starts from
  * involves:@me.
@@ -85,6 +89,9 @@ export function issueQuery(
   let draft: boolean | undefined;
   let comments: Range | undefined;
   let updated: Range | undefined;
+  let created: Range | undefined;
+  let closed: Range | undefined;
+  let mergedAt: Range | undefined;
   const words: string[] = [];
   const ignored: string[] = [];
   for (const t of q.match(TOKEN) ?? []) {
@@ -132,6 +139,12 @@ export function issueQuery(
       comments = rangeOf(raw, countOf);
     else if (k === "updated" && rangeOf(raw, dayOf) !== undefined)
       updated = rangeOf(raw, dayOf);
+    else if (k === "created" && rangeOf(raw, dayOf) !== undefined)
+      created = rangeOf(raw, dayOf);
+    else if (k === "closed" && rangeOf(raw, dayOf) !== undefined)
+      closed = rangeOf(raw, dayOf);
+    else if (k === "merged" && rangeOf(raw, dayOf) !== undefined)
+      mergedAt = rangeOf(raw, dayOf);
     else ignored.push(t);
   }
   return {
@@ -153,6 +166,9 @@ export function issueQuery(
     draft,
     comments,
     updated,
+    created,
+    closed,
+    mergedAt,
     ignored,
   };
 }

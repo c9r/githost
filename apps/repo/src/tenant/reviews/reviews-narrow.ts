@@ -1,7 +1,8 @@
 // What an issue and pull request search narrows a reviews read to beyond the list's own filters:
 // those of main's search qualifiers the Tenant's reviews table answers exactly (author:, assignee:
 // and no:assignee, review-requested:, mentions:, commenter:, involves:, label: and no:label,
-// is:merged and is:unmerged, draft:, comments: and updated:), and whether to count the matches. One wire form
+// is:merged and is:unmerged, draft:, comments:, and updated:, created:, closed: and merged:), and
+// whether to count the matches. One wire form
 // for every hop (web's read, the merged reads' sources, the Tenant's pull): query parameters,
 // written by narrowParams and read back by narrowOf.
 
@@ -23,6 +24,9 @@ const NARROW_KEYS = [
   "draft",
   "comments",
   "updated",
+  "created",
+  "closed",
+  "mergedAt",
   "count",
 ] as const;
 
@@ -47,6 +51,9 @@ function narrowParams(
     draft: n.draft === undefined ? null : String(n.draft),
     comments: n.comments === undefined ? null : rangeText(n.comments),
     updated: n.updated === undefined ? null : rangeText(n.updated),
+    created: n.created === undefined ? null : rangeText(n.created),
+    closed: n.closed === undefined ? null : rangeText(n.closed),
+    mergedAt: n.mergedAt === undefined ? null : rangeText(n.mergedAt),
     count: n.count === true ? "1" : null,
   };
 }
@@ -74,6 +81,9 @@ function narrowOf(params: URLSearchParams): Reviews.Narrow {
   const draft = boolOf(params, "draft");
   const comments = rangeOf(params, "comments");
   const updated = rangeOf(params, "updated");
+  const created = rangeOf(params, "created");
+  const closed = rangeOf(params, "closed");
+  const mergedAt = rangeOf(params, "mergedAt");
   const count = params.get("count");
   if (!(count === null || count === "1")) contract("count must be 1");
   return {
@@ -90,6 +100,9 @@ function narrowOf(params: URLSearchParams): Reviews.Narrow {
     ...(draft === undefined ? {} : { draft }),
     ...(comments === undefined ? {} : { comments }),
     ...(updated === undefined ? {} : { updated }),
+    ...(created === undefined ? {} : { created }),
+    ...(closed === undefined ? {} : { closed }),
+    ...(mergedAt === undefined ? {} : { mergedAt }),
     ...(count === null ? {} : { count: true }),
   };
 }
@@ -109,7 +122,10 @@ function narrows(n: Reviews.Narrow): boolean {
     n.merged !== undefined ||
     n.draft !== undefined ||
     n.comments !== undefined ||
-    n.updated !== undefined
+    n.updated !== undefined ||
+    n.created !== undefined ||
+    n.closed !== undefined ||
+    n.mergedAt !== undefined
   );
 }
 
