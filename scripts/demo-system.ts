@@ -19,7 +19,8 @@ if (work === undefined) throw new Error("usage: pnpm demo:system <workdir>");
 const port = Number(process.env.PORT ?? 8787);
 const base = `http://127.0.0.1:${String(port)}`;
 const claim = randomBytes(16).toString("hex");
-const idp = await claimIdp(base, ["ines"]);
+// ines, and the people she makes (seed-system's person()), who sign in by her one-time links.
+const idp = await claimIdp(base, ["ines", "rhea", "pat", "reviewer-sam"]);
 
 const children: ChildProcess[] = [];
 const stop = () => {

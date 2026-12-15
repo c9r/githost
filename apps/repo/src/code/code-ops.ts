@@ -14,6 +14,7 @@ import type {
   CodeContents,
   CodeEngineCommit,
   CodeGitTree,
+  CodeTagObject,
   CodeProvenance,
   CodeRequest,
   Granted,
@@ -29,6 +30,7 @@ import type { CodeFailed, RepoName } from "../packs/packs.ts";
 import * as ProtectionSql from "../protection/protection-sql.ts";
 import * as ProvenanceSql from "../provenance/provenance-sql.ts";
 import * as RefsSql from "../refs/refs-sql.ts";
+import * as CommitsOps from "../search/commits-ops.ts";
 import * as SearchOps from "../search/search-ops.ts";
 import type * as Engine from "../repo/engine-port.ts";
 import { matchesAny } from "../repo/patterns.ts";
@@ -406,6 +408,8 @@ async function answerOf(
       return contents(call, p);
     case "gitTree":
       return gitTree(call, p);
+    case "gitTag":
+      return gitTag(call, p);
     case "tree":
       return tree(call, p);
     case "treeCommits":
@@ -434,6 +438,8 @@ async function answerOf(
       return tags(call, p);
     case "search":
       return search(call, p);
+    case "searchCommits":
+      return searchCommits(call, p);
   }
 }
 
@@ -494,6 +500,39 @@ async function search(call: CodeCall, p: Params): Answer<"search"> {
     indexed: manifest.indexed,
     behind,
   };
+}
+
+/** Commit search over the Repo's own index of HEAD's branch's history (search/commits-ops.ts). */
+function searchCommits(call: CodeCall, p: Params): Answer<"searchCommits"> {
+  const q = needString(p, "q").trim();
+  if (q === "") return fail(422, "a search needs words or qualifiers");
+  if (q.length > SEARCH_MAX_QUERY)
+    return fail(
+      422,
+      `a search is at most ${String(SEARCH_MAX_QUERY)} characters`,
+    );
+  const sort = optString(p, "sort");
+  if (sort !== undefined && sort !== "author-date" && sort !== "committer-date")
+    return fail(422, "sort is author-date or committer-date");
+  const order = optString(p, "order");
+  if (order !== undefined && order !== "asc" && order !== "desc")
+    return fail(422, "order is asc or desc");
+  const { context } = call;
+  const found = context.storage.transactionSync(() =>
+    CommitsOps.search(
+      context,
+      {
+        q,
+        ...(sort === undefined ? {} : { sort }),
+        ...(order === undefined ? {} : { order }),
+        page: intParam(p, "page", 1, Number.MAX_SAFE_INTEGER),
+        per_page: intParam(p, "per_page", SEARCH_PER_PAGE, SEARCH_MAX_PER_PAGE),
+      },
+      Date.now(),
+    ),
+  );
+  if ("invalid" in found) return fail(422, found.invalid);
+  return Promise.resolve(found);
 }
 
 async function tree(call: CodeCall, p: Params): Answer<"tree"> {
@@ -821,6 +860,20 @@ async function gitTree(call: CodeCall, p: Params): Answer<"gitTree"> {
     recursive: optBool(p, "recursive"),
     api: needString(p, "api"),
   });
+}
+
+/**
+ * An annotated tag object by its id (the gateway's git/tags/:sha): 404 for anything but 40 hex, and
+ * for an object that isn't a tag. One engine call for one oid (tags.rs), cached by it like any read.
+ */
+async function gitTag(call: CodeCall, p: Params): Answer<"gitTag"> {
+  const sha = needString(p, "sha");
+  if (!HEX40.test(sha)) return fail(404, "Not Found");
+  const [tag = null] = await engine<(CodeTagObject | null)[]>(call, "tags", {
+    oids: [sha],
+  });
+  if (tag === null) return fail(404, "Not Found");
+  return tag;
 }
 
 async function readme(call: CodeCall, p: Params): Answer<"readme"> {

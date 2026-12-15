@@ -32,6 +32,8 @@ interface CommitRequest {
   readonly from?: string | undefined;
   readonly message: string;
   readonly edits: readonly CommitEdit[];
+  /** A `pushed` hook's own commit, by its name: it sets off no `pushed` hook (Refs.Write.hook). */
+  readonly hook?: string | undefined;
 }
 
 /** A commit made: its id and tree, the tip it replaced, and each written file's blob. */
