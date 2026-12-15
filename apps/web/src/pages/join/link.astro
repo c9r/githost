@@ -1,27 +1,23 @@
 ---
 // An administrator's one-time sign-in link for an existing person (POST /api/admin/signin/links).
-// The gateway moves the link's code into a short-lived HttpOnly cookie and sends the browser here
-// with the account's name (src/signin/flow.ts). Signing in with any provider links that identity
-// to the account and signs in; the link then does nothing more.
+// auth's GET /signin/link moves the link's code into a short-lived HttpOnly cookie and sends the
+// browser here with the account's name (?for=), or with ?error=link when the link is dead. Signing
+// in with any provider (intent=account, the cookie riding along) links that identity to the
+// account and signs in; the link then does nothing more.
 import AuthSheet from "../../components/AuthSheet.astro";
 import Button from "../../components/Button.astro";
 import Flash from "../../components/Flash.astro";
 import ProviderButton from "../../components/ProviderButton.astro";
-import type { SignInInfo } from "../../lib/api";
-import { errorText, shownAs } from "../../lib/signin";
+import { errorText, noSignInInfo, shownAs } from "../../lib/signin";
 
 const q = Astro.url.searchParams;
 const err = q.get("error");
 const login = shownAs(q.get("for"));
-let info: SignInInfo = { providers: [], claim: false };
-try {
-  info = await Astro.locals.api.signInInfo();
-} catch {
-  // no gateway: no providers to offer
-}
+// No sign-in info: no providers to offer.
+const info = await Astro.locals.services.signInInfo().catch(() => noSignInInfo);
 const dead = err === "link";
 // Signed in already, as anyone: a link signs in, and nobody signs in twice. Sign out first.
-const me = Astro.locals.session !== null ? await Astro.locals.api.me().catch(() => null) : null;
+const me = Astro.locals.me;
 const error = dead ? null : errorText(err);
 if (dead) Astro.response.status = 410;
 ---
@@ -33,7 +29,7 @@ if (dead) Astro.response.status = 410;
   {me !== null && !dead ? (
     <>
       <p>You're signed in as <strong>{me.name}</strong>. Sign out first, then open the link again{login ? <> to sign in as <strong>{login}</strong></> : ""}. The link stays unused until then.</p>
-      <form method="post" action="/signout"><Button variant="primary" type="submit" size="lg" block>Sign out</Button></form>
+      <form method="post" action="/signin/out"><input type="hidden" name="next" value="/signin" /><Button variant="primary" type="submit" size="lg" block>Sign out</Button></form>
     </>
   ) : dead ? (
     <>

@@ -7,10 +7,7 @@ import AuthSheet from "../../components/AuthSheet.astro";
 import Button from "../../components/Button.astro";
 import { shownAs } from "../../lib/signin";
 
-if (Astro.locals.session !== null) {
-  const signedIn = await Astro.locals.api.me().then(() => true, () => false);
-  if (signedIn) return Astro.redirect("/", 303);
-}
+if (Astro.locals.me !== null) return Astro.redirect("/", 303);
 const reason = Astro.url.searchParams.get("reason") ?? "";
 const PROVIDER_NAMES: Record<string, string> = { github: "GitHub", google: "Google" };
 const via = PROVIDER_NAMES[Astro.url.searchParams.get("provider") ?? ""] ?? "this provider";

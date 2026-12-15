@@ -1918,6 +1918,66 @@ describe("retention", () => {
     ).toBe(200);
   });
 
+  it("prunes in bounded steps, each queuing the next, until one comes up short", async () => {
+    const t = tenantName("org");
+    const old = Date.now() - 100 * DAY;
+    // 2,500 old events: three steps of at most 1,000 each, the last short. A trigger records
+    // where each step left the window.
+    await inOrg((sql) => {
+      sql.exec(
+        "CREATE TABLE test_steps (low_seq INTEGER); " +
+          "CREATE TRIGGER test_step_insert AFTER INSERT ON feed_window " +
+          "BEGIN INSERT INTO test_steps VALUES (NEW.low_seq); END; " +
+          "CREATE TRIGGER test_step_update AFTER UPDATE ON feed_window " +
+          "BEGIN INSERT INTO test_steps VALUES (NEW.low_seq); END;",
+      );
+      for (let i = 0; i < 2500; i++)
+        sql.exec(
+          "INSERT INTO feed_events (at, repo_id, actor_id, kind, payload, involved) " +
+            "VALUES (?, ?, ?, 'issues.opened', '{}', '[]')",
+          old,
+          REPOS.orgRepo,
+          A.person,
+        );
+    });
+    await deliver(t, orgStream, [
+      {
+        type: "feed/event",
+        seq: 2,
+        at: Date.now(),
+        repoId: REPOS.orgRepo,
+        actorId: A.person,
+        kind: "issues.closed",
+        payload: {},
+        involved: [],
+      },
+    ]);
+    // The first step can't take more than 1,000; seeing it full, it queues the next for now.
+    await runDue();
+    const after = await inOrg((sql) => ({
+      events: sql
+        .exec<{ n: number }>("SELECT count(*) AS n FROM feed_events")
+        .one().n,
+      steps: sql
+        .exec<{ lowSeq: number }>(
+          "SELECT low_seq AS lowSeq FROM test_steps ORDER BY rowid",
+        )
+        .toArray()
+        .map((r) => r.lowSeq),
+      queued: sql
+        .exec<{ type: string }>("SELECT type FROM actor_queue")
+        .toArray()
+        .map((r) => r.type),
+    }));
+    // The alarm drained the steps it queued, a thousand at a time: all 2,500 old rows went, the
+    // fresh one stays, and only the next day's look is left.
+    expect(after).toEqual({
+      events: 1,
+      steps: [1001, 2001, 2501],
+      queued: ["retention/prune"],
+    });
+  });
+
   it("keeps an event it couldn't apply, acked past", async () => {
     const t = tenantName("org");
     expect(

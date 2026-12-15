@@ -351,7 +351,10 @@ describe("claiming the first administrator", () => {
     });
     expect(joined.location).toBe("/join/claim");
     const claimed = await browse(jar, "POST", "/signin/claim", {});
-    expect(claimed).toEqual({ status: 303, location: "/settings/instance" });
+    expect(claimed).toEqual({
+      status: 303,
+      location: "/settings/instance/sign-in?claimed=1",
+    });
     expect(jar.cookies.has("githost_claim")).toBe(false);
 
     const row = await env.signin
@@ -401,7 +404,7 @@ describe("claiming the first administrator", () => {
       const claimed = await browse(jar, "POST", "/signin/claim", {
         code: CLAIM_CODE,
       });
-      expect(claimed.location).toBe("/settings/instance");
+      expect(claimed.location).toBe("/settings/instance/sign-in?claimed=1");
     }
     expect(await isAdmin(ACCOUNTS.person)).toBe(true);
   });

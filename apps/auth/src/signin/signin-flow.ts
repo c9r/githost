@@ -881,7 +881,7 @@ async function claim(access: FlowAccess, request: Request): Promise<Response> {
     { accountId: person.accountId },
     { siteAdmin: true },
   );
-  return redirect("/settings/instance", [
+  return redirect("/settings/instance/sign-in?claimed=1", [
     clearCookie(CLAIM_COOKIE, originOf(env)),
   ]);
 }
