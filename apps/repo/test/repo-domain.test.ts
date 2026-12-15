@@ -108,8 +108,11 @@ function fakes(
         restore: async (repoId) => {
           calls.push(`restore ${String(repoId)}`);
         },
-        markDeleted: async (repoId) => {
-          calls.push(`markDeleted ${String(repoId)}`);
+        markDeleted: async (repoId, deletedBy) => {
+          calls.push(
+            `markDeleted ${String(repoId)}` +
+              (deletedBy === null ? "" : ` by ${String(deletedBy)}`),
+          );
         },
         release: async (repoId) => {
           calls.push(`release ${String(repoId)}`);
@@ -410,11 +413,12 @@ describe("Repo shell", () => {
     ).toBe(404);
     // The saga marks the directory first, then waits: the Tenant hasn't acked the deleted event.
     await drain(stub);
-    expect(f.calls).toEqual([`markDeleted ${String(repoId)}`]);
+    // The directory learns who deleted it: the restore page names them.
+    expect(f.calls).toEqual([`markDeleted ${String(repoId)} by ${String(OWNER)}`]);
     f.tenant.up = true;
     await drain(stub);
     expect(f.calls).toEqual([
-      `markDeleted ${String(repoId)}`,
+      `markDeleted ${String(repoId)} by ${String(OWNER)}`,
       expect.stringMatching(new RegExp(`^settle delete:${String(repoId)}:`)),
     ]);
     await runInDurableObject(
