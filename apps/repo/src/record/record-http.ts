@@ -44,11 +44,25 @@ function parseFiles(url: URL): Record_.FilesQuery {
       type: "validation",
       message: "is: open or closed",
     });
+  const text = (key: string, max: number): string | null => {
+    const v = q.get(key);
+    return v === null || v === "" ? null : Parse.within(v, key, max);
+  };
+  const author = q.get("author");
+  if (author !== null && author !== "" && !/^\d{1,15}$/.test(author))
+    throw new HttpError({
+      status: 400,
+      type: "validation",
+      message: "author: an account id",
+    });
   return {
     kind,
     project: projectParam(url),
     state: state === null || state === "" ? null : state,
     is: is === "open" || is === "closed" ? is : null,
+    label: text("label", Parse.MAX_NAME),
+    assignee: text("assignee", Parse.MAX_NAME),
+    author: author === null || author === "" ? null : Number(author),
     after: q.get("after") ?? "",
     limit: Math.min(
       Record_.PAGE_FILES,
