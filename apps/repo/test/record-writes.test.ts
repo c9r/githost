@@ -887,29 +887,45 @@ describe("pulls: applying suggestions", () => {
     const text = "one\ntwo\nthree\nfour\n";
     expect(
       PullsSuggest.spliced("a.ts", text, [
-        { id: 1, start: 2, end: 2, text: "TWO" },
-        { id: 2, start: 3, end: 4, text: "3\n4\nfive" },
+        { id: 1, start: 2, end: 2, lines: ["TWO"] },
+        { id: 2, start: 3, end: 4, lines: ["3", "4", "five"] },
       ]),
     ).toBe("one\nTWO\n3\n4\nfive\n");
+    // A blank line suggested is a blank line; an empty block deletes the lines.
     expect(
       PullsSuggest.spliced("a.ts", "a\nb", [
-        { id: 1, start: 1, end: 1, text: "" },
+        { id: 1, start: 1, end: 1, lines: [""] },
       ]),
     ).toBe("\nb");
+    expect(
+      PullsSuggest.spliced("a.ts", text, [
+        { id: 1, start: 2, end: 3, lines: [] },
+      ]),
+    ).toBe("one\nfour\n");
+    // A CRLF file stays CRLF, its new lines too.
+    expect(
+      PullsSuggest.spliced("a.ts", "one\r\ntwo\r\nthree\r\n", [
+        { id: 1, start: 2, end: 2, lines: ["2", "two"] },
+      ]),
+    ).toBe("one\r\n2\r\ntwo\r\nthree\r\n");
     expect(() =>
       PullsSuggest.spliced("a.ts", text, [
-        { id: 1, start: 2, end: 3, text: "x" },
-        { id: 2, start: 3, end: 3, text: "y" },
+        { id: 1, start: 2, end: 3, lines: ["x"] },
+        { id: 2, start: 3, end: 3, lines: ["y"] },
       ]),
     ).toThrow(/overlap/);
     expect(() =>
       PullsSuggest.spliced("a.ts", text, [
-        { id: 1, start: 9, end: 9, text: "x" },
+        { id: 1, start: 9, end: 9, lines: ["x"] },
       ]),
     ).toThrow(/no longer has/);
     expect(
       PullsSuggest.suggestionOf("Try:\n```suggestion\nconst a = 1;\n```\n"),
-    ).toBe("const a = 1;");
+    ).toEqual(["const a = 1;"]);
+    expect(PullsSuggest.suggestionOf("Drop:\n```suggestion\n```")).toEqual([]);
+    expect(PullsSuggest.suggestionOf("Blank:\n```suggestion\n\n```")).toEqual([
+      "",
+    ]);
     expect(PullsSuggest.suggestionOf("No block here.")).toBeNull();
   });
 
@@ -966,6 +982,72 @@ describe("pulls: applying suggestions", () => {
         ).commentId;
       const good = say(2, "Better:\n```suggestion\nTWO\n```");
       const plainNote = say(3, "No block.");
+      const fromLeft = PullsOps.commentOnLine(
+        access,
+        admin,
+        n,
+        {
+          path: "a.ts",
+          line: 3,
+          startLine: 1,
+          startSide: "LEFT",
+          body: "```suggestion\nx\n```",
+        },
+        T0 + 30,
+      ).commentId;
+      const leftStart = await refused(
+        PullsSuggest.applySuggestions(access, owner(), n, { ids: [fromLeft] }),
+      );
+      const longMessage = await refused(
+        PullsSuggest.applySuggestions(access, owner(), n, {
+          ids: [good],
+          message: "x".repeat(PullsSuggest.SUGGEST_MESSAGE_MAX + 1),
+        }),
+      );
+      // A push lands on the head while the apply reads its files: the apply is refused, not
+      // committed onto a head its applier never saw.
+      const pushed = "c".repeat(40);
+      fake.onBlobs = () => {
+        fake.onBlobs = undefined;
+        access.context.storage.transactionSync(() =>
+          RefsOps.apply(
+            access,
+            [{ name: "refs/heads/wrap", old: B, new: pushed }],
+            {
+              by: { accountId: OWNER, ownerId: null },
+              kind: "user",
+              reason: "push",
+              session: null,
+              chain: [],
+            },
+            T0 + 40,
+            true,
+          ),
+        );
+      };
+      const raced = await refused(
+        PullsSuggest.applySuggestions(access, owner(), n, { ids: [good] }),
+      );
+      const racedHead = access.context.storage.transactionSync(
+        () => RefsSql.select(access.context.sql, "refs/heads/wrap")?.oid,
+      );
+      // Back to the head the comments are on, for the apply that lands.
+      access.context.storage.transactionSync(() =>
+        RefsOps.apply(
+          access,
+          [{ name: "refs/heads/wrap", old: pushed, new: B }],
+          {
+            by: { accountId: OWNER, ownerId: null },
+            kind: "user",
+            reason: "push",
+            session: null,
+            chain: [],
+          },
+          T0 + 50,
+          true,
+        ),
+      );
+      const before = PullsSql.selectRow(access.context.sql, n)?.revision ?? 0;
       const none = await refused(
         PullsSuggest.applySuggestions(access, owner(), n, { ids: [plainNote] }),
       );
@@ -980,6 +1062,13 @@ describe("pulls: applying suggestions", () => {
       return {
         none,
         missing,
+        leftStart,
+        longMessage,
+        raced,
+        racedHead,
+        pushed,
+        before,
+        revision: PullsSql.selectRow(sql, n)?.revision,
         applied,
         good,
         calls: [...fake.calls],
@@ -989,6 +1078,13 @@ describe("pulls: applying suggestions", () => {
     });
     expect(out.none).toBe(422);
     expect(out.missing).toBe(404);
+    expect(out.leftStart).toBe(422);
+    expect(out.longMessage).toBe(422);
+    expect(out.raced).toBe(409);
+    expect(out.racedHead).toBe(out.pushed);
+    // One apply, one new revision: the pull follows the commit once, as a push.
+    expect(out.revision).toBe(out.before + 1);
+    expect(out.applied.revision).toBe(out.before + 1);
     expect(out.applied.applied).toEqual([out.good]);
     expect(out.head).toBe(out.applied.sha);
     expect(out.pullHead).toBe(out.applied.sha);

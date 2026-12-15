@@ -260,9 +260,9 @@ async function routePulls(
     }
     case "PATCH /pulls/:number(\\d+)/reviews/pending/comments/:commentId(\\d+)":
     case "DELETE /pulls/:number(\\d+)/reviews/pending/comments/:commentId(\\d+)": {
-      const body =
+      const text =
         request.method === "PATCH"
-          ? Parse.parseText(await readBody(request)).body
+          ? Parse.parseText(await readBody(request))
           : null;
       const acting = await writer(access, "pulls:review");
       PullsOps.changePendingComment(
@@ -270,7 +270,7 @@ async function routePulls(
         acting,
         number(),
         commentId(),
-        body,
+        text,
         now,
       );
       return json(

@@ -1256,9 +1256,19 @@ function changePendingComment(
   acting: Issues.Acting,
   number: number,
   commentId: number,
-  body: string | null,
+  text: {
+    readonly body: string;
+    readonly mentions: readonly Repo.AccountId[];
+    readonly reach: Issues.ReachChoices;
+  } | null,
   now: number,
 ): void {
+  // As adding a draft: whom the review tells is asked once, when it's submitted.
+  if (text !== null && (text.mentions.length > 0 || text.reach.size > 0))
+    invalid(
+      "a pending review's mentions and reach are given when it's submitted",
+    );
+  const body = text === null ? null : text.body;
   const { context } = access;
   context.storage.transactionSync(() => {
     const p =

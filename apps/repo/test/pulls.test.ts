@@ -28,6 +28,15 @@ const A = "a".repeat(40);
 const B = "b".repeat(40);
 const C = "c".repeat(40);
 
+/** A pending comment's new text, naming no one. */
+function drafted(body: string): {
+  readonly body: string;
+  readonly mentions: readonly Repo.AccountId[];
+  readonly reach: ReadonlyMap<Repo.AccountId, "now" | "send">;
+} {
+  return { body, mentions: [], reach: new Map() };
+}
+
 function open(
   access: Repo.ContextAccess,
   head = "feature",
@@ -397,21 +406,38 @@ describe("pulls: a pending review's draft comments", () => {
           reader,
           n,
           first,
-          "Mine?",
+          drafted("Mine?"),
           T0 + 2,
         ),
       ).status;
       const missing = thrown(() =>
-        PullsOps.changePendingComment(access, owner, n, 999_999, "x", T0 + 2),
+        PullsOps.changePendingComment(
+          access,
+          owner,
+          n,
+          999_999,
+          drafted("x"),
+          T0 + 2,
+        ),
       ).status;
       PullsOps.changePendingComment(
         access,
         owner,
         n,
         first,
-        "Hmm, why?",
+        drafted("Hmm, why?"),
         T0 + 2,
       );
+      const mentioning = thrown(() =>
+        PullsOps.changePendingComment(
+          access,
+          owner,
+          n,
+          first,
+          { body: "@x look", mentions: [AGENT], reach: new Map() },
+          T0 + 2,
+        ),
+      ).status;
       PullsOps.changePendingComment(access, owner, n, second, null, T0 + 3);
       const left = PullsOps.pendingReview(access, owner, n)?.comments;
       PullsOps.submitPending(access, owner, n, "COMMENT", "", T0 + 4);
@@ -422,11 +448,13 @@ describe("pulls: a pending review's draft comments", () => {
         0,
         10,
       ).items.map((c) => [c.commentId, c.path, c.body]);
-      return { ids, stranger, missing, left, lines };
+      return { ids, stranger, missing, mentioning, left, lines };
     });
     expect(out.ids).toHaveLength(2);
     expect(out.stranger).toBe(404);
     expect(out.missing).toBe(404);
+    // A draft's edit names no one, as adding a draft doesn't: mentions come at submit.
+    expect(out.mentioning).toBe(422);
     expect(out.left?.map((c) => [c.commentId, c.path, c.body])).toEqual([
       [out.ids[0], "a.ts", "Hmm, why?"],
     ]);
