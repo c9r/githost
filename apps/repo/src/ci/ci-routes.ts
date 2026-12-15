@@ -232,6 +232,15 @@ const CI_ROUTES: readonly Route[] = [
   {
     aspect: "ci",
     method: "POST",
+    path: "/ci/dispatches/:id/failed",
+    accepts: runner,
+    subrequests: 0,
+    summary:
+      "The runner can't go on (that dispatch's claims only): {workflow?, reason}. With a workflow's path (its registration was refused, say), that one's run ends failed, its job saying why; without, everything the dispatch left unfinished does, and the dispatch. 200 {failed}, the runs it ended.",
+  },
+  {
+    aspect: "ci",
+    method: "POST",
     path: "/ci/dispatches/:id/runs/:runId(\\d+)/concurrency",
     accepts: runner,
     subrequests: 0,

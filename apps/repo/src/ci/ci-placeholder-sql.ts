@@ -89,15 +89,6 @@ function dropRun(sql: SqlStorage, runId: number): void {
   sql.exec("DELETE FROM ci_runs WHERE run_id = ?", runId);
 }
 
-/** A placeholder run ended with its dispatch: completed, failed, as of `now`. */
-function failRun(sql: SqlStorage, runId: number, now: number): void {
-  sql.exec(
-    "UPDATE ci_runs SET status = 'completed', conclusion = 'failure', updated_at = ? WHERE run_id = ?",
-    now,
-    runId,
-  );
-}
-
 /** A workflow's name as last registered, or null when none was. */
 function knownName(sql: SqlStorage, workflowPath: string): string | null {
   return (
@@ -153,7 +144,6 @@ export {
   dropRun,
   knownName,
   titleIfNone,
-  failRun,
   insert,
   isPlaced,
   markPlaced,

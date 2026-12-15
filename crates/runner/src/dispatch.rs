@@ -88,7 +88,7 @@ pub fn handle(sh: &Arc<Shared>, d: Dispatch) {
     // Everything this dispatch asks of the gateway carries its own token, never another's.
     let sh = &Arc::new(Shared { cfg: sh.cfg.clone(), gw: sh.gw.scoped(&d.token, &d.dispatch_id), slots: sh.slots.clone(), runs: sh.runs.clone(), cancelled: sh.cancelled.clone() });
     if let Err(e) = handle_inner(sh, &d) {
-        eprintln!("runner: dispatch {}: {e}", d.dispatch_id);
+        report_failed(sh, &d, None, &e.to_string());
     }
     let dir = sh.cfg.data.join("dispatch").join(job::sanitize(&d.dispatch_id));
     std::fs::remove_dir_all(dir).ok();
@@ -106,9 +106,9 @@ fn handle_inner(sh: &Arc<Shared>, d: &Dispatch) -> Res<()> {
     // Past the engine's caps: none run (never a silent subset), and the failure shows as a run.
     let files = match sh.gw.workflows(&d.repo, &d.sha) {
         Err(e) if e.to_string() == crate::gateway::WORKFLOWS_TOO_BIG => {
-            invalid_run(sh, d, ".github/workflows", ".github/workflows", crate::gateway::WORKFLOWS_TOO_BIG);
+            let r = invalid_run(sh, d, ".github/workflows", ".github/workflows", crate::gateway::WORKFLOWS_TOO_BIG);
             settled(sh, d, &[]);
-            return Ok(());
+            return r;
         }
         r => r?,
     };
@@ -120,11 +120,12 @@ fn handle_inner(sh: &Arc<Shared>, d: &Dispatch) -> Res<()> {
     // No sandbox, and no operator's GITHOST_RUNNER_ALLOW_UNISOLATED: nothing runs, and each
     // workflow's run says why (fail closed, visibly). Nothing is fetched.
     if let Some(why) = sh.cfg.sandbox.refusal() {
+        let refused = Refused::default();
         for (path, _) in &files {
-            failed_run(sh, d, path, path, "No sandbox on this runner", &why);
+            refused.note(sh, d, path, failed_run(sh, d, path, path, "No sandbox on this runner", &why));
         }
         settled(sh, d, &files.iter().map(|(p, _)| p.clone()).collect::<Vec<_>>());
-        return Ok(());
+        return refused.all_of(files.len());
     }
     let parsed: Vec<(String, Result<Workflow, String>)> = files
         .into_iter()
@@ -180,6 +181,7 @@ fn handle_inner(sh: &Arc<Shared>, d: &Dispatch) -> Res<()> {
     };
 
     let mut threads = Vec::new();
+    let refused = Arc::new(Refused::default());
     // The workflows that register a run, started or shown invalid: githost drops the rest's
     // queued runs once the loop has judged them all.
     let mut keep: Vec<String> = Vec::new();
@@ -187,7 +189,7 @@ fn handle_inner(sh: &Arc<Shared>, d: &Dispatch) -> Res<()> {
         let wf = match wf {
             Ok(w) => w,
             Err(errs) => {
-                invalid_run(sh, d, &path, &path, &format!("Invalid workflow file: {}\n{errs}", path));
+                refused.note(sh, d, &path, invalid_run(sh, d, &path, &path, &format!("Invalid workflow file: {}\n{errs}", path)));
                 keep.push(path);
                 continue;
             }
@@ -213,24 +215,50 @@ fn handle_inner(sh: &Arc<Shared>, d: &Dispatch) -> Res<()> {
         let inputs = match inputs(&wf, d) {
             Ok(i) => i,
             Err(e) => {
-                invalid_run(sh, d, &path, &wf.display_name(), &e);
+                refused.note(sh, d, &path, invalid_run(sh, d, &path, &wf.display_name(), &e));
                 continue;
             }
         };
         let sh = sh.clone();
         let d = d.clone();
-        let store = store.clone();
-        threads.push(std::thread::spawn(move || {
-            if let Err(e) = run_workflow(&sh, &d, store, sha, wf, inputs) {
-                eprintln!("runner: dispatch {}: {e}", d.dispatch_id);
-            }
-        }));
+        let (store, refused) = (store.clone(), refused.clone());
+        threads.push(std::thread::spawn(move || refused.note(&sh, &d, &path, run_workflow(&sh, &d, store, sha, wf, inputs))));
     }
     settled(sh, d, &keep);
     for t in threads {
         t.join().ok();
     }
-    Ok(())
+    refused.all_of(keep.len())
+}
+
+/// The workflows of a dispatch this runner couldn't go on with, and why the last one.
+#[derive(Default)]
+struct Refused(Mutex<(usize, String)>);
+
+impl Refused {
+    /// `outcome` of `path`: an error (githost refused its registration, say) is told githost, so
+    /// its run ends failed with the reason rather than staying queued.
+    fn note(&self, sh: &Arc<Shared>, d: &Dispatch, path: &str, outcome: Res<()>) {
+        let Err(e) = outcome else { return };
+        let why = e.to_string();
+        report_failed(sh, d, Some(path), &why);
+        let mut r = self.0.lock().unwrap();
+        *r = (r.0 + 1, why);
+    }
+
+    /// An error, the last one's, when it was every one of the dispatch's `n`: none of it went on.
+    fn all_of(&self, n: usize) -> Res<()> {
+        let r = self.0.lock().unwrap();
+        if n > 0 && r.0 == n { Err(r.1.clone().into()) } else { Ok(()) }
+    }
+}
+
+/// Log that `workflow` (or, with none, the dispatch) can't go on, and tell githost.
+fn report_failed(sh: &Arc<Shared>, d: &Dispatch, workflow: Option<&str>, why: &str) {
+    eprintln!("runner: dispatch {}: {}{why}", d.dispatch_id, workflow.map(|w| format!("{w}: ")).unwrap_or_default());
+    if let Err(e) = sh.gw.failed(workflow, why) {
+        eprintln!("runner: dispatch {}: {e}", d.dispatch_id);
+    }
 }
 
 /// Tell githost which workflows this dispatch registers runs for. Only what it shows is at
@@ -287,12 +315,12 @@ fn inputs(wf: &Workflow, d: &Dispatch) -> Result<Value, String> {
 }
 
 /// A run for a workflow that can't run: one "(workflow)" job, failed with the reason.
-fn invalid_run(sh: &Arc<Shared>, d: &Dispatch, path: &str, name: &str, message: &str) {
+fn invalid_run(sh: &Arc<Shared>, d: &Dispatch, path: &str, name: &str, message: &str) -> Res<()> {
     failed_run(sh, d, path, name, "Invalid workflow file", message)
 }
 
 /// A run of one failed job, `job_name`, whose log is `message`: nothing ran.
-fn failed_run(sh: &Arc<Shared>, d: &Dispatch, path: &str, name: &str, job_name: &str, message: &str) {
+fn failed_run(sh: &Arc<Shared>, d: &Dispatch, path: &str, name: &str, job_name: &str, message: &str) -> Res<()> {
     let req = RegisterReq {
         dispatch_id: d.dispatch_id.clone(),
         repo: d.repo.clone(),
@@ -307,14 +335,9 @@ fn failed_run(sh: &Arc<Shared>, d: &Dispatch, path: &str, name: &str, job_name: 
         concurrency: None,
         title: None,
     };
-    let reg = match sh.gw.register(&req) {
-        Ok(r) => r,
-        Err(e) => {
-            eprintln!("runner: {e}");
-            return;
-        }
-    };
-    let Some(&job_id) = reg.job_ids.get("(workflow)") else { return };
+    let reg = sh.gw.register(&req)?;
+    // Held for approval (a fork's): it has no job to fail yet.
+    let Some(&job_id) = reg.job_ids.get("(workflow)") else { return Ok(()) };
     let now = job::now();
     let mut text = String::new();
     for l in message.lines() {
@@ -325,12 +348,15 @@ fn failed_run(sh: &Arc<Shared>, d: &Dispatch, path: &str, name: &str, job_name: 
         m.add(v);
     }
     let text = m.mask_str(&text);
+    // On the run's page as well as in the log.
+    let why = crate::gateway::Annotation { path: path.into(), start_line: 1, end_line: 1, start_column: None, end_column: None, annotation_level: "failure".into(), title: Some(job_name.into()), message: m.mask_str(message).chars().take(4096).collect() };
     if let Err(e) = sh.gw.log_part(&d.repo, job_id, 0, text.as_bytes()) {
         eprintln!("runner: {e}");
     }
     sh.gw.log_whole(&d.repo, job_id, text.as_bytes()).ok();
-    let st = crate::gateway::JobStatus { status: "completed".into(), conclusion: Some("failure".into()), started_at: Some(now.clone()), completed_at: Some(now), steps: vec![], annotations: vec![], annotations_dropped: 0 };
-    sh.gw.job_status(&d.repo, job_id, &st).ok();
+    let st = crate::gateway::JobStatus { status: "completed".into(), conclusion: Some("failure".into()), started_at: Some(now.clone()), completed_at: Some(now), steps: vec![], annotations: vec![why], annotations_dropped: 0 };
+    sh.gw.job_status(&d.repo, job_id, &st)?;
+    Ok(())
 }
 
 fn github_context(d: &Dispatch, wf: &Workflow, store: &Store, sha: ObjectId, inputs: &Value) -> Value {
@@ -510,8 +536,7 @@ fn run_workflow(sh: &Arc<Shared>, d: &Dispatch, store: Arc<git::Snapshot>, sha: 
     let concurrency = match wf.concurrency.as_ref().map(|c| c.eval(&scope)).transpose() {
         Ok(c) => c.flatten().map(|(group, cancel_in_progress)| ConcurrencyReq { group, cancel_in_progress }),
         Err(e) => {
-            invalid_run(sh, d, &wf.path, &wf.display_name(), &format!("{}: {e}", wf.path));
-            return Ok(());
+            return invalid_run(sh, d, &wf.path, &wf.display_name(), &format!("{}: {e}", wf.path));
         }
     };
     let req = RegisterReq {

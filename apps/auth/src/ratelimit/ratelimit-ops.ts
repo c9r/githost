@@ -223,7 +223,7 @@ function isCap(value: unknown): value is number | null {
 
 /**
  * A caps change, checked for who sets it: a site administrator any field, at any value; an agent's
- * person owner core and graphql, up to the defaults (403 past that). 422 on a malformed value.
+ * person owner core and graphql, up to the defaults. 422 past that, and on a malformed value.
  */
 function parseCapsChange(body: unknown, admin: boolean): Rate.CapsChange {
   if (typeof body !== "object" || body === null || !("caps" in body))
@@ -254,11 +254,9 @@ function parseCapsChange(body: unknown, admin: boolean): Rate.CapsChange {
       (parsed.core ?? 0) > LIMITS.core ||
       (parsed.graphql ?? 0) > LIMITS.graphql
     )
-      throw new HttpError({
-        status: 403,
-        type: "forbidden",
-        message: "Only a site administrator raises a limit past its default",
-      });
+      throw invalid(
+        "Only a site administrator raises a limit past its default",
+      );
   }
   return { caps: parsed };
 }

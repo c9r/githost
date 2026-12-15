@@ -14,7 +14,9 @@ import {
 /**
  * An authenticated caller's fixed calls before its route's own: the limiter (two when a cached seal
  * no longer opens: its credential's bucket, then its address's), then auth's verify on a cache miss,
- * which charges the account's rate, or auth's POST /rate/charge on a hit (never both).
+ * which charges the account's rate, or auth's POST /rate/charge on a hit (never both). A conditional
+ * read (If-None-Match, If-Modified-Since) that doesn't answer 304 makes one more, past its route's
+ * number: its late charge, auth's POST /rate/late (rate-http.ts settleRate).
  */
 const CALLER_CALLS = 2 + 1;
 
@@ -3627,18 +3629,18 @@ const PRINCIPAL_ROUTES: readonly Route[] = [
     method: "POST",
     path: "/api/v3/user/agents",
     accepts: [raw],
-    subrequests: CALLER_CALLS + 1,
+    subrequests: CALLER_CALLS + 2,
     summary:
-      "{name, display_name?}: an agent of the caller's, its token answered once: the caller's Account POST /agents (1). 201.",
+      "{name, display_name?, grant?}: an agent of the caller's, its token answered once: the grant's repositories as the caller reads them (1), the caller's Account POST /agents (1). Any other field is 422. 201.",
   },
   {
     aspect: "principals",
     method: "POST",
     path: "/api/v3/orgs/:org/agents",
     accepts: [raw],
-    subrequests: CALLER_CALLS + 2,
+    subrequests: CALLER_CALLS + 3,
     summary:
-      "{name, display_name?}: an agent of the organization's: the org by login (1), its Account POST /agents on the caller's seal (1). 201.",
+      "{name, display_name?, grant?}: an agent of the organization's: the org by login (1), the grant's repositories as the caller reads them (1), its Account POST /agents on the caller's seal (1). Any other field is 422. 201.",
   },
   {
     aspect: "rest",
@@ -3700,6 +3702,15 @@ const RUNNER_ROUTES: readonly Route[] = [
     subrequests: 1,
     summary:
       "The workflows the runner starts of the dispatch's, {workflows: [path…]}, told the Repo (1), whose queued placeholders for the rest go: {dropped}.",
+  },
+  {
+    aspect: "runner",
+    method: "POST",
+    path: "/api/runner/ci/dispatches/:id/failed",
+    accepts: [dispatch],
+    subrequests: 1,
+    summary:
+      "Why the runner can't go on, {workflow?, reason}, told the Repo (1): that workflow's run, or everything the dispatch left unfinished, ends failed saying so: {failed}.",
   },
   {
     aspect: "runner",

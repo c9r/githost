@@ -31,7 +31,11 @@ function sessionAnswer(siteAdmin: boolean): Credential.Verified {
       x.caller.token === "session",
   );
   assert.ok(f !== undefined && f.answer !== null && "principal" in f.answer);
-  return { ...f.answer, seal: "v2.seal", viewer: { siteAdmin } };
+  return {
+    ...f.answer,
+    seal: "v2.seal",
+    viewer: { siteAdmin, signedIn: true },
+  };
 }
 
 interface World {

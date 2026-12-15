@@ -2078,9 +2078,9 @@ function selectMergedBy(
  * SELECTs of `oid` that reclaim runs inside its own SQL.
  */
 const ROOTS: readonly string[] = [
-  "SELECT head_oid AS oid FROM pulls",
-  "SELECT base_oid AS oid FROM pulls",
-  "SELECT merged_oid AS oid FROM pulls WHERE merged_oid IS NOT NULL",
+  "SELECT rowid AS k, head_oid AS oid FROM pulls",
+  "SELECT rowid AS k, base_oid AS oid FROM pulls",
+  "SELECT rowid AS k, merged_oid AS oid FROM pulls WHERE merged_oid IS NOT NULL",
 ];
 
 /** The open pulls whose head is at `oid`, by number, at most `limit` (the pulls_head_oid index). */

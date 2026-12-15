@@ -1190,11 +1190,21 @@ const PRINCIPAL_CALLS: readonly (readonly [string, string, unknown])[] = [
     "/api/v3/admin/organizations",
     { login: "acme" },
   ],
-  ["/api/v3/user/agents", "/api/v3/user/agents", { name: "scout" }],
+  [
+    "/api/v3/user/agents",
+    "/api/v3/user/agents",
+    {
+      name: "scout",
+      grant: { permissions: {}, repositories: ["acceptance/pin"] },
+    },
+  ],
   [
     "/api/v3/orgs/:org/agents",
     "/api/v3/orgs/acceptance/agents",
-    { name: "builder" },
+    {
+      name: "builder",
+      grant: { permissions: {}, repositories: ["acceptance/pin"] },
+    },
   ],
   [
     "/api/v3/agents/:owner/:name/revoke",
@@ -2430,6 +2440,7 @@ const CASES: readonly Case[] = [
       ["GET", "/workflows", "/workflows", undefined],
       ["POST", "/runs", "/runs", { workflowPath: ".github/workflows/ci.yml" }],
       ["POST", "/settled", "/settled", { workflows: [] }],
+      ["POST", "/failed", "/failed", { reason: "why" }],
       ["POST", "/jobs/:jobId", "/jobs/7", { status: "in_progress" }],
       ["POST", "/runs/:n/concurrency", "/runs/3/concurrency", {}],
       ["POST", "/jobs/:n/concurrency", "/jobs/7/concurrency", { group: "g" }],
@@ -3435,6 +3446,7 @@ describe("each route's subrequest bound", () => {
       "GET /api/runner/ci/dispatches/:id/workflows": 1,
       "POST /api/runner/ci/dispatches/:id/runs": 1,
       "POST /api/runner/ci/dispatches/:id/settled": 1,
+      "POST /api/runner/ci/dispatches/:id/failed": 1,
       "POST /api/runner/ci/dispatches/:id/jobs/:jobId": 1,
       "POST /api/runner/ci/dispatches/:id/runs/:n/concurrency": 1,
       "POST /api/runner/ci/dispatches/:id/jobs/:n/concurrency": 1,

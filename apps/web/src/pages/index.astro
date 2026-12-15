@@ -305,7 +305,7 @@ const cloneCommand = `git clone ${Astro.url.protocol}//${Astro.url.host}/${me?.n
         {asked.total > asked.items.length && <p class="hint">Showing the {plural(asked.items.length, "decision")} asked longest ago, of {asked.total}.</p>}
         {awaiting.length === 0 ? (
           asked.items.length === 0 && (rows.length === 0
-            ? <Blankslate icon="inbox" title="Nothing waiting on you">Questions agents ask you, and their pull requests waiting for your review, show here.</Blankslate>
+            ? <Blankslate icon="inbox" title="Nothing for you right now">Questions agents ask you, and pull requests ready for your review, show here.</Blankslate>
             : <p class="blankslate inline">None right now.</p>)
         ) : (
           <ul class="sheet-stack">

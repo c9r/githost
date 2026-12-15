@@ -589,15 +589,15 @@ export type {
 /**
  * What the refs keep reachable (reclaim's roots, packs/reclaim-ops.ts): every ref and kept tip, and
  * each one's peeled target. Kept tips count while they're kept, so a restore finds its objects.
- * Each a SELECT of `oid` that reclaim runs inside its own SQL (into pack_job_roots, and to check a
+ * Each a SELECT of `oid`, and its row's `rowid` as `k` (what the copy pages by), that reclaim runs inside its own SQL (into pack_job_roots, and to check a
  * moved root), so no list of them is ever held: one per column, as a DO's SQLite caps a compound
  * SELECT's terms.
  */
 const ROOTS: readonly string[] = [
-  "SELECT oid FROM refs",
-  "SELECT peeled AS oid FROM refs WHERE peeled IS NOT NULL",
-  "SELECT oid FROM kept_tips",
-  "SELECT peeled AS oid FROM kept_tips WHERE peeled IS NOT NULL",
+  "SELECT rowid AS k, oid FROM refs",
+  "SELECT rowid AS k, peeled AS oid FROM refs WHERE peeled IS NOT NULL",
+  "SELECT rowid AS k, oid FROM kept_tips",
+  "SELECT rowid AS k, peeled AS oid FROM kept_tips WHERE peeled IS NOT NULL",
 ];
 
 export {

@@ -335,6 +335,9 @@ pub trait Gateway: Send + Sync {
     fn settled(&self, _keep: &[String]) -> Res<()> {
         Ok(())
     }
+    /// This runner can't go on with `workflow` (its path), or, with none, with the dispatch:
+    /// githost ends what's left of it failed, showing `reason`.
+    fn failed(&self, workflow: Option<&str>, reason: &str) -> Res<()>;
 }
 
 /// githost's side, over HTTP: `/api/runner/ci/dispatches/<id>/…` on the platform's origin, each
@@ -486,9 +489,25 @@ impl Gateway for Http {
         if let Some(c) = &req.concurrency {
             body["concurrency"] = serde_json::to_value(c).unwrap_or_default();
         }
-        let r: Registered = self.retry("registering the run", || {
-            self.agent.post(&url).header("authorization", &self.bearer()).send_json(&body)?.body_mut().read_json::<Registered>()
-        })?;
+        // A refusal's reason is in its body, and is what the run's reader needs.
+        let mut refusal = None;
+        let r: Registered = self
+            .retry("registering the run", || {
+                let mut resp = self.agent.post(&url).config().http_status_as_error(false).build().header("authorization", &self.bearer()).send_json(&body)?;
+                if resp.status().is_success() {
+                    return resp.body_mut().read_json::<Registered>();
+                }
+                let status = resp.status().as_u16();
+                refusal = resp.body_mut().read_json::<serde_json::Value>().ok().and_then(|v| {
+                    let said = v.get("message").or_else(|| v.get("error"))?;
+                    said.as_str().map(str::to_string)
+                });
+                Err(ureq::Error::StatusCode(status))
+            })
+            .map_err(|e| match &refusal {
+                Some(why) => format!("{e}: {why}"),
+                None => e.to_string(),
+            })?;
         Ok(RegisterRes {
             run_id: r.run_id,
             run_number: r.run_number,
@@ -600,6 +619,18 @@ impl Gateway for Http {
             self.agent.post(&url).header("authorization", &self.bearer()).send_json(&body)?.body_mut().read_json::<ConcurrencyState>()
         })?;
         Ok(s.state)
+    }
+
+    fn failed(&self, workflow: Option<&str>, reason: &str) -> Res<()> {
+        let url = self.ci("failed");
+        let mut body = serde_json::json!({ "reason": reason });
+        if let Some(w) = workflow {
+            body["workflow"] = serde_json::json!(w);
+        }
+        self.retry("reporting the failure", || {
+            self.agent.post(&url).header("authorization", &self.bearer()).send_json(&body)?;
+            Ok(())
+        })
     }
 
     fn settled(&self, keep: &[String]) -> Res<()> {

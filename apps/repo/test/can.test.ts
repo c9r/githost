@@ -12,7 +12,11 @@ import type {
   DurableObjectStub,
 } from "@cloudflare/workers-types";
 import { describe, expect, it } from "vitest";
-import type { Claims, Token as ClaimsToken } from "@githost/lib/claims";
+import type {
+  Claims,
+  Principal as ClaimsPrincipal,
+  Token as ClaimsToken,
+} from "@githost/lib/claims";
 import { HttpError } from "@githost/lib/http-error";
 import * as ProtectionSql from "../src/protection/protection-sql.ts";
 import { MIGRATED } from "../src/protection/protection.ts";
@@ -74,8 +78,8 @@ const agent = (
   grant: Reach.AgentGrant | null = null,
   owner: number = AGENT_OWNER,
   grantVersion: number | null = 1,
-): Claims => {
-  const claims: Claims = {
+): ClaimsPrincipal => {
+  const claims: ClaimsPrincipal = {
     kind: "agent",
     id: AGENT,
     login: "builder-7",
@@ -635,7 +639,11 @@ describe("can: an agent's grant", () => {
 
   it("refuses an agent whose owner isn't known, whose grant can't be read, however it arrives", async () => {
     // Its id says what it is; without the owner nothing says where its grant is.
-    const claims: Claims = { ...agent(), id: 2 ** 40 + 1, owner: null };
+    const claims: ClaimsPrincipal = {
+      ...agent(),
+      id: 2 ** 40 + 1,
+      owner: null,
+    };
     const c: Case = {
       claims,
       action: "contents:write",
