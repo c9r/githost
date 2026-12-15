@@ -516,7 +516,6 @@ async function tenantAgentRepos(
       "/views/repos" +
         query({
           accountId: q.accountId,
-          chain: q.chain.join(","),
           after: q.after,
           limit: q.limit,
         }),
@@ -541,7 +540,6 @@ async function tenantAgentActivity(
       "/views/activity" +
         query({
           accountId: q.accountId,
-          chain: q.chain.join(","),
           cursor: q.cursor,
           limit: q.limit,
         }),
