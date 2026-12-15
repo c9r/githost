@@ -306,6 +306,46 @@ describe("RepoService /code", () => {
     });
   });
 
+  it("pages diff's files from the merge base, refs resolved, and keeps perPage 0 for the sums alone", async () => {
+    const answer = {
+      mergeBase: MAIN,
+      files: [],
+      totalFiles: 0,
+      additions: 0,
+      deletions: 0,
+    };
+    const calls = await repository(3110, "diff", "private", REFS, () => ({
+      ok: true,
+      value: answer,
+    }));
+    const read = (params: Record<string, unknown>) =>
+      codeClient.read(access(owner, serviceEngine([])), {
+        repo: { owner: "acme", name: "diff" },
+        action: "diff",
+        params,
+      });
+    expect(
+      await read({ base: "main", head: "main", page: 2, stats: true }),
+    ).toEqual({ ok: true, value: answer });
+    await read({ head: "main", perPage: 0, stats: true });
+    await read({ head: "main", perPage: 500 });
+    expect(calls.map((c) => [c.action, c.params])).toEqual([
+      [
+        "diff",
+        {
+          head: MAIN,
+          base: MAIN,
+          page: 2,
+          perPage: 100,
+          stats: true,
+          hl: false,
+        },
+      ],
+      ["diff", { head: MAIN, page: 1, perPage: 0, stats: true, hl: false }],
+      ["diff", { head: MAIN, page: 1, perPage: 100, stats: false, hl: false }],
+    ]);
+  });
+
   it("resolves a tag by its short name, peeled, and joins each commit's provenance", async () => {
     const calls = await repository(3102, "log", "public", REFS, () => ({
       ok: true,
