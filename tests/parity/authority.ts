@@ -496,7 +496,7 @@ export const area: Area = {
       system: "apps/api/src/caller/caller.ts:31",
       status: "different",
       how: "api reads only `Authorization: Bearer`; Basic is never a credential there, so no username can mismatch. (git's Basic handling is the git slice's.)",
-      owner: "plat-api",
+      owner: "plat-fetch",
     },
     {
       id: "A-43",
@@ -551,7 +551,7 @@ export const area: Area = {
       system: null,
       status: "missing",
       how: "Weaker equivalent at apps/api/src/caller/caller-ops.ts:146: api caches auth's seal per isolate until 10 s before its 60 s exp (caller-ops.ts:144-157, seal exp credential-ops.ts:274) and opens it from cache without asking auth; can() in repo has no token-expiry check (apps/repo/src/repo/can.ts:675). A revoked or expired token keeps working for up to ~50 s per isolate after revocation/expiry.",
-      owner: "plat-api",
+      owner: "plat-fetch",
     },
     {
       id: "A-48",
@@ -562,7 +562,7 @@ export const area: Area = {
       system: null,
       status: "missing",
       how: "Weaker equivalent at apps/api/src/caller/caller-ops.ts:147: api charges auth's meter (core/secondary) only on a seal-cache miss (caller-ops.ts:158-160); a cached-seal request is charged only to CredentialLimiter (50 per 10 s per credential, config/resources.ts:303). The account's core and secondary write limits are charged about once per minute per isolate, so they are effectively not enforced for API clients.",
-      owner: "plat-api",
+      owner: "plat-fetch",
     },
     {
       id: "A-49",
@@ -606,7 +606,7 @@ export const area: Area = {
       system: "apps/api/src/caller/caller-ops.ts:158",
       status: "different",
       how: "api charges every uncached credential to the address's `verify:` key before asking auth, and every credential-less request to the address key (rest-ops.ts:92); a refused credential has already been charged, so guessing costs as much as in main. IPv6 /64 keying is lib's addressKey (packages/lib/src/client-ip.ts:15).",
-      owner: "plat-api",
+      owner: "plat-fetch",
     },
     {
       id: "A-53",
@@ -617,7 +617,7 @@ export const area: Area = {
       system: null,
       status: "missing",
       how: "Weaker equivalent at packages/lib/src/shed.ts:28: lib's charge() catches every error and returns true; with the binding missing, `limiter.limit` throws and every anonymous and unverified request is let through, so a deploy that drops the binding serves strangers unlimited.",
-      owner: "plat-api",
+      owner: "plat-fetch",
     },
     {
       id: "A-54",
@@ -639,7 +639,7 @@ export const area: Area = {
       system: "apps/api/src/rest/principals-ops.ts:47",
       status: "different",
       how: "No shared gate: each api write op calls signedIn()/writer() and 401s a stranger; the Domains refuse anonymous callers by their route's `accepts` (apps/auth/src/route-guard.ts:184).",
-      owner: "plat-api",
+      owner: "plat-fetch",
     },
     {
       id: "A-56",
@@ -727,7 +727,7 @@ export const area: Area = {
       system: "apps/api/src/acceptance/acceptance-ops.ts:167",
       status: "different",
       how: "Only the acceptance endpoint creates there and always sets private; the acceptance org has no owner, so mayCreate (reach-ops.ts:1106) refuses everyone else's create under it.",
-      owner: "plat-api",
+      owner: "plat-fetch",
     },
     {
       id: "A-64",
@@ -1250,7 +1250,7 @@ export const area: Area = {
       system: null,
       status: "missing",
       how: "Weaker equivalent at packages/github-shapes/src/people.ts:47: No central stranger scrub in api: shapes such as actor() emit agent_owner to anyone, and nothing strips on_behalf_of/delegated_by/creator/chain for anonymous callers; each route must remember to hide them.",
-      owner: "plat-api",
+      owner: "plat-fetch",
     },
     {
       id: "A-112",
@@ -1261,7 +1261,7 @@ export const area: Area = {
       system: null,
       status: "missing",
       how: "route not ported (no D1 read-copy sync endpoint).",
-      owner: "plat-api",
+      owner: "plat-fetch",
     },
     {
       id: "A-113",
@@ -1272,7 +1272,7 @@ export const area: Area = {
       system: null,
       status: "missing",
       how: "route not ported: no instance backup export in api.",
-      owner: "plat-api",
+      owner: "plat-fetch",
     },
     {
       id: "A-114",
@@ -1305,7 +1305,7 @@ export const area: Area = {
       system: null,
       status: "missing",
       how: "route not ported: no admin maintenance routes in api.",
-      owner: "plat-api",
+      owner: "plat-fetch",
     },
     {
       id: "A-117",
@@ -1338,7 +1338,7 @@ export const area: Area = {
       system: "apps/api/src/admin/admin-ops.ts:101",
       status: "same",
       how: "",
-      owner: "plat-api",
+      owner: "plat-fetch",
     },
     {
       id: "A-120",
@@ -2474,7 +2474,7 @@ export const area: Area = {
       system: "apps/api/src/rest/reach-ops.ts:183",
       status: "different",
       how: "401 without a viewer (reach-ops.ts:118); the viewer's role comes from the Tenant's rolesSeen (apps/repo/src/tenant/reach/reach-ops.ts:227), which uses rankWithin over the viewer's token or grant, and no role is 404. As strong.",
-      owner: "plat-api",
+      owner: "plat-fetch",
     },
     {
       id: "A-224",
@@ -2485,7 +2485,7 @@ export const area: Area = {
       system: "apps/api/src/rest/reach-ops.ts:186",
       status: "same",
       how: "",
-      owner: "plat-api",
+      owner: "plat-fetch",
     },
     {
       id: "A-225",
@@ -2506,7 +2506,7 @@ export const area: Area = {
       system: "apps/api/src/rest/reach-ops.ts:198",
       status: "same",
       how: "",
-      owner: "plat-api",
+      owner: "plat-fetch",
     },
     {
       id: "A-227",
@@ -2517,7 +2517,7 @@ export const area: Area = {
       system: null,
       status: "missing",
       how: "Route not ported: there is no public /api/runner edge (apps/api/src/service.ts routeRunner serves only ci/dispatches/.../log), auth's /runner/verify has no caller and auth exposes only PUBLIC_PATTERNS (apps/auth/src/routes.ts:758). The internal equivalent exists (apps/auth/src/runner/runner-ops.ts:274, also refusing retired owners) but nothing reachable calls it; registered runners cannot connect at all.",
-      owner: "plat-api",
+      owner: "plat-fetch",
     },
     {
       id: "A-228",
@@ -2528,7 +2528,7 @@ export const area: Area = {
       system: null,
       status: "missing",
       how: "Route not ported: there is no public /api/runner edge (apps/api/src/service.ts routeRunner serves only ci/dispatches/.../log), auth's /runner/verify has no caller and auth exposes only PUBLIC_PATTERNS (apps/auth/src/routes.ts:758). No equivalent shed for bad runner credentials exists; the edge that would host it must add it.",
-      owner: "plat-api",
+      owner: "plat-fetch",
     },
     {
       id: "A-229",
@@ -2539,7 +2539,7 @@ export const area: Area = {
       system: null,
       status: "missing",
       how: "Route not ported: there is no public /api/runner edge (apps/api/src/service.ts routeRunner serves only ci/dispatches/.../log), auth's /runner/verify has no caller and auth exposes only PUBLIC_PATTERNS (apps/auth/src/routes.ts:758). Internally RunnerQueue requireRunner (apps/repo/src/runner-queue/runner-queue-domain.ts:322) checks the seal's runner and owner and refuses a revoked row; unreachable from outside.",
-      owner: "plat-api",
+      owner: "plat-fetch",
     },
     {
       id: "A-230",
@@ -2550,7 +2550,7 @@ export const area: Area = {
       system: null,
       status: "missing",
       how: "Route not ported: there is no public /api/runner edge (apps/api/src/service.ts routeRunner serves only ci/dispatches/.../log), auth's /runner/verify has no caller and auth exposes only PUBLIC_PATTERNS (apps/auth/src/routes.ts:758). RunnerQueue's parsers (apps/repo/src/runner-queue/runner-queue-parse.ts) are internal only.",
-      owner: "plat-api",
+      owner: "plat-fetch",
     },
     {
       id: "A-231",
@@ -2561,7 +2561,7 @@ export const area: Area = {
       system: null,
       status: "missing",
       how: "Route not ported: there is no public /api/runner edge (apps/api/src/service.ts routeRunner serves only ci/dispatches/.../log), auth's /runner/verify has no caller and auth exposes only PUBLIC_PATTERNS (apps/auth/src/routes.ts:758). The caps exist internally (apps/repo/src/runner-queue/runner-queue.ts:207) but no edge serves the report.",
-      owner: "plat-api",
+      owner: "plat-fetch",
     },
     {
       id: "A-232",
@@ -2572,7 +2572,7 @@ export const area: Area = {
       system: null,
       status: "missing",
       how: "Route not ported: there is no public /api/runner edge (apps/api/src/service.ts routeRunner serves only ci/dispatches/.../log), auth's /runner/verify has no caller and auth exposes only PUBLIC_PATTERNS (apps/auth/src/routes.ts:758). Internal equivalent apps/auth/src/session/session-ops.ts:1195 (runner seal must name the session's runner and owner; mayHoldToken) is unreachable.",
-      owner: "plat-api",
+      owner: "plat-fetch",
     },
     {
       id: "A-233",
@@ -2583,7 +2583,7 @@ export const area: Area = {
       system: null,
       status: "missing",
       how: "Route not ported: there is no public /api/runner edge (apps/api/src/service.ts routeRunner serves only ci/dispatches/.../log), auth's /runner/verify has no caller and auth exposes only PUBLIC_PATTERNS (apps/auth/src/routes.ts:758). Internal equivalents apps/auth/src/transcript/transcript-ops.ts:102 (runner's session), transcript.ts:126 (caps) and transcript-domain.ts readCapped are unreachable.",
-      owner: "plat-api",
+      owner: "plat-fetch",
     },
     {
       id: "A-234",
@@ -2594,7 +2594,7 @@ export const area: Area = {
       system: null,
       status: "missing",
       how: "Route not ported: apps/api/src/routes.ts has no /repos/:owner/:repo/decisions route; the Domain routes exist only behind web (apps/repo/src/decisions/decisions-routes.ts:14). Token and agent callers have no REST way to list, ask or act on decisions; apps/web/src/lib/api.ts:1459-1493 still calls the gateway paths.",
-      owner: "plat-api",
+      owner: "plat-fetch",
     },
     {
       id: "A-235",
@@ -2693,7 +2693,7 @@ export const area: Area = {
       system: null,
       status: "missing",
       how: "No revocation check anywhere on askedOf/to in apps/repo/src/decisions/decisions-ops.ts (ask :297-345, act :351-380): a revoked agent can be made a decision's holder, and the decision is fed to its Inbox (decisions-ops.ts:146).",
-      owner: "collab-port",
+      owner: "plat-retire",
     },
     {
       id: "A-244",
@@ -2791,7 +2791,7 @@ export const area: Area = {
       system: null,
       status: "missing",
       how: "Route not ported on apps/api (apps/api/src/routes.ts has no /user/decisions; apps/web/src/lib/api.ts:1450 still calls it). Only web Home reads the Inbox directly for sessions (apps/web/src/lib/inbox/read.ts:276).",
-      owner: "plat-api",
+      owner: "plat-fetch",
     },
     {
       id: "A-253",
@@ -3184,7 +3184,7 @@ export const area: Area = {
       system: null,
       status: "missing",
       how: "Route not ported: no system create route takes grants (apps/api POST /api/v3/user/repos and /orgs/:org/repos take none), so there is no check; if grants-at-creation is re-added it must bring this rule.",
-      owner: "plat-api",
+      owner: "plat-fetch",
     },
     {
       id: "A-289",
@@ -3347,7 +3347,7 @@ export const area: Area = {
       system: null,
       status: "missing",
       how: "packages/rest setRepoSubscription has readableRepo (packages/rest/src/watches.ts:70) but is not wired into apps/api; the Inbox's PUT /mutes/repo/:id (mutes-ops.ts:45) accepts any repo id with no read check. Effect limited to the caller's own inbox (label is caller-supplied).",
-      owner: "plat-api",
+      owner: "plat-fetch",
     },
     {
       id: "A-304",
@@ -3545,7 +3545,7 @@ export const area: Area = {
       system: "packages/rest/src/names.ts:186",
       status: "different",
       how: "writeNames refuses unknown logins (422); an organization login resolves to an id and gets an invitation, but only a principal seal carrying that id accepts and an org never signs, so it can never become a collaborator; putAccess to an org id is refused 422 (no grant, not a member). As strong.",
-      owner: "plat-api",
+      owner: "plat-fetch",
     },
     {
       id: "A-322",
@@ -3556,7 +3556,7 @@ export const area: Area = {
       system: "packages/rest/src/collaborators.ts:80",
       status: "same",
       how: "",
-      owner: "plat-api",
+      owner: "plat-fetch",
     },
     {
       id: "A-323",
@@ -3567,7 +3567,7 @@ export const area: Area = {
       system: "packages/rest/src/collaborators.ts:164",
       status: "same",
       how: "",
-      owner: "plat-api",
+      owner: "plat-fetch",
     },
     {
       id: "A-324",
@@ -3622,7 +3622,7 @@ export const area: Area = {
       system: null,
       status: "missing",
       how: "Routes not ported (no /collaborators/:username GET or /permission in apps/api/src/routes.ts); clients relying on them get 404.",
-      owner: "plat-api",
+      owner: "plat-fetch",
     },
     {
       id: "A-329",
@@ -3655,7 +3655,7 @@ export const area: Area = {
       system: null,
       status: "missing",
       how: "Route not ported: no restore-a-collaborator path; the only bulk direct grant is POST /reach/access for api's acceptance service claim (tenant-routes.ts:293). Restores from backups can't put collaborators back.",
-      owner: "plat-api",
+      owner: "plat-fetch",
     },
     {
       id: "A-332",
@@ -4081,7 +4081,7 @@ export const area: Area = {
       system: "packages/rest/src/orgs.ts:132",
       status: "same",
       how: "",
-      owner: "plat-api",
+      owner: "plat-fetch",
     },
     {
       id: "A-371",
@@ -4092,7 +4092,7 @@ export const area: Area = {
       system: "packages/rest/src/orgs.ts:95",
       status: "same",
       how: "",
-      owner: "plat-api",
+      owner: "plat-fetch",
     },
     {
       id: "A-372",
@@ -4103,7 +4103,7 @@ export const area: Area = {
       system: "packages/rest/src/orgs.ts:210",
       status: "same",
       how: "",
-      owner: "plat-api",
+      owner: "plat-fetch",
     },
     {
       id: "A-373",
@@ -4202,7 +4202,7 @@ export const area: Area = {
       system: null,
       status: "missing",
       how: "createUnder defaults to public when neither visibility nor private is given (packages/rest/src/repos.ts:160), as GitHub does. A client that omits the field publishes code that main kept private.",
-      owner: "plat-api",
+      owner: "plat-fetch",
     },
     {
       id: "A-382",
@@ -4213,7 +4213,7 @@ export const area: Area = {
       system: "packages/rest/src/page.ts:63",
       status: "different",
       how: "Lists are keyset-paged with limit ≤ MAX_LIMIT (limitOf), and the Tenant caps each read at PAGE 100 (tenant-domain.ts:722, :821, :868). Each call costs one bounded page however deep it goes, so this is at least as bounded.",
-      owner: "plat-api",
+      owner: "plat-fetch",
     },
     {
       id: "A-383",
@@ -4235,7 +4235,7 @@ export const area: Area = {
       system: null,
       status: "missing",
       how: "Route not ported: the REST API has no single-member, membership, single-team or team-membership read (apps/api/src/routes.ts lists only the org, members, teams and repos). The Tenant's reads behind them (members/which, teams/:id/members) keep requireInside, so no data leaks. The routes are simply absent.",
-      owner: "plat-api",
+      owner: "plat-fetch",
     },
     {
       id: "A-385",
@@ -4584,7 +4584,7 @@ export const area: Area = {
       system: null,
       status: "missing",
       how: "Partly ported: the REST routes that exist (POST/GET/PATCH issues, POST comments/reactions/labels/milestones) are metered via depsOf READ_METER/WRITE_METER (apps/api/src/rest/rest-ops.ts:43); the other main issue routes have no REST route and so no meter. Narrower coverage than main.",
-      owner: "plat-api",
+      owner: "plat-fetch",
     },
     {
       id: "A-417",
@@ -4595,7 +4595,7 @@ export const area: Area = {
       system: null,
       status: "missing",
       how: "Route not ported on apps/api (routes.ts:581-777 has only POST/GET/PATCH /issues(/:n), POST comments, POST reactions, POST /labels, POST /milestones). Repo has most handlers for web/mcp, but GET /issues/comments (repo-wide), /assignees, /assignees/:login, /issues/:n/events, GET /labels/:name, GET /milestones/:n, GET /issues/:n/labels and DELETE /issues/:n/labels have no route anywhere.",
-      owner: "plat-api",
+      owner: "plat-fetch",
     },
     {
       id: "A-418",
@@ -5608,7 +5608,7 @@ export const area: Area = {
       system: null,
       status: "missing",
       how: "Route not ported (apps/api/src/routes.ts has only branches/:branch/protection).",
-      owner: "plat-api",
+      owner: "plat-fetch",
     },
     {
       id: "A-511",
@@ -5619,7 +5619,7 @@ export const area: Area = {
       system: null,
       status: "missing",
       how: "Route not ported (no rulesets route in apps/api/src/routes.ts).",
-      owner: "plat-api",
+      owner: "plat-fetch",
     },
     {
       id: "A-512",
@@ -5663,7 +5663,7 @@ export const area: Area = {
       system: "packages/rest/src/protection.ts:60",
       status: "same",
       how: "",
-      owner: "plat-api",
+      owner: "plat-fetch",
     },
     {
       id: "A-516",
@@ -5674,7 +5674,7 @@ export const area: Area = {
       system: "packages/rest/src/protection.ts:163",
       status: "same",
       how: "",
-      owner: "plat-api",
+      owner: "plat-fetch",
     },
     {
       id: "A-517",
@@ -5685,7 +5685,7 @@ export const area: Area = {
       system: null,
       status: "missing",
       how: "packages/rest/src/protection.ts reviewsOf (:82) ignores dismissal_restrictions: the PUT succeeds and the admin believes only the listed people may dismiss reviews, while anyone with pulls:triage still can.",
-      owner: "plat-api",
+      owner: "plat-fetch",
     },
     {
       id: "A-518",
@@ -6295,7 +6295,7 @@ export const area: Area = {
       system: null,
       status: "missing",
       how: "apps/api charges the account meter only when auth verifies (apps/api/src/caller/caller-ops.ts:109); on a seal-cache hit (caller-ops.ts:146-153, the seal lives ~50 s per isolate) it charges only the CredentialLimiter shed, whose ceiling is 'far above any rate GitHub's limits allow' (packages/lib/src/shed.ts:10). A credential's requests between verifies are never counted, so the primary limit is not enforced on collab routes.",
-      owner: "plat-api",
+      owner: "plat-fetch",
     },
     {
       id: "A-574",
@@ -6306,7 +6306,7 @@ export const area: Area = {
       system: null,
       status: "missing",
       how: "The WRITE_METER (apps/api/src/rest/rest-ops.ts:40) reaches auth only on a seal-cache miss (caller-ops.ts:109); cached-seal writes (caller-ops.ts:146) are never counted, so an account can post far more than 80 comments/issues a minute. Web's cookie writes charge nothing at all (apps/web/src/lib/services/identity.ts:117 meters only GET/HEAD).",
-      owner: "plat-api",
+      owner: "plat-fetch",
     },
     {
       id: "A-575",
@@ -6317,7 +6317,7 @@ export const area: Area = {
       system: "apps/api/src/rest/rest-ops.ts:92",
       status: "same",
       how: "",
-      owner: "plat-api",
+      owner: "plat-fetch",
     },
     {
       id: "A-576",
@@ -6350,7 +6350,7 @@ export const area: Area = {
       system: "apps/api/src/rest/rest-ops.ts:97",
       status: "same",
       how: "",
-      owner: "plat-api",
+      owner: "plat-fetch",
     },
     {
       id: "A-579",
@@ -6405,7 +6405,7 @@ export const area: Area = {
       system: "apps/api/src/rest/rest-http.ts:57",
       status: "different",
       how: "per_page is capped at 100 (rest-http.ts:57) and limitOf refuses <1 or non-integers (packages/rest/src/page.ts:65); page numbers other than 1 are refused (keyset cursors). As strong.",
-      owner: "plat-api",
+      owner: "plat-fetch",
     },
     {
       id: "A-584",
@@ -6416,7 +6416,7 @@ export const area: Area = {
       system: null,
       status: "missing",
       how: "apps/api's json() (apps/api/src/rest/rest-http.ts:20) sets no Cache-Control or Vary; getIssue answers a private issue with an ETag and no caching directive (apps/api/src/rest/issues-ops.ts:71-73), so a shared proxy may store and replay it to another caller.",
-      owner: "plat-api",
+      owner: "plat-fetch",
     },
     {
       id: "A-585",
@@ -6427,7 +6427,7 @@ export const area: Area = {
       system: null,
       status: "missing",
       how: "apps/api and apps/repo declare each route's subrequests in route tables (apps/repo/src/routes.ts:105 SUBREQUEST_CEILING 16) and tests check the declarations, but nothing counts or refuses at runtime in production (only apps/web/src/lib/budget.ts does); an undercounted path is caught only by Cloudflare's platform limit.",
-      owner: "plat-api",
+      owner: "plat-fetch",
     },
     {
       id: "A-586",
@@ -6438,7 +6438,7 @@ export const area: Area = {
       system: "apps/api/src/rest/rest-ops.ts:250",
       status: "different",
       how: "apps/api reads the JSON body without its own cap (rest-ops.ts:250), but Cloudflare's edge refuses bodies over 100 MB before the Worker runs in production (as main's limits.ts:1-5 records); main's own check existed for local serve. Same bound in production.",
-      owner: "plat-api",
+      owner: "plat-fetch",
     },
     {
       id: "A-587",
@@ -6460,7 +6460,7 @@ export const area: Area = {
       system: null,
       status: "missing",
       how: "Route not ported: apps/api has no /api/graphql (apps/api/src/service.ts:1-4 'GraphQL comes later'); gh's GraphQL issue/PR commands fail rather than run unchecked.",
-      owner: "plat-api",
+      owner: "plat-fetch",
     },
     {
       id: "A-589",
@@ -6471,7 +6471,7 @@ export const area: Area = {
       system: "packages/rest/src/bodies.ts:42",
       status: "same",
       how: "",
-      owner: "plat-api",
+      owner: "plat-fetch",
     },
     {
       id: "A-590",
@@ -6482,7 +6482,7 @@ export const area: Area = {
       system: "packages/rest/src/bodies.ts:213",
       status: "same",
       how: "",
-      owner: "plat-api",
+      owner: "plat-fetch",
     },
     {
       id: "A-591",
@@ -6742,7 +6742,7 @@ export const area: Area = {
       system: "apps/api/src/rest/rest-ops.ts:250",
       status: "different",
       how: "No Worker checks it; api reads JSON bodies whole (rest-ops.ts:250 bodyOf, admin-ops.ts:144). As strong in production only because Cloudflare's edge refuses >100 MB first (main's own limits.ts:1-5 note); local serve has no cap. mcp keeps its own 4 MiB cap (separate row).",
-      owner: "plat-api",
+      owner: "plat-fetch",
     },
     {
       id: "A-615",
@@ -6753,7 +6753,7 @@ export const area: Area = {
       system: null,
       status: "missing",
       how: "The fronts charge the account's meter only when auth verifies a credential (apps/api/src/caller/caller-ops.ts:107-110, apps/git/src/deps.ts:91); a credential whose seal is cached (up to ~60 s) is charged only to the CredentialLimiter shed (caller-ops.ts:147, 50 per 10 s per credential, config/resources.ts:301-308). Weaker: one token can make ~300 requests/min (~18,000/h) against main's per-request core limit and write secondary limit; no X-RateLimit headers.",
-      owner: "plat-api",
+      owner: "plat-fetch",
     },
     {
       id: "A-616",
@@ -6764,7 +6764,7 @@ export const area: Area = {
       system: "apps/api/src/service.ts:84",
       status: "same",
       how: "",
-      owner: "plat-api",
+      owner: "plat-fetch",
     },
     {
       id: "A-617",
@@ -6775,7 +6775,7 @@ export const area: Area = {
       system: null,
       status: "missing",
       how: "Route not ported: no Worker serves /api/dev/clock or /api/dev/r2 (grep finds none outside apps/gateway), so nothing to refuse; recorded as dropped.",
-      owner: "plat-api",
+      owner: "plat-fetch",
     },
     {
       id: "A-618",
@@ -6786,7 +6786,7 @@ export const area: Area = {
       system: "config/workers.ts:87",
       status: "different",
       how: "No public route exists for /internal at all: api, mcp and auth take only their listed paths (config/workers.ts:101-141) and everything else is web's pages; the engine is reached only by service binding (repo binds engine, config/workers.ts:145-150). As strong.",
-      owner: "plat-api",
+      owner: "plat-fetch",
     },
     {
       id: "A-619",
@@ -6808,7 +6808,7 @@ export const area: Area = {
       system: null,
       status: "missing",
       how: "No central scrub in api. Today each shape decides: e.g. GET /api/v3/users/:owner/:agent builds owner, creator and chain (packages/rest/src/users.ts:76-90, packages/rest/src/tree.ts:80-110) and is kept from strangers only because auth's GET /tree does not accept anonymous callers (apps/auth/src/routes.ts:310-318). Weaker: coverage is per route, so any new shape exposing people fields reaches strangers.",
-      owner: "plat-api",
+      owner: "plat-fetch",
     },
     {
       id: "A-621",
@@ -6841,7 +6841,7 @@ export const area: Area = {
       system: null,
       status: "missing",
       how: "api passes READ_METER/WRITE_METER (apps/api/src/rest/rest-ops.ts:43-56) only to auth's verify on a seal-cache miss (apps/api/src/caller/caller-ops.ts:107-110); a cached seal is charged only to the CredentialLimiter shed (caller-ops.ts:147). Weaker: requests within a seal's lifetime are never counted against the core or write-secondary limit, so a token is held only by the 50/10 s shed (~18,000/h vs main's per-request limit); no /rate_limit route or X-RateLimit headers.",
-      owner: "plat-api",
+      owner: "plat-fetch",
     },
     {
       id: "A-624",
@@ -6852,7 +6852,7 @@ export const area: Area = {
       system: null,
       status: "missing",
       how: "api answers 404/405 before reading any credential (apps/api/src/service.ts:152, :325, :33-43): no limiter is charged at all, so unmatched-path probing is unmetered.",
-      owner: "plat-api",
+      owner: "plat-fetch",
     },
     {
       id: "A-625",
@@ -6863,7 +6863,7 @@ export const area: Area = {
       system: "apps/api/src/rest/rest-ops.ts:97",
       status: "different",
       how: "A bad credential is 401 for every api route (rest-ops.ts:97-102). Requiring a caller is per handler: packages/rest/src/names.ts:29, apps/api/src/rest/repos-ops.ts:42, rest-ops.ts:271, and the Domains' route guards refuse anonymous on principal-only routes (apps/repo/src/route-guard.ts:1-4, apps/auth/src/route-guard.ts:184). Some 'user' reads answer an empty page instead of 401 (packages/rest/src/users.ts:142) — disclosure-neutral.",
-      owner: "plat-api",
+      owner: "plat-fetch",
     },
     {
       id: "A-626",
@@ -6885,7 +6885,7 @@ export const area: Area = {
       system: null,
       status: "missing",
       how: "No central rule in api, auth or repo: each handler must call requireFullCredential (apps/auth/src/account/account-ops.ts:234) or a Tenant check, and several don't (rows below: PATCH /user, PATCH /orgs/:org, agent rate caps, leaving an org, org-admin writes, mutes, push devices, messages, marks, session usage). A new account/org write is open to fine-grained tokens by default.",
-      owner: "plat-api",
+      owner: "plat-fetch",
     },
     {
       id: "A-628",
@@ -7138,7 +7138,7 @@ export const area: Area = {
       system: "apps/api/src/rest/rest-http.ts:36",
       status: "different",
       how: "Keyset paging: page other than 1 refused 422 (rest-http.ts:39), per_page integer clamped to 100 (:57) and held to 1..100 by packages/rest/src/page.ts:65. As strong.",
-      owner: "plat-api",
+      owner: "plat-fetch",
     },
     {
       id: "A-651",
@@ -7149,7 +7149,7 @@ export const area: Area = {
       system: "apps/api/src/rest/rest-ops.ts:241",
       status: "different",
       how: "ETag is the version only (rest-http.ts:81), with no Cache-Control/Vary, but the 304/200 is answered only after the Domain authorized the read (rest-ops.ts:238-242), api accepts only Authorization bearers (which RFC 9111 §3.5 keeps out of shared caches), and no Worker caches api answers. As strong.",
-      owner: "plat-api",
+      owner: "plat-fetch",
     },
     {
       id: "A-652",
@@ -7160,7 +7160,7 @@ export const area: Area = {
       system: "packages/github-shapes/src/users.ts:75",
       status: "same",
       how: "",
-      owner: "plat-api",
+      owner: "plat-fetch",
     },
     {
       id: "A-653",
@@ -7182,7 +7182,7 @@ export const area: Area = {
       system: null,
       status: "missing",
       how: "Route not ported: POST /api/graphql has no handler in the system (apps/api/src/service.ts:3 'GraphQL comes later'; routeApi :585-596 answers 404).",
-      owner: "plat-api",
+      owner: "plat-fetch",
     },
     {
       id: "A-655",
@@ -7193,7 +7193,7 @@ export const area: Area = {
       system: null,
       status: "missing",
       how: "Route not ported: POST /api/graphql has no handler in the system (apps/api/src/service.ts:3 'GraphQL comes later'; routeApi :585-596 answers 404).",
-      owner: "plat-api",
+      owner: "plat-fetch",
     },
     {
       id: "A-656",
@@ -7204,7 +7204,7 @@ export const area: Area = {
       system: null,
       status: "missing",
       how: "Route not ported: POST /api/graphql has no handler in the system (apps/api/src/service.ts:3 'GraphQL comes later'; routeApi :585-596 answers 404).",
-      owner: "plat-api",
+      owner: "plat-fetch",
     },
     {
       id: "A-657",
@@ -7215,7 +7215,7 @@ export const area: Area = {
       system: null,
       status: "missing",
       how: "Route not ported: POST /api/graphql has no handler in the system (apps/api/src/service.ts:3 'GraphQL comes later'; routeApi :585-596 answers 404).",
-      owner: "plat-api",
+      owner: "plat-fetch",
     },
     {
       id: "A-658",
@@ -7226,7 +7226,7 @@ export const area: Area = {
       system: null,
       status: "missing",
       how: "Route not ported: POST /api/graphql has no handler in the system (apps/api/src/service.ts:3 'GraphQL comes later'; routeApi :585-596 answers 404).",
-      owner: "plat-api",
+      owner: "plat-fetch",
     },
     {
       id: "A-659",
@@ -7237,7 +7237,7 @@ export const area: Area = {
       system: null,
       status: "missing",
       how: "Route not ported: POST /api/graphql has no handler in the system (apps/api/src/service.ts:3 'GraphQL comes later'; routeApi :585-596 answers 404).",
-      owner: "plat-api",
+      owner: "plat-fetch",
     },
     {
       id: "A-660",
@@ -7248,7 +7248,7 @@ export const area: Area = {
       system: null,
       status: "missing",
       how: "Route not ported: POST /api/graphql has no handler in the system (apps/api/src/service.ts:3 'GraphQL comes later'; routeApi :585-596 answers 404).",
-      owner: "plat-api",
+      owner: "plat-fetch",
     },
     {
       id: "A-661",
@@ -7259,7 +7259,7 @@ export const area: Area = {
       system: null,
       status: "missing",
       how: "Route not ported: POST /api/graphql has no handler in the system (apps/api/src/service.ts:3 'GraphQL comes later'; routeApi :585-596 answers 404).",
-      owner: "plat-api",
+      owner: "plat-fetch",
     },
     {
       id: "A-662",
@@ -7270,7 +7270,7 @@ export const area: Area = {
       system: null,
       status: "missing",
       how: "Route not ported: POST /api/graphql has no handler in the system (apps/api/src/service.ts:3 'GraphQL comes later'; routeApi :585-596 answers 404).",
-      owner: "plat-api",
+      owner: "plat-fetch",
     },
     {
       id: "A-663",
@@ -7281,7 +7281,7 @@ export const area: Area = {
       system: null,
       status: "missing",
       how: "Route not ported: POST /api/graphql has no handler in the system (apps/api/src/service.ts:3 'GraphQL comes later'; routeApi :585-596 answers 404).",
-      owner: "plat-api",
+      owner: "plat-fetch",
     },
     {
       id: "A-664",
@@ -7292,7 +7292,7 @@ export const area: Area = {
       system: null,
       status: "missing",
       how: "Route not ported: POST /api/graphql has no handler in the system (apps/api/src/service.ts:3 'GraphQL comes later'; routeApi :585-596 answers 404).",
-      owner: "plat-api",
+      owner: "plat-fetch",
     },
     {
       id: "A-665",
@@ -7303,7 +7303,7 @@ export const area: Area = {
       system: null,
       status: "missing",
       how: "Route not ported: POST /api/graphql has no handler in the system (apps/api/src/service.ts:3 'GraphQL comes later'; routeApi :585-596 answers 404).",
-      owner: "plat-api",
+      owner: "plat-fetch",
     },
     {
       id: "A-666",
@@ -7314,7 +7314,7 @@ export const area: Area = {
       system: null,
       status: "missing",
       how: "Route not ported: POST /api/graphql has no handler in the system (apps/api/src/service.ts:3 'GraphQL comes later'; routeApi :585-596 answers 404).",
-      owner: "plat-api",
+      owner: "plat-fetch",
     },
     {
       id: "A-667",
@@ -7325,7 +7325,7 @@ export const area: Area = {
       system: "apps/mcp/src/transport/transport.ts:153",
       status: "different",
       how: "Allows Origin equal to MCP_ORIGIN or PUBLIC_ORIGIN (both githost's own) and requires Host to be mcp's own host when MCP_ORIGIN is set (transport.ts:167-174). As strong: only githost's origins, and the rebinding guard holds on mcp's host.",
-      owner: "plat-mcp",
+      owner: "plat-record",
     },
     {
       id: "A-668",
@@ -7336,7 +7336,7 @@ export const area: Area = {
       system: "apps/mcp/src/transport/transport-ops.ts:475",
       status: "same",
       how: "",
-      owner: "plat-mcp",
+      owner: "plat-record",
     },
     {
       id: "A-669",
@@ -7347,7 +7347,7 @@ export const area: Area = {
       system: "apps/mcp/src/transport/transport.ts:196",
       status: "same",
       how: "",
-      owner: "plat-mcp",
+      owner: "plat-record",
     },
     {
       id: "A-670",
@@ -7358,7 +7358,7 @@ export const area: Area = {
       system: "apps/mcp/src/transport/transport.ts:269",
       status: "same",
       how: "",
-      owner: "plat-mcp",
+      owner: "plat-record",
     },
     {
       id: "A-671",
@@ -7380,7 +7380,7 @@ export const area: Area = {
       system: "apps/mcp/src/transport/transport-ops.ts:500",
       status: "different",
       how: "Every method, initialize and ping included, is answered only after the credential verifies (401 'bad credentials', :501-502). Stronger.",
-      owner: "plat-mcp",
+      owner: "plat-record",
     },
     {
       id: "A-673",
@@ -7391,7 +7391,7 @@ export const area: Area = {
       system: "apps/mcp/src/tools/tools.ts:110",
       status: "same",
       how: "",
-      owner: "plat-mcp",
+      owner: "plat-record",
     },
     {
       id: "A-674",
@@ -7402,7 +7402,7 @@ export const area: Area = {
       system: "apps/mcp/src/transport/transport-ops.ts:392",
       status: "different",
       how: "Only a connector whose client draws views (stricter).",
-      owner: "plat-mcp",
+      owner: "plat-record",
     },
     {
       id: "A-675",
@@ -7413,7 +7413,7 @@ export const area: Area = {
       system: "apps/mcp/src/transport/transport-ops.ts:438",
       status: "different",
       how: "A random 32-byte id in SessionDomain, read on the caller's seal; an id opened by another principal answers 404 (apps/mcp/src/session/session-domain.ts:302-303); agents get none (transport-ops.ts:198). As strong (bound to its principal, not just sealed).",
-      owner: "plat-mcp",
+      owner: "plat-record",
     },
     {
       id: "A-676",
@@ -7424,7 +7424,7 @@ export const area: Area = {
       system: null,
       status: "missing",
       how: "mcp passes meterOf(rpc) (apps/mcp/src/transport/transport-ops.ts:75-87) only to auth's verify on a seal-cache miss (apps/mcp/src/caller/caller-ops.ts:107-110); a cached seal is charged only to the CredentialLimiter shed (caller-ops.ts:147). Weaker: tool calls and write tools within a seal's lifetime aren't counted against the core or write-secondary limit.",
-      owner: "plat-mcp",
+      owner: "plat-record",
     },
     {
       id: "A-677",
@@ -7435,7 +7435,7 @@ export const area: Area = {
       system: null,
       status: "missing",
       how: "Tools call Domain clients that read whole JSON answers (e.g. apps/auth/src/agents/agents-client.ts:31 response.json()) with no byte cap; the bound now rests on each Domain's own page limits.",
-      owner: "plat-mcp",
+      owner: "plat-record",
     },
     {
       id: "A-678",
@@ -7446,7 +7446,7 @@ export const area: Area = {
       system: "apps/mcp/src/tools/tool.ts:165",
       status: "same",
       how: "",
-      owner: "plat-mcp",
+      owner: "plat-record",
     },
     {
       id: "A-679",
@@ -7457,7 +7457,7 @@ export const area: Area = {
       system: "apps/mcp/src/tools/collab-kit.ts:79",
       status: "same",
       how: "",
-      owner: "plat-mcp",
+      owner: "plat-record",
     },
     {
       id: "A-680",
@@ -7467,7 +7467,7 @@ export const area: Area = {
       system: "apps/mcp/src/tools/repos-tool.ts:45",
       status: "same",
       how: "",
-      owner: "plat-mcp",
+      owner: "plat-record",
     },
     {
       id: "A-681",
@@ -7478,7 +7478,7 @@ export const area: Area = {
       system: "apps/mcp/src/tools/inbox-tools.ts:272",
       status: "same",
       how: "",
-      owner: "plat-mcp",
+      owner: "plat-record",
     },
     {
       id: "A-682",
@@ -7489,7 +7489,7 @@ export const area: Area = {
       system: "apps/mcp/src/tools/inbox-tools.ts:45",
       status: "different",
       how: "The system's take_delivery answers at once (no wait argument: inbox-tools.ts:224-250), so no long wait can be asked; page bounds kept at inbox-tools.ts:45. As strong.",
-      owner: "plat-mcp",
+      owner: "plat-record",
     },
     {
       id: "A-683",
@@ -7500,7 +7500,7 @@ export const area: Area = {
       system: "apps/mcp/src/tools/supervisor-tools.ts:119",
       status: "same",
       how: "",
-      owner: "plat-mcp",
+      owner: "plat-record",
     },
     {
       id: "A-684",
@@ -7511,7 +7511,7 @@ export const area: Area = {
       system: "apps/mcp/src/tools/supervisor-tools.ts:587",
       status: "same",
       how: "",
-      owner: "plat-mcp",
+      owner: "plat-record",
     },
     {
       id: "A-685",
@@ -7521,7 +7521,7 @@ export const area: Area = {
       system: "apps/mcp/src/tools/supervisor-tools.ts:719",
       status: "different",
       how: "Stricter: a positive number, and at least one micro-dollar (supervisor-tools.ts:719-723).",
-      owner: "plat-mcp",
+      owner: "plat-record",
     },
     {
       id: "A-686",
@@ -7532,7 +7532,7 @@ export const area: Area = {
       system: "apps/mcp/src/tools/repos-tool.ts:20",
       status: "different",
       how: "Calls the Domain directly with S(mcp, purpose) on the caller's seal (apps/mcp/src/transport/transport-ops.ts:266-331) instead of main's in-process route; that Domain's checks stand in for the route's, and their parity is audited in the owning slice. The tool adds no authorization of its own in either system.",
-      owner: "plat-mcp",
+      owner: "plat-record",
     },
     {
       id: "A-687",
@@ -7543,7 +7543,7 @@ export const area: Area = {
       system: "apps/mcp/src/tools/record-tool.ts:67",
       status: "different",
       how: "Calls the Domain directly with S(mcp, purpose) on the caller's seal (apps/mcp/src/transport/transport-ops.ts:266-331) instead of main's in-process route; that Domain's checks stand in for the route's, and their parity is audited in the owning slice. The tool adds no authorization of its own in either system.",
-      owner: "plat-mcp",
+      owner: "plat-record",
     },
     {
       id: "A-688",
@@ -7554,7 +7554,7 @@ export const area: Area = {
       system: "apps/mcp/src/tools/record-tool.ts:99",
       status: "different",
       how: "Calls the Domain directly with S(mcp, purpose) on the caller's seal (apps/mcp/src/transport/transport-ops.ts:266-331) instead of main's in-process route; that Domain's checks stand in for the route's, and their parity is audited in the owning slice. The tool adds no authorization of its own in either system.",
-      owner: "plat-mcp",
+      owner: "plat-record",
     },
     {
       id: "A-689",
@@ -7642,7 +7642,7 @@ export const area: Area = {
       system: "apps/mcp/src/tools/watch-tools.ts:42",
       status: "different",
       how: "Calls the Domain directly with S(mcp, purpose) on the caller's seal (apps/mcp/src/transport/transport-ops.ts:266-331) instead of main's in-process route; that Domain's checks stand in for the route's, and their parity is audited in the owning slice. The tool adds no authorization of its own in either system.",
-      owner: "plat-mcp",
+      owner: "plat-record",
     },
     {
       id: "A-697",
@@ -7653,7 +7653,7 @@ export const area: Area = {
       system: "apps/mcp/src/tools/inbox-tools.ts:55",
       status: "different",
       how: "Calls the Domain directly with S(mcp, purpose) on the caller's seal (apps/mcp/src/transport/transport-ops.ts:266-331) instead of main's in-process route; that Domain's checks stand in for the route's, and their parity is audited in the owning slice. The tool adds no authorization of its own in either system.",
-      owner: "plat-mcp",
+      owner: "plat-record",
     },
     {
       id: "A-698",
@@ -7664,7 +7664,7 @@ export const area: Area = {
       system: "apps/mcp/src/tools/inbox-tools.ts:278",
       status: "different",
       how: "Calls the Domain directly with S(mcp, purpose) on the caller's seal (apps/mcp/src/transport/transport-ops.ts:266-331) instead of main's in-process route; that Domain's checks stand in for the route's, and their parity is audited in the owning slice. The tool adds no authorization of its own in either system.",
-      owner: "plat-mcp",
+      owner: "plat-record",
     },
     {
       id: "A-699",
@@ -7675,7 +7675,7 @@ export const area: Area = {
       system: "apps/mcp/src/tools/session-tools.ts:129",
       status: "different",
       how: "Calls the Domain directly with S(mcp, purpose) on the caller's seal (apps/mcp/src/transport/transport-ops.ts:266-331) instead of main's in-process route; that Domain's checks stand in for the route's, and their parity is audited in the owning slice. The tool adds no authorization of its own in either system.",
-      owner: "plat-mcp",
+      owner: "plat-record",
     },
     {
       id: "A-700",
@@ -7697,7 +7697,7 @@ export const area: Area = {
       system: null,
       status: "missing",
       how: "Tool not ported: apps/mcp/src/tools/tools.ts:49-97 registers no `read_file`, nor the connector's `record` read=file (tools.ts:3310). No hole (nothing to call), but the check and the tool are absent.",
-      owner: "plat-mcp",
+      owner: "plat-record",
     },
     {
       id: "A-702",
@@ -7708,7 +7708,7 @@ export const area: Area = {
       system: null,
       status: "missing",
       how: "Tool not ported: apps/mcp/src/tools/tools.ts:49-97 registers no `list_tree`. No hole (nothing to call), but the check and the tool are absent.",
-      owner: "plat-mcp",
+      owner: "plat-record",
     },
     {
       id: "A-703",
@@ -7719,7 +7719,7 @@ export const area: Area = {
       system: null,
       status: "missing",
       how: "Tool not ported: apps/mcp/src/tools/tools.ts:49-97 registers no `log`. No hole (nothing to call), but the check and the tool are absent.",
-      owner: "plat-mcp",
+      owner: "plat-record",
     },
     {
       id: "A-704",
@@ -7730,7 +7730,7 @@ export const area: Area = {
       system: null,
       status: "missing",
       how: "Tool not ported: apps/mcp/src/tools/tools.ts:49-97 registers no `compare`. No hole (nothing to call), but the check and the tool are absent.",
-      owner: "plat-mcp",
+      owner: "plat-record",
     },
     {
       id: "A-705",
@@ -7752,7 +7752,7 @@ export const area: Area = {
       system: null,
       status: "missing",
       how: "Tool not ported: apps/mcp/src/tools/tools.ts:49-97 registers no `overlaps`. No hole (nothing to call), but the check and the tool are absent.",
-      owner: "plat-mcp",
+      owner: "plat-record",
     },
     {
       id: "A-707",
@@ -7763,7 +7763,7 @@ export const area: Area = {
       system: null,
       status: "missing",
       how: "Tool not ported: apps/mcp/src/tools/tools.ts:49-97 registers no `commit_files`, so agents can't commit over MCP at all. No hole (nothing to call), but the check and the tool are absent.",
-      owner: "plat-mcp",
+      owner: "plat-record",
     },
     {
       id: "A-708",
@@ -7807,7 +7807,7 @@ export const area: Area = {
       system: null,
       status: "missing",
       how: "Tool not ported: apps/mcp/src/tools/tools.ts:49-97 registers no `session`. No hole (nothing to call), but the check and the tool are absent.",
-      owner: "plat-mcp",
+      owner: "plat-record",
     },
     {
       id: "A-712",
@@ -7818,7 +7818,7 @@ export const area: Area = {
       system: null,
       status: "missing",
       how: "Tool not ported: apps/mcp/src/tools/tools.ts:49-97 registers no `program_status (connector)`: CONNECTOR_TOOLS holds only `repos` (apps/mcp/src/tools/tools.ts:94). No hole (nothing to call), but the check and the tool are absent.",
-      owner: "plat-mcp",
+      owner: "plat-record",
     },
     {
       id: "A-713",
@@ -7840,7 +7840,7 @@ export const area: Area = {
       system: null,
       status: "missing",
       how: "Tools not ported: no `decide` in AGENT_TOOLS or CONNECTOR_TOOLS (apps/mcp/src/tools/tools.ts:50-94). A person's connector can't decide at all; nothing in mcp enforces 'asks you'.",
-      owner: "plat-mcp",
+      owner: "plat-record",
     },
     {
       id: "A-715",
@@ -7851,7 +7851,7 @@ export const area: Area = {
       system: null,
       status: "missing",
       how: "Tools not ported (apps/mcp/src/tools/tools.ts:49-97).",
-      owner: "plat-mcp",
+      owner: "plat-record",
     },
     {
       id: "A-716",
@@ -7862,7 +7862,7 @@ export const area: Area = {
       system: null,
       status: "missing",
       how: "Tools not ported (apps/mcp/src/tools/tools.ts:49-97).",
-      owner: "plat-mcp",
+      owner: "plat-record",
     },
     {
       id: "A-717",
@@ -7873,7 +7873,7 @@ export const area: Area = {
       system: null,
       status: "missing",
       how: "Connector `decide` and `view_decide` not ported (apps/mcp/src/tools/tools.ts:94-97).",
-      owner: "plat-mcp",
+      owner: "plat-record",
     },
     {
       id: "A-718",
@@ -7884,7 +7884,7 @@ export const area: Area = {
       system: null,
       status: "missing",
       how: "View tools not ported: VIEW_TOOLS is empty (apps/mcp/src/tools/tools.ts:97).",
-      owner: "plat-mcp",
+      owner: "plat-record",
     },
     {
       id: "A-719",
@@ -7895,7 +7895,7 @@ export const area: Area = {
       system: null,
       status: "missing",
       how: "View tools not ported: VIEW_TOOLS is empty (apps/mcp/src/tools/tools.ts:97).",
-      owner: "plat-mcp",
+      owner: "plat-record",
     },
     {
       id: "A-720",
@@ -7906,7 +7906,7 @@ export const area: Area = {
       system: null,
       status: "missing",
       how: "View tools not ported: VIEW_TOOLS is empty (apps/mcp/src/tools/tools.ts:97).",
-      owner: "plat-mcp",
+      owner: "plat-record",
     },
   ],
 };
