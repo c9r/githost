@@ -439,6 +439,7 @@ async function commitFiles(
           login,
           // Its edits are inside the caller's paths, and its parent is or was a tip.
           accepted: true,
+          app: answer.subject.app,
           ...(req.hook === undefined ? {} : { hook: req.hook }),
         };
         const [result] = RefsOps.apply(
