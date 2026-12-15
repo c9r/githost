@@ -599,7 +599,11 @@ fn handle(cfg: &Cfg, mut req: tiny_http::Request) {
         }
         let (key, started) = (r.key.clone(), std::time::Instant::now());
         eprintln!("receive {repo} {key}: start, {} live packs, body {:?} bytes", r.packs.len(), r.body_len);
-        let res = receive(cfg, &repo, r, req.as_reader());
+        // No commands and nothing after them (a lone flush: git with nothing to update): nothing to
+        // receive or check, so no fill of the repository's packs either. A cold engine filled
+        // githost/program's packs for 65 s over one (githost.ai, 2026-12-15 14:12 UTC).
+        let empty = commands.as_ref().is_some_and(|c| c.commands.is_empty()) && r.body_len == Some(r.skip_parsed);
+        let res = if empty { Ok(ReceiveRes::default()) } else { receive(cfg, &repo, r, req.as_reader()) };
         match &res {
             Ok(r) => eprintln!("receive {repo} {key}: done in {:?}, {} objects{}", started.elapsed(), r.objects, r.error.as_ref().map_or(String::new(), |e| format!(", refused: {e}"))),
             Err(e) => eprintln!("receive {repo} {key}: failed in {:?}: {}", started.elapsed(), chain(&**e)),
@@ -1313,7 +1317,14 @@ pub(crate) fn listed_index(cfg: &Cfg, repo: &str, key: &str) -> Res<(String, gix
 /// the swap names it, and its pushed-away objects must not come back into the cache, which serves
 /// every pack on disk. Such a request may then miss an object the rewrite kept, and fails.
 fn ensure_packs(cfg: &Cfg, repo: &str, keys: &[String]) -> Res<Using> {
-    ensure_packs_counted(cfg, repo, keys, &mut Filled::default())
+    let (started, mut filled) = (std::time::Instant::now(), Filled::default());
+    let using = ensure_packs_counted(cfg, repo, keys, &mut filled)?;
+    // Logged whenever it costs something: a cold engine's fill was a silent minute before a push
+    // read its body (githost.ai, 2026-12-15).
+    if filled.fetched > 0 || filled.waited >= std::time::Duration::from_secs(1) {
+        eprintln!("fill {repo}: {filled}, {:?} in all, {} live packs", started.elapsed(), keys.len());
+    }
+    Ok(using)
 }
 
 /// Whether key `k`'s pack is in the cache: its marker, and the pack and index the marker names.
@@ -2348,6 +2359,89 @@ fn count(
     Ok(counts)
 }
 
+/// What `commits` (new to the client, with parents) add: each commit, and the trees and blobs its
+/// tree holds that none of its parents' trees holds at the same path. A root commit adds its whole
+/// tree. gix's TreeAdditionsComparedToAncestor takes the union over the parents instead, so a
+/// merge sent everything the side it merged had brought, which the client holding that side
+/// already had: on githost/program, whose main is merges of project branches, a fetch a few
+/// commits behind on every branch got 750-900 MB of history it held. Per path, as git's own
+/// walk and gix's: an object the client has elsewhere (a moved file) may still be sent.
+fn new_objects(db: &gix::odb::Handle, commits: &[ObjectId]) -> Res<Vec<ObjectId>> {
+    use gix::objs::FindExt;
+    let (mut buf, mut pbuf) = (Vec::new(), Vec::new());
+    let mut seen: HashSet<ObjectId> = HashSet::new();
+    let mut out = Vec::new();
+    for c in commits {
+        let commit = db.find_commit(c, &mut buf)?;
+        let tree = commit.tree();
+        let parents: Vec<ObjectId> = commit.parents().collect();
+        let mut added: Option<HashSet<ObjectId>> = None;
+        if parents.is_empty() {
+            let mut all = HashSet::new();
+            tree_additions(db, None, tree, &mut all)?;
+            added = Some(all);
+        }
+        for p in parents {
+            let base = db.find_commit(&p, &mut pbuf)?.tree();
+            let mut these = HashSet::new();
+            tree_additions(db, Some(base), tree, &mut these)?;
+            added = Some(match added {
+                None => these,
+                Some(mut so_far) => {
+                    so_far.retain(|id| these.contains(id));
+                    so_far
+                }
+            });
+            if added.as_ref().is_some_and(HashSet::is_empty) {
+                break;
+            }
+        }
+        if seen.insert(*c) {
+            out.push(*c);
+        }
+        for id in added.unwrap_or_default() {
+            if seen.insert(id) {
+                out.push(id);
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// The trees and blobs `new` holds that `old` doesn't hold at the same path (`new` itself
+/// included when it differs), into `out`. Submodule entries (commits) are never objects here.
+fn tree_additions(db: &gix::odb::Handle, old: Option<ObjectId>, new: ObjectId, out: &mut HashSet<ObjectId>) -> Res<()> {
+    use gix::objs::FindExt;
+    if old == Some(new) {
+        return Ok(());
+    }
+    out.insert(new);
+    let mut buf = Vec::new();
+    let entries = |id: ObjectId, buf: &mut Vec<u8>| -> Res<Vec<(Vec<u8>, gix::objs::tree::EntryMode, ObjectId)>> {
+        Ok(db.find_tree(&id, buf)?.entries.iter().map(|e| (e.filename.to_vec(), e.mode, e.oid.to_owned())).collect())
+    };
+    let old_entries: HashMap<Vec<u8>, (gix::objs::tree::EntryMode, ObjectId)> = match old {
+        Some(o) => entries(o, &mut buf)?.into_iter().map(|(n, m, id)| (n, (m, id))).collect(),
+        None => HashMap::new(),
+    };
+    for (name, mode, id) in entries(new, &mut buf)? {
+        if mode.is_commit() {
+            continue;
+        }
+        let before = old_entries.get(&name);
+        if before.is_some_and(|(_, b)| *b == id) {
+            continue;
+        }
+        if mode.is_tree() {
+            let sub = before.filter(|(m, _)| m.is_tree()).map(|(_, b)| *b);
+            tree_additions(db, sub, id, out)?;
+        } else {
+            out.insert(id);
+        }
+    }
+    Ok(())
+}
+
 /// Write a pack with everything reachable from the wants that the client lacks, cut at the
 /// shallow boundary and thinned by the filter.
 fn write_pack(db: &gix::odb::Handle, spec: &FetchSpec, shallow: Option<&Shallow>, out: &mut dyn Write) -> Res<()> {
@@ -2443,7 +2537,7 @@ fn write_pack(db: &gix::odb::Handle, spec: &FetchSpec, shallow: Option<&Shallow>
         let opens = f.opens_trees();
         let mut counts = if opens {
             let mut c = count(db, full.into_iter().chain(trees).collect(), TreeContents)?;
-            c.extend(count(db, additions, TreeAdditionsComparedToAncestor)?);
+            c.extend(count(db, new_objects(db, &additions)?, AsIs)?);
             c
         } else {
             // Nothing below a commit passes (tree:0, object:type=commit or tag): trees go unread.
@@ -4129,6 +4223,34 @@ mod keepalive_tests {
         status
     }
 
+    /// A push with no commands (a lone flush) answers at once, without filling the repository's
+    /// packs: here the gateway that would serve the fill never answers, so a fill would hold the
+    /// push for the egress stall timeout and then fail it (githost.ai, 2026-12-15: 65 s on a cold
+    /// engine for githost/program).
+    #[test]
+    fn a_push_with_no_commands_answers_without_a_fill() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let gateway = format!("http://{}", listener.local_addr().unwrap());
+        thread::spawn(move || {
+            let mut held = Vec::new();
+            for s in listener.incoming().flatten() {
+                held.push(s);
+            }
+        });
+        let data = std::env::temp_dir().join(format!("empty-push-{}", std::process::id()));
+        let cfg = Cfg { data, gateway, inbound: "s".into(), egress: String::new(), grants: Arc::default(), fill: Arc::default() };
+        let addr = serve(cfg);
+        let mut c = TcpStream::connect(addr).unwrap();
+        c.set_read_timeout(Some(std::time::Duration::from_secs(10))).unwrap();
+        let mut r = BufReader::new(c.try_clone().unwrap());
+        let started = std::time::Instant::now();
+        let push = "POST /repos/r1/receive-pack HTTP/1.1\r\nHost: e\r\nx-githost-secret: s\r\nx-githost-parse: 1\r\n\
+            x-githost-packs: r1/1-a.pack\r\nx-githost-key: r1/2-b.pack\r\nContent-Length: 4\r\n\r\n0000";
+        c.write_all(push.as_bytes()).unwrap();
+        assert_eq!(response(&mut r), 200);
+        assert!(started.elapsed() < std::time::Duration::from_secs(1), "answered in {:?}", started.elapsed());
+    }
+
     /// githost.ai, 2026-12-15: the gateway began sending receive-pack's body chunked (no length),
     /// and the engine answered pushes, searches and logs with a bare 400 at random. tiny_http
     /// drains a body of known length that a handler leaves unread, but not a chunked one: what
@@ -4153,5 +4275,41 @@ mod keepalive_tests {
             c.write_all(b"GET /health HTTP/1.1\r\nHost: e\r\n\r\n").unwrap();
             assert_eq!(response(&mut r), 200, "the request after a chunked body answered early");
         }
+    }
+}
+
+#[cfg(test)]
+mod merge_fetch_tests {
+    use super::*;
+
+    /// A client that holds both sides of a merge gets the merge commit and its root tree, not what
+    /// the merged side brought: gix's union over the parents sent githost/program's merged project
+    /// branches again on every fetch (750-900 MB to agents a few commits behind on every branch).
+    #[test]
+    fn a_fetch_of_a_merge_whose_sides_the_client_holds_sends_only_the_merge() {
+        let r = crate::merge::tests::Repo::new("merge-fetch");
+        r.commit("README.md", "hi\n", "base");
+        r.git(&["checkout", "-qb", "side"]);
+        let big: String = (0..40_000).map(|i| format!("{i:x}")).collect();
+        let side = r.commit("side/big.txt", &big, "side brings a large file");
+        r.git(&["checkout", "-q", "main"]);
+        let a = r.commit("notes.md", "a note\n", "main moves on");
+        r.git(&["merge", "-q", "--no-ff", "-m", "merge side", "side"]);
+        let merge = r.head();
+        let mut db = gix::odb::at(r.dir.join(".git/objects"), gix::hash::Kind::Sha1).unwrap();
+        db.prevent_pack_unload();
+        let pack = |common: &[ObjectId]| {
+            let mut out = Vec::new();
+            write_pack_between(&db, &[merge], common, &mut out).unwrap();
+            let objects = u32::from_be_bytes(out[8..12].try_into().unwrap());
+            (objects, out.len())
+        };
+        // Holding both sides: the merge commit and its root tree.
+        let (objects, bytes) = pack(&[a, side]);
+        assert_eq!(objects, 2, "{bytes} bytes");
+        assert!(bytes < 2_000, "{bytes} bytes");
+        // Holding only main's side: the side's commit, its trees and the large file come too.
+        let (objects, bytes) = pack(&[a]);
+        assert!(objects >= 5 && bytes > 20_000, "{objects} objects, {bytes} bytes");
     }
 }
