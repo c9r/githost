@@ -66,9 +66,9 @@ The repository's pages show files, history, blame, branches, tags and comparison
 ## Large pushes
 
 One push is one HTTP request of at most 100 MB, and updates at most 5,000 refs. This host doesn't
-accept a push request over that: it's refused whole with HTTP 413, and nothing is stored. On a host
-behind Cloudflare, such as githost.ai, Cloudflare's edge refuses it before githost sees it, so git
-shows `error: RPC failed; HTTP 413`.
+accept a push request over that: a push too large is refused whole with HTTP 413, and nothing is
+stored. On a host behind Cloudflare, such as githost.ai, Cloudflare's edge refuses it before
+githost sees it, so git shows `error: RPC failed; HTTP 413`.
 
 ## Imports
 
