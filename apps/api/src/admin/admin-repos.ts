@@ -1,0 +1,92 @@
+// An administrator's routes on one repository (the gateway's /api/admin/repos/{r}/…, program
+// tests/parity/engine.ts E-19/E-20):
+// - `POST /api/admin/repos/{r}/kept/expire {before?}` → 202 `{before, kept}`: the repository's kept
+//   tips kept at or before `before` (ISO 8601, at most now; now when absent) expire on repo's next
+//   pass, at once, and reclaim's scan is due then, so packs only they reached are released. It ends
+//   the restore window the kept tips promised, so administrators only.
+// `{r}` is one segment, as the gateway's: `x` (the acceptance org's) or `owner/x` encoded.
+// Administrators only: a person on their own full credential whom auth says is one (siteAdmin);
+// repo takes api's `kept-expire` seal on that check's strength.
+//
+// Subrequests: the caller's (≤ 2), auth's site-admin (1), the directory's repository (1), repo (1).
+import { reads, repoByName } from "@githost/directory/read";
+import { statusOf } from "@githost/lib/domain-fetch";
+import { HttpError } from "@githost/lib/http-error";
+import { expireKept } from "@githost/repo/refs-client";
+import { ACCEPTANCE_OWNER } from "../acceptance/acceptance.ts";
+import { serviceClaim } from "../claims/service-claims.ts";
+import { siteAdmin, type AdminCall } from "./admin-ops.ts";
+
+const notFound = (): never => {
+  throw new HttpError({
+    status: 404,
+    type: "not-found",
+    message: "repository not found",
+  });
+};
+
+const badRequest = (message: string): never => {
+  throw new HttpError({ status: 400, type: "contract", message });
+};
+
+/** `{before?}`: an ISO 8601 time, at most now; now when absent or null. 400 for anything else. */
+async function beforeOf(request: Request, now: number): Promise<number> {
+  const text = await request.text();
+  if (text.trim() === "") return now;
+  let v: unknown;
+  try {
+    v = JSON.parse(text);
+  } catch {
+    return badRequest("body must be a JSON object");
+  }
+  if (typeof v !== "object" || v === null || Array.isArray(v))
+    return badRequest("body must be a JSON object");
+  const before: unknown = Reflect.get(v, "before");
+  if (before === undefined || before === null) return now;
+  const at = typeof before === "string" ? Date.parse(before) : Number.NaN;
+  if (Number.isNaN(at)) return badRequest("before must be an ISO 8601 time");
+  return Math.min(at, now);
+}
+
+/**
+ * @route POST /api/admin/repos/:repo/kept/expire
+ */
+async function postKeptExpire(
+  call: AdminCall,
+  repo: string,
+): Promise<Response> {
+  const who = await siteAdmin(call);
+  const before = await beforeOf(call.request, who.req.now);
+  const slash = repo.indexOf("/");
+  const owner = slash < 0 ? ACCEPTANCE_OWNER : repo.slice(0, slash);
+  const name = slash < 0 ? repo : repo.slice(slash + 1);
+  if (owner === "" || name === "" || name.includes("/")) return notFound();
+  const found = await repoByName(reads(call.env.directory), owner, name);
+  if (found === undefined) return notFound();
+  try {
+    const out = await expireKept(
+      {
+        RepoDomain: call.env.RepoDomain,
+        token: await serviceClaim(
+          call.env.SERVICE_KEYS,
+          {
+            callee: "repo",
+            purpose: "kept-expire",
+            acting: { kind: "for", id: who.caller.principal.id },
+            rid: who.req.rid,
+          },
+          who.req.now,
+        ),
+      },
+      found.id,
+      before,
+    );
+    return Response.json(out, { status: 202 });
+  } catch (error) {
+    // Deleted (or purged) since the directory read: as not found.
+    if (statusOf(error) === 404) return notFound();
+    throw error;
+  }
+}
+
+export { postKeptExpire };

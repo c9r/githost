@@ -70,6 +70,15 @@ const ADMIN_ROUTES: readonly Route[] = [
   {
     aspect: "admin",
     method: "POST",
+    path: "/api/admin/repos/:repo/kept/expire",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 3,
+    summary:
+      "{before?} (ISO 8601, at most now): the repository's kept tips kept by then expire now, and reclaim's scan is due, after the caller and auth's site-admin (1): the directory's repository (1), repo's POST /refs/kept/expire with S(api, kept-expire) for the caller (1). 202 {before, kept}; 404 for no such repository.",
+  },
+  {
+    aspect: "admin",
+    method: "POST",
     path: "/api/admin/signin/links",
     accepts: [raw],
     subrequests: CALLER_CALLS + 1,

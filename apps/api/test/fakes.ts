@@ -811,6 +811,17 @@ async function fakeRepo(
     return { status: 200, body: RECORD_PROJECTS };
   if (s.method === "POST" && s.path === "/pulls")
     return { status: 201, body: COLLAB_FIXTURES.anAgentOpensAPull.answer };
+  // An administrator's expiry: what repo's route answers, the cutoff echoed.
+  if (s.method === "POST" && s.path === "/refs/kept/expire") {
+    const before = field(s.body, "before");
+    return {
+      status: 202,
+      body: {
+        before: new Date(typeof before === "number" ? before : 0).toISOString(),
+        kept: 2,
+      },
+    };
+  }
   const pulls = fakePulls(s);
   if (pulls !== undefined) return pulls;
   const ci = fakeCi(s);
@@ -1544,6 +1555,7 @@ export {
   claimAt,
   dispatchSeal,
   fakeWorld,
+  field,
   newToken,
   update,
 };

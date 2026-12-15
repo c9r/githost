@@ -891,7 +891,7 @@ describe("reclaim", () => {
       kept,
     );
 
-    const expire = async (purpose: string): Promise<Response> =>
+    const expire = async (purpose: string, body = "{}"): Promise<Response> =>
       stub(9221).fetch("https://repo/refs/kept/expire", {
         method: "POST",
         headers: {
@@ -904,8 +904,12 @@ describe("reclaim", () => {
             })),
           "content-type": "application/json",
         },
-        body: "{}",
+        body,
       });
+    expect(
+      (await expire("kept-expire", "{")).status,
+      "unreadable isn't read as now: here a default expires everything",
+    ).toBe(400);
     expect(
       (await expire("acceptance")).status,
       "only api's kept-expire seal",
