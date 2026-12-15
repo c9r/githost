@@ -21,7 +21,15 @@ function parsePut(body: unknown): {
   const paths = b["paths"];
   if (!Array.isArray(paths))
     return Parse.contract("paths must be a list of globs");
-  return { ref: Parse.nullableStr(b["ref"], "ref") ?? null, paths };
+  const ref = Parse.nullableStr(b["ref"], "ref") ?? null;
+  // A branch name or a full ref, as main took it: no whitespace, NUL, backslash or "..".
+  if (ref !== null && /[\s\0\\]|\.\./.test(ref))
+    throw new HttpError({
+      status: 422,
+      type: "invalid",
+      message: "ref is a branch name or a full ref",
+    });
+  return { ref, paths };
 }
 
 const noContent = (): Response => new Response(null, { status: 204 });
