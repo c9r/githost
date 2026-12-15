@@ -1335,15 +1335,27 @@ function jsonParam(params: readonly unknown[]): unknown[] {
 }
 
 /** The directory's reads, answered from DIRECTORY by which of read.ts's statements is asked. */
-function directoryRows(sql: string, params: readonly unknown[]): unknown[] {
+/** A repository row the fake directory answers: DIRECTORY's, and a test's own. */
+interface FakeRepoRow {
+  readonly id: number;
+  readonly owner_id: number;
+  readonly name: string;
+}
+
+function directoryRows(
+  sql: string,
+  params: readonly unknown[],
+  extra: readonly FakeRepoRow[] = [],
+): unknown[] {
+  const repos: readonly FakeRepoRow[] = [...DIRECTORY.repos, ...extra];
   const lc = (x: unknown) => (typeof x === "string" ? x.toLowerCase() : "");
   if (sql.includes("FROM repo_tenants WHERE id = ?"))
-    return DIRECTORY.repos
+    return repos
       .filter((r) => r.id === params[0])
       .map((r) => ({ tenant: r.owner_id }));
   if (sql.includes("repo_redirects")) {
     const [owner, , , name] = params;
-    return DIRECTORY.repos.flatMap((r) => {
+    return repos.flatMap((r) => {
       const o = DIRECTORY.accounts.find((a) => a.id === r.owner_id);
       return o !== undefined && o.login === lc(owner) && r.name === lc(name)
         ? [
@@ -1366,7 +1378,7 @@ function directoryRows(sql: string, params: readonly unknown[]): unknown[] {
     sql.includes("json_each")
   ) {
     const ids = jsonParam(params);
-    return DIRECTORY.repos.flatMap((r) => {
+    return repos.flatMap((r) => {
       const o = DIRECTORY.accounts.find((a) => a.id === r.owner_id);
       return o !== undefined && ids.includes(r.id)
         ? [
@@ -1417,7 +1429,7 @@ function directoryRows(sql: string, params: readonly unknown[]): unknown[] {
     )
   ) {
     const [after, n] = params;
-    return DIRECTORY.repos
+    return repos
       .filter((r) => r.id > Number(after))
       .slice(0, Number(n))
       .map((r) => ({
@@ -1442,7 +1454,10 @@ function directoryRows(sql: string, params: readonly unknown[]): unknown[] {
 }
 
 /** A D1 over directoryRows; each query or batch is one call in `sent`, to "directory". */
-function fakeDirectory(sent: Sent[]): D1Like {
+function fakeDirectory(
+  sent: Sent[],
+  extra: readonly FakeRepoRow[] = [],
+): D1Like {
   const rowsOf = new Map<D1StatementLike, () => unknown[]>();
   const statement = (
     sql: string,
@@ -1459,10 +1474,10 @@ function fakeDirectory(sent: Sent[]): D1Like {
           authorization: null,
           body: params,
         });
-        return Promise.resolve({ results: directoryRows(sql, params) as T[] });
+        return Promise.resolve({ results: directoryRows(sql, params, extra) as T[] });
       },
     };
-    rowsOf.set(st, () => directoryRows(sql, params));
+    rowsOf.set(st, () => directoryRows(sql, params, extra));
     return st;
   };
   const session: D1SessionLike = {
@@ -1521,6 +1536,8 @@ interface FakeOptions {
   readonly rateRefused?: RateState["refused"] | undefined;
   /** What mona/scout's Account and the repository's Tenant say for the reach read. */
   readonly reach?: FakeReach | undefined;
+  /** More repositories the directory has, beside DIRECTORY's. */
+  readonly repos?: readonly FakeRepoRow[] | undefined;
   /** A test's own Repo answers, asked before the shared ones (undefined: not this test's). */
   readonly repo?: ((s: Sent) => Answer | undefined) | undefined;
 }
@@ -1637,7 +1654,7 @@ function fakeWorld(options: FakeOptions = {}): FakeWorld {
               (await fakeRepo(s, log, options.hidden ?? false)),
           ),
       },
-      directory: fakeDirectory(sent),
+      directory: fakeDirectory(sent, options.repos ?? []),
       AnonLimiter: anon,
       CredentialLimiter: credentials,
       SERVICE_KEYS: env.SERVICE_KEYS,
