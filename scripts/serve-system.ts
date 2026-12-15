@@ -9,7 +9,8 @@
 // containing "ready" once web answers.
 //
 // Environment: PORT (default 8787), ACCEPTANCE_TOKEN (admin bearer token), GITHOST_STATE_DIR
-// (default: a fresh temporary directory per run, removed when serve stops).
+// (default: a fresh temporary directory per run, removed when serve stops),
+// GITHOST_COUNT_SUBREQUESTS=1 (record each invocation's subrequests for tests/system/subrequests.ts).
 //
 // RunnerDomain is still a placeholder, so no runner stands in yet.
 import { type ChildProcess, spawn } from "node:child_process";
@@ -226,6 +227,7 @@ try {
     onLog: (l) => {
       process.stderr.write(`[workers] ${l.replace(/ready/gi, "up")}\n`);
     },
+    count: env("GITHOST_COUNT_SUBREQUESTS") === "1",
   });
 } catch (e) {
   log(`the Workers didn't start: ${String(e)}`);

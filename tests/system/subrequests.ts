@@ -1,0 +1,240 @@
+// Every invocation's subrequests on a counting serve (`GITHOST_COUNT_SUBREQUESTS=1 pnpm serve:system`),
+// held to its route's declared bound (program system-design.md, "Depth and subrequests, by
+// construction"). Local workerd enforces no limit, so this is where a route that makes more calls
+// than its table says, or a number that grows with data, shows before production.
+//
+// The count is workerd's own: with Miniflare's observability on, the runtime opens a span for each
+// call an invocation makes (a fetch, a service binding, a Durable Object, D1, R2, KV, a queue send,
+// the Cache API, a rate limiter), as a child of the invocation's span, and the collector keeps them
+// in SQLite (scripts/workers.ts COUNT_QUERY). A Durable Object's or a callee's own calls are children
+// of its own invocation, so each invocation is counted on its own, as Cloudflare counts it. A
+// Durable Object's storage calls are spans too, and aren't subrequests.
+//
+// Each invocation is matched to its Worker's route table by method and path (a Durable Object's path
+// is its object route's; its class isn't in the trace, so a path several classes serve is held to
+// the largest of their bounds). An alarm is held to its Domain's alarm budget; anything a table
+// doesn't cover (a cron, a queue batch, an RPC, a Worker with no table) to its Worker's declared
+// bound, which its `limits.subrequests` is built from.
+import { RESOURCES } from "../../config/all-resources.ts";
+import { type Role, WORKERS } from "../../config/workers.ts";
+import { COUNT_QUERY } from "../../scripts/workers.ts";
+import * as Api from "../../apps/api/src/routes.ts";
+import * as Auth from "../../apps/auth/src/routes.ts";
+import * as Engine from "../../apps/engine/src/routes.ts";
+import * as Git from "../../apps/git/src/routes.ts";
+import * as Mcp from "../../apps/mcp/src/routes.ts";
+import * as Repo from "../../apps/repo/src/routes.ts";
+import * as Web from "../../apps/web/src/routes.ts";
+
+/** What the count needs of a route: lib's Route, and auth's public routes, have it. */
+interface Route {
+  readonly method: string;
+  readonly path: string;
+  readonly subrequests: number;
+}
+
+/** What a Worker's invocations are held to. */
+interface Table {
+  /** Its routes, every Domain's and its service scope's; empty when it has no table. */
+  readonly routes: readonly Route[];
+  /** An alarm's bound, when its Domains declare one. */
+  readonly alarm?: number | undefined;
+}
+
+/** Each Worker's table, from its own src/routes.ts. */
+const TABLES: Readonly<Record<Role, Table>> = {
+  web: { routes: Web.WEB_ROUTES },
+  api: { routes: Api.API_ROUTES },
+  mcp: { routes: [...Mcp.MCP_ROUTES, ...Mcp.SESSION_ROUTES] },
+  auth: {
+    routes: [
+      ...Auth.ACCOUNT_ROUTES,
+      ...Auth.PUBLIC_ROUTES,
+      ...Auth.SERVICE_ROUTES,
+    ],
+  },
+  git: { routes: Git.ROUTES },
+  repo: {
+    routes: [
+      ...Object.values(Repo.OBJECT_ROUTES).flat(),
+      ...Repo.SERVICE_ROUTES,
+    ],
+    alarm: Math.max(...Object.values(Repo.ALARM_BUDGETS)),
+  },
+  engine: { routes: Engine.ENGINE_ROUTES },
+  hooks: { routes: [] },
+};
+
+/** One invocation the serve made, with the subrequests it made. */
+export interface Invocation {
+  /** The Worker's local name, `githost-<role>`. */
+  readonly worker: string;
+  /** `GET`, `alarm`, `scheduled`, `queue`, `jsrpc`, … */
+  readonly name: string;
+  /** Its request's URL, for a fetch. */
+  readonly url: string | null;
+  readonly subrequests: number;
+  /** The subrequests' span names, in order, for a report. */
+  readonly calls: readonly string[];
+}
+
+/** An invocation over its bound, or one no table covers. */
+export interface Excess {
+  readonly invocation: Invocation;
+  /** What it was held to, and why. */
+  readonly bound: number;
+  readonly by: string;
+}
+
+/** What a count found. */
+export interface Count {
+  readonly invocations: readonly Invocation[];
+  readonly over: readonly Excess[];
+  /** Fetches no route of their Worker's table matched (the table is missing a route). */
+  readonly unrouted: readonly Invocation[];
+  /** Each Worker's routes no invocation reached, `<role> <METHOD> <path>`. */
+  readonly unreached: readonly string[];
+}
+
+const SQL = `
+SELECT i.span_id AS id, i.service AS worker, i.name AS name,
+       json_extract(i.attributes, '$."url.full"') AS url,
+       (SELECT group_concat(c.name, ' ') FROM spans c
+         WHERE c.trace_id = i.trace_id AND c.parent_id = i.span_id
+           AND c.name NOT LIKE 'durable_object_storage%') AS calls
+FROM spans i
+WHERE json_extract(i.attributes, '$."faas.trigger"') IS NOT NULL
+ORDER BY i.start_ms`;
+
+/** A route's path as a pattern: `:name` (or `:name(\d+)`) a segment, a trailing `*` the rest. */
+function pathPattern(path: string): RegExp {
+  const body = path
+    .replace(/\./g, "\\.")
+    .replace(/:[A-Za-z]+\(\\d\+\)/g, "\\d+")
+    .replace(/:[A-Za-z]+/g, "[^/]+")
+    .replace(/\*$/, ".*");
+  return new RegExp("^" + body + "$");
+}
+
+const roleOf = (worker: string): Role | undefined =>
+  WORKERS.find((w) => worker === "githost-" + w.role)?.role;
+
+/**
+ * The routes of `table` an invocation's method and path match: the exact ones when any match, so a
+ * catch-all (web's pages, `/*`) holds only what no other route takes.
+ */
+function matching(table: Table, method: string, path: string): Route[] {
+  const all = table.routes.filter(
+    (r) => r.method === method && pathPattern(r.path).test(path),
+  );
+  const exact = all.filter((r) => !r.path.endsWith("*"));
+  return exact.length > 0 ? exact : all;
+}
+
+/** Read the serve's trace at `base` and hold every invocation to its bound. */
+export async function countSubrequests(base: string): Promise<Count> {
+  const res = await fetch(base + COUNT_QUERY, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ sql: SQL }),
+  });
+  const body: unknown = await res.json();
+  const rows = rowsOf(body);
+  if (rows === undefined)
+    throw new Error(
+      `the serve's trace answered ${String(res.status)}: ${JSON.stringify(body).slice(0, 300)} (is it a counting serve, GITHOST_COUNT_SUBREQUESTS=1?)`,
+    );
+  const invocations: Invocation[] = rows.map((r) => {
+    const calls = r.calls === null || r.calls === "" ? [] : r.calls.split(" ");
+    return {
+      worker: r.worker,
+      name: r.name,
+      url: r.url,
+      subrequests: calls.length,
+      calls,
+    };
+  });
+  const over: Excess[] = [];
+  const unrouted: Invocation[] = [];
+  const reached = new Set<Route>();
+  for (const inv of invocations) {
+    const role = roleOf(inv.worker);
+    if (role === undefined) continue; // Miniflare's own services
+    const table = TABLES[role];
+    const declared = RESOURCES[role]("local").subrequests;
+    let bound = declared;
+    let by = `${role}'s declared bound`;
+    if (inv.url !== null && table.routes.length > 0) {
+      const path = new URL(inv.url).pathname;
+      const routes = matching(table, inv.name, path);
+      if (routes.length === 0) {
+        unrouted.push(inv);
+        continue;
+      }
+      for (const r of routes) reached.add(r);
+      bound = Math.max(...routes.map((r) => r.subrequests));
+      by = routes.map((r) => `${r.method} ${r.path}`).join(" | ");
+    } else if (inv.name === "alarm" && table.alarm !== undefined) {
+      bound = table.alarm;
+      by = `${role}'s alarm budget`;
+    }
+    if (inv.subrequests > bound) over.push({ invocation: inv, bound, by });
+  }
+  const unreached: string[] = [];
+  for (const [role, table] of Object.entries(TABLES))
+    for (const r of table.routes)
+      if (!reached.has(r)) unreached.push(`${role} ${r.method} ${r.path}`);
+  return { invocations, over, unrouted, unreached };
+}
+
+/** Rows of the collector's answer: `{result: {columns, rows}}`. */
+function rowsOf(body: unknown):
+  | {
+      worker: string;
+      name: string;
+      url: string | null;
+      calls: string | null;
+    }[]
+  | undefined {
+  const result: unknown =
+    typeof body === "object" && body !== null
+      ? Reflect.get(body, "result")
+      : undefined;
+  const columns: unknown =
+    typeof result === "object" && result !== null
+      ? Reflect.get(result, "columns")
+      : undefined;
+  const rows: unknown =
+    typeof result === "object" && result !== null
+      ? Reflect.get(result, "rows")
+      : undefined;
+  if (!Array.isArray(columns) || !Array.isArray(rows)) return undefined;
+  const at = (name: string): number => columns.indexOf(name);
+  const str = (v: unknown): string | null => (typeof v === "string" ? v : null);
+  return rows.flatMap((row: unknown) => {
+    if (!Array.isArray(row)) return [];
+    const worker = str(row[at("worker")]);
+    const name = str(row[at("name")]);
+    if (worker === null || name === null) return [];
+    return [
+      {
+        worker,
+        name,
+        url: str(row[at("url")]),
+        calls: str(row[at("calls")]),
+      },
+    ];
+  });
+}
+
+/** A count as lines for a failing assertion or a report. */
+export function describeCount(c: Count): string {
+  const line = (i: Invocation): string =>
+    `${i.worker} ${i.name} ${i.url ?? ""}: ${String(i.subrequests)} (${i.calls.join(", ")})`;
+  return [
+    ...c.over.map(
+      (e) => `over: ${line(e.invocation)}, bound ${String(e.bound)} (${e.by})`,
+    ),
+    ...c.unrouted.map((i) => `in no route table: ${line(i)}`),
+  ].join("\n");
+}
