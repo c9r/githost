@@ -339,14 +339,14 @@ describe("refs", () => {
         );
         RefsSql.apply(
           sql,
-          [{ name: "refs/heads/main", old: A, new: B }],
+          [{ name: "refs/heads/main", old: A, new: B, forced: false }],
           pushBy(7, 11),
           2,
           true,
         );
         RefsSql.apply(
           sql,
-          [{ name: "refs/heads/main", old: B, new: C }],
+          [{ name: "refs/heads/main", old: B, new: C, forced: false }],
           pushBy(7, 11),
           3,
           true,
