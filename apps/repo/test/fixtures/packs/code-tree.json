@@ -1,0 +1,29 @@
+{
+  "call": "RepoService POST /code/tree",
+  "claim": "web's service claim for a reader",
+  "request": {
+    "repo": {
+      "owner": "acme",
+      "name": "widgets"
+    },
+    "action": "tree",
+    "params": {
+      "oid": "2222222222222222222222222222222222222222",
+      "path": ""
+    }
+  },
+  "response": {
+    "kind": "json",
+    "status": 200,
+    "value": {
+      "entries": [
+        {
+          "name": "README.md",
+          "mode": "100644",
+          "type": "blob",
+          "oid": "4444444444444444444444444444444444444444"
+        }
+      ]
+    }
+  }
+}
