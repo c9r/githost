@@ -21,6 +21,28 @@ const write = [principal, COLLAB];
 /** The runner before its jobs exist: its dispatch claims, or api passing them on (S(api, "ci.runner") on them). */
 const runner = [dispatch, service(["api"], "ci.runner")];
 
+/** RepoService's ci route: a job's log, under its dispatch's claims (passed on by api). */
+const CI_SERVICE_ROUTES: readonly Route[] = [
+  {
+    aspect: "ci",
+    method: "GET",
+    path: "/ci/:repoId(\\d+)/jobs/:jobId(\\d+)/log",
+    accepts: read,
+    subrequests: 2,
+    summary:
+      "A job's whole stored log, streamed raw with its Content-Length (at most LOG_MAX_BYTES, never buffered): the Repo's plan (actions:read; 404 none, 410 expired), then the engine's get.",
+  },
+  {
+    aspect: "ci",
+    method: "POST",
+    path: "/ci/:repoId(\\d+)/dispatches/:id/jobs/:jobId(\\d+)/log",
+    accepts: [dispatch],
+    subrequests: 3,
+    summary:
+      "A job's log, uploaded whole (raw bytes; Content-Length required, else 411; past LOG_MAX_BYTES 413, before any call): the Repo's log grant for the job, the engine's put, then the Repo records the size the engine answered. The job, its log `stored`.",
+  },
+];
+
 const CI_ROUTES: readonly Route[] = [
   {
     aspect: "ci",
@@ -56,7 +78,7 @@ const CI_ROUTES: readonly Route[] = [
     accepts: runner,
     subrequests: 0,
     summary:
-      "The grant the runner uploads a job's log under (that dispatch's claims only): {grant, scope, key, maxBytes}, a `log` grant that writes only `ci/<repo>/logs/<job id>`, for ten minutes. api's passthrough takes it to EngineService /logs/put.",
+      "The grant the runner uploads a job's log under (that dispatch's claims only): {grant, scope, key, maxBytes}, a `log` grant that writes only `ci/<repo>/logs/<job id>`, for ten minutes. RepoService's POST /ci/:repoId/dispatches/:id/jobs/:jobId/log (ci-service.ts) takes it, with the bytes, to EngineService /logs/put.",
   },
   {
     aspect: "ci",
@@ -65,7 +87,7 @@ const CI_ROUTES: readonly Route[] = [
     accepts: runner,
     subrequests: 0,
     summary:
-      "The runner's word that a job's log is stored (that dispatch's claims only): {bytes}, as the engine answered the put. The job, its log now `stored` with logExpiresAt.",
+      "That a job's log is stored (that dispatch's claims only): {bytes}, as the engine answered the put; RepoService's log upload calls it after the put, so the size is the engine's. The job, its log now `stored` with logExpiresAt.",
   },
   {
     aspect: "ci",
@@ -230,6 +252,15 @@ const CI_ROUTES: readonly Route[] = [
   {
     aspect: "ci",
     method: "GET",
+    path: "/ci/jobs/:id(\\d+)/log/plan",
+    accepts: read,
+    subrequests: 1,
+    summary:
+      "A stored log's download plan, for RepoService's download (actions:read through allows()): {grant, scope, key, size}, a `log` grant that reads only the job's log. 404 while there's none, 410 once expired.",
+  },
+  {
+    aspect: "ci",
+    method: "GET",
     path: "/ci/jobs/:id(\\d+)/log",
     accepts: read,
     subrequests: 2,
@@ -265,4 +296,4 @@ const CI_ROUTES: readonly Route[] = [
   },
 ];
 
-export { CI_ROUTES };
+export { CI_ROUTES, CI_SERVICE_ROUTES };

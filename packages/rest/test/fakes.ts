@@ -364,6 +364,8 @@ function tenantHandler(
           repoId: KIOSK,
           inviteeId: STRANGER,
           role: "read",
+          refs: null,
+          paths: null,
           invitedBy: MONA,
           createdAt: 1_700_000_000_000,
           expiresAt: 1_700_000_000_000 + 7 * 86_400_000,
@@ -375,6 +377,8 @@ function tenantHandler(
           repoId: null,
           inviteeId: STRANGER,
           role: "member",
+          refs: null,
+          paths: null,
           invitedBy: MONA,
           createdAt: 1_700_000_000_000,
           expiresAt: 1_700_000_000_000 + 7 * 86_400_000,
@@ -485,6 +489,7 @@ function tenantHandler(
         sources: [{ kind: "owner", role: "admin" }],
         refs: null,
         paths: null,
+        limitedBy: null,
       },
       {
         accountId: GONE,
@@ -492,6 +497,7 @@ function tenantHandler(
         sources: [{ kind: "direct", role: "read" }],
         refs: null,
         paths: null,
+        limitedBy: null,
       },
       {
         accountId: STRANGER,
@@ -499,6 +505,17 @@ function tenantHandler(
         sources: [{ kind: "direct", role: "write" }],
         refs: ["refs/heads/docs/*"],
         paths: ["docs/**"],
+        limitedBy: null,
+      },
+      // Mona's agent helper, granted maintain, acts with at most what its owner holds: as if
+      // she held write here (the Tenant ranks her; rest only names her).
+      {
+        accountId: AGENT,
+        role: "maintain",
+        sources: [{ kind: "direct", role: "maintain" }],
+        refs: null,
+        paths: null,
+        limitedBy: { accountId: MONA, role: "write" },
       },
     ];
     const after = url.searchParams.get("after");

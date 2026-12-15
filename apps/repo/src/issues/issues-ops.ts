@@ -11,6 +11,7 @@
 // request's issue part), and passes its answer as `Issues.Acting`. The op decides the per-field
 // rules (an author edits their own; labels need triage) from it, inside the transaction. Mentions
 // arrive resolved to account ids, for the same reason: logins resolve through the directory.
+import { excerptOf } from "../events/excerpt.ts";
 import {
   readVersion,
   recordVersion,
@@ -862,6 +863,7 @@ function commentOn(
       {
         issue: post.number,
         isPull: row.isPull !== 0,
+        excerpt: excerptOf(body),
         // How each mentioned agent hears it, for notify: {"<account id>": "now" | "send"}.
         ...(told === undefined ? {} : { reach: told }),
       },

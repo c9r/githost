@@ -973,6 +973,18 @@ const step = (number: number, name: string, conclusion: string) => ({
   startedAt: now - 4 * H,
   completedAt: now - 4 * H + 10_000,
 });
+// Test's log as the runner writes it: setup, then a group per step.
+const CI_TEST_LOG = [
+  "2026-12-14T12:00:00Z Runner atlas-1 picked up the job",
+  "2026-12-14T12:00:01Z ##[group]Run actions/checkout@v4",
+  "2026-12-14T12:00:02Z Checked out cccccccc",
+  "2026-12-14T12:00:02Z ##[endgroup]",
+  "2026-12-14T12:00:03Z ##[group]Run cargo test",
+  "2026-12-14T12:00:20Z test parse::quoted_newline ... FAILED",
+  "2026-12-14T12:00:21Z ##[error]Process completed with exit code 101.",
+  "2026-12-14T12:00:21Z ##[endgroup]",
+  "",
+].join("\n");
 const ciJobs = [
   ciCheck(21, {
     key: "build",
@@ -1003,6 +1015,53 @@ function ciAnswer(url: URL): Response | undefined {
       ),
       next: null,
     });
+  }
+  // A job's stored log a range at a time: test's (22) in one range; build's (21) runs on past
+  // what a page reads; any other job has none yet.
+  const log = /^\/ci\/jobs\/(\d+)\/log$/.exec(p);
+  if (log !== null) {
+    const from = Number(url.searchParams.get("from") ?? "0");
+    if (log[1] === "22" && from >= CI_TEST_LOG.length)
+      return json({ type: "range", message: "past the end of the log" }, 416);
+    if (log[1] === "22")
+      return json({
+        text: CI_TEST_LOG,
+        from: 0,
+        next: null,
+        size: CI_TEST_LOG.length,
+      });
+    // 21's log is 5 MiB of "Compiling part N" lines, served in 40-byte ranges cut mid-line.
+    if (log[1] === "21") {
+      const size = 5 * 1024 * 1024;
+      const all = Array.from(
+        { length: Math.ceil((from + 40) / 17) + 1 },
+        (_, i) => `Compiling part ${String(i)}\n`,
+      ).join("");
+      return json({
+        text: all.slice(from, from + 40),
+        from,
+        next: from + 40 < size ? from + 40 : null,
+        size,
+      });
+    }
+    return json({ type: "not-found", message: "no log yet" }, 404);
+  }
+  // Run control: 11 is finished (re-run, not cancel), 12 is queued (cancel, not re-run).
+  const control = /^\/ci\/runs\/(\d+)\/(rerun|rerun-failed-jobs|cancel)$/.exec(
+    p,
+  );
+  if (control !== null) {
+    const r = ciRuns.find((x) => x.runId === Number(control[1]));
+    if (r === undefined)
+      return json({ type: "not-found", message: "Not Found" }, 404);
+    const finished = r.status === "completed";
+    if (control[2] === "cancel")
+      return finished
+        ? json({ type: "conflict", message: "the run has finished" }, 409)
+        : json({ ...r, cancelRequested: true }, 202);
+    return finished
+      ? json({ runId: r.runId, attempt: r.attempt + 1, dispatchId: "d2" }, 201)
+      : json({ type: "conflict", message: "the run is still going" }, 409);
   }
   const run = /^\/ci\/runs\/(\d+)(\/jobs)?$/.exec(p);
   if (run !== null) {
@@ -1046,7 +1105,7 @@ export class RepoDomain {
     this.empty = ctx.id.name === "r8";
     this.hidden = ctx.id.name === "r9";
   }
-  fetch(request: Request): Response {
+  async fetch(request: Request): Promise<Response> {
     if (this.hidden)
       return json({ type: "not-found", message: "Not Found" }, 404);
     if (this.empty) return emptyRepo(request);
@@ -1308,15 +1367,33 @@ export class RepoDomain {
         },
         201,
       );
-    // A line comment posted on a pull: comment 72.
+    // A line comment posted on a pull: comment 72, unless it was read at a head that has moved (409).
     if (
       request.method === "POST" &&
       /^\/pulls\/\d+\/comments$/.test(url.pathname)
-    )
-      return json({ commentId: 72 }, 201);
+    ) {
+      const b: unknown = await request.json();
+      const at =
+        typeof b === "object" && b !== null && "commitOid" in b
+          ? b.commitOid
+          : undefined;
+      const p = pulls.find(
+        (x) => x.number === Number(url.pathname.split("/")[2]),
+      );
+      return at !== undefined && p !== undefined && at !== p.head.oid
+        ? json(
+            {
+              type: "conflict",
+              message:
+                "the head has moved since this diff was read: reload it and comment on the new head",
+            },
+            409,
+          )
+        : json({ commentId: 72 }, 201);
+    }
     // A pull's page read: its window's review (ada's comment), one thread with a line comment by
     // builder-1, cut at the page read's cap, and no pending review. /threads holds that thread
-    // whole, with ada's reply; /reviews has ada's earlier approval too, outside the window.
+    // whole, with ada's reply; its verdicts and /reviews have ada's earlier approval too.
     const pullRead = /^\/pulls\/(\d+)\/(page|threads|reviews)$/.exec(
       url.pathname,
     );
@@ -1426,6 +1503,18 @@ export class RepoDomain {
           tail: [],
         },
         reviews: [commented],
+        // ada's standing review is her earlier approval, outside the window.
+        verdicts: {
+          items: [
+            {
+              ...commented,
+              reviewId: 60,
+              state: "APPROVED",
+              submittedAt: now - 2 * H,
+            },
+          ],
+          total: 1,
+        },
         threads: {
           items: [
             {
@@ -1690,6 +1779,8 @@ const TENANTS: Record<
             repoId: null,
             inviteeId: 103,
             role: "member",
+            refs: null,
+            paths: null,
             invitedBy: 101,
             createdAt: now - 2 * H,
             expiresAt: now + 7 * 24 * H,
@@ -1702,6 +1793,8 @@ const TENANTS: Record<
             repoId: null,
             inviteeId: BUILDER,
             role: "member",
+            refs: null,
+            paths: null,
             invitedBy: 102,
             createdAt: now - H,
             expiresAt: now + 7 * 24 * H,
@@ -1712,6 +1805,8 @@ const TENANTS: Record<
             repoId: null,
             inviteeId: SCOUT,
             role: "member",
+            refs: null,
+            paths: null,
             invitedBy: 101,
             createdAt: now - H,
             expiresAt: now + 7 * 24 * H,
@@ -1934,7 +2029,7 @@ const threads = [
 ];
 
 export class InboxDomain {
-  fetch(request: Request): Response {
+  async fetch(request: Request): Promise<Response> {
     const url = new URL(request.url);
     const path = url.pathname;
     if (request.method === "GET" && path === "/threads") {
@@ -2151,7 +2246,7 @@ export class RunnerQueueDomain {
   constructor(state: { id: { name?: string } }) {
     this.name = state.id.name ?? "";
   }
-  fetch(request: Request): Response {
+  async fetch(request: Request): Promise<Response> {
     const url = new URL(request.url);
     if (request.headers.get("authorization") === null)
       return json({ type: "not-found", message: "Not Found" }, 404);

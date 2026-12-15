@@ -310,6 +310,45 @@ describe("RepoService /code", () => {
     });
   });
 
+  it("keeps an answer: the engine answers a read once, again after a repack's swap, and a refused reader reaches neither it nor the cache", async () => {
+    const calls = await repository(3120, "cached", "private", REFS, () => ({
+      ok: true,
+      value: {
+        commit: MAIN,
+        path: "",
+        entries: [],
+        truncated: false,
+        total: 0,
+      },
+    }));
+    const read = (claim: string) =>
+      codeClient.read(access(claim, serviceEngine([])), {
+        repo: { owner: "acme", name: "cached" },
+        action: "tree",
+        params: {},
+      });
+    const first = await read(owner);
+    expect(await read(owner)).toEqual(first);
+    expect(calls).toHaveLength(1);
+    const kept = async () =>
+      (await env.reads.list({ prefix: "code/3120/" })).keys.map((k) => k.name);
+    expect(await kept()).toHaveLength(1);
+    // A swap dropped packs: what only they held may be gone, so the engine is asked again.
+    await runInDurableObject(
+      stub(3120),
+      (_: RepoDomain, state: DurableObjectState) => {
+        PacksSql.bumpCacheEpoch(state.storage.sql);
+      },
+    );
+    expect(await read(owner)).toEqual(first);
+    expect(calls).toHaveLength(2);
+    expect(await kept()).toHaveLength(2);
+    // The gate comes first: a stranger is refused before the cache or the engine.
+    expect(await read(stranger)).toMatchObject({ refused: "auth" });
+    expect(calls).toHaveLength(2);
+    expect(await kept()).toHaveLength(2);
+  });
+
   it("pages diff's files from the merge base, refs resolved, and keeps perPage 0 for the sums alone", async () => {
     const answer = {
       mergeBase: MAIN,
@@ -668,6 +707,52 @@ describe("RepoService /code", () => {
       }),
     ).toEqual({ ok: false, status: 404, value: { error: "file not found" } });
     expect(domain).toEqual([]);
+  });
+
+  it("keeps a small blob's bytes: the engine streams it once, again after a repack's swap, and a refused reader reaches neither", async () => {
+    await repository(3121, "kept", "private", REFS, () => {
+      throw new Error("a blob's bytes skip the Domain's engine");
+    });
+    const streamed: CodeRequest[] = [];
+    const read = async (claim: string) => {
+      const out = await codeClient.stream(
+        access(claim, serviceEngine(streamed)),
+        {
+          repo: { owner: "acme", name: "kept" },
+          action: "blob",
+          params: { ref: "main", path: "a.txt" },
+        },
+      );
+      if (!("ok" in out) || !out.ok || out.body === null) return out;
+      return { ...out, body: await textOf(out.body) };
+    };
+    const first = await read(owner);
+    expect(first).toEqual({
+      ok: true,
+      status: 200,
+      type: "application/octet-stream",
+      body: "hello\n",
+      oid: "7".repeat(40),
+      size: 6,
+      ref: "refs/heads/main",
+    });
+    expect(await read(owner)).toEqual(first);
+    expect(streamed).toHaveLength(1);
+    const kept = async () =>
+      (await env.reads.list({ prefix: "blob/3121/" })).keys.length;
+    expect(await kept()).toBe(1);
+    await runInDurableObject(
+      stub(3121),
+      (_: RepoDomain, state: DurableObjectState) => {
+        PacksSql.bumpCacheEpoch(state.storage.sql);
+      },
+    );
+    expect(await read(owner)).toEqual(first);
+    expect(streamed).toHaveLength(2);
+    // The Repo DO's plan is the gate: a stranger is refused before the cache or the engine.
+    expect(await read(stranger)).toMatchObject({ refused: "auth" });
+    expect(streamed).toHaveLength(2);
+    expect(await kept()).toBe(2);
   });
 
   it("plans an archive under the gateway's name, and answers its size alone for head", async () => {

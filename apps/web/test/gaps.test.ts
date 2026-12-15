@@ -27,8 +27,6 @@ const CEILING: readonly string[] = [
   "comment-reach",
   // web-collab's, approved by platform-lead (2026-12-15).
   "decision-pusher",
-  "reviewer-verdicts",
-  "line-comment-head",
   // Added with platform-lead's approval (2026-12-14), for web-home's pages.
   "issue-search-body",
   "issue-search-reach",
@@ -44,10 +42,10 @@ const CEILING: readonly string[] = [
   "pending-comments",
   "pull-overlaps",
   "queue-pulls",
-  "ci-logs",
+  "ci-log-download",
   "ci-run-actor",
   "ci-run-count",
-  "ci-control",
+  "ci-approve",
   "ci-live",
   // web-account's, approved by platform-lead (2026-12-15).
   "agent-activity",

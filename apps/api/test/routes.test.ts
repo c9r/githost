@@ -17,7 +17,13 @@ import * as Repos from "@githost/rest/repos";
 import * as Users from "@githost/rest/users";
 import * as Reach from "../src/rest/reach-ops.ts";
 import { API_ROUTES, REST_ROUTES, apiMaxSubrequests } from "../src/routes.ts";
-import { SCOUT_ID, fakeWorld, update, type FakeWorld } from "./fakes.ts";
+import {
+  SCOUT_ID,
+  dispatchSeal,
+  fakeWorld,
+  update,
+  type FakeWorld,
+} from "./fakes.ts";
 import { ADMIN_AUTH, call } from "./http.ts";
 
 function boundOf(method: string, path: string): number {
@@ -465,6 +471,27 @@ const CASES: readonly Case[] = [
       return w;
     },
   },
+  {
+    method: "POST",
+    route: "/api/runner/ci/dispatches/:id/jobs/:jobId/log",
+    name: "a runner's job log, on its dispatch's claims",
+    exact: true,
+    async run() {
+      const w = fakeWorld();
+      const r = await call(
+        w,
+        "POST",
+        "/api/runner/ci/dispatches/d-1/jobs/7/log",
+        {
+          auth: "Bearer " + (await dispatchSeal(501, "d-1")),
+          headers: { "content-length": "4" },
+          raw: "log\n",
+        },
+      );
+      expect(r.status, JSON.stringify(r.body)).toBe(200);
+      return w;
+    },
+  },
   ...[...ISSUE_CALLS, ...PULL_CALLS, ...CI_CALLS, ...ACCOUNT_CALLS].map(
     ([method, route, path, body]): Case => ({
       method,
@@ -670,6 +697,7 @@ describe("each route's subrequest bound", () => {
       "GET /api/repos/:owner/:repo/projects": 3 + RecordRest.BOUNDS.getProjects,
       "POST /api/repos/:owner/:repo/projects":
         3 + RecordRest.BOUNDS.createProject,
+      "POST /api/runner/ci/dispatches/:id/jobs/:jobId/log": 1,
     });
     expect(apiMaxSubrequests()).toBe(3 + Users.BOUNDS.getUser);
   });
