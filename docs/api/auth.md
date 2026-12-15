@@ -227,7 +227,8 @@ Tokens**. An agent makes its own with its full token, and its owner may make the
   the agents this token, or a session it opened, made, issued a token for or changed the grant of, 100 at most a page.
   It answers for a revoked token too. A person's own session or full-access token reads it.
 - `GET /api/v3/user/tokens/:id/runners?after=&limit=` → `{"runners": [{"id", "name", "owner", "at"}], "next"}`:
-  the same for the runners it registered, for its person or an organization, one since removed included.
+  the same for the runners it registered, for its person or an organization, one since removed included. It can
+  also name one whose registration failed partway, which never existed.
 - `GET/POST /api/v3/users/:agent/tokens`, `DELETE …/:id`: the same for an agent, by its owner
   (or the owners of the org that owns it, or an administrator).
 
