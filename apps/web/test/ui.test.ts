@@ -99,6 +99,8 @@ const PAGES: readonly (readonly [path: string, heading: string])[] = [
   ["/join?provider=github&login=grace&as=grace%40example.com", "Welcome to"],
   ["/join/claim?code=not-the-code", "Claim this instance"],
   ["/join/link?for=grace", "Sign in as grace"],
+  ["/connect?req=r1", "Connect"],
+  ["/connect?error=invalid_client", "Can't connect this app"],
   ["/", "Home"],
   ["/repos", "Repositories"],
   ["/pulls", "Pull requests"],
@@ -441,6 +443,45 @@ void describe("server rendering", () => {
     const cookie = ok.headers.get("set-cookie") ?? "";
     assert.ok(cookie.startsWith(`githost_session=${SESSION};`), cookie);
     assert.match(cookie, /HttpOnly/i);
+  });
+
+  void test("connecting an app: its name is text, the answer goes back to it, an expired request starts again", async () => {
+    const cookie = `githost_session=${SESSION}`;
+    const page = await fetch(`${base}/connect?req=r1`, { headers: { cookie } });
+    assert.equal(page.status, 200);
+    assert.match(
+      page.headers.get("content-security-policy") ?? "",
+      /form-action 'self' https:\/\/app\.example/,
+    );
+    const html = await page.text();
+    assert.match(html, /&lt;b&gt;Notes&lt;\/b&gt; app/);
+    assert.doesNotMatch(html, /<b>Notes<\/b>/);
+    assert.match(html, /From <code[^>]*>app\.example<\/code>/);
+    for (const [action, location] of [
+      ["approve", "https://app.example/callback?code=c1"],
+      ["decline", "https://app.example/callback?error=access_denied"],
+    ] as const) {
+      const res = await fetch(`${base}/connect?req=r1`, {
+        method: "POST",
+        body: new URLSearchParams({ req: "r1", action }),
+        headers: {
+          cookie,
+          origin: base,
+          "content-type": "application/x-www-form-urlencoded",
+        },
+        redirect: "manual",
+      });
+      assert.equal(res.status, 303, action);
+      assert.equal(res.headers.get("location"), location, action);
+    }
+    const expired = await fetch(`${base}/connect?req=expired`, {
+      headers: { cookie },
+    });
+    assert.equal(expired.status, 410);
+    assert.match(
+      await expired.text(),
+      /This request expired\. Start connecting again from the app\./,
+    );
   });
 
   void test("sign-in never redirects off-site", async () => {
