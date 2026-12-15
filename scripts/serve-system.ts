@@ -51,6 +51,7 @@ import {
   systemProjects,
   systemRoles,
 } from "./system.ts";
+import { vapidKeysIn } from "./vapid-keys.ts";
 import { ghLocalWorker, startWorkers } from "./workers.ts";
 
 const port = Number(env("PORT") ?? 8787);
@@ -244,6 +245,16 @@ for (const p of ["GITHUB", "GOOGLE", "OIDC"])
     if (v !== "") signIn[`${p}_${part}`] = v;
   }
 vars.auth = { ...vars.auth, ...signIn };
+// Web Push's VAPID pair (docs/selfhost/push.md): GITHOST_VAPID_KEYS if given, else one kept in the
+// state directory, so a device subscribed before a restart stays subscribed. repo signs with the
+// pair; api and web hand browsers its public half, so push reads as on.
+const vapidKeys =
+  env("GITHOST_VAPID_KEYS") ?? (await vapidKeysIn(join(state, "vapid.json")));
+const vapidPublicKey = (JSON.parse(vapidKeys) as { publicKey: string })
+  .publicKey;
+vars.repo = { ...vars.repo, VAPID_KEYS: vapidKeys };
+vars.api = { ...vars.api, VAPID_PUBLIC_KEY: vapidPublicKey };
+vars.web = { ...vars.web, VAPID_PUBLIC_KEY: vapidPublicKey };
 const projects = systemProjects({ acceptanceToken: token, keys, vars }).map(
   (p) =>
     p.dir.endsWith("/apps/engine")
