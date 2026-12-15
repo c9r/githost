@@ -838,6 +838,8 @@ function writeComments(
   comments: readonly Pulls.ReviewCommentCreate[],
   ids: readonly number[],
   now: number,
+  /** Accounts already told by this review: each is told once. */
+  seen: Set<Repo.AccountId> = new Set(),
 ): void {
   const { sql } = access.context;
   comments.forEach((c, i) => {
@@ -852,7 +854,9 @@ function writeComments(
         invalid("in_reply_to names no comment on this pull request");
     }
     const commentId = ids[i] ?? PullsSql.nextId(sql, "review-comment");
-    const mentions = c.mentions ?? [];
+    const mentions = (c.mentions ?? []).filter((m) => !seen.has(m));
+    for (const m of mentions) seen.add(m);
+    IssuesSql.insertMentions(sql, number, mentions);
     // Judged against what it names; `now` stands only from someone who can write here.
     const reach = IssuesReach.judgeReach(
       mentions,
@@ -911,13 +915,17 @@ function settleReview(
   asked: {
     readonly mentions: readonly Repo.AccountId[];
     readonly reach: Issues.ReachChoices;
+    /** Accounts its comments already told. */
+    readonly seen?: ReadonlySet<Repo.AccountId>;
   },
   now: number,
   delegatedBy: readonly Repo.AccountId[] = [],
 ): void {
   const { sql } = access.context;
+  const mentions = asked.mentions.filter((m) => !(asked.seen?.has(m) ?? false));
+  IssuesSql.insertMentions(sql, row.number, mentions);
   const reach = IssuesReach.judgeReach(
-    asked.mentions,
+    mentions,
     asked.reach,
     IssuesOps.atLeast(acting, "write"),
   );
@@ -961,7 +969,7 @@ function settleReview(
       ...(told === undefined ? {} : { reach: told }),
     },
     now,
-    asked.mentions,
+    mentions,
   );
   touch(access, row.number, now);
   refreshWaiting(access, row.number);
@@ -1005,6 +1013,16 @@ function submitReview(
         "you have a pending review on this pull request: submit or discard it first",
       );
     if (create.event === undefined) {
+      if (
+        (create.mentions ?? []).length > 0 ||
+        (create.reach?.size ?? 0) > 0 ||
+        comments.some(
+          (c) => (c.mentions ?? []).length > 0 || (c.reach?.size ?? 0) > 0,
+        )
+      )
+        invalid(
+          "a pending review's mentions and reach are given when it's submitted",
+        );
       const reviewId = PullsSql.insertPendingReview(
         sql,
         number,
@@ -1025,6 +1043,7 @@ function submitReview(
         "a review that comments or requests changes needs a body or comments",
       );
     const reviewId = PullsSql.nextId(sql, "review");
+    const seen = new Set<Repo.AccountId>();
     writeComments(
       access,
       acting,
@@ -1034,6 +1053,7 @@ function submitReview(
       comments,
       [],
       now,
+      seen,
     );
     settleReview(
       access,
@@ -1044,7 +1064,11 @@ function submitReview(
       body,
       commitOid,
       create.teams ?? [],
-      { mentions: create.mentions ?? [], reach: create.reach ?? new Map() },
+      {
+        mentions: create.mentions ?? [],
+        reach: create.reach ?? new Map(),
+        seen,
+      },
       now,
       delegatedBy,
     );
@@ -1120,6 +1144,10 @@ function addPendingComment(
   comment: Pulls.ReviewCommentCreate,
   now: number,
 ): void {
+  if ((comment.mentions ?? []).length > 0 || (comment.reach?.size ?? 0) > 0)
+    invalid(
+      "a pending review's mentions and reach are given when it's submitted",
+    );
   const { context } = access;
   context.storage.transactionSync(() => {
     const p =
