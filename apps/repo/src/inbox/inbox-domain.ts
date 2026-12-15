@@ -54,7 +54,7 @@ import * as ChainSql from "./chain/chain-sql.ts";
 import * as DecisionsSql from "./decisions/decisions-sql.ts";
 import * as InboxActor from "./inbox-actor.ts";
 import type * as Ctx from "./inbox-context.ts";
-import { deliveryOf, isIdList } from "./inbox-json.ts";
+import { decisionEntryOf, deliveryOf, isIdList } from "./inbox-json.ts";
 import { portsFromEnv } from "./inbox-ports.ts";
 import { INBOX_ROUTES } from "./inbox-routes.ts";
 import * as InboxSql from "./inbox-sql.ts";
@@ -224,44 +224,8 @@ function feedOf(body: Json): Inbox.FeedBody {
     return contract("decisions must be a list of at most 100");
   return {
     decisions: list.map((e: unknown): Inbox.DecisionEntry => {
-      if (
-        typeof e !== "object" ||
-        e === null ||
-        Array.isArray(e) ||
-        !("repoId" in e) ||
-        !("path" in e) ||
-        !("v" in e) ||
-        !("open" in e) ||
-        !("askedAt" in e) ||
-        !("card" in e)
-      )
-        return contract(
-          "each decision is {repoId, path, v, open, askedAt, card}",
-        );
-      const card = e.card;
-      if (
-        !isInt(e.repoId) ||
-        !isStr(e.path) ||
-        !isInt(e.v) ||
-        typeof e.open !== "boolean" ||
-        !isInt(e.askedAt) ||
-        typeof card !== "object" ||
-        card === null ||
-        Array.isArray(card)
-      )
-        return contract(
-          "each decision is {repoId, path, v, open, askedAt, card}",
-        );
-      const fields: Record<string, unknown> = {};
-      for (const [k, x] of Object.entries(card)) fields[k] = x;
-      return {
-        repoId: e.repoId,
-        path: e.path,
-        v: e.v,
-        open: e.open,
-        askedAt: e.askedAt,
-        card: fields,
-      };
+      const entry = decisionEntryOf(e);
+      return typeof entry === "string" ? contract(entry) : entry;
     }),
   };
 }
