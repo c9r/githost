@@ -47,6 +47,8 @@ interface Answer {
   readonly body: unknown;
   /** A raw text answer in place of JSON, with its Content-Length (a streamed read's). */
   readonly text?: string | undefined;
+  /** Headers besides the body's own (a redirect's Location, a Retry-After). */
+  readonly headers?: Readonly<Record<string, string>> | undefined;
 }
 
 interface FakeInit {
@@ -70,11 +72,15 @@ function respond(answer: Answer): Response {
       headers: {
         "Content-Type": "text/plain",
         "Content-Length": String(new TextEncoder().encode(answer.text).length),
+        ...answer.headers,
       },
     });
   return new Response(
     answer.body === null ? null : JSON.stringify(answer.body),
-    { status: answer.status, headers: { "Content-Type": "application/json" } },
+    {
+      status: answer.status,
+      headers: { "Content-Type": "application/json", ...answer.headers },
+    },
   );
 }
 
@@ -533,6 +539,23 @@ async function fakeRepoService(s: Sent): Promise<Answer> {
   );
   // A job's whole log, read on the caller's seal (the fake's every job has one).
   const read = /^\/ci\/(\d+)\/jobs\/(\d+)\/log$/.exec(s.path);
+  // A run's logs ZIP: run 8 is presigned (a redirect), run 10 is building, any other streams.
+  const zip = /^\/ci\/\d+\/runs\/(\d+)(?:\/attempts\/\d+)?\/logs$/.exec(s.path);
+  if (s.method === "GET" && zip !== null) {
+    if (zip[1] === "8")
+      return {
+        status: 302,
+        body: null,
+        headers: { Location: "https://r2.example/packs/ci/r501/logs-zip/8/1" },
+      };
+    if (zip[1] === "10")
+      return {
+        status: 202,
+        body: { message: "building" },
+        headers: { "Retry-After": "5" },
+      };
+    return { status: 200, body: null, text: "PK zip of run " + String(zip[1]) };
+  }
   if (s.method === "GET" && read !== null)
     return { status: 200, body: null, text: "job " + String(read[2]) + "\n" };
   if (s.method === "POST" && log !== null) {

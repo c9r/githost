@@ -52,13 +52,6 @@ export const GAPS = {
       "a release lists only its uploaded assets, so an upload in progress or stuck isn't seen on the page",
     closes: "plat-actors (the release pages: an uploading row for writers)",
   },
-  "ci-log-download": {
-    missing: "a run's logs as one ZIP (main's \"Download all logs (ZIP)\")",
-    meanwhile:
-      "a run's page has no ZIP link; each job's page links its raw log",
-    closes:
-      "plat-actors (an engine-side job that assembles a run's logs as one ZIP, streamed through api)",
-  },
   "ci-live": {
     missing: "a running job's log as it's written",
     meanwhile:

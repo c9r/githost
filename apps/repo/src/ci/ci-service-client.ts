@@ -1,5 +1,6 @@
-// RepoService's ci route, as a typed client (backend-client): a job's log, streamed in. Server-only
-// (it streams a body, so it types with Workers' own Request): api's runner route calls it.
+// RepoService's ci routes, as a typed client (backend-client): a job's log, streamed in and out, and
+// a run's logs as one ZIP. Server-only (they stream bodies, so they type with Workers' own Request):
+// api's routes and web's downloads call them.
 import type { ReadableStream } from "@cloudflare/workers-types";
 import { formatAuthorization } from "@githost/lib/domain-fetch";
 import {
@@ -82,5 +83,72 @@ async function downloadJobLog(
   return { body: response.body, size };
 }
 
-export type { CiServiceAccess, CiServiceReadAccess };
-export { downloadJobLog, uploadJobLog };
+/** A run's logs ZIP's file name, as GitHub's Content-Disposition names it. */
+function runLogsFilename(runId: number): string {
+  return "logs_" + String(runId) + ".zip";
+}
+
+/**
+ * A run's logs download, as RepoService answers it: a short-lived URL to fetch it from (where R2's
+ * S3 credentials are set), its bytes, or word that another download is building it and when to
+ * ask again.
+ */
+type RunLogsDownload =
+  | { readonly kind: "redirect"; readonly url: string }
+  | {
+      readonly kind: "zip";
+      /** Workers' own stream (imported, so a DOM build such as web's types it the same). */
+      readonly body: ReadableStream;
+      readonly size: number;
+    }
+  | { readonly kind: "building"; readonly retryAfter: number };
+
+/**
+ * `GET /ci/:repoId/runs/:runId[/attempts/:attempt]/logs`: a run attempt's logs as one ZIP (the
+ * latest attempt's when `attempt` is undefined), built on its first download. One subrequest
+ * (RepoService makes at most 4). Its redirect isn't followed: the URL is the caller's to hand on.
+ * 404 until every job of the attempt finished, or for a run the caller can't read; 410 expired.
+ */
+async function downloadRunLogs(
+  access: CiServiceReadAccess,
+  repoId: number,
+  runId: number,
+  attempt: number | undefined,
+): Promise<RunLogsDownload> {
+  const response = await fetchDomainStream(
+    access.RepoService,
+    "https://repo/ci/" +
+      String(repoId) +
+      "/runs/" +
+      String(runId) +
+      (attempt === undefined ? "" : "/attempts/" + String(attempt)) +
+      "/logs",
+    {
+      method: "GET",
+      headers: { ...formatAuthorization(access.token) },
+      redirect: "manual",
+    },
+  );
+  if (response.status === 302) {
+    const url = response.headers.get("location");
+    await response.body?.cancel();
+    if (url === null) throw new Error("RepoService's redirect named no URL");
+    return { kind: "redirect", url };
+  }
+  if (response.status === 202) {
+    await response.body?.cancel();
+    const after = Number(response.headers.get("retry-after"));
+    return {
+      kind: "building",
+      retryAfter: Number.isSafeInteger(after) && after > 0 ? after : 5,
+    };
+  }
+  if (!response.ok) throw await fromHttpErrorResponse(response);
+  const size = Number(response.headers.get("content-length"));
+  if (response.body === null || !Number.isSafeInteger(size))
+    throw new Error("RepoService's logs ZIP answered no body or length");
+  return { kind: "zip", body: response.body, size };
+}
+
+export type { CiServiceAccess, CiServiceReadAccess, RunLogsDownload };
+export { downloadJobLog, downloadRunLogs, runLogsFilename, uploadJobLog };

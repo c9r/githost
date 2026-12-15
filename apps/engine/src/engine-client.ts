@@ -31,6 +31,8 @@ import type {
   LogPutRequest,
   LogRange,
   LogRangeRequest,
+  LogsZipRequest,
+  LogsZipResult,
   PutRequest,
   ReceiveHead,
   ServiceAccess,
@@ -270,6 +272,7 @@ export const engineDomain: Pick<
   | "startJob"
   | "importPack"
   | "adopt"
+  | "logsZip"
 > = {
   async receivePack(access, head: ReceiveHead, pack) {
     const res = await post(
@@ -445,6 +448,22 @@ export const engineDomain: Pick<
       fastForward: v.fastForward === true,
       forgotten: forgottenOf(res),
     };
+  },
+
+  async logsZip(access, req: LogsZipRequest): Promise<LogsZipResult> {
+    const res = await post(
+      domain(access, req),
+      "/logs/zip",
+      JSON.stringify(req),
+    );
+    if (!res.ok) throw await fromHttpErrorResponse(res);
+    const v: unknown = await res.json();
+    if (!isRecord(v) || v.key !== req.key)
+      throw new HttpError({
+        status: 502,
+        message: "The engine named no logs ZIP of this attempt",
+      });
+    return { key: req.key, bytes: count(v.bytes), entries: count(v.entries) };
   },
 
   async warm(access, req: WarmRequest) {

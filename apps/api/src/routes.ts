@@ -488,6 +488,24 @@ const REST_ROUTES: readonly Route[] = [
   },
   {
     aspect: "rest",
+    method: "GET",
+    path: "/api/v3/repos/:owner/:repo/actions/runs/:run_id/logs",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "The run's latest attempt's logs as one ZIP, GitHub's 302 to a download URL valid 60 s (a presigned R2 GET) where R2's S3 credentials are set, else the ZIP itself (application/zip, its Content-Length, never buffered): directory repoByName (1), RepoService GET /ci/:repoId/runs/:runId/logs (1), whose Repo decides who reads it (actions:read) and which builds it on the first download. 202 with Retry-After while another download builds it; 404 no repository or run, or until every job finished; 410 expired.",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/repos/:owner/:repo/actions/runs/:run_id/attempts/:attempt_number/logs",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "One attempt's logs as one ZIP, as …/runs/:run_id/logs: directory repoByName (1), RepoService GET /ci/:repoId/runs/:runId/attempts/:attempt/logs (1).",
+  },
+  {
+    aspect: "rest",
     method: "POST",
     path: "/api/v3/repos/:owner/:repo/check-runs",
     accepts: [raw],

@@ -18,6 +18,7 @@ import {
   type LogStore,
   type SizedStream,
   storeLog,
+  zipOf,
 } from "../src/logs.ts";
 
 const keys = makeKeys();
@@ -276,6 +277,87 @@ void describe("CI logs", () => {
         ),
       ),
       403,
+    );
+  });
+});
+
+void describe("a run's logs ZIP", () => {
+  const ZIP = `ci/${REPO}/logs-zip/5/2`;
+  const LOGS = [`ci/${REPO}/logs/41`, KEY];
+  const jobs = LOGS.map((key, i) => ({ key, name: `job ${String(i)}`, at: 1 }));
+  /** A grant as EngineDomain verified it: `keys` its scope's, writing `write`. */
+  const verified = (keys: string[], write: string | null = REPO) => ({
+    claim: {
+      kind: "packs" as const,
+      purpose: "log" as const,
+      for: null,
+      repo: REPO,
+      write,
+      digest: "",
+    },
+    scope: { read: [REPO], keys, forget: [] },
+  });
+  const refusal = (f: () => unknown): number => {
+    try {
+      f();
+      return 0;
+    } catch (e) {
+      assert.ok(e instanceof HttpError, String(e));
+      return e.status;
+    }
+  };
+
+  void it("takes exactly the keys its grant names: the ZIP's and its jobs' logs", () => {
+    assert.deepEqual(zipOf(verified([...LOGS, ZIP]), { key: ZIP, jobs }), {
+      key: ZIP,
+      jobs,
+    });
+    // A log the grant doesn't name, a key it names that the call leaves out, a ZIP of another key.
+    assert.equal(
+      refusal(() => zipOf(verified([KEY, ZIP]), { key: ZIP, jobs })),
+      403,
+    );
+    assert.equal(
+      refusal(() =>
+        zipOf(verified([...LOGS, ZIP, `ci/${REPO}/logs/7`]), {
+          key: ZIP,
+          jobs,
+        }),
+      ),
+      403,
+    );
+    assert.equal(
+      refusal(() =>
+        zipOf(verified([...LOGS, `ci/${REPO}/logs-zip/5/3`]), {
+          key: ZIP,
+          jobs,
+        }),
+      ),
+      403,
+    );
+    // A grant that writes nothing; another repository's keys; a repeated job; not a ZIP's key.
+    assert.equal(
+      refusal(() => zipOf(verified([...LOGS, ZIP], null), { key: ZIP, jobs })),
+      403,
+    );
+    assert.equal(
+      refusal(() =>
+        zipOf(verified([...LOGS, ZIP]), {
+          key: ZIP,
+          jobs: [...jobs, { key: "ci/r8/logs/1", name: "x", at: 1 }],
+        }),
+      ),
+      400,
+    );
+    assert.equal(
+      refusal(() =>
+        zipOf(verified([...LOGS, ZIP]), { key: ZIP, jobs: [...jobs, jobs[0]] }),
+      ),
+      403,
+    );
+    assert.equal(
+      refusal(() => zipOf(verified([...LOGS, KEY]), { key: KEY, jobs })),
+      400,
     );
   });
 });

@@ -3,7 +3,8 @@
 // the jobs it `needs`), and for writers re-run / re-run failed / cancel, or approve a fork's run
 // that waits for them. Earlier attempts with ?attempt=<n>. On repo's CI client (lib/ci/read.ts): the repository (2), the run and a page of
 // its jobs (2), the people they name (1). A writer's re-run, cancel or approval is one more call.
-// Its logs as one ZIP aren't served yet (ci-log-download); each job's page links its raw log.
+// Once the attempt shown is complete, its logs as one ZIP (runs/[id]/logs.ts, built on the first
+// download); each job's page links its raw log.
 import Button from "../../../../../components/Button.astro";
 import Flash from "../../../../../components/Flash.astro";
 import Icon from "../../../../../components/Icon.astro";
@@ -22,7 +23,6 @@ import { flash, load } from "../../../../../lib/page";
 import Counter from "../../../../../components/Counter.astro";
 import Pagination from "../../../../../components/Pagination.astro";
 import { withParam } from "../../../../../lib/paging";
-import { gap } from "../../../../../lib/gaps";
 import { controlRun, runPage, type RunControl } from "../../../../../lib/ci/read";
 import { readRepo } from "../../../../../lib/repo/read";
 import { HttpError } from "@githost/lib/http-error";
@@ -193,7 +193,7 @@ const apiUrl = `${Astro.url.origin}${ciApiPath(name)}/actions/runs/${run.id}`;
       <h2 id="agents-h">API</h2>
       <div class="stack-sm agent-ids" data-copy-scope>
         <span class="input-group"><label for="run-api" class="sr-only">The run's API URL</label><input id="run-api" class="input mono run-api" type="text" readonly value={apiUrl} /><button type="button" class="btn btn-sm" data-copy="run-api" hidden><Icon name="copy" /><span class="sr-only">Copy the run's API URL</span></button></span>
-        <span class="small muted">For scripts: <code>gh run view {run.id} -R {fullName}</code>, or this URL with a token.{!live && gap("ci-log-download", false) && <> <a href={`${ciApiPath(name)}/actions/runs/${run.id}/logs`} download>Download all logs (ZIP)</a>.</>}</span>
+        <span class="small muted">For scripts: <code>gh run view {run.id} -R {fullName}</code>, or this URL with a token.{(attempt !== undefined || !live) && <> <a href={`${runPath(name, id)}/logs${attempt !== undefined ? `?attempt=${attempt}` : ""}`} download>Download all logs (ZIP)</a>.</>}</span>
         <span class="sr-only" role="status"><span class="copy-status"></span></span>
       </div>
     </section>

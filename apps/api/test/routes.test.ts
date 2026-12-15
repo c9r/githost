@@ -214,6 +214,18 @@ const CI_CALLS: readonly (readonly [string, string, string, unknown])[] = [
     undefined,
   ],
   [
+    "GET",
+    R_ + "/actions/runs/:run_id/logs",
+    PIN_ + "/actions/runs/8/logs",
+    undefined,
+  ],
+  [
+    "GET",
+    R_ + "/actions/runs/:run_id/attempts/:attempt_number/logs",
+    PIN_ + "/actions/runs/8/attempts/2/logs",
+    undefined,
+  ],
+  [
     "POST",
     R_ + "/check-runs",
     PIN_ + "/check-runs",
@@ -752,6 +764,8 @@ describe("each route's subrequest bound", () => {
       ),
     ).toEqual({
       "GET /actions/jobs/:job_id/logs": 3 + 2,
+      "GET /actions/runs/:run_id/logs": 3 + 2,
+      "GET /actions/runs/:run_id/attempts/:attempt_number/logs": 3 + 2,
       "POST /check-runs": 3 + Ci.BOUNDS.createCheckRun,
       "POST /statuses/:sha": 3 + Ci.BOUNDS.createStatus,
       "PUT /branches/:branch/protection": 3 + Protection.BOUNDS.putProtection,
