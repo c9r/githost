@@ -1222,6 +1222,11 @@ void describe("server rendering", () => {
     assert.match(page, /name="action" value="decide"/);
     assert.match(page, /Recommended/);
     assert.match(page, /Hand to…/);
+    // The repository's tabs count its open pulls here as on every other repository page.
+    assert.match(
+      page,
+      /Pull requests<\/span>\s*<span class="counter"[^>]*><span class="sr-only">, <\/span>[1-9]/,
+    );
     assert.equal((await get("decisions/nope.md")).status, 404);
   });
 
