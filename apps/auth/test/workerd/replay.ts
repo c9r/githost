@@ -92,6 +92,8 @@ const WORLD: Readonly<Record<FixtureAccount, Account.CreateBody>> = {
       paths: null,
       expiresAt: null,
     },
+    creatorId: ACCOUNTS.person,
+    chain: [ACCOUNTS.person],
   },
   org: {
     accountId: ACCOUNTS.org,

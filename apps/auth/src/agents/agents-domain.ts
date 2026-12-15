@@ -22,6 +22,11 @@ async function putGrant(
   return AccountOps.json(await AgentsOps.setGrant(access, body, now));
 }
 
+/** GET /tree: the agent's place in its tree; its grant to the near. */
+async function getTree(access: Account.ContextAccess): Promise<Response> {
+  return AccountOps.json(await AgentsOps.getTree(access));
+}
+
 /** POST /agents: a person makes an agent of their own. */
 async function postAgents(
   access: Account.ContextAccess,
@@ -45,4 +50,4 @@ function getAgent(access: Account.ContextAccess, name: string): Response {
   return AccountOps.json(AgentsOps.resolveAgent(access, name));
 }
 
-export { getAgent, getAgents, getGrant, postAgents, putGrant };
+export { getAgent, getAgents, getGrant, getTree, postAgents, putGrant };

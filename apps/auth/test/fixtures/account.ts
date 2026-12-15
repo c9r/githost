@@ -138,6 +138,8 @@ const ACCOUNT_FIXTURES = {
       name: "scout",
       ownerId: ACCOUNTS.person,
       grant: null,
+      creatorId: ACCOUNTS.person,
+      chain: [ACCOUNTS.person],
     },
     status: 201,
     answer: {

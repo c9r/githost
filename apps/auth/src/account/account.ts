@@ -106,6 +106,10 @@ type AccountCreateBody =
       readonly ownerId: number;
       /** The agent's grant (null: unrestricted), delivered to its home at version 0. */
       readonly grant: Agents.Grant | null;
+      /** Who made it: its person owner, or another of the owner's agents. */
+      readonly creatorId: number;
+      /** Its chain, creator first, up to the root (at most lib's MAX_CLAIMS_CHAIN). */
+      readonly chain: readonly number[];
     };
 
 /** PATCH /: the fields a profile change may name; an absent one is unchanged. */

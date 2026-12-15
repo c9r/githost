@@ -3,12 +3,14 @@ import type { SqlStorage } from "@cloudflare/workers-types";
 import type { Migration } from "@githost/lib/migrate";
 import migration0001 from "../../migrations/agents/0001-initial.sql";
 import migration0002 from "../../migrations/agents/0002-owned.sql";
+import migration0003 from "../../migrations/agents/0003-tree.sql";
 import * as Agents from "./agents.ts";
 
 /** The agents aspect's migrations, spread into the Domain's list. Append only. */
 const agentsMigrations: readonly Migration[] = [
   { aspect: "agents", version: 1, name: "initial", sql: migration0001 },
   { aspect: "agents", version: 2, name: "owned", sql: migration0002 },
+  { aspect: "agents", version: 3, name: "tree", sql: migration0003 },
 ];
 
 const OWNED_COLUMNS =
@@ -192,15 +194,62 @@ function upsertGrant(
   };
 }
 
-export type { Owned };
+/** An agent's place in its tree, at its own object. */
+interface Tree {
+  readonly creatorId: number;
+  /** Creator first, up to the root. */
+  readonly chain: readonly number[];
+}
+
+type TreeRow = { creatorId: number; chain: string };
+
+function decodeChain(text: string): number[] {
+  const value: unknown = JSON.parse(text);
+  const list: readonly unknown[] = Array.isArray(value) ? value : [];
+  const ids = list.filter((v): v is number => typeof v === "number");
+  if (!Array.isArray(value) || ids.length !== list.length)
+    throw new Error("tree row: malformed chain");
+  return ids;
+}
+
+/** The agent's tree row; undefined for an account that isn't an agent. */
+function selectTree(sql: SqlStorage, accountId: number): Tree | undefined {
+  const row = sql
+    .exec<TreeRow>(
+      "SELECT creatorId, chain FROM AgentTree WHERE accountId = ?",
+      accountId,
+    )
+    .toArray()[0];
+  return row === undefined
+    ? undefined
+    : { creatorId: row.creatorId, chain: decodeChain(row.chain) };
+}
+
+/** Make the agent's tree row, at its construction. */
+function insertTree(sql: SqlStorage, accountId: number, tree: Tree): Tree {
+  const row = sql
+    .exec<TreeRow>(
+      "INSERT INTO AgentTree (accountId, creatorId, chain) VALUES (?, ?, ?) " +
+        "RETURNING creatorId, chain",
+      accountId,
+      tree.creatorId,
+      JSON.stringify(tree.chain),
+    )
+    .one();
+  return { creatorId: row.creatorId, chain: decodeChain(row.chain) };
+}
+
+export type { Owned, Tree };
 export {
   agentsMigrations as migrations,
   insertOwned,
+  insertTree,
   markMade,
   pageOwned,
   selectGrant,
   selectLiveByName,
   selectLiveCount,
+  selectTree,
   setBlock,
   takeId,
   upsertGrant,
