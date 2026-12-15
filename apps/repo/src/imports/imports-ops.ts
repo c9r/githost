@@ -190,19 +190,6 @@ async function finish(
     }
     ImportsSql.completed(context.sql, id, size);
   }
-  // A complete still open for it (its engine failed, or its caller went) gives way to this one:
-  // its commit then finds its receive gone, and applies nothing.
-  if (row.receive !== null) {
-    const stale = PacksSql.takeReceive(context.sql, row.receive);
-    if (stale !== undefined)
-      PacksActor.expireReceive(
-        context,
-        stale,
-        "import completed again",
-        Date.now(),
-      );
-    ImportsSql.setReceive(context.sql, id, null);
-  }
   const repo = context.entity;
   const held = await context.ports.tenant.reserve(repo.tenantId, {
     repoId: repo.repoId,
@@ -221,6 +208,14 @@ async function finish(
   const key = `${prefix}/${String(now)}-${crypto.randomUUID()}.pack`;
   const exp = now + importWindowMs(size);
   const packs = context.storage.transactionSync(() => {
+    // A complete still open for it (its engine failed, its caller went, or it runs beside this
+    // one) gives way to this one: its commit then finds its receive gone, and applies nothing.
+    // Read here, after the reserve, so two completes at once can't both miss each other.
+    const open = ImportsSql.select(context.sql, id)?.receive ?? null;
+    const stale =
+      open === null ? undefined : PacksSql.takeReceive(context.sql, open);
+    if (stale !== undefined)
+      PacksActor.expireReceive(context, stale, "import completed again", now);
     ImportsSql.setReceive(context.sql, id, receive);
     PacksSql.insertReceive(context.sql, {
       id: receive,
