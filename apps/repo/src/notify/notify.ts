@@ -6,11 +6,26 @@
 import type * as Inbox from "../inbox/inbox.ts";
 
 /** A notification on its way to one Inbox, before the outbox gives it its seq. */
-interface NotifyItem {
+interface NotifyDelivery {
   readonly type: "inbox/delivery";
   readonly at: number;
   readonly delivery: Inbox.Delivery;
 }
+
+/** The principal's copy of a watch here follows the Repo's (watches-ops.ts), on the same stream. */
+interface NotifyWatchPut {
+  readonly type: "inbox/watch-put";
+  readonly at: number;
+  readonly watch: Inbox.WatchCopy;
+}
+
+interface NotifyWatchDelete {
+  readonly type: "inbox/watch-delete";
+  readonly at: number;
+  readonly watch: Inbox.WatchCopyRef;
+}
+
+type NotifyItem = NotifyDelivery | NotifyWatchPut | NotifyWatchDelete;
 
 /**
  * The outbox as the recorder writes it: `dest` is `inbox:<accountId>`. Piece A's writer appends
@@ -28,5 +43,10 @@ function inboxDest(accountId: number): string {
 /** Who an event notifies, and why: one reason per account. */
 type Recipients = ReadonlyMap<number, Inbox.Reason>;
 
-export type { NotifyItem as Item, NotifyOutbox as Outbox, Recipients };
+export type {
+  NotifyItem as Item,
+  NotifyDelivery as DeliveryItem,
+  NotifyOutbox as Outbox,
+  Recipients,
+};
 export { inboxDest };

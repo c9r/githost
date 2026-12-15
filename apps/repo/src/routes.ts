@@ -20,6 +20,7 @@ import { REPO_ROUTES, REPO_SERVICE_ROUTES } from "./repo/repo-routes.ts";
 import { INBOX_ROUTES } from "./inbox/inbox-routes.ts";
 import { RUNNER_QUEUE_ROUTES } from "./runner-queue/runner-queue-routes.ts";
 import { TENANT_ROUTES } from "./tenant/tenant-routes.ts";
+import { WATCHES_ROUTES } from "./watches/watches-routes.ts";
 
 /** Each Domain's object routes, by the class that serves them. */
 const OBJECT_ROUTES: Readonly<Record<string, readonly Route[]>> = {
@@ -36,6 +37,7 @@ const OBJECT_ROUTES: Readonly<Record<string, readonly Route[]>> = {
     ...PACKS_OBJECT_ROUTES,
     ...PROTECTION_ROUTES,
     ...COMMITS_ROUTES,
+    ...WATCHES_ROUTES,
   ],
   TenantDomain: TENANT_ROUTES,
   InboxDomain: INBOX_ROUTES,

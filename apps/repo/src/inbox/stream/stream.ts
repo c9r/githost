@@ -24,13 +24,32 @@ interface DeliveryEvent {
   readonly delivery: Inbox.Delivery;
 }
 
+/** The principal's copy of one of this repository's watches, put (the Repo's watches-ops.ts). */
+interface WatchPutEvent {
+  readonly seq: number;
+  readonly at: number;
+  readonly type: "inbox/watch-put";
+  readonly watch: Inbox.WatchCopy;
+}
+
+/** The principal's copy of one of this repository's watches, removed. */
+interface WatchDeleteEvent {
+  readonly seq: number;
+  readonly at: number;
+  readonly type: "inbox/watch-delete";
+  readonly watch: Inbox.WatchCopyRef;
+}
+
+/** One event of the stream, at its place. */
+type StreamEvent = DeliveryEvent | WatchPutEvent | WatchDeleteEvent;
+
 /** The most events one batch carries (the sender's cap; more is refused 413). */
 const MAX_STREAM_EVENTS = 100;
 
 interface StreamBody {
   readonly stream: StreamRef;
   /** In seq order, contiguous. */
-  readonly events: readonly DeliveryEvent[];
+  readonly events: readonly StreamEvent[];
 }
 
 /** As the Tenant answers: `acked` (with seqs it couldn't apply), or where to resend from. */
@@ -40,7 +59,10 @@ type StreamAnswer =
 
 export type {
   StreamRef as Ref,
-  DeliveryEvent as Event,
+  StreamEvent as Event,
+  DeliveryEvent,
+  WatchPutEvent,
+  WatchDeleteEvent,
   StreamBody as Body,
   StreamAnswer as Answer,
 };

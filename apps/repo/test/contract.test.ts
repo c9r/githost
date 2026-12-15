@@ -11,6 +11,7 @@ import type { Caller, Fixture } from "./fixtures/fixture.ts";
 import { CI_FIXTURES } from "./fixtures/ci.ts";
 import { PROTECTION_FIXTURES } from "./fixtures/protection.ts";
 import { COMMITS_FIXTURES } from "./fixtures/commits.ts";
+import { WATCHES_FIXTURES } from "./fixtures/watches.ts";
 import { COLLAB_FIXTURES } from "./fixtures/collab.ts";
 import { INBOX_FIXTURES } from "./fixtures/inbox.ts";
 import { READS_FIXTURES } from "./fixtures/reads.ts";
@@ -28,6 +29,7 @@ const OBJECT_FIXTURES: Readonly<
     ...Object.values(CI_FIXTURES),
     ...Object.values(PROTECTION_FIXTURES),
     ...Object.values(COMMITS_FIXTURES),
+    ...Object.values(WATCHES_FIXTURES),
   ],
   TenantDomain: Object.values(TENANT_FIXTURES),
   InboxDomain: Object.values(INBOX_FIXTURES),
