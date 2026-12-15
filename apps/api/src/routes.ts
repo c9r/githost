@@ -3149,6 +3149,15 @@ const RUNNER_ROUTES: readonly Route[] = [
   {
     aspect: "runner",
     method: "POST",
+    path: "/api/runner/ci/dispatches/:id/settled",
+    accepts: [dispatch],
+    subrequests: 1,
+    summary:
+      "The workflows the runner starts of the dispatch's, {workflows: [path…]}, told the Repo (1), whose queued placeholders for the rest go: {dropped}.",
+  },
+  {
+    aspect: "runner",
+    method: "POST",
     path: "/api/runner/ci/dispatches/:id/jobs/:jobId",
     accepts: [dispatch],
     subrequests: 1,

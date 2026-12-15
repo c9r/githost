@@ -22,6 +22,8 @@ const RUNNER_SECRET: &str = "test-runner-secret-0123456789abcdef0123456789";
 #[derive(Default)]
 struct State {
     runs: Vec<Value>,
+    /// Each dispatch's settled list, as told: (dispatch, workflows kept).
+    settled: Vec<(String, Vec<String>)>,
     job_ids: BTreeMap<u64, String>,
     statuses: Vec<(u64, JobStatus)>,
     parts: BTreeMap<u64, Vec<(u32, Vec<u8>)>>,
@@ -268,6 +270,12 @@ fn serve(st: &Arc<Mutex<State>>, repos: &Path, mut req: tiny_http::Request) {
         ["api", "runner", "ci", "dispatches", _, "jobs", id, "log"] => {
             st.lock().unwrap().whole.insert(id.parse().unwrap(), body);
             json_resp(req, json!({"ok": true}));
+        }
+        ["api", "runner", "ci", "dispatches", dispatch, "settled"] => {
+            let v: Value = serde_json::from_slice(&body).unwrap();
+            let keep = v["workflows"].as_array().unwrap().iter().map(|p| p.as_str().unwrap().to_string()).collect();
+            st.lock().unwrap().settled.push((dispatch.to_string(), keep));
+            json_resp(req, json!({"dropped": 0}));
         }
         ["api", "runner", "ci", "dispatches", _, kind, id, "concurrency"] => {
             let v: Value = serde_json::from_slice(&body).unwrap();
@@ -686,6 +694,9 @@ fn filters_invalid_files_and_dispatch_inputs() {
         let s = fake.state.lock().unwrap();
         let names: Vec<&str> = s.runs.iter().map(|r| r["workflowPath"].as_str().unwrap()).collect();
         assert_eq!(names, vec![".github/workflows/broken.yml", ".github/workflows/paths.yml"], "{names:?}");
+        // githost hears the same two, so the queued runs it showed for the rest go.
+        let keep = &s.settled.last().unwrap().1;
+        assert_eq!(keep, &names, "{:?}", s.settled);
     }
     let b = fake.log("(workflow)");
     assert!(b.contains(".github/workflows/broken.yml:6:") && b.contains("closing"), "{b}");
@@ -711,6 +722,7 @@ fn filters_invalid_files_and_dispatch_inputs() {
     let last = s.job_ids.iter().next_back().unwrap().0;
     let w = String::from_utf8_lossy(&s.whole[last]).to_string();
     assert!(w.contains("Input 'who' is required"), "{w}");
+    assert_eq!(s.settled.last().unwrap(), &("manual-2".to_string(), vec![".github/workflows/manual.yml".to_string()]));
     drop(s);
     std::fs::remove_dir_all(&root).ok();
 }
@@ -1306,6 +1318,8 @@ fn dispatch_reads_workflows_before_fetching() {
         let s = fake.state.lock().unwrap();
         assert!(s.fetches.is_empty(), "fetched {:?}", s.fetches);
         assert!(s.runs.is_empty());
+        assert_eq!(s.settled.len(), 1);
+        assert!(s.settled[0].1.is_empty());
     }
     // With a workflow that doesn't fire (a paths filter the push misses): commits and trees, no
     // blobs; no job, so no checkout.
@@ -1326,6 +1340,7 @@ fn dispatch_reads_workflows_before_fetching() {
     assert_eq!(s.fetches.len(), n, "fetched past the caps");
     let run = s.runs.iter().rev().find(|r| r["repo"] == "acme/toobig").expect("no run for the failure");
     assert_eq!(run["workflowPath"], ".github/workflows", "{run}");
+    assert!(s.settled.last().unwrap().1.is_empty(), "{:?}", s.settled);
     drop(s);
     std::fs::remove_dir_all(&root).ok();
 }

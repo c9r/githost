@@ -2026,6 +2026,7 @@ const CASES: readonly Case[] = [
     [
       ["GET", "/workflows", "/workflows", undefined],
       ["POST", "/runs", "/runs", { workflowPath: ".github/workflows/ci.yml" }],
+      ["POST", "/settled", "/settled", { workflows: [] }],
       ["POST", "/jobs/:jobId", "/jobs/7", { status: "in_progress" }],
       ["POST", "/runs/:n/concurrency", "/runs/3/concurrency", {}],
       ["POST", "/jobs/:n/concurrency", "/jobs/7/concurrency", { group: "g" }],
@@ -2916,6 +2917,7 @@ describe("each route's subrequest bound", () => {
       "POST /api/runner/ci/dispatches/:id/jobs/:jobId/caches/:cacheId/abort": 1,
       "GET /api/runner/ci/dispatches/:id/workflows": 1,
       "POST /api/runner/ci/dispatches/:id/runs": 1,
+      "POST /api/runner/ci/dispatches/:id/settled": 1,
       "POST /api/runner/ci/dispatches/:id/jobs/:jobId": 1,
       "POST /api/runner/ci/dispatches/:id/runs/:n/concurrency": 1,
       "POST /api/runner/ci/dispatches/:id/jobs/:n/concurrency": 1,

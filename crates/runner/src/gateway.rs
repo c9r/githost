@@ -330,6 +330,11 @@ pub trait Gateway: Send + Sync {
     fn job_status(&self, repo: &str, job_id: u64, s: &JobStatus) -> Res<JobReply>;
     fn log_part(&self, repo: &str, job_id: u64, seq: u32, bytes: &[u8]) -> Res<bool>;
     fn log_whole(&self, repo: &str, job_id: u64, bytes: &[u8]) -> Res<()>;
+    /// The dispatch's workflows judged: `keep` are the paths it registers runs for (started, or
+    /// shown invalid or failed). githost dropped the queued runs it showed for the rest.
+    fn settled(&self, _keep: &[String]) -> Res<()> {
+        Ok(())
+    }
 }
 
 /// githost's side, over HTTP: `/api/runner/ci/dispatches/<id>/…` on the platform's origin, each
@@ -589,6 +594,15 @@ impl Gateway for Http {
             self.agent.post(&url).header("authorization", &self.bearer()).send_json(&body)?.body_mut().read_json::<ConcurrencyState>()
         })?;
         Ok(s.state)
+    }
+
+    fn settled(&self, keep: &[String]) -> Res<()> {
+        let url = self.ci("settled");
+        let body = serde_json::json!({ "workflows": keep });
+        self.retry("settling the dispatch's workflows", || {
+            self.agent.post(&url).header("authorization", &self.bearer()).send_json(&body)?;
+            Ok(())
+        })
     }
 
     fn workflows(&self, _repo: &str, _sha: &str) -> Res<Vec<(String, Vec<u8>)>> {
