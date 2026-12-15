@@ -237,8 +237,8 @@ function refMoved(
 
 /**
  * The default branch moved: if it changed a file every agent works by (Overlap.WATCHED), one
- * pending row tells each agent with open work here, a page per step. O(1). Unknown paths (a merge,
- * a queue landing) tell no one, as on the gateway.
+ * pending row tells each agent with open work here, a page per step. O(1). A merge's write doesn't
+ * say what it changed: pullMerged tells of those.
  */
 function watchedMoved(
   context: Context,
@@ -252,15 +252,60 @@ function watchedMoved(
   const watched = changed.paths.filter(
     (p) => Overlap.WATCHED.includes(p) && !reverted.has(p),
   );
+  queueWatched(
+    context,
+    command.name,
+    command.new,
+    watched,
+    Acts.actorOf(write.act),
+    now,
+  );
+}
+
+/** The default branch `ref` is at `oid` by `actor`, `watched` changed: its row for the fold, if any. */
+function queueWatched(
+  context: Context,
+  ref: string,
+  oid: Repo.Oid,
+  watched: readonly string[],
+  actor: Repo.Actor | null,
+  now: number,
+): void {
   if (watched.length === 0) return;
   queueFold(context, {
     kind: "watched",
-    ref: command.name,
-    oid: command.new,
+    ref,
+    oid,
     paths: watched,
-    actor: write.by,
+    actor,
     at: now,
   });
+}
+
+/**
+ * Pull request `row` merged (PullsOps.recordMerged, in its transaction, directly or by the queue):
+ * into the default branch, the watched files among its head's indexed paths changed there, and the
+ * agents are told as for a push. The index keeps a head's rows until the fold forgets them
+ * (pullClosed), after this. Four seeks.
+ */
+function pullMerged(
+  access: Repo.ContextAccess,
+  row: PullsSql.PullRow,
+  merged: {
+    readonly by: Repo.Actor;
+    readonly oid: Repo.Oid;
+    readonly at: number;
+  },
+): void {
+  const { context } = access;
+  const base = fullRef(row.baseRef);
+  if (base !== HEADS + context.entity.defaultBranch) return;
+  const watched = OverlapSql.selectKnown(
+    context.sql,
+    ownRefOf(context, row),
+    Overlap.WATCHED,
+  );
+  queueWatched(context, base, merged.oid, [...watched], merged.by, merged.at);
 }
 
 /**
@@ -963,6 +1008,7 @@ export {
   foldStep,
   measured,
   pullClosed,
+  pullMerged,
   sweep,
   byRef,
   byPath,
