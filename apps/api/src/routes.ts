@@ -14,7 +14,9 @@ import {
 /**
  * An authenticated caller's fixed calls before its route's own: the limiter (two when a cached seal
  * no longer opens: its credential's bucket, then its address's), then auth's verify on a cache miss,
- * which charges the account's rate, or auth's POST /rate/charge on a hit (never both).
+ * which charges the account's rate, or auth's POST /rate/charge on a hit (never both). A conditional
+ * read (If-None-Match, If-Modified-Since) that doesn't answer 304 makes one more, past its route's
+ * number: its late charge, auth's POST /rate/late (rate-http.ts settleRate).
  */
 const CALLER_CALLS = 2 + 1;
 

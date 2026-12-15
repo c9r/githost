@@ -4,7 +4,7 @@
 import { describe, expect, it } from "vitest";
 import { dispatchSeal, fakeWorld } from "./fakes.ts";
 import { handleApiRequest } from "../src/service.ts";
-import { ORIGIN, call } from "./http.ts";
+import { ORIGIN, call, noLateCharge } from "./http.ts";
 
 const PIN = "/api/v3/repos/acceptance/pin";
 const SHA = "e".repeat(40);
@@ -538,6 +538,7 @@ describe("a job's log download", () => {
         },
       }),
       w.bindings,
+      noLateCharge,
     );
     expect(r.status).toBe(200);
     expect(r.headers.get("content-type")).toBe("text/plain; charset=utf-8");
@@ -574,6 +575,7 @@ describe("a run's logs download", () => {
         },
       }),
       w.bindings,
+      noLateCharge,
     );
 
   it("passes RepoService's presigned URL on as GitHub's 302, and asks for the attempt named", async () => {
@@ -654,6 +656,7 @@ describe("a REST body's size", () => {
         }),
       }),
       w.bindings,
+      noLateCharge,
     );
     expect(streamed.status).toBe(413);
     await streamed.body?.cancel();

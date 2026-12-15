@@ -109,8 +109,6 @@ describe("PATCH /api/v3/user/agents/:login {rate_limit}", () => {
       rate_limit: {
         core: 100,
         graphql: null,
-        writesPerMinute: null,
-        writesPerHour: null,
       },
     });
     const cleared = await call(w, "PATCH", "/api/v3/user/agents/scout", {
@@ -135,6 +133,7 @@ describe("PATCH /api/v3/user/agents/:login {rate_limit}", () => {
       { rate_limit: 5 },
       { rate_limit: { core: 0 } },
       { rate_limit: { graphql: 1.5 } },
+      { rate_limit: { writes_per_minute: 1 } },
     ]) {
       const r = await call(w, "PATCH", "/api/v3/user/agents/scout", {
         auth,
