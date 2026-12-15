@@ -8,7 +8,7 @@
 // index's first page may touch (1, only when there are any). At most 6.
 import * as Tenant from "@githost/repo/tenant";
 import type { Principal } from "../api";
-import { issuePath, pullPath } from "../format";
+import { issuePath, pullPath, repoPath } from "../format";
 import { decisionHref, readableRepos } from "../home/read";
 import { cardOf, decisionsAsked } from "../inbox/read";
 import { issueFilePath } from "../record";
@@ -29,6 +29,10 @@ export interface Words {
   readonly text: string;
   readonly at: number;
   readonly issue: { readonly href: string; readonly text: string } | null;
+  /** What it's assuming, in the order it said. */
+  readonly assuming: readonly string[];
+  /** Where the work it's on stands, which shows every assumption; null where the issue isn't linked. */
+  readonly standing: string | null;
 }
 
 export interface WorkRow {
@@ -175,6 +179,8 @@ export async function agentsAtWork(
         text: status.text,
         at: status.at,
         issue: issueLink(status.issue, repos),
+        assuming: status.assuming,
+        standing: standingOf(status.issue, repos),
       });
   const rowOf = (agent: Principal): WorkRow => ({
     agent,
@@ -227,6 +233,14 @@ export async function agentsAtWork(
       (reviews.omitted ?? 0) > 0 ||
       asked.total > asked.decisions.length,
   };
+}
+
+function standingOf(
+  issue: Tenant.Status.Issue | null,
+  repos: ReadonlyMap<number, string>,
+): string | null {
+  const repo = issue === null ? undefined : repos.get(issue.repoId);
+  return repo === undefined ? null : `${repoPath(repo)}/standing`;
 }
 
 /** The issue a status names, by its number or its file's name; null where the viewer can't read it. */

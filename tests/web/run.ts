@@ -5679,6 +5679,7 @@ try {
       expect(
         readyAt >= 0 &&
           readyGroup.includes("Reading the ferry") &&
+          readyGroup.includes("asked the harbor.") &&
           readyGroup.includes("Ready for your review") &&
           readyGroup.includes(`href="/acceptance/stand/pull/${pr.number}"`) &&
           readyGroup.includes(">ferry.md</a>") &&

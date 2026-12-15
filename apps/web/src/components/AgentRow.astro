@@ -14,6 +14,7 @@ import IdentityMark from "./IdentityMark.astro";
 import Label from "./Label.astro";
 import StateLabel from "./StateLabel.astro";
 import Time from "./Time.astro";
+import Belief from "./standing/Belief.astro";
 interface Props {
   row: WorkRow;
   /** Whose agents the page lists: an agent of theirs goes by its own name alone. */
@@ -26,6 +27,8 @@ interface Props {
 const { row, owner, act, session } = Astro.props;
 const { agent, said, open } = row;
 const [first, ...others] = open;
+// One, so the row stays the agent's sentence; the rest are where the work stands.
+const [belief, ...more] = said?.assuming ?? [];
 const since = act !== undefined && (said === null || act.at > said.at) ? act : undefined;
 const whose = agent.name.slice(0, agent.name.indexOf("/"));
 const own = whose.toLowerCase() === owner.toLowerCase();
@@ -43,6 +46,9 @@ const capital = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
       {said !== null && <Time at={said.at} />}
     </p>
     {said !== null && <p class="agent-words">{said.text}</p>}
+    {said !== null && belief !== undefined && (
+      <p class="agent-belief">Assuming: <Belief text={belief} />{more.length > 0 && <> <span>{said.standing === null ? `and ${more.length} more` : <a href={said.standing}>and {more.length} more</a>}</span></>}</p>
+    )}
     {first !== undefined && (
       <div class="agent-open">
         <span>{OPEN_WORDS[first.kind]}</span>
@@ -77,6 +83,8 @@ const capital = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
   .agent-who span a, .agent-meta a { color: inherit; }
   .agent-state { text-decoration: none; }
   .agent-words { font-size: var(--text-body); line-height: var(--lh-normal); overflow-wrap: anywhere; text-wrap: pretty; }
+  .agent-belief { font-size: var(--text-sm); line-height: var(--lh-normal); overflow-wrap: anywhere; text-wrap: pretty; }
+  .agent-belief > span:last-child:not(.belief), .agent-belief a { color: var(--fg-muted); }
   .agent-open { display: flex; flex-direction: column; margin-block: var(--space-2); padding: var(--space-2) var(--space-3); border-radius: var(--radius-control); background: var(--bg-subtle); font-size: var(--text-body); line-height: var(--lh-normal); overflow-wrap: anywhere; }
   .agent-open a { font-weight: var(--fw-medium); }
   .agent-open span, .agent-open summary { font-size: var(--text-meta); color: var(--fg-muted); }
