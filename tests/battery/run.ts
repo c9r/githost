@@ -81,6 +81,14 @@ const SKIP_LARGE = process.env.BATTERY_SKIP_LARGE === "1";
 // Strict: the server enforces production's 100 MB request cap (STRICT=1), so the single large
 // push is skipped; the large repository still arrives, through the imports API.
 const STRICT = process.env.BATTERY_STRICT === "1";
+// Only these phases (comma-separated names, as each phase is announced), for measuring one: setup
+// always runs, and "import" needs "large", which brings the repository. Unset: every phase.
+const PHASES: ReadonlySet<string> | null =
+  (process.env.BATTERY_PHASES ?? "") === ""
+    ? null
+    : new Set(
+        (process.env.BATTERY_PHASES ?? "").split(",").map((p) => p.trim()),
+      );
 // The large repository is generated once (gc --aggressive takes minutes) and cached here,
 // keyed by the generator's version; each run clones it --bare into its own temp dir.
 const CACHE = process.env.BATTERY_CACHE ?? path.join(tmpdir(), "battery-cache");
@@ -233,6 +241,10 @@ async function check<T>(
 
 // A phase that cannot run at all (its inputs are missing) is one failure.
 async function phase(name: string, fn: () => Promise<void> | void) {
+  if (PHASES !== null && name !== "setup" && !PHASES.has(name)) {
+    info(`${name} skipped (BATTERY_PHASES)`);
+    return;
+  }
   try {
     await fn();
   } catch (e) {
@@ -1876,6 +1888,7 @@ async function importPhase(S: State, tmp: string) {
           );
         parts.push(await r.json());
       }
+      const uploaded = (performance.now() - t0) / 1000;
       const done = await fetch(`${api}/${id}/complete`, {
         method: "POST",
         headers: { ...auth, "content-type": "application/json" },
@@ -1885,7 +1898,7 @@ async function importPhase(S: State, tmp: string) {
       expect(done.ok, `complete: HTTP ${done.status} ${oneLine(out)}`);
       const s = (performance.now() - t0) / 1000;
       timing(
-        `import: ${parts.length} parts, ${s.toFixed(1)} s, ${(gen.mb / s).toFixed(1)} MB/s`,
+        `import: ${parts.length} parts, ${s.toFixed(1)} s, ${(gen.mb / s).toFixed(1)} MB/s (upload ${uploaded.toFixed(1)} s, complete ${(s - uploaded).toFixed(1)} s)`,
       );
     },
   );
