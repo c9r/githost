@@ -106,7 +106,7 @@ const CODE_FIXTURES = {
     route: "/code/:action",
     path: "/code/blobs",
     object: null,
-    caller: { ...onAgent, on: undefined },
+    caller: { ...onAgent, for: "agent", on: undefined },
     body: programFiles,
     status: 403,
     answer: {
