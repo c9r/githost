@@ -61,7 +61,8 @@ const GRANT = {
   properties: {
     permissions: {
       type: "object",
-      description: 'Each permission it has, `"read"` or `"write"`.',
+      description:
+        'Each permission it has, `"read"` or `"write"`. `"agents": "write"` lets it make agents and start them; leave it out and it can\'t. You can give it only if you have it.',
       additionalProperties: { enum: ["read", "write"] },
     },
     repositories: {
