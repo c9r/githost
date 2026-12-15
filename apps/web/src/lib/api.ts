@@ -618,7 +618,8 @@ export interface ReviewPage {
 export interface Principal {
   name: string;
   kind: Kind;
-  createdAt: number;
+  /** When it joined; null when that isn't known (another owner's agent): the row leaves it out. */
+  createdAt: number | null;
   /** Repositories shared with the viewer; absent from a site administrator's list (open one for theirs). */
   repos?: { name: string; role: Role }[];
   /** `repos` was cut: more are shared than it lists. */

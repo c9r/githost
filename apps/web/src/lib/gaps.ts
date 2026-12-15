@@ -274,6 +274,13 @@ export const GAPS = {
     closes:
       "plat-actors (markDeleted takes the deleter; deletedRepos returns it)",
   },
+  "viewer-people": {
+    missing:
+      "everyone with a role on the owner's repositories from any source (a team, org membership, the base role), site administrators, and an org's people for its members",
+    meanwhile:
+      "/agents lists those holding a direct grant, for the person or an org's owners",
+    closes: "plat-git (grantees past direct grants, for members)",
+  },
   "agent-repos": {
     missing:
       "an agent's repositories with its role in each, across the Tenants it's granted on",
