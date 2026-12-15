@@ -516,6 +516,26 @@ function sessionRoutes(
   method: string,
   path: string,
 ): Response | undefined {
+  // Its tree: made by its owner, whose chain it is (ada's builder-1; the org's scout by ada).
+  if (
+    Number(at.name.slice(1)) >= 2 ** 40 &&
+    method === "GET" &&
+    path === "/tree"
+  ) {
+    const accountId = Number(at.name.slice(1));
+    const ownerId = accountId === 2 ** 40 + 2 ? 1 : 101;
+    return json(
+      JSON.stringify({
+        accountId,
+        creatorId: 101,
+        chain: [101],
+        ownerId,
+        retiredAt: null,
+        cascade: null,
+        stopped: null,
+      }),
+    );
+  }
   const fixture = record(record(JSON.parse(at.env.SESSIONS))[at.name]);
   if (Object.keys(fixture).length === 0) return undefined;
   const byId = record(fixture.byId);
@@ -553,21 +573,5 @@ function sessionRoutes(
   }
   if (method === "GET" && path === "/budget")
     return json(JSON.stringify(fixture.budget));
-  // Its tree: made by its owner, whose chain it is (ada's builder-1; the org's scout by ada).
-  if (method === "GET" && path === "/tree") {
-    const accountId = Number(at.name.slice(1));
-    const ownerId = accountId === 2 ** 40 + 2 ? 1 : 101;
-    return json(
-      JSON.stringify({
-        accountId,
-        creatorId: 101,
-        chain: [101],
-        ownerId,
-        retiredAt: null,
-        cascade: null,
-        stopped: null,
-      }),
-    );
-  }
   return undefined;
 }
