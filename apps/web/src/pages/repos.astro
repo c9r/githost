@@ -15,8 +15,10 @@ import type { EventPage, Kind, RepoSummary } from "../lib/api";
 import { activityPath, plural, refName, repoPath, repoPullsPath } from "../lib/format";
 
 const { api } = Astro.locals;
-const [repos, recent] = await Promise.all([
-  api.repos(),
+// A page of 500 by name (the API's page): past it, the page says so and links the next.
+const after = Astro.url.searchParams.get("after") ?? undefined;
+const [{ items: repos, next }, recent] = await Promise.all([
+  api.reposPage(after),
   api.events({ last: 8 }).catch((): EventPage => ({ events: [], cursor: "" })),
 ]);
 const sorted = [...repos].sort((a: RepoSummary, b: RepoSummary) => (b.updatedAt ?? b.createdAt) - (a.updatedAt ?? a.createdAt));
@@ -26,7 +28,7 @@ const kinds = new Map<string, Kind>(recent.events.map((e) => [e.agent, e.kind]))
 const ROLE: Record<string, string> = { reader: "read", writer: "write", admin: "admin" };
 ---
 <Layout title="Repositories" section="repos">
-  <PageHeader title="Repositories">{repos.length > 0 && <Fragment slot="description">{plural(repos.length, "repository", "repositories")} you can see, most recently pushed first.</Fragment>}</PageHeader>
+  <PageHeader title="Repositories">{repos.length > 0 && <Fragment slot="description">{next === null && after === undefined ? <>{plural(repos.length, "repository", "repositories")} you can see, most recently pushed first.</> : <>{plural(repos.length, "repository", "repositories")} you can see{after !== undefined ? <>, after <span class="mono">{after}</span> by name</> : ", the first by name"}, most recently pushed first.</>}</Fragment>}</PageHeader>
   <div class="rp">
     <section aria-labelledby="repos-h" class="rp-main">
       <h2 id="repos-h" class="sr-only">All repositories</h2>
@@ -56,6 +58,12 @@ const ROLE: Record<string, string> = { reader: "read", writer: "write", admin: "
           ))}
         </ul>
       )}
+      {(next !== null || after !== undefined) && (
+        <nav class="rp-pages" aria-label="Pages of repositories">
+          {after !== undefined && <a href="/repos">First page</a>}
+          {next !== null && <a href={`/repos?after=${encodeURIComponent(next)}`}>Next page</a>}
+        </nav>
+      )}
     </section>
     <section aria-labelledby="recent-h" class="rp-recent">
       <div class="rp-recent-head"><h2 id="recent-h">Recent activity</h2><a href={activityPath()} class="rp-more">All activity</a></div>
@@ -64,6 +72,7 @@ const ROLE: Record<string, string> = { reader: "read", writer: "write", admin: "
   </div>
 </Layout>
 <style>
+  .rp-pages { display: flex; gap: var(--space-4); justify-content: center; padding-block: var(--space-3); }
   .rp {
     display: grid;
     grid-template-columns: minmax(0, 1fr) 24rem;

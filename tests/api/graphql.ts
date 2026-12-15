@@ -885,17 +885,47 @@ export async function graphqlChecks(t: Helpers) {
         "FORBIDDEN",
         "reader review",
       );
+      // 100 comment-only reviews first, so the approval is the 101st review: latestReviews reads
+      // every review, not the first 100 a page holds.
+      for (let i = 0; i < 100; i++)
+        await ok("POST", v3(`/pulls/${feat}/reviews`), {
+          auth: bearer(bob),
+          body: { event: "COMMENT", body: `Note ${i}.` },
+        });
       data(
         await gql(bob, Q.review, {
           input: { pullRequestId: ref.id, body: "", event: "APPROVE" },
         }),
         "approve",
       );
+      eq(
+        data(
+          await gql<{
+            repository: {
+              pullRequest: {
+                latestReviews: {
+                  nodes: { state: string; author: { login: string } }[];
+                };
+              };
+            };
+          }>(
+            alice,
+            `query PullRequestByNumber($owner: String!, $repo: String!, $pr_number: Int!) { repository(owner: $owner, name: $repo) { pullRequest(number: $pr_number) { latestReviews(first: 10) { nodes { state author { login } } } } } }`,
+            { ...V, pr_number: feat },
+          ),
+          "latest reviews",
+        ).repository.pullRequest.latestReviews.nodes.map(
+          (r) => `${r.author.login} ${r.state}`,
+        ),
+        [`${bob.name} APPROVED`],
+        "latestReviews past the first 100 reviews",
+      );
       expect(
         (
           await ok<{ state: string; user: { login: string } }[]>(
             "GET",
-            v3(`/pulls/${feat}/reviews?per_page=100`),
+            // The approval is the 101st review (100 comments before it): page 2.
+            v3(`/pulls/${feat}/reviews?per_page=100&page=2`),
             { auth: bearer(alice) },
           )
         ).some((r) => r.state === "APPROVED" && r.user.login === bob.name),

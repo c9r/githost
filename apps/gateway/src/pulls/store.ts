@@ -1243,6 +1243,22 @@ export function verdicts(
   };
 }
 
+/**
+ * Each reviewer's latest review that isn't a comment (GraphQL's latestReviews), oldest first, read
+ * over all of them in SQL: at most MAX_REVIEWERS people approve or request changes (submitReview).
+ */
+export function latestVerdicts(sql: SqlStorage, n: number): VerdictRow[] {
+  return sql
+    .exec<VerdictRow>(
+      `SELECT ${VERDICT_COLS} FROM verdicts WHERE id IN (
+         SELECT max(id) FROM verdicts WHERE review = ? AND state != 'COMMENTED' GROUP BY by
+       ) ORDER BY id LIMIT ?`,
+      n,
+      MAX_REVIEWERS,
+    )
+    .toArray();
+}
+
 /** Pull request `n`'s reviews by id (a timeline page's), in no particular order. */
 export function verdictsByIds(
   sql: SqlStorage,
