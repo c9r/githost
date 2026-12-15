@@ -24,6 +24,7 @@
 // stop 2, wake 2, transcript 1, usage 1.
 import type * as Budget from "@githost/auth/budget";
 import type * as Session from "@githost/auth/session";
+import * as BudgetClient from "@githost/auth/budget-client";
 import * as SessionClient from "@githost/auth/session-client";
 import {
   agentsByLogins,
@@ -622,6 +623,104 @@ async function usage(
   });
 }
 
+// ---- the budget ----
+
+/** Ledger rows a page shows: main's default and most. */
+const LEDGER_PAGE = 30;
+const MAX_LEDGER_PAGE = 100;
+
+/** A ledger row in main's shape (budget-sql.ts entryOut), its people by login. */
+function entryOut(
+  e: Budget.Entry,
+  login: (id: number | null) => string | null,
+) {
+  return {
+    id: e.id,
+    at: new Date(e.at).toISOString(),
+    kind: e.kind,
+    amount_usd: usd(e.amount),
+    by: login(e.by),
+    // The session a spend was reported in; the agent an allot, release or return concerns.
+    session: e.kind === "spend" ? e.session : null,
+    agent: e.kind === "spend" ? null : login(e.other),
+    budget_usd: e.budget === null ? null : usd(e.budget),
+    spent_usd: usd(e.spent),
+    allotted_usd: usd(e.allotted),
+  };
+}
+
+/**
+ * The agent's budget, spend and allotments, with a page of its ledger, newest first, Link-paged by
+ * `before`: auth's GET /budget (1), the ledger's people (1). auth decides who may read.
+ */
+async function getBudget(call: RestCall, login: string): Promise<Response> {
+  const q = call.url.searchParams;
+  const perText = q.get("per_page");
+  const per = perText === null ? LEDGER_PAGE : Number(perText);
+  const limit =
+    Number.isInteger(per) && per > 0
+      ? Math.min(per, MAX_LEDGER_PAGE)
+      : LEDGER_PAGE;
+  const beforeText = q.get("before");
+  const before = beforeText === null ? null : Number(beforeText);
+  if (before !== null && (!Number.isSafeInteger(before) || before < 1))
+    throw fail(422, "before is a ledger row's id, from a Link");
+  const r = await resolve(call, login, false);
+  const view = await BudgetClient.getBudget(access(call, r), ref(r), {
+    before,
+    limit,
+  });
+  const named: Named = await namedByIds(reads(call.env.directory), [
+    ...new Set(
+      view.ledger.flatMap((e) => [e.by, e.other].filter((x) => x !== null)),
+    ),
+  ]);
+  const nameOf = (id: number | null): string | null =>
+    id === null
+      ? null
+      : (named.agents.get(id)?.login ?? named.accounts.get(id)?.login ?? null);
+  const response = json({
+    ...budgetOut(view.state),
+    ledger: view.ledger.map((e) => entryOut(e, nameOf)),
+  });
+  if (view.next !== null) {
+    const next = new URL(call.url);
+    next.searchParams.set("before", String(view.next));
+    next.searchParams.set("per_page", String(limit));
+    response.headers.set("link", `<${next.href}>; rel="next"`);
+  }
+  return response;
+}
+
+/**
+ * {amount_usd}: fund the agent: auth's POST /budget/fund (1), which decides who may (its creator,
+ * its chain, its owner, an org owner; an agent out of its own headroom; never the agent itself).
+ */
+async function fundBudget(call: RestCall, login: string): Promise<Response> {
+  const b = await bodyOf(call.request);
+  const dollars = b["amount_usd"];
+  if (typeof dollars !== "number" || !Number.isFinite(dollars) || dollars <= 0)
+    throw fail(422, "amount_usd is the US dollars to add, more than 0");
+  const amount = Math.round(dollars * 1_000_000);
+  if (amount < 1) throw fail(422, "amount_usd is too small to add");
+  const r = await resolve(call, login, true);
+  const funded = await BudgetClient.fundBudget(access(call, r), ref(r), {
+    amount,
+  });
+  return json({ ...budgetOut(funded.state), resumed: funded.resumed });
+}
+
+/**
+ * @route GET /api/v3/users/:agent/budget
+ * @route POST /api/v3/users/:agent/budget
+ */
+async function budgetRoute(call: RestCall, agent: string): Promise<Response> {
+  const m = call.request.method;
+  if (m === "GET") return await getBudget(call, agent);
+  if (m === "POST") return await fundBudget(call, agent);
+  throw notAllowed();
+}
+
 const notAllowed = (): HttpError =>
   new HttpError({ status: 405, type: "method", message: "Method Not Allowed" });
 
@@ -673,4 +772,4 @@ async function ownUsage(call: RestCall, id: string): Promise<Response> {
   return await usage(call, undefined, sessionIdOf(id));
 }
 
-export { ownUsage, sessionsRoute };
+export { budgetRoute, ownUsage, sessionsRoute };

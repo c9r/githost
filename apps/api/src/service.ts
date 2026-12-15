@@ -42,6 +42,7 @@ import * as RepoTeamGrantOps from "./rest/repo-team-grant-ops.ts";
 import * as CollaboratorOps from "./rest/collaborator-ops.ts";
 import * as ReposOps from "./rest/repos-ops.ts";
 import * as RunnersOps from "./rest/runners-ops.ts";
+import * as MessagesOps from "./rest/messages-ops.ts";
 import * as SessionsOps from "./rest/sessions-ops.ts";
 import * as TokensOps from "./rest/tokens-ops.ts";
 import * as RestOps from "./rest/rest-ops.ts";
@@ -306,7 +307,14 @@ function segmentsOf(path: string): string[] | undefined {
 }
 
 /** What an account's path may name past its login (`/users/<login>/<what>/…`). */
-const UNDER_USER = new Set(["sessions", "tokens", "retire"]);
+const UNDER_USER = new Set([
+  "sessions",
+  "tokens",
+  "retire",
+  "adopt",
+  "budget",
+  "messages",
+]);
 
 /**
  * `/users/<login>/<what>/…` (segments past `/api/v3`): the login, a person's or an agent's
@@ -434,10 +442,22 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
         { kind: "login", login },
         rest[0],
       );
+    if (what === "messages" && rest.length === 0)
+      return await MessagesOps.postMessage(call, login);
+    if (what === "budget" && rest.length === 0 && login.includes("/"))
+      return await SessionsOps.budgetRoute(call, login);
     const slash = login.indexOf("/");
     if (what === "retire" && rest.length === 0 && slash > 0)
       return await post(() =>
         PrincipalsOps.postRetire(
+          call,
+          login.slice(0, slash),
+          login.slice(slash + 1),
+        ),
+      );
+    if (what === "adopt" && rest.length === 0 && slash > 0)
+      return await post(() =>
+        PrincipalsOps.postAdopt(
           call,
           login.slice(0, slash),
           login.slice(slash + 1),
