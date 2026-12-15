@@ -203,7 +203,11 @@ type FileInput = FileRow;
 
 function putFile(sql: SqlStorage, table: Table, f: FileInput): void {
   sql.exec(
-    `INSERT OR REPLACE INTO ${table} (${FILE_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    "INSERT OR REPLACE INTO " +
+      table +
+      " (" +
+      FILE_COLUMNS +
+      ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     f.path,
     f.project,
     f.kind,
@@ -245,7 +249,7 @@ function selectFileRow(
 ): FileRow | undefined {
   return sql
     .exec<FileRow & Record<string, SqlStorageValue>>(
-      `SELECT ${FILE_COLUMNS} FROM ${table} WHERE path = ?`,
+      "SELECT " + FILE_COLUMNS + " FROM " + table + " WHERE path = ?",
       path,
     )
     .toArray()[0];
@@ -259,15 +263,30 @@ function clearNext(sql: SqlStorage): void {
 function swapNext(sql: SqlStorage): void {
   sql.exec("DELETE FROM record_files");
   sql.exec(
-    `INSERT INTO record_files (${FILE_COLUMNS}) SELECT ${FILE_COLUMNS} FROM record_files_next`,
+    "INSERT INTO record_files (" +
+      FILE_COLUMNS +
+      ") SELECT " +
+      FILE_COLUMNS +
+      " FROM record_files_next",
   );
   sql.exec("DELETE FROM record_files_next");
 }
 
+/**
+ * The index's files gone (issues turned off, or no default branch). Their history stays: it can't be
+ * read again from git, and the state may be passing (a config typo, a branch pushed again). A
+ * finished rebuild prunes what no file holds any more (pruneHistory).
+ */
 function clearFiles(sql: SqlStorage): void {
   sql.exec("DELETE FROM record_files");
   sql.exec("DELETE FROM record_files_next");
-  sql.exec("DELETE FROM record_history");
+}
+
+/** History for subjects no live file is: after a finished rebuild, when the index is whole again. */
+function pruneHistory(sql: SqlStorage): void {
+  sql.exec(
+    "DELETE FROM record_history WHERE subject NOT IN (SELECT path FROM record_files)",
+  );
 }
 
 /** A file row with its number (an issue's) and id (a comment's). */
@@ -277,9 +296,11 @@ type ListedRow = FileRow & {
 };
 
 const LISTED =
-  `SELECT ${FILE_COLUMNS.split(", ")
+  "SELECT " +
+  FILE_COLUMNS.split(", ")
     .map((c) => "f." + c)
-    .join(", ")}, n.number AS number, c.id AS comment_id FROM record_files f ` +
+    .join(", ") +
+  ", n.number AS number, c.id AS comment_id FROM record_files f " +
   "LEFT JOIN issue_numbers n ON n.kind = 'file' AND n.path = f.path " +
   "LEFT JOIN record_comment_ids c ON c.path = f.path";
 
@@ -440,6 +461,7 @@ export {
   clearNext,
   swapNext,
   clearFiles,
+  pruneHistory,
   selectListed,
   selectFiles,
   selectComments,
