@@ -410,9 +410,9 @@ function modelRank(
   const account = (id: number): ModelAccount | undefined =>
     m.accounts.find((a) => a.id === id);
   const ranks: number[] = [0];
-  // Owner: the owner; the person whose agent owns it; an agent of the owner.
+  // Owner: the owner; the person whose agent owns it. An owner's agent gets nothing from ownership
+  // (main's rule; rev-authority's A-339): only what it's granted.
   const owner = account(repo.ownerId);
-  const self = account(accountId);
   if (repo.ownerId === accountId) ranks.push(5);
   if (
     owner?.kind === "Bot" &&
@@ -420,7 +420,6 @@ function modelRank(
     account(accountId)?.kind === "User"
   )
     ranks.push(5);
-  if (self?.kind === "Bot" && self.ownerId === repo.ownerId) ranks.push(5);
   // Member: only on an organization's repository.
   if (owner?.kind === "Organization") {
     const role = m.members.get(accountId);
@@ -589,7 +588,7 @@ describe("the one rule", () => {
     expect(mismatches).toEqual([]);
   });
 
-  it("gives an owner's agents admin on its repositories, a person's and an org's alike", async () => {
+  it("gives an owner's agents no role from ownership, only the floor or what they're granted, a person's and an org's alike", async () => {
     await buildWorld();
     const role = async (
       object: string,
@@ -611,7 +610,55 @@ describe("the one rule", () => {
           String(homeId),
         repoSvc("authorize"),
       );
-    // person's agent, alone and acting for person, on person's repository.
+    // person's agent on person's public repository, ungranted: the public floor, alone and acting
+    // for person.
+    expect(
+      await role(tenantName("person"), REPOS.personRepo, A.agent, [], A.person),
+    ).toMatchObject({
+      role: "read",
+      grantVersion: 3,
+    });
+    expect(
+      await role(
+        tenantName("person"),
+        REPOS.personRepo,
+        A.agent,
+        [A.person],
+        A.person,
+      ),
+    ).toMatchObject({ role: "read" });
+    // org's agent on org's private repository, ungranted: nothing, alone and with a member in its
+    // chain.
+    expect(
+      await role(tenantName("org"), REPOS.orgRepo, A.orgAgent, [], A.org),
+    ).toMatchObject({
+      role: null,
+      grantVersion: 0,
+    });
+    expect(
+      await role(
+        tenantName("org"),
+        REPOS.orgRepo,
+        A.orgAgent,
+        [A.member],
+        A.org,
+      ),
+    ).toMatchObject({ role: null });
+    // Granted admin by its owner, each agent holds exactly that grant.
+    await ok(
+      tenantName("person"),
+      "PUT",
+      "/reach/access/" + String(REPOS.personRepo) + "/" + String(A.agent),
+      as("person"),
+      { role: "admin", refs: null, paths: null },
+    );
+    await ok(
+      tenantName("org"),
+      "PUT",
+      "/reach/access/" + String(REPOS.orgRepo) + "/" + String(A.orgAgent),
+      as("person"),
+      { role: "admin", refs: null, paths: null },
+    );
     expect(
       await role(tenantName("person"), REPOS.personRepo, A.agent, [], A.person),
     ).toMatchObject({
@@ -627,14 +674,13 @@ describe("the one rule", () => {
         A.person,
       ),
     ).toMatchObject({ role: "admin" });
-    // org's agent on org's private repository, alone and with an org member in its chain (capped
-    // at the member's base read).
     expect(
       await role(tenantName("org"), REPOS.orgRepo, A.orgAgent, [], A.org),
     ).toMatchObject({
       role: "admin",
       grantVersion: 0,
     });
+    // With an org member in its chain, it's capped at the member's base read.
     expect(
       await role(
         tenantName("org"),
@@ -1540,6 +1586,14 @@ describe("lists", () => {
   });
 
   it("bounds an agent by each link of its chain, by its grant, and by an expired grant to nothing", async () => {
+    // Agents hold their owner's repositories by explicit grants (A-339).
+    await ok(
+      tenantName("person"),
+      "PUT",
+      "/reach/access/601/" + String(A.agent),
+      as("person"),
+      { role: "admin", refs: null, paths: null },
+    );
     const chained = await listSealed(
       { ...principal("agent"), chain: [A.stranger] },
       "limit=100",
@@ -2318,6 +2372,14 @@ describe("roles for an Inbox's settle", () => {
   beforeEach(buildWorld);
 
   it("answers only the assignable pairs when asked: no organization, a reader from outside not, a writer so", async () => {
+    // Agents hold their owner's repositories by explicit grants (A-339).
+    await ok(
+      tenantName("org"),
+      "PUT",
+      "/reach/access/" + String(REPOS.orgRepo) + "/" + String(A.orgAgent),
+      as("person"),
+      { role: "admin", refs: null, paths: null },
+    );
     const o = tenantName("org");
     const assignable = (): Promise<unknown> =>
       ok(o, "POST", "/reach/roles", repoSvc("authorize"), {
@@ -2394,6 +2456,14 @@ describe("roles for an Inbox's settle", () => {
   });
 
   it("answers each pair's role in one call, leaves out the rest, and refuses past its bound", async () => {
+    // Agents hold their owner's repositories by explicit grants (A-339).
+    await ok(
+      tenantName("org"),
+      "PUT",
+      "/reach/access/" + String(REPOS.orgRepo) + "/" + String(A.orgAgent),
+      as("person"),
+      { role: "admin", refs: null, paths: null },
+    );
     const o = tenantName("org");
     expect(
       await ok(o, "POST", "/reach/roles", repoSvc("authorize"), {
@@ -2455,6 +2525,14 @@ describe("roles for api's reach read", () => {
   }
 
   it("bounds an agent viewer by its chain: a reader in it sees only its own role, as read", async () => {
+    // Agents hold their owner's repositories by explicit grants (A-339).
+    await ok(
+      tenantName("org"),
+      "PUT",
+      "/reach/access/" + String(REPOS.orgRepo) + "/" + String(A.orgAgent),
+      as("person"),
+      { role: "admin", refs: null, paths: null },
+    );
     expect(await seen(principal("orgAgent"))).toEqual({
       roles: [
         { repoId: REPOS.orgRepo, accountId: A.orgAgent, role: "admin" },
@@ -3011,6 +3089,14 @@ describe("sources: what a home reads, told by each Tenant in order", () => {
   });
 
   it("tells another owner's agent's home of its grants, read from the directory, and lists them as granted", async () => {
+    // Agents hold their owner's repositories by explicit grants (A-339).
+    await ok(
+      tenantName("person"),
+      "PUT",
+      "/reach/access/" + String(REPOS.personRepo) + "/" + String(A.agent),
+      as("person"),
+      { role: "admin", refs: null, paths: null },
+    );
     // person's agent, which org's Tenant holds no row for: its owner from the directory's id blocks.
     await env.directory
       .prepare("INSERT OR REPLACE INTO id_blocks (b, owner_id) VALUES (?, ?)")
@@ -4312,7 +4398,15 @@ describe("the feed and reviews, as a reader sees them", () => {
       refs: null,
       paths: null,
     });
-    // The org's agent ranks admin by the owner rule, but one a member made is capped by them.
+    // Agents hold their owner's repositories by explicit grants (A-339).
+    await ok(
+      t,
+      "PUT",
+      "/reach/access/" + String(REPOS.orgRepo) + "/" + String(A.orgAgent),
+      as("person"),
+      { role: "admin", refs: null, paths: null },
+    );
+    // The org's agent ranks admin by its grant, but one a member made is capped by them.
     expect(await invite({ ...principal("orgAgent"), chain: [A.member] })).toBe(
       403,
     );
