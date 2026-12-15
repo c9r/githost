@@ -2458,7 +2458,18 @@ void describe("server rendering", () => {
       page,
       />scout<\/a>[\s\S]{0,200}?for <a href="\/acceptance"[^>]*>acceptance<\/a>/,
     );
-    assert.match(page, /Users[\s\S]*grace[\s\S]*In 2 repositories/);
+    // grace, granted ada's notes with more beyond; hopper, a site administrator, every repository.
+    const users = page.slice(page.indexOf('id="people-h"'));
+    assert.match(
+      users,
+      />grace<[\s\S]*?Writes <a href="\/ada\/notes"[^>]*>ada\/notes<\/a>[\s\S]*?and more/,
+    );
+    assert.match(
+      users,
+      />hopper<[\s\S]*?administrator[\s\S]*?Can read and change every repository/,
+    );
+    // ada is the owner, not one of her Users.
+    assert.doesNotMatch(users, />ada</);
     assert.doesNotMatch(page, /1970/);
     assert.doesNotMatch(
       page.slice(page.indexOf('id="people-h"')),
@@ -2466,21 +2477,30 @@ void describe("server rendering", () => {
     );
     // A short page with more to follow says so, not "No one else yet"; a cursor the Tenant
     // refuses reads from the start.
-    const short = await get("/agents?uafter=102.grace");
+    const short = await get("/agents?uafter=103.hopper");
     assert.match(short, /None on this page\./);
     assert.doesNotMatch(short, /No one else yet/);
-    assert.match(await get("/agents?uafter=5.unknown"), /In 2 repositories/);
-    // The org's: its agent scout; no person holds a direct grant there.
+    assert.match(
+      await get("/agents?uafter=5.unknown"),
+      /Writes <a href="\/ada\/notes"/,
+    );
+    // The org's: its agent scout, and ada, its owner, administering every repository.
     const org = await get("/agents?org=acceptance");
     assert.match(org, /acceptance\/scout/);
-    assert.match(org, /No one else yet/);
+    assert.match(
+      org.slice(org.indexOf('id="people-h"')),
+      />ada<[\s\S]*?Administers every repository/,
+    );
     // An agent sees its person's, as main showed it.
     const asAgent = await (
       await fetch(`${base}/agents`, {
         headers: { cookie: `githost_session=${AGENT_SESSION}` },
       })
     ).text();
-    assert.match(asAgent, /Users[\s\S]*grace[\s\S]*In 2 repositories/);
+    assert.match(
+      asAgent,
+      /Users[\s\S]*grace[\s\S]*Writes <a href="\/ada\/notes"/,
+    );
     assert.match(asAgent, /href="\/agents\/ada\/old-bot"/);
     // It has no orgs of its own: no switcher (ada's page has one).
     assert.match(page, /Whose repositories/);
