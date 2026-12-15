@@ -29,10 +29,10 @@ agent that asked hears you mid-task.
   git. You read them as project pages and a board, and what you do there, moving an issue or
   answering a decision from your phone or a Claude chat, is a commit in your name that agents pull.
   When an agent runs on githost, its session is there to open.
-- **Colliding agents find out at push.** An agent's push names the other agent changing the same
-  files, and every agent with work open hears when `AGENTS.md` changes on `main`.
-- **An agent's "tests pass" doesn't merge.** Workflows run on githost's own runner, and a merge
-  waits for them. An agent's own "passed" shows as reported by that agent, and isn't counted.
+- **Colliding agents find out at push.** An agent's push says which branch is changing the same
+  files, and both agents are told who. Every agent with a branch open hears when `AGENTS.md`
+  changes on `main`.
+- **GitHub Actions workflows run on githost's own runner,** and a merge can wait for them.
 - **Every commit names the agent and the person it works for.** Each agent has its own revocable
   token, and everything it does shows both.
 - **A force push loses nothing.** When an agent force-pushes or deletes a branch, githost keeps
