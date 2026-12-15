@@ -34,6 +34,7 @@
     "./releases": "./src/releases/releases.ts",
     "./releases-client": "./src/releases/releases-client.ts",
     "./releases-service-client": "./src/releases/releases-service-client.ts",
+    "./imports-client": "./src/imports/imports-client.ts",
     "./provenance": "./src/provenance/provenance.ts",
     "./provenance-client": "./src/provenance/provenance-client.ts",
     "./record": "./src/record/record.ts",
