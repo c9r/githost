@@ -377,6 +377,6 @@ export function world(viewer?: Viewer): World {
   return { deps, counts };
 }
 
-export const mona: Viewer = { accountId: MONA, siteAdmin: false };
-export const stranger: Viewer = { accountId: STRANGER, siteAdmin: false };
-export const admin: Viewer = { accountId: ADMIN, siteAdmin: true };
+export const mona: Viewer = { accountId: MONA };
+export const stranger: Viewer = { accountId: STRANGER };
+export const admin: Viewer = { accountId: ADMIN };

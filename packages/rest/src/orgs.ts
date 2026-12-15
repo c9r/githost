@@ -44,8 +44,8 @@ export const BOUNDS = {
 } as const;
 
 /**
- * The caller's standing in `org`. Site administrators stand as owners and anonymous callers
- * nowhere, with no call; anyone else is asked of the org's Tenant (membersWhich: 1 call).
+ * The caller's standing in `org`: anonymous callers stand nowhere, with no call; anyone else, a
+ * site administrator too, is asked of the org's Tenant (membersWhich: 1 call).
  */
 async function standing(
   deps: Deps,
@@ -55,7 +55,6 @@ async function standing(
   const baseRole = null;
   const v = deps.viewer;
   if (v === undefined) return { member: false, role: null, baseRole };
-  if (v.siteAdmin) return { member: true, role: "owner", baseRole };
   const which = await membersWhich(
     deps.tenant,
     { tenantId: org.id },

@@ -14,10 +14,14 @@ export interface RepoPort {
   get(ref: RepoRef): Promise<RepoView>;
 }
 
-/** Who is asking, as the front verified it; undefined for an anonymous caller. */
+/**
+ * Who is asking, as the front verified it; undefined for an anonymous caller. Only the id: site
+ * administration is authority, read from the caller's Account row on each call (system-design.md,
+ * the claims section), so a front holds no copy of it to pass here. What an administrator may see
+ * beyond others is the Domain's to decide, from its rows, or auth's admin check, counted in a bound.
+ */
 export interface Viewer {
   readonly accountId: number;
-  readonly siteAdmin: boolean;
 }
 
 export interface Deps {
