@@ -17,6 +17,9 @@ const MAX_LIST_PAGE = 100;
 const MAX_MESSAGE = 10_000;
 /** A session token lives an hour; its runner asks again. */
 const SESSION_TOKEN_MS = 3_600_000;
+/** A failed session/listed push is tried again after this, doubling with each failure up to the cap. */
+const LISTED_RETRY_BASE_MS = 2_000;
+const LISTED_RETRY_CAP_MS = 5 * 60_000;
 /** A retired agent's stopping session still gets and verifies tokens this long after the retire. */
 const LAST_HOUR_MS = 3_600_000;
 /** The harness a session runs. */
@@ -594,6 +597,14 @@ function mayHoldToken(
   return agent.revokedAt === null;
 }
 
+/** The wait before a session/listed push's next try, after `attempt` failures before this one. */
+function listedRetryMs(attempt: number): number {
+  return Math.min(
+    LISTED_RETRY_BASE_MS * 2 ** Math.min(attempt, 20),
+    LISTED_RETRY_CAP_MS,
+  );
+}
+
 const NO_SESSION: SessionCompact = {
   state: "none",
   since: null,
@@ -647,6 +658,7 @@ export {
   isRecord,
   mayHoldToken,
   isSessionState as isState,
+  listedRetryMs,
   readGoal,
   viewOfSession as viewOf,
   GOALS_TOP,
