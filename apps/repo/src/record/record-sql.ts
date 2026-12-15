@@ -10,6 +10,7 @@ import migration0004 from "../../migrations/record/0004-reach.sql";
 import migration0005 from "../../migrations/record/0005-board-index.sql";
 import migration0006 from "../../migrations/record/0006-decision-feed.sql";
 import migration0007 from "../../migrations/record/0007-parent.sql";
+import migration0008 from "../../migrations/record/0008-renames.sql";
 import * as Record_ from "./record.ts";
 
 const migrations: readonly Migration[] = [
@@ -20,6 +21,7 @@ const migrations: readonly Migration[] = [
   { aspect: "record", version: 5, name: "board-index", sql: migration0005 },
   { aspect: "record", version: 6, name: "decision-feed", sql: migration0006 },
   { aspect: "record", version: 7, name: "parent", sql: migration0007 },
+  { aspect: "record", version: 8, name: "renames", sql: migration0008 },
 ];
 
 /** A file's row as stored; the two tables (live and a rebuild's staging) share it. */
@@ -526,6 +528,78 @@ function selectAssigned(
     .toArray();
 }
 
+// ---- renames ----
+
+/** An issue file moved from `oldPath` to `newPath` by the commit the pass applied (`sha`). */
+function insertRename(
+  sql: SqlStorage,
+  oldPath: string,
+  newPath: string,
+  sha: string,
+  at: number,
+): void {
+  sql
+    .exec(
+      "INSERT OR REPLACE INTO record_renames (old_path, new_path, sha, at) VALUES (?, ?, ?, ?) RETURNING old_path",
+      oldPath,
+      newPath,
+      sha,
+      at,
+    )
+    .toArray();
+}
+
+/** Where the file at `oldPath` moved to, one move on; undefined when no move is recorded. */
+function selectRenamedTo(sql: SqlStorage, oldPath: string): string | undefined {
+  return sql
+    .exec<{ newPath: string }>(
+      "SELECT new_path AS newPath FROM record_renames WHERE old_path = ?",
+      oldPath,
+    )
+    .toArray()[0]?.newPath;
+}
+
+/**
+ * Issue files whose parent is a path `newPath` was moved from: how many (at most `countMax`), and
+ * the first `limit` by path. The paths it was moved from are at most `limit` too.
+ */
+function selectStaleChildren(
+  sql: SqlStorage,
+  newPath: string,
+  limit: number,
+  countMax: number,
+): { readonly count: number; readonly paths: readonly string[] } {
+  const olds = sql
+    .exec<{ oldPath: string }>(
+      "SELECT old_path AS oldPath FROM record_renames WHERE new_path = ? ORDER BY old_path LIMIT ?",
+      newPath,
+      limit,
+    )
+    .toArray()
+    .map((r) => r.oldPath);
+  if (olds.length === 0) return { count: 0, paths: [] };
+  const list = JSON.stringify(olds);
+  const count = sql
+    .exec<{ n: number }>(
+      "SELECT COUNT(*) AS n FROM (SELECT 1 FROM record_files WHERE kind = 'issue' AND parent IN " +
+        "(SELECT value FROM json_each(?)) LIMIT ?)",
+      list,
+      countMax,
+    )
+    .one().n;
+  const paths = sql
+    .exec<{ path: string }>(
+      "SELECT path FROM (SELECT path FROM record_files WHERE kind = 'issue' AND parent IN " +
+        "(SELECT value FROM json_each(?)) LIMIT ?) ORDER BY path LIMIT ?",
+      list,
+      countMax,
+      limit,
+    )
+    .toArray()
+    .map((r) => r.path);
+  return { count, paths };
+}
+
 /** Issue files whose parent is `parent`, by path, at most `limit`. */
 function selectChildIssues(
   sql: SqlStorage,
@@ -898,6 +972,9 @@ export {
   countOpenDecisions,
   selectAssigned,
   selectChildIssues,
+  insertRename,
+  selectRenamedTo,
+  selectStaleChildren,
   selectSubtree,
   selectComments,
   selectRecentIssues,
