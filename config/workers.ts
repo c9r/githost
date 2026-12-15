@@ -141,7 +141,8 @@ export const WORKERS: readonly WorkerSpec[] = [
   {
     role: "repo",
     dir: "apps/repo",
-    defines: [...REPO_DOMAINS],
+    // NetworkDomain, a fork network's ledger, is repo's alone: no other Worker binds it.
+    defines: [...REPO_DOMAINS, "NetworkDomain"],
     binds: [edge("hooks"), edge("engine", ["EngineDomain", "RunnerDomain"])],
   },
   {

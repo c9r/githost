@@ -16,6 +16,8 @@ import { engineFromEnv, type EnginePort } from "./packs/engine-port.ts";
 import * as PackJobs from "./packs/jobs-queue.ts";
 import { routeReadsService } from "./reads/reads-service.ts";
 import { portsFromEnv } from "./repo/ports.ts";
+import { routeForksService } from "./forks/forks-service.ts";
+import type * as ForksPort from "./forks/forks-port.ts";
 import { routeReposService } from "./repo/repo-service.ts";
 import type * as Tenant from "./repo/tenant-port.ts";
 
@@ -29,6 +31,8 @@ interface ServicePorts {
   readonly logGet: LogGet;
   /** This Worker's own entrypoint, for the merged reads' child (ctx.exports.RepoService). */
   readonly self: DomainStub;
+  /** The network's ledger, for a fork's borrow (forks-service.ts). */
+  readonly forks: ForksPort.Port;
 }
 
 async function routeService(
@@ -47,6 +51,8 @@ async function routeService(
       return await routeReadsService({ ...routing, path }, ports);
     case "repos":
       return await routeReposService({ ...routing, path }, ports.tenant);
+    case "forks":
+      return await routeForksService({ ...routing, path }, ports);
     default:
       throw new HttpError({
         status: 404,
@@ -70,6 +76,7 @@ async function handleRepoService(
   const resolved: ServicePorts = {
     engine: ports.engine ?? engineFromEnv(),
     tenant: ports.tenant ?? portsFromEnv(env).tenant,
+    forks: ports.forks ?? portsFromEnv(env).forks,
     logPut:
       ports.logPut ??
       (async (access, req, log) => engineService.logPut(access, req, log)),

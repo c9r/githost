@@ -326,8 +326,8 @@ async function receiveRepoMessage(
 const repoPolicies: Queue.Policies<RepoMessage> = {
   "repo/delete": {
     kind: "must-not-be-lost",
-    why: "A tombstoned repository whose wipe is lost leaves rows and R2 objects nobody can reach. Scheduled: it waits on the stream's ack between parts.",
-    cost: 3,
+    why: "A tombstoned repository whose wipe is lost leaves rows and R2 objects nobody can reach. Scheduled: it waits on the stream's ack between parts. Its costliest step is the purge's last parts in one go: unlist and release (1 each), then a pack page's list, the network ledger's release and the delete (3).",
+    cost: 5,
   },
   "repo/purge": {
     kind: "must-not-be-lost",

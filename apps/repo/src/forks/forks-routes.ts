@@ -1,0 +1,60 @@
+// The forks aspect's routes (forks.md). Object routes are within the Repo DO: the parent's snapshot
+// and refs page (repo's own calls) and its list. The service route is RepoService's create.
+import {
+  anonymous,
+  FRONTS,
+  job,
+  principal,
+  service,
+  type Route,
+} from "@githost/lib/route-table";
+
+/** A front creating for its caller, on the caller's seal (RepoService passes it on to the parent). */
+const CREATE = service(["api", "mcp", "web"], "create");
+/** repo's own call to a parent, for a fork's copy step. */
+const FORK = service(["repo"], "fork");
+const COLLAB = service(FRONTS, "collab");
+
+const FORKS_ROUTES: readonly Route[] = [
+  {
+    aspect: "forks",
+    method: "POST",
+    path: "/forks/snapshot",
+    accepts: [CREATE],
+    subrequests: 1,
+    summary:
+      "In the parent, for RepoService's create: the caller may read it (can()); joins the network, records the fork and repo.forked, answers {networkId, parentId, defaultBranch, description, refs, after, packs}: the first 1000 heads and tags (or the default branch alone), and the live packs. 422 a public fork of a private parent; 409 over 1000 live packs.",
+  },
+  {
+    aspect: "forks",
+    method: "GET",
+    path: "/forks/refs",
+    accepts: [FORK],
+    subrequests: 0,
+    summary:
+      "In the parent, for a fork's copy step (?fork=<id>&after=<ref>): ≤ 1000 refs after `after` (heads and tags kept), the last name looked at (null: no more), and the live packs. 404 for a repository it never forked.",
+  },
+  {
+    aspect: "forks",
+    method: "GET",
+    path: "/forks",
+    accepts: [anonymous, principal, job, COLLAB],
+    subrequests: 1,
+    summary:
+      "The direct forks the caller may see (public, or its own), newest first: ?per_page (≤ 100), ?cursor from the last page's `next`. Keyset on (created_at, repo id). allows(contents:read).",
+  },
+];
+
+const FORKS_SERVICE_ROUTES: readonly Route[] = [
+  {
+    aspect: "forks",
+    method: "POST",
+    path: "/forks",
+    accepts: [CREATE],
+    subrequests: 6,
+    summary:
+      "Fork ({parent: {id}, owner: {id}, name, visibility?, defaultBranchOnly?} → 202 {repoId, name, owner, parentId, networkId}): D1 claims the name, the payer's Tenant reserves the slot, the parent snapshots (on the caller's seal), the network's ledger borrows its packs, the fork's RepoDomain constructs with them, D1 settles. The refs past the first 1000 copy by themselves. 422 name taken or a public fork of a private parent, 403 another's account or over the limit, 404 no such owner or parent.",
+  },
+];
+
+export { FORK, FORKS_ROUTES, FORKS_SERVICE_ROUTES };

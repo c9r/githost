@@ -17,6 +17,8 @@ interface RepoEnv {
   readonly TenantDomain: DurableObjectNamespace;
   readonly InboxDomain: DurableObjectNamespace;
   readonly RunnerQueueDomain: DurableObjectNamespace;
+  /** A fork network's ledger (forks.md): repo's alone, bound by no other Worker. */
+  readonly NetworkDomain: DurableObjectNamespace;
   /** The engine Worker's Domains (repo → engine). */
   readonly EngineDomain: DurableObjectNamespace;
   readonly RunnerDomain: DurableObjectNamespace;

@@ -1,0 +1,111 @@
+// The forks aspect's tables (migrations/forks): fork_network (one row) and forks. Every read is one
+// row, or one keyset page of forks_created.
+import type { SqlStorage } from "@cloudflare/workers-types";
+import type { Migration } from "@githost/lib/migrate";
+import migration0001 from "../../migrations/forks/0001-forks.sql";
+import type * as Repo from "../repo/repo.ts";
+import type * as Forks from "./forks.ts";
+
+const forksMigrations: readonly Migration[] = [
+  { aspect: "forks", version: 1, name: "forks", sql: migration0001 },
+];
+
+/** The network this repository is in, or undefined before it has a parent or a fork. */
+function selectNetwork(sql: SqlStorage): number | undefined {
+  const [row] = sql
+    .exec<{ network_id: number }>("SELECT network_id FROM fork_network")
+    .toArray();
+  return row?.network_id;
+}
+
+/** Join network `networkId`: a no-op once in one (a repository's network never changes). */
+function setNetwork(sql: SqlStorage, networkId: number): number {
+  sql.exec(
+    "INSERT OR IGNORE INTO fork_network (one, network_id) VALUES (1, ?)",
+    networkId,
+  );
+  return selectNetwork(sql) ?? networkId;
+}
+
+function insertFork(sql: SqlStorage, fork: Forks.Val): void {
+  sql.exec(
+    "INSERT OR IGNORE INTO forks (repo_id, owner_id, name, visibility, created_at) VALUES (?, ?, ?, ?, ?)",
+    fork.repoId,
+    fork.ownerId,
+    fork.name,
+    fork.visibility,
+    fork.createdAt,
+  );
+}
+
+const hasFork = (sql: SqlStorage, repoId: number): boolean =>
+  sql.exec("SELECT 1 FROM forks WHERE repo_id = ?", repoId).toArray().length >
+  0;
+
+/** Where a list page starts: before this (createdAt, repoId), newest first. */
+interface ForksCursor {
+  readonly createdAt: number;
+  readonly repoId: number;
+}
+
+/**
+ * A page of forks the caller may see (public, or owned by `viewer`), newest first, before `before`.
+ * Reads at most `limit` + 1 rows past the cursor that it shows, and stops scanning at `scan` rows,
+ * so a run of private forks costs a bounded scan: `next` then resumes after the last row scanned.
+ */
+function selectForks(
+  sql: SqlStorage,
+  viewer: number | null,
+  before: ForksCursor | null,
+  limit: number,
+): Forks.List {
+  const scan = limit * 4;
+  const rows = sql
+    .exec<{
+      repoId: number;
+      ownerId: number;
+      name: string;
+      visibility: Repo.Visibility;
+      createdAt: number;
+    }>(
+      "SELECT repo_id AS repoId, owner_id AS ownerId, name, visibility, created_at AS createdAt FROM forks " +
+        "WHERE (created_at, repo_id) < (?, ?) ORDER BY created_at DESC, repo_id DESC LIMIT ?",
+      before?.createdAt ?? Number.MAX_SAFE_INTEGER,
+      before?.repoId ?? Number.MAX_SAFE_INTEGER,
+      scan,
+    )
+    .toArray();
+  const forks: Forks.Val[] = [];
+  let last: ForksCursor | null = null;
+  for (const r of rows) {
+    if (forks.length === limit) break;
+    last = { createdAt: r.createdAt, repoId: r.repoId };
+    if (r.visibility === "public" || r.ownerId === viewer) forks.push(r);
+  }
+  const more = rows.length === scan || forks.length === limit;
+  return {
+    forks,
+    next:
+      more && last !== null
+        ? String(last.createdAt) + "." + String(last.repoId)
+        : null,
+  };
+}
+
+/** A list cursor (`<createdAt>.<repoId>`), or undefined when it isn't one. */
+function parseCursor(raw: string): ForksCursor | undefined {
+  const m = /^(\d{1,16})\.(\d{1,16})$/.exec(raw);
+  if (m?.[1] === undefined || m[2] === undefined) return undefined;
+  return { createdAt: Number(m[1]), repoId: Number(m[2]) };
+}
+
+export type { ForksCursor as Cursor };
+export {
+  forksMigrations as migrations,
+  hasFork,
+  insertFork,
+  parseCursor,
+  selectForks,
+  selectNetwork,
+  setNetwork,
+};

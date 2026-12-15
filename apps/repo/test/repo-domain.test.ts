@@ -2,6 +2,7 @@
 // Tenant and the directory are fakes on the Domain's ports, so each call they get is visible.
 import * as Acts from "../src/acts/acts.ts";
 import { runInDurableObject } from "cloudflare:test";
+import { unusedForks } from "./fixtures/forks-port.ts";
 import { env } from "cloudflare:workers";
 import type {
   DurableObjectState,
@@ -51,6 +52,7 @@ function fakes(
     packCalls,
     sent,
     ports: {
+      forks: unusedForks,
       runner: NO_RUNNER,
       tenant: {
         role: async (_t, q) => {
