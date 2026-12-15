@@ -78,7 +78,7 @@ import { portsFromEnv } from "./ports.ts";
 import * as RepoActor from "./repo-actor.ts";
 import * as Messages from "./repo-messages.ts";
 import { REPO_ROUTES } from "./repo-routes.ts";
-import { can } from "./can.ts";
+import { can, forgetRoles } from "./can.ts";
 import * as RepoOps from "./repo-ops.ts";
 import type * as Repo from "./repo.ts";
 import * as ReplicationOps from "../replication/replication-ops.ts";
@@ -346,6 +346,14 @@ class RepoDomain extends DurableObject<Env> {
     };
     const next: Routing<Env> = { ...routing, path: rest };
     switch (segment) {
+      case "roles":
+        requireAccepted(
+          matchRoute(REPO_ROUTES, routing.request.method, routing.url.pathname)
+            .route,
+          opened,
+        );
+        forgetRoles(context);
+        return new Response(null, { status: 204 });
       case "transfer":
         return this.routeTransfer(access, next, opened);
       case "events":

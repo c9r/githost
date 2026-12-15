@@ -58,8 +58,8 @@ write or admin) applies to every member on every repository it owns, and owners 
 them. **Teams** group members, and a team can be given a role on a repository.
 
 Create one with `POST /api/orgs` `{"login": "acme"}`, and you're its owner. **Your organizations**
-(`/orgs`) lists those you belong to, with their members. Adding a member takes effect at once;
-removing one takes effect within a minute.
+(`/orgs`) lists those you belong to, with their members. Adding or
+removing a member takes effect at once.
 
 ![An organization's members](../shots/org-people.webp)
 

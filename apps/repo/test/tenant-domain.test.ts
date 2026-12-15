@@ -6533,3 +6533,134 @@ describe("search facts", () => {
     });
   });
 });
+
+// repo/can.ts holds this Tenant's answer for a minute. Real Repos here, so what's tested is both
+// halves: the change here, and the next read there.
+describe("a role change holds on the next read of every repository that held the old one", () => {
+  beforeEach(buildWorld);
+  const t = (): string => tenantName("org");
+
+  /** A private repository of the org's, constructed as RepoService does, which lists it here. */
+  async function repository(repoId: number): Promise<void> {
+    const made = await env.RepoDomain.getByName("r" + String(repoId)).fetch(
+      "https://repo/",
+      {
+        method: "POST",
+        headers: {
+          authorization:
+            "Bearer " + String(await sealFor(repoSvc("construct"))),
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({
+          repoId,
+          ownerId: A.org,
+          tenantId: A.org,
+          name: "held-" + String(repoId),
+          visibility: "private",
+        }),
+      },
+    );
+    expect(made.status, await made.text()).toBe(201);
+  }
+
+  /** The status `who` gets reading the repository's issues, an answer a read may hold. */
+  async function reads(repoId: number, who: Account): Promise<number> {
+    const res = await env.RepoDomain.getByName("r" + String(repoId)).fetch(
+      "https://repo/issues",
+      {
+        headers: { authorization: "Bearer " + String(await sealFor(as(who))) },
+      },
+    );
+    await res.text();
+    return res.status;
+  }
+
+  async function team(repoId: number): Promise<string> {
+    const made = await ok(t(), "POST", "/reach/teams", as("person"), {
+      slug: "held",
+      name: "held",
+    });
+    const path = "/reach/teams/" + String(Reflect.get(Object(made), "teamId"));
+    await ok(t(), "PUT", path + "/grants/" + String(repoId), as("person"), {
+      role: "read",
+    });
+    return path;
+  }
+
+  it("a collaborator removed, and a role lowered below what the read needs", async () => {
+    await repository(701);
+    await ok(t(), "PUT", "/reach/base", as("person"), { base: null });
+    const access = "/reach/access/701/" + String(A.member);
+    await ok(t(), "PUT", access, as("person"), { role: "admin" });
+    expect(await reads(701, "member")).toBe(200);
+    await ok(t(), "DELETE", access, as("person"));
+    expect(await reads(701, "member")).toBe(404);
+    // A read needs only the role read, so a lowered one shows in what the repository says it is.
+    const permission = async (): Promise<unknown> => {
+      const res = await env.RepoDomain.getByName("r701").fetch(
+        "https://repo/",
+        {
+          headers: {
+            authorization: "Bearer " + String(await sealFor(as("member"))),
+          },
+        },
+      );
+      const view: unknown = await res.json();
+      return Reflect.get(Object(view), "permission");
+    };
+    await ok(t(), "PUT", access, as("person"), { role: "admin" });
+    expect(await permission()).toBe("admin");
+    await ok(t(), "PUT", access, as("person"), { role: "read" });
+    expect(await permission()).toBe("read");
+    expect(await reads(701, "member")).toBe(200);
+  });
+
+  it("someone taken off a team, a team's grant withdrawn, and a team deleted", async () => {
+    await repository(702);
+    await ok(t(), "PUT", "/reach/base", as("person"), { base: null });
+    const path = await team(702);
+    const onTeam = path + "/members/" + String(A.member);
+    const grant = path + "/grants/702";
+    for (const [method, undo, redo] of [
+      ["member", onTeam, null],
+      ["grant", grant, { role: "read" }],
+      ["team", path, null],
+    ] as const) {
+      await ok(t(), "PUT", onTeam, as("person"));
+      expect(await reads(702, "member"), method).toBe(200);
+      await ok(t(), "DELETE", undo, as("person"));
+      expect(await reads(702, "member"), method).toBe(404);
+      if (redo !== null) await ok(t(), "PUT", undo, as("person"), redo);
+    }
+  });
+
+  it("a member leaving the organization, and its base role lowered", async () => {
+    await repository(703);
+    expect(await reads(703, "member")).toBe(200);
+    await ok(t(), "PUT", "/reach/base", as("person"), { base: null });
+    expect(await reads(703, "member")).toBe(404);
+    await ok(t(), "PUT", "/reach/base", as("person"), { base: "read" });
+    expect(await reads(703, "member")).toBe(200);
+    await ok(t(), "DELETE", "/reach/members/" + String(A.member), as("person"));
+    expect(await reads(703, "member")).toBe(404);
+  });
+
+  it("more repositories than one request tells: the one named at once, the rest from the queue", async () => {
+    const ids = [711, 712, 713, 714, 715, 716, 717, 718, 719, 720];
+    for (const id of ids) await repository(id);
+    for (const id of ids) expect(await reads(id, "member")).toBe(200);
+    await ok(t(), "PUT", "/reach/base", as("person"), { base: null });
+    const stub = env.TenantDomain.getByName(t());
+    for (let i = 0; i < 10 && (await runDurableObjectAlarm(stub)); i++);
+    for (const id of ids)
+      expect(await reads(id, "member"), String(id)).toBe(404);
+    // All told: nothing is left to tell.
+    const left = await runInDurableObject(
+      stub,
+      (_: TenantDomain, state: DurableObjectState) =>
+        state.storage.sql.exec("SELECT repo_id FROM role_askers").toArray()
+          .length,
+    );
+    expect(left).toBe(0);
+  });
+});
