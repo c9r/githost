@@ -153,6 +153,9 @@ export const onRequest = defineMiddleware(async (ctx, next) => {
   // The docs' header, a server island (components/docs/DocsHeader.astro): signed in, who and the
   // unread count, as on any page; signed out, the reader's header, not a redirect.
   const readerHeader = path === "/_server-islands/DocsHeader";
+  // A repository's downloads (raw files, archives): bytes only, so the answer never sets, refreshes
+  // or drops a cookie, whatever the session did (plat-d1).
+  const download = /^\/[^/]+\/[^/]+\/(?:raw$|archive\/)/.test(path);
   const isPublic =
     docs ||
     changelog ||
@@ -186,7 +189,7 @@ export const onRequest = defineMiddleware(async (ctx, next) => {
       return status("/429");
     }
     if (id.kind === "anonymous") {
-      if (id.dropCookie) deleteSessionCookie(ctx.cookies, https);
+      if (id.dropCookie && !download) deleteSessionCookie(ctx.cookies, https);
     } else {
       seal = id.seal;
       viewerId = id.viewer.accountId;
@@ -323,7 +326,7 @@ export const onRequest = defineMiddleware(async (ctx, next) => {
   // Prerendered pages (the docs, the changelog) are built in Node, hold no rendered Markdown of
   // anyone's, and have no bindings to sign with.
   const res = ctx.isPrerendered ? rendered : await signImages(rendered);
-  const set = bookmarks.cookie(ctx.url.protocol === "https:");
+  const set = download ? null : bookmarks.cookie(ctx.url.protocol === "https:");
   if (set !== null) res.headers.append("set-cookie", set);
   res.headers.set("x-githost-web-subrequests", String(budget.used));
   res.headers.set("x-content-type-options", "nosniff");
