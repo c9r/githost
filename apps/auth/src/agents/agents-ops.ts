@@ -243,6 +243,9 @@ function sealGrantVersion(
  * the agent's version now (its grant narrowed, its token revoked, it stopped since) is 401
  * `grant-stale`, as at its home Tenant: a front's cached seal ends at the change here too, and
  * fetches a fresh one once (rev-authority A4). Read from this object's own row: no call.
+ * Its seal acting at another Account (a parent at its child's) isn't compared: a grant narrows
+ * repository reach, not control over the agent's own children, a revoke cascades to them, and
+ * what's left is the front's seal cache, its documented minute; asking would cost a call each.
  */
 function requireFreshSeal(access: Account.ContextAccess): void {
   const { caller, context } = access;
