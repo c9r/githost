@@ -408,6 +408,30 @@ describe("POST /api/graphql", () => {
     expect(w.sent.filter((s) => s.to === "repo")).toEqual([]);
   });
 
+  it("takes a fine-grained token, and creates a repository with one only where REST would", async () => {
+    const w = world();
+    const narrow = { auth: "Bearer " + w.accounts.narrow.token };
+    expect(
+      answerOf(await gql(w, "{ viewer { login } }", {}, narrow)),
+    ).toMatchObject({ data: { viewer: {} }, errors: [] });
+    const create =
+      'mutation { createRepository(input: {name: "n", visibility: PRIVATE}) { repository { name } } }';
+    const created = (): number =>
+      w.sent.filter((s) => s.to === "repo-service" && s.path === "/repos")
+        .length;
+    const refused = answerOf(await gql(w, create, {}, narrow));
+    expect(refused.errors).toMatchObject([
+      {
+        message: expect.stringContaining(
+          "fine-grained tokens can't create repositories",
+        ) as unknown,
+      },
+    ]);
+    expect(created()).toBe(0);
+    await gql(w, create, {}, { auth: "Bearer " + w.accounts.wide.token });
+    expect(created()).toBe(1);
+  });
+
   it("charges the plan's points to the graphql bucket, and says so in the headers", async () => {
     const w = world();
     const r = await gql(w, "{ viewer { login } }");

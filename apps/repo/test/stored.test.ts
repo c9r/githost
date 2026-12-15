@@ -41,6 +41,7 @@ async function repo(failures = 0): Promise<{
       roles: () => Promise.reject(new Error("no roles batch here")),
       role: async () => ({
         role: null,
+        inside: false,
         epoch: 1,
         refs: [],
         paths: [],

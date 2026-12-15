@@ -387,9 +387,9 @@ export type { Insert, EntryRow as Row };
  * `oid` that reclaim runs inside its own SQL.
  */
 const ROOTS: readonly string[] = [
-  "SELECT head AS oid FROM merge_queue_entries",
-  "SELECT group_base AS oid FROM merge_queue_entries WHERE group_base IS NOT NULL",
-  "SELECT group_head AS oid FROM merge_queue_entries WHERE group_head IS NOT NULL",
+  "SELECT rowid AS k, head AS oid FROM merge_queue_entries",
+  "SELECT rowid AS k, group_base AS oid FROM merge_queue_entries WHERE group_base IS NOT NULL",
+  "SELECT rowid AS k, group_head AS oid FROM merge_queue_entries WHERE group_head IS NOT NULL",
 ];
 
 export {

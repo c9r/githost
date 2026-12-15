@@ -54,7 +54,7 @@ import {
   RateRefused,
   rateOf,
   refusedResponse,
-  withRateHeaders,
+  settleRate,
 } from "./rest/rate-http.ts";
 import { answerStranger } from "./rest/strangers.ts";
 import * as RunnerOps from "./runner/runner-ops.ts";
@@ -1890,6 +1890,10 @@ async function routeRunner(routing: ApiRouting): Promise<Response> {
       return method === "POST"
         ? await RunnerOps.postSettled(routing, id)
         : notAllowed();
+    if (s.length === 4 && jobs === "failed")
+      return method === "POST"
+        ? await RunnerOps.postFailed(routing, id)
+        : notAllowed();
     if (s.length === 5 && jobs === "jobs" && jobId !== undefined)
       return method === "POST"
         ? await RunnerOps.postJobReport(routing, id, jobId)
@@ -2062,6 +2066,7 @@ async function routeApiService(routing: ApiRouting): Promise<Response> {
 async function handleApiRequest(
   request: Request,
   env: Bindings,
+  after: (work: Promise<void>) => void,
 ): Promise<Response> {
   const url = new URL(request.url);
   // Every call that leaves the Worker counts, and the one past the most any route declares throws
@@ -2069,20 +2074,21 @@ async function handleApiRequest(
   env = budgeted(env, new Budget(apiMaxSubrequests()));
   try {
     // A stranger's JSON leaves out what's about people (rest/strangers.ts), for every route.
-    return withRateHeaders(
+    return settleRate(
       request,
       await answerStranger(
         request,
         url,
         await routeApiService({ env, url, path: url.pathname, request }),
       ),
+      after,
     );
   } catch (error) {
     if (error instanceof RateRefused)
-      return withRateHeaders(request, refusedResponse(error));
+      return settleRate(request, refusedResponse(error), after);
     if (!(error instanceof HttpError) || error.status === 500)
       console.error(error);
-    return withRateHeaders(request, toHttpErrorResponse(error));
+    return settleRate(request, toHttpErrorResponse(error), after);
   } finally {
     // An unread body holds resources whether the route answered or threw.
     if (!request.bodyUsed) await request.body?.pipeTo(new WritableStream());
@@ -2091,7 +2097,9 @@ async function handleApiRequest(
 
 class ApiService extends WorkerEntrypoint<Env> {
   override async fetch(request: Request): Promise<Response> {
-    return await handleApiRequest(request, this.env);
+    return await handleApiRequest(request, this.env, (work) => {
+      this.ctx.waitUntil(work);
+    });
   }
 }
 

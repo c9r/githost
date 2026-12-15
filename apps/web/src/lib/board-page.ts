@@ -26,6 +26,7 @@ import * as RecordClient from "@githost/repo/record-client";
 import { ApiError, type Readme } from "./api";
 import {
   assigneeNames,
+  assigneesOf,
   namedAssignees,
   place,
   placeAt,
@@ -87,7 +88,7 @@ import {
   type RecordProject,
 } from "./record";
 import { boardOf } from "./repo/board";
-import { onRepo, people } from "./repo/collab";
+import { onRepo, peopleAndNames } from "./repo/collab";
 import { repoPage, type FoundRepo } from "./repo/page";
 import { projectOf, projectPeople } from "./repo/record-summary";
 
@@ -584,8 +585,13 @@ export async function boardPage(
       ),
     ]);
     const read = board === null ? null : boardOf(board);
-    const [who, summary] = await Promise.all([
-      people(s, projectPeople(listed.projects)),
+    const [{ who, named }, summary] = await Promise.all([
+      peopleAndNames(
+        s,
+        projectPeople(listed.projects),
+        read === null ? [] : assigneesOf(read),
+        name.split("/")[0] ?? "",
+      ),
       read === null
         ? onRepo(s, "repo record", (a) =>
             RecordClient.readRecord(a, repoId, project),
@@ -597,6 +603,7 @@ export async function boardPage(
     ]);
     return {
       read,
+      named,
       listed: {
         projects: listed.projects.map((p) => projectOf(p, who)),
         next: listed.next,
@@ -606,7 +613,7 @@ export async function boardPage(
     };
   });
   if (data instanceof Response) return data;
-  const { read, listed, summary, views: viewsRead } = data;
+  const { read, named, listed, summary, views: viewsRead } = data;
   // Saved views: this project's views.yaml, else the nearest above it, as the repo reads them
   // (Record.Views): the page no longer reads the file itself.
   const viewsFile = {
@@ -1376,7 +1383,7 @@ export async function boardPage(
   const names = assigneeNames(
     asRead?.columns.flatMap((c) => c.cards.flatMap((k) => k.assignees)) ?? [],
   );
-  const board = asRead === null ? null : namedAssignees(asRead, names);
+  const board = asRead === null ? null : namedAssignees(asRead, names, named);
   const rootName = name.split("/").pop() ?? name;
   const projectName =
     project !== "" ? (project.split("/").at(-1) ?? project) : rootName;

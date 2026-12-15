@@ -19,6 +19,7 @@ export const resources: ResourcesOf = (mode) => ({
   // IMAGE_PROXY_KEYS: api and mcp sign image-proxy URLs in what they render; web alone verifies
   // (design/secrets.md).
   secrets: ["SERVICE_KEYS", "IMAGE_PROXY_KEYS"],
+  required: ["SERVICE_KEYS", "IMAGE_PROXY_KEYS"],
   // Its route table's largest bound (src/routes.ts): POST /mcp's fixed calls and a tool's bound.
   subrequests: mcpMaxSubrequests(),
   // PUBLIC_ORIGIN is the apex: people's pages and auth's authorization server. MCP_ORIGIN is mcp's

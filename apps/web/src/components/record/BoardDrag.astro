@@ -423,11 +423,16 @@
 
   /** The board, and the outcome above it, as the answer drew them; focus back on a card the keyboard moved. */
   function swap(doc: Document, focus: string | null) {
+    // Each row of columns stays where it was scrolled to: on a phone, the column that was dropped on.
+    const rows = () => [...document.querySelectorAll<HTMLElement>("[data-board] .board-cols")];
+    const at = rows().map((r) => r.scrollLeft);
     for (const sel of ["[data-board]", "[data-board-flash]"]) {
       const now = document.querySelector(sel);
       const next = doc.querySelector(sel);
       if (now !== null && next !== null) now.replaceWith(document.adoptNode(next));
     }
+    const drawn = rows();
+    if (drawn.length === at.length) drawn.forEach((r, i) => (r.scrollLeft = at[i] ?? 0));
     // A move that went through says so on the card (its landing edge); only a refusal keeps a flash.
     const flash = document.querySelector("[data-board-flash]");
     if (flash !== null && flash.querySelector("[data-kind]") === null) flash.replaceChildren();

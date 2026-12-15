@@ -24,6 +24,7 @@ export const resources: ResourcesOf = (mode) => ({
   ],
   ratelimits: [anonLimiter(mode), rawLimiter(mode)],
   secrets: ["SERVICE_KEYS", "IMAGE_PROXY_KEYS"],
+  required: ["SERVICE_KEYS", "IMAGE_PROXY_KEYS"],
   // Its route table's largest bound (src/routes.ts): a page's Budget.
   subrequests: webMaxSubrequests(),
   vars: {

@@ -511,7 +511,12 @@ function applyReceive(
     const hookRefused = new Map(hooked?.refused ?? []);
     // Every run the leaf made is recorded, and a new register.ts counted, whatever then applies.
     if (hooked !== null)
-      PushHooksOps.recordVerdict(sql, hooked, subject.login ?? "anonymous", now);
+      PushHooksOps.recordVerdict(
+        sql,
+        hooked,
+        subject.login ?? "anonymous",
+        now,
+      );
 
     const facts: PushFacts = {
       tips: new Map(o.tips.map((t) => [t.oid, t])),
@@ -704,7 +709,6 @@ function applyReceive(
           key: receive.packKey,
           objects: o.objects,
           bytes: o.bytes,
-          duplicates: o.duplicates,
           agent: subject.login ?? "anonymous",
           cut: o.cut,
           merged: null,
@@ -712,7 +716,11 @@ function applyReceive(
         // The packs listed when the receive opened (main's state.packs): a pack listed since may
         // share objects with this one. Not `used`, the few the check relied on, which counted
         // every push to a repository of two packs or more as duplicated (rev-engine's E5).
-        receive.listed ?? o.used,
+        {
+          kind: "counted",
+          duplicates: o.duplicates,
+          against: receive.listed ?? o.used,
+        },
         now,
       );
       JobsOps.noteInsert(sql, now);

@@ -312,16 +312,16 @@ const FENCE = /^\s{0,3}(```|~~~)/;
 const linkText = (s: string): string => s.replace(/[\\[\]]/g, (c) => "\\" + c);
 
 /**
- * `text` with its first unticked checklist item reading `item` (`- [ ] item`, compared trimmed)
- * made a plain list item linking to `href`: `- [item](href)`, no box, as the child carries its own
- * state. Front matter and fenced code are skipped. Undefined when there's no such item.
+ * `text` from `start` on with its first unticked checklist item reading `item` (`- [ ] item`,
+ * compared trimmed) made a plain list item reading `as(item)`: no box, as the child it names carries
+ * its own state. Fenced code is skipped. Undefined when there's no such item.
  */
-function linkItem(
+function replaceItem(
   text: string,
+  start: number,
   item: string,
-  href: string,
+  as: (item: string) => string,
 ): string | undefined {
-  const start = frontOf(text)?.end ?? 0;
   const lines = text.slice(start).split("\n");
   let fenced = false;
   for (let i = 0; i < lines.length; i++) {
@@ -330,11 +330,38 @@ function linkItem(
     if (fenced) continue;
     const m = UNTICKED.exec(l);
     if (m === null || m[2] !== item.trim()) continue;
-    lines[i] =
-      (m[1] ?? "") + "[" + linkText(m[2]) + "](" + encodeURI(href) + ")";
+    lines[i] = (m[1] ?? "") + as(m[2]) + (l.endsWith("\r") ? "\r" : "");
     return text.slice(0, start) + lines.join("\n");
   }
   return undefined;
+}
+
+/** An issue file's item made a link to its child's file, `- [item](href)`; front matter is skipped. */
+function linkItem(
+  text: string,
+  item: string,
+  href: string,
+): string | undefined {
+  return replaceItem(
+    text,
+    frontOf(text)?.end ?? 0,
+    item,
+    (words) => "[" + linkText(words) + "](" + encodeURI(href) + ")",
+  );
+}
+
+/** An issue's item naming the issue it became: `- item (#12)`, which renders as a link to it. */
+function numberItem(
+  body: string,
+  item: string,
+  number: number,
+): string | undefined {
+  return replaceItem(
+    body,
+    0,
+    item,
+    (words) => words + " (#" + String(number) + ")",
+  );
 }
 
 export type { Front };
@@ -343,6 +370,8 @@ export {
   frontOf,
   frontValue,
   withoutKeys,
+  linkItem,
+  numberItem,
   slugOf,
   issuePath,
   commentPath,
@@ -353,5 +382,4 @@ export {
   frontMatter,
   titleOf,
   bodyOf,
-  linkItem,
 };

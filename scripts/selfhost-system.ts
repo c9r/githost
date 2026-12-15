@@ -36,7 +36,11 @@ import { join, relative, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { RESOURCES } from "../config/all-resources.ts";
 import { keyFor, makeKeys, type KeySet } from "../config/keys.ts";
-import type { WorkerInstance, WorkerResources } from "../config/resources.ts";
+import {
+  secretProblems,
+  type WorkerInstance,
+  type WorkerResources,
+} from "../config/resources.ts";
 import { edgesIn, WORKERS, type Role } from "../config/workers.ts";
 import {
   isNotFound,
@@ -545,6 +549,8 @@ const NS: Record<string, number> = {
   GitStartLimiter: 3,
   RawLimiter: 4,
 };
+/** What a deploy would leave a Worker without, or pointing at this machine; all said at once. */
+const problems: string[] = [];
 for (const w of WORKERS) {
   const r = prod[w.role];
   const secrets: Record<string, string> = {};
@@ -559,12 +565,33 @@ for (const w of WORKERS) {
     const k = keyFor(keys, w.role, name);
     if (k !== undefined) vars[name] = k;
     else if (name === "PUBLIC_ORIGIN") vars[name] = `https://${host}`;
+    else if (name === "RUNNER_GATEWAY") vars[name] = `https://${host}`;
     else if (name === "VAPID_SUBJECT") vars[name] = `https://${host}`;
     else if (name === "R2_S3_ENDPOINT")
       vars[name] = `https://${accountId}.r2.cloudflarestorage.com`;
     else if (name === "R2_BUCKET" && packsBucket !== undefined)
       vars[name] = packsBucket;
     else if (cfg.vars?.[name] !== undefined) vars[name] = cfg.vars[name]!;
+  }
+  // A missing value would otherwise deploy and fail only when a request needs it.
+  for (const p of secretProblems(r, new Set(Object.keys(secrets))))
+    problems.push(`${workerName(w.role)}: ${p}`);
+  for (const [name, declared] of Object.entries(r.vars)) {
+    if (name === "MCP_ORIGIN" && HOSTS.mcp !== undefined) continue;
+    const value = vars[name] ?? declared;
+    if (/\/\/(localhost|127\.|\[::1\])/.test(value))
+      problems.push(`${workerName(w.role)}: ${name} is ${value}`);
+  }
+  if (!plan) {
+    for (const d of r.d1)
+      if (d1Ids[rn(d.name)] === undefined)
+        problems.push(`${workerName(w.role)}: no database ${rn(d.name)}`);
+    for (const k of r.kv)
+      if (kvIds[rn(k.name)] === undefined)
+        problems.push(`${workerName(w.role)}: no namespace ${rn(k.name)}`);
+    for (const c of r.containers)
+      if (images[c.key] === undefined)
+        problems.push(`${workerName(w.role)}: no image for ${rn(c.name)}`);
   }
   const resources: WorkerResources = {
     ...r,
@@ -602,6 +629,8 @@ for (const w of WORKERS) {
     ...(HOSTS[w.role] !== undefined ? { host: HOSTS[w.role] } : {}),
   };
 }
+if (problems.length > 0)
+  fail(`this deploy would be missing:\n  ${problems.join("\n  ")}`);
 const instance: Instance = {
   gateway: `${prefix}-gateway`,
   web: workerName("web"),

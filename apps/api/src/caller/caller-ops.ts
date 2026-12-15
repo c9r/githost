@@ -28,7 +28,7 @@ import {
 import { statusOf } from "@githost/lib/domain-fetch";
 import { HttpError } from "@githost/lib/http-error";
 import type { Meter, State as RateState } from "@githost/lib/ratelimit";
-import { chargeRate } from "@githost/auth/ratelimit-client";
+import { chargeLate, chargeRate } from "@githost/auth/ratelimit-client";
 import { serviceClaim } from "../claims/service-claims.ts";
 import type { Bindings } from "../cloudflare.ts";
 import {
@@ -167,6 +167,33 @@ async function charge(
 }
 
 /**
+ * Charge `principal`'s account, and the token it used, one request of the core bucket whose cost
+ * was known only at its end (a conditional one that didn't answer 304): auth's POST /rate/late, one
+ * subrequest.
+ */
+async function chargeAfter(
+  env: Bindings,
+  principal: Principal,
+  rid: string,
+): Promise<void> {
+  const token = await serviceClaim(
+    env.SERVICE_KEYS,
+    {
+      callee: "auth",
+      purpose: "rate",
+      acting: { kind: "for", id: principal.id },
+      rid,
+    },
+    Date.now(),
+  );
+  await chargeLate(
+    { AccountDomain: env.AccountDomain, token },
+    { accountId: principal.id },
+    { tokenId: principal.token?.id ?? null, resource: "core", cost: 1 },
+  );
+}
+
+/**
  * Who presents `credential`: from the seal cache, charged to the credential's bucket; or, charged
  * to the address first, from auth. Each await is a limiter, auth or crypto: none touches state but
  * the per-isolate caches, which hold only what any request could put there.
@@ -209,4 +236,4 @@ async function authenticate(
 }
 
 export type { CallerRequest };
-export { authenticate };
+export { authenticate, chargeAfter };
