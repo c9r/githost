@@ -408,6 +408,8 @@ async function answerOf(
   switch (action) {
     case "tree":
       return tree(call, p);
+    case "treeCommits":
+      return treeCommits(call, p);
     case "log":
       return log(call, p);
     case "history":
@@ -449,6 +451,47 @@ async function tree(call: CodeCall, p: Params): Answer<"tree"> {
     },
   );
   return { ref, ...t };
+}
+
+/** A name list parameter: strings only, at most 1,000 (the engine's own cap). */
+function namesParam(p: Params): string[] | undefined {
+  const v = p.names;
+  if (v === undefined || v === null) return undefined;
+  if (
+    !Array.isArray(v) ||
+    v.length > 1000 ||
+    !v.every((n) => typeof n === "string")
+  )
+    return fail(400, "names must be at most 1000 strings");
+  return v;
+}
+
+/**
+ * Each entry's last commit in the folder at `ref`: one bounded engine walk, its commits joined
+ * with who pushed them. Names the walk didn't reach are absent (`complete` false), never guessed.
+ */
+async function treeCommits(call: CodeCall, p: Params): Answer<"treeCommits"> {
+  const { ref, oid } = resolve(call.context, optString(p, "ref"));
+  const names = namesParam(p);
+  const t = await engine<{
+    entries: Record<string, string>;
+    commits: Record<string, CodeEngineCommit>;
+    complete: boolean;
+    before: number | null;
+  }>(call, "tree-commits", {
+    commit: oid,
+    path: optString(p, "path") ?? "",
+    ...(names === undefined ? {} : { names }),
+  });
+  const joined = joinCommits(call, Object.values(t.commits));
+  return {
+    ref,
+    commit: oid,
+    entries: t.entries,
+    commits: Object.fromEntries(joined.map((c) => [c.oid, c])),
+    complete: t.complete,
+    before: t.before,
+  };
 }
 
 /** Commits from `ref`, newest first; an empty repository has none. */

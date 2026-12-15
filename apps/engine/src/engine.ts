@@ -316,6 +316,7 @@ export type CodeAction =
   | "suggest"
   | "dirs"
   | "tree-delta"
+  | "tree-commits"
   | "push-hooks"
   | "search";
 export interface CodeRequest extends Granted {
@@ -746,6 +747,24 @@ export interface CodeActions {
       truncated: boolean;
       /** Null only when recursive and truncated. */
       total: number | null;
+    };
+  };
+  /**
+   * Each entry's last commit in a folder: one bounded walk (code.rs tree_commits), at most 1,000
+   * names (`names` picks them; absent, all). Past the walk's bound `complete` is false, the names it
+   * didn't reach are absent from `entries`, and each of them last changed before `before` (ms).
+   * 404 "directory not found".
+   */
+  treeCommits: {
+    params: { ref?: string; path?: string; names?: string[] };
+    answer: {
+      ref: string;
+      commit: string;
+      /** Entry name → the oid of the commit that last changed it. */
+      entries: Record<string, string>;
+      commits: Record<string, CodeCommit>;
+      complete: boolean;
+      before: number | null;
     };
   };
   /** Newest first; resumes after `after` (an oid). 422 CodeTimeout. */
