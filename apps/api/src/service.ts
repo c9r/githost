@@ -1401,6 +1401,24 @@ async function routeRunner(routing: ApiRouting): Promise<Response> {
   const s = segmentsOf(routing.path);
   if (s === undefined) return notFound();
   const [ci, dispatches, id, jobs, jobId, log, parts, seq] = s;
+  // download-artifact's reads: …/dispatches/:id/runs/:runId/artifacts, …/dispatches/:id/artifacts/:id/zip.
+  if (
+    s.length === 6 &&
+    ci === "ci" &&
+    dispatches === "dispatches" &&
+    id !== undefined &&
+    jobId !== undefined &&
+    /^[1-9]\d{0,15}$/.test(jobId) &&
+    ((jobs === "runs" && log === "artifacts") ||
+      (jobs === "artifacts" && log === "zip"))
+  )
+    return routing.request.method === "GET"
+      ? await RunnerOps.artifactRead(
+          routing,
+          id,
+          "/" + jobs + "/" + jobId + "/" + log,
+        )
+      : notAllowed();
   if (
     s.length === 6 &&
     ci === "ci" &&

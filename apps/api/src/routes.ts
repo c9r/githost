@@ -2860,6 +2860,24 @@ const RUNNER_ROUTES: readonly Route[] = [
   },
   {
     aspect: "runner",
+    method: "GET",
+    path: "/api/runner/ci/dispatches/:id/runs/:runId/artifacts",
+    accepts: [dispatch],
+    subrequests: 1,
+    summary:
+      "download-artifact's list: the dispatch's own run's artifacts (403 for another run), per name the newest ready one of any attempt, newest first, from RepoService (1; its own 1). {artifacts: [{id, name, size, digest}]}.",
+  },
+  {
+    aspect: "runner",
+    method: "GET",
+    path: "/api/runner/ci/dispatches/:id/artifacts/:artifactId/zip",
+    accepts: [dispatch],
+    subrequests: 1,
+    summary:
+      "download-artifact's ZIP of an artifact of the dispatch's own run (403 for another run's, 410 once expired), streamed from RepoService (1), which gets it from R2 in one call (its own 2), at most 4 GiB less a part.",
+  },
+  {
+    aspect: "runner",
     method: "POST",
     path: "/api/runner/ci/dispatches/:id/jobs/:jobId/artifacts",
     accepts: [dispatch],

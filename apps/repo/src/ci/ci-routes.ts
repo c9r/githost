@@ -78,6 +78,24 @@ const CI_SERVICE_ROUTES: readonly Route[] = [
   {
     aspect: "ci",
     method: "GET",
+    path: "/ci/:repoId(\\d+)/dispatches/:id/runs/:runId(\\d+)/artifacts",
+    accepts: runner,
+    subrequests: 1,
+    summary:
+      "The runner's view of its run's artifacts (the dispatch's claims): the Repo's (1), as it answers.",
+  },
+  {
+    aspect: "ci",
+    method: "GET",
+    path: "/ci/:repoId(\\d+)/dispatches/:id/artifacts/:artifactId(\\d+)/zip",
+    accepts: runner,
+    subrequests: 2,
+    summary:
+      "An artifact's ZIP for the runner's download-artifact (the dispatch's claims; its own run's only): the Repo's plan (1; 410 once expired), then R2's get (1), streamed with its Content-Length.",
+  },
+  {
+    aspect: "ci",
+    method: "GET",
     path: "/ci/:repoId(\\d+)/artifacts/:artifactId(\\d+)/zip",
     accepts: read,
     subrequests: 2,
@@ -309,6 +327,24 @@ const CI_ROUTES: readonly Route[] = [
     subrequests: 0,
     summary:
       "Note a job's step summary (the dispatch's job of its run's current attempt, else 409): {bytes}, at most MAX_SUMMARY (1 MiB, else 413). {key}, where RepoService puts it.",
+  },
+  {
+    aspect: "ci",
+    method: "GET",
+    path: "/ci/dispatches/:id/runs/:runId(\\d+)/artifacts",
+    accepts: runner,
+    subrequests: 0,
+    summary:
+      "The runner's view of its own run's artifacts, for download-artifact (403 for a run the dispatch didn't register): per name the newest ready one of any attempt, newest first. {artifacts: [{id, name, size, digest}]}.",
+  },
+  {
+    aspect: "ci",
+    method: "GET",
+    path: "/ci/dispatches/:id/artifacts/:artifactId(\\d+)/zip",
+    accepts: runner,
+    subrequests: 0,
+    summary:
+      "Where a ready artifact of the dispatch's own run is, for RepoService's one R2 get: {key, name, size}. 403 for another run's, 404 for none, 410 once expired.",
   },
   {
     aspect: "ci",

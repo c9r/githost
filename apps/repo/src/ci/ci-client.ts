@@ -1036,7 +1036,73 @@ async function summaryPut(
   ).json<{ readonly key: string }>();
 }
 
+/** `GET /ci/dispatches/:id/runs/:runId/artifacts`: the runner's view of its run's artifacts. */
+async function runnerArtifacts(
+  access: CollabAccess,
+  repoId: number,
+  dispatchId: string,
+  runId: number,
+): Promise<{
+  readonly artifacts: {
+    id: number;
+    name: string;
+    size: number;
+    digest: string;
+  }[];
+}> {
+  return (
+    await callRepo(
+      access,
+      repoId,
+      "GET",
+      "/ci/dispatches/" +
+        seg(dispatchId) +
+        "/runs/" +
+        String(runId) +
+        "/artifacts",
+    )
+  ).json<{
+    readonly artifacts: {
+      id: number;
+      name: string;
+      size: number;
+      digest: string;
+    }[];
+  }>();
+}
+
+/** `GET /ci/dispatches/:id/artifacts/:artifactId/zip`: where the runner's artifact is. */
+async function runnerArtifactZip(
+  access: CollabAccess,
+  repoId: number,
+  dispatchId: string,
+  artifactId: number,
+): Promise<{
+  readonly key: string;
+  readonly name: string;
+  readonly size: number;
+}> {
+  return (
+    await callRepo(
+      access,
+      repoId,
+      "GET",
+      "/ci/dispatches/" +
+        seg(dispatchId) +
+        "/artifacts/" +
+        String(artifactId) +
+        "/zip",
+    )
+  ).json<{
+    readonly key: string;
+    readonly name: string;
+    readonly size: number;
+  }>();
+}
+
 export {
+  runnerArtifacts,
+  runnerArtifactZip,
   cacheUsage,
   cachePolicy,
   deleteCaches,
