@@ -67,7 +67,12 @@ function applyRefs(
     access.context.sql,
     access.context.entity.defaultBranch,
   );
-  if (results.some((r) => r.ok && r.name === head))
+  // A merge-queue ref is never the branch searched, even where it is the only one.
+  if (
+    head !== undefined &&
+    !head.startsWith(QUEUE_REFS) &&
+    results.some((r) => r.ok && r.name === head)
+  )
     SearchOps.noteTip(access.context.sql, now);
   const defaultRef = HEADS + access.context.entity.defaultBranch;
   // And the open pulls it heads follow it (MergeQueueOps.pushedHead): a new revision each, as the
