@@ -1241,13 +1241,13 @@ export default {
         ...(after === null || after === "" ? { omitted: 1 } : {}),
       });
     }
-    // Who atlas's issues can be assigned to: ada and her builder-1, by login, narrowed by ?q=.
+    // Who a repository's issues can be assigned to: in atlas, ada and her builder-1, by login,
+    // narrowed by ?q=; in any other, no one.
     if (request.method === "GET" && url.pathname === "/reads/assignable") {
-      const known =
+      const atlas =
         url.searchParams.get("owner") === "acceptance" &&
         url.searchParams.get("name") === "atlas";
-      if (!known)
-        return json({ type: "not-found", message: "No such repository" }, 404);
+      if (!atlas) return json({ assignees: [], more: false });
       const q = (url.searchParams.get("q") ?? "").toLowerCase();
       return json({
         assignees: [
