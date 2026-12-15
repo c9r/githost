@@ -580,53 +580,25 @@ fn patch_hl(patch: &str, old: Option<&[Value]>, new: Option<&[Value]>) -> Value 
     if out.iter().all(Value::is_null) { Value::Null } else { Value::Array(out) }
 }
 
-/// The changed files between two trees, sorted by path, at most MAX_FILES with patches, and with
-/// `hl` (see [`patch_hl`]) when `hl` is given. `{files, truncated, totalFiles}`.
-pub(crate) fn changed_files(g: &gix::Repository, old: Option<ObjectId>, new: ObjectId, mut hl: Option<&mut DiffHl>) -> Res<Value> {
-    use gix::object::tree::diff::ChangeDetached as C;
-    let old_tree = match old {
-        Some(id) => Some(g.find_tree(id)?),
-        None => None,
-    };
-    let new_tree = g.find_tree(new)?;
-    let mut changes: Vec<C> = g
-        .diff_tree_to_tree(old_tree.as_ref(), Some(&new_tree), None)?
-        .into_iter()
-        .filter(|c| !c.entry_mode().is_tree())
-        .collect();
-    changes.sort_by(|a, b| a.location().cmp(b.location()));
+/// The changed files between two trees, sorted by path: listed up to api::MAX_CHANGES, built for
+/// the first MAX_FILES through one api::Budget (patches and `hl` only for the files it shows
+/// inline; see api::budgeted). With `path`, only that file, through `Budget::one()` ("Load diff").
+/// `{files, truncated, totalFiles, totalCapped, additions, deletions, statsPartial}`: `totalFiles`
+/// counts the list (at least it, when `totalCapped`); the sums cover the files built, and
+/// `statsPartial` says they don't cover the whole change.
+pub(crate) fn changed_files(g: &gix::Repository, old: Option<ObjectId>, new: ObjectId, path: Option<&str>, mut hl: Option<&mut DiffHl>) -> Res<Value> {
+    let (changes, more) = api::tree_changes(g, old, new, api::MAX_CHANGES, "copied")?;
     let total = changes.len();
-    changes.truncate(MAX_FILES);
-    let mut files = Vec::with_capacity(changes.len());
-    let null = ObjectId::null(g.object_hash());
-    for c in changes {
-        // (path, old path, status, old blob, new blob)
-        let (path, from, status, (oid, omode), (nid, nmode)) = match c {
-            C::Addition { location, entry_mode, id, .. } => (location.to_string(), None, "added", (null, entry_mode), (id, entry_mode)),
-            C::Deletion { location, entry_mode, id, .. } => (location.to_string(), None, "deleted", (id, entry_mode), (null, entry_mode)),
-            C::Modification { location, previous_entry_mode, previous_id, entry_mode, id, .. } => {
-                (location.to_string(), None, "modified", (previous_id, previous_entry_mode), (id, entry_mode))
-            }
-            C::Rewrite { source_location, source_entry_mode, source_id, entry_mode, id, location, copy, .. } => (
-                location.to_string(),
-                Some(source_location.to_string()),
-                if copy { "copied" } else { "renamed" },
-                (source_id, source_entry_mode),
-                (id, entry_mode),
-            ),
-        };
-        let (od, nd) = (api::blob_data(g, &oid, omode), api::blob_data(g, &nid, nmode));
-        let mut v = api::file_diff(path.clone(), from.clone(), status, &od, &nd);
-        if let Some(h) = hl.as_deref_mut() {
-            h.annotate(&mut v, from.as_deref().unwrap_or(&path), &path, (&oid, &od), (&nid, &nd));
-        }
-        let changes = v["additions"].as_u64().unwrap_or(0) + v["deletions"].as_u64().unwrap_or(0);
-        // A deletion's sha is the removed blob's, as before.
-        v["sha"] = json!(if status == "deleted" { oid } else { nid }.to_string());
-        v["changes"] = json!(changes);
-        files.push(v);
-    }
-    Ok(json!({"files": files, "truncated": total > MAX_FILES, "totalFiles": total}))
+    let (picked, mut budget): (Vec<&api::Changed>, _) = match path {
+        Some(p) => (changes.iter().filter(|c| c.path == p).collect(), api::Budget::one()),
+        None => (changes.iter().take(MAX_FILES).collect(), api::Budget::page()),
+    };
+    let files: Vec<Value> = picked.into_iter().map(|c| api::budgeted(g, c, &mut budget, hl.as_deref_mut())).collect();
+    let (add, del) = sums(&Value::Array(files.clone()));
+    let unread = files.iter().any(|f| f["additions"].is_null());
+    let partial = more || unread || (path.is_none() && total > MAX_FILES);
+    Ok(json!({"files": files, "truncated": path.is_none() && total > MAX_FILES || more, "totalFiles": total, "totalCapped": more,
+        "additions": add, "deletions": del, "statsPartial": partial}))
 }
 
 /// `{oid, hl?}` → the commit (as `commits`) with `files` against its first parent (or the empty
@@ -641,12 +613,14 @@ fn commit(cfg: &Cfg, g: &gix::Repository, o: &Value) -> Res<Out> {
     };
     let mut v = api::commit_json(&c)?;
     let mut hl = o.get("hl").and_then(Value::as_bool).unwrap_or(false).then(|| DiffHl::new(cfg));
-    let f = changed_files(g, parent, c.tree_id()?.detach(), hl.as_mut())?;
-    let (add, del) = sums(&f["files"]);
-    v["stats"] = json!({"additions": add, "deletions": del, "total": add + del});
+    let f = changed_files(g, parent, c.tree_id()?.detach(), None, hl.as_mut())?;
+    // Over the files built (the budget's), `partial` when that isn't all of them.
+    let (add, del) = (f["additions"].as_u64().unwrap_or(0), f["deletions"].as_u64().unwrap_or(0));
+    v["stats"] = json!({"additions": add, "deletions": del, "total": add + del, "partial": f["statsPartial"]});
     v["files"] = f["files"].clone();
     v["filesTruncated"] = f["truncated"].clone();
     v["totalFiles"] = f["totalFiles"].clone();
+    v["totalFilesCapped"] = f["totalCapped"].clone();
     Ok(Out::Json(200, v))
 }
 
@@ -658,9 +632,10 @@ fn sums(files: &Value) -> (u64, u64) {
     })
 }
 
-/// `{base, head, page?, perPage?, files?}` → `{base, head, mergeBase, status, aheadBy, behindBy,
-/// totalCommits, commits (oldest first, one page), files, filesTruncated, totalFiles}`.
-/// `files` (default true) is computed on page 1 only, as GitHub does.
+/// `{base, head, page?, perPage?, files?, path?}` → `{base, head, mergeBase, status, aheadBy,
+/// behindBy, totalCommits, commits (oldest first, one page), files, filesTruncated, totalFiles,
+/// totalFilesCapped, stats}`. `files` (default true) is computed on page 1 only, as GitHub does,
+/// through one diff budget (see changed_files); `path` asks for that one file's diff.
 fn compare(cfg: &Cfg, g: &gix::Repository, o: &Value) -> Res<Out> {
     compare_capped(cfg, g, o, COMPARE_TIME, COMPARE_COMMITS)
 }
@@ -745,10 +720,13 @@ fn compare_capped(cfg: &Cfg, g: &gix::Repository, o: &Value, time: std::time::Du
         };
         // `hl` (default false): per-line highlighting tokens for the UI's diffs.
         let mut hl = o.get("hl").and_then(Value::as_bool).unwrap_or(false).then(|| DiffHl::new(cfg));
-        let f = changed_files(g, from, hc.tree_id()?.detach(), hl.as_mut())?;
+        let path = o.get("path").and_then(Value::as_str);
+        let f = changed_files(g, from, hc.tree_id()?.detach(), path, hl.as_mut())?;
         v["files"] = f["files"].clone();
         v["filesTruncated"] = f["truncated"].clone();
         v["totalFiles"] = f["totalFiles"].clone();
+        v["totalFilesCapped"] = f["totalCapped"].clone();
+        v["stats"] = json!({"additions": f["additions"], "deletions": f["deletions"], "partial": f["statsPartial"]});
     }
     Ok(Out::Json(200, v))
 }
@@ -1722,11 +1700,57 @@ mod tests {
         let d = api::diff_paged(&g, Some(tree(a)), tree(b), Some((2, 2)), true, None).unwrap();
         assert_eq!(d.total, 6);
         assert_eq!(d.files.iter().map(|f| f["path"].as_str().unwrap()).collect::<Vec<_>>(), ["f2.txt", "f3.txt"]);
-        assert_eq!(d.stats, Some((11, 1)));
+        assert_eq!(d.stats, Some((11, 1, false)));
         // No page (perPage 0): no files built, the count and sums still there; past the end: none.
         let d = api::diff_paged(&g, Some(tree(a)), tree(b), Some((0, 0)), true, None).unwrap();
-        assert!(d.files.is_empty() && d.total == 6 && d.stats == Some((11, 1)));
+        assert!(d.files.is_empty() && d.total == 6 && d.stats == Some((11, 1, false)));
         assert!(api::diff_paged(&g, Some(tree(a)), tree(b), Some((10, 2)), false, None).unwrap().files.is_empty());
+    }
+
+    /// One diff budget for compare, commit and pull files: patches (and `hl`) for the first files
+    /// until it runs out, every file's header always, and why a patch is left out.
+    #[test]
+    fn diffs_inline_within_one_budget_and_say_why_not() {
+        let r = crate::merge::tests::Repo::new("diff-budget");
+        let a = r.commit("seed.rs", "fn seed() {}\n", "seed");
+        for i in 0..60 {
+            r.write(&format!("src/f{i:02}.rs"), &format!("fn f{i}() {{\n    let x = {i};\n}}\n"));
+        }
+        r.write("big.txt", &"line\n".repeat(600));
+        r.write("Cargo.lock", "# generated\nversion = 3\n");
+        r.write("bin.dat", "\0\x01\x02");
+        let b = r.commit("seed.rs", "fn seed() { 1 }\n", "sixty files and three left out");
+        let g = r.open();
+        let tree = |c: ObjectId| g.find_commit(c).unwrap().tree_id().unwrap().detach();
+        let cache = std::env::temp_dir().join(format!("githost-diff-budget-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&cache);
+        let mut hl = DiffHl { cache: cache.clone(), budget: HL_BUDGET };
+        let f = changed_files(&g, Some(tree(a)), tree(b), None, Some(&mut hl)).unwrap();
+        let files = f["files"].as_array().unwrap();
+        assert_eq!((files.len(), &f["totalFiles"], &f["truncated"]), (64, &json!(64), &json!(false)));
+        let why = |p: &str| files.iter().find(|x| x["path"] == p).unwrap()["omitted"].clone();
+        assert_eq!((why("big.txt"), why("Cargo.lock"), why("bin.dat")), (json!("large"), json!("generated"), json!("binary")));
+        // Counts for every file read, patches only inline: 50 files, then "budget".
+        assert!(files.iter().all(|x| x["additions"].is_u64() && x["lines"].is_u64()));
+        let inline = files.iter().filter(|x| x["omitted"].is_null()).count();
+        assert_eq!(inline, 50);
+        assert!(files.iter().filter(|x| x["omitted"] == "budget").all(|x| x["patch"].is_null() && x.get("hl").is_none()));
+        // Highlighting spends from the same budget: never more files highlighted than inline.
+        let highlighted = files.iter().filter(|x| x.get("hl").is_some()).count();
+        assert!(highlighted > 0 && highlighted <= inline, "{highlighted} highlighted of {inline} inline");
+        assert_eq!((f["additions"].as_u64(), f["statsPartial"].as_bool()), (Some(60 * 3 + 600 + 2 + 1), Some(false)), "a binary file counts no lines");
+        // One file on its own: the large one comes inline.
+        let one = changed_files(&g, Some(tree(a)), tree(b), Some("big.txt"), None).unwrap();
+        assert_eq!((one["files"].as_array().unwrap().len(), &one["files"][0]["omitted"]), (1, &Value::Null));
+        assert!(one["files"][0]["patch"].as_str().is_some_and(|p| p.lines().count() > 600));
+        let lock = changed_files(&g, Some(tree(a)), tree(b), Some("Cargo.lock"), None).unwrap();
+        assert!(lock["files"][0]["omitted"].is_null() && lock["files"][0]["patch"].is_string(), "asked for, a lockfile comes");
+        // The list stops at its cap and says so.
+        let (list, more) = api::tree_changes(&g, Some(tree(a)), tree(b), 10, "copied").unwrap();
+        assert_eq!((list.len(), more), (10, true));
+        let (list, more) = api::tree_changes(&g, Some(tree(a)), tree(b), 64, "copied").unwrap();
+        assert_eq!((list.len(), more), (64, false));
+        let _ = std::fs::remove_dir_all(&cache);
     }
 
     /// Blame under its caps: a line that never changed walks the whole history; with room the
