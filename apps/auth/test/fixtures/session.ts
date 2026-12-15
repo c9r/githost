@@ -154,8 +154,18 @@ const usage = {
     ],
   },
   status: 200,
-  answer: { reports: 1, budget: null },
-  match: ["reports"],
+  // claude-opus-5-5 at $4 and $20 per million: 10 × 4 + 20 × 20 micro-dollars, spent with no budget.
+  answer: {
+    budget: {
+      budget: null,
+      spent: 440,
+      allotted: 0,
+      unpriced: [],
+      exhaustedAt: null,
+    },
+    lowered: null,
+  },
+  match: ["budget", "lowered"],
 } satisfies Fixture<Session.UsageBody, Session.UsageRecorded>;
 
 const transcriptCheck = {
@@ -205,17 +215,111 @@ const budgetView = {
     state: budgetState,
     ledger: [
       {
+        id: "fund:1",
         at: 0,
         kind: "fund",
         amount: 5_000_000,
         by: ACCOUNTS.person,
         other: null,
+        session: null,
+        uncached: 0,
+        cached: 0,
+        output: 0,
+        budget: 5_000_000,
+        spent: 0,
+        allotted: 0,
       },
     ],
     next: null,
   },
-  match: ["state", "next"],
+  match: ["state", "ledger", "next"],
 } satisfies Fixture<null, Budget.View>;
+
+/** The agent has 1 USD left (fixtures.test.ts funds it first). */
+const allotShort = {
+  name: "an agent can't hand a child more than it has left",
+  method: "PUT",
+  route: "/budget/children/:id",
+  path: "/budget/children/" + String(ACCOUNTS.agent + 1),
+  account: "agent",
+  caller: { kind: "seal", as: "agent", token: "session" },
+  body: { amount: 2_000_000 },
+  status: 200,
+  answer: { allotted: false, short: 1_000_000 },
+  match: ["allotted", "short"],
+} satisfies Fixture<Budget.AllotBody, Budget.Allotted>;
+
+/** A ledger entry of `BELOW`'s, an agent below the world's agent. */
+const BELOW = ACCOUNTS.agent + 1;
+const entryOf = (
+  e: Pick<Ledger.Entry, "id" | "kind" | "microUsd">,
+): Ledger.Entry => ({
+  at: 0,
+  agentId: BELOW,
+  otherId: null,
+  byId: null,
+  session: null,
+  goal: null,
+  rule: null,
+  model: null,
+  uncached: 0,
+  cached: 0,
+  output: 0,
+  ...e,
+});
+
+/** The world's agent has no limit, so any share can be handed on from it. */
+const give = {
+  name: "an agent hands on some of the budget it spends from",
+  method: "POST",
+  route: "/budget/give",
+  path: "/budget/give",
+  account: "agent",
+  caller: { kind: "service", iss: "auth", purpose: "budget", for: "agent" },
+  body: {
+    giver: ACCOUNTS.agent,
+    chain: [ACCOUNTS.person],
+    entry: entryOf({ id: "fund:1", kind: "open", microUsd: 1_000_000 }),
+    land: false,
+  },
+  status: 200,
+  answer: {
+    allotted: true,
+    state: {
+      budget: null,
+      spent: 0,
+      allotted: 1_000_000,
+      unpriced: [],
+      exhaustedAt: null,
+    },
+  },
+  match: ["allotted", "state"],
+} satisfies Fixture<Budget.GiveBody, Budget.Given>;
+
+/** `BELOW` was given 2 USD (fixtures.test.ts), and retired having spent half a dollar. */
+const land = {
+  name: "a budget gets back what a retired agent didn't spend",
+  method: "POST",
+  route: "/budget/land",
+  path: "/budget/land",
+  account: "agent",
+  caller: { kind: "service", iss: "auth", purpose: "budget", for: "agent" },
+  body: {
+    entry: entryOf({ id: "close:1", kind: "close", microUsd: 1_500_000 }),
+  },
+  status: 200,
+  answer: {
+    state: {
+      budget: 5_000_000,
+      spent: 500_000,
+      allotted: 0,
+      unpriced: [],
+      exhaustedAt: null,
+    },
+    resumed: false,
+  },
+  match: ["state", "resumed"],
+} satisfies Fixture<Budget.LandBody, Budget.Landed>;
 
 const setPlan = {
   name: "an administrator sets a plan",
@@ -283,6 +387,8 @@ const SESSION_FIXTURES = {
   transcriptCheck,
   fund,
   budgetView,
+  allotShort,
+  returned,
   setPlan,
   setPlanRefused,
   checkout,
