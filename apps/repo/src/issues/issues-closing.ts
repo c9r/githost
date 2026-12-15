@@ -38,8 +38,10 @@ const CLOSING_PAGE = 100;
 const CLOSES_PER_STEP = 100;
 /** References one text names that are read, at most: one commit always fits a step. */
 const CLOSING_REFS = 50;
-/** Where a page walks from, at most: a frontier past it (octopus merges) is cut, logged. */
-const CLOSING_FRONTIER = 256;
+/** Starts one page walks from, at most; the rest of the frontier waits for the pages after. */
+const CLOSING_STARTS = 256;
+/** The frontier a range keeps, at most: past it (thousands of merged branches) the rest is cut, logged. */
+const CLOSING_FRONTIER = 10_000;
 /** A failed read is tried again this much later, doubling to CLOSING_RETRY_MAX_MS. */
 const CLOSING_RETRY_MS = 60_000;
 const CLOSING_RETRY_MAX_MS = 60 * 60_000;
@@ -136,6 +138,9 @@ function closeOne(
   const row = IssuesSql.selectRow(access.context.sql, number);
   if (row === undefined || row.isPull !== 0 || row.state !== "open")
     return false;
+  // Read again (commits with equal times reach a later page too): reopened since, it stays open.
+  if (IssuesSql.closedByCommit(access.context.sql, number, commitOid))
+    return false;
   // Whoever moves the default branch or merges into it can write here: its owner or a collaborator.
   const by = Acts.actorOf(act);
   const acting: Issues.Acting | null =
@@ -199,15 +204,23 @@ function retry(
   });
 }
 
-/** Where the page after `commits` walks from: what they didn't reach of `start` and their parents. */
+/**
+ * Where the pages after this one walk from. A full page: every start it didn't read (walked or
+ * waiting) and the parents of what it read. A short page walked its starts to the end, so only the
+ * starts it wasn't given remain.
+ */
 function frontier(
-  start: readonly string[],
+  all: readonly string[],
+  walked: number,
   commits: readonly CodeEngineCommit[],
 ): string[] {
   const read = new Set(commits.map((c) => c.oid));
   const next = new Set<string>();
-  for (const oid of [...start, ...commits.flatMap((c) => c.parents)])
-    if (!read.has(oid)) next.add(oid);
+  const from =
+    commits.length < CLOSING_PAGE
+      ? all.slice(walked)
+      : [...all, ...commits.flatMap((c) => c.parents)];
+  for (const oid of from) if (!read.has(oid)) next.add(oid);
   return [...next];
 }
 
@@ -226,8 +239,9 @@ async function closesStep(
   if (range === undefined) return;
   // Before the read: a push from here on makes a range of its own.
   if (range.started === 0) IssuesSql.startClosing(sql, range.id);
-  const start =
+  const all =
     range.start === null ? [range.new] : (JSON.parse(range.start) as string[]);
+  const start = all.slice(0, CLOSING_STARTS);
   let commits: CodeEngineCommit[];
   try {
     const answer = await context.ports.engine.code<CodeEngineCommit[]>(
@@ -299,8 +313,16 @@ async function closesStep(
       ownerLogin =
         (await context.ports.directory.codeOwners(context.entity.ownerId, []))
           .owner?.login ?? null;
-    } catch {
-      // Unknown: qualified references are left alone this page.
+    } catch (error) {
+      // Unknown: the page is tried again later rather than its qualified references lost.
+      retry(
+        access,
+        message,
+        range,
+        error instanceof Error ? error.message : String(error),
+        now,
+      );
+      return;
     }
   }
   const moved = ActsSql.select(sql, range.act);
@@ -326,8 +348,8 @@ async function closesStep(
       QueueSql.enqueue(sql, message, { priority: Queue.PRIORITY_BACKGROUND });
       return;
     }
-    const next = frontier(start, commits);
-    if (commits.length < CLOSING_PAGE || next.length === 0) {
+    const next = frontier(all, start.length, commits);
+    if (next.length === 0) {
       IssuesSql.deleteClosing(sql, range.id);
       return;
     }
@@ -337,9 +359,9 @@ async function closesStep(
           range.old +
           ".." +
           range.new +
-          " branches past " +
+          " keeps more than " +
           String(CLOSING_FRONTIER) +
-          " heads; reading the first of them",
+          " commits to walk from; reading the first of them",
       );
     IssuesSql.pageClosing(
       sql,

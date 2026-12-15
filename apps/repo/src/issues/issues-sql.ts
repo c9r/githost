@@ -1799,6 +1799,23 @@ function failClosing(
     .one();
 }
 
+/** Whether `commit` has already closed issue `number` (a page read again closes nothing twice). */
+function closedByCommit(
+  sql: SqlStorage,
+  number: number,
+  commit: string,
+): boolean {
+  return (
+    sql
+      .exec(
+        "SELECT 1 FROM issue_events WHERE number = ? AND event = 'closed' AND json_extract(data, '$.commitOid') = ? LIMIT 1",
+        number,
+        commit,
+      )
+      .toArray().length > 0
+  );
+}
+
 function deleteClosing(sql: SqlStorage, id: number): void {
   sql.exec("DELETE FROM issue_closing WHERE id = ?", id);
 }
@@ -1811,6 +1828,7 @@ export {
   partClosing,
   failClosing,
   deleteClosing,
+  closedByCommit,
   issuesMigrations as migrations,
   armSweep,
   setSweepDue,
