@@ -24,6 +24,7 @@ import * as RecordRest from "@githost/rest/record";
 import * as Repos from "@githost/rest/repos";
 import * as Search from "@githost/rest/search";
 import * as Users from "@githost/rest/users";
+import * as Tags from "@githost/rest/tags";
 import * as Collaborator from "../src/rest/collaborator-ops.ts";
 import * as Reach from "../src/rest/reach-ops.ts";
 import * as Credential from "@githost/auth/credential";
@@ -172,7 +173,7 @@ const pullsRoute = (path: string): boolean =>
 
 /** A write of the accounts and repositories area: its key is `METHOD path`. */
 const accountRoute = (key: string): boolean =>
-  /^(POST \/api\/v3\/(user|orgs\/:org)\/repos|(PATCH|DELETE) \/api\/v3\/repos\/:owner\/:repo|PATCH \/api\/v3\/user|\w+ \/api\/v3\/users\/:username\/site_admin|(PUT|DELETE) \/api\/v3\/repos\/:owner\/:repo\/collaborators\/:username|GET \/api\/v3\/repos\/:owner\/:repo\/collaborators|\w+ \/api\/v3\/user\/repository_invitations(\/:invitation_id)?|GET \/api\/v3\/repos\/:owner\/:repo\/(activity|events)|\w+ \/api\/v3\/repos\/:owner\/:repo\/(forks|merge-upstream)|\w+ \/api\/v3\/repos\/:owner\/:repo\/archived-refs(\/restore)?|DELETE \/api\/v3\/repos\/:owner\/:repo\/git\/refs\/:ref|POST \/api\/v3\/repos\/:owner\/:repo\/provenance\/sessions|GET \/api\/v3\/repos\/:owner\/:repo\/push-hooks|GET \/api\/v3\/repos\/:owner\/:repo\/(commits|provenance)\/:ref|POST \/api\/v3\/repos\/:owner\/:repo\/files|GET \/api\/v3\/repos\/:owner\/:repo\/(commits|compare\/\*basehead|blame\/\*path|tarball\/\*ref|zipball\/\*ref|contents\/\*path|readme|readme\/\*dir|git\/trees\/:sha|git\/blobs\/:sha)|(PUT|DELETE) \/api\/v3\/repos\/:owner\/:repo\/contents\/\*path|POST \/api\/repos\/:owner\/:repo\/projects)$/.test(
+  /^(POST \/api\/v3\/(user|orgs\/:org)\/repos|(PATCH|DELETE) \/api\/v3\/repos\/:owner\/:repo|PATCH \/api\/v3\/user|\w+ \/api\/v3\/users\/:username\/site_admin|(PUT|DELETE) \/api\/v3\/repos\/:owner\/:repo\/collaborators\/:username|GET \/api\/v3\/repos\/:owner\/:repo\/collaborators|\w+ \/api\/v3\/user\/repository_invitations(\/:invitation_id)?|GET \/api\/v3\/repos\/:owner\/:repo\/(activity|events)|\w+ \/api\/v3\/repos\/:owner\/:repo\/(forks|merge-upstream)|\w+ \/api\/v3\/repos\/:owner\/:repo\/archived-refs(\/restore)?|DELETE \/api\/v3\/repos\/:owner\/:repo\/git\/refs\/:ref|POST \/api\/v3\/repos\/:owner\/:repo\/provenance\/sessions|GET \/api\/v3\/repos\/:owner\/:repo\/push-hooks|GET \/api\/v3\/repos\/:owner\/:repo\/(commits|provenance)\/:ref|POST \/api\/v3\/repos\/:owner\/:repo\/files|GET \/api\/v3\/repos\/:owner\/:repo\/(commits|compare\/\*basehead|blame\/\*path|tarball\/\*ref|zipball\/\*ref|contents\/\*path|readme|readme\/\*dir|git\/trees\/:sha|git\/blobs\/:sha|tags|git\/(refs|matching-refs)\/tags(\/\*rest)?|git\/ref\/tags\/\*rest|git\/tags\/:sha)|(PUT|DELETE) \/api\/v3\/repos\/:owner\/:repo\/contents\/\*path|POST \/api\/repos\/:owner\/:repo\/projects)$/.test(
     key,
   );
 
@@ -342,6 +343,23 @@ const ACCOUNT_CALLS: readonly (readonly [string, string, string, unknown])[] = [
   ],
   ["GET", R_ + "/git/blobs/:sha", PIN_ + "/git/blobs/" + SHA_, undefined],
   ["GET", R_ + "/push-hooks", PIN_ + "/push-hooks?per_page=5", undefined],
+  ["GET", R_ + "/tags", PIN_ + "/tags?per_page=2", undefined],
+  ["GET", R_ + "/git/refs/tags", PIN_ + "/git/refs/tags", undefined],
+  ["GET", R_ + "/git/refs/tags/*rest", PIN_ + "/git/refs/tags/v1", undefined],
+  [
+    "GET",
+    R_ + "/git/matching-refs/tags",
+    PIN_ + "/git/matching-refs/tags",
+    undefined,
+  ],
+  [
+    "GET",
+    R_ + "/git/matching-refs/tags/*rest",
+    PIN_ + "/git/matching-refs/tags/v",
+    undefined,
+  ],
+  ["GET", R_ + "/git/ref/tags/*rest", PIN_ + "/git/ref/tags/v1", undefined],
+  ["GET", R_ + "/git/tags/:sha", PIN_ + "/git/tags/" + SHA_, undefined],
   [
     "POST",
     R_ + "/files",
@@ -1544,6 +1562,18 @@ describe("each route's subrequest bound", () => {
         3 + Code.BOUNDS.getGitTree,
       "GET /api/v3/repos/:owner/:repo/git/blobs/:sha":
         3 + Code.BOUNDS.getGitBlob,
+      "GET /api/v3/repos/:owner/:repo/tags": 3 + Tags.BOUNDS.listTags,
+      "GET /api/v3/repos/:owner/:repo/git/refs/tags":
+        3 + Tags.BOUNDS.getGitRefs,
+      "GET /api/v3/repos/:owner/:repo/git/refs/tags/*rest":
+        3 + Tags.BOUNDS.getGitRefs,
+      "GET /api/v3/repos/:owner/:repo/git/matching-refs/tags":
+        3 + Tags.BOUNDS.getGitRefs,
+      "GET /api/v3/repos/:owner/:repo/git/matching-refs/tags/*rest":
+        3 + Tags.BOUNDS.getGitRefs,
+      "GET /api/v3/repos/:owner/:repo/git/ref/tags/*rest":
+        3 + Tags.BOUNDS.getGitRefs,
+      "GET /api/v3/repos/:owner/:repo/git/tags/:sha": 3 + Tags.BOUNDS.getGitTag,
       "POST /api/v3/repos/:owner/:repo/files": 3 + Contents.BOUNDS.postFiles,
       "PUT /api/v3/repos/:owner/:repo/contents/*path":
         3 + Contents.BOUNDS.putContents,

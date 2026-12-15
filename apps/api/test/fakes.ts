@@ -736,6 +736,27 @@ function fakeCode(s: Sent): Answer | undefined {
   if (!s.path.startsWith("/code/")) return undefined;
   const action = s.path.slice("/code/".length);
   const params = field(s.body, "params");
+  // An annotated tag object: "a"×40 is one, by mona; any other id isn't a tag (404).
+  if (action === "gitTag")
+    return field(params, "sha") === "a".repeat(40)
+      ? {
+          status: 200,
+          body: {
+            ok: true,
+            value: {
+              sha: "a".repeat(40),
+              tag: "v1",
+              message: "first\n",
+              tagger: { name: "Mona", email: "mona@example.com", at: 0 },
+              object: { sha: "c".repeat(40), type: "commit" },
+              signature: null,
+            },
+          },
+        }
+      : {
+          status: 200,
+          body: { ok: false, status: 404, value: { error: "Not Found" } },
+        };
   if (action === "log") {
     const after = field(params, "after");
     const limit = Number(field(params, "limit") ?? 50);
