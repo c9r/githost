@@ -5,12 +5,14 @@ import type { SqlStorage } from "@cloudflare/workers-types";
 import type { Migration } from "@githost/lib/migrate";
 import migration0001 from "../../../migrations/views/0001-views.sql";
 import migration0002 from "../../../migrations/views/0002-received.sql";
+import migration0003 from "../../../migrations/views/0003-received-limits.sql";
 import type * as Reach from "../reach/reach.ts";
 import type * as Views from "./views.ts";
 
 const viewsMigrations: readonly Migration[] = [
   { aspect: "views", version: 1, name: "views", sql: migration0001 },
   { aspect: "views", version: 2, name: "received", sql: migration0002 },
+  { aspect: "views", version: 3, name: "received-limits", sql: migration0003 },
 ];
 
 // ---- a home's sources ----
@@ -239,7 +241,7 @@ function putReceived(
   sql
     .exec(
       "INSERT INTO received_invitations (account_id, tenant_id, invite_id, kind, repo_id, role, " +
-        "invited_by, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) " +
+        "invited_by, created_at, expires_at, refs, paths) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) " +
         "ON CONFLICT (account_id, tenant_id, invite_id) DO NOTHING RETURNING invite_id",
       accountId,
       tenantId,
@@ -250,6 +252,8 @@ function putReceived(
       i.invitedBy,
       i.createdAt,
       i.expiresAt,
+      i.refs === null ? null : JSON.stringify(i.refs),
+      i.paths === null ? null : JSON.stringify(i.paths),
     )
     .toArray();
 }
@@ -281,6 +285,9 @@ type ReceivedRow = {
   readonly invitedBy: number;
   readonly createdAt: number;
   readonly expiresAt: number;
+  /** JSON lists of patterns; null for every one. */
+  readonly refs: string | null;
+  readonly paths: string | null;
 };
 
 /**
@@ -304,7 +311,7 @@ function selectReceived(
     .exec<ReceivedRow>(
       "SELECT tenant_id AS tenantId, invite_id AS inviteId, kind, repo_id AS repoId, " +
         "account_id AS inviteeId, role, invited_by AS invitedBy, created_at AS createdAt, " +
-        "expires_at AS expiresAt FROM received_invitations WHERE account_id = ? AND expires_at > ?" +
+        "expires_at AS expiresAt, refs, paths FROM received_invitations WHERE account_id = ? AND expires_at > ?" +
         keyset +
         " ORDER BY created_at, tenant_id, invite_id LIMIT ?",
       ...args,
@@ -313,8 +320,18 @@ function selectReceived(
     .toArray();
 }
 
+/** A stored JSON list of patterns, or null for every one. */
+function patterns(stored: string | null): readonly string[] | null {
+  if (stored === null) return null;
+  const parsed: unknown = JSON.parse(stored);
+  return Array.isArray(parsed)
+    ? parsed.filter((p): p is string => typeof p === "string")
+    : null;
+}
+
 export type { CursorRow, ReceivedRow, SourceRow };
 export {
+  patterns,
   countSources,
   viewsMigrations as migrations,
   ackThrough,

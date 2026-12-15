@@ -68,6 +68,22 @@ void describe("collaborators", () => {
       putCollaborator(world(undefined).deps, "mona", "kiosk", "stranger", {}),
       status(401),
     );
+    // main's limits: a non-empty list of ref patterns, and folders or files with no wildcards.
+    for (const b of [
+      { ref_patterns: [] },
+      { ref_patterns: ["has space"] },
+      { paths: ["docs/*"] },
+      { paths: "docs/" },
+    ])
+      await assert.rejects(
+        putCollaborator(deps, "mona", "kiosk", "stranger", b),
+        status(422),
+      );
+    const limited = await putCollaborator(deps, "mona", "kiosk", "stranger", {
+      ref_patterns: ["docs/*"],
+      paths: ["docs/"],
+    });
+    assert.equal(limited?.permissions, "write");
   });
 });
 
@@ -107,7 +123,21 @@ void describe("the collaborators list", () => {
           ["docs/**"],
           [{ kind: "direct", role_name: "write" }],
         ],
+        [
+          "mona/helper",
+          "maintain",
+          true,
+          true,
+          null,
+          null,
+          [{ kind: "direct", role_name: "maintain" }],
+        ],
       ],
+    );
+    // An agent says what its owner takes away (named in the page's one batch); a person doesn't.
+    assert.deepEqual(
+      second.items.map((c) => c.limited_by),
+      [undefined, { login: "mona", role_name: "write" }],
     );
     assert.equal(second.next, null);
     // The Tenant says when the list is trimmed; rest passes it on.
