@@ -184,9 +184,11 @@ const draftPull: Pulls.Val = {
   deletions: 3,
   changedFiles: 2,
   reviewComments: 0,
+  revision: 1,
   queue: null,
   queueRequired: false,
   sessions: [{ sessionId: "s-1", agentId: 44, attachedAt: T0 }],
+  sessionsTotal: 1,
   version: "2",
 };
 
@@ -199,6 +201,7 @@ const mergedPull: Pulls.Val = {
   reviewState: "approved",
   waitingOn: { kind: "nobody", accounts: [] },
   sessions: null,
+  sessionsTotal: null,
 };
 
 /** A pull from a fork whose repository was deleted under it: head.goneAt set, still open. */
@@ -213,6 +216,7 @@ const deletedHeadPull: Pulls.Val = {
   waitingOn: { kind: "author", accounts: [22] },
   authorRelation: "first-time",
   sessions: null,
+  sessionsTotal: null,
 };
 
 const review: Pulls.ReviewVal = {

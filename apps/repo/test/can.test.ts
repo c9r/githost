@@ -24,6 +24,7 @@ import type * as Reach from "../src/tenant/reach/reach.ts";
 import { TEST_KEYS } from "./keys.ts";
 import { testSeal } from "./seal.ts";
 import { noEngine } from "./fixtures/engine-fake.ts";
+import { NO_RUNNER } from "./fixtures/runner-fake.ts";
 
 const OWNER = 11;
 const PERSON = 22;
@@ -134,9 +135,11 @@ async function decide(c: Case): Promise<Outcome> {
             : { ...home, version: c.reach?.grantVersion ?? 0 },
       };
       const ports: Repo.Ports = {
+        runner: NO_RUNNER,
         tenant: {
           role: async () => answer,
           reserve: async () => ({ ok: true, reservationId: "r" }),
+          admitCi: () => Promise.resolve({ ok: true as const }),
           settle: async () => {},
           teamIds: async () => [],
           expandTeams: async () => [],
@@ -159,7 +162,8 @@ async function decide(c: Case): Promise<Outcome> {
           release: async () => {},
           codeOwners: async () => ({ owner: null, ids: new Map() }),
           logins: async () => new Map(),
-          move: async () => {},
+          move: async () => "moved" as const,
+          takenNames: async () => new Set<string>(),
           rename: () => Promise.resolve("renamed" as const),
         },
       };
@@ -570,9 +574,11 @@ describe("can: path grants", () => {
           teams: [],
         });
         const ports = (answer: Reach.RoleAnswer): Repo.Ports => ({
+          runner: NO_RUNNER,
           tenant: {
             role: async () => answer,
             reserve: async () => ({ ok: true, reservationId: "r" }),
+            admitCi: () => Promise.resolve({ ok: true as const }),
             settle: async () => {},
             teamIds: async () => [],
             expandTeams: async () => [],
@@ -595,7 +601,8 @@ describe("can: path grants", () => {
             release: async () => {},
             codeOwners: async () => ({ owner: null, ids: new Map() }),
             logins: async () => new Map(),
-            move: async () => {},
+            move: async () => "moved" as const,
+            takenNames: async () => new Set<string>(),
             rename: () => Promise.resolve("renamed" as const),
           },
         });

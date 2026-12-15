@@ -22,6 +22,7 @@ const PREFIX = {
   Ref: "REF",
   MergeQueue: "MQ",
   MergeQueueEntry: "MQE",
+  RepositoryInvitation: "RI",
 } as const;
 
 export type NodeType = keyof typeof PREFIX;

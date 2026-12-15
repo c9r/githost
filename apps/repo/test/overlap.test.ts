@@ -294,9 +294,9 @@ describe("overlap: pull requests", () => {
               {
                 ok: true,
                 value: {
-                  merge: { state: "clean", conflicts: [] },
-                  squash: { state: "clean", conflicts: [] },
-                  rebase: { state: "clean", conflicts: [] },
+                  merge: { state: "clean", conflicts: [], conflictsTotal: 0 },
+                  squash: { state: "clean", conflicts: [], conflictsTotal: 0 },
+                  rebase: { state: "clean", conflicts: [], conflictsTotal: 0 },
                   paths: { paths: ["kept.ts", "new.ts"], truncated: false },
                 },
               },
@@ -436,10 +436,7 @@ function measuring(
           },
         }
       : paths === "refused"
-        ? engineAnswering(
-            { ok: false, error: { status: 413, message: "too big" } },
-            calls,
-          )
+        ? engineAnswering({ ok: false, status: 413, message: "too big" }, calls)
         : Array.isArray(paths)
           ? engineAnswering(
               { ok: true, value: { paths: { paths, truncated: false } } },
@@ -519,7 +516,11 @@ describe("overlap: review round 1", () => {
   });
 
   it("a measure the engine refuses, or answers truncated, folds as the push", async () => {
-    for (const answer of ["refused", { truncated: ["new.ts"] }] as const) {
+    const answers: ("refused" | { truncated: string[] })[] = [
+      "refused",
+      { truncated: ["new.ts"] },
+    ];
+    for (const answer of answers) {
       const calls: EngineCall[] = [];
       await withCollab(async (plain) => {
         seedMain(plain);

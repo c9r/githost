@@ -45,6 +45,8 @@ interface Props {
   agent?: string | undefined;
   /** Poll for new events, with the live line and Pause in the sheet's head. */
   live?: boolean | undefined;
+  /** Where to poll instead of the API's feed (Activity: /-/read/events, on the merged reads). */
+  src?: string | undefined;
   /** The feed's accessible name. */
   label?: string | undefined;
   /** What an empty feed says. */
@@ -434,6 +436,8 @@ function Row({ e, run, at, fresh, showWho, showRepo, owner }: RowProps) {
 }
 
 const MAX = 200;
+/** Failed polls in a row before the feed pauses (with backoff, about five minutes of trying). */
+const MAX_FAILURES = 12;
 // Event ids are per repository; the feed merges repositories.
 const key = (e: GitEvent) => `${e.repo}:${e.id}`;
 
@@ -443,6 +447,7 @@ export default function ActivityFeed({
   repo,
   agent,
   live = false,
+  src,
   label = "Events, newest first",
   empty = "No activity yet.",
 }: Props) {
@@ -473,19 +478,24 @@ export default function ActivityFeed({
     // Read through a call: the abort lands while the loop awaits, which narrowing can't see.
     const stopped = () => ctl.signal.aborted;
     let delay = 1000;
+    // Failures in a row: past MAX_FAILURES the feed pauses and says so, rather than retry forever.
+    let failures = 0;
     void (async () => {
       while (!stopped()) {
-        const q = new URLSearchParams({
-          wait: "25",
-          limit: "100",
-          types: SHOWN_TYPES,
-        });
+        // Our own route takes the tail and the wait; the API's feed, its limit and types too.
+        const q = new URLSearchParams(
+          src !== undefined
+            ? { wait: "25" }
+            : { wait: "25", limit: "100", types: SHOWN_TYPES },
+        );
         if (cursor.current !== "") q.set("after", cursor.current);
         if (repo !== undefined && repo !== "") q.set("repo", repo);
         const url =
-          agent !== undefined && agent !== ""
-            ? `/api/agents/${encodeURIComponent(agent)}/activity?${q}`
-            : `/api/events?${q}`;
+          src !== undefined
+            ? `${src}?${q}`
+            : agent !== undefined && agent !== ""
+              ? `/api/agents/${encodeURIComponent(agent)}/activity?${q}`
+              : `/api/events?${q}`;
         try {
           const res = await fetch(url, {
             signal: ctl.signal,
@@ -501,7 +511,12 @@ export default function ActivityFeed({
             const gone = (await res.json().catch(() => null)) as {
               cursor?: string | undefined;
             } | null;
-            if (gone?.cursor !== undefined && gone.cursor !== "") {
+            // A head that's refused again counts as a failure, so even that can't loop unbounded.
+            if (
+              gone?.cursor !== undefined &&
+              gone.cursor !== "" &&
+              gone.cursor !== cursor.current
+            ) {
               cursor.current = gone.cursor;
               continue;
             }
@@ -511,6 +526,7 @@ export default function ActivityFeed({
           cursor.current = page.cursor !== "" ? page.cursor : cursor.current;
           setStatus("live");
           delay = 1000;
+          failures = 0;
           // Labels, assignments and the like arrive too (same types): the feed leaves them out.
           const added = [...page.events].reverse().filter(shown);
           if (added.length > 0) {
@@ -522,6 +538,14 @@ export default function ActivityFeed({
           }
         } catch {
           if (stopped()) return;
+          failures++;
+          if (failures > MAX_FAILURES) {
+            setPaused(true);
+            setAnnounce(
+              "Updates paused: the feed isn't answering. Resume to try again.",
+            );
+            return;
+          }
           setStatus("retrying");
           await new Promise((r) => setTimeout(r, delay));
           delay = Math.min(delay * 2, 30_000);
@@ -529,7 +553,7 @@ export default function ActivityFeed({
       }
     })();
     return () => ctl.abort();
-  }, [live, paused, repo, agent]);
+  }, [live, paused, repo, agent, src]);
 
   const owners = ownersIn(events);
   const showWho = agent === undefined || agent === "";

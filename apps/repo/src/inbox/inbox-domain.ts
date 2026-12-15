@@ -25,6 +25,7 @@
 // - Every write is one transactionSync, so nothing interleaves inside a write.
 import { DurableObject } from "cloudflare:workers";
 import type { DurableObjectState, WebSocket } from "@cloudflare/workers-types";
+import { ALARM_BUDGETS } from "../routes.ts";
 import type { Env } from "../cloudflare.ts";
 import {
   checkGrantVersion,
@@ -53,7 +54,7 @@ import * as ChainSql from "./chain/chain-sql.ts";
 import * as DecisionsSql from "./decisions/decisions-sql.ts";
 import * as InboxActor from "./inbox-actor.ts";
 import type * as Ctx from "./inbox-context.ts";
-import { deliveryOf, isIdList } from "./inbox-json.ts";
+import { decisionEntryOf, deliveryOf, isIdList } from "./inbox-json.ts";
 import { portsFromEnv } from "./inbox-ports.ts";
 import { INBOX_ROUTES } from "./inbox-routes.ts";
 import * as InboxSql from "./inbox-sql.ts";
@@ -92,8 +93,6 @@ const MIGRATIONS: readonly Migration[] = [
   ...ChainSql.migrations,
 ];
 
-/** The alarm's subrequests, by declared cost: settle 1, judge 1, drain 8. */
-const ALARM_BUDGET = 10;
 /** `PUT /chain`'s body: the agent's person, and the agents above it (≤ MAX_CHAIN), at a version. */
 function chainOf(body: Json): Inbox.Chain | string {
   const { owner, chain, version } = body;
@@ -106,6 +105,13 @@ function chainOf(body: Json): Inbox.Chain | string {
 
 /** A page of a list. */
 const PAGE = 100;
+/** The threads a page holds when the caller names no limit, as GitHub's notifications. */
+const THREADS_PAGE = 50;
+/** `limit` on GET /threads: THREADS_PAGE when absent, at most PAGE. */
+function threadsLimit(url: URL): number {
+  const n = intParam(url, "limit", THREADS_PAGE);
+  return n >= 1 && n <= PAGE ? n : contract("limit must be 1–" + String(PAGE));
+}
 /** A device's id, as the caller names it (web: a hash of the endpoint). */
 const DEVICE_ID = /^[A-Za-z0-9._~-]{1,128}$/;
 /** A read marker's name. */
@@ -218,44 +224,8 @@ function feedOf(body: Json): Inbox.FeedBody {
     return contract("decisions must be a list of at most 100");
   return {
     decisions: list.map((e: unknown): Inbox.DecisionEntry => {
-      if (
-        typeof e !== "object" ||
-        e === null ||
-        Array.isArray(e) ||
-        !("repoId" in e) ||
-        !("path" in e) ||
-        !("v" in e) ||
-        !("open" in e) ||
-        !("askedAt" in e) ||
-        !("card" in e)
-      )
-        return contract(
-          "each decision is {repoId, path, v, open, askedAt, card}",
-        );
-      const card = e.card;
-      if (
-        !isInt(e.repoId) ||
-        !isStr(e.path) ||
-        !isInt(e.v) ||
-        typeof e.open !== "boolean" ||
-        !isInt(e.askedAt) ||
-        typeof card !== "object" ||
-        card === null ||
-        Array.isArray(card)
-      )
-        return contract(
-          "each decision is {repoId, path, v, open, askedAt, card}",
-        );
-      const fields: Record<string, unknown> = {};
-      for (const [k, x] of Object.entries(card)) fields[k] = x;
-      return {
-        repoId: e.repoId,
-        path: e.path,
-        v: e.v,
-        open: e.open,
-        askedAt: e.askedAt,
-        card: fields,
-      };
+      const entry = decisionEntryOf(e);
+      return typeof entry === "string" ? contract(entry) : entry;
     }),
   };
 }
@@ -304,17 +274,16 @@ class InboxDomain extends DurableObject<Env> {
   override async alarm(): Promise<void> {
     const context = this.initContext();
     if (context === undefined) return;
-    let spent = 0;
     try {
       await QueueOps.drain<Ctx.Context, InboxActor.Message>(context, {
         entity: "inbox:" + this.self(),
-        receive: async (access, message) => {
-          spent += InboxActor.policies[message.type].cost;
-          await InboxActor.receive(access, message);
-        },
+        ...QueueOps.drainBudget<Ctx.Context, InboxActor.Message>(
+          ALARM_BUDGETS.InboxDomain,
+          InboxActor.policies,
+          InboxActor.receive,
+        ),
         policies: InboxActor.policies,
         now: context.ports.now,
-        budgetLeft: () => ALARM_BUDGET - spent,
         retryAfter: (attempts, retry) =>
           Math.min(retry.baseMs * 2 ** Math.max(0, attempts - 1), retry.capMs),
       });
@@ -588,22 +557,14 @@ class InboxDomain extends DurableObject<Env> {
           before: optionalInt(url, "before"),
           repoId: optionalInt(url, "repoId"),
           cursor: url.searchParams.get("cursor"),
-          limit: limitParam(url, PAGE),
+          limit: threadsLimit(url),
         };
-        const threads = ThreadsSql.list(
+        const answer: Inbox.ThreadsAnswer = ThreadsSql.list(
           sql,
           q,
           threadsCursor(url),
           access.scope,
         );
-        const last = threads.at(-1);
-        const answer: Inbox.ThreadsAnswer = {
-          threads,
-          next:
-            threads.length === q.limit && last !== undefined
-              ? String(last.updatedAt) + "." + String(last.threadId)
-              : null,
-        };
         return json(answer);
       }
       case "GET /threads/count": {
@@ -777,16 +738,26 @@ class InboxDomain extends DurableObject<Env> {
     const limit = limitParam(url, PAGE);
     switch (key) {
       case "GET /involved": {
+        // An offset reads past every row before it, so a search reaches InvolvedSql.REACH items.
         const offset = offsetCursor(url);
+        if (offset >= InvolvedSql.REACH)
+          return contract(
+            "a search reaches its first " +
+              String(InvolvedSql.REACH) +
+              " items; narrow it with more words",
+          );
         const items = InvolvedSql.search(
           sql,
           url.searchParams.get("q") ?? "",
           offset,
-          limit,
+          Math.min(limit, InvolvedSql.REACH - offset),
         );
         const answer: Inbox.InvolvedAnswer = {
           items,
-          next: nextOffset(offset, items.length, limit),
+          next:
+            offset + items.length >= InvolvedSql.REACH
+              ? null
+              : nextOffset(offset, items.length, limit),
         };
         return json(answer);
       }

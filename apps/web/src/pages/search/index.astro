@@ -1,81 +1,74 @@
 ---
-// Search across githost: repositories you can read (/api/v3/search/repositories, global), and the
-// issues and pull requests that involve you or your agents (/api/v3/search/issues with
-// involves:@me; issue search needs repo:, at most 5, so without one it covers your five most
-// recently active repositories, and says so). Code, commits and issue text are searched per repository
-// (/:owner/:repo/search, repo: required): a query that looks like code, or an old ?type=code
-// link, says so and links to your repositories with the query carried over. `?repo=` (the header's
-// scope chip) goes straight to that repository's search.
+// Search across githost: repositories you can read, on repo's merged reads (lib/search/read.ts:
+// names matching the query's words, by cursor, until rest ranks them), and the issues and pull
+// requests that involve you, on repo's merged reviews (words in titles, bodies and comments; issue-search-body until
+// bodies and the rest of the qualifiers are searched). Code,
+// commits and issue text are searched per repository (/:owner/:repo/search): a query that looks like
+// code, or an old ?type=code link, says so and links to your repositories with the query carried
+// over. `?repo=` (the header's scope chip) goes straight to that repository's search.
 import SearchView, { type SearchKind } from "../../components/SearchView.astro";
 import PageHeader from "../../components/PageHeader.astro";
 import Layout from "../../layouts/Layout.astro";
-import { ApiError, type RepoSummary, type SearchIssue, type SearchPage, type SearchRepo } from "../../lib/api";
+import type { SearchIssue, SearchPage, SearchRepo } from "../../lib/api";
 import { repoHandle, repoSearchPath, searchPath } from "../../lib/format";
+import { gap } from "../../lib/gaps";
 import { load } from "../../lib/page";
+import { SEARCH_LISTED, issueQuery, recentRepos, searchIssues, searchRepos } from "../../lib/search/read";
 
 const KINDS: SearchKind[] = [
-  { key: "repositories", label: "Repositories", icon: "repo", noun: ["repository", "repositories"], hint: "Words match repository names and descriptions. Narrow with in:name, pushed:>2026-01-01, org:acceptance. Qualifiers alone work too.", placeholder: "atlas" },
-  { key: "issues", label: "Involving you", icon: "issue-opened", noun: ["issue or pull request", "issues and pull requests"], hint: "Issues and pull requests you or your agents opened, are assigned, were asked to review, or are mentioned in. Narrow with is:open, is:pr, label:bug, author:builder-7, review-requested:@me.", placeholder: "is:open review-requested:@me" },
+  { key: "repositories", label: "Repositories", icon: "repo", noun: ["repository", "repositories"], hint: gap("search-ranking", "Words match repository names."), placeholder: "atlas" },
+  { key: "issues", label: "Involving you", icon: "issue-opened", noun: ["issue or pull request", "issues and pull requests"], hint: `Issues and pull requests you or your agents opened, are assigned, were asked to review, or are mentioned in. ${gap("issue-search-body", "Words match titles, bodies and comments. Narrow with is:open, is:closed, is:pr, is:issue, author:@me.")}`, placeholder: gap("issue-search-body", "is:open is:pr") },
 ];
-const PER_PAGE = 20;
+const PER_PAGE = SEARCH_LISTED;
 const sp = Astro.url.searchParams;
 const q = (sp.get("q") ?? "").trim();
 // The header's scope chip: this repository only.
 const scoped = sp.get("repo");
-if (scoped) return Astro.redirect(repoSearchPath(repoHandle(scoped), q || undefined), 303);
+if (scoped !== null && scoped !== "") return Astro.redirect(repoSearchPath(repoHandle(scoped), q || undefined), 303);
 const asked = sp.get("type") ?? "repositories";
 /** An old link, or a habit: code and commits now live on each repository's pages. */
 const moved = asked === "code" || asked === "commits" ? asked : null;
 const type = KINDS.some((k) => k.key === asked) ? asked : "repositories";
-const pageNo = Math.max(1, Math.min(50, Number.parseInt(sp.get("page") ?? "1", 10) || 1));
-const pageHref = (n: number) => (n > 1 ? `${searchPath(q, type)}&page=${n}` : searchPath(q, type));
-/** Whether a query names whose work it's about (then it isn't narrowed to yours). */
-const PERSON = /(^|\s)-?(involves|author|assignee|mentions|commenter|review-requested|org):/;
-/** Whether a query names its repositories (then it isn't narrowed to your recent ones). */
-const REPO = /(^|\s)repo:/;
-/** How many repositories issue search takes at once (the API's limit). */
+// A cursor is one the merged reads gave (`c1.` and base64url); anything else, an empty one
+// included, reads as the first page rather than reaching repo.
+const asCursor = sp.get("cursor");
+const cursor = asCursor !== null && /^c1\.[A-Za-z0-9_-]+$/.test(asCursor) ? asCursor : null;
+/** The longest query repo searches. */
+const MAX_QUERY = 256;
+/** This search's URL, from `c` (null: its first page). */
+const pageHref = (c: string | null) => (c === null ? searchPath(q, type) : `${searchPath(q, type)}&${new URLSearchParams({ cursor: c })}`);
+/** How many repositories a line sends a code query to. */
 const MAX_REPOS = 5;
 /** Whether a query reads like code: a code qualifier, or punctuation words rarely carry. */
 const CODE = /(^|\s)(path|language|extension|filename|symbol):|[(){};=<>]|::|=>|\w\.\w+\(|^\/.+\/$/;
-const codeLike = !moved && type === "repositories" && !!q && CODE.test(q);
+const codeLike = moved === null && type === "repositories" && q !== "" && CODE.test(q);
 
+const s = Astro.locals.services;
+// Your most recently updated repositories: the links of a line that sends code to repositories.
+// One call, only when needed.
+const recent = moved !== null || codeLike ? await recentRepos(s, MAX_REPOS).catch(() => []) : [];
 let repos: SearchPage<SearchRepo> | null = null;
-let issues: SearchPage<SearchIssue> | null = null;
+let next: string | null = null;
 let error: string | null = null;
-let scopeHint: string | null = null;
-const api = Astro.locals.api;
-/** Involving you, unless the query names repositories: your most recently active ones. */
-const narrow = type === "issues" && !REPO.test(q);
-// Your repositories by their latest push (the Repositories list's order): the scope of Involving
-// you, and the links of a line that sends code to repositories. One call, only when needed.
-const recent: RepoSummary[] = narrow || moved || codeLike
-  ? (await api.repos().catch((): RepoSummary[] => [])).sort((a, b) => (b.updatedAt ?? b.createdAt) - (a.updatedAt ?? a.createdAt)).slice(0, MAX_REPOS)
-  : [];
-const within = narrow ? recent : [];
+let issues: SearchPage<SearchIssue> | null = null;
 // Involving you with nothing typed: what's open and yours, latest first.
-// A query that names people or repositories is searched as typed.
-const who = q && (PERSON.test(q) || REPO.test(q)) ? q : `involves:@me ${q || "is:open"}`.trim();
-const apiQ = type === "issues" ? [...within.map((r) => `repo:${r.name}`), who].join(" ") : q;
-const skip = moved || (narrow && within.length === 0);
-if (!skip && (q || type === "issues")) {
-  const page = { q: apiQ, page: pageNo, per_page: PER_PAGE, ...(type === "issues" && !q ? { sort: "updated" } : {}) };
-  const r = await load(Astro, async () => {
-    if (type === "issues") issues = await api.searchIssues(page);
-    else repos = await api.searchRepos(page);
-  }).catch((e) => {
-    if (e instanceof ApiError && (e.status === 422 || e.status === 503)) {
-      const errs = (e.body.errors as { message?: string; code?: string }[] | undefined) ?? [];
-      const missing = errs.find((x) => x.code === "missing" && x.message);
-      if (missing) scopeHint = missing.message!;
-      else error = errs.find((x) => x.message)?.message ?? e.message;
-      return null;
-    }
-    throw e;
-  });
+const asIssues = issueQuery(q, { filter: "involved", kind: null, state: q === "" ? "open" : "all" });
+if (moved === null && q.length > MAX_QUERY) {
+  error = `A search can be at most ${MAX_QUERY} characters.`;
+} else if (type === "issues") {
+  const r = await load(Astro, () => searchIssues(s, asIssues, null, cursor));
   if (r instanceof Response) return r;
+  issues = r.page;
+  next = r.next;
+} else if (moved === null && type === "repositories" && q !== "") {
+  const r = await load(Astro, () => searchRepos(s, q, cursor));
+  if (r instanceof Response) return r;
+  repos = r.page;
+  next = r.next;
 }
 const there = (kind: string) => recent.slice(0, 3).map((r) => ({ label: `in ${repoHandle(r.name)}`, href: repoSearchPath(r.name, q || undefined, kind) }));
-const scopeLinks = [...(type === "issues" ? [] : [{ label: "involving you", href: searchPath(q, "issues") }]), ...there(type === "issues" ? "issues" : "code")];
+const scopeLinks = [...(type === "issues" ? [] : [{ label: "involving you", href: searchPath(q, "issues") }]), ...there("code")];
+const ignored = type === "issues" ? gap("issue-search-body", asIssues.ignored) : [];
 ---
 <Layout title={q ? `${q} · Search` : "Search"}>
   <PageHeader title="Search" description="Repositories you can read, and the issues and pull requests that involve you. Code and commits are searched on each repository's page." />
@@ -85,28 +78,26 @@ const scopeLinks = [...(type === "issues" ? [] : [{ label: "involving you", href
     q={q}
     action={searchPath()}
     tabHref={(k) => searchPath(q, k)}
-    pageHref={pageHref}
-    pageNo={pageNo}
+    pageHref={() => pageHref(null)}
+    pageNo={1}
     perPage={PER_PAGE}
+    cursor={{ newest: cursor !== null ? pageHref(null) : undefined, older: next !== null ? pageHref(next) : undefined }}
     repos={repos}
     issues={issues}
     error={error}
-    scopeHint={scopeHint}
     scopeLinks={scopeLinks}
     label={type === "issues" ? "Search issues and pull requests that involve you" : "Search repositories"}
-    start={{ title: "Search repositories", text: "Type a name or words from a description. For code and commits, open a repository and search there." }}
+    start={{ title: "Search repositories", text: `${gap("search-ranking", "Type a name.")} For code and commits, open a repository and search there.` }}
   >
+    {ignored.length > 0 && (
+      <p slot="lines" class="sr-line" role="status">
+        Searched without {ignored.map((t, i) => <>{i > 0 && ", "}<span class="mono">{t}</span></>)}: {ignored.length === 1 ? "that qualifier isn't" : "those qualifiers aren't"} searched yet.
+      </p>
+    )}
     {(moved || codeLike) && (
       <p slot="lines" class="sr-line" role="status">
         {moved === "commits" ? "Commits" : "Code and commits"} are searched per repository.
         {recent.length > 0 && <> Search {q ? <>for <span class="mono">{q}</span> in </> : null}{there(moved ?? "code").map((l, i) => <>{i > 0 && " · "}<a href={l.href}>{l.label.replace(/^in /, "")}</a></>)}.</>}
-      </p>
-    )}
-    {narrow && (
-      <p slot="lines" class="sr-line">
-        {within.length === 0
-          ? "Involving you searches your repositories, and you have none yet."
-          : <>{!q && "Open issues and pull requests that involve you or your agents, latest first. "}In your {within.length === 1 ? "most recently active repository" : `${within.length} most recently active repositories`}: {within.map((r, i) => <>{i > 0 && " · "}<a href={repoSearchPath(r.name, q || undefined, "issues")}>{repoHandle(r.name)}</a></>)}. Add <span class="mono">repo:owner/name</span> for others.</>}
       </p>
     )}
   </SearchView>

@@ -2,6 +2,7 @@
 // egress, and R2, which it declares (packs, archives, CI logs and artifacts). It holds nothing
 // else, and calls nothing in the platform: its pack-job reports go to repo by queue.
 import { NONE, VERIFY_VARS, type ResourcesOf } from "../../config/resources.ts";
+import { engineMaxSubrequests } from "./src/routes.ts";
 
 export const resources: ResourcesOf = (mode) => ({
   ...NONE,
@@ -31,6 +32,8 @@ export const resources: ResourcesOf = (mode) => ({
         ]
       : [],
   secrets: ["SERVICE_KEYS"],
+  // Its route table's largest bound (src/routes.ts): EngineDomain's archive, by the Container's start.
+  subrequests: engineMaxSubrequests(),
   vars: {
     ...VERIFY_VARS,
     ENGINE_URL:

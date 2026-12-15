@@ -1,7 +1,8 @@
-// Agents you started, through platform's /api/v3/user/agents (create, list, revoke), an org's agents
-// (the same calls under /api/v3/orgs/:org/agents, managed by its owners; pass `org`). The shapes
-// are plat-accounts' (agents-and-profile increment); this adapter is the only place that knows
-// them. Each call is one subrequest.
+// An agent's row as the agents lists show it (OwnedAgent), and the gateway's agents calls still in
+// use: the home page's list of yours, and an org's agents (/api/v3/orgs/:org/agents, managed by its
+// owners), whose page stays on the gateway until auth lets an org's owners list and manage them.
+// Your own agents' page reads and writes through auth (lib/account/agents.ts). One subrequest a
+// call.
 import { ApiError, type Api } from "./api";
 import { paged, type Paged } from "./paging";
 import { formText } from "./form";

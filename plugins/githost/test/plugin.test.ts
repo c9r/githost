@@ -135,6 +135,7 @@ void describe("the message", () => {
       paths: ["docs/a.md", "docs/b.md", "docs/c.md", "docs/d.md"],
     },
     message: undefined,
+    reach: undefined,
   };
 
   /** githost's line for a message (notify-core's Inbox): the sender, the text whole. */
@@ -528,6 +529,85 @@ void describe("delivery, against githost's wire", () => {
     assert.equal(s.acks.length, 1);
   });
 
+  /** A courier whose take offers `lines` as delivery `id` each time it's asked. */
+  const offering = (
+    s: Stub,
+    session: Session,
+    id: string,
+    lines: StubLine[],
+  ): { c: Courier; acked: string[] } => {
+    const acked: string[] = [];
+    const c = new Courier({
+      ...port(host(s, session)),
+      take: () => Promise.resolve({ delivery: { id, lines, more: 0 } }),
+      ack: (a) => {
+        acked.push(a);
+        return Promise.resolve();
+      },
+    });
+    return { c, acked };
+  };
+  const sent = (n: number): StubLine => ({
+    ...issue(n),
+    reason: "mention",
+    reach: "send",
+  });
+
+  void test("a mention only sent waits for the turn's end: not mid-turn, not a turn of its own", async () => {
+    const s = await stub();
+    const session = new Session();
+    const { c, acked } = offering(s, session, "d-send", [sent(1)]);
+    // Offered while the agent works (or idles): held, not acknowledged, said to no one.
+    await c.tick();
+    await c.tick();
+    assert.equal(session.submitted, 0);
+    assert.deepEqual(acked, []);
+    assert.equal(c.held?.id, "d-send");
+    // The turn ends: it goes in now, named as sent.
+    c.pause = true;
+    await c.retry();
+    assert.equal(session.submitted, 1);
+    assert.match(
+      session.transcript[0] ?? "",
+      /you're mentioned \(sent for your next pause\)/,
+    );
+    assert.deepEqual(acked, ["d-send"]);
+  });
+
+  void test("a pause the courier was busy for is kept for its next tick", async () => {
+    const s = await stub();
+    const session = new Session();
+    const { c } = offering(s, session, "d-send", [sent(1)]);
+    await c.tick();
+    assert.equal(session.submitted, 0);
+    // turn.complete while a long-poll was out: retry found the courier busy, the mark stays.
+    c.pause = true;
+    await c.tick();
+    assert.equal(session.submitted, 1);
+    assert.equal(c.pause, false);
+  });
+
+  void test("a sent line with one asked now goes in at once, each named", async () => {
+    const s = await stub();
+    const session = new Session();
+    const { c, acked } = offering(s, session, "d-mixed", [
+      sent(1),
+      { ...issue(2), reason: "mention", reach: "now" },
+    ]);
+    await c.tick();
+    assert.equal(session.submitted, 1);
+    const msg = session.transcript[0] ?? "";
+    assert.match(
+      msg,
+      /#1 "Issue 1": you're mentioned \(sent for your next pause\)/,
+    );
+    assert.match(
+      msg,
+      /#2 "Issue 2": you're mentioned \(asked you to look now\)/,
+    );
+    assert.deepEqual(acked, ["d-mixed"]);
+  });
+
   void test("an ack githost refuses is tried five times, said once, and left to the lease", async () => {
     const s = await stub();
     const session = new Session();
@@ -916,8 +996,8 @@ void describe("metering", () => {
       ],
     );
     assert.deepEqual(sent.at(0)?.at(0)?.usage, [
-      { ...used("claude-opus-5-5", 3), requests: 1 },
-      { ...used("claude-haiku-5-5", 0), requests: 1 },
+      used("claude-opus-5-5", 3),
+      used("claude-haiku-5-5", 0),
     ]);
     assert.equal(m.waiting.length, 0);
   });
@@ -1085,7 +1165,6 @@ void describe("in Claude Code", () => {
       assert.deepEqual(turn.usage, [
         {
           model: "claude-opus-5-5",
-          requests: 2,
           input_tokens: 20,
           output_tokens: 4,
           cache_read_input_tokens: 200,

@@ -364,10 +364,19 @@ export interface CodeProvenance {
   } | null;
   /** Absent in a stranger's answer. */
   on_behalf_of?: { login: string; id: number | null } | null;
-  /** The pushing agent's creators, nearest first, ending at a person; [] for a person or a root agent. */
-  chain: { login: string; id: number; type: string }[];
+  /**
+   * The pushing agent's creators, nearest first, ending at a person; [] for a person, a root agent
+   * or a push with no chain recorded. Null where the Repo knows them by id only (`chain_ids`):
+   * a front names them, or answers null, never a shorter list.
+   */
+  chain: { login: string; id: number; type: string }[] | null;
+  /** The chain's account ids, as the push's seal named them ([] where there's none). */
+  chain_ids: number[];
   /** `trailer`: claimed by the commit; `squash`: carried into a squash; `push`: the pusher's own. */
-  sessions: { url: string; via: "trailer" | "squash" | "push" }[];
+  sessions: {
+    url: string;
+    via: "trailer" | "squash" | "push" | "api" | "rebase";
+  }[];
   origin?: string;
 }
 
@@ -433,7 +442,10 @@ export interface CodeTreeEntry {
 export interface CodeBranches {
   /** The default branch's name (branches), or null (tags). */
   default: string | null;
+  /** Every branch or tag, counted. */
   total: number;
+  /** Past MAX_TIPS, only the first by name are ordered and paged (the Repo DO's cap). */
+  truncated?: boolean;
   page: number;
   perPage: number;
   branches: {
@@ -653,6 +665,16 @@ export type CodeRecordIssuesAsk =
 /** Each JSON action's parameters (as a surface sends them: refs by name) and its answer. */
 export interface CodeActions {
   /**
+   * Files' text at a commit (code.rs blobs): each path's blob id (null: no file there) and its text
+   * (null past the engine's per-file or total cap). At most MAX_BLOBS paths.
+   */
+  blobs: {
+    params: { commit: string; paths: string[] };
+    answer: {
+      files: { path: string; oid: string | null; text?: string | null }[];
+    };
+  };
+  /**
    * The record pass (record.rs): projects, status, activity and the issue index's part, for these
    * tips (at most 10,000 branches) with `head` the default branch. `summary: false` asks for the
    * index alone (a rebuild's later pages).
@@ -705,10 +727,35 @@ export interface CodeActions {
   commit: {
     params: { oid: string; hl?: boolean };
     answer: CodeCommit & {
+      /** Kept on a single commit (REST's commit.tree), though lists of commits drop it. */
+      tree: string;
       stats: { additions: number; deletions: number; total: number };
       files: CodeDiffFile[];
       filesTruncated: boolean;
       totalFiles: number;
+    };
+  };
+  /**
+   * Changed files a page at a time (crates/engine api.rs `diff`): from merge-base(base, head) with
+   * `base` (a pull request's Files changed), else from head's first parent (a commit's). `perPage`
+   * at most 100 (0: no files, with `stats` only the sums); `stats` adds the sums over every file;
+   * `hl` each file's highlighting tokens, as compare's. 422 past the merge base's caps.
+   */
+  diff: {
+    params: {
+      head: string;
+      base?: string;
+      page?: number;
+      perPage?: number;
+      stats?: boolean;
+      hl?: boolean;
+    };
+    answer: {
+      mergeBase: string | null;
+      files: CodeDiffFile[];
+      totalFiles: number;
+      additions?: number;
+      deletions?: number;
     };
   };
   /** Commits oldest first, a page at a time; files on page 1 only. 422 CodeTimeout. */
@@ -902,10 +949,17 @@ export interface CodeActions {
     answer: {
       method: "up-to-date" | "fast-forward" | "merge" | "squash" | "rebase";
       oid: string;
+      /** The first 100 conflicting paths, sorted; `conflictsTotal` counts them all. */
       conflicts: string[];
+      conflictsTotal: number;
       conflictCommit?: string;
       commits?: number;
       pack?: { key: string; objects: number; bytes: number };
+      /**
+       * Rebase: each commit it wrote, as [original, new], in order (a commit dropped as already
+       * applied has no pair). Empty otherwise: a merge or squash writes the one commit, `oid`.
+       */
+      rewritten: readonly (readonly [string, string])[];
     };
   };
 }
@@ -914,7 +968,10 @@ export interface CodeActions {
 export interface CodeMergeMethodState {
   /** "unavailable": rebase only, past the engine's rebase limit. */
   state: "up-to-date" | "fast-forward" | "clean" | "conflict" | "unavailable";
+  /** The first 100 conflicting paths, sorted (merge.rs MAX_CONFLICT_PATHS). */
   conflicts: string[];
+  /** How many paths conflict: past 100, more than `conflicts` names. */
+  conflictsTotal: number;
   conflictCommit?: string;
   reason?: string;
 }

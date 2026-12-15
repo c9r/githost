@@ -21,6 +21,7 @@
 // - Every write runs in one transactionSync.
 import { DurableObject } from "cloudflare:workers";
 import type { DurableObjectState } from "@cloudflare/workers-types";
+import { ALARM_BUDGETS } from "../routes.ts";
 import type { Env } from "../cloudflare.ts";
 import {
   checkGrantVersion,
@@ -121,9 +122,12 @@ class RunnerQueueDomain extends DurableObject<Env> {
     try {
       await QueueOps.drain<Ctx.Context, RunnerQueueMessage>(context, {
         entity: "runner-queue:" + this.self(),
-        receive,
+        ...QueueOps.drainBudget<Ctx.Context, RunnerQueueMessage>(
+          ALARM_BUDGETS.RunnerQueueDomain,
+          POLICIES,
+          receive,
+        ),
         policies: POLICIES,
-        budgetLeft: () => Number.POSITIVE_INFINITY,
         retryAfter: (attempts, retry) =>
           Math.min(retry.baseMs * 2 ** Math.max(0, attempts - 1), retry.capMs),
       });

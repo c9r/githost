@@ -16,6 +16,8 @@ import {
   accountsByIds,
   accountsByLogins,
   accountsPage,
+  MAX_NAMED,
+  namedByIds,
   ownerRepos,
   ownersOfAgents,
   repoAndLogins,
@@ -170,6 +172,34 @@ void describe("the directory's reads", () => {
       2,
     ]);
     assert.deepEqual([...owners], [[AGENT_IDS + 1024 + 5, 3]]);
+  });
+
+  void it("names a page's people past MAX_LOOKUP in one batch, and refuses past MAX_NAMED", async () => {
+    const { d1, r } = fresh();
+    const rows = Array.from(
+      { length: 150 },
+      (_, i) =>
+        `(${String(100 + i)}, 'u${String(i)}', 'u${String(i)}', 'User', 1)`,
+    );
+    d1.db.exec(
+      "INSERT INTO accounts (id, login, login_lc, type, created_at) VALUES " +
+        rows.join(", "),
+    );
+    const before = d1.withSession().getBookmark();
+    const named = await namedByIds(
+      r,
+      Array.from({ length: 150 }, (_, i) => 100 + i),
+    );
+    assert.equal(named.accounts.size, 150);
+    // One batch: one subrequest, whatever the count.
+    assert.equal(Number(d1.withSession().getBookmark()) - Number(before), 1);
+    await assert.rejects(
+      namedByIds(
+        r,
+        Array.from({ length: MAX_NAMED + 1 }, (_, i) => i + 1),
+      ),
+      TooMany,
+    );
   });
 
   void it("refuses more than 100 at once, never cutting", async () => {
