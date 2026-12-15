@@ -275,6 +275,8 @@ interface Board {
     readonly count: number;
   }[];
   readonly outsideMore: boolean;
+  /** The project has more than BOARD_SCAN issues: the board reads the first BOARD_SCAN by path. */
+  readonly truncated: boolean;
 }
 
 /** GET /record/similar?title=: open issue files whose titles share words with it. */
@@ -325,6 +327,8 @@ interface Written {
 const PAGE_CARDS = 50;
 const OUTSIDE_COLUMNS = 20;
 const SIMILAR_SCAN = 500;
+/** Issue files a board reads, at most: its queries' work stays bounded however many there are. */
+const BOARD_SCAN = 2_000;
 const SIMILAR_MAX = 5;
 /** Projects a page lists, at most; comments a conversation reads, at most; files a page lists. */
 const PAGE_PROJECTS = 100;
@@ -374,6 +378,7 @@ export {
   PAGE_CARDS,
   OUTSIDE_COLUMNS,
   SIMILAR_SCAN,
+  BOARD_SCAN,
   SIMILAR_MAX,
   PAGE_PROJECTS,
   PAGE_COMMENTS,

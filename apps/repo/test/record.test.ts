@@ -15,6 +15,7 @@ import type {
 import { describe, expect, it } from "vitest";
 import * as RecordOps from "../src/record/record-ops.ts";
 import * as RecordSql from "../src/record/record-sql.ts";
+import * as Record_ from "../src/record/record.ts";
 import * as RefsOps from "../src/refs/refs-ops.ts";
 import type * as Engine from "../src/repo/engine-port.ts";
 import type * as Repo from "../src/repo/repo.ts";
@@ -25,6 +26,7 @@ const ZERO = "0".repeat(40);
 const A = "a".repeat(40);
 const B = "b".repeat(40);
 const C = "c".repeat(40);
+const D = "d".repeat(40);
 const SIG = "sig-1";
 /** git's times are whole seconds: these two commits share one. */
 const SECOND = 1_700_000_000_000;
@@ -124,7 +126,10 @@ function index(
 }
 
 /** A full answer at `builtFrom`: the root a project with a status file, and the index's part. */
-function full(builtFrom: string, issues: CodeRecordIssues): CodeRecordAnswer {
+function full(
+  builtFrom: string,
+  issues: CodeRecordIssues | null,
+): CodeRecordAnswer {
   return {
     githost: true,
     config: { tree: null, parsed: { keys: {}, warnings: [] } },
@@ -169,11 +174,12 @@ function push(
   old: string,
   oid: string,
   at: number,
+  name = "refs/heads/main",
 ): void {
   access.context.storage.transactionSync(() =>
     RefsOps.apply(
       access,
-      [{ name: "refs/heads/main", old, new: oid }],
+      [{ name, old, new: oid }],
       {
         act: actOf(1),
         reason: "push",
@@ -814,5 +820,393 @@ describe("record: the board, similar issues, and decision files", () => {
         { accountId: 7, reason: "state_change" },
       ],
     ]);
+  });
+});
+
+describe("record: what a pass must not lose (plat-actors' review of /9)", () => {
+  const entry = (
+    subject: string,
+    sha: string,
+    at: number,
+    over: {
+      created?: boolean;
+      changed?: Record<string, { old: string | null; new: string | null }>;
+    },
+  ) => ({
+    subject,
+    sha,
+    at,
+    author: { name: "Alice", email: "7+alice@noreply.127.0.0.1" },
+    changed: over.changed ?? {},
+    body: false,
+    comments: [],
+    created: over.created ?? false,
+  });
+
+  it("keeps history in the order it happened, through a pass with no index, and prunes only what a finished rebuild lacks", async () => {
+    const out = await withCollab(async (plain) => {
+      const wrap = issue("issues/wrap.md", {
+        added_by: commit(A, SECOND),
+        changed_by: commit(A, SECOND),
+      });
+      const access = withEngine(
+        plain,
+        scripted(
+          [
+            full(A, index(A, [wrap])),
+            // One push, two commits: the engine walks newest first.
+            full(
+              B,
+              index(B, [wrap], "diff", {
+                entries: [
+                  entry("issues/wrap.md", C, SECOND + 2_000, {
+                    changed: { state: { old: "open", new: "closed" } },
+                  }),
+                  entry("issues/gone.md", B, SECOND + 1_000, { created: true }),
+                  entry("issues/wrap.md", B, SECOND + 1_000, {
+                    changed: { labels: { old: null, new: "bug" } },
+                  }),
+                ],
+                cut: [],
+              }),
+            ),
+            // A passing state: issues turned off by a config typo.
+            full(C, null),
+            // Fixed again: a rebuild, which has wrap.md and not gone.md.
+            full(D, index(D, [wrap])),
+          ],
+          [],
+        ),
+      );
+      const shas = (subject: string): string[] =>
+        RecordSql.selectHistory(access.context.sql, subject).map((e) => e.sha);
+      push(access, ZERO, A, T0);
+      await RecordOps.compute(access, T0);
+      await RecordOps.compute(access, T0 + 1);
+      const ordered = shas("issues/wrap.md");
+      await RecordOps.compute(access, T0 + 2);
+      const offline = shas("issues/wrap.md");
+      await RecordOps.compute(access, T0 + 3);
+      return {
+        ordered,
+        offline,
+        kept: shas("issues/wrap.md"),
+        gone: shas("issues/gone.md"),
+      };
+    });
+    expect(out.ordered).toEqual([B, C]);
+    expect(out.offline).toEqual([B, C]);
+    expect(out.kept).toEqual([B, C]);
+    expect(out.gone).toEqual([]);
+  });
+
+  it("pins every rebuild's tips, so pushes meanwhile neither restart it nor go untold", async () => {
+    const calls: RecordParams[] = [];
+    const out = await withCollab(async (plain) => {
+      const access = withEngine(
+        plain,
+        scripted(
+          [
+            full(A, index(A, [issue("issues/a.md")])),
+            // The engine's sig changed: a rebuild in two pages, at B.
+            full(B, index(B, [issue("issues/a.md")], { next: "issues/a.md" })),
+            {
+              githost: true,
+              places: {
+                from: B,
+                sig: "places",
+                projects: [""],
+                truncated: false,
+              },
+              built_from: B,
+              issues: index(B, [issue("issues/b.md")], { next: null }),
+            },
+            // The catch-up: what was filed while it ran, as a diff that tells.
+            full(
+              C,
+              index(
+                C,
+                [
+                  issue("issues/c.md", {
+                    added_by: commit(C, SECOND),
+                    changed_by: commit(C, SECOND),
+                  }),
+                ],
+                "diff",
+              ),
+            ),
+          ],
+          calls,
+        ),
+      );
+      push(access, ZERO, A, T0);
+      await RecordOps.compute(access, T0);
+      push(access, A, B, T0 + 10);
+      await RecordOps.compute(access, T0 + 20);
+      push(access, B, C, T0 + 30);
+      await RecordOps.compute(access, T0 + 40);
+      const armed = queued(access).some((m) => m.type === "record/compute");
+      await RecordOps.compute(access, T0 + 50);
+      return {
+        armed,
+        paths: RecordOps.files(access, {
+          kind: "issue",
+          project: "",
+          state: null,
+          after: "",
+          limit: 30,
+        }).items.map((f) => f.path),
+      };
+    });
+    expect(calls[2]).toMatchObject({
+      tips: [["refs/heads/main", B]],
+      issues: { cursor: "issues/a.md" },
+    });
+    expect(out.armed).toBe(true);
+    expect(calls[3]).toMatchObject({
+      tips: [["refs/heads/main", C]],
+      issues: { from: B, sig: SIG },
+    });
+    expect(out.paths).toEqual(["issues/a.md", "issues/b.md", "issues/c.md"]);
+  });
+
+  it("builds first at the push that brought the default branch, when another branch came before it", async () => {
+    const calls: RecordParams[] = [];
+    await withCollab(async (plain) => {
+      const access = withEngine(
+        plain,
+        scripted(
+          [
+            { built_from: null, ref: null },
+            full(B, index(B, [])),
+            full(C, index(C, [], "diff")),
+          ],
+          calls,
+        ),
+      );
+      push(access, ZERO, A, T0, "refs/heads/feature");
+      await RecordOps.compute(access, T0);
+      push(access, ZERO, B, T0 + 10);
+      // An issue filed before the pass runs.
+      push(access, B, C, T0 + 20);
+      await RecordOps.compute(access, T0 + 30);
+      await RecordOps.compute(access, T0 + 40);
+    });
+    expect(calls[1]?.tips).toEqual([
+      ["refs/heads/feature", A],
+      ["refs/heads/main", B],
+    ]);
+    expect(calls[2]).toMatchObject({
+      tips: [
+        ["refs/heads/feature", A],
+        ["refs/heads/main", C],
+      ],
+      issues: { from: B, sig: SIG },
+    });
+  });
+});
+
+describe("record: the board and decisions under review (plat-actors' review of /11)", () => {
+  const schema = (body: string): CodeRecordFile => ({
+    path: "issues/schema.yaml",
+    project: "",
+    kind: "issue_schema",
+    title: "",
+    front: {},
+    body,
+    body_truncated: false,
+  });
+
+  it("reads a schema key that can't be a JSON path as its default, and similar issues by the schema's state key", async () => {
+    const out = await withCollab(async (plain) => {
+      const access = withEngine(
+        plain,
+        scripted(
+          [
+            full(
+              A,
+              index(A, [
+                schema(
+                  'x-githost: {state: status, rank: "sort order"}\n' +
+                    "properties:\n  status:\n    enum: [todo, done]\n",
+                ),
+                issue("issues/a.md", {
+                  title: "Wrap the header",
+                  front: { status: "todo", rank: "2" },
+                }),
+                issue("issues/b.md", {
+                  title: "Wrap the header again",
+                  front: { status: "done", rank: "1" },
+                }),
+              ]),
+            ),
+          ],
+          [],
+        ),
+      );
+      push(access, ZERO, A, T0);
+      await RecordOps.compute(access, T0);
+      return {
+        board: RecordOps.board(access, "", null, T0),
+        similar: RecordOps.similar(access, "wrap the header"),
+      };
+    });
+    expect(
+      out.board.columns.map((c) => [c.value, c.cards.map((x) => x.path)]),
+    ).toEqual([
+      ["todo", ["issues/a.md"]],
+      ["done", ["issues/b.md"]],
+    ]);
+    expect(out.board.schema?.order).toBe("rank");
+    // b.md is done by `status`, so only a.md is suggested.
+    expect(out.similar.items.map((f) => f.path)).toEqual(["issues/a.md"]);
+  });
+
+  it("reads at most BOARD_SCAN issues for a board, and says when there were more", async () => {
+    const out = await withCollab(async (plain) => {
+      const access = withEngine(plain, scripted([full(A, index(A, []))], []));
+      push(access, ZERO, A, T0);
+      await RecordOps.compute(access, T0);
+      const { sql } = access.context;
+      const one = (n: number) =>
+        RecordSql.putFile(sql, "record_files", {
+          path: "issues/" + String(n).padStart(5, "0") + ".md",
+          project: "",
+          kind: "issue",
+          issue: null,
+          title: "Issue " + String(n),
+          front: JSON.stringify({ state: "open" }),
+          state: "open",
+          body: "",
+          body_truncated: 0,
+          branch: null,
+          diverged: 0,
+          oid: null,
+          added_sha: null,
+          added_at: null,
+          added_by: null,
+          changed_sha: null,
+          changed_at: null,
+          changed_by: null,
+          decided_sha: null,
+          decided_at: null,
+          decided_by: null,
+          known: 1,
+          feedback_sha: null,
+          feedback_at: null,
+          feedback_by: null,
+          built_from: A,
+        });
+      access.context.storage.transactionSync(() => {
+        for (let n = 0; n < Record_.BOARD_SCAN; n += 1) one(n);
+      });
+      const exact = RecordOps.board(access, "", null, T0);
+      one(Record_.BOARD_SCAN);
+      const over = RecordOps.board(access, "", null, T0);
+      return {
+        exact: exact.truncated,
+        over: over.truncated,
+        counted: over.columns.reduce((n, c) => n + c.count, 0),
+      };
+    });
+    expect(out.exact).toBe(false);
+    expect(out.over).toBe(true);
+    expect(out.counted).toBe(Record_.BOARD_SCAN);
+  });
+
+  it("tells a decision's asker once, when the file says it's decided, even if the walk finds the commit later", async () => {
+    const decision = (
+      front: Record<string, string | string[]>,
+      over: Partial<Extract<CodeRecordFile, { kind: "decision" }>>,
+    ): CodeRecordFile => ({
+      path: "decisions/ship.md",
+      project: "",
+      kind: "decision",
+      title: "Ship it?",
+      front,
+      oid: "e".repeat(40),
+      body: "Options.",
+      body_truncated: false,
+      decided_by: null,
+      known: true,
+      ...over,
+    });
+    const dave = "13+dave@noreply.127.0.0.1";
+    const out = await withCollab(async (plain) => {
+      const access = withEngine(
+        plain,
+        scripted(
+          [
+            full(A, index(A, [])),
+            full(
+              B,
+              index(
+                B,
+                [
+                  decision(
+                    {},
+                    {
+                      asked_by: commit(B, SECOND),
+                      changed_by: commit(B, SECOND),
+                    },
+                  ),
+                ],
+                "diff",
+              ),
+            ),
+            // Decided, but the walk didn't reach the deciding commit.
+            full(
+              C,
+              index(
+                C,
+                [
+                  decision(
+                    { decided: "yes" },
+                    { known: false, changed_by: commit(C, SECOND, dave) },
+                  ),
+                ],
+                "diff",
+              ),
+            ),
+            // An edit later: now the walk finds it. Not a new decision.
+            full(
+              D,
+              index(
+                D,
+                [
+                  decision(
+                    { decided: "yes", note: "shipped" },
+                    {
+                      decided_by: commit(C, SECOND, dave),
+                      changed_by: commit(D, SECOND, dave),
+                    },
+                  ),
+                ],
+                "diff",
+              ),
+            ),
+          ],
+          [],
+        ),
+      );
+      const tells = () =>
+        access.context.sql
+          .exec<{ payload: string }>(
+            "SELECT payload FROM repo_events WHERE type = 'record.file_changed' ORDER BY seq",
+          )
+          .toArray()
+          .map((r) => (JSON.parse(r.payload) as { tell: unknown }).tell);
+      push(access, ZERO, A, T0);
+      const after: unknown[][] = [];
+      for (let i = 0; i < 4; i += 1) {
+        await RecordOps.compute(access, T0 + i);
+        after.push(tells());
+      }
+      return after;
+    });
+    const told = [[{ accountId: 7, reason: "state_change" }]];
+    // Told at the pass the file says it's decided (the third), and not again at the fourth.
+    expect(out[2]).toEqual(told);
+    expect(out[3]).toEqual(told);
   });
 });

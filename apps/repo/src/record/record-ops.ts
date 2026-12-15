@@ -83,8 +83,11 @@ function currentTips(sql: SqlStorage): Tips {
 function refsMoved(access: Repo.ContextAccess, now: number): void {
   const { sql } = access.context;
   RecordSql.bumpGen(sql);
+  // Before the index's first build (or after it was dropped, as when the default branch arrives
+  // after another), the tips this update left are what the build reads.
   if (
-    RecordSql.selectSummary(sql) === undefined &&
+    RecordSql.metaGet(sql, "issues_from") === undefined &&
+    RecordSql.metaGet(sql, "issues_cursor") === undefined &&
     RecordSql.metaGet(sql, "build_tips") === undefined
   )
     RecordSql.metaSet(sql, "build_tips", JSON.stringify(currentTips(sql)));
@@ -487,6 +490,14 @@ function forOf(front: Record_.Front | undefined): string[] {
   ].slice(0, MAX_NAMED);
 }
 
+/** Whether a decision file says it's decided (`decided: <value>`). */
+function decidedOf(front: Record_.Front | undefined): boolean {
+  const v = front?.["decided"];
+  return typeof v === "string"
+    ? v.trim() !== ""
+    : v !== undefined && v.length > 0;
+}
+
 function frontOf(json: string | undefined): Record_.Front | undefined {
   return json === undefined ? undefined : (JSON.parse(json) as Record_.Front);
 }
@@ -565,10 +576,9 @@ function tellsOf(
           : people.who(f.asked_by.author)
         )?.accountId ?? null;
       if (asker !== null && !tell.has(asker)) {
-        if (
-          f.decided_by !== null &&
-          (was === undefined || was.decided_sha === null)
-        )
+        // Decided by the file itself (`decided:`), not by whether the walk found the commit: one
+        // it didn't (known: false) and finds later isn't a new decision.
+        if (decidedOf(f.front) && !decidedOf(frontOf(was?.front)))
           tell.set(asker, "state_change");
         else if (f.feedback_added === true) tell.set(asker, "comment");
       }
@@ -658,7 +668,8 @@ function applyIssues(
       if ("deleted" in f) RecordSql.deleteFile(sql, f.path);
       else put(sql, "record_files", f, i.built_from, who, now);
     }
-    for (const e of i.history?.entries ?? [])
+    // The engine walks newest first; history is kept in the order it happened.
+    for (const e of [...(i.history?.entries ?? [])].reverse())
       RecordSql.insertHistory(sql, e.subject, {
         sha: e.sha,
         at: e.at,
@@ -724,6 +735,7 @@ function applyIssues(
     return;
   }
   RecordSql.swapNext(sql);
+  RecordSql.pruneHistory(sql);
   RecordSql.clearNoted(sql, "all");
   finishIndex(sql, i);
 }
@@ -793,10 +805,18 @@ async function compute(access: Repo.ContextAccess, now: number): Promise<void> {
     }
     RecordSql.metaSet(sql, "places", JSON.stringify(raw.places));
     applyIssues(context, ask, raw.issues, people, now);
+    // Every rebuild reads one set of tips to its last page (pinned), so pushes meanwhile neither
+    // restart it nor go untold: the pass after it diffs from the pinned tip to the branch's.
     const building = RecordSql.metaGet(sql, "issues_cursor") !== undefined;
-    const firstDone = snap !== undefined && !building;
-    if (firstDone) RecordSql.metaSet(sql, "build_tips", undefined);
-    if (building || firstDone || RecordSql.gen(sql) !== g) arm(sql, now, now);
+    if (building && snap === undefined)
+      RecordSql.metaSet(sql, "build_tips", JSON.stringify(tips));
+    const caughtUp =
+      building ||
+      snap === undefined ||
+      JSON.stringify(tips) === JSON.stringify(currentTips(sql));
+    if (!building && snap !== undefined)
+      RecordSql.metaSet(sql, "build_tips", undefined);
+    if (building || !caughtUp || RecordSql.gen(sql) !== g) arm(sql, now, now);
   });
 }
 
@@ -958,7 +978,8 @@ function conversation(
 function issuesFolderOf(sql: SqlStorage): string | null {
   const row = RecordSql.selectSummary(sql);
   if (row === undefined || row.githost === 0) return null;
-  return (JSON.parse(row.body) as Record_.Stored).issuesFolder;
+  // A summary from before the folders were kept has none: no folder until the next pass.
+  return (JSON.parse(row.body) as Partial<Record_.Stored>).issuesFolder ?? null;
 }
 
 /** GET /record/board: 404 for a project the record doesn't have. */
@@ -982,11 +1003,11 @@ function board(
 function similar(access: Repo.ContextAccess, title: string): Record_.Similar {
   const { sql } = access.context;
   const folder = issuesFolderOf(sql);
-  const closed =
+  const state =
     folder === null
-      ? null
-      : RecordSchema.effectiveSchema(sql, "", folder).state.closed;
-  return { items: RecordBoard.similar(sql, title, closed).map(fileOf) };
+      ? { key: "state", closed: null }
+      : RecordSchema.effectiveSchema(sql, "", folder).state;
+  return { items: RecordBoard.similar(sql, title, state).map(fileOf) };
 }
 
 export {
