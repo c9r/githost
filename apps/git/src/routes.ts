@@ -1,7 +1,7 @@
 // The git Worker's route table (lib's route-table.ts): smart HTTP's three paths, which git clients
 // reach signed out or with a raw credential in Basic auth. Each makes at most SUBREQUESTS
 // subrequests, by construction (serve.ts):
-//   1 the AnonLimiter, for a credential not yet verified (or none);
+//   1 a limiter: GitLimiter for none, AnonLimiter for a credential not yet verified;
 //   1 auth's verify, when the seal isn't cached;
 //   1 RepoService (refs, the fetch, or the push), and at most 2 more (serve.ts's MAX_REPO_CALLS):
 //   after grant-pending's wait, or grant-stale's one more verify (1).

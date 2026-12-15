@@ -130,7 +130,12 @@ function instanceFile(): string {
         // Chosen per instance by selfhost; any ids do here.
         ratelimits: r.ratelimits.map((l) => ({
           ...l,
-          namespaceId: l.binding === "AnonLimiter" ? "9001" : "9002",
+          namespaceId:
+            l.binding === "AnonLimiter"
+              ? "9001"
+              : l.binding === "GitLimiter"
+                ? "9003"
+                : "9002",
         })),
         containers: r.containers.map((c) => ({
           ...c,

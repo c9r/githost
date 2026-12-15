@@ -114,6 +114,9 @@ function env(auth: DomainStreamStub, limiter?: RateLimit): GitEnv {
     CredentialLimiter: limiter ?? {
       limit: () => Promise.resolve({ success: true }),
     },
+    GitLimiter: limiter ?? {
+      limit: () => Promise.resolve({ success: true }),
+    },
     SERVICE_KEYS: GIT.ring,
     PRINCIPAL_PUBLIC_KEYS,
     SERVICE_PUBLIC_KEYS,
@@ -267,7 +270,7 @@ describe("git's isolate caches and limiter", () => {
     expect(await deps.cachedSeal("ghp_cache")).toBeUndefined();
   });
 
-  it("charges what hasn't verified to the IP", async () => {
+  it("charges anonymous git to the IP's own git key, apart from the API's", async () => {
     const keys: string[] = [];
     const deps = gitDeps(
       env(fakeAuth([], 500, {}), {
@@ -280,7 +283,10 @@ describe("git's isolate caches and limiter", () => {
     );
     expect(await deps.admitAnonymous("192.0.2.1")).toBe(true);
     expect(await deps.admitAnonymous("192.0.2.1")).toBe(false);
-    expect(keys).toEqual([addressKey("192.0.2.1"), addressKey("192.0.2.1")]);
+    expect(keys).toEqual([
+      "git:" + addressKey("192.0.2.1"),
+      "git:" + addressKey("192.0.2.1"),
+    ]);
   });
 
   it("charges a credential check to the IP's verify key, which anonymous requests don't drain", async () => {

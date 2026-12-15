@@ -19,6 +19,7 @@ export interface Limiter {
 /** The limiters' periods, seconds (config/resources.ts): a refusal's Retry-After. */
 export const ANON_PERIOD_S = 60;
 export const CREDENTIAL_PERIOD_S = 10;
+export const GIT_PERIOD_S = 10;
 
 /**
  * Charge `key` once on `limiter`: whether it's still under. A limiter that fails lets the request
@@ -50,6 +51,17 @@ export async function chargeVerify(
   ip: string | null,
 ): Promise<boolean> {
   return await charge(limiter, "verify:" + addressKey(ip));
+}
+
+/**
+ * Charge anonymous git's own bucket for the address (GitLimiter): far looser than the API's, and
+ * apart from it, so clones and CI fetches never spend the address's API calls or page views.
+ */
+export async function chargeGit(
+  limiter: Limiter,
+  ip: string | null,
+): Promise<boolean> {
+  return await charge(limiter, "git:" + addressKey(ip));
 }
 
 /** Charge a verified credential's own bucket, keyed by its seal-cache key (its sha256). */
