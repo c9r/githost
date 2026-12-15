@@ -779,6 +779,12 @@ ines: geocoding: decide cache-ttl: honor
     .near .deep-near { inset: 0; width: auto; height: auto; }
     .deep-far :global(svg), .near .deep-near :global(svg) { top: auto; bottom: -1.5rem; left: 0; height: 26rem; min-width: 100%; }
   }
+  /* On a tablet the first screen is taller than a phone's, so the colony grows with it: at a phone's
+     size it left a third of the screen empty between the buttons and its head. */
+  @media (min-width: 40rem) and (max-width: 63.99rem) {
+    .hero { --ch: max(26rem, calc(var(--dh) * 0.64)); padding-bottom: calc(var(--ch) - 5rem); }
+    .deep-far :global(svg), .near .deep-near :global(svg) { height: var(--ch); }
+  }
   /* The far colonies' depth, given back as a blur on their layer (the kit draws them sharp): their
      few units of blur, at the drawing's scale on a first screen (about 1.6). */
   .deep-far { filter: blur(calc(var(--soft) * 1.6px)); }
