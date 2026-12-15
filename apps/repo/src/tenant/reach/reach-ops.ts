@@ -38,7 +38,9 @@ import {
   type Role,
   type RoleAnswer,
   type RoleQuery,
-  type Via,
+  type Source,
+  type PeopleQuery,
+  type InvitationsQuery,
   type RolesAnswer,
   type TeamsWhichAnswer,
   type TeamsExpandAnswer,
@@ -280,6 +282,8 @@ function bulkAccess(
       });
       ViewsOps.standingChanged(context, g.id, now);
     }
+    // Their logins, for the people list's order.
+    if (grants.length > 0) ReachLoginsOps.joined(context, now);
     if (grants.length > 0)
       context.entity = {
         ...context.entity,
@@ -362,7 +366,7 @@ function putMember(
   // An account this Tenant holds is known by kind (the org's own agents live here). Any other is
   // invited, and only a person's seal can accept, so every member is a person either way.
   const known = DirectorySql.selectAccount(context.sql, accountId);
-  if (known !== undefined && known.kind !== "User")
+  if (isAgentId(accountId) || (known !== undefined && known.kind !== "User"))
     refuse(422, "not-a-user", "Only a person can be an organization's member");
   return context.storage.transactionSync(() => {
     const current = ReachSql.selectMember(context.sql, accountId);
@@ -606,6 +610,7 @@ function putAccess(
       epoch: TenantSql.bumpEpoch(context.sql),
     };
     ViewsOps.standingChanged(context, accountId, Date.now());
+    ReachLoginsOps.joined(context, Date.now());
   });
 }
 
@@ -627,47 +632,154 @@ function removeAccess(
   });
 }
 
-/** `GET /reach/people`: who reaches a repository and how, a page by account id. */
-function people(
-  access: Tenant.ContextAccess,
-  repoId: number,
-  via: Via | null,
-  after: number,
-  limit: number,
-): PeopleAnswer {
+/** Logins one people page looks at, at most: a page is read within one window of the login order. */
+const PEOPLE_WINDOW = 1_000;
+/** Team sources one person's row names, at most (by slug). */
+const PEOPLE_TEAMS = 20;
+
+/** A people cursor: `<accountId>.<login lowered>` (a login has no dot, but read past the first). */
+function loginKeyOf(cursor: string | null): ReachSql.LoginKey | null {
+  if (cursor === null || cursor === "") return null;
+  const dot = cursor.indexOf(".");
+  const accountId = Number(cursor.slice(0, dot));
+  if (dot < 1 || !Number.isSafeInteger(accountId))
+    refuse(400, "contract", "Bad cursor");
+  return { accountId, login: cursor.slice(dot + 1) };
+}
+
+const cursorOf = (k: ReachSql.LoginKey): string =>
+  String(k.accountId) + "." + k.login;
+
+const keyAfter = (a: ReachSql.LoginKey, b: ReachSql.LoginKey): boolean =>
+  a.login > b.login || (a.login === b.login && a.accountId > b.accountId);
+
+/**
+ * `GET /reach/people`: who holds a role on a repository, by login, as main's people page and
+ * GitHub's collaborators list have it. Anyone who reads it may ask, but not someone who reads it
+ * only because it's public (403: they see its owner); a reader outside the owning org who can't
+ * write sees only direct grants and the owner (`trimmed`), and may not list outside collaborators.
+ * Each person carries every source of its role, a team by slug. The page reads one window of
+ * PEOPLE_WINDOW logins, so it may be short, even empty, with `next` to follow.
+ */
+function people(access: Tenant.ContextAccess, q: PeopleQuery): PeopleAnswer {
   const context = access.context;
-  requireRepo(context, repoId);
-  TenantAuth.requireRepoAdmin(access, repoId);
+  const { sql } = context;
+  requireRepo(context, q.repoId);
+  const reader = TenantAuth.principalOf(access);
+  if (
+    ReachSql.rankOn(sql, q.repoId, reader.id, {
+      public: true,
+      direct: true,
+    }) === 0
+  )
+    refuse(404, "not-found", "No such repository here");
+  const own = ReachSql.rankOn(sql, q.repoId, reader.id, {
+    public: false,
+    direct: true,
+  });
+  if (own === 0)
+    refuse(
+      403,
+      "forbidden",
+      "Must have push access to view repository collaborators.",
+    );
+  const owner = ReachSql.repoOwner(sql, q.repoId);
+  const orgOwned = owner?.kind === "Organization";
+  const trimmed =
+    orgOwned &&
+    ReachSql.selectMember(sql, reader.id) === undefined &&
+    own < ReachSql.rankOf("write");
+  if (trimmed && q.affiliation === "outside")
+    refuse(
+      403,
+      "forbidden",
+      "Only the organization's members and the repository's writers can list its outside collaborators.",
+    );
+  const base = orgOwned ? ReachSql.selectBase(sql) : null;
+  // Trimmed, only direct grants and the owner show: the org's members and teams aren't listed.
+  const scope = trimmed ? "direct" : q.affiliation;
+  // The owner and an owning agent's person administer it; an org isn't a person, and isn't listed.
+  const owners: ReachSql.LoginKey[] =
+    owner === undefined || orgOwned || scope === "outside"
+      ? []
+      : [
+          {
+            accountId: owner.ownerId,
+            login: (owner.login ?? "").toLowerCase(),
+          },
+          ...(owner.personId === null
+            ? []
+            : [
+                {
+                  accountId: owner.personId,
+                  login: (owner.personLogin ?? "").toLowerCase(),
+                },
+              ]),
+        ];
+  const after = loginKeyOf(q.after);
+  const through = ReachSql.loginsWindowEnd(sql, after, PEOPLE_WINDOW);
+  const found = ReachSql.peopleByLogin(
+    sql,
+    q.repoId,
+    scope,
+    !orgOwned ? "none" : base !== null ? "all" : "owners",
+    after,
+    through,
+    q.limit + 1,
+  );
+  const keys = new Map(found.map((k) => [k.accountId, k]));
+  for (const o of owners)
+    if (
+      !keys.has(o.accountId) &&
+      (after === null || keyAfter(o, after)) &&
+      (through === null || !keyAfter(o, through))
+    )
+      keys.set(o.accountId, o);
+  const ordered = [...keys.values()].sort((a, b) =>
+    keyAfter(a, b) ? 1 : keyAfter(b, a) ? -1 : 0,
+  );
+  const page = ordered.slice(0, q.limit);
+  const last = page.at(-1);
+  const next =
+    ordered.length > q.limit && last !== undefined
+      ? cursorOf(last)
+      : through === null
+        ? null
+        : cursorOf(through);
+  const isOwner = new Set(owners.map((o) => o.accountId));
   const out: Person[] = [];
-  let cursor = after;
-  // Scan candidates a page at a time until the page fills or they run out (≤ 4 scans of 100).
-  for (let scans = 0; scans < 4 && out.length < limit; scans++) {
-    const ids = ReachSql.candidates(context.sql, repoId, cursor, 100);
-    for (const id of ids) {
-      cursor = id;
-      const ways = ReachSql.vias(context.sql, repoId, id);
-      if (via !== null && !ways.includes(via)) continue;
-      const rank = ReachSql.rankOn(context.sql, repoId, id, {
-        public: false,
-        direct: true,
-      });
-      const personRole = ReachSql.roleAt(rank);
-      if (personRole === null) continue;
-      const grant = ReachSql.selectAccess(context.sql, repoId, id);
-      out.push({
-        accountId: id,
-        role: personRole,
-        via: ways,
-        refs: grant === undefined ? null : ReachSql.patterns(grant.refs),
-        paths: grant === undefined ? null : ReachSql.patterns(grant.paths),
-      });
-      if (out.length === limit) break;
+  for (const k of page) {
+    const sources: Source[] = [];
+    if (isOwner.has(k.accountId))
+      sources.push({ kind: "owner", role: "admin" });
+    if (orgOwned && !trimmed) {
+      const m = ReachSql.selectMember(sql, k.accountId);
+      if (m?.role === "owner") sources.push({ kind: "org", role: "admin" });
+      else if (m !== undefined && base !== null)
+        sources.push({ kind: "org", role: base });
+      for (const t of ReachSql.teamSources(
+        sql,
+        q.repoId,
+        k.accountId,
+        PEOPLE_TEAMS,
+      ))
+        sources.push({ kind: "team", team: t.slug, role: t.role });
     }
-    if (ids.length < 100) {
-      return { people: out, next: out.length === limit ? cursor : null };
-    }
+    const grant = ReachSql.selectAccess(sql, q.repoId, k.accountId);
+    if (grant !== undefined) sources.push({ kind: "direct", role: grant.role });
+    // Highest first; the person's role is the first's.
+    sources.sort((a, b) => ReachSql.rankOf(b.role) - ReachSql.rankOf(a.role));
+    const top = sources[0];
+    if (top === undefined) continue;
+    out.push({
+      accountId: k.accountId,
+      role: top.role,
+      sources,
+      refs: grant === undefined ? null : ReachSql.patterns(grant.refs),
+      paths: grant === undefined ? null : ReachSql.patterns(grant.paths),
+    });
   }
-  return { people: out, next: cursor };
+  return { people: out, next, trimmed };
 }
 
 /** Most assignable ids one read answers: what the directory's assignable() names in one query. */
@@ -765,6 +877,9 @@ function invite(
       ? (requireOrg(context), TenantAuth.requireOwner(access))
       : (requireRepo(context, i.repoId ?? 0),
         TenantAuth.requireRepoAdmin(access, i.repoId ?? 0));
+  // Only a person's seal accepts an org invitation: an agent's could never be accepted.
+  if (i.kind === "org" && isAgentId(i.inviteeId))
+    refuse(422, "not-a-user", "Only a person can be an organization's member");
   return context.storage.transactionSync(() => {
     const made = toInvitation(
       written(
@@ -807,6 +922,7 @@ function written(
  */
 function invitations(
   access: Tenant.ContextAccess,
+  q: InvitationsQuery,
   now: number,
 ): InvitationsAnswer {
   const p = TenantAuth.principalOf(access);
@@ -834,7 +950,8 @@ function invitations(
   for (let read = 0; read < MAX_INVITATIONS;) {
     const page = ReachSql.listInvitations(
       sql,
-      null,
+      q.repoId ?? null,
+      q.kind ?? null,
       now,
       after,
       INVITATIONS_LISTED,
@@ -957,6 +1074,7 @@ async function accept(
         paths: null,
       });
       ViewsOps.standingChanged(context, row.inviteeId, now);
+      ReachLoginsOps.joined(context, now);
     }
     return null;
   });
