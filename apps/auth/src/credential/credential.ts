@@ -4,13 +4,22 @@
 // The format (scoped-agents.md, phase 2): `gh<k>_` + 43 base64url characters (256 random bits) +
 // `.<v>.<accountId>`. The id tail routes a token straight to its account's object with no lookup;
 // `v` is the format's version, so a later change is told apart without guessing. The secret is
-// never stored: a token is found by its SHA-256, hex (256-bit secrets need no KDF).
+// never stored: a token is found by the SHA-256 of its whole text, tail included, hex (256-bit
+// secrets need no KDF). The tail picks the object, so the object checks it too: verify compares the
+// parsed id with its own before the lookup, and the hash covers the tail, so a token whose tail was
+// changed to another account's id matches nothing there.
 //
-// The format before phase 2 ended in the account's login instead. The gateway refuses it on its
-// shape alone, before any lookup, so the refusal says nothing about whether a login exists.
+// Shapes verify refuses on sight, before any lookup, with the one 401 (`refusalOf`): the format
+// before phase 2 (login-tailed), a job token (`ghs_`, repo's; it never reaches auth), a runner
+// credential (`ghn_`, which /runner/verify takes), and the connector's refresh tokens and codes
+// (which only /connector/token takes).
+//
+// The format before phase 2 ended in the account's login instead. It is refused on its shape alone,
+// so the refusal says nothing about whether a login exists.
 
 import type * as Account from "../account/account.ts";
 import type * as Rate from "../ratelimit/ratelimit.ts";
+import type * as Routes from "../routes.ts";
 
 /**
  * p: a personal access token; s: a web session (`gho_`, GitHub's OAuth user-token prefix); u, r and
@@ -21,6 +30,14 @@ type TokenKind = "p" | "s" | "u" | "r" | "c" | "a";
 
 /** The kinds kept in the Token table. */
 type StoredTokenKind = "p" | "s";
+
+/**
+ * The kinds POST /verify takes as its bearer: personal tokens, web sessions, the connector's access
+ * tokens (mcp's OAuth clients), and agents' session tokens (an agent working on its runner).
+ */
+type VerifiedTokenKind = "p" | "s" | "u" | "a";
+
+const VERIFIED_KINDS: ReadonlySet<TokenKind> = new Set(["p", "s", "u", "a"]);
 
 /** The format version this release mints. */
 const TOKEN_VERSION = 1;
@@ -103,15 +120,72 @@ type TokenRow = {
   readonly createdAt: number;
 };
 
+/** A stored row that doesn't decode: the row is damaged, never the caller's error. */
+function malformed(column: string): Error {
+  return new Error("token row: malformed " + column);
+}
+
+function decodePermissions(text: string): TokenLimits["permissions"] {
+  const value: unknown = JSON.parse(text);
+  if (typeof value !== "object" || value === null || Array.isArray(value))
+    throw malformed("permissions");
+  const entries: [string, unknown][] = Object.entries(value);
+  const permissions: Record<string, "read" | "write"> = {};
+  for (const [name, level] of entries) {
+    if (level !== "read" && level !== "write") throw malformed("permissions");
+    permissions[name] = level;
+  }
+  return permissions;
+}
+
+function decodeRepositories(text: string): TokenLimits["repositories"] {
+  const value: unknown = JSON.parse(text);
+  if (value === "all") return "all";
+  if (!Array.isArray(value)) throw malformed("repositories");
+  const items: unknown[] = value;
+  const ids: number[] = [];
+  for (const id of items) {
+    if (typeof id !== "number" || !Number.isSafeInteger(id))
+      throw malformed("repositories");
+    ids.push(id);
+  }
+  return ids;
+}
+
+function decodeStrings(column: string, text: string | null): string[] | null {
+  if (text === null) return null;
+  const value: unknown = JSON.parse(text);
+  if (!Array.isArray(value)) throw malformed(column);
+  const items: unknown[] = value;
+  const strings: string[] = [];
+  for (const item of items) {
+    if (typeof item !== "string") throw malformed(column);
+    strings.push(item);
+  }
+  return strings;
+}
+
+/** A row as a token; a row that doesn't decode throws rather than pass for one. */
 function fromTokenRow(row: TokenRow): TokenVal {
   return {
     ...row,
     full: row.full !== 0,
-    permissions: JSON.parse(row.permissions) as TokenLimits["permissions"],
-    repositories: JSON.parse(row.repositories) as TokenLimits["repositories"],
-    refs: row.refs === null ? null : (JSON.parse(row.refs) as string[]),
-    paths: row.paths === null ? null : (JSON.parse(row.paths) as string[]),
+    permissions: decodePermissions(row.permissions),
+    repositories: decodeRepositories(row.repositories),
+    refs: decodeStrings("refs", row.refs),
+    paths: decodeStrings("paths", row.paths),
   };
+}
+
+/** SHA-256 of the token's whole text, tail included, hex: how a token is found. */
+async function hashToken(token: string): Promise<string> {
+  const digest = await crypto.subtle.digest(
+    "SHA-256",
+    new TextEncoder().encode(token),
+  );
+  return Array.from(new Uint8Array(digest), (b) =>
+    b.toString(16).padStart(2, "0"),
+  ).join("");
 }
 
 /** A new token's text for account `accountId`. */
@@ -134,6 +208,25 @@ function parseToken(token: string): ParsedToken | undefined {
   const accountId = Number(match[4]);
   if (kind === undefined || !Number.isSafeInteger(accountId)) return undefined;
   return { kind, version, accountId };
+}
+
+/** The one refusal of a credential: the same body whatever was wrong with it. */
+const BAD_CREDENTIALS = {
+  type: "bad_credentials",
+  message: "Bad credentials",
+} as const;
+
+/**
+ * What a bearer for POST /verify names, or null when its shape alone refuses it: not this format
+ * (login-tailed, a job token, a runner credential, anything else) or a kind verify doesn't take.
+ * Refused with BAD_CREDENTIALS before any lookup, so a refusal looks the same however it came.
+ * The client calls it before choosing the object; the object calls it again, and then checks that
+ * the id is its own.
+ */
+function verifiable(token: string): ParsedToken | null {
+  const parsed = parseToken(token);
+  if (parsed === undefined || !VERIFIED_KINDS.has(parsed.kind)) return null;
+  return parsed;
 }
 
 /** Is `token` in the format before phase 2 (login-tailed)? Decided on its shape alone. */
@@ -161,25 +254,39 @@ const TOUCH_MS = 60 * 1000;
 type TokenView = Omit<TokenVal, "hash">;
 
 /**
- * POST /verify's body; the raw credential is the request's bearer. `aud` names the objects the
- * seal is for: 1 to 5 object names, or 422. `meter` is what the request costs; null charges nothing.
+ * POST /verify's body; the raw credential is the request's bearer. `aud` names the Workers the seal
+ * is for, the ones the front will call (git's is `["repo"]`): 1 to 5, or 422. A seal is never bound
+ * to an object; a fine-grained token's reach is its limits in the seal, which each Domain checks
+ * against its own id. `meter` is what the request costs; null charges nothing.
  */
 interface CredentialVerifyBody {
-  readonly aud: readonly string[];
+  readonly aud: readonly Routes.Issuer[];
   readonly rid: string;
   readonly meter: Rate.Meter | null;
 }
 
+/** Who a credential is: identity only, never authority (no site-admin; that's asked per call). */
+interface CredentialPrincipal {
+  readonly accountId: number;
+  readonly login: string;
+  readonly type: Account.Type;
+  /** An owned agent's owner; null for people and organizations. */
+  readonly ownerId: number | null;
+}
+
 /**
  * POST /verify's answer. `seal` is null when the rate limit refused (`rate.refused` says which).
- * `token` is the token's own limits, for the front's headers and its own checks; null for a
- * session. The seal carries the same limits to the Domains it's for.
+ * `limits` is a fine-grained personal token's narrowing, `scopes` a connector token's; both null
+ * otherwise. The seal carries the same to the Workers it's for.
  */
 interface CredentialVerified {
   readonly seal: string | null;
-  readonly account: Account.Val;
-  readonly kind: StoredTokenKind;
-  readonly token: TokenView | null;
+  readonly principal: CredentialPrincipal;
+  readonly kind: VerifiedTokenKind;
+  readonly limits: TokenLimits | null;
+  readonly scopes: readonly string[] | null;
+  /** When the credential stops working; null: never (a token with no expiry). */
+  readonly expiresAt: number | null;
   readonly rate: Rate.State | null;
 }
 
@@ -216,6 +323,7 @@ interface CredentialTokenList {
 export type {
   TokenView as View,
   CredentialVerifyBody as VerifyBody,
+  CredentialPrincipal as Principal,
   CredentialVerified as Verified,
   CredentialSessionOpened as SessionOpened,
   CredentialTokenCreateBody as TokenCreateBody,
@@ -225,6 +333,7 @@ export type {
 export type {
   TokenKind as Kind,
   StoredTokenKind as StoredKind,
+  VerifiedTokenKind as VerifiedKind,
   ParsedToken as Parsed,
   TokenRef as Ref,
   TokenLimits as Limits,
@@ -234,6 +343,9 @@ export type {
 };
 export {
   fromTokenRow as fromRow,
+  hashToken as hash,
+  verifiable,
+  BAD_CREDENTIALS,
   mintToken as mint,
   parseToken as parse,
   isLoginTailed,
