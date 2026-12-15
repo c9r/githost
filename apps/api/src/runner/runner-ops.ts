@@ -70,19 +70,27 @@ async function postJobLog(
     Number(jobId),
     {
       bytes: Number(length),
-      body:
-        call.request.body ??
-        new ReadableStream<Uint8Array>({
-          start(c) {
-            c.close();
-          },
-        }),
+      body: streamOf(call.request.body),
     },
   );
   return new Response(JSON.stringify(job), {
     status: 200,
     headers: { "Content-Type": "application/json; charset=utf-8" },
   });
+}
+
+/** A request's body as the upload streams it: an empty stream for none. */
+function streamOf(
+  body: ReadableStream<Uint8Array> | null,
+): ReadableStream<Uint8Array> {
+  return (
+    body ??
+    new ReadableStream<Uint8Array>({
+      start(c) {
+        c.close();
+      },
+    })
+  );
 }
 
 export type { RunnerCall };

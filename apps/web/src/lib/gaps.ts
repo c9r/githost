@@ -204,14 +204,6 @@ export const GAPS = {
       "a maintainer's Access page says the teams are there, not which; People, with its sources, teams and login paging, is the Tenant's own",
     closes: "plat-git (Tenant.repoTeams for a repository's maintainers)",
   },
-  "repo-row-facts": {
-    missing:
-      "a repository's last push (who and to which ref), its ref count and its open pull requests, on the directory's entry",
-    meanwhile:
-      "/repos rows say when a repository was last pushed, not who pushed or where, and no ref or pull request counts",
-    closes:
-      "plat-git (repo/facts into Directory.RepoEntry: lastPush, refs, openPulls)",
-  },
   "admin-principals": {
     missing:
       "a site administrator's /agents as main had it: every account in the directory by login, with how many repositories each reaches (its home's count)",
