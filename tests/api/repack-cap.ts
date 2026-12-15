@@ -18,6 +18,7 @@ import { fileURLToPath } from "node:url";
 import type { ChildProcess } from "node:child_process";
 import type { Principal, ShResult } from "./types.ts";
 import { servePort } from "../port.ts";
+import { oldGateway } from "../../scripts/old-gateway.ts";
 
 // An empty variable counts as unset.
 const env = (k: string): string | undefined =>
@@ -119,7 +120,7 @@ async function until<T>(
 
 async function serve(): Promise<ChildProcess> {
   const log = createWriteStream(join(tmp, "serve.log"));
-  const child = spawn("pnpm", ["acceptance:serve"], {
+  const child = spawn(process.execPath, oldGateway(), {
     cwd: root,
     env: {
       ...process.env,
