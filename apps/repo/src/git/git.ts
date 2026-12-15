@@ -86,6 +86,10 @@ type ReceiveStarted =
         readonly bypass: readonly string[];
         /** A path-limited writer's scopes, which commit checks the engine's answer against. */
         readonly scopes: readonly PathScope[];
+        /** The refs where this writer may not change the hooks (HOOKS_PATH): commit checks them. */
+        readonly hooksRule: readonly string[];
+        /** The writer is an admin: past a rule that doesn't enforce admins, it may force-push. */
+        readonly admin: boolean;
       };
     };
 
@@ -124,6 +128,8 @@ type ReceiveOutcome =
       readonly carriedBy: readonly number[] | null;
       /** The pack's distinct Agent-Session trailer URLs, at most 20 (the engine's), for pulls' provenance. */
       readonly sessions: readonly string[];
+      /** The default branch, when the push changes its `.githost/` (the engine's hooks.githost); else null. */
+      readonly githost: string | null;
     };
 
 /** One pushed branch's changed paths as the commit step reads them; `changed` null: unknown. */
@@ -142,6 +148,10 @@ interface ReceiveCommit {
   /** The refs whose pull request requirement can() let this push bypass. */
   readonly bypass: readonly string[];
   readonly scopes: readonly PathScope[];
+  /** The refs where this writer may not change the hooks (start's `hooksRule`). */
+  readonly hooksRule: readonly string[];
+  /** The writer is an admin (start's `admin`). */
+  readonly admin: boolean;
   readonly outcome: ReceiveOutcome;
   /** The push's `-o session=`, validated and normalized by RepoService; null without one. */
   readonly session: string | null;

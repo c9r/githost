@@ -297,6 +297,7 @@ function outcome(v: unknown): ReceiveOutcome {
     commits: oids(v.commits, "outcome.commits"),
     carriedBy: carriedBy(v.carriedBy, v.commits),
     sessions: strings(v.sessions, "outcome.sessions"),
+    githost: nullableStr(v.githost, "outcome.githost"),
   };
 }
 
@@ -324,6 +325,8 @@ function parseReceiveCommit(body: unknown): ReceiveCommit {
     refused: refReports(body.refused, "refused"),
     bypass: strings(body.bypass, "bypass"),
     scopes: scopes(body.scopes),
+    hooksRule: strings(body.hooksRule, "hooksRule"),
+    admin: bool(body.admin, "admin"),
     outcome: outcome(body.outcome),
     // Absent from an older RepoService: no session named.
     session:

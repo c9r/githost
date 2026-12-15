@@ -577,6 +577,10 @@ function checkRef(
       `push to ${outside.join(" or ")}, or open a pull request (git push origin HEAD:refs/for/<branch>)`,
     );
   if (rule.ref !== "write" && rule.ref !== "merge") return null;
+  // Kept tips (main's ARCHIVE_PREFIX): the server's alone, whoever writes, so a pushed ref never
+  // passes for one. The server's own writes don't come through can().
+  if (ref.startsWith("refs/archive/"))
+    refuse(403, "forbidden", "refs/archive/* is kept by the server");
   const rules = ProtectionSql.list(access.context.sql).map(protectionSummary);
   if (rule.ref === "merge") return mergeBypass(f, role, rules, ref);
   if (queueOwns(rules, ref))
@@ -613,7 +617,13 @@ function checkRef(
     (id !== null && p.bypass.includes(id)) ||
     p.bypassTeams.some((t) => teams.includes(t)) ||
     (role === "admin" && !p.enforceAdmins);
-  if (params.force === true && !p.forcePushes && !bypass)
+  // Force pushes past the rule are an admin's alone where admins aren't enforced, as on GitHub: a
+  // pull request bypass doesn't cover them (rev-git's G-git-41).
+  if (
+    params.force === true &&
+    !p.forcePushes &&
+    !(role === "admin" && !p.enforceAdmins)
+  )
     refuse(
       403,
       "forbidden",
