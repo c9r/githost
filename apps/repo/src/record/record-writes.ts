@@ -119,12 +119,17 @@ function note(
         RecordSql.deleteFile(sql, f.path);
         continue;
       }
+      // The blob the commit wrote: a write that follows, before the pass, names it as its base.
+      const oid = committed.blobs[f.path];
+      if (oid === undefined)
+        throw new Error("the commit wrote no blob at " + f.path);
       const { front, body } = RecordText.frontMatter(f.text);
       const cut = RecordText.bodyOf(body);
       const file: CodeRecordFile = {
         path: f.path,
         project: f.project,
         kind: f.kind,
+        oid,
         ...(f.issue === undefined ? {} : { issue: f.issue }),
         title: RecordText.titleOf(front, body, f.path),
         front: Object.fromEntries(

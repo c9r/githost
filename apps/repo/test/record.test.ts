@@ -44,10 +44,7 @@ type EngineProject = Extract<
   { config: unknown }
 >["projects"][number];
 /** An issue, comment, readme or schema file as the engine reports it. */
-type IssueFile = Exclude<
-  CodeRecordFile,
-  { deleted: true } | { kind: "decision" }
->;
+type IssueFile = Extract<CodeRecordFile, { kind: "issue" | "comment" }>;
 
 /** An engine that answers the record pass from `answers`, in order, recording each call's params. */
 function scripted(
@@ -114,6 +111,7 @@ function issue(path: string, over: Partial<IssueFile> = {}): CodeRecordFile {
     front: { state: "open" },
     body: "It overflows.",
     body_truncated: false,
+    oid: "f".repeat(40),
     ...over,
   };
 }
@@ -451,6 +449,7 @@ describe("record: reading it", () => {
                     front: {},
                     body: "Done on my side.",
                     body_truncated: false,
+                    oid: "c".repeat(40),
                     added_by: commit(B, SECOND + 1_000, "carol@example.com"),
                     changed_by: commit(B, SECOND + 1_000, "carol@example.com"),
                   },
@@ -717,6 +716,7 @@ describe("record: whom a diff tells", () => {
                     front: {},
                     body: "On it.",
                     body_truncated: false,
+                    oid: "c".repeat(40),
                     added_by: commit(
                       "d".repeat(40),
                       SECOND,
@@ -2911,6 +2911,12 @@ describe("record: what web's issue page and overview read", () => {
         issue("issues/soon.md", {
           title: "Soon",
           front: { state: "review", assignees: ["@Bob"], due: "2999-01-02" },
+          oid: "2".repeat(40),
+        }),
+        // A due that isn't a date is never past, though "1 week" sorts before today as text.
+        issue("issues/vague.md", {
+          title: "Vague",
+          front: { state: "todo", assignees: ["bob"], due: "1 week" },
         }),
       ];
       const access = withEngine(
@@ -2936,10 +2942,9 @@ describe("record: what web's issue page and overview read", () => {
       };
     });
     expect(out.oid).toBe("1".repeat(40));
-    // An engine that sends no blob id leaves it unknown.
-    expect(out.soonOid).toBeNull();
+    expect(out.soonOid).toBe("2".repeat(40));
     expect(out.schema).toEqual({
-      state: { key: "state", closed: "done" },
+      state: { key: "state", open: "todo", closed: "done" },
       due: "due",
       parent: "parent",
       rank: "rank",
@@ -2947,6 +2952,171 @@ describe("record: what web's issue page and overview read", () => {
     expect(out.forYou).toEqual([
       ["issues/late.md", "todo", "2000-01-02", true],
       ["issues/soon.md", "review", "2999-01-02", false],
+      ["issues/vague.md", "todo", "1 week", false],
     ]);
+  });
+});
+
+describe("record: what web's board reads of a card's family and the page (web-collab's six fields)", () => {
+  it("gives each card its parent, children by their own schemas, whether it moves, and its own schema; the page its README and whether columns change", async () => {
+    const out = await withCollab(async (plain) => {
+      const base = full(A, null);
+      if (!("config" in base)) throw new Error("a full answer has its config");
+      const root = base.projects[0];
+      if (root === undefined) throw new Error("a full answer has its root");
+      const at = (path: string, body: string): CodeRecordFile => ({
+        path,
+        project: path.startsWith("app/") ? "app" : "",
+        kind: "issue_schema",
+        title: "",
+        front: {},
+        body,
+        body_truncated: false,
+      });
+      const answer: CodeRecordAnswer = {
+        ...base,
+        projects: [root, { ...root, path: "app", name: "app", parent: "" }],
+        issues: index(A, [
+          at(
+            "issues/schema.yaml",
+            "properties:\n  state:\n    enum: [todo, doing, done]\n",
+          ),
+          at(
+            "app/issues/schema.yaml",
+            "x-githost:\n  state: stage\n  due: by\nproperties:\n  stage:\n    enum: [new, built]\n",
+          ),
+          {
+            path: "issues/README.md",
+            project: "",
+            kind: "issue_readme",
+            title: "Issues",
+            front: {},
+            body: "What we're fixing.",
+            body_truncated: false,
+          },
+          issue("issues/epic.md", { title: "Epic", front: { state: "todo" } }),
+          issue("issues/a.md", {
+            title: "A",
+            front: { state: "done", parent: "epic.md" },
+          }),
+          issue("issues/b.md", {
+            title: "B",
+            front: { state: "todo", parent: "./epic.md", due: "2000-01-01" },
+          }),
+          // Closed and past its date by its own project's keys, not the page's.
+          issue("app/issues/c.md", {
+            project: "app",
+            title: "C",
+            front: { stage: "built", by: "2000-01-01", parent: "/issues/epic.md" },
+          }),
+          issue("issues/d.md", {
+            title: "D",
+            front: { state: "doing", parent: "gone.md" },
+          }),
+          issue("issues/e.md", {
+            title: "E",
+            front: { state: "doing" },
+            branch: "feature",
+          }),
+        ]),
+      };
+      const access = withEngine(plain, scripted([answer], []));
+      push(access, ZERO, A, T0);
+      await RecordOps.compute(access, T0);
+      const now = Date.UTC(2026, 11, 15);
+      return {
+        writer: RecordOps.board(
+          access,
+          "",
+          null,
+          now,
+          null,
+          (p) => p !== "issues/b.md",
+        ),
+        reader: RecordOps.board(access, "", null, now),
+        app: RecordOps.board(
+          access,
+          "app",
+          null,
+          now,
+          null,
+          (p) => !p.startsWith("app/"),
+        ),
+      };
+    });
+    const cards = (b: Record_.Board) =>
+      Object.fromEntries(
+        b.columns.flatMap((c) =>
+          c.cards.map((x) => [
+            x.path,
+            {
+              parent: x.parent,
+              children: x.children,
+              movable: x.movable,
+              schema: x.schema,
+            },
+          ]),
+        ),
+      );
+    expect(cards(out.writer)).toEqual({
+      "issues/epic.md": {
+        parent: null,
+        children: { total: 3, closed: 2, late: 1 },
+        movable: true,
+        schema: null,
+      },
+      "issues/a.md": {
+        parent: { path: "issues/epic.md", title: "Epic" },
+        children: null,
+        movable: true,
+        schema: null,
+      },
+      "issues/b.md": {
+        parent: { path: "issues/epic.md", title: "Epic" },
+        children: null,
+        movable: false,
+        schema: null,
+      },
+      "app/issues/c.md": {
+        parent: { path: "issues/epic.md", title: "Epic" },
+        children: null,
+        movable: true,
+        schema: {
+          project: "app",
+          column: "stage",
+          order: "rank",
+          due: "by",
+          states: ["new", "built"],
+        },
+      },
+      "issues/d.md": {
+        parent: { path: "issues/gone.md", title: null },
+        children: null,
+        movable: true,
+        schema: null,
+      },
+      // On a branch: the board can't move it on the default one.
+      "issues/e.md": {
+        parent: null,
+        children: null,
+        movable: false,
+        schema: null,
+      },
+    });
+    expect(out.writer.description).toEqual({
+      path: "issues/README.md",
+      markdown: "What we're fixing.",
+      truncated: false,
+      branch: null,
+    });
+    expect(out.writer.columnsEditable).toBe(true);
+    expect(
+      out.reader.columns.flatMap((c) => c.cards.map((x) => x.movable)),
+    ).not.toContain(true);
+    expect(out.reader.columnsEditable).toBe(false);
+    // A project's own page: its schema is the page's, it has no README, and its schema file is out of reach.
+    expect(cards(out.app)["app/issues/c.md"]?.schema).toBeNull();
+    expect(out.app.description).toBeNull();
+    expect(out.app.columnsEditable).toBe(false);
   });
 });

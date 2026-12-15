@@ -27,26 +27,6 @@ interface ListAsk {
 /** Where a card sits: dated (0) or undated (1), then where it begins (its start, else its due), due and path. */
 type Place = readonly [number, string, string, string];
 
-/**
- * A `parent:` value resolved like a Markdown link from the issue file at `from`: relative to its
- * folder, a leading `/` from the repository's root, `.` and `..` followed, a `#fragment` dropped.
- * Null when it leaves the repository or names no Markdown file.
- */
-function resolveParent(from: string, value: string): string | null {
-  const v = value.trim().replace(/#.*$/, "");
-  if (v === "" || /^[a-z][a-z0-9+.-]*:/i.test(v)) return null;
-  const out = v.startsWith("/") ? [] : from.split("/").slice(0, -1);
-  for (const seg of v.replace(/^\/+/, "").split("/")) {
-    if (seg === "" || seg === ".") continue;
-    if (seg === "..") {
-      if (out.length === 0) return null;
-      out.pop();
-    } else out.push(seg);
-  }
-  const path = out.join("/");
-  return path.endsWith(".md") ? path : null;
-}
-
 /** Order two places: dated before undated, then start, due and path ("" sorts as no date, last). */
 function compare(a: Place, b: Place): number {
   for (let i = 0; i < 4; i++) {
@@ -168,7 +148,7 @@ function readList(
       r,
       front,
       item,
-      parent: written === null ? null : resolveParent(r.path, written),
+      parent: written === null ? null : RecordBoard.resolveParent(r.path, written),
     };
   });
   const titles = new Map(all.map((r) => [r.path, r.title]));
@@ -283,4 +263,4 @@ function readList(
 }
 
 export type { ListAsk };
-export { readList, resolveParent };
+export { readList };

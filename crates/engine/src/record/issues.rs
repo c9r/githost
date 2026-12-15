@@ -82,8 +82,9 @@ impl Kind {
 pub(super) type Sources = BTreeMap<String, (String, ObjectId)>;
 
 /// How index files are read: change it when a file reads differently (2: empty front-matter lists
-/// kept; 3: schema files; 4: a branched project's issues are its branch and main, unioned).
-const READING: &str = "4\0";
+/// kept; 3: schema files; 4: a branched project's issues are its branch and main, unioned; 5:
+/// issues and comments carry their blob id, an edit's base).
+const READING: &str = "5\0";
 
 /// The places an index is built for, and which projects read their issues from a branch: a change
 /// makes the next pass a rebuild.
@@ -601,8 +602,9 @@ impl Rec<'_> {
     }
 
     /// One index file: path, project, kind, title, front matter, and its body (after the front
-    /// matter, ≤ BODY_BYTES); a decision also its blob id and at most OPTIONS options; a comment
-    /// (`issue`: the issue it is on) its issue's path.
+    /// matter, ≤ BODY_BYTES); an issue, a comment and a decision also their blob id (`oid`: what
+    /// an edit names as its base, so one made since is refused rather than overwritten); a
+    /// decision at most OPTIONS options; a comment (`issue`: the issue it is on) its issue's path.
     fn file(&self, path: &str, project: &str, kind: Kind, id: ObjectId, issue: Option<&str>) -> Res<Value> {
         // An issue folder's schema file: its text, whole up to SCHEMA_BYTES, for the gateway to parse.
         if kind == Kind::Issue && is_schema(path) && !path.ends_with(".md") {
@@ -617,7 +619,7 @@ impl Rec<'_> {
         // In a comment folder everything is a comment, a README included.
         if let Some(issue) = issue {
             let (body, truncated) = self.body(id)?;
-            return Ok(json!({"path": path, "project": project, "kind": "comment", "issue": issue, "title": t, "front": front, "body": body, "body_truncated": truncated}));
+            return Ok(json!({"path": path, "project": project, "kind": "comment", "issue": issue, "title": t, "front": front, "oid": id.to_string(), "body": body, "body_truncated": truncated}));
         }
         // A README describes its folder: never a card or a decision; its body is the description.
         if is_readme(path) {
@@ -627,7 +629,7 @@ impl Rec<'_> {
         }
         if kind == Kind::Issue {
             let (body, truncated) = self.body(id)?;
-            return Ok(json!({"path": path, "project": project, "kind": "issue", "title": t, "front": front, "body": body, "body_truncated": truncated}));
+            return Ok(json!({"path": path, "project": project, "kind": "issue", "title": t, "front": front, "oid": id.to_string(), "body": body, "body_truncated": truncated}));
         }
         if let Some(Value::Array(a)) = front.get_mut("options") {
             a.truncate(OPTIONS);
