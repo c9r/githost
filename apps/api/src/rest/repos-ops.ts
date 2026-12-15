@@ -12,6 +12,7 @@ import { createRepo } from "@githost/repo/repo-service-client";
 import * as Activity from "@githost/rest/activity";
 import * as Archived from "@githost/rest/archived";
 import * as Collaborators from "@githost/rest/collaborators";
+import * as Events from "@githost/rest/events";
 import * as Forks from "@githost/rest/forks";
 import * as Invitations from "@githost/rest/invitations";
 import type { Deps } from "@githost/rest/deps";
@@ -269,6 +270,22 @@ async function putSiteAdmin(
 }
 
 /** @route GET /api/v3/repos/:owner/:repo/activity */
+/** @route GET /api/v3/repos/:owner/:repo/events */
+async function getEvents(
+  call: RestCall,
+  owner: string,
+  name: string,
+): Promise<Response> {
+  const deps = await depsOf(call, READ_METER);
+  const page = await Events.listRepoEvents(
+    deps,
+    owner,
+    name,
+    pageQueryOf(call.url),
+  );
+  return pageResponse(deps.origin, call.url, page);
+}
+
 async function getActivity(
   call: RestCall,
   owner: string,
@@ -369,6 +386,7 @@ export {
   answerInvitation,
   deleteGitRef,
   getActivity,
+  getEvents,
   getArchivedRefs,
   getCollaborators,
   getForks,

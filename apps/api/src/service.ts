@@ -351,6 +351,8 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
     }
     if (tail.length === 1 && tail[0] === "activity")
       return await get(() => ReposOps.getActivity(call, b, c));
+    if (tail.length === 1 && tail[0] === "events")
+      return await get(() => ReposOps.getEvents(call, b, c));
     if (tail.length === 1 && tail[0] === "files")
       return routing.request.method === "POST"
         ? await ContentsOps.postFiles(call, b, c)

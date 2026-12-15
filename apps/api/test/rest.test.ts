@@ -612,3 +612,42 @@ describe("a repository's teams", () => {
     ).toBe(422);
   });
 });
+
+describe("a repository's events", () => {
+  it("answers the feed as GitHub's events, newest first, ending at 90 days", async () => {
+    const w = fakeWorld();
+    const r = await call(w, "GET", "/api/v3/repos/acceptance/pin/events", {
+      auth: "Bearer " + w.accounts.person.token,
+    });
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    expect(r.body).toMatchObject([
+      {
+        id: "1:5",
+        type: "PushEvent",
+        actor: { id: 101 },
+        repo: { id: 501, name: "acceptance/pin" },
+        payload: {
+          ref: "refs/heads/main",
+          before: "a".repeat(40),
+          head: "b".repeat(40),
+        },
+        public: true,
+      },
+      { type: "CreateEvent", payload: { ref: "topic", ref_type: "branch" } },
+      {
+        type: "PullRequestEvent",
+        payload: {
+          action: "opened",
+          number: 5,
+          pull_request: { number: 5, title: "Pins" },
+        },
+      },
+    ]);
+    // The resolved thread has no GitHub event, and the 100-day-old one is past the window, which
+    // also ends the list.
+    expect(r.body).toHaveLength(3);
+    expect(r.headers.get("link")).toBeNull();
+    const asked = w.sent.find((s) => s.path.startsWith("/reads/events?"));
+    expect(asked?.path).toContain("repoId=501");
+  });
+});
