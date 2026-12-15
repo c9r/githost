@@ -113,7 +113,12 @@ async function viewRepo(access: Repo.ContextAccess): Promise<Repo.View> {
   };
 }
 
-/** PATCH /: an edit. A rename's directory row is the caller's (RepoService) once this answers. */
+/**
+ * PATCH /: an edit. A rename claims the new name in D1's directory first (repo is its one writer),
+ * so a name the owner already uses is refused before anything here changes; if the row's own write
+ * then fails, the directory holds the new name and a repeated rename settles it. At most 2
+ * subrequests: can() and the directory.
+ */
 async function editRepo(
   access: Repo.ContextAccess,
   edit: Repo.Edit,
@@ -125,6 +130,17 @@ async function editRepo(
   if (edit.defaultBranch !== undefined && edit.defaultBranch.length === 0)
     return invalid("default_branch", "Empty default branch");
   const { context } = access;
+  if (edit.name !== undefined && edit.name !== context.entity.name) {
+    const renamed = await context.ports.directory.rename(
+      context.entity.repoId,
+      edit.name,
+    );
+    if (renamed === "taken")
+      return invalid(
+        "name",
+        "the owner already has a repository named " + edit.name,
+      );
+  }
   return context.storage.transactionSync(() => {
     const current = liveRow(context);
     const after = RepoSql.update(context.sql, current, edit, now);

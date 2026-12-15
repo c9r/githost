@@ -12,6 +12,7 @@ import type * as Reach from "../../src/tenant/reach/reach.ts";
 import type * as Reviews from "../../src/tenant/reviews/reviews.ts";
 import type * as Tenant from "../../src/tenant/tenant.ts";
 import type * as Usage from "../../src/tenant/usage/usage.ts";
+import type * as Views from "../../src/tenant/views/views.ts";
 import { ACCOUNTS, REPOS, type Fixture } from "./fixture.ts";
 
 const tenant = (as: keyof typeof ACCOUNTS) => ({
@@ -245,6 +246,18 @@ const TENANT_FIXTURES = {
     answer: { events: [], cursor: null },
     match: ["events", "cursor"],
   } satisfies Fixture<null, Feed.EventsAnswer>,
+  aMemberAsksWhoCanBeAssigned: {
+    name: "a member asks who the org's repository can be assigned to: ids, for the directory to name",
+    method: "GET",
+    route: "/reach/assignable",
+    path: "/reach/assignable?repoId=" + String(REPOS.orgRepo),
+    object: tenant("org"),
+    caller: { kind: "seal", as: "member" },
+    body: null,
+    status: 200,
+    answer: { ids: [ACCOUNTS.person, ACCOUNTS.member], more: false },
+    match: ["ids", "more"],
+  } satisfies Fixture<null, Reach.AssignableAnswer>,
   aMemberPullsTheOrgsRepositories: {
     name: "the merge pulls a member's page of the org's repositories, with their signature",
     method: "GET",
@@ -326,6 +339,18 @@ const TENANT_FIXTURES = {
     answer: { teams: [] },
     match: ["teams"],
   } satisfies Fixture<Reach.TeamsWhichBody, Reach.TeamsWhichAnswer>,
+  notifyExpandsMentionedTeams: {
+    name: "notify expands an event's team mentions in one call, leaving out what the org hasn't",
+    method: "POST",
+    route: "/reach/teams/expand",
+    path: "/reach/teams/expand",
+    object: tenant("org"),
+    caller: { kind: "service", iss: "repo", purpose: "teams", for: null },
+    body: { slugs: ["no-such-team"] },
+    status: 200,
+    answer: { teams: [] },
+    match: ["teams"],
+  } satisfies Fixture<Reach.TeamsExpandBody, Reach.TeamsExpandAnswer>,
   repoAsksAMembersRoleOn: {
     name: "Repo asks a member's role on the org's private repository",
     method: "GET",
@@ -505,6 +530,46 @@ const TENANT_FIXTURES = {
     },
     match: ["type"],
   } satisfies Fixture<Reach.MemberPut, Reach.Member>,
+  anOrgTellsAHomeOfASource: {
+    name: "an org tells a member's home it's now a source, in outbox order",
+    method: "POST",
+    route: "/views/receive",
+    path: "/views/receive",
+    object: tenant("person"),
+    caller: { kind: "service", iss: "repo", purpose: "views", for: null },
+    body: {
+      from: ACCOUNTS.org,
+      first: 1,
+      items: [{ kind: "source", accountId: ACCOUNTS.person, role: "owner" }],
+    },
+    status: 200,
+    answer: { applied: 1 },
+    match: ["applied"],
+  } satisfies Fixture<Views.ReceiveBody, Views.ReceiveAnswer>,
+  theMergeReadsAHomesSources: {
+    name: "the merge reads the sources a reader's home holds",
+    method: "GET",
+    route: "/views/sources",
+    path: "/views/sources",
+    object: tenant("person"),
+    caller: { kind: "seal", as: "person" },
+    body: null,
+    status: 200,
+    answer: { sources: [] },
+    match: ["sources"],
+  } satisfies Fixture<null, Views.SourcesAnswer>,
+  theMergeSignsASourceItDoesntHold: {
+    name: "the merge can't sign a source the reader doesn't read",
+    method: "PUT",
+    route: "/views/sources/:sourceId",
+    path: "/views/sources/" + String(ACCOUNTS.org),
+    object: tenant("person"),
+    caller: { kind: "seal", as: "person" },
+    body: { sig: "s1", epoch: 1 },
+    status: 404,
+    answer: { type: "not-found", message: "Not found." },
+    match: ["type"],
+  } satisfies Fixture<Views.SourcePut, null>,
   aStrangerCantAddMembers: {
     name: "a stranger can't add members",
     method: "PUT",

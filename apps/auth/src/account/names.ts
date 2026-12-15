@@ -12,7 +12,7 @@ const ACCEPTANCE_LOGIN = /^[A-Za-z0-9_][A-Za-z0-9._-]{0,99}$/;
 const RESERVED = new Set(
   [
     // Ours: the API, the UI's top-level pages (apps/web/src/pages) and static files.
-    "api acceptance-admin settings notifications orgs login logout signin signout new explore search admin internal healthz",
+    "api acceptance-admin acceptance-agents settings notifications orgs login logout signin signout new explore search admin internal healthz",
     // githost's MCP server and, with the owner's connector, its OAuth endpoints (src/mcp/mcp.ts).
     "mcp oauth",
     // The documentation and the changelog, served on every instance (apps/web/src/pages/docs, changelog).
@@ -37,8 +37,15 @@ const RESERVED = new Set(
     .split(" "),
 );
 
-/** The built-in org that owns acceptance agents and repositories. */
+/** The built-in org that owns the acceptance interface's repositories (directory id 1). */
 const ACCEPTANCE_ORG = "acceptance";
+
+/**
+ * The account that holds the acceptance interface's agents: a person nobody signs in as, owning no
+ * repositories, so its agents reach the acceptance org's repositories only by the grants the
+ * battery gives them (repo's reach gives an owner's agents the owner's standing, plat-git).
+ */
+const ACCEPTANCE_AGENTS = "acceptance-agents";
 
 /** The error for a login that failed validLogin/validAcceptanceLogin: names a reserved one. */
 const invalidLogin = (base: string, s: unknown): string =>
@@ -84,9 +91,9 @@ function scopedParts(login: string): { owner: string; name: string } | null {
   if (i < 0) return null;
   const owner = login.slice(0, i);
   const name = login.slice(i + 1);
-  // The acceptance org's agents keep the acceptance interface's name rule.
+  // The acceptance interface's agents keep its name rule.
   const nameOk =
-    owner.toLowerCase() === ACCEPTANCE_ORG
+    owner.toLowerCase() === ACCEPTANCE_AGENTS
       ? ACCEPTANCE_LOGIN.test(name)
       : LOGIN.test(name);
   return (LOGIN.test(owner) || ACCEPTANCE_LOGIN.test(owner)) && nameOk
@@ -111,6 +118,7 @@ const validAcceptanceLogin = (s: string): boolean =>
   ACCEPTANCE_LOGIN.test(s) && !RESERVED.has(s.toLowerCase());
 
 export {
+  ACCEPTANCE_AGENTS,
   ACCEPTANCE_LOGIN,
   ACCEPTANCE_ORG,
   LOGIN,

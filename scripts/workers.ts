@@ -114,6 +114,27 @@ export function workerOptions(
   };
 }
 
+/**
+ * `o` taking `routes` on Miniflare's entry: Miniflare matches its Workers' fetch triggers there, as
+ * Cloudflare matches routes on a zone, and sends what none takes to the first Worker.
+ */
+function withRoutes(
+  o: WorkerOptions,
+  routes: readonly string[],
+): WorkerOptions {
+  if (routes.length === 0) return o;
+  return {
+    ...o,
+    config: {
+      ...o.config,
+      triggers: [
+        ...(o.config.triggers ?? []),
+        ...routes.map((pattern) => ({ type: "fetch" as const, pattern })),
+      ],
+    },
+  };
+}
+
 export interface Project {
   /** The app's directory: its Build Output is <dir>/.cloudflare/output/v1. */
   dir: string;
@@ -121,6 +142,8 @@ export interface Project {
   text: Record<string, string>;
   /** Miniflare's local-only settings for it: a direct socket to a named entrypoint, say. */
   dev?: WorkerOptions["dev"] | undefined;
+  /** The paths it takes on Miniflare's one entry (Miniflare's route patterns); the first takes the rest. */
+  routes?: readonly string[] | undefined;
 }
 
 /**
@@ -142,13 +165,16 @@ export async function startWorkers({
   const options = await Promise.all(
     workers.map(async (w) =>
       "dir" in w
-        ? {
-            ...workerOptions(
-              (await readBuildOutput(w.dir)).workers.default,
-              w.text,
-            ),
-            ...(w.dev !== undefined ? { dev: w.dev } : {}),
-          }
+        ? withRoutes(
+            {
+              ...workerOptions(
+                (await readBuildOutput(w.dir)).workers.default,
+                w.text,
+              ),
+              ...(w.dev !== undefined ? { dev: w.dev } : {}),
+            },
+            w.routes ?? [],
+          )
         : w,
     ),
   );

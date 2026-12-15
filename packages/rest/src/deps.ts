@@ -6,6 +6,7 @@
 import type { AccountAccess } from "@githost/auth/client";
 import type { Reads } from "@githost/directory/read";
 import type { DomainAccess as InboxAccess } from "@githost/repo/inbox";
+import type { CollabAccess } from "@githost/repo/issues-client";
 import type { Access as ReadsAccess } from "@githost/repo/reads";
 import type { Ref as RepoRef, View as RepoView } from "@githost/repo/repo";
 import type { DomainAccess as TenantAccess } from "@githost/repo/tenant";
@@ -37,6 +38,8 @@ export interface Deps {
   /** repo's merged reads (service scope), with the front's service claims on the caller's seal. */
   readonly reads: ReadsAccess;
   readonly repo: RepoPort;
+  /** Repo objects (issues, pull requests), with the caller's principal seal for repo. */
+  readonly collab: CollabAccess;
   /** Inbox objects (repo), with the caller's principal seal for repo: only the caller's own is called. */
   readonly inbox: InboxAccess;
   readonly viewer: Viewer | undefined;
