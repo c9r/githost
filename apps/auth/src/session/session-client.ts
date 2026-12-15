@@ -163,6 +163,17 @@ async function sessionHeard(
   });
 }
 
+/** `PUT /session/listed`: at the owner, an agent's compact state (auth `session`, for the agent). */
+async function putSessionListed(
+  access: Client.AccountAccess,
+  ref: Account.Ref,
+  body: Session.ListedBody,
+): Promise<void> {
+  await Client.callAccount(access, ref, "PUT", "/session/listed", {
+    json: body,
+  });
+}
+
 /** `POST /session/usage`: the agent reports its turns' usage. */
 async function reportUsage(
   access: Client.AccountAccess,
@@ -258,6 +269,7 @@ export {
   sessionMoved,
   wakeCheck,
   sessionHeard,
+  putSessionListed,
   reportUsage,
   getTranscript,
   checkTranscript,
