@@ -285,6 +285,17 @@ export async function uploadPack(
     return new Response(`engine: ${await res.text()}`, {
       status: res.status === 400 ? 400 : 500,
     });
+  const streamed = res.headers.get("x-githost-pack-stream");
+  if (streamed !== null && res.body !== null)
+    return result(
+      engineStream(
+        res.body,
+        Number(streamed),
+        Number(res.headers.get("x-githost-sideband") ?? 0),
+        !caps.has("no-progress"),
+      ),
+      "engine",
+    );
   const key = res.headers.get("x-githost-pack-key");
   if (key === null) return result(res.body, "engine");
   // The engine stored the pack in R2 (bounded bodies); its response is the protocol lines
@@ -959,6 +970,60 @@ export function negotiation(
   const lines = new Uint8Array(out.reduce((n, b) => n + b.length, 0));
   out.reduce((at, b) => (lines.set(b, at), at + b.length), 0);
   return { lines, pack: v2 || done };
+}
+
+/**
+ * The engine's streamed answer: its first `headBytes` bytes are the protocol lines, sent as they
+ * are; the rest is the pack as the engine writes it, framed here in side-band (`max`), with a
+ * progress line first so git shows the clone has begun while the engine counts. Nothing waits
+ * for the whole pack, and nothing of it is held here beyond one chunk.
+ */
+export function engineStream(
+  body: ReadableStream<Uint8Array>,
+  headBytes: number,
+  max: number,
+  progress: boolean,
+): ReadableStream<Uint8Array> {
+  const reader = body.getReader();
+  let head = headBytes;
+  let started = false;
+  return new ReadableStream<Uint8Array>(
+    {
+      async pull(c) {
+        const { done, value } = await reader.read();
+        if (done) {
+          if (head > 0)
+            c.error(
+              new Error("engine: the answer ended in its protocol lines"),
+            );
+          else {
+            if (max > 0) c.enqueue(new TextEncoder().encode("0000"));
+            c.close();
+          }
+          return;
+        }
+        let rest = value;
+        if (head > 0) {
+          const n = Math.min(head, rest.byteLength);
+          c.enqueue(rest.subarray(0, n));
+          head -= n;
+          rest = rest.subarray(n);
+          if (head > 0) return;
+        }
+        // The protocol lines are through: say the pack has begun, before the engine has counted.
+        if (!started) {
+          started = true;
+          if (progress && max > 0)
+            c.enqueue(pkt("\x02githost: building the pack\n"));
+        }
+        if (rest.byteLength > 0) c.enqueue(sideband(rest, max));
+      },
+      cancel(reason) {
+        return reader.cancel(reason);
+      },
+    },
+    { highWaterMark: 1 },
+  );
 }
 
 /** Protocol lines, then a pack the engine stored under `key`, framed in side-band; then delete it. */
