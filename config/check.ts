@@ -17,9 +17,10 @@ import {
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { after, describe, it } from "node:test";
-import { deepStrictEqual, ok, strictEqual } from "node:assert/strict";
-import type { Instance } from "../scripts/selfhost/instance.ts";
+import { deepStrictEqual, ok, strictEqual, throws } from "node:assert/strict";
+import { readInstance, type Instance } from "../scripts/selfhost/instance.ts";
 import { RESOURCES } from "./all-resources.ts";
+import { mcpOriginOf } from "./worker-config.ts";
 import { cfBuild } from "./cf-build.ts";
 import {
   directoryImportProblems,
@@ -29,6 +30,7 @@ import {
 import { configReach, configReachProblems } from "./config-reach.ts";
 import { ISSUERS, makeKeys } from "./keys.ts";
 import {
+  LOCAL_ORIGIN,
   secretProblems,
   type WorkerInstance,
   type WorkerResources,
@@ -56,6 +58,8 @@ interface Binding {
   readonly worker?: string;
   readonly exportName?: string;
   readonly name?: string;
+  /** A text binding's value. */
+  readonly value?: string;
 }
 
 interface Built {
@@ -136,6 +140,7 @@ function instanceFile(hooks: boolean): string {
       },
       vars: {},
       ...(w.role === "router" ? { host: "git.example.com" } : {}),
+      ...(w.role === "mcp" ? { host: "mcp.example.com" } : {}),
     };
   }
   const instance: Instance = {
@@ -256,6 +261,18 @@ for (const c of CASES) {
       built.set(spec.role, b);
       return b;
     };
+
+    void it("auth and mcp name one resource: mcp's origin, from one setting", () => {
+      const origins = specs
+        .filter((s) => s.role === "auth" || s.role === "mcp")
+        .map((s) => get(s).env.MCP_ORIGIN?.value);
+      deepStrictEqual(
+        origins,
+        c.mode === "production"
+          ? ["https://mcp.example.com", "https://mcp.example.com"]
+          : [LOCAL_ORIGIN, LOCAL_ORIGIN],
+      );
+    });
 
     for (const spec of specs)
       void it(`${spec.role} binds what config/workers.ts says, and defines its classes`, () => {
@@ -540,6 +557,41 @@ void it("config reaches only data: an app's resources.ts, route table and CONFIG
       "config reaches cloudflare",
     ],
   );
+});
+
+void it("an instance can't set MCP_ORIGIN for one Worker, nor leave mcp without a host", () => {
+  const instance = (vars: Record<string, string>, host?: string): Instance => {
+    const base = readInstance({ GITHOST_INSTANCE: instanceFile(true) });
+    const auth = base?.workers?.auth;
+    const mcp = base?.workers?.mcp;
+    ok(base !== undefined && auth !== undefined && mcp !== undefined);
+    const workers = {
+      ...base.workers,
+      auth: { ...auth, vars },
+      mcp: {
+        name: mcp.name,
+        resources: mcp.resources,
+        ...(host !== undefined ? { host } : {}),
+      },
+    };
+    return { ...base, workers };
+  };
+  strictEqual(
+    mcpOriginOf("auth", instance({}, "mcp.example.com")),
+    "https://mcp.example.com",
+  );
+  throws(
+    () =>
+      mcpOriginOf(
+        "auth",
+        instance(
+          { MCP_ORIGIN: "https://other.example.com" },
+          "mcp.example.com",
+        ),
+      ),
+    /comes from mcp's host/,
+  );
+  throws(() => mcpOriginOf("mcp", instance({})), /gives mcp none/);
 });
 
 void it("a cycle is found, naming the Workers along it", () => {
