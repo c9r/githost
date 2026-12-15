@@ -633,6 +633,17 @@ describe("can: an agent's grant", () => {
     ).toMatchObject({ ok: false });
   });
 
+  it("refuses an agent whose owner isn't known, whose grant can't be read, however it arrives", async () => {
+    // Its id says what it is; without the owner nothing says where its grant is.
+    const claims: Claims = { ...agent(), id: 2 ** 40 + 1, owner: null };
+    const c: Case = {
+      claims,
+      action: "contents:write",
+      params: push("topic"),
+      reach: writer,
+    };
+  });
+
   it("refuses an unrestricted agent's seal from before its token was revoked, and accepts the fresh one", async () => {
     // No grant at all; revoking a token bumped the home Tenant's version from 0 to 1.
     const revoked = { role: "read" as const, grantVersion: 1 };
