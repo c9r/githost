@@ -357,6 +357,21 @@ function mentionIds(
 }
 
 /**
+ * Who `texts` @mention, for a write whose repository is already read (GraphQL's). 1 call, or none
+ * when no text names anyone.
+ */
+export async function mentionsOf(
+  deps: Deps,
+  owner: string,
+  name: string,
+  texts: readonly (string | undefined)[],
+): Promise<MentionsIn> {
+  const asked = mentionCandidates(texts, owner + "/" + name, MAX_LOOKUP);
+  if (asked.length === 0) return () => ({});
+  return (await repoAndMentions(deps, owner, name, texts)).mentionsIn;
+}
+
+/**
  * The repository and who `texts` @mention, in one directory batch: a write that names no one
  * else (a comment, a review, an edit of a body). 404 for no repository. 1 call.
  */

@@ -1259,3 +1259,113 @@ describe("POST /api/graphql refuses before any call", () => {
     expect(w.subrequests()).toBe(0);
   });
 });
+
+describe("who a write @mentions", () => {
+  const AGENT_W = 2 ** 40 + 1;
+  const n = String(PULL.issue.number);
+  const comment = "/issues/comments/" + String(COMMENT.commentId);
+  const text = "@mona and @acceptance-agents/w, not @nobody";
+  const REPO_ID = nodeId("Repository", PIN);
+  const COMMENT_ID = nodeId("IssueComment", PIN, COMMENT.commentId);
+  /** Each mutation that writes a text: its input around `body`, and the Repo's write it makes. */
+  const writes: readonly [string, string, (body: string) => object, string][] =
+    [
+      [
+        "createIssue",
+        "CreateIssueInput",
+        (body) => ({ repositoryId: REPO_ID, title: "t", body }),
+        "POST /issues",
+      ],
+      [
+        "addComment",
+        "AddCommentInput",
+        (body) => ({ subjectId: ISSUE_ID, body }),
+        "POST /issues/1/comments",
+      ],
+      [
+        "updateIssue",
+        "UpdateIssueInput",
+        (body) => ({ id: ISSUE_ID, body }),
+        "PATCH /issues/1",
+      ],
+      [
+        "updateIssueComment",
+        "UpdateIssueCommentInput",
+        (body) => ({ id: COMMENT_ID, body }),
+        "PATCH " + comment,
+      ],
+      [
+        "updatePullRequest",
+        "UpdatePullRequestInput",
+        (body) => ({ pullRequestId: PR_ID, body }),
+        "PATCH /issues/" + n,
+      ],
+      [
+        "addPullRequestReview",
+        "AddPullRequestReviewInput",
+        (body) => ({ pullRequestId: PR_ID, event: "COMMENT", body }),
+        "POST /pulls/" + n + "/reviews",
+      ],
+    ];
+
+  it.each(writes)(
+    "%s tells the Repo their ids, for one more call than a text naming no one",
+    async (mutation, input, of, call) => {
+      const sent = async (body: string) => {
+        const w = world();
+        const r = await gql(
+          w,
+          `mutation($i:${input}!){ ${mutation}(input:$i){ clientMutationId } }`,
+          { i: of(body) },
+        );
+        expect(answerOf(r).errors).toEqual([]);
+        bounded(r);
+        const wrote = w.sent.filter(
+          (s) => s.to === "repo" && s.method + " " + s.path === call,
+        );
+        expect(wrote).toHaveLength(1);
+        return {
+          mentions: fieldOf(wrote[0]?.body, "mentions"),
+          subrequests: r.measured,
+        };
+      };
+      const named = await sent(text);
+      expect(named.mentions).toEqual([101, AGENT_W]);
+      const plain = await sent("no one here");
+      expect(plain.mentions).toBeUndefined();
+      expect(named.subrequests).toBe(plain.subrequests + 1);
+    },
+  );
+
+  it("a review's line comments each tell theirs, in the review's one call", async () => {
+    const w = world();
+    const r = await gql(
+      w,
+      "mutation($i:AddPullRequestReviewInput!){ addPullRequestReview(input:$i){ clientMutationId } }",
+      {
+        i: {
+          pullRequestId: PR_ID,
+          event: "COMMENT",
+          body: "See below",
+          threads: [
+            { path: "a", line: 1, body: "@mona?" },
+            { path: "a", line: 2, body: "fine" },
+            { path: "a", line: 3, body: "@acceptance-agents/w please" },
+          ],
+        },
+      },
+    );
+    expect(answerOf(r).errors).toEqual([]);
+    bounded(r);
+    const review = w.sent.find(
+      (s) => s.to === "repo" && s.path === "/pulls/" + n + "/reviews",
+    );
+    expect(fieldOf(review?.body, "mentions")).toBeUndefined();
+    const comments = fieldOf(review?.body, "comments");
+    expect(
+      Array.isArray(comments)
+        ? comments.map((c: unknown) => fieldOf(c, "mentions"))
+        : comments,
+    ).toEqual([[101], undefined, [AGENT_W]]);
+  });
+});
