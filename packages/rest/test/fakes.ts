@@ -917,6 +917,57 @@ function ci(
       createdAt: 0,
       updatedAt: 0,
     };
+  // Every rule as a reader sees them: `release/*`, its reviews bypassed by team 7; actors when
+  // asked (?actors=1 is the caller's; the fake's caller may change the rules).
+  if (method === "GET" && path === "/rules")
+    return {
+      rules: [
+        {
+          pattern: "refs/heads/release/*",
+          rule: {
+            reviews: {
+              count: 1,
+              dismissStale: false,
+              lastPush: false,
+              codeOwners: false,
+            },
+            checks: { strict: true, contexts: ["ci", "lint"], runner: ["ci"] },
+            enforceAdmins: false,
+            linearHistory: false,
+            forcePushes: false,
+            deletions: false,
+            lock: false,
+            conversationResolution: false,
+            bypass: [MONA],
+            bypassTeams: [{ id: 7, slug: "core" }],
+            mergeQueue: null,
+          },
+          migrated: false,
+          updatedBy: MONA,
+          updatedAt: 0,
+        },
+      ],
+      actors: asked["actors"] === "1",
+    };
+  // Branches: main, and release/1 (covered by release/*); `gone` isn't one.
+  if (method === "GET" && path === "/refs/branches") {
+    const all = [
+      { name: "main", oid: "a".repeat(40), protected: false },
+      { name: "release/1", oid: "b".repeat(40), protected: true },
+    ];
+    const name = asked["name"];
+    if (typeof name === "string") {
+      const one = all.find((b) => b.name === name);
+      if (one === undefined) throw notFound();
+      return one;
+    }
+    const page = Number(asked["page"] ?? 1);
+    const per = Number(asked["per_page"] ?? 100);
+    return {
+      items: all.slice((page - 1) * per, page * per),
+      total: all.length,
+    };
+  }
   if (path.startsWith("/protection/")) {
     const pattern = decodeURIComponent(path.slice("/protection/".length));
     if (pattern === "unprotected") throw notFound();
@@ -1087,7 +1138,10 @@ function collabHandler(calls: CollabCall[]): Handler {
       };
     if (method === "POST" && /^\/refs\/kept\/\d+\/restore$/.test(url.pathname))
       return { ref: asked["ref"], oid: "c".repeat(40) };
-    const ciAnswer = ci(method, url.pathname, asked);
+    const ciAnswer = ci(method, url.pathname, {
+      ...Object.fromEntries(url.searchParams),
+      ...asked,
+    });
     if (ciAnswer !== undefined) return ciAnswer;
     const pull = COLLAB_FIXTURES.anAgentOpensAPull.answer;
     // A repository's refs by prefix: every repository's `patch` branch is at f…f; no other branch.

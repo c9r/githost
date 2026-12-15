@@ -3,6 +3,9 @@
 // transaction re-reads the kept tip and the ref and moves it with RefsSql.apply. What the restore
 // replaces is kept in turn, so a restore is undone the same way. It records refs.pushed as a push
 // does, so the feed, notify, webhooks and CI see the branch come back.
+import * as ActsSql from "../acts/acts-sql.ts";
+import * as Acts from "../acts/acts.ts";
+import type { SqlStorage } from "@cloudflare/workers-types";
 import * as ForksOps from "../forks/forks-ops.ts";
 import * as IssuesClosing from "../issues/issues-closing.ts";
 import { HttpError } from "@githost/lib/http-error";
@@ -18,11 +21,13 @@ import * as SearchOps from "../search/search-ops.ts";
 import { can, decidingClaims } from "../repo/can.ts";
 import type * as Repo from "../repo/repo.ts";
 import type * as Refs from "./refs.ts";
-import { isRefName, ZERO_OID } from "./refs.ts";
+import { isRefName, keptName, ZERO_OID } from "./refs.ts";
 import * as RefsSql from "./refs-sql.ts";
 import * as PushHooksActor from "../pushhooks/pushhooks-actor.ts";
 import * as OverlapOps from "../overlap/overlap-ops.ts";
 import * as ProtectionSql from "../protection/protection-sql.ts";
+import type * as PushHooks from "../pushhooks/pushhooks.ts";
+import * as PushHooksWrite from "../pushhooks/pushhooks-write.ts";
 import { summary as protectionSummary } from "../protection/protection.ts";
 import { mostSpecific } from "../repo/patterns.ts";
 import * as WatchesOps from "../watches/watches-ops.ts";
@@ -161,7 +166,13 @@ async function restoreKept(
   now: number,
 ): Promise<Refs.KeptRestored> {
   const { context } = access;
-  const kept = RefsSql.selectKept(context.sql, seq);
+  const found = RefsSql.selectKept(context.sql, seq);
+  // A name is the kept tip's whole name or none of it: its ref and time as well as its seq.
+  const kept =
+    found !== undefined &&
+    (restore.name === undefined || keptName(found) === restore.name)
+      ? found
+      : undefined;
   const target = restore.ref ?? kept?.ref;
   if (kept === undefined || target === undefined || !isRefName(target)) {
     // Checked first, so only a writer learns whether the tip is kept.
@@ -186,6 +197,16 @@ async function restoreKept(
       message: `${target} already exists: restore to a new ref, or to ${kept.ref}`,
     });
   if (current?.oid === kept.oid) return { ref: target, oid: kept.oid };
+  // Judged by the push hooks as a push of the kept tip would be (main's restore).
+  const hooks = await judged(access, {
+    ref: target,
+    old: current?.oid ?? ZERO_OID,
+    new: kept.oid,
+    admin: answer.role === "admin",
+    hooksGranted: answer.paths.hooksGranted,
+    adminOnly:
+      "a restore checks no path grants: putting back a tip whose .githost/ differs is an admin's",
+  });
   const claims = decidingClaims(access.claims);
   const subject = answer.subject;
   const session = recordedSession(
@@ -237,6 +258,7 @@ async function restoreKept(
         type: "conflict",
         message: `${target} moved while restoring`,
       });
+    PushHooksWrite.commitWrite(access, hooks, true, now);
     RecordEvent.event(
       context,
       {
@@ -271,13 +293,58 @@ const unprocessable = (message: string): never => {
  * tip is kept (kept_tips), so `POST /refs/kept/:seq/restore` undoes it. 409 when the ref moved
  * between the check and the write.
  */
+/** A write judged by the push hooks before its transaction: their verdict, or 422 with their refusal. */
+async function judged(
+  access: Repo.ContextAccess,
+  w: PushHooksWrite.Write,
+): Promise<PushHooks.Verdict | null> {
+  const j = await PushHooksWrite.judgeWrite(access, w);
+  if ("refused" in j)
+    throw new HttpError({
+      status: 422,
+      type: "validation",
+      message: j.refused,
+    });
+  return j.verdict;
+}
+
+/**
+ * The deletion of `ref` checked as a push of it would be. A writer refused by a protection rule is
+ * told as GitHub tells it, 422 "Cannot delete this protected branch" (the rule's reason after it);
+ * a caller who may not write at all is refused 403 first, as main's route was.
+ */
+async function deletionAllowed(
+  access: Repo.ContextAccess,
+  ref: string,
+): Promise<Awaited<ReturnType<typeof can>>> {
+  const covered = mostSpecific(ref, ProtectionSql.list(access.context.sql));
+  if (covered === null)
+    return can(access, "contents:write", { ref, delete: true });
+  await can(access, "contents:write");
+  try {
+    return await can(access, "contents:write", { ref, delete: true });
+  } catch (error) {
+    if (error instanceof HttpError && error.status === 403)
+      throw new HttpError({
+        status: 422,
+        type: "validation",
+        message: "Cannot delete this protected branch: " + error.message,
+      });
+    throw error;
+  }
+}
+
 async function deleteRef(
   access: Repo.ContextAccess,
   ref: string,
   now: number,
 ): Promise<Refs.Deleted> {
   const { context } = access;
-  const current = isRefName(ref) ? RefsSql.select(context.sql, ref) : undefined;
+  // A branch or a tag, as GitHub's DELETE git/refs takes; any other ref "does not exist" to it.
+  const current =
+    isRefName(ref) && /^refs\/(heads|tags)\/./.test(ref)
+      ? RefsSql.select(context.sql, ref)
+      : undefined;
   if (current === undefined) {
     await can(access, "contents:write");
     return unprocessable("Reference does not exist");
@@ -288,7 +355,18 @@ async function deleteRef(
       "Cannot delete the default branch: make another branch the default first",
     );
   }
-  const answer = await can(access, "contents:write", { ref, delete: true });
+  const answer = await deletionAllowed(access, ref);
+  // Judged by the push hooks as git's deletion is. It changes no paths, so the hooks' admin rule
+  // never applies here (main's deleteRef).
+  const hooks = await judged(access, {
+    ref,
+    old: current.oid,
+    new: ZERO_OID,
+    admin: answer.role === "admin",
+    hooksGranted: answer.paths.hooksGranted,
+    adminOnly: null,
+    paths: [],
+  });
   const claims = decidingClaims(access.claims);
   const subject = answer.subject;
   const session = recordedSession(
@@ -331,6 +409,7 @@ async function deleteRef(
         type: "conflict",
         message: `${ref} moved while deleting`,
       });
+    PushHooksWrite.commitWrite(access, hooks, true, now);
     RecordEvent.event(
       context,
       {
@@ -415,4 +494,53 @@ function deleteMergedHead(
   return true;
 }
 
-export { applyRefs as apply, deleteMergedHead, deleteRef, restoreKept };
+/** Whether a rule covers each branch: the most specific pattern matching it, as can() finds it. */
+function protectedOf(sql: SqlStorage): (ref: string) => boolean {
+  const rules = ProtectionSql.list(sql);
+  return (ref) => mostSpecific(ref, rules) !== null;
+}
+
+/**
+ * `GET /refs/branches`: GitHub's branch list, by name, a page of `perPage` from `page` (1-based),
+ * the protected or unprotected ones only when asked. Reads the branches once, as they're iterated.
+ */
+function branches(sql: SqlStorage, q: Refs.BranchQuery): Refs.BranchPage {
+  const covered = protectedOf(sql);
+  const from = (q.page - 1) * q.perPage;
+  const items: Refs.Branch[] = [];
+  let total = 0;
+  for (const r of RefsSql.iterateBranches(sql)) {
+    const isProtected = covered(r.name);
+    if (q.protected !== null && q.protected !== isProtected) continue;
+    if (total >= from && items.length < q.perPage)
+      items.push({
+        name: r.name.slice(HEADS.length),
+        oid: r.oid,
+        protected: isProtected,
+      });
+    total += 1;
+  }
+  return { items, total };
+}
+
+/** `GET /refs/branches?name=`: one branch, or 404 "Branch not found". */
+function branch(sql: SqlStorage, name: string): Refs.Branch {
+  const ref = HEADS + name;
+  const r = RefsSql.select(sql, ref);
+  if (r === undefined)
+    throw new HttpError({
+      status: 404,
+      type: "not-found",
+      message: "Branch not found",
+    });
+  return { name, oid: r.oid, protected: protectedOf(sql)(ref) };
+}
+
+export {
+  applyRefs as apply,
+  branch,
+  branches,
+  deleteMergedHead,
+  deleteRef,
+  restoreKept,
+};
