@@ -177,6 +177,7 @@ function withFake(base: Repo.ContextAccess, fake: Fake): Repo.ContextAccess {
               refs: [],
               paths: [],
               hooks: false,
+              countsAs: null,
               grantVersion: q.accountId === AGENT ? 3 : null,
               grant: null,
               teams: [],
@@ -206,6 +207,7 @@ function owner(): CanAnswer {
     },
     pushes: true,
     bypass: null,
+    countsAs: null,
     paths: pathGate([], "admin", (ref) => ref === "refs/heads/main", false),
   };
 }

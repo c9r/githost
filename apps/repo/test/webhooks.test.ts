@@ -152,6 +152,7 @@ async function repository(): Promise<{
             refs: [],
             paths: [],
             hooks: false,
+            countsAs: null,
             grantVersion: 0,
             grant: null,
             teams: [],

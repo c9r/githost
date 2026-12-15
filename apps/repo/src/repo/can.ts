@@ -89,6 +89,8 @@ interface CanAnswer {
    * agent grant (each it has). What a text's reach "now" asks of its writer (main's contents:write).
    */
   readonly pushes: boolean;
+  /** Whom a required review counts the caller as, where that isn't itself (Reach.RoleAnswer). */
+  readonly countsAs: Reach.CountsAs | null;
   /**
    * Set when the caller's credential doesn't give this read and it was answered as the anonymous
    * visitor's (the repository is public): `subject` is no one, and nothing is done as the caller.
@@ -1041,6 +1043,7 @@ async function canAs(
     subject,
     bypass,
     pushes,
+    countsAs: f.reach?.countsAs ?? null,
     paths: pathGate(
       pathScopes(f),
       role,

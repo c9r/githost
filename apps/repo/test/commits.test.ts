@@ -114,6 +114,7 @@ function owner(scopes: PathScope[] = []): CanAnswer {
     },
     pushes: true,
     bypass: null,
+    countsAs: null,
     paths: pathGate(
       scopes,
       scopes.length > 0 ? "write" : "admin",

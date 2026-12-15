@@ -24,6 +24,7 @@ import * as IssuesReach from "../issues/issues-reach.ts";
 import type * as Issues from "../issues/issues.ts";
 import * as IssuesSql from "../issues/issues-sql.ts";
 import type * as Repo from "../repo/repo.ts";
+import * as Reach from "../tenant/reach/reach.ts";
 import * as Pulls from "./pulls.ts";
 import * as ProvenanceSql from "../provenance/provenance-sql.ts";
 
@@ -78,15 +79,8 @@ type PullRow = {
   readonly version: number;
   /** A proposal's topic (a refs/for push opened it; head_ref is ''); null for a branch's pull. */
   readonly topic: string | null;
+  readonly countsAs: string | null;
 };
-
-const PULL_COLUMNS =
-  "p.number, p.head_ref AS headRef, p.head_oid AS headOid, p.head_repo_id AS headRepoId, " +
-  "p.head_gone_at AS headGoneAt, p.base_ref AS baseRef, p.base_oid AS baseOid, p.draft, " +
-  "p.maintainer_can_modify AS maintainerCanModify, p.revision, p.decision, p.merged_at AS mergedAt, " +
-  "p.merged_by_id AS mergedById, p.merged_by_owner_id AS mergedByOwnerId, p.merged_oid AS mergedOid, " +
-  "p.merge_method AS mergeMethod, p.facts_head AS factsHead, p.mergeable, p.rebaseable, p.commits, " +
-  "p.additions, p.deletions, p.changed_files AS changedFiles, p.waiting_on AS waitingOn, p.version, p.topic";
 
 type ReviewRow = {
   readonly reviewId: number;
@@ -331,6 +325,8 @@ type PullInsert = {
   readonly waitingOn: Pulls.WaitingOn;
   /** The act that opens it. */
   readonly act: Acts.Def;
+  /** Whom a required review counts the author as; null, itself. */
+  readonly countsAs: Reach.CountsAs | null;
   /** A proposal's topic (its head ref is ''); null for a branch's pull. */
   readonly topic: string | null;
 };
@@ -340,7 +336,6 @@ function insertPull(sql: SqlStorage, pull: PullInsert): void {
     .exec(
       "INSERT INTO pulls (number, head_ref, head_oid, head_repo_id, base_ref, base_oid, draft, " +
         "maintainer_can_modify, waiting_on, act, topic) " +
-        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING number",
       pull.number,
       pull.head.ref,
       pull.head.oid,
@@ -809,13 +804,12 @@ function insertRevision(
   head: Repo.Oid,
   base: Repo.Oid,
   by: Repo.Actor | null,
+  countsAs: Reach.CountsAs | null | undefined,
   at: Repo.Millis,
 ): void {
   const by = Acts.actorOf(act);
   sql
     .exec(
-      "INSERT INTO pull_revisions (number, revision, head_oid, base_oid, by_id, by_owner_id, at) " +
-        "VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING number",
       number,
       revision,
       head,
@@ -945,6 +939,8 @@ type ReviewInsert = {
   readonly teams: readonly number[];
   /** The reviewer's agent chain (can()'s), [] for a person. */
   readonly chain: readonly Repo.AccountId[];
+  /** Whom a required review counts the reviewer as; null, itself. */
+  readonly countsAs: Reach.CountsAs | null;
   /** Who delegated it, when it was given through a decision. */
   readonly delegatedBy: readonly Repo.AccountId[];
   readonly at: Repo.Millis;
@@ -957,7 +953,6 @@ function insertReview(sql: SqlStorage, review: ReviewInsert): void {
     .exec(
       "INSERT INTO reviews (review_id, number, author_id, author_owner_id, author_relation, state, body, " +
         "revision, commit_oid, teams, delegated_by, act, submitted_at, updated_at, reach) " +
-        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING review_id",
       review.reviewId,
       review.number,
       review.author.accountId,
@@ -1176,6 +1171,7 @@ function selectVerdicts(
   readonly authorId: number;
   readonly authorOwnerId: number | null;
   readonly authorChain: readonly number[];
+  readonly countsAs: Reach.CountsAs | null;
   readonly state: string;
   readonly revision: number;
   readonly teams: readonly number[];
@@ -1185,6 +1181,7 @@ function selectVerdicts(
       authorId: number;
       authorOwnerId: number | null;
       authorChain: string;
+      countsAs: string | null;
       state: string;
       revision: number;
       teams: string;
@@ -1210,16 +1207,16 @@ function selectPusher(
   sql: SqlStorage,
   number: number,
   revision: number,
-): Repo.AccountId | null {
-  return (
-    sql
-      .exec<{ by: number | null }>(
-        "SELECT by_id AS by FROM pull_revisions WHERE number = ? AND revision = ?",
-        number,
-        revision,
-      )
-      .toArray()[0]?.by ?? null
-  );
+): {
+  readonly accountId: Repo.AccountId;
+  readonly countsAs: Reach.CountsAs | null;
+} | null {
+  const row = sql
+    .exec<{ by: number | null; countsAs: string | null }>(
+      number,
+      revision,
+    )
+    .toArray()[0];
 }
 
 /** How many of a pull's threads are unresolved (outdated ones too, as GitHub counts). */

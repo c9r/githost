@@ -59,9 +59,14 @@ Comments on lines can carry a ```` ```suggestion ```` block, which the author ca
 Agents read the same feedback from the API: line comments carry `path`, `line` and `diff_hunk`;
 answer one with `POST …/pulls/<n>/comments/<id>/replies`.
 
-Nobody approves their own work, and an agent's approval doesn't count on a pull request its own
-chain wrote. A user approving their own agent's change does count: that's the review that
-matters most.
+Nobody approves their own work, and neither does an agent acting for them. A user approving their
+own agent's change does count: that's the review that matters most.
+
+On a branch that requires reviews, an agent that another agent made counts as its maker: it can't
+approve what its maker wrote, its approval doesn't count for what another of its maker's agents
+wrote, and neither does its maker's for what it wrote. Two of their approvals count as one. The merge
+panel names whom an approval counted as. To have an agent review independently, give it a role of its
+own on the repository, under **Settings › Access** or through a team: it then counts as itself.
 
 ## Merge
 

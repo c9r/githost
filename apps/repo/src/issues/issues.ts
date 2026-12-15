@@ -5,6 +5,7 @@
 // issue_events, issues_versions (migrations/issues).
 import type * as Repo from "../repo/repo.ts";
 import type { Role } from "../repo/actions.ts";
+import type * as Reach from "../tenant/reach/reach.ts";
 
 const REACTIONS = [
   "+1",
@@ -83,6 +84,8 @@ interface IssueActingFacts {
   readonly chain?: readonly Repo.AccountId[] | undefined;
   /** can()'s `pushes`: false when a token, job or grant lacks contents:write; absent is unknown. */
   readonly pushes?: boolean | undefined;
+  /** can()'s `countsAs`: whom a required review counts the caller as; null or absent, itself. */
+  readonly countsAs?: Reach.CountsAs | null | undefined;
 }
 
 interface IssueRef extends Repo.Ref {

@@ -70,6 +70,7 @@ function actingOf(
     relation: relationOf(access, answer),
     chain: answer.subject.chain,
     pushes: answer.pushes,
+    countsAs: answer.countsAs,
   };
 }
 
@@ -101,6 +102,7 @@ function pusherOf(
         ? "owner"
         : "collaborator",
     chain: write.chain,
+    countsAs: write.countsAs,
   };
 }
 
