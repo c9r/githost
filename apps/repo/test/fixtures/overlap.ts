@@ -43,8 +43,8 @@ const OVERLAP_FIXTURES = {
     caller: { kind: "seal", as: "person" },
     body: null,
     status: 200,
-    answer: { groups: [] },
-    match: ["groups"],
+    answer: { groups: [], more: false },
+    match: ["groups", "more"],
   } satisfies Fixture<null, Overlap.Groups>,
   twoQuestionsAtOnceAreRefused: {
     name: "asking by ref and by pull at once is refused",
