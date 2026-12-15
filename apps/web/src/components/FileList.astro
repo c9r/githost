@@ -2,13 +2,17 @@
 /**
  * A folder's entries at a ref, in one box: the latest commit and History on top (LatestCommit),
  * then "Up" (below the root), then folders first and files, each a row of one height whatever it
- * holds, the size at the right. The repository's front page and every folder under it show this.
+ * holds: its name, the headline of the last commit that changed it (linked; dropped on a phone),
+ * and how long ago. Without those (the read failed) a file's size stands at the right instead.
+ * Where the read stopped at its cap, the rows it didn't reach are blank, and a line under the
+ * list says they're older. The repository's front page and every folder under it show this.
  *
  * @example <FileList repo={name} ref="main" path="src" entries={tree.entries} latest={latest} />
  */
-import type { Commit, Tree } from "../lib/api";
-import { blobPath, bytes, commitsPath, refName, treePath } from "../lib/format";
+import type { Commit, Tree, TreeCommits } from "../lib/api";
+import { blobPath, bytes, commitPath, commitsPath, refName, treePath } from "../lib/format";
 import Icon from "./Icon.astro";
+import Time from "./Time.astro";
 import LatestCommit from "./LatestCommit.astro";
 interface Props {
   repo: string;
@@ -17,8 +21,17 @@ interface Props {
   path?: string;
   entries: Tree["entries"];
   latest: Commit | null;
+  /** Each entry's last commit; null without it (the rows show sizes). */
+  commits?: TreeCommits | null;
 }
-const { repo, ref, path = "", entries, latest } = Astro.props;
+const { repo, ref, path = "", entries, latest, commits = null } = Astro.props;
+const lastOf = (name: string): Commit | null => {
+  const oid = commits?.entries[name];
+  return oid === undefined ? null : (commits?.commits[oid] ?? null);
+};
+const headline = (c: Commit) => c.message.split("\n", 1)[0] ?? "";
+// Rows the walk didn't reach: blank, and said once under the list.
+const older = commits !== null && !commits.complete && commits.before !== null && entries.some((e) => lastOf(e.name) === null) ? commits.before : null;
 const sorted = [...entries].sort((a, b) => (a.type === b.type ? a.name.localeCompare(b.name) : a.type === "tree" ? -1 : 1));
 const parent = path.split("/").slice(0, -1).join("/");
 const short = repo.slice(repo.indexOf("/") + 1);
@@ -46,17 +59,38 @@ const where = path === "" ? refName(ref) : `${path} at ${refName(ref)}`;
             {e.type === "tree" ? <a href={treePath(repo, ref, e.path)}>{e.name}<span class="sr-only"> (folder)</span></a> : e.type === "blob" ? <a href={blobPath(repo, ref, e.path)}>{e.name}</a> : <span>{e.name}</span>}
             {kind !== undefined && <span class="kind">{kind}</span>}
           </span>
-          <span class="box-row-side size">{e.type === "blob" ? bytes(e.size) : ""}</span>
+          {commits === null ? (
+            <span class="box-row-side size">{e.type === "blob" ? bytes(e.size) : ""}</span>
+          ) : ((c) => c === null ? <><span class="last-msg"></span><span class="last-at"></span></> : (
+            <>
+              <span class="last-msg"><a href={commitPath(repo, c.oid)} title={headline(c)}>{headline(c)}</a></span>
+              <span class="last-at"><Time at={c.pushedBy?.at ?? c.author.at} /></span>
+            </>
+          ))(lastOf(e.name))}
         </li>
       );
     })}
   </ul>
+  {older !== null && <p class="files-older small muted">Rows without a commit last changed before <Time at={older} format="long" />.</p>}
 </section>
 <style>
   /* Every row is one line, centered: icon, name, size. The name and the size share the line's
      baseline. The size column ends on the row's inset, and a folder's empty one holds the row the
      same height as a file's (the size's line). */
   .files .box-row { align-items: baseline; padding-block: var(--space-2); }
+  /* With each entry's last commit: name, headline, age in three columns that line up row to row;
+     the headline is cut with an ellipsis, and a phone drops it. */
+  .files:has(.last-at) .box-row { display: grid; grid-template-columns: 16px minmax(8rem, 16rem) minmax(0, 1fr) auto; column-gap: var(--space-3); }
+  .files:has(.last-at) .box-row:not(:has(.last-at)) > .box-row-main { grid-column: 2 / -1; }
+  .last-msg { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-meta); }
+  .last-msg a { color: var(--fg-muted); text-decoration: none; }
+  .last-msg a:is(:hover, :focus-visible) { color: var(--fg-accent); text-decoration: underline; }
+  .last-at { color: var(--fg-muted); font-size: var(--text-meta); white-space: nowrap; text-align: right; min-width: 4.5rem; }
+  .files-older { margin: 0; padding: var(--space-2) var(--card-pad); border-top: 1px solid var(--border-muted); }
+  @media (max-width: 47.99rem) {
+    .files:has(.last-at) .box-row { grid-template-columns: 16px minmax(0, 1fr) auto; }
+    .last-msg { display: none; }
+  }
   .files .size { flex: none; min-width: 4.5rem; text-align: right; color: var(--fg-muted); font-size: var(--text-meta); font-variant-numeric: tabular-nums; }
   .files .size:empty::before { content: "\200b"; } /* an empty size still sets the line */
   .files :global(.dir-icon) { color: var(--fg-muted); }

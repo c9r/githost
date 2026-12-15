@@ -286,6 +286,16 @@ export interface Signature {
   email: string;
   at: number;
 }
+/** GET …/tree/commits: each entry's last commit, by name; the commits each named once. */
+export interface TreeCommits {
+  ref: string;
+  commit: string;
+  entries: Record<string, string>;
+  commits: Record<string, Commit>;
+  complete: boolean;
+  /** When `complete` is false: the entries left out last changed before this (ms). */
+  before: number | null;
+}
 export interface Commit {
   oid: string;
   parents: string[];
@@ -1724,6 +1734,13 @@ export function api(
         limit?: number | undefined;
       },
     ) => call<Tree>("GET", `${repo(r)}/tree`, q),
+    /**
+     * Each entry's last commit, for a folder's listing (docs/api/repositories.md): one bounded walk.
+     * Past its cap `complete` is false, and the entries it didn't reach are absent: each last
+     * changed before `before`.
+     */
+    treeCommits: (r: string, q: { ref?: string | undefined; path?: string | undefined }) =>
+      call<TreeCommits>("GET", `${repo(r)}/tree/commits`, q),
     /** The directory's README, or null when it has none. */
     readme: (
       r: string,
