@@ -5559,10 +5559,7 @@ try {
       expect(
         /Part of\s*<a href="\/acceptance\/brd\/issues\/launch\/issues\/goal\.md"[^>]*>Ship the docs<\/a>/.test(
           kid.html,
-        ) &&
-          />gone\.md<\/code>\s*<span[^>]*>\(not found\)/.test(
-            stray.html,
-          ),
+        ) && />gone\.md<\/code>\s*<span[^>]*>\(not found\)/.test(stray.html),
         "a child names the issue it's part of; a parent that isn't there reads as written, not found",
       );
       const gv = await audit(issue, g.html);
