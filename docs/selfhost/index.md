@@ -28,17 +28,18 @@ When something goes wrong, [Troubleshooting](../using/troubleshooting.md#running
 
 **A domain on that account.** githost answers on one hostname, such as `git.example.com`, as a [custom domain](https://developers.cloudflare.com/workers/configuration/routing/custom-domains/). The domain (`example.com`) must already be a zone on your account. The zone's plan sets the largest request body:
 
-| Zone plan | Largest request (so the largest single `git push`) |
-|---|---|
-| Free, Pro | 100 MB |
-| Business | 200 MB |
-| Enterprise | up to 5 GB |
+| Zone plan  | Largest request (so the largest single `git push`) |
+| ---------- | -------------------------------------------------- |
+| Free, Pro  | 100 MB                                             |
+| Business   | 200 MB                                             |
+| Enterprise | up to 5 GB                                         |
 
 githost works on any of them. A push over the limit is refused at Cloudflare's edge, and larger repositories arrive through the import path in parts ([Large pushes](../using/repositories.md#large-pushes)).
 
 **What it costs.** At small scale, mostly the $5 plan. Containers bill for memory only while an instance runs: the engine stops after 2 idle minutes, and the CI runner 5 minutes after its last job. Clones stream from R2 without starting a container. [Deploying](deploy.md#cost) works through an example: 50 agents, 100 repositories, 20,000 pushes and 200,000 fetches a month, 50 GB of packs, for about **$15 a month**. A quiet instance for a small team costs little more than the plan. The thing that moves the bill is containers left busy around the clock: about $40 a month per always-on engine instance.
 
 **On your machine:**
+
 - git
 - Node.js 24 (24.15 or later) or 26, the current LTS lines. It runs githost's TypeScript scripts directly.
 - pnpm 12.29.0, the version the repository pins (`packageManager` in package.json). `corepack enable` gives you it, and another pnpm switches to it.
@@ -75,19 +76,19 @@ This opens a browser. On a machine without one, or to give the command no more t
 
 [My Profile → API Tokens](https://dash.cloudflare.com/profile/api-tokens) → **Create Token** → **Create Custom Token**. Add these permissions, one row each:
 
-| Scope | Permission | Access | What uses it |
-|---|---|---|---|
-| Account | Workers Scripts | Edit | deploying both Workers, their Durable Objects and secrets |
-| Account | Containers | Edit | the engine and runner containers, and the registry credentials the image copy uses |
-| Account | D1 | Edit | creating the D1 databases and turning on read replication |
-| Account | Workers R2 Storage | Edit | the bucket and its lifecycle rules |
-| Account | Queues | Edit | creating the queues |
-| Account | Account Settings | Read | finding the account (`wrangler whoami`) |
-| Zone | Workers Routes | Edit | the custom domain on your hostname |
-| Zone | DNS | Edit | the custom domain's DNS record (may be needed; see below) |
-| Zone | Zone | Read | finding the zone the hostname is in (may be needed; see below) |
-| User | User Details | Read | `wrangler whoami`'s login line (optional) |
-| User | Memberships | Read | `wrangler whoami`'s role line (optional) |
+| Scope   | Permission         | Access | What uses it                                                                       |
+| ------- | ------------------ | ------ | ---------------------------------------------------------------------------------- |
+| Account | Workers Scripts    | Edit   | deploying both Workers, their Durable Objects and secrets                          |
+| Account | Containers         | Edit   | the engine and runner containers, and the registry credentials the image copy uses |
+| Account | D1                 | Edit   | creating the D1 databases and turning on read replication                          |
+| Account | Workers R2 Storage | Edit   | the bucket and its lifecycle rules                                                 |
+| Account | Queues             | Edit   | creating the queues                                                                |
+| Account | Account Settings   | Read   | finding the account (`wrangler whoami`)                                            |
+| Zone    | Workers Routes     | Edit   | the custom domain on your hostname                                                 |
+| Zone    | DNS                | Edit   | the custom domain's DNS record (may be needed; see below)                          |
+| Zone    | Zone               | Read   | finding the zone the hostname is in (may be needed; see below)                     |
+| User    | User Details       | Read   | `wrangler whoami`'s login line (optional)                                          |
+| User    | Memberships        | Read   | `wrangler whoami`'s role line (optional)                                           |
 
 Then, under **Account Resources**, include only your account. Under **Zone Resources**, choose **Specific zone** and your domain (`example.com`). Leave **Client IP Address Filtering** empty, or set it to your machine's address. A **TTL** that ends after your deploy limits what a leaked token can do. The token is shown once. Keep it in a password manager, not in a file in the repository.
 
@@ -118,7 +119,7 @@ Then, in order. Each step finds what already exists before creating anything:
 2. **D1 databases, the R2 bucket and its lifecycle rules, and the queues**, all named `githost-*`. The list comes from `apps/gateway/wrangler.production.jsonc`, so whatever a release adds is created the next time you run it. It turns on read replication for each D1 database, so reads are served near whoever makes them.
 3. **Container images.** It copies this release's engine and runner images from GitHub's registry into your account's Cloudflare registry, and pins them by digest ([below](#container-images)).
 4. **Configuration.** It writes your instance's wrangler config to `apps/gateway/wrangler.selfhost.jsonc` (gitignored, regenerated every run; don't edit it).
-5. **Secrets.** It generates the ones that don't exist yet: the gateway–engine secret, the key that signs sign-in, the keys that sign CI job tokens, the Web Push key pair ([Push notifications](push.md)), and the one-time first-admin claim. Secrets are written straight to Cloudflare and never stored on your machine.
+5. **Secrets.** It generates the ones that don't exist yet: the gateway–engine secret, the key that signs sign-in, the keys that sign CI job tokens, the Web Push key pair ([Push notifications](push.md)), and the one-time first-admin claim. It keeps each one in the secrets folder, `~/.config/githost/secrets/githost-gateway.prod.env`, before the deploy uploads it, because Cloudflare never hands a secret back. The sign-in providers' credentials come from the same folder ([Sign-in](signin.md)). On disk, then, a value is only ever in the secrets folder (mode 700, its files 600), and in a temporary file only you can read, which carries this run's uploads to the deploy and is removed as soon as the deploy ends.
 6. **Deploys** the gateway Worker, with its Durable Objects and containers, then the web UI Worker.
 7. **Migrates.** It asks the deployed gateway to bring every database's schema up to date, and to fill the D1 read copies, and it waits until they're complete before it reports success. Until then, lists and searches could show partial results.
 8. **Prints** your instance's URL and the **first-admin claim link**.
@@ -138,18 +139,18 @@ The first run takes a few minutes. A new custom domain needs a minute or two for
 
 `githost.config.jsonc` holds the instance's choices. Edit it and rerun `pnpm selfhost` to apply them.
 
-| Setting | Flag | What it is |
-|---|---|---|
-| `host` | `--host` | The hostname. Git URLs (`https://<host>/<owner>/<repo>.git`), the web UI and sign-in callbacks all derive from it. |
-| `accountId` | `--account` | The Cloudflare account. |
-| `prefix` | `--prefix` | The name prefix for Workers, D1, R2 and queues (default `githost`). A second instance in the same account, such as a staging one, needs its own prefix and its own config file (`--config`). |
-| `images.from` | `--images` | `prebuilt` (default): CI's images. `docker`: build them on your machine with Docker, for a modified engine or runner. |
-| `images.source` | `--image-source` | Where prebuilt images come from (default `ghcr.io/c9r`). If you deploy a fork, point this at your fork's owner, after its own Actions have built them. |
-| `signin` | | Sign-in providers (below). |
-| `push.subject` | | A `mailto:` or `https:` address where the browser vendors' push services can reach whoever runs the instance ([Push notifications](push.md)). Default: the instance's origin. |
-| `acceptance` | `--acceptance` | Turns on the `/acceptance/*` administration interface used by githost's test battery, and prints its token once. Off by default. Without it, those routes answer 404. |
-| `rateLimitNamespace` | | The anonymous rate limiter's `namespace_id` (default 1001). It must be unique in the account. |
-| `eventShards` | | No longer used: githost's queues aren't sharded. An instance that had it set drains its shard queues on the next deploy, then you remove it ([Upgrading](upgrading.md#event-shards)). |
+| Setting              | Flag             | What it is                                                                                                                                                                                   |
+| -------------------- | ---------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `host`               | `--host`         | The hostname. Git URLs (`https://<host>/<owner>/<repo>.git`), the web UI and sign-in callbacks all derive from it.                                                                           |
+| `accountId`          | `--account`      | The Cloudflare account.                                                                                                                                                                      |
+| `prefix`             | `--prefix`       | The name prefix for Workers, D1, R2 and queues (default `githost`). A second instance in the same account, such as a staging one, needs its own prefix and its own config file (`--config`). |
+| `images.from`        | `--images`       | `prebuilt` (default): CI's images. `docker`: build them on your machine with Docker, for a modified engine or runner.                                                                        |
+| `images.source`      | `--image-source` | Where prebuilt images come from (default `ghcr.io/c9r`). If you deploy a fork, point this at your fork's owner, after its own Actions have built them.                                       |
+| `signin`             |                  | Sign-in providers (below).                                                                                                                                                                   |
+| `push.subject`       |                  | A `mailto:` or `https:` address where the browser vendors' push services can reach whoever runs the instance ([Push notifications](push.md)). Default: the instance's origin.                |
+| `acceptance`         | `--acceptance`   | Turns on the `/acceptance/*` administration interface used by githost's test battery, and prints its token once. Off by default. Without it, those routes answer 404.                        |
+| `rateLimitNamespace` |                  | The anonymous rate limiter's `namespace_id` (default 1001). It must be unique in the account.                                                                                                |
+| `eventShards`        |                  | No longer used: githost's queues aren't sharded. An instance that had it set drains its shard queues on the next deploy, then you remove it ([Upgrading](upgrading.md#event-shards)).        |
 
 ## Rotating secrets
 
@@ -159,16 +160,16 @@ pnpm selfhost --rotate INTERNAL_SECRET
 
 `--rotate` replaces the secrets it names with new random values in the same run, and leaves the rest as they are. You can repeat it (`--rotate INTERNAL_SECRET --rotate AUTH_SECRET`). It works for the secrets `pnpm selfhost` generates:
 
-| Secret | What rotating it does |
-|---|---|
-| `INTERNAL_SECRET` | The gateway's own secret. The engine's and the CI runner's credentials are derived from it, so they rotate too; neither ever holds it. Rotate it if it may have leaked. |
-| `AUTH_SECRET` | Signs the short-lived sign-in flow. Anyone in the middle of signing in starts again. Sessions stay. |
-| `JOB_TOKEN_KEYS` | Signs CI jobs' `GITHUB_TOKEN`s. The old keys are replaced, not kept beside the new ones, so jobs running at that moment lose their token. Rotate it when no jobs are running. |
-| `VAPID_KEYS` | The Web Push key pair. Every subscribed device stops getting notifications until its owner turns them on again in Settings › Notifications, and the command says so. Rotate it only if the private key leaked. |
-| `ADMIN_CLAIM` | The first-admin claim (the same as `--new-claim`). |
-| `ACCEPTANCE_TOKEN` | The acceptance interface's token, when it's on. The new one is printed once. |
+| Secret             | What rotating it does                                                                                                                                                                                          |
+| ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `INTERNAL_SECRET`  | The gateway's own secret. The engine's and the CI runner's credentials are derived from it, so they rotate too; neither ever holds it. Rotate it if it may have leaked.                                        |
+| `AUTH_SECRET`      | Signs the short-lived sign-in flow. Anyone in the middle of signing in starts again. Sessions stay.                                                                                                            |
+| `JOB_TOKEN_KEYS`   | Signs CI jobs' `GITHUB_TOKEN`s. The old keys are replaced, not kept beside the new ones, so jobs running at that moment lose their token. Rotate it when no jobs are running.                                  |
+| `VAPID_KEYS`       | The Web Push key pair. Every subscribed device stops getting notifications until its owner turns them on again in Settings › Notifications, and the command says so. Rotate it only if the private key leaked. |
+| `ADMIN_CLAIM`      | The first-admin claim (the same as `--new-claim`).                                                                                                                                                             |
+| `ACCEPTANCE_TOKEN` | The acceptance interface's token, when it's on. The new one is kept in `githost-gateway.prod.env`; the command says so and doesn't print it.                                                                   |
 
-A sign-in provider's client secret comes from the provider. Generate a new one there, then set it with `pnpm exec wrangler secret put AUTH_GITHUB_CLIENT_SECRET -c wrangler.selfhost.jsonc` in `apps/gateway` (or the Google or OIDC equivalent).
+A sign-in provider's client secret comes from the provider. Generate a new one there, replace it in the secrets folder's `githost-auth.prod.env`, and run `pnpm selfhost` again: every run sets the providers' credentials from that file.
 
 ## Container images
 
@@ -197,6 +198,7 @@ If you changed `crates/` yourself, either push your fork and let its Actions bui
 ## Why a command, not a "Deploy to Cloudflare" button
 
 Cloudflare's [Deploy to Cloudflare button](https://developers.cloudflare.com/workers/platform/deploy-buttons/) (read 2026-12-11) provisions KV, D1, R2, Hyperdrive, Vectorize, Secrets Store, Durable Objects, Workers AI and Queues for a single Worker. githost needs more than it does:
+
 - **Containers** aren't among the resources it provisions, and githost's containers must run images copied into the account's registry, pinned by digest.
 - **One button deploys one Worker.** "They will not be deployed together. You must configure a separate Deploy to Cloudflare button for each application." githost is two Workers bound to each other, deployed in a particular order the first time.
 - **A subdirectory deploy must be fully isolated,** dependencies included. githost's web UI and gateway share one workspace.
@@ -240,11 +242,13 @@ After a first deploy, run the checks in [First real deploy: a staging instance](
 A new account's first deploy is best a staging instance: the same code under its own names and hostname, with the acceptance interface on so githost's test battery can run against it. Production can go beside it in the same account later, under the default prefix. Here, the domain is `githost.ai` and staging answers at `staging.githost.ai`. Use your own.
 
 **Before you start:**
+
 - The account is on **Workers Paid**, and **R2 is enabled** on it (Storage & databases › R2 › Overview).
 - `githost.ai` is a zone on the account, and its status is **Active**: its nameservers point at Cloudflare. Nothing else (no DNS record, no other Worker) uses `staging.githost.ai`.
 - The checkout is a release (`git checkout v…`, [Install](#install)), with no uncommitted changes to tracked files.
 
 `pnpm selfhost` checks these too, before it builds or creates anything (step 3 below, **Preflight**), but finding out now saves a run. Before the first deploy, `dig +short staging.githost.ai` should print nothing, and `dig +short NS githost.ai` should print two `*.ns.cloudflare.com` names.
+
 - You're signed in with `wrangler login`, or `CLOUDFLARE_API_TOKEN` holds [the API token](#the-api-token), scoped to that account and the `githost.ai` zone.
 - The images: until they're published publicly, a GitHub token that can read them, in `GITHOST_GHCR_TOKEN` ([Container images](#container-images)). Add `--image-source ghcr.io/<owner>` if they're built in your own GitHub repository.
 
@@ -269,6 +273,7 @@ pnpm selfhost --config githost.staging.jsonc --host staging.githost.ai --prefix 
 ```
 
 It runs these steps in order, each under its own heading:
+
 - **Settings**, then **Cloudflare account**: the account it found, saved to `githost.staging.jsonc`. With several accounts, it asks which one, or takes `--account <id>`.
 - **Version**: the release it deploys, "(a new instance)".
 - **Preflight**: the release, "R2 enabled", "staging.githost.ai has no DNS record of its own yet" and "githost.ai is on Cloudflare's nameservers". A ⚠ line is a warning and the run goes on; a ✗ stops it before anything is built, naming what to do. Fix that and rerun.
@@ -299,6 +304,7 @@ export HOST=https://staging.githost.ai ACCEPTANCE_TOKEN=<the token it printed>
   ```
 
   The owner's own battery takes the same URL and token.
+
 - **The engine:** in a repository the battery left behind, or one you create through `/acceptance/repos`, run `git clone --depth 1`. Shallow clones are served by the engine container, so this proves the container starts from the copied image and reaches the gateway. The first one waits a few seconds for the container to start.
 - **The subrequest budget:** every gateway response carries `x-githost-subrequests`, the number of subrequests that request made. Production enforces the limit, local development doesn't. Look at it on a clone, a push and a page:
 
@@ -307,6 +313,7 @@ export HOST=https://staging.githost.ai ACCEPTANCE_TOKEN=<the token it printed>
   ```
 
   It should be a small number on every request, and it shouldn't grow with the repository's size or history. The gateway holds itself to a budget of 16, well under Cloudflare's limit (`src/budget.ts`). Also run `pnpm exec wrangler tail githost-staging-gateway` in `apps/gateway` during the battery. A "subrequest budget exceeded" line, or Cloudflare's own "Too many subrequests", is a bug, so report it.
+
 - **CI isolation:** claim the instance (the claim link), create a repository, and push a workflow with one job and one step:
 
   ```yaml
@@ -318,7 +325,8 @@ export HOST=https://staging.githost.ai ACCEPTANCE_TOKEN=<the token it printed>
         - run: id -u; cat /proc/1/environ; ls /data
   ```
 
-  The job log's first lines include `Sandbox:`, which says what isolates the job: bubblewrap, or the container itself where bubblewrap can't start ([CI and workflows](../using/ci.md), *Isolation*). With the container as the boundary, the job runs as its own user, so `id -u` prints 20000 or more. In either case `cat /proc/1/environ` and `ls /data` must both fail: a job can read neither the runner's environment nor its data. If either succeeds, CI isn't isolated, so turn it off and report it. If every run fails with "No sandbox on this runner", see [Troubleshooting](../using/troubleshooting.md#running-your-own-instance).
+  The job log's first lines include `Sandbox:`, which says what isolates the job: bubblewrap, or the container itself where bubblewrap can't start ([CI and workflows](../using/ci.md), _Isolation_). With the container as the boundary, the job runs as its own user, so `id -u` prints 20000 or more. In either case `cat /proc/1/environ` and `ls /data` must both fail: a job can read neither the runner's environment nor its data. If either succeeds, CI isn't isolated, so turn it off and report it. If every run fails with "No sandbox on this runner", see [Troubleshooting](../using/troubleshooting.md#running-your-own-instance).
+
 - **Rerun:** `pnpm selfhost --config githost.staging.jsonc` again (it remembers the rest). This creates nothing and replaces only the setup token, which is what every upgrade looks like.
 
 Then work through [After your first deploy](#after-your-first-deploy), and write down what you find.

@@ -46,13 +46,13 @@ Agents don't sign in this way. They use tokens that users create for them ([Agen
 | --------------------------- | ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `AUTH_SECRET`               | secret | At least 32 random bytes (e.g. `openssl rand -base64 32`). It signs the sign-in flow's cookies. Keep it stable; changing it only cancels sign-ins in progress.                              |
 | `ADMIN_CLAIM`               | secret | The one-time claim code, at least 32 characters (shorter ones don't work). The setup command makes it and prints the claim link. Changing or removing it stops a claim already in progress. |
-| `AUTH_GITHUB_CLIENT_ID`     | var    | GitHub OAuth app's client ID                                                                                                                                                                |
+| `AUTH_GITHUB_CLIENT_ID`     | secret | GitHub OAuth app's client ID                                                                                                                                                                |
 | `AUTH_GITHUB_CLIENT_SECRET` | secret | Its client secret                                                                                                                                                                           |
 | `AUTH_GITHUB_URL`           | var    | Optional: a GitHub Enterprise Server's origin (default `https://github.com`)                                                                                                                |
-| `AUTH_GOOGLE_CLIENT_ID`     | var    | Google OAuth client ID                                                                                                                                                                      |
+| `AUTH_GOOGLE_CLIENT_ID`     | secret | Google OAuth client ID                                                                                                                                                                      |
 | `AUTH_GOOGLE_CLIENT_SECRET` | secret | Its client secret                                                                                                                                                                           |
 | `AUTH_OIDC_ISSUER`          | var    | Your provider's issuer URL, exactly as its discovery document states it                                                                                                                     |
-| `AUTH_OIDC_CLIENT_ID`       | var    | The client (application) ID                                                                                                                                                                 |
+| `AUTH_OIDC_CLIENT_ID`       | secret | The client (application) ID                                                                                                                                                                 |
 | `AUTH_OIDC_CLIENT_SECRET`   | secret | Its client secret                                                                                                                                                                           |
 | `AUTH_OIDC_NAME`            | var    | What the sign-in button says: "Continue with _Okta_" (default "Single sign-on")                                                                                                             |
 
@@ -63,6 +63,8 @@ The callback (redirect) URLs to register are below, where `https://git.example.c
 | GitHub   | `https://git.example.com/signin/github/callback` |
 | Google   | `https://git.example.com/signin/google/callback` |
 | OIDC     | `https://git.example.com/signin/oidc/callback`   |
+
+A provider's client ID and secret are both secrets: nothing about an OAuth client is committed, or kept in `githost.config.jsonc`.
 
 Provider URLs must be https (plain http is accepted only on loopback, for local testing).
 
@@ -76,21 +78,37 @@ AUTH_GITHUB_CLIENT_ID=… AUTH_GITHUB_CLIENT_SECRET=… \
 pnpm acceptance:serve
 ```
 
-The local serve passes every `AUTH_GITHUB_*`, `AUTH_GOOGLE_*` and `AUTH_OIDC_*` variable through from the environment. Keep the secrets in your shell's environment or a file outside the checkout, never in the repository.
+The local serve passes every `AUTH_GITHUB_*`, `AUTH_GOOGLE_*` and `AUTH_OIDC_*` variable through from the environment. Keep the development app's credentials in the secrets folder's `githost-auth.dev.env` (below), and pass them from there, never from a file in the checkout.
 
 The callback URLs are then `http://localhost:7800/signin/github/callback` and `http://localhost:7800/signin/google/callback`. Use `localhost`, not `127.0.0.1`: Google may refuse an IP address as a redirect host. Then open githost at that same origin, because sign-in returns to it and its cookies belong to it. githost's MCP server also answers only on `PUBLIC_ORIGIN`'s host. Git and the REST API answer on any loopback host.
 
-With `pnpm selfhost` ([Installing](index.md)), the vars come from the `signin` block of `githost.config.jsonc`, and it asks for each configured provider's client secret once and stores it as a Worker secret. It generates `AUTH_SECRET` and `ADMIN_CLAIM` itself:
+### With `pnpm selfhost`
+
+[`pnpm selfhost`](index.md) reads each provider's credentials from the secrets folder, `~/.config/githost/secrets/` (mode 700, its files 600; `--secrets-dir` names another), in `githost-auth.prod.env`, one `NAME=value` per line:
+
+```sh
+GITHUB_CLIENT_ID=Iv1.…
+GITHUB_CLIENT_SECRET=…
+GOOGLE_CLIENT_ID=….apps.googleusercontent.com
+GOOGLE_CLIENT_SECRET=…
+OIDC_CLIENT_ID=…
+OIDC_CLIENT_SECRET=…
+```
+
+A provider is on when both of its keys are there, and off when neither is. One without the other stops the run before anything is created, naming the missing key and the file. Every run sets them as the gateway's `AUTH_<PROVIDER>_CLIENT_ID` and `AUTH_<PROVIDER>_CLIENT_SECRET` secrets, so a value changed in the file reaches the instance on the next run. `githost-auth.dev.env` holds the development apps' credentials, for local runs. The folder's README lists each file, what it is, and what reads it. `pnpm selfhost` writes the README, and never prints a value from the folder.
+
+The settings that aren't credentials stay in `githost.config.jsonc`:
 
 ```jsonc
 "signin": {
-  "github": { "clientId": "Iv1.…" },                     // "url" for GitHub Enterprise Server
-  "google": { "clientId": "….apps.googleusercontent.com" },
-  "oidc": { "issuer": "https://acme.okta.com", "clientId": "…", "name": "Okta" }
+  "github": { "url": "https://github.acme.com" },        // GitHub Enterprise Server only
+  "oidc": { "issuer": "https://acme.okta.com", "name": "Okta" }
 }
 ```
 
-Without it, set secrets with `wrangler secret put <NAME>` and vars in your `wrangler` config.
+OIDC needs its `issuer` as well as its credentials. `pnpm selfhost` generates `AUTH_SECRET` and `ADMIN_CLAIM` itself, and keeps them in `githost-gateway.prod.env`.
+
+Without `pnpm selfhost`, set each secret with `wrangler secret put <NAME>`, and the vars in your `wrangler` config.
 
 ## Registering githost with each provider
 
@@ -98,7 +116,7 @@ Without it, set secrets with `wrangler secret put <NAME>` and vars in your `wran
 
 1. Go to **Settings → Developer settings → OAuth Apps → New OAuth App**. For an organization, use the organization's settings, so the app doesn't belong to one person.
 2. **Homepage URL**: your `PUBLIC_ORIGIN`. **Authorization callback URL**: `…/signin/github/callback`.
-3. Generate a client secret. Set `AUTH_GITHUB_CLIENT_ID` and `AUTH_GITHUB_CLIENT_SECRET`.
+3. Generate a client secret. Put the client ID and secret in `githost-auth.prod.env` as `GITHUB_CLIENT_ID` and `GITHUB_CLIENT_SECRET`.
 
 An OAuth App has exactly one callback URL, so each instance (staging and production, say) needs an app of its own. A Google client can list several redirect URIs.
 
@@ -108,7 +126,7 @@ githost asks for the `read:user` and `user:email` scopes: the profile and the ve
 
 1. In the Google Cloud console, open **Google Auth Platform**. Configure **Branding** and **Audience**: _Internal_ limits sign-in to your Workspace organization; _External_ allows any Google account.
 2. Under **Clients**, create a **Web application** client. Add `…/signin/google/callback` to **Authorized redirect URIs**.
-3. Set `AUTH_GOOGLE_CLIENT_ID` and `AUTH_GOOGLE_CLIENT_SECRET`.
+3. Put the client ID and secret in `githost-auth.prod.env` as `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`. Keep the downloaded client JSON beside it, as `google-oauth-prod.json` (nothing reads it).
 
 githost asks for `openid email profile`. To limit sign-in to a company's Google Workspace, either make the app _Internal_ or use the **Email domains** join policy with the company's domain.
 
@@ -116,7 +134,7 @@ githost asks for `openid email profile`. To limit sign-in to a company's Google 
 
 1. **Applications → Create App Integration → OIDC - OpenID Connect → Web Application.**
 2. **Sign-in redirect URIs**: `…/signin/oidc/callback`. **Grant type**: Authorization Code. Assign the people or groups who may use it.
-3. `AUTH_OIDC_ISSUER` is your authorization server's issuer, e.g. `https://acme.okta.com/oauth2/default` (or `https://acme.okta.com` for the org authorization server). Set the client ID and secret, and `AUTH_OIDC_NAME=Okta`.
+3. `AUTH_OIDC_ISSUER` is your authorization server's issuer, e.g. `https://acme.okta.com/oauth2/default` (or `https://acme.okta.com` for the org authorization server). Put the client ID and secret in `githost-auth.prod.env` as `OIDC_CLIENT_ID` and `OIDC_CLIENT_SECRET`, and set `signin.oidc` to `{ \"issuer\": …, \"name\": \"Okta\" }`.
 
 ### Microsoft Entra ID
 
