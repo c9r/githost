@@ -71,6 +71,28 @@ function viewSettings(
   v: unknown,
   field: string,
 ): Omit<ViewsFile.SavedView, "slug" | "name"> {
+  // A view's settings as asked: one past a limit is refused, never cut short. `was` (a view as the
+  // page read it) isn't held to the limits, so a view edited in git past them can still be saved.
+  const capped = field !== "was";
+  const fit = <T extends string | readonly string[]>(
+    x: T,
+    max: number,
+    name: string,
+  ): T => {
+    if (capped && x.length > max)
+      throw new HttpError({
+        status: 422,
+        type: "validation",
+        message:
+          field +
+          "." +
+          name +
+          " is at most " +
+          String(max) +
+          (typeof x === "string" ? " characters" : " names"),
+      });
+    return x;
+  };
   const b = Parse.record(v);
   const layout = Parse.optStr(b["layout"], field + ".layout") ?? "board";
   if (!(ViewsFile.LAYOUTS as readonly string[]).includes(layout))
@@ -89,17 +111,17 @@ function viewSettings(
     zoom?: string;
   } = {
     layout: layout as ViewsFile.Layout,
-    query: (Parse.optStr(b["query"], field + ".query") ?? "").slice(0, 1024),
+    query: fit(Parse.optStr(b["query"], field + ".query") ?? "", 1024, "query"),
   };
   for (const k of VIEW_STRS) {
     if (k === "layout" || k === "query") continue;
     const s = Parse.optStr(b[k], field + "." + k);
-    if (s !== undefined && s !== "") out[k] = s.slice(0, 64);
+    if (s !== undefined && s !== "") out[k] = fit(s, 64, k);
   }
   const fields = Parse.optStrs(b["fields"], field + ".fields");
-  if (fields !== undefined) out.fields = fields.slice(0, 50);
+  if (fields !== undefined) out.fields = fit(fields, 50, "fields");
   const hide = Parse.optStrs(b["hide"], field + ".hide");
-  if (hide !== undefined && hide.length > 0) out.hide = hide.slice(0, 50);
+  if (hide !== undefined && hide.length > 0) out.hide = fit(hide, 50, "hide");
   return out;
 }
 
