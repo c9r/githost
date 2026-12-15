@@ -11,5 +11,7 @@
     "erasableSyntaxOnly": true,
     "allowImportingTsExtensions": true
   },
-  "include": ["."]
+  "include": ["."],
+  // The Worker the e2e test runs in workerd: typed as a Worker, by ../tsconfig.json.
+  "exclude": ["worker"]
 }

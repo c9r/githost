@@ -125,7 +125,7 @@ export interface TipInfo {
 
 /**
  * POST /receive-pack's answer: today's ReceiveRes (crates/engine/src/main.rs), and Forgotten; or a
- * push the engine's class can't hold (409): EngineDomain has already kept `needsObjects`, so its
+ * push the engine's class can't hold (the engine's 400 with x-githost-needs-objects): EngineDomain has already kept `needsObjects`, so its
  * next start is a class up, and repo asks the client to push again (engine-size.ts).
  */
 export type ReceiveAnswer =
