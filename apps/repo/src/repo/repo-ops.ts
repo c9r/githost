@@ -7,6 +7,8 @@
 // - await can() (view, edit, remove, transfer): one Tenant call; requests and the alarm may run
 //   meanwhile. After: the transaction re-reads the row and refuses a deleting repository.
 // - await tenant.reserve (transfer): the same; the transaction re-checks owner and generation.
+import type * as Forks from "../forks/forks.ts";
+import * as ForksOps from "../forks/forks-ops.ts";
 import * as RecordEvent from "../events/record.ts";
 import * as PacksActor from "../packs/packs-actor.ts";
 import * as IssuesSql from "../issues/issues-sql.ts";
@@ -49,6 +51,12 @@ interface ConstructContext {
   readonly sql: Repo.Context["sql"];
 }
 
+/** A fork's part of construction: what its parent lent, and who forked it. */
+interface ForkPart {
+  readonly init: Forks.Init;
+  readonly act: Acts.Def;
+}
+
 /** Whether `name` may name a repository: what construction and an edit check, and create before its claim. */
 const validName = (name: string): boolean => NAME.test(name);
 
@@ -62,6 +70,7 @@ function constructRepo(
   def: RepoSql.Insert,
   reservationId: string | null,
   now: number,
+  fork: ForkPart | null = null,
 ): Repo.Val {
   if (!NAME.test(def.name)) return invalid("name", "Invalid repository name");
   return context.storage.transactionSync(() => {
@@ -87,6 +96,8 @@ function constructRepo(
       now,
       { act: Acts.NOBODY },
     );
+    // A fork's network, borrowed packs and first refs, in the same transaction (forks-ops.ts).
+    if (fork !== null) ForksOps.initFork(context.sql, fork.init, fork.by, now);
     if (reservationId !== null)
       PacksActor.enqueueSettleOf(
         context.sql,

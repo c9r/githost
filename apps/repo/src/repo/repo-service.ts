@@ -114,6 +114,59 @@ async function postRepos(
         "name: a repository's name is 1 to 100 letters, digits, '.', '-' or '_'",
     });
 
+  const claim = await claimAndReserve(env, tenant, {
+    ownerId: create.ownerId,
+    name: create.name,
+    creator,
+  });
+  if (claim instanceof Response) return claim;
+  const { repoId, tenantId, reservationId, writer: w } = claim;
+
+  // From here the claim stands: a construct that fails leaves the row pending for the sweep, and
+  // the reservation expires by itself.
+  await constructRepo(env, repoId, {
+    repoId,
+    ownerId: create.ownerId,
+    tenantId,
+    name: create.name,
+    visibility: create.visibility,
+    description: create.description,
+    reservationId,
+  });
+  await settleRepo(w, repoId);
+  const created: Repo.Created = {
+    repoId,
+    name: create.name,
+    owner: { id: create.ownerId },
+  };
+  return json(created, 201);
+}
+
+/** What claimAndReserve answers: the claimed id, its payer, the slot's reservation, and the writer. */
+interface Claimed {
+  readonly repoId: number;
+  readonly tenantId: number;
+  readonly reservationId: string;
+  readonly writer: Writer;
+}
+
+/** Who claims what: the owner, the name, and the creator the owner's Tenant checks (creatorOf). */
+interface ClaimRequest {
+  readonly ownerId: number;
+  readonly name: string;
+  readonly creator: number | undefined;
+}
+
+/**
+ * D1 claims the name (pending), then the payer's Tenant reserves the slot; a refused reservation
+ * releases the claim. 2 subrequests (3 on a refusal). A taken name answers the Response to send:
+ * it reads what holds it (2).
+ */
+async function claimAndReserve(
+  env: Env,
+  tenant: Tenant.Port,
+  create: ClaimRequest,
+): Promise<Claimed | Response> {
   const r = reads(env.directory);
   const w: Writer = { reads: r, expected: DIRECTORY_MIGRATIONS.length };
   let claimed: Awaited<ReturnType<typeof claimRepo>>;
@@ -147,7 +200,7 @@ async function postRepos(
       bytes: 0,
       use: "push",
       repo: true,
-      creator,
+      creator: create.creator,
     });
   } catch (error) {
     await releaseRepo(w, repoId);
@@ -162,8 +215,20 @@ async function postRepos(
     });
   }
 
-  // From here the claim stands: a construct that fails leaves the row pending for the sweep, and
-  // the reservation expires by itself.
+  return {
+    repoId,
+    tenantId,
+    reservationId: reserved.reservationId,
+    writer: w,
+  };
+}
+
+/** Construct repository `repoId`'s RepoDomain with `body` (Messages.parseConstruct reads it). 1 subrequest. */
+async function constructRepo(
+  env: Env,
+  repoId: number,
+  body: Record<string, unknown>,
+): Promise<void> {
   const token = await mintRepoSeal(env.SERVICE_KEYS, {
     sub: { kind: "service", purpose: "construct", anonymous: true },
     rid: crypto.randomUUID(),
@@ -176,25 +241,10 @@ async function postRepos(
         Authorization: "Bearer " + token,
         "Content-Type": "application/json",
       },
-      body: JSON.stringify({
-        repoId,
-        ownerId: create.ownerId,
-        tenantId,
-        name: create.name,
-        visibility: create.visibility,
-        description: create.description,
-        reservationId: reserved.reservationId,
-      }),
+      body: JSON.stringify(body),
     },
   );
   if (!made.ok) throw await fromHttpErrorResponse(made);
-  await settleRepo(w, repoId);
-  const created: Repo.Created = {
-    repoId,
-    name: create.name,
-    owner: { id: create.ownerId },
-  };
-  return json(created, 201);
 }
 
 /**
@@ -236,4 +286,4 @@ async function readJson(request: Request): Promise<unknown> {
   }
 }
 
-export { routeReposService };
+export { claimAndReserve, constructRepo, readJson, routeReposService };

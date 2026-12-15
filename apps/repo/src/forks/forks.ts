@@ -1,0 +1,110 @@
+// The forks aspect's contract (forks.md): a fork's creation from its parent's snapshot, the refs
+// copy that pages the rest, and the parent's list of its direct forks. Objects aren't copied: a
+// fork's packs table lists its parent's keys, and the network's ledger (NetworkDomain) says who
+// borrows them.
+import type * as Repo from "../repo/repo.ts";
+
+/** Most refs a snapshot or a copy step carries; `forks/copy-refs` pages the rest. */
+const MAX_REFS_PAGE = 1000;
+/** Most packs a snapshot lends (the ledger's call bound). A repack keeps a live list far smaller. */
+const MAX_LENT_PACKS = 1000;
+/** Most forks one list page answers. */
+const MAX_FORKS_PAGE = 100;
+
+/** A ref as a snapshot carries it. */
+interface ForkRef {
+  readonly name: string;
+  readonly oid: string;
+  readonly peeled: string | null;
+}
+
+/** A pack a fork borrows: the parent's row, under the parent's (or an ancestor's) prefix. */
+interface ForkPack {
+  readonly key: string;
+  readonly objects: number;
+  readonly bytes: number;
+  readonly duplicates: number;
+}
+
+/** The parent's `POST /forks/snapshot` body: the fork RepoService has claimed. */
+interface ForkSnapshotRequest {
+  readonly fork: {
+    readonly repoId: number;
+    readonly ownerId: number;
+    readonly name: string;
+    readonly visibility: Repo.Visibility;
+  };
+  /** Copy the default branch only (GitHub's default_branch_only). */
+  readonly defaultBranchOnly: boolean;
+}
+
+/** A page of the parent's refs (heads and tags), and its live packs as they stand. */
+interface ForkRefsPage {
+  readonly refs: readonly ForkRef[];
+  /** The last ref name this page looked at: the next page starts after it. Null: no more. */
+  readonly after: string | null;
+  readonly packs: readonly ForkPack[];
+}
+
+/** The parent's answer: what the fork is constructed with. */
+interface ForkSnapshot extends ForkRefsPage {
+  readonly networkId: number;
+  readonly parentId: number;
+  readonly defaultBranch: string;
+  readonly description: string | null;
+}
+
+/** What construction takes beside the repository's own definition (RepoService's fork). */
+interface ForkInit {
+  readonly networkId: number;
+  readonly refs: readonly ForkRef[];
+  readonly after: string | null;
+  readonly packs: readonly ForkPack[];
+}
+
+/** One of a repository's direct forks, as its list answers. */
+interface ForkVal {
+  readonly repoId: number;
+  readonly ownerId: number;
+  readonly name: string;
+  readonly visibility: Repo.Visibility;
+  readonly createdAt: number;
+}
+
+/** GET /forks's page, newest first; `next` is the cursor for the page after it, or null. */
+interface ForkList {
+  readonly forks: readonly ForkVal[];
+  readonly next: string | null;
+}
+
+/** RepoService's `POST /forks` body. */
+interface ForkCreateBody {
+  readonly parent: { readonly id: number };
+  readonly owner: { readonly id: number };
+  readonly name: string;
+  readonly visibility?: Repo.Visibility | undefined;
+  readonly defaultBranchOnly?: boolean | undefined;
+}
+
+/** RepoService's `POST /forks` answer: 202, the refs past the first page still copying. */
+interface ForkCreated {
+  readonly repoId: number;
+  readonly name: string;
+  readonly owner: { readonly id: number };
+  readonly parentId: number;
+  readonly networkId: number;
+}
+
+export type {
+  ForkCreateBody as CreateBody,
+  ForkCreated as Created,
+  ForkInit as Init,
+  ForkList as List,
+  ForkPack as Pack,
+  ForkRef as Ref,
+  ForkRefsPage as RefsPage,
+  ForkSnapshot as Snapshot,
+  ForkSnapshotRequest as SnapshotRequest,
+  ForkVal as Val,
+};
+export { MAX_FORKS_PAGE, MAX_LENT_PACKS, MAX_REFS_PAGE };

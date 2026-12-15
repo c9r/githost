@@ -1,8 +1,12 @@
 // The Repo Domain's ports as the Worker wires them: the payer's Tenant through plat-git's
 // tenant-client, and the D1 directory through repo's write module (interim until plat-fetch's
 // directory/repos-d1 moves into this Worker; the Port interface stays as it is).
+import { storageKey } from "../git/git-fetch.ts";
+import type * as Forks from "../forks/forks.ts";
+import type * as ForksPort from "../forks/forks-port.ts";
+import * as NetworkClient from "../network/network-client.ts";
 import type { Env } from "../cloudflare.ts";
-import { HttpError } from "@githost/lib/http-error";
+import { fromHttpErrorResponse, HttpError } from "@githost/lib/http-error";
 import { Conflict, reads, Refused } from "@githost/directory/d1";
 import * as DirectoryRead from "@githost/directory/read";
 import { moveRepo, renameRepo } from "@githost/directory/repos";
@@ -427,8 +431,48 @@ function runnerPort(env: Env): Runner.Port {
   };
 }
 
+/** The forks aspect's calls (forks-port.ts): a parent's refs page and the network's ledger. */
+function forksPort(env: Env): ForksPort.Port {
+  const seal = (purpose: "fork" | "network"): Promise<string> =>
+    mintRepoSeal(env.SERVICE_KEYS, {
+      sub: { kind: "service", purpose, anonymous: true },
+      rid: crypto.randomUUID(),
+    });
+  return {
+    async refsPage(parentId, forkId, after) {
+      const query = new URLSearchParams({ fork: String(forkId), after });
+      const res = await env.RepoDomain.getByName(storageKey(parentId)).fetch(
+        "https://repo/forks/refs?" + query.toString(),
+        { headers: { Authorization: "Bearer " + (await seal("fork")) } },
+      );
+      if (res.status === 404) {
+        await res.body?.cancel();
+        return "gone";
+      }
+      if (!res.ok) throw await fromHttpErrorResponse(res);
+      return await res.json<Forks.RefsPage>();
+    },
+    async borrow(networkId, holder, keys) {
+      await NetworkClient.borrow(
+        { NetworkDomain: env.NetworkDomain, token: await seal("network") },
+        networkId,
+        { holder, keys },
+      );
+    },
+    async release(networkId, holder, keys) {
+      const { deletable } = await NetworkClient.release(
+        { NetworkDomain: env.NetworkDomain, token: await seal("network") },
+        networkId,
+        { holder, keys },
+      );
+      return deletable;
+    },
+  };
+}
+
 function portsFromEnv(env: Env): Repo.Ports {
   return {
+    forks: forksPort(env),
     tenant: tenantPort(env),
     runner: runnerPort(env),
     directory: directoryPort(env),

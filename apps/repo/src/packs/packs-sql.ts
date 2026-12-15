@@ -247,6 +247,23 @@ function selectPurged(sql: SqlStorage): boolean {
   );
 }
 
+/** Where a networked purge's listing resumes (its kept keys stay listed), or null from the start. */
+function selectPurgeCursor(sql: SqlStorage): string | null {
+  const [row] = sql
+    .exec<{ cursor: string | null }>(
+      "SELECT cursor FROM pack_work WHERE name = 'purge-cursor'",
+    )
+    .toArray();
+  return row?.cursor ?? null;
+}
+
+function setPurgeCursor(sql: SqlStorage, cursor: string): void {
+  sql.exec(
+    "INSERT OR REPLACE INTO pack_work (name, due_at, cursor) VALUES ('purge-cursor', NULL, ?)",
+    cursor,
+  );
+}
+
 /** A purge's objects are all deleted. */
 function markPurged(sql: SqlStorage): void {
   sql.exec(
@@ -435,6 +452,8 @@ export {
   dropForgotten,
   selectPurged,
   markPurged,
+  selectPurgeCursor,
+  setPurgeCursor,
   deletePack,
   insertJob,
   selectJob,

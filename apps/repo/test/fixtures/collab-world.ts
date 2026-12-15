@@ -4,6 +4,7 @@
 // and builds a Context around the repository fixture. Ops take the route's can() answer as
 // Issues.Acting, so no claims or ports are exercised here.
 import { runInDurableObject } from "cloudflare:test";
+import { unusedForks } from "./forks-port.ts";
 import { env } from "cloudflare:workers";
 import type {
   DurableObjectState,
@@ -70,6 +71,7 @@ const onBranches = (
   withAct(acting, { credential: { ...acting.act.credential, refs } });
 
 const ports: Repo.Ports = {
+  forks: unusedForks,
   runner: NO_RUNNER,
   tenant: {
     role: () => Promise.reject(new Error("collab ops never ask the Tenant")),
