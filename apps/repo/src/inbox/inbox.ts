@@ -19,12 +19,14 @@ function inboxObjectName(ref: InboxRef): string {
   return "i" + String(ref.accountId);
 }
 
-/** A repository, as a thread names it. */
+/**
+ * A repository, as a thread names it. Its owner's login and type are the directory's: a front
+ * resolves them with the names it shows (Repo, which records notifications, holds only ids).
+ */
 interface RepoRef {
   readonly repoId: number;
   readonly tenantId: number;
   readonly visibility: "public" | "private" | "internal";
-  readonly ownerType: "User" | "Organization";
 }
 
 /** Who caused something: an account, and for an agent, its owner. */
