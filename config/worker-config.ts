@@ -182,7 +182,12 @@ export function workerConfig(
       name,
       entrypoint,
       compatibilityDate: COMPATIBILITY_DATE,
-      compatibilityFlags: ["nodejs_compat"],
+      compatibilityFlags: [
+        "nodejs_compat",
+        ...(spec.fetchesOwnHost === true
+          ? ["global_fetch_strictly_public" as const]
+          : []),
+      ],
       exports: {
         // Its cache-enabled entrypoints (edge-cache.md); the default stays uncached.
         ...Object.fromEntries(
