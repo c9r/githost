@@ -127,10 +127,14 @@ describe("batches: each consumer takes its configured batch whole", () => {
     const fakes = Object.fromEntries(
       ROUTES.map((r) => [r.binding, sink((routed[r.binding] = []))]),
     );
-    const { SEARCH_INDEX: _gone, ...rest } = { ...env, ...fakes };
+    // The test env's type has no queue bindings (they're the fakes here): drop it by name.
+    const bound: Record<string, unknown> = { ...env, ...fakes };
+    const { SEARCH_INDEX: _gone, ...rest } = bound;
     const r = delivered(Q.events, [ev(0)], BATCHES[Q.events]!);
     for (const b of r.batches)
-      await expect(router(b, rest)).rejects.toThrow("SEARCH_INDEX");
+      await expect(
+        router(b, rest as unknown as Parameters<typeof router>[1]),
+      ).rejects.toThrow("SEARCH_INDEX");
     expect(Object.values(routed).flat()).toEqual([]);
   });
 });
