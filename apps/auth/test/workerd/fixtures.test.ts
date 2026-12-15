@@ -72,6 +72,14 @@ const PORTED = new Set([
   "POST /budget/fundable",
   "POST /budget/give",
   "POST /budget/land",
+  "POST /connector/codes",
+  "POST /connector/token",
+  "GET /connector/grants",
+  "DELETE /connector/grants/:id",
+  "GET /service/oauth/request",
+  "POST /service/oauth/consent",
+  "GET /service/connections",
+  "DELETE /service/connections/:id",
 ]);
 
 /** A fixture waiting on another aspect's port, by name, with why. */
