@@ -6410,7 +6410,7 @@ try {
       );
       const list = await b.get("/agents");
       expect(
-        /critic[\s\S]{0,400}revoked/.test(list.html),
+        /critic[\s\S]{0,400}>Revoked</.test(list.html),
         "agents page doesn't show revoked",
       );
       const res = await fetch(BASE + "/agents/critic", {
@@ -6765,7 +6765,7 @@ try {
         "the revoked token still works",
       );
       expect(
-        (await b.get("/settings/tokens")).html.includes("revoked"),
+        (await b.get("/settings/tokens")).html.includes(">Revoked<"),
         "not shown as revoked",
       );
     },
