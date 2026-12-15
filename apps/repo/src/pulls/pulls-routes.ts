@@ -186,7 +186,7 @@ const PULLS_ROUTES: readonly Route[] = [
     accepts: write,
     subrequests: 1,
     summary:
-      "A line comment at the head, or a reply (`inReplyTo`) in a thread, outside a review. 201.",
+      "A line comment at the head, or a reply (`inReplyTo`) in a thread, outside a review. 201; 409 when `commitOid` (the head the diff was read at) isn't the head now.",
   },
   {
     aspect: "pulls",
