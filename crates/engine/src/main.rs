@@ -278,10 +278,26 @@ fn drain(req: &mut tiny_http::Request) {
     std::io::copy(&mut req.as_reader(), &mut std::io::sink()).ok();
 }
 
+/// Answer a request, its body read to the end first. tiny_http drains a body of known length that
+/// a handler leaves unread, but not a chunked one: what's left of it stays in the connection, and
+/// the next request on it, of any kind, parses as garbage and gets a bare 400 (githost.ai,
+/// 2026-12-15, once the gateway sent receive-pack's body chunked). Every answer goes through here
+/// or `writer`.
+fn answer<R: Read>(mut req: tiny_http::Request, res: tiny_http::Response<R>) {
+    drain(&mut req);
+    req.respond(res).ok();
+}
+
+/// The connection, for an answer written as it's made, the body read to the end first (`answer`).
+fn writer(mut req: tiny_http::Request) -> Box<dyn Write + Send + 'static> {
+    drain(&mut req);
+    req.into_writer()
+}
+
 fn respond_json<T: Serialize>(req: tiny_http::Request, status: u16, body: &T) {
     let body = serde_json::to_vec(body).unwrap_or_default();
     let h = tiny_http::Header::from_bytes("content-type", "application/json").unwrap();
-    req.respond(tiny_http::Response::from_data(body).with_status_code(status).with_header(h)).ok();
+    answer(req, tiny_http::Response::from_data(body).with_status_code(status).with_header(h));
 }
 
 fn respond_api(req: tiny_http::Request, out: api::Out) {
@@ -289,15 +305,15 @@ fn respond_api(req: tiny_http::Request, out: api::Out) {
         api::Out::Json(status, v) => respond_json(req, status, &v),
         api::Out::Bytes(data, oid) => {
             let h = tiny_http::Header::from_bytes("x-githost-oid", oid).unwrap();
-            req.respond(tiny_http::Response::from_data(data).with_header(h)).ok();
+            answer(req, tiny_http::Response::from_data(data).with_header(h));
         }
         api::Out::JsonBytes(data) => {
             let h = tiny_http::Header::from_bytes("content-type", "application/json; charset=utf-8").unwrap();
-            req.respond(tiny_http::Response::from_data(data).with_header(h)).ok();
+            answer(req, tiny_http::Response::from_data(data).with_header(h));
         }
         api::Out::Blob { data, oid, size } => {
             let h = |k: &str, v: &str| tiny_http::Header::from_bytes(k, v).unwrap();
-            req.respond(tiny_http::Response::from_data(data).with_header(h("x-githost-oid", &oid)).with_header(h("x-githost-size", &size.to_string()))).ok();
+            answer(req, tiny_http::Response::from_data(data).with_header(h("x-githost-oid", &oid)).with_header(h("x-githost-size", &size.to_string())));
         }
     }
 }
@@ -369,7 +385,7 @@ fn secret_eq(sent: &[u8], secret: &[u8]) -> bool {
 fn handle(cfg: &Cfg, mut req: tiny_http::Request) {
     let url = req.url().to_string();
     if url == "/health" {
-        req.respond(tiny_http::Response::from_string("ok")).ok();
+        answer(req, tiny_http::Response::from_string("ok"));
         return;
     }
     // An empty key opens nothing.
@@ -421,7 +437,7 @@ fn handle(cfg: &Cfg, mut req: tiny_http::Request) {
     };
     // Prewarm (gateway prewarm.ts): reaching here started the container; nothing more to do.
     if action == "warm" {
-        req.respond(tiny_http::Response::empty(204)).ok();
+        answer(req, tiny_http::Response::empty(204));
         return;
     }
     // Counted so index runs can report whether they overlapped git work.
@@ -540,7 +556,7 @@ fn handle(cfg: &Cfg, mut req: tiny_http::Request) {
                 let body = serde_json::to_vec(&serde_json::json!({"error": e.to_string(), "capabilities": caps})).unwrap_or_default();
                 let h = tiny_http::Header::from_bytes("content-type", "application/json").unwrap();
                 let n = tiny_http::Header::from_bytes("x-githost-needs-objects", needs.to_string()).unwrap();
-                req.respond(tiny_http::Response::from_data(body).with_status_code(400).with_header(h).with_header(n)).ok();
+                answer(req, tiny_http::Response::from_data(body).with_status_code(400).with_header(h).with_header(n));
             }
             Err(e) => respond_json(req, 200, &ReceiveRes { error: Some(chain(&*e)), commands, ..Default::default() }),
         }
@@ -2693,7 +2709,7 @@ fn upload_pack(cfg: &Cfg, repo: &str, body: &[u8], v2: bool, tags: &str, not: Op
     // "remote error: <msg>".
     let refuse = |req: tiny_http::Request, msg: &str| {
         let ctype = tiny_http::Header::from_bytes("content-type", "application/x-git-upload-pack-result").unwrap();
-        req.respond(tiny_http::Response::from_data(githost_wire::pkt(format!("ERR {msg}\n").as_bytes())).with_header(ctype)).ok();
+        answer(req, tiny_http::Response::from_data(githost_wire::pkt(format!("ERR {msg}\n").as_bytes())).with_header(ctype));
     };
     let parsed = if v2 {
         githost_wire::v2_request(body).and_then(|r| githost_wire::upload_request_v2(&r.args))
@@ -2816,7 +2832,7 @@ fn upload_pack(cfg: &Cfg, repo: &str, body: &[u8], v2: bool, tags: &str, not: Op
         }
         if !parsed.negotiating {
             let ctype = tiny_http::Header::from_bytes("content-type", "application/x-git-upload-pack-result").unwrap();
-            req.respond(tiny_http::Response::from_data(head).with_header(ctype)).ok();
+            answer(req, tiny_http::Response::from_data(head).with_header(ctype));
             return;
         }
         for (i, id) in spec.common.iter().enumerate() {
@@ -2843,7 +2859,7 @@ fn upload_pack(cfg: &Cfg, repo: &str, body: &[u8], v2: bool, tags: &str, not: Op
     }
     let ctype = tiny_http::Header::from_bytes("content-type", "application/x-git-upload-pack-result").unwrap();
     if !send_pack {
-        req.respond(tiny_http::Response::from_data(head).with_header(ctype)).ok();
+        answer(req, tiny_http::Response::from_data(head).with_header(ctype));
         return;
     }
 
@@ -2854,7 +2870,7 @@ fn upload_pack(cfg: &Cfg, repo: &str, body: &[u8], v2: bool, tags: &str, not: Op
     // here, chunk by chunk, so the protocol lines leave at once (tiny_http's own chunking holds
     // 8 KiB before it sends any) and memory holds one 64 KiB chunk.
     let head_len = head.len();
-    let mut socket = req.into_writer();
+    let mut socket = writer(req);
     let started = write!(
         socket,
         "HTTP/1.1 200 OK\r\nContent-Type: application/x-git-upload-pack-result\r\nx-githost-pack-stream: {head_len}\r\nx-githost-sideband: {max}\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n"
@@ -3659,5 +3675,73 @@ mod ref_delta_tests {
             assert!(bytes <= in_bytes + 64, "{name}: {bytes} bytes from {in_bytes}");
         }
         std::fs::remove_dir_all(root).ok();
+    }
+}
+
+#[cfg(test)]
+mod keepalive_tests {
+    use super::*;
+    use std::io::{BufRead, BufReader, Read};
+    use std::net::TcpStream;
+
+    /// The engine's server loop (main), on a port of its own.
+    fn serve(cfg: Cfg) -> std::net::SocketAddr {
+        let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
+        let addr = server.server_addr().to_ip().unwrap();
+        thread::spawn(move || {
+            for req in server.incoming_requests() {
+                let cfg = cfg.clone();
+                thread::spawn(move || handle(&cfg, req));
+            }
+        });
+        addr
+    }
+
+    /// One response's status, its body read by its length, so the next starts where it ends.
+    fn response(r: &mut BufReader<TcpStream>) -> u16 {
+        let mut line = String::new();
+        r.read_line(&mut line).unwrap();
+        let status = line.split(' ').nth(1).and_then(|s| s.parse().ok()).unwrap_or(0);
+        let mut len = 0;
+        loop {
+            let mut h = String::new();
+            r.read_line(&mut h).unwrap();
+            if h == "\r\n" || h.is_empty() {
+                break;
+            }
+            if let Some((k, v)) = h.split_once(':')
+                && k.eq_ignore_ascii_case("content-length")
+            {
+                len = v.trim().parse().unwrap();
+            }
+        }
+        r.read_exact(&mut vec![0; len]).unwrap();
+        status
+    }
+
+    /// githost.ai, 2026-12-15: the gateway began sending receive-pack's body chunked (no length),
+    /// and the engine answered pushes, searches and logs with a bare 400 at random. tiny_http
+    /// drains a body of known length that a handler leaves unread, but not a chunked one: what
+    /// the handler left (the whole body, or only the last, empty chunk after a pack read to its
+    /// trailer) stayed in the connection, and the next request on it, of any kind, parsed as
+    /// garbage. Every answer now reads its request's body to the end first.
+    #[test]
+    fn a_chunked_body_answered_early_leaves_the_connection_clean_for_the_next_request() {
+        let data = std::env::temp_dir().join(format!("keepalive-{}", std::process::id()));
+        let cfg = Cfg { data, gateway: String::new(), inbound: "s".into(), egress: String::new(), grants: Arc::default(), fill: Arc::default() };
+        let addr = serve(cfg);
+        let mut c = TcpStream::connect(addr).unwrap();
+        c.set_read_timeout(Some(std::time::Duration::from_secs(10))).unwrap();
+        let mut r = BufReader::new(c.try_clone().unwrap());
+        let chunked = |path: &str, secret: &str| {
+            format!("POST {path} HTTP/1.1\r\nHost: e\r\n{secret}Transfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n6\r\n world\r\n0\r\n\r\n")
+        };
+        // Refused before anything reads the body: no secret, then a path that names no route.
+        for (first, status) in [(chunked("/repos/r/receive-pack", ""), 403), (chunked("/nowhere", "x-githost-secret: s\r\n"), 404)] {
+            c.write_all(first.as_bytes()).unwrap();
+            assert_eq!(response(&mut r), status);
+            c.write_all(b"GET /health HTTP/1.1\r\nHost: e\r\n\r\n").unwrap();
+            assert_eq!(response(&mut r), 200, "the request after a chunked body answered early");
+        }
     }
 }
