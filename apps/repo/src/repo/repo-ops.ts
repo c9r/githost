@@ -141,6 +141,14 @@ async function editRepo(
   if (edit.defaultBranch !== undefined && edit.defaultBranch.length === 0)
     return invalid("default_branch", "Empty default branch");
   const { context } = access;
+  // A fork reads its parent's packs, so it shows them to whoever can read it: it keeps the
+  // visibility it was made with, its parent's, as on GitHub (forks.md, "Visibility").
+  if (
+    edit.visibility !== undefined &&
+    edit.visibility !== context.entity.visibility &&
+    context.entity.parentId !== null
+  )
+    return invalid("visibility", "a fork's visibility can't be changed");
   if (edit.name !== undefined && edit.name !== context.entity.name) {
     const renamed = await context.ports.directory.rename(
       context.entity.repoId,

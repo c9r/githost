@@ -289,8 +289,10 @@ describe("MergePath", () => {
             ...w.access.context.ports,
             forks: {
               ...unusedForks,
-              lend: async (head, baseId, network) => {
-                loans.push(`${String(head)} to ${String(baseId)} in ${String(network)}`);
+              lend: async (head, base, network) => {
+                loans.push(
+                  `${String(head)} to ${String(base.repoId)} (${base.visibility}) in ${String(network)}`,
+                );
                 return ["r2002/h.pack"];
               },
             },
@@ -308,7 +310,7 @@ describe("MergePath", () => {
       return { done, loans, calls: w.calls };
     });
     expect(out.done).toMatchObject({ ok: true, oid: C, merged: true });
-    expect(out.loans).toEqual(["2002 to 1001 in 1001"]);
+    expect(out.loans).toEqual(["2002 to 1001 (public) in 1001"]);
     expect(out.calls.map((c) => [c.action, c.purpose, c.keys])).toEqual([
       ["mergeability", "code", ["r1001/b.pack", "r2002/h.pack"]],
       ["merge", "push", ["r1001/b.pack", "r2002/h.pack"]],

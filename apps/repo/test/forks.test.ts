@@ -259,7 +259,11 @@ describe("forks", () => {
     // The parent lists it, newest first, by keyset.
     const listed = await domain(parentId).fetch(
       "https://repo/forks?per_page=10",
-      { headers: { authorization: "Bearer " + (await seal(user(OWNER, "upstreamer"))) } },
+      {
+        headers: {
+          authorization: "Bearer " + (await seal(user(OWNER, "upstreamer"))),
+        },
+      },
     );
     expect(listed.status).toBe(200);
     const list = await listed.json<Forks.List>();
@@ -289,12 +293,16 @@ describe("forks", () => {
         ...ports,
         engine: {
           ...ports.engine,
-          code: async <T,>(_g: unknown, action: string, params: unknown) => {
+          code: async <T>(_g: unknown, action: string, params: unknown) => {
             asked.push({ action, params });
             return {
               ok: true as const,
               value: {
-                merge: { state: "fast-forward", conflicts: [], conflictsTotal: 0 },
+                merge: {
+                  state: "fast-forward",
+                  conflicts: [],
+                  conflictsTotal: 0,
+                },
               } as T,
             };
           },
@@ -338,61 +346,100 @@ describe("forks", () => {
     // The parent's purge: it releases each page to the ledger and deletes only what no fork holds.
     const own = `r${String(parentId)}/p3.pack`;
     const deleted: string[] = [];
-    await runInDurableObject(
-      domain(parentId),
-      async (instance: RepoDomain) => {
-        const ports = instance.portsOf();
-        instance.ports = {
-          ...ports,
-          engine: {
-            ...ports.engine,
-            listPacks: async (_repo, cursor) =>
-              cursor === null
-                ? {
-                    objects: [first, second, own].map((key) => ({
-                      key,
-                      uploaded: 0,
-                      size: 1,
-                    })),
-                    cursor: null,
-                  }
-                : { objects: [], cursor: null },
-            deletePacks: async (_repo, keys) => {
-              deleted.push(...keys);
-              return keys.length;
-            },
+    await runInDurableObject(domain(parentId), async (instance: RepoDomain) => {
+      const ports = instance.portsOf();
+      instance.ports = {
+        ...ports,
+        engine: {
+          ...ports.engine,
+          listPacks: async (_repo, cursor) =>
+            cursor === null
+              ? {
+                  objects: [first, second, own].map((key) => ({
+                    key,
+                    uploaded: 0,
+                    size: 1,
+                  })),
+                  cursor: null,
+                }
+              : { objects: [], cursor: null },
+          deletePacks: async (_repo, keys) => {
+            deleted.push(...keys);
+            return keys.length;
           },
-        };
-        instance.context = undefined;
-        const context = instance.initContext();
-        if (context === undefined) throw new Error("no parent");
-        expect(await PacksActor.purgeStep(context, 0, Date.now())).toBe("done");
-      },
-    );
+        },
+      };
+      instance.context = undefined;
+      const context = instance.initContext();
+      if (context === undefined) throw new Error("no parent");
+      expect(await PacksActor.purgeStep(context, 0, Date.now())).toBe("done");
+    });
     expect(deleted).toEqual([own]);
   });
 
-  it("refuses a public fork of a private repository, giving the name back", async () => {
+  it("makes a fork with its parent's visibility, which it keeps, and lends nothing to a wider audience", async () => {
     await addAccount(env.directory, { id: 4302, login: "quiet" });
-    const claim = await createClaim(user(4302, "quiet"));
+    const who = user(4302, "quiet");
+    const claim = await createClaim(who);
     const made = await service("/repos", claim, {
       owner: { id: 4302 },
       name: "hidden",
       visibility: "private",
     });
     const parentId = (made.body as { repoId: number }).repoId;
-    const refused = await service("/forks", claim, {
+    // A visibility in the body is no part of GitHub's fork request, and is ignored.
+    const forked = await service("/forks", claim, {
       parent: { id: parentId },
       owner: { id: 4302 },
       name: "hidden-fork",
       visibility: "public",
     });
-    expect(refused.status).toBe(422);
-    const row = await env.directory
-      .prepare("SELECT id FROM repos WHERE owner_id = ? AND name_lc = ?")
-      .bind(4302, "hidden-fork")
-      .first();
-    expect(row).toBeNull();
+    expect(forked.status).toBe(202);
+    const forkId = (forked.body as Forks.Created).repoId;
+    const visibility = await runInDurableObject(
+      domain(forkId),
+      (_: RepoDomain, state: DurableObjectState) =>
+        RepoSql.select(state.storage.sql)?.visibility,
+    );
+    expect(visibility).toBe("private");
+
+    // The fork keeps it: it shows its parent's packs to whoever can read it.
+    const edit = await domain(forkId).fetch("https://repo/", {
+      method: "PATCH",
+      headers: {
+        Authorization: "Bearer " + (await seal(who)),
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ visibility: "public" }),
+    });
+    expect(edit.status).toBe(422);
+    expect(await edit.json()).toMatchObject({
+      message: "visibility: a fork's visibility can't be changed",
+    });
+
+    // A loan to a more widely read repository is refused, whichever way the network changed.
+    const refused = await runInDurableObject(
+      domain(forkId),
+      (instance: RepoDomain) => {
+        const context = instance.context;
+        if (context === undefined) throw new Error("the fork isn't live");
+        try {
+          ForksOps.lend(context, {
+            base: parentId,
+            networkId: parentId,
+            visibility: "public",
+            track: null,
+            ref: null,
+          });
+          return null;
+        } catch (e) {
+          return e instanceof Error ? e.message : String(e);
+        }
+      },
+    );
+    expect(refused).toBe(
+      "visibility: this private repository's objects can't be lent to a public one",
+    );
   });
 
   it("the ledger keeps a borrowed pack past its owner's release, and gives it up with the last borrow", async () => {
@@ -486,8 +533,10 @@ describe("forks", () => {
 
     // The fork's push to the branch moves the pull on the base: the head told it.
     expect(
-      await runInDurableObject(domain(forkId), (_: RepoDomain, state: DurableObjectState) =>
-        ForksSql.selectOutgoing(state.storage.sql, "feature", 0, 10),
+      await runInDurableObject(
+        domain(forkId),
+        (_: RepoDomain, state: DurableObjectState) =>
+          ForksSql.selectOutgoing(state.storage.sql, "feature", 0, 10),
       ),
     ).toEqual([parentId]);
     const pushed = oid(0xbeef);
@@ -498,7 +547,14 @@ describe("forks", () => {
       context.storage.transactionSync(() =>
         RefsOps.apply(
           { context, claims: undefined, iss: undefined },
-          [{ name: "refs/heads/feature", old: feature, new: pushed, forced: false }],
+          [
+            {
+              name: "refs/heads/feature",
+              old: feature,
+              new: pushed,
+              forced: false,
+            },
+          ],
           {
             by: { accountId: 4303, ownerId: null },
             kind: "user",

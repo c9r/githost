@@ -17,7 +17,7 @@ interface ForksPort {
    */
   lend(
     headRepoId: number,
-    baseRepoId: number,
+    base: Forks.Borrower,
     networkId: number,
     track: string | null,
   ): Promise<readonly string[] | "refused">;
@@ -27,7 +27,7 @@ interface ForksPort {
    */
   upstream(
     parentId: number,
-    forkId: number,
+    fork: Forks.Borrower,
     networkId: number,
     branch: string,
   ): Promise<Forks.Lent | "refused">;

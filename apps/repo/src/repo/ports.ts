@@ -452,7 +452,7 @@ function forksPort(env: Env): ForksPort.Port {
       if (!res.ok) throw await fromHttpErrorResponse(res);
       return await res.json<Forks.RefsPage>();
     },
-    async lend(headRepoId, baseRepoId, networkId, track) {
+    async lend(headRepoId, base, networkId, track) {
       const res = await env.RepoDomain.getByName(storageKey(headRepoId)).fetch(
         "https://repo/forks/lend",
         {
@@ -462,8 +462,9 @@ function forksPort(env: Env): ForksPort.Port {
             "Content-Type": "application/json",
           },
           body: JSON.stringify({
-            base: baseRepoId,
+            base: base.repoId,
             networkId,
+            visibility: base.visibility,
             ...(track === null ? {} : { track }),
           }),
         },
@@ -475,7 +476,7 @@ function forksPort(env: Env): ForksPort.Port {
       if (!res.ok) throw await fromHttpErrorResponse(res);
       return (await res.json<Forks.Lent>()).keys;
     },
-    async upstream(parentId, forkId, networkId, branch) {
+    async upstream(parentId, fork, networkId, branch) {
       const res = await env.RepoDomain.getByName(storageKey(parentId)).fetch(
         "https://repo/forks/lend",
         {
@@ -484,7 +485,12 @@ function forksPort(env: Env): ForksPort.Port {
             Authorization: "Bearer " + (await seal("fork")),
             "Content-Type": "application/json",
           },
-          body: JSON.stringify({ base: forkId, networkId, ref: branch }),
+          body: JSON.stringify({
+            base: fork.repoId,
+            networkId,
+            visibility: fork.visibility,
+            ref: branch,
+          }),
         },
       );
       if (res.status === 403 || res.status === 404) {
