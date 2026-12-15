@@ -1200,6 +1200,8 @@ void describe("server rendering", () => {
     // Other work on these files: overlap's group, its branch linked.
     assert.match(page, /Other branches changing these files/);
     assert.match(page, /agents\/builder-1\/quote-docs/);
+    assert.match(page, /<span[^>]*>Someone<\/span>/);
+    assert.match(page, /and others/);
     assert.doesNotMatch(page, /Ask ada\/builder-1 to rebase/);
   });
 
