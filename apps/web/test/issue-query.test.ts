@@ -159,6 +159,20 @@ void test("other qualifiers are searched without, as typed", () => {
   assert.equal(q.filter, "involved");
 });
 
+void test("gh's state: and type: are is:'s, and a second value for what takes one is ignored", () => {
+  const q = issueQuery("type:pr state:open is:open", involved);
+  assert.deepEqual([q.kind, q.state, q.ignored], ["pull", "open", []]);
+  const two = issueQuery(
+    "author:grace author:linus is:issue is:merged type:issue",
+    involved,
+  );
+  assert.deepEqual(
+    [two.author, two.kind, two.merged, two.ignored],
+    ["grace", "issue", undefined, ["author:linus", "is:merged"]],
+  );
+  assert.deepEqual(repoQuery("csv org:a user:b").ignored, ["user:b"]);
+});
+
 void test("created:, closed: and merged: are date ranges, as updated: is", () => {
   const q = issueQuery(
     "created:>=2026-12-01 closed:2026-12-10 merged:<2026-12-02 is:merged",

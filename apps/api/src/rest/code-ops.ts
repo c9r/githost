@@ -116,8 +116,13 @@ function metaQuery(call: RestCall): Search.MetaSearchQuery {
 
 /** @route GET /api/v3/search/issues */
 async function searchIssues(call: RestCall): Promise<Response> {
-  const deps = await depsOf(call, READ_METER);
-  return json(await Search.searchIssues(deps, metaQuery(call)));
+  const query = metaQuery(call);
+  // Each repository searched is charged, as code search's are.
+  const deps = await depsOf(call, {
+    ...READ_METER,
+    cost: Search.chargeOf(query.q),
+  });
+  return json(await Search.searchIssues(deps, query));
 }
 
 /** @route GET /api/v3/search/repositories */
