@@ -3,8 +3,10 @@
 // waits on, so Home lists the decisions asked of you across repositories in one read.
 //
 // - Who it waits on: the accounts its `for:` names (a bare name is the owner's agent first, then
-//   the login, as @mentions resolve), or the repository's owner when it names nobody. The asker
-//   isn't fed when feedback comes back: that reaches them as a notification.
+//   the login, as @mentions resolve), as main's feed does. One that names nobody feeds no one: the
+//   repository's owner is an organization's account as often as a person's, and would collect every
+//   unnamed decision of a busy repository; the record page's own list still shows them to whoever
+//   administers it. The asker isn't fed when feedback comes back: that reaches them as a notification.
 // - A record pass marks the decision paths its diff touched (a rebuild or a lost index marks every
 //   one), in its transaction, and arms record/feed. Local SQL, no subrequest.
 // - record/feed: one step reads at most FEED_PATHS marked paths, resolves their names in one
@@ -227,14 +229,10 @@ async function step(access: Repo.ContextAccess, now: number): Promise<void> {
       if (r !== undefined) {
         const front = frontOf(r.front);
         card = cardOf(r, front);
-        const asked = namesOf(front);
-        const ids =
-          asked.length === 0
-            ? [context.entity.ownerId]
-            : asked.flatMap((n) => {
-                const a = people.account(n);
-                return a === null ? [] : [a];
-              });
+        const ids = namesOf(front).flatMap((n) => {
+          const a = people.account(n);
+          return a === null ? [] : [a];
+        });
         const json = JSON.stringify(card);
         for (const id of ids) want.set(id, json);
       }
