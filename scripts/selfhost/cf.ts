@@ -226,10 +226,11 @@ export async function dryCf({
   };
 }
 
-/** The secrets an instance file declares for a Worker: the gateway's, and none for the web UI. */
+/** The secrets an instance file declares for a Worker, by its deployed name. */
 function instanceSecrets(instanceFile: string, worker: string): string[] {
   const i = JSON.parse(readFileSync(instanceFile, "utf8")) as Instance;
-  return i.gateway === worker ? [...i.resources.secrets] : [];
+  const w = Object.values(i.workers ?? {}).find((x) => x.name === worker);
+  return [...(w?.resources.secrets ?? [])];
 }
 
 /**

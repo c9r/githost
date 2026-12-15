@@ -40,6 +40,11 @@ export interface WorkerSpec {
   /** The Durable Object classes this Worker defines: each has exactly one definer. */
   readonly defines: readonly string[];
   readonly binds: readonly Edge[];
+  /**
+   * A public Worker's hostname, as a label under the instance's: "" is the instance's hostname
+   * itself, "api" is api.<host>. Absent, it has no route of its own (reached only by binding).
+   */
+  readonly host?: string | undefined;
 }
 
 /** repo's Domains, as the Workers that call them directly bind them. */
@@ -66,6 +71,7 @@ export const WORKERS: readonly WorkerSpec[] = [
   {
     role: "router",
     dir: "apps/router",
+    host: "",
     defines: [],
     binds: [
       edge("web"),
@@ -83,6 +89,7 @@ export const WORKERS: readonly WorkerSpec[] = [
   {
     role: "api",
     dir: "apps/api",
+    host: "api",
     defines: [],
     binds: [
       edge("auth", ["AccountDomain"]),
@@ -93,6 +100,7 @@ export const WORKERS: readonly WorkerSpec[] = [
   {
     role: "mcp",
     dir: "apps/mcp",
+    host: "mcp",
     defines: ["SessionDomain"],
     binds: [
       edge("auth", ["AccountDomain"]),

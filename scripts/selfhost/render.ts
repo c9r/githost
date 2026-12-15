@@ -1,31 +1,57 @@
-// From the gateway's resources to one instance (scripts/selfhost/instance.ts), which both Workers'
-// cloudflare.config.ts read when `pnpm selfhost` builds and deploys them.
+// From the Workers' own resources (config/workers.ts, apps/<role>/resources.ts) to one instance
+// (scripts/selfhost/instance.ts), which every Worker's cloudflare.config.ts reads when `pnpm
+// selfhost` builds and deploys it.
 //
-// apps/gateway/resources.ts is the template: every resource the gateway binds, with `githost-`
-// names. An instance renames them to its prefix, fills in its D1 ids, pins its container images
-// by digest, and names the secrets it has. Nothing here knows which databases, buckets or queues
-// exist: they're read from the resources, so one added there is provisioned on the next run.
+// Each Worker's resources.ts names what it owns, with `githost-` names. An instance renames them
+// to its prefix, fills in D1 and KV ids, pins container images by digest, sets its vars and names
+// the secrets each Worker declares. Nothing here names a Worker, a database or a queue: they're
+// read from the data, so a Worker or a resource added there is provisioned on the next run.
+import { RESOURCES } from "../../config/all-resources.ts";
+import type { WorkerInstance, WorkerResources } from "../../config/resources.ts";
+import { WORKERS, type Role } from "../../config/workers.ts";
+import type { SigninConfig } from "./config.ts";
 
-import { SECRETS } from "../../apps/gateway/resources.ts";
-import type { GatewayResources } from "../../apps/gateway/resources.ts";
-import type { Config, SigninConfig } from "./config.ts";
-import type { Instance } from "./instance.ts";
+/** Every Worker's resources in production, by role, before an instance resolves them. */
+export function productionResources(): Record<Role, WorkerResources> {
+  return Object.fromEntries(
+    WORKERS.map((w) => [w.role, RESOURCES[w.role]("production")]),
+  ) as Record<Role, WorkerResources>;
+}
 
-/** The Workers' names before an instance renames them. */
-export const GATEWAY = "githost-gateway";
-export const WEB = "githost-web";
-
-/** What the resources ask to exist in the account. */
-export interface Resources {
-  d1: {
-    binding: string;
-    name: string;
-    migrationsDir?: string | undefined;
-  }[];
+/** What the Workers ask to exist in the account, each named once, by its declaring Worker. */
+export interface Provision {
+  /** D1 databases, with the Worker that declares them and their migrations, from that Worker's package. */
+  d1: { role: Role; binding: string; name: string; migrationsDir: string }[];
   r2: string[];
+  kv: string[];
   queues: string[];
   images: { className: string; key: string; dockerfile: string }[];
-  secrets: string[];
+}
+
+export function provisionOf(res: Record<Role, WorkerResources>): Provision {
+  const p: Provision = { d1: [], r2: [], kv: [], queues: [], images: [] };
+  const queues = new Set<string>();
+  for (const w of WORKERS) {
+    const r = res[w.role];
+    for (const d of r.d1)
+      p.d1.push({
+        role: w.role,
+        binding: d.binding,
+        name: d.name,
+        migrationsDir: d.migrationsDir,
+      });
+    for (const b of r.r2) if (!p.r2.includes(b.name)) p.r2.push(b.name);
+    for (const k of r.kv) if (!p.kv.includes(k.name)) p.kv.push(k.name);
+    for (const q of r.queues.producers) queues.add(q.queue);
+    for (const c of r.queues.consumers) {
+      queues.add(c.queue);
+      if (c.deadLetterQueue !== undefined) queues.add(c.deadLetterQueue);
+    }
+    for (const c of r.containers)
+      p.images.push({ className: c.className, key: c.key, dockerfile: c.dockerfile });
+  }
+  p.queues = [...queues];
+  return p;
 }
 
 /** `githost-events` -> `<prefix>-events`. Names not starting `githost-` are left alone. */
@@ -34,78 +60,8 @@ export const renamer =
   (name: string): string =>
     name.replace(/^githost(?=-)/, prefix);
 
-/** The queues githost sharded by tenant until 2026-12 (`eventShards`), copy i > 0 on `<queue>-i`. */
-export const SHARDED_UNTIL_2026_12 = [
-  "githost-events",
-  "githost-index",
-  "githost-ci",
-  "githost-collab",
-  "githost-notify",
-  "githost-notify-deliver",
-  "githost-hooks",
-  "githost-hook-deliveries",
-  "githost-pushed",
-  "githost-search",
-];
-
-/**
- * An instance configured with `eventShards` n > 1 from before the event path went to one queue each
- * (program projects/architecture/events.md): the resources, plus a consumer on each of its shard
- * queues, configured as shard 0's, and nothing that sends to them. Every send goes to shard 0's
- * queues, and what the copies still hold drains through their consumers (the gateway's consumerFor
- * takes `<queue>-i` as `<queue>`'s). `draining` lists them, for the run to say: once they're empty,
- * remove `eventShards` and run again, which drops their consumers and lists the queues as unused.
- * With n absent or 1 it's the resources as they are.
- */
-export function drainShards(
-  resources: GatewayResources,
-  n = 1,
-): { resources: GatewayResources; draining: string[] } {
-  if (!Number.isInteger(n) || n < 1)
-    throw new Error(`eventShards must be a whole number, 1 or more: ${n}`);
-  const draining: string[] = [];
-  const consumers = [...resources.queues.consumers];
-  for (const queue of SHARDED_UNTIL_2026_12) {
-    const c = consumers.find((x) => x.queue === queue);
-    if (c === undefined) continue;
-    for (let i = 1; i < n; i++) {
-      consumers.push({ ...c, queue: `${queue}-${i}` });
-      draining.push(`${queue}-${i}`);
-    }
-  }
-  return {
-    resources: { ...resources, queues: { ...resources.queues, consumers } },
-    draining,
-  };
-}
-
-/** What the resources ask to exist in the account. */
-export function resourcesOf(r: GatewayResources): Resources {
-  const queues = new Set<string>();
-  for (const p of r.queues.producers) queues.add(p.queue);
-  for (const c of r.queues.consumers) {
-    queues.add(c.queue);
-    if (c.deadLetterQueue !== undefined) queues.add(c.deadLetterQueue);
-  }
-  return {
-    d1: r.d1.map((d) => ({
-      binding: d.binding,
-      name: d.name,
-      migrationsDir: d.migrationsDir,
-    })),
-    r2: r.r2.map((b) => b.name),
-    queues: [...queues],
-    images: r.containers.map((c) => ({
-      className: c.className,
-      key: c.key,
-      dockerfile: c.dockerfile,
-    })),
-    secrets: [...r.secrets],
-  };
-}
-
-/** The sign-in settings as Worker vars (names agreed with sign-in: docs/selfhost/signin.md). */
-function signinVars(signin: SigninConfig = {}): Record<string, string> {
+/** The sign-in settings as vars (names agreed with sign-in: docs/selfhost/signin.md). */
+export function signinVars(signin: SigninConfig = {}): Record<string, string> {
   // The config file may leave a setting out or empty (""): both read as unset.
   const github = signin.github?.clientId ?? "";
   const githubUrl = signin.github?.url ?? "";
@@ -126,103 +82,101 @@ function signinVars(signin: SigninConfig = {}): Record<string, string> {
   return v;
 }
 
+/** A public Worker's hostname: its label under the instance's (`api` -> `api.<host>`). */
+export const hostOf = (label: string, host: string): string =>
+  label === "" ? host : `${label}.${host}`;
+
+export interface Resolve {
+  prefix: string;
+  host: string;
+  /** D1 and KV ids by (renamed) name. */
+  ids: Record<string, string>;
+  /** `${className}/${key}` -> image reference; absent keeps the Dockerfile build. */
+  images: Record<string, string>;
+  /** The secrets each Worker declares this run: those it has, and those this run gives it. */
+  secrets: Partial<Record<Role, string[]>>;
+  /** The instance's vars, by name: each set on the Workers that declare it. */
+  vars: Record<string, string>;
+  /** Rate limiter namespaces by binding, replacing each limiter's own. */
+  rateLimitNamespaces?: Record<string, string> | undefined;
+}
+
 /**
- * One instance, from the gateway's resources.
- * - cfg: the instance config (host, prefix, signin, push, rateLimitNamespace)
- * - d1Ids: database name (renamed) -> id
- * - images: `${className}/${key}` -> image reference; absent keeps the Dockerfile build
- * - secrets: the gateway secrets to declare: those it has, and those this run sets
- * - withWeb: false for the first deploy, before the web Worker exists to bind to
+ * Every Worker's instance entry, and the vars no Worker declares (the run says so; none is set).
+ * A var is set on exactly the Workers whose resources.ts declare it.
  */
-export function resolveInstance(
-  resources: GatewayResources,
-  {
-    cfg,
-    d1Ids = {},
-    images = {},
-    secrets,
-    withWeb = true,
-  }: {
-    cfg: Config;
-    d1Ids?: Record<string, string> | undefined;
-    images?: Record<string, string> | undefined;
-    secrets: string[];
-    withWeb?: boolean | undefined;
-  },
-): Instance {
-  const rn = renamer(cfg.prefix);
-  const host = cfg.host ?? "";
-  if (host === "") throw new Error("an instance needs a hostname");
-  const ns = cfg.rateLimitNamespace;
-  const r: GatewayResources = {
-    d1: resources.d1.map((d) => {
-      const name = rn(d.name);
-      const id = d1Ids[name] ?? "";
-      if (id === "") throw new Error(`no id for D1 database ${name}`);
-      return { ...d, name, id };
-    }),
-    r2: resources.r2.map((b) => ({ ...b, name: rn(b.name) })),
-    queues: {
-      producers: resources.queues.producers.map((p) => ({
-        ...p,
-        queue: rn(p.queue),
-      })),
-      consumers: resources.queues.consumers.map((c) => ({
-        ...c,
-        queue: rn(c.queue),
-        ...(c.deadLetterQueue !== undefined
-          ? { deadLetterQueue: rn(c.deadLetterQueue) }
-          : {}),
-      })),
-    },
-    containers: resources.containers.map((c) => {
-      const ref = images[`${c.className}/${c.key}`] ?? "";
-      return { ...c, name: rn(c.name), ...(ref !== "" ? { image: ref } : {}) };
-    }),
-    services: withWeb
-      ? resources.services.map((s) => ({ ...s, service: rn(s.service) }))
-      : resources.services.filter((s) => s.binding !== "WebService"),
-    // Unset when left out, empty or 0 (the config file's own JSON).
-    ratelimits:
-      ns !== undefined && ns !== "" && ns !== 0
-        ? resources.ratelimits.map((l) => ({ ...l, namespaceId: String(ns) }))
-        : resources.ratelimits,
-    secrets: [...new Set(secrets)].sort(),
+export function resolveWorkers(
+  res: Record<Role, WorkerResources>,
+  o: Resolve,
+): { workers: Record<Role, WorkerInstance>; undeclared: string[] } {
+  const rn = renamer(o.prefix);
+  const id = (name: string) => {
+    const v = o.ids[name];
+    if (v === undefined || v === "") throw new Error(`no id for ${name}`);
+    return v;
   };
+  const declared = new Set<string>();
+  const workers = {} as Record<Role, WorkerInstance>;
+  for (const w of WORKERS) {
+    const r = res[w.role];
+    const vars: Record<string, string> = {};
+    for (const k of Object.keys(r.vars)) {
+      declared.add(k);
+      const v = o.vars[k];
+      if (v !== undefined) vars[k] = v;
+    }
+    workers[w.role] = {
+      name: rn(`githost-${w.role}`),
+      ...(w.host !== undefined ? { host: hostOf(w.host, o.host) } : {}),
+      vars,
+      resources: {
+        ...r,
+        d1: r.d1.map((d) => ({ ...d, name: rn(d.name), id: id(rn(d.name)) })),
+        r2: r.r2.map((b) => ({ ...b, name: rn(b.name) })),
+        kv: r.kv.map((k) => ({ ...k, name: rn(k.name), id: id(rn(k.name)) })),
+        queues: {
+          producers: r.queues.producers.map((p) => ({ ...p, queue: rn(p.queue) })),
+          consumers: r.queues.consumers.map((c) => ({
+            ...c,
+            queue: rn(c.queue),
+            ...(c.deadLetterQueue !== undefined
+              ? { deadLetterQueue: rn(c.deadLetterQueue) }
+              : {}),
+          })),
+        },
+        containers: r.containers.map((c) => {
+          const ref = o.images[`${c.className}/${c.key}`] ?? "";
+          return { ...c, name: rn(c.name), ...(ref !== "" ? { image: ref } : {}) };
+        }),
+        ratelimits: r.ratelimits.map((l) => {
+          const ns = o.rateLimitNamespaces?.[l.binding] ?? "";
+          return ns !== "" ? { ...l, namespaceId: ns } : l;
+        }),
+        secrets: [...new Set(o.secrets[w.role] ?? [])].sort(),
+      },
+    };
+  }
   return {
-    gateway: rn(GATEWAY),
-    web: rn(WEB),
-    host,
-    vars: {
-      // The operator's own settings first: varsRefusal keeps them off every name set below.
-      ...cfg.vars,
-      PUBLIC_ORIGIN: `https://${host}`,
-      ...signinVars(cfg.signin),
-      // Web Push's contact; absent, the gateway uses the instance's origin (docs/selfhost/push.md).
-      ...(cfg.push?.subject !== undefined && cfg.push.subject !== ""
-        ? { VAPID_SUBJECT: cfg.push.subject }
-        : {}),
-    },
-    withWeb,
-    hooks: cfg.hooks !== false,
-    resources: r,
+    workers,
+    undeclared: Object.keys(o.vars).filter((k) => !declared.has(k)),
   };
 }
 
 /** Vars `pnpm selfhost` sets itself, or only a local serve may: never the operator's `vars`. */
 const OWN_VARS = new Set([
   "PUBLIC_ORIGIN",
-  "ENGINE_URL",
-  "SUBREQUEST_BUDGET",
   "VAPID_SUBJECT",
-  "EVENT_SHARDS",
-  // Local only: DEV_CLOCK moves every timestamp (docs/selfhost/deploy.md); the rest are serve's.
+  "VAPID_PUBLIC_KEY",
+  "PRINCIPAL_PUBLIC_KEYS",
+  "SERVICE_PUBLIC_KEYS",
+  // Local only: DEV_CLOCK moves every timestamp (docs/selfhost/deploy.md); the rest are serve's or tests'.
   "DEV_CLOCK",
+  "ENGINE_URL",
   "RUNNER_URL",
   "RUN_ID",
   "STRICT",
   "AUDIT",
-  // Tests only (apps/gateway/src/env.ts).
+  "SUBREQUEST_BUDGET",
   "IMAGE_PROXY_PRIVATE_TARGETS",
   "OAUTH_CIMD_ALLOW_LOOPBACK",
   "STRIPE_API_BASE",
@@ -233,7 +187,10 @@ const OWN_VARS = new Set([
 ]);
 
 /** Why githost.config.jsonc's `vars` can't be deployed, or undefined when it can. */
-export function varsRefusal(vars: unknown): string | undefined {
+export function varsRefusal(
+  vars: unknown,
+  secrets: ReadonlySet<string>,
+): string | undefined {
   if (vars === undefined) return undefined;
   if (typeof vars !== "object" || vars === null || Array.isArray(vars))
     return 'vars must be an object of names and string values: { "PLANS": "{…}" }.';
@@ -242,8 +199,8 @@ export function varsRefusal(vars: unknown): string | undefined {
       return `vars: "${k}" isn't a var name (capitals, digits and underscores).`;
     if (typeof v !== "string")
       return `vars.${k} must be a string (JSON, such as PLANS, goes in as a string).`;
-    if (SECRETS.includes(k))
-      return `vars.${k} is a secret: vars are readable by anyone who can see the Worker's settings. Set it with \`pnpm exec wrangler secret put ${k} --name <prefix>-gateway\` in apps/gateway.`;
+    if (secrets.has(k))
+      return `vars.${k} is a secret: vars are readable by anyone who can see the Worker's settings. It goes in the secrets folder (docs/selfhost/index.md, "The secrets folder").`;
     if (OWN_VARS.has(k) || k.startsWith("AUTH_"))
       return `vars.${k} is set by \`pnpm selfhost\` itself${k.startsWith("AUTH_") ? " (from signin)" : ""}, or only by a local serve: remove it from vars.`;
   }
