@@ -28,6 +28,7 @@ import {
   CREDENTIAL_PERIOD_S,
   GIT_PERIOD_S,
 } from "@githost/lib/shed";
+import { isSeal } from "@githost/lib/claims";
 import type { Fetcher } from "@cloudflare/workers-types";
 
 /** RepoService calls per request at most: the first, then grant-pending's waits and grant-stale's one retry. */
@@ -124,6 +125,34 @@ export function basicCredential(
   const pass = colon < 0 ? "" : decoded.slice(colon + 1);
   const credential = pass !== "" ? pass : user;
   return credential === "" ? null : credential;
+}
+
+/**
+ * The claims kind a seal says it carries, read without verifying: only which way it goes, never
+ * what it may do (repo verifies it). null when it can't be read.
+ */
+export function unverifiedKind(seal: string): string | null {
+  const payload = seal.split(".")[1];
+  if (payload === undefined) return null;
+  try {
+    const b64 = payload.replace(/-/g, "+").replace(/_/g, "/");
+    const v: unknown = JSON.parse(
+      new TextDecoder().decode(
+        Uint8Array.from(
+          atob(b64 + "=".repeat((4 - (b64.length % 4)) % 4)),
+          (c) => c.charCodeAt(0),
+        ),
+      ),
+    );
+    const sub: unknown = isObject(v) ? v.sub : undefined;
+    return isObject(sub) && typeof sub.kind === "string" ? sub.kind : null;
+  } catch {
+    return null;
+  }
+}
+
+function isObject(v: unknown): v is Record<string, unknown> {
+  return typeof v === "object" && v !== null;
 }
 
 /** Which repository, and which of git's three requests; null for anything else. */
@@ -240,7 +269,12 @@ export async function serveGit(
             MAX_PENDING_WAIT_S,
           ) * 1000,
         );
-      } else if (answer.refused === "grant-stale" && !reverified) {
+      } else if (
+        answer.refused === "grant-stale" &&
+        !reverified &&
+        // A job's seal is its own credential: nothing at auth to verify again.
+        !isSeal(caller.credential)
+      ) {
         reverified = true;
         await deps.dropSeal(caller.credential);
         const again = await deps.verify(caller.credential, rid);
@@ -397,6 +431,16 @@ async function identify(
             String(GIT_PERIOD_S) +
             " s, or sign in: authenticated git has a limit of its own.",
         );
+  // A CI job's token is a seal repo signed (mint.ts mintJobClaims), not a raw token auth reads: it
+  // goes to repo as what git acts on, and repo verifies it whole and holds it to its live job
+  // (can.ts). Any other seal from outside is refused, as main refuses one (refuseOutsideSeal): only
+  // a job's is handed to clients.
+  if (isSeal(credential))
+    return unverifiedKind(credential) !== "job"
+      ? challenge()
+      : (await deps.admitCredential(credential))
+        ? { kind: "credential", credential, seal: credential }
+        : tooMany(CREDENTIAL_PERIOD_S);
   const cached = await deps.cachedSeal(credential);
   if (cached !== undefined)
     return (await deps.admitCredential(credential))
