@@ -4,7 +4,6 @@
 // rest resolves the names and shapes GitHub's answers.
 
 import { repoByName, type DirectoryRepo } from "@githost/directory/read";
-import { HttpError } from "@githost/lib/http-error";
 import { actor, type Shaping } from "@githost/github-shapes/people";
 import {
   pullShape,
@@ -27,6 +26,7 @@ import {
 } from "@githost/repo/pulls-client";
 import type * as Pulls from "@githost/repo/pulls";
 import type { Deps } from "./deps.ts";
+import { count, flag, invalid, oneOf, text, type Body } from "./body.ts";
 import { namesOf, notFound, type Names } from "./names.ts";
 import { cursorOf, keyOf, limitOf, type Page, type PageQuery } from "./page.ts";
 
@@ -45,8 +45,7 @@ export const BOUNDS = {
   mergeQueue: 3,
 } as const;
 
-/** A JSON body as the client sent it. */
-export type Body = Readonly<Record<string, unknown>>;
+export type { Body } from "./body.ts";
 
 /** GitHub's `POST /pulls` body, as the client sends it. */
 export interface PullCreateBody {
@@ -57,9 +56,6 @@ export interface PullCreateBody {
   readonly draft?: unknown;
   readonly maintainer_can_modify?: unknown;
 }
-
-const invalid = (message: string): HttpError =>
-  new HttpError({ status: 422, type: "validation", message });
 
 /**
  * A head as GitHub names it: `branch`, or `owner:branch` for the repository's own owner. A fork's
@@ -185,41 +181,6 @@ async function repoNamed(
   const d = await repoByName(deps.directory, owner, name);
   if (d === undefined) throw notFound();
   return d;
-}
-
-function text(b: Body, key: string): string | undefined {
-  const v = b[key];
-  if (v === undefined || v === null) return undefined;
-  if (typeof v !== "string") throw invalid(key + " must be a string");
-  return v;
-}
-
-function flag(b: Body, key: string): boolean | undefined {
-  const v = b[key];
-  if (v === undefined || v === null) return undefined;
-  if (typeof v !== "boolean") throw invalid(key + " must be a boolean");
-  return v;
-}
-
-function count(b: Body, key: string): number | undefined {
-  const v = b[key];
-  if (v === undefined || v === null) return undefined;
-  if (typeof v !== "number" || !Number.isSafeInteger(v) || v < 1)
-    throw invalid(key + " must be a positive whole number");
-  return v;
-}
-
-function oneOf<T extends string>(
-  b: Body,
-  key: string,
-  values: readonly T[],
-): T | undefined {
-  const v = text(b, key);
-  if (v === undefined) return undefined;
-  const found = values.find((x) => x === v);
-  if (found === undefined)
-    throw invalid(key + " must be one of " + values.join(", "));
-  return found;
 }
 
 /** The filters of `GET /pulls`, as GitHub names them. */
