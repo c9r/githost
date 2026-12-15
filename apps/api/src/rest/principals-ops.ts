@@ -14,30 +14,37 @@
 //   equivalent: it reaches what the person does. Its text is answered once.
 // - `POST /api/v3/agents/:owner/:name/revoke` and `/restore`: at the agent's Account object, on the
 //   caller's seal; a restore answers a new token, once.
+// - `GET` and `PUT /api/v3/agents/:owner/:name/grant`: what the agent may do at most, read and set
+//   there too.
 //
-// Subrequests: the caller (CALLER_CALLS), then at most 3 (routes.ts has each).
+// Subrequests: the caller (CALLER_CALLS), then at most 4 (routes.ts has each).
 import {
   createAgent,
+  getGrant,
   replaceAgentTokens,
   resolveAgent,
   restoreAgent,
   retireAgent,
   revokeAccount,
   setCreator,
+  setGrant,
 } from "@githost/auth/agents-client";
+import type * as Agents from "@githost/auth/agents";
 import { NONE } from "@githost/auth/budget";
 import { createFullToken } from "@githost/auth/credential-client";
 import { registerAccount } from "@githost/auth/service-client";
 import { accountByLogin, namedByIds, reads } from "@githost/directory/read";
+import { iso } from "@githost/github-shapes/time";
 import { simpleUser } from "@githost/github-shapes/users";
 import { HttpError } from "@githost/lib/http-error";
 import { parseGrant, requireKnown, withGrant } from "@githost/rest/limits";
 import { bearerOf } from "../caller/caller.ts";
 import { serviceClaim } from "../claims/service-claims.ts";
-import { readableBy } from "./limits.ts";
+import { readableBy, readableOf } from "./limits.ts";
 import { budgetOut } from "./sessions-ops.ts";
 import { json } from "./rest-http.ts";
 import {
+  READ_METER,
   WRITE_METER,
   bodyOf,
   callerOf,
@@ -58,8 +65,9 @@ const notFound = (): HttpError =>
 /** The caller, who must have a credential: 401 for a stranger. */
 async function signedIn(
   call: RestCall,
+  meter = WRITE_METER,
 ): Promise<RestCaller & { readonly seal: string }> {
-  const caller = await callerOf(call, WRITE_METER);
+  const caller = await callerOf(call, meter);
   if (caller.seal === undefined)
     throw new HttpError({
       status: 401,
@@ -340,6 +348,120 @@ async function postAgentState(
   );
 }
 
+/** An agent's grant as a body gives it, with its version; `repositories` are the ones to name. */
+function grantAnswer(
+  agent: Agents.Key,
+  { grant, version }: Agents.GrantView,
+  repositories: readonly string[],
+) {
+  return {
+    login: agent.login,
+    id: agent.accountId,
+    version,
+    grant:
+      grant === null
+        ? null
+        : {
+            permissions: grant.scopes,
+            repositories: grant.repos === "all" ? "all" : repositories,
+            refs: grant.refs,
+            paths: grant.paths,
+            expires_at: grant.expiresAt === null ? null : iso(grant.expiresAt),
+          },
+    unlisted_repositories:
+      grant === null || grant.repos === "all"
+        ? 0
+        : grant.repos.length - repositories.length,
+  };
+}
+
+/** An agent by its owner's login and its name (2): 404 for either that isn't there. */
+async function agentNamed(
+  call: RestCall,
+  seal: string,
+  owner: string,
+  name: string,
+): Promise<Agents.Key> {
+  const o = await accountByLogin(reads(call.env.directory), owner);
+  if (o === undefined) throw notFound();
+  return await resolveAgent(
+    { AccountDomain: call.env.AccountDomain, token: seal },
+    { accountId: o.id },
+    name,
+  );
+}
+
+/**
+ * @route GET /api/v3/agents/:owner/:name/grant
+ * Its repositories are named as the caller reads them: one they can't see, or that's gone, is only
+ * counted, so a private repository's name never shows here.
+ */
+async function getAgentGrant(
+  call: RestCall,
+  owner: string,
+  name: string,
+): Promise<Response> {
+  const caller = await signedIn(call, READ_METER);
+  const agent = await agentNamed(call, caller.seal, owner, name);
+  const view = await getGrant(
+    { AccountDomain: call.env.AccountDomain, token: caller.seal },
+    { accountId: agent.accountId },
+  );
+  const ids = view.grant?.repos ?? "all";
+  const read =
+    ids === "all" || ids.length === 0
+      ? []
+      : (await readableOf(call, caller, { names: [], ids })).found;
+  return json(
+    grantAnswer(
+      agent,
+      view,
+      read.map((r) => r.asked),
+    ),
+  );
+}
+
+const GRANT_BODY_FIELDS: readonly string[] = ["version", "grant"];
+
+/**
+ * @route PUT /api/v3/agents/:owner/:name/grant
+ * `grant` null: no limit but its roles. auth decides who may, and what fits.
+ */
+async function putAgentGrant(
+  call: RestCall,
+  owner: string,
+  name: string,
+): Promise<Response> {
+  const body = await bodyOf(call.request);
+  requireKnown(body, GRANT_BODY_FIELDS, "");
+  const { version } = body;
+  if (typeof version !== "number")
+    throw invalid("version is required: the grant's version you read");
+  if (body["grant"] === undefined)
+    throw invalid(
+      "grant is required: {permissions, repositories, …}, or null for no limit",
+    );
+  const asked = parseGrant(body["grant"], Date.now());
+  if (asked !== null && asked.budget !== null)
+    throw invalid(
+      "grant.budget_usd isn't set here: POST /api/v3/users/<agent>/budget",
+    );
+  const caller = await signedIn(call);
+  const agent = await agentNamed(call, caller.seal, owner, name);
+  const view = await withGrant(
+    asked,
+    readableBy(call, caller),
+    async ({ grant }) =>
+      await setGrant(
+        { AccountDomain: call.env.AccountDomain, token: caller.seal },
+        { accountId: agent.accountId },
+        { grant, version },
+      ),
+  );
+  const named = asked?.repositories ?? "all";
+  return json(grantAnswer(agent, view, named === "all" ? [] : named));
+}
+
 /**
  * @route POST /api/v3/users/:agent/retire
  * End an agent for good (docs/api/accounts.md): auth's POST /retire at its Account, on the
@@ -406,6 +528,8 @@ async function postAdopt(
 }
 
 export {
+  getAgentGrant,
+  putAgentGrant,
   postAdminOrganization,
   postAdminUser,
   postAgent,

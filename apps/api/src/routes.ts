@@ -3685,6 +3685,24 @@ const PRINCIPAL_ROUTES: readonly Route[] = [
     summary:
       "One new token, answered once, in place of every one the agent had; the agents it made, its roles and grant stay. Its owner's full credential, or their token with agents: write for the org: the owner (1), the agent (1), its POST /tokens/replace (1). 201; 409 for a revoked or retired agent.",
   },
+  {
+    aspect: "principals",
+    method: "GET",
+    path: "/api/v3/agents/:owner/:name/grant",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 4,
+    summary:
+      "What an agent may do at most, and its version: the owner by login (1), the agent on its owner (1), its GET /grant (1), which decides who sees it (itself, its owner or an owner of its organization, its chain, an administrator), and its repositories as the caller reads them (1), the rest counted in unlisted_repositories.",
+  },
+  {
+    aspect: "principals",
+    method: "PUT",
+    path: "/api/v3/agents/:owner/:name/grant",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 4,
+    summary:
+      "{version, grant: {permissions, repositories, refs?, paths?, expires_at?} | null}: set it, wider or narrower: its owner's full credential, or their token with agents: write for the org: the owner (1), the agent (1), the repositories as the caller reads them (1), its PUT /grant (1). 409 once the version has changed, or for a retired agent.",
+  },
 ];
 
 /**

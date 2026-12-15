@@ -145,6 +145,30 @@ most 8). `agent_owner` stays the namespace and billing root: an agent's agents h
   approve it, as the author and the author's own agents can't.
 - Tokens: an agent's ancestors may manage its tokens, as its owner may.
 
+### An agent's grant
+
+What an agent may do at most. Its owner can make it wider or narrower at any time: a person for their
+own agents, any owner of the organization for its agents.
+
+- `GET /api/v3/agents/:owner/:name/grant` → `{"login", "id", "version", "grant", "unlisted_repositories"}`.
+  `grant` is `{"permissions", "repositories", "refs", "paths", "expires_at"}`, or `null` for an agent
+  limited only by its roles. `repositories` names those you can read; `unlisted_repositories` counts
+  the rest. The agent itself, its chain and site administrators can read it too.
+- `PUT` the same path with `{"version", "grant"}` replaces the whole grant and answers the same shape.
+  `version` is the one you read. If someone changed the grant since, it's `409` `grant-changed` and
+  nothing is written: read it again. A repository you leave out is dropped, including one you can't
+  read. `"grant": null` removes the limit.
+
+It takes a session you signed in to, a full-access token, or a token with
+[**Agents: write**](auth.md#managing-an-organizations-agents). That last one can't set or remove a
+`null` grant. An agent never sets its own, nor do its sessions or a connected app.
+
+A grant has to fit inside the grant of the agent that made this one: `422` names what doesn't. Narrowing
+an agent narrows the agents it made within seconds; widening it leaves them as they are. The change
+applies from the agent's next request. `503` `grant-undelivered` means it's saved and the agent is paused
+until its home has it, which is retried for you. A revoked agent's grant can be set before you restore
+it; a retired one's can't (`409`).
+
 ### When an org agent's creator leaves the org
 
 An org's agent does at most what its creator can, so when the member who made it leaves the org it

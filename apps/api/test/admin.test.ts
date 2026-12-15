@@ -1072,6 +1072,7 @@ describe("an administrator's restored agent grant (PUT /api/admin/accounts/:logi
         paths: ["docs/"],
         expiresAt: Date.parse("2099-01-01T00:00:00.000Z"),
       },
+      version: null,
     });
     expect(await claimAt(set, "auth")).toEqual({
       iss: "api",

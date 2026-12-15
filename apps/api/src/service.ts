@@ -439,6 +439,16 @@ async function routeV3(routing: ApiRouting): Promise<Response> {
     (act === "revoke" || act === "restore" || act === "token")
   )
     return await post(() => PrincipalsOps.postAgentState(call, b, c, act));
+  if (
+    s.length === 4 &&
+    a === "agents" &&
+    b !== undefined &&
+    c !== undefined &&
+    act === "grant"
+  )
+    return routing.request.method === "PUT"
+      ? await PrincipalsOps.putAgentGrant(call, b, c)
+      : await get(() => PrincipalsOps.getAgentGrant(call, b, c));
   if (s.length === 2 && a === "users" && b !== undefined)
     return await get(() => RestOps.getUser(call, b));
   // An agent's reach, its `owner/name` one segment (%2F) or two.

@@ -166,10 +166,12 @@ function refuseFineGrainedWrite(
   if (/^\/api\/v3\/(repos|repositories)\//.test(path)) return;
   if (/^\/api\/v3\/notifications(\/|$)/.test(path)) return;
   if (
-    request.method === "POST" &&
     token.agentsOrg !== null &&
-    (/^\/api\/v3\/orgs\/[^/]+\/agents\/?$/.test(path) ||
-      /^\/api\/v3\/agents\/[^/]+\/[^/]+\/(revoke|token)\/?$/.test(path))
+    (request.method === "POST"
+      ? /^\/api\/v3\/orgs\/[^/]+\/agents\/?$/.test(path) ||
+        /^\/api\/v3\/agents\/[^/]+\/[^/]+\/(revoke|token)\/?$/.test(path)
+      : request.method === "PUT" &&
+        /^\/api\/v3\/agents\/[^/]+\/[^/]+\/grant\/?$/.test(path))
   )
     return;
   if (

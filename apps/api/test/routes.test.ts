@@ -1226,6 +1226,7 @@ const PRINCIPAL_CALLS: readonly (readonly [string, string, unknown])[] = [
 
 /** Each REST route, and a path that reaches it. */
 const REST_PATHS: readonly (readonly [string, string])[] = [
+  ["/api/v3/agents/:owner/:name/grant", "/api/v3/agents/acceptance/w/grant"],
   ["/api/v3/user", "/api/v3/user"],
   ["/api/v3/user/plan", "/api/v3/user/plan"],
   ["/api/v3/users/:username", "/api/v3/users/mona"],
@@ -1937,6 +1938,24 @@ const CASES: readonly Case[] = [
         auth: "Bearer " + w.accounts.admin.token,
         body: { login: "octo", owners: ["mona"], baseRole: "admin" },
       });
+      return w;
+    },
+  },
+  {
+    method: "PUT",
+    route: "/api/v3/agents/:owner/:name/grant",
+    name: "an owner's, naming a repository",
+    exact: false,
+    async run() {
+      const w = fakeWorld();
+      const r = await call(w, "PUT", "/api/v3/agents/acceptance/w/grant", {
+        auth: "Bearer " + w.accounts.person.token,
+        body: {
+          version: 3,
+          grant: { permissions: {}, repositories: ["acceptance/pin"] },
+        },
+      });
+      expect(r.status).toBe(200);
       return w;
     },
   },

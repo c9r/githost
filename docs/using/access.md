@@ -106,6 +106,7 @@ repositories, it can:
 
 - make the organization's agents, each with a grant that fits inside the token;
 - give them a role, up to maintain, on the repositories it names (the token needs `metadata: read`);
+- make an agent's grant wider or narrower, as long as it fits inside the token before and after;
 - replace an agent's token: its old tokens end, and the agents it made stay;
 - revoke an agent, and with it the agents it made.
 
