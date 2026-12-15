@@ -9,7 +9,7 @@ import SearchView, { type SearchKind } from "../../components/SearchView.astro";
 import PageHeader from "../../components/PageHeader.astro";
 import Layout from "../../layouts/Layout.astro";
 import type { SearchIssue, SearchPage, SearchRepo } from "../../lib/api";
-import { repoHandle, repoSearchPath, searchPath } from "../../lib/format";
+import { repoHandle, repoIssuesPath, repoPullsPath, repoSearchPath, searchPath } from "../../lib/format";
 import { gap } from "../../lib/gaps";
 import { load } from "../../lib/page";
 import { SEARCH_LISTED, recentRepos, searchRepos } from "../../lib/search/read";
@@ -28,7 +28,12 @@ const asked = sp.get("type") ?? "repositories";
 /** An old link, or a habit: code and commits now live on each repository's pages. */
 const moved = asked === "code" || asked === "commits" ? asked : null;
 const type = KINDS.some((k) => k.key === asked) ? asked : "repositories";
-const cursor = sp.get("cursor");
+// A cursor is one the merged reads gave (`c1.` and base64url); anything else, an empty one
+// included, reads as the first page rather than reaching repo.
+const asCursor = sp.get("cursor");
+const cursor = asCursor !== null && /^c1\.[A-Za-z0-9_-]+$/.test(asCursor) ? asCursor : null;
+/** The longest query repo searches. */
+const MAX_QUERY = 256;
 /** This search's URL, from `c` (null: its first page). */
 const pageHref = (c: string | null) => (c === null ? searchPath(q, type) : `${searchPath(q, type)}&${new URLSearchParams({ cursor: c })}`);
 /** How many repositories a line sends a code query to. */
@@ -38,22 +43,25 @@ const CODE = /(^|\s)(path|language|extension|filename|symbol):|[(){};=<>]|::|=>|
 const codeLike = moved === null && type === "repositories" && q !== "" && CODE.test(q);
 
 const s = Astro.locals.services;
-// Your repositories by their latest push: the links of a line that sends code to repositories.
-// One call, only when needed.
-const recent = moved !== null || codeLike ? await recentRepos(s, MAX_REPOS).catch(() => []) : [];
+// Your most recently updated repositories: the links of a line that sends code to repositories,
+// and of the lists Involving you points to meanwhile. One call, only when needed.
+const recent = moved !== null || codeLike || type === "issues" ? await recentRepos(s, MAX_REPOS).catch(() => []) : [];
 let repos: SearchPage<SearchRepo> | null = null;
 let next: string | null = null;
+let error: string | null = null;
 // Involving you: no issue search is served yet, so there's no result sheet, and the page says why.
 const issues: SearchPage<SearchIssue> | null = gap("issue-search", null);
-const notYet = gap("issue-search", { title: "Searching issues and pull requests isn't available yet", text: "Search them on each repository's page." });
-if (moved === null && type === "repositories" && q !== "") {
+const notYet = gap("issue-search", { title: "Searching issues and pull requests isn't available yet", text: "Filter them on each repository's Issues and Pull requests lists." });
+if (moved === null && type === "repositories" && q.length > MAX_QUERY) {
+  error = `A search can be at most ${MAX_QUERY} characters.`;
+} else if (moved === null && type === "repositories" && q !== "") {
   const r = await load(Astro, () => searchRepos(s, q, cursor));
   if (r instanceof Response) return r;
   repos = r.page;
   next = r.next;
 }
 const there = (kind: string) => recent.slice(0, 3).map((r) => ({ label: `in ${repoHandle(r.name)}`, href: repoSearchPath(r.name, q || undefined, kind) }));
-const scopeLinks = there("code");
+const scopeLinks = [...(type === "issues" ? [] : [{ label: "involving you", href: searchPath(q, "issues") }]), ...there("code")];
 ---
 <Layout title={q ? `${q} · Search` : "Search"}>
   <PageHeader title="Search" description="Repositories you can read, and the issues and pull requests that involve you. Code and commits are searched on each repository's page." />
@@ -69,11 +77,19 @@ const scopeLinks = there("code");
     cursor={{ newest: cursor !== null ? pageHref(null) : undefined, older: next !== null ? pageHref(next) : undefined }}
     repos={repos}
     issues={issues}
+    error={error}
     scopeLinks={scopeLinks}
     unavailable={type === "issues"}
     label={type === "issues" ? "Search issues and pull requests that involve you" : "Search repositories"}
-    start={type === "issues" ? notYet : { title: "Search repositories", text: "Type a name. For code and commits, open a repository and search there." }}
+    start={type === "issues" ? notYet : { title: "Search repositories", text: `${gap("search-ranking", "Type a name.")} For code and commits, open a repository and search there.` }}
   >
+    {type === "issues" && recent.length > 0 && (
+      <ul slot="start" class="sr-lists">
+        {recent.slice(0, 3).map((r) => (
+          <li><span class="mono">{repoHandle(r.name)}</span>: <a href={repoIssuesPath(r.name)}>Issues</a> · <a href={repoPullsPath(r.name)}>Pull requests</a></li>
+        ))}
+      </ul>
+    )}
     {(moved || codeLike) && (
       <p slot="lines" class="sr-line" role="status">
         {moved === "commits" ? "Commits" : "Code and commits"} are searched per repository.
@@ -82,3 +98,6 @@ const scopeLinks = there("code");
     )}
   </SearchView>
 </Layout>
+<style>
+  .sr-lists { list-style: none; margin: var(--space-2) 0 0; padding: 0; display: grid; gap: var(--space-1); font-size: var(--text-meta); }
+</style>

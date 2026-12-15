@@ -64,7 +64,7 @@ export async function searchRepos(
 const RECENT_READ = 100;
 
 /**
- * The viewer's `n` most recently pushed repositories, from the first page of the ones they read
+ * The viewer's `n` most recently updated repositories (the gateway's order), from the first page of the ones they read
  * (GET /reads/repos): the links that send a code query to a repository's own search. One call.
  */
 export async function recentRepos(
@@ -74,11 +74,15 @@ export async function recentRepos(
   const page = await s.withSeal(async (on) => {
     const { reads } = await s.rest(on);
     s.budget.spend("repo reads repos");
-    return ReadsClient.repos(reads, { cursor: null, limit: RECENT_READ });
+    // The first page by id, not the newest: /reads/repos has no sort yet.
+    return ReadsClient.repos(reads, {
+      cursor: null,
+      limit: gap("recent-repos", RECENT_READ),
+    });
   });
   return [...page.repos]
     .sort((a, b) => {
-      const newer = (b.pushedAt ?? b.updatedAt) - (a.pushedAt ?? a.updatedAt);
+      const newer = b.updatedAt - a.updatedAt;
       return newer !== 0 ? newer : a.repoId - b.repoId;
     })
     .slice(0, n)
