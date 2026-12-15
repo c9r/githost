@@ -109,7 +109,7 @@ export default async function pr(t: GhCtx) {
         "open",
         "feature",
         "main",
-        gina.agent.name,
+        gina.agent.login,
       ],
       "pull",
     );
@@ -259,7 +259,7 @@ export default async function pr(t: GhCtx) {
     );
     eq(
       reviews.map((x) => [x.user.login, x.state]),
-      [[will.agent.name, "APPROVED"]],
+      [[will.agent.login, "APPROVED"]],
       "reviews",
     );
   });
@@ -499,7 +499,7 @@ export default async function pr(t: GhCtx) {
           "open",
           `${fern.agent.name}:outside`,
           forkFull,
-          fern.agent.name,
+          fern.agent.login,
           "main",
         ],
         "fork pull",
@@ -594,7 +594,7 @@ export default async function pr(t: GhCtx) {
       });
       eq(
         [j.merge_commit_sha, j.merged_by?.login],
-        [group.head_sha, gina.agent.name],
+        [group.head_sha, gina.agent.login],
         "merged as its group, by the enqueuer",
       );
     },

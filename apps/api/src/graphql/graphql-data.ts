@@ -5,9 +5,10 @@
 // same arguments), writes always run, and the plan (graphql-plan.ts) bounds how many distinct
 // calls a query can make before any of them runs.
 import {
-  accountsByLogins,
+  accountsByLoginsQuery,
+  agentsByLoginsQuery,
+  batch,
   reposByNamesAndIds,
-  type DirectoryAccount,
   type DirectoryRepo,
 } from "@githost/directory/read";
 import type { Account } from "@githost/github-shapes/users";
@@ -154,9 +155,12 @@ class GraphqlData {
   private readonly reviewPages = new Memo<Named<Repo.Page<Pulls.ReviewVal>>>();
   private readonly rollups = new Memo<Ci.Rollup>();
   private readonly queues = new Memo<Named<MergeQueue.QueueVal>>();
-  private readonly logins = new Memo<ReadonlyMap<string, DirectoryAccount>>();
+  private readonly logins = new Memo<ReadonlyMap<string, number>>();
   private readonly forkViews = new Memo<Repo.View | null>();
   private readonly others = new Memo<GraphqlOtherRepo | null>();
+  private readonly labelPages = new Memo<Repo.Page<Issues.LabelVal>>();
+  private readonly milestonePages = new Memo<Repo.Page<Issues.MilestoneVal>>();
+  private readonly totals = new Memo<number>();
   readonly deps: Deps;
 
   constructor(deps: Deps) {
@@ -249,14 +253,22 @@ class GraphqlData {
     });
   }
 
-  /** The accounts `logins` name (by lower-cased login): one directory query, part of `issueList`. */
-  accounts(
-    logins: readonly string[],
-  ): Promise<ReadonlyMap<string, DirectoryAccount>> {
-    return this.logins.once(
-      "logins " + JSON.stringify(logins),
-      async () => await accountsByLogins(this.deps.directory, logins),
-    );
+  /**
+   * The account ids `logins` name, by lower-cased login: people and organizations, and owned
+   * agents by their `owner/name`. One directory batch (part of `issueList` and
+   * `replaceActorsForAssignable`).
+   */
+  accounts(logins: readonly string[]): Promise<ReadonlyMap<string, number>> {
+    return this.logins.once("logins " + JSON.stringify(logins), async () => {
+      const [people, owned] = await batch(this.deps.directory, [
+        accountsByLoginsQuery(logins),
+        agentsByLoginsQuery(logins),
+      ] as const);
+      return new Map([
+        ...owned.map((x): [string, number] => [x.asked, x.id]),
+        ...people.map((x): [string, number] => [x.asked, x.id]),
+      ]);
+    });
   }
 
   /** `issue` source: the Repo's GET /issues/:n (1) and its names (1). */
@@ -267,6 +279,63 @@ class GraphqlData {
         const v = await IssuesClient.get(this.deps.collab, r.dir.id, number);
         return await this.named(v, [], issueIds(v));
       },
+    );
+  }
+
+  /** `labelList` source, its page: the repository's labels by name, from `page.cursor` (1). */
+  labels(
+    r: GraphqlRepo,
+    page: Repo.PageParams,
+  ): Promise<Repo.Page<Issues.LabelVal>> {
+    return this.labelPages.once(
+      "labels " + r.dir.id + " " + JSON.stringify(page),
+      async () =>
+        await IssuesClient.listLabels(this.deps.collab, r.dir.id, page),
+    );
+  }
+
+  /** `labelList` source, its total: the label picker's count (1). */
+  labelTotal(r: GraphqlRepo): Promise<number> {
+    return this.totals.once(
+      "labels " + r.dir.id,
+      async () =>
+        (await IssuesClient.pickLabels(this.deps.collab, r.dir.id, "", 1))
+          .total,
+    );
+  }
+
+  /** `milestoneList` source, its page: milestones in `state`, from `page.cursor` (1). */
+  milestones(
+    r: GraphqlRepo,
+    state: Issues.State | "all",
+    page: Repo.PageParams,
+  ): Promise<Repo.Page<Issues.MilestoneVal>> {
+    return this.milestonePages.once(
+      "milestones " + r.dir.id + " " + state + " " + JSON.stringify(page),
+      async () =>
+        await IssuesClient.listMilestones(
+          this.deps.collab,
+          r.dir.id,
+          state,
+          page,
+        ),
+    );
+  }
+
+  /** `milestoneList` source, its total: the milestone picker's count in `state` (1). */
+  milestoneTotal(r: GraphqlRepo, state: Issues.State | "all"): Promise<number> {
+    return this.totals.once(
+      "milestones " + r.dir.id + " " + state,
+      async () =>
+        (
+          await IssuesClient.pickMilestones(
+            this.deps.collab,
+            r.dir.id,
+            "",
+            1,
+            state,
+          )
+        ).total,
     );
   }
 
@@ -470,7 +539,7 @@ class GraphqlData {
     return await failing(this.named(c, [], actorIds(c.author)));
   }
 
-  /** `closeIssue`, `reopenIssue`: the Repo's PATCH /issues/:n (1) and its names (1). */
+  /** `closeIssue`, `reopenIssue`, `updateIssue`: the Repo's PATCH /issues/:n (1) and its names (1). */
   async editIssue(
     r: GraphqlRepo,
     number: number,
@@ -480,6 +549,37 @@ class GraphqlData {
       IssuesClient.edit(this.deps.collab, r.dir.id, number, patch),
     );
     return await failing(this.named(v, [], issueIds(v)));
+  }
+
+  /** `addLabelsToLabelable`: the Repo's POST /issues/:n/labels (1) and its names (1). */
+  async addLabels(
+    r: GraphqlRepo,
+    number: number,
+    labels: readonly string[],
+  ): Promise<Named<Issues.Val>> {
+    const v = await failing(
+      IssuesClient.label(this.deps.collab, r.dir.id, number, labels, "add"),
+    );
+    return await failing(this.named(v, [], issueIds(v)));
+  }
+
+  /** `updateIssueComment`: the Repo's PATCH /issues/comments/:id (1) and its names (1). */
+  async editComment(
+    r: GraphqlRepo,
+    commentId: number,
+    body: string,
+  ): Promise<Named<Issues.CommentVal>> {
+    const c = await failing(
+      IssuesClient.editComment(this.deps.collab, r.dir.id, commentId, { body }),
+    );
+    return await failing(this.named(c, [], actorIds(c.author)));
+  }
+
+  /** `deleteIssueComment`: the Repo's DELETE /issues/comments/:id (1). */
+  async deleteComment(r: GraphqlRepo, commentId: number): Promise<void> {
+    await failing(
+      IssuesClient.deleteComment(this.deps.collab, r.dir.id, commentId),
+    );
   }
 
   /** `closePullRequest`: the Repo's PATCH /pulls/:n (1) and its names and head fork (1). */
