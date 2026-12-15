@@ -1,0 +1,16 @@
+{
+  // The hooks Worker's tests: Node runs them (node:test), building the Worker with cf and running
+  // it in Miniflare with a real Worker Loader.
+  "extends": "../../../tsconfig.base.json",
+  "compilerOptions": {
+    "target": "es2024",
+    "lib": ["es2024"],
+    "module": "preserve",
+    "moduleResolution": "bundler",
+    "types": ["node"],
+    "noEmit": true,
+    "erasableSyntaxOnly": true,
+    "allowImportingTsExtensions": true
+  },
+  "include": ["."]
+}

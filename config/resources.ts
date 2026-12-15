@@ -159,6 +159,12 @@ export const ANON_LIMITER: RateLimitResource = {
  * rate-limit-binding.md): far above any rate GitHub's limits allow, so only a runaway loop meets
  * it. Shed once per request, by the public Worker it arrives at (the router for githost.ai's host,
  * api and mcp on theirs), never again behind it, or a request would count twice.
+ *
+ * It keys the credential as presented, before anyone verifies it, so a client sending a fresh
+ * random credential each time gets a fresh bucket each time and is never shed here. So the
+ * fronts (web, git, api, mcp) also charge every request whose credential hasn't verified to
+ * AnonLimiter, by IP: only a credential that verifies earns its own bucket, and one auth refuses
+ * is charged to its IP. Each front's shed tests include the random-credential case.
  */
 export const CREDENTIAL_LIMITER: RateLimitResource = {
   binding: "CredentialLimiter",
