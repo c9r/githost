@@ -88,7 +88,16 @@ interface StepRef {
   readonly gen: number;
 }
 
+/** A ref write that moved a branch (RefsOps.apply): the pulls it heads follow it (pushedHead). */
+interface HeadPush {
+  readonly branch: string;
+  readonly before: Repo.Oid;
+  readonly after: Repo.Oid;
+  readonly forced: boolean;
+}
+
 export type {
+  HeadPush,
   EntryState,
   Entry,
   EntryVal,

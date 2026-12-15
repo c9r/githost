@@ -3,8 +3,9 @@
 //
 // A branch update (RefsOps' one door) bumps the ref generation and arms record/compute
 // COMPUTE_DELAY_MS later, coalesced by a mark. A compute makes one engine call (the record pass:
-// the summary and the index's part) and at most one directory batch (authors' logins), and stores
-// both in one transaction: cost 2, whatever the repository's size. The index is a diff from its
+// the summary and the index's part), and at most two directory reads (the owner's login for the
+// status documents' links, then authors' logins), and stores both in one transaction: cost 3,
+// whatever the repository's size. The index is a diff from its
 // last tip, or a rebuild one page per compute (a rebuild tells no one).
 //
 // A repository's first build is taken at the tips of the push that armed it, not at whatever the
@@ -95,6 +96,29 @@ function refsMoved(access: Repo.ContextAccess, now: number): void {
   )
     RecordSql.metaSet(sql, "build_tips", JSON.stringify(currentTips(sql)));
   arm(sql, now + Record_.COMPUTE_DELAY_MS, now);
+}
+
+/**
+ * Where a status document's relative links go, as a README's (web's readmeLinks): the blob, tree
+ * and raw pages at `{ref}` (the engine fills it with the document's branch) and `{path}`. Paths
+ * from the site's root, so no origin is stored. The owner's login is read once per pass; a later
+ * rename still resolves (an old name redirects). Null when the owner isn't found: rendered without
+ * links resolved rather than with wrong ones.
+ */
+async function statusLinks(
+  directory: Repo.Ports["directory"],
+  entity: Repo.Val,
+): Promise<{ blob: string; tree: string; raw: string } | null> {
+  const owner = (await directory.logins([entity.ownerId])).get(entity.ownerId);
+  if (owner === undefined) return null;
+  const page =
+    "/" + encodeURIComponent(owner) + "/" + encodeURIComponent(entity.name);
+  const at = "?ref={ref}&path={path}";
+  return {
+    blob: page + "/blob" + at,
+    tree: page + "/tree" + at,
+    raw: page + "/raw" + at,
+  };
 }
 
 /** The places the last pass found, sent back so the engine detects again only when they changed. */
@@ -750,7 +774,7 @@ function applyIssues(
 }
 
 /**
- * record/compute: one pass. Engine 1, directory ≤ 1. A refusal (the engine's answer as a value) is
+ * record/compute: one pass. Engine 1, directory ≤ 2. A refusal (the engine's answer as a value) is
  * logged and stored as nothing; a transient failure throws, and the next ref update arms another.
  * Arms the next pass when a rebuild has pages left, the first build finished (its tips may be
  * behind), or the refs moved meanwhile.
@@ -767,6 +791,11 @@ async function compute(access: Repo.ContextAccess, now: number): Promise<void> {
   const ask = issuesAsk(sql, tips, head);
   let raw: CodeRecordAnswer | null = null;
   if (tips.length > 0) {
+    // A rebuild's later pages carry no summary, so no status document to render links for.
+    const links =
+      "cursor" in ask
+        ? null
+        : await statusLinks(context.ports.directory, context.entity);
     const answer = await context.ports.engine.code<
       CodeActions["record"]["answer"]
     >(await codeGrant(context, null), "record", {
@@ -774,7 +803,7 @@ async function compute(access: Repo.ContextAccess, now: number): Promise<void> {
       tips,
       issues: ask,
       places: placesKept(sql),
-      links: null,
+      links,
       ...("cursor" in ask ? { summary: false } : {}),
     } satisfies CodeActions["record"]["params"]);
     if (!answer.ok) {
@@ -1104,6 +1133,40 @@ function summary(
   };
 }
 
+/** GET /record/projects: a page of the projects at and below `under`. 404 for an unknown `under`. */
+function projects(
+  access: Repo.ContextAccess,
+  under: string,
+  after: string | null,
+): Record_.ProjectList {
+  const { sql } = access.context;
+  if (under !== "" && RecordSql.selectProject(sql, under) === undefined)
+    throw new HttpError({
+      status: 404,
+      type: "not-found",
+      message: `no project at ${under}`,
+    });
+  const rows = RecordSql.selectProjects(
+    sql,
+    under,
+    after,
+    Record_.PROJECTS_PAGE + 1,
+  );
+  const items = rows.slice(0, Record_.PROJECTS_PAGE);
+  const row = RecordSql.selectSummary(sql);
+  const stored: Record_.Stored | null =
+    row === undefined || row.githost === 0
+      ? null
+      : (JSON.parse(row.body) as Record_.Stored);
+  return {
+    projects: items,
+    next:
+      rows.length > Record_.PROJECTS_PAGE ? (items.at(-1)?.path ?? null) : null,
+    truncated: stored?.projectsTruncated ?? false,
+    pending: row === undefined,
+  };
+}
+
 /** GET /record/files: a page of issue or decision files under a project. */
 function files(
   access: Repo.ContextAccess,
@@ -1189,6 +1252,7 @@ export {
   refsMoved,
   compute,
   summary,
+  projects,
   files,
   conversation,
   applyIssues,

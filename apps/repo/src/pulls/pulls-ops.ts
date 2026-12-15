@@ -493,7 +493,10 @@ interface HeadMove {
   readonly base: Repo.Oid;
   /** The head was rewritten, not fast-forwarded. */
   readonly forced: boolean;
-  /** The files the push changed, from the engine's bounded diff summary: their comments go stale. */
+  /**
+   * Files whose comments go stale now. A push passes none: it can't read the engine in its
+   * transaction, so pulls/outdate reads the pushed paths after it (PullsActor).
+   */
   readonly changedPaths: readonly string[];
   /** The base's protection keeps approvals across pushes (dismiss_stale_reviews off). */
   readonly keepApprovals: boolean;
