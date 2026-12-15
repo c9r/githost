@@ -2891,6 +2891,13 @@ const TENANTS: Record<
     // through a team and the base role, builder-1 through her, and scout added directly on
     // feature branches. `affiliation=direct` keeps the direct grants and the owner (scout).
     // empty-repo is public to ada and nothing more: the Tenant refuses its list (403).
+    // The org's agents' activity, kept at the org (their home): scout's, none yet.
+    if (method === "GET" && url.pathname === "/views/activity")
+      return json({
+        events: [],
+        cursor: null,
+        retainedSince: Date.UTC(2026, 8, 10),
+      });
     // Those granted the org's repositories directly: its agent scout alone (left off Users).
     if (method === "GET" && url.pathname === "/reach/grantees")
       return json({ people: [{ accountId: SCOUT, repos: 1 }], next: null });

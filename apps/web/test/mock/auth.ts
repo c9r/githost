@@ -469,11 +469,37 @@ function sessionRoutes(
   if (method === "GET" && path.startsWith("/transcripts/")) {
     const id = decodeURIComponent(path.slice("/transcripts/".length));
     if (byId[id] === undefined) return notFound();
+    // s3's first page is cut mid-line, as auth cuts a page at a character.
+    if (id === "s3")
+      return json(
+        JSON.stringify({
+          from: 0,
+          text: '{"type":"note"}\n{"type":',
+          next: 24,
+          final: false,
+        }),
+      );
     return json(
       JSON.stringify({ from: 0, text: "", next: null, final: id === "s1" }),
     );
   }
   if (method === "GET" && path === "/budget")
     return json(JSON.stringify(fixture.budget));
+  // Its tree: made by its owner, whose chain it is (ada's builder-1; the org's scout by ada).
+  if (method === "GET" && path === "/tree") {
+    const accountId = Number(at.name.slice(1));
+    const ownerId = accountId === 2 ** 40 + 2 ? 1 : 101;
+    return json(
+      JSON.stringify({
+        accountId,
+        creatorId: 101,
+        chain: [101],
+        ownerId,
+        retiredAt: null,
+        cascade: null,
+        stopped: null,
+      }),
+    );
+  }
   return undefined;
 }

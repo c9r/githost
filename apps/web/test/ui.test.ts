@@ -2313,6 +2313,13 @@ void describe("server rendering", () => {
       final: false,
       end: 0,
     });
+    // A page cut mid-line comes back to its last newline; the next chunk starts the cut line.
+    assert.deepEqual(
+      await (
+        await get("/-/read/transcript?agent=ada/builder-1&session=s3&from=0")
+      ).json(),
+      { from: 0, text: '{"type":"note"}\n', next: 16, final: false, end: 16 },
+    );
     const tick = (await (
       await get("/-/read/session?agent=ada/builder-1&session=s2")
     ).json()) as { state: string; events: { repo: string }[] };
