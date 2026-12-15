@@ -28,7 +28,7 @@ export interface DayRange {
 export type Cmp = { op: "eq"; values: string[] } | { op: "range"; days: DayRange } | { op: "num"; lo: number | undefined; hi: number | undefined; loIncl: boolean; hiIncl: boolean };
 
 export type Term =
-  | { kind: "text"; text: string; neg: boolean }
+  | { kind: "text"; text: string; phrase: boolean; neg: boolean }
   | { kind: "is"; value: "open" | "closed" | "past-due"; neg: boolean }
   | { kind: "has"; key: string; neg: boolean } // no:key is has with neg
   | { kind: "field"; key: string; cmp: Cmp; neg: boolean }
@@ -274,7 +274,7 @@ export function parseQuery(text: string, today = "2026-01-01"): Query {
   for (const t of tokens) {
     if (t.key === undefined) {
       const words = unquote(t.value).trim();
-      if (words !== "") terms.push({ kind: "text", text: words.toLowerCase(), neg: t.neg });
+      if (words !== "") terms.push({ kind: "text", text: words.toLowerCase(), phrase: t.value.startsWith('"'), neg: t.neg });
       continue;
     }
     const values = splitValues(t.value);
@@ -372,7 +372,7 @@ function termMatch(item: Item, t: Term, ctx: Context): boolean {
   switch (t.kind) {
     case "text": {
       const hay = `${item.title} ${item.path}`.toLowerCase();
-      return t.text.split(/\s+/).every((w) => hay.includes(w));
+      return t.phrase ? hay.includes(t.text) : t.text.split(/\s+/).every((w) => hay.includes(w));
     }
     case "is":
       return t.value === "open" ? !item.closed : t.value === "closed" ? item.closed : !item.closed && item.due !== null && item.due < ctx.today;
