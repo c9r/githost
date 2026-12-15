@@ -66,6 +66,8 @@ interface AnswerAfter {
 interface AnswerTell extends AnswerRef {
   readonly number: number | null;
   readonly accountId: Repo.AccountId | null;
+  /** With an account: the work is on none of the pull requests they have open here. */
+  readonly elsewhere: boolean;
   readonly why: string;
 }
 

@@ -2709,12 +2709,14 @@ describe("the decision tools", () => {
         path: "decisions/ship.md",
         number: 9,
         accountId: null,
+        elsewhere: false,
         why: "It ships on Friday.",
       },
       {
         path: "decisions/ship.md",
         number: null,
         accountId: SCOUT,
+        elsewhere: false,
         why: "It ships on Friday.",
       },
     ]);

@@ -37,7 +37,7 @@ import type { User } from "../../../../lib/collab";
 import { onRepo, people } from "../../../../lib/repo/collab";
 import { decisionPageOf, decisionPeople } from "../../../../lib/repo/decision";
 import { repoPage } from "../../../../lib/repo/page";
-import { BECAUSE_MAX, becauseOf, withDecided, withFeedback, withFor } from "@githost/lib/front-matter";
+import { BECAUSE_MAX, becauseOf, frontOf, frontValue, withDecided, withFeedback, withFor } from "@githost/lib/front-matter";
 // The file with its answer, undefined when it isn't a decision file, or UNLISTED when the file
 // (newer than the index) doesn't list the answer.
 const UNLISTED = Symbol("unlisted");
@@ -156,6 +156,11 @@ const decided =
 const at = params.get("at") ?? "";
 const base = /^[0-9a-f]{40,64}$/.test(at) ? at : d.oid;
 const open = decided === undefined;
+// What they just wrote, read back from the file their commit made (the index may not have it yet), so
+// the page never says someone's words from its own address.
+const saved = justDecided !== undefined && !error && base !== d.oid ? await code.blob(name, { ref: branch, path }).catch(() => null) : null;
+const savedWhy = saved?.oid === base && typeof saved.content === "string" ? frontValue(frontOf(saved.content)?.lines ?? [], "because") : undefined;
+const said = typeof savedWhy === "string" && savedWhy !== "" ? savedWhy : base === d.oid ? d.because : null;
 // Whoever asked, when it isn't the viewer: who hears the answer first.
 const asker = d.asked_by?.login !== null && d.asked_by?.login !== Astro.locals.me?.name ? d.asked_by?.login : undefined;
 const project = d.project;
@@ -206,6 +211,7 @@ const crumbs = [
     {error !== undefined && <Flash variant="danger" title="Not decided." focus>{error}</Flash>}
     {justDecided !== undefined && !error && (
       <Flash variant="success" title={`Decided: ${justDecided}.`} focus>
+        {said !== null && <blockquote class="dc-because">{said}</blockquote>}
         <form method="post" action={here} class="dc-undo">
           <input type="hidden" name="action" value="undo" />
           <input type="hidden" name="answer" value={before} />
@@ -248,13 +254,13 @@ const crumbs = [
     {!open && justDecided === undefined && !undone && d.heard.length > 0 && <DecisionHeard repo={name} heard={d.heard} decider={by?.author.login ?? undefined} />}
 
     <section class="dc-options" aria-labelledby="options-h">
-      <h2 id="options-h" class="dc-h">{open ? "Options" : "The options"}</h2>
+      <h2 id="options-h" class="dc-h">{canDecide ? (open ? "Your answer" : "Change the answer") : open ? "Options" : "The options"}</h2>
       {canDecide && d.options.length > 0 ? (
         <form method="post" action={here} class="dc-choices">
           <input type="hidden" name="action" value="decide" />
           <input type="hidden" name="base" value={base} />
           <div class="dc-why stack-sm">
-            <label for="dc-why">Why, in a sentence <span class="muted">(optional)</span></label>
+            <label for="dc-why">{open ? "Why, in a sentence" : "Why the change, in a sentence"} <span class="muted">(optional)</span></label>
             <textarea id="dc-why" name="because" rows="2" maxlength={BECAUSE_MAX} aria-describedby="dc-why-hint">{error !== undefined ? lastWhy : ""}</textarea>
             <span id="dc-why-hint" class="hint">Kept with your answer, under your name.{asker !== undefined && ` ${asker} gets it as you wrote it, and so does everyone they pass it on to.`}</span>
           </div>
@@ -342,6 +348,7 @@ const crumbs = [
   .dc-choices { display: flex; flex-direction: column; gap: var(--space-2); }
   .dc-list { margin: 0; padding-left: var(--space-4); }
   .dc-list .chosen { font-weight: var(--fw-semibold); }
+  .dc-context + .dc-answer { margin-block-start: var(--space-5); }
   .dc-answer-h { margin: 0 0 var(--space-1); font-size: var(--text-lg); }
   .dc-because { margin: 0 0 var(--space-2); padding-inline-start: var(--space-3); border-inline-start: 2px solid var(--border-default); max-inline-size: var(--measure); overflow-wrap: anywhere; }
   .dc-why { font-size: var(--text-base); margin-block-end: var(--space-2); }

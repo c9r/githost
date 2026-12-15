@@ -18,6 +18,9 @@ import * as RecordSql from "../record/record-sql.ts";
 import * as Answers from "./answers.ts";
 import * as AnswersSql from "./answers-sql.ts";
 
+/** Open pull requests a refusal names, at most. */
+const OPEN_NAMED = 10;
+
 type Front = Readonly<Record<string, string | readonly string[]>>;
 
 function refuse(
@@ -269,6 +272,20 @@ function tell(
         "validation",
         "that's your own work: say what you're doing about it in your reply",
       );
+    // An agent told by name hears it, but whoever opens its pull request wouldn't: nothing there would
+    // say so, and it would still read as ready. So an open one is named, or said not to be the work.
+    if (input.number === null && !input.elsewhere) {
+      const open = AnswersSql.selectOpenPulls(sql, accountId, OPEN_NAMED);
+      if (open.length > 0)
+        refuse(
+          409,
+          "conflict",
+          "they have open pull requests here: " +
+            open.map((p) => "#" + String(p.number) + " " + p.title).join("; ") +
+            ". Name the one this may reach by its number, so whoever reads it sees the answer there " +
+            "too. If it reaches none of them, send this again with elsewhere: true",
+        );
+    }
     if (AnswersSql.countTold(sql, d.answer) >= Answers.TOLD_MAX)
       refuse(
         409,

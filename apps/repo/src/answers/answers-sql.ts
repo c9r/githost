@@ -113,6 +113,22 @@ function selectTold(
     .map((r) => ({ ...toldOf(r), work: workOf(r) }));
 }
 
+/** The pull requests an account has open here, newest first. */
+function selectOpenPulls(
+  sql: SqlStorage,
+  accountId: number,
+  limit: number,
+): { readonly number: number; readonly title: string }[] {
+  return sql
+    .exec<{ number: number; title: string }>(
+      "SELECT number, title FROM issues WHERE author_id = ? AND is_pull = 1 AND state = 'open' " +
+        "ORDER BY number DESC LIMIT ?",
+      accountId,
+      limit,
+    )
+    .toArray();
+}
+
 function countTold(
   sql: SqlStorage,
   answer: Pick<Answers.Val, "path" | "version">,
@@ -214,6 +230,7 @@ function insertReply(
 }
 
 export {
+  selectOpenPulls,
   answersMigrations as migrations,
   countReplies,
   countTold,

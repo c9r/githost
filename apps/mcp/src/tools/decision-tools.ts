@@ -622,6 +622,11 @@ const tellAboutDecision: Tool = {
         description:
           "Without a number: whose work it may reach, an agent as owner/name or a person's login.",
       },
+      elsewhere: {
+        type: "boolean",
+        description:
+          "With an agent: the work isn't on any pull request it has open here. Without this, an agent that has one is refused, with their numbers.",
+      },
       why: {
         type: "string",
         maxLength: WHY_MAX,
@@ -661,6 +666,7 @@ const tellAboutDecision: Tool = {
         path,
         number: number ?? null,
         accountId: ids[0] ?? null,
+        elsewhere: a["elsewhere"] === true,
         why,
       }),
     );

@@ -38,6 +38,7 @@ function parseTell(body: unknown): Answers.Tell {
       accountId === undefined || accountId === null
         ? null
         : Parse.id(accountId, "accountId"),
+    elsewhere: b.elsewhere === true,
     why: words(b.why, "why", Answers.WHY_MAX),
   };
 }

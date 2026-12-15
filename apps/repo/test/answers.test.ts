@@ -99,6 +99,7 @@ const pass = (
       path: PATH,
       number: 1,
       accountId: null,
+      elsewhere: false,
       why: "It opens the SQLite file directly.",
       ...over,
     },
@@ -188,6 +189,24 @@ describe("answers: passing one on", () => {
       told: { how: "told", accountId: OTHER, number: null },
       heard: ["inbox:" + String(OTHER)],
     });
+  });
+
+  it("asks for the pull request when whoever is named has one open, and takes their word when it's elsewhere", async () => {
+    const out = await withCollab((access) => {
+      decide(access, postgres);
+      openWork(access);
+      access.context.sql.exec("UPDATE issues SET is_pull = 1 WHERE number = 1");
+      const named = { number: null, accountId: OTHER };
+      const refused = thrown(() => pass(access, named));
+      return {
+        status: refused.status,
+        message: refused.message,
+        told: pass(access, { ...named, elsewhere: true }).how,
+      };
+    });
+    expect(out.status).toBe(409);
+    expect(out.message).toContain("#1 Add a results page");
+    expect(out.told).toBe("told");
   });
 
   it("keeps a retired agent's work as reached by nobody, and still comments there", async () => {
