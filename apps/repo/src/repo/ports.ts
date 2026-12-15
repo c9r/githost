@@ -5,7 +5,7 @@ import type { Env } from "../cloudflare.ts";
 import { HttpError } from "@githost/lib/http-error";
 import { Conflict, reads, Refused } from "@githost/directory/d1";
 import * as DirectoryRead from "@githost/directory/read";
-import { renameRepo } from "@githost/directory/repos";
+import { moveRepo, renameRepo } from "@githost/directory/repos";
 import { DIRECTORY_MIGRATIONS } from "@githost/directory/schema";
 import type * as Engine from "./engine-port.ts";
 import * as InboxClient from "../inbox/inbox-client.ts";
@@ -178,6 +178,20 @@ function directoryPort(env: Env): Directory.Port {
         ids,
       };
     },
+    async takenNames(ownerIds, names) {
+      if (ownerIds.length === 0 || names.length === 0) return new Set();
+      const rows = await env.directory
+        .prepare(
+          "SELECT name_lc FROM repos WHERE owner_id IN (" +
+            ownerIds.map(() => "?").join(", ") +
+            ") AND name_lc IN (" +
+            names.map(() => "?").join(", ") +
+            ")",
+        )
+        .bind(...ownerIds, ...names.map((n) => n.toLowerCase()))
+        .all<{ name_lc: string }>();
+      return new Set(rows.results.map((r) => r.name_lc));
+    },
     async logins(ids) {
       const named = await DirectoryRead.namedByIds(
         DirectoryRead.reads(env.directory),
@@ -214,14 +228,31 @@ function directoryPort(env: Env): Directory.Port {
       }
     },
     async move(repoId, ownerId, tenantId) {
-      await env.directory.batch([
-        env.directory
-          .prepare("UPDATE repos SET owner_id = ?, at = ? WHERE id = ?")
-          .bind(ownerId, Date.now(), repoId),
-        env.directory
-          .prepare("UPDATE repo_tenants SET tenant = ? WHERE id = ?")
-          .bind(tenantId, repoId),
-      ]);
+      try {
+        await moveRepo(
+          {
+            reads: reads(env.directory),
+            expected: DIRECTORY_MIGRATIONS.length,
+          },
+          repoId,
+          ownerId,
+          tenantId,
+        );
+        return "moved";
+      } catch (e) {
+        // The new owner has a repository by this name (the repos_owner_name index).
+        if (e instanceof Conflict && e.on === REPOS_OWNER_NAME) return "taken";
+        // The new owner isn't a live account (retired, or never was).
+        if (e instanceof Refused && e.reason === "stale") return "stale";
+        if (e instanceof Refused)
+          throw new HttpError({
+            status: 503,
+            type: "unavailable",
+            message: "the directory is upgrading: try again shortly",
+            retryAfter: 5,
+          });
+        throw e;
+      }
     },
   };
 }

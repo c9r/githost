@@ -412,6 +412,21 @@ function fakeAccount(s: Sent): Answer {
   const m = /^\/agents\/([^/]+)$/.exec(s.path);
   if (s.method === "GET" && m?.[1] !== undefined)
     return { status: 200, body: agentKey("acceptance", 1, m[1]) };
+  if (s.method === "POST" && s.path === "/tokens")
+    return {
+      status: 201,
+      body: {
+        token: "ghp_impersonated1",
+        view: {
+          accountId: 0,
+          tokenId: "t1",
+          kind: "pat",
+          name: String(field(s.body, "name")),
+          full: true,
+          createdAt: 1_700_000_000_000,
+        },
+      },
+    };
   if (s.method === "POST" && s.path === "/revoke")
     return { status: 200, body: { started: true } };
   if (s.method === "POST" && s.path === "/restore")

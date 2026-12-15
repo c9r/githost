@@ -11,6 +11,7 @@ import {
   retireAgent,
   takeIdBlock,
 } from "@githost/directory/accounts";
+import * as TenantClient from "@githost/repo/tenant";
 import * as AccountClient from "../account/account-client.ts";
 import * as AccountOps from "../account/account-ops.ts";
 import * as Account from "../account/account.ts";
@@ -26,6 +27,7 @@ import * as Session from "../session/session.ts";
 import * as SessionSql from "../session/session-sql.ts";
 import * as StreamOps from "../stream/stream-ops.ts";
 import * as TreeSql from "../tree/tree-sql.ts";
+import * as AgentsClient from "./agents-client.ts";
 import * as AgentsSql from "./agents-sql.ts";
 import * as Agents from "./agents.ts";
 
@@ -324,14 +326,44 @@ function parseAgentCreateBody(body: unknown, now: number): Agents.CreateBody {
 }
 
 /**
- * Who makes an agent of this owner. A person makes their own. An organization's owners, and an
- * owner's agents making children, come with the tree aspect (the Tenant's role; the creator's own
- * grant); until then they're refused.
+ * Who makes an agent of this owner, as its creator. A person makes their own; an organization's are
+ * made by its owners (its Tenant says, 1), each the creator of what they make. An owner's agents
+ * making children come later (the creator's own grant bounds the child's); until then refused.
  */
-function requireCreator(access: Account.ContextAccess): number {
-  const { entity } = access.context;
-  if (entity.type !== "User" || !AccountOps.isSelf(access)) throw forbidden();
-  return entity.accountId;
+async function requireCreator(access: Account.ContextAccess): Promise<number> {
+  const { context } = access;
+  const { entity } = context;
+  if (entity.type === "User") {
+    if (!AccountOps.isSelf(access)) throw forbidden();
+    return entity.accountId;
+  }
+  const principal = AccountOps.principalOf(access);
+  if (
+    entity.type !== "Organization" ||
+    principal === undefined ||
+    principal.kind !== "user"
+  )
+    throw forbidden();
+  AccountOps.requireNotSession(access);
+  const token = await signService({
+    keys: context.env.SERVICE_KEYS,
+    purpose: "members",
+    aud: ["repo"],
+    acting: { for: principal.id },
+    rid: access.rid,
+  });
+  const which = await TenantClient.membersWhich(
+    { TenantDomain: context.env.TenantDomain, token },
+    { tenantId: entity.accountId },
+    { ids: [principal.id] },
+  );
+  if (!which.owners.includes(principal.id))
+    throw new HttpError({
+      status: 403,
+      type: "forbidden",
+      message: "Only an organization's owners make its agents",
+    });
+  return principal.id;
 }
 
 function keyOf(owner: Account.Val, agent: AgentsSql.Owned): Agents.Key {
@@ -374,7 +406,7 @@ async function createAgent(
   body: Agents.CreateBody,
   now: number,
 ): Promise<Agents.Created> {
-  const creatorId = requireCreator(access);
+  const creatorId = await requireCreator(access);
   return await makeOwned(access, body, creatorId, now);
 }
 
@@ -503,8 +535,24 @@ async function makeOwned(
     agentRef,
     FIRST_TOKEN,
   );
-  // Made: it counts among the owner's agents, and its creator (here, the owner) records the child a
-  // revoke reaches it through.
+  // Its creator records the child a revoke reaches it through: here when the creator is the owner,
+  // else at the creator's own Account (1), before it counts as made.
+  if (creatorId !== owner.accountId)
+    await AgentsClient.addChild(
+      {
+        AccountDomain: context.env.AccountDomain,
+        token: await signService({
+          keys: context.env.SERVICE_KEYS,
+          purpose: "tree",
+          aud: ["auth"],
+          acting: { for: creatorId },
+          rid,
+        }),
+      },
+      { accountId: creatorId },
+      { childId: held.accountId },
+    );
+  // Made: it counts among the owner's agents.
   const made = context.storage.transactionSync(() => {
     const marked = AgentsSql.markMade(context.sql, held.accountId);
     if (creatorId === owner.accountId)

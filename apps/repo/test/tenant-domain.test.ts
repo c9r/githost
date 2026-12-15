@@ -1712,6 +1712,8 @@ describe("the feed and reviews, as a reader sees them", () => {
     kind,
     payload: { n: seq },
     involved: [],
+    subject: null,
+    title: null,
   });
   const review = (
     seq: number,
@@ -1809,6 +1811,30 @@ describe("the feed and reviews, as a reader sees them", () => {
       events: [],
       cursor: null,
     });
+  });
+
+  it("keeps each event's subject and title, and null where it has none", async () => {
+    const t = tenantName("org");
+    await deliver(t, orgStream, [
+      {
+        type: "feed/event",
+        seq: 2,
+        at: T0 + 2,
+        repoId: REPOS.orgRepo,
+        actorId: A.person,
+        kind: "pulls.closed",
+        payload: {},
+        involved: [],
+        subject: { kind: "pull", id: "7" },
+        title: "Faster merges",
+      },
+      feed(3, A.person, "refs.pushed"),
+    ]);
+    const page = eventsOf(await ok(t, "GET", "/feed/events", as("member")));
+    expect(page.events.map((e) => [e.kind, e.subject, e.title])).toEqual([
+      ["refs.pushed", null, null],
+      ["pulls.closed", { kind: "pull", id: "7" }, "Faster merges"],
+    ]);
   });
 
   it("filters events and the tail to one repository or one actor", async () => {
@@ -1960,6 +1986,18 @@ describe("the feed and reviews, as a reader sees them", () => {
         pull: null,
       }),
     ]);
+    // The merge's pull narrows to one repository the same way.
+    const inRepo = async (repoId: number): Promise<number[]> =>
+      reviewsOf(
+        await ok(
+          t,
+          "GET",
+          "/feed/pull?kind=reviews&filter=all&repoId=" + String(repoId),
+          as("member"),
+        ),
+      ).reviews.map((r) => r.number);
+    expect(await inRepo(REPOS.orgRepo)).toEqual([2, 1]);
+    expect(await inRepo(REPOS.orgRepo + 999)).toEqual([]);
     expect(
       (await call(t, "GET", "/reviews?kind=epic", as("member"))).status,
     ).toBe(400);
@@ -1983,7 +2021,7 @@ describe("the feed and reviews, as a reader sees them", () => {
     });
   });
 
-  it("counts the owner's agents' events, for the owner only", async () => {
+  it("counts the owner's agents' events, pushes and grants, for the owner only", async () => {
     const t = tenantName("person");
     await deliver(t, { kind: "repo", id: REPOS.personRepo }, [
       {
@@ -1995,11 +2033,58 @@ describe("the feed and reviews, as a reader sees them", () => {
         kind: "pulls.opened",
         payload: {},
         involved: [],
+        subject: null,
+        title: null,
       },
     ]);
     expect(await ok(t, "GET", "/feed/agents", as("person"))).toEqual({
-      agents: [{ agentId: A.agent, events: 1, lastAt: T0 }],
+      agents: [
+        { agentId: A.agent, events: 1, lastAt: T0, lastPushAt: null, repos: 0 },
+      ],
     });
+    // A grant and a push show; asked for a page of ids, any that isn't the owner's agent is left out.
+    await ok(
+      t,
+      "PUT",
+      "/reach/access/" + String(REPOS.personRepo) + "/" + String(A.agent),
+      as("person"),
+      { role: "write" },
+    );
+    await deliver(t, { kind: "repo", id: REPOS.personRepo }, [
+      {
+        type: "feed/event",
+        seq: 3,
+        at: T0 + 5,
+        repoId: REPOS.personRepo,
+        actorId: A.agent,
+        kind: "refs.pushed",
+        payload: {},
+        involved: [],
+        subject: { kind: "ref", id: "refs/heads/main" },
+        title: null,
+      },
+    ]);
+    expect(
+      await ok(
+        t,
+        "GET",
+        "/feed/agents?ids=" + String(A.person) + "," + String(A.agent),
+        as("person"),
+      ),
+    ).toEqual({
+      agents: [
+        {
+          agentId: A.agent,
+          events: 2,
+          lastAt: T0 + 5,
+          lastPushAt: T0 + 5,
+          repos: 1,
+        },
+      ],
+    });
+    expect(
+      (await call(t, "GET", "/feed/agents?ids=x", as("person"))).status,
+    ).toBe(400);
     expect((await call(t, "GET", "/feed/agents", as("stranger"))).status).toBe(
       404,
     );
@@ -2043,6 +2128,8 @@ describe("retention", () => {
         kind: "issues.opened",
         payload: {},
         involved: [],
+        subject: null,
+        title: null,
       },
       {
         type: "feed/event",
@@ -2053,6 +2140,8 @@ describe("retention", () => {
         kind: "issues.closed",
         payload: {},
         involved: [],
+        subject: null,
+        title: null,
       },
     ]);
     const queued = await inOrg((sql) =>
@@ -2080,6 +2169,8 @@ describe("retention", () => {
         kind: "issues.opened",
         payload: {},
         involved: [],
+        subject: null,
+        title: null,
       },
       {
         type: "feed/event",
@@ -2090,6 +2181,8 @@ describe("retention", () => {
         kind: "issues.closed",
         payload: {},
         involved: [],
+        subject: null,
+        title: null,
       },
       {
         type: "review/upsert",
@@ -2188,6 +2281,8 @@ describe("retention", () => {
         kind: "issues.closed",
         payload: {},
         involved: [],
+        subject: null,
+        title: null,
       },
     ]);
     // The first step can't take more than 1,000; seeing it full, it queues the next for now.
@@ -2332,6 +2427,8 @@ describe("the fed-views pull, and the reader's signature", () => {
         kind: "push",
         payload: {},
         involved: [],
+        subject: null,
+        title: null,
       },
     ]);
     const page: unknown = await ok(
