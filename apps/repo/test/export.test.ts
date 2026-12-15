@@ -560,8 +560,23 @@ describe("restore", () => {
         )
       ).status,
     ).toBe(400);
+    // A site administrator's, so the log it leaves must name them: it replaces the repository's own.
     const done = await body<{ rows: number }>(
-      await restore(dst.name, "POST", `/${id}/commit`),
+      await handleRepoService(
+        new Request(`https://repo/restore/acme/${dst.name}/${id}/commit`, {
+          method: "POST",
+          headers: {
+            authorization:
+              "Bearer " +
+              (await testSeal({
+                iss: "api",
+                key: TEST_KEYS.apiPrivate,
+                sub: { kind: "service", purpose: "admin", for: OTHER_ID },
+              })),
+          },
+        }),
+        env,
+      ),
     );
     expect(done.rows).toBeGreaterThan(0);
     // The bytes it stored, reserved at the payer before the rows went live.
@@ -578,9 +593,9 @@ describe("restore", () => {
         .toArray(),
       edited: s
         .exec(
-          "SELECT COUNT(*) AS n FROM repo_events WHERE type = 'repo.edited'",
+          "SELECT actor_id, json_extract(payload, '$.restore') AS restore FROM repo_events WHERE type = 'repo.edited'",
         )
-        .one(),
+        .toArray(),
       staging: s
         .exec(
           "SELECT name FROM sqlite_master WHERE name LIKE '\\_r\\_%' ESCAPE '\\'",
@@ -600,7 +615,7 @@ describe("restore", () => {
           default_branch: "trunk",
         },
       ],
-      edited: { n: 1 },
+      edited: [{ actor_id: OTHER_ID, restore: 1 }],
       staging: [],
     });
     // The restore is done; a second commit, or one into a repository now not empty, is refused.

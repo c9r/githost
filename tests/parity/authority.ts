@@ -261,7 +261,7 @@ export const area: Area = {
       kind: "authorization",
       main: "apps/gateway/src/api/v3-repos.ts:215",
       check: "Acceptance repositories stay private.",
-      system: "apps/repo/src/repo/repo-ops.ts:204",
+      system: "apps/repo/src/repo/repo-ops.ts:209",
       anchor:
         'return invalid("visibility", "acceptance repositories are always private");',
       status: "same",
@@ -781,7 +781,7 @@ export const area: Area = {
       main: "apps/gateway/src/api.ts:1898",
       check:
         "POST /api/repos refuses an invalid repository name and a visibility other than private/public.",
-      system: "apps/repo/src/repo/repo-service.ts:112",
+      system: "apps/repo/src/repo/repo-service.ts:124",
       anchor: "if (!validName(create.name))",
       status: "same",
       how: "",
@@ -805,7 +805,7 @@ export const area: Area = {
       main: "apps/gateway/src/api.ts:1965",
       check:
         "Grants given at repository creation may name only agents the creator or the owner owns (threat review H6); others must be invited.",
-      system: "apps/repo/src/repo/repo-messages.ts:337",
+      system: "apps/repo/src/repo/repo-messages.ts:341",
       anchor: "function parseCreate(body: unknown): RepoCreate {",
       status: "different",
       how: "The system's create body takes no grants or collaborators at all; every grant goes through invitations afterwards, so no one can be added directly at creation.",
@@ -3517,7 +3517,7 @@ export const area: Area = {
       main: "apps/gateway/src/directory/repos-d1.ts:235",
       check:
         "createRepo ownedBy (threat review H6): grants named when a repository is made (POST /api/repos writers) may only be agents the creator or the owner owns (ownerless agents only for site admins); others must be invited later (422).",
-      system: "apps/repo/src/repo/repo-messages.ts:348",
+      system: "apps/repo/src/repo/repo-messages.ts:352",
       anchor: 'description: description(body["description"]) ?? null,',
       status: "different",
       how: "No creation route in the system takes grants: repo's parseCreate reads only owner, name, visibility and description. So nobody is added at once when a repository is made, and every grant goes through PUT /collaborators, where a person who holds no role is invited (201). H6 holds for everyone, not only for agents someone else owns, which is stronger. If a creation route ever takes writers again, it must bring the ownedBy rule with it.",
@@ -4049,7 +4049,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3-repos.ts:923",
       check:
         "PATCH /repos/:o/:r and DELETE /repos/:o/:r (and /api/repos/:repo PATCH/DELETE) require can(members:admin).",
-      system: "apps/repo/src/repo/repo-ops.ts:171",
+      system: "apps/repo/src/repo/repo-ops.ts:176",
       anchor: 'const { subject } = await can(access, "members:admin");',
       status: "same",
       how: "",
@@ -4072,7 +4072,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3-repos.ts:215",
       check:
         "Acceptance-org repositories can't be made public (PATCH repo, /api/repos/:repo PATCH, create).",
-      system: "apps/repo/src/repo/repo-ops.ts:204",
+      system: "apps/repo/src/repo/repo-ops.ts:209",
       anchor:
         'return invalid("visibility", "acceptance repositories are always private");',
       status: "same",
@@ -4085,7 +4085,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3-repos.ts:219",
       check:
         "A fork of a private repository can't be made public (its parent asked now).",
-      system: "apps/repo/src/repo/repo-ops.ts:197",
+      system: "apps/repo/src/repo/repo-ops.ts:202",
       anchor:
         'return invalid("visibility", "a fork\'s visibility can\'t be changed");',
       status: "different",
@@ -4109,7 +4109,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3-repos.ts:257",
       check:
         "PATCH repo: default_branch must be an existing branch (not empty, not refs/...).",
-      system: "apps/repo/src/repo/repo-ops.ts:188",
+      system: "apps/repo/src/repo/repo-ops.ts:193",
       anchor: "`${edit.defaultBranch} is not a branch of this repository`,",
       status: "same",
       how: "",
@@ -4121,7 +4121,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3-repos.ts:274",
       check:
         "DELETE repo: acceptance-org repositories can't be deleted (also api.ts:553).",
-      system: "apps/repo/src/repo/repo-ops.ts:261",
+      system: "apps/repo/src/repo/repo-ops.ts:266",
       anchor:
         'return invalid("repository", "acceptance repositories can\'t be deleted");',
       status: "same",
@@ -4636,7 +4636,7 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3-orgs.ts:599",
       check:
         "POST /user/repos: a caller with no account (the administrator token) is refused, since it owns no repositories.",
-      system: "apps/repo/src/repo/repo-service.ts:85",
+      system: "apps/repo/src/repo/repo-service.ts:97",
       anchor: "const acting = claims.acting;",
       status: "different",
       how: "repo's creatorOf takes only a person's or an agent's seal under api's create claim (403 otherwise). No account-less credential exists to reach it.",

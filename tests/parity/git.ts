@@ -1271,7 +1271,7 @@ const FORKS: readonly Row[] = [
     kind: "reserve",
     main: "apps/gateway/src/forks/routes.ts:144",
     check: "Plan repo limit and name-taken check through createRepo.",
-    system: "apps/repo/src/repo/repo-service.ts:178",
+    system: "apps/repo/src/repo/repo-service.ts:191",
     anchor: "claimed = await claimRepo(w, {",
     status: "same",
     how: "[G-fork-7] ",
@@ -1331,7 +1331,7 @@ const FORKS: readonly Row[] = [
     main: "apps/gateway/src/api/v3-repos.ts:216",
     check:
       "A fork of a private repo can't be made public; the parent is asked as it is now.",
-    system: "apps/repo/src/repo/repo-ops.ts:176",
+    system: "apps/repo/src/repo/repo-ops.ts:181",
     anchor: "const { context } = access;",
     status: "different",
     how: "[G-fork-12] Stricter: a fork's visibility can't change at all, so it can't be made public whatever the parent is; main allowed it while the parent is public.",
@@ -3546,7 +3546,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/api/v3.ts:717",
     check:
       'fineGrainedWrite: fine-grained tokens refused on account/org-level writes unless the route opts in; repo create needs repositories "all" and administration:write.',
-    system: "apps/repo/src/repo/repo-service.ts:95",
+    system: "apps/repo/src/repo/repo-service.ts:107",
     anchor: "requireCreateRepository(acting.claims.token);",
     status: "same",
     how: "[G-rest-17] Checked at repo create (POST /user/repos, /orgs/:org/repos). SYSTEM has no other in-scope account-level writes.",
@@ -3979,7 +3979,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/api/platform.ts:99",
     check:
       "GET /repos/:o/:r: metadata:read via router authorize()+can(), 404 for a repository the caller can't read, role asked fresh (`fresh: true`)",
-    system: "apps/repo/src/repo/repo-ops.ts:121",
+    system: "apps/repo/src/repo/repo-ops.ts:128",
     anchor:
       "* header's plan warnings. The rest are this object's own rows, each bounded.",
     status: "same",
@@ -4063,7 +4063,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/accounts/create.ts:104",
     check:
       "Create: plan repository-count limit (owner's repoLimit, directory claim refuses past max -> 403)",
-    system: "apps/repo/src/repo/repo-service.ts:196",
+    system: "apps/repo/src/repo/repo-service.ts:209",
     anchor: 'message: "The owner has as many repositories as its plan allows",',
     status: "same",
     how: "[G-rest-61] ",
@@ -4134,7 +4134,7 @@ const REST: readonly Row[] = [
     kind: "authorization",
     main: "apps/gateway/src/api/v3-repos.ts:923",
     check: "PATCH /repos/:o/:r requires members:admin.",
-    system: "apps/repo/src/repo/repo-ops.ts:171",
+    system: "apps/repo/src/repo/repo-ops.ts:176",
     anchor: 'const { subject } = await can(access, "members:admin");',
     status: "same",
     how: "",
@@ -4177,7 +4177,7 @@ const REST: readonly Row[] = [
     kind: "authorization",
     main: "apps/gateway/src/api/v3-repos.ts:215",
     check: "PATCH repo: acceptance repos always private.",
-    system: "apps/repo/src/repo/repo-ops.ts:204",
+    system: "apps/repo/src/repo/repo-ops.ts:209",
     anchor: "acceptance repositories are always private",
     status: "same",
     how: "",
@@ -4189,7 +4189,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/api/v3-repos.ts:225",
     check:
       "PATCH repo: fork of a private parent can't be made public (parent asked live)",
-    system: "apps/repo/src/repo/repo-ops.ts:197",
+    system: "apps/repo/src/repo/repo-ops.ts:202",
     anchor: "a fork's visibility can't be changed",
     status: "different",
     how: '[G-rest-72] Stricter: a fork keeps the visibility it was made with, its parent\'s, whatever the parent is now (forks.md, "Visibility"), so a fork of a private parent can never be made public, without asking the parent live.',
@@ -4201,7 +4201,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/api/v3-repos.ts:239",
     check:
       "PATCH repo: default_branch a non-empty, non-`refs/` name that is an existing branch.",
-    system: "apps/repo/src/repo/repo-ops.ts:188",
+    system: "apps/repo/src/repo/repo-ops.ts:193",
     anchor: "`${edit.defaultBranch} is not a branch of this repository`,",
     status: "different",
     how: "[G-rest-73] As strong since authority-rows-1 (5de72bcbb): the Repo's editRepo refuses an empty, `refs/`-prefixed or nonexistent default_branch for every front that edits (web, mcp), as authority's A-337. One request main refused passes: naming the current default when that branch doesn't exist (an empty repository) is a no-op 200 where main answered 422; nothing changes. REST PATCH /repos/:o/:r itself is still not served (405, G-342).",
@@ -4223,7 +4223,7 @@ const REST: readonly Row[] = [
     kind: "authorization",
     main: "apps/gateway/src/api/v3-repos.ts:927",
     check: "DELETE /repos/:o/:r requires members:admin.",
-    system: "apps/repo/src/repo/repo-ops.ts:257",
+    system: "apps/repo/src/repo/repo-ops.ts:262",
     anchor: 'const { subject } = await can(access, "members:admin");',
     status: "same",
     how: "",
@@ -4234,7 +4234,7 @@ const REST: readonly Row[] = [
     kind: "authorization",
     main: "apps/gateway/src/api/v3-repos.ts:274",
     check: "DELETE repo: acceptance repositories can't be deleted.",
-    system: "apps/repo/src/repo/repo-ops.ts:260",
+    system: "apps/repo/src/repo/repo-ops.ts:265",
     anchor: "if (context.entity.ownerId === ACCEPTANCE_ORG_ID)",
     status: "same",
     how: "[G-rest-76] Fixed in 5de72bcbb (authority-rows-1): Repo's DELETE refuses the acceptance org's repositories (directory id 1) whatever front routes it; 422 after members:admin, where main's v3 answered 403 (REST DELETE itself is still 405).",
@@ -4507,7 +4507,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/api.ts:553",
     check:
       "Legacy DELETE /api/repos/:name: members:admin; acceptance repos 422.",
-    system: "apps/repo/src/repo/repo-ops.ts:260",
+    system: "apps/repo/src/repo/repo-ops.ts:265",
     anchor: "if (context.entity.ownerId === ACCEPTANCE_ORG_ID)",
     status: "same",
     how: "[G-rest-99] Fixed in 5de72bcbb (authority-rows-1): Repo's DELETE asks members:admin (:253) then refuses acceptance repositories with 422, main's legacy order and answer, whatever front routes it (the legacy route itself is still 404).",
@@ -4519,7 +4519,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/api.ts:572",
     check:
       "Legacy PATCH /api/repos/:name: members:admin; visibility enum 400; acceptance always private.",
-    system: "apps/repo/src/repo/repo-ops.ts:204",
+    system: "apps/repo/src/repo/repo-ops.ts:209",
     anchor:
       'return invalid("visibility", "acceptance repositories are always private");',
     status: "different",
@@ -4642,7 +4642,7 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/api.ts:1978",
     check:
       "Legacy POST /api/repos (H6): initial grants may name only agents the creator or owner owns (422 otherwise)",
-    system: "apps/repo/src/repo/repo-messages.ts:348",
+    system: "apps/repo/src/repo/repo-messages.ts:352",
     anchor: 'description: description(body["description"]) ?? null,',
     status: "different",
     how: "[G-rest-110] Creation takes no initial grants (parseCreate reads owner, name, visibility and description only, as A-288 found), so there's nothing to name an agent in; every grant goes through PUT …/collaborators/:username, where H6 holds for everyone. The legacy route itself is 404.",

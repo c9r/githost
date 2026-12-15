@@ -69,7 +69,8 @@ const validName = (name: string): boolean =>
 /**
  * POST /: construct. The caller (RepoService's create) has reserved the slot and claimed the name;
  * the slot's settle (`reservationId`) is queued in the same transaction, so it's counted once the
- * repository exists, however late the Tenant answers.
+ * repository exists, however late the Tenant answers. `restorer`, a site administrator making it for a backup
+ * under someone else's name, is recorded, so its owner can see who did.
  */
 function constructRepo(
   context: ConstructContext,
@@ -78,6 +79,7 @@ function constructRepo(
   now: number,
   fork: ForkPart | null = null,
   makers: readonly number[] = [],
+  restorer: number | null = null,
 ): Repo.Val {
   if (!validName(def.name)) return invalid("name", "Invalid repository name");
   return context.storage.transactionSync(() => {
@@ -92,12 +94,14 @@ function constructRepo(
       context,
       {
         type: "repo.created",
-        actor: null,
+        actor:
+          restorer === null ? null : { accountId: restorer, ownerId: null },
         subject: { kind: "repo", id: String(def.repoId) },
         payload: {
           name: def.name,
           visibility: def.visibility,
           parentId: def.parentId ?? null,
+          ...(restorer === null ? {} : { restore: true }),
         },
       },
       now,

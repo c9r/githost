@@ -73,14 +73,26 @@ async function routeReposService(
  * same call.
  */
 function makingOf(opened: OpenedClaims | undefined, ownerId: number): Making {
-  for (const anyone of [ACCEPTANCE, ADMIN])
-    if (
-      opened?.claims.kind === "service" &&
-      opened.claims.purpose === anyone.purpose
-    ) {
-      requireService(opened, anyone);
-      return OWN_MAKING;
-    }
+  if (
+    opened?.claims.kind === "service" &&
+    opened.claims.purpose === ACCEPTANCE.purpose
+  ) {
+    requireService(opened, ACCEPTANCE);
+    return OWN_MAKING;
+  }
+  if (
+    opened?.claims.kind === "service" &&
+    opened.claims.purpose === ADMIN.purpose
+  ) {
+    const { acting } = requireService(opened, ADMIN);
+    if (acting.kind !== "for")
+      throw new HttpError({
+        status: 403,
+        type: "service-refused",
+        message: "An administrator's restore acts for the administrator",
+      });
+    return { ...OWN_MAKING, restorer: acting.id };
+  }
   const claims = requireService(opened, CREATE);
   const acting = claims.acting;
   if (
@@ -136,6 +148,7 @@ async function postRepos(
     description: create.description,
     reservationId,
     makers: making.makers,
+    restorer: making.restorer,
   });
   await settleRepo(w, repoId);
   const created: Repo.Created = {

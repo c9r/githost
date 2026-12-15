@@ -201,6 +201,21 @@ describe("POST /repos", () => {
       id: repoId,
       state: "ready",
     });
+    // Its owner can see who made it, and why.
+    expect(
+      await runInDurableObject(
+        domain(repoId),
+        (_: RepoDomain, state: DurableObjectState) => {
+          const e = state.storage.sql
+            .exec<{ actor_id: number | null; payload: string }>(
+              "SELECT actor_id, payload FROM repo_events WHERE type = 'repo.created'",
+            )
+            .one();
+          const payload: unknown = JSON.parse(e.payload);
+          return { actor: e.actor_id, payload };
+        },
+      ),
+    ).toMatchObject({ actor: OTHER, payload: { restore: true } });
     // No creator to judge, and no maker given a role: it's the owner's.
     expect(tenant.reserves.map((r) => r.body)).toEqual([
       { repoId, bytes: 0, use: "push", repo: true },
