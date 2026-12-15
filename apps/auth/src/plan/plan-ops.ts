@@ -183,8 +183,7 @@ async function setPlan(
         message: "Must be a site administrator",
       });
   }
-  const { entity, sql } = context;
-  if (entity.type === "Bot") throw NOT_A_PAYER();
+  if (context.entity.type === "Bot") throw NOT_A_PAYER();
   if (!plans.plans.has(change.plan))
     throw new HttpError({
       status: 422,
@@ -196,8 +195,28 @@ async function setPlan(
         [...plans.plans.keys()].join(", ") +
         ")",
     });
+  if (!(await assignPlan(context, change, access.rid)))
+    throw new HttpError({
+      status: 503,
+      type: "plan-pending",
+      message: "The plan is set; its limits reach the account's Tenant shortly",
+    });
+  return { plan: change.plan };
+}
+
+/**
+ * Assign a configured plan to this payer, record its limits on the stream and deliver them: true
+ * once the Tenant has acked them (or when the plan in force is asked for again), false when the
+ * delivery is queued. The caller checked the plan exists. Billing's actor calls it too.
+ */
+async function assignPlan(
+  context: Account.Context,
+  change: Plan.Change,
+  rid: string,
+): Promise<boolean> {
+  const { entity, sql } = context;
   const before = PlanSql.selectAssignment(sql, entity.accountId);
-  if (before?.plan === change.plan) return { plan: change.plan };
+  if (before?.plan === change.plan) return true;
   PlanSql.upsertAssignment(sql, {
     accountId: entity.accountId,
     plan: change.plan,
@@ -206,14 +225,8 @@ async function setPlan(
     changedAt: change.at,
   });
   const seq = recordLimits(context, Date.now());
-  await StreamOps.deliverNow(context, access.rid);
-  if (seq !== null && StreamSql.selectCursor(sql).acked < seq)
-    throw new HttpError({
-      status: 503,
-      type: "plan-pending",
-      message: "The plan is set; its limits reach the account's Tenant shortly",
-    });
-  return { plan: change.plan };
+  await StreamOps.deliverNow(context, rid);
+  return seq === null || StreamSql.selectCursor(sql).acked >= seq;
 }
 
 /**
@@ -452,6 +465,7 @@ function requireAgentRoom(context: Account.Context): void {
 }
 
 export {
+  assignPlan,
   currentPlan,
   formatBytes,
   parseChange,

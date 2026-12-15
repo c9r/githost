@@ -45,9 +45,9 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     method: "PATCH",
     path: "/",
     accepts: [principal],
-    subrequests: 1,
+    subrequests: 2,
     summary:
-      "Change the profile (the account itself). Its `account/profile` fact goes to the Tenant.",
+      "Change the profile, its name and bio (an organization's description): the account itself, never a session's token, or an owner of the organization (its Tenant says, 1). A new name's `account/profile` fact goes to the Tenant (1).",
   },
   {
     aspect: "account",
@@ -653,8 +653,9 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     method: "POST",
     path: "/billing/checkout",
     accepts: [principal],
-    subrequests: 2,
-    summary: "A Stripe Checkout URL: Stripe, and whichMembers for an org.",
+    subrequests: 3,
+    summary:
+      "A Stripe Checkout URL: the customer the first time (1) and the session (1), and whichMembers for an org (1).",
   },
   {
     aspect: "billing",
@@ -679,18 +680,18 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     method: "GET",
     path: "/notice",
     accepts: [principal],
-    subrequests: 0,
+    subrequests: 1,
     summary:
-      "The account's notice: a plan limit near or reached, a failed payment.",
+      "The account's notice: a plan limit near or reached, a failed payment. The person's own, or an organization's owners' (whichMembers, 1).",
   },
   {
     aspect: "notice",
     method: "GET",
     path: "/notices",
     accepts: [principal],
-    subrequests: 0,
+    subrequests: 1,
     summary:
-      "The account's notices, newest first, a page at a time (?before=&limit=).",
+      "The account's notices, newest first, a page at a time (?before=&limit=). The person's own, or an organization's owners' (whichMembers, 1).",
   },
 ];
 
@@ -858,10 +859,10 @@ const PUBLIC_ROUTES: readonly AuthPublic[] = [
     method: "POST",
     path: "/billing/webhook",
     shed: "address",
-    subrequests: 2,
+    subrequests: 1,
     redirects: [],
     summary:
-      "Stripe's events, signature checked before anything else: the customer's account from signin, then its POST /billing/stripe.",
+      "Stripe's events, signature checked before anything else (404 without Stripe configured): the account by the id githost put in the event's metadata, then its POST /billing/stripe (1), which checks the customer it recorded.",
   },
 ];
 

@@ -126,6 +126,25 @@ class FakeRepoDomainBase extends DurableObject<Env> {
         warnings: [],
       });
     }
+    // An org's members, owners only with ?role=owner, by account id after ?after=, as the Tenant
+    // pages them: its first owner and those a test adds (`owners`).
+    if (request.method === "GET" && url.pathname === "/reach/members") {
+      const owners = (await this.ctx.storage.get<number[]>("owners")) ?? [];
+      const after = Number(url.searchParams.get("after") ?? "0");
+      const limit = Number(url.searchParams.get("limit") ?? "30");
+      const rest = [...owners].sort((a, b) => a - b).filter((id) => id > after);
+      const page = rest.slice(0, limit);
+      return Response.json({
+        members: page.map((accountId) => ({
+          accountId,
+          role: "owner",
+          state: "active",
+        })),
+        next: rest.length > limit ? (page.at(-1) ?? null) : null,
+        cursor: null,
+        total: owners.length,
+      });
+    }
     // A repository's transfer: the row, as Repo answers it (the fake keeps no row).
     if (request.method === "POST" && url.pathname === "/transfer")
       return Response.json(sent.body);
