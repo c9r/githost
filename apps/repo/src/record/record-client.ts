@@ -117,6 +117,36 @@ async function readBoard(
   ).json<Record_.Board>();
 }
 
+/** `GET /record/board?layout=list`: a roadmap's list, a page at a time (`after` a page's `next`). */
+async function readBoardList(
+  access: CollabAccess,
+  repoId: number,
+  filter: {
+    readonly project?: string | undefined;
+    /** A view's written query (@githost/lib/view-query). */
+    readonly q?: string | undefined;
+    /** Add the open cards with neither date, after the dated ones. */
+    readonly undated?: boolean | undefined;
+    readonly after?: string | undefined;
+  } = {},
+): Promise<Record_.BoardList> {
+  return (
+    await callRepo(
+      access,
+      repoId,
+      "GET",
+      "/record/board" +
+        query({
+          layout: "list",
+          project: filter.project ?? null,
+          q: filter.q ?? null,
+          include: filter.undated === true ? "undated" : null,
+          after: filter.after ?? null,
+        }),
+    )
+  ).json<Record_.BoardList>();
+}
+
 /** `GET /record/similar?title=`. */
 async function similarIssues(
   access: CollabAccess,
@@ -285,5 +315,6 @@ export {
   renameBoardColumn,
   deleteCommentFile,
   readBoard,
+  readBoardList,
   similarIssues,
 };
