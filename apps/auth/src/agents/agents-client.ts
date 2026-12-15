@@ -1,0 +1,165 @@
+// The agents aspect's typed client (backend-client).
+// One function per route in routes.ts, each one subrequest. The caller passes the credential the
+// route accepts as `access.token`: a seal it minted, or a raw credential on the exchange routes.
+
+import * as Client from "../client.ts";
+import { query, segment } from "../client.ts";
+import type * as Account from "../account/account.ts";
+import type * as Agents from "./agents.ts";
+
+/** `GET /agents/:name`: `owner/name` to the agent, at the owner's object. */
+async function resolveAgent(
+  access: Client.AccountAccess,
+  ref: Account.Ref,
+  name: string,
+): Promise<Agents.Key> {
+  const response = await Client.callAccount(
+    access,
+    ref,
+    "GET",
+    "/agents/" + segment(name),
+    null,
+  );
+  return response.json<Agents.Key>();
+}
+
+/** `GET /grant`: the agent's grant and its version. */
+async function getGrant(
+  access: Client.AccountAccess,
+  ref: Account.Ref,
+): Promise<Agents.GrantView> {
+  const response = await Client.callAccount(access, ref, "GET", "/grant", null);
+  return response.json<Agents.GrantView>();
+}
+
+/** `PUT /grant`: narrow the agent's grant; answers once its home Tenant has the new version. */
+async function setGrant(
+  access: Client.AccountAccess,
+  ref: Account.Ref,
+  body: Agents.GrantBody,
+): Promise<Agents.GrantView> {
+  const response = await Client.callAccount(access, ref, "PUT", "/grant", {
+    json: body,
+  });
+  return response.json<Agents.GrantView>();
+}
+
+/** `POST /agents`: create an owned agent; its first token is shown once. */
+async function createAgent(
+  access: Client.AccountAccess,
+  ref: Account.Ref,
+  body: Agents.CreateBody,
+): Promise<Agents.Created> {
+  const response = await Client.callAccount(access, ref, "POST", "/agents", {
+    json: body,
+  });
+  return response.json<Agents.Created>();
+}
+
+/** `GET /agents`: a page of the owner's agents by name. */
+async function listAgents(
+  access: Client.AccountAccess,
+  ref: Account.Ref,
+  q: {
+    readonly after: string | null;
+    readonly limit: number | null;
+    readonly creator: number | null;
+  },
+): Promise<Agents.Page> {
+  const response = await Client.callAccount(
+    access,
+    ref,
+    "GET",
+    "/agents" + query(q),
+    null,
+  );
+  return response.json<Agents.Page>();
+}
+
+/** `POST /revoke`: revoke this account and the agents it made. */
+async function revokeAccount(
+  access: Client.AccountAccess,
+  ref: Account.Ref,
+): Promise<Agents.Revoked> {
+  const response = await Client.callAccount(
+    access,
+    ref,
+    "POST",
+    "/revoke",
+    null,
+  );
+  return response.json<Agents.Revoked>();
+}
+
+/** `POST /restore`: restore a revoked agent, with a new token shown once. */
+async function restoreAgent(
+  access: Client.AccountAccess,
+  ref: Account.Ref,
+): Promise<Agents.Restored> {
+  const response = await Client.callAccount(
+    access,
+    ref,
+    "POST",
+    "/restore",
+    null,
+  );
+  return response.json<Agents.Restored>();
+}
+
+/** `POST /retire`: retire an agent; the hand-back runs after. */
+async function retireAgent(
+  access: Client.AccountAccess,
+  ref: Account.Ref,
+  body: Agents.RetireBody,
+): Promise<void> {
+  await Client.callAccount(access, ref, "POST", "/retire", { json: body });
+}
+
+/** `PUT /creator`: adopt an agent. */
+async function setCreator(
+  access: Client.AccountAccess,
+  ref: Account.Ref,
+  body: Agents.CreatorBody,
+): Promise<void> {
+  await Client.callAccount(access, ref, "PUT", "/creator", { json: body });
+}
+
+/** `POST /tree/children`: a creator records a child (auth `tree`). */
+async function addChild(
+  access: Client.AccountAccess,
+  ref: Account.Ref,
+  body: Agents.ChildBody,
+): Promise<void> {
+  await Client.callAccount(access, ref, "POST", "/tree/children", {
+    json: body,
+  });
+}
+
+/** `DELETE /tree/children/:id`: a creator drops a child (auth `tree`). */
+async function dropChild(
+  access: Client.AccountAccess,
+  ref: Account.Ref,
+  id: string,
+): Promise<void> {
+  await Client.callAccount(
+    access,
+    ref,
+    "DELETE",
+    "/tree/children/" + segment(id),
+    null,
+  );
+}
+
+export {
+  resolveAgent,
+  getGrant,
+  setGrant,
+  createAgent,
+  listAgents,
+  revokeAccount,
+  restoreAgent,
+  retireAgent,
+  setCreator,
+  addChild,
+  dropChild,
+};

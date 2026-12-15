@@ -13,7 +13,7 @@ const agentKey: Agents.Key = {
   revoked: false,
 };
 
-const create: Fixture<Agents.CreateBody, Agents.Created> = {
+const create = {
   name: "a person creates an agent",
   method: "POST",
   route: "/agents",
@@ -50,9 +50,9 @@ const create: Fixture<Agents.CreateBody, Agents.Created> = {
     },
   },
   match: [],
-};
+} satisfies Fixture<Agents.CreateBody, Agents.Created>;
 
-const createTaken: Fixture<Agents.CreateBody, Agents.Created> = {
+const createTaken = {
   name: "an agent's name taken among its owner's live agents is refused",
   method: "POST",
   route: "/agents",
@@ -63,9 +63,9 @@ const createTaken: Fixture<Agents.CreateBody, Agents.Created> = {
   status: 422,
   answer: { type: "already_exists", message: "mona/scout already exists" },
   match: ["type"],
-};
+} satisfies Fixture<Agents.CreateBody, Agents.Created>;
 
-const createElsewhere: Fixture<Agents.CreateBody, Agents.Created> = {
+const createElsewhere = {
   name: "someone else can't create an agent of mine",
   method: "POST",
   route: "/agents",
@@ -76,9 +76,9 @@ const createElsewhere: Fixture<Agents.CreateBody, Agents.Created> = {
   status: 403,
   answer: { message: "Forbidden" },
   match: ["message"],
-};
+} satisfies Fixture<Agents.CreateBody, Agents.Created>;
 
-const list: Fixture<null, Agents.Page> = {
+const list = {
   name: "a person lists their agents",
   method: "GET",
   route: "/agents",
@@ -104,9 +104,9 @@ const list: Fixture<null, Agents.Page> = {
     total: 1,
   },
   match: ["next", "total"],
-};
+} satisfies Fixture<null, Agents.Page>;
 
-const retire: Fixture<Agents.RetireBody, null> = {
+const retire = {
   name: "an agent's person owner retires it",
   method: "POST",
   route: "/retire",
@@ -117,9 +117,9 @@ const retire: Fixture<Agents.RetireBody, null> = {
   status: 202,
   answer: null,
   match: [],
-};
+} satisfies Fixture<Agents.RetireBody, null>;
 
-const child: Fixture<Agents.ChildBody, null> = {
+const child = {
   name: "auth records a child at its creator",
   method: "POST",
   route: "/tree/children",
@@ -130,7 +130,7 @@ const child: Fixture<Agents.ChildBody, null> = {
   status: 204,
   answer: null,
   match: [],
-};
+} satisfies Fixture<Agents.ChildBody, null>;
 
 const runnerView: Runner.View = {
   id: "r1",
@@ -143,7 +143,7 @@ const runnerView: Runner.View = {
   revokedAt: null,
 };
 
-const register: Fixture<Runner.CreateBody, Runner.Created> = {
+const register = {
   name: "a person registers a runner",
   method: "POST",
   route: "/runners",
@@ -154,9 +154,9 @@ const register: Fixture<Runner.CreateBody, Runner.Created> = {
   status: 201,
   answer: { runner: runnerView, token: "ghn_" },
   match: [],
-};
+} satisfies Fixture<Runner.CreateBody, Runner.Created>;
 
-const capacity: Fixture<Runner.Capacity, Runner.View> = {
+const capacity = {
   name: "a capacity past 64 is refused",
   method: "PUT",
   route: "/runners/:id/capacity",
@@ -167,9 +167,9 @@ const capacity: Fixture<Runner.Capacity, Runner.View> = {
   status: 422,
   answer: { type: "invalid", message: "capacity is 1 to 64" },
   match: ["type"],
-};
+} satisfies Fixture<Runner.Capacity, Runner.View>;
 
-const verifyRunner: Fixture<null, Runner.Verified> = {
+const verifyRunner = {
   name: "a runner's credential verifies to runner claims",
   method: "POST",
   route: "/runner/verify",
@@ -180,9 +180,9 @@ const verifyRunner: Fixture<null, Runner.Verified> = {
   status: 200,
   answer: { seal: "", runner: "r1", ownerId: ACCOUNTS.person },
   match: ["runner", "ownerId"],
-};
+} satisfies Fixture<null, Runner.Verified>;
 
-const pick: Fixture<Runner.PickBody, Runner.Pick> = {
+const pick = {
   name: "the owner picks a runner for its agent's session",
   method: "POST",
   route: "/runners/pick",
@@ -193,9 +193,9 @@ const pick: Fixture<Runner.PickBody, Runner.Pick> = {
   status: 200,
   answer: { picked: false, why: "none" },
   match: ["picked", "why"],
-};
+} satisfies Fixture<Runner.PickBody, Runner.Pick>;
 
-const code: Fixture<Connector.CodeBody, Connector.Code> = {
+const code = {
   name: "auth's consent makes a code at the person",
   method: "POST",
   route: "/connector/codes",
@@ -213,7 +213,7 @@ const code: Fixture<Connector.CodeBody, Connector.Code> = {
   status: 201,
   answer: { code: "", expiresAt: 0 },
   match: [],
-};
+} satisfies Fixture<Connector.CodeBody, Connector.Code>;
 
 const narrowed: Agents.Grant = {
   scopes: { contents: "read" },
@@ -223,7 +223,7 @@ const narrowed: Agents.Grant = {
   expiresAt: null,
 };
 
-const narrowGrant: Fixture<Agents.GrantBody, Agents.GrantView> = {
+const narrowGrant = {
   name: "an agent's person owner narrows its grant: the version goes up",
   method: "PUT",
   route: "/grant",
@@ -234,9 +234,9 @@ const narrowGrant: Fixture<Agents.GrantBody, Agents.GrantView> = {
   status: 200,
   answer: { grant: narrowed, version: 2 },
   match: ["grant", "version"],
-};
+} satisfies Fixture<Agents.GrantBody, Agents.GrantView>;
 
-const widenGrant: Fixture<Agents.GrantBody, Agents.GrantView> = {
+const widenGrant = {
   name: "a grant wider than the one it replaces is refused, naming the excess",
   method: "PUT",
   route: "/grant",
@@ -250,9 +250,9 @@ const widenGrant: Fixture<Agents.GrantBody, Agents.GrantView> = {
     message: "grant: wider than the agent's (contents: write)",
   },
   match: ["type"],
-};
+} satisfies Fixture<Agents.GrantBody, Agents.GrantView>;
 
-const AGENTS_FIXTURES = [
+const AGENTS_FIXTURES = {
   narrowGrant,
   widenGrant,
   create,
@@ -266,6 +266,6 @@ const AGENTS_FIXTURES = [
   verifyRunner,
   pick,
   code,
-] as const;
+};
 
 export { AGENTS_FIXTURES };
