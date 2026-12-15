@@ -7,6 +7,7 @@ import { ACCOUNT_FIXTURES } from "../fixtures/account.ts";
 import { CREDENTIAL_FIXTURES } from "../fixtures/credential.ts";
 import { RATELIMIT_FIXTURES } from "../fixtures/ratelimit.ts";
 import { AGENTS_FIXTURES } from "../fixtures/agents.ts";
+import { RUNNER_FIXTURES } from "../fixtures/runner.ts";
 import { SERVICE_FIXTURES } from "../fixtures/service.ts";
 import { SESSION_FIXTURES } from "../fixtures/session.ts";
 import * as AgentsSql from "../../src/agents/agents-sql.ts";
@@ -188,6 +189,7 @@ const FIXTURES: readonly AnyFixture[] = [
   ...Object.values(CREDENTIAL_FIXTURES),
   ...Object.values(RATELIMIT_FIXTURES),
   ...Object.values(AGENTS_FIXTURES),
+  ...Object.values(RUNNER_FIXTURES),
   ...Object.values(SERVICE_FIXTURES),
   ...Object.values(SESSION_FIXTURES),
 ];

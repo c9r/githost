@@ -255,6 +255,7 @@ async function rawToken(
       return text.replace(/\.\d+$/, tail);
     }
     case "runner":
+    case "runner-removed":
       throw new Error("not replayed yet: a runner credential");
   }
 }
@@ -359,6 +360,7 @@ const TOKENS: readonly FixtureToken[] = [
   "revoked",
   "tail-swapped",
   "runner",
+  "runner-removed",
 ];
 
 function isToken(value: string): value is FixtureToken {
