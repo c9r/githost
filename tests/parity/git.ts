@@ -3909,10 +3909,10 @@ const REST: readonly Row[] = [
     main: "apps/gateway/src/api/v3.ts:172",
     check:
       "JSON body must be an object, else 400; on /api/v3 an empty body means {}.",
-    system: "apps/api/src/rest/rest-ops.ts:259",
-    anchor: "return pageResponse(deps.origin, call.url, page);",
-    status: "different",
-    how: '[G-rest-51] Stricter: an empty body gets 400 "Problems parsing JSON" where main /api/v3 took {} (e.g. PUT collaborators/u with no body); the object check is the same.',
+    system: "apps/api/src/rest/rest-ops.ts:327",
+    anchor: 'if (text.trim() === "") return {};',
+    status: "same",
+    how: '[G-rest-51] bodyOf reads no body (or only whitespace) as {}, as main /api/v3 did and gh\'s POST forks needs; anything else must parse as a JSON object, else 400 "Problems parsing JSON".',
     owner: "plat-fetch",
   },
   {

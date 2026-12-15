@@ -72,7 +72,9 @@ const accountRoute = (key: string): boolean =>
 
 /** A route of the CI and protection area. */
 const ciRoute = (path: string): boolean =>
-  /\/repos\/:owner\/:repo\/(check-runs|statuses|branches|actions)/.test(path);
+  /\/repos\/:owner\/:repo\/(check-runs|statuses|branches|actions|commits\/:ref\/check-runs)/.test(
+    path,
+  );
 
 /** An import's route (src/rest/imports-ops.ts), in either name form. */
 const importsRoute = (path: string): boolean => /\/imports(\/|$)/.test(path);
@@ -316,6 +318,12 @@ const CI_CALLS: readonly (readonly [string, string, string, unknown])[] = [
     { days: 30 },
   ],
   [
+    "GET",
+    R_ + "/commits/:ref/check-runs",
+    PIN_ + "/commits/" + SHA_ + "/check-runs",
+    undefined,
+  ],
+  [
     "POST",
     R_ + "/check-runs",
     PIN_ + "/check-runs",
@@ -380,6 +388,7 @@ const PULL_CALLS: readonly (readonly [string, string, string, unknown])[] = [
       comments: [{ path: "a", line: 1, body: "c" }],
     },
   ],
+  ["GET", R_ + "/pulls/:number/reviews", PIN_ + "/pulls/5/reviews", undefined],
   [
     "GET",
     R_ + "/pulls/:number/comments",
@@ -421,6 +430,12 @@ const ISSUE_CALLS: readonly (readonly [string, string, string, unknown])[] = [
     "/api/v3/repos/:owner/:repo/issues/:number",
     "/api/v3/repos/acceptance/pin/issues/1",
     { state: "closed" },
+  ],
+  [
+    "GET",
+    "/api/v3/repos/:owner/:repo/issues/:number/comments",
+    "/api/v3/repos/acceptance/pin/issues/1/comments",
+    undefined,
   ],
   [
     "POST",
@@ -1021,6 +1036,7 @@ describe("each route's subrequest bound", () => {
       "PATCH /pulls/:number": 3 + Pulls.BOUNDS.editPull,
       "PUT /pulls/:number/merge": 3 + Pulls.BOUNDS.mergePull,
       "POST /pulls/:number/reviews": 3 + Pulls.BOUNDS.createReview,
+      "GET /pulls/:number/reviews": 3 + Pulls.BOUNDS.listReviews,
       "GET /pulls/:number/comments": 3 + Pulls.BOUNDS.listReviewComments,
       "POST /pulls/:number/comments": 3 + Pulls.BOUNDS.createReviewComment,
       "POST /pulls/:number/comments/:comment_id/replies":
@@ -1041,6 +1057,7 @@ describe("each route's subrequest bound", () => {
       "GET /actions/runs/:run_id/attempts/:attempt_number/logs": 3 + 2,
       "GET /actions/permissions/artifact-and-log-retention": 3 + 2,
       "PUT /actions/permissions/artifact-and-log-retention": 3 + 2,
+      "GET /commits/:ref/check-runs": 3 + Ci.BOUNDS.listCheckRuns,
       "POST /check-runs": 3 + Ci.BOUNDS.createCheckRun,
       "GET /check-runs/:check_run_id/annotations":
         3 + Ci.BOUNDS.listCheckRunAnnotations,
@@ -1159,6 +1176,8 @@ describe("each route's subrequest bound", () => {
         3 + Issues.BOUNDS.getIssue,
       "PATCH /api/v3/repos/:owner/:repo/issues/:number":
         3 + Issues.BOUNDS.editIssue,
+      "GET /api/v3/repos/:owner/:repo/issues/:number/comments":
+        3 + Issues.BOUNDS.listComments,
       "POST /api/v3/repos/:owner/:repo/issues/:number/comments":
         3 + Issues.BOUNDS.createComment,
       "POST /api/v3/repos/:owner/:repo/issues/:number/reactions":
