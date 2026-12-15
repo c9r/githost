@@ -87,7 +87,7 @@ async function routeCodeService(
     return bytesAnswer(
       kept.bytes,
       kept.facts,
-      kept.bytes.byteLength,
+      kept.facts.size ?? kept.bytes.byteLength,
       planned.ref,
     );
   const out = await engine.domain.code(
@@ -95,7 +95,12 @@ async function routeCodeService(
     planned.plan,
   );
   if (out.kind === "json") return json(engineFailure(out.status, out.value));
-  const facts = { status: out.status, type: out.type, oid: out.oid };
+  const facts = {
+    status: out.status,
+    type: out.type,
+    oid: out.oid,
+    size: out.size,
+  };
   // A small blob is read whole and kept; a larger one (or one of unknown size) streams through.
   if (key !== null && out.size !== null && out.size <= MAX_VALUE) {
     const bytes = await new Response(out.body).arrayBuffer();

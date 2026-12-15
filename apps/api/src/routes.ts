@@ -139,6 +139,42 @@ const ADMIN_ROUTES: readonly Route[] = [
     summary:
       "The caller, then auth's DELETE /service/signin/links/:login with S(api, admin) for the caller (1). 204, or 404 when the person has no link.",
   },
+  {
+    aspect: "admin",
+    method: "GET",
+    path: "/api/admin/signin",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "The caller, then auth's GET /service/signin/settings with S(api, admin) for the caller (1), which checks they're a site administrator, and one directory batch naming each invite's people by login (1). {name, join, domains, verifiedEmail, invites, providers}.",
+  },
+  {
+    aspect: "admin",
+    method: "PUT",
+    path: "/api/admin/signin",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 1,
+    summary:
+      "{join, domains, verifiedEmail}: the caller, then auth's PUT /service/signin/settings (1). 400 a malformed policy, before auth.",
+  },
+  {
+    aspect: "admin",
+    method: "POST",
+    path: "/api/admin/signin/invites",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "{email, invitedBy?, createdAt?, usedBy?, usedAt?}: given createdAt, an invite restored as it was, its logins resolved in one directory batch (1); then auth's POST /service/signin/invites (1). 201 the invite.",
+  },
+  {
+    aspect: "admin",
+    method: "PUT",
+    path: "/api/admin/instance",
+    accepts: [raw],
+    subrequests: CALLER_CALLS + 1,
+    summary:
+      "{name}: the caller, then auth's PUT /service/signin/instance (1). {name}.",
+  },
 ];
 
 /**
@@ -951,6 +987,60 @@ const REST_ROUTES: readonly Route[] = [
     subrequests: CALLER_CALLS + 4,
     summary:
       "?page=&per_page=: the commit at a branch, tag or sha as GitHub's, with its stats and files (the engine's first 300; total_files and files_truncated say when there are more, patch_too_large where a text file has no patch) and ours: pushed_by and provenance, its chain named: the Repo's code read on the caller's code claim, which decides who may read (1), the authors' accounts (2), the chain's names (1) (rest getCommit). 422 for an unknown ref.",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/repos/:owner/:repo/commits",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 4,
+    summary:
+      "?sha=&path=&per_page=&page=&cursor=: commits newest first as GitHub's list, each with its authors' accounts, pushed_by and provenance: the Repo's log or a path's history on the caller's code claim, which decides who may read (1), the authors' accounts (2), the chains' names (1) (rest listCommits). One walk of at most MAX_WALK (500) commits: per_page at most 100, a page past 500 commits 422, the Link header's cursor for the rest. 404 for an unknown sha; 422 a per_page or page that isn't a positive integer.",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/repos/:owner/:repo/contents/*path",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "?ref=: what a path holds, as GitHub's contents: a directory's first CONTENTS_DIR_MAX (1,000) entries (x-githost-truncated and a Link to its git tree past them), a file with its content as base64 up to 1 MiB (encoding none past it), a symlink, a submodule; with Accept application/vnd.github.raw, a file's bytes, streamed, at most MAX_BLOB (100 MB; past it 403 too_large), a directory still listed (rest getContents: the raw read 1, the contents read 1). 404 for an unknown ref or path.",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/repos/:owner/:repo/readme",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "?ref=: the root's README, as readme/*dir answers a directory's (rest getReadme: the README 1, the file 1).",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/repos/:owner/:repo/readme/*dir",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 2,
+    summary:
+      "?ref=: a directory's README (none: the root's) as a contents file; Accept application/vnd.github.html, the engine's sanitized rendering of its first 512 KiB (x-githost-truncated past them), relative links to this host's pages; application/vnd.github.raw, its bytes, at most MAX_BLOB (rest getReadme: the README 1, the file 1). 404 when there's none.",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/repos/:owner/:repo/git/trees/:sha",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 1,
+    summary:
+      "?recursive=: a tree by its id, or a branch's, tag's or commit's, as GitHub's git/trees body, recursive for any value but 0 and false: the engine stops at GitHub's limits, 100,000 entries and 7,000,000 bytes of them, and says truncated: true, so the answer is read whole and is at most about 7 MB (rest getGitTree: the code read 1). 404 for no such tree.",
+  },
+  {
+    aspect: "rest",
+    method: "GET",
+    path: "/api/v3/repos/:owner/:repo/git/blobs/:sha",
+    accepts: [raw, anonymous],
+    subrequests: CALLER_CALLS + 1,
+    summary:
+      "A blob by its 40-hex id as GitHub's {sha, node_id, size, url, content (base64), encoding}, or its bytes with Accept application/vnd.github.raw: streamed from the engine, bounded by MAX_BLOB (100 MB; past it 403 too_large) (rest getGitBlob: the code read 1). 404 for anything but 40 hex, or no such blob.",
   },
   {
     aspect: "rest",

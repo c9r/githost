@@ -12,6 +12,7 @@ import { commitPeople, type Person } from "@githost/directory/people";
 import type {
   CodeActions,
   CodeCommit,
+  CodeListedCommit,
   CodeDiffFile,
   CodeProvenance,
   CodeSignature,
@@ -26,6 +27,7 @@ import type { Deps } from "./deps.ts";
 export const BOUNDS = {
   getCommit: 4,
   getProvenance: 2,
+  listCommits: 4,
   listPullFiles: 1,
   listPullCommits: 4,
 } as const;
@@ -39,6 +41,12 @@ export const PULL_COMMITS_MAX = 250;
 export const MAX_FILES = 300;
 /** Files one page lists, at most (GitHub's per_page cap). */
 export const MAX_PER_PAGE = 100;
+/**
+ * Commits one list request walks, at most: the engine's log and history limit. A `page` number
+ * reads its page's commits and every one before it, so a page past this is refused (422) and the
+ * Link header's cursor, which resumes where the last page stopped, reaches the rest.
+ */
+export const MAX_WALK = 500;
 
 /** A code read's answer as REST answers it: the value, or the failure or refusal as its HttpError. */
 function answered<T>(r: CodeAnswered<T> | CodeFailed | Refused): T {
@@ -333,5 +341,129 @@ export async function getProvenance(
     sha: c.oid,
     commit_url: linksOf(deps.origin, owner, name).api + "/commits/" + c.oid,
     ...provenanceShape(c.provenance, named),
+  };
+}
+
+/** A list of commits' request: where it starts, the path it follows, and which page. */
+export interface CommitsQuery {
+  /** A branch, tag or commit; absent: the default branch. */
+  readonly sha: string | undefined;
+  /** Only commits that change this path. */
+  readonly path: string | undefined;
+  readonly perPage: number;
+  /** 1-based; a page past MAX_WALK commits is refused. */
+  readonly page: number;
+  /** Where the page before stopped (the Link header's), in place of `page`. */
+  readonly cursor: string | undefined;
+}
+
+const invalid = (message: string): HttpError =>
+  new HttpError({ status: 422, type: "validation", message });
+
+/** A list's code read as REST answers it: an unknown ref is GitHub's 404 here, not 422. */
+function listed<T>(r: CodeAnswered<T> | CodeFailed | Refused): T {
+  if (!("refused" in r) && !r.ok && r.status === 404)
+    throw new HttpError({
+      status: 404,
+      type: "not-found",
+      message: "No commit found for SHA",
+    });
+  return answered(r);
+}
+
+/**
+ * The page's commits and the cursor after it: one walk of at most MAX_WALK commits. A log's cursor
+ * is the last commit listed (the walk resumes after it); a path's history keeps the engine's own.
+ */
+async function walk(
+  deps: Deps,
+  owner: string,
+  name: string,
+  q: CommitsQuery,
+): Promise<{
+  readonly commits: CodeListedCommit[];
+  readonly next: string | null;
+}> {
+  const repo = { owner, name };
+  const skip = q.cursor === undefined ? (q.page - 1) * q.perPage : 0;
+  // One more than the page: whether it was there says whether a next page is.
+  const limit = skip + q.perPage + 1;
+  if (limit > MAX_WALK)
+    throw invalid(
+      "page " +
+        String(q.page) +
+        " is past the first " +
+        String(MAX_WALK) +
+        " commits: follow the Link header's next",
+    );
+  const code = await deps.code();
+  if (q.path === undefined) {
+    if (q.cursor !== undefined && !/^[0-9a-f]{40}$/.test(q.cursor))
+      throw invalid("cursor must be the Link header's");
+    const all = listed<CodeActions["log"]["answer"]>(
+      await codeClient.read(code, {
+        repo,
+        action: "log",
+        params: {
+          ...(q.sha !== undefined ? { ref: q.sha } : {}),
+          limit,
+          ...(q.cursor !== undefined ? { after: q.cursor } : {}),
+        },
+      }),
+    );
+    const commits = all.slice(skip, skip + q.perPage);
+    const last = commits.at(-1);
+    return {
+      commits,
+      next:
+        all.length > skip + q.perPage && last !== undefined ? last.oid : null,
+    };
+  }
+  const h = listed<CodeActions["history"]["answer"]>(
+    await codeClient.read(code, {
+      repo,
+      action: "history",
+      params: {
+        ...(q.sha !== undefined ? { ref: q.sha } : {}),
+        path: q.path,
+        limit: skip + q.perPage,
+        ...(q.cursor !== undefined ? { cursor: q.cursor } : {}),
+      },
+    }),
+  );
+  return { commits: h.commits.slice(skip, skip + q.perPage), next: h.next };
+}
+
+/**
+ * `GET /api/v3/repos/:owner/:repo/commits?sha=&path=&per_page=&page=`: newest first, as GitHub's
+ * list, each with its authors' accounts and ours (pushed_by, provenance). A page is read in one
+ * bounded walk (MAX_WALK); `next` is the cursor the Link header carries. 4 calls: the code read,
+ * the authors' accounts (2), the provenance chains' names.
+ */
+export async function listCommits(
+  deps: Deps,
+  owner: string,
+  name: string,
+  q: CommitsQuery,
+): Promise<{ readonly items: unknown[]; readonly next: string | null }> {
+  const { commits, next } = await walk(deps, owner, name, q);
+  const [people, named] = await Promise.all([
+    commitPeople(
+      deps.directory,
+      deps.origin,
+      commits.flatMap((c) => [c.author.email, c.committer.email]),
+    ),
+    namedByIds(
+      deps.directory,
+      [...new Set(commits.flatMap((c) => chainIds(c.provenance)))].slice(
+        0,
+        MAX_LOOKUP,
+      ),
+    ),
+  ]);
+  const links = linksOf(deps.origin, owner, name);
+  return {
+    items: commits.map((c) => commitShape(links, c, people, named)),
+    next,
   };
 }

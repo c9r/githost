@@ -198,25 +198,59 @@ async function setInstanceName(reads: Reads, name: string): Promise<void> {
 
 /** POST /service/signin/invites' body: the email, normalized. */
 function parseInviteBody(body: unknown): Service.InviteBody {
-  const email: unknown =
+  const field = (k: string): unknown =>
     typeof body === "object" && body !== null
-      ? Reflect.get(body, "email")
+      ? Reflect.get(body, k)
       : undefined;
+  const email = field("email");
   const normalized =
     typeof email === "string" ? normalizeEmail(email) : undefined;
   if (normalized === undefined) throw invalid("email: an email address");
-  return { email: normalized };
+  const restored = field("restored");
+  if (restored === undefined) return { email: normalized };
+  const r = (k: string): unknown =>
+    typeof restored === "object" && restored !== null
+      ? Reflect.get(restored, k)
+      : undefined;
+  const id = (v: unknown): v is number =>
+    typeof v === "number" && Number.isSafeInteger(v) && v >= 0;
+  const invitedBy = r("invitedBy");
+  const createdAt = r("createdAt");
+  const usedBy = r("usedBy");
+  const usedAt = r("usedAt");
+  if (!id(invitedBy) || !id(createdAt))
+    throw invalid(
+      "restored: {invitedBy, createdAt, usedBy, usedAt}, account ids and milliseconds since 1970",
+    );
+  if (usedBy !== null && !id(usedBy))
+    throw invalid("restored.usedBy: an account id, or null");
+  if (usedAt !== null && !id(usedAt))
+    throw invalid("restored.usedAt: milliseconds since 1970, or null");
+  // Used or not, both or neither.
+  if ((usedBy === null) !== (usedAt === null))
+    throw invalid("restored: usedBy and usedAt are both set or both null");
+  return {
+    email: normalized,
+    restored: { invitedBy, createdAt, usedBy, usedAt },
+  };
 }
 
-/** Invite an email (again: the first invitation stands). One subrequest. */
+/** Invite an email, or restore an invitation (again: the first stands). One subrequest. */
 async function invite(
   reads: Reads,
-  email: string,
-  invitedBy: number,
+  body: Service.InviteBody,
+  admin: number,
   now: number,
 ): Promise<Service.Invite> {
+  const r = body.restored;
   const [[row]] = await SignInD1.write(SignInD1.writer(reads), [
-    SignInD1.insertInviteQuery(email, invitedBy, now),
+    SignInD1.insertInviteQuery(
+      body.email,
+      r?.invitedBy ?? admin,
+      r?.createdAt ?? now,
+      r?.usedBy ?? null,
+      r?.usedAt ?? null,
+    ),
   ]);
   if (row === undefined)
     throw new HttpError({
