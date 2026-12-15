@@ -472,7 +472,7 @@ const TENANT_ROUTES: readonly Route[] = [
     accepts: [principal],
     subrequests: 1,
     summary:
-      "Pull requests and issues (?filter=&state=&repoId=&cursor=&limit=), newest update first.",
+      "Pull requests and issues (?filter=&state=&repoId=&cursor=&limit=), newest update first; a search's qualifiers narrow them (?authorId=&involvedId=&merged=&draft=&comments=a..b&updated=a..b), and ?count=1 counts a first page's matches (at most 1,000).",
   },
   // views
   {

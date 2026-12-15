@@ -4,12 +4,14 @@
 // qualifiers) replaces it in one place when it lands.
 //
 // Bounds, in subrequests: searchRepos 1 (the merged reads' root; its sources are its own);
-// searchIssues 3 (the merged reviews, the people they name, their repositories), 1 when none match.
+// searchIssues 3 (the merged reviews, the people they name, their repositories), 1 when none match,
+// and 1 more when the query names logins or a repository (one directory batch for them all).
 
 import * as ReadsClient from "@githost/repo/reads";
 import type { SearchIssue, SearchPage, SearchRepo } from "../api";
 import { repoPath } from "../format";
 import { gap } from "../gaps";
+import { repoAndLogins } from "@githost/directory/read";
 import { reviewsPage } from "../reviews/read";
 import type { IssueQuery } from "./issue-query";
 import type { Services } from "../services/request";
@@ -86,33 +88,55 @@ export async function recentRepos(
 
 export { issueQuery, type IssueQuery } from "./issue-query";
 
-/** Issues and pull requests matching `q` (lib/search/read.ts issueQuery), newest update first. */
+/**
+ * Issues and pull requests matching `q` (lib/search/read.ts issueQuery), newest update first,
+ * with how many match on a first page. A login or repository the query names that the directory
+ * doesn't know matches nothing, and is returned in `unknown` for the page to say so.
+ */
 export async function searchIssues(
   s: Services,
   q: IssueQuery,
   repoId: number | null,
   cursor: string | null,
-): Promise<{ page: SearchPage<SearchIssue>; next: string | null }> {
+): Promise<{
+  page: SearchPage<SearchIssue>;
+  next: string | null;
+  unknown: readonly string[];
+}> {
+  const named = await namesOf(s, q);
+  const none = { total_count: 0, incomplete_results: false, items: [] };
+  if (named.unknown.length > 0)
+    return { page: none, next: null, unknown: named.unknown };
+  // A repository page's own and repo: must agree.
+  const only = repoId ?? named.repoId;
+  if (repoId !== null && named.repoId !== null && repoId !== named.repoId)
+    return { page: none, next: null, unknown: [] };
   const found = await reviewsPage(s, {
     filter: q.filter,
     state: q.state,
     kind: q.kind,
-    repoId,
+    repoId: only,
     q: q.words,
+    narrow: {
+      authorId: named.authorId,
+      involvedId: named.assigneeId,
+      merged: q.merged,
+      draft: q.draft,
+      comments: q.comments,
+      updated: q.updated,
+      count: cursor === null,
+    },
     cursor,
     limit: SEARCH_LISTED,
   });
+  const rows = found.rows;
   const iso = (ms: number) => new Date(ms).toISOString();
-  // is:merged: repo's state "closed" holds merged and unmerged alike; keep the merged. A page can
-  // come up short, which cursor paging tolerates.
-  const rows = q.merged
-    ? found.rows.filter((r) => r.entry.state === "merged")
-    : found.rows;
   return {
+    unknown: [],
     page: {
-      // No count: the merged reviews page by cursor and don't total.
-      total_count: gap("issue-search-body", rows.length),
-      incomplete_results: false,
+      // Counted on a first page (at most 1,000 a source); a later page doesn't count again.
+      total_count: found.total?.count ?? rows.length,
+      incomplete_results: found.total?.capped === true || found.omitted > 0,
       items: rows.map(({ entry: e, repo, author }) => {
         const [owner = "", name = repo] = repo.split("/");
         return {
@@ -147,5 +171,56 @@ export async function searchIssues(
       }),
     },
     next: found.next,
+  };
+}
+
+/**
+ * The ids a query's author:, assignee: and repo: name (assignee:@me is the viewer), in one
+ * directory batch, or none when it names nothing; what the directory doesn't know, as typed.
+ */
+async function namesOf(
+  s: Services,
+  q: IssueQuery,
+): Promise<{
+  readonly authorId: number | undefined;
+  readonly assigneeId: number | undefined;
+  readonly repoId: number | null;
+  readonly unknown: readonly string[];
+}> {
+  const me = q.assignee?.toLowerCase() === "@me";
+  const logins = [q.author, me ? null : q.assignee].filter(
+    (l): l is string => l !== null,
+  );
+  if (logins.length === 0 && q.repo === null)
+    return {
+      authorId: undefined,
+      assigneeId: me ? (s.viewerId ?? 0) : undefined,
+      repoId: null,
+      unknown: [],
+    };
+  const [owner = "", name = ""] = (q.repo ?? "/").split("/");
+  s.budget.spend("directory search names");
+  const found = await repoAndLogins(await s.directory(), owner, name, logins);
+  const idOf = (login: string | null): number | undefined =>
+    login === null
+      ? undefined
+      : (found.accounts.get(login.toLowerCase())?.id ??
+        found.agents.get(login.toLowerCase())?.id);
+  const authorId = idOf(q.author);
+  const assigneeId = me ? (s.viewerId ?? 0) : idOf(q.assignee);
+  const unknown = [
+    ...(q.author !== null && authorId === undefined
+      ? ["author:" + q.author]
+      : []),
+    ...(q.assignee !== null && assigneeId === undefined
+      ? ["assignee:" + q.assignee]
+      : []),
+    ...(q.repo !== null && found.repo === undefined ? ["repo:" + q.repo] : []),
+  ];
+  return {
+    authorId,
+    assigneeId,
+    repoId: found.repo?.id ?? null,
+    unknown,
   };
 }
