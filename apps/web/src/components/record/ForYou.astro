@@ -93,7 +93,8 @@ const file = (p: string) => p.split("/").pop() ?? p;
   /* Outranks the one-line row's centered lead (components.css): the icon hangs on the title's line. */
   li.fy.box-row > :global(.octicon:first-child) { align-self: start; margin-block-start: calc((1lh - 16px) / 2); color: var(--fg-muted); }
   .fy-main { min-width: 0; overflow-wrap: anywhere; }
-  .fy-text { font-weight: var(--fw-semibold); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
+  /* At least 24px tall, a touch target on a phone too, where one line is 21px (WCAG 2.5.8). */
+  .fy-text { min-block-size: 24px; font-weight: var(--fw-semibold); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
   .fy-main p { margin: var(--space-1) 0 0; }
   .more > summary { cursor: pointer; color: var(--fg-muted); padding: var(--space-1) var(--head-inset); }
   .more > .fy-list { margin-top: var(--space-2); }
