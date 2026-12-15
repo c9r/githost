@@ -21,6 +21,7 @@ class FakeContainer implements Startable<string> {
   #asked = 0;
   starts = 0;
   intercepts = 0;
+  options: ContainerStartupOptions | undefined;
   readonly lag: number;
   constructor(lag = 0) {
     this.lag = lag;
@@ -34,7 +35,8 @@ class FakeContainer implements Startable<string> {
     this.intercepts++;
     await tick();
   }
-  start(_options?: ContainerStartupOptions): void {
+  start(options?: ContainerStartupOptions): void {
+    this.options = options;
     if (this.#running || this.starts > 0)
       throw new Error(
         "start() cannot be called on a container that is already running",
@@ -60,7 +62,7 @@ function plan(c: FakeContainer, healthy = true): StartPlan<string> {
     // Deriving the keys yields, as engineInbound's crypto does.
     options: async () => {
       await tick();
-      return { enableInternet: false };
+      return { instance: "basic" };
     },
     idleMs: 1000,
     healthy: async () => healthy && c.running,
@@ -69,6 +71,13 @@ function plan(c: FakeContainer, healthy = true): StartPlan<string> {
 }
 
 void describe("a Container's start (container-start.ts)", () => {
+  void it("starts with no internet, its calls out intercepted", async () => {
+    const c = new FakeContainer();
+    await readyOrRefused(new StartOnce(), c, plan(c));
+    assert.deepEqual(c.options, { instance: "basic", enableInternet: false });
+    assert.equal(c.intercepts, 1);
+  });
+
   void it("answers a start that never becomes healthy with 503 and Retry-After, not a bare 500", async () => {
     const c = new FakeContainer();
     let thrown: unknown;
