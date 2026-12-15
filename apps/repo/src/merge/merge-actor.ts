@@ -23,6 +23,7 @@ import { actingOf } from "../repo/acting.ts";
 import { BRANCH_LOCKED, canStill } from "../repo/can.ts";
 import { computeNow } from "./merge-compute.ts";
 import * as MergeOps from "./merge-ops.ts";
+import * as MergeSql from "./merge-sql.ts";
 import * as MergePath from "./merge-path.ts";
 
 /** Retry a failed sweep after an hour: nothing is lost meanwhile, versions only wait longer. */
@@ -108,6 +109,8 @@ async function receiveMergeAuto(
 ): Promise<void> {
   // Turned on by approving a merge decision: only while that decision holds for this head.
   if (!DecisionsOps.autoMergeHolds(access, message.number)) {
+    // Cleared, so a re-approval or a re-enable queues the next attempt.
+    MergeSql.clearAttempt(access.context.sql, message.number);
     console.info(
       `merge/auto: pull ${String(message.number)} waits: the merge decision behind its auto-merge no longer holds`,
     );
