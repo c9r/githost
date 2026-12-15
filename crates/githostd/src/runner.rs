@@ -32,6 +32,9 @@ pub struct Session {
     /// When the runner last started or woke it, until the session's MCP asks for its token.
     #[serde(default)]
     pub launched_at: Option<i64>,
+    /// When the runner last woke it, 0 if it hasn't.
+    #[serde(default)]
+    pub woken: i64,
     /// Transcript bytes githost has.
     #[serde(default)]
     pub transcript_offset: u64,
@@ -713,6 +716,7 @@ impl Runner {
             state: "running".into(),
             started: now(),
             launched_at: Some(now()),
+            woken: 0,
             transcript_offset: 0,
             transcripts: job.transcripts != Some(false),
             transcript_base: 0,
@@ -861,6 +865,7 @@ impl Runner {
             state: "running".into(),
             started: now(),
             launched_at: Some(now()),
+            woken: 0,
             transcript_offset: 0,
             transcripts: job.transcripts != Some(false),
             transcript_base: 0,
@@ -966,6 +971,7 @@ impl Runner {
                 x.native = native.clone();
                 x.state = "running".into();
                 x.launched_at = Some(now());
+                x.woken = now();
                 x.plugin = plugin;
             }
         });
@@ -1222,8 +1228,19 @@ impl Runner {
                         self.with_state(|st| {
                             if let Some(x) = st.sessions.get_mut(&s.session) {
                                 x.launched_at = None;
+                                x.plugin = false;
                             }
                         });
+                        // Nothing would keep its budget: stopped now, asleep at the next tick, and
+                        // not woken again (`wake`), which tells whoever made it.
+                        if s.agent.budget
+                            && let Err(e) = self.claude.stop(&s.native, &env)
+                        {
+                            record(
+                                &self.home,
+                                json!({ "warning": format!("stopping session {}, which has a budget and no plugin: {e}", s.session) }),
+                            );
+                        }
                     }
                 }
             }
@@ -1353,7 +1370,7 @@ impl Runner {
             .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
             .map(|d| d.as_secs() as i64)
             .unwrap_or(0);
-        let last = wrote.max(s.launched_at.unwrap_or(0)).max(s.started);
+        let last = wrote.max(s.woken).max(s.started);
         now() - last
     }
 
@@ -1545,6 +1562,7 @@ impl Runner {
                 },
                 started: now(),
                 launched_at: None,
+                woken: 0,
                 transcript_offset: 0,
                 transcripts: true,
                 transcript_base: 0,

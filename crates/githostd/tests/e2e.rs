@@ -557,6 +557,94 @@ fn a_finished_session_sleeps_once_idle_but_not_during_a_long_tool_call() {
 }
 
 #[test]
+fn a_woken_session_isnt_put_back_to_sleep_for_how_long_it_slept() {
+    let fake = Fake::start();
+    fake.agent("dora", "x");
+    let r = start_runner(&fake, json!({ "idle_sleep_secs": 12 }), json!({}));
+    std::fs::create_dir_all(r.home.join("agents/dora")).unwrap();
+    std::fs::write(
+        r.home.join("agents/dora/.fake-claude.json"),
+        json!({ "stayAlive": true }).to_string(),
+    )
+    .unwrap();
+    fake.push_job(
+        json!({ "id": "d1", "kind": "start", "agent": { "login": "dora" }, "session": "s-dora-1" }),
+    );
+    assert_eq!(ack_of(&fake, "d1", 60)["ok"], true);
+    let slept = |fake: &Fake| {
+        fake.calls("/api/runner/sessions/s-dora-1/state")
+            .iter()
+            .filter(|c| c.2["state"] == "asleep")
+            .count()
+    };
+    let wait_slept = |n: usize| {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(40);
+        while slept(&fake) < n {
+            assert!(std::time::Instant::now() < deadline, "it didn't sleep");
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+    };
+    wait_slept(1);
+    // Its conversation was last written before it slept. Woken, it has as long as any to begin.
+    std::fs::write(
+        r.home.join("claude/fake/knobs.json"),
+        json!({ "resumeQuiet": true }).to_string(),
+    )
+    .unwrap();
+    fake.push_job(
+        json!({ "id": "d2", "kind": "wake", "agent": { "login": "dora" }, "session": "s-dora-1" }),
+    );
+    assert_eq!(ack_of(&fake, "d2", 60)["ok"], true);
+    let woke = std::time::Instant::now();
+    wait_slept(2);
+    assert!(
+        woke.elapsed() >= std::time::Duration::from_secs(11),
+        "put back to sleep {:?} after it woke",
+        woke.elapsed()
+    );
+}
+
+/// Claude Code keeps a background session's options in a record of its own. Should that be lost, a
+/// resume brings back neither githost's MCP server nor the plugin, so nothing keeps the budget.
+#[test]
+fn a_session_with_a_budget_that_woke_without_the_plugin_is_stopped() {
+    let fake = Fake::start();
+    fake.agent("dora", "x");
+    let plugin = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugins/githost");
+    let r = start_runner(
+        &fake,
+        json!({ "plugin_dir": plugin, "wake_check_secs": 3 }),
+        json!({}),
+    );
+    std::fs::create_dir_all(r.home.join("agents/dora")).unwrap();
+    let script = r.home.join("agents/dora/.fake-claude.json");
+    std::fs::write(&script, json!({ "idleMs": 500 }).to_string()).unwrap();
+    let job = |id: &str, kind: &str| json!({ "id": id, "kind": kind, "agent": { "login": "dora", "budget": true }, "session": "s-dora-1" });
+    let asleep = |c: &(String, String, serde_json::Value)| {
+        c.1 == "/api/runner/sessions/s-dora-1/state" && c.2["state"] == "asleep"
+    };
+    fake.push_job(job("d1", "start"));
+    assert_eq!(ack_of(&fake, "d1", 60)["ok"], true);
+    fake.wait_call(30, asleep);
+
+    std::fs::write(
+        r.home.join("claude/fake/knobs.json"),
+        json!({ "skipMcp": true }).to_string(),
+    )
+    .unwrap();
+    std::fs::write(&script, json!({ "busyMs": 60000 }).to_string()).unwrap();
+    fake.state.0.lock().unwrap().calls.clear();
+    fake.push_job(job("d2", "wake"));
+    assert_eq!(ack_of(&fake, "d2", 60)["ok"], true);
+    // Stopped though it's in the middle of a turn, and not woken into the same again.
+    fake.wait_call(30, asleep);
+    fake.push_job(job("d3", "wake"));
+    let a = ack_of(&fake, "d3", 60);
+    assert_eq!(a["ok"], false, "{a}");
+    assert!(a["error"].as_str().unwrap().contains("Renew it"), "{a}");
+}
+
+#[test]
 fn refuses_to_start_on_a_full_disk_or_past_capacity() {
     let fake = Fake::start();
     fake.agent("carol", "x");
