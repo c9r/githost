@@ -1102,6 +1102,35 @@ async function fakeRepo(
       status: 200,
       body: { ref: field(s.body, "ref"), oid: "c".repeat(40) },
     };
+  // A commit (commits-http.ts): a path named gone.md isn't there; changed.md changed since its base.
+  if (s.method === "POST" && s.path === "/commits") {
+    const edits = field(s.body, "edits");
+    const paths = Array.isArray(edits)
+      ? edits.map((e: unknown) => String(field(e, "path")))
+      : [];
+    if (paths.includes("gone.md"))
+      return {
+        status: 409,
+        body: { type: "gone", message: "no file there now: gone.md" },
+      };
+    if (paths.includes("changed.md"))
+      return {
+        status: 409,
+        body: {
+          type: "changed",
+          message: "changed since you read it: changed.md",
+        },
+      };
+    return {
+      status: 201,
+      body: {
+        commit: "c".repeat(40),
+        tree: "d".repeat(40),
+        old: "a".repeat(40),
+        blobs: Object.fromEntries(paths.map((p) => [p, "b".repeat(40)])),
+      },
+    };
+  }
   const issues = fakeIssues(s);
   if (issues !== undefined) return issues;
   return await fakeLog(s, log);
