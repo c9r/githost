@@ -154,13 +154,20 @@ describe("replication: recording", () => {
         0,
         parseEvent,
       );
-      return { types: pending(access), review: events[2] };
+      return { types: pending(access), facts: events[1], review: events[3] };
     });
     expect(out.types).toEqual([
       "repo/created#1",
-      "feed/event#2",
-      "review/upsert#3",
+      "repo/facts#2",
+      "feed/event#3",
+      "review/upsert#4",
     ]);
+    expect(out.facts).toMatchObject({
+      type: "repo/facts",
+      repoId: repo.repoId,
+      parentId: null,
+      pushedAt: null,
+    });
     expect(out.review).toMatchObject({
       type: "review/upsert",
       entry: {
@@ -174,7 +181,7 @@ describe("replication: recording", () => {
     });
   });
 
-  it("records a rename and a visibility change, and nothing for an edit the Tenant doesn't keep", async () => {
+  it("records a rename and a visibility change, and the facts after every edit (its updatedAt moved)", async () => {
     const types = await withRepo((access) => {
       const edited = (payload: Events.Def["payload"]): Events.Def => ({
         type: "repo.edited",
@@ -202,7 +209,13 @@ describe("replication: recording", () => {
       );
       return pending(access);
     });
-    expect(types).toEqual(["repo/renamed#1", "repo/visibility#2"]);
+    expect(types).toEqual([
+      "repo/renamed#1",
+      "repo/facts#2",
+      "repo/visibility#3",
+      "repo/facts#4",
+      "repo/facts#5",
+    ]);
   });
 
   it("queues one delivery per destination however many events it records", async () => {
@@ -242,7 +255,7 @@ describe("replication: delivery", () => {
       id: repo.repoId,
       epoch: 0,
     });
-    expect(out.sent[0]?.body.events.map((e) => e.seq)).toEqual([1, 2]);
+    expect(out.sent[0]?.body.events.map((e) => e.seq)).toEqual([1, 2, 3, 4]);
     expect(out.left).toEqual([]);
     expect(out.drained).toBe(true);
   });
@@ -256,7 +269,7 @@ describe("replication: delivery", () => {
           T0,
           byOf(access.context.sql),
         );
-      script.answer = () => ({ resendFrom: 3 });
+      script.answer = () => ({ resendFrom: 5 });
       const first = await ReplicationOps.deliver(access.context, DEST);
       script.answer = ackAll;
       const second = await ReplicationOps.deliver(access.context, DEST);
@@ -268,7 +281,11 @@ describe("replication: delivery", () => {
     });
     expect(out.first).toBe("more");
     expect(out.second).toBe("done");
-    expect(out.seqs).toEqual([[1, 2, 3], [3]]);
+    // Each repo.created records the repository and its facts: six events, the last two resent.
+    expect(out.seqs).toEqual([
+      [1, 2, 3, 4, 5, 6],
+      [5, 6],
+    ]);
   });
 
   it("drops a destination that answers 410, and the stream is drained", async () => {
@@ -308,7 +325,7 @@ describe("replication: delivery", () => {
         .toArray()[0];
       return { before, queued, left: pending(access) };
     });
-    expect(out.left).toEqual(["repo/created#1"]);
+    expect(out.left).toEqual(["repo/created#1", "repo/facts#2"]);
     expect(out.queued?.scheduled).toBeGreaterThanOrEqual(out.before + 8_000);
     expect(out.queued?.payload).toContain('"attempt":3');
   });
@@ -337,8 +354,12 @@ describe("replication: delivery", () => {
       await ReplicationOps.deliver(access.context, "tenant:77@1");
       return { old, fresh, sent };
     });
-    expect(out.old).toEqual(["repo/created#1", "repo/removed#2"]);
-    expect(out.fresh).toEqual(["repo/created#1"]);
+    expect(out.old).toEqual([
+      "repo/created#1",
+      "repo/facts#2",
+      "repo/removed#3",
+    ]);
+    expect(out.fresh).toEqual(["repo/created#1", "repo/facts#2"]);
     expect(out.sent[0]?.to).toBe(77);
     expect(out.sent[0]?.body.stream.epoch).toBe(1);
     expect(out.sent[0]?.body.events[0]).toMatchObject({
@@ -364,7 +385,7 @@ describe("replication: delivery", () => {
       return { first, kept, second, calls: sent.length, left: pending(access) };
     });
     expect(out.first).toBe("failed");
-    expect(out.kept).toEqual(["repo/created#1"]);
+    expect(out.kept).toEqual(["repo/created#1", "repo/facts#2"]);
     expect(out.second).toBe("done");
     expect(out.calls).toBe(2);
     expect(out.left).toEqual([]);

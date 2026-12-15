@@ -387,6 +387,19 @@ describe("RepoService POST /git/receive", () => {
         .exec<{ type: string }>("SELECT type FROM repo_events")
         .toArray()
         .map((e) => e.type),
+      pushedAt: s
+        .exec<{ pushedAt: number | null }>(
+          "SELECT pushed_at AS pushedAt FROM repo",
+        )
+        .one().pushedAt,
+      // What the payer's Tenant is sent for the push: the feed row, then the facts with pushedAt.
+      replicated: s
+        .exec<{ event: string }>(
+          "SELECT event FROM replication_out WHERE dest LIKE 'tenant:%' ORDER BY seq DESC LIMIT 2",
+        )
+        .toArray()
+        .map((r): unknown => JSON.parse(r.event))
+        .reverse(),
     }));
     expect(after).toEqual({
       main: A,
@@ -401,8 +414,15 @@ describe("RepoService POST /git/receive", () => {
         },
       ],
       events: after.events,
+      pushedAt: after.pushedAt,
+      replicated: after.replicated,
     });
     expect(after.events).toContain("refs.pushed");
+    expect(after.pushedAt).toBeGreaterThan(0);
+    expect(after.replicated).toMatchObject([
+      { type: "feed/event", kind: "refs.pushed", actorId: OWNER_ID },
+      { type: "repo/facts", repoId: r.repoId, pushedAt: after.pushedAt },
+    ]);
     await drain(r.repoId);
     expect(r.tenant.settles.map((x) => [x.reservationId, x.bytes])).toEqual([
       ["res-" + String(r.repoId), 512],
