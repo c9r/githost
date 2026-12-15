@@ -1,0 +1,206 @@
+---
+/**
+ * The reach line: under a comment box, above its buttons, one row per agent the draft mentions. Each
+ * says what the agent is doing and, where the viewer's role allows, offers to reach it now (interrupt
+ * a working agent, wake an asleep one); unchecked, the comment is only sent, and the agent reads it
+ * at its next pause or wake. The comment is the act; reaching is a property of it (program repo
+ * projects/design/review/reach-agent/DESIGN.md; the frames' decisions in projects/design/reach-ui/NOTES.md).
+ *
+ * Nothing shows until the draft mentions an agent in prose. Each completed mention is read once
+ * (lib/reach.ts reachUrl). Without JavaScript nothing shows, and the server applies the role's
+ * default, which is what an untouched box sends anyway. Focus stays in the comment box; a polite live
+ * region says each row as it appears. The form's buttons marked `data-reach-button` name the act.
+ *
+ * @example <Reach repo="acme/atlas" here={{ kind: "pull", repo: "acme/atlas", number: 11 }} />
+ */
+import type { ReachHere } from "../../lib/reach";
+interface Props {
+  /** The repository the comment is in, for the read. */
+  repo: string;
+  /** The page's own issue, issue file or pull request, so an agent working on it reads "this issue". */
+  here: ReachHere;
+}
+const { repo, here } = Astro.props;
+const viewer = Astro.locals.me?.name ?? "";
+---
+{viewer !== "" && (
+  <div class="reach" data-reach data-repo={repo} data-viewer={viewer} data-here={JSON.stringify(here)}>
+    <p class="reach-more" hidden></p>
+    <p class="sr-only" aria-live="polite" data-reach-live></p>
+  </div>
+)}
+<script>
+  import { critter } from "../../lib/critters";
+  import { agentPath } from "../../lib/format";
+  import { MAX_READS, MAX_ROWS, buttonWords, checkLabel, mentions, moreWords, nowWords, reachUrl, sendWords, statePieces, type Choice, type ReachHere, type ReachRead } from "../../lib/reach";
+
+  let ids = 0;
+  /** An element with a class and, optionally, text. */
+  const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: string): HTMLElementTagNameMap[K] => {
+    const e = document.createElement(tag);
+    if (cls !== undefined) e.className = cls;
+    if (text !== undefined) e.textContent = text;
+    return e;
+  };
+
+  /** The agent's mark, as IdentityMark draws it (decorative). */
+  function mark(login: string): HTMLElement {
+    const c = critter(login, false, 20, `reach${(ids += 1).toString(36)}`);
+    const m = el("span", "mark critter square");
+    m.style.setProperty("--size", "20px");
+    m.setAttribute("aria-hidden", "true");
+    // The kit's own SVG, drawn from the login alone: no text from the read goes in as markup.
+    m.innerHTML = c.day + c.night;
+    m.append(el("span", "critter-l", login.slice(0, 1)));
+    return m;
+  }
+
+  /** One agent's row: its state, then (with the role) the box and what it means. */
+  function row(login: string, r: ReachRead, here: ReachHere, viewer: string): HTMLElement {
+    const id = `reach-${login}-${(ids += 1).toString(36)}`;
+    const choose = r.may_now && (r.state === "working" || r.state === "asleep");
+    const state = el("p", "reach-state");
+    state.id = `${id}-s`;
+    const words = el("span");
+    const who = el("a", "reach-who", login);
+    who.href = agentPath(login);
+    words.append(who);
+    for (const p of statePieces(login, r, here)) {
+      if (p.href !== undefined) {
+        const a = el("a", p.cls, p.text);
+        a.href = p.href;
+        words.append(a);
+      } else if (p.cls !== undefined) words.append(el("span", p.cls, p.text));
+      else words.append(p.text);
+    }
+    state.append(mark(login), words);
+    if (!choose) {
+      const told = el("div", "reach-row reach-told");
+      told.dataset.login = login;
+      told.append(state);
+      return told;
+    }
+    const set = el("fieldset", "reach-row");
+    set.dataset.login = login;
+    set.dataset.state = r.state;
+    set.setAttribute("aria-describedby", state.id);
+    set.append(el("legend", "sr-only", `How ${login} hears this`), state);
+    const choice = el("div", "reach-choice");
+    const send = el("input");
+    send.type = "hidden";
+    send.name = `reach[${login}]`;
+    send.value = "send";
+    const label = el("label", "choice reach-check");
+    const box = el("input");
+    box.type = "checkbox";
+    box.name = `reach[${login}]`;
+    box.value = "now";
+    box.checked = r.default === "now";
+    box.setAttribute("aria-describedby", `${id}-then`);
+    label.append(box, el("span", undefined, checkLabel(r.state)));
+    const then = el("span", "reach-then");
+    then.id = `${id}-then`;
+    then.append(el("span", "reach-if-now", nowWords(r, viewer)), el("span", "reach-if-send", sendWords(r.state)));
+    choice.append(send, label, then);
+    set.append(choice);
+    return set;
+  }
+
+  for (const box of document.querySelectorAll<HTMLElement>("[data-reach]")) {
+    const form = box.closest("form");
+    const text = form?.querySelector("textarea");
+    if (!form || !text) continue;
+    const repo = box.dataset.repo ?? "";
+    const viewer = box.dataset.viewer ?? "";
+    const here = JSON.parse(box.dataset.here ?? "null") as ReachHere;
+    const more = box.querySelector<HTMLElement>(".reach-more")!;
+    const live = box.querySelector<HTMLElement>("[data-reach-live]")!;
+    const buttons = [...form.querySelectorAll<HTMLButtonElement>("[data-reach-button]")];
+    for (const b of buttons) b.dataset.base ??= b.textContent?.trim() ?? "";
+    // Each login is read once for the page; a person (or anyone without a read) is null.
+    const reads = new Map<string, Promise<ReachRead | null>>();
+    const rows = new Map<string, HTMLElement>();
+    const read = (login: string) => {
+      let p = reads.get(login);
+      if (p === undefined) {
+        p = fetch(reachUrl(login, repo), { headers: { accept: "application/json" } }).then(
+          (res) => (res.ok ? (res.json() as Promise<ReachRead>) : null),
+          () => null,
+        );
+        reads.set(login, p);
+      }
+      return p;
+    };
+    const name = () => {
+      const chosen = [...box.querySelectorAll<HTMLFieldSetElement>("fieldset.reach-row")].map((f) => ({
+        login: f.dataset.login!,
+        state: f.dataset.state as ReachRead["state"],
+        choice: (f.querySelector<HTMLInputElement>("input[type=checkbox]")?.checked ? "now" : "send") as Choice,
+      }));
+      for (const b of buttons) b.textContent = buttonWords(b.dataset.base!, chosen);
+    };
+    let turn = 0;
+    const update = async () => {
+      const mine = (turn += 1);
+      // Reads only for completed mentions, and only so many a draft.
+      const named = mentions(text.value).filter((l) => l !== viewer.toLowerCase());
+      const asked = named.filter((l) => reads.has(l) || reads.size < MAX_READS);
+      const got = await Promise.all(asked.map(async (l) => [l, await read(l)] as const));
+      if (mine !== turn) return; // a newer draft is on its way
+      const agents = got.filter((g): g is readonly [string, ReachRead] => g[1] !== null);
+      const shown = agents.slice(0, MAX_ROWS);
+      const fresh: HTMLElement[] = [];
+      // Rows that leave go, and forget their choice: mentioned again, an agent starts at its default.
+      for (const [login, r] of rows) if (!shown.some(([l]) => l === login)) { r.remove(); rows.delete(login); }
+      for (const [login, r] of shown) {
+        let node = rows.get(login);
+        if (node === undefined) {
+          node = row(login, r, here, viewer);
+          rows.set(login, node);
+          fresh.push(node);
+        }
+        box.insertBefore(node, more); // in the draft's order
+      }
+      const rest = agents.length - shown.length;
+      more.hidden = rest <= 0;
+      more.textContent = rest > 0 ? moreWords(rest) : "";
+      box.classList.toggle("reach-on", rows.size > 0);
+      name();
+      if (fresh.length > 0)
+        live.textContent = fresh
+          .map((n) => {
+            const said = n.querySelector(".reach-state")?.textContent?.replace(/\s+/g, " ").trim() ?? "";
+            const b = n.querySelector<HTMLInputElement>("input[type=checkbox]");
+            return b === null ? said : `${said} ${n.querySelector(".reach-check span")?.textContent ?? ""}: ${b.checked ? "checked" : "not checked"}.`;
+          })
+          .join(" ");
+    };
+    text.addEventListener("input", () => void update());
+    box.addEventListener("change", name);
+    // A posted form resets: the rows go with the draft.
+    form.addEventListener("reset", () => queueMicrotask(() => void update()));
+    void update();
+  }
+</script>
+<style is:global>
+  /* One quiet block between the box and its buttons; each agent a row: who it is and what it's doing,
+     then the box and what it means. Global: the rows are built by the script. */
+  .reach:not(.reach-on) { display: none; }
+  .reach { display: grid; gap: var(--space-2); }
+  .reach-row { margin: 0; padding: 0; border: 0; min-width: 0; display: grid; gap: var(--space-1); font-size: var(--text-sm); }
+  .reach-state { margin: 0; display: flex; gap: var(--space-2); align-items: baseline; }
+  /* The mark at the name, on the first line, however the sentence wraps (20px mark, 20px line). */
+  .reach-state > .mark { flex: none; align-self: flex-start; margin-block-start: calc((1lh - 20px) / 2); }
+  .reach-who { font-weight: var(--fw-semibold); color: var(--fg-default); }
+  .reach-told .reach-state > span { color: var(--fg-muted); }
+  .reach-ref { color: var(--fg-muted); }
+  .reach-go { white-space: nowrap; }
+  /* The box sits under the words, where the name's text starts (past the 20px mark and its gap). */
+  .reach-choice { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-1) var(--space-3); padding-inline-start: calc(20px + var(--space-2)); }
+  .reach-then { color: var(--fg-muted); font-size: var(--text-meta); }
+  /* What the box means follows its state, without script. */
+  .reach-if-now { display: none; }
+  .reach-row:has(input[value=now]:checked) .reach-if-now { display: inline; }
+  .reach-row:has(input[value=now]:checked) .reach-if-send { display: none; }
+  .reach-more { margin: 0; font-size: var(--text-sm); color: var(--fg-muted); padding-inline-start: calc(20px + var(--space-2)); }
+</style>

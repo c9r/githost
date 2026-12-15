@@ -1,6 +1,7 @@
 // Issues and pull requests: GitHub's v3 shapes as the gateway serves them under
 // /api/repos/:repo/{issues,pulls,labels,milestones,assignees} (docs/api/pulls.md, "Issues and pull
 // requests"), the client calls the pages make, and what the viewer may do on each.
+import type { ReachMark } from "./reach";
 import type { Kind, Me, RepoDetail } from "./api";
 import type { TimelineWindow } from "./timeline";
 
@@ -206,6 +207,8 @@ export interface IssueComment {
   created_at: string;
   updated_at: string;
   reactions: Reactions;
+  /** The agents its commenter reached now (woke or interrupted), when the server records it (lib/reach.ts ReachMark). */
+  reach?: ReachMark[] | undefined;
 }
 export interface IssueEvent {
   id: number;
@@ -635,12 +638,13 @@ export function collabApi({ call, list, repo, seg, error }: Wire) {
         per_page: 100,
         ...q,
       }),
-    issueComment: (r: string, i: number | string, body: string) =>
+    /** `reach`: how each mentioned agent hears it (lib/reach.ts), when the form chose; else the server's defaults. */
+    issueComment: (r: string, i: number | string, body: string, reach: Record<string, "now" | "send"> = {}) =>
       call<IssueComment>(
         "POST",
         `${repo(r)}/issues/${n(i)}/comments`,
         undefined,
-        { body },
+        { body, ...(Object.keys(reach).length > 0 ? { reach } : {}) },
       ),
     issueEvents: (r: string, i: number | string) =>
       list<IssueEvent>(`${repo(r)}/issues/${n(i)}/events`, { per_page: 100 }),
