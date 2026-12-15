@@ -67,20 +67,21 @@ line is the total.
 
 ## Environment
 
-| Variable                   | Default                   | Meaning                                                                            |
-| -------------------------- | ------------------------- | ---------------------------------------------------------------------------------- |
-| `PORT`                     | required                  | Port the host listens on (`127.0.0.1`).                                            |
-| `ACCEPTANCE_TOKEN`         | required                  | Administrator bearer token.                                                        |
-| `BATTERY_CACHE`            | `$TMPDIR/battery-cache`   | Where the large repository is generated once and kept, keyed by generator version. |
-| `BATTERY_LOCK`             | unset                     | `0` runs the large and import phases without the program-wide lock.                |
-| `BATTERY_LOCK_REMOTE`      | `origin` of this checkout | Where the lock ref `refs/locks/battery-large` lives.                               |
-| `BATTERY_SKIP_LARGE`       | unset                     | `1` skips the large-repo phase.                                                    |
-| `BATTERY_FLOWS`            | unset                     | `real` sets the host up by real flows instead of `/acceptance` (below).            |
-| `BATTERY_ADMIN_TOKEN`      | unset                     | Real flows without `--serve`: a site administrator's API token on that host.       |
-| `BATTERY_SERVE_SCRIPT`     | `acceptance:serve`        | The pnpm script `--serve` starts (say `serve:system`).                             |
-| `BATTERY_CONCURRENCY`      | `5`                       | Writers in the concurrency phase.                                                  |
-| `BATTERY_SERVE_TIMEOUT_MS` | `600000`                  | How long `--serve` waits for `ready`.                                              |
-| `BATTERY_KEEP`             | unset                     | `1` keeps the temporary directory for inspection.                                  |
+| Variable                   | Default                   | Meaning                                                                                                 |
+| -------------------------- | ------------------------- | ------------------------------------------------------------------------------------------------------- |
+| `PORT`                     | required                  | Port the host listens on (`127.0.0.1`).                                                                 |
+| `ACCEPTANCE_TOKEN`         | required                  | Administrator bearer token.                                                                             |
+| `BATTERY_CACHE`            | `$TMPDIR/battery-cache`   | Where the large repository is generated once and kept, keyed by generator version.                      |
+| `BATTERY_LOCK`             | unset                     | `0` runs the large and import phases without the program-wide lock.                                     |
+| `BATTERY_LOCK_REMOTE`      | `origin` of this checkout | Where the lock ref `refs/locks/battery-large` lives.                                                    |
+| `BATTERY_SKIP_LARGE`       | unset                     | `1` skips the large-repo phase.                                                                         |
+| `BATTERY_PHASES`           | unset                     | Only these phases, comma-separated by name (e.g. `large,import` to time the import); setup always runs. |
+| `BATTERY_FLOWS`            | unset                     | `real` sets the host up by real flows instead of `/acceptance` (below).                                 |
+| `BATTERY_ADMIN_TOKEN`      | unset                     | Real flows without `--serve`: a site administrator's API token on that host.                            |
+| `BATTERY_SERVE_SCRIPT`     | `acceptance:serve`        | The pnpm script `--serve` starts (say `serve:system`).                                                  |
+| `BATTERY_CONCURRENCY`      | `5`                       | Writers in the concurrency phase.                                                                       |
+| `BATTERY_SERVE_TIMEOUT_MS` | `600000`                  | How long `--serve` waits for `ready`.                                                                   |
+| `BATTERY_KEEP`             | unset                     | `1` keeps the temporary directory for inspection.                                                       |
 
 ## Real flows
 
