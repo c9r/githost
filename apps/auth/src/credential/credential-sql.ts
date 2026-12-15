@@ -6,6 +6,7 @@ import type { SqlStorage } from "@cloudflare/workers-types";
 import migration0001 from "../../migrations/credential/0001-initial.sql";
 import migration0002 from "../../migrations/credential/0002-session-tokens.sql";
 import migration0003 from "../../migrations/credential/0003-made-by.sql";
+import migration0004 from "../../migrations/credential/0004-agents-org.sql";
 import type { Migration } from "@githost/lib/migrate";
 import * as Credential from "./credential.ts";
 
@@ -19,11 +20,12 @@ const credentialMigrations: readonly Migration[] = [
     sql: migration0002,
   },
   { aspect: "credential", version: 3, name: "made-by", sql: migration0003 },
+  { aspect: "credential", version: 4, name: "agents-org", sql: migration0004 },
 ];
 
 const TOKEN_COLUMNS =
   "accountId, tokenId, kind, name, hash, full, permissions, repositories, refs, paths, " +
-  "expiresAt, lastUsedAt, revokedAt, createdAt, openedBy";
+  "expiresAt, lastUsedAt, revokedAt, createdAt, openedBy, agentsOrg";
 
 /** When a token ended: the earlier of its revocation and its expiry (TokenEnded's expression). */
 const ENDED =
@@ -76,7 +78,7 @@ function insertToken(
     .exec<Credential.Row>(
       "INSERT INTO Token (" +
         TOKEN_COLUMNS +
-        ", madeBy) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING " +
+        ", madeBy) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING " +
         TOKEN_COLUMNS,
       params.accountId,
       params.tokenId,
@@ -93,6 +95,7 @@ function insertToken(
       params.revokedAt ?? null,
       params.createdAt ?? Date.now(),
       params.openedBy,
+      params.agentsOrg,
       madeBy,
     )
     .one();
@@ -224,6 +227,42 @@ function revokeAllTokens(
     )
     .toArray();
   return [...revoked, ...ended].map((r) => r.tokenId);
+}
+
+/** Record that the token made `agentId`, or issued it a token; the first time stands. */
+function insertTokenAgent(
+  sql: SqlStorage,
+  tokenId: string,
+  agentId: number,
+  at: number,
+): boolean {
+  return (
+    sql
+      .exec(
+        "INSERT INTO TokenAgent (tokenId, agentId, at) VALUES (?, ?, ?) ON CONFLICT (tokenId, agentId) DO NOTHING RETURNING agentId",
+        tokenId,
+        agentId,
+        at,
+      )
+      .toArray().length > 0
+  );
+}
+
+/** The agents the token made or issued a token for, with ids past `after`, by id. */
+function pageTokenAgents(
+  sql: SqlStorage,
+  tokenId: string,
+  after: number,
+  limit: number,
+): readonly Credential.TokenAgent[] {
+  return sql
+    .exec<Credential.TokenAgent>(
+      "SELECT agentId, at FROM TokenAgent WHERE tokenId = ? AND agentId > ? ORDER BY agentId LIMIT ?",
+      tokenId,
+      after,
+      limit,
+    )
+    .toArray();
 }
 
 /** Delete the web session with this hash, if there is one. */
@@ -414,6 +453,8 @@ export {
   listTokens as list,
   revokeToken as revoke,
   revokeAllTokens as revokeAll,
+  insertTokenAgent,
+  pageTokenAgents,
   deleteTokenSession as deleteSession,
   deleteSessionsOpenedBy,
   deleteExpiredTokenSessions as deleteExpiredSessions,

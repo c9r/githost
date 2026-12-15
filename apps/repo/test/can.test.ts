@@ -69,6 +69,7 @@ const person = (id: number, token: ClaimsToken | null = null): Claims => ({
   chain: [],
   token,
   grantVersion: null,
+  credential: { kind: "signed-in" },
   session: null,
 });
 
@@ -88,6 +89,7 @@ const agent = (
     owner,
     chain: [owner],
     token: null,
+    credential: { kind: "token", id: "t-agent" },
     grantVersion,
     session: null,
   };
@@ -344,6 +346,8 @@ describe("can: ref scopes", () => {
       repos: "all",
       refs: ["release/*"],
       paths: null,
+      expiresAt: null,
+      agentsOrg: null,
     };
     expect(
       await decide({

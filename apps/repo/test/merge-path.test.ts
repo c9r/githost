@@ -1210,6 +1210,7 @@ describe("MergePath", () => {
               owner: OWNER,
               chain: [OWNER],
               token: null,
+              credential: { kind: "token", id: "t-agent" },
               grantVersion: 3,
               session: null,
             },

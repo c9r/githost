@@ -6,6 +6,7 @@
 import type { SqlStorage } from "@cloudflare/workers-types";
 import type { Principal } from "@githost/lib/claims";
 import type * as Usage from "../usage/usage.ts";
+import { excessOf } from "@githost/lib/grant";
 import { HttpError } from "@githost/lib/http-error";
 import { reads } from "@githost/directory/d1";
 import {
@@ -837,7 +838,8 @@ function removeTeamGrant(
  * Changing a person's existing grant and granting an org member stay direct. An agent is granted
  * directly only when its owner is the caller or the repository's owner (main's rule, threat review
  * H6): anyone else's agent is invited, and its owner answers for it, so nobody's agent is put to
- * work in a repository its owner didn't agree to.
+ * work in a repository its owner didn't agree to. A token that manages this organization's agents
+ * gives roles by requireAgentsRole instead of a repository admin's authority.
  */
 async function putAccess(
   access: Tenant.ContextAccess,
@@ -852,7 +854,9 @@ async function putAccess(
   const context = access.context;
   const { sql } = context;
   requireRepo(context, repoId);
-  TenantAuth.requireRepoAdmin(access, repoId);
+  const agentsOrg = TenantAuth.principalOf(access).token?.agentsOrg ?? null;
+  if (agentsOrg === null) TenantAuth.requireRepoAdmin(access, repoId);
+  else requireAgentsRole(access, repoId, accountId, grant.role);
   if (
     !isAgentId(accountId) &&
     ReachSql.selectAccess(sql, repoId, accountId) === undefined &&
@@ -885,6 +889,62 @@ async function putAccess(
       );
   }
   writeAccess(context, repoId, accountId, grant, home);
+}
+
+/**
+ * A role given on a token that manages an organization's agents ("agents: write"): up to maintain,
+ * on a repository the token names, to an agent of this organization whose grant fits inside the
+ * token, while its person owns the organization (this Tenant's row, now), so is an admin of its
+ * every repository. Never a person, another owner's agent, or one that already holds admin here: a
+ * leaked token must not bring anyone in, nor change who runs the repository. It needs no
+ * `administration`; with it, it does here only what it would without.
+ */
+function requireAgentsRole(
+  access: Tenant.ContextAccess,
+  repoId: number,
+  accountId: number,
+  role: Role,
+): void {
+  const { sql } = access.context;
+  const caller = TenantAuth.principalOf(access);
+  const { token } = caller;
+  if (
+    token === null ||
+    caller.kind !== "user" ||
+    access.context.entity.kind !== "Organization" ||
+    token.agentsOrg !== access.context.entity.tenantId ||
+    !TenantAuth.isOwner(access, caller)
+  )
+    return TenantAuth.forbidden(
+      "This token gives roles only to its organization's agents, while its person owns the organization",
+    );
+  TenantAuth.requireWithin(access, caller, repoId, "metadata", "read");
+  // Only an agent homed here has a grant row here: auth delivers each to its owner's Tenant.
+  const row = isAgentId(accountId)
+    ? ReachSql.selectGrant(sql, accountId)
+    : undefined;
+  const limits = row === undefined ? undefined : storedGrant(row.limits);
+  if (limits === undefined)
+    return TenantAuth.forbidden(
+      "This token gives roles only to the organization's own agents",
+    );
+  // No grant is no limit. An empty one is what a revoked agent's home is told, and its own, which a
+  // restore brings back, may be wider.
+  if (
+    limits === null ||
+    Object.keys(limits.scopes).length === 0 ||
+    excessOf(token, limits).length > 0
+  )
+    return TenantAuth.forbidden(
+      "This agent's grant isn't inside the token's: it has none, is wider, or the agent is revoked",
+    );
+  if (
+    role === "admin" ||
+    ReachSql.selectAccess(sql, repoId, accountId)?.role === "admin"
+  )
+    return TenantAuth.forbidden(
+      "This token gives roles up to maintain, and changes no one who is an admin",
+    );
 }
 
 /**

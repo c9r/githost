@@ -93,6 +93,7 @@ function user(id: number, login: string): Principal {
     owner: null,
     chain: [],
     token: null,
+    credential: { kind: "signed-in" },
     session: null,
     grantVersion: null,
   };

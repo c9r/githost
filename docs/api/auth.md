@@ -204,20 +204,26 @@ which end in the same `githost_session` cookie as `POST /api/session`. The API a
 ## Fine-grained tokens
 
 Narrow, expiring, revocable credentials (GitHub has no REST API for these; these paths are
-ours, under the GitHub-shaped `/api/v3`, with `{"message"}` errors). Managing tokens needs a
-session or a full-access token. A full-access token is made only by its person, signed in, under
-**Settings › Tokens**; no token makes one.
+ours, under the GitHub-shaped `/api/v3`, with `{"message"}` errors). Listing and revoking them needs a
+session or a full-access token. **Making one for a person needs a session they signed in to**: any
+token, a session opened with a token and a connected app get `403`, pointing to **Settings ›
+Tokens**. An agent makes its own with its full token, and its owner may make them for it.
 
 - `GET /api/v3/user/tokens` → `[{"id", "name", "full_access", "permissions", "repositories",
-  "refs", "paths", "expires_at", "last_used_at", "revoked_at", "created_at"}]` (never the secret).
+  "organization", "refs", "paths", "expires_at", "last_used_at", "revoked_at", "created_at"}]` (never the secret).
 - `POST /api/v3/user/tokens` `{"name", "permissions": {"contents": "write", "issues": "read",
-  …}, "repositories": "all" | ["owner/name", …], "refs"?: [pattern], "paths"?: [path], "expires_at"?: ISO}` →
+  …}, "repositories": "all" | ["owner/name", …], "organization"?: {"login", "permissions": {"agents": "write"}}, "refs"?: [pattern], "paths"?: [path],
+  "expires_at"?: ISO | null}` →
   `201` the token, with `"token"` shown once. Permissions: `contents`, `issues`,
   `pull_requests`, `checks`, `actions`, `repository_hooks`, `administration`, `metadata`.
-  A user's tokens expire in 90 days by default, at most a year; an agent's may not expire
-  (`"expires_at": null`). `refs` narrows pushes further (an agent on `refs/heads/bot/**`), and
+  `"expires_at": null` is never. Left out, a user's expires in 90 days and an agent's never does; a
+  time is at most a year away. `organization` lets a person's token manage the agents of an
+  organization they own ([Managing an organization's agents](#managing-an-organizations-agents)). `refs` narrows pushes further (an agent on `refs/heads/bot/**`), and
   `paths` narrows them to folders and files ([Path grants](#path-grants)).
 - `DELETE /api/v3/user/tokens/:id` → `204`; the token stops working on the next request. A revoked or expired token stays in the list for 90 days after it ended, then it's deleted ([Data retention](../selfhost/retention.md)).
+- `GET /api/v3/user/tokens/:id/agents?after=&limit=` → `{"agents": [{"login", "id", "at"}], "next"}`:
+  the agents this token, or a session it opened, made or issued a token for, 100 at most a page.
+  It answers for a revoked token too. A person's own session or full-access token reads it.
 - `GET/POST /api/v3/users/:agent/tokens`, `DELETE …/:id`: the same for an agent, by its owner
   (or the owners of the org that owns it, or an administrator).
 
@@ -232,6 +238,24 @@ Every write there answers 403. The same holds for an agent's grant ([Accounts](a
 CI job's token. The caller's own lists (`/user/repos`, its feed) still hold only the repositories
 it's granted; a page a visitor can open (an owner's repositories) shows it what the visitor sees,
 and what it's granted.
+
+### Managing an organization's agents
+
+A person's fine-grained token with `organization` (**Agents: write**) may call these for that
+organization, and nothing else that manages an account:
+
+- `POST /api/v3/orgs/:org/agents`, with a `grant` that fits inside the token: no wider permission,
+  no other repository, ref or path, and no later end. `422` otherwise, naming what's wider.
+- `PUT /api/v3/repos/:owner/:repo/collaborators/:agent`, up to maintain, on a repository it names. It
+  needs `metadata: read`. A person, another owner's agent and anyone who is an admin there are `403`.
+- `POST /api/v3/agents/:org/:name/token` → `201` with one new `"token"`, shown once. Every token the
+  agent had ends, with the web sessions and connected apps they opened; its grant, its roles and the
+  agents it made stay. A session a runner holds keeps its own token until that ends, within an hour.
+  `409` for a revoked or retired agent: this never restores one.
+- `POST /api/v3/agents/:org/:name/revoke`, which stops the agents it made too, whatever their grants.
+
+The agent must have a grant, and it must fit inside the token: `403` otherwise. That the person still
+owns the organization is checked on each call. A full-access token or a session does all of this too.
 
 ## Path grants
 

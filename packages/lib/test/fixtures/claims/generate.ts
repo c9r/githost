@@ -97,6 +97,7 @@ const session: Sub = {
   owner: null,
   chain: [],
   token: null,
+  credential: { kind: "signed-in" },
   session: null,
   grantVersion: null,
 };
@@ -107,6 +108,7 @@ const fullToken: Sub = {
   owner: 5,
   chain: [5],
   token: null,
+  credential: { kind: "session" },
   session: "sess-1",
   grantVersion: 3,
 };
@@ -122,7 +124,10 @@ const fineGrained: Sub = {
     repos: [7, 9],
     refs: ["refs/heads/main"],
     paths: ["docs/"],
+    expiresAt: NOW + 86_400_000,
+    agentsOrg: 21,
   },
+  credential: { kind: "connector" },
   session: null,
   grantVersion: null,
 };
@@ -134,6 +139,7 @@ const unrestricted: Sub = {
   owner: 5,
   chain: [5],
   token: null,
+  credential: { kind: "token", id: "tok-3" },
   session: null,
   grantVersion: 1,
 };

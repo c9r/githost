@@ -393,4 +393,5 @@ export {
   requireOwnerOrAdmin,
   requireRepoAdmin,
   requireRepoMaintainer,
+  requireWithin,
 };

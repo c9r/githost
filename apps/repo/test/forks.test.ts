@@ -52,6 +52,7 @@ function user(id: number, login: string): Principal {
     owner: null,
     chain: [],
     token: null,
+    credential: { kind: "signed-in" },
     session: null,
     grantVersion: null,
   };
@@ -787,7 +788,15 @@ describe("forks", () => {
       scopes: Record<string, "read" | "write">,
     ): Principal => ({
       ...user(OWNER, "upstreamer"),
-      token: { id: "t1", scopes, repos, refs: null, paths: null },
+      token: {
+        id: "t1",
+        scopes,
+        repos,
+        refs: null,
+        paths: null,
+        expiresAt: null,
+        agentsOrg: null,
+      },
     });
     const narrow = await createClaim(
       withToken([parentId], { contents: "read" }),
@@ -1187,7 +1196,10 @@ describe("forks", () => {
         repos,
         refs: null,
         paths: null,
+        expiresAt: null,
+        agentsOrg: null,
       },
+      credential: { kind: "signed-in" },
       session: null,
       grantVersion: null,
     });

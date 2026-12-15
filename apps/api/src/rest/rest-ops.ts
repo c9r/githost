@@ -155,9 +155,10 @@ async function callerOf(call: RestCall, asked: Meter): Promise<RestCaller> {
  * v3 router did (auth/can.ts fineGrainedWrite): its repositories and permissions describe
  * repositories, so a write that isn't a repository's is refused 403 unless it opts in. Creating a
  * repository does with every repository and administration: write (GitHub's rule; the Domain's
- * creator.ts checks it again); the caller's own inbox does. GraphQL is decided by its operation, not
- * its path: each names a repository, whose Domain decides, but createRepository, which takes
- * refuseNarrowCreate as REST's does (graphql-ops.ts). A new route is refused by default.
+ * creator.ts checks it again); the caller's own inbox does. Managing an organization's agents does
+ * for a token with its "agents: write", which auth checks against the agent. GraphQL is decided by its
+ * operation, not its path: each names a repository, whose Domain decides, but createRepository, which
+ * takes refuseNarrowCreate as REST's does (graphql-ops.ts). A new route is refused by default.
  */
 function refuseFineGrainedWrite(
   request: Request,
@@ -171,6 +172,13 @@ function refuseFineGrainedWrite(
   if (/^\/api\/v3\/(repos|repositories)\//.test(path)) return;
   if (/^\/api\/v3\/notifications(\/|$)/.test(path)) return;
   if (path === "/api/graphql") return;
+  if (
+    request.method === "POST" &&
+    token.agentsOrg !== null &&
+    (/^\/api\/v3\/orgs\/[^/]+\/agents\/?$/.test(path) ||
+      /^\/api\/v3\/agents\/[^/]+\/[^/]+\/(revoke|token)\/?$/.test(path))
+  )
+    return;
   if (
     request.method === "POST" &&
     /^\/api\/v3\/(user|orgs\/[^/]+)\/repos\/?$/.test(path)
