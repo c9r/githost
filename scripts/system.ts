@@ -63,6 +63,8 @@ export async function migrateSystem(
 }
 
 export interface SystemOptions {
+  /** Where the Workers' Build Outputs are (scripts/prebuild.ts's directory); the checkout when absent. */
+  readonly from?: string | undefined;
   /** The acceptance interface's admin token (api's ACCEPTANCE_TOKEN); "" refuses every call. */
   readonly acceptanceToken: string;
   /** This run's key material; fresh when absent. */
@@ -110,7 +112,7 @@ export function systemProjects(o: SystemOptions): Project[] {
     const w = WORKERS.find((x) => x.role === role);
     if (w === undefined) throw new Error(`no Worker ${role}`);
     return {
-      dir: join(ROOT, w.dir),
+      dir: join(o.from ?? ROOT, w.dir),
       text: textFor(role, keys, o),
       routes: localRoutes(w),
     };

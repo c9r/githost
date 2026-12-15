@@ -10,6 +10,7 @@
 //
 // Environment: PORT (default 8787), ACCEPTANCE_TOKEN (admin bearer token), GITHOST_STATE_DIR
 // (default: a fresh temporary directory per run, removed when serve stops),
+// GITHOST_PREBUILT=<dir> (build nothing: start from what `node scripts/prebuild.ts <dir>` made),
 // GITHOST_COUNT_SUBREQUESTS=1 (record each invocation's subrequests for tests/system/subrequests.ts),
 // ADMIN_CLAIM and AUTH_* (sign-in's providers), GITHOST_PLANS and GITHOST_STRIPE_* (plans and billing).
 //
@@ -51,6 +52,7 @@ import {
   systemProjects,
   systemRoles,
 } from "./system.ts";
+import { missingFrom } from "./prebuild.ts";
 import { vapidKeysIn } from "./vapid-keys.ts";
 import { ghLocalWorker, startWorkers } from "./workers.ts";
 
@@ -174,29 +176,46 @@ const egressPort = await freePort();
 
 // ---- build: wire.wasm, every Worker, and the native engine ----
 
-log(`building (state in ${state})`);
-const unlock = await lock();
+const prebuilt = env("GITHOST_PREBUILT");
 let engineBin: string | undefined;
 let runnerBin: string | undefined;
-try {
-  await buildWasm();
-  await Promise.all([
-    buildNative({
-      onBinary: (name, path) => {
-        if (name === "githost-engine") engineBin = path;
-        if (name === "githost-runner") runnerBin = path;
-      },
-    }),
-    Promise.resolve().then(() => {
-      buildSystem();
-    }),
-  ]);
-} catch (e) {
-  log(`build failed: ${String(e)}`);
+if (prebuilt !== undefined) {
+  log(`prebuilt, from ${prebuilt} (state in ${state})`);
+  const missing = missingFrom(prebuilt);
+  if (missing.length > 0) {
+    log(
+      `GITHOST_PREBUILT is missing ${missing.join(", ")}: run node scripts/prebuild.ts ${prebuilt}`,
+    );
+    await shutdown(1);
+  }
+  engineBin = join(prebuilt, "githost-engine");
+  runnerBin = join(prebuilt, "githost-runner");
+} else await buildHere();
+
+/** Build in the checkout, under its build lock. */
+async function buildHere(): Promise<void> {
+  log(`building (state in ${state})`);
+  const unlock = await lock();
+  try {
+    await buildWasm();
+    await Promise.all([
+      buildNative({
+        onBinary: (name, path) => {
+          if (name === "githost-engine") engineBin = path;
+          if (name === "githost-runner") runnerBin = path;
+        },
+      }),
+      Promise.resolve().then(() => {
+        buildSystem();
+      }),
+    ]);
+  } catch (e) {
+    log(`build failed: ${String(e)}`);
+    unlock();
+    await shutdown(1);
+  }
   unlock();
-  await shutdown(1);
 }
-unlock();
 if (engineBin === undefined) {
   log("cargo built no githost-engine");
   await shutdown(1);
@@ -269,22 +288,26 @@ const vapidPublicKey = (JSON.parse(vapidKeys) as { publicKey: string })
 vars.repo = { ...vars.repo, VAPID_KEYS: vapidKeys };
 vars.api = { ...vars.api, VAPID_PUBLIC_KEY: vapidPublicKey };
 vars.web = { ...vars.web, VAPID_PUBLIC_KEY: vapidPublicKey };
-const projects = systemProjects({ acceptanceToken: token, keys, vars }).map(
-  (p) =>
-    p.dir.endsWith("/apps/engine")
-      ? {
-          ...p,
-          dev: {
-            unsafeDirectSockets: [
-              {
-                host: "127.0.0.1",
-                port: egressPort,
-                entrypoint: "EngineEgress",
-              },
-            ],
-          },
-        }
-      : p,
+const projects = systemProjects({
+  acceptanceToken: token,
+  keys,
+  vars,
+  from: prebuilt,
+}).map((p) =>
+  p.dir.endsWith("/apps/engine")
+    ? {
+        ...p,
+        dev: {
+          unsafeDirectSockets: [
+            {
+              host: "127.0.0.1",
+              port: egressPort,
+              entrypoint: "EngineEgress",
+            },
+          ],
+        },
+      }
+    : p,
 );
 try {
   miniflare = await startWorkers({
