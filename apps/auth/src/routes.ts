@@ -1,8 +1,7 @@
-// Every route the auth Worker serves: its Account Domain's, and (with contract group b) its
-// service scope's. Each row says what the route accepts and how many subrequests it makes at most:
-// a fixed number, never one that grows with anything (the charter). worker-config.md's
-// `limits.subrequests` is taken from this table, and each route's bound test reads it, so the two
-// can't drift apart.
+// Every route the auth Worker serves: its Account Domain's and its service scope's. Each row says
+// what the route accepts and how many subrequests it makes at most: a fixed number, never one that
+// grows with anything (the charter). worker-config.md's `limits.subrequests` is taken from this
+// table, and each route's bound test reads it, so the two can't drift apart.
 //
 // Claims (design/account.md, "Routes"): a principal seal minted by auth; service claims from a named
 // issuer for a purpose; runner claims; a raw credential (the exchange routes only); or anonymous.
@@ -39,6 +38,7 @@ interface AuthRoute {
 const anonymous: AuthAccepts = { kind: "anonymous" };
 const principal: AuthAccepts = { kind: "principal" };
 const raw: AuthAccepts = { kind: "raw" };
+const runner: AuthAccepts = { kind: "runner" };
 const service = (iss: readonly AuthIssuer[], purpose: string): AuthAccepts => ({
   kind: "service",
   iss,
@@ -48,7 +48,7 @@ const service = (iss: readonly AuthIssuer[], purpose: string): AuthAccepts => ({
 /** The fronts: the Workers that turn an outside request into calls. */
 const FRONTS: readonly AuthIssuer[] = ["api", "mcp", "web", "git"];
 
-/** The Account Domain's routes (contract group a; the others join as they're written). */
+/** The Account Domain's routes. */
 const ACCOUNT_ROUTES: readonly AuthRoute[] = [
   {
     aspect: "account",
@@ -181,6 +181,380 @@ const ACCOUNT_ROUTES: readonly AuthRoute[] = [
     summary:
       "`owner/name` to the agent's id, at the owner's object. A name that isn't one answers the same 404 as one the caller may not see.",
   },
+  {
+    aspect: "connector",
+    method: "POST",
+    path: "/connector/codes",
+    accepts: [principal, service(["auth"], "consent")],
+    subrequests: 0,
+    summary:
+      "A signed-in person approves a client: a one-use code bound to the client, its redirect and its PKCE challenge.",
+  },
+  {
+    aspect: "connector",
+    method: "POST",
+    path: "/connector/token",
+    accepts: [raw],
+    subrequests: 0,
+    summary:
+      "A code or refresh token (the bearer) to an access token and a new refresh token.",
+  },
+  {
+    aspect: "connector",
+    method: "GET",
+    path: "/connector/grants",
+    accepts: [principal, service(["auth"], "connections")],
+    subrequests: 0,
+    summary: "The clients this person has authorized.",
+  },
+  {
+    aspect: "connector",
+    method: "DELETE",
+    path: "/connector/grants/:id",
+    accepts: [principal, service(["auth"], "connections")],
+    subrequests: 0,
+    summary: "Revoke a grant and every token it issued.",
+  },
+  {
+    aspect: "tree",
+    method: "POST",
+    path: "/revoke",
+    accepts: [principal, service(["auth"], "cascade")],
+    subrequests: 0,
+    summary:
+      "Revoke this account and the agents it made: the `tree/revoke` saga carries the cascade, one child per run.",
+  },
+  {
+    aspect: "tree",
+    method: "POST",
+    path: "/retire",
+    accepts: [principal],
+    subrequests: 1,
+    summary:
+      "Retire an agent: its creator, a chain member, its person owner or an administrator; an org owner (whichMembers). The `tree/retire` saga hands its repositories back.",
+  },
+  {
+    aspect: "tree",
+    method: "PUT",
+    path: "/creator",
+    accepts: [principal],
+    subrequests: 1,
+    summary: "Adopt an agent: its owner, or an org owner (whichMembers).",
+  },
+  {
+    aspect: "tree",
+    method: "POST",
+    path: "/tree/children",
+    accepts: [service(["auth"], "tree")],
+    subrequests: 0,
+    summary: "A creator records a child (a saga's step).",
+  },
+  {
+    aspect: "tree",
+    method: "DELETE",
+    path: "/tree/children/:id",
+    accepts: [service(["auth"], "tree")],
+    subrequests: 0,
+    summary: "A creator drops a child (a saga's step).",
+  },
+  {
+    aspect: "agents",
+    method: "POST",
+    path: "/agents",
+    accepts: [principal],
+    subrequests: 4,
+    summary:
+      "Create an owned agent: its POST /, its first token, the creator's child record; and D1's takeIdBlock once per 1,024 agents.",
+  },
+  {
+    aspect: "agents",
+    method: "GET",
+    path: "/agents",
+    accepts: [principal, service(FRONTS, "agents")],
+    subrequests: 1,
+    summary:
+      "A page of the owner's agents with their session, usage and budget; for an org, whichMembers marks creators who left.",
+  },
+  {
+    aspect: "runner",
+    method: "POST",
+    path: "/runners",
+    accepts: [principal],
+    subrequests: 1,
+    summary:
+      "Register a runner: the person itself, or an org owner (whichMembers). Its credential is answered once.",
+  },
+  {
+    aspect: "runner",
+    method: "GET",
+    path: "/runners",
+    accepts: [principal],
+    subrequests: 1,
+    summary:
+      "The account's runners: the person itself, or an org member (whichMembers).",
+  },
+  {
+    aspect: "runner",
+    method: "GET",
+    path: "/runners/:id",
+    accepts: [principal],
+    subrequests: 1,
+    summary: "One runner.",
+  },
+  {
+    aspect: "runner",
+    method: "PUT",
+    path: "/runners/:id/capacity",
+    accepts: [principal],
+    subrequests: 1,
+    summary: "Size a runner (1 to 64 sessions).",
+  },
+  {
+    aspect: "runner",
+    method: "DELETE",
+    path: "/runners/:id",
+    accepts: [principal],
+    subrequests: 1,
+    summary: "Remove a runner; its credential stops working at once.",
+  },
+  {
+    aspect: "runner",
+    method: "POST",
+    path: "/runner/verify",
+    accepts: [raw],
+    subrequests: 0,
+    summary:
+      "A runner credential (the bearer) to runner claims for its RunnerQueue.",
+  },
+  {
+    aspect: "runner",
+    method: "POST",
+    path: "/runners/pick",
+    accepts: [service(["auth"], "session")],
+    subrequests: 0,
+    summary: "Choose a runner for an owned agent's session, at the owner.",
+  },
+  {
+    aspect: "session",
+    method: "POST",
+    path: "/session",
+    accepts: [principal],
+    subrequests: 2,
+    summary:
+      "Start the agent's session (mayRun: an administrator, its person owner or its chain): the owner's /runners/pick, then RunnerQueue's enqueue.",
+  },
+  {
+    aspect: "session",
+    method: "DELETE",
+    path: "/session",
+    accepts: [principal],
+    subrequests: 1,
+    summary: "Stop it: RunnerQueue's stop job.",
+  },
+  {
+    aspect: "session",
+    method: "PUT",
+    path: "/session/goal",
+    accepts: [principal],
+    subrequests: 1,
+    summary: "Set or clear its goal, with a message: RunnerQueue's wake.",
+  },
+  {
+    aspect: "session",
+    method: "PUT",
+    path: "/session/role",
+    accepts: [principal],
+    subrequests: 1,
+    summary: "Set or clear its guide: RunnerQueue's wake.",
+  },
+  {
+    aspect: "session",
+    method: "POST",
+    path: "/session/undo",
+    accepts: [service(["auth"], "session")],
+    subrequests: 0,
+    summary: "Undo a start whose enqueue failed: the start's own compensation.",
+  },
+  {
+    aspect: "session",
+    method: "GET",
+    path: "/session",
+    accepts: [principal, service(FRONTS, "session")],
+    subrequests: 0,
+    summary: "The agent's current session: mayRun, or the agent itself.",
+  },
+  {
+    aspect: "session",
+    method: "GET",
+    path: "/session/list",
+    accepts: [principal, service(FRONTS, "session")],
+    subrequests: 0,
+    summary: "A page of the agent's sessions, newest first.",
+  },
+  {
+    aspect: "session",
+    method: "GET",
+    path: "/session/token",
+    accepts: [runner],
+    subrequests: 0,
+    summary: "The live session's token, for the runner that holds it.",
+  },
+  {
+    aspect: "session",
+    method: "POST",
+    path: "/session/moved",
+    accepts: [service(["auth"], "runner-queue/moved")],
+    subrequests: 0,
+    summary:
+      "A runner moved the session (githost-session-moved): applied if its seq is newer.",
+  },
+  {
+    aspect: "session",
+    method: "POST",
+    path: "/session/wake-check",
+    accepts: [service(["auth"], "inbox/wake")],
+    subrequests: 6,
+    summary:
+      "The wake consumer asks whether these authors may wake the agent, and where its session runs.",
+  },
+  {
+    aspect: "session",
+    method: "POST",
+    path: "/session/heard",
+    accepts: [service(["auth"], "inbox/wake")],
+    subrequests: 0,
+    summary: "The agent took its inbox (a took message).",
+  },
+  {
+    aspect: "usage",
+    method: "POST",
+    path: "/session/usage",
+    accepts: [principal],
+    subrequests: 1,
+    summary:
+      "The agent reports its turns' usage; its owner's listing is told (one Queue send).",
+  },
+  {
+    aspect: "transcript",
+    method: "GET",
+    path: "/transcripts/:session",
+    accepts: [principal, service(FRONTS, "session")],
+    subrequests: 1,
+    summary: "A page of a session's transcript (R2).",
+  },
+  {
+    aspect: "transcript",
+    method: "PUT",
+    path: "/transcripts/:session",
+    accepts: [runner],
+    subrequests: 0,
+    summary: "Check where a transcript part starts: the session's runner only.",
+  },
+  {
+    aspect: "transcript",
+    method: "POST",
+    path: "/transcripts/:session",
+    accepts: [runner],
+    subrequests: 1,
+    summary: "Append a transcript part (R2 put): the session's runner only.",
+  },
+  {
+    aspect: "budget",
+    method: "GET",
+    path: "/budget",
+    accepts: [principal, service(FRONTS, "budget")],
+    subrequests: 0,
+    summary:
+      "The budget, its spend and its allotments, with a page of its ledger.",
+  },
+  {
+    aspect: "budget",
+    method: "PUT",
+    path: "/budget/children/:id",
+    accepts: [principal],
+    subrequests: 1,
+    summary:
+      "Allot a child agent a budget, or unlimited: the child's /budget/fund.",
+  },
+  {
+    aspect: "budget",
+    method: "POST",
+    path: "/budget/fund",
+    accepts: [principal, service(["auth"], "budget")],
+    subrequests: 1,
+    summary:
+      "Fund this agent: its person owner, an administrator, an org owner (whichMembers), or its creator's allotment.",
+  },
+  {
+    aspect: "budget",
+    method: "POST",
+    path: "/budget/below/spend",
+    accepts: [service(["auth"], "budget")],
+    subrequests: 0,
+    summary: "What an agent spent from this budget (auth `budget`, for that agent).",
+  },
+  {
+    aspect: "plan",
+    method: "GET",
+    path: "/plan/usage",
+    accepts: [principal, service(FRONTS, "plan")],
+    subrequests: 2,
+    summary:
+      "Usage against the plan: the payer's Tenant's GET /usage, and for an agent its payer's Account.",
+  },
+  {
+    aspect: "plan",
+    method: "PUT",
+    path: "/plan",
+    accepts: [principal, service(["auth"], "stripe")],
+    subrequests: 1,
+    summary:
+      "Set the plan: an administrator, or billing. `account/plan` reaches the Tenant, acked, before this answers.",
+  },
+  {
+    aspect: "billing",
+    method: "GET",
+    path: "/billing",
+    accepts: [principal],
+    subrequests: 1,
+    summary:
+      "The subscription: the person itself, or an org owner (whichMembers).",
+  },
+  {
+    aspect: "billing",
+    method: "POST",
+    path: "/billing/checkout",
+    accepts: [principal],
+    subrequests: 2,
+    summary: "A Stripe Checkout URL: Stripe, and whichMembers for an org.",
+  },
+  {
+    aspect: "billing",
+    method: "POST",
+    path: "/billing/portal",
+    accepts: [principal],
+    subrequests: 2,
+    summary:
+      "A Stripe billing portal URL: Stripe, and whichMembers for an org.",
+  },
+  {
+    aspect: "billing",
+    method: "POST",
+    path: "/billing/stripe",
+    accepts: [service(["auth"], "stripe")],
+    subrequests: 0,
+    summary:
+      "A Stripe event whose signature auth's service scope checked: queued for the billing actor.",
+  },
+  {
+    aspect: "notice",
+    method: "GET",
+    path: "/notice",
+    accepts: [principal],
+    subrequests: 0,
+    summary:
+      "The account's notice: a plan limit near or reached, a failed payment.",
+  },
 ];
 
 /** auth's queue consumers: each message's subrequests at most, and the batch it takes. */
@@ -270,9 +644,9 @@ const FORWARDED: readonly AuthForwarded[] = [
     method: "POST",
     path: "/oauth/token",
     forwarders: ["web", "mcp"],
-    subrequests: 2,
+    subrequests: 1,
     summary:
-      "A code or refresh token to an access token: the grant in signin, then the account's token.",
+      "A code or refresh token to an access token: the account's /connector/token (the code names its account).",
   },
   {
     method: "GET",
@@ -401,7 +775,7 @@ const SERVICE_ROUTES: readonly AuthRoute[] = [
     accepts: [service(["web"], "consent")],
     subrequests: 1,
     summary:
-      "Approve or deny: the grant goes to signin, and the answer is the client's redirect.",
+      "Approve or deny: the account's /connector/codes makes the code; the answer is the client's redirect.",
   },
   {
     aspect: "oauth",
@@ -409,16 +783,17 @@ const SERVICE_ROUTES: readonly AuthRoute[] = [
     path: "/connections",
     accepts: [service(["web", "api"], "connections")],
     subrequests: 1,
-    summary: "The OAuth clients the signed-in person has authorized.",
+    summary:
+      "The OAuth clients the signed-in person has authorized: the account's /connector/grants.",
   },
   {
     aspect: "oauth",
     method: "DELETE",
     path: "/connections/:id",
     accepts: [service(["web", "api"], "connections")],
-    subrequests: 2,
+    subrequests: 1,
     summary:
-      "Disconnect a client: the grant in signin, then its token at the account.",
+      "Disconnect a client: the account's DELETE /connector/grants/:id ends its tokens.",
   },
 ];
 

@@ -1,0 +1,232 @@
+// The agents, tree, runner and connector aspects' contract fixtures.
+
+import type * as Agents from "../../src/agents/agents.ts";
+import type * as Connector from "../../src/connector/connector.ts";
+import type * as Runner from "../../src/runner/runner.ts";
+import { ACCOUNTS, type Fixture } from "./fixture.ts";
+
+const agentKey: Agents.Key = {
+  accountId: ACCOUNTS.agent,
+  ownerId: ACCOUNTS.person,
+  name: "scout",
+  login: "mona/scout",
+  revoked: false,
+};
+
+const create: Fixture<Agents.CreateBody, Agents.Created> = {
+  name: "a person creates an agent",
+  method: "POST",
+  route: "/agents",
+  path: "/agents",
+  account: "person",
+  caller: { kind: "seal", as: "person", token: "session" },
+  body: { name: "builder", displayName: null, budget: null },
+  status: 201,
+  answer: {
+    agent: {
+      accountId: ACCOUNTS.agent + 1,
+      ownerId: ACCOUNTS.person,
+      name: "builder",
+      login: "mona/builder",
+      revoked: false,
+    },
+    token: {
+      token: "ghp_",
+      view: {
+        accountId: ACCOUNTS.agent + 1,
+        tokenId: "t1",
+        kind: "p",
+        name: "first",
+        full: true,
+        permissions: {},
+        repositories: "all",
+        refs: null,
+        paths: null,
+        expiresAt: null,
+        lastUsedAt: null,
+        revokedAt: null,
+        createdAt: 0,
+      },
+    },
+  },
+  match: [],
+};
+
+const createTaken: Fixture<Agents.CreateBody, Agents.Created> = {
+  name: "an agent's name taken among its owner's live agents is refused",
+  method: "POST",
+  route: "/agents",
+  path: "/agents",
+  account: "person",
+  caller: { kind: "seal", as: "person", token: "session" },
+  body: { name: "scout", displayName: null, budget: null },
+  status: 422,
+  answer: { type: "already_exists", message: "mona/scout already exists" },
+  match: ["type"],
+};
+
+const createElsewhere: Fixture<Agents.CreateBody, Agents.Created> = {
+  name: "someone else can't create an agent of mine",
+  method: "POST",
+  route: "/agents",
+  path: "/agents",
+  account: "person",
+  caller: { kind: "seal", as: "stranger", token: "session" },
+  body: { name: "spy", displayName: null, budget: null },
+  status: 403,
+  answer: { message: "Forbidden" },
+  match: ["message"],
+};
+
+const list: Fixture<null, Agents.Page> = {
+  name: "a person lists their agents",
+  method: "GET",
+  route: "/agents",
+  path: "/agents?limit=30",
+  account: "person",
+  caller: { kind: "seal", as: "person", token: "session" },
+  body: null,
+  status: 200,
+  answer: {
+    agents: [
+      {
+        key: agentKey,
+        displayName: "scout",
+        createdAt: 0,
+        creatorId: ACCOUNTS.person,
+        creatorLeft: false,
+        session: { state: "none", since: null, session: null },
+        usage: null,
+        budget: null,
+      },
+    ],
+    next: null,
+    total: 1,
+  },
+  match: ["next", "total"],
+};
+
+const retire: Fixture<Agents.RetireBody, null> = {
+  name: "an agent's person owner retires it",
+  method: "POST",
+  route: "/retire",
+  path: "/retire",
+  account: "agent",
+  caller: { kind: "seal", as: "person", token: "session" },
+  body: { reason: null },
+  status: 202,
+  answer: null,
+  match: [],
+};
+
+const child: Fixture<Agents.ChildBody, null> = {
+  name: "auth records a child at its creator",
+  method: "POST",
+  route: "/tree/children",
+  path: "/tree/children",
+  account: "person",
+  caller: { kind: "service", iss: "auth", purpose: "tree", for: "person" },
+  body: { childId: ACCOUNTS.agent },
+  status: 204,
+  answer: null,
+  match: [],
+};
+
+const runnerView: Runner.View = {
+  id: "r1",
+  name: "laptop",
+  kind: "local",
+  capacity: 4,
+  createdAt: 0,
+  createdBy: ACCOUNTS.person,
+  lastUsedAt: null,
+  revokedAt: null,
+};
+
+const register: Fixture<Runner.CreateBody, Runner.Created> = {
+  name: "a person registers a runner",
+  method: "POST",
+  route: "/runners",
+  path: "/runners",
+  account: "person",
+  caller: { kind: "seal", as: "person", token: "session" },
+  body: { name: "laptop", kind: "local", capacity: null },
+  status: 201,
+  answer: { runner: runnerView, token: "ghn_" },
+  match: [],
+};
+
+const capacity: Fixture<Runner.Capacity, Runner.View> = {
+  name: "a capacity past 64 is refused",
+  method: "PUT",
+  route: "/runners/:id/capacity",
+  path: "/runners/r1/capacity",
+  account: "person",
+  caller: { kind: "seal", as: "person", token: "session" },
+  body: { capacity: 65 },
+  status: 422,
+  answer: { type: "invalid", message: "capacity is 1 to 64" },
+  match: ["type"],
+};
+
+const verifyRunner: Fixture<null, Runner.Verified> = {
+  name: "a runner's credential verifies to runner claims",
+  method: "POST",
+  route: "/runner/verify",
+  path: "/runner/verify",
+  account: "person",
+  caller: { kind: "raw", as: "person", token: "runner" },
+  body: null,
+  status: 200,
+  answer: { seal: "", runner: "r1", ownerId: ACCOUNTS.person },
+  match: ["runner", "ownerId"],
+};
+
+const pick: Fixture<Runner.PickBody, Runner.Pick> = {
+  name: "the owner picks a runner for its agent's session",
+  method: "POST",
+  route: "/runners/pick",
+  path: "/runners/pick",
+  account: "person",
+  caller: { kind: "service", iss: "auth", purpose: "session", for: "agent" },
+  body: { agentId: ACCOUNTS.agent, runner: null },
+  status: 200,
+  answer: { picked: false, why: "none" },
+  match: ["picked", "why"],
+};
+
+const code: Fixture<Connector.CodeBody, Connector.Code> = {
+  name: "auth's consent makes a code at the person",
+  method: "POST",
+  route: "/connector/codes",
+  path: "/connector/codes",
+  account: "person",
+  caller: { kind: "service", iss: "auth", purpose: "consent", for: "person" },
+  body: {
+    clientId: "https://client.example/metadata.json",
+    clientName: "Client",
+    redirectUri: "http://127.0.0.1:33418/callback",
+    scopes: ["repo"],
+    resource: "http://127.0.0.1/mcp",
+    codeChallenge: "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM",
+  },
+  status: 201,
+  answer: { code: "", expiresAt: 0 },
+  match: [],
+};
+
+const AGENTS_FIXTURES = [
+  create,
+  createTaken,
+  createElsewhere,
+  list,
+  retire,
+  child,
+  register,
+  capacity,
+  verifyRunner,
+  pick,
+  code,
+] as const;
+
+export { AGENTS_FIXTURES };
