@@ -149,7 +149,7 @@ describe("in a session they signed in to, and on nothing a token is or opened", 
       expect([201, 409]).toContain((await construct(who)).status);
   });
 
-  it("a person connects an app, and may decline on anything", async () => {
+  it("a person connects an app, and may decline with a token", async () => {
     const asked = await SELF.fetch(
       ORIGIN +
         "/oauth/authorize?" +
@@ -173,6 +173,12 @@ describe("in a session they signed in to, and on nothing a token is or opened", 
     const answer = (claim: string, approve: boolean) =>
       atService(claim, "POST", "/service/oauth/consent", { request, approve });
     for (const [what, claim] of await notSignedIn("person", "web", "consent")) {
+      // A connected app isn't a person here at all: it answers no request, either way.
+      if (what === "a connected app") {
+        expect((await answer(claim, true)).status).toBe(403);
+        expect((await answer(claim, false)).status).toBe(403);
+        continue;
+      }
       expectRefused(await answer(claim, true), what);
       expect((await answer(claim, false)).status, what).toBe(200);
     }
