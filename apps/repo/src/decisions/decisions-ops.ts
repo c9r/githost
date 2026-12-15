@@ -28,6 +28,7 @@ import * as MergeSql from "../merge/merge-sql.ts";
 import * as PullsOps from "../pulls/pulls-ops.ts";
 import * as PullsSql from "../pulls/pulls-sql.ts";
 import type * as Pulls from "../pulls/pulls.ts";
+import type * as Actions from "../repo/actions.ts";
 import type * as Repo from "../repo/repo.ts";
 import * as StoredSql from "../stored/stored-sql.ts";
 import * as Decisions from "./decisions.ts";
@@ -971,16 +972,33 @@ function sweep(access: Repo.ContextAccess, now: number): number | null {
 const SWEEP_PAGE = 100;
 
 export type { Restorable };
-/** A merge decision's pull's base branch (approving it turns auto-merge on there); else null. */
-function mergeBaseOf(access: Repo.ContextAccess, id: number): string | null {
+/**
+ * What taking `act` on decision `id` asks of can(), as the thing it does would:
+ * - approving a merge turns auto-merge on: pulls:merge, on the pull's base;
+ * - approving or giving feedback on a review submits the review: a pull request's write, not an
+ *   issue's. Whether it's a verdict, and the base's branch, are judged as it's submitted (a reader's
+ *   approval is kept as a comment), so this asks no role a reader lacks;
+ * - anything else is the decision's own: issues:write.
+ */
+function permissionOf(
+  access: Repo.ContextAccess,
+  id: number,
+  act: Decisions.Act,
+): { readonly action: Actions.Action; readonly ref?: string } {
   const { sql } = access.context;
   const d = DecisionsSql.select(sql, id);
-  if (d === undefined || d.kind !== "merge") return null;
-  return PullsSql.selectRow(sql, d.subject)?.baseRef ?? null;
+  if (d?.kind === "merge" && act === "approve") {
+    const base = PullsSql.selectRow(sql, d.subject)?.baseRef;
+    if (base !== undefined)
+      return { action: "pulls:merge", ref: "refs/heads/" + base };
+  }
+  if (d?.kind === "review" && (act === "approve" || act === "feedback"))
+    return { action: "pulls:write" };
+  return { action: "issues:write" };
 }
 
 export {
-  mergeBaseOf,
+  permissionOf,
   deciderOf,
   read,
   list,

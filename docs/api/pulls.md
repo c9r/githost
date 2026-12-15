@@ -388,7 +388,7 @@ the new base's rule keeps approvals when the change moves (`dismiss_stale_review
 reviewer may approve into the new base (a credential or grant held to `feature/*` never counts
 toward `main`); and the new base brings in no commit they weren't shown. That last is so when the
 old base's tip is the new one's, or when a pull request merged the old base into the new one, and
-the old base wasn't rewritten since the approval. So a stacked pull request keeps its reviews when
+neither branch was rewritten since. So a stacked pull request keeps its reviews when
 the one below it merges, and moving one from `dev` to a `main` that `dev` is ahead of asks for them
 again. Every other approval becomes `DISMISSED`, and isn't restored: ask for a new review. Change
 requests stand. The pull request leaves the merge queue, an approved merge decision opens again,

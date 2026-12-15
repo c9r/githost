@@ -102,6 +102,7 @@ function pusherOf(
         ? "owner"
         : "collaborator",
     chain: write.chain,
+    refs: null,
   };
 }
 

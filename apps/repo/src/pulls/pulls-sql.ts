@@ -1252,31 +1252,6 @@ function selectStaleApprovals(
     .toArray();
 }
 
-/**
- * Whether a pull of this repository's branch `head`, at `oid`, merged into `base`: everything
- * `head` held at `oid` went through `base`'s own gate.
- */
-function hasLanded(
-  sql: SqlStorage,
-  repoId: number,
-  head: string,
-  base: string,
-  oid: Repo.Oid,
-): boolean {
-  return (
-    sql
-      .exec(
-        "SELECT number FROM pulls WHERE head_repo_id = ? AND head_ref = ? AND base_ref = ? " +
-          "AND head_oid = ? AND merged_at IS NOT NULL LIMIT 1",
-        repoId,
-        head,
-        base,
-        oid,
-      )
-      .toArray().length > 0
-  );
-}
-
 /** Whether githost itself ever dismissed review `reviewId` (a push or a new base; no actor). */
 function wasDismissedByGithost(sql: SqlStorage, reviewId: number): boolean {
   return (
@@ -2215,7 +2190,6 @@ export {
   countUnresolvedThreads,
   selectStanding,
   selectStaleApprovals,
-  hasLanded,
   wasDismissedByGithost,
   baseChangedSince,
   selectHeadAct,

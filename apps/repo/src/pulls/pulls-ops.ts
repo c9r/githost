@@ -520,7 +520,7 @@ interface PullEdit {
   readonly mentions: readonly Repo.AccountId[];
 }
 
-/** Whether a verdict by `acting` is inside the branches they're held to (unknown: can() judged it). */
+/** Whether a verdict by `acting` is inside the branches they're held to; never when that's unknown. */
 function mayJudge(acting: Issues.Acting, base: string): boolean {
   return acting.act.credential.refs.every((list) =>
     matchesAny("refs/heads/" + base, list),
@@ -533,14 +533,7 @@ function dismissApprovals(
   row: PullsSql.PullRow,
   now: number,
 ): void {
-  const { sql, entity } = access.context;
-  const from = "refs/heads/" + row.baseRef;
-  const tip = RefsSql.selectLastTip(sql, from);
-  const landed =
-    keepApprovals &&
-    tip !== null &&
-    (tip === to.oid ||
-      PullsSql.hasLanded(sql, entity.repoId, row.baseRef, to.ref, tip));
+  const { sql } = access.context;
   for (const r of PullsSql.selectStaleApprovals(
     sql,
     row.number,
@@ -1241,7 +1234,7 @@ function settleReview(
     commitOid,
     teams,
     chain: acting.chain ?? [],
-    refs: acting.refs ?? null,
+    refs: acting.refs,
     delegatedBy,
     at: now,
     reach: IssuesReach.storedReach(reach),

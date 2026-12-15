@@ -1308,6 +1308,64 @@ describe("decisions over HTTP", () => {
     ]);
   });
 
+  it("takes a review decision only from a credential that may write pull requests, as a review is", async () => {
+    const { stub, repoId } = await repo(
+      "public",
+      fakes(new Map([[MEMBER, "write"]])),
+    );
+    await call(stub, OWNER, "POST", "/pulls", {
+      title: "Wrap the header",
+      head: { ref: "wrap", oid: B, repoId },
+      base: { ref: "main", oid: A, repoId },
+    });
+    await call(stub, OWNER, "POST", "/pulls/1/requested_reviewers", {
+      accounts: [MEMBER],
+    });
+    const mine = await call(stub, MEMBER, "GET", "/decisions?for=me");
+    const id = String(
+      (mine.body as { items: readonly { id: number }[] }).items[0]?.id,
+    );
+    const act = async (
+      scopes: Readonly<Record<string, "read" | "write">>,
+      body: unknown,
+    ): Promise<number> => {
+      const seal = await testSeal({
+        iss: "auth",
+        key: TEST_KEYS.authPrivate,
+        sub: {
+          ...user(MEMBER),
+          token: {
+            id: "t",
+            scopes,
+            repos: "all",
+            refs: null,
+            paths: null,
+            expiresAt: null,
+            agentsOrg: null,
+          },
+        },
+      });
+      const res = await stub.fetch("https://repo/decisions/" + id, {
+        method: "POST",
+        headers: {
+          Authorization: "Bearer " + seal,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify(body),
+      });
+      await res.text();
+      return res.status;
+    };
+    // Answered as any token without the permission is: the thing isn't there for it.
+    const issues = { issues: "write" } as const;
+    expect(await act(issues, { action: "approve" })).toBe(404);
+    expect(await act(issues, { action: "feedback", note: "Split it." })).toBe(
+      404,
+    );
+    const pulls = { pull_requests: "write" } as const;
+    expect(await act(pulls, { action: "approve" })).toBe(200);
+  });
+
   it("asks a requested reviewer, lists it for them, takes their approval as the review, and reads it anonymously", async () => {
     const { stub, repoId } = await repo(
       "public",
@@ -1755,7 +1813,8 @@ describe("a pull's new base", () => {
   async function landOne(s: Stack): Promise<void> {
     await s.sql((db) => {
       db.exec(
-        "UPDATE pulls SET merged_at = 1, merged_oid = ? WHERE number = 1",
+        "UPDATE pulls SET merged_at = ?, merged_oid = ? WHERE number = 1",
+        Date.now(),
         M,
       );
     });
@@ -1781,6 +1840,13 @@ describe("a pull's new base", () => {
       db.exec("UPDATE pulls SET head_oid = ? WHERE number = 1", "8".repeat(40));
     });
     await landOne(s);
+    expect((await s.rebase("main")).review).toBe("DISMISSED");
+  });
+
+  it("dismisses an approval when the new base was rewritten after the lower pull landed there", async () => {
+    const s = await stack();
+    await landOne(s);
+    await s.push("main", M, A, true);
     expect((await s.rebase("main")).review).toBe("DISMISSED");
   });
 
