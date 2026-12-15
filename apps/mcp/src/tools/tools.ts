@@ -44,6 +44,14 @@ import {
   transcript,
 } from "./supervisor-tools.ts";
 import type { Tool } from "./tool.ts";
+import {
+  compare,
+  listTree,
+  log,
+  pullFiles,
+  readFile,
+  search,
+} from "./code-tools.ts";
 import { unwatch, watch } from "./watch-tools.ts";
 
 /** The agents' tools that are ported, in the gateway's AGENT_TOOLS order. */
@@ -58,7 +66,13 @@ const AGENT_TOOLS: readonly Tool[] = [
   repos,
   record,
   project,
+  readFile,
+  listTree,
+  log,
+  compare,
+  search,
   pullRequest,
+  pullFiles,
   openPullRequest,
   updatePullRequest,
   reviewPullRequest,

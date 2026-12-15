@@ -8023,7 +8023,7 @@ export const area: Area = {
       main: "apps/gateway/src/mcp/mcp.ts:302",
       check:
         "/mcp takes credentials only in Authorization (no session cookie reaches a tool); none is 401 with the RFC 9728 resource_metadata challenge.",
-      system: "apps/mcp/src/transport/transport-ops.ts:475",
+      system: "apps/mcp/src/transport/transport-ops.ts:484",
       anchor:
         'const credential = bearerOf(request.headers.get("authorization"));',
       status: "same",
@@ -8073,7 +8073,7 @@ export const area: Area = {
       main: "apps/gateway/src/mcp/mcp.ts:463",
       check:
         "tools/list answers only after the bearer verifies (401 otherwise); initialize/server/discover/ping need only an Authorization header.",
-      system: "apps/mcp/src/transport/transport-ops.ts:500",
+      system: "apps/mcp/src/transport/transport-ops.ts:509",
       anchor: "const who = await authenticate(env, credential, req);",
       status: "different",
       how: "Every method, initialize and ping included, is answered only after the credential verifies (401 'bad credentials', :501-502). Stronger.",
@@ -8085,7 +8085,7 @@ export const area: Area = {
       main: "apps/gateway/src/mcp/mcp.ts:189",
       check:
         "The tools a caller may list and call depend on its credential: an agent/person token gets AGENT_TOOLS + SUPERVISOR_TOOLS; a connector only CONNECTOR_TOOLS, plus VIEW_TOOLS when its client draws views; tools/call of any other name is 'unknown tool' (mcp.ts:479-489).",
-      system: "apps/mcp/src/tools/tools.ts:110",
+      system: "apps/mcp/src/tools/tools.ts:124",
       anchor:
         "function toolsFor(connector: boolean, views: boolean): readonly Tool[] {",
       status: "same",
@@ -8098,7 +8098,7 @@ export const area: Area = {
       main: "apps/gateway/src/mcp/mcp.ts:553",
       check:
         "resources/list and resources/read (the views' pages) answer only a connector; others get method not found.",
-      system: "apps/mcp/src/transport/transport-ops.ts:392",
+      system: "apps/mcp/src/transport/transport-ops.ts:401",
       anchor: "if (!isConnector(call.caller.principal) || !drawsViews(call))",
       status: "different",
       how: "Only a connector whose client draws views (stricter).",
@@ -8110,7 +8110,7 @@ export const area: Area = {
       main: "apps/gateway/src/mcp/mcp.ts:218",
       check:
         "A 2025 client's view capability is remembered in Mcp-Session-Id sealed with AUTH_SECRET (purpose 'githost mcp-session v1', 30 days); a missing or bad id means no views, and an agent's token never gets one (mcp.ts:432).",
-      system: "apps/mcp/src/transport/transport-ops.ts:438",
+      system: "apps/mcp/src/transport/transport-ops.ts:447",
       anchor: "async function sessionOf(",
       status: "different",
       how: "A random 32-byte id in SessionDomain, read on the caller's seal; an id opened by another principal answers 404 (apps/mcp/src/session/session-domain.ts:302-303); agents get none (transport-ops.ts:198). As strong (bound to its principal, not just sealed).",
@@ -8148,7 +8148,7 @@ export const area: Area = {
       main: "apps/gateway/src/mcp/tools.ts:211",
       check:
         "Every tool result over MAX_TEXT (90,000 chars) has its longest strings cut to fit (fitResult) and is refused only if its structure alone is over.",
-      system: "apps/mcp/src/tools/tool.ts:165",
+      system: "apps/mcp/src/tools/tool.ts:175",
       anchor: "if (text.length > MAX_TEXT) {",
       status: "same",
       how: "",
@@ -8423,9 +8423,10 @@ export const area: Area = {
       main: "apps/gateway/src/mcp/tools.ts:493",
       check:
         "MCP `read_file` acts as the caller through GET /api/repos/:repo/blob, so that route's authorization applies to the tool.",
-      system: null,
-      status: "missing",
-      how: "Tool not ported: apps/mcp/src/tools/tools.ts:49-97 registers no `read_file`, nor the connector's `record` read=file (tools.ts:3310). No hole (nothing to call), but the check and the tool are absent.",
+      system: "apps/mcp/src/tools/code-tools.ts:247",
+      anchor: "codeClient.stream(code(ctx, token)",
+      status: "same",
+      how: "",
       owner: "plat-record",
     },
     {
@@ -8434,9 +8435,10 @@ export const area: Area = {
       main: "apps/gateway/src/mcp/tools.ts:564",
       check:
         "MCP `list_tree` acts as the caller through GET /api/repos/:repo/tree (limit 1..2000, tools.ts:589), so that route's authorization applies to the tool.",
-      system: null,
-      status: "missing",
-      how: "Tool not ported: apps/mcp/src/tools/tools.ts:49-97 registers no `list_tree`. No hole (nothing to call), but the check and the tool are absent.",
+      system: "apps/mcp/src/tools/code-tools.ts:334",
+      anchor: '"tree"',
+      status: "same",
+      how: "",
       owner: "plat-record",
     },
     {
@@ -8445,9 +8447,10 @@ export const area: Area = {
       main: "apps/gateway/src/mcp/tools.ts:607",
       check:
         "MCP `log` acts as the caller through GET /api/repos/:repo/commits (limit 1..100, tools.ts:633), so that route's authorization applies to the tool.",
-      system: null,
-      status: "missing",
-      how: "Tool not ported: apps/mcp/src/tools/tools.ts:49-97 registers no `log`. No hole (nothing to call), but the check and the tool are absent.",
+      system: "apps/mcp/src/tools/code-tools.ts:405",
+      anchor: '"history"',
+      status: "same",
+      how: "",
       owner: "plat-record",
     },
     {
@@ -8456,9 +8459,10 @@ export const area: Area = {
       main: "apps/gateway/src/mcp/tools.ts:658",
       check:
         "MCP `compare` acts as the caller through GET /api/repos/:repo/compare (page 1..1000, per_page 1..100; patches cut at MAX_PATCH 8,000 chars, tools.ts:390), so that route's authorization applies to the tool.",
-      system: null,
-      status: "missing",
-      how: "Tool not ported: apps/mcp/src/tools/tools.ts:49-97 registers no `compare`. No hole (nothing to call), but the check and the tool are absent.",
+      system: "apps/mcp/src/tools/code-tools.ts:477",
+      anchor: "files: true",
+      status: "same",
+      how: "",
       owner: "plat-record",
     },
     {
@@ -8467,9 +8471,10 @@ export const area: Area = {
       main: "apps/gateway/src/mcp/tools.ts:783",
       check:
         "MCP `pull_files` acts as the caller through GET …/pulls/:n/files (page 1..1000, per_page 1..100), so that route's authorization applies to the tool.",
-      system: null,
-      status: "missing",
-      how: "Tool not ported: apps/mcp/src/tools/tools.ts:49-97 registers no `pull_files`. No hole (nothing to call), but the check and the tool are absent.",
+      system: "apps/mcp/src/tools/code-tools.ts:536",
+      anchor: "PullsClient.get(collab(ctx, token)",
+      status: "different",
+      how: "Two reads as the caller, each authorized by the Repo object: the pull (S(mcp, collab)), then its diff on the code surface (S(mcp, code)) with the pull named, as the pull's files page reads it; main's one REST route did both. apps/mcp/test/tools.test.ts",
       owner: "plat-record",
     },
     {
@@ -8555,9 +8560,10 @@ export const area: Area = {
       main: "apps/gateway/src/mcp/tools.ts:1329",
       check:
         "MCP `search` refuses a query that names its own `repo:` (the repository must be the tool's repo argument, which is appended as repo:<full>), so a tool call can't widen past the named repository; page 1..100, per_page 1..100, at most 100 matches and 300-char fragments (tools.ts:1295-1316).",
-      system: null,
-      status: "missing",
-      how: "Tool not ported (agent or connector): apps/mcp/src/tools/tools.ts:49-97 registers no `search`.",
+      system: "apps/mcp/src/tools/code-tools.ts:606",
+      anchor: "repo:/.test(q)",
+      status: "different",
+      how: "The query naming its own repo: is refused before any read, as main's; the tool's repository is the code surface's `repo` (RepoService resolves it and the Repo authorizes the caller), so the search can't widen past it whatever the query says. Main's caps hold (5 matches a file, 100 in all, 300-character fragments), with the engine's line and ranges in place of GitHub's text_matches. apps/mcp/test/tools.test.ts",
       owner: "plat-fetch",
     },
     {
