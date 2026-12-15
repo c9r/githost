@@ -266,6 +266,75 @@ describe("forks", () => {
     expect(list.forks.map((f) => f.repoId)).toEqual([forkId]);
     expect(list.next).toBeNull();
 
+    // merge-upstream: the parent's main moved on, with a new pack; the fork fast-forwards to it.
+    const ahead = oid(0xa11);
+    const third = `r${String(parentId)}/p4.pack`;
+    await runInDurableObject(
+      domain(parentId),
+      (_: RepoDomain, state: DurableObjectState) => {
+        RefsSql.apply(
+          state.storage.sql,
+          [{ name: "refs/heads/main", old: oid(9999), new: ahead }],
+          { by: null, kind: "user", reason: "push", session: null, chain: [] },
+          Date.now(),
+          false,
+        );
+        addPack(state.storage.sql, third);
+      },
+    );
+    const asked: unknown[] = [];
+    await runInDurableObject(domain(forkId), (instance: RepoDomain) => {
+      const ports = instance.portsOf();
+      instance.ports = {
+        ...ports,
+        engine: {
+          ...ports.engine,
+          code: async <T,>(_g: unknown, action: string, params: unknown) => {
+            asked.push({ action, params });
+            return {
+              ok: true as const,
+              value: {
+                merge: { state: "fast-forward", conflicts: [], conflictsTotal: 0 },
+              } as T,
+            };
+          },
+        },
+      };
+      instance.context = undefined;
+    });
+    const synced = await domain(forkId).fetch(
+      "https://repo/forks/merge-upstream",
+      {
+        method: "POST",
+        headers: {
+          authorization: "Bearer " + (await seal(user(OWNER, "upstreamer"))),
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({ branch: "main" }),
+      },
+    );
+    expect(synced.status).toBe(200);
+    expect(await synced.json()).toEqual({
+      mergeType: "fast-forward",
+      branch: "main",
+      parentId,
+    });
+    expect(asked).toEqual([
+      {
+        action: "mergeability",
+        params: { ours: oid(9999), theirs: ahead, methods: ["merge"] },
+      },
+    ]);
+    const after = await runInDurableObject(
+      domain(forkId),
+      (_: RepoDomain, state: DurableObjectState) => ({
+        main: RefsSql.select(state.storage.sql, "refs/heads/main")?.oid,
+        packs: PacksSql.select(state.storage.sql).map((p) => p.key),
+      }),
+    );
+    expect(after).toEqual({ main: ahead, packs: [first, second, third] });
+    expect(await borrows(parentId)).toContain(`${third}@${String(forkId)}`);
+
     // The parent's purge: it releases each page to the ledger and deletes only what no fork holds.
     const own = `r${String(parentId)}/p3.pack`;
     const deleted: string[] = [];

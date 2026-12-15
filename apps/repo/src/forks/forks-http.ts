@@ -95,9 +95,22 @@ async function routeForks(
       const base = body["base"];
       const networkId = body["networkId"];
       const track = body["track"] ?? null;
-      if (!isId(base) || !isId(networkId) || (track !== null && typeof track !== "string"))
-        return Parse.contract("lend takes {base, networkId, track?}");
-      return json(ForksOps.lend(access.context, base, networkId, track));
+      const ref = body["ref"] ?? null;
+      if (
+        !isId(base) ||
+        !isId(networkId) ||
+        (track !== null && typeof track !== "string") ||
+        (ref !== null && typeof ref !== "string")
+      )
+        return Parse.contract("lend takes {base, networkId, track?, ref?}");
+      return json(ForksOps.lend(access.context, base, networkId, track, ref));
+    }
+    case "/forks/merge-upstream": {
+      const body = await readObject(request);
+      const branch = body["branch"];
+      if (typeof branch !== "string" || branch === "")
+        return Parse.contract("merge-upstream takes {branch}");
+      return json(await ForksOps.mergeUpstream(access, branch, now));
     }
     case "/forks/synchronized": {
       return json(

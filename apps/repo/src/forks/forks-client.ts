@@ -30,6 +30,21 @@ async function listForks(
   ).json<Forks.List>();
 }
 
+/**
+ * `POST /forks/merge-upstream` in fork `repoId`: bring `branch` up to its parent's (GitHub's
+ * merge-upstream). {mergeType: "none" | "fast-forward", branch, parentId}; 409 diverged, 422 not a
+ * fork or no such branch upstream, 404 no such branch here.
+ */
+async function mergeUpstream(
+  access: CollabAccess,
+  repoId: number,
+  branch: string,
+): Promise<Forks.MergedUpstream> {
+  return (
+    await callRepo(access, repoId, "POST", "/forks/merge-upstream", { branch })
+  ).json<Forks.MergedUpstream>();
+}
+
 /** RepoService and the front's `create` claim on the caller's seal. */
 interface ForksServiceAccess {
   readonly RepoService: DomainStub;
@@ -59,4 +74,4 @@ async function createFork(
 }
 
 export type { ForksServiceAccess };
-export { createFork, listForks };
+export { createFork, listForks, mergeUpstream };
