@@ -1,10 +1,12 @@
 import type { R2ObjectBody, R2UploadedPart } from "@cloudflare/workers-types";
-import { type Env, json, timingSafeEqual } from "./env";
+import { type Env, json, repoStub, timingSafeEqual } from "./env";
+import { repoOfStorage } from "./directory/repos-d1";
 import { mirrorSync } from "./mirror-sync";
 import { importKey, validImportObject } from "./imports";
 import { ciInternal } from "./ci/internal";
 import { isDispatchToken, verifyDispatchToken } from "./ci/dispatchtoken";
 import {
+  EGRESS_TOKEN_MS,
   type EgressClaims,
   isEgressToken,
   prefixOf,
@@ -147,8 +149,19 @@ export async function internal(
     await env.packs.delete(packKey(key));
     return new Response(null, { status: 204 });
   }
+  // The repository's Repo DO owns each multipart upload under its storage (repo/uploads.ts): it
+  // hears when one starts and when it ends, and aborts one past EGRESS_TOKEN_MS (no engine call
+  // can continue it then) that never ended: an engine that died mid-upload. 2 calls each way.
+  const owner = async () => {
+    const p = prefixOf(key);
+    const full = p === undefined ? undefined : await repoOfStorage(env, p);
+    return full === undefined ? undefined : repoStub(env, full);
+  };
   if (isUpload && uploadId === undefined && req.method === "POST") {
     const up = await env.packs.createMultipartUpload(packKey(key));
+    await (
+      await owner()
+    )?.ownUpload(packKey(key), up.uploadId, Date.now() + EGRESS_TOKEN_MS);
     return json({ uploadId: up.uploadId }, 201);
   }
   if (uploadId !== undefined) {
@@ -162,10 +175,12 @@ export async function internal(
     if (part === "complete" && req.method === "POST") {
       const parts = await req.json<R2UploadedPart[]>();
       await up.complete(parts);
+      await (await owner())?.uploadEnded(uploadId);
       return new Response(null, { status: 201 });
     }
     if (part === undefined && req.method === "DELETE") {
       await up.abort();
+      await (await owner())?.uploadEnded(uploadId);
       return new Response(null, { status: 204 });
     }
   }

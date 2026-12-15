@@ -158,6 +158,10 @@ const LIFECYCLE = [
   { name: "expire-fetch-tmp", prefix: "tmp/", days: 1 },
   // Live CI log parts, which nothing deletes by request (whole logs stay).
   { name: "expire-ci-live", prefix: "ci/live/", days: 7 },
+  // CI's objects past the longest retention a repository may set (MAX_RETENTION_DAYS, 90): logs,
+  // artifacts and summaries a missed sweep left behind. A cache entry created longer ago than this
+  // goes too, used or not, and the next restore misses.
+  { name: "expire-ci", prefix: "ci/", days: 90 },
 ];
 
 /** Secrets the command makes itself. Each is generated only when the Worker doesn't have it yet. */
