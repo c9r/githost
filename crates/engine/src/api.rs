@@ -508,21 +508,21 @@ fn merge(cfg: &Cfg, repo: &str, g: gix::Repository, o: &Value) -> Res<Out> {
     };
     let (method, commit, commits, rewritten) = match outcome {
         Outcome::UpToDate => {
-            return Ok(Out::Json(200, json!({"method": "up-to-date", "oid": ours.to_string(), "conflicts": [], "commit": described(ours)?})));
+            return Ok(Out::Json(200, json!({"method": "up-to-date", "oid": ours.to_string(), "conflicts": [], "commit": described(ours)?, "rewritten": []})));
         }
         Outcome::FastForward(t) => {
-            let mut v = json!({"method": "fast-forward", "oid": t.to_string(), "conflicts": [], "commit": described(t)?});
+            let mut v = json!({"method": "fast-forward", "oid": t.to_string(), "conflicts": [], "commit": described(t)?, "rewritten": []});
             merge_hooks(&g, o, ours, t, &mut v);
             return Ok(Out::Json(200, v));
         }
         Outcome::Conflict { paths, commit } => {
             return Ok(Out::Json(
                 200,
-                json!({"method": "conflict", "oid": null, "conflicts": paths, "conflictCommit": commit.map(|c| c.to_string())}),
+                json!({"method": "conflict", "oid": null, "conflicts": paths, "conflictCommit": commit.map(|c| c.to_string()), "rewritten": []}),
             ));
         }
         Outcome::Created { method, oid, commits, rewritten } => match oid {
-            None => return Ok(Out::Json(200, json!({"method": method.as_str(), "oid": null, "conflicts": [], "commits": commits}))),
+            None => return Ok(Out::Json(200, json!({"method": method.as_str(), "oid": null, "conflicts": [], "commits": commits, "rewritten": []}))),
             Some(c) => (method, c, commits, rewritten),
         },
     };
