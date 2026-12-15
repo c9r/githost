@@ -8367,11 +8367,11 @@ try {
       await git(w, "push", "-q", remote, "long");
       await until(
         () =>
-          api<unknown[]>(
+          api<{ full_name: string }>(
             "GET",
-            "/api/v3/orgs/acceptance/repos?per_page=100&page=2",
+            "/api/v3/repos/acceptance/bulk-104",
           ),
-        (rs) => rs.length > 0,
+        (r) => r.full_name === "acceptance/bulk-104",
         "repo index",
       );
       // The routes no other check requests: the check-run redirect, "mark all as seen", your
