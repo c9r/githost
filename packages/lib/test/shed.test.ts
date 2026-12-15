@@ -6,6 +6,7 @@ import { addressKey } from "../src/client-ip.ts";
 import {
   chargeAddress,
   chargeCredential,
+  chargeGit,
   chargeVerify,
   type Limiter,
 } from "../src/shed.ts";
@@ -43,5 +44,12 @@ void describe("the shed", () => {
 
   void it("lets a request through when the limiter fails", async () => {
     strictEqual(await chargeCredential(limiter("throws"), "abc"), true);
+  });
+
+  void it("refuses everything when the deploy left the binding out", async () => {
+    strictEqual(await chargeAddress(undefined, "203.0.113.7"), false);
+    strictEqual(await chargeVerify(undefined, null), false);
+    strictEqual(await chargeGit(undefined, null), false);
+    strictEqual(await chargeCredential(undefined, "abc"), false);
   });
 });

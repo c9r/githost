@@ -253,9 +253,9 @@ export const area: Area = {
       main: "apps/gateway/src/accounts/account.ts:1340",
       check:
         "Every API, MCP and git request is charged to the account's core (5000/h) and write (80/min, 500/h) limits.",
-      system: null,
-      status: "missing",
-      how: "The system charges the account only when auth verifies on a seal-cache miss (apps/api/src/caller-ops.ts:146); a cached seal meets only the 50 per 10 s shed. plat-fetch is building auth's POST /rate/charge with the api and mcp callers.",
+      system: "apps/api/src/caller/caller-ops.ts:190",
+      status: "same",
+      how: "",
       owner: "plat-fetch",
       finding: "plat-fetch #1",
     },
@@ -548,9 +548,9 @@ export const area: Area = {
       main: "apps/gateway/src/accounts/account.ts:1330",
       check:
         "Every /api, /api/v3 and git request re-verifies its token at the Account DO (tokenLive: not expired, not revoked), and can() refuses an expired fine-grained token (can.ts:611): a revoked or expired token fails on its very next request.",
-      system: null,
-      status: "missing",
-      how: "Weaker equivalent at apps/api/src/caller/caller-ops.ts:146: api caches auth's seal per isolate until 10 s before its 60 s exp (caller-ops.ts:144-157, seal exp credential-ops.ts:274) and opens it from cache without asking auth; can() in repo has no token-expiry check (apps/repo/src/repo/can.ts:675). A revoked or expired token keeps working for up to ~50 s per isolate after revocation/expiry.",
+      system: "apps/auth/src/ratelimit/ratelimit-domain.ts:105",
+      status: "same",
+      how: "",
       owner: "plat-fetch",
     },
     {
@@ -559,9 +559,9 @@ export const area: Area = {
       main: "apps/gateway/src/accounts/account.ts:1340",
       check:
         "Every /api/* and /api/v3 request is charged to the account's core bucket (5000/h, per token beside it) and every write to the secondary limit (80/min, 500/h) inside verify(), refusing with 403/429 past it (index.ts:424-427, meter.ts:148).",
-      system: null,
-      status: "missing",
-      how: "Weaker equivalent at apps/api/src/caller/caller-ops.ts:147: api charges auth's meter (core/secondary) only on a seal-cache miss (caller-ops.ts:158-160); a cached-seal request is charged only to CredentialLimiter (50 per 10 s per credential, config/resources.ts:303). The account's core and secondary write limits are charged about once per minute per isolate, so they are effectively not enforced for API clients.",
+      system: "apps/api/src/caller/caller-ops.ts:190",
+      status: "same",
+      how: "",
       owner: "plat-fetch",
     },
     {
@@ -614,9 +614,9 @@ export const area: Area = {
       main: "apps/gateway/src/auth/client.ts:65",
       check:
         "When the AnonLimiter/GitLimiter binding is absent from the deploy, anonymous requests are refused (fail closed) rather than served unlimited.",
-      system: null,
-      status: "missing",
-      how: "Weaker equivalent at packages/lib/src/shed.ts:28: lib's charge() catches every error and returns true; with the binding missing, `limiter.limit` throws and every anonymous and unverified request is let through, so a deploy that drops the binding serves strangers unlimited.",
+      system: "packages/lib/src/shed.ts:36",
+      status: "same",
+      how: "",
       owner: "plat-fetch",
     },
     {
@@ -4199,9 +4199,9 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3-orgs.ts:509",
       check:
         "POST /user/repos and /orgs/:org/repos: a repository created without visibility or private:false is private (fail-closed default).",
-      system: null,
-      status: "missing",
-      how: "createUnder defaults to public when neither visibility nor private is given (packages/rest/src/repos.ts:160), as GitHub does. A client that omits the field publishes code that main kept private.",
+      system: "packages/rest/src/repos.ts:153",
+      status: "same",
+      how: "",
       owner: "plat-fetch",
     },
     {
@@ -5682,9 +5682,9 @@ export const area: Area = {
       main: "apps/gateway/src/pulls/protection.ts:428",
       check:
         "PUT protection refuses non-empty required_pull_request_reviews.dismissal_restrictions (422), which githost doesn't enforce.",
-      system: null,
-      status: "missing",
-      how: "packages/rest/src/protection.ts reviewsOf (:82) ignores dismissal_restrictions: the PUT succeeds and the admin believes only the listed people may dismiss reviews, while anyone with pulls:triage still can.",
+      system: "packages/rest/src/protection.ts:96",
+      status: "same",
+      how: "",
       owner: "plat-fetch",
     },
     {
@@ -6292,9 +6292,9 @@ export const area: Area = {
       main: "apps/gateway/src/accounts/ratelimit.ts:214",
       check:
         "Every /api/v3 collab request (issues, pulls, comments, reviews, labels, milestones, overlaps) is charged 1 to the account's primary core bucket (5000/h) at the Account DO and refused 403/429 once it is spent (metered at api/v3.ts:454).",
-      system: null,
-      status: "missing",
-      how: "apps/api charges the account meter only when auth verifies (apps/api/src/caller/caller-ops.ts:109); on a seal-cache hit (caller-ops.ts:146-153, the seal lives ~50 s per isolate) it charges only the CredentialLimiter shed, whose ceiling is 'far above any rate GitHub's limits allow' (packages/lib/src/shed.ts:10). A credential's requests between verifies are never counted, so the primary limit is not enforced on collab routes.",
+      system: "apps/api/src/caller/caller-ops.ts:190",
+      status: "same",
+      how: "",
       owner: "plat-fetch",
     },
     {
@@ -6303,9 +6303,9 @@ export const area: Area = {
       main: "apps/gateway/src/accounts/ratelimit.ts:241",
       check:
         "Every content-creating write on /api/v3 collab routes (open issue/PR, comment, review, label, reaction) counts toward the account's secondary limit (80/min, 500/h) and is refused past it.",
-      system: null,
-      status: "missing",
-      how: "The WRITE_METER (apps/api/src/rest/rest-ops.ts:40) reaches auth only on a seal-cache miss (caller-ops.ts:109); cached-seal writes (caller-ops.ts:146) are never counted, so an account can post far more than 80 comments/issues a minute. Web's cookie writes charge nothing at all (apps/web/src/lib/services/identity.ts:117 meters only GET/HEAD).",
+      system: "apps/api/src/caller/caller-ops.ts:190",
+      status: "same",
+      how: "",
       owner: "plat-fetch",
     },
     {
@@ -6413,9 +6413,9 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3.ts:504",
       check:
         "Conditional GET answers on collab routes (issues, pulls, comments of private repositories) carry Cache-Control: private and Vary: Authorization, Cookie, so no shared cache stores one caller's answer for another.",
-      system: null,
-      status: "missing",
-      how: "apps/api's json() (apps/api/src/rest/rest-http.ts:20) sets no Cache-Control or Vary; getIssue answers a private issue with an ETag and no caching directive (apps/api/src/rest/issues-ops.ts:71-73), so a shared proxy may store and replay it to another caller.",
+      system: "apps/api/src/rest/rest-http.ts:15",
+      status: "same",
+      how: "",
       owner: "plat-fetch",
     },
     {
@@ -6752,7 +6752,7 @@ export const area: Area = {
         "Legacy /api/* (index.ts:424), /api/billing/* writes (index.ts:415) and git smart HTTP (index.ts:448) run under limited(): a core meter charged 1 per request (writes toward the secondary limit for /api), refusing 403/429 with Retry-After and X-RateLimit-* headers.",
       system: null,
       status: "missing",
-      how: "The fronts charge the account's meter only when auth verifies a credential (apps/api/src/caller/caller-ops.ts:107-110, apps/git/src/deps.ts:91); a credential whose seal is cached (up to ~60 s) is charged only to the CredentialLimiter shed (caller-ops.ts:147, 50 per 10 s per credential, config/resources.ts:301-308). Weaker: one token can make ~300 requests/min (~18,000/h) against main's per-request core limit and write secondary limit; no X-RateLimit headers.",
+      how: "api and mcp now charge every request on a cached seal (apps/api/src/caller/caller-ops.ts:190, apps/mcp/src/caller/caller-ops.ts:189), with X-RateLimit-* headers on api. Git's cached-seal path (apps/git/src/deps.ts cachedSeal, admitCredential) still charges only the CredentialLimiter shed: git holds no Account binding to charge on a hit. That half is plat-git's.",
       owner: "plat-fetch",
     },
     {
@@ -6838,9 +6838,9 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3.ts:448",
       check:
         "Every /api/v3 request is metered on the core bucket: cost 1 (0 for conditional requests and GET /rate_limit, charged 1 after if a conditional answers 200, v3.ts:457), writes counted toward the secondary limit; refusal 403/429 with X-RateLimit-* headers.",
-      system: null,
-      status: "missing",
-      how: "api passes READ_METER/WRITE_METER (apps/api/src/rest/rest-ops.ts:43-56) only to auth's verify on a seal-cache miss (apps/api/src/caller/caller-ops.ts:107-110); a cached seal is charged only to the CredentialLimiter shed (caller-ops.ts:147). Weaker: requests within a seal's lifetime are never counted against the core or write-secondary limit, so a token is held only by the 50/10 s shed (~18,000/h vs main's per-request limit); no /rate_limit route or X-RateLimit headers.",
+      system: "apps/api/src/caller/caller-ops.ts:190",
+      status: "different",
+      how: "Every /api/v3 request is charged at auth: verify's charge on a seal-cache miss, POST /rate/charge on a hit, with GitHub's X-RateLimit-* headers, 403/429 refusals and a free GET /rate_limit (apps/api/src/rest/rate-http.ts:71). A conditional request is charged 1 up front rather than 0 and a late 1 when it answers 200: never less than main's, so as strong.",
       owner: "plat-fetch",
     },
     {
@@ -6849,9 +6849,9 @@ export const area: Area = {
       main: "apps/gateway/src/api/v3.ts:666",
       check:
         "An /api/v3 request that matches no route (404/405) still authenticates and is charged to the caller's meter (or its IP), and is refused 429 when over.",
-      system: null,
-      status: "missing",
-      how: "api answers 404/405 before reading any credential (apps/api/src/service.ts:152, :325, :33-43): no limiter is charged at all, so unmatched-path probing is unmetered.",
+      system: "apps/api/src/service.ts:654",
+      status: "same",
+      how: "",
       owner: "plat-fetch",
     },
     {

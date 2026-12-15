@@ -20,6 +20,7 @@ async function chargeRate(
   access: Client.AccountAccess,
   ref: Account.Ref,
   meter: Rate.Meter,
+  credential: string,
 ): Promise<Rate.State> {
   const response = await Client.callAccount(
     access,
@@ -27,7 +28,7 @@ async function chargeRate(
     "POST",
     "/rate/charge",
     {
-      json: { meter },
+      json: { meter, credential },
     },
   );
   return response.json<Rate.State>();

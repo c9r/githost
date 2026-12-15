@@ -25,9 +25,15 @@ export const GIT_LIMIT = 200;
 
 /**
  * Charge `key` once on `limiter`: whether it's still under. A limiter that fails lets the request
- * through: it protects the objects, and the exact limits are counted behind it (auth's meter).
+ * through: it protects the objects, and the exact limits are counted behind it (auth's meter). A
+ * binding the deploy left out refuses everything instead (as main's did): a missing limiter would
+ * otherwise serve strangers without limit, and nothing would say so.
  */
-async function charge(limiter: Limiter, key: string): Promise<boolean> {
+async function charge(
+  limiter: Limiter | undefined,
+  key: string,
+): Promise<boolean> {
+  if (limiter === undefined) return false;
   try {
     return (await limiter.limit({ key })).success;
   } catch {
@@ -37,7 +43,7 @@ async function charge(limiter: Limiter, key: string): Promise<boolean> {
 
 /** Charge the request's address: a request whose credential hasn't verified. */
 export async function chargeAddress(
-  limiter: Limiter,
+  limiter: Limiter | undefined,
   ip: string | null,
 ): Promise<boolean> {
   return await charge(limiter, addressKey(ip));
@@ -49,7 +55,7 @@ export async function chargeAddress(
  * their git probes are shed.
  */
 export async function chargeVerify(
-  limiter: Limiter,
+  limiter: Limiter | undefined,
   ip: string | null,
 ): Promise<boolean> {
   return await charge(limiter, "verify:" + addressKey(ip));
@@ -60,7 +66,7 @@ export async function chargeVerify(
  * apart from it, so clones and CI fetches never spend the address's API calls or page views.
  */
 export async function chargeGit(
-  limiter: Limiter,
+  limiter: Limiter | undefined,
   ip: string | null,
 ): Promise<boolean> {
   return await charge(limiter, "git:" + addressKey(ip));
@@ -68,7 +74,7 @@ export async function chargeGit(
 
 /** Charge a verified credential's own bucket, keyed by its seal-cache key (its sha256). */
 export async function chargeCredential(
-  limiter: Limiter,
+  limiter: Limiter | undefined,
   sealKey: string,
 ): Promise<boolean> {
   return await charge(limiter, "cred:" + sealKey);

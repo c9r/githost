@@ -189,7 +189,7 @@ const ACCOUNT_ROUTES: readonly Route[] = [
     accepts: [service(FRONTS, "rate")],
     subrequests: 0,
     summary:
-      "Charge a request a front serves on a seal it holds, as verify charges the first: the rate state, refused or not. On the seal of this account.",
+      "Charge a request a front serves on a seal it holds, as verify charges the first: the rate state, refused or not. On the seal of this account, with the credential's SHA-256 (hex): 401 once that credential no longer stands (revoked, expired, its account ended), so a cached seal outlives none of them.",
   },
   {
     aspect: "ratelimit",

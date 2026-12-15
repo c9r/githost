@@ -27,6 +27,7 @@ import * as ReposOps from "./rest/repos-ops.ts";
 import * as RestOps from "./rest/rest-ops.ts";
 import {
   RateRefused,
+  rateOf,
   refusedResponse,
   withRateHeaders,
 } from "./rest/rate-http.ts";
@@ -657,7 +658,24 @@ async function routeRunner(routing: ApiRouting): Promise<Response> {
 
 async function routeApi(routing: ApiRouting): Promise<Response> {
   const [v3, rest] = nextPathSegment(routing.path);
-  if (v3 === "v3") return await routeV3({ ...routing, path: rest });
+  if (v3 === "v3") {
+    try {
+      return await routeV3({ ...routing, path: rest });
+    } catch (error) {
+      // A path or method no route answers is authenticated and charged too, as main did, so
+      // probing for routes is metered like any request; one a route charged already isn't again.
+      if (
+        error instanceof HttpError &&
+        (error.status === 404 || error.status === 405) &&
+        rateOf(routing.request) === undefined
+      )
+        await RestOps.callerOf(
+          { env: routing.env, request: routing.request, url: routing.url },
+          RestOps.READ_METER,
+        );
+      throw error;
+    }
+  }
   if (v3 === "runner") return await routeRunner({ ...routing, path: rest });
   if (v3 === "repos") return await routeRepos({ ...routing, path: rest });
   const [admin, p1] = nextPathSegment(routing.path);

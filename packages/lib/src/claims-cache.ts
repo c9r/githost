@@ -102,6 +102,20 @@ async function sha256(text: string): Promise<string> {
   );
 }
 
+/**
+ * A credential's hash as auth keeps it (SHA-256, hex): what a front sends auth's POST /rate/charge
+ * so auth can tell the credential still stands, without the credential itself travelling again.
+ */
+async function credentialHash(credential: string): Promise<string> {
+  const digest = await crypto.subtle.digest(
+    "SHA-256",
+    encoder.encode(credential),
+  );
+  return Array.from(new Uint8Array(digest), (b) =>
+    b.toString(16).padStart(2, "0"),
+  ).join("");
+}
+
 /** A front's key for the seal of `credential` (a raw token, or a session cookie's value). */
 async function sealCacheKey(credential: string): Promise<string> {
   return "seal:" + (await sha256(credential));
@@ -143,6 +157,7 @@ export {
   forget,
   getCached,
   putCached,
+  credentialHash,
   sealCacheKey,
   serviceCacheKey,
 };
