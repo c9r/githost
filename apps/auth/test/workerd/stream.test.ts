@@ -1,7 +1,11 @@
 // The Account stream and an agent's grant, beyond their fixtures: what reaches the home Tenant (the
 // fake records it), in order, and what the agent's next seal says.
 import { getAuthClaims, importIssuerKeys } from "@githost/lib/claims";
-import { env, runInDurableObject } from "cloudflare:test";
+import {
+  env,
+  runDurableObjectAlarm,
+  runInDurableObject,
+} from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { AGENTS_FIXTURES } from "../fixtures/agents.ts";
 import { ACCOUNTS } from "../fixtures/fixture.ts";
@@ -27,6 +31,28 @@ async function delivered(accountId: number): Promise<unknown[]> {
       const list: unknown[] = events;
       return list;
     });
+}
+
+/** Set something on the owner's fake Tenant (worker.ts): a failing next delivery, or a stream's ack. */
+async function onTenant(key: string, value: boolean | number): Promise<void> {
+  await runInDurableObject(
+    env.TenantDomain.getByName("t" + ACCOUNTS.person),
+    async (_instance, state) => {
+      await state.storage.put(key, value);
+    },
+  );
+}
+
+/** Make the agent's queued delivery due now, and run its alarm. */
+async function runQueuedDelivery(): Promise<void> {
+  await runInDurableObject(stubOf("agent"), (_instance, state) =>
+    state.storage.sql
+      .exec(
+        "UPDATE actor_queue SET scheduled = 0 WHERE type = 'stream/deliver' RETURNING messageId",
+      )
+      .toArray(),
+  );
+  await runDurableObjectAlarm(stubOf("agent"));
 }
 
 async function heldEvents(): Promise<number> {
@@ -105,5 +131,42 @@ describe("the Account stream", () => {
     await makeWorld(f);
     const { status } = await send({ ...f, account: "person" });
     expect(status).toBe(404);
+  });
+
+  it("answers 503 when the home doesn't take a narrowing, and the queued delivery finishes it", async () => {
+    const f = AGENTS_FIXTURES.narrowGrant;
+    await makeWorld(f);
+    await onTenant("deliverFails", true);
+    const { status, body } = await send(f);
+    expect(status).toBe(503);
+    expect(body).toMatchObject({ type: "grant-undelivered" });
+    expect(await heldEvents()).toBe(1);
+    await runQueuedDelivery();
+    expect(await heldEvents()).toBe(0);
+    expect((await delivered(ACCOUNTS.agent)).at(-1)).toMatchObject({
+      seq: 3,
+      version: 1,
+    });
+  });
+
+  it("catches up when the home asks to resend from past what it holds", async () => {
+    const f = AGENTS_FIXTURES.narrowGrant;
+    await makeWorld(f);
+    await onTenant("deliverFails", true);
+    expect((await send(f)).status).toBe(503);
+    // Meanwhile another delivery got seq 3 through: the home answers resendFrom 4.
+    await onTenant("ack:" + String(ACCOUNTS.agent), 3);
+    await runQueuedDelivery();
+    expect(await heldEvents()).toBe(0);
+  });
+
+  it("fails closed when the home asks for an event already pruned", async () => {
+    const f = AGENTS_FIXTURES.narrowGrant;
+    await makeWorld(f);
+    // The home lost seq 2, which this account pruned when it was acked.
+    await onTenant("ack:" + String(ACCOUNTS.agent), 1);
+    const { status } = await send(f);
+    expect(status).toBe(503);
+    expect(await heldEvents()).toBe(1);
   });
 });

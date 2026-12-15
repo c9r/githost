@@ -37,19 +37,35 @@ class FakeRepoDomainBase extends DurableObject<Env> {
       await this.ctx.storage.put("constructed", true);
       return Response.json({ createdAt: Date.now() }, { status: 201 });
     }
-    // A delivery (repo's ingest): everything in the batch applied, so acked through its last seq.
+    // A delivery (repo's ingest), answered as the Tenant does: a batch that follows on the stream's
+    // last ack is applied whole; one that doesn't is answered with where to resend from. A test may
+    // make the next delivery fail (deliverFails), or move the stream's ack (ackOf).
     if (request.method === "POST" && url.pathname === "/replication/deliver") {
-      const events: unknown =
-        typeof sent.body === "object" && sent.body !== null
-          ? Reflect.get(sent.body, "events")
+      if ((await this.ctx.storage.get<boolean>("deliverFails")) === true) {
+        await this.ctx.storage.delete("deliverFails");
+        return Response.json(
+          { type: "unavailable", message: "The Tenant is down" },
+          { status: 503 },
+        );
+      }
+      const body =
+        typeof sent.body === "object" && sent.body !== null ? sent.body : {};
+      const stream: unknown = Reflect.get(body, "stream");
+      const id: unknown =
+        typeof stream === "object" && stream !== null
+          ? Reflect.get(stream, "id")
           : undefined;
-      const list: readonly unknown[] = Array.isArray(events) ? events : [];
-      const last = list.at(-1);
-      const seq: unknown =
-        typeof last === "object" && last !== null
-          ? Reflect.get(last, "seq")
-          : 0;
-      return Response.json({ acked: seq, refused: [] });
+      const events: unknown = Reflect.get(body, "events");
+      const seqs = (Array.isArray(events) ? events : []).map((e: unknown) =>
+        typeof e === "object" && e !== null ? Number(Reflect.get(e, "seq")) : 0,
+      );
+      const key = "ack:" + String(id);
+      const acked = (await this.ctx.storage.get<number>(key)) ?? 0;
+      if (seqs[0] !== acked + 1)
+        return Response.json({ resendFrom: acked + 1 });
+      const last = seqs.at(-1) ?? acked;
+      await this.ctx.storage.put(key, last);
+      return Response.json({ acked: last, refused: [] });
     }
     return new Response(null, { status: 204 });
   }
