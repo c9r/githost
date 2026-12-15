@@ -178,6 +178,32 @@ const repoSvc = (purpose: string): Caller => ({
 });
 const as = (who: Account): Caller => ({ kind: "seal", as: who });
 
+/**
+ * A person's first grant on a repository, the only way one comes: the person (who administers
+ * person's and org's repositories) invites `who`, and `who` accepts.
+ */
+async function grantByInvitation(
+  object: string,
+  repoId: number,
+  who: Account,
+  grant: {
+    readonly role: Reach.Role;
+    readonly refs?: readonly string[];
+    readonly paths?: readonly string[];
+  },
+): Promise<void> {
+  const made = await ok(object, "POST", "/reach/invitations", as("person"), {
+    kind: "repo",
+    repoId,
+    inviteeId: A[who],
+    role: grant.role,
+    refs: grant.refs ?? null,
+    paths: grant.paths ?? null,
+  });
+  const id = String(Reflect.get(Object(made), "inviteId"));
+  await ok(object, "POST", "/reach/invitations/" + id + "/accept", as(who));
+}
+
 const limits: Usage.Limits = {
   unlimited: false,
   plan: "free",
@@ -1491,13 +1517,10 @@ describe("lists", () => {
       },
     );
     // A direct grant: the stranger is outside the org.
-    await ok(
-      o,
-      "PUT",
-      "/reach/access/" + repo + "/" + String(A.stranger),
-      as("person"),
-      { role: "read", refs: ["refs/heads/docs/*"], paths: null },
-    );
+    await grantByInvitation(o, REPOS.orgRepo, "stranger", {
+      role: "read",
+      refs: ["refs/heads/docs/*"],
+    });
     await addAccount(env.directory, { id: A.person, login: "mona" });
     await addAccount(env.directory, { id: A.member, login: "Lisa" });
     await addAccount(env.directory, { id: A.stranger, login: "hubot" });
@@ -1600,6 +1623,29 @@ describe("lists", () => {
     );
     expect(publicOnly.status).toBe(403);
     await publicOnly.text();
+  });
+
+  it("grants a person only by invitation; an existing grant, an org member and an agent go direct", async () => {
+    const o = tenantName("org");
+    const access = (id: number) =>
+      "/reach/access/" + String(REPOS.orgRepo) + "/" + String(id);
+    const refused = await call(o, "PUT", access(A.stranger), as("person"), {
+      role: "read",
+    });
+    expect(refused.status).toBe(422);
+    expect(await refused.json()).toMatchObject({ type: "invite-them" });
+    await grantByInvitation(o, REPOS.orgRepo, "stranger", { role: "read" });
+    // Theirs now: a change is direct.
+    await ok(o, "PUT", access(A.stranger), as("person"), { role: "write" });
+    await ok(o, "PUT", access(A.member), as("person"), { role: "maintain" });
+    await ok(o, "PUT", access(A.agent), as("person"), { role: "write" });
+    // Withdrawn, the next grant is a new one again.
+    await ok(o, "DELETE", access(A.stranger), as("person"));
+    const again = await call(o, "PUT", access(A.stranger), as("person"), {
+      role: "read",
+    });
+    expect(again.status).toBe(422);
+    await again.text();
   });
 
   it("carries a repository invitation's ref and path limits to the invitee's home and to the grant", async () => {
@@ -1740,17 +1786,7 @@ describe("lists", () => {
       role: "write",
       limitedBy: { accountId: A.stranger, role: null },
     });
-    await ok(
-      o,
-      "PUT",
-      "/reach/access/" + repo + "/" + String(A.stranger),
-      as("person"),
-      {
-        role: "read",
-        refs: null,
-        paths: null,
-      },
-    );
+    await grantByInvitation(o, REPOS.orgRepo, "stranger", { role: "read" });
     expect(await agentRow()).toMatchObject({
       limitedBy: { accountId: A.stranger, role: "read" },
     });
@@ -2090,7 +2126,9 @@ describe("sources: what a home reads, told by each Tenant in order", () => {
   it("makes a direct grant a source with no role, until the last grant goes", async () => {
     const access =
       "/reach/access/" + String(REPOS.orgRepo) + "/" + String(A.stranger);
-    await ok(org(), "PUT", access, as("person"), { role: "read" });
+    await grantByInvitation(org(), REPOS.orgRepo, "stranger", {
+      role: "read",
+    });
     await drainOrg();
     expect(await sources()).toEqual({
       sources: [{ sourceId: A.org, role: null, sig: null, epoch: 0 }],
@@ -3263,13 +3301,7 @@ describe("the fed-views pull, and the reader's signature", () => {
 
   it("never signs a page that's the reader's alone", async () => {
     // A direct grant: an outside collaborator's page is theirs.
-    await ok(
-      t(),
-      "PUT",
-      "/reach/access/" + String(REPOS.orgRepo) + "/" + String(A.stranger),
-      as("person"),
-      { role: "write" },
-    );
+    await grantByInvitation(t(), REPOS.orgRepo, "stranger", { role: "write" });
     expect(await pulled(as("stranger"), "kind=repos")).toMatchObject({
       sig: Feed.NO_SIG,
       rows: 1,
