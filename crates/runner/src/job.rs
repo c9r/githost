@@ -1053,7 +1053,8 @@ impl Runner<'_> {
         let path = match prop("file").map(|f| f.trim().replace('\\', "/")) {
             Some(f) if !f.is_empty() => {
                 let rel = f.strip_prefix(&format!("{ws}/")).unwrap_or(&f).trim_start_matches("./").to_string();
-                mask(&rel)
+                // githost's checks take paths of at most 1024 characters.
+                mask(&rel).chars().take(1024).collect()
             }
             _ => ".github".into(),
         };

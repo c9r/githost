@@ -199,6 +199,8 @@ function parseStatusCreate(body: unknown): Ci.StatusCreate {
 }
 
 const ORDERS: readonly ("name" | "state")[] = ["name", "state"];
+/** GitHub's `filter` on a suite's check runs: the newest per name (its default), or all. */
+const FILTERS: readonly ("latest" | "all")[] = ["latest", "all"];
 
 /** A state-ordered page's cursor, `rank:name` as pageOf wrote it. */
 function stateCursor(cursor: string): { rank: number; name: string } {
@@ -290,9 +292,6 @@ async function writesHere(
   }
 }
 
-/** How long a dispatch's claims work after its last run completed (main's SCOPE_GRACE_MS). */
-const DISPATCH_GRACE_MS = 15 * 60 * 1000;
-
 /**
  * The dispatch `:id` this request acts for: its claims name it, and it is live, as main's
  * dispatchScope required. One that has ended (each run it registered completed more than
@@ -309,7 +308,7 @@ function liveDispatch(
   const endedAt = CiDispatchSql.selectEndedAt(access.context.sql, {
     dispatchId: id,
   });
-  if (endedAt !== null && endedAt < now - DISPATCH_GRACE_MS)
+  if (endedAt !== null && endedAt < now - CiDispatchSql.DISPATCH_GRACE_MS)
     throw new HttpError({
       status: 403,
       type: "forbidden",
@@ -397,6 +396,13 @@ async function routeCi(
           ? registered
           : { ...registered, secrets },
         made ? 201 : 200,
+      );
+    }
+    case "POST /ci/dispatches/:id/settled": {
+      const id = liveDispatch(access, params, now);
+      const keep = CiDispatchOps.parseSettled(await readBody(request));
+      return json(
+        CiDispatchOps.settle(access.context, { dispatchId: id }, keep),
       );
     }
     case "POST /ci/dispatches/:id/runs/:runId(\\d+)/concurrency":
@@ -889,6 +895,28 @@ async function routeCi(
           message: "check suite " + String(id) + " not found",
         });
       return json(found);
+    }
+    case "GET /ci/suites/:id(\\d+)/checks": {
+      await allows(access, "checks:read");
+      const id = Parse.numberParam(params, "id");
+      const suite =
+        CiSql.selectSuite(sql, repoId, id) ?? notFoundAs("check suite", id);
+      const latest = Parse.queryOneOf(url, "filter", FILTERS) !== "all";
+      const limit = Parse.queryLimit(url, CiSql.MAX_SUITE_CHECKS_PAGE);
+      const items = CiSql.selectSuiteChecks(
+        sql,
+        repoId,
+        id,
+        latest,
+        Parse.queryAfter(url),
+        limit,
+      );
+      // The newest per name are the suite's own count; every check run, its count up to the cap.
+      const page: Ci.SuiteChecks = {
+        ...pageOf(items, limit, (c) => String(c.checkId)),
+        total: latest ? suite.checks : CiSql.countSuiteChecks(sql, id),
+      };
+      return json(page);
     }
     case "GET /ci/commits/:oid/suites": {
       await allows(access, "checks:read");

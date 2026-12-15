@@ -45,7 +45,7 @@ export type Identity =
   /** Nobody: no cookie, or one that names no live session (then `dropCookie`). */
   | { kind: "anonymous"; dropCookie: boolean }
   /** Over a limit: the page is a 429 with this Retry-After. */
-  | { kind: "limited"; retryAfter: number }
+  | { kind: "limited"; retryAfter: number; by: "account" | "address" }
   /** A token in Authorization (a download's) that auth refused: 401, as the API answers it. */
   | { kind: "refused" };
 
@@ -201,13 +201,13 @@ export async function identify(
     return { kind: "anonymous", dropCookie: false };
   const key = addressKey(request.ip);
   if (isOver(deps.over, key, deps.now))
-    return { kind: "limited", retryAfter: ANON_PERIOD_S };
+    return { kind: "limited", retryAfter: ANON_PERIOD_S, by: "address" };
   const refused = async (): Promise<Identity> =>
     (await chargeAddress(key, deps))
       ? token
         ? { kind: "refused" }
         : { kind: "anonymous", dropCookie: true }
-      : { kind: "limited", retryAfter: ANON_PERIOD_S };
+      : { kind: "limited", retryAfter: ANON_PERIOD_S, by: "address" };
   // A cookie that names no account is refused here, as auth would refuse it, without asking.
   const named = verifiable(request.cookie);
   if (named === null) return refused();
@@ -232,6 +232,10 @@ export async function identify(
   // A download's token may be any the API takes.
   if (v.kind !== "s" && !token) return { kind: "anonymous", dropCookie: true };
   if (v.seal === null)
-    return { kind: "limited", retryAfter: retryOf(v.rate, deps.now) };
+    return {
+      kind: "limited",
+      retryAfter: retryOf(v.rate, deps.now),
+      by: "account",
+    };
   return { kind: "viewer", viewer: viewerOf(v), seal: v.seal };
 }

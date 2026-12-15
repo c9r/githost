@@ -227,10 +227,18 @@ interface ThreadsQuery {
   readonly since: number | null;
   readonly before: number | null;
   readonly repoId: number | null;
+  /**
+   * Only a repository's threads (GitHub's list), or only the account's own, which have none
+   * (account notices and messages: GET /api/v3/user/notices); both when not given.
+   */
+  readonly place?: ThreadPlace | undefined;
   readonly cursor: string | null;
   /** 1–100. */
   readonly limit: number;
 }
+
+/** Where a thread is: in a repository, or the account's own (no repository). */
+type ThreadPlace = "repository" | "account";
 
 interface ThreadsAnswer {
   readonly threads: readonly Thread[];
@@ -455,11 +463,16 @@ interface ViewingBody {
   readonly until: number;
 }
 
+/** One hour's counters (push-sql.ts Counter says each); `hour` is the hour's start. */
 interface StatsHour {
   readonly hour: number;
   readonly delivered: number;
   readonly pushed: number;
+  readonly pushes: number;
   readonly taken: number;
+  readonly takes: number;
+  readonly nil: number;
+  readonly fold: number;
 }
 
 /** The wake queue's messages (auth consumes them; apps/auth's isWakeQueueMessage until lib holds it). */
@@ -549,6 +562,7 @@ export type {
   DevicesAnswer,
   DevicePatch,
   StatsAnswer,
+  ThreadPlace,
   InboxRef as Ref,
   InboxVal as Val,
   RepoRef,

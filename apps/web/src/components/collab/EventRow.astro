@@ -89,6 +89,9 @@ const said = (u: { login: string }): string | undefined => {
   const slash = u.login.indexOf("/");
   return owners?.get(u.login) ?? (slash > 0 ? u.login.slice(0, slash) : undefined);
 };
+// A cross-reference whose actor isn't known reads without a subject ("Mentioned in issue …"), not
+// "Someone mentioned this" (design-head, 2026-12-15).
+const bare = e.actor === null && ev === "cross-referenced" && src !== undefined && src !== null;
 const self = (u: { login: string } | undefined) => u !== undefined && e.actor !== null && u.login === e.actor.login;
 const icon: IconName | undefined = ev === "cross-referenced" ? (src?.pull_request ? (src.pull_request.merged_at ? "git-merge" : src.state === "closed" ? "git-pull-request-closed" : "git-pull-request") : "issue-opened") : ev === "closed" && e.state_reason === "not_planned" ? "skip" : (listed ? (KINDS[ev] ?? undefined) : "dot-fill");
 ---
@@ -96,13 +99,13 @@ const icon: IconName | undefined = ev === "cross-referenced" ? (src?.pull_reques
   <li class="ev" id={chunk === "first" ? "timeline-chunk" : `event-${e.id}`} data-more-chunk={chunk ? "" : undefined} tabindex={chunk === "first" ? -1 : undefined}>
     <span class="ev-icon" aria-hidden="true"><Icon name={icon!} /></span>
     <p class="ev-text ink-links">
-      {e.actor ? <Who name={e.actor.login} kind={kindOf(e.actor)} size={16} saidFor={said(e.actor)} /> : <span>Someone</span>}{ev === "auto_merge_refused" ? "" : " "}
+      {e.actor ? <Who name={e.actor.login} kind={kindOf(e.actor)} size={16} saidFor={said(e.actor)} /> : !bare && <span>Someone</span>}{ev === "auto_merge_refused" || bare ? "" : " "}
       {ev === "labeled" && <>added the <IssueLabel label={e.label!} /> label</>}
       {ev === "unlabeled" && <>removed the <IssueLabel label={e.label!} /> label</>}
       {ev === "assigned" && e.assignee && (self(e.assignee) ? (from !== undefined ? <>took this on</> : <>self-assigned this</>) : <>assigned <Who name={e.assignee.login} kind={kindOf(e.assignee)} size={16} saidFor={said(e.assignee)} /></>)}
       {ev === "unassigned" && e.assignee && <>unassigned <Who name={e.assignee.login} kind={kindOf(e.assignee)} size={16} saidFor={said(e.assignee)} /></>}
       {ev === "closed" && <>closed this{e.state_reason === "not_planned" ? " as not planned" : e.state_reason === "completed" ? " as completed" : ""}{e.pull_request ? <> in <a href={pullPath(repo, e.pull_request.number)}>#{e.pull_request.number}</a>{e.commit_id && <>, merged as <Oid oid={e.commit_id} href={commitPath(repo, e.commit_id)} /></>}</> : e.commit_id && <> in <Oid oid={e.commit_id} href={commitPath(repo, e.commit_id)} /></>}</>}
-      {ev === "cross-referenced" && src && <>mentioned this in {src.pull_request ? "pull request" : "issue"} <a href={srcHref}><span class="ev-ref-title">{src.title}</span> <span class="muted">{srcRef}</span></a></>}
+      {ev === "cross-referenced" && src && <>{bare ? "Mentioned" : "mentioned this"} in {src.pull_request ? "pull request" : "issue"} <a href={srcHref}><span class="ev-ref-title">{src.title}</span> <span class="muted">{srcRef}</span></a></>}
       {ev === "referenced" && <>referenced this{e.commit_id && <> in commit <Oid oid={e.commit_id} href={commitPath(repo, e.commit_id)} /></>}</>}
       {ev === "reopened" && <>reopened this</>}
       {(ev === "moved" || ev === "reordered") && <>{boardLine}</>}

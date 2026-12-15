@@ -16,7 +16,7 @@ import {
   setInstanceName,
   setSignInPolicy,
 } from "@githost/auth/service-client";
-import type { InviteBody, SignInPolicy } from "@githost/auth/service";
+import type { InviteBody, SignInPolicyChange } from "@githost/auth/service";
 import { reads } from "@githost/directory/read";
 import {
   accountsByLoginsQuery,
@@ -97,9 +97,13 @@ async function putSignIn(call: AdminCall): Promise<Response> {
     if (typeof d !== "string") return invalid("domains must be a list");
     named.push(d);
   }
-  if (typeof verifiedEmail !== "boolean")
+  // Omitted keeps the current setting, as main's did (B-14).
+  if (verifiedEmail !== undefined && typeof verifiedEmail !== "boolean")
     return invalid("verifiedEmail must be true or false");
-  const policy: SignInPolicy = { join, domains: named, verifiedEmail };
+  const policy: SignInPolicyChange =
+    verifiedEmail === undefined
+      ? { join, domains: named }
+      : { join, domains: named, verifiedEmail };
   return json(
     await setSignInPolicy(await adminAccess(call.env, caller, req), policy),
   );

@@ -40,6 +40,8 @@ export interface Env {
   readonly GitService: Service;
   /** Strangers' page views and cookies that don't verify, by address (config/resources.ts). */
   readonly AnonLimiter: RateLimit;
+  /** Strangers' raw files (the images pages embed), by address, apart from page views (config/resources.ts). */
+  readonly RawLimiter: RateLimit;
   /** The static assets; the runtime serves them before the Worker runs, and no code calls it. */
   readonly ASSETS: Service;
   /** KV `assets`: images and similar assets (the image proxy's cache; system-design.md "Storage"). */

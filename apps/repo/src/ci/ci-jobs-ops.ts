@@ -15,6 +15,7 @@ import type * as Ci from "./ci.ts";
 import type * as Dispatch from "./ci-dispatch.ts";
 import * as CiChargeOps from "./ci-charge-ops.ts";
 import * as CiConcurrencySql from "./ci-concurrency-sql.ts";
+import * as CiOps from "./ci-ops.ts";
 import * as CiDispatchSql from "./ci-dispatch-sql.ts";
 import * as CiRunsSql from "./ci-runs-sql.ts";
 import * as CiSql from "./ci-sql.ts";
@@ -115,6 +116,8 @@ function parseJobReport(body: unknown): Ci.JobReport {
     contract("steps is a list of at most " + String(MAX_STEPS));
   const startedAt = optionalMillis(body.startedAt, "startedAt");
   const completedAt = optionalMillis(body.completedAt, "completedAt");
+  // Its workflow commands' annotations (::error and the like), checked as the checks API checks them.
+  const annotations = CiOps.annotationsOf(body.annotations);
   return {
     status: status as Ci.Status,
     ...(conclusion === undefined || conclusion === null
@@ -123,6 +126,7 @@ function parseJobReport(body: unknown): Ci.JobReport {
     ...(startedAt === undefined ? {} : { startedAt }),
     ...(completedAt === undefined ? {} : { completedAt }),
     ...(steps === undefined ? {} : { steps: (steps as unknown[]).map(stepOf) }),
+    ...(annotations.length === 0 ? {} : { annotations }),
   };
 }
 
@@ -197,6 +201,9 @@ function writeJob(
     },
     now,
   );
+  // The job is its check run: its annotations are the check's, kept as far as a check keeps them.
+  if (report.annotations !== undefined)
+    CiSql.appendAnnotations(sql, jobId, report.annotations);
   const actor = run.actor;
   if (after.status !== before.status) {
     RecordEvent.event(

@@ -136,7 +136,7 @@ export interface CheckSource {
   run_id: number | null;
   url: string | null;
 }
-/** One of the base's required checks at the head (…/pulls/:n/page and /view's required_checks). */
+/** One of the base's required checks at the head (lib/repo/collab.ts requiredChecksOf). */
 export interface RequiredCheck {
   context: string;
   /** 15368: githost must run it; null: anyone with write may report it. */
@@ -1013,10 +1013,13 @@ export function abilities(
       v[k] === true
         ? yes
         : no(
-            r?.hint !== undefined && r.hint !== ""
-              ? sentence(r.hint)
-              : !rules[k].ok
-                ? rules[k].why
+            // Where the role rule refuses too, its words, as the page has always said them
+            // ("Only people with write access can set labels…"); repo's hint only for a refusal
+            // the rule doesn't foresee.
+            !rules[k].ok
+              ? rules[k].why
+              : r?.hint !== undefined && r.hint !== ""
+                ? sentence(r.hint)
                 : r !== undefined && r.reason !== ""
                   ? sentence(r.reason)
                   : "You can't do this here.",

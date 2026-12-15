@@ -178,9 +178,9 @@ describe("an organization's settings and people at GitHub's paths", () => {
       account: "acceptance",
       plan: { name: "team", label: "Team" },
       period: { name: "2026-12", start: "2026-12-01T00:00:00.000Z" },
-      ci_minutes: { used: 412, included: 500, refused_at: 550 },
-      storage: { used_bytes: 2048, included_bytes: null },
-      agents: { count: 2, included: null },
+      ci_minutes: { used: 12, included: 3000, refused_at: null },
+      storage: { used_bytes: 1024, included_bytes: null },
+      agents: { count: 1, included: 10 },
       warnings: [],
     });
     expect(domainCalls(r.w)).toEqual([["account", "GET", "/plan/usage", null]]);

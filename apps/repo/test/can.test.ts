@@ -883,6 +883,18 @@ describe("can(): the owner's Tenant's answer is held for a minute for reads, nev
     expect(r.role).toBe(3);
   });
 
+  it("a refusal isn't held: each read of someone with no role asks, so one just granted reads at once", async () => {
+    const r = await decideCounted(
+      { claims: person(PERSON), action: "contents:read" },
+      "can",
+      "private",
+      ["contents:read", "pulls:read"],
+    );
+    expect(r.outcome).toEqual(refused(404, "not-found"));
+    // read (asks: no role), read (asks again), read (asks again).
+    expect(r.role).toBe(3);
+  });
+
   it("an agent's reads are held too, while its seal names no newer grant than the answer", async () => {
     const r = await decideCounted(
       {

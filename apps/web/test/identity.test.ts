@@ -187,6 +187,7 @@ void test("over the account's own limit: a 429 with verify's Retry-After", async
   const w = world(() => Response.json(limited));
   assert.deepEqual(await identify(page(mint("s", 101)), w.deps), {
     kind: "limited",
+    by: "account",
     retryAfter: 17,
   });
 });
@@ -255,7 +256,11 @@ void test("from an address that went over, even a real session waits out the per
   const w = world(refuse, 0);
   await identify(page(mint("s", 1)), w.deps);
   const id = await identify(page(mint("s", 101)), w.deps);
-  assert.deepEqual(id, { kind: "limited", retryAfter: ANON_PERIOD_S });
+  assert.deepEqual(id, {
+    kind: "limited",
+    retryAfter: ANON_PERIOD_S,
+    by: "address",
+  });
 });
 
 void test("a limiter that fails refuses, as main did, without holding the address", async () => {
@@ -265,7 +270,11 @@ void test("a limiter that fails refuses, as main did, without holding the addres
     AnonLimiter: { limit: () => Promise.reject(new Error("down")) },
   };
   const failing = await identify(page(mint("s", 101)), deps);
-  assert.deepEqual(failing, { kind: "limited", retryAfter: ANON_PERIOD_S });
+  assert.deepEqual(failing, {
+    kind: "limited",
+    retryAfter: ANON_PERIOD_S,
+    by: "address",
+  });
   // A failure isn't the address going over: the next request asks the limiter again.
   assert.equal(deps.over.size, 0);
 });

@@ -217,7 +217,7 @@ describe("who's asked for credentials", () => {
     expect(asked.claims).toEqual(["fetch:anonymous"]);
   });
 
-  it("a CI job's seal goes to repo as what git acts on, unverified here; any other seal is challenged", async () => {
+  it("a CI job's or dispatch's seal goes to repo as what git acts on, unverified here; any other seal is challenged", async () => {
     const seal = (kind: string) =>
       "v2." +
       btoa(JSON.stringify({ iss: "repo", sub: { kind }, aud: ["repo"] }))
@@ -238,6 +238,19 @@ describe("who's asked for credentials", () => {
     expect(ok.asked.verify).toEqual([]);
     expect(ok.asked.credential).toEqual([job]);
     expect(ok.asked.claims).toEqual([`fetch:${job}`]);
+    // The runner's checkout of its dispatch's commit, on the dispatch's seal as a bearer.
+    const dispatch = seal("dispatch");
+    const runner = world({});
+    const checkout = await serveGit(
+      new Request(URL_REFS, {
+        headers: { authorization: `Bearer ${dispatch}` },
+      }),
+      runner.deps,
+      "r",
+    );
+    expect(checkout.status).toBe(200);
+    expect(runner.asked.verify).toEqual([]);
+    expect(runner.asked.claims).toEqual([`fetch:${dispatch}`]);
     const other = world({});
     const refused = await serveGit(
       new Request(URL_REFS, {

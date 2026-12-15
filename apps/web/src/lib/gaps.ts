@@ -8,14 +8,6 @@
 // A page whose gaps are all closed goes to design-head for review.
 
 export const GAPS = {
-  "ci-live": {
-    missing:
-      "a runner that uploads a running job's log in live parts (the server takes them: api's POST /api/runner/ci/dispatches/:id/jobs/:jobId/log/parts/:seq, and GET …/actions/jobs/:id/logs/live pages them)",
-    meanwhile:
-      "a running job's page shows its steps as they stand; reload for more. githost's runner (crates/runner) uploads the whole log when the job ends, so tailing the parts would show nothing until then",
-    closes:
-      "plat-md: the runner posts each part (≤1 MiB, every few seconds, at most 1000) before the whole log; then web's job page tails …/logs/live (JobLog already polls it) and jobOf reads logParts",
-  },
   // The parity record (tests/parity/): main's checks not yet all located in the system. Each is
   // listed while its area is incomplete, and apps/web/test/gaps.test.ts holds it to the record.
   // Every area's record is complete.

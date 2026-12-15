@@ -22,4 +22,19 @@ function requireCreateRepository(token: ClaimsToken | null): void {
   });
 }
 
-export { requireCreateRepository };
+/**
+ * Who the owner's Tenant checks as the creator under `ownerId`: no one when the caller creates
+ * under its own account, or an owned agent under its owner's (main's rule: an owned agent owns no
+ * repositories and creates in its owner's account, users-and-agents-2026-12-13); otherwise the
+ * caller, whom the Tenant lets in only where it may (an org's owner).
+ */
+function creatorUnder(
+  caller: { readonly id: number; readonly owner: number | null },
+  ownerId: number,
+): number | undefined {
+  return caller.id === ownerId || caller.owner === ownerId
+    ? undefined
+    : caller.id;
+}
+
+export { creatorUnder, requireCreateRepository };

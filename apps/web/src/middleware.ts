@@ -271,6 +271,7 @@ export const onRequest = defineMiddleware(async (ctx, next) => {
       // The 429 page renders the header, which reads services: they exist, with no viewer.
       setServices();
       ctx.locals.retryAfter = id.retryAfter;
+      ctx.locals.limitedBy = id.by;
       ctx.locals.retryPath = path + ctx.url.search;
       return status("/429");
     }
@@ -342,14 +343,22 @@ export const onRequest = defineMiddleware(async (ctx, next) => {
   // A repository's page goes to Workers Caching (lib/stranger-pages.ts); a profile to the named cache.
   const repoPage = repositoryRead(ctx.request.method, path);
   if (charged && !rendering) {
-    const ok = await chargeAddress(addressKey(ip), {
-      AnonLimiter: (await boundEnv()).AnonLimiter,
-      spend: (what) => budget.spend(what),
-      now: Date.now(),
-      over,
-    });
+    // A raw file is what a page embeds (a README's images): charged on its own, more generous
+    // limit (RawLimiter), under its own key, so a stranger's images don't spend their page views.
+    const raw = download && /\/raw$/.test(path);
+    const limiters = await boundEnv();
+    const ok = await chargeAddress(
+      raw ? `raw:${addressKey(ip)}` : addressKey(ip),
+      {
+        AnonLimiter: raw ? limiters.RawLimiter : limiters.AnonLimiter,
+        spend: (what) => budget.spend(what),
+        now: Date.now(),
+        over,
+      },
+    );
     if (!ok) {
       ctx.locals.retryAfter = 60;
+      ctx.locals.limitedBy = "address";
       ctx.locals.retryPath = path + ctx.url.search;
       return status("/429");
     }

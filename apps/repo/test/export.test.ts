@@ -386,6 +386,63 @@ describe("RepoService /export", () => {
       (await call(pub.name, "GET", `/${m.id}/objects?prefix=0`, OTHER)).status,
     ).toBe(404);
   });
+
+  it("takes a site administrator's export and restore on S(api, admin), with no role here; that claim on a seal isn't this door", async () => {
+    // api has asked auth that OTHER is a site administrator; OTHER holds no role on either.
+    const forAdmin = await testSeal({
+      iss: "api",
+      key: TEST_KEYS.apiPrivate,
+      sub: { kind: "service", purpose: "admin", for: OTHER_ID },
+    });
+    const as = (claim: string, extra: Record<string, string> = {}) => ({
+      authorization: "Bearer " + claim,
+      ...extra,
+    });
+    const src = await repository("private");
+    const m = await body<Manifest>(
+      await handleRepoService(
+        new Request("https://repo/export/acme/" + src.name, {
+          method: "POST",
+          headers: as(forAdmin),
+        }),
+        env,
+      ),
+      201,
+    );
+    const into = await repository("private");
+    const bytes = new TextEncoder().encode(JSON.stringify({ manifest: m }));
+    const begun = await handleRepoService(
+      new Request("https://repo/restore/acme/" + into.name, {
+        method: "POST",
+        headers: as(forAdmin, { "content-length": String(bytes.length) }),
+        body: bytes,
+      }),
+      env,
+    );
+    expect(begun.status, await begun.clone().text()).toBe(201);
+    // The same purpose acting on someone's seal decides nothing for them: refused, not their role.
+    const onSeal = await testSeal({
+      iss: "api",
+      key: TEST_KEYS.apiPrivate,
+      sub: {
+        kind: "service",
+        purpose: "admin",
+        on: await testSeal({
+          iss: "auth",
+          key: TEST_KEYS.authPrivate,
+          sub: OTHER,
+        }),
+      },
+    });
+    const refused = await handleRepoService(
+      new Request("https://repo/export/acme/" + src.name, {
+        method: "POST",
+        headers: as(onSeal),
+      }),
+      env,
+    );
+    expect(refused.status).toBe(403);
+  });
 });
 
 describe("restore", () => {

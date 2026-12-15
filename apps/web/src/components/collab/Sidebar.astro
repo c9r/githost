@@ -48,6 +48,9 @@ const Sec = top ? "div" : "section";
 const list = (f: Parameters<typeof repoIssuesPath>[1]) => (pull ? repoPullsPath(repo, { state: "all", ...f }) : repoIssuesPath(repo, { state: "all", ...f }));
 const has = new Set(issue.labels.map((l) => l.name));
 const assigned = new Set(issue.assignees.map((a) => a.login));
+// An assigned agent reads by its own name ("builder-1"), as the timeline says it; its link and
+// title keep the full login (design-head, 2026-12-15).
+const ownerOf = (login: string) => (login.indexOf("/") > 0 ? login.slice(0, login.indexOf("/")) : undefined);
 const allLabels = [...labels, ...issue.labels.filter((l) => !labels.some((x) => x.name === l.name))];
 const people = [...assignees, ...issue.assignees.filter((a) => !assignees.some((x) => x.login === a.login))];
 ---
@@ -56,7 +59,7 @@ const people = [...assignees, ...issue.assignees.filter((a) => !assignees.some((
   <Sec class="side-sec facts-sec" aria-labelledby={top ? undefined : id("side-assignees")}>
     <h2 id={id("side-assignees")} class="side-h">Assignees</h2>
     {issue.assignees.length === 0 ? <p class="muted small">No one assigned</p> : (
-      <ul class="side-list">{issue.assignees.map((a) => <li><Who name={a.login} kind={kindOf(a)} showKind /></li>)}</ul>
+      <ul class="side-list">{issue.assignees.map((a) => <li><Who name={a.login} kind={kindOf(a)} showKind saidFor={ownerOf(a.login)} /></li>)}</ul>
     )}
     {can.ok && (people.length > 0 || fa) && (
       <details class="side-edit" open={fa?.q ? true : undefined}>

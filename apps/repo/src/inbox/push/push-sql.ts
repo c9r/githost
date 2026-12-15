@@ -2,6 +2,7 @@
 // writes them; slots' settle calls `queue` and `count`, mutes calls `dropKey` and `dropRepo`.
 import type { SqlStorage } from "@cloudflare/workers-types";
 import migration0001 from "../../../migrations/push/0001-push.sql";
+import migration0002 from "../../../migrations/push/0002-stats-counts.sql";
 import type { Migration } from "@githost/lib/migrate";
 import type { Push, PushAddress } from "../inbox-context.ts";
 import type { MarkSpec } from "../inbox-marks.ts";
@@ -9,6 +10,7 @@ import type * as Inbox from "../inbox.ts";
 
 const pushMigrations: readonly Migration[] = [
   { aspect: "push", version: 1, name: "push", sql: migration0001 },
+  { aspect: "push", version: 2, name: "stats-counts", sql: migration0002 },
 ];
 
 /** push/drain's mark. */
@@ -412,7 +414,20 @@ function clearViewing(sql: SqlStorage): void {
 
 // ---- stats ----
 
-type Counter = "delivered" | "pushed" | "taken";
+/**
+ * An hour's counters: `delivered`, a slot that rang in the Inbox (one subject); `pushes`, a push
+ * sent to a device, and `pushed`, the subjects it carried; `takes`, a session's take of a delivery,
+ * and `taken`, its subjects; `nil`, a slot that settled to nothing; `fold`, a change folded into
+ * an unread thread without ringing.
+ */
+type Counter =
+  | "delivered"
+  | "pushed"
+  | "pushes"
+  | "taken"
+  | "takes"
+  | "nil"
+  | "fold";
 
 /** Add `n` to this hour's counter; forget hours past the week. `what` is a constant. */
 function countStat(
@@ -446,12 +461,20 @@ function countStat(
     .toArray();
 }
 
-/** The week's hours that counted anything, oldest first; `hour` is the hour's start. */
-function readStats(sql: SqlStorage, now: number): Inbox.StatsHour[] {
-  const from = Math.floor(now / HOUR_MS) - STATS_HOURS + 1;
+/**
+ * The last `hours` hours (1 to STATS_HOURS) that counted anything, oldest first; `hour` is the
+ * hour's start.
+ */
+function readStats(
+  sql: SqlStorage,
+  hours: number,
+  now: number,
+): Inbox.StatsHour[] {
+  const from =
+    Math.floor(now / HOUR_MS) - Math.min(Math.max(hours, 1), STATS_HOURS) + 1;
   return sql
     .exec<Inbox.StatsHour & Record<string, number>>(
-      "SELECT hour * ? AS hour, delivered, pushed, taken FROM stats WHERE hour >= ? ORDER BY hour",
+      "SELECT hour * ? AS hour, delivered, pushed, pushes, taken, takes, nil, fold FROM stats WHERE hour >= ? ORDER BY hour",
       HOUR_MS,
       from,
     )
@@ -460,11 +483,16 @@ function readStats(sql: SqlStorage, now: number): Inbox.StatsHour[] {
       hour: r.hour,
       delivered: r.delivered,
       pushed: r.pushed,
+      pushes: r.pushes,
       taken: r.taken,
+      takes: r.takes,
+      nil: r.nil,
+      fold: r.fold,
     }));
 }
 
 export type { Counter, QueuedRow, StoredDevice };
+export { STATS_HOURS };
 export {
   DRAIN_MARK,
   clearViewing,

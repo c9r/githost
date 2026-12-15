@@ -474,9 +474,13 @@ function engineAnswer<T>(
 
 /**
  * The engine's Runner for a dispatch: `RunnerDomain.getByName(dispatchId)`, whose own name the
- * runner checks against the dispatch. 202 and 409 are taken; anything else, thrown or answered, is
- * tried again later, its reason kept.
+ * runner checks against the dispatch. 202 and 409 are taken; a runner's final refusal (FINAL, as
+ * main's FINAL_STATUSES: the dispatch is wrong for it) ends it; anything else, thrown or answered,
+ * is tried again later, its reason kept.
  */
+/** A runner's answers that mean never (main's FINAL_STATUSES): the dispatch itself is wrong for it. */
+const FINAL: ReadonlySet<number> = new Set([400, 404, 405, 413, 415, 422]);
+
 function runnerPort(env: Env): Runner.Port {
   return {
     async dispatch(dispatch, repoId) {
@@ -503,6 +507,14 @@ function runnerPort(env: Env): Runner.Port {
         );
         const text = await res.text();
         if (res.status === 202 || res.status === 409) return { kind: "taken" };
+        if (FINAL.has(res.status))
+          return {
+            kind: "refused",
+            error:
+              "the runner answered " +
+              String(res.status) +
+              (text.trim() === "" ? "" : ": " + text.slice(0, 200).trim()),
+          };
         return {
           kind: "retry",
           error:

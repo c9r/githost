@@ -13,6 +13,7 @@ import type {
   Token as ClaimsToken,
 } from "@githost/lib/claims";
 import { HttpError } from "@githost/lib/http-error";
+import * as CiDispatchSql from "../ci/ci-dispatch-sql.ts";
 import * as CiRunsSql from "../ci/ci-runs-sql.ts";
 import type * as Issues from "../issues/issues.ts";
 import * as ProtectionSql from "../protection/protection-sql.ts";
@@ -209,6 +210,25 @@ async function factsOf(
       grant: null,
       latest: null,
     };
+  // A CI dispatch's claims read their own repository while the dispatch is in flight (sent, and
+  // its runs not long finished: CiDispatchSql.isLive, as its runner routes hold it): the runner's
+  // checkout of its commit, as main's /internal/ci/git door allowed. Never more.
+  if (c?.kind === "dispatch")
+    return {
+      ...base,
+      role:
+        c.repoId === repo.repoId &&
+        CiDispatchSql.isLive(
+          access.context.sql,
+          { dispatchId: c.dispatch },
+          Date.now(),
+        )
+          ? "read"
+          : null,
+      reach: null,
+      grant: null,
+      latest: null,
+    };
   const floor: Role | null =
     repo.visibility === "public" ||
     (repo.visibility === "internal" && subject.accountId !== null)
@@ -250,8 +270,7 @@ async function factsOf(
   );
   // An owner's agent holds no role from ownership, as on main: the Tenant's answer, what it was
   // granted (rev-authority's A-339), or the visibility's floor.
-  const role: Role | null =
-    rank(reach.role) > rank(floor) ? reach.role : floor;
+  const role: Role | null = rank(reach.role) > rank(floor) ? reach.role : floor;
   return {
     ...base,
     role,
@@ -281,6 +300,11 @@ const heldBy = new WeakMap<object, Map<string, HeldReach>>();
  * before until the held answer expires, since both name the old version. Without it each request
  * by a member or collaborator asked the Tenant again (program
  * projects/platform/notebooks/choke-points.md).
+ *
+ * Only an answer that lets the caller in is held. A refusal is asked again every time: someone
+ * just granted (an invitation accepted, a member added) reads at once, where a held "no role"
+ * would answer 404 for up to a minute after the grant. Holding is for the many reads of those who
+ * may read; a stranger's 404 costs the one call its route counts anyway.
  */
 async function reachOf(
   access: Repo.ContextAccess,
@@ -316,6 +340,10 @@ async function reachOf(
     chain: subject.chain,
     homeId: subject.ownerId,
   });
+  if (answer.role === null) {
+    held.delete(key);
+    return answer;
+  }
   if (held.size >= REACH_HELD) held.clear();
   held.set(key, { at: now, answer });
   return answer;

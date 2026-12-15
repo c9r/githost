@@ -109,12 +109,17 @@ export async function listReceivedInvitations(
   };
 }
 
-/** The Tenant's refusal of someone else's invitation reads as GitHub's: there is none for you. */
+/**
+ * The Tenant's refusal of someone else's invitation reads as GitHub's: there is none for you. A
+ * refusal of the credential (an agent's own, or a fine-grained token) stays 403 with its reason, as
+ * GitHub refuses a token that can't answer invitations: it's about the caller, not the invitation.
+ */
 async function asInvitee<T>(call: () => Promise<T>): Promise<T> {
   try {
     return await call();
   } catch (e) {
-    if (e instanceof HttpError && e.status === 403) throw notFound();
+    if (e instanceof HttpError && e.status === 403 && e.type !== "forbidden")
+      throw notFound();
     throw e;
   }
 }

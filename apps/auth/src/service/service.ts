@@ -148,6 +148,13 @@ interface ServiceSignInPolicy {
   readonly verifiedEmail: boolean;
 }
 
+/** PUT /signin/settings' body: the join policy; an omitted verifiedEmail keeps the current one, as main's did. */
+interface ServiceSignInPolicyChange {
+  readonly join: ServiceJoinMode;
+  readonly domains: readonly string[];
+  readonly verifiedEmail?: boolean;
+}
+
 /** GET /signin/settings: the policy, the instance's name, its invites and who claimed it. */
 interface ServiceSignInSettings extends ServiceSignInPolicy {
   readonly name: string;
@@ -318,6 +325,7 @@ export type {
   ServiceClaimError as ClaimError,
   ServiceJoinRefusal as JoinRefusal,
   ServiceSignInPolicy as SignInPolicy,
+  ServiceSignInPolicyChange as SignInPolicyChange,
   ServiceSignInSettings as SignInSettings,
   ServiceInvite as Invite,
   ServiceInviteBody as InviteBody,

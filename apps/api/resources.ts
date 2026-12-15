@@ -21,5 +21,7 @@ export const resources: ResourcesOf = (mode) => ({
   secrets: ["SERVICE_KEYS", "ACCEPTANCE_TOKEN", "IMAGE_PROXY_KEYS"],
   // Its route table's largest bound (src/routes.ts).
   subrequests: apiMaxSubrequests(),
-  vars: { ...VERIFY_VARS, PUBLIC_ORIGIN: LOCAL_ORIGIN },
+  // VAPID_PUBLIC_KEY: the key browsers subscribe to Web Push with (GET /user/push), the public half
+  // of repo's VAPID_KEYS, as web's; "" is unset, and push is off.
+  vars: { ...VERIFY_VARS, PUBLIC_ORIGIN: LOCAL_ORIGIN, VAPID_PUBLIC_KEY: "" },
 });

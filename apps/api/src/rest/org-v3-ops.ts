@@ -19,7 +19,6 @@
 // Subrequests beyond the caller's (routes.ts adds CALLER_CALLS) are each function's BOUNDS.
 
 import { getPlanUsage } from "@githost/auth/plan-client";
-import type * as Plan from "@githost/auth/plan";
 import { setRateCaps } from "@githost/auth/ratelimit-client";
 import {
   accountsByLoginsQuery,
@@ -38,6 +37,7 @@ import type { Deps } from "@githost/rest/deps";
 import { orgNamed } from "@githost/rest/names";
 import * as Invitations from "@githost/rest/invitations";
 import * as Orgs from "@githost/rest/orgs";
+import { planShape } from "@githost/rest/plans";
 import * as TenantClient from "@githost/repo/tenant";
 import {
   READ_METER,
@@ -350,38 +350,6 @@ async function getTeamRepos(
   return pageResponse(deps.origin, call.url, page);
 }
 
-const iso = (ms: number): string => new Date(ms).toISOString();
-
-/** billing.md's plan JSON. */
-function planJson(account: string, u: Plan.Usage) {
-  return {
-    account,
-    plan: u.plan,
-    period: {
-      name: u.period,
-      start: iso(u.periodStart),
-      end: iso(u.periodEnd),
-    },
-    ci_minutes: {
-      used: u.ciMinutes.used,
-      included: u.ciMinutes.included,
-      refused_at: u.ciMinutes.refusedAt,
-    },
-    storage: {
-      used_bytes: u.storage.bytes,
-      included_bytes: u.storage.included,
-      refused_at_bytes: u.storage.refusedAt,
-    },
-    repositories: u.repositories,
-    agents: u.agents,
-    warnings: u.warnings.map((w) => ({
-      code: w.code,
-      level: w.level,
-      message: w.message,
-    })),
-  };
-}
-
 /** @route GET /api/v3/orgs/:org/plan */
 async function getOrgPlan(call: RestCall, orgLogin: string): Promise<Response> {
   const deps = await depsOf(call);
@@ -389,7 +357,7 @@ async function getOrgPlan(call: RestCall, orgLogin: string): Promise<Response> {
   const org = await orgNamed(deps, orgLogin);
   try {
     const usage = await getPlanUsage(deps.auth, { accountId: org.id });
-    return json(planJson(org.login, usage));
+    return json(planShape(org.login, usage));
   } catch (error) {
     // auth's reader rule refuses anyone else; billing.md answers them as for no plan at all.
     if (error instanceof HttpError && error.status === 403) return notFound();

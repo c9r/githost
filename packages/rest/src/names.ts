@@ -14,8 +14,10 @@ import {
   reposByIdsQuery,
   type DirectoryAccount,
   type DirectoryRepo,
+  type WriteNames,
 } from "@githost/directory/read";
 import type { Account } from "@githost/github-shapes/users";
+import { candidates } from "./bodies.ts";
 import { HttpError } from "@githost/lib/http-error";
 import { invalid } from "./body.ts";
 import type { Deps, Viewer } from "./deps.ts";
@@ -176,14 +178,30 @@ export async function writeNames(
   owner: string,
   name: string,
   logins: readonly string[],
+  texts: readonly (string | undefined)[] = [],
 ): Promise<{
   readonly repo: DirectoryRepo;
   readonly ids: Map<string, number>;
   /** The logins, lowercased, that name an organization, for a route that takes only people. */
   readonly orgs: ReadonlySet<string>;
+  /** Who one of `texts` @mentions, as ids. */
+  readonly mentionsIn: MentionsIn;
 }> {
-  const found = await repoAndLogins(deps.directory, owner, name, logins);
+  const full = owner + "/" + name;
+  const asked = mentionCandidates(texts, full, MAX_LOOKUP - logins.length);
+  const found = await repoAndLogins(deps.directory, owner, name, [
+    ...logins,
+    ...asked,
+  ]);
   if (found.repo === undefined) throw notFound();
+  const mentionsIn: MentionsIn = (text) => {
+    const ids = mentionIds(
+      found,
+      mentionCandidates([text], full, MAX_LOOKUP),
+      owner,
+    );
+    return ids.length === 0 ? {} : { mentions: ids };
+  };
   const ids = new Map<string, number>();
   const orgs = new Set<string>();
   const unknown: string[] = [];
@@ -200,5 +218,64 @@ export async function writeNames(
     await deps.repo.get({ repoId: found.repo.id });
     throw invalid("no such account: " + first);
   }
-  return { repo: found.repo, ids, orgs };
+  return { repo: found.repo, ids, orgs, mentionsIn };
+}
+
+/**
+ * Who a text @mentions, as the `mentions` Repo's writes take (left out when it mentions no one):
+ * resolved from the write's one directory batch, so a login the batch had no room for mentions no one.
+ */
+export type MentionsIn = (text: string | undefined) => {
+  readonly mentions?: readonly number[];
+};
+
+/**
+ * The logins `texts` might mention, lowercased (bodies.ts candidates, as web and mcp link them),
+ * at most `room` of them so the directory batch stays within MAX_LOOKUP.
+ */
+function mentionCandidates(
+  texts: readonly (string | undefined)[],
+  full: string,
+  room: number,
+): readonly string[] {
+  const logins = new Set<string>();
+  for (const t of texts)
+    if (t !== undefined && t !== "")
+      for (const l of candidates(t, full).logins) logins.add(l.toLowerCase());
+  return [...logins].slice(0, Math.max(0, room));
+}
+
+/**
+ * The ids `logins` mention: `owner/name` is that owned agent; a bare `@name` is the repository
+ * owner's agent of that name when there is one, as the engine links it, else the person. Unknown
+ * names mention no one.
+ */
+function mentionIds(
+  found: WriteNames,
+  logins: readonly string[],
+  owner: string,
+): readonly number[] {
+  const prefix = owner.toLowerCase() + "/";
+  const ids = new Set<number>();
+  for (const key of logins) {
+    const id = key.includes("/")
+      ? found.agents.get(key)?.id
+      : (found.agents.get(prefix + key)?.id ?? found.accounts.get(key)?.id);
+    if (id !== undefined) ids.add(id);
+  }
+  return [...ids];
+}
+
+/**
+ * The repository and who `texts` @mention, in one directory batch: a write that names no one
+ * else (a comment, a review, an edit of a body). 404 for no repository. 1 call.
+ */
+export async function repoAndMentions(
+  deps: Deps,
+  owner: string,
+  name: string,
+  texts: readonly (string | undefined)[],
+): Promise<{ readonly repo: DirectoryRepo; readonly mentionsIn: MentionsIn }> {
+  const { repo, mentionsIn } = await writeNames(deps, owner, name, [], texts);
+  return { repo, mentionsIn };
 }

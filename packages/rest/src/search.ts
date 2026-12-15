@@ -25,6 +25,7 @@ import { repoMinimalShape } from "@githost/github-shapes/repos";
 import type { Account } from "@githost/github-shapes/users";
 import * as ReadsClient from "@githost/repo/reads";
 import type { Deps } from "./deps.ts";
+import { answered as codeAnswered } from "./code.ts";
 import { cloneUrl } from "./names.ts";
 import { issueQuery, repoQuery } from "./search-query.ts";
 
@@ -41,6 +42,7 @@ export const BOUNDS = {
   searchCommits: MAX_REPO_QUALIFIERS,
   searchIssues: 5,
   searchRepositories: 2,
+  searchIndex: 1,
 } as const;
 
 /** GitHub's message for a scope the caller can't search (main's CANNOT). */
@@ -325,6 +327,37 @@ export async function searchCommits(
     ),
     incomplete_results: found.some(({ a }) => a.incomplete_results),
     items: listed.map(({ full, it }) => commitShape(deps.origin, full, it)),
+  };
+}
+
+/**
+ * `GET /api/v3/search/index/:owner/:repo` (ours): what the code index holds for a repository the
+ * caller reads, so an agent can tell whether its push is searchable yet (`indexed` against the
+ * commit it pushed). The Repo's own manifest, one call; 404 for one the caller can't read.
+ */
+export async function searchIndex(
+  deps: Deps,
+  owner: string,
+  name: string,
+): Promise<Readonly<Record<string, unknown>>> {
+  const a = codeAnswered<CodeActions["searchIndex"]["answer"]>(
+    await codeClient.read(await deps.code(), {
+      repo: { owner, name },
+      action: "searchIndex",
+      params: {},
+    }),
+  );
+  return {
+    repository: owner + "/" + name,
+    indexed: a.indexed,
+    updated_at:
+      a.updatedAt === null
+        ? null
+        : new Date(a.updatedAt).toISOString().replace(/\.\d{3}Z$/, "Z"),
+    segments: a.segments,
+    documents: a.documents,
+    bytes: a.bytes,
+    stats: a.stats,
   };
 }
 
